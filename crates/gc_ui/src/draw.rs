@@ -100,7 +100,7 @@ pub fn fit(text: &str, max_chars: usize) -> String {
 
 /// `text` broken into lines of at most `width` characters, at spaces where
 /// it can (a word longer than a line is cut).
-pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut lines = Vec::new();
     let mut line = String::new();
