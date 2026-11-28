@@ -240,3 +240,24 @@ The instruction-count baseline was re-blessed: drill +3.5%, pathing storm +0.4%,
 
 **Left for later**, if more room is needed: the event list is sized for every regiment's four events at once (0.54 MB); `Grid::ground` copies `cost` everywhere nothing stands (0.59 MB); the portal links grow by doubling and keep the slack (about 0.2 MB).
 
+
+## Every soldier a body, stage 0: what bodies would cost (2026-11-29)
+
+**Why:** option C ([28 · Every Soldier Fights](28-soldier-combat.md#build-stages), stage 7) makes every soldier a body in the simulation. Before any battle changes, stage 0 measures what that would cost on today's battles. `gc_bench --bodies` (`tools/gc_bench/src/bodies.rs`) moves the men of every regiment near a fight as bodies after each tick, beside the real simulation, and nothing feeds back: the final hashes are unchanged.
+
+**What the probe does each tick:** a regiment wakes when it is in melee, charging or ploughed into, or (looked at every fourth tick) an enemy block comes within 4 tiles of its own, and stays awake 3 s after; asleep, its men stand on their slots and cost nothing. Each awake man is steered to his slot (damped, at up to twice his unit's pace). Men whose block comes within a tile of another block are sorted by the 1-tile cell they stand in; each pair from different regiments in the same or neighbouring cells is looked at once, pushed apart if they overlap (shared out by weight: Light 1, Medium 2, Heavy 4, with no square root), and marked as fighting if they are foes in reach. Men of one regiment are kept apart by their slots, not by pushing. All in the simulation's fixed point and in a fixed order.
+
+| Cloud container, 2026-11-29 | Grand battle (`field-8000pt-2v2`) | Six-player Conquest (`conquest-6p`) |
+|---|---|---|
+| Tick p99 now | 0.59 to 0.61 ms (budget 2.0) | 2.3 to 2.5 ms (budget 5.0) |
+| Bodies awake at most | 3,798 of 6,005 | 3,286 |
+| Men with an enemy body in reach at most | 1,227 | 578 |
+| Bodies p50 / p99 | 0.18 / 0.52 ms | 0.24 / 0.36 ms |
+| Bodies' memory | 1.04 MB | 1.06 MB |
+| The same with every man a body all the time (`GC_BODIES_ALL=1`), p99 | 0.67 ms | 1.17 ms (p50 0.62 ms; 12,476 bodies) |
+
+**Against the plan's gate** (at most 0.6 ms p99 in the grand battle, 1.5 ms in Conquest, 1 MB): time passes in both; memory is right at the gate. The probe keeps a body for every regiment slot (32 per slot) and a few working lists; the real thing can keep bodies only for awake regiments.
+
+**Where the time goes** in the grand battle (whole run): the pair loop 0.36 s, steering 0.12 s, the sort 0.09 s, waking 0.07 s. Three things halved the first version's 1.4 ms p99: each pair looked at once (a man's own cell, the cell to his right and the three below, all found once per cell from the sort), skipping pairs within one regiment, and the wake look staggered over four ticks.
+
+**Not in the probe**, so the real cost is higher: bodies against walls, water and buildings; men re-slotting into gaps; volleys landing on bodies. The figures are an estimate of the part that grows with the crowd.
