@@ -2491,6 +2491,14 @@ impl ApplicationHandler for App {
                 let steps = wheel_rows(&mut r.turn_scroll, &delta);
                 r.turn_building(-steps);
             }
+            // In first person the wheel pulls the view out into third person.
+            WindowEvent::MouseWheel { delta, .. } if r.in_person() => {
+                let notches = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y,
+                    MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / 40.0,
+                };
+                r.person_pull_back(notches);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 match delta {
                     MouseScrollDelta::LineDelta(_, y) => r.camera_mut().zoom(0.88f32.powf(y)),
@@ -5178,7 +5186,13 @@ impl Running {
         let ridden = self.ride.as_ref().map(|ride| ride.regiment);
         // The man whose eye the view is at is not drawn (his head would fill
         // the screen); his body and arm come with the next stage.
-        let embodied = self.embodied();
+        // Pulled back into third person the hero is drawn as ever.
+        let embodied = self.embodied().filter(|_| {
+            !self
+                .ride
+                .as_ref()
+                .is_some_and(|r| r.camera.is_third_person())
+        });
         let haste_glow = self.haste_glow();
         // Soldiers stand only where a regiment of theirs could walk (an
         // open gate is ground to them; a shut one is wall), and in plain
