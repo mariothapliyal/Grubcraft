@@ -233,7 +233,12 @@ impl PostGpu {
             tone: [look.exposure, look.contrast, look.saturation, look.vignette],
             shadow_tint: rgba(look.shadow_tint, 0.0),
             light_tint: rgba(look.light_tint, 0.0),
-            film: [look.grain, time_seconds, world_scale, cinema.sharpen.clamp(0.0, 1.0)],
+            film: [
+                look.grain,
+                time_seconds,
+                world_scale,
+                cinema.sharpen.clamp(0.0, 1.0),
+            ],
             camera: [
                 cinema.shake[0],
                 cinema.shake[1],
