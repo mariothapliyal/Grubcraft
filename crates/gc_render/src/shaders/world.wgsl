@@ -903,6 +903,79 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
     return r;
 }
 
+// ---------------------------------------------------------------- close-up grit
+//
+// What bare earth is made of when it is a few paces from the eye: pebbles and
+// grit lying on it, each with its own roundness for the light to catch, and a
+// dark ring where it settles into the soil. Worked out from the position
+// alone (no textures), in cells that stay put as the camera moves, and only
+// for ground that a pixel covers less than `GRIT_FAR` tiles of: from a
+// commander's height every pixel is wider than that and the whole of it is
+// skipped, so the strategy view costs nothing. Three sizes, each fading out
+// before its pebbles shrink to a pixel.
+
+struct Grit {
+    // The ground's colour with the grit on it.
+    albedo: vec3<f32>,
+    // Added to the normal's x and z.
+    tilt: vec2<f32>,
+};
+
+// One size of pebble on `albedo`: a cell `cell` tiles across, `share` of
+// them holding one, fading out between `lo` and `hi` tiles a pixel.
+fn grit_size(on: Grit, xz: vec2<f32>, px: f32, cell: f32, share: f32, lo: f32, hi: f32, seed: f32) -> Grit {
+    var r = on;
+    let fade = 1.0 - smoothstep(lo, hi, px);
+    if fade <= 0.0 {
+        return r;
+    }
+    let g = xz / cell + seed;
+    let c = floor(g);
+    let present = step(1.0 - share, hash2(c + vec2<f32>(3.1, 8.7))) * fade;
+    // The pebble sits off the middle of its cell, inside it.
+    let off = (vec2<f32>(hash2(c + vec2<f32>(7.7, 1.3)), hash2(c + vec2<f32>(1.9, 5.5))) - 0.5) * 0.3;
+    let radius = 0.14 + 0.12 * hash2(c + vec2<f32>(9.9, 2.2));
+    let d = (fract(g) - 0.5 - off) / radius;
+    let dd = dot(d, d);
+    // The pebble's edge is soft over about a pixel's width.
+    let cover = (1.0 - smoothstep(0.65, 1.0, dd)) * present;
+    // Grey, tan or dark stone, lit like the ground it lies on.
+    let stone = mix(vec3<f32>(0.07, 0.066, 0.06), vec3<f32>(0.17, 0.14, 0.105), hash2(c + vec2<f32>(4.4, 6.1)))
+        * (0.6 + 0.8 * hash2(c + vec2<f32>(2.7, 3.9)));
+    // A dark ring where it settles in, and the dome's own slope.
+    let ring = smoothstep(0.8, 1.05, dd) * (1.0 - smoothstep(1.05, 1.6, dd)) * present;
+    r.albedo = mix(on.albedo * (1.0 - 0.4 * ring), stone, cover * 0.85);
+    r.tilt = on.tilt - d * (0.55 * cover);
+    return r;
+}
+
+// All three sizes on `albedo`, for bare ground (`soil` 1) or turf (`soil`
+// 0, which has few pebbles and no grit).
+fn close_grit(albedo: vec3<f32>, xz: vec2<f32>, px: f32, soil: f32) -> Grit {
+    var r = Grit(albedo, vec2<f32>(0.0));
+    // Grain in the dirt itself, a few pixels across.
+    let grain = 1.0 - smoothstep(0.002, 0.006, px);
+    if grain > 0.0 {
+        r.albedo = r.albedo * (1.0 + (nz(xz * 53.0) - 0.5) * 0.45 * grain * soil);
+    }
+    // Crumbs and clods: the surface itself bumpy at a hand's width, lit
+    // from the side by a low sun.
+    let crumb = (1.0 - smoothstep(0.006, 0.014, px)) * soil;
+    if crumb > 0.0 {
+        let q = xz * 8.0;
+        let h0 = nz(q);
+        r.tilt = vec2<f32>(h0 - nz(q + vec2<f32>(0.4, 0.0)), h0 - nz(q + vec2<f32>(0.0, 0.4))) * (0.9 * crumb);
+        r.albedo = r.albedo * (1.0 + (h0 - 0.5) * 0.3 * crumb);
+    }
+    r = grit_size(r, xz, px, 0.07, 0.45 * soil, 0.003, 0.0075, 3.0);
+    r = grit_size(r, xz, px, 0.2, 0.3 * (0.3 + 0.7 * soil), 0.006, 0.014, 17.0);
+    r = grit_size(r, xz, px, 0.4, 0.12 * (0.3 + 0.7 * soil), 0.012, 0.03, 29.0);
+    return r;
+}
+
+// The widest pixel (tiles) any of the grit's sizes still shows at.
+const GRIT_FAR: f32 = 0.03;
+
 // ---------------------------------------------------------------- faction lands
 //
 // Where a faction's land has spread, the ground is that faction's. Each land is
@@ -1331,6 +1404,13 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> GroundMa
         // map's plane being the ground's).
         // Steeper ground takes less of it, so it cannot turn the normal over.
         nd = normalize(vec3<f32>(n.x + detail.tilt.x * n.y, n.y, n.z + detail.tilt.y * n.y));
+        // Pebbles and grit near the eye (nothing is worked out from far off).
+        let pixel = max(length(dpx.xz), length(dpy.xz));
+        if pixel < GRIT_FAR {
+            let bit = close_grit(albedo, xz, pixel, 1.0 - grassy * 0.85);
+            albedo = bit.albedo;
+            nd = normalize(nd + vec3<f32>(bit.tilt.x, 0.0, bit.tilt.y) * n.y);
+        }
 
         // The habitat's ground over it: bog pools, flowers, gravel and the
         // like, the pattern the tile's own (a nearest lookup), its edge ragged

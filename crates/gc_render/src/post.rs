@@ -42,6 +42,10 @@ pub struct Cinema {
     /// sun is on the screen, as a share of its width and height.
     pub shafts: f32,
     pub sun: [f32; 2],
+    /// How much the finished picture is sharpened against its neighbours
+    /// at full resolution, 0 to 1 (0 for none): the textures a few paces
+    /// from the eye (the ride and first person) stay crisp.
+    pub sharpen: f32,
 }
 
 /// The tallest each letterbox bar may be.
@@ -57,8 +61,9 @@ struct Grade {
     shadow_tint: [f32; 4],
     /// Tint for the bright end (rgb).
     light_tint: [f32; 4],
-    /// Film grain, time in seconds, and the world's resolution as a share
-    /// of the screen's (under 1, the composite sharpens as it scales up).
+    /// Film grain, time in seconds, the world's resolution as a share of
+    /// the screen's (under 1, the composite sharpens as it scales up), and
+    /// how much it sharpens at full resolution (`Cinema::sharpen`).
     film: [f32; 4],
     /// The screen's shake as an offset of the picture (a share of its
     /// size), the zoom that hides its edges, the height of each letterbox
@@ -228,7 +233,7 @@ impl PostGpu {
             tone: [look.exposure, look.contrast, look.saturation, look.vignette],
             shadow_tint: rgba(look.shadow_tint, 0.0),
             light_tint: rgba(look.light_tint, 0.0),
-            film: [look.grain, time_seconds, world_scale, 0.0],
+            film: [look.grain, time_seconds, world_scale, cinema.sharpen.clamp(0.0, 1.0)],
             camera: [
                 cinema.shake[0],
                 cinema.shake[1],
