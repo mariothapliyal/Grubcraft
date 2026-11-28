@@ -54,6 +54,8 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - `F8` director camera (any camera move turns it off). Far zoom switches to Commander View (automatic).
 
 **Help, menus, sound**
+- **Learn** (main menu, built 2026-11-28): **First Harvest**, a guided Conquest match as the Ember Clans on Ribcage Pass against a Recruit computer player: gather, raise a Dojo, hire a regiment, march, break an enemy building. Each step is done when the game sees you did it (a card at the upper left; `F7` skips a step, `Shift+F7` ends the tutorial). Also a primer for each faction (six lesson cards and a Practice match button, a Conquest match as that faction against the next faction, Recruit).
+- **Contextual hints** (Settings > Contextual hints, on by default; counted per Conquest match started): in your first 3 Conquest matches one line at a time appears over the tray when a problem has lasted a while: idle workers, supply full, no fighting building by 1:30, an idle fighting building, Grub above 600, an army standing still after 4:00. Each shows once a match for up to 12 s, with 15 s of quiet after. Not in the tutorial or replays.
 - `H` or `F1`: Marshal's Scroll (key list and live notes). `Esc`: menu (Resume, New sandbox during a match).
 - `M` mute all; `N` music only. `L` AI lens. `G` shows ground no regiment can cross. `C` credits (outside Conquest, or when no selected unit can plant stakes).
 
@@ -195,7 +197,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 
 ## 7. Game modes and how to start them [docs/06-game-modes.md, docs/08-ui-ux.md, crates/gc_game/src/main.rs]
 
-**Main menu:** Play (Host a game, Join a game), Sandbox, Replays, Unit viewer, Settings, Guide, Exit.
+**Main menu:** Play (Host a game, Join a game), Sandbox, Replays, Learn (First Harvest, faction primers), Unit viewer, Settings, Guide, Exit.
 
 - **Conquest** (primary; 20 to 60 min). Play > Host > Conquest, or `--conquest ribcage_pass` (2 players) / `four_teeth` (4) / `land-mixed` (any lobby map's name). Made maps: **Land: Random** (the default), **Plains**, **Mixed** and **Wild** on grown land with rivers, fords and woods (docs/41), and the older **Classic: Random**, **Plains**, **Mixed** and **Wild**. Both are sized by the lobby's **Size**: Small 320 tiles with four starts (up to 4 players), Medium 448 with four (the default, up to 4), Large 640 with six (up to 6). Two players start across the map from each other. Ribcage Pass and The Four Teeth keep their own size, and Size is hidden for them. Fog of war on in Conquest matches played to a victory.
   - Victory (default **Both**): Annihilation (destroy every opponent's main buildings; a player with none has 90 s to build one). Titan's Heart (hold the map centre for 3 minutes with an unbroken regiment within 6 tiles; unlocks at minute 20 Standard, 15 Swift, 24 Epic).
@@ -229,9 +231,9 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - Grubfolk market, rumours and mercenaries; allied resource trading (10% tax).
 - Regicide, score limit, surrender votes, multiplayer pause limit (3 per match): no code found.
 - Parley panel (planned, M4). Campaign (planned, after M4). Co-op Siege, Naval maps, King of the Corpse (later). Drowned Tide and Feathered Republic (set aside).
-- Tutorial "First Harvest", faction primers, Codex, contextual hints.
+- Codex. Not built of the teaching: the first-launch "how to read the screen" overlay and tutorial-on-first-launch (the tutorial is started from Learn).
 - Ping wheel, text chat, key rebinding, alternate grid layouts.
-- Settings saved but not acted on: effects, unit voices, interface volumes, colour-blind palette, high-contrast banners, hints.
+- Settings saved but not acted on: effects, unit voices, interface volumes, colour-blind palette, high-contrast banners.
 - World: fire spreading to buildings, computer players planning for seasons, the Highland's own snowy weather (its peaks already show lying snow, as a look only).
 - Commander: a command to move the general to another regiment.
 

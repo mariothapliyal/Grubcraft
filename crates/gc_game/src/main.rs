@@ -158,6 +158,7 @@ mod camera;
 mod cinema;
 mod clearance;
 mod clearing;
+mod coach;
 mod cocoon;
 mod conquest;
 mod conquest_ai;
@@ -1267,6 +1268,8 @@ struct Running {
     still_at: Option<u64>,
     /// The news line's word on the weather and nearby fires.
     sky_news: sky_news::SkyNews,
+    /// The First Harvest tutorial and the contextual hints.
+    coach: coach::Coach,
     /// The tick the news last told of debris striking our troops.
     debris_told: Option<u32>,
     /// The tick the news last told of debris jamming on our bridges.
@@ -2276,6 +2279,7 @@ impl App {
                 .map(|s| s.saturating_mul(gc_sim::TICKS_PER_SECOND)),
             hold_camera: std::env::var_os("GC_HOLD_CAMERA").is_some(),
             sky_news: sky_news::SkyNews::default(),
+            coach: coach::Coach::default(),
             debris_told: None,
             jam_told: None,
             data_hash: game_data.short_hash(),
@@ -2644,6 +2648,7 @@ impl ApplicationHandler for App {
                         // are the system's.
                         KeyCode::KeyY if grid_key => r.toggle_ride(),
                         KeyCode::F6 if down && !event.repeat => r.toggle_take_command(),
+                        KeyCode::F7 if down && !event.repeat => r.coach_key(r.input.shift),
                         KeyCode::F8 if down && !event.repeat => r.toggle_director(),
                         KeyCode::F11 | KeyCode::Backquote if down && !event.repeat => {
                             r.overlay = !r.overlay;
@@ -6919,7 +6924,14 @@ impl Running {
                     setup.settings.map_name(),
                     setup.players.len()
                 );
+                let conquest = setup.settings.mode == GameMode::Conquest;
                 self.start_match(MatchKind::Battle(setup));
+                self.coach_new_match(false, conquest);
+            }
+            MenuAction::StartTutorial(setup) => {
+                logln!("grubcraft: starting the First Harvest tutorial");
+                self.start_match(MatchKind::Battle(setup));
+                self.coach_new_match(true, false);
             }
         }
     }
