@@ -5987,7 +5987,14 @@ impl Running {
             tilt,
             shafts: shafts.map_or(0.0, |(_, strength)| strength),
             sun: shafts.map_or([0.5; 2], |(uv, _)| uv),
-            sharpen: if riding { EYE_LEVEL_SHARPEN } else { 0.0 },
+            // The sharpen is another read of the whole picture, so Battery
+            // (which keeps the GPU half idle) goes without it, as without
+            // the shafts.
+            sharpen: if riding && settings.graphics != gc_ui::settings::GraphicsPreset::Battery {
+                EYE_LEVEL_SHARPEN
+            } else {
+                0.0
+            },
             ..picture
         };
         self.renderer.set_cinema(picture);

@@ -164,8 +164,8 @@ const LEAF_RELIEF: f32 = 1.3;
 // Tiles from the eye past which a leaf's finer second lookup fades out.
 const LEAF_FINE_FAR: f32 = 16.0;
 const STONE_SCALE: f32 = 5.0;
-// Height above the ground (tiles) that a rock's foot of gathered soil reaches.
-const STONE_FOOT: f32 = 0.12;
+// Height above its origin (tiles) that a rock's foot of gathered soil reaches.
+const STONE_FOOT: f32 = 0.05;
 // Linear mean colours of the albedo maps, to turn them into ratios.
 const BARK_BROAD_MEAN: vec3<f32> = vec3<f32>(0.2285, 0.2208, 0.2026);
 const BARK_CONIFER_MEAN: vec3<f32> = vec3<f32>(0.1994, 0.1389, 0.0858);
@@ -281,25 +281,20 @@ fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0
     // Leaves and blades may be single planes: light them from the side shown.
     var n = select(-in.normal, in.normal, front);
 
+    let eye = distance(in.world, g.camera_pos.xyz);
     var reach = TREE_REACH;
     if in.kind == DETAIL_FOLIAGE {
         reach = FOLIAGE_REACH;
     } else if in.kind >= DETAIL_STONE {
         reach = STONE_REACH;
     }
-    if in.kind != DETAIL_NONE && distance(in.world, g.camera_pos.xyz) < reach {
+    if in.kind != DETAIL_NONE && eye < reach {
         let nl = select(-in.normal_local, in.normal_local, front);
         var detailed = nl;
         if in.kind >= DETAIL_STONE {
             let r = rock_surface(in.local * STONE_SCALE, nl, dpx * STONE_SCALE, dpy * STONE_SCALE);
             albedo = albedo * mix(1.0, rock_pattern(r.albedo), 0.85);
             detailed = r.n;
-            // Where it meets the ground, soil has gathered against it and
-            // it is shut off from the sky, so a rock sits in the earth
-            // instead of standing on it.
-            let foot = 1.0 - smoothstep(0.0, STONE_FOOT, in.local.y);
-            let soil = srgb_to_linear(vec3<f32>(0.32, 0.23, 0.14)) * (0.6 + 0.8 * vnoise(in.local.xz * 9.0));
-            albedo = mix(albedo, soil, foot * 0.55) * (1.0 - 0.3 * foot);
             if in.kind == DETAIL_MOSSY_STONE {
                 // Moss settles on what faces up.
                 let up = detailed.y;
@@ -323,7 +318,6 @@ fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0
                 // times finer and turned off the first lookup, so a bush's
                 // soft mottle gets leaf-sized grain (nothing is read from
                 // further than `LEAF_FINE_FAR`).
-                let eye = distance(in.world, g.camera_pos.xyz);
                 let fine = 1.0 - smoothstep(0.5 * LEAF_FINE_FAR, LEAF_FINE_FAR, eye);
                 if fine > 0.0 {
                     let f2 = single_plane(2, MOSS_MEAN, FOLIAGE_SCALE * 3.3, in.local + vec3<f32>(0.37, 0.11, 0.53), nl, dpx, dpy);
@@ -350,6 +344,16 @@ fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0
         let left = vec2<f32>(in.facing.y, -in.facing.x);
         let xz = left * detailed.x + in.facing * detailed.z;
         n = normalize(vec3<f32>(xz.x, detailed.y, xz.y));
+    }
+    // Where a rock meets the ground, soil has gathered against it and it is
+    // shut off from the sky, so it sits in the earth instead of standing on
+    // it. Near and far alike (inside the detail's reach it would pop).
+    if in.kind >= DETAIL_STONE {
+        let foot = 1.0 - smoothstep(0.0, STONE_FOOT, in.local.y);
+        if foot > 0.0 {
+            let soil = srgb_to_linear(vec3<f32>(0.32, 0.23, 0.14)) * (0.6 + 0.8 * vnoise(in.local.xz * 9.0));
+            albedo = mix(albedo, soil, foot * 0.55) * (1.0 - 0.3 * foot);
+        }
     }
     // The season, near and far alike (conifers keep their needles).
     if in.kind == DETAIL_BROADLEAF {

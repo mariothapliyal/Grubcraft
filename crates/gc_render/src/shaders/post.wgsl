@@ -144,10 +144,9 @@ const SHARPEN: f32 = 0.9;
 // The lowest scale (`MIN_WORLD_SCALE` in lib.rs).
 const MIN_SCALE: f32 = 0.5;
 
-// The world drawn at `scale` of the screen's resolution, at `uv`: the filtered
-// texel, sharpened against its four neighbours to give back the edges the
-// filtering softens, and held inside their range so no edge rings (after
-// AMD's contrast-adaptive sharpening).
+// The picture at `uv`: the filtered texel, sharpened against its four
+// neighbours to give back the edges the filtering softens, and held inside
+// their range so no edge rings (after AMD's contrast-adaptive sharpening).
 fn sharpened(uv: vec2<f32>, amount: f32) -> vec3<f32> {
     let t = 1.0 / vec2<f32>(textureDimensions(src));
     let c = textureSampleLevel(src, src_sampler, uv, 0.0).rgb;
@@ -160,8 +159,12 @@ fn sharpened(uv: vec2<f32>, amount: f32) -> vec3<f32> {
     return clamp(c + (c - (n + s + w + e) * 0.25) * amount, lo, hi);
 }
 
+// The world drawn at `scale` of the screen's resolution, sharpened at least as
+// much as the full-size picture is (so stepping the scale down never softens
+// it).
 fn upscaled(uv: vec2<f32>, scale: f32) -> vec3<f32> {
-    return sharpened(uv, SHARPEN * clamp((1.0 - scale) / (1.0 - MIN_SCALE), 0.0, 1.0));
+    let amount = SHARPEN * clamp((1.0 - scale) / (1.0 - MIN_SCALE), 0.0, 1.0);
+    return sharpened(uv, max(amount, grade.film.w));
 }
 
 @fragment

@@ -931,26 +931,33 @@ fn grit_size(on: Grit, xz: vec2<f32>, px: f32, cell: f32, share: f32, lo: f32, h
     }
     let g = xz / cell + seed;
     let c = floor(g);
-    let present = step(1.0 - share, hash2(c + vec2<f32>(3.1, 8.7))) * fade;
+    // Most cells hold nothing: they cost the one hash.
+    if hash2(c + vec2<f32>(3.1, 8.7)) < 1.0 - share {
+        return r;
+    }
     // The pebble sits off the middle of its cell, inside it.
     let off = (vec2<f32>(hash2(c + vec2<f32>(7.7, 1.3)), hash2(c + vec2<f32>(1.9, 5.5))) - 0.5) * 0.3;
     let radius = 0.14 + 0.12 * hash2(c + vec2<f32>(9.9, 2.2));
     let d = (fract(g) - 0.5 - off) / radius;
     let dd = dot(d, d);
-    // The pebble's edge is soft over about a pixel's width.
-    let cover = (1.0 - smoothstep(0.65, 1.0, dd)) * present;
+    // The pebble's edge is soft over about a pixel (a pixel is `px` tiles, a
+    // radius `cell * radius` of them, and dd is the square of the distance in
+    // radii), so a pebble near its fade-out does not shimmer.
+    let soft = clamp(2.0 * px / (cell * radius), 0.15, 1.0);
+    let present = fade;
+    let cover = (1.0 - smoothstep(1.0 - soft, 1.0, dd)) * present;
     // Grey, tan or dark stone, lit like the ground it lies on.
     let stone = mix(vec3<f32>(0.07, 0.066, 0.06), vec3<f32>(0.17, 0.14, 0.105), hash2(c + vec2<f32>(4.4, 6.1)))
         * (0.6 + 0.8 * hash2(c + vec2<f32>(2.7, 3.9)));
     // A dark ring where it settles in, and the dome's own slope.
     let ring = smoothstep(0.8, 1.05, dd) * (1.0 - smoothstep(1.05, 1.6, dd)) * present;
     r.albedo = mix(on.albedo * (1.0 - 0.4 * ring), stone, cover * 0.85);
-    r.tilt = on.tilt - d * (0.55 * cover);
+    r.tilt = on.tilt + d * (0.55 * cover);
     return r;
 }
 
-// All three sizes on `albedo`, for bare ground (`soil` 1) or turf (`soil`
-// 0, which has few pebbles and no grit).
+// All three sizes on `albedo`, for bare ground (`soil` 1); turf has a fifth
+// of the pebbles and little grain (the caller passes `soil` 0.15 on grass).
 fn close_grit(albedo: vec3<f32>, xz: vec2<f32>, px: f32, soil: f32) -> Grit {
     var r = Grit(albedo, vec2<f32>(0.0));
     // Grain in the dirt itself, a few pixels across.
@@ -958,8 +965,8 @@ fn close_grit(albedo: vec3<f32>, xz: vec2<f32>, px: f32, soil: f32) -> Grit {
     if grain > 0.0 {
         r.albedo = r.albedo * (1.0 + (nz(xz * 53.0) - 0.5) * 0.45 * grain * soil);
     }
-    // Crumbs and clods: the surface itself bumpy at a hand's width, lit
-    // from the side by a low sun.
+    // Crumbs and clods: the surface itself bumpy at a hand's width (the
+    // light does the rest).
     let crumb = (1.0 - smoothstep(0.006, 0.014, px)) * soil;
     if crumb > 0.0 {
         let q = xz * 8.0;
@@ -969,12 +976,15 @@ fn close_grit(albedo: vec3<f32>, xz: vec2<f32>, px: f32, soil: f32) -> Grit {
     }
     r = grit_size(r, xz, px, 0.07, 0.45 * soil, 0.003, 0.0075, 3.0);
     r = grit_size(r, xz, px, 0.2, 0.3 * (0.3 + 0.7 * soil), 0.006, 0.014, 17.0);
-    r = grit_size(r, xz, px, 0.4, 0.12 * (0.3 + 0.7 * soil), 0.012, 0.03, 29.0);
+    r = grit_size(r, xz, px, 0.4, 0.12 * (0.3 + 0.7 * soil), 0.012, GRIT_FAR, 29.0);
     return r;
 }
 
 // The widest pixel (tiles) any of the grit's sizes still shows at.
 const GRIT_FAR: f32 = 0.03;
+// Grit is for low views, the ride and first person: not past this height of
+// the eye above the ground (tiles), so the strategy camera runs none of it.
+const GRIT_EYE_HEIGHT: f32 = 6.0;
 
 // ---------------------------------------------------------------- faction lands
 //
@@ -1316,6 +1326,9 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> GroundMa
     }
     let h = h0 / g.map.y;
     let slope = 1.0 - n.y;
+    // How many tiles of ground a pixel covers.
+    let pixel = max(length(dpx.xz), length(dpy.xz));
+    var grit_tilt = vec2<f32>(0.0);
 
     // Painted palette: Grub-soaked soil low, grass mid, bone-white ridges high.
     // Albedos are authored in sRGB and converted to linear for lighting.
@@ -1404,12 +1417,13 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> GroundMa
         // map's plane being the ground's).
         // Steeper ground takes less of it, so it cannot turn the normal over.
         nd = normalize(vec3<f32>(n.x + detail.tilt.x * n.y, n.y, n.z + detail.tilt.y * n.y));
-        // Pebbles and grit near the eye (nothing is worked out from far off).
-        let pixel = max(length(dpx.xz), length(dpy.xz));
-        if pixel < GRIT_FAR {
+        // Pebbles and grit near the eye (nothing is worked out from far off,
+        // or from a high camera). Their bumps are put on the normal after
+        // the faction lands, which cover them.
+        if pixel < GRIT_FAR && g.camera_pos.y - world.y < GRIT_EYE_HEIGHT {
             let bit = close_grit(albedo, xz, pixel, 1.0 - grassy * 0.85);
             albedo = bit.albedo;
-            nd = normalize(nd + vec3<f32>(bit.tilt.x, 0.0, bit.tilt.y) * n.y);
+            grit_tilt = bit.tilt * n.y;
         }
 
         // The habitat's ground over it: bog pools, flowers, gravel and the
@@ -1418,7 +1432,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> GroundMa
         if has_look {
             let pattern = look & 15u;
             if pattern > 0u {
-                let hg = habitat_ground(pattern, xz, max(length(dpx.xz), length(dpy.xz)));
+                let hg = habitat_ground(pattern, xz, pixel);
                 albedo = mix(albedo, hg.albedo, hg.k);
                 wet = hg.wet;
             }
@@ -1439,7 +1453,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> GroundMa
         // reads as a place a charge bogs down.
         let soaked = smoothstep(0.2, 0.55, scar.a + ragged) * smoothstep(0.0, 0.1, scar.a) * keep;
         if soaked > 0.0 {
-            let mud = habitat_ground(GROUND_MUD, xz, max(length(dpx.xz), length(dpy.xz)));
+            let mud = habitat_ground(GROUND_MUD, xz, pixel);
             albedo = mix(albedo, mud.albedo, soaked * mud.k);
             wet = max(wet, soaked * mud.wet);
         }
@@ -1474,7 +1488,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> GroundMa
     // is bare for certain.
     if land.r > 0.05 && rock < 1.0 {
         let keep = 1.0 - rock;
-        let l = faction_land(xz, land.r, land.b * 255.0 / 4.0, max(length(dpx.xz), length(dpy.xz)));
+        let l = faction_land(xz, land.r, land.b * 255.0 / 4.0, pixel);
         let k = l.cover * keep;
         land_k = k;
         albedo = mix(albedo, l.albedo, k);
@@ -1485,6 +1499,8 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> GroundMa
         landed = k > 0.0;
         land_moves = l.moves && k > 0.0;
     }
+    // The grit's bumps, over the ground and under what a land has covered.
+    nd = normalize(nd + vec3<f32>(grit_tilt.x, 0.0, grit_tilt.y) * (1.0 - land_k));
     // Rain that has fallen: the earth darkens and shines, and puddles
     // collect in the hollows of flat ground, mirroring the sky. Rock sheds it.
     let soaked = g.misc.w * (1.0 - rock);
