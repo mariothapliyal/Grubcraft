@@ -195,7 +195,7 @@ Nothing here ships without the gate shape approved by Mario **before PR B starts
 
 - **Method.** Extend `stress/heroes.rs`, which measures only hit points taken and kill time for a Daimyo in four fights. The new `possessed` scenario adds a faction-generic hero helper (the current `fresh_daimyo` is Clans against Brood only) and measures, per fight, **damage dealt** (enemy hit points lost, men killed) and the **outcome** (hero dead, survived, or the foes broke), at least **16 seeds per hero per script**, gating on **medians**, with survived fights counted at the 120 s cap. Four fights are below the noise of a plus or minus 25% threshold.
 - **Scripts:** autopilot (no commands); possessed-idle (face-only steers, mouse moving, no keys: must be within 10% of autopilot, since the first `Steer` of a looker never fires); perfect play (face the nearest, light swing on cooldown, heavy when a regiment is bloodied, guard against the front, walk out with the break-out cost at 40% hit points); poor play (walk into the middle, never guard); and the **exploit** script (strike, disengage, strike).
-- **Targets:** perfect play deals at most **125%** of autopilot damage and survives at most **150%** as long; poor play survives at least **75%** as long; the exploit script must not beat perfect play. The arithmetic behind 125% is 6.3 (light 0.8 s interval, heavy 1.4 s); stamina and the guard numbers are derived from the target before the prototype, then adjusted only toward the target.
+- **Targets (revised by Mario 2026-11-29: first person should be a significant advantage, since it takes more skill and attention, so there is NO ceiling on perfect play):** possessed-idle within 10% of autopilot; poor play survives at least 75% as long as autopilot; perfect play beats autopilot clearly (the numbers are reported, not capped); the exploit script (strike, disengage, strike) must not make a hero unkillable or deal damage with no risk at all (a sanity bound on the exploit, agreed with Mario before merge). The arithmetic behind the light and heavy blows is 6.3 (light 0.8 s interval, heavy 1.4 s); stamina and the guard numbers are tuned toward a clear but not absurd edge.
 - Full AI-versus-AI games do not change, because computer players never send these commands (a test asserts it).
 
 ## 7. The army while you are the hero
@@ -280,6 +280,8 @@ The plan takes the recommended option unless he says otherwise. Because PR B cha
 - The hero's own body is simply not drawn from its eye; the uniform head mask, the eye-track bake and the pinned LOD0 move to PR B/C, where an arm and body are drawn.
 - Settings: one row, Hero view (F6): Off, or on with a mouse look speed; Field of view (`eye_fov`) and Mouse up looks down (`look_invert_y`) exist as settings fields but have no row yet (the settings screen is full at small window sizes).
 - Dev knob `GC_TAKE_ANY_HERO=1`: F6 takes the first hero of either side when nothing is selected, so a replay can be watched from a hero's eye.
+
+- Mario 2026-11-29: the wheel scrolls from first person out into third person (built in PR A2: `FollowCamera` orbit 0 to 14 tiles, hero drawn when pulled back). The camera does not yet collide with scenery, so a long pull-back can end inside rocks.
 
 ## Review log
 

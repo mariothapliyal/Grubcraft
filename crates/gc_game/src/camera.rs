@@ -396,6 +396,10 @@ struct InPerson {
     height: f32,
     /// Vertical field of view, radians.
     fov_y: f32,
+    /// How far the eye hangs back from the head along the view, in tiles
+    /// (the wheel pulls it out into third person), eased towards `orbit_goal`.
+    orbit: f32,
+    orbit_goal: f32,
 }
 
 /// First person looks no further up or down than this, short of straight.
@@ -405,6 +409,14 @@ pub const EYE_FOV_RANGE: (f32, f32) = (55.0, 100.0);
 /// First person's near plane: the hero's own head is hidden, so the eye can
 /// sit close to things.
 const EYE_NEAR: f32 = 0.12;
+/// Furthest the wheel pulls the hero's view back, in tiles.
+pub const ORBIT_MAX: f32 = 14.0;
+/// One wheel notch pulls the view this far, in tiles.
+const ORBIT_STEP: f32 = 0.9;
+/// Under this the view is at the eye; over it the hero is seen from behind.
+const ORBIT_THIRD: f32 = 0.45;
+/// How fast the view eases to where the wheel put it, per second.
+const ORBIT_RATE: f32 = 9.0;
 
 impl FollowCamera {
     /// Start exactly on the target (no swoop in from somewhere else).
@@ -438,6 +450,8 @@ impl FollowCamera {
             pitch: 0.0,
             height,
             fov_y: fov_deg.clamp(EYE_FOV_RANGE.0, EYE_FOV_RANGE.1).to_radians(),
+            orbit: 0.0,
+            orbit_goal: 0.0,
         });
         cam
     }
@@ -445,6 +459,21 @@ impl FollowCamera {
     /// Whether the view is at a hero's eye.
     pub fn is_in_person(&self) -> bool {
         matches!(self.view, ViewKind::InPerson(_))
+    }
+
+    /// The wheel: positive `notches` pull the view back out of the hero's
+    /// head into third person, negative ones bring it back in (and the last
+    /// of the way snaps to the eye). Does nothing behind a block.
+    pub fn pull_back(&mut self, notches: f32) {
+        if let ViewKind::InPerson(p) = &mut self.view {
+            let goal = (p.orbit_goal + notches * ORBIT_STEP).clamp(0.0, ORBIT_MAX);
+            p.orbit_goal = if goal < ORBIT_THIRD { 0.0 } else { goal };
+        }
+    }
+
+    /// Whether the hero is being seen from behind rather than from its eye.
+    pub fn is_third_person(&self) -> bool {
+        matches!(self.view, ViewKind::InPerson(p) if p.orbit > ORBIT_THIRD)
     }
 
     /// Turn the view by the mouse: `yaw` radians round the map (positive
@@ -465,15 +494,28 @@ impl FollowCamera {
             // The eye is the man's own: exactly where he is drawn, looking
             // where the mouse says.
             self.anchor = target.centre;
+            if let ViewKind::InPerson(p) = &mut self.view {
+                p.orbit += (p.orbit_goal - p.orbit) * ease(ORBIT_RATE);
+                if (p.orbit - p.orbit_goal).abs() < 0.01 {
+                    p.orbit = p.orbit_goal;
+                }
+            }
         } else {
             self.anchor += (target.centre - self.anchor) * ease(RIDE_MOVE_RATE);
             let want = heading_of(target.facing);
             self.heading += wrap_angle(want - self.heading) * ease(RIDE_TURN_RATE);
             self.back += (back_for(target) - self.back) * ease(RIDE_MOVE_RATE);
         }
-        let g = ground_at(self.eye_xz());
+        // The head stands on the ground under the man; the floor is the ground
+        // under the eye (the two differ once the wheel has pulled the view back).
+        let head = if self.is_in_person() {
+            self.anchor
+        } else {
+            self.eye_xz()
+        };
+        let g = ground_at(head);
         self.ground += (g - self.ground) * ease(RIDE_GROUND_RATE);
-        self.floor = g + RIDE_MIN_CLEARANCE;
+        self.floor = ground_at(self.eye_xz()) + RIDE_MIN_CLEARANCE;
     }
 
     /// The smoothed point the view is built around (for coming back out).
@@ -487,7 +529,15 @@ impl FollowCamera {
     }
 
     fn eye_xz(&self) -> Vec2 {
-        self.anchor - self.forward_xz() * self.back
+        self.anchor - self.forward_xz() * (self.back + self.orbit_out() * self.pitch().cos())
+    }
+
+    /// How far the eye hangs back from the head (zero except in person).
+    fn orbit_out(&self) -> f32 {
+        match self.view {
+            ViewKind::InPerson(p) => p.orbit,
+            ViewKind::Behind => 0.0,
+        }
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -496,7 +546,8 @@ impl FollowCamera {
             ViewKind::Behind => RIDE_EYE_HEIGHT,
             ViewKind::InPerson(p) => p.height,
         };
-        Vec3::new(xz.x, (self.ground + height).max(self.floor), xz.y)
+        let y = self.ground + height - self.orbit_out() * self.pitch().sin();
+        Vec3::new(xz.x, y.max(self.floor), xz.y)
     }
 
     /// How high the ground is under the eye (smoothed), for working out
@@ -759,6 +810,27 @@ mod tests {
         cam.update(1.0, t, flat);
         let f = cam.forward();
         assert!(f.x.abs() < 1e-4 && (f.z - 1.0).abs() < 1e-4, "{f}");
+    }
+
+    #[test]
+    fn the_wheel_pulls_a_hero_view_back_into_third_person_and_in_again() {
+        let t = target(Vec2::new(50.0, 50.0), Vec2::X);
+        let mut cam = FollowCamera::in_person(t, 1.4, 75.0, flat);
+        let head = cam.eye();
+        assert!(!cam.is_third_person());
+        cam.pull_back(5.0);
+        for _ in 0..200 {
+            cam.update(0.05, t, flat);
+        }
+        assert!(cam.is_third_person());
+        let out = cam.eye();
+        assert!(out.x < head.x - 3.0, "the eye hangs behind the hero");
+        cam.pull_back(-20.0);
+        for _ in 0..200 {
+            cam.update(0.05, t, flat);
+        }
+        assert!(!cam.is_third_person(), "scrolled all the way in is the eye");
+        assert!((cam.eye() - head).length() < 0.01);
     }
 
     #[test]

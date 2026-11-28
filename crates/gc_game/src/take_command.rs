@@ -126,6 +126,14 @@ impl Running {
         }
     }
 
+    /// The wheel while in first person: out pulls the view back into third
+    /// person behind the hero, in returns to its eye.
+    pub fn person_pull_back(&mut self, notches: f32) {
+        if let Some(ride) = &mut self.ride {
+            ride.camera.pull_back(notches);
+        }
+    }
+
     /// A key while in first person. True when it was handled (or swallowed),
     /// so it goes no further. While the mouse is free (Tab) every key but
     /// F6 and Tab is the ordinary game's, so the hero can be given orders.
@@ -226,7 +234,8 @@ impl Running {
             let mut over = Vec::new();
             gc_ui::hero::draw(&mut self.hud.draw, screen.1, &panel, &mut over);
         }
-        let text = "1 and 2: abilities (click to aim)    Tab: orders    F6: leave";
+        let text =
+            "1 and 2: abilities (click to aim)    Wheel: third person    Tab: orders    F6: leave";
         let w = gc_ui::draw::text_width(text, 1);
         let h = gc_ui::draw::text_height(1);
         let pad = 8;
