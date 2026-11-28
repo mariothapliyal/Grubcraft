@@ -103,8 +103,11 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::PlantStakes { .. } => "PlantStakes",
         Command::Burn { .. } => "Burn",
         Command::Concede => "Concede",
+        Command::Steer { .. } => "Steer",
+        Command::Strike { .. } => "Strike",
+        Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 50] = [
+    const KINDS: [&str; 53] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -155,6 +158,9 @@ fn the_goldens_cover_every_kind_of_command() {
         "Recruit",
         "SpawnHero",
         "Execute",
+        "Steer",
+        "Strike",
+        "Guard",
     ];
     let seen: BTreeSet<&str> = goldens()
         .iter()

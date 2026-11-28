@@ -9,6 +9,7 @@
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::abilities::CastTarget;
 use gc_sim::orders::Step;
+use gc_sim::steering::{Gait, Power};
 use gc_sim::structures::{
     Armour, Breaker, Quirk, Role, TowerAttack, TowerShot, Trap, VEINS, WallTwist,
 };
@@ -702,6 +703,44 @@ impl Writer {
                 self.u8(ability);
                 self.cast_target(target);
             }
+            // First person (docs/46).
+            Command::Steer {
+                regiment,
+                move_heading,
+                face,
+                gait,
+                seq,
+            } => {
+                self.u8(60);
+                self.handle(regiment);
+                self.var(u64::from(move_heading.0));
+                self.var(u64::from(face.0));
+                self.u8(match gait {
+                    Gait::Stop => 0,
+                    Gait::Walk => 1,
+                    Gait::Sprint => 2,
+                    Gait::Dodge => 3,
+                });
+                self.u8(seq);
+            }
+            Command::Strike {
+                regiment,
+                aim,
+                power,
+            } => {
+                self.u8(61);
+                self.handle(regiment);
+                self.var(u64::from(aim.0));
+                self.u8(match power {
+                    Power::Light => 0,
+                    Power::Heavy => 1,
+                });
+            }
+            Command::Guard { regiment, up } => {
+                self.u8(62);
+                self.handle(regiment);
+                self.u8(u8::from(up));
+            }
             Command::UsePower { power, target } => {
                 self.u8(22);
                 self.u8(power);
@@ -1343,6 +1382,36 @@ impl<'a> Reader<'a> {
                 ability: self.u8()?,
                 target: self.cast_target()?,
             },
+            60 => Command::Steer {
+                regiment: self.handle()?,
+                move_heading: Angle(self.var_as()?),
+                face: Angle(self.var_as()?),
+                gait: match self.u8()? {
+                    0 => Gait::Stop,
+                    1 => Gait::Walk,
+                    2 => Gait::Sprint,
+                    3 => Gait::Dodge,
+                    _ => return None,
+                },
+                seq: self.u8()?,
+            },
+            61 => Command::Strike {
+                regiment: self.handle()?,
+                aim: Angle(self.var_as()?),
+                power: match self.u8()? {
+                    0 => Power::Light,
+                    1 => Power::Heavy,
+                    _ => return None,
+                },
+            },
+            62 => Command::Guard {
+                regiment: self.handle()?,
+                up: match self.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                },
+            },
             22 => Command::UsePower {
                 power: self.u8()?,
                 target: match self.u8()? {
@@ -1460,6 +1529,52 @@ mod tests {
             },
             Command::Ransom { from: 2, unit: 5 },
             Command::Recruit { from: 1, unit: 6 },
+            Command::Steer {
+                regiment: h,
+                move_heading: Angle(65535),
+                face: Angle(300),
+                gait: Gait::Sprint,
+                seq: 250,
+            },
+            Command::Steer {
+                regiment: h,
+                move_heading: Angle(0),
+                face: Angle(0x8000),
+                gait: Gait::Dodge,
+                seq: 0,
+            },
+            Command::Steer {
+                regiment: h,
+                move_heading: Angle(1),
+                face: Angle(2),
+                gait: Gait::Stop,
+                seq: 1,
+            },
+            Command::Steer {
+                regiment: h,
+                move_heading: Angle(3),
+                face: Angle(4),
+                gait: Gait::Walk,
+                seq: 2,
+            },
+            Command::Strike {
+                regiment: h,
+                aim: Angle(0xBEEF),
+                power: Power::Light,
+            },
+            Command::Strike {
+                regiment: h,
+                aim: Angle(7),
+                power: Power::Heavy,
+            },
+            Command::Guard {
+                regiment: h,
+                up: true,
+            },
+            Command::Guard {
+                regiment: h,
+                up: false,
+            },
             Command::SpawnHero {
                 unit: 9,
                 position: FxVec2::from_ints(12, -3),

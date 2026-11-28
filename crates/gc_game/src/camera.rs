@@ -523,6 +523,12 @@ impl FollowCamera {
         self.anchor
     }
 
+    /// The way the camera looks round the map, in radians from +x towards
+    /// +y (the sim's angle).
+    pub fn yaw(&self) -> f32 {
+        self.heading
+    }
+
     /// Unit vector of the way the camera looks, in the map plane.
     pub fn forward_xz(&self) -> Vec2 {
         Vec2::from_angle(self.heading)

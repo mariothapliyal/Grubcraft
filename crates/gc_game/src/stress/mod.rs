@@ -46,6 +46,7 @@ mod make_way;
 mod mountain;
 mod new_orders;
 mod orders;
+mod possessed;
 mod prisoners;
 mod rally;
 mod reinforce;
@@ -107,6 +108,7 @@ const SCENARIOS: &[Scenario] = &[
     evolve_tithe::SCENARIO,
     charges::SCENARIO,
     heroes::SCENARIO,
+    possessed::SCENARIO,
     abilities::SCENARIO,
     dropped::SCENARIO,
     high_water::SCENARIO,

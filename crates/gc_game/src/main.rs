@@ -186,6 +186,8 @@ mod ground_look;
 mod headless;
 mod land;
 mod lights;
+mod steer_input;
+mod steer_predict;
 #[cfg(test)]
 mod stress;
 mod take_command;
@@ -207,6 +209,8 @@ mod match_kit;
 mod models;
 mod moves;
 mod online;
+#[cfg(test)]
+mod possessed_golden;
 #[cfg(test)]
 mod prisoners_golden;
 mod profile;
@@ -1027,6 +1031,19 @@ struct Running {
     look_grabbed: bool,
     /// First person with Tab's free mouse and order bar.
     person_free: bool,
+    /// What the keys and buttons of first person have asked for.
+    steer_in: steer_input::SteerInput,
+    /// Where the first-person eye is while the sim catches up (visual only).
+    predict: steer_predict::Predictor,
+    /// Wall clock for how long a blow is held.
+    person_clock: Instant,
+    /// Left, right and middle: whether first person took the press.
+    person_down: [bool; 3],
+    /// The sim time the eye was last worked out at.
+    person_t: Option<f32>,
+    /// Where the eye is ahead of the drawn hero (the body goes there when
+    /// the view is pulled back).
+    person_lead: Vec2,
     heightmap: Arc<Map>,
     /// Which lobby map `heightmap` is; `None` for one opened with `--map`.
     map_key: Option<MapKey>,
@@ -2147,6 +2164,12 @@ impl App {
             ride: None,
             look_grabbed: false,
             person_free: false,
+            steer_in: steer_input::SteerInput::new(),
+            predict: steer_predict::Predictor::new(),
+            person_clock: Instant::now(),
+            person_down: [false; 3],
+            person_t: None,
+            person_lead: Vec2::ZERO,
             heightmap,
             map_key: opts.map.is_none().then_some(first_key),
             world,
@@ -3082,7 +3105,8 @@ impl Running {
     fn mouse_button(&mut self, state: ElementState, button: MouseButton) {
         // With the mouse grabbed for looking, a click only finishes an armed
         // cast, aimed with the crosshair.
-        if self.look_grabbed && !(button == MouseButton::Left && self.hud.armed.is_some()) {
+        if self.person_owns_button(state, button) {
+            self.person_button(state, button);
             return;
         }
         match (button, state) {
@@ -4328,6 +4352,9 @@ impl Running {
         let Some(ride) = self.ride.take() else {
             return;
         };
+        // No key or button of first person may stay down behind it.
+        self.steer_in.release_all();
+        self.person_lead = Vec2::ZERO;
         let focus = self
             .world
             .regiments
@@ -4359,12 +4386,19 @@ impl Running {
         let Some(handle) = self.ride.as_ref().map(|ride| ride.regiment) else {
             return;
         };
-        let target = self
+        let mut target = self
             .world
             .regiments
             .get(handle)
             .filter(|r| r.morale != MoraleState::Shattered)
-            .map(|r| self.ride_target(&r));
+            .map(|r| (self.ride_target(&r), r));
+        // A hero's eye is where the keys have taken it, ahead of the sim.
+        if self.in_person()
+            && let Some((t, r)) = &mut target
+        {
+            t.centre = self.predicted_eye(r, t.centre);
+        }
+        let target = target.map(|(t, _)| t);
         let heightmap = &self.heightmap;
         match (target, &mut self.ride) {
             (Some(target), Some(ride)) => {
@@ -5069,6 +5103,7 @@ impl Running {
             tagged_alloc::scope(Tag::Ai, || self.minds.tick(&self.world, &mut self.pending));
             self.stats.ai_time += t_ai.elapsed();
             self.columns_heed_orders();
+            self.person_tick(tick);
             self.pending.append(&mut self.human_orders);
             self.step();
         }
@@ -5205,6 +5240,9 @@ impl Running {
                 .as_ref()
                 .is_some_and(|r| r.camera.is_third_person())
         });
+        let pulled_back = self
+            .embodied()
+            .filter(|_| (self.ride.as_ref()).is_some_and(|r| r.camera.is_third_person()));
         let haste_glow = self.haste_glow();
         // Soldiers stand only where a regiment of theirs could walk (an
         // open gate is ground to them; a shut one is wall), and in plain
@@ -5252,6 +5290,13 @@ impl Running {
             self.aftermath
                 .tend(r.handle, r.engaged, self.world.is_worker(r.handle), fx_dt);
             let (pos, facing) = drawn_pose(&self.prev_positions, self.alpha, &r);
+            // The hero the view is pulled back from is drawn where the eye
+            // is, ahead of the sim by what the keys have asked.
+            let pos = if pulled_back == Some(r.handle) {
+                pos + self.person_lead
+            } else {
+                pos
+            };
             let [cr, cg, cb] = color_of(&self.parties, r.owner);
             let selected =
                 self.selected.regiments().contains(&r.handle) || self.boxed.contains(&r.handle);
@@ -6479,6 +6524,7 @@ impl Running {
     /// the commands in `pending`.
     fn step(&mut self) {
         gc_platform::diag::set_tick(u64::from(self.world.tick_count()));
+        self.person_ack();
         for r in self.world.regiments.iter() {
             self.prev_positions[r.handle.index as usize] =
                 Some((r.handle, from_fx_vec(r.position), angle_vec(r.facing)));
@@ -6673,6 +6719,12 @@ impl Running {
             return 0;
         }
         let host = o.host;
+        // First person's steers go out on the wall clock's ticks (a turn
+        // comes every tick, but not every frame), never during a hold.
+        if self.person_may_send() {
+            let tick = (self.person_clock.elapsed().as_millis() / TICK.as_millis()) as u32;
+            self.person_tick(tick);
+        }
         let lan = self.menu.net();
         lan.submit(self.human_orders.drain(..));
         let mut turns = 0;
@@ -6732,6 +6784,38 @@ impl Running {
         let sides = conquest_ai::sides(start);
         // The new minds' small choices, different for each match and moment.
         let roll = self.seed ^ (self.matches << 8) ^ (u64::from(self.world.tick_count()) << 32);
+        // A player's hero that was being steered by hand is let go as the
+        // player drops: its guard down and a Stop (the steer expires on its
+        // own after two seconds, which would leave it idle until then).
+        for &p in away.iter().filter(|p| !o.cover.covering().contains(p)) {
+            for hero in self.world.heroes() {
+                let Some(h) = hero.regiment else { continue };
+                let owned = (self.world.regiments.get(h)).is_some_and(|r| r.owner == p);
+                let tick = self.world.tick_count();
+                let Some(rec) = (self.world.steering_of(h))
+                    .filter(|rec| owned && (rec.live(tick) || rec.guard))
+                else {
+                    continue;
+                };
+                self.pending.push(PlayerCommand {
+                    player: p,
+                    command: gc_sim::Command::Guard {
+                        regiment: h,
+                        up: false,
+                    },
+                });
+                self.pending.push(PlayerCommand {
+                    player: p,
+                    command: gc_sim::Command::Steer {
+                        regiment: h,
+                        move_heading: rec.move_heading,
+                        face: rec.face,
+                        gait: gc_sim::steering::Gait::Stop,
+                        seq: rec.seq.wrapping_add(1),
+                    },
+                });
+            }
+        }
         let (data, table, map) = (&self.data, &self.buildings, &self.heightmap);
         let changes = tagged_alloc::scope(Tag::Ai, || {
             o.cover.follow(

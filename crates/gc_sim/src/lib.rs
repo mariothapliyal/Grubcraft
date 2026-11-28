@@ -67,6 +67,9 @@ pub mod scenario;
 pub mod sky;
 pub mod stances;
 mod state;
+#[cfg(test)]
+mod steer_tests;
+pub mod steering;
 pub mod structures;
 pub mod terrain;
 #[cfg(test)]
@@ -940,6 +943,30 @@ pub enum Command {
     /// Refused unless the issuer holds some and has the supply and the
     /// price.
     Recruit { from: PlayerId, unit: UnitId },
+    /// First person (docs/46, stage B): steer hero `regiment` by hand. Its
+    /// legs go along `move_heading` at `gait`'s pace while its body turns
+    /// to `face`; a steer lapses to a stop after a short while unless it is
+    /// sent again. `seq` is the client's sequence number (wraps), kept for
+    /// its prediction. Refused unless `regiment` is a hero the issuer
+    /// commands (see [`steering`]).
+    Steer {
+        regiment: RegimentHandle,
+        move_heading: Angle,
+        face: Angle,
+        gait: steering::Gait,
+        seq: u8,
+    },
+    /// First person: steered hero `regiment` swings at `aim` (a light or a
+    /// heavy blow, see [`steering`]). Refused unless it is steered, in
+    /// contact with a foe and not breaking out.
+    Strike {
+        regiment: RegimentHandle,
+        aim: Angle,
+        power: steering::Power,
+    },
+    /// First person: steered hero `regiment` raises (`up`) or lowers its
+    /// guard (see [`steering`]).
+    Guard { regiment: RegimentHandle, up: bool },
     /// Conquest: the issuer puts to death every prisoner they hold at
     /// their building `stockade`. Their owners can never ransom them, and
     /// from then on those owners' regiments never give themselves up to
@@ -1116,6 +1143,22 @@ impl Command {
         }
     }
 
+    /// The regiment an ordinary order from its player sends elsewhere or
+    /// changes the stance of: a hero steered by hand is let go by it
+    /// ([`World::release_steering`]), as another order calls off a cast.
+    /// Not `Cast`, `Steer`, `Strike` or `Guard`, which are the hero's own.
+    pub fn releases_steering(&self) -> Option<RegimentHandle> {
+        match *self {
+            Command::Then { regiment, .. }
+            | Command::FallBack { regiment }
+            | Command::Brace { regiment, .. }
+            | Command::Hold { regiment, .. }
+            | Command::Skirmish { regiment, .. }
+            | Command::Run { regiment } => Some(regiment),
+            _ => self.redirects(),
+        }
+    }
+
     pub fn is_player_order(&self) -> bool {
         match self {
             Command::MoveTo { .. }
@@ -1148,6 +1191,9 @@ impl Command {
             | Command::Evolve { .. }
             | Command::Ransom { .. }
             | Command::Recruit { .. }
+            | Command::Steer { .. }
+            | Command::Strike { .. }
+            | Command::Guard { .. }
             | Command::Execute { .. }
             | Command::FocusTower { .. }
             | Command::SetGate { .. }
@@ -1240,6 +1286,8 @@ pub struct World {
     roster: Vec<ConquestUnit>,
     /// Every player's heroes (see [`heroes`]).
     heroes: heroes::Heroes,
+    /// The heroes a player has taken command of (see [`steering`]).
+    steering: steering::Steering,
     pub regiments: Regiments,
 }
 
@@ -1292,6 +1340,7 @@ impl World {
             prisoners: prisoners::Prisoners::with_capacity(setup.capacities.regiments as usize),
             roster: Vec::new(),
             heroes: heroes::Heroes::new(),
+            steering: steering::Steering::new(),
             regiments: Regiments::with_capacity(setup.capacities.regiments),
         }
         .with_air()
@@ -2134,6 +2183,7 @@ impl World {
                 c.stop_work(i);
             }
         });
+        self.steering.prune(&self.regiments);
         for pc in commands {
             if self.apply(pc) {
                 if let Some(h) = pc.command.sets_to_work() {
@@ -2142,6 +2192,11 @@ impl World {
                 // A hero given another order forgets the cast it walked to.
                 if let Some(h) = pc.command.redirects() {
                     self.call_off_cast(h);
+                }
+                // ... and one steered by hand is let go of by any ordinary
+                // order, which would otherwise be erased for two seconds.
+                if let Some(h) = pc.command.releases_steering() {
+                    self.release_steering(h);
                 }
                 stats.commands_applied += 1;
             } else {
@@ -2190,8 +2245,11 @@ impl World {
             &self.nav,
             &self.brigades,
             self.conquest.as_ref(),
+            &self.steering,
             self.tick,
         );
+        // What each steered hero does this tick, now its fight is found.
+        self.steering.drive_all(&self.regiments, self.tick);
         self.combat.push_lines(
             &mut self.regiments,
             &self.stances,
@@ -2215,6 +2273,8 @@ impl World {
             &self.combat,
             &self.units,
             &self.stances,
+            &self.steering,
+            self.tick,
         );
         self.burn();
         let struck = (self.flood.rivers).strike(&mut self.regiments, &self.units, &self.terrain);
@@ -2232,9 +2292,11 @@ impl World {
             &self.terrain,
             &self.vision,
             &self.nav,
+            &mut self.steering,
             self.tick,
             &mut self.combat_rng,
         );
+        self.steering.prune(&self.regiments);
         self.terrain.settle_rubble();
         // Heroes cast: before the towers and the tick's dead are counted.
         self.abilities();
@@ -2260,6 +2322,8 @@ impl World {
                 &self.stances,
                 self.judge.throne().map_or(0, verdict::Throne::out_mask),
                 self.sky.air(),
+                &self.steering,
+                self.tick,
             );
             if self.tick.is_multiple_of(towns::SURVEY_TICKS) {
                 (conquest.structures).survey_towns(&self.nav, &self.terrain, &mut self.regiments);
@@ -3025,6 +3089,19 @@ impl World {
             }),
             Command::Ransom { from, unit } => self.ransom(pc.player, from, unit),
             Command::Recruit { from, unit } => self.recruit(pc.player, from, unit),
+            Command::Steer {
+                regiment,
+                move_heading,
+                face,
+                gait,
+                seq,
+            } => self.steer(pc.player, regiment, move_heading, face, gait, seq),
+            Command::Strike {
+                regiment,
+                aim,
+                power,
+            } => self.strike(pc.player, regiment, aim, power),
+            Command::Guard { regiment, up } => self.guard(pc.player, regiment, up),
             Command::Execute { stockade } => self.execute(pc.player, stockade),
             Command::FocusTower { structure, target } => {
                 self.focus_tower(pc.player, structure, target)
@@ -4401,6 +4478,7 @@ impl World {
                 if !self.heroes.is_empty() {
                     self.heroes.hash_into(h);
                 }
+                self.steering.hash_into(h);
             }
             // Only in matches that allow champions, so other worlds hash as
             // they did before champions existed.
