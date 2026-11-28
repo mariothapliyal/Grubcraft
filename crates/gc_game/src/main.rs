@@ -195,6 +195,8 @@ mod wall_survey;
 // The Guide's data (docs/08-ui-ux.md#guide).
 mod column;
 mod drawn_tool;
+#[cfg(test)]
+mod field_heroes_golden;
 mod guide_data;
 mod hero_casts;
 #[cfg(test)]
@@ -1310,6 +1312,9 @@ struct UnitTable {
     /// Which types are undead (the Concord's dead); empty for the Field
     /// types, where the Concord's never-routing troops are its dead.
     undead: Vec<bool>,
+    /// Which types are heroes, for a Field Battle army; empty for the
+    /// Field types, which have none.
+    heroes: Vec<gc_ai::army::HeroType>,
 }
 
 impl UnitTable {
@@ -1342,6 +1347,7 @@ impl UnitTable {
             roles: Vec::new(),
             breakers: Vec::new(),
             undead: Vec::new(),
+            heroes: Vec::new(),
         }
     }
 }
@@ -1951,6 +1957,11 @@ impl App {
             .iter()
             .map(roster::field_points)
             .collect();
+        other_units.heroes = game_data
+            .conquest_units
+            .iter()
+            .map(roster::hero_type)
+            .collect();
         let art = models.map(|models| Art {
             clips: models::Clips::new(&models),
             looks: buildings::Looks::new(&buildings::Table::new(&game_data), &models),
@@ -1994,6 +2005,7 @@ impl App {
                 name: name.clone(),
                 faction: u.faction(),
                 points,
+                hero: u.hero(),
             })
             .collect();
         let capacities = Capacities::default();
@@ -2494,6 +2506,14 @@ impl ApplicationHandler for App {
             } if r.laying().is_some() => {
                 let steps = wheel_rows(&mut r.turn_scroll, &delta);
                 r.turn_building(-steps);
+            }
+            // In first person the wheel pulls the view out into third person.
+            WindowEvent::MouseWheel { delta, .. } if r.in_person() => {
+                let notches = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y,
+                    MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / 40.0,
+                };
+                r.person_pull_back(notches);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 match delta {
@@ -5183,7 +5203,13 @@ impl Running {
         let ridden = self.ride.as_ref().map(|ride| ride.regiment);
         // The man whose eye the view is at is not drawn (his head would fill
         // the screen); his body and arm come with the next stage.
-        let embodied = self.embodied();
+        // Pulled back into third person the hero is drawn as ever.
+        let embodied = self.embodied().filter(|_| {
+            !self
+                .ride
+                .as_ref()
+                .is_some_and(|r| r.camera.is_third_person())
+        });
         let haste_glow = self.haste_glow();
         // Soldiers stand only where a regiment of theirs could walk (an
         // open gate is ground to them; a shut one is wall), and in plain
@@ -7342,6 +7368,11 @@ impl Running {
         if let Some(plan) = &plan {
             let done = self.world.conquest(&plan.setup());
             debug_assert!(done, "conquest() on a world that has already begun");
+        } else if roster && !matches!(kind, MatchKind::Replay(_)) {
+            // A Field Battle on the roster table has its heroes, and so
+            // does the sandbox on it (a replay brings its own).
+            let done = self.world.field_roster(&conquest::units_of(&self.data));
+            debug_assert!(done, "field_roster() on a world that has already begun");
         }
         // The sandbox has buildings to try. It is never recorded (only
         // `Battle` below makes a recorder).
@@ -7592,6 +7623,7 @@ impl Running {
                 &self.units.stats,
                 &self.units.factions,
                 &self.units.points,
+                &self.units.heroes,
                 &terrain_view::field_starts(&self.heightmap, setup.players.len()),
                 self.seed ^ self.matches.wrapping_mul(0x9E37_79B9_7F4A_7C15),
                 self.online.as_ref().is_none_or(|o| o.host),
