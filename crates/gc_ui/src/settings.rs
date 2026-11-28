@@ -54,6 +54,10 @@ pub const UI_SCALES: [u16; 6] = [75, 90, 100, 115, 125, 150];
 /// Frame caps; 0 means uncapped.
 pub const FRAME_CAPS: [u16; 4] = [30, 60, 120, 0];
 
+/// Contextual hints show in this many matches, then stop for good
+/// (docs/08-ui-ux.md#onboarding).
+pub const HINT_MATCHES: u8 = 3;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -86,6 +90,9 @@ pub struct Settings {
     pub larger_text: bool,
     pub reduced_shake: bool,
     pub hints: bool,
+    /// How many matches have been started with hints on offer, counted up
+    /// to [`HINT_MATCHES`]: contextual hints show in the first few only.
+    pub hint_matches: u8,
     /// Take command of a hero in first person (docs/46). Off by default
     /// until the whole mode has landed.
     pub take_command: bool,
@@ -125,6 +132,7 @@ impl Default for Settings {
             larger_text: false,
             reduced_shake: false,
             hints: true,
+            hint_matches: 0,
             take_command: false,
             look_speed: 100,
             look_invert_y: false,

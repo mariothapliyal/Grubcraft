@@ -656,7 +656,10 @@ impl Running {
 
     /// `side`'s idle workers. A worker that only builds (the Choir's Tuner)
     /// has nothing to gather, so standing about is not idling.
-    fn idle_workers(&self, side: PlayerId) -> impl Iterator<Item = gc_sim::RegimentHandle> + '_ {
+    pub(crate) fn idle_workers(
+        &self,
+        side: PlayerId,
+    ) -> impl Iterator<Item = gc_sim::RegimentHandle> + '_ {
         (self.world.idle_workers(side)).filter(|&h| !self.world.builds_only(h))
     }
 
@@ -1463,8 +1466,9 @@ impl Running {
             .or_else(|| self.man_hint())
             .or_else(|| self.climb_hint())
         {
-            draw_hint(&mut self.hud.draw, screen, &text);
+            draw_hint(&mut self.hud.draw, screen, &text, 0);
         }
+        self.draw_coach(screen);
         upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,
@@ -2625,14 +2629,15 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
 }
 
 /// A line of help, centred just above the bar.
-fn draw_hint(draw: &mut DrawList, screen: (i32, i32), text: &str) {
+/// `row` 0 is the line just above the bar, 1 the one above that.
+pub(crate) fn draw_hint(draw: &mut DrawList, screen: (i32, i32), text: &str, row: i32) {
     let scale = 1;
     let w = gc_ui::draw::text_width(text, scale);
     let h = gc_ui::draw::text_height(scale);
     let pad = 8;
     let panel = gc_ui::Rect::new(
         (screen.0 - w) / 2 - pad,
-        screen.1 - gc_ui::hud::BAR_HEIGHT - h - 3 * pad,
+        screen.1 - gc_ui::hud::BAR_HEIGHT - h - 3 * pad - row * (h + 3 * pad),
         w + 2 * pad,
         h + pad,
     );

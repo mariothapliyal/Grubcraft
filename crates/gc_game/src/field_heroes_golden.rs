@@ -96,8 +96,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(spawned.len(), 2, "{spawned:?}");
-        assert!(spawned.iter().all(|&(_, l)| l > 1), "{spawned:?}");
+        // The Daimyo at level 5 (600 points), the Usurer at level 1 (900).
+        assert_eq!(spawned, [(0, 5), (1, 1)], "{spawned:?}");
         let mut world = replay.new_world();
         let start: Vec<u32> = {
             world.tick(replay.commands_at(0));

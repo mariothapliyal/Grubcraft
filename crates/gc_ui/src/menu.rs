@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 use gc_data::army;
 
-use crate::draw::{Rect, fit, text_width};
+use crate::draw::{CELL_H, CELL_W, Rect, fit, text_width, wrap};
 use crate::hud::{MinimapTerrain, draw_terrain};
 use crate::lobby::{
     AI_LEVELS, Budget, COLORS, Faction, GameMode, LobbySettings, LocalNetwork, MAX_ARMY,
     MAX_PLAYERS, MapSize, MatchStart, NetEvent, Network, OnDrop, PLAYER_COLORS, Profile,
-    RosterUnit, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting,
+    RosterUnit, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting,
     army_points, field_map_tiles, fresh_map_seed, map_code, maps_for, parse_map_code, thousands,
 };
 use crate::settings::{FRAME_CAPS, GraphicsPreset, LOOK_SPEEDS, Settings, UI_SCALES};
@@ -30,6 +30,10 @@ pub enum Screen {
     /// The saved replays, to watch.
     Replays,
     Settings,
+    /// Learn: the First Harvest tutorial and the faction primers.
+    Learn,
+    /// One faction's primer, from Learn.
+    Primer,
 }
 
 /// A saved replay, as the Replays screen lists it.
@@ -55,6 +59,9 @@ pub enum MenuAction {
     Surrender,
     /// Start (or restart) the solo sandbox.
     StartSandbox,
+    /// Learn's First Harvest: a Conquest match against a Recruit computer
+    /// player, with the tutorial coach on.
+    StartTutorial(MatchStart),
     /// The host pressed Start in a lobby.
     StartMatch(MatchStart),
     /// Settings changed; the game should re-read `Menu::settings`.
@@ -208,6 +215,8 @@ pub struct Menu<N: Network = LocalNetwork> {
     wanted_preview: Option<MapPreviewKey>,
     /// The latest picture the game made.
     preview: Option<MapPreview>,
+    /// The faction whose primer the Primer screen shows.
+    primer_faction: Faction,
 }
 
 /// Vertical flow of equally wide rows.
@@ -270,6 +279,7 @@ impl<N: Network> Menu<N> {
             code_note: None,
             wanted_preview: None,
             preview: None,
+            primer_faction: Faction::EmberClans,
         }
     }
 
@@ -522,13 +532,15 @@ impl<N: Network> Menu<N> {
             Screen::Army => self.army_screen(ui, escape),
             Screen::Replays => self.replays_screen(ui, escape),
             Screen::Settings => self.settings_screen(ui, escape),
+            Screen::Learn => self.learn_screen(ui, escape),
+            Screen::Primer => self.primer_screen(ui, escape),
         }
     }
 
     fn main_screen(&mut self, ui: &mut Ui, escape: bool) -> MenuAction {
         let (w, h) = ui.screen;
         let surrender = self.in_match && self.surrender != SurrenderItem::Hidden;
-        let count = 7 + i32::from(self.in_match) + i32::from(surrender);
+        let count = 8 + i32::from(self.in_match) + i32::from(surrender);
         // Up to 66 pixels for each button and its gap, less in a short window.
         let step = ((h - 104 - 12 - 48) / count).clamp(40, 66);
         let (button_h, gap) = (step - step / 5, step / 5);
@@ -577,6 +589,9 @@ impl<N: Network> Menu<N> {
         if ui.button(stack.next(button_h), "Replays", ButtonStyle::Normal, true) {
             self.go(ui, Screen::Replays);
             action = MenuAction::ListReplays;
+        }
+        if ui.button(stack.next(button_h), "Learn", ButtonStyle::Normal, true) {
+            self.go(ui, Screen::Learn);
         }
         if ui.button(stack.next(button_h), "Guide", ButtonStyle::Normal, true) {
             action = MenuAction::OpenGuide;
@@ -1786,6 +1801,173 @@ impl<N: Network> Menu<N> {
         action
     }
 
+    /// A one-on-one Conquest match for practice: this player as `faction`
+    /// against a computer player at `ai_level`, on Ribcage Pass (The Four
+    /// Teeth for the Concord) in clear
+    /// noon light (so a lesson is the same every time).
+    fn practice_start(&self, faction: Faction, foe: Faction, ai_level: u8) -> MatchStart {
+        let mut settings = LobbySettings::default();
+        settings.set_mode(GameMode::Conquest);
+        // The Concord's caravans need a hamlet to trade with: The Four Teeth
+        // has them, Ribcage Pass does not.
+        settings.map = usize::from(faction == Faction::CarrionConcord);
+        settings.map_size = MapSize::Small;
+        settings.time_of_day = TimeOfDay::Noon;
+        settings.weather = WeatherSetting::Fair;
+        settings.seasons = YearSetting::Off;
+        let mut me = Slot::open(0);
+        me.kind = SlotKind::Human;
+        me.name.clone_from(&self.settings.player_name);
+        me.faction = faction;
+        me.color = self.settings.player_color % COLORS;
+        me.team = 0;
+        me.ready = true;
+        me.version.clone_from(&self.version);
+        let mut ai = Slot::open(1);
+        ai.kind = SlotKind::Ai;
+        ai.name = "Computer".into();
+        ai.faction = foe;
+        ai.color = (me.color + 1) % COLORS;
+        ai.team = 1;
+        ai.ready = true;
+        ai.version.clone_from(&self.version);
+        ai.ai_level = ai_level;
+        MatchStart {
+            settings,
+            players: vec![me, ai],
+            local_player: 0,
+            seed: None,
+        }
+    }
+
+    /// One more match has been started, for the contextual hints that end
+    /// after the first few ([`crate::settings::HINT_MATCHES`]); saved at once.
+    pub fn count_match_for_hints(&mut self) {
+        self.settings.hint_matches = self.settings.hint_matches.saturating_add(1);
+        self.save_settings();
+    }
+
+    /// Learn: the First Harvest tutorial, and a primer for each faction.
+    fn learn_screen(&mut self, ui: &mut Ui, escape: bool) -> MenuAction {
+        let panel = centered(ui.screen, 760, 520);
+        ui.panel(panel);
+        ui.header(
+            panel,
+            "Learn",
+            "Start here, then read how your faction plays.",
+        );
+        let mut action = MenuAction::None;
+        let x = panel.x + 24;
+        let w = panel.w - 48;
+        let mut y = panel.y + 64;
+        ui.label(x, y, 2, theme::MADDER, "First Harvest");
+        y += 2 * CELL_H + 4;
+        let chars = (w / CELL_W) as usize;
+        let intro = "A guided first match: gather Grub, build, train a regiment, march it and \
+                     hit the enemy's buildings, with each step explained as you do it. A \
+                     Recruit computer plays against you. You play the Ember Clans.";
+        for line in wrap(intro, chars) {
+            ui.label(x, y, 1, theme::INK, &line);
+            y += CELL_H;
+        }
+        y += 10;
+        let start = Rect::new(x, y, 320, 48);
+        if ui.button(start, "Start the tutorial", ButtonStyle::Primary, true) {
+            let setup = self.practice_start(Faction::EmberClans, Faction::EmberClans, 0);
+            action = MenuAction::StartTutorial(setup);
+        }
+        y += 48 + 30;
+        ui.section(x, y, w, "Faction primers");
+        y += CELL_H + 8;
+        let note = "Six short lessons each on how to play a faction well, and a practice match.";
+        ui.label(x, y, 1, theme::INK_MUTED, note);
+        y += CELL_H + 12;
+        let gap = 12;
+        let bw = (w - 3 * gap) / 4;
+        for (i, f) in Faction::ALL.iter().enumerate() {
+            let r = Rect::new(x + i as i32 * (bw + gap), y, bw, 52);
+            let short = ["Clans", "Brood", "Choir", "Concord"][f.index()];
+            if ui.button(r, short, ButtonStyle::Normal, true) {
+                self.primer_faction = *f;
+                self.go(ui, Screen::Primer);
+            }
+            let hard = crate::lobby::faction_difficulty(*f).to_string();
+            ui.label_centered(
+                Rect::new(r.x, r.bottom() + 4, r.w, CELL_H),
+                1,
+                theme::INK_MUTED,
+                &fit(&hard, (bw / CELL_W) as usize),
+            );
+        }
+        let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
+        if ui.button(back, "Back", ButtonStyle::Normal, true) || escape {
+            self.go(ui, Screen::Main);
+        }
+        action
+    }
+
+    /// One faction's primer: six lesson cards, and a practice match.
+    fn primer_screen(&mut self, ui: &mut Ui, escape: bool) -> MenuAction {
+        let faction = self.primer_faction;
+        let primer = crate::primers::primer(faction);
+        let panel = centered(ui.screen, 920, 640);
+        ui.panel(panel);
+        ui.header(panel, faction.name(), primer.tagline);
+        let x = panel.x + 24;
+        let w = panel.w - 48;
+        let gap = 12;
+        let card_w = (w - gap) / 2;
+        let top = panel.y + 56;
+        let foot = panel.bottom() - 64;
+        let card_h = ((foot - top - 24 - 2 * gap) / 3).clamp(60, 130);
+        let chars = ((card_w - 24) / CELL_W) as usize;
+        for (i, lesson) in primer.lessons.iter().enumerate() {
+            let (col, row) = ((i % 2) as i32, (i / 2) as i32);
+            let r = Rect::new(
+                x + col * (card_w + gap),
+                top + row * (card_h + gap),
+                card_w,
+                card_h,
+            );
+            ui.draw.rect(r, theme::CLOTH);
+            ui.draw.border(r, 2, theme::INK);
+            let badge = format!("{}  {}", i + 1, lesson.title);
+            ui.label(r.x + 12, r.y + 8, 1, theme::MADDER, &fit(&badge, chars));
+            for (k, line) in wrap(lesson.text, chars).iter().enumerate() {
+                let ly = r.y + 8 + CELL_H + 4 + k as i32 * CELL_H;
+                if ly + CELL_H > r.bottom() - 2 {
+                    break;
+                }
+                ui.label(r.x + 12, ly, 1, theme::INK, line);
+            }
+        }
+        let goal_y = top + 3 * (card_h + gap);
+        let goal = format!("Try this: {}", primer.goal);
+        ui.label(x, goal_y, 1, theme::INK, &fit(&goal, (w / CELL_W) as usize));
+        let mut action = MenuAction::None;
+        let btn_y = panel.bottom() - 52;
+        let back = Rect::new(x, btn_y, 140, 44);
+        if ui.button(back, "Back", ButtonStyle::Normal, true) || escape {
+            self.go(ui, Screen::Learn);
+        }
+        let all = Faction::ALL;
+        let next = all[(faction.index() + 1) % all.len()];
+        let prev = all[(faction.index() + all.len() - 1) % all.len()];
+        for (i, (label, f)) in [("< Prev", prev), ("Next >", next)].iter().enumerate() {
+            let r = Rect::new(x + 160 + i as i32 * 140, btn_y, 132, 44);
+            if ui.button(r, label, ButtonStyle::Normal, true) {
+                self.primer_faction = *f;
+            }
+        }
+        let practice = Rect::new(panel.right() - 24 - 280, btn_y, 280, 44);
+        if ui.button(practice, "Practice match", ButtonStyle::Primary, true) {
+            // Against the next faction round, a Recruit.
+            let setup = self.practice_start(faction, next, 0);
+            action = MenuAction::StartMatch(setup);
+        }
+        action
+    }
+
     fn settings_screen(&mut self, ui: &mut Ui, escape: bool) -> MenuAction {
         let k = (ui.screen.1 as f32 / 720.0).clamp(0.62, 1.0);
         let sp = |n: i32| (n as f32 * k).round() as i32;
@@ -1942,7 +2124,7 @@ impl<N: Network> Menu<N> {
             note_y + 16,
             1,
             theme::INK_MUTED,
-            "Not working yet: Effects, Unit voices, Interface, palette, banners, hints.",
+            "Not working yet: Effects, Unit voices, Interface, palette, banners.",
         );
         let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
         let done = ui.button(back, "Back", ButtonStyle::Primary, true);
@@ -2797,6 +2979,39 @@ mod tests {
             rows.iter().all(|&r| (i32::from(r) - back_y).abs() < 22),
             "{rows:?} {back_y}"
         );
+    }
+
+    #[test]
+    fn learn_starts_the_tutorial_and_shows_the_primers() {
+        let mut h = Harness::new();
+        h.click("Learn");
+        assert_eq!(h.menu.screen(), Screen::Learn);
+        assert!(h.has("First Harvest"));
+        // A primer for each faction, with a practice match.
+        h.click("Brood");
+        assert_eq!(h.menu.screen(), Screen::Primer);
+        assert!(h.has("Your larvae"));
+        h.click("Next >");
+        assert!(h.has("Your Resonator") || h.has("Resonance and power"));
+        h.click("Back");
+        assert_eq!(h.menu.screen(), Screen::Learn);
+        let (x, y) = h.text_pos("Start the tutorial");
+        h.frame(UiInput {
+            mouse: (x, y),
+            pressed: true,
+            released: true,
+            ..Default::default()
+        });
+        match std::mem::replace(&mut h.last, MenuAction::None) {
+            MenuAction::StartTutorial(setup) => {
+                assert_eq!(setup.settings.mode, GameMode::Conquest);
+                assert_eq!(setup.players.len(), 2);
+                assert_eq!(setup.players[0].faction, Faction::EmberClans);
+                assert_eq!(setup.players[1].kind, SlotKind::Ai);
+                assert_eq!(setup.players[1].ai_level, 0);
+            }
+            other => panic!("expected the tutorial, got {other:?}"),
+        }
     }
 
     #[test]

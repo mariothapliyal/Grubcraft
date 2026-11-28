@@ -162,6 +162,7 @@ What a regiment is doing, and why it is shaken, shows in four places (`gc_ui::or
 ## Onboarding
 
 - **First launch:** name, colour, a 30-second "how to read the screen" overlay, then straight into the **First Harvest** tutorial (skippable).
+- **Built (2026-11-28):** Learn screen with First Harvest (a coach card driven by what the player does, `gc_game/src/coach.rs`) and four faction primers (`gc_ui/src/primers.rs`); contextual hints. Not yet: the first-launch overlay and auto-start of the tutorial.
 - **Contextual hints** in the first 3 matches only: one line at a time, near the thing they describe ("Your Hands are idle: right-click a seep"). Off forever after, or turned off in settings.
 - **Codex:** every unit, structure and mechanic with numbers, a 3-second looping clip, and "good against / weak against".
 - **Faction picker** shows one sentence per faction plus a difficulty rating (Clans: easy; Brood: medium; Choir: hard; Concord: medium-hard).
