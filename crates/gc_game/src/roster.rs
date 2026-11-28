@@ -68,10 +68,30 @@ fn field_price_percent(faction: Faction) -> u32 {
     }
 }
 
-/// What a hero costs in a Field Battle army at level 1, whatever its
-/// faction (every hero is hired for the same in Conquest); each level past
-/// the first adds [`gc_data::army::LEVEL_PERCENT`] of it.
+/// What a hero costs in a Field Battle army at level 1 unless
+/// [`FIELD_HERO_PRICES`] names him (every hero is hired for the same in
+/// Conquest); each level past the first adds
+/// [`gc_data::army::LEVEL_PERCENT`] of it.
 pub const FIELD_HERO_POINTS: u32 = 600;
+
+/// Heroes whose Field Battle price at level 1 is not [`FIELD_HERO_POINTS`],
+/// set by what each does alone against three regiments (docs/43-heroes.md,
+/// "Field Battle balance with heroes"; Mario's choice, 2026-11-29): the foot
+/// duelists who beat three regiments at level 5 cost more, the two who fall
+/// to them fastest cost less.
+pub const FIELD_HERO_PRICES: [(&str, u32); 4] = [
+    ("The Usurer", 900),
+    ("The Ronin", 900),
+    ("The Queen-in-Waiting", 450),
+    ("The Refractor", 450),
+];
+
+/// What hero `unit` costs in a Field Battle army at level 1.
+pub fn field_hero_points(unit: &ConquestUnitRecord) -> u32 {
+    (FIELD_HERO_PRICES.iter())
+        .find(|(name, _)| *name == unit.name())
+        .map_or(FIELD_HERO_POINTS, |&(_, p)| p)
+}
 
 /// Whether `unit` is a hero in a Field Battle army, and whether the
 /// computer players take it: every ability it has works there (none moves
@@ -98,7 +118,7 @@ pub fn field_points(unit: &ConquestUnitRecord) -> u32 {
         return 0;
     }
     if unit.hero() {
-        return FIELD_HERO_POINTS;
+        return field_hero_points(unit);
     }
     let raw = 3 * (u32::from(unit.cost_grub) + 2 * u32::from(unit.cost_marrow));
     let raw = raw * field_price_percent(unit.faction()) / 100;
@@ -198,8 +218,8 @@ mod tests {
         }
     }
 
-    /// Every faction fields its three heroes in a Field Battle, at the same
-    /// price; the computer players take the first whose abilities all work
+    /// Every faction fields its three heroes in a Field Battle, at their
+    /// prices; the computer players take the first whose abilities all work
     /// there, at a quarter of their budget.
     #[test]
     fn heroes_are_bought_by_level_and_the_computer_takes_a_whole_one() {
@@ -211,11 +231,28 @@ mod tests {
                 .filter(|&u| t.factions[u] == f && t.heroes[u] != HeroType::No)
                 .collect();
             assert_eq!(heroes.len(), 3, "{f:?}");
-            assert!(heroes.iter().all(|&u| t.points[u] == FIELD_HERO_POINTS));
+            for &u in &heroes {
+                let want = field_hero_points(&data.conquest_units[u]);
+                assert_eq!(t.points[u], want, "{f:?}");
+            }
+        }
+        for (name, _) in FIELD_HERO_PRICES {
+            assert!(
+                data.conquest_units
+                    .iter()
+                    .any(|u| u.hero() && u.name() == name),
+                "{name}"
+            );
         }
         let name = |e: u16| data.conquest_units[usize::from(gc_data::army::unit(e))].name();
         let pick = |f, budget| pick_hero(&t.points, &t.factions, &t.heroes, f, budget);
         assert_eq!(pick(Faction::EmberClans, 2_000), None);
+        let queen = pick(Faction::Brood, 2_000).map(|e| (name(e), gc_data::army::level(e)));
+        assert_eq!(
+            queen,
+            Some(("The Queen-in-Waiting", 1)),
+            "450 fits a quarter of 2,000"
+        );
         let picked: Vec<(&str, u8)> = Faction::ALL
             .iter()
             .map(|&f| {
@@ -227,9 +264,9 @@ mod tests {
             picked,
             [
                 ("The Daimyo", 5),
-                ("The Queen-in-Waiting", 5),
-                ("The Refractor", 5),
-                ("The Usurer", 5)
+                ("The Queen-in-Waiting", 9),
+                ("The Refractor", 9),
+                ("The Usurer", 1)
             ]
         );
     }
