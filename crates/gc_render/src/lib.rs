@@ -19,6 +19,7 @@ mod look;
 mod overlay;
 mod particles;
 mod post;
+mod quality;
 mod rock;
 mod scenery;
 mod settle;
@@ -27,6 +28,7 @@ mod soldiers;
 mod surface;
 mod timing;
 mod upload;
+mod water_data;
 
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,6 +76,8 @@ pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::Cinema;
+pub use quality::{Quality, Tier};
+pub use water_data::flow_vector;
 pub use timing::GpuTimes;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
@@ -140,6 +144,11 @@ pub struct Terrain<'a> {
     /// over it (0 for none), its high four how much snow lies on it whatever
     /// the weather (0 to 15, the Highland's peaks). Empty for none.
     pub look: &'a [[u8; 4]],
+    /// The current on each tile's water, row by row, as the simulation's
+    /// flow layer holds it (`gc_sim::Flow`: 0 for still water, else the way
+    /// in the low three bits and the speed 1 to 3 above them); empty when
+    /// every tile's water is still. Only the picture reads it.
+    pub flow: &'a [u8],
 }
 
 /// One shaded box draped on the terrain: a soldier, a ground marker or an
@@ -368,6 +377,17 @@ struct Globals {
     light_meta: [f32; 4],
     /// Each light's position and radius, then its colour and seed.
     lights: [[f32; 4]; 2 * MAX_LIGHTS],
+    /// The lanes later looks need, added together in one change so the
+    /// layout moves once (docs/31-surface-detail.md, "Water, stage 1").
+    /// x: the quality tier (0 standard, 1 High, 2 Ultra), y: 1 under
+    /// Clarity (see [`quality`]).
+    quality: [f32; 4],
+    /// x, z: the wind's direction and strength in tiles a second, w: spare
+    /// ([`Renderer::set_wind`]).
+    wind: [f32; 4],
+    /// x: how far a flood or the melt has raised the water over the map's
+    /// line, in tiles (zero in a dry summer); y, z, w spare.
+    ext: [f32; 4],
 }
 
 struct TerrainGpu {
@@ -379,6 +399,9 @@ struct TerrainGpu {
     max_height: f32,
     samples_per_tile: u32,
     water_level: f32,
+    /// The map's own water line, which `water_level` is raised from by a
+    /// flood (the difference is the silt's cue, `Globals.ext.x`).
+    map_water_level: f32,
     /// One texel per tile: how much of the ground is in view (see
     /// [`Renderer::set_fog`]).
     fog_map: wgpu::Texture,
@@ -469,6 +492,10 @@ pub struct Renderer {
     look: Look,
     /// The frame's point lights (see [`Renderer::set_lights`]).
     lights: Vec<PointLight>,
+    /// Which looks to draw (see [`Renderer::set_quality`]).
+    quality: Quality,
+    /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
+    wind: [f32; 2],
     /// The chunk grid's triangles at every level of detail, one after the
     /// other (see [`level_indices`]).
     chunk_indices: wgpu::Buffer,
@@ -935,6 +962,16 @@ impl Renderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 21,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1212,6 +1249,8 @@ impl Renderer {
             post_targets,
             look: Look::default(),
             lights: Vec::new(),
+            quality: Quality::default(),
+            wind: [0.0; 2],
             chunk_indices,
             chunk_instances,
             chunk_instance_capacity: 1,
@@ -1271,6 +1310,19 @@ impl Renderer {
     /// Light and grade the world as `look` says, from the next frame on.
     pub fn set_look(&mut self, look: Look) {
         self.look = look;
+    }
+
+    /// Which looks to draw from the next frame on: the Graphics preset's
+    /// tier and Clarity. Nothing is rebuilt; the shaders read it each
+    /// frame, so it may change as often as the game likes.
+    pub fn set_quality(&mut self, quality: &Quality) {
+        self.quality = *quality;
+    }
+
+    /// The wind, in tiles a second along x and z, from the next frame on
+    /// (the sky's, from the game).
+    pub fn set_wind(&mut self, wind: [f32; 2]) {
+        self.wind = wind;
     }
 
     /// The point lights of the next frame (the first [`MAX_LIGHTS`] are
@@ -1673,6 +1725,16 @@ impl Renderer {
             Self::write_tile_map(&self.queue, &river_map, tiles, 4, &texels);
         }
         let river_view = river_map.create_view(&wgpu::TextureViewDescriptor::default());
+        // The falls, the current and the distance to the shore, baked.
+        let water_data = self.tile_map("water data", wgpu::TextureFormat::Rgba8Unorm, tiles);
+        Self::write_tile_map(
+            &self.queue,
+            &water_data,
+            tiles,
+            4,
+            bytemuck::cast_slice(&water_data::bake(t, tiles)),
+        );
+        let water_data_view = water_data.create_view(&wgpu::TextureViewDescriptor::default());
         // The ground's look by tile; a single neutral texel when there is
         // none, which the shader reads as nothing to look up.
         let (look_side, look): (u32, &[[u8; 4]]) = if t.look.is_empty() {
@@ -1779,6 +1841,10 @@ impl Renderer {
                         binding: 20,
                         resource: wgpu::BindingResource::TextureView(&slope_view),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 21,
+                        resource: wgpu::BindingResource::TextureView(&water_data_view),
+                    },
                 ],
             })
         };
@@ -1802,7 +1868,7 @@ impl Renderer {
         self.chunk_levels = vec![0; chunk_count as usize];
         self.terrain_gpu_bytes = t.heights.len() as u64 * (2 + 4)
             + u64::from(tint_side * tint_side) * 4
-            + u64::from(tiles * tiles) * (1 + 4 + 4 + 4)
+            + u64::from(tiles * tiles) * (1 + 4 + 4 + 4 + 4)
             + u64::from(look_side * look_side) * 4
             + u64::from(mask_side * mask_side)
             + u64::from(occlusion_side * occlusion_side);
@@ -1814,6 +1880,7 @@ impl Renderer {
             max_height: t.max_height,
             samples_per_tile: t.samples_per_tile,
             water_level: t.water_level,
+            map_water_level: t.water_level,
             fog_map,
             fogged: false,
             land_map,
@@ -2168,6 +2235,21 @@ impl Renderer {
                 look.cloud.clamp(0.0, 1.0),
             ],
             lights: lights::pack(&self.lights),
+            quality: self.quality.lanes(),
+            wind: [
+                self.wind[0],
+                self.wind[1],
+                (self.wind[0] * self.wind[0] + self.wind[1] * self.wind[1]).sqrt(),
+                0.0,
+            ],
+            // x: how far a flood or the melt has raised the water over the
+            // map's line (zero in a dry summer), for the water's silt.
+            ext: [
+                (terrain.water_level - terrain.map_water_level).max(0.0),
+                0.0,
+                0.0,
+                0.0,
+            ],
         };
         self.post.write_grade(
             &self.queue,
@@ -3541,6 +3623,35 @@ mod tests {
             )
             .unwrap_or_else(|e| panic!("{e:?}"));
         }
+    }
+
+    /// `Globals` is written to the GPU as bytes and read by `world.wgsl`'s
+    /// struct of the same name, which every world shader shares: the two
+    /// must move together. The last three vectors are the lanes added for
+    /// the quality tier, the wind and later looks (docs/31-surface-detail.md,
+    /// "Water, stage 1").
+    #[test]
+    fn globals_layout_is_stable() {
+        // 3 matrices, 14 vectors, 48 for the lights, 3 appended.
+        assert_eq!(size_of::<Globals>(), (3 * 4 + 14 + 2 * MAX_LIGHTS + 3) * 16);
+        assert_eq!(size_of::<Globals>() % 16, 0);
+        assert_eq!(std::mem::offset_of!(Globals, quality), 1184);
+        assert_eq!(std::mem::offset_of!(Globals, wind), 1200);
+        assert_eq!(std::mem::offset_of!(Globals, ext), 1216);
+        let shader = rock::world_source();
+        let tail = shader
+            .split("struct Globals {")
+            .nth(1)
+            .and_then(|s| s.split("};").next())
+            .expect("the Globals struct");
+        let names: Vec<&str> = tail
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .filter_map(|l| l.split(':').next())
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .collect();
+        assert_eq!(&names[names.len() - 4..], ["lights", "quality", "wind", "ext"]);
     }
 
     #[test]

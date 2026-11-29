@@ -2117,7 +2117,7 @@ impl<N: Network> Menu<N> {
             note_y,
             1,
             theme::INK_MUTED,
-            "Graphics: High is always sharp; Balanced eases resolution only if the GPU lags.",
+            "Graphics: High is sharp; Ultra adds water detail; Balanced eases resolution if the GPU lags.",
         );
         ui.label(
             panel.x + 24,

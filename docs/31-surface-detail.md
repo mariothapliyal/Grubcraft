@@ -44,3 +44,56 @@ Mario, 2026-11-29: "I want textures etc to look a lot better in first person." F
 - **A mild sharpen in the ride and first person** (`Cinema::sharpen`, `EYE_LEVEL_SHARPEN` 0.7). The composite's contrast-adaptive sharpen, which ran only when the world was drawn smaller than the screen, now also runs at full size while riding (not on the Battery preset), held inside the neighbours' range so nothing rings, and never less than the scale-up's own when dynamic resolution steps the world down.
 
 **Measured** (lavapipe in the cloud container, 1280x760, no MSAA, `--gpu-times --frames 100`, the replay `conquest-heroes-1v1` at its end with `GC_WATCH_FROM=400` and F6, so the view does not move; three runs each): total GPU 235.4 ms before, 247.6 ms after (+5.2%); world pass 173.7 to 180.5 ms (+2%), screen pass 24.6 to 29.0 ms (+4.4 ms, the sharpen's four more texture reads of the whole picture, which a software rasterizer pays far dearer than a GPU's texture units). Without the sharpen the change is about +2%. Nothing here runs in the strategy view.
+
+## Water, stage 1: the tiers and a rebuilt shore (2026-11-29)
+
+The first stage of the next-generation graphics plan. It is render only: no simulation change, no `SIM_VERSION`, `FORMAT_VERSION` or `PROTOCOL_VERSION` bump, and the golden replays are byte for byte as they were. What it needed to be shipped separately is a way to give the heavier looks only to the machines that can pay for them, so the stage has a switch first and water second.
+
+### The tiers
+
+`gc_render::Tier` is `Standard` (Battery and Balanced), `High` and `Ultra`, and `gc_game` sets it every frame from the Graphics preset with `Renderer::set_quality` (`--quality battery|balanced|high|ultra` overrides the saved preset for one run, as the other dev flags do). `Quality::clarity` goes with it: Clarity keeps the water plain, with no sparkle, no light patterns on the bed and no flotsam.
+
+- **Ultra is a new Graphics preset**, after High (`GraphicsPreset::ALL` has four entries). It sizes the world as High does (always full resolution) and thins no effects. A saved settings file with a preset this build does not know loads as the default, Balanced, rather than failing to load (a tolerant `Deserialize`, so a file written by a later build still opens in this one).
+- **The switch is a uniform.** `Globals` gained three `vec4`s at its end (`quality`, `wind`, `ext`; 1232 bytes in all, with `globals_layout_is_stable` pinning the offsets). `quality.x` is the tier, `quality.y` Clarity. The shaders branch on the uniform, so changing the preset rebuilds no pipeline. `wind` is the sky's wind (x, z, strength), which the water's chop now follows. `ext.x` is the map-wide rise of the water over its line, which the water's silt reads (the rivers' own rise is in the river map as before).
+- **Battery and Balanced draw the picture they drew before**, with one exception that costs nothing (the early-out below). Where the water's colour is not the same as it was, that is a bug to fix, not a choice.
+
+### The early-out (all tiers)
+
+Working out what the ground is (`ground_material`) is most of a ground pixel's cost, and under deep water the water covers all but a few percent of it. The three ground fragment functions now ask `is_deep` first: where the water stands deeper than `deep_water_depth()` (0.45 tile on the standard looks, where the old water covers all but 8%; 0.65 on High and Ultra, whose water lets the bed show by its depth) and there is no cliff, they light a flat stand-in (`deep_bed`: the palette's soil going to grass on high ground, the mud where rain has soaked it, one shadow tap and the valley darkening) instead. Cliffs are left out because their relief is not under the water's level. Against the full ground the stand-in differs by 1.6 steps of 255 on average and 10 at most, in the water's own pixels.
+
+### The water map (`water_data`, bake at load)
+
+`gc_render::water_data::bake` makes one `Rgba8Unorm` texel a tile when the terrain is uploaded (`set_terrain`, binding 21), from the heights and the flow layer the map already has: red the fall (how steeply the water's own level drops across the tile, for white water; it replaces a per-pixel function of 32 texture loads), green and blue the current as a vector along x and z, blurred over a 5 by 5 window of the flowing tiles only (so it runs through the middle of a bend or a fork and a still lake beside a river does not slow it), and alpha the distance to the nearest dry tile up to 32 tiles (a two-pass chamfer distance, for what the shore foam and the current's slowing at the banks read). `gc_render` does not depend on `gc_sim`, so it keeps its own copy of the flow byte's decode (`flow_vector`); `the_renderers_flow_decode_matches_the_simulations` in `gc_game::river_watch` checks all 256 bytes against `gc_sim::Flow` and `DRIFT_PERCENT`, so the two cannot drift apart.
+
+### High: the shore and the water's body (`water_rebuilt`)
+
+- **A soft edge and depth.** The water's cover no longer starts at half at the shore. Light passing through it is taken by Beer-Lambert absorption along the view ray's path through the water (red goes first: `WATER_ABSORB` 5.5, 2.4, 1.8 a tile), with a little haze from the edge on so the shore reads, so the bed shows clear in the shallows and the water's own colour in the deep. The water's colour takes a third of the hue of the land's grass beside it, and autumn's leaf tannin warms it (`water_albedo`).
+- **The true surface point.** The ripples and the sky are worked out where the view ray meets the water's surface, not straight above the ground pixel (`surface_point`), so the ripples sit still against the bank as the camera moves.
+- **Fresnel.** Schlick's, from 7% (the sky is half of how water looks from above; the true 2% looked black and teal), with the sky and the cloud banks in the mirror and half as much of it in a flood.
+- **Swash foam.** A thin line of white where the water meets the bank (`shore_foam`), wider where the bank is shallow, drifting with the wind's chop, lit as the water's top; Clarity thins it.
+- **A wet bank.** The ground just above the water, down to 0.16 tile, is darker and takes the sun's highlight (`wet_bank`, in `light_ground`), raggedly, so the edge is a band rather than a line. Snow and ice do not get it.
+- **Flow ripples.** Where the flow layer says the water runs, the ripples are carried along it in two phases that cross-fade (a flow map, `flow_normal`: 0.9 tile in 1.8 s), slower toward the banks and doubled in a flood as the simulation's drift is. Still water keeps the wind's chop, now leaning the way the wind blows.
+- **Rapids and flotsam.** Streaks of white where the current is fast (`rapids`), and small flecks carried with it (`flotsam`, not under Clarity).
+- **Glint anti-aliasing.** The sun's highlight is widened with the distance and with the pixel's size (ripples under a pixel average into a rougher surface), so it does not shimmer, and is capped to what bloom can take.
+- **Firelight on the water.** The same lights as `local_lights` (same falls and flicker) light the water's body a little and leave a streak of reflection toward each.
+
+### Flood silt and froth (High and Ultra)
+
+Where the rise over the water's own level (the river map's red less its green, plus `ext.x`) passes a few hundredths of a tile the water turns to silt: a patchy brown (`SILT_BODY`) that takes the light as the body does and hides the bed (absorption is four times as strong, the haze half), with half the mirror. Froth gathers where the rise is steep, at the front of a swell, and streaks of rapids over a swollen river. In storm light a silted river reads as pale grey-tan rather than brown, as the standard water already did under a storm sky; the brown shows in sun.
+
+### Ultra
+
+Ultra adds two looks on top of High, and both are mild:
+
+- **Caustics** on the bed in sunlit shallows (`caustics`, a warped ridged noise that moves, only where the sun reaches the water and the bed is shallower than 0.9 tile).
+- **Glitter** on the sun's path (`glitter`): a hash grid of small tilted facets, a few of them flashing where they mirror the sun to the eye, only round the sun's path and gone where a facet is under a pixel wide. Not under Clarity.
+
+At the strategy camera Ultra is hard to tell from High: in a sunlit scene the two differ by 0.1% of the picture, in a few hundred sparkles near the sun's path. It is meant for a close view (first person, or the closest zoom).
+
+### Measured
+
+PERF_PLACEHOLDER
+
+### Not done in this stage
+
+The adapter preference (a discrete GPU before an integrated one), the `Capabilities` struct the plan's later stages read, the frame-time governor that would move the tier by itself, and moving the settings before the renderer is built: none of these were needed for the tier switch, and the first needs hardware to test on that the cloud container does not have. The water's firelight is checked only against a forced test light (no replay has a fire beside water at night), and the glitter and the caustics only in the sunlit scenes above.

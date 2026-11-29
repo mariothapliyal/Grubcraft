@@ -54,6 +54,15 @@ struct Globals {
     // For each light: xyz position and w radius, then rgb colour (HDR) and
     // w its flicker seed. `2 * MAX_LIGHTS` vectors.
     lights: array<vec4<f32>, 48>,
+    // x: the quality tier (0 standard, 1 High, 2 Ultra), y: 1 under Clarity
+    // (quality.rs).
+    quality: vec4<f32>,
+    // xy: the wind's direction and strength in tiles a second (x east, y
+    // south), z: its speed.
+    wind: vec4<f32>,
+    // x: how far a flood or the melt has raised the water over the map's
+    // line, in tiles (zero in a dry summer); yzw spare.
+    ext: vec4<f32>,
 };
 
 // Every lit varying a fragment shader reads is `@interpolate(perspective,
@@ -142,6 +151,10 @@ fn ghost_shade(clip: vec4<f32>, n: vec3<f32>, world: vec3<f32>, tint: vec3<f32>)
 // the one after, across and down, in tiles (`ground_slopes` in lib.rs).
 // Filtered, it gives the smooth ground's normal from one sample.
 @group(0) @binding(20) var ground_slope: texture_2d<f32>;
+// What the water's looks need from the map, a texel a tile (water_data.rs):
+// r how steeply the water's own level falls (white water), gb the current
+// there as a vector, a the distance to the nearest dry tile. Filtered.
+@group(0) @binding(21) var water_data: texture_2d<f32>;
 
 fn river_texel(p: vec2<i32>) -> vec2<f32> {
     let size = vec2<i32>(textureDimensions(river_map));
@@ -160,19 +173,27 @@ fn river_at(xz: vec2<f32>) -> vec2<f32> {
     );
 }
 
+// What the map baked about the water at `xz`, eased between tile centres
+// (water_data.rs).
+fn water_data_at(xz: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(water_data));
+    return textureSampleLevel(water_data, soft_sampler, xz / size, 0.0);
+}
+
+// The tile fall that fills the red byte, tiles, and the current that fills
+// the green and blue ones, tiles a second (the same numbers water_data.rs
+// bakes with).
+const FALL_SCALE: f32 = 0.5;
+const FLOW_SCALE: f32 = 0.4;
+// The distance to the shore the alpha byte holds, in tiles.
+const SHORE_REACH: f32 = 32.0;
+
 // How steeply the water's own level falls at `xz`, in tiles a tile, between
 // water on both sides: high at a highland river's falls, nothing where a
 // swollen river's rise slopes or where the level steps down over a bank.
+// Baked a tile (it was worked out here, with thirty-two loads a pixel).
 fn water_fall(xz: vec2<f32>) -> f32 {
-    var fall = 0.0;
-    for (var k = 0; k < 2; k++) {
-        let d = select(vec2<f32>(0.0, 0.5), vec2<f32>(0.5, 0.0), k == 0);
-        let a = river_at(xz + d);
-        let b = river_at(xz - d);
-        let wet = g.misc.x + a.x > height_at(xz + d) && g.misc.x + b.x > height_at(xz - d);
-        fall += select(0.0, abs(a.y - b.y), wet);
-    }
-    return fall;
+    return water_data_at(xz).r * FALL_SCALE;
 }
 
 // The water's surface at `xz`: the water line, raised to the tile's own
@@ -207,9 +228,9 @@ fn ripple(q: vec2<f32>, t: f32) -> f32 {
 
 // The surface of water at `xz`: gentle ripples drifting with time, flatter
 // the farther away (`calm` is 1 up close, toward 0 far off).
-fn water_normal(xz: vec2<f32>, t: f32, calm: f32) -> vec3<f32> {
+fn water_normal(xz: vec2<f32>, t: f32, calm: f32, drift: vec2<f32>) -> vec3<f32> {
     let e = 0.15;
-    let q = xz * 2.2 + vec2<f32>(t * 0.35, t * 0.21);
+    let q = xz * 2.2 + vec2<f32>(t * drift.x, t * drift.y);
     let h = ripple(q, t);
     let hx = ripple(q + vec2<f32>(e, 0.0), t);
     let hz = ripple(q + vec2<f32>(0.0, e), t);
@@ -1186,16 +1207,64 @@ struct GroundMat {
     ground: f32,
     // It changes from frame to frame even while nothing else does.
     moves: bool,
+    // The ground under deep water, stood in for by `deep_bed`.
+    deep: bool,
 };
 
 const PLAIN_GROUND: f32 = 2.0;
+
+// Water so deep that the ground under it shows through at most a few
+// percent is not worth working out (`ground_material` is most of a ground
+// pixel's cost): `deep_bed` stands in for it. Standard looks stop at 0.45
+// of a tile, where the old water covers all but 8%; High and Ultra, whose
+// water lets the bed show by how deep it is, stop at 0.65. Cliffs have
+// relief that is not under the water's level.
+fn deep_water_depth() -> f32 {
+    return select(0.45, 0.65, g.quality.x > 0.5);
+}
+
+// Whether the ground at `xz` (whose height is `h0`) is under deep water.
+fn is_deep(xz: vec2<f32>, h0: f32) -> bool {
+    return water_surface(xz) - h0 > deep_water_depth() && cliff_weight(xz) <= 0.0;
+}
+
+// The ground under deep water, cheaply: the palette's soil, going to grass
+// on high ground, flat, with none of the detail. What `ground_material`
+// would have made, to within what the water lets show.
+fn deep_bed(world: vec3<f32>, h0: f32) -> GroundMat {
+    let grass_in = smoothstep(0.16, 0.26, h0 / g.map.y);
+    var m: GroundMat;
+    var albedo = mix(
+        srgb_to_linear(vec3<f32>(0.42, 0.31, 0.2)),
+        srgb_to_linear(vec3<f32>(0.4, 0.5, 0.22)),
+        grass_in,
+    ) * mix(1.0, 0.64, g.misc.w);
+    // Mud, where rain has soaked the ground (the scar map's alpha).
+    let soak = textureSampleLevel(scar_map, soft_sampler, world.xz / f32(textureDimensions(scar_map).x), 0.0).a;
+    let mud = smoothstep(0.2, 0.55, soak) * smoothstep(0.0, 0.1, soak);
+    albedo = mix(albedo, srgb_to_linear(vec3<f32>(0.18, 0.14, 0.09)), mud * 0.85);
+    m.albedo = albedo;
+    m.n = vec3<f32>(0.0, 1.0, 0.0);
+    m.rough = PLAIN_GROUND;
+    m.ao = 1.0;
+    m.glow = vec3<f32>(0.0);
+    m.ground = h0;
+    m.moves = false;
+    m.deep = true;
+    return m;
+}
 
 @fragment
 fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     // Derivatives first, while control flow is uniform.
     let dpx = dpdx(in.world);
     let dpy = dpdy(in.world);
-    return light_ground(in.world, ground_material(in.world, dpx, dpy));
+    let pixel = max(length(dpx.xz), length(dpy.xz));
+    let h0 = height_at(in.world.xz);
+    if is_deep(in.world.xz, h0) {
+        return light_ground(in.world, deep_bed(in.world, h0), pixel);
+    }
+    return light_ground(in.world, ground_material(in.world, dpx, dpy), pixel);
 }
 
 // ------------------------------------------------------- the kept ground
@@ -1244,6 +1313,12 @@ fn oct_wrap(v: vec2<f32>) -> vec2<f32> {
 fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
     let dpx = dpdx(in.world);
     let dpy = dpdy(in.world);
+    let pixel = max(length(dpx.xz), length(dpy.xz));
+    // Deep water's ground is never stored, and never read back.
+    let h0 = height_at(in.world.xz);
+    if is_deep(in.world.xz, h0) {
+        return light_ground(in.world, deep_bed(in.world, h0), pixel);
+    }
     let m = ground_material(in.world, dpx, dpy);
     if !m.moves {
         let at = vec2<i32>(in.clip.xy);
@@ -1256,13 +1331,18 @@ fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
             bitcast<u32>(m.ground),
         ));
     }
-    return light_ground(in.world, m);
+    return light_ground(in.world, m, pixel);
 }
 
 @fragment
 fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
     let dpx = dpdx(in.world);
     let dpy = dpdy(in.world);
+    let pixel = max(length(dpx.xz), length(dpy.xz));
+    let h0 = height_at(in.world.xz);
+    if is_deep(in.world.xz, h0) {
+        return light_ground(in.world, deep_bed(in.world, h0), pixel);
+    }
     let at = vec2<i32>(in.clip.xy);
     let a = textureLoad(kept_a, at, 0);
     let b = textureLoad(kept_b, at, 0);
@@ -1278,11 +1358,12 @@ fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
             vec3<f32>(0.0),
             bitcast<f32>(b.w),
             false,
+            false,
         );
     } else {
         m = ground_material(in.world, dpx, dpy);
     }
-    return light_ground(in.world, m);
+    return light_ground(in.world, m, pixel);
 }
 
 // How near, as a share of the distance, a pixel's ground must be to the
@@ -1584,79 +1665,466 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> GroundMa
     return m;
 }
 
-// The ground's pixel lit, under its water, through the fog of war.
-fn light_ground(world: vec3<f32>, m: GroundMat) -> vec4<f32> {
+// ------------------------------------------------------------------ water
+//
+// Standard looks (Battery and Balanced) keep the water as it was: one teal,
+// a half-covering step at the shore. High and Ultra draw it as a body of
+// water: the ground seen through it by how deep it is, a soft edge with a
+// wet bank above it and foam running up it, a sky mirror by Fresnel, a
+// current carrying the ripples, and silt in a flood (docs/31-surface-
+// detail.md, "Water, stage 1"). `g.quality.x` is the tier, 0, 1 or 2.
+
+// How strongly water takes each colour out of light that goes through a
+// tile of it: red goes first, so shallows are clear and the deep is teal.
+const WATER_ABSORB = vec3<f32>(5.5, 2.4, 1.8);
+// The clear water's scattered colour, in a fen and elsewhere, and a flood's
+// silt (sRGB, made linear where used).
+const WATER_BODY = vec3<f32>(0.16, 0.36, 0.4);
+const SILT_BODY = vec3<f32>(0.37, 0.27, 0.17);
+// The ripples' pattern slides this far along the current in one cycle of
+// the two-phase flow map, in tiles, and a cycle lasts this many seconds.
+const FLOW_CYCLE_TILES: f32 = 0.9;
+const FLOW_CYCLE_SECONDS: f32 = 1.8;
+// How far above the water the bank stays wet, in tiles of height.
+const WET_BANK: f32 = 0.16;
+
+// Where the view ray to the ground point `world` crosses the water's
+// surface: the point whose ripples, foam, shadow and mirror the pixel
+// shows (the ground point itself lies below it, off to the far side).
+fn surface_point(world: vec3<f32>, surface: f32) -> vec3<f32> {
+    let cam = g.camera_pos.xyz;
+    let above = cam.y - surface;
+    let down = cam.y - world.y;
+    if above < 0.02 || down <= above {
+        return vec3<f32>(world.x, surface, world.z);
+    }
+    return cam + (world - cam) * (above / down);
+}
+
+// The ground's own steepness at `xz`, tiles of height a tile, from the
+// slope map (the cliffs' relief is not in it).
+fn bank_slope(xz: vec2<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(ground_slope));
+    let d = textureSampleLevel(ground_slope, soft_sampler, (xz * g.map.x + 0.5) / size, 0.0).xy;
+    return length(d) * g.map.x * 0.5;
+}
+
+// How wet the bank is at `xz` where the ground stands `above` (a negative
+// `depth`, that is) over the water: soaked at the water's edge, drying
+// upward, its top edge ragged.
+fn wet_bank(xz: vec2<f32>, depth: f32) -> f32 {
+    let ragged = (vnoise(xz * 3.1) - 0.5) * 0.1;
+    return smoothstep(-WET_BANK, -0.01, depth + ragged);
+}
+
+// The water's colour in clear light, with the land's tint (a fen's brown,
+// the highland's cold) and the season's on it. Tint comes from the
+// ground-tint map where the map has lands, else the plain teal.
+fn water_albedo(xz: vec2<f32>) -> vec3<f32> {
+    var a = srgb_to_linear(WATER_BODY);
+    if textureDimensions(ground_tint).x > 1u {
+        let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
+        let tint = textureSampleLevel(ground_tint, soft_sampler, xz / tiles, 0.0);
+        let land = srgb_to_linear(tint.rgb);
+        // The hue of the land's grass, taken at the water's own brightness
+        // and a third of the way.
+        let hue = land / max(luma(land), 0.02);
+        a = a * mix(vec3<f32>(1.0), clamp(hue, vec3<f32>(0.5), vec3<f32>(1.8)), 0.3 * tint.a);
+    }
+    // Autumn: leaf tannin warms it.
+    return a * mix(vec3<f32>(1.0), vec3<f32>(1.35, 1.1, 0.7), 0.5 * g.air.w);
+}
+
+// Ripples carried by the current: two copies of the pattern slide down it,
+// each fading in and out over a cycle, so the pattern runs on without
+// stretching (the flow map's two phases). Stretched along the current, and
+// steeper where it is fast.
+fn flow_normal(xz: vec2<f32>, flow: vec2<f32>, t: f32, calm: f32) -> vec3<f32> {
+    let speed = length(flow);
+    let dir = flow / max(speed, 1e-4);
+    let side = vec2<f32>(-dir.y, dir.x);
+    let e = 0.15;
+    let steep = 0.1 * (1.0 + 1.6 * smoothstep(0.15, 0.4, speed)) * calm;
+    var n = vec3<f32>(0.0);
+    for (var k = 0; k < 2; k++) {
+        let ph = fract(t / FLOW_CYCLE_SECONDS + f32(k) * 0.5);
+        let w = 1.0 - abs(2.0 * ph - 1.0);
+        let q = xz - flow * (ph * FLOW_CYCLE_TILES / (FLOW_SCALE * 0.5));
+        // In the current's frame: long along it, short across.
+        let f = vec2<f32>(dot(q, dir) * 0.55, dot(q, side)) * 2.2 + vec2<f32>(f32(k) * 17.3, 5.1);
+        let h = ripple(f, 0.0);
+        let ha = ripple(f + vec2<f32>(e * 0.55, 0.0), 0.0);
+        let hb = ripple(f + vec2<f32>(0.0, e), 0.0);
+        let slope = vec2<f32>(ha - h, hb - h) / e * steep;
+        let sw = dir * (slope.x * 0.55) + side * slope.y;
+        n += w * vec3<f32>(-sw.x, 1.0, -sw.y);
+    }
+    return normalize(n);
+}
+
+// White water along a shore: a band at the waterline that the swash runs
+// up and drains from, broken into lace, with (Ultra) a thinner wave behind
+// it. `depth` is how deep the water is here, `steep` the bank's steepness,
+// `pixel` the tiles one pixel covers.
+fn shore_foam(xz: vec2<f32>, depth: f32, steep: f32, pixel: f32, t: f32, ultra: bool) -> f32 {
+    // A tenth of a tile of bank, and never thinner than a pixel.
+    let band = clamp((0.1 + 0.9 * pixel) * steep, 0.03, 0.22);
+    let swash = 0.5 + 0.5 * sin(vnoise(xz * 0.45) * 6.283 + t * 1.1);
+    let reach = band * (0.4 + 0.9 * swash);
+    let lace = smoothstep(0.3, 0.62, 0.7 * vnoise(xz * 7.0 + vec2<f32>(t * 0.2, 0.0)) + 0.3 * vnoise(xz * 17.0 - vec2<f32>(0.0, t * 0.3)));
+    var f = (1.0 - smoothstep(0.0, reach, depth)) * (0.55 + 0.45 * lace);
+    if ultra {
+        let r2 = reach * 2.2;
+        let ring = smoothstep(reach * 1.25, r2, depth) * (1.0 - smoothstep(r2, r2 * 1.2, depth));
+        f += ring * lace * 0.6 * (1.0 - swash);
+    }
+    return clamp(f, 0.0, 1.0);
+}
+
+// Specks that ride the current (flotsam): a grid slid along with the water,
+// a few cells holding a speck, gone where a pixel is wider than they are.
+fn flotsam(xz: vec2<f32>, flow: vec2<f32>, t: f32, pixel: f32) -> f32 {
+    let q = (xz - flow * t) * 3.0;
+    let cell = floor(q);
+    let h = hash2(cell);
+    let at = vec2<f32>(0.25) + 0.5 * vec2<f32>(hash2(cell + vec2<f32>(7.1, 3.3)), hash2(cell + vec2<f32>(13.7, 1.9)));
+    let size = 0.08 + 0.06 * h;
+    let speck = (1.0 - smoothstep(size * 0.55, size, distance(fract(q), at))) * step(0.94, h);
+    return speck * (1.0 - smoothstep(0.03, 0.08, pixel));
+}
+
+// Streaks of white water where the current is fast, long along it.
+fn rapids(xz: vec2<f32>, flow: vec2<f32>, t: f32) -> f32 {
+    let speed = length(flow);
+    let dir = flow / max(speed, 1e-4);
+    let side = vec2<f32>(-dir.y, dir.x);
+    let q = xz - flow * t;
+    let n = vnoise(vec2<f32>(dot(q, dir) * 0.7, dot(q, side) * 3.4));
+    let n2 = vnoise(vec2<f32>(dot(q, dir) * 1.9 + 11.0, dot(q, side) * 8.0));
+    return smoothstep(0.55, 0.85, 0.65 * n + 0.35 * n2) * smoothstep(0.22, 0.38, speed);
+}
+
+// Light patterns the sun makes on a shallow bed: two warped ridged layers,
+// bright where the layers' ridges cross.
+fn caustics(xz: vec2<f32>, t: f32) -> f32 {
+    let p = xz * 1.3;
+    let warp = vec2<f32>(vnoise(p * 0.7 + vec2<f32>(t * 0.05, 0.0)), vnoise(p * 0.7 + vec2<f32>(9.0, -t * 0.04))) - 0.5;
+    let a = ridged(p + vec2<f32>(t * 0.1, t * 0.06) + warp * 0.8);
+    let b = ridged(mat2x2<f32>(0.8, 0.6, -0.6, 0.8) * p * 1.7 - vec2<f32>(t * 0.07, -t * 0.09));
+    return pow(a * b, 1.6);
+}
+
+// Sparkle: a hash grid of tiny facets, each tilted its own way, a few of
+// them flashing where they reflect the sun to the eye, only round the sun's
+// own glitter path; gone at a distance where a facet is less than a pixel.
+// Soft discs, not whole cells, and capped so one facet cannot blow out an
+// anti-aliased pixel.
+fn glitter(xz: vec2<f32>, v: vec3<f32>, wn: vec3<f32>, t: f32, pixel: f32) -> f32 {
+    let along = dot(reflect(-v, wn), g.sun_dir.xyz);
+    if along < 0.75 {
+        return 0.0;
+    }
+    let q = xz * 6.0;
+    let cell = floor(q);
+    let h = hash2(cell);
+    if h < 0.6 {
+        return 0.0;
+    }
+    let h2 = hash2(cell + vec2<f32>(31.7, 5.3));
+    let at = vec2<f32>(0.25) + 0.5 * vec2<f32>(h2, hash2(cell + vec2<f32>(3.1, 17.9)));
+    let disc = 1.0 - smoothstep(0.12, 0.3, distance(fract(q), at));
+    let facet = normalize(wn + vec3<f32>(h - 0.8, 0.0, h2 - 0.5) * 0.3);
+    let spec = pow(max(dot(reflect(-v, facet), g.sun_dir.xyz), 0.0), 120.0);
+    let twinkle = smoothstep(0.55, 0.95, 0.5 + 0.5 * sin(t * (2.5 + 4.0 * h) + h2 * 40.0));
+    return min(spec * twinkle * disc * 1.6, 0.9) * smoothstep(0.75, 0.95, along) * (1.0 - smoothstep(0.06, 0.14, pixel));
+}
+
+struct WaterLights {
+    // Light on the water's body from the fires and lamps round it.
+    body: vec3<f32>,
+    // Their reflections: a streak toward each from where the water mirrors it.
+    streak: vec3<f32>,
+};
+
+// The lamps' and fires' light on water: the same lights, falls and flicker
+// as `local_lights`, and a reflected streak of each (the highlight they
+// leave on rippled water, long toward the eye).
+fn water_lights(wp: vec3<f32>, wn: vec3<f32>, r: vec3<f32>) -> WaterLights {
+    var out: WaterLights;
+    out.body = vec3<f32>(0.0);
+    out.streak = vec3<f32>(0.0);
+    let count = u32(g.light_meta.x);
+    for (var i = 0u; i < count; i++) {
+        let at = g.lights[2u * i];
+        let tint = g.lights[2u * i + 1u];
+        let d = at.xyz - wp;
+        let dist2 = dot(d, d);
+        if dist2 >= at.w * at.w {
+            continue;
+        }
+        let dist = sqrt(dist2);
+        let reach = 1.0 - dist / at.w;
+        let flicker = 0.9 + 0.1 * sin(g.misc.y * (7.0 + tint.w * 0.04) + tint.w * 3.1);
+        let toward = d / max(dist, 1e-3);
+        let facing = clamp(dot(wn, toward) * 0.6 + 0.4, 0.0, 1.0);
+        out.body += tint.rgb * (facing * reach * reach * flicker);
+        out.streak += tint.rgb * (pow(max(dot(r, toward), 0.0), 28.0) * reach * reach * flicker);
+    }
+    return out;
+}
+
+// The water's colour at a pixel whose ground point is `world`, for High and
+// Ultra: `c_bed` is the lit ground there, `surface` the water's surface,
+// `depth` its depth over the ground, `rv` the river map's texel (its level
+// and the level alone) and `pixel` the tiles a pixel covers.
+fn water_rebuilt(
+    c_bed_lit: vec3<f32>,
+    world: vec3<f32>,
+    surface: f32,
+    depth: f32,
+    rv: vec2<f32>,
+    pixel: f32,
+) -> vec3<f32> {
+    let ultra = g.quality.x > 1.5 && g.quality.y < 0.5;
+    let t = g.misc.y;
     let xz = world.xz;
-    let ground = m.ground;
-    var c: vec3<f32>;
-    if m.rough > 1.5 {
-        c = shade(m.albedo, m.n, world);
+    let wp = surface_point(world, surface);
+    let to_eye = g.camera_pos.xyz - wp;
+    let dist = length(to_eye);
+    let v = to_eye / max(dist, 1e-4);
+    let up = vec3<f32>(0.0, 1.0, 0.0);
+    let wd = water_data_at(xz);
+    let steep = bank_slope(xz);
+
+    // A flood: the rivers' rise over their own level, and the map-wide one.
+    let swell = max(rv.x - rv.y, 0.0) + g.ext.x;
+    let flood = smoothstep(0.03, 0.3, swell);
+
+    // The surface: the current's ripples where the water runs (the map's
+    // flow layer, slower toward the banks, doubled in a flood, as the
+    // simulation's drift is), the wind's chop on still water.
+    let shore = max(wd.a * SHORE_REACH - 0.5, 0.0);
+    var flow = (wd.gb * 2.0 - 1.0) * FLOW_SCALE;
+    flow = flow * mix(0.3, 1.0, smoothstep(0.0, 1.5, shore)) * select(1.0, 2.0, swell > 0.02);
+    let speed = length(flow);
+    let calm = (1.0 + flood) / (1.0 + dist * 0.04);
+    var wn: vec3<f32>;
+    if speed > 0.02 {
+        wn = flow_normal(wp.xz, flow, t, calm);
     } else {
-        c = shade_material(m.albedo, m.n, world, m.rough, 0.0, m.ao, m.glow);
+        var drift = vec2<f32>(0.35, 0.21);
+        if g.wind.z > 0.05 {
+            drift = g.wind.xy / g.wind.z * 0.41;
+        }
+        wn = water_normal(wp.xz, t, calm, drift);
     }
 
-    // Valleys and the feet of slopes get less light.
-    let skyward = textureSampleLevel(ground_occlusion, soft_sampler, xz / f32(textureDimensions(ground_occlusion).x), 0.0).r;
-    // (Fogged ground is the air's colour, not lit ground: it keeps less of this.)
-    let unfogged = 1.0 - air_amount(world, distance(world, g.camera_pos.xyz));
-    c = c * mix(1.0, skyward, g.air.y * unfogged);
+    // Light through the water: each colour fades by the way it goes, red
+    // first, so the ground shows clear in the shallows and the deep is the
+    // water's own colour. A little of it is there from the edge on (haze),
+    // so the shore reads. Silt makes it opaque and brown.
+    var bed = c_bed_lit;
+    if ultra && depth < 0.9 {
+        let sunny = max(g.sun_dir.y, 0.0) * sunlight_soft(vec3<f32>(world.x, surface, world.z), up);
+        bed = bed * (1.0 + 1.6 * caustics(xz, t) * sunny * (1.0 - smoothstep(0.2, 0.9, depth)));
+    }
+    let path = distance(world, wp);
+    let absorb = WATER_ABSORB * (1.0 + 3.0 * flood);
+    let through = exp(-absorb * path);
+    let haze = 0.22 * smoothstep(0.0, 0.05, depth) + 0.5 * flood;
+    let body_share = max(vec3<f32>(1.0) - through, vec3<f32>(haze));
+    // Silt is patchy: slow clouds of paler and darker water.
+    let silt = srgb_to_linear(SILT_BODY) * (0.82 + 0.36 * vnoise(wp.xz * 0.5 + vec2<f32>(t * 0.04, 0.0)));
+    let albedo = mix(water_albedo(xz), silt, flood);
+    let sun = sunlight(wp, wn);
+    let r = reflect(-v, wn);
+    var body_light = g.sun_color.rgb * max(dot(wn, g.sun_dir.xyz), 0.0) * sun + ambient_light(wn);
+    var streak = vec3<f32>(0.0);
+    if u32(g.light_meta.x) > 0u {
+        let wl = water_lights(wp, wn, r);
+        // Water takes little of a lamp's light into its body: most of what
+        // shows is the lamp's reflection.
+        body_light = body_light + wl.body * 0.3;
+        streak = wl.streak;
+    }
+    let body = finish(albedo * body_light, wp);
+    let under = bed * (vec3<f32>(1.0) - body_share) + body * body_share;
 
-    // Water below the water level: deep teal with a soft shoreline, a
-    // rippled surface that mirrors the sky (more the lower you look) and
-    // glints where it catches the sun.
-    let surface = water_surface(xz);
+    // The mirror: Fresnel (Schlick, from 7% rather than water's 2%: the
+    // sky is half of how water looks from above), the sky and the cloud
+    // banks in it, half as much in a flood.
+    let fresnel = (0.07 + 0.93 * pow(1.0 - max(dot(v, wn), 0.0), 5.0)) * (1.0 - 0.5 * flood);
+    let mirrored = vec3<f32>(r.x, abs(r.y), r.z);
+    var sky = sky_color(mirrored, false);
+    if g.light_meta.w > 0.02 {
+        let cl = sky_clouds(mirrored, pow(max(dot(mirrored, g.sun_dir.xyz), 0.0), 3.0));
+        sky = mix(sky, cl.rgb, cl.a);
+    }
+    // The sun's glint, its lobe widened with distance and with the pixel
+    // (ripples smaller than a pixel average into a rougher surface) so it
+    // does not shimmer, and kept to what bloom can take.
+    let power = 500.0 / (1.0 + 25.0 * pixel + 0.01 * dist);
+    let lobe = pow(max(dot(r, g.sun_dir.xyz), 0.0), power);
+    var glint = g.sun_color.rgb * min(lobe * 4.0 * sqrt(power / 500.0) * sun, 0.5);
+    if ultra {
+        glint += g.sun_color.rgb * glitter(wp.xz, v, wn, t, pixel) * sun;
+    }
+    let keep = 1.0 - air_amount(wp, dist);
+    var wc = mix(under, finish(sky * 0.8, wp), fresnel) + (glint + streak * 0.8) * keep;
+
+    // White water: the falls, a flood's froth where the rise is steep (the
+    // front of a swell), streaks where the current is fast, the swash up
+    // the shore, and flotsam. Lit as the water's top.
+    var froth = smoothstep(0.08, 0.3, water_fall(xz));
+    if swell > 0.04 {
+        let d = select(vec2<f32>(0.0, 0.5), vec2<f32>(0.5, 0.0), abs(flow.x) >= abs(flow.y));
+        let front = abs((river_at(xz + d).x - river_at(xz + d).y) - (river_at(xz - d).x - river_at(xz - d).y));
+        froth = max(froth, smoothstep(0.03, 0.14, front) * (0.55 + 0.45 * vnoise(wp.xz * 3.0 + vec2<f32>(t * 1.3, 0.0))));
+        froth = max(froth, 0.35 * flood * rapids(wp.xz, flow, t));
+    }
+    if speed > 0.02 {
+        froth = max(froth, 0.5 * rapids(wp.xz, flow, t));
+        if g.quality.y < 0.5 {
+            froth = max(froth, 0.8 * flotsam(wp.xz, flow, t, pixel) * (1.0 + flood));
+        }
+    }
+    let plain = select(1.0, 0.6, g.quality.y > 0.5);
+    let edge = shore_foam(wp.xz, depth, max(steep, 0.15), pixel, t, ultra);
+    froth = max(froth, edge * select(0.7, 1.0, ultra) * plain);
+    if froth > 0.0 {
+        let lit_foam = FOAM_ALBEDO * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
+        wc = mix(wc, finish(lit_foam, wp), froth * (1.0 - 0.35 * flood));
+    }
+
+    // Frozen water: a pale sheet of ice, as in the standard look (only the
+    // shallows freeze), over the bed and the ripples.
+    let frozen = g.sky_top.w * (1.0 - smoothstep(0.3, 0.42, depth));
+    if frozen > 0.0 {
+        let cloudy = 0.8 + 0.35 * vnoise(wp.xz * 0.45 + vec2<f32>(3.0, 29.0));
+        let crack = 1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.7) - 0.5));
+        var ice = ICE_ALBEDO * cloudy * (1.0 - 0.35 * crack);
+        ice = mix(ice, SNOW_ALBEDO, snow_blanket(wp.xz, g.light_meta.y));
+        let lit_ice = ice * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
+        let sheen = sky_color(reflect(-v, up), false) * 0.12;
+        wc = mix(wc, finish(lit_ice + sheen, wp), frozen);
+    }
+    return wc;
+}
+
+// The water as the standard looks draw it (Battery and Balanced), as it was
+// before the tiers: one teal over the ground, half covering at the shore.
+fn water_standard(c_bed: vec3<f32>, world: vec3<f32>, surface: f32, depth: f32) -> vec3<f32> {
+    let xz = world.xz;
+    let water = srgb_to_linear(vec3<f32>(0.16, 0.36, 0.4));
+    let wp = vec3<f32>(world.x, surface, world.z);
+    let dist = distance(wp, g.camera_pos.xyz);
+    let wn = water_normal(wp.xz, g.misc.y, 1.0 / (1.0 + dist * 0.04), vec2<f32>(0.35, 0.21));
+    let v = (g.camera_pos.xyz - wp) / max(dist, 1e-4);
+    let sun = sunlight(wp, wn);
+    let lit = water * (g.sun_color.rgb * max(dot(wn, g.sun_dir.xyz), 0.0) * sun + ambient_light(wn));
+    let r = reflect(-v, wn);
+    let mirror = 0.1 + 0.9 * pow(1.0 - max(dot(v, wn), 0.0), 4.0);
+    let up = vec3<f32>(r.x, abs(r.y), r.z);
+    var sky = sky_color(up, false);
+    if g.light_meta.w > 0.02 {
+        // The cloud banks mirrored: the only place the sky above the
+        // horizon shows from the usual camera.
+        let cl = sky_clouds(up, pow(max(dot(up, g.sun_dir.xyz), 0.0), 3.0));
+        sky = mix(sky, cl.rgb, cl.a);
+    }
+    let glint = g.sun_color.rgb * pow(max(dot(r, g.sun_dir.xyz), 0.0), 500.0) * 10.0 * sun;
+    var wc = finish(mix(lit, sky * 0.8, mirror) + glint, wp);
+    var cover = clamp(0.5 + depth * 1.5, 0.0, 0.92);
+    // White water where a highland river falls to the reach below: the
+    // surface drops steeply there (docs/27 stage 5). Churned streaks
+    // that run with the time, over most of the water.
+    let churn = smoothstep(0.08, 0.3, water_fall(xz));
+    if churn > 0.0 {
+        let streak = vnoise(wp.xz * 2.3 + vec2<f32>(g.misc.y * 1.7, g.misc.y * 1.1));
+        let froth = churn * (0.55 + 0.45 * smoothstep(0.35, 0.7, streak));
+        let up = vec3<f32>(0.0, 1.0, 0.0);
+        let lit_foam = FOAM_ALBEDO * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
+        wc = mix(wc, finish(lit_foam, wp), froth);
+        cover = mix(cover, 1.0, froth);
+    }
+    // Frozen water: a pale sheet of ice, cracked and cloudy, with snow
+    // lying on it as on the bank. It hides the bed and the ripples, and
+    // is lit flat under the water's own shadow. Only the shallows and
+    // fords freeze (as in the simulation, where only they can be
+    // crossed); deep water stays open, with an icy rim.
+    let frozen = g.sky_top.w * (1.0 - smoothstep(0.3, 0.42, depth));
+    if frozen > 0.0 {
+        let cloudy = 0.8 + 0.35 * vnoise(wp.xz * 0.45 + vec2<f32>(3.0, 29.0));
+        let crack = 1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.7) - 0.5));
+        var ice = ICE_ALBEDO * cloudy * (1.0 - 0.35 * crack);
+        ice = mix(ice, SNOW_ALBEDO, snow_blanket(wp.xz, g.light_meta.y));
+        let up = vec3<f32>(0.0, 1.0, 0.0);
+        let lit_ice = ice * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
+        let sheen = sky_color(reflect(-v, up), false) * 0.12;
+        wc = mix(wc, finish(lit_ice + sheen, wp), frozen);
+        cover = mix(cover, 1.0, frozen);
+    }
+    return mix(c_bed, wc, cover);
+}
+
+// The ground under deep water, lit by the sun through one shadow tap and
+// without the fires: the water covers all but a few percent of it.
+fn deep_bed_light(m: GroundMat, world: vec3<f32>) -> vec3<f32> {
+    let sun = max(g.sun_dir.y, 0.0) * sunlight_soft(world, m.n);
+    var c = finish(m.albedo * (g.sun_color.rgb * sun + ambient_light(m.n)), world);
+    c = c * ground_shade(world);
+    return c;
+}
+
+// How much of the sky's light the ground at `world` keeps: valleys and the
+// feet of slopes get less (fogged ground is the air's colour, not lit
+// ground: it keeps less of this).
+fn ground_shade(world: vec3<f32>) -> f32 {
+    let skyward = textureSampleLevel(ground_occlusion, soft_sampler, world.xz / f32(textureDimensions(ground_occlusion).x), 0.0).r;
+    let unfogged = 1.0 - air_amount(world, distance(world, g.camera_pos.xyz));
+    return mix(1.0, skyward, g.air.y * unfogged);
+}
+
+// The ground's pixel lit, under its water, through the fog of war. `pixel`
+// is the tiles one pixel covers there.
+fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
+    let xz = world.xz;
+    let ground = m.ground;
+    // The water's surface here: the water line, raised to the tile's own
+    // level and where a river is up (eased between tile centres, so it
+    // steps down where a highland river falls).
+    let rv = river_at(xz);
+    let surface = g.misc.x + rv.x;
     let depth = surface - ground;
+    let tier = g.quality.x;
+    var c: vec3<f32>;
+    if m.deep {
+        c = deep_bed_light(m, world);
+    } else {
+        var albedo = m.albedo;
+        var rough = m.rough;
+        if tier > 0.5 && depth <= 0.0 && depth > -WET_BANK {
+            // The bank above the water is wet: darker, and it takes the
+            // sun's highlight.
+            let wb = wet_bank(xz, depth) * (1.0 - g.sky_top.w) * (1.0 - 0.5 * g.light_meta.y);
+            albedo = albedo * mix(1.0, 0.62, wb);
+            rough = min(rough, mix(PLAIN_GROUND, 0.42, wb));
+        }
+        if rough > 1.5 {
+            c = shade(albedo, m.n, world);
+        } else {
+            c = shade_material(albedo, m.n, world, rough, 0.0, m.ao, m.glow);
+        }
+        c = c * ground_shade(world);
+    }
+
+    // Water below the water level.
     if depth > 0.0 {
-        let water = srgb_to_linear(vec3<f32>(0.16, 0.36, 0.4));
-        let wp = vec3<f32>(world.x, surface, world.z);
-        let dist = distance(wp, g.camera_pos.xyz);
-        let wn = water_normal(wp.xz, g.misc.y, 1.0 / (1.0 + dist * 0.04));
-        let v = (g.camera_pos.xyz - wp) / max(dist, 1e-4);
-        let sun = sunlight(wp, wn);
-        let lit = water * (g.sun_color.rgb * max(dot(wn, g.sun_dir.xyz), 0.0) * sun + ambient_light(wn));
-        let r = reflect(-v, wn);
-        let mirror = 0.1 + 0.9 * pow(1.0 - max(dot(v, wn), 0.0), 4.0);
-        let up = vec3<f32>(r.x, abs(r.y), r.z);
-        var sky = sky_color(up, false);
-        if g.light_meta.w > 0.02 {
-            // The cloud banks mirrored: the only place the sky above the
-            // horizon shows from the usual camera.
-            let cl = sky_clouds(up, pow(max(dot(up, g.sun_dir.xyz), 0.0), 3.0));
-            sky = mix(sky, cl.rgb, cl.a);
+        if tier < 0.5 {
+            c = water_standard(c, world, surface, depth);
+        } else {
+            c = water_rebuilt(c, world, surface, depth, rv, pixel);
         }
-        let glint = g.sun_color.rgb * pow(max(dot(r, g.sun_dir.xyz), 0.0), 500.0) * 10.0 * sun;
-        var wc = finish(mix(lit, sky * 0.8, mirror) + glint, wp);
-        var cover = clamp(0.5 + depth * 1.5, 0.0, 0.92);
-        // White water where a highland river falls to the reach below: the
-        // surface drops steeply there (docs/27 stage 5). Churned streaks
-        // that run with the time, over most of the water.
-        let churn = smoothstep(0.08, 0.3, water_fall(xz));
-        if churn > 0.0 {
-            let streak = vnoise(wp.xz * 2.3 + vec2<f32>(g.misc.y * 1.7, g.misc.y * 1.1));
-            let froth = churn * (0.55 + 0.45 * smoothstep(0.35, 0.7, streak));
-            let up = vec3<f32>(0.0, 1.0, 0.0);
-            let lit_foam = FOAM_ALBEDO * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
-            wc = mix(wc, finish(lit_foam, wp), froth);
-            cover = mix(cover, 1.0, froth);
-        }
-        // Frozen water: a pale sheet of ice, cracked and cloudy, with snow
-        // lying on it as on the bank. It hides the bed and the ripples, and
-        // is lit flat under the water's own shadow. Only the shallows and
-        // fords freeze (as in the simulation, where only they can be
-        // crossed); deep water stays open, with an icy rim.
-        let frozen = g.sky_top.w * (1.0 - smoothstep(0.3, 0.42, depth));
-        if frozen > 0.0 {
-            let cloudy = 0.8 + 0.35 * vnoise(wp.xz * 0.45 + vec2<f32>(3.0, 29.0));
-            let crack = 1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.7) - 0.5));
-            var ice = ICE_ALBEDO * cloudy * (1.0 - 0.35 * crack);
-            ice = mix(ice, SNOW_ALBEDO, snow_blanket(wp.xz, g.light_meta.y));
-            let up = vec3<f32>(0.0, 1.0, 0.0);
-            let lit_ice = ice * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
-            let sheen = sky_color(reflect(-v, up), false) * 0.12;
-            wc = mix(wc, finish(lit_ice + sheen, wp), frozen);
-            cover = mix(cover, 1.0, frozen);
-        }
-        c = mix(c, wc, cover);
     }
     return vec4<f32>(veil(c, xz), 1.0);
 }

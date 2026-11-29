@@ -123,6 +123,8 @@
 //! a map file instead of the seeded map, to look round it in the sandbox
 //! (Field Battles, replays and network matches still play on seeded maps,
 //! and switch to one);
+//! `--quality battery|balanced|high|ultra` draws this run at that Graphics preset instead
+//! of the saved one (not saved: it is for measuring and for screenshots, docs/31-surface-detail.md);
 //! `--overlay` starts with the dev overlay shown; `--no-audio` never opens
 //! the sound card; `--no-shadows`, `--no-glow` and `--no-aa` turn off the sun's
 //! shadows, the glow around bright light and the anti-aliasing, and
@@ -584,6 +586,9 @@ struct Options {
     /// Time each pass on the GPU and print the averages at exit
     /// (`--gpu-times`, with `--frames`).
     gpu_times: bool,
+    /// Draw this run at this Graphics preset (`--quality`) instead of the
+    /// saved one; it is never saved.
+    quality: Option<gc_ui::settings::GraphicsPreset>,
     /// Draw the world at this share of the window's resolution
     /// (`--world-scale`) rather than letting the graphics preset choose.
     world_scale: Option<f32>,
@@ -668,6 +673,7 @@ impl Options {
             hidden_frames: None,
             overlay: false,
             gpu_times: false,
+            quality: None,
             world_scale: None,
             menu: None,
             audio: true,
@@ -872,6 +878,11 @@ fn parse_args() -> Options {
                 }
                 _ => false,
             },
+            "--quality" => gc_ui::settings::GraphicsPreset::ALL
+                .into_iter()
+                .find(|g| g.name().eq_ignore_ascii_case(value.trim()))
+                .map(|g| opts.quality = Some(g))
+                .is_some(),
             "--world-scale" => match value.parse::<f32>() {
                 Ok(v) if (gc_render::MIN_WORLD_SCALE..=1.0).contains(&v) => {
                     opts.world_scale = Some(v);
@@ -1001,7 +1012,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 fn usage() -> ! {
     eprintln!(
         "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--latency 1|2|3] \
-         [--render-scale 0.25..1] [--world-scale 0.5..1] [--gpu-times] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still]"
+         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still]"
     );
     std::process::exit(2);
 }
@@ -1200,6 +1211,8 @@ struct Running {
     overlay: bool,
     /// `--gpu-times`: GPU timings are taken all along and printed at exit.
     opts_gpu_times: bool,
+    /// `--quality`: the Graphics preset for this run, whatever is saved.
+    quality_override: Option<gc_ui::settings::GraphicsPreset>,
     /// The world's resolution as the graphics preset picks it; `None` when
     /// `--world-scale` or `--gpu-times` fixed it.
     auto_resolution: Option<resolution::AutoResolution>,
@@ -2241,6 +2254,7 @@ impl App {
             },
             overlay: opts.overlay,
             opts_gpu_times: opts.gpu_times,
+            quality_override: opts.quality,
             auto_resolution: (opts.world_scale.is_none() && !opts.gpu_times)
                 .then(resolution::AutoResolution::default),
             lens: false,
@@ -3013,12 +3027,18 @@ impl Running {
         1000.0 / if rate == 0 { 60.0 } else { rate as f32 }
     }
 
+    /// The Graphics preset this run draws at: the saved one, or `--quality`.
+    fn preset(&self) -> gc_ui::settings::GraphicsPreset {
+        self.quality_override
+            .unwrap_or(self.menu.settings().graphics)
+    }
+
     /// Every half second, set the world's resolution from the GPU's time
     /// for the frames since (see `resolution`), unless `--world-scale` or
     /// `--gpu-times` fixed it. The GPU is timed only while something reads
     /// the times: this, the dev overlay or `--gpu-times`.
     fn choose_resolution(&mut self) {
-        let aim = resolution::aim(self.menu.settings().graphics);
+        let aim = resolution::aim(self.preset());
         let shown = self.overlay || self.opts_gpu_times;
         let auto = self.auto_resolution.is_some() && aim.is_some();
         self.renderer.set_gpu_timing(shown || auto, shown);
@@ -5152,7 +5172,7 @@ impl Running {
             self.push_power_aim();
             let hm = &self.heightmap;
             self.siege
-                .set_density(self.menu.settings().graphics.effects_density());
+                .set_density(self.preset().effects_density());
             // Behind the menu its time stands still, as the particles' do.
             let siege_dt = if self.menu_open && self.online.is_none() {
                 0.0
@@ -5918,7 +5938,7 @@ impl Running {
         } else {
             self.show_blows(&cull);
         }
-        let density = self.menu.settings().graphics.effects_density();
+        let density = self.preset().effects_density();
         self.ambient.fell_demo(
             dt.as_secs_f32() * fx_speed,
             &mut self.camera.focus,
@@ -5950,6 +5970,19 @@ impl Running {
             look = look.bare_land();
         }
         self.renderer.set_look(look);
+        let wind = self.atmosphere.wind();
+        self.renderer.set_wind([wind.x, wind.y]);
+        // The Graphics preset's share of the looks that cost more (the
+        // resolution is `choose_resolution`'s).
+        self.renderer.set_quality(&gc_render::Quality {
+            tier: match self.preset() {
+                gc_ui::settings::GraphicsPreset::Battery
+                | gc_ui::settings::GraphicsPreset::Balanced => gc_render::Tier::Standard,
+                gc_ui::settings::GraphicsPreset::High => gc_render::Tier::High,
+                gc_ui::settings::GraphicsPreset::Ultra => gc_render::Tier::Ultra,
+            },
+            clarity: self.menu.settings().clarity,
+        });
         // The water rises in a flood (docs/32-changing-land.md) and drops
         // in a dry summer (docs/38-living-waterways.md).
         let t = self.world.terrain();
@@ -5969,6 +6002,7 @@ impl Running {
         }
         self.was_deploying = deploying;
         let settings = self.menu.settings();
+        let preset = self.quality_override.unwrap_or(settings.graphics);
         let picture = self.cinema.frame(
             if live { dt.as_secs_f32() } else { 0.0 },
             settings.reduced_shake,
@@ -5985,7 +6019,7 @@ impl Running {
             0.0
         };
         let shafts =
-            (riding && !plain && settings.graphics != gc_ui::settings::GraphicsPreset::Battery)
+            (riding && !plain && preset != gc_ui::settings::GraphicsPreset::Battery)
                 .then(|| cinema::sun_shafts(view_proj, look.sun_dir()))
                 .flatten();
         let picture = gc_render::Cinema {
@@ -5995,7 +6029,7 @@ impl Running {
             // The sharpen is another read of the whole picture, so Battery
             // (which keeps the GPU half idle) goes without it, as without
             // the shafts.
-            sharpen: if riding && settings.graphics != gc_ui::settings::GraphicsPreset::Battery {
+            sharpen: if riding && preset != gc_ui::settings::GraphicsPreset::Battery {
                 EYE_LEVEL_SHARPEN
             } else {
                 0.0
@@ -11356,6 +11390,7 @@ fn set_terrain(renderer: &mut gc_render::Renderer, map: &Map) {
         tint: &tint,
         tint_side,
         look: &ground_look::ground_look(map),
+        flow: &map.flow,
     });
 }
 
