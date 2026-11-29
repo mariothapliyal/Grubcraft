@@ -11,7 +11,8 @@ For each layer, from the set's 1K JPG maps:
           blurred so 8-bit steps do not band, then stretched so its 1st to 99th
           percentile fills 0 to 1)
   _b.png  RGBA8, all linear: the normal's x and y (OpenGL, green up, renormalised after
-          the layer's strength is applied), roughness, ambient occlusion
+          the layer's strength is applied), roughness, ambient occlusion (scaled to
+          a mean of about 0.95, so no layer darkens the ground by its own average)
 Colour is matched between sets here, not in the shader: an optional per-layer RGB gain, and
 an optional target mean luma (linear) that scales the albedo to it (Rock035's albedo is
 near black and is used for its light and dark only, so it is lifted to use the 8-bit range).
@@ -107,6 +108,8 @@ def main():
         rpath, apath = find(set_dir, "Roughness"), find(set_dir, "AmbientOcclusion")
         rough = gray(rpath, side) if rpath else np.full((side, side), 0.8, np.float32)
         ao = gray(apath, side) if apath else np.ones((side, side), np.float32)
+        # Each layer's occlusion averages the same, so a layer's own darkness does not tint the land
+        ao = np.clip(ao * (0.95 / max(float(ao.mean()), 1e-4)), 0.0, 1.0)
 
         a = np.dstack([srgb8, np.round(h * 255.0).astype(np.uint8)])
         b = np.dstack(

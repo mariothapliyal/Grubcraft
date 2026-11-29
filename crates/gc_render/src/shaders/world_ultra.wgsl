@@ -20,6 +20,10 @@
 // blended by height: grass tufts break over soil, pebbles poke through mud.
 
 const UG_STRETCH: f32 = 0.65;
+// The lookups' screen derivatives are scaled by this, a third of a mip finer
+// than the plain choice: with 16x anisotropy the extra grain costs little and
+// keeps a lawn from looking softer than the Standard path's at the same range.
+const UG_SHARP: f32 = 0.8;
 // How far (in prior and height) a layer may fall behind the top one and
 // still show: the width of the blend.
 const UG_DEPTH: f32 = 0.22;
@@ -43,8 +47,8 @@ fn ug_color(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m: f32) -> v
     let inv = 1.0 / gm_tile(u32(layer));
     let flip = vec2<f32>(1.0, -1.0);
     let uv = p * flip * inv;
-    let ux = dx * flip * inv;
-    let uy = dy * flip * inv;
+    let ux = dx * flip * inv * UG_SHARP;
+    let uy = dy * flip * inv * UG_SHARP;
     var a = vec4<f32>(0.0);
     if m < 1.0 {
         a = textureSampleGrad(ground_color, rock_sampler, uv, layer, ux, uy);
@@ -66,8 +70,8 @@ fn ug_normal(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m: f32) -> 
     let inv = 1.0 / gm_tile(u32(layer));
     let flip = vec2<f32>(1.0, -1.0);
     let uv = p * flip * inv;
-    let ux = dx * flip * inv;
-    let uy = dy * flip * inv;
+    let ux = dx * flip * inv * UG_SHARP;
+    let uy = dy * flip * inv * UG_SHARP;
     var a = vec4<f32>(0.5, 0.5, 0.0, 1.0);
     if m < 1.0 {
         a = textureSampleGrad(ground_normal, rock_sampler, uv, layer, ux, uy);
