@@ -245,6 +245,8 @@ It rises from:
 | **Routing** | Flees toward its home, ignores orders. Can **rally** after 10 s if no enemy is nearby |
 | **Shattered** | Routed twice in a short time; flees and never takes orders again. In Conquest it leaves the field once no enemy is near, and its supply is free again |
 
+**Routs scatter (2026-11-29, option C stage 4):** a routing regiment keeps no ranks as it runs. Its men are bodies in the simulation ([Men's bodies](#frontage-only-the-soldiers-touching-the-enemy-fight)): each makes for a spot of his own off his place, spread 80% wider than the block, up to 0.45 tiles to one side and up to a tile behind, so the slower men straggle, and they push and are pushed by whoever they run among. Every blow on a rout falls on the man of it whose body stands nearest the striker, a straggler first, rather than on the man across from him in a rank that no longer exists. On rallying they walk back to their places. The screen draws the men where the simulation has them (it used to invent the scatter itself).
+
 Routing regiments are slower than their pursuers, so a rout is a real loss, but they are not deleted: a commander who saves a broken regiment can rally it (and once it is steady again, reinforce it, [04](04-economy.md#reinforcement-total-war-replenishment)).
 
 **Conquest is gentler than Field Battle.** In Conquest, rallying is faster and morale loss from casualties is lower, because losing a regiment to a rout costs economy. In Field Battle the full Shogun bite applies.
@@ -268,7 +270,7 @@ Routing regiments are slower than their pursuers, so a rout is a real loss, but 
 
 ## Ranged combat
 
-- Ranged regiments fire **volleys**. Each volley rolls hits against the target area, so firing into a tight block hits more than firing at skirmishers in loose formation. A shield wall takes only 30% from volleys that land on its front.
+- Ranged regiments fire **volleys**. Each volley rolls hits against the target area, so firing into a tight block hits more than firing at skirmishers in loose formation. A shield wall takes only 30% from volleys that land on its front. Since 2026-11-29 (option C stage 4, [28](28-soldier-combat.md#build-stages)) a volley falls on the men standing under it when it comes down: those within the target's block as it would stand where the volley was aimed, and a tile beyond each edge. A block standing still takes all of it, one that has marched part way out from under it takes that share, and the scattered men of a rout or men pushed off their places in a melee are missed when they stand outside it. (Before, a volley hit the whole block unless its middle had walked more than its own radius and a tile away, and then nobody.)
 - Arcing fire (bows, acid, rockets) can shoot over friendly lines but is less accurate at long range. Direct fire (crossbows, beams) needs line of sight.
 - **No ammunition counter.** Ranged units have unlimited ammo; instead they are slow to reposition and terrible in melee.
 - Friendly fire is on for artillery only, so placing rocket carts and Broodmothers is a skill.

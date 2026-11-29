@@ -218,6 +218,17 @@ pub(crate) fn step(
     scratch.men.clear();
     scratch.at.clear();
     scratch.cell.clear();
+    // A rout's men meet the men of whoever has caught up with it: its
+    // `near_friend` this tick (see the loop below).
+    for i in 0..regs.capacity() {
+        if let Some(j) = regs.alive[i]
+            .then(|| regs.foe(i))
+            .flatten()
+            .filter(|&j| regs.morale_state[j].broken())
+        {
+            regs.near_friend[j] = Some(regs.handle(i));
+        }
+    }
     for i in 0..regs.capacity() {
         if !regs.alive[i] {
             continue;
@@ -231,6 +242,14 @@ pub(crate) fn step(
                 || regs.charge[i] > 0
                 || regs.run_in[i] > 0
                 || charger.is_some());
+        // Running for their lives, they scatter as they go.
+        let routing = models > 1 && regs.morale_state[i].broken() && regs.target[i].is_some();
+        // Chased, its men meet their pursuer's (set above, for this tick
+        // only).
+        let chaser = regs.morale_state[i]
+            .broken()
+            .then(|| regs.near_friend[i].take())
+            .flatten();
         if !fighting {
             regs.near_friend[i] = None;
         } else if (tick + i as u32).is_multiple_of(LOOK_EVERY) {
@@ -238,8 +257,6 @@ pub(crate) fn step(
                 .friend_overlapped(regs, stances, i)
                 .map(|j| regs.handle(j));
         }
-        // Running for their lives, they scatter as they go.
-        let routing = models > 1 && regs.morale_state[i].broken() && regs.target[i].is_some();
         // A one-man block (a hero) stands where his block does.
         if fighting || routing {
             regs.awake[i] = STAY_AWAKE;
@@ -383,7 +400,7 @@ pub(crate) fn step(
         // Only men standing in the friend's block, the foe's or a charger's
         // running into it (or within a body of any) can be pushed by their
         // men.
-        let friend = regs.near_friend[i].and_then(|h| regs.resolve(h));
+        let friend = (regs.near_friend[i].or(chaser)).and_then(|h| regs.resolve(h));
         let near: [Option<Block>; 3] = [
             foe_block,
             friend.map(|j| Block::of(regs, units, j)),
@@ -391,8 +408,7 @@ pub(crate) fn step(
                 .filter(|&k| Some(k) != foe)
                 .map(|k| Block::of(regs, units, k)),
         ];
-        // A rout's men meet whoever they run among.
-        if !routing && near.iter().all(Option::is_none) {
+        if near.iter().all(Option::is_none) {
             continue;
         }
         let margin = Fx::from_raw(radius) * 2 + Fx::HALF;
@@ -424,7 +440,7 @@ pub(crate) fn step(
                 d.dot(b.forward).abs() <= b.half_depth + margin
                     && d.dot(b.right).abs() <= b.half_width + margin
             };
-            if !routing && !near.iter().flatten().any(inside) {
+            if !near.iter().flatten().any(inside) {
                 continue;
             }
             scratch.cell.push((pos.x.floor_int(), pos.y.floor_int()));
