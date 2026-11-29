@@ -277,3 +277,17 @@ The instruction-count baseline was re-blessed: drill +3.5%, pathing storm +0.4%,
 | Instructions (drill / storm / field) | | +4.6% / +9.3% / +15.7% |
 
 **Where it goes** in the grand battle (callgrind, whole run): pushing pairs of men apart 0.8 billion instructions, easing and gathering the awake men 0.65 billion, looking for an overlapped friend 0.08 billion. The heap grows by a body for every slot (0.4 MB) and the working lists (0.17 MB). Stages 2 to 4 add enemies to the same pass, so the pair loop is the part to watch.
+
+
+## Every soldier a body, stage 2: enemies, gaps and wrapping (2026-11-29)
+
+**Why:** stage 2 of option C adds the foe a regiment is locked with to the bodies' pass (its men and the foe's push each other), sets men off from where they stood when slots move, and steers the front two ranks round the ends of a shorter line. More work in every melee tick, on purpose, so the instruction baseline is blessed again with this PR.
+
+| Against stage 1 (main #455) | Instructions | Tick p50 / p99 (cloud container, slower than the stage 1 one) |
+|---|---|---|
+| `drill` | +6.6% | |
+| `pathing-storm` | +3.2% | |
+| `field-8000pt-2v2` | +8.2% | 0.38 / 1.08 ms on main, 0.49 to 0.59 / 1.14 to 1.35 ms here (budget 2.0) |
+| `conquest-6p` | | p99 4.17 ms on main, 4.80 ms here (budget 5.0) |
+
+Sim heap in the grand battle 7.17 MB (budget 8): each body gained a byte for the slot a man stepped up from. This container ran main's six-player Conquest at 4.2 ms p99, against 2.3 ms on the one stage 1 was measured on, so the absolute times are this machine's.
