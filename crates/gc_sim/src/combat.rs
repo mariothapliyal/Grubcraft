@@ -932,13 +932,17 @@ impl Combat {
     }
 
     /// Loose `shot` at regiment slot `j`: it flies at [`MISSILE_SPEED`] to
-    /// where the target stands now. False when every volley is in flight.
+    /// where the target will stand when it lands, if it keeps on as it
+    /// moved this tick (archers lead a marching block). False when every
+    /// volley is in flight.
     pub(crate) fn loose(&mut self, regs: &Regiments, j: usize, shot: Shot, tick: u32) -> bool {
         let Some(v) = self.volleys.free.pop() else {
             return false;
         };
         let v = v as usize;
-        let aim = regs.position[j];
+        let now = regs.position[j];
+        let ahead = ((now - shot.from).length().raw() / MISSILE_SPEED.raw()).max(1);
+        let aim = now + regs.moved(j) * Fx::from_int(ahead);
         let flight = ((aim - shot.from).length().raw() / MISSILE_SPEED.raw()).max(1) as u32;
         let target = regs.handle(j);
         self.loosed.push((
@@ -4849,5 +4853,37 @@ mod tests {
         let away =
             block.centre + block.forward * (block.half_depth * 2 + gc_fixed::Fx::from_int(3));
         assert_eq!(men_under(r, &DRILL_UNITS, i, &block, away), 0);
+    }
+
+    /// Archers lead a marching block: the volley is aimed where it will
+    /// stand when the arrows land, and at a block standing still, at it.
+    #[test]
+    fn a_volley_is_aimed_ahead_of_a_marching_block() {
+        use super::{MISSILE_SPEED, Shooter, Shot, TowerShot};
+        let mut w = world();
+        let h = spawn(&mut w, 0, FOOT, 60, 60);
+        let i = w.regiments.resolve(h).unwrap();
+        let shot = Shot {
+            shooter: Shooter::Regiment(h),
+            owner: 1,
+            from: FxVec2::from_ints(60, 40),
+            shots: 10,
+            damage: 10,
+            accuracy: 50,
+            kind: TowerShot::Arrows,
+        };
+        let aim = |w: &mut World| {
+            assert!(w.combat.loose(&w.regiments, i, shot, 0));
+            w.combat.volleys().last().unwrap().aim
+        };
+        w.regiments.mark_positions();
+        assert_eq!(aim(&mut w), w.regiments.position[i], "standing still");
+        // It marched a tenth of a tile north this tick: 20 ticks of flight.
+        let step = FxVec2::new(gc_fixed::Fx::ZERO, gc_fixed::Fx::from_ratio(1, 10));
+        w.regiments.was_at[i] = w.regiments.position[i] - step;
+        let ticks = (FxVec2::from_ints(0, 20).length().raw() / MISSILE_SPEED.raw()) as i32;
+        let lead = step * gc_fixed::Fx::from_int(ticks);
+        let got = aim(&mut w);
+        assert_eq!(got, w.regiments.position[i] + lead);
     }
 }

@@ -2240,6 +2240,7 @@ impl World {
         if !self.scratch {
             self.events.before(&self.regiments);
         }
+        self.regiments.mark_positions();
         self.combat.before_move(
             &mut self.regiments,
             &self.units,
