@@ -26,7 +26,8 @@
 //! **Wrapping.** The men of its first [`WRAP_RANKS`] ranks whose slots are
 //! past an end of the side of the foe they face (by less than
 //! [`WRAP_TILES`]) step round that end, the further past the further down
-//! the side round it, unless the regiment is braced, holding or broken. Who
+//! the side round it, unless the regiment is braced, holding, in a shield
+//! wall or broken. Who
 //! strikes whom in melee goes by where the men stand (see `Combat`'s
 //! `man_pos`), and a man round the end strikes while he is within reach of
 //! the foe's block.
@@ -252,8 +253,12 @@ pub(crate) fn step(
         // The men of its first ranks past an end of the foe's side it faces
         // step round it (see `wrap`).
         let round = foe.map(|j| Round::of(&Block::of(regs, units, j), centre));
-        let wrapping =
-            round.is_some() && !regs.braced[i] && !regs.hold[i] && !regs.morale_state[i].broken();
+        // Locked shields keep their wall: its men don't leave it.
+        let wrapping = round.is_some()
+            && !regs.braced[i]
+            && !regs.hold[i]
+            && regs.formation[i] != crate::Formation::ShieldWall
+            && !regs.morale_state[i].broken();
         // Each man eases back toward his slot, or his place round the end,
         // at a walk or a run but never faster than his unit marches.
         let fastest = stats.speed / crate::TICKS_PER_SECOND as i32;
