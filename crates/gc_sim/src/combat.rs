@@ -406,6 +406,23 @@ pub(crate) struct Block {
 }
 
 impl Block {
+    /// The point of the block nearest `p` (`p` itself inside it).
+    pub(crate) fn nearest(&self, p: FxVec2) -> FxVec2 {
+        let d = p - self.centre;
+        let x = d
+            .dot(self.right)
+            .clamp(Fx::ZERO - self.half_width, self.half_width);
+        let y = d
+            .dot(self.forward)
+            .clamp(Fx::ZERO - self.half_depth, self.half_depth);
+        self.centre + self.right * x + self.forward * y
+    }
+
+    /// How far `p` is from the block (zero inside it).
+    pub(crate) fn distance_to(&self, p: FxVec2) -> Fx {
+        (p - self.nearest(p)).length()
+    }
+
     pub(crate) fn of(regs: &Regiments, units: &[UnitStats], i: usize) -> Block {
         Block::at(regs, units, i, regs.position[i])
     }
@@ -4085,6 +4102,15 @@ fn strikers(
     };
     let mut taken = Fx::from_raw(i32::from(regs.room_taken[j][room]) << 14);
     let mut strikers = 0;
+    // Room for men round the ends: the depth of the sides there.
+    let round_extent = match side {
+        Side::Flank => them.half_width,
+        _ => them.half_depth,
+    };
+    let round_room = (round_extent * 4 / width.max(Fx::from_ratio(1, 4)))
+        .floor_int()
+        .max(0);
+    let mut round_used = 0;
     // Men fill the room from the one facing the middle of the side outwards,
     // in turn to either hand, so both ends of an overlapping line close in.
     let len = mine.len();
@@ -4115,6 +4141,19 @@ fn strikers(
         let p = man_pos(regs, units, i, k);
         let along = (p - them.centre).dot(axis);
         if along.abs() > extent + REACH {
+            // Stepped round the end (see `bodies`): he strikes the side
+            // round it while he is within reach of the block, as many as
+            // that side has room for.
+            if round_used >= round_room || them.distance_to(p) > REACH {
+                continue;
+            }
+            let corner = them.nearest(p);
+            if nav.blocks(regs.owner[i], p, corner) {
+                continue;
+            }
+            round_used += 1;
+            strikers += 1;
+            out.push(k, 100);
             continue;
         }
         if along.abs() > extent {
@@ -4371,7 +4410,7 @@ pub(crate) fn slot_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) 
 
 /// Where soldier `k` of regiment `i` really stands: his slot, or where his
 /// body has been pushed to off it (see [`crate::bodies`]).
-fn man_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
+pub(crate) fn man_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
     slot_pos(regs, units, i, k) + regs.off_slot(i, k)
 }
 

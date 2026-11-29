@@ -18,7 +18,7 @@
 //!   Tithe.
 
 use gc_data::Faction;
-use gc_fixed::FxVec2;
+use gc_fixed::{Fx, FxVec2};
 use gc_sim::{Command, PlayerCommand, PowerTarget, RegimentHandle, TICKS_PER_SECOND, World};
 
 use super::arena::{
@@ -550,7 +550,13 @@ fn tithe(real: &Real, report: &mut Report) {
     report.tick(&mut world, &orders);
     let mut militia_gone = None;
     for t in 0..130 * SECOND {
-        report.tick(&mut world, &[]);
+        // Sent off again if a straggler on the way stopped it (a fight
+        // ends its march).
+        let resend = (indentured.filter(|_| t % (5 * SECOND) == 0))
+            .and_then(|h| world.regiments.get(h))
+            .filter(|r| !r.moving && !r.engaged && (r.position - far).length() > Fx::from_int(4))
+            .map(|r| move_to(0, r.handle, far));
+        report.tick(&mut world, resend.as_slice());
         if militia_gone.is_none()
             && militia
                 .first()

@@ -154,7 +154,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 107;
+pub const SIM_VERSION: u32 = 108;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -4311,6 +4311,15 @@ impl World {
         let i = self.regiments.resolve(h);
         let n = i.map_or(0, |i| usize::from(self.regiments.models[i]));
         (0..n).map(move |k| i.map_or(FxVec2::ZERO, |i| self.regiments.off_slot(i, k as u16)))
+    }
+
+    /// Where each soldier of regiment `h` stands, in slot order: his slot,
+    /// or where his body has been pushed to off it (see [`bodies`]);
+    /// nothing if `h` is gone.
+    pub fn men_at(&self, h: RegimentHandle) -> impl Iterator<Item = FxVec2> + '_ {
+        let i = self.regiments.resolve(h);
+        let n = i.map_or(0, |i| self.regiments.models[i]);
+        (0..n).filter_map(move |k| i.map(|i| combat::man_pos(&self.regiments, &self.units, i, k)))
     }
 
     /// Whether `party`'s side can see regiment `h` (see [`vision`]). Always
