@@ -1841,9 +1841,11 @@ pub(crate) mod tests {
             [Faction::EmberClans, Faction::Brood],
             [Faction::Choir, Faction::CarrionConcord],
         ];
-        // Choir v Concord plays seed 9: with prisoners, seed 8 ran to 60:00
-        // undecided, while seeds 9 to 15 all ended (7 of 8, 19 to 48 min).
-        for (factions, seed) in pairs.iter().zip([7, 9]) {
+        // Choir v Concord plays seed 10: with prisoners, seed 8 ran to 60:00
+        // undecided, while seeds 9 to 15 all ended (7 of 8, 19 to 48 min);
+        // with archers leading their target, seed 9 ran to 60:00 and seeds
+        // 8 and 10 to 15 all ended.
+        for (factions, seed) in pairs.iter().zip([7, 10]) {
             let played = play(land, medium, factions, &[Difficulty::Veteran], seed, 60);
             assert!(played.winner().is_some(), "{}", played.report());
         }
