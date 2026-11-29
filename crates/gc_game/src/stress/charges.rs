@@ -158,7 +158,10 @@ fn charge(real: &Real, report: &mut Report, field: Field) -> Hit {
     let braced_bonus = world.regiments.get(target).map_or(0, |v| v.charge_bonus);
     let mut ploughed = 0;
     for _ in 0..4 * TICKS_PER_SECOND {
-        ploughed = (world.regiments.get(target)).map_or(ploughed, |v| v.ploughed.max(ploughed));
+        // A tick more for every tick its men are still being run into.
+        if (world.regiments.get(target)).is_some_and(|v| v.ploughed > 0) {
+            ploughed += 1;
+        }
         report.tick(&mut world, &[]);
     }
     Hit {

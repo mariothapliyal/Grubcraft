@@ -373,6 +373,7 @@ fn tithe(real: &Real, report: &mut Report) {
     let mut fought = 0;
     let reserve_full = models(&world, reserve);
     let mut reserve_out = None;
+    let mut sent_to_refill = false;
     // Soldiers the reserve was refilled with while the fight went on (it
     // may be caught by the Reliquary again and lost before the end).
     let (mut reserve_last, mut refilled_in_fight) = (reserve_full, 0);
@@ -399,7 +400,26 @@ fn tithe(real: &Real, report: &mut Report) {
                     },
                 ));
             }
-            orders.extend(attack_nearest(&world, 1, &ember, 0));
+            // The Ember don't run down the reserve once it has pulled out
+            // to be refilled: they turn on the nearest of the rest.
+            let foes: Vec<_> = (world.regiments.iter())
+                .filter(|r| r.owner == 0 && (reserve_out.is_none() || r.handle != reserve))
+                .map(|r| (r.handle, r.position))
+                .collect();
+            for r in world.regiments.iter().filter(|r| ember.contains(&r.handle)) {
+                if let Some(&(target, _)) = foes
+                    .iter()
+                    .min_by_key(|(_, at)| (*at - r.position).length_sq_raw())
+                {
+                    orders.push(order(
+                        1,
+                        Command::Attack {
+                            regiment: r.handle,
+                            target,
+                        },
+                    ));
+                }
+            }
         }
         // Once hurt it pulls out of its fight, then goes back to the
         // Reliquary.
@@ -413,10 +433,20 @@ fn tithe(real: &Real, report: &mut Report) {
             reserve_out = Some(fought);
             orders.push(order(0, Command::FallBack { regiment: reserve }));
         }
-        if reserve_out.is_some_and(|at| fought == at + 8 * SECOND)
+        // It goes to be refilled once the Reliquary is clear of the Ember
+        // (looking every second), so it isn't caught there and lost.
+        if reserve_out.is_some_and(|at| fought >= at + 8 * SECOND)
+            && !sent_to_refill
+            && fought % SECOND == 0
             && let Some(spot) = world.refill_spot(reserve)
         {
-            orders.push(move_to(0, reserve, spot));
+            let clear = (world.regiments.iter())
+                .filter(|r| r.owner == 1)
+                .all(|r| (r.position - spot).length() > Fx::from_int(16));
+            if clear {
+                orders.push(move_to(0, reserve, spot));
+                sent_to_refill = true;
+            }
         }
         // More of both sides come up while the fight thins out.
         if fought % (30 * SECOND) == 0 && fought > 0 {

@@ -4,7 +4,7 @@
 //!
 //! A regiment is **asleep** while nothing can push its men: they stand on
 //! their slots in its block, as they always have, and nothing is worked out
-//! for them. It **wakes** while it fights in melee, charges or is ploughed
+//! for them. It **wakes** while it fights in melee, charges or is run
 //! into, and stays awake [`STAY_AWAKE`] ticks after the last of those.
 //! Awake, each man keeps an offset from his slot and how fast it is
 //! changing, in the world's frame: the block still marches and turns as a
@@ -42,9 +42,9 @@ use alloc::vec::Vec;
 
 use gc_fixed::{Angle, Fx, FxVec2};
 
-use crate::combat::{Block, Combat};
+use crate::combat::{self, Block, Combat, Side};
 use crate::formation;
-use crate::regiments::Regiments;
+use crate::regiments::{Regiments, Strike};
 use crate::stances::Stances;
 use crate::{Mass, UnitStats};
 
@@ -69,6 +69,19 @@ pub const WRAP_TILES: i32 = 3;
 /// A man's body, across: this many tenths of the closer of his file and
 /// rank spacing.
 pub const BODY_TENTHS: i32 = 8;
+/// Ticks a charge's men may run on into the foe's after hitting home, at
+/// most (2 s)...
+pub const RUN_IN_TICKS: u8 = 40;
+/// ...slowing each tick by this much of a tile a tick, times the weight
+/// of the ranks they run into over their own (see `combat::hold_weight`,
+/// `combat::run_weight`): 10 tiles a second each second against their own
+/// weight, so heavy horse at the gallop runs on four times as long into a
+/// flank as into four close ranks of its own weight.
+pub const RUN_STOP: Fx = Fx::from_ratio(1, 40);
+/// While a charge's men run on and outweigh the ranks they run into, the
+/// regiment hit is driven back for this many ticks more (see
+/// `Regiments::ploughed`).
+pub const SHOVE_TICKS: u8 = 2;
 
 /// One man's body: how far off his slot he stands, in 256ths of a tile,
 /// and how fast that is changing, in 4096ths of a tile a tick.
@@ -111,13 +124,11 @@ impl Body {
     }
 }
 
-/// Weight of a man of `mass`, for sharing out a push.
-fn weight(mass: Mass) -> i32 {
-    match mass {
-        Mass::Light => 1,
-        Mass::Medium => 2,
-        Mass::Heavy => 4,
-    }
+/// Weight of a man of `mass` standing or fighting, for sharing out a push,
+/// in hundredths of a heft (as a charge's weight, see
+/// `combat::run_weight`).
+fn weight(mass: Mass) -> u16 {
+    (mass.heft() * 100) as u16
 }
 
 /// One man who may be pushed this tick, by his place in the tick's order.
@@ -125,8 +136,9 @@ fn weight(mass: Mass) -> i32 {
 struct Man {
     regiment: u16,
     slot: u8,
-    /// His weight (see [`weight`]).
-    weight: u8,
+    /// His weight (see [`weight`]), as heavy as he comes on in a charge's
+    /// run-in, or as the ranks behind him hold against one.
+    weight: u16,
     radius: i32,
 }
 
@@ -196,9 +208,14 @@ pub(crate) fn step(
             continue;
         }
         let models = regs.models[i];
+        // A charge running into it (see `run_in`).
+        let charger = running_into(regs, i);
         // In a fight: only there does where a man stands decide anything.
-        let fighting =
-            models > 1 && (regs.engaged[i].is_some() || regs.charge[i] > 0 || regs.ploughed[i] > 0);
+        let fighting = models > 1
+            && (regs.engaged[i].is_some()
+                || regs.charge[i] > 0
+                || regs.run_in[i] > 0
+                || charger.is_some());
         if !fighting {
             regs.near_friend[i] = None;
         } else if (tick + i as u32).is_multiple_of(LOOK_EVERY) {
@@ -250,9 +267,26 @@ pub(crate) fn step(
         }
         let radius = (fs.min(rs) * BODY_TENTHS / 20).raw();
         let foe = regs.engaged[i].and_then(|h| regs.resolve(h));
+        // Its charge hitting home: its men run on into the foe's at the
+        // speed they came, until the bodies they meet stop them.
+        let running = regs.run_in[i] > 0 && foe.is_some();
+        if running && regs.run_in[i] == RUN_IN_TICKS {
+            let j = foe.unwrap_or(i);
+            let way = (regs.position[j] - centre).normalized();
+            let speed = Fx::from_ratio(
+                i32::from(regs.run_speed[i]),
+                100 * crate::TICKS_PER_SECOND as i32,
+            );
+            for body in &mut regs.men_of_mut(i)[..usize::from(models)] {
+                let off = body.offset();
+                body.set(off, way * speed);
+            }
+        }
+        regs.run_in[i] = if running { regs.run_in[i] - 1 } else { 0 };
         // The men of its first ranks past an end of the foe's side it faces
         // step round it (see `wrap`).
-        let round = foe.map(|j| Round::of(&Block::of(regs, units, j), centre));
+        let foe_block = foe.map(|j| Block::of(regs, units, j));
+        let round = foe_block.map(|b| Round::of(&b, centre));
         // Locked shields keep their wall: its men don't leave it.
         let wrapping = round.is_some()
             && !regs.braced[i]
@@ -262,9 +296,11 @@ pub(crate) fn step(
         // Each man eases back toward his slot, or his place round the end,
         // at a walk or a run but never faster than his unit marches.
         let fastest = stats.speed / crate::TICKS_PER_SECOND as i32;
+        let mut run = Run::of(regs, units, i, foe, running);
         let (mut rank, mut file) = (0i32, 0i32);
         let ranks = i32::from(formation::ranks(files, models));
-        for k in 0..models {
+        let men = &mut regs.men_of_mut(i)[..usize::from(models)];
+        for body in men.iter_mut() {
             let at_slot = || {
                 let local = local(rank, file, ranks, files, models, fs, rs);
                 centre + turn(local)
@@ -281,11 +317,20 @@ pub(crate) fn step(
                 file = 0;
                 rank += 1;
             }
-            let body = &mut regs.men_of_mut(i)[usize::from(k)];
             if *body == Body::default() && goal == FxVec2::ZERO {
                 continue;
             }
             let off = body.offset();
+            if running {
+                // Running on, slowed by the weight he runs into.
+                let speed = (body.velocity().dot(run.way) - run.stop).max(Fx::ZERO);
+                if speed > Fx::ZERO {
+                    run.on = true;
+                }
+                let v = run.way * speed;
+                body.set(off + v, v);
+                continue;
+            }
             let pull = goal - off;
             let v = body.velocity() * Fx::from_ratio(DAMP, 16)
                 + FxVec2::new(pull.x / PULL, pull.y / PULL);
@@ -293,19 +338,55 @@ pub(crate) fn step(
             let v = FxVec2::new(v.x.clamp(-fastest, fastest), v.y.clamp(-fastest, fastest));
             body.set(off + v, v);
         }
-        // Only men standing in the friend's block or the foe's (or within a
-        // body of either) can be pushed by their men.
+        // Still running on, and heavier than the ranks run into: they are
+        // driven back. Once all its men are stopped, the run-in is over.
+        if let (true, Some(j)) = (running, foe) {
+            if run.on && run.heavier {
+                if regs.ploughed[j] == 0 {
+                    // Its ranks are thrown (on a flank or rear the blows
+                    // land hard enough already), and the chargers strike
+                    // the men they knock aside at once.
+                    if run.front {
+                        regs.disorder(j);
+                    }
+                    if regs.strike[i] == Strike::Turn {
+                        regs.strike[i] = Strike::Early;
+                    }
+                }
+                regs.ploughed[j] = SHOVE_TICKS;
+                regs.ploughed_by[j] = Some(regs.handle(i));
+            } else if !run.on {
+                regs.run_in[i] = 0;
+            }
+        }
+        // Only men standing in the friend's block, the foe's or a charger's
+        // running into it (or within a body of any) can be pushed by their
+        // men.
         let friend = regs.near_friend[i].and_then(|h| regs.resolve(h));
-        let near: [Option<Block>; 2] = [
+        let near: [Option<Block>; 3] = [
+            foe_block,
             friend.map(|j| Block::of(regs, units, j)),
-            foe.map(|j| Block::of(regs, units, j)),
+            charger
+                .filter(|&k| Some(k) != foe)
+                .map(|k| Block::of(regs, units, k)),
         ];
         if near.iter().all(Option::is_none) {
             continue;
         }
         let margin = Fx::from_raw(radius) * 2 + Fx::HALF;
+        // As heavy as they come on, running in; as heavy as the ranks
+        // behind them hold, run into; else as heavy as they are.
+        let heft = if running {
+            regs.run_weight[i]
+        } else if let Some(k) = charger {
+            let front = Block::of(regs, units, i).side_facing(regs.position[k]) == Side::Front;
+            combat::hold_weight(regs, units, i, front)
+        } else {
+            weight(stats.mass)
+        };
         let (mut rank, mut file) = (0i32, 0i32);
-        for k in 0..models {
+        let men = &regs.men_of(i)[..usize::from(models)];
+        for (k, man) in men.iter().enumerate() {
             if scratch.men.len() == MOST_PUSHED {
                 break;
             }
@@ -315,7 +396,7 @@ pub(crate) fn step(
                 file = 0;
                 rank += 1;
             }
-            let pos = slot + regs.men_of(i)[usize::from(k)].offset();
+            let pos = slot + man.offset();
             let inside = |b: &Block| {
                 let d = pos - b.centre;
                 d.dot(b.forward).abs() <= b.half_depth + margin
@@ -329,7 +410,7 @@ pub(crate) fn step(
             scratch.men.push(Man {
                 regiment: i as u16,
                 slot: k as u8,
-                weight: weight(stats.mass) as u8,
+                weight: heft,
                 radius,
             });
         }
@@ -345,6 +426,60 @@ pub(crate) fn step(
         let body = &mut regs.men_of_mut(usize::from(man.regiment))[usize::from(man.slot)];
         let (offset, v) = (body.offset() + (to - from), body.velocity());
         body.set(offset, v);
+    }
+}
+
+/// The charger running into regiment `i` (see `Regiments::run_in`): the one
+/// that hit home on it last, while its men run on and it fights `i`.
+fn running_into(regs: &Regiments, i: usize) -> Option<usize> {
+    let k = regs.ploughed_by[i].and_then(|h| regs.resolve(h))?;
+    (regs.run_in[k] > 0 && regs.foe(k) == Some(i)).then_some(k)
+}
+
+/// A charge's run-in, for one tick of the charger's men (see
+/// [`RUN_STOP`]).
+struct Run {
+    /// Which way they run, and how much slower each tick.
+    way: FxVec2,
+    stop: Fx,
+    /// Heavier than the ranks they run into, which they hit on the front.
+    heavier: bool,
+    front: bool,
+    /// Whether any of them is still running on, this tick.
+    on: bool,
+}
+
+impl Run {
+    fn of(
+        regs: &Regiments,
+        units: &[UnitStats],
+        i: usize,
+        foe: Option<usize>,
+        running: bool,
+    ) -> Run {
+        let Some(j) = foe.filter(|_| running) else {
+            return Run {
+                way: FxVec2::ZERO,
+                stop: Fx::ZERO,
+                heavier: false,
+                front: false,
+                on: false,
+            };
+        };
+        let front = Block::of(regs, units, j).side_facing(regs.position[i]) == Side::Front;
+        let (mine, theirs) = (
+            i32::from(regs.run_weight[i]),
+            i32::from(combat::hold_weight(regs, units, j, front)),
+        );
+        Run {
+            way: (regs.position[j] - regs.position[i]).normalized(),
+            stop: Fx::from_raw(
+                (i64::from(RUN_STOP.raw()) * i64::from(theirs) / i64::from(mine.max(1))) as i32,
+            ),
+            heavier: mine > theirs,
+            front,
+            on: false,
+        }
     }
 }
 
@@ -567,9 +702,9 @@ mod tests {
         let a = spawn(&mut w, 0, 0, 40, 40);
         let b = spawn(&mut w, 0, 0, 40, 40);
         for _ in 0..LOOK_EVERY + 2 {
-            // Both have just been ploughed into, so both are in a fight.
+            // Both have just charged home, so both are in a fight.
             for h in [a, b] {
-                w.regiments.ploughed[h.index as usize] = 5;
+                w.regiments.charge[h.index as usize] = 5;
             }
             w.tick(&[]);
         }
