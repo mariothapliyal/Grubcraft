@@ -285,7 +285,8 @@ pub(crate) fn step(
         regs.run_in[i] = if running { regs.run_in[i] - 1 } else { 0 };
         // The men of its first ranks past an end of the foe's side it faces
         // step round it (see `wrap`).
-        let round = foe.map(|j| Round::of(&Block::of(regs, units, j), centre));
+        let foe_block = foe.map(|j| Block::of(regs, units, j));
+        let round = foe_block.map(|b| Round::of(&b, centre));
         // Locked shields keep their wall: its men don't leave it.
         let wrapping = round.is_some()
             && !regs.braced[i]
@@ -298,7 +299,8 @@ pub(crate) fn step(
         let mut run = Run::of(regs, units, i, foe, running);
         let (mut rank, mut file) = (0i32, 0i32);
         let ranks = i32::from(formation::ranks(files, models));
-        for k in 0..models {
+        let men = &mut regs.men_of_mut(i)[..usize::from(models)];
+        for body in men.iter_mut() {
             let at_slot = || {
                 let local = local(rank, file, ranks, files, models, fs, rs);
                 centre + turn(local)
@@ -315,7 +317,6 @@ pub(crate) fn step(
                 file = 0;
                 rank += 1;
             }
-            let body = &mut regs.men_of_mut(i)[usize::from(k)];
             if *body == Body::default() && goal == FxVec2::ZERO {
                 continue;
             }
@@ -363,8 +364,8 @@ pub(crate) fn step(
         // men.
         let friend = regs.near_friend[i].and_then(|h| regs.resolve(h));
         let near: [Option<Block>; 3] = [
+            foe_block,
             friend.map(|j| Block::of(regs, units, j)),
-            foe.map(|j| Block::of(regs, units, j)),
             charger
                 .filter(|&k| Some(k) != foe)
                 .map(|k| Block::of(regs, units, k)),
@@ -384,7 +385,8 @@ pub(crate) fn step(
             weight(stats.mass)
         };
         let (mut rank, mut file) = (0i32, 0i32);
-        for k in 0..models {
+        let men = &regs.men_of(i)[..usize::from(models)];
+        for (k, man) in men.iter().enumerate() {
             if scratch.men.len() == MOST_PUSHED {
                 break;
             }
@@ -394,7 +396,7 @@ pub(crate) fn step(
                 file = 0;
                 rank += 1;
             }
-            let pos = slot + regs.men_of(i)[usize::from(k)].offset();
+            let pos = slot + man.offset();
             let inside = |b: &Block| {
                 let d = pos - b.centre;
                 d.dot(b.forward).abs() <= b.half_depth + margin
