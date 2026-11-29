@@ -25,6 +25,14 @@ pub const RECENT_TICKS: u32 = 40;
 /// A blow held this long (wall-clock time, so neither the sandbox speed nor
 /// the pump's rhythm changes it) is a heavy one when let go.
 pub const HEAVY_HOLD: Duration = Duration::from_millis(600);
+/// A ranged hero may not shoot on the move (the sim refuses a `Strike` while
+/// it walks, sprints or dodges): a shot let go with the legs moving is held
+/// back and fired as soon as they stop, if that is within this many ticks
+/// (half a second).
+pub const HELD_SHOT_TICKS: u32 = gc_sim::TICKS_PER_SECOND / 2;
+/// "Stand still to shoot" stays in the hint this long (ticks) after a held
+/// shot lapsed unfired.
+const STAND_STILL_TICKS: u32 = gc_sim::TICKS_PER_SECOND;
 /// The move direction must turn by this many angle steps (8 of 256 of a
 /// turn) before it is sent ahead of the keepalive.
 const HEADING_STEP: u16 = 8 * 256;
@@ -86,6 +94,16 @@ pub struct SteerInput {
     strike_done: Option<bool>,
     /// The hero is a ranged one, who may strike from a crouch (its guard).
     ranged: bool,
+    /// The hero is in melee contact: a ranged hero's `Strike` is a melee
+    /// blow then, which may be swung on the move.
+    contact: bool,
+    /// A ranged hero's shot let go on the move, waiting for the legs to
+    /// stop: heavy or not, and the last tick it may still go.
+    held_shot: Option<(bool, u32)>,
+    /// The tick a Dodge sent from here is over (no shot before it).
+    dodge_until: u32,
+    /// "Stand still to shoot" is in the hint until this tick.
+    stand_still_until: u32,
     guard_want: bool,
     guard_sent: bool,
     last: Option<Sent>,
@@ -127,6 +145,18 @@ impl SteerInput {
     /// button is down: that is a crouch, not a guard).
     pub fn set_ranged(&mut self, ranged: bool) {
         self.ranged = ranged;
+    }
+
+    /// Whether the hero held is in melee contact (a ranged hero's blow is
+    /// then a melee one, which it may swing on the move).
+    pub fn set_contact(&mut self, contact: bool) {
+        self.contact = contact;
+    }
+
+    /// Whether the hint should say "stand still to shoot": a ranged hero's
+    /// shot was let go on the move and is held back (or lapsed just now).
+    pub fn stand_still_hint(&self) -> bool {
+        self.now < self.stand_still_until
     }
 
     /// A fighting button went down or up, at `at` on the caller's wall
@@ -204,6 +234,8 @@ impl SteerInput {
         self.strike_down = None;
         self.strike_done = None;
         self.guard_want = false;
+        self.held_shot = None;
+        self.stand_still_until = 0;
     }
 
     /// Forget everything, as for a new match: nothing held, nothing sent
@@ -217,6 +249,7 @@ impl SteerInput {
         self.last = None;
         self.last_face = None;
         self.active_until = 0;
+        self.dodge_until = 0;
     }
 
     /// The hero being steered, if anything was sent for it that a closing
@@ -259,8 +292,11 @@ impl SteerInput {
         let gait = self.gait();
         let heading = mv.unwrap_or(face);
         let guard_edge = self.guard_want != self.guard_sent;
-        let strike = self.strike_done.take();
         let dodge = std::mem::take(&mut self.dodge);
+        if dodge {
+            self.dodge_until = now.wrapping_add(gc_sim::steering::DODGE_TICKS);
+        }
+        let strike = self.shot_or_held(now, gait, dodge);
         let acting = dodge || guard_edge || strike.is_some();
         if self.moving() || acting || self.guard_want {
             self.active_until = now + RECENT_TICKS;
@@ -312,6 +348,42 @@ impl SteerInput {
         } else if !(guard_was_up && !self.ranged) {
             out.extend(strike_cmd);
         }
+    }
+
+    /// The blow let go since the last pump, or a held-back shot whose legs
+    /// have now stopped. A ranged hero out of contact may not shoot on the
+    /// move: a shot let go walking, sprinting or dodging is held (not sent,
+    /// as the sim would refuse it) and goes as soon as the legs stop, within
+    /// [`HELD_SHOT_TICKS`]; after that it is dropped.
+    fn shot_or_held(&mut self, now: u32, gait: Gait, dodge: bool) -> Option<bool> {
+        let fresh = self.strike_done.take();
+        if !self.ranged || self.contact {
+            self.held_shot = None;
+            return fresh;
+        }
+        let still = gait == Gait::Stop && !dodge && now >= self.dodge_until;
+        if let Some(heavy) = fresh {
+            if still {
+                self.held_shot = None;
+                self.stand_still_until = 0;
+                return Some(heavy);
+            }
+            let last = now.wrapping_add(HELD_SHOT_TICKS);
+            self.held_shot = Some((heavy, last));
+            self.stand_still_until = last.wrapping_add(STAND_STILL_TICKS);
+            return None;
+        }
+        let (heavy, last) = self.held_shot?;
+        if now > last {
+            self.held_shot = None;
+            return None;
+        }
+        if !still {
+            return None;
+        }
+        self.held_shot = None;
+        self.stand_still_until = 0;
+        Some(heavy)
     }
 
     fn steer(
@@ -593,6 +665,117 @@ mod tests {
         };
         assert!(strikes(true));
         assert!(!strikes(false));
+    }
+
+    fn struck(out: &[Command]) -> Option<Power> {
+        out.iter().find_map(|c| match *c {
+            Command::Strike { power, .. } => Some(power),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_ranged_shot_on_the_move_is_held_and_fires_when_the_legs_stop() {
+        let mut s = SteerInput::new();
+        s.set_ranged(true);
+        s.key(Key::Forward, true);
+        pump(&mut s, 0, Some(H), 0.0);
+        assert!(!s.stand_still_hint());
+        // Let go walking: not sent, and the hint says why.
+        s.button(Button::Strike, true, MS(0));
+        s.button(Button::Strike, false, MS(50));
+        assert_eq!(struck(&pump(&mut s, 1, Some(H), 0.0)), None);
+        assert!(s.stand_still_hint());
+        assert_eq!(struck(&pump(&mut s, 2, Some(H), 0.0)), None);
+        // The keys let go: a Stop, then the shot, in the same pump.
+        s.key(Key::Forward, false);
+        let out = pump(&mut s, 5, Some(H), 0.0);
+        let stop = out.iter().position(|c| {
+            matches!(
+                c,
+                Command::Steer {
+                    gait: Gait::Stop,
+                    ..
+                }
+            )
+        });
+        let shot = out.iter().position(|c| matches!(c, Command::Strike { .. }));
+        assert!(stop.is_some() && stop < shot, "{out:?}");
+        assert_eq!(struck(&out), Some(Power::Light));
+        assert!(!s.stand_still_hint());
+        // Once only.
+        assert_eq!(struck(&pump(&mut s, 6, Some(H), 0.0)), None);
+        // A heavy one held back stays heavy.
+        s.key(Key::Forward, true);
+        s.key(Key::Sprint, true);
+        pump(&mut s, 10, Some(H), 0.0);
+        s.button(Button::Strike, true, MS(1000));
+        s.button(Button::Strike, false, MS(1000) + HEAVY_HOLD);
+        assert_eq!(struck(&pump(&mut s, 11, Some(H), 0.0)), None);
+        s.key(Key::Forward, false);
+        assert_eq!(struck(&pump(&mut s, 12, Some(H), 0.0)), Some(Power::Heavy));
+    }
+
+    #[test]
+    fn a_held_shot_lapses_after_half_a_second_of_walking() {
+        let mut s = SteerInput::new();
+        s.set_ranged(true);
+        s.key(Key::Right, true);
+        pump(&mut s, 0, Some(H), 0.0);
+        s.button(Button::Strike, true, MS(0));
+        s.button(Button::Strike, false, MS(10));
+        for t in 1..=1 + HELD_SHOT_TICKS + 2 {
+            assert_eq!(struck(&pump(&mut s, t, Some(H), 0.0)), None, "tick {t}");
+        }
+        // Stopped too late: nothing goes, and the notice clears soon after.
+        s.key(Key::Right, false);
+        assert_eq!(
+            struck(&pump(&mut s, 2 + HELD_SHOT_TICKS + 2, Some(H), 0.0)),
+            None
+        );
+        pump(&mut s, 200, Some(H), 0.0);
+        assert!(!s.stand_still_hint());
+    }
+
+    #[test]
+    fn a_ranged_shot_waits_out_a_dodge_and_standing_shots_go_at_once() {
+        // Standing: at once.
+        let mut s = SteerInput::new();
+        s.set_ranged(true);
+        pump(&mut s, 0, Some(H), 0.0);
+        s.button(Button::Strike, true, MS(0));
+        s.button(Button::Strike, false, MS(10));
+        assert_eq!(struck(&pump(&mut s, 1, Some(H), 0.0)), Some(Power::Light));
+        // Let go with a Dodge: held until the Dodge is over.
+        s.sidestep();
+        s.button(Button::Strike, true, MS(20));
+        s.button(Button::Strike, false, MS(30));
+        let t0 = 10;
+        assert_eq!(struck(&pump(&mut s, t0, Some(H), 0.0)), None);
+        let dodge = gc_sim::steering::DODGE_TICKS;
+        for t in t0 + 1..t0 + dodge {
+            assert_eq!(struck(&pump(&mut s, t, Some(H), 0.0)), None, "tick {t}");
+        }
+        assert_eq!(
+            struck(&pump(&mut s, t0 + dodge, Some(H), 0.0)),
+            Some(Power::Light)
+        );
+    }
+
+    #[test]
+    fn a_melee_blow_and_a_ranged_hero_in_contact_strike_on_the_move() {
+        for (ranged, contact) in [(false, false), (true, true)] {
+            let mut s = SteerInput::new();
+            s.set_ranged(ranged);
+            s.set_contact(contact);
+            s.key(Key::Forward, true);
+            pump(&mut s, 0, Some(H), 0.0);
+            s.button(Button::Strike, true, MS(0));
+            s.button(Button::Strike, false, MS(10));
+            let out = pump(&mut s, 1, Some(H), 0.0);
+            assert_eq!(struck(&out), Some(Power::Light), "{ranged} {contact}");
+            assert!(!s.stand_still_hint());
+        }
     }
 
     #[test]

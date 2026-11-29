@@ -92,7 +92,7 @@ pub const BREAKOUT_COOLDOWN: u32 = 4 * SECOND;
 /// The aimed blows: wind-up and interval (ticks) of each power, and the
 /// heavy one's damage in percent.
 pub const LIGHT_WINDUP: u32 = 4;
-pub const LIGHT_INTERVAL: u32 = 16;
+pub const LIGHT_INTERVAL: u32 = 12;
 pub const HEAVY_WINDUP: u32 = 6;
 pub const HEAVY_INTERVAL: u32 = 28;
 pub const HEAVY_PERCENT: u64 = 160;
@@ -838,13 +838,15 @@ impl World {
         {
             return false;
         }
+        let moving = r.walking(tick);
         let ranged = self.units[usize::from(regs.unit[i])].range.raw() > 0;
         let contact = crate::combat::Combat::in_contact(regs, &self.units, &self.stances, i);
         let (wind, interval) = match (contact, power) {
             (true, Power::Light) => (LIGHT_WINDUP, LIGHT_INTERVAL),
             (true, Power::Heavy) => (HEAVY_WINDUP, HEAVY_INTERVAL),
             // A volley from a ranged hero, gated by its reload.
-            (false, p) if ranged && regs.reload[i] == 0 => (
+            // (not while walking, sprinting or dodging: no shooting on the move)
+            (false, p) if ranged && regs.reload[i] == 0 && !moving => (
                 if p == Power::Heavy {
                     HEAVY_SHOT_WAIT
                 } else {

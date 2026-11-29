@@ -52,11 +52,21 @@ const HINT: [&str; 9] = [
     "F6: leave",
 ];
 
+/// Said in the hint, on a row of its own, while a ranged hero's shot let go
+/// on the move is held back (the sim refuses shots on the move).
+const STAND_STILL: &str = "Stand still to shoot";
+
 /// The hint's phrases packed into rows no wider than `max_chars` letters
-/// (a phrase is never split; one wider than a row gets a row of its own).
-fn hint_rows(max_chars: usize) -> Vec<String> {
-    let mut rows: Vec<String> = Vec::new();
+/// (a phrase is never split; one wider than a row gets a row of its own),
+/// with `notice` first on a row of its own.
+fn hint_rows(max_chars: usize, notice: Option<&str>) -> Vec<String> {
+    let mut rows: Vec<String> = notice.map(str::to_string).into_iter().collect();
+    let first = rows.len();
     for phrase in HINT {
+        if rows.len() == first {
+            rows.push(phrase.to_string());
+            continue;
+        }
         match rows.last_mut() {
             Some(row) if row.chars().count() + 4 + phrase.chars().count() <= max_chars => {
                 row.push_str("    ");
@@ -492,9 +502,12 @@ impl Running {
         let mut out = Vec::new();
         if let Some(h) = hero {
             self.predict.follow(h);
-            let ranged = (self.world.regiments.get(h))
-                .is_some_and(|r| self.units.stats[r.unit as usize].range.raw() > 0);
+            let view = self.world.regiments.get(h);
+            let ranged =
+                (view.as_ref()).is_some_and(|r| self.units.stats[r.unit as usize].range.raw() > 0);
             self.steer_in.set_ranged(ranged);
+            self.steer_in
+                .set_contact(view.as_ref().is_some_and(|r| r.engaged));
         }
         self.steer_in.pump(tick, hero, yaw, &mut out);
         // Offline a send is at the start of the tick about to be played;
@@ -660,7 +673,8 @@ impl Running {
         }
         let pad = 8;
         let gap = 4;
-        let lines = hint_rows(hint_chars(screen.0, pad));
+        let notice = (self.steer_in.stand_still_hint()).then_some(STAND_STILL);
+        let lines = hint_rows(hint_chars(screen.0, pad), notice);
         let w = lines
             .iter()
             .map(|t| gc_ui::draw::text_width(t, 1))
@@ -708,7 +722,7 @@ mod tests {
         assert!((scale - 1.875).abs() < 1e-4, "the largest scale is {scale}");
         let screen_w = (1280.0 / scale) as i32;
         let pad = 8;
-        let rows = hint_rows(hint_chars(screen_w, pad));
+        let rows = hint_rows(hint_chars(screen_w, pad), None);
         for row in &rows {
             let w = gc_ui::draw::text_width(row, 1) + 2 * pad;
             assert!(w <= screen_w, "{row:?} is {w} wide in a {screen_w} screen");
@@ -718,7 +732,15 @@ mod tests {
         assert_eq!(joined, HINT.join("    "));
         assert!(rows.len() >= 2, "it does wrap here");
         // And at the standard scale it still sits in a line or two.
-        assert!(hint_rows(hint_chars(1280, pad)).len() <= 2);
+        assert!(hint_rows(hint_chars(1280, pad), None).len() <= 2);
+        // A held-back shot's notice goes first, on a row of its own, and
+        // the rest still fits.
+        let with = hint_rows(hint_chars(screen_w, pad), Some(STAND_STILL));
+        assert_eq!(with[0], STAND_STILL);
+        assert_eq!(with[1..], rows[..]);
+        for row in &with {
+            assert!(gc_ui::draw::text_width(row, 1) + 2 * pad <= screen_w);
+        }
     }
 
     #[test]

@@ -1074,13 +1074,13 @@ fn a_ranged_hero_strikes_a_volley_and_does_not_shoot_while_it_walks() {
     // A face-only steer is not steered: it fires as the autopilot does.
     assert!(shots(false) >= 1, "a standing hero never shot");
     assert_eq!(shots(true), 0, "a walking hero shot");
-    // Strike looses one volley under the aim, gated by reload.
+    // Strike looses one volley under the aim, gated by reload. (A standing
+    // hero fires on its own too, so walk out the reload, then stop and
+    // strike in the same tick.)
     let mut w = battle(1);
     let hero = hero_at(&mut w, 0, ARCHER, 60, 80);
     let foe = spawn(&mut w, 1, LINE, 60, 70);
     assert!(tick(&mut w, 0, steer(hero, EAST, NORTH, Gait::Walk, 1)));
-    let mut loosed = 0;
-    // (It shot on its own before it was steered; wait out the reload.)
     while w.regiments.reload[slot(&w, hero)] > 0 {
         let keep = w.tick_count().is_multiple_of(10).then_some(PlayerCommand {
             player: 0,
@@ -1089,7 +1089,18 @@ fn a_ranged_hero_strikes_a_volley_and_does_not_shoot_while_it_walks() {
         w.tick(keep.as_slice());
     }
     let aim = Angle::of_vec(pos(&w, foe) - pos(&w, hero));
-    assert!(tick(&mut w, 0, strike(hero, aim, Power::Light)));
+    let both = [
+        PlayerCommand {
+            player: 0,
+            command: steer(hero, EAST, NORTH, Gait::Stop, 2),
+        },
+        PlayerCommand {
+            player: 0,
+            command: strike(hero, aim, Power::Light),
+        },
+    ];
+    w.tick(&both);
+    let mut loosed = 0;
     for e in w.events() {
         if let Event::Loosed { target, .. } = e {
             assert_eq!(*target, foe);
@@ -1097,6 +1108,22 @@ fn a_ranged_hero_strikes_a_volley_and_does_not_shoot_while_it_walks() {
         }
     }
     assert_eq!(loosed, 1, "Strike did not loose a volley: {:?}", w.events());
+    // On the move it may not shoot: refused while walking, sprinting or dodging.
+    let mut w2 = battle(1);
+    let hero2 = hero_at(&mut w2, 0, ARCHER, 60, 80);
+    let _foe2 = spawn(&mut w2, 1, LINE, 60, 70);
+    assert!(tick(&mut w2, 0, steer(hero2, EAST, NORTH, Gait::Walk, 1)));
+    while w2.regiments.reload[slot(&w2, hero2)] > 0 {
+        let keep = w2.tick_count().is_multiple_of(10).then_some(PlayerCommand {
+            player: 0,
+            command: steer(hero2, EAST, NORTH, Gait::Walk, 1),
+        });
+        w2.tick(keep.as_slice());
+    }
+    assert!(
+        !tick(&mut w2, 0, strike(hero2, NORTH, Power::Light)),
+        "shot on the move"
+    );
     // The reload refuses the next.
     assert!(!tick(&mut w, 0, strike(hero, NORTH, Power::Light)));
 }

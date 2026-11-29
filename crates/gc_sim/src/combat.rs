@@ -3416,7 +3416,15 @@ impl Combat {
             } else if units[regs.unit[i] as usize].range.raw() > 0
                 && !Self::in_contact(regs, units, stances, i)
             {
-                self.aimed_volley(regs, units, stances, terrain, vision, i, p, crouch, tick)
+                // An aimed shot is from standing or crouching only: a hero
+                // that has begun to walk, sprint or dodge loses the wound-up
+                // shot (Mario, 2026-11-29: no shooting on the move).
+                if steering.walking(regs, i, tick) {
+                    self.whiff(regs, i, p.aim);
+                    false
+                } else {
+                    self.aimed_volley(regs, units, stances, terrain, vision, i, p, crouch, tick)
+                }
             } else if steering.guarding(regs, i, tick) {
                 // Guard up: no blow, whatever was wound up before it.
                 false
