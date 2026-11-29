@@ -238,12 +238,13 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
             case GROUND_GRAVEL: { pri[6] = clamp(hg.k * 1.2, 0.0, 1.0); }
             case GROUND_MOSS: { pri[8] = clamp(hg.k * 1.8, 0.0, 1.0); }
             case GROUND_BOG: { pri[8] = hg.k * 0.5; }
+            case GROUND_RIPPLE: { pri[9] = hg.k * 0.7; }
             case GROUND_HEATHER, GROUND_STRAW, GROUND_FLOWERS: { pri[2] = hg.k * 0.6; }
             default: {}
         }
-        let left = 1.0 - min(pri[2] + pri[4] + pri[5] + pri[6] + pri[8], 0.95);
+        let left = 1.0 - min(pri[2] + pri[4] + pri[5] + pri[6] + pri[8] + pri[9], 0.95);
         // Patches of meadow in a lawn, and more of it in a dry season.
-        let meadow = clamp(parched * 0.9 + smoothstep(0.55, 0.8, mac.x) * 0.45, 0.0, 1.0);
+        let meadow = clamp(parched * 0.9 + smoothstep(0.6, 0.85, mac.x) * 0.3, 0.0, 1.0);
         pri[0] = grassy * (1.0 - meadow) * left;
         pri[2] += grassy * meadow * left;
         let bare = (1.0 - grassy) * left;
@@ -262,7 +263,7 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
                 for (var l = 0; l < 12; l++) {
                     pri[l] = pri[l] * (1.0 - sand * 0.95);
                 }
-                pri[9] = sand;
+                pri[9] = max(pri[9], sand);
             }
         }
         // The three biggest.
@@ -329,7 +330,7 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
             }
             hh = (ta0.w * wt.x + ta1.w * wt.y + ta2.w * wt.z);
             ug_h = hh;
-            stony = pri[4] + pri[6];
+            stony = pri[4] + pri[6] + pri[9] * 0.9;
             let lawn = 1.0 + (mac.x - 0.5) * 0.16 + (mac.y - 0.5) * 0.16;
             // A little of the kit's occlusion, for the crevices.
             albedo = col / seen * lawn * mix(1.0, ao / seen, 0.4);
@@ -342,7 +343,7 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
         // Pebbles and grit near the eye (nothing is worked out from far off,
         // or from a high camera). Their bumps are put on the normal after
         // the faction lands, which cover them. The gravel and litter layers
-        // carry their own, so the grit's share falls there.
+        // carry their own, and sand is fine, so the grit's share falls there.
         if pixel < GRIT_FAR && g.camera_pos.y - world.y < GRIT_EYE_HEIGHT {
             let bit = close_grit(albedo, xz, pixel, (1.0 - grassy * 0.85) * (1.0 - 0.6 * clamp(stony, 0.0, 1.0)));
             albedo = bit.albedo;
