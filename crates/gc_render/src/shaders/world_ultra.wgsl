@@ -27,6 +27,13 @@ const UG_SHARP: f32 = 0.8;
 // How far (in prior and height) a layer may fall behind the top one and
 // still show: the width of the blend.
 const UG_DEPTH: f32 = 0.22;
+// Far ground: a pixel that covers many texels sees only the lookup's mip
+// mean, so the second (anti-tiling) lookup and the heights fade out over
+// UG_FAR texels a pixel, and the normal map over UG_FAR_N, where the mips have
+// all but flattened them. Strategy views are made of such pixels.
+const UG_FAR: vec2<f32> = vec2<f32>(2.5, 8.0);
+const UG_FAR_N: vec2<f32> = vec2<f32>(3.0, 8.0);
+const UG_SIDE: f32 = 1024.0;
 const ROCK_LAYER: i32 = 12;
 const GM_ROCK: u32 = 12u;
 
@@ -41,14 +48,21 @@ fn ug_macro(p: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(nz(p * 0.03 + vec2<f32>(3.0, 41.0)), nz(p * 0.011 + vec2<f32>(19.0, 7.0)));
 }
 
+// How far a lookup is (0 near, 1 far) from the texels one pixel covers
+// (`ux`, `uy` are the lookup's derivatives in tiles) and a fade window.
+fn ug_far(ux: vec2<f32>, uy: vec2<f32>, win: vec2<f32>) -> f32 {
+    return smoothstep(win.x, win.y, max(length(ux), length(uy)) * UG_SIDE);
+}
+
 // One layer of array A at `p`: its colour (linear, the two lookups blended
 // about the layer's mean so the contrast is kept) and its height.
-fn ug_color(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m: f32) -> vec4<f32> {
+fn ug_color(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m0: f32) -> vec4<f32> {
     let inv = 1.0 / gm_tile(u32(layer));
     let flip = vec2<f32>(1.0, -1.0);
     let uv = p * flip * inv;
     let ux = dx * flip * inv * UG_SHARP;
     let uy = dy * flip * inv * UG_SHARP;
+    let m = m0 * (1.0 - ug_far(ux, uy, UG_FAR));
     var a = vec4<f32>(0.0);
     if m < 1.0 {
         a = textureSampleGrad(ground_color, rock_sampler, uv, layer, ux, uy);
@@ -66,12 +80,17 @@ fn ug_color(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m: f32) -> v
 
 // One layer of array B at `p`: the surface's tilt (x and z of the normal
 // over its y, scaled by the layer's strength), the roughness and the occlusion.
-fn ug_normal(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m: f32) -> vec4<f32> {
+fn ug_normal(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m0: f32) -> vec4<f32> {
     let inv = 1.0 / gm_tile(u32(layer));
     let flip = vec2<f32>(1.0, -1.0);
     let uv = p * flip * inv;
     let ux = dx * flip * inv * UG_SHARP;
     let uy = dy * flip * inv * UG_SHARP;
+    let far = ug_far(ux, uy, UG_FAR_N);
+    if far >= 1.0 {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let m = m0 * (1.0 - ug_far(ux, uy, UG_FAR));
     var a = vec4<f32>(0.5, 0.5, 0.0, 1.0);
     if m < 1.0 {
         a = textureSampleGrad(ground_normal, rock_sampler, uv, layer, ux, uy);
@@ -84,7 +103,7 @@ fn ug_normal(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m: f32) -> 
     let k = 1.0 / sqrt((1.0 - m) * (1.0 - m) + m * m);
     // The turned lookup's tilt turns back with it.
     let tilt = mix(a.xy * 2.0 - 1.0, GROUND_TURN * (b.xy * 2.0 - 1.0), m) * (k * gm_normal(u32(layer)));
-    return vec4<f32>(tilt, mix(a.z, b.z, m), mix(a.w, b.w, m));
+    return vec4<f32>(tilt * (1.0 - far), mix(a.z, b.z, m), mix(1.0, mix(a.w, b.w, m), 1.0 - far));
 }
 
 // A layer's colour on `base`, the palette's colour there: its light and dark
@@ -128,16 +147,20 @@ struct PlaneU {
     tn: vec3<f32>,
 };
 
-fn rock_plane_ultra(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, ng2: vec2<f32>, ngn: f32, m: f32) -> PlaneU {
+fn rock_plane_ultra(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, ng2: vec2<f32>, ngn: f32, m0: f32) -> PlaneU {
     let s = 1.0 / gm_tile(GM_ROCK);
     let q = uv * s;
     let qx = dx * s;
     let qy = dy * s;
+    let m = m0 * (1.0 - ug_far(qx, qy, UG_FAR));
+    let far_n = ug_far(qx, qy, UG_FAR_N);
     var a = vec4<f32>(0.0);
     var an = vec4<f32>(0.5, 0.5, 0.0, 1.0);
     if m < 1.0 {
         a = textureSampleGrad(ground_color, rock_sampler, q, ROCK_LAYER, qx, qy);
-        an = textureSampleGrad(ground_normal, rock_sampler, q, ROCK_LAYER, qx, qy);
+        if far_n < 1.0 {
+            an = textureSampleGrad(ground_normal, rock_sampler, q, ROCK_LAYER, qx, qy);
+        }
     }
     var b = vec4<f32>(0.0);
     var bn = vec4<f32>(0.5, 0.5, 0.0, 1.0);
@@ -145,15 +168,18 @@ fn rock_plane_ultra(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, ng2: vec2<f32>,
         let turn = GROUND_TURN * UG_STRETCH;
         let tq = turn * q + vec2<f32>(0.31, 0.57);
         b = textureSampleGrad(ground_color, rock_sampler, tq, ROCK_LAYER, turn * qx, turn * qy);
-        bn = textureSampleGrad(ground_normal, rock_sampler, tq, ROCK_LAYER, turn * qx, turn * qy);
+        if far_n < 1.0 {
+            bn = textureSampleGrad(ground_normal, rock_sampler, tq, ROCK_LAYER, turn * qx, turn * qy);
+        }
     }
     let k = 1.0 / sqrt((1.0 - m) * (1.0 - m) + m * m);
     let mean = gm_mean(GM_ROCK);
     var r: PlaneU;
     r.c = max(mean + (mix(a.rgb, b.rgb, m) - mean) * k, vec3<f32>(0.0));
     r.h = mix(a.w, b.w, m);
-    r.rough = mix(an.z, bn.z, m);
-    var t = mix(an.xy * 2.0 - 1.0, GROUND_TURN * (bn.xy * 2.0 - 1.0), m) * (k * gm_normal(GM_ROCK));
+    // Far off the roughness is the kit's usual and the surface has no tilt.
+    r.rough = mix(mix(an.z, bn.z, m), 0.88, far_n);
+    var t = mix(an.xy * 2.0 - 1.0, GROUND_TURN * (bn.xy * 2.0 - 1.0), m) * (k * gm_normal(GM_ROCK)) * (1.0 - far_n);
     t = t * min(1.0, 0.9 / max(length(t), 1e-4));
     r.tn = vec3<f32>(t + ng2, sqrt(1.0 - dot(t, t)) * ngn);
     return r;
@@ -172,17 +198,22 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
     var q1: PlaneU;
     var q2: PlaneU;
     var s = vec3<f32>(-4.0);
-    if w.x > 0.04 {
+    // A plane that stands this far behind the top one cannot show (the
+    // heights move a plane's weight by 0.3 at most, a flat far one not at all).
+    let rt = 1.0 / gm_tile(GM_ROCK);
+    let far = ug_far(vec2<f32>(length(dpx) * rt, 0.0), vec2<f32>(length(dpy) * rt, 0.0), UG_FAR);
+    let wmin = max(w.x, max(w.y, w.z)) - (0.5 - 0.3 * far);
+    if w.x > 0.04 && w.x >= wmin {
         q0 = rock_plane_ultra(vec2<f32>(p.z, -p.y), vec2<f32>(dpx.z, -dpx.y), vec2<f32>(dpy.z, -dpy.y), ng.zy, ng.x, m);
-        s.x = w.x + 0.3 * q0.h;
+        s.x = w.x + 0.3 * mix(0.5, q0.h, 1.0 - far);
     }
-    if w.y > 0.04 {
+    if w.y > 0.04 && w.y >= wmin {
         q1 = rock_plane_ultra(vec2<f32>(p.x, -p.z), vec2<f32>(dpx.x, -dpx.z), vec2<f32>(dpy.x, -dpy.z), ng.xz, ng.y, m);
-        s.y = w.y + 0.3 * q1.h;
+        s.y = w.y + 0.3 * mix(0.5, q1.h, 1.0 - far);
     }
-    if w.z > 0.04 {
+    if w.z > 0.04 && w.z >= wmin {
         q2 = rock_plane_ultra(vec2<f32>(p.x, -p.y), vec2<f32>(dpx.x, -dpx.y), vec2<f32>(dpy.x, -dpy.y), ng.xy, ng.z, m);
-        s.z = w.z + 0.3 * q2.h;
+        s.z = w.z + 0.3 * mix(0.5, q2.h, 1.0 - far);
     }
     let top = max(s.x, max(s.y, s.z));
     var u = max(s - vec3<f32>(top - 0.2), vec3<f32>(0.0));
@@ -291,17 +322,22 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
         var stony = 0.0;
         if li.x >= 0 {
             // Colour and height of each: the blend is by prior plus height.
+            // Far off the heights do not show and the minor layers are not
+            // looked up: the weights are the priors', as far as `far` says.
+            let tile0 = gm_tile(u32(li.x));
+            let far = ug_far(dpx.xz / tile0 * UG_SHARP, dpy.xz / tile0 * UG_SHARP, UG_FAR);
+            let own_h = 1.0 - far;
             var ta0 = ug_color(li.x, xz, dpx.xz, dpy.xz, um);
             var ta1 = vec4<f32>(0.0);
             var ta2 = vec4<f32>(0.0);
-            var s = vec3<f32>(lw.x + gm_k(u32(li.x)) * ta0.w, -4.0, -4.0);
-            if li.y >= 0 {
+            var s = vec3<f32>(lw.x + gm_k(u32(li.x)) * mix(0.5, ta0.w, own_h), -4.0, -4.0);
+            if li.y >= 0 && (far < 1.0 || lw.y >= lw.x - UG_DEPTH) {
                 ta1 = ug_color(li.y, xz, dpx.xz, dpy.xz, um);
-                s.y = lw.y + gm_k(u32(li.y)) * ta1.w;
+                s.y = lw.y + gm_k(u32(li.y)) * mix(0.5, ta1.w, own_h);
             }
-            if li.z >= 0 {
+            if li.z >= 0 && (far < 1.0 || lw.z >= lw.x - UG_DEPTH) {
                 ta2 = ug_color(li.z, xz, dpx.xz, dpy.xz, um);
-                s.z = lw.z + gm_k(u32(li.z)) * ta2.w;
+                s.z = lw.z + gm_k(u32(li.z)) * mix(0.5, ta2.w, own_h);
             }
             let top = max(s.x, max(s.y, s.z));
             var wt = max(s - vec3<f32>(top - UG_DEPTH), vec3<f32>(0.0));
