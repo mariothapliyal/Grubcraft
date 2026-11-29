@@ -28,8 +28,9 @@ use crate::manifest::{FORMAT, Stale, manifest_path, read};
 use crate::textures::{Encoding, Layer, Px, compress, load_png, mip_chain, pixels};
 
 /// Bump when a change to this baker changes the bytes it bakes from the same
-/// images.
-const BAKER_VERSION: u32 = 1;
+/// images, or what its manifest hashes (2: the layer images by their decoded
+/// texels, not their PNG bytes).
+const BAKER_VERSION: u32 = 2;
 
 /// How much of what a normal mip lost goes into the roughness mip (squared
 /// roughness gains this times the loss over the length kept).
@@ -79,6 +80,18 @@ fn layers(dir: &Path) -> Result<Layers, String> {
         ));
     }
     Ok(layers)
+}
+
+/// The hash of a layer image's decoded texels (and its size), not of its PNG
+/// bytes: another PNG encoder, or another zlib, writes different bytes for the
+/// same picture, and the manifest must say "changed" only when the picture did.
+fn image_hash(path: &Path) -> Result<String, String> {
+    let img = load_png(path)?;
+    let mut data = Vec::with_capacity(img.rgba.len() + 8);
+    data.extend_from_slice(&img.width.to_le_bytes());
+    data.extend_from_slice(&img.height.to_le_bytes());
+    data.extend_from_slice(&img.rgba);
+    Ok(hash_hex(&data))
 }
 
 /// A layer's two images, by name.
@@ -242,16 +255,16 @@ pub fn run(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
         &hash_hex(&repo_config(repo_src)?),
     );
     for name in sources(&cfg) {
-        let data = read(&dir.join(&name))?;
         m.set(
             &format!("source shared:terrain-ultra/{name}"),
-            &format!("{} not in the repo", hash_hex(&data)),
+            &format!("{} not in the repo", image_hash(&dir.join(&name))?),
         );
     }
     let header = "Written by `cargo run -p gc_artbake --release -- --terrain` beside terrain-ultra.pak\n\
         and checked by `cargo run -p gc_artbake -- --terrain --check` in CI. Do not edit by hand.\n\
         Hashes are XXH3-128. Sources marked \"not in the repo\" are the layer images\n\
-        tools/ground_textures/prepare_ultra.py writes into the project's shared folder (terrain-ultra/);\n\
+        tools/ground_textures/prepare_ultra.py writes into the project's shared folder (terrain-ultra/),\n\
+        hashed by their decoded texels (another PNG encoder writes other bytes for the same picture);\n\
         CI cannot check them, so a change to one shows only in a re-bake.";
     let path = manifest_path(out);
     std::fs::write(&path, m.render(header)).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -290,20 +303,22 @@ pub fn check(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
         let Some(name) = key.strip_prefix("source shared:terrain-ultra/") else {
             continue;
         };
-        match std::fs::read(dir.join(name)) {
-            Ok(data) => {
+        let path = dir.join(name);
+        if !path.exists() {
+            unchecked += 1;
+            continue;
+        }
+        match image_hash(&path) {
+            Ok(now) => {
                 compared += 1;
                 let then = value.split(' ').next().unwrap_or_default();
-                if hash_hex(&data) != then {
+                if now != then {
                     stale
                         .found
                         .push(format!("{name} has changed since the pack was baked"));
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => unchecked += 1,
-            Err(e) => stale
-                .found
-                .push(format!("{}: {e}", dir.join(name).display())),
+            Err(e) => stale.found.push(e),
         }
     }
     println!(

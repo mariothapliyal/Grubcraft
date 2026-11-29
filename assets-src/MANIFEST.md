@@ -1048,6 +1048,20 @@ cef2215af139406764545963dab13264de7be678cee86be827b815537bfa77a3  moss002_albedo
 
 The Ultra graphics preset paints the terrain from 13 CC0 kits at 1,024 px, baked to BC7 into `assets/terrain-ultra.pak` (see `docs/31-surface-detail.md`, "Ultra textures, stage 1"). The roster, its order and the per-layer settings are `assets-src/terrain-ultra/materials.json`. `tools/ground_textures/fetch.py` downloads each set's 1K JPG maps (colour, normal, roughness, ambient occlusion, displacement) into its own directory and writes a `SOURCE.txt` with the licence line from the asset's page, its URL and the file hashes; `tools/ground_textures/prepare_ultra.py` turns a set into the two layer images and `layers.ron` in the shared folder (`terrain-ultra/`), and `gc_artbake --terrain` bakes the pack from those. The source JPG and PNG files are not in the repository, only the pack and its manifest (`gc_artbake --terrain --check`).
 
+To rebuild the pack from scratch (the shared folder is `/mnt/project-files/assets-src`: `terrain-ultra-sets/` holds the downloaded sets, `terrain-ultra/` the layer images):
+
+```
+python3 -I tools/ground_textures/fetch.py /mnt/project-files/assets-src/terrain-ultra-sets \
+    ambientcg:Grass001 ambientcg:Ground054 polyhaven:leafy_grass polyhaven:forest_ground_04 \
+    ambientcg:ScatteredLeaves009 polyhaven:brown_mud_leaves_01 ambientcg:Gravel041 ambientcg:Ground109 \
+    polyhaven:aerial_grass_rock polyhaven:dense_sand ambientcg:Snow010A ambientcg:Ground069 ambientcg:Rock035
+python3 -I tools/ground_textures/prepare_ultra.py assets-src/terrain-ultra/materials.json \
+    /mnt/project-files/assets-src/terrain-ultra-sets /mnt/project-files/assets-src/terrain-ultra
+cargo run -p gc_artbake --release -- --terrain --shared /mnt/project-files/assets-src
+```
+
+(the `fetch.py` ids are `materials.json`'s sets in its order; each set goes into a new directory, so one already in `terrain-ultra-sets/` stops it.) The layer images' hashes in `terrain-ultra.manifest` are of their decoded texels, not their PNG bytes, so another Pillow or zlib that writes other bytes for the same picture does not make `--check` call the pack stale.
+
 Licence lines, as the pages gave them on 2026-11-29. ambientCG: "All assets are released under the Creative Commons CC0 license, making them free to use without attribution - even in commercial circumstances." Poly Haven: "CC0 1.0 Universal - public domain dedication, no attribution required". All thirteen kits are CC0.
 
 | Layer | Set | Page | Download |

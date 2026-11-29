@@ -33,10 +33,10 @@ const UG_DEPTH: f32 = 0.22;
 // all but flattened them. Strategy views are made of such pixels.
 const UG_FAR: vec2<f32> = vec2<f32>(2.5, 8.0);
 const UG_FAR_N: vec2<f32> = vec2<f32>(3.0, 8.0);
-// The biggest tile of any kit (texture units a tile): the ground's far test is
-// made on it, so it does not jump where the top layer changes from one kit to
-// another, and it is the latest to say "far".
-const UG_TILE_MAX: f32 = 5.0;
+// The tile (world tiles a texture) the ground's far test is made on: one for
+// every kit, so the test does not jump where the top layer changes from one
+// kit to another (the kits' tiles are 2 to 5, most are 4).
+const UG_TILE_FAR: f32 = 4.0;
 // What the sampler resolves: with 16x anisotropy a footprint is cut to a
 // sixteenth along its long side.
 const UG_ANISO: f32 = 16.0;
@@ -409,7 +409,7 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
             // Colour and height of each: the blend is by prior plus height.
             // Far off the heights do not show and the minor layers are not
             // looked up: the weights are the priors', as far as `far` says.
-            let far = ug_far(dpx.xz / UG_TILE_MAX * UG_SHARP, dpy.xz / UG_TILE_MAX * UG_SHARP, UG_FAR);
+            let far = ug_far(dpx.xz / UG_TILE_FAR * UG_SHARP, dpy.xz / UG_TILE_FAR * UG_SHARP, UG_FAR);
             let own_h = 1.0 - far;
             var ta0 = ug_color(li.x, xz, dpx.xz, dpy.xz, um);
             var ta1 = vec4<f32>(0.0);
