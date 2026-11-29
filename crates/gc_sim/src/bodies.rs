@@ -1,11 +1,18 @@
 //! Every soldier a body (option C, docs/28-soldier-combat.md stage 7),
-//! stages 1 and 2: men in a fight stand where their bodies are pushed to,
-//! not only on their slots.
+//! stages 1 to 4: men in a fight, or running from one, stand where their
+//! bodies are pushed to, not only on their slots.
 //!
 //! A regiment is **asleep** while nothing can push its men: they stand on
 //! their slots in its block, as they always have, and nothing is worked out
-//! for them. It **wakes** while it fights in melee, charges or is run
-//! into, and stays awake [`STAY_AWAKE`] ticks after the last of those.
+//! for them. It **wakes** while it fights in melee, charges, is run into
+//! or routs, and stays awake [`STAY_AWAKE`] ticks after the last of those.
+//!
+//! **Routs.** A broken regiment on the run keeps no ranks: each man runs
+//! for a spot of his own off his slot (see `scatter`), spread out, to one
+//! side and some way behind, and is pushed by whoever he runs among. Blows
+//! on a rout fall on the man nearest the striker, a straggler first, and
+//! volleys on any regiment fall on the men standing under them (see
+//! `Combat`'s `nearest_man` and `men_under`).
 //! Awake, each man keeps an offset from his slot and how fast it is
 //! changing, in the world's frame: the block still marches and turns as a
 //! block, carrying him with it, and his offset eases back to nothing
@@ -82,6 +89,14 @@ pub const RUN_STOP: Fx = Fx::from_ratio(1, 40);
 /// regiment hit is driven back for this many ticks more (see
 /// `Regiments::ploughed`).
 pub const SHOVE_TICKS: u8 = 2;
+/// A routing regiment's men scatter as they run (see `scatter`): they
+/// stand this much further apart than their slots, as a share of how far
+/// each slot is from the middle...
+pub const ROUT_SPREAD: Fx = Fx::from_ratio(4, 5);
+/// ...each up to this far off that, in tiles, either way...
+pub const ROUT_JITTER: Fx = Fx::from_ratio(9, 20);
+/// ...and up to this far behind it, in tiles: the slower men straggle.
+pub const ROUT_LAG: Fx = Fx::ONE;
 
 /// One man's body: how far off his slot he stands, in 256ths of a tile,
 /// and how fast that is changing, in 4096ths of a tile a tick.
@@ -203,6 +218,17 @@ pub(crate) fn step(
     scratch.men.clear();
     scratch.at.clear();
     scratch.cell.clear();
+    // A rout's men meet the men of whoever has caught up with it: its
+    // `near_friend` this tick (see the loop below).
+    for i in 0..regs.capacity() {
+        if let Some(j) = regs.alive[i]
+            .then(|| regs.foe(i))
+            .flatten()
+            .filter(|&j| regs.morale_state[j].broken())
+        {
+            regs.near_friend[j] = Some(regs.handle(i));
+        }
+    }
     for i in 0..regs.capacity() {
         if !regs.alive[i] {
             continue;
@@ -216,6 +242,14 @@ pub(crate) fn step(
                 || regs.charge[i] > 0
                 || regs.run_in[i] > 0
                 || charger.is_some());
+        // Running for their lives, they scatter as they go.
+        let routing = models > 1 && regs.morale_state[i].broken() && regs.target[i].is_some();
+        // Chased, its men meet their pursuer's (set above, for this tick
+        // only).
+        let chaser = regs.morale_state[i]
+            .broken()
+            .then(|| regs.near_friend[i].take())
+            .flatten();
         if !fighting {
             regs.near_friend[i] = None;
         } else if (tick + i as u32).is_multiple_of(LOOK_EVERY) {
@@ -224,7 +258,7 @@ pub(crate) fn step(
                 .map(|j| regs.handle(j));
         }
         // A one-man block (a hero) stands where his block does.
-        if fighting {
+        if fighting || routing {
             regs.awake[i] = STAY_AWAKE;
         } else if regs.awake[i] > 0 {
             regs.awake[i] -= 1;
@@ -299,13 +333,17 @@ pub(crate) fn step(
         let mut run = Run::of(regs, units, i, foe, running);
         let (mut rank, mut file) = (0i32, 0i32);
         let ranks = i32::from(formation::ranks(files, models));
+        let back = FxVec2::ZERO - regs.facing[i].to_vec();
         let men = &mut regs.men_of_mut(i)[..usize::from(models)];
-        for body in men.iter_mut() {
+        for (k, body) in men.iter_mut().enumerate() {
             let at_slot = || {
                 let local = local(rank, file, ranks, files, models, fs, rs);
                 centre + turn(local)
             };
-            let goal = if wrapping && rank < WRAP_RANKS {
+            let goal = if routing {
+                let local = turn(local(rank, file, ranks, files, models, fs, rs));
+                scatter(i, k as u16, local, back)
+            } else if wrapping && rank < WRAP_RANKS {
                 round
                     .and_then(|r| r.wrap(at_slot(), radius))
                     .unwrap_or(FxVec2::ZERO)
@@ -362,7 +400,7 @@ pub(crate) fn step(
         // Only men standing in the friend's block, the foe's or a charger's
         // running into it (or within a body of any) can be pushed by their
         // men.
-        let friend = regs.near_friend[i].and_then(|h| regs.resolve(h));
+        let friend = (regs.near_friend[i].or(chaser)).and_then(|h| regs.resolve(h));
         let near: [Option<Block>; 3] = [
             foe_block,
             friend.map(|j| Block::of(regs, units, j)),
@@ -427,6 +465,25 @@ pub(crate) fn step(
         let (offset, v) = (body.offset() + (to - from), body.velocity());
         body.set(offset, v);
     }
+}
+
+/// Where man `k` of routing regiment `i`, whose slot stands `local` off
+/// its middle (in the world's frame), runs to off his slot: spread out
+/// ([`ROUT_SPREAD`]), a little to one side ([`ROUT_JITTER`]) and some way
+/// behind (`back`, [`ROUT_LAG`]), the same for him every tick.
+fn scatter(i: usize, k: u16, local: FxVec2, back: FxVec2) -> FxVec2 {
+    let roll = |salt: u32| {
+        let mut h = (i as u32).wrapping_mul(0x9e37_79b1)
+            ^ u32::from(k).wrapping_mul(0x85eb_ca77)
+            ^ salt.wrapping_mul(0xc2b2_ae35);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2c1b_3c6d);
+        h ^= h >> 12;
+        // From -1 up to (not quite) 1.
+        Fx::from_raw((h >> 15) as i32 - 65_536)
+    };
+    let lag = ROUT_LAG * (roll(3) + Fx::ONE) / 2;
+    local * ROUT_SPREAD + FxVec2::new(roll(1), roll(2)) * ROUT_JITTER + back * lag
 }
 
 /// The charger running into regiment `i` (see `Regiments::run_in`): the one
@@ -839,5 +896,32 @@ mod tests {
         let awake = w.state_hash();
         w.regiments.men_of_mut(i)[0].dx = 6;
         assert_ne!(w.state_hash(), awake);
+    }
+
+    /// A regiment that breaks scatters as it runs: its men spread off
+    /// their slots, some straggling behind; rallied, they form up again.
+    #[test]
+    fn a_rout_scatters_and_its_stragglers_trail() {
+        use crate::MoraleState;
+        let mut w = world(&DRILL_UNITS);
+        let h = spawn(&mut w, 0, 0, 40, 40);
+        let i = h.index as usize;
+        w.regiments.morale_state[i] = MoraleState::Routing;
+        w.regiments.target[i] = Some(FxVec2::from_ints(40, 80));
+        for _ in 0..40 {
+            w.tick(&[]);
+        }
+        assert!(w.regiments.awake[i] > 0, "a rout wakes");
+        let back = FxVec2::ZERO - w.regiments.facing[i].to_vec();
+        let men = men(&w, h);
+        let off = men
+            .iter()
+            .filter(|b| b.offset().length() > Fx::HALF)
+            .count();
+        assert!(off * 2 > men.len(), "only {off} of {} scattered", men.len());
+        assert!(
+            men.iter().any(|b| b.offset().dot(back) > Fx::HALF),
+            "nobody straggles"
+        );
     }
 }

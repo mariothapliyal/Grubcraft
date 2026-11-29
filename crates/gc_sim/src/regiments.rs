@@ -593,7 +593,8 @@ regiment_fields! {
     awake: u8 = 0,
     /// The friend whose block it overlapped deepest when it last looked
     /// (every [`crate::bodies::LOOK_EVERY`] ticks): his men may push its
-    /// men (see [`crate::bodies`]).
+    /// men (see [`crate::bodies`]). For a broken regiment, within a tick,
+    /// the enemy that has caught up with it.
     near_friend: Option<RegimentHandle> = None,
     /// How many men it had, and in how many files, when its men were last
     /// laid out (see [`crate::bodies`]): when either changes while it is
