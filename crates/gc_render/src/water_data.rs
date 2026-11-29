@@ -196,7 +196,7 @@ pub fn bake(t: &Terrain<'_>, tiles: u32) -> Vec<[u8; 4]> {
 /// The ground's height at sample coordinates `(sx, sz)`, in tiles, as the
 /// shader's `height_at` finds it.
 fn bilinear_height(t: &Terrain<'_>, sx: f32, sz: f32) -> f32 {
-    let size = t.size as i64;
+    let size = i64::from(t.size);
     let sample = |x: i64, z: i64| {
         let (x, z) = (x.clamp(0, size - 1), z.clamp(0, size - 1));
         f32::from(t.heights[(z * size + x) as usize]) * (t.max_height / 65535.0)

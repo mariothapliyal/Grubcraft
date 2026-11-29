@@ -19,7 +19,7 @@ pub enum Tier {
 impl Tier {
     /// The value `Globals.quality.x` carries: 0, 1 or 2.
     pub fn lane(self) -> f32 {
-        self as u8 as f32
+        f32::from(self as u8)
     }
 }
 
