@@ -5,10 +5,9 @@
 //! A regiment is **asleep** while nothing can push its men: they stand on
 //! their slots in its block, as they always have, and nothing is worked out
 //! for them. It **wakes** while it fights in melee, charges or is ploughed
-//! into, or its block overlaps a friendly block, and stays
-//! awake [`STAY_AWAKE`] ticks after the last of those. Awake, each man keeps
-//! an offset from his slot and how fast it is changing, in the world's
-//! frame: the block still marches and turns as a block, carrying him with
+//! into, and stays awake [`STAY_AWAKE`] ticks after the last of those.
+//! Awake, each man keeps an offset from his slot and how fast it is
+//! changing, in the world's frame: the block still marches and turns as a block, carrying him with
 //! it, and his offset eases back to nothing ([`DAMP`], [`PULL`]) unless
 //! something pushes him off his slot again. When the regiment sleeps the
 //! offsets are let go, so it stands exactly on its slots once more.
@@ -27,7 +26,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use gc_fixed::{Fx, FxVec2};
+use gc_fixed::{Angle, Fx, FxVec2};
 
 use crate::combat::{Block, Combat};
 use crate::formation;
@@ -175,18 +174,18 @@ pub(crate) fn step(
             continue;
         }
         let models = regs.models[i];
-        if (tick + i as u32).is_multiple_of(LOOK_EVERY) {
-            regs.near_friend[i] = (models > 1)
-                .then(|| combat.friend_overlapped(regs, stances, i))
-                .flatten()
+        // In a fight: only there does where a man stands decide anything.
+        let fighting =
+            models > 1 && (regs.engaged[i].is_some() || regs.charge[i] > 0 || regs.ploughed[i] > 0);
+        if !fighting {
+            regs.near_friend[i] = None;
+        } else if (tick + i as u32).is_multiple_of(LOOK_EVERY) {
+            regs.near_friend[i] = combat
+                .friend_overlapped(regs, stances, i)
                 .map(|j| regs.handle(j));
         }
         // A one-man block (a hero) stands where his block does.
-        let reason = models > 1
-            && (regs.engaged[i].is_some()
-                || regs.charge[i] > 0
-                || regs.ploughed[i] > 0
-                || regs.near_friend[i].is_some());
+        let reason = fighting;
         if reason {
             regs.awake[i] = STAY_AWAKE;
         } else if regs.awake[i] > 0 {
@@ -218,11 +217,34 @@ pub(crate) fn step(
         let (fs, rs) = stats.spacing(regs.formation[i]);
         let radius = (fs.min(rs) * BODY_TENTHS / 20).raw();
         let margin = Fx::from_raw(radius) * 2 + Fx::HALF;
+        // Where each slot stands, worked out as `slot_world` does but with
+        // the block's turn looked up once.
+        let rot = regs.facing[i].wrapping_add(Angle::QUARTER);
+        let (c, s) = (rot.cos(), rot.sin());
+        let centre = regs.position[i];
+        let files = regs.files[i].clamp(1, models.max(1));
+        let ranks = i32::from(formation::ranks(files, models));
+        let (mut rank, mut file) = (0i32, 0i32);
         for k in 0..models {
             if scratch.men.len() == MOST_PUSHED {
                 break;
             }
-            let pos = slot_world(regs, units, i, k) + regs.men_of(i)[usize::from(k)].offset();
+            let in_rank = if rank == ranks - 1 {
+                i32::from(models) - (ranks - 1) * i32::from(files)
+            } else {
+                i32::from(files)
+            };
+            let local = FxVec2::new(
+                Fx::from_raw((fs * (2 * file - (in_rank - 1))).raw() / 2),
+                Fx::from_raw((rs * (2 * rank - (ranks - 1))).raw() / 2),
+            );
+            file += 1;
+            if file == i32::from(files) {
+                file = 0;
+                rank += 1;
+            }
+            let slot = centre + FxVec2::new(local.x * c - local.y * s, local.x * s + local.y * c);
+            let pos = slot + regs.men_of(i)[usize::from(k)].offset();
             let d = pos - theirs.centre;
             if d.dot(theirs.forward).abs() > theirs.half_depth + margin
                 || d.dot(theirs.right).abs() > theirs.half_width + margin
@@ -265,6 +287,11 @@ pub(crate) fn slot_world(regs: &Regiments, units: &[UnitStats], i: usize, k: u16
 /// pushed apart, once, in a fixed order: a man meets the men after him in
 /// his own cell, and those in the cell to his right and the three below.
 fn push_apart(stances: &Stances, scratch: &mut Scratch) {
+    if scratch.men.is_empty() {
+        scratch.order.clear();
+        scratch.pos.clear();
+        return;
+    }
     // Count the men into buckets by cell, in the tick's order (a counting
     // sort: stable, so the order within a bucket is fixed).
     let Scratch {
@@ -357,6 +384,19 @@ mod tests {
     }
 
     #[test]
+    fn friends_marching_through_each_other_stay_asleep() {
+        let mut w = world(&DRILL_UNITS);
+        let a = spawn(&mut w, 0, 0, 40, 40);
+        let b = spawn(&mut w, 0, 0, 40, 40);
+        for _ in 0..LOOK_EVERY + 2 {
+            w.tick(&[]);
+        }
+        for h in [a, b] {
+            assert_eq!(w.regiments.awake[h.index as usize], 0);
+        }
+    }
+
+    #[test]
     fn a_regiment_on_its_own_sleeps_on_its_slots() {
         let mut w = world(&DRILL_UNITS);
         let h = spawn(&mut w, 0, 0, 40, 40);
@@ -368,17 +408,21 @@ mod tests {
     }
 
     #[test]
-    fn friends_standing_in_each_other_push_their_men_apart() {
+    fn friends_fighting_in_each_other_push_their_men_apart() {
         let mut w = world(&DRILL_UNITS);
         let a = spawn(&mut w, 0, 0, 40, 40);
         let b = spawn(&mut w, 0, 0, 40, 40);
-        for _ in 0..3 {
+        for _ in 0..LOOK_EVERY + 2 {
+            // Both have just been ploughed into, so both are in a fight.
+            for h in [a, b] {
+                w.regiments.ploughed[h.index as usize] = 5;
+            }
             w.tick(&[]);
         }
         for h in [a, b] {
             assert!(
                 w.regiments.awake[h.index as usize] > 0,
-                "a crowded block wakes"
+                "a block in a fight wakes"
             );
         }
         let moved = |h| men(&w, h).iter().filter(|&&m| m != Body::default()).count();
