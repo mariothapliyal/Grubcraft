@@ -8,8 +8,12 @@ use serde::{Deserialize, Serialize};
 use crate::lobby::Faction;
 
 /// How the game spends the GPU (the game's `resolution` module does the
-/// resolution part).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// resolution part, and the renderer's `Quality` the looks that cost more).
+///
+/// A new preset goes on the end, and `Deserialize` below turns a name this
+/// build does not know (from a file a newer build saved) into the default,
+/// so a settings file never fails to load over one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum GraphicsPreset {
     /// Keeps the GPU about half idle, for a laptop's battery and heat: the
     /// 3D world drops to as low as half resolution to do it, and a third of
@@ -18,33 +22,81 @@ pub enum GraphicsPreset {
     /// Full resolution while the GPU keeps up with the frame cap; the 3D
     /// world drops to as low as 70% only while it cannot, so integrated
     /// graphics keep a steady frame rate. Three quarters of the effects.
+    #[default]
     Balanced,
-    /// Always full resolution, and every effect.
+    /// Always full resolution, and every effect. Water with depth, foam
+    /// and a current (docs/31-surface-detail.md, "Water, stage 1").
     High,
+    /// High, and the looks that cost the most: sparkle and light patterns
+    /// on the water. Always full resolution, with no governor yet to lower
+    /// it, so it is for a GPU with room to spare.
+    Ultra,
+}
+
+impl<'de> Deserialize<'de> for GraphicsPreset {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Name;
+        impl serde::de::Visitor<'_> for Name {
+            type Value = GraphicsPreset;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a graphics preset name")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<GraphicsPreset, E> {
+                Ok(GraphicsPreset::ALL
+                    .into_iter()
+                    .find(|g| format!("{g:?}") == v)
+                    .unwrap_or_default())
+            }
+        }
+        d.deserialize_identifier(Name)
+    }
 }
 
 impl GraphicsPreset {
-    pub const ALL: [GraphicsPreset; 3] = [
+    pub const ALL: [GraphicsPreset; 4] = [
+        GraphicsPreset::Battery,
+        GraphicsPreset::Balanced,
+        GraphicsPreset::High,
+        GraphicsPreset::Ultra,
+    ];
+
+    /// The presets the settings menu offers. Ultra is left out until the
+    /// frame-time governor (the plan's stage 3) can hold its extra cost: it
+    /// is always full resolution, so on a weak GPU nothing would lower it.
+    /// It stays loadable from the settings file and `--quality ultra`.
+    pub const MENU: [GraphicsPreset; 3] = [
         GraphicsPreset::Battery,
         GraphicsPreset::Balanced,
         GraphicsPreset::High,
     ];
+
+    /// What the menu's stepper cycles through while `current` is chosen:
+    /// [`Self::MENU`], with Ultra shown too if that is what is set (from a
+    /// hand-edited file), so the stepper never lies about it.
+    pub fn menu_choices(current: GraphicsPreset) -> &'static [GraphicsPreset] {
+        if current == GraphicsPreset::Ultra {
+            &Self::ALL
+        } else {
+            &Self::MENU
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
             GraphicsPreset::Battery => "Battery",
             GraphicsPreset::Balanced => "Balanced",
             GraphicsPreset::High => "High",
+            GraphicsPreset::Ultra => "Ultra",
         }
     }
 
     /// How much of the battlefield's dust, sparks and smoke to make: all of
-    /// it on High, a third on Battery.
+    /// it on High and Ultra, a third on Battery.
     pub fn effects_density(self) -> f32 {
         match self {
             GraphicsPreset::Battery => 0.35,
             GraphicsPreset::Balanced => 0.75,
-            GraphicsPreset::High => 1.0,
+            GraphicsPreset::High | GraphicsPreset::Ultra => 1.0,
         }
     }
 }
@@ -114,7 +166,7 @@ impl Default for Settings {
             player_name: "Player".into(),
             player_color: 0,
             faction: Faction::EmberClans,
-            graphics: GraphicsPreset::Balanced,
+            graphics: GraphicsPreset::default(),
             ui_scale: 100,
             vsync: true,
             frame_cap: 60,
@@ -265,8 +317,63 @@ mod tests {
             .iter()
             .map(|g| g.effects_density())
             .collect();
-        assert!(d.windows(2).all(|w| w[0] < w[1]));
+        assert!(d.windows(2).all(|w| w[0] <= w[1]));
+        assert!(d[0] < d[1] && d[1] < d[2]);
         assert_eq!(d[2], 1.0);
+        // The ring of particles is sized for 1.0.
+        assert!(d.iter().all(|&v| v <= 1.0));
+    }
+
+    #[test]
+    fn the_menu_leaves_ultra_out_unless_it_is_set() {
+        assert!(
+            !GraphicsPreset::menu_choices(GraphicsPreset::High).contains(&GraphicsPreset::Ultra)
+        );
+        assert_eq!(
+            GraphicsPreset::menu_choices(GraphicsPreset::Balanced),
+            &GraphicsPreset::MENU
+        );
+        assert!(
+            GraphicsPreset::menu_choices(GraphicsPreset::Ultra).contains(&GraphicsPreset::Ultra)
+        );
+        // Every menu choice is a preset.
+        assert!(
+            GraphicsPreset::MENU
+                .iter()
+                .all(|g| GraphicsPreset::ALL.contains(g))
+        );
+    }
+
+    #[test]
+    fn presets_load_by_name_and_unknown_ones_give_the_default() {
+        let load = |name: &str| {
+            let path = temp(&format!("preset_{name}"));
+            std::fs::write(&path, format!("(player_name: \"Alex\", graphics: {name})")).unwrap();
+            let s = Settings::load(&path);
+            let _ = std::fs::remove_file(&path);
+            // Not the whole file's defaults: the name survives.
+            assert_eq!(s.player_name, "Alex");
+            s.graphics
+        };
+        for g in GraphicsPreset::ALL {
+            assert_eq!(load(&format!("{g:?}")), g);
+        }
+        // A preset a newer build added: this one keeps the rest of the file.
+        assert_eq!(load("Extreme"), GraphicsPreset::Balanced);
+    }
+
+    #[test]
+    fn every_preset_round_trips() {
+        for g in GraphicsPreset::ALL {
+            let path = temp(&format!("rt_preset_{g:?}"));
+            let s = Settings {
+                graphics: g,
+                ..Default::default()
+            };
+            s.save(&path).unwrap();
+            assert_eq!(Settings::load(&path).graphics, g);
+            let _ = std::fs::remove_file(&path);
+        }
     }
 
     fn temp(name: &str) -> PathBuf {

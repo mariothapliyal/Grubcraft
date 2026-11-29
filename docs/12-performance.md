@@ -65,6 +65,10 @@ Each tag is tracked live by the tagged allocator. GPU memory is not: there is no
 | GPU: UI and post | 1.0 ms |
 | Slack | 4.1 ms |
 
+### Graphics tiers (2026-11-29)
+
+The Graphics preset also picks how much the picture costs (`gc_render::Tier`, see [31 · Surface detail](31-surface-detail.md#water-stage-1-the-tiers-and-a-rebuilt-shore-2026-11-29)). Battery and Balanced draw what they drew before and may not get slower; High adds the looks that are a few ALU a pixel and one lookup, Ultra the ones that cost more, and neither has a frame-time governor yet, so a tier's cost is a promise to a GPU with room. The rule for adding a look: gate it on the tier uniform (not a pipeline), measure Balanced against the same `origin/main` (equal or faster), and put the High and Ultra numbers in the doc that describes the look. Water in stage 1: Balanced equal or faster than before (the ground under deep water is not worked out), High and Ultra inside the 3 to 4% noise of lavapipe on a view with a lake.
+
 ### Simulation tick (low tier, 6 players, late game)
 | System | Budget |
 |---|---|

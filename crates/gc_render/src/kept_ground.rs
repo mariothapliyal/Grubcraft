@@ -26,6 +26,9 @@ pub(crate) struct GroundKey {
     pub land: u64,
     /// The water line.
     pub water: u32,
+    /// The quality tier: what counts as deep water, and so what is stored,
+    /// depends on it (`deep_water_depth` in world.wgsl).
+    pub tier: u8,
     /// How dry the season is, how wet the ground and how much snow lies,
     /// each in `weather_step`s.
     pub weather: [u32; 3],

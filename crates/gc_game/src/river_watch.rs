@@ -317,6 +317,39 @@ mod tests {
         assert_eq!(name(5, 2), name(5, 2));
     }
 
+    /// The renderer reads a flow byte without the simulation's crate, so its
+    /// copy of the decode (`gc_render::flow_vector`, which the water's ripples
+    /// run along) must agree with `gc_sim::Flow`: the same way, the same
+    /// speed, and no motion at all in still water.
+    #[test]
+    fn the_renderers_flow_decode_matches_the_simulations() {
+        for byte in 0..=u8::MAX {
+            let [x, z] = gc_render::flow_vector(byte);
+            match gc_sim::terrain::Flow::of(byte) {
+                None => assert_eq!((x, z), (0.0, 0.0), "byte {byte:#x}"),
+                Some((way, speed)) => {
+                    let unit = way.to_vec();
+                    let speed =
+                        f32::from(gc_sim::terrain::DRIFT_PERCENT[usize::from(speed)]) / 100.0;
+                    let want = (
+                        unit.x.raw() as f32 / 65536.0 * speed,
+                        unit.y.raw() as f32 / 65536.0 * speed,
+                    );
+                    assert!(
+                        (x - want.0).abs() < 0.01,
+                        "byte {byte:#x}: {x} against {}",
+                        want.0
+                    );
+                    assert!(
+                        (z - want.1).abs() < 0.01,
+                        "byte {byte:#x}: {z} against {}",
+                        want.1
+                    );
+                }
+            }
+        }
+    }
+
     /// A 128-tile map with one river running east off it along rows
     /// 60 to 67, a ford at columns 100 to 103, and a storm ten seconds in.
     fn river_world(seed: u64) -> gc_sim::World {

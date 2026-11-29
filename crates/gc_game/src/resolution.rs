@@ -28,10 +28,11 @@ pub struct Aim {
     pub busy: f32,
 }
 
-/// What `preset` asks for; `None` for a fixed full resolution (High).
+/// What `preset` asks for; `None` for a fixed full resolution (High and
+/// Ultra).
 pub fn aim(preset: GraphicsPreset) -> Option<Aim> {
     match preset {
-        GraphicsPreset::High => None,
+        GraphicsPreset::High | GraphicsPreset::Ultra => None,
         // Lower only when the frames fall behind.
         GraphicsPreset::Balanced => Some(Aim {
             floor: 0.7,
