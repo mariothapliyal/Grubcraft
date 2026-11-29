@@ -4881,7 +4881,7 @@ mod tests {
         // It marched a tenth of a tile north this tick: 20 ticks of flight.
         let step = FxVec2::new(gc_fixed::Fx::ZERO, gc_fixed::Fx::from_ratio(1, 10));
         w.regiments.was_at[i] = w.regiments.position[i] - step;
-        let ticks = (FxVec2::from_ints(0, 20).length().raw() / MISSILE_SPEED.raw()) as i32;
+        let ticks = FxVec2::from_ints(0, 20).length().raw() / MISSILE_SPEED.raw();
         let lead = step * gc_fixed::Fx::from_int(ticks);
         let got = aim(&mut w);
         assert_eq!(got, w.regiments.position[i] + lead);
