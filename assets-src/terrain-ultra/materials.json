@@ -1,0 +1,19 @@
+{
+  "about": "The Ultra ground roster (docs/31-surface-detail.md, 'Ultra textures, stage 1'). Read by tools/ground_textures/prepare_ultra.py, which writes the layer images gc_artbake --terrain bakes into assets/terrain-ultra.pak. Order is the layer order in the pak and the shader; layers 0 and 1 keep the Standard path's grass and soil. Sets are CC0, fetched by tools/ground_textures/fetch.py; ids and licence lines are in assets-src/MANIFEST.md.",
+  "side": 1024,
+  "layers": [
+    {"name": "grass",    "set": "ambientcg_Grass001",             "chroma": 0.45, "own": 0.00, "tile": 4.0, "normal": 1.0, "height_k": 0.45},
+    {"name": "soil",     "set": "ambientcg_Ground054",            "chroma": 0.40, "own": 0.00, "tile": 4.0, "normal": 1.0, "height_k": 0.40},
+    {"name": "meadow",   "set": "polyhaven_leafy_grass",          "chroma": 0.50, "own": 0.30, "tile": 4.0, "normal": 1.0, "height_k": 0.55},
+    {"name": "forest",   "set": "polyhaven_forest_ground_04",     "chroma": 0.50, "own": 0.35, "tile": 4.0, "normal": 1.0, "height_k": 0.50},
+    {"name": "litter",   "set": "ambientcg_ScatteredLeaves009",   "chroma": 0.60, "own": 0.60, "tile": 3.0, "normal": 1.0, "height_k": 0.55},
+    {"name": "mud",      "set": "polyhaven_brown_mud_leaves_01",  "chroma": 0.55, "own": 0.50, "tile": 4.0, "normal": 1.0, "height_k": 0.55},
+    {"name": "gravel",   "set": "ambientcg_Gravel041",            "chroma": 0.90, "own": 0.90, "tile": 2.0, "normal": 1.0, "height_k": 0.60},
+    {"name": "highland", "set": "ambientcg_Ground109",            "chroma": 0.55, "own": 0.50, "tile": 5.0, "normal": 1.0, "height_k": 0.50},
+    {"name": "moss",     "set": "polyhaven_aerial_grass_rock",    "chroma": 0.35, "own": 0.35, "tile": 5.0, "normal": 1.0, "height_k": 0.50, "gain": [0.78, 0.95, 0.80]},
+    {"name": "sand",     "set": "ambientcg_Ground080",            "chroma": 0.90, "own": 1.00, "tile": 4.0, "normal": 1.0, "height_k": 0.35},
+    {"name": "snow",     "set": "ambientcg_Snow010A",             "chroma": 0.60, "own": 1.00, "tile": 4.0, "normal": 1.0, "height_k": 0.45},
+    {"name": "path",     "set": "ambientcg_Ground069",            "chroma": 0.70, "own": 0.70, "tile": 3.0, "normal": 1.0, "height_k": 0.55},
+    {"name": "rock",     "set": "ambientcg_Rock035",              "chroma": 0.00, "own": 0.00, "tile": 3.0, "normal": 1.0, "height_k": 0.50, "luma": 0.06}
+  ]
+}
