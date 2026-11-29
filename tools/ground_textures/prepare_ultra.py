@@ -11,10 +11,7 @@ For each layer, from the set's 1K JPG maps:
           blurred so 8-bit steps do not band, then stretched so its 1st to 99th
           percentile fills 0 to 1)
   _b.png  RGBA8, all linear: the normal's x and y (OpenGL, green up, renormalised after
-          an optional per-layer high-pass of its slopes and the layer's strength are applied),
-          roughness, ambient occlusion
-A layer can also flatten its albedo's wide light and dark ("flatten", a blur radius in texels:
-Ground054's footprints would read as craters at Ultra's size) and high-pass its normal.
+          the layer's strength is applied), roughness, ambient occlusion
 Colour is matched between sets here, not in the shader: an optional per-layer RGB gain, and
 an optional target mean luma (linear) that scales the albedo to it (Rock035's albedo is
 near black and is used for its light and dark only, so it is lifted to use the 8-bit range).
@@ -93,10 +90,6 @@ def main():
         lin = lin * np.array(layer.get("gain", [1, 1, 1]), dtype=np.float32)
         if "luma" in layer:
             lin = lin * (layer["luma"] / max(float(luma(lin).mean()), 1e-6))
-        if "flatten" in layer:
-            # Divide out the variation wider than this many texels, keeping the mean colour
-            mean0 = lin.reshape(-1, 3).mean(axis=0)
-            lin = lin * (mean0 / np.maximum(blur_wrap(lin, layer["flatten"]), 1e-4))
         lin = np.clip(lin, 0.0, 1.0)
         srgb8 = np.round(to_srgb(lin) * 255.0).astype(np.uint8)
         mean = to_linear(srgb8.astype(np.float32) / 255.0).reshape(-1, 3).mean(axis=0)
@@ -109,9 +102,6 @@ def main():
 
         npath = find(set_dir, "NormalGL")
         nm = np.asarray(Image.open(npath).convert("RGB"), dtype=np.float32) / 127.5 - 1.0
-        if "highpass" in layer:
-            # Drop the slopes wider than this many texels (soil's footprints read as craters)
-            nm[..., :2] -= blur_wrap(nm[..., :2], layer["highpass"])
         nm[..., :2] *= layer["normal"]
         nm /= np.maximum(np.linalg.norm(nm, axis=2, keepdims=True), 1e-4)
         rpath, apath = find(set_dir, "Roughness"), find(set_dir, "AmbientOcclusion")

@@ -20,7 +20,8 @@ Licence evidence, file lists and SHA-256 hashes are in [`assets-src/MANIFEST.md`
 | Quaternius Universal Animation Library 1 and 2, the free Standard files (2026-10-24, for the fight library of [33](33-animation-engine.md)) | Downloaded; the itch.io pages and the License.txt in each download say CC0 1.0 | **Shared project folder only** (`quaternius/universal-animation-library/`), like every Quaternius pack |
 | ambientCG Ground 054, Grass 001, Rock 035 (1K JPG) | Downloaded, CC0 | Shared project folder only (29 MB of PBR maps; the bake will keep a subset) |
 | Beetle Golem | **Not downloaded**: CC-BY-**SA** 3.0. Share-alike could pull the game's own models under SA, which is more than a credit | Still rejected |
-| Poly Pizza models, KayKit, Poly Haven | Not downloaded: Poly Pizza blocks the container (403), KayKit needs an itch.io click-through. Not needed for the first import test | Open |
+| Poly Pizza models, KayKit | Not downloaded: Poly Pizza blocks the container (403), KayKit needs an itch.io click-through. Not needed for the first import test | Open |
+| The Ultra ground kits (2026-11-29): ambientCG Gravel 041, Ground 069, Ground 109, Scattered Leaves 009, Snow 010A; Poly Haven `leafy_grass`, `forest_ground_04`, `brown_mud_leaves_01`, `aerial_grass_rock`, `dense_sand` (1K JPG) | Downloaded by `tools/ground_textures/fetch.py`, CC0 confirmed on each page | Shared project folder only; the baked `assets/terrain-ultra.pak` is in the repo. Licence lines, URLs and hashes: `assets-src/MANIFEST.md` |
 
 The "shared project folder" is the project's `assets-src/` folder outside the repo.
 
@@ -72,9 +73,9 @@ Free CC0 art gets us **placeholder-grade fantasy soldiers, monsters, castles, te
 
 | Need | Candidate | Licence | Notes |
 |---|---|---|---|
-| Soil, ground | ambientCG Ground 054; Poly Haven `forest_ground_04` | CC0 | 1K to 8K JPG/PNG. We ship 1K to 2K BC-compressed |
+| Soil, ground | ambientCG Ground 054; Poly Haven `forest_ground_04` | CC0 | 1K to 8K JPG/PNG. The Standard presets ship 512 px PNGs of Grass 001 and Ground 054; the Ultra pack ships 1,024 px BC7 (below) |
 | Grass | ambientCG Grass 001 | CC0 | |
-| Rock | ambientCG Rock 035; Poly Haven `aerial_grass_rock` | CC0 | |
+| Rock | ambientCG Rock 035; Poly Haven `aerial_grass_rock` | CC0 | Rock 035 is the terrain rock; `aerial_grass_rock` is the Ultra moss |
 | Hide, bone, bog, rice paddy | Not yet picked | CC0 | Search ambientCG for Leather, Bone, Peat/Mud, Clay and check each licence line |
 | Sky lighting | Poly Haven HDRIs | CC0 | |
 | Trees, rocks, foliage | Kenney Nature Kit (330) | CC0 | Quaternius Stylized Nature MegaKit as alternative |
@@ -82,6 +83,27 @@ Free CC0 art gets us **placeholder-grade fantasy soldiers, monsters, castles, te
 | Battle cries (voices) | OpenGameArt.org: Voice Clip Pack - Male Adventurer RPG, Battlecry, Zombie / Skeleton / Monster Voice Effects, Ghost Moans, Undead Moans, 80 CC0 creature SFX, Insect or alien scream, Chant, Bell dings | CC0; Battlecry CC-BY 3.0 | In the game since 2026-10-17, layered by `tools/gc_sfx`; sources in [`assets/audio/README.md`](../assets/audio/README.md) |
 | UI sounds | Kenney Interface Sounds (100) | CC0 | |
 | Music | Not found | | Needs a separate pass (see [09](09-art-and-audio.md#audio-sourcing)) |
+
+### The Ultra ground (2026-11-29)
+
+Thirteen CC0 kits, one per material, all from ambientCG and Poly Haven, 1K JPG maps, baked to BC7 (`assets/terrain-ultra.pak`, [31](31-surface-detail.md)). Every licence line was read on the asset's own page and is recorded, with the URL and the file hashes, in `assets-src/MANIFEST.md`; every set is in `CREDITS.md`, which drives the in-game credits.
+
+| Material | Set | Why this one |
+|---|---|---|
+| grass, soil | ambientCG Grass 001, Ground 054 | The same kits the Standard presets use, so the land keeps its colour on every preset |
+| meadow | Poly Haven `leafy_grass` | Dry and green blades over leaf litter: the lawn's patches and a dry season |
+| forest soil | Poly Haven `forest_ground_04` | Dark earth with twigs and stones under the trees |
+| litter | ambientCG Scattered Leaves 009 | Autumn and the forest fringe |
+| mud | Poly Haven `brown_mud_leaves_01` | Wet earth with leaves, for soaked ground and the mud habitat |
+| gravel | ambientCG Gravel 041 | Stony ridges and the gravel habitat |
+| highland earth | ambientCG Ground 109 | Dry bare ground |
+| moss | Poly Haven `aerial_grass_rock` | Moss and bog (given a gain to sit with the other greens) |
+| sand | Poly Haven `dense_sand` | Shores and the ripple habitat; chosen over ambientCG Ground 080 and the Poly Haven coast sands because it has no pits or specks to read as craters at this size |
+| snow | ambientCG Snow 010A | Snow cover |
+| worn path | ambientCG Ground 069 | Trodden tracks (Ground 081 is 1,024 by 512, so not used) |
+| rock | ambientCG Rock 035 | The terrain rock, now at 1,024 px with its height |
+
+The source JPG and PNG files stay in the shared folder, never the repository.
 
 ## Animation
 
