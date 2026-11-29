@@ -11428,7 +11428,6 @@ fn by_name<T: Copy>(all: &[T], name: fn(T) -> &'static str, text: &str) -> Optio
     all.iter().copied().find(|&t| key(name(t)) == key(text))
 }
 
-/// The prepared look a lobby's time of day stands for.
 /// The renderer's tier of look for a Graphics preset.
 fn tier_of(preset: gc_ui::settings::GraphicsPreset) -> gc_render::Tier {
     use gc_ui::settings::GraphicsPreset;
@@ -11439,6 +11438,7 @@ fn tier_of(preset: gc_ui::settings::GraphicsPreset) -> gc_render::Tier {
     }
 }
 
+/// The prepared look a lobby's time of day stands for.
 fn preset_of(time_of_day: gc_ui::lobby::TimeOfDay) -> gc_render::LookPreset {
     use gc_ui::lobby::TimeOfDay;
     match time_of_day {
