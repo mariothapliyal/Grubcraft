@@ -96,7 +96,8 @@ struct Grade {
     // rgb: tint of the bright end
     light_tint: vec4<f32>,
     // x: film grain, y: time in seconds, z: the world's resolution as a share
-    // of the screen's (under 1 it is scaled up, and sharpened)
+    // of the screen's (under 1 it is scaled up, and sharpened), w: how much
+    // it is sharpened at full resolution
     film: vec4<f32>,
     // xy: the shake (an offset of the picture), z: the zoom that hides its
     // edges, w: the height of each letterbox bar, as a share of the screen
@@ -143,11 +144,10 @@ const SHARPEN: f32 = 0.9;
 // The lowest scale (`MIN_WORLD_SCALE` in lib.rs).
 const MIN_SCALE: f32 = 0.5;
 
-// The world drawn at `scale` of the screen's resolution, at `uv`: the filtered
-// texel, sharpened against its four neighbours to give back the edges the
-// filtering softens, and held inside their range so no edge rings (after
-// AMD's contrast-adaptive sharpening).
-fn upscaled(uv: vec2<f32>, scale: f32) -> vec3<f32> {
+// The picture at `uv`: the filtered texel, sharpened against its four
+// neighbours to give back the edges the filtering softens, and held inside
+// their range so no edge rings (after AMD's contrast-adaptive sharpening).
+fn sharpened(uv: vec2<f32>, amount: f32) -> vec3<f32> {
     let t = 1.0 / vec2<f32>(textureDimensions(src));
     let c = textureSampleLevel(src, src_sampler, uv, 0.0).rgb;
     let n = textureSampleLevel(src, src_sampler, uv - vec2<f32>(0.0, t.y), 0.0).rgb;
@@ -156,8 +156,15 @@ fn upscaled(uv: vec2<f32>, scale: f32) -> vec3<f32> {
     let e = textureSampleLevel(src, src_sampler, uv + vec2<f32>(t.x, 0.0), 0.0).rgb;
     let lo = min(c, min(min(n, s), min(w, e)));
     let hi = max(c, max(max(n, s), max(w, e)));
-    let amount = SHARPEN * clamp((1.0 - scale) / (1.0 - MIN_SCALE), 0.0, 1.0);
     return clamp(c + (c - (n + s + w + e) * 0.25) * amount, lo, hi);
+}
+
+// The world drawn at `scale` of the screen's resolution, sharpened at least as
+// much as the full-size picture is (so stepping the scale down never softens
+// it).
+fn upscaled(uv: vec2<f32>, scale: f32) -> vec3<f32> {
+    let amount = SHARPEN * clamp((1.0 - scale) / (1.0 - MIN_SCALE), 0.0, 1.0);
+    return sharpened(uv, max(amount, grade.film.w));
 }
 
 @fragment
@@ -180,6 +187,8 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
         c = acc / f32(TILT_TAPS);
     } else if grade.film.z < 0.999 {
         c = upscaled(uv, grade.film.z);
+    } else if grade.film.w > 0.0 {
+        c = sharpened(uv, grade.film.w);
     } else {
         c = textureSampleLevel(src, src_sampler, uv, 0.0).rgb;
     }

@@ -266,9 +266,11 @@ fn run(real: &Real, report: &mut Report) {
     );
 
     // A match goes its own way with any change to how battles play out, so
-    // a few are played, until both have been seen.
+    // a few are played, until both have been seen. Pull-outs are rare: on
+    // 2026-11-29 main gave 2 in matches 123 to 127 (both in 126), and with
+    // men's bodies none there and one in 132, which also braces.
     let mut seen = [0u32; 2];
-    for seed in [126, 123, 124, 125, 127] {
+    for seed in [132, 126, 123, 124, 125, 127] {
         let more = ai_match(real, report, seed);
         seen = [seen[0] + more[0], seen[1] + more[1]];
         if seen.iter().all(|&n| n > 0) {

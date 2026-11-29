@@ -27,7 +27,9 @@
 //!
 //! Usage: gc_bench [--scenario drill|pathing-storm|field-8000pt-2v2|conquest-6p|big-storm]
 //!                 [--ticks N] [--regiments-per-player N] [--seed N] [--open]
-//!                 [--no-fog] [--warn-on-time]
+//!                 [--no-fog] [--warn-on-time] [--bodies]
+//! `--bodies` also moves the men near each fight as bodies beside the
+//! simulation, without changing it, and reports their cost (`bodies`).
 //! `--warn-on-time` reports a p99 tick, or a laying tick, over budget as a
 //! warning instead of a failure, for runners whose clocks are too noisy to
 //! gate on (CI's macOS runner); heap, allocation and route-wait budgets
@@ -37,7 +39,13 @@
 //! takes its map, armies and seed from the replay. With no `--scenario`,
 //! runs the first three.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
+
+mod bodies;
+
+/// `--bodies`: measure option C's bodies beside each tick (see `bodies`).
+static BODIES: AtomicBool = AtomicBool::new(false);
 
 use gc_fixed::{Fx, FxVec2};
 use gc_platform::tagged_alloc::{self, Tag, TaggedAlloc};
@@ -127,6 +135,10 @@ fn main() {
             opts.no_fog = true;
             continue;
         }
+        if flag == "--bodies" {
+            BODIES.store(true, Ordering::Relaxed);
+            continue;
+        }
         if flag == "--warn-on-time" {
             opts.warn_on_time = true;
             continue;
@@ -185,7 +197,7 @@ fn main() {
 fn usage() -> ! {
     eprintln!(
         "usage: gc_bench [--scenario {}] [--ticks N] \
-         [--regiments-per-player N] [--seed N] [--open] [--no-fog] [--warn-on-time]",
+         [--regiments-per-player N] [--seed N] [--open] [--no-fog] [--warn-on-time] [--bodies]",
         SCENARIOS.join("|")
     );
     std::process::exit(2);
@@ -235,6 +247,7 @@ fn new_world(seed: u64, regiments: u32, nav: &[u8], map_tiles: u32) -> World {
 struct Timings {
     times_us: Vec<f64>,
     allocs: usize,
+    bodies: Option<bodies::Bodies>,
 }
 
 impl Timings {
@@ -242,6 +255,9 @@ impl Timings {
         Timings {
             times_us: Vec::with_capacity(ticks as usize),
             allocs: 0,
+            bodies: BODIES
+                .load(Ordering::Relaxed)
+                .then(|| bodies::Bodies::new(1024)),
         }
     }
 
@@ -251,6 +267,11 @@ impl Timings {
         world.tick(commands);
         self.times_us.push(t0.elapsed().as_secs_f64() * 1e6);
         self.allocs += tagged_alloc::allocation_count() - a0;
+        if let Some(b) = &mut self.bodies {
+            let t0 = Instant::now();
+            b.step(world);
+            b.times_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
     }
 
     /// Print the common report; returns true if one of `budgets` was
@@ -283,6 +304,9 @@ impl Timings {
             println!("process      {:>9.2} MB", mb(c as usize));
         }
         println!("final hash   {:#018x}", world.state_hash());
+        if let Some(b) = &mut self.bodies {
+            b.report(&self.times_us);
+        }
 
         let mut failed = time_over_budget(
             "p99 tick",

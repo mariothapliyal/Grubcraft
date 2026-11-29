@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 use gc_fixed::{Angle, Fx, FxVec2};
 
+use crate::bodies::Body;
 use crate::combat::{Combat, OPEN_GROUND, PATIENCE};
 use crate::formation::{self, MAX_MODELS};
 use crate::morale::{self, MoraleState};
@@ -317,6 +318,10 @@ macro_rules! regiment_fields {
             /// formation slot (slot `k` is rank `k / files`, file
             /// `k % files`; rank 0 is the front).
             pub(crate) hp: Vec<u16>,
+            /// Each man's body, `MAX_MODELS` per regiment by formation slot
+            /// as `hp`: how far off his slot he stands while the regiment
+            /// is awake (see [`crate::bodies`]); all zero while it sleeps.
+            pub(crate) men: Vec<Body>,
             /// Each slot's entry in `plans`, or [`NO_PLAN`]: its queued
             /// orders and attack-move (see [`crate::orders`]).
             plan: Vec<PlanIndex>,
@@ -356,6 +361,7 @@ macro_rules! regiment_fields {
                     alive: vec![false; n],
                     generation: vec![0; n],
                     hp: vec![0; n * MAX_MODELS as usize],
+                    men: vec![Body::default(); n * MAX_MODELS as usize],
                     plan: vec![NO_PLAN; n],
                     plans: Plans::with_capacity(n),
                     why: vec![0; n],
@@ -370,6 +376,7 @@ macro_rules! regiment_fields {
             /// Slot `i` as a free slot holds it (its handle aside).
             fn reset_slot(&mut self, i: usize) {
                 self.hp[i * MAX_MODELS as usize..][..MAX_MODELS as usize].fill(0);
+                self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize].fill(Body::default());
                 self.plans.release(&mut self.plan[i]);
                 self.why[i] = 0;
                 self.step_with[i] = 0;
@@ -382,6 +389,7 @@ macro_rules! regiment_fields {
             fn copy_slot(&mut self, from: &Regiments, i: usize) {
                 let m = MAX_MODELS as usize;
                 self.hp[i * m..][..m].copy_from_slice(&from.hp[i * m..][..m]);
+                self.men[i * m..][..m].copy_from_slice(&from.men[i * m..][..m]);
                 self.why[i] = from.why[i];
                 $(self.$name[i] = from.$name[i];)*
                 // The same players hold the same plans in both worlds.
@@ -397,6 +405,13 @@ macro_rules! regiment_fields {
                 for hp in &self.hp[i * m..][..self.models[i] as usize] {
                     hp.hash(h);
                 }
+                if self.awake[i] > 0 {
+                    for b in &self.men[i * m..][..self.models[i] as usize] {
+                        for v in [b.dx, b.dy, b.vx, b.vy] {
+                            v.hash(h);
+                        }
+                    }
+                }
                 self.plan(i).hash(h);
                 $(self.$name[i].hash(h);)*
             }
@@ -407,6 +422,11 @@ macro_rules! regiment_fields {
                 for hp in &self.hp[i * MAX_MODELS as usize..][..MAX_MODELS as usize] {
                     hp.write(out);
                 }
+                for b in &self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize] {
+                    for v in [b.dx, b.dy, b.vx, b.vy] {
+                        v.write(out);
+                    }
+                }
                 self.plan(i).write(out);
                 $(self.$name[i].write(out);)*
             }
@@ -416,6 +436,13 @@ macro_rules! regiment_fields {
             fn read_slot(&mut self, i: usize, input: &mut &[u8]) -> Option<()> {
                 for k in 0..MAX_MODELS as usize {
                     self.hp[i * MAX_MODELS as usize + k] = u16::read(input)?;
+                }
+                for k in 0..MAX_MODELS as usize {
+                    let mut v = [0i16; 4];
+                    for x in &mut v {
+                        *x = i16::read(input)?;
+                    }
+                    self.men[i * MAX_MODELS as usize + k] = Body { dx: v[0], dy: v[1], vx: v[2], vy: v[3] };
                 }
                 let plan = Plan::read(input)?;
                 $(self.$name[i] = <$ty>::read(input)?;)*
@@ -558,6 +585,13 @@ regiment_fields! {
     drill: bool = false,
     /// Ticks left until it is back in order (0: in order).
     disorder: u8 = 0,
+    /// Ticks its men stay bodies pushed off their slots, 0 while it sleeps
+    /// (see [`crate::bodies`]).
+    awake: u8 = 0,
+    /// The friend whose block it overlapped deepest when it last looked
+    /// (every [`crate::bodies::LOOK_EVERY`] ticks): his men may push its
+    /// men (see [`crate::bodies`]).
+    near_friend: Option<RegimentHandle> = None,
     /// Ticks it has stepped forward since it last halted or fought, up to
     /// [`crate::combat::RUN_UP_TICKS`]: only a run-up makes a charge.
     run_up: u8 = 0,
@@ -1852,6 +1886,7 @@ impl Regiments {
             return;
         }
         self.hp[i * MAX_MODELS as usize + usize::from(k)] = hp;
+        self.men[i * MAX_MODELS as usize + usize::from(k)] = Body::default();
         self.models[i] = k + 1;
         if self.files[i] == k && self.files[i] < self.frontage[i] {
             self.files[i] = k + 1;
@@ -1919,6 +1954,24 @@ impl Regiments {
             * (u32::from(stats.hp_per_model.max(1)) + u32::from(self.hp_bonus[i]))
     }
 
+    /// Regiment `i`'s men's bodies, by formation slot (see [`crate::bodies`]).
+    pub(crate) fn men_of(&self, i: usize) -> &[Body] {
+        &self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize]
+    }
+
+    pub(crate) fn men_of_mut(&mut self, i: usize) -> &mut [Body] {
+        &mut self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize]
+    }
+
+    /// How far soldier `k` of regiment `i` stands off his slot: nothing
+    /// while it sleeps (see [`crate::bodies`]).
+    pub(crate) fn off_slot(&self, i: usize, k: u16) -> FxVec2 {
+        if self.awake[i] == 0 {
+            return FxVec2::ZERO;
+        }
+        self.men[i * MAX_MODELS as usize + usize::from(k).min(MAX_MODELS as usize - 1)].offset()
+    }
+
     /// Soldier `k` of regiment `i`'s hit points.
     pub(crate) fn hp_mut(&mut self, i: usize, k: u8) -> &mut u16 {
         &mut self.hp[i * MAX_MODELS as usize + usize::from(k)]
@@ -1928,6 +1981,8 @@ impl Regiments {
     pub(crate) fn swap_men(&mut self, i: usize, a: u8, b: u8) {
         let base = i * MAX_MODELS as usize;
         self.hp.swap(base + usize::from(a), base + usize::from(b));
+        // Each takes his drift off his slot with him.
+        self.men.swap(base + usize::from(a), base + usize::from(b));
     }
 
     /// Slot `i` faces about: it turns half round where it stands, and its
@@ -1939,6 +1994,7 @@ impl Regiments {
         let n = usize::from(self.models[i]);
         self.facing[i] = self.facing[i].wrapping_add(Angle::HALF);
         self.hp[i * MAX_MODELS as usize..][..n].reverse();
+        self.men[i * MAX_MODELS as usize..][..n].reverse();
         self.general[i] = self.general[i].map(|g| (n - 1 - usize::from(g)) as u8);
         self.about_left[i] = ABOUT_FACE_TICKS;
         self.abouts[i] = self.abouts[i].wrapping_add(1);
@@ -1975,6 +2031,11 @@ impl Regiments {
             }
             hp[k] = hp[last];
             hp[last] = 0;
+            // The man from the last slot steps up into the gap, as his hit
+            // points do, taking his drift off his slot with him.
+            self.men
+                .swap(i * MAX_MODELS as usize + k, i * MAX_MODELS as usize + last);
+            self.men[i * MAX_MODELS as usize + last] = Body::default();
             self.models[i] -= 1;
             lost += 1;
         }

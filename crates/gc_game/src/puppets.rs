@@ -1192,6 +1192,10 @@ pub struct Puppets {
     /// by [`Puppets::stand_on_wall`]; and per puppet how high he stands.
     wall: Vec<Vec<WallSlot>>,
     lift: Vec<f32>,
+    /// How far the simulation has each soldier pushed off his slot (see
+    /// `gc_sim::bodies`), by regiment slot and soldier: his slot moves by
+    /// as much ([`Puppets::set_bodies`]).
+    body: Vec<Vec2>,
     /// Per regiment, how high its soldiers stand in their block at the
     /// head of a ladder (0: not on one), set by [`Puppets::stand_on_ladder`].
     ladder: Vec<f32>,
@@ -1263,6 +1267,7 @@ impl Puppets {
             wall: vec![Vec::new(); regiment_capacity],
             ladder: vec![0.0; regiment_capacity],
             lift: vec![0.0; regiment_capacity * SLOTS],
+            body: vec![Vec2::ZERO; regiment_capacity * SLOTS],
             last_fall: vec![(Vec2::ZERO, f32::NEG_INFINITY); regiment_capacity],
             glance: vec![Head::default(); regiment_capacity * SLOTS],
             general: vec![NO_GENERAL; regiment_capacity],
@@ -1356,6 +1361,21 @@ impl Puppets {
         held.clear();
         held.extend(slots);
         self.ladder[handle.index as usize] = 0.0;
+    }
+
+    /// Where the simulation has regiment `handle`'s soldiers off their
+    /// slots, in slot order (see `World::men_off_slot`): each stands that
+    /// much off his place in the block. Call it every frame before the
+    /// regiment's update; men left out stand on their slots.
+    pub fn set_bodies(&mut self, handle: RegimentHandle, offsets: impl Iterator<Item = Vec2>) {
+        let base = handle.index as usize * SLOTS;
+        let Some(mine) = self.body.get_mut(base..base + SLOTS) else {
+            return;
+        };
+        mine.fill(Vec2::ZERO);
+        for (to, off) in mine.iter_mut().zip(offsets) {
+            *to = off;
+        }
     }
 
     /// Lift regiment `handle`'s soldiers to `height` where they stand in
@@ -2251,7 +2271,8 @@ impl Puppets {
                 let fade = 1.0 - 0.5 * ((rel.dot(d.push) - d.near) / d.span).clamp(0.0, 1.0);
                 local += d.push * (d.depth * (1.0 - off * off).max(0.0) * fade);
             }
-            let mut slot = block.centre + right * local.x + back * local.y;
+            // Where the simulation's body for him stands, off his slot.
+            let mut slot = block.centre + right * local.x + back * local.y + self.body[i];
             if mess > 0.0 {
                 // Jostled about: each soldier wanders round his slot.
                 let p = unit_hash(block.handle, k, 7) * tau;

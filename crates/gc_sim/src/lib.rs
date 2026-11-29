@@ -21,6 +21,7 @@ pub mod abilities;
 mod ability_tests;
 pub mod arrange;
 pub mod blueprints;
+pub mod bodies;
 pub mod bridges;
 pub mod brigades;
 pub mod champions;
@@ -153,7 +154,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 105;
+pub const SIM_VERSION: u32 = 106;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1240,6 +1241,8 @@ pub struct World {
     rng: Pcg32,
     combat_rng: Pcg32,
     combat: Combat,
+    /// The working lists for men's bodies (see [`bodies`]): not state.
+    body_scratch: bodies::Scratch,
     units: Vec<UnitStats>,
     map_tiles: u32,
     nav: Nav,
@@ -1313,6 +1316,7 @@ impl World {
             rng: Pcg32::new(setup.seed, streams::WORLD),
             combat_rng: Pcg32::new(setup.seed, streams::COMBAT),
             combat: Combat::new(setup.capacities.regiments as usize),
+            body_scratch: bodies::Scratch::new(),
             units: setup.units.iter().map(|u| u.sanitized()).collect(),
             map_tiles: setup.map_tiles,
             nav,
@@ -2276,6 +2280,16 @@ impl World {
             &self.stances,
             &self.steering,
             self.tick,
+        );
+        // Men near a fight are pushed off their slots before melee picks
+        // who strikes whom (docs/28, stage 7).
+        bodies::step(
+            &mut self.regiments,
+            &self.units,
+            &self.combat,
+            &self.stances,
+            self.tick,
+            &mut self.body_scratch,
         );
         self.burn();
         let struck = (self.flood.rivers).strike(&mut self.regiments, &self.units, &self.terrain);
@@ -4289,6 +4303,14 @@ impl World {
                 .regiments
                 .resolve(h)
                 .is_some_and(|i| self.vision.in_dark(i))
+    }
+
+    /// How far each soldier of regiment `h` stands off his slot, in slot
+    /// order: nothing while it sleeps, or if `h` is gone (see [`bodies`]).
+    pub fn men_off_slot(&self, h: RegimentHandle) -> impl Iterator<Item = FxVec2> + '_ {
+        let i = self.regiments.resolve(h);
+        let n = i.map_or(0, |i| usize::from(self.regiments.models[i]));
+        (0..n).map(move |k| i.map_or(FxVec2::ZERO, |i| self.regiments.off_slot(i, k as u16)))
     }
 
     /// Whether `party`'s side can see regiment `h` (see [`vision`]). Always
