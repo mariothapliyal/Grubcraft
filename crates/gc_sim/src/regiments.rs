@@ -409,6 +409,7 @@ macro_rules! regiment_fields {
                         for v in [b.dx, b.dy, b.vx, b.vy] {
                             v.hash(h);
                         }
+                        b.from.hash(h);
                     }
                 }
                 self.plan(i).hash(h);
@@ -425,6 +426,7 @@ macro_rules! regiment_fields {
                     for v in [b.dx, b.dy, b.vx, b.vy] {
                         v.write(out);
                     }
+                    b.from.write(out);
                 }
                 self.plan(i).write(out);
                 $(self.$name[i].write(out);)*
@@ -441,7 +443,8 @@ macro_rules! regiment_fields {
                     for x in &mut v {
                         *x = i16::read(input)?;
                     }
-                    self.men[i * MAX_MODELS as usize + k] = Body { dx: v[0], dy: v[1], vx: v[2], vy: v[3] };
+                    let from = u8::read(input)?;
+                    self.men[i * MAX_MODELS as usize + k] = Body { dx: v[0], dy: v[1], vx: v[2], vy: v[3], from };
                 }
                 let plan = Plan::read(input)?;
                 $(self.$name[i] = <$ty>::read(input)?;)*
@@ -591,6 +594,11 @@ regiment_fields! {
     /// (every [`crate::bodies::LOOK_EVERY`] ticks): his men may push its
     /// men (see [`crate::bodies`]).
     near_friend: Option<RegimentHandle> = None,
+    /// How many men it had, and in how many files, when its men were last
+    /// laid out (see [`crate::bodies`]): when either changes while it is
+    /// awake, each man sets off from where he stood.
+    laid_models: u16 = 0,
+    laid_files: u16 = 0,
     /// Ticks it has stepped forward since it last halted or fought, up to
     /// [`crate::combat::RUN_UP_TICKS`]: only a run-up makes a charge.
     run_up: u8 = 0,
@@ -1980,8 +1988,20 @@ impl Regiments {
     pub(crate) fn swap_men(&mut self, i: usize, a: u8, b: u8) {
         let base = i * MAX_MODELS as usize;
         self.hp.swap(base + usize::from(a), base + usize::from(b));
-        // Each takes his drift off his slot with him.
+        // Each takes his drift off his slot with him, and walks from
+        // where he stood.
         self.men.swap(base + usize::from(a), base + usize::from(b));
+        self.came_from(i, a, b);
+        self.came_from(i, b, a);
+    }
+
+    /// Soldier now in slot `to` of regiment `i` came from slot `from`: while
+    /// it is awake he walks over from there (see [`crate::bodies`]).
+    fn came_from(&mut self, i: usize, to: u8, from: u8) {
+        let body = &mut self.men[i * MAX_MODELS as usize + usize::from(to)];
+        if self.awake[i] > 0 && body.from == 0 {
+            body.from = from + 1;
+        }
     }
 
     /// Slot `i` faces about: it turns half round where it stands, and its
@@ -1994,6 +2014,10 @@ impl Regiments {
         self.facing[i] = self.facing[i].wrapping_add(Angle::HALF);
         self.hp[i * MAX_MODELS as usize..][..n].reverse();
         self.men[i * MAX_MODELS as usize..][..n].reverse();
+        // Every man keeps his ground: none walks from another slot.
+        for b in &mut self.men[i * MAX_MODELS as usize..][..n] {
+            b.from = 0;
+        }
         self.general[i] = self.general[i].map(|g| (n - 1 - usize::from(g)) as u8);
         self.about_left[i] = ABOUT_FACE_TICKS;
         self.abouts[i] = self.abouts[i].wrapping_add(1);
@@ -2035,6 +2059,10 @@ impl Regiments {
             self.men
                 .swap(i * MAX_MODELS as usize + k, i * MAX_MODELS as usize + last);
             self.men[i * MAX_MODELS as usize + last] = Body::default();
+            let stepped_up = &mut self.men[i * MAX_MODELS as usize + k];
+            if self.awake[i] > 0 && stepped_up.from == 0 {
+                stepped_up.from = last as u8 + 1;
+            }
             self.models[i] -= 1;
             lost += 1;
         }
