@@ -311,6 +311,7 @@ impl Conquest {
 
     /// One tick: sieges and builders, then root-veins, power, chords,
     /// Resonance and larvae, then gathering and tuning, then training.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn update(
         &mut self,
         regs: &mut Regiments,
@@ -319,6 +320,8 @@ impl Conquest {
         stances: &Stances,
         out: u8,
         air: crate::Air,
+        steering: &crate::steering::Steering,
+        tick: u32,
     ) {
         self.structures.update(regs, stats, &self.units, nav, air);
         self.structures.link_veins();
@@ -326,7 +329,8 @@ impl Conquest {
         self.structures.wither(nav, regs);
         self.structures.link_power();
         // After the power, which the Choir's walls read.
-        self.structures.work_gates(regs, nav, stances);
+        self.structures
+            .work_gates(regs, nav, stances, steering, tick);
         // After every building that fell or lost power this tick.
         self.man_walls(regs, stats, nav, stances);
         // After every death of the tick so far (a fall off a wall hurts but

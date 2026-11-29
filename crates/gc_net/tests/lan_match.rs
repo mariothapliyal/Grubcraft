@@ -14,7 +14,8 @@ use gc_net::wire::Writer;
 use gc_net::{HASH_EVERY, INPUT_DELAY, Identity, Lan, MIN_DELAY, MatchEvent, PingKind, TURN, kit};
 use gc_replay::{Recorder, Replay};
 use gc_sim::scenario::{DRILL_UNITS, Drill};
-use gc_sim::{Capacities, Command, MatchSetup, PlayerCommand, World};
+use gc_sim::steering::{Gait, Power};
+use gc_sim::{Capacities, Command, MatchSetup, PlayerCommand, RegimentHandle, World};
 use gc_ui::lobby::{
     DiscoveredGame, LobbySettings, MAX_PLAYERS, NetError, NetEvent, Network, OnDrop, SlotEdit,
     SlotKind,
@@ -1393,4 +1394,70 @@ fn the_host_knows_which_sides_nobody_commands() {
     assert_eq!(m.lans[1].rejoin_progress(), None);
     assert!(m.same_worlds());
     assert_eq!(m.desyncs(), []);
+}
+
+/// docs/46 section 8: a client that is replaying the match to catch up
+/// steers a world seconds old, so the host drops its `Steer`, `Strike` and
+/// `Guard` until it has caught up, and plays them after.
+#[test]
+fn the_host_drops_first_person_orders_from_a_catching_up_client() {
+    let regiment = RegimentHandle {
+        index: 3,
+        generation: 1,
+    };
+    let first_person = |seq: u8| {
+        [
+            Command::Steer {
+                regiment,
+                move_heading: Angle(100),
+                face: Angle(200),
+                gait: Gait::Walk,
+                seq,
+            },
+            Command::Strike {
+                regiment,
+                aim: Angle(5),
+                power: Power::Light,
+            },
+            Command::Guard { regiment, up: true },
+        ]
+        .map(|command| PlayerCommand { player: 1, command })
+    };
+    let count = |m: &Match| -> usize {
+        m.recorders[0]
+            .replay()
+            .turns
+            .iter()
+            .flat_map(|(_, cs)| cs)
+            .filter(|c| {
+                c.player == 1
+                    && matches!(
+                        c.command,
+                        Command::Steer { .. } | Command::Strike { .. } | Command::Guard { .. }
+                    )
+            })
+            .count()
+    };
+    let mut m = Match::start(&["Alex"], &[], OnDrop::Wait);
+    m.run(&[], 200, Match::turns(200));
+    m.run(
+        &[1],
+        u32::MAX,
+        gc_net::PLAYER_TIMEOUT + Duration::from_millis(500),
+    );
+    m.lans[0].carry_on();
+    m.restart(1, "Alex");
+    let back = m.ticks()[0];
+    // Alex steers at once, while the host is still sending the history.
+    m.lans[1].submit(first_person(1));
+    m.run(&[], back / 2, Match::turns(back));
+    assert!(m.worlds[1].tick_count() < back, "still catching up");
+    m.run(&[], back + 120, Match::turns(back + 120));
+    assert_eq!(m.lans[1].rejoin_progress(), None);
+    assert_eq!(count(&m), 0, "dropped while catching up");
+    // Caught up, the same orders go through.
+    m.lans[1].submit(first_person(2));
+    let target = m.ticks()[0] + 60;
+    m.run(&[], target, Match::turns(60));
+    assert_eq!(count(&m), 3, "played once caught up");
 }

@@ -125,6 +125,7 @@ impl World {
             // Rehearsals have no heroes: one fights as a regiment of one.
             roster: Vec::new(),
             heroes: crate::heroes::Heroes::new(),
+            steering: crate::steering::Steering::new(),
             regiments: Regiments::with_capacity(n),
         }
         .with_air()
@@ -225,6 +226,9 @@ impl World {
             .copy_queue(&self.nav, |i| copied.get(i).copied().unwrap_or(false));
         w.brigades
             .copy_from(&self.brigades, |i| copied.get(i).copied().unwrap_or(false));
+        w.steering = self
+            .steering
+            .fork(|i| copied.get(i).copied().unwrap_or(false));
         w.generals = self
             .generals
             .as_ref()

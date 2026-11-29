@@ -812,6 +812,16 @@ impl Brigades {
         regs.files_floor[i] = 0;
     }
 
+    /// Regiment slot `i` leaves its brigade for good, with no march to go
+    /// on with: a hero a player has taken command of (see
+    /// [`crate::steering`]). Where [`Brigades::release`] sends a member on
+    /// alone to its point, this drops it, and clears the place it kept in
+    /// the brigade's step.
+    pub(crate) fn drop_member(&mut self, regs: &mut Regiments, i: usize) {
+        self.leave(regs, i);
+        regs.step_arc[i] = Fx::ZERO;
+    }
+
     /// Regiment slot `i` leaves its brigade and marches on alone to where
     /// its order sent it.
     fn release(&mut self, regs: &mut Regiments, i: usize) {

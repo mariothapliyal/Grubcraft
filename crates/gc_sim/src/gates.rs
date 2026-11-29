@@ -22,6 +22,7 @@
 use crate::nav::{Door, Nav};
 use crate::regiments::Regiments;
 use crate::stances::Stances;
+use crate::steering::Steering;
 use crate::structures::{GATE, PASS, Structures};
 use crate::veins::within;
 use crate::{StateHasher, TICKS_PER_SECOND};
@@ -98,7 +99,14 @@ impl Structures {
     /// Open and shut every finished gate as its setting and the regiments
     /// about it say, bringing the walking grid up to date for each that
     /// changed.
-    pub(crate) fn work_gates(&mut self, regs: &Regiments, nav: &mut Nav, stances: &Stances) {
+    pub(crate) fn work_gates(
+        &mut self,
+        regs: &Regiments,
+        nav: &mut Nav,
+        stances: &Stances,
+        steering: &Steering,
+        tick: u32,
+    ) {
         for i in 0..self.gate_door.len() {
             if !self.stands(i) || !self.is_door(i) || !self.finished(i) {
                 continue;
@@ -118,7 +126,10 @@ impl Structures {
                             && !regs.on_wall[r]
                             && !stances.hostile(owner, regs.owner[r])
                             && (within(foot, regs.position[r], GATEWAY)
-                                || regs.target[r].is_some()
+                                // A hero walking by hand has somewhere to go
+                                // too (it holds no target of its own).
+                                || (regs.target[r].is_some()
+                                    || steering.walking(regs, r, tick))
                                     && within(foot, regs.position[r], GATE_REACH))
                     });
                     if called {

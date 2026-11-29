@@ -904,6 +904,11 @@ fn record_golden_replays() {
         println!("{}", replay.note);
         write(crate::hero_golden::NAME, replay);
     }
+    if wanted(crate::possessed_golden::NAME) {
+        let replay = crate::possessed_golden::record();
+        println!("{}", replay.note);
+        write(crate::possessed_golden::NAME, replay);
+    }
     if wanted(crate::field_heroes_golden::NAME) {
         let replay = crate::field_heroes_golden::record();
         println!("{}", replay.note);
