@@ -510,6 +510,9 @@ const CROW_SCALE: f32 = 1.25;
 /// it is drawn this many levels of detail coarser than the living; past the
 /// coarsest model, a plain box (10 triangles).
 const CORPSE_LOD_BIAS: usize = 1;
+/// How much the picture is sharpened in the ride and first person, where
+/// ground, bark and cloth are seen a few paces off (`Cinema::sharpen`).
+const EYE_LEVEL_SHARPEN: f32 = 0.7;
 /// Dots along a selected regiment's route: spacing and size, in tiles.
 const ROUTE_DOT_SPACING: f32 = 1.2;
 const ROUTE_DOT: [f32; 3] = [0.22, 0.04, 0.22];
@@ -5989,6 +5992,14 @@ impl Running {
             tilt,
             shafts: shafts.map_or(0.0, |(_, strength)| strength),
             sun: shafts.map_or([0.5; 2], |(uv, _)| uv),
+            // The sharpen is another read of the whole picture, so Battery
+            // (which keeps the GPU half idle) goes without it, as without
+            // the shafts.
+            sharpen: if riding && settings.graphics != gc_ui::settings::GraphicsPreset::Battery {
+                EYE_LEVEL_SHARPEN
+            } else {
+                0.0
+            },
             ..picture
         };
         self.renderer.set_cinema(picture);
