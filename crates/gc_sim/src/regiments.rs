@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 use gc_fixed::{Angle, Fx, FxVec2};
 
+use crate::bodies::Body;
 use crate::combat::{Combat, OPEN_GROUND, PATIENCE};
 use crate::formation::{self, MAX_MODELS};
 use crate::morale::{self, MoraleState};
@@ -10,6 +11,7 @@ use crate::nav::{self, Nav};
 use crate::orders::{NO_PLAN, Plan, PlanIndex, Plans, Queue, Step};
 use crate::reinforce::Refill;
 use crate::state::{State, packed_state};
+use crate::steering::{Drive, Steering, percent_of};
 use crate::terrain::Terrain;
 use crate::{Formation, PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitId, UnitStats};
 
@@ -316,6 +318,10 @@ macro_rules! regiment_fields {
             /// formation slot (slot `k` is rank `k / files`, file
             /// `k % files`; rank 0 is the front).
             pub(crate) hp: Vec<u16>,
+            /// Each man's body, `MAX_MODELS` per regiment by formation slot
+            /// as `hp`: how far off his slot he stands while the regiment
+            /// is awake (see [`crate::bodies`]); all zero while it sleeps.
+            pub(crate) men: Vec<Body>,
             /// Each slot's entry in `plans`, or [`NO_PLAN`]: its queued
             /// orders and attack-move (see [`crate::orders`]).
             plan: Vec<PlanIndex>,
@@ -355,6 +361,7 @@ macro_rules! regiment_fields {
                     alive: vec![false; n],
                     generation: vec![0; n],
                     hp: vec![0; n * MAX_MODELS as usize],
+                    men: vec![Body::default(); n * MAX_MODELS as usize],
                     plan: vec![NO_PLAN; n],
                     plans: Plans::with_capacity(n),
                     why: vec![0; n],
@@ -369,6 +376,7 @@ macro_rules! regiment_fields {
             /// Slot `i` as a free slot holds it (its handle aside).
             fn reset_slot(&mut self, i: usize) {
                 self.hp[i * MAX_MODELS as usize..][..MAX_MODELS as usize].fill(0);
+                self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize].fill(Body::default());
                 self.plans.release(&mut self.plan[i]);
                 self.why[i] = 0;
                 self.step_with[i] = 0;
@@ -381,6 +389,7 @@ macro_rules! regiment_fields {
             fn copy_slot(&mut self, from: &Regiments, i: usize) {
                 let m = MAX_MODELS as usize;
                 self.hp[i * m..][..m].copy_from_slice(&from.hp[i * m..][..m]);
+                self.men[i * m..][..m].copy_from_slice(&from.men[i * m..][..m]);
                 self.why[i] = from.why[i];
                 $(self.$name[i] = from.$name[i];)*
                 // The same players hold the same plans in both worlds.
@@ -396,6 +405,14 @@ macro_rules! regiment_fields {
                 for hp in &self.hp[i * m..][..self.models[i] as usize] {
                     hp.hash(h);
                 }
+                if self.awake[i] > 0 {
+                    for b in &self.men[i * m..][..self.models[i] as usize] {
+                        for v in [b.dx, b.dy, b.vx, b.vy] {
+                            v.hash(h);
+                        }
+                        b.from.hash(h);
+                    }
+                }
                 self.plan(i).hash(h);
                 $(self.$name[i].hash(h);)*
             }
@@ -406,6 +423,12 @@ macro_rules! regiment_fields {
                 for hp in &self.hp[i * MAX_MODELS as usize..][..MAX_MODELS as usize] {
                     hp.write(out);
                 }
+                for b in &self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize] {
+                    for v in [b.dx, b.dy, b.vx, b.vy] {
+                        v.write(out);
+                    }
+                    b.from.write(out);
+                }
                 self.plan(i).write(out);
                 $(self.$name[i].write(out);)*
             }
@@ -415,6 +438,14 @@ macro_rules! regiment_fields {
             fn read_slot(&mut self, i: usize, input: &mut &[u8]) -> Option<()> {
                 for k in 0..MAX_MODELS as usize {
                     self.hp[i * MAX_MODELS as usize + k] = u16::read(input)?;
+                }
+                for k in 0..MAX_MODELS as usize {
+                    let mut v = [0i16; 4];
+                    for x in &mut v {
+                        *x = i16::read(input)?;
+                    }
+                    let from = u8::read(input)?;
+                    self.men[i * MAX_MODELS as usize + k] = Body { dx: v[0], dy: v[1], vx: v[2], vy: v[3], from };
                 }
                 let plan = Plan::read(input)?;
                 $(self.$name[i] = <$ty>::read(input)?;)*
@@ -557,6 +588,18 @@ regiment_fields! {
     drill: bool = false,
     /// Ticks left until it is back in order (0: in order).
     disorder: u8 = 0,
+    /// Ticks its men stay bodies pushed off their slots, 0 while it sleeps
+    /// (see [`crate::bodies`]).
+    awake: u8 = 0,
+    /// The friend whose block it overlapped deepest when it last looked
+    /// (every [`crate::bodies::LOOK_EVERY`] ticks): his men may push its
+    /// men (see [`crate::bodies`]).
+    near_friend: Option<RegimentHandle> = None,
+    /// How many men it had, and in how many files, when its men were last
+    /// laid out (see [`crate::bodies`]): when either changes while it is
+    /// awake, each man sets off from where he stood.
+    laid_models: u16 = 0,
+    laid_files: u16 = 0,
     /// Ticks it has stepped forward since it last halted or fought, up to
     /// [`crate::combat::RUN_UP_TICKS`]: only a run-up makes a charge.
     run_up: u8 = 0,
@@ -1851,6 +1894,7 @@ impl Regiments {
             return;
         }
         self.hp[i * MAX_MODELS as usize + usize::from(k)] = hp;
+        self.men[i * MAX_MODELS as usize + usize::from(k)] = Body::default();
         self.models[i] = k + 1;
         if self.files[i] == k && self.files[i] < self.frontage[i] {
             self.files[i] = k + 1;
@@ -1918,6 +1962,24 @@ impl Regiments {
             * (u32::from(stats.hp_per_model.max(1)) + u32::from(self.hp_bonus[i]))
     }
 
+    /// Regiment `i`'s men's bodies, by formation slot (see [`crate::bodies`]).
+    pub(crate) fn men_of(&self, i: usize) -> &[Body] {
+        &self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize]
+    }
+
+    pub(crate) fn men_of_mut(&mut self, i: usize) -> &mut [Body] {
+        &mut self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize]
+    }
+
+    /// How far soldier `k` of regiment `i` stands off his slot: nothing
+    /// while it sleeps (see [`crate::bodies`]).
+    pub(crate) fn off_slot(&self, i: usize, k: u16) -> FxVec2 {
+        if self.awake[i] == 0 {
+            return FxVec2::ZERO;
+        }
+        self.men[i * MAX_MODELS as usize + usize::from(k).min(MAX_MODELS as usize - 1)].offset()
+    }
+
     /// Soldier `k` of regiment `i`'s hit points.
     pub(crate) fn hp_mut(&mut self, i: usize, k: u8) -> &mut u16 {
         &mut self.hp[i * MAX_MODELS as usize + usize::from(k)]
@@ -1927,6 +1989,20 @@ impl Regiments {
     pub(crate) fn swap_men(&mut self, i: usize, a: u8, b: u8) {
         let base = i * MAX_MODELS as usize;
         self.hp.swap(base + usize::from(a), base + usize::from(b));
+        // Each takes his drift off his slot with him, and walks from
+        // where he stood.
+        self.men.swap(base + usize::from(a), base + usize::from(b));
+        self.came_from(i, a, b);
+        self.came_from(i, b, a);
+    }
+
+    /// Soldier now in slot `to` of regiment `i` came from slot `from`: while
+    /// it is awake he walks over from there (see [`crate::bodies`]).
+    fn came_from(&mut self, i: usize, to: u8, from: u8) {
+        let body = &mut self.men[i * MAX_MODELS as usize + usize::from(to)];
+        if self.awake[i] > 0 && body.from == 0 {
+            body.from = from + 1;
+        }
     }
 
     /// Slot `i` faces about: it turns half round where it stands, and its
@@ -1938,6 +2014,11 @@ impl Regiments {
         let n = usize::from(self.models[i]);
         self.facing[i] = self.facing[i].wrapping_add(Angle::HALF);
         self.hp[i * MAX_MODELS as usize..][..n].reverse();
+        self.men[i * MAX_MODELS as usize..][..n].reverse();
+        // Every man keeps his ground: none walks from another slot.
+        for b in &mut self.men[i * MAX_MODELS as usize..][..n] {
+            b.from = 0;
+        }
         self.general[i] = self.general[i].map(|g| (n - 1 - usize::from(g)) as u8);
         self.about_left[i] = ABOUT_FACE_TICKS;
         self.abouts[i] = self.abouts[i].wrapping_add(1);
@@ -1974,6 +2055,15 @@ impl Regiments {
             }
             hp[k] = hp[last];
             hp[last] = 0;
+            // The man from the last slot steps up into the gap, as his hit
+            // points do, taking his drift off his slot with him.
+            self.men
+                .swap(i * MAX_MODELS as usize + k, i * MAX_MODELS as usize + last);
+            self.men[i * MAX_MODELS as usize + last] = Body::default();
+            let stepped_up = &mut self.men[i * MAX_MODELS as usize + k];
+            if self.awake[i] > 0 && stepped_up.from == 0 {
+                stepped_up.from = last as u8 + 1;
+            }
             self.models[i] -= 1;
             lost += 1;
         }
@@ -2130,6 +2220,7 @@ impl Regiments {
             .map(|i| self.view(i))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step_movement(
         &mut self,
         nav: &mut Nav,
@@ -2137,6 +2228,8 @@ impl Regiments {
         combat: &Combat,
         units: &[UnitStats],
         stances: &Stances,
+        steering: &Steering,
+        tick: u32,
     ) {
         for i in 0..self.alive.len() {
             // On a wall, the wall holds it where it stands.
@@ -2178,6 +2271,13 @@ impl Regiments {
                 self.squeeze(i, nav, terrain, units);
             }
             let turn = self.turn[i];
+            // A hero a player steers goes where it is pointed, in melee too
+            // (see [`crate::steering`]): before the lock below, which would
+            // hold it.
+            if let Some(drive) = steering.drive_of(self, i, tick) {
+                self.step_steered(i, drive, coasting, nav, terrain, combat, units);
+                continue;
+            }
             if self.engaged[i].is_some() {
                 // Locked in melee: only turn toward the enemy (set by combat).
                 if let Some(want) = self.target_facing[i] {
@@ -2509,6 +2609,118 @@ impl Regiments {
                 }
             }
         }
+    }
+
+    /// One tick of a hero a player steers (see [`crate::steering`]): it
+    /// turns to the face it was given, and steps along its heading at its
+    /// gait's pace through the same going, crowd, water and walls as a
+    /// marching regiment, but with no route, no spacing from friends (it
+    /// shoulders through them at half pace) and no lock: walking out of touch with the
+    /// foe it fights is a break-out, and costs one (see
+    /// [`Regiments::steered_break_out`]). `coasting` is the momentum it
+    /// had at the start of the tick.
+    #[allow(clippy::too_many_arguments)]
+    fn step_steered(
+        &mut self,
+        i: usize,
+        drive: Drive,
+        coasting: u16,
+        nav: &mut Nav,
+        terrain: &Terrain,
+        combat: &Combat,
+        units: &[UnitStats],
+    ) {
+        // It marches to nothing and hunts nothing on its own.
+        self.target[i] = None;
+        self.target_facing[i] = None;
+        self.attack_target[i] = None;
+        self.home[i] = None;
+        self.run_up[i] = 0;
+        // A cocoon sits as it is; a trap or a stun holds it but for the turn.
+        if self.cocoon_left[i] > 0 {
+            return;
+        }
+        self.facing[i] = self.facing[i].turn_toward(drive.face, self.turn[i]);
+        if self.trapped_left[i] > 0 || drive.held {
+            return;
+        }
+        let stats = &units[self.unit[i] as usize];
+        let here = self.position[i];
+        let (heading, step) = if let Some(way) = drive.dodge {
+            (way, crate::steering::dodge_step())
+        } else if drive.percent > 0 {
+            let dir = drive.heading.to_vec();
+            let pace = self.marched(i, self.speed[i]);
+            let size = stats.block_size_in(self.formation[i], self.files[i], self.models[i]);
+            let step = percent_of(pace, drive.percent);
+            let step = combat.air().march(terrain.block_going(
+                step,
+                here,
+                dir,
+                stats.mass,
+                self.facing[i],
+                size,
+            ));
+            (
+                drive.heading,
+                crate::combat::shouldering(step, self.crowd[i]),
+            )
+        } else {
+            return;
+        };
+        debug_assert!(step <= combat.max_step(), "a step outruns the crowd check");
+        let dir = heading.to_vec();
+        let next = here + dir * step;
+        // Out of a lock beyond what its foe lets go: a break-out, if it may.
+        // A dodge that carries it out of touch pays the same: it is no
+        // way to leave a lock for nothing.
+        if let Some(j) = self.foe(i)
+            && combat.parts_from(self, units, i, j, next)
+        {
+            if drive.locked {
+                return;
+            }
+            self.steered_break_out(i);
+        }
+        let to = if drive.dodge.is_some() {
+            // It cannot cross blocked ground (nor slide along it).
+            (!nav.blocks(self.owner[i], here, next)).then_some(next)
+        } else {
+            nav.slide(self.owner[i], here, next)
+        };
+        if let Some(to) = to {
+            self.position[i] = to;
+            if drive.dodge.is_none() {
+                // Wading, the current carries it down a little.
+                let drift = terrain.drift(to, dir, step);
+                if drift != FxVec2::ZERO && !nav.blocks(self.owner[i], to, to + drift) {
+                    self.position[i] = to + drift;
+                }
+            }
+        }
+        let stepped = (self.position[i] - here).dot(dir).max(Fx::ZERO);
+        self.set_keep(i, KEEP_STEPPED, stepped > Fx::ZERO);
+        self.momentum[i] = ease_momentum(coasting, hundredths_per_second(stepped));
+    }
+
+    /// A steered hero walks out of its lock: as a hero cut its way out
+    /// (see [`Regiments::break_out`]) each foe gets its parting blow and
+    /// nobody can lock it for a while, from any side, but with no march
+    /// to take over: its steer carries it on.
+    pub(crate) fn steered_break_out(&mut self, i: usize) {
+        if self.falling_back[i] > 0 {
+            return;
+        }
+        let h = self.handle(i);
+        for k in 0..self.alive.len() {
+            if self.alive[k] && self.engaged[k] == Some(h) {
+                self.strike[k] = Strike::Early;
+            }
+        }
+        self.leave_fight(i);
+        self.end_run(i);
+        self.falling_back[i] = crate::combat::FALL_BACK_TICKS;
+        self.breaking_out[i] = true;
     }
 
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {

@@ -643,6 +643,14 @@ impl World {
         let Some(k) = self.heroes.index_of(hero) else {
             return false;
         };
+        // A hero its player steers never walks to cast: out of reach, the
+        // cast is refused (the client says how far).
+        if let Some(i) = self.regiments.resolve(hero)
+            && self.steering.live(&self.regiments, i, self.tick)
+            && !self.cast_in_reach(k, i, slot, target)
+        {
+            return false;
+        }
         // It goes off (or the hero sets out) when the heroes cast this
         // tick, after the tick's events are cleared, so it is told. A cast
         // it was walking to is replaced, and so is that walk.
@@ -660,6 +668,23 @@ impl World {
             self.regiments.target[i] = None;
         }
         true
+    }
+
+    /// Whether hero `k` (regiment slot `i`) is within reach of `target`
+    /// for ability `slot` now.
+    fn cast_in_reach(&self, k: usize, i: usize, slot: u8, target: CastTarget) -> bool {
+        let Some(a) = self.heroes.get(k).ability(slot) else {
+            return false;
+        };
+        let to = match target {
+            CastTarget::Hero => return true,
+            CastTarget::Point(at) => at,
+            CastTarget::Regiment(t) => match self.regiments.resolve(t) {
+                Some(j) => self.regiments.position[j],
+                None => return false,
+            },
+        };
+        (to - self.regiments.position[i]).length() <= Fx::from_int(i32::from(a.range))
     }
 
     /// Heroes casting, once a tick, before the tick's dead are counted:
@@ -767,6 +792,11 @@ impl World {
         }
         if late {
             return;
+        }
+        // A steered hero never walks to a cast.
+        if self.steering.steered(&self.regiments, i, self.tick) {
+            self.events.cast_refused(r, p.slot, Refusal::Rough);
+            return call_off(self);
         }
         // Out of reach: on towards it, again when the target has moved.
         let follow = Fx::from_int(FOLLOW_TILES);

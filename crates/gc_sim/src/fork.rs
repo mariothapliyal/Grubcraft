@@ -92,6 +92,7 @@ impl World {
             rng: Pcg32::new(seed, streams::WORLD),
             combat_rng: Pcg32::new(seed, streams::COMBAT),
             combat: Combat::new(n as usize).like(&self.combat).untold(),
+            body_scratch: crate::bodies::Scratch::new(),
             units: self.units.clone(),
             map_tiles: self.map_tiles,
             nav: self.nav.sharing(n as usize),
@@ -124,6 +125,7 @@ impl World {
             // Rehearsals have no heroes: one fights as a regiment of one.
             roster: Vec::new(),
             heroes: crate::heroes::Heroes::new(),
+            steering: crate::steering::Steering::new(),
             regiments: Regiments::with_capacity(n),
         }
         .with_air()
@@ -224,6 +226,9 @@ impl World {
             .copy_queue(&self.nav, |i| copied.get(i).copied().unwrap_or(false));
         w.brigades
             .copy_from(&self.brigades, |i| copied.get(i).copied().unwrap_or(false));
+        w.steering = self
+            .steering
+            .fork(|i| copied.get(i).copied().unwrap_or(false));
         w.generals = self
             .generals
             .as_ref()

@@ -143,7 +143,7 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 Event::Flooded { .. } => unreachable!("no rain here"),
                 Event::Season { .. } => unreachable!("no seasons here"),
                 Event::Town { .. } => unreachable!("no towns in a field battle"),
-                Event::Cast { .. } | Event::CastRefused { .. } => {
+                Event::Cast { .. } | Event::CastRefused { .. } | Event::Whiff { .. } => {
                     unreachable!("no heroes in a field battle")
                 }
                 Event::Shallows { .. } => unreachable!("no seasons here"),

@@ -9,6 +9,7 @@
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::abilities::CastTarget;
 use gc_sim::orders::Step;
+use gc_sim::steering::{Gait, Power};
 use gc_sim::{
     Command, Formation, Mass, PlayerCommand, PowerTarget, RegimentHandle, StructureHandle,
     TradePost, UnitStats,
@@ -64,6 +65,12 @@ impl Writer {
     pub fn vec(&mut self, v: FxVec2) {
         self.fx(v.x);
         self.fx(v.y);
+    }
+
+    /// An angle as two bytes, low first (a steering order's angles are
+    /// quantised to fill them, so a varint would only cost a third byte).
+    pub fn angle(&mut self, a: Angle) {
+        self.buf.extend_from_slice(&a.0.to_le_bytes());
     }
 
     /// An optional angle: 0 for none, else the angle plus one.
@@ -178,6 +185,11 @@ impl<'a> Reader<'a> {
             x: self.fx()?,
             y: self.fx()?,
         })
+    }
+
+    /// An angle, as [`Writer::angle`] wrote it.
+    pub fn angle(&mut self) -> Option<Angle> {
+        Some(Angle(u16::from_le_bytes(self.array::<2>()?)))
     }
 
     /// An optional angle, as [`Writer::opt_angle`] wrote it; `None` when
@@ -684,6 +696,45 @@ pub fn write_command(w: &mut Writer, c: &Command) {
                 }
             }
         }
+        // First person (docs/46). Tags 55 to 57 were taken by Recruit,
+        // Execute and SpawnHero before these were added.
+        Command::Steer {
+            regiment,
+            move_heading,
+            face,
+            gait,
+            seq,
+        } => {
+            w.u8(58);
+            w.handle(regiment);
+            w.angle(move_heading);
+            w.angle(face);
+            w.u8(match gait {
+                Gait::Stop => 0,
+                Gait::Walk => 1,
+                Gait::Sprint => 2,
+                Gait::Dodge => 3,
+            });
+            w.u8(seq);
+        }
+        Command::Strike {
+            regiment,
+            aim,
+            power,
+        } => {
+            w.u8(59);
+            w.handle(regiment);
+            w.angle(aim);
+            w.u8(match power {
+                Power::Light => 0,
+                Power::Heavy => 1,
+            });
+        }
+        Command::Guard { regiment, up } => {
+            w.u8(60);
+            w.handle(regiment);
+            w.u8(u8::from(up));
+        }
         Command::UsePower { power, target } => {
             w.u8(22);
             w.u8(power);
@@ -950,6 +1001,36 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
                 _ => return None,
             },
         },
+        58 => Command::Steer {
+            regiment: r.handle()?,
+            move_heading: r.angle()?,
+            face: r.angle()?,
+            gait: match r.u8()? {
+                0 => Gait::Stop,
+                1 => Gait::Walk,
+                2 => Gait::Sprint,
+                3 => Gait::Dodge,
+                _ => return None,
+            },
+            seq: r.u8()?,
+        },
+        59 => Command::Strike {
+            regiment: r.handle()?,
+            aim: r.angle()?,
+            power: match r.u8()? {
+                0 => Power::Light,
+                1 => Power::Heavy,
+                _ => return None,
+            },
+        },
+        60 => Command::Guard {
+            regiment: r.handle()?,
+            up: match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            },
+        },
         22 => Command::UsePower {
             power: r.u8()?,
             target: match r.u8()? {
@@ -1036,10 +1117,24 @@ mod tests {
         assert_eq!(r.u8(), None);
     }
 
-    #[test]
-    fn every_command_round_trips() {
+    fn every_sample_command() -> Vec<Command> {
         let stats = gc_sim::scenario::DRILL_UNITS[0];
-        let cmds = [
+        vec![
+            Command::Cast {
+                regiment: h(7, 2),
+                ability: 1,
+                target: CastTarget::Hero,
+            },
+            Command::Cast {
+                regiment: h(7, 2),
+                ability: 0,
+                target: CastTarget::Point(v(300, -400)),
+            },
+            Command::Cast {
+                regiment: h(7, 2),
+                ability: 1,
+                target: CastTarget::Regiment(h(9, 1)),
+            },
             Command::SpawnRegiment {
                 unit: 3,
                 position: v(-5000, 70_000),
@@ -1345,6 +1440,52 @@ mod tests {
                 },
                 target: None,
             },
+            Command::Steer {
+                regiment: h(7, 2),
+                move_heading: Angle(0xFFFF),
+                face: Angle(0x4001),
+                gait: Gait::Sprint,
+                seq: 255,
+            },
+            Command::Steer {
+                regiment: h(u32::MAX, u16::MAX),
+                move_heading: Angle(0),
+                face: Angle(0x8000),
+                gait: Gait::Dodge,
+                seq: 0,
+            },
+            Command::Steer {
+                regiment: h(0, 0),
+                move_heading: Angle(1),
+                face: Angle(2),
+                gait: Gait::Stop,
+                seq: 9,
+            },
+            Command::Steer {
+                regiment: h(1, 1),
+                move_heading: Angle(3),
+                face: Angle(4),
+                gait: Gait::Walk,
+                seq: 10,
+            },
+            Command::Strike {
+                regiment: h(3, 1),
+                aim: Angle(0xBEEF),
+                power: Power::Light,
+            },
+            Command::Strike {
+                regiment: h(3, 1),
+                aim: Angle(5),
+                power: Power::Heavy,
+            },
+            Command::Guard {
+                regiment: h(4, 4),
+                up: true,
+            },
+            Command::Guard {
+                regiment: h(4, 4),
+                up: false,
+            },
             Command::UsePower {
                 power: 3,
                 target: PowerTarget::Shift {
@@ -1367,7 +1508,12 @@ mod tests {
                 power: 6,
                 target: PowerTarget::Point(FxVec2::new(Fx::from_int(-3), Fx::from_raw(77))),
             },
-        ];
+        ]
+    }
+
+    #[test]
+    fn every_command_round_trips() {
+        let cmds = every_sample_command();
         let pcs: Vec<PlayerCommand> = cmds
             .iter()
             .enumerate()
@@ -1383,6 +1529,266 @@ mod tests {
         assert!(r.is_empty());
         // A move order for one regiment stays small.
         assert!(command_size(&pcs[1]) <= 16, "{}", command_size(&pcs[1]));
+    }
+
+    fn steer(regiment: RegimentHandle, seq: u8) -> Command {
+        Command::Steer {
+            regiment,
+            move_heading: Angle(0xABCD),
+            face: Angle(0x1234),
+            gait: Gait::Walk,
+            seq,
+        }
+    }
+
+    #[test]
+    fn first_person_orders_are_small_and_reject_bad_bytes() {
+        // Worst case: the widest handle there is.
+        let big = h(u32::MAX, u16::MAX);
+        for command in [
+            steer(big, 255),
+            Command::Strike {
+                regiment: big,
+                aim: Angle(0xFFFF),
+                power: Power::Heavy,
+            },
+            Command::Guard {
+                regiment: big,
+                up: true,
+            },
+        ] {
+            let n = command_size(&PlayerCommand { player: 7, command });
+            assert!(n <= 16, "{command:?} takes {n} bytes");
+        }
+        // A hero's handle in a real match is small: a Steer is about 10.
+        let n = command_size(&PlayerCommand {
+            player: 1,
+            command: steer(h(300, 2), 7),
+        });
+        assert!(n <= 12, "{n}");
+        // Unknown gait, power and guard bytes, and a cut-off steer, are
+        // refused rather than guessed at.
+        let mut w = Writer::new();
+        write_command(&mut w, &steer(h(1, 1), 1));
+        let mut bad = w.buf.clone();
+        let at = bad.len() - 2;
+        bad[at] = 4;
+        assert_eq!(read_command(&mut Reader::new(&bad)), None);
+        for cut in 1..w.buf.len() {
+            assert_eq!(read_command(&mut Reader::new(&w.buf[..cut])), None);
+        }
+        let mut w = Writer::new();
+        w.u8(59);
+        w.handle(h(1, 1));
+        w.angle(Angle(1));
+        w.u8(2);
+        assert_eq!(read_command(&mut Reader::new(&w.buf)), None);
+        let mut w = Writer::new();
+        w.u8(60);
+        w.handle(h(1, 1));
+        w.u8(2);
+        assert_eq!(read_command(&mut Reader::new(&w.buf)), None);
+    }
+
+    /// The kind of a command, by an exhaustive match: adding a `Command`
+    /// variant does not compile until it is named here (and in `KINDS`).
+    fn kind_name(command: &Command) -> &'static str {
+        match command {
+            Command::SpawnRegiment { .. } => "SpawnRegiment",
+            Command::SpawnHero { .. } => "SpawnHero",
+            Command::MoveTo { .. } => "MoveTo",
+            Command::Attack { .. } => "Attack",
+            Command::AttackMove { .. } => "AttackMove",
+            Command::Then { .. } => "Then",
+            Command::RemoveRegiment { .. } => "RemoveRegiment",
+            Command::TuneUnit { .. } => "TuneUnit",
+            Command::SetFormation { .. } => "SetFormation",
+            Command::FallBack { .. } => "FallBack",
+            Command::Brace { .. } => "Brace",
+            Command::Hold { .. } => "Hold",
+            Command::Skirmish { .. } => "Skirmish",
+            Command::Run { .. } => "Run",
+            Command::Torches { .. } => "Torches",
+            Command::Burn { .. } => "Burn",
+            Command::DeployZone { .. } => "DeployZone",
+            Command::Ready => "Ready",
+            Command::SpawnStructure { .. } => "SpawnStructure",
+            Command::AttackStructure { .. } => "AttackStructure",
+            Command::Gather { .. } => "Gather",
+            Command::Trade { .. } => "Trade",
+            Command::Build { .. } => "Build",
+            Command::Clear { .. } => "Clear",
+            Command::Fell { .. } => "Fell",
+            Command::Dump { .. } => "Dump",
+            Command::Construct { .. } => "Construct",
+            Command::CallOff { .. } => "CallOff",
+            Command::Train { .. } => "Train",
+            Command::Untrain { .. } => "Untrain",
+            Command::Upgrade { .. } => "Upgrade",
+            Command::Rally { .. } => "Rally",
+            Command::RemoveStructure { .. } => "RemoveStructure",
+            Command::HandOver { .. } => "HandOver",
+            Command::Concede => "Concede",
+            Command::UsePower { .. } => "UsePower",
+            Command::Cast { .. } => "Cast",
+            Command::Evolve { .. } => "Evolve",
+            Command::Ransom { .. } => "Ransom",
+            Command::Recruit { .. } => "Recruit",
+            Command::Steer { .. } => "Steer",
+            Command::Strike { .. } => "Strike",
+            Command::Guard { .. } => "Guard",
+            Command::Execute { .. } => "Execute",
+            Command::FocusTower { .. } => "FocusTower",
+            Command::SetGate { .. } => "SetGate",
+            Command::BuildWall { .. } => "BuildWall",
+            Command::DrawLine { .. } => "DrawLine",
+            Command::PlanLine { .. } => "PlanLine",
+            Command::RaiseWall { .. } => "RaiseWall",
+            Command::PlanWall { .. } => "PlanWall",
+            Command::DropPlan { .. } => "DropPlan",
+            Command::WorkPlan { .. } => "WorkPlan",
+            Command::ManWall { .. } => "ManWall",
+            Command::Climb { .. } => "Climb",
+            Command::PlantStakes { .. } => "PlantStakes",
+        }
+    }
+
+    const KINDS: [&str; 56] = [
+        "SpawnRegiment",
+        "SpawnHero",
+        "MoveTo",
+        "Attack",
+        "AttackMove",
+        "Then",
+        "RemoveRegiment",
+        "TuneUnit",
+        "SetFormation",
+        "FallBack",
+        "Brace",
+        "Hold",
+        "Skirmish",
+        "Run",
+        "Torches",
+        "Burn",
+        "DeployZone",
+        "Ready",
+        "SpawnStructure",
+        "AttackStructure",
+        "Gather",
+        "Trade",
+        "Build",
+        "Clear",
+        "Fell",
+        "Dump",
+        "Construct",
+        "CallOff",
+        "Train",
+        "Untrain",
+        "Upgrade",
+        "Rally",
+        "RemoveStructure",
+        "HandOver",
+        "Concede",
+        "UsePower",
+        "Cast",
+        "Evolve",
+        "Ransom",
+        "Recruit",
+        "Steer",
+        "Strike",
+        "Guard",
+        "Execute",
+        "FocusTower",
+        "SetGate",
+        "BuildWall",
+        "DrawLine",
+        "PlanLine",
+        "RaiseWall",
+        "PlanWall",
+        "DropPlan",
+        "WorkPlan",
+        "ManWall",
+        "Climb",
+        "PlantStakes",
+    ];
+
+    /// No two kinds of command share a tag: the tag a command is written
+    /// under reads back as the same kind, and every tag from 0 to the last
+    /// is used by exactly one kind (variants that carry a flag in the tag,
+    /// like the two MoveTo forms, use two).
+    #[test]
+    fn every_kind_of_command_has_its_own_tag() {
+        // Written tag of every sample command, by kind name.
+        let mut seen: Vec<(u8, String)> = Vec::new();
+        for command in every_sample_command() {
+            let mut w = Writer::new();
+            write_command(&mut w, &command);
+            let tag = w.buf[0];
+            let kind = kind_name(&command).to_string();
+            match seen.iter().find(|(t, _)| *t == tag) {
+                Some((_, k)) => assert_eq!(*k, kind, "tag {tag} used by two kinds"),
+                None => seen.push((tag, kind)),
+            }
+        }
+        // And one kind never writes under two tags unless it is one of the
+        // kinds that have a variant tag.
+        for (tag, kind) in &seen {
+            let others: Vec<u8> = seen
+                .iter()
+                .filter(|(t, k)| k == kind && t != tag)
+                .map(|(t, _)| *t)
+                .collect();
+            assert!(
+                others.is_empty()
+                    || matches!(
+                        kind.as_str(),
+                        "MoveTo"
+                            | "AttackMove"
+                            | "BuildWall"
+                            | "DrawLine"
+                            | "RaiseWall"
+                            | "Fell"
+                            | "Clear"
+                    ),
+                "{kind} writes under tags {tag} and {others:?}"
+            );
+        }
+        // Every kind has a sample (so every kind was checked above).
+        for kind in KINDS {
+            assert!(
+                seen.iter().any(|(_, k)| k == kind),
+                "no sample command of kind {kind}"
+            );
+        }
+        for tag in [58u8, 59, 60] {
+            assert!(seen.iter().any(|(t, _)| *t == tag), "tag {tag} unused");
+        }
+    }
+
+    #[test]
+    fn a_steer_at_the_hosts_coalescing_rate_fits_the_bundle() {
+        // Even uncoalesced, every player steering all three heroes (the
+        // most a player has) once per turn is a fraction of the cap.
+        let steers: Vec<PlayerCommand> = (0..6u8)
+            .flat_map(|player| {
+                (0..3u32).map(move |k| PlayerCommand {
+                    player,
+                    command: steer(h(500 + k, 3), 200),
+                })
+            })
+            .collect();
+        let bytes: usize = steers.iter().map(command_size).sum();
+        assert!(bytes <= 300, "{bytes} bytes of steers per turn");
+        // The real cadence (docs/46 5.6): a keepalive every 4 ticks is 5 a
+        // second, plus about one change a second, about 10 bytes each, so
+        // about 60 bytes a second and 216 KB an hour of history and replay.
+        let size = command_size(&steers[0]);
+        assert!((9..=11).contains(&size), "a Steer is {size} bytes");
+        let per_hour = size * 6 * 3600;
+        assert!(per_hour <= 240_000, "{per_hour} bytes an hour");
+        // The same budget, one turn at a time: 6 a second over 20 turns is
+        // at most one Steer a turn.
+        assert!(size <= 12, "{size}");
     }
 
     #[test]

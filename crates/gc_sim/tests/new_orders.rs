@@ -262,11 +262,15 @@ fn archers_charged(unit: u16, skirmish: bool) -> (Option<u32>, f32, u32) {
     let mut caught = None;
     for t in 0..20 * 20 {
         w.tick(&[]);
-        if caught.is_none() && view(&w, archers).engaged {
+        // Cut down to the last man counts as caught too.
+        if caught.is_none() && w.regiments.get(archers).is_none_or(|r| r.engaged) {
             caught = Some(t);
         }
     }
-    let moved = tiles(view(&w, archers).position, FxVec2::from_ints(100, 100));
+    let moved = w
+        .regiments
+        .get(archers)
+        .map_or(0.0, |r| tiles(r.position, FxVec2::from_ints(100, 100)));
     (caught, moved, full - hp(&w, foot))
 }
 
