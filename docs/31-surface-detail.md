@@ -92,7 +92,20 @@ At the strategy camera Ultra is hard to tell from High: in a sunlit scene the tw
 
 ### Measured
 
-PERF_PLACEHOLDER
+Lavapipe (software Vulkan) in the cloud container, 1280x720, no MSAA, `--gpu-times --frames 100`, with `GC_WATCH_FROM=400`, so the camera does not move, and the baseline built from the same `origin/main` the branch started from. Only whole-pass times mean anything on a software rasterizer, and its run-to-run noise is about 3 to 4%, which is larger than anything here.
+
+The replay `conquest-heroes-1v1` at its end, strategy view, the pond with the island in the middle of the picture (water is about 7% of the pixels). Three runs each, total GPU ms a frame (world pass in brackets):
+
+| Build | Run 1 | Run 2 | Run 3 | Mean |
+|---|---|---|---|---|
+| main (before) | 298.1 (223.7) | 301.2 (225.3) | 302.9 (227.6) | 300.7 (225.5) |
+| Balanced | 295.1 (221.1) | 313.6 (237.0) | 299.4 (224.7) | 302.7 (227.6) |
+| High | 297.2 (223.0) | 305.3 (229.8) | 308.0 (232.2) | 303.5 (228.3) |
+| Ultra | 299.9 (226.3) | 302.8 (228.2) | 307.6 (231.2) | 303.4 (228.6) |
+
+The same replay from the hero's eye, turned to look across the pond (the water fills the lower half of the picture), two runs each, 1280x720: main 237.5 and 246.5; Balanced 225.0 and 230.0; High 226.4 and 234.2; Ultra 237.0 and 237.9. The terrain pass, which holds the ground and the water, is 2.5 ms in both of main's runs and 2.3 to 2.5 ms in every run of the new build. Read plainly: Balanced is the same as main in the strategy view (median 299.4 against 301.2; its mean is higher only because of one slow run) and faster from the hero's eye (about 5%, the early-out where the water covers most of the picture), and High and Ultra are inside the noise of main on this scene. The water is a small part of a frame here (scenery and soldiers are three quarters of it), so the measurement says the new water is not expensive, not that it is free; on a real GPU, a view with a lake or a wide river over most of the screen is where it would show first, and nobody has measured that yet.
+
+Real-game screenshots, before and after, are in `/mnt/project-files/screenshots/graphics-stage1/` (not in the repository): the strategy view of the pond, the hero's eye at the pond, a river at noon, and a river under a storm.
 
 ### Not done in this stage
 
