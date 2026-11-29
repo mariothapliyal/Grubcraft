@@ -1245,6 +1245,28 @@ impl Combat {
         });
     }
 
+    /// The friendly block regiment `i`'s overlaps deepest at the start of
+    /// this tick, if any: only men in the overlap can have their bodies
+    /// touch (see [`crate::bodies`]; a body is narrower than the room each
+    /// man has).
+    pub(crate) fn friend_overlapped(
+        &self,
+        regs: &Regiments,
+        stances: &Stances,
+        i: usize,
+    ) -> Option<usize> {
+        let mut deepest: Option<(Fx, usize)> = None;
+        let me = self.blocks[i];
+        self.each_friend_touching(regs, stances, i, |j| {
+            if let Some(depth) = me.overlap_over(&self.blocks[j], Fx::ZERO)
+                && deepest.is_none_or(|(d, _)| depth > d)
+            {
+                deepest = Some((depth, j));
+            }
+        });
+        deepest.map(|(_, j)| j)
+    }
+
     /// Call `f` for every other live regiment filed under one of the owner
     /// `slots` whose bounding circle touches `i`'s with `i` standing at `p`.
     fn each_touching(
@@ -3636,7 +3658,7 @@ fn strikers(
             mid - (m - short)
         };
         let k = mine.slot(n);
-        let p = slot_pos(regs, units, i, k);
+        let p = man_pos(regs, units, i, k);
         let along = (p - them.centre).dot(axis);
         if along.abs() > extent + REACH {
             continue;
@@ -3893,6 +3915,12 @@ fn slot_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
     formation::local_to_world(regs.position[i], regs.facing[i], local)
 }
 
+/// Where soldier `k` of regiment `i` really stands: his slot, or where his
+/// body has been pushed to off it (see [`crate::bodies`]).
+fn man_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
+    slot_pos(regs, units, i, k) + regs.off_slot(i, k)
+}
+
 /// Whether regiment `i`'s flank by its last file is nearer `point` than
 /// the one by its first.
 fn last_file_nearer(regs: &Regiments, units: &[UnitStats], i: usize, point: FxVec2) -> bool {
@@ -3979,7 +4007,7 @@ fn duel(
         if regs.models[j] == 0 {
             break;
         }
-        let t = line.across_from(slot_pos(regs, units, i, k));
+        let t = line.across_from(man_pos(regs, units, i, k));
         let outcome = if rng.below(100) >= hit {
             Outcome::Parried
         } else {

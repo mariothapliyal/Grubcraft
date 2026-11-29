@@ -261,3 +261,19 @@ The instruction-count baseline was re-blessed: drill +3.5%, pathing storm +0.4%,
 **Where the time goes** in the grand battle (whole run): the pair loop 0.36 s, steering 0.12 s, the sort 0.09 s, waking 0.07 s. Three things halved the first version's 1.4 ms p99: each pair looked at once (a man's own cell, the cell to his right and the three below, all found once per cell from the sort), skipping pairs within one regiment, and the wake look staggered over four ticks.
 
 **Not in the probe**, so the real cost is higher: bodies against walls, water and buildings; men re-slotting into gaps; volleys landing on bodies. The figures are an estimate of the part that grows with the crowd.
+
+
+## Every soldier a body, stage 1: the bodies' cost in real battles (2026-11-29)
+
+**Why:** stage 1 of option C ([28 · Every Soldier Fights](28-soldier-combat.md#build-stages)) gives every man of a regiment in a fight a body of his own (`gc_sim/src/bodies.rs`). That is new work in every tick with a melee, on purpose, so the instruction baseline is blessed again with this PR.
+
+**What was cut first:** the first version woke every regiment whose block overlapped a friend's, marching ones too, and looked for that overlap for every regiment: +51% / +41% / +50% instructions (drill / storm / field). Now only a regiment in a fight (in melee, charging or ploughed into) wakes or looks, and each awake block's slot positions are worked out with its turn looked up once: +4.6% / +9.3% / +15.7%.
+
+| Cloud container, 2026-11-29 | Before (main #453) | Stage 1 |
+|---|---|---|
+| `field-8000pt-2v2` tick p50 / p99 | 0.22 / 0.60 ms | 0.27 / 0.60 ms (budget 2.0) |
+| `field-8000pt-2v2` sim heap | 6.53 MB | 7.09 MB (budget 8) |
+| `conquest-6p` tick p99 | 2.3 to 2.5 ms | 2.26 ms (budget 5.0) |
+| Instructions (drill / storm / field) | | +4.6% / +9.3% / +15.7% |
+
+**Where it goes** in the grand battle (callgrind, whole run): pushing pairs of men apart 0.8 billion instructions, easing and gathering the awake men 0.65 billion, looking for an overlapped friend 0.08 billion. The heap grows by a body for every slot (0.4 MB) and the working lists (0.17 MB). Stages 2 to 4 add enemies to the same pass, so the pair loop is the part to watch.
