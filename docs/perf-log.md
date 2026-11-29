@@ -279,6 +279,10 @@ The instruction-count baseline was re-blessed: drill +3.5%, pathing storm +0.4%,
 **Where it goes** in the grand battle (callgrind, whole run): pushing pairs of men apart 0.8 billion instructions, easing and gathering the awake men 0.65 billion, looking for an overlapped friend 0.08 billion. The heap grows by a body for every slot (0.4 MB) and the working lists (0.17 MB). Stages 2 to 4 add enemies to the same pass, so the pair loop is the part to watch.
 
 
+## Every soldier a body, stage 4: routs and volleys on bodies (2026-11-29)
+
+**Why:** a routing regiment stays awake and its men scatter as bodies; a rout's men are pushed only by the men of whoever has caught up with it (pushing every rout's men against everyone cost +5.0% in the grand battle, this way +2.7%); blows on a rout look for the nearest man, and volleys count the men under them. **Cost:** within the gate, no bless: drill +1.87%, pathing storm +2.05%, grand battle +2.72% instructions. Grand battle tick p99 1.21 ms on this container (budget 2.0), sim heap 7.20 MB of 8; six-player Conquest p99 4.52 ms (budget 5.0), heap 18.5 MB.
+
 ## Every soldier a body, stage 3: charges by momentum (2026-11-29)
 
 **Why:** a charge's men now run on into the ranks as bodies in place of the scripted plough timer. **Cost:** within the gate, no bless: drill +0.78%, pathing storm +1.34%, grand battle -0.92% instructions. Grand battle tick p99 1.0 ms on this container (budget 2.0), sim heap 7.20 MB of 8.
