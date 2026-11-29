@@ -268,7 +268,9 @@ impl UltraGround {
             )
         });
         if let Some(e) = pollster::block_on(scope.pop()) {
-            return Err(format!("the Ultra ground's shader or pipelines failed: {e}"));
+            return Err(format!(
+                "the Ultra ground's shader or pipelines failed: {e}"
+            ));
         }
         // Per layer with every mip: 4/3 of a byte a texel (BC7 is one), two arrays.
         let bytes = size_of_val(ground.textures) as u64;
