@@ -3,7 +3,8 @@
 //! an army enough, it puts up its faction's hero building by the hall
 //! (saving for it); it hires a hero as soon as it may (one a tier), in the
 //! order the roster lists them, and revives a fallen one as soon as it can
-//! pay, without holding back its buildings and tier to save for either.
+//! pay, saving for either when nothing else is saved for (a building due
+//! still comes first).
 //! Heroes march with the army like any regiment, and cast their two
 //! abilities (docs/44-hero-abilities.md) by the simple rules of
 //! [`casting`].
@@ -67,9 +68,19 @@ impl Steward {
                 }
                 match s.world.can_train(s.party, m.view.handle, hero.id) {
                     Ok(()) => {}
-                    // Short of the price it waits, without holding back the
-                    // buildings and the tier (which save after this).
-                    Err(Refusal::Price) => return,
+                    // Short of the price it saves for him, so the army
+                    // doesn't spend every Grub as it comes in; the
+                    // buildings and the tier, which save after this, still
+                    // go first.
+                    Err(Refusal::Price) => {
+                        if self.ledger.saving == (0, 0) {
+                            self.ledger.saving = (
+                                u32::from(hero.unit.cost_grub),
+                                u32::from(hero.unit.cost_marrow),
+                            );
+                        }
+                        return;
+                    }
                     Err(_) => continue,
                 }
                 if bank.supply_used + u32::from(hero.unit.supply) > bank.supply_cap {
