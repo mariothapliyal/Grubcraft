@@ -110,17 +110,25 @@ fn splice(world: &str) -> Result<String, String> {
 /// does not take as program-wide constants.
 fn material_table(materials: &[GroundMaterial]) -> String {
     let mut out = String::new();
-    let mut each = |name: &str, ty: &str, value: &dyn Fn(&GroundMaterial) -> String, default: &str| {
-        out.push_str(&format!("fn {name}(i: u32) -> {ty} {{\n    switch i {{\n"));
-        for (k, m) in materials.iter().enumerate() {
-            out.push_str(&format!("        case {k}u: {{ return {}; }}\n", value(m)));
-        }
-        out.push_str(&format!("        default: {{ return {default}; }}\n    }}\n}}\n"));
-    };
+    let mut each =
+        |name: &str, ty: &str, value: &dyn Fn(&GroundMaterial) -> String, default: &str| {
+            out.push_str(&format!("fn {name}(i: u32) -> {ty} {{\n    switch i {{\n"));
+            for (k, m) in materials.iter().enumerate() {
+                out.push_str(&format!("        case {k}u: {{ return {}; }}\n", value(m)));
+            }
+            out.push_str(&format!(
+                "        default: {{ return {default}; }}\n    }}\n}}\n"
+            ));
+        };
     each(
         "gm_mean",
         "vec3<f32>",
-        &|m| format!("vec3<f32>({:?}, {:?}, {:?})", m.mean[0], m.mean[1], m.mean[2]),
+        &|m| {
+            format!(
+                "vec3<f32>({:?}, {:?}, {:?})",
+                m.mean[0], m.mean[1], m.mean[2]
+            )
+        },
         "vec3<f32>(0.2)",
     );
     each("gm_chroma", "f32", &|m| format!("{:?}", m.chroma), "0.5");
@@ -248,10 +256,12 @@ impl UltraGround {
             )
         };
         let terrain = pipeline(layouts.world, "fs_terrain");
-        let kept = layouts
-            .keep
-            .zip(layouts.kept)
-            .map(|(keep, kept)| (pipeline(keep, "fs_terrain_keep"), pipeline(kept, "fs_terrain_kept")));
+        let kept = layouts.keep.zip(layouts.kept).map(|(keep, kept)| {
+            (
+                pipeline(keep, "fs_terrain_keep"),
+                pipeline(kept, "fs_terrain_kept"),
+            )
+        });
         // Per layer with every mip: 4/3 of a byte a texel (BC7 is one), two arrays.
         let bytes = size_of_val(ground.textures) as u64;
         Ok(UltraGround {
@@ -311,7 +321,12 @@ mod tests {
         )
         .validate(&module)
         .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        for name in ["vs_terrain", "fs_terrain", "fs_terrain_keep", "fs_terrain_kept"] {
+        for name in [
+            "vs_terrain",
+            "fs_terrain",
+            "fs_terrain_keep",
+            "fs_terrain_kept",
+        ] {
             assert!(
                 module.entry_points.iter().any(|e| e.name == name),
                 "{name} is an entry point"

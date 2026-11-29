@@ -83,7 +83,10 @@ fn layers(dir: &Path) -> Result<Layers, String> {
 
 /// A layer's two images, by name.
 fn image_names(n: usize, name: &str) -> [String; 2] {
-    [format!("{n:02}_{name}_a.png"), format!("{n:02}_{name}_b.png")]
+    [
+        format!("{n:02}_{name}_a.png"),
+        format!("{n:02}_{name}_b.png"),
+    ]
 }
 
 fn load(path: &Path, enc: Encoding) -> Result<Layer, String> {
@@ -175,7 +178,10 @@ pub fn bake(dir: &Path) -> Result<Vec<u8>, String> {
             .map(|(n, l)| s.spawn(move || bake_layer(dir, n, &l.name)))
             .collect();
         jobs.into_iter()
-            .map(|j| j.join().unwrap_or_else(|_| Err("baker thread panicked".into())))
+            .map(|j| {
+                j.join()
+                    .unwrap_or_else(|_| Err("baker thread panicked".into()))
+            })
             .collect()
     });
     let baked = baked.into_iter().collect::<Result<Vec<_>, _>>()?;
@@ -295,7 +301,9 @@ pub fn check(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => unchecked += 1,
-            Err(e) => stale.found.push(format!("{}: {e}", dir.join(name).display())),
+            Err(e) => stale
+                .found
+                .push(format!("{}: {e}", dir.join(name).display())),
         }
     }
     println!(
@@ -319,7 +327,10 @@ mod tests {
 
     #[test]
     fn every_layer_has_two_images_in_layer_order() {
-        assert_eq!(image_names(3, "forest"), ["03_forest_a.png", "03_forest_b.png"]);
+        assert_eq!(
+            image_names(3, "forest"),
+            ["03_forest_a.png", "03_forest_b.png"]
+        );
     }
 
     #[test]

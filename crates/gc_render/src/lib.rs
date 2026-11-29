@@ -1390,9 +1390,10 @@ impl Renderer {
             return;
         }
         let Some(pack) = self.ground_pack else { return };
-        let keep_layouts = self.kept_ground.as_ref().map(|k| {
-            k.pipeline_layouts(&self.device, &self.bind_group_layout)
-        });
+        let keep_layouts = self
+            .kept_ground
+            .as_ref()
+            .map(|k| k.pipeline_layouts(&self.device, &self.bind_group_layout));
         let layouts = ground_ultra::Layouts {
             world: &self.world_layout,
             keep: keep_layouts.as_ref().map(|l| &l.0),
@@ -2588,12 +2589,18 @@ impl Renderer {
                     sun_chunks_at,
                 )
             } else if let Some((pipeline, images)) = self.kept_ground.as_ref().and_then(|k| {
-                k.pass(ground_use, self.ultra.as_ref().and_then(|u| u.kept.as_ref()))
+                k.pass(
+                    ground_use,
+                    self.ultra.as_ref().and_then(|u| u.kept.as_ref()),
+                )
             }) {
                 pass.set_bind_group(1, images, &[]);
                 (pipeline, &self.visible_chunks, 0)
             } else {
-                let plain = self.ultra.as_ref().map_or(&self.terrain_pipeline, |u| &u.terrain);
+                let plain = self
+                    .ultra
+                    .as_ref()
+                    .map_or(&self.terrain_pipeline, |u| &u.terrain);
                 (plain, &self.visible_chunks, 0)
             };
             if chunks.is_empty() {

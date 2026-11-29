@@ -152,7 +152,8 @@ impl KeptGround {
         using: Use,
         ultra: Option<&'a (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     ) -> Option<(&'a wgpu::RenderPipeline, &'a wgpu::BindGroup)> {
-        let (keep, kept) = ultra.map_or((&self.keep_pipeline, &self.kept_pipeline), |u| (&u.0, &u.1));
+        let (keep, kept) =
+            ultra.map_or((&self.keep_pipeline, &self.kept_pipeline), |u| (&u.0, &u.1));
         match using {
             Use::None => None,
             Use::Keep => Some((keep, &self.images.keep)),
