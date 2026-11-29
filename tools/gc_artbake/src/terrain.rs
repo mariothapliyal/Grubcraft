@@ -82,10 +82,13 @@ fn layers(dir: &Path) -> Result<Layers, String> {
     Ok(layers)
 }
 
-/// The hash of a layer image's decoded texels (and its size), not of its PNG
+/// The hash of a layer image's decoded texels (or, for `layers.ron`, its bytes) (and its size), not of its PNG
 /// bytes: another PNG encoder, or another zlib, writes different bytes for the
 /// same picture, and the manifest must say "changed" only when the picture did.
 fn image_hash(path: &Path) -> Result<String, String> {
+    if path.extension().is_none_or(|e| e != "png") {
+        return Ok(hash_hex(&read(path)?));
+    }
     let img = load_png(path)?;
     let mut data = Vec::with_capacity(img.rgba.len() + 8);
     data.extend_from_slice(&img.width.to_le_bytes());

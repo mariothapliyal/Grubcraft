@@ -31,8 +31,8 @@ const UG_DEPTH: f32 = 0.22;
 // mean, so the second (anti-tiling) lookup and the heights fade out over
 // UG_FAR texels a pixel, and the normal map over UG_FAR_N, where the mips have
 // all but flattened them. Strategy views are made of such pixels.
-const UG_FAR: vec2<f32> = vec2<f32>(2.5, 8.0);
-const UG_FAR_N: vec2<f32> = vec2<f32>(3.0, 8.0);
+const UG_FAR: vec2<f32> = vec2<f32>(2.0, 6.0);
+const UG_FAR_N: vec2<f32> = vec2<f32>(2.5, 6.0);
 // The tile (world tiles a texture) the ground's far test is made on: one for
 // every kit, so the test does not jump where the top layer changes from one
 // kit to another (the kits' tiles are 2 to 5, most are 4).
