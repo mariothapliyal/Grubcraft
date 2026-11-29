@@ -236,6 +236,11 @@ impl UltraGround {
             ..Default::default()
         });
         let source = world_source(ground.materials)?;
+        // A shader or pipeline a backend refuses (its own code generation can
+        // fail where naga's validation passed) would otherwise only reach the
+        // uncaptured-error handler and leave the terrain undrawn: with the
+        // scope it is an `Err`, and Ultra falls back to the Standard ground.
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("world.wgsl, Ultra ground"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -262,6 +267,9 @@ impl UltraGround {
                 pipeline(kept, "fs_terrain_kept"),
             )
         });
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(format!("the Ultra ground's shader or pipelines failed: {e}"));
+        }
         // Per layer with every mip: 4/3 of a byte a texel (BC7 is one), two arrays.
         let bytes = size_of_val(ground.textures) as u64;
         Ok(UltraGround {

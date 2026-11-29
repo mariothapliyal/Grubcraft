@@ -1370,7 +1370,12 @@ impl Renderer {
     pub fn set_ground_pack(&mut self, pack: Option<gc_assets::ground::Ground<'static>>) {
         self.ground_pack = pack;
         self.ultra_failed = false;
-        if self.ultra.is_some() || self.quality.tier == Tier::Ultra {
+        // A new pack replaces the arrays that were made from the old one.
+        if let Some(u) = self.ultra.take() {
+            self.static_gpu_bytes -= u.bytes;
+            self.rebind_world();
+        }
+        if self.quality.tier == Tier::Ultra {
             self.refresh_ultra();
         }
     }

@@ -103,7 +103,7 @@ def main():
 
         npath = find(set_dir, "NormalGL")
         nm = np.asarray(Image.open(npath).convert("RGB"), dtype=np.float32) / 127.5 - 1.0
-        nm[..., :2] *= layer["normal"]
+        # The layer's "normal" strength is not applied here: it goes to layers.ron and the shader scales the tilt by it.
         nm /= np.maximum(np.linalg.norm(nm, axis=2, keepdims=True), 1e-4)
         rpath, apath = find(set_dir, "Roughness"), find(set_dir, "AmbientOcclusion")
         rough = gray(rpath, side) if rpath else np.full((side, side), 0.8, np.float32)
