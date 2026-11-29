@@ -432,6 +432,29 @@ fn tithe(real: &Real, report: &mut Report) {
         if reserve_out.is_none() && hurt {
             reserve_out = Some(fought);
             orders.push(order(0, Command::FallBack { regiment: reserve }));
+        } else if reserve_out.is_some()
+            && !sent_to_refill
+            && fought % SECOND == 0
+            && let Some(r) = world.regiments.get(reserve)
+        {
+            // Caught again on its way out, it pulls out again; out of the
+            // fight, it makes for its own lines until the way is clear.
+            if r.engaged {
+                orders.push(order(0, Command::FallBack { regiment: reserve }));
+                // The Ember caught up with it break off too, to take on
+                // the rest (in a crush they would hold it to the last).
+                let near = Fx::from_int(8);
+                for e in world.regiments.iter() {
+                    if ember.contains(&e.handle)
+                        && e.engaged
+                        && (e.position - r.position).length() < near
+                    {
+                        orders.push(order(1, Command::FallBack { regiment: e.handle }));
+                    }
+                }
+            } else if !r.falling_back {
+                orders.push(move_to(0, reserve, centre(40, 51)));
+            }
         }
         // It goes to be refilled once the Reliquary is clear of the Ember
         // (looking every second), so it isn't caught there and lost.

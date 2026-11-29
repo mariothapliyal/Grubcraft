@@ -320,9 +320,16 @@ fn field_battles_count_prisoners_and_hold_none() {
     crate::test_util::spawn(&mut w, 0, LINE, 64, 66);
     let r = crate::test_util::spawn(&mut w, 1, LINE, 64, 64);
     rout(&mut w, r, 8);
-    to_next_second(&mut w);
+    let events = to_next_second(&mut w);
     assert!(w.regiments.resolve(r).is_none());
-    assert_eq!(w.prisoners_taken(0), 8);
+    // Those still standing when it gave up (the catchers may cut down a
+    // straggler first, see `bodies`).
+    let gave_up = events.iter().find_map(|e| match e {
+        Event::Surrendered { soldiers, .. } => Some(u32::from(*soldiers)),
+        _ => None,
+    });
+    assert!(gave_up.is_some_and(|n| n > 0), "{events:?}");
+    assert_eq!(w.prisoners_taken(0), gave_up.unwrap());
     assert!(w.prisoners_held().is_empty());
     assert!(!order(
         &mut w,

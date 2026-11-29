@@ -3299,7 +3299,17 @@ impl Combat {
                 tower: tower.is_some(),
                 kind: vs.kind[v],
             };
+            // It falls on the men under it: those who walked out from
+            // under it, or ran apart, are missed.
+            let under = men_under(regs, units, j, &block, at);
+            if under == 0 {
+                if self.tell {
+                    self.landed.push(landed(0));
+                }
+                continue;
+            }
             let (mut expected, side) = falls_on(regs, units, terrain, j, &block, &fall);
+            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1));
             // A raised guard turns some of what comes at its front.
             if steering.blocks(regs, j, tick, fall.from) {
                 let kept = expected * steering::GUARD_MISSILE_PERCENT / 100;
@@ -4406,6 +4416,30 @@ pub(crate) fn man_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -
     slot_pos(regs, units, i, k) + regs.off_slot(i, k)
 }
 
+/// The soldier of regiment `j` whose body stands nearest `p` (the first
+/// in slot order of any as near).
+fn nearest_man(regs: &Regiments, units: &[UnitStats], j: usize, p: FxVec2) -> u16 {
+    (0..regs.models[j])
+        .min_by_key(|&t| ((man_pos(regs, units, j, t) - p).length_sq_raw(), t))
+        .unwrap_or(0)
+}
+
+/// How many of regiment `j`'s soldiers stand under a volley aimed at `at`
+/// (its block `block`, as it would stand there, a tile wider each way).
+fn men_under(regs: &Regiments, units: &[UnitStats], j: usize, block: &Block, at: FxVec2) -> u16 {
+    let models = regs.models[j];
+    if regs.awake[j] == 0 && block.centre == at {
+        return models;
+    }
+    let (wide, deep) = (block.half_width + Fx::ONE, block.half_depth + Fx::ONE);
+    (0..models)
+        .filter(|&k| {
+            let d = man_pos(regs, units, j, k) - at;
+            d.dot(block.right).abs() <= wide && d.dot(block.forward).abs() <= deep
+        })
+        .count() as u16
+}
+
 /// Whether regiment `i`'s flank by its last file is nearer `point` than
 /// the one by its first.
 fn last_file_nearer(regs: &Regiments, units: &[UnitStats], i: usize, point: FxVec2) -> bool {
@@ -4488,11 +4522,19 @@ fn duel(
         index: j as u32,
         generation: regs.generation[j],
     };
+    // Men running away keep no line: each blow falls on the nearest of
+    // them, a straggler first.
+    let scattered = regs.morale_state[j].broken();
     for &(k, share) in &strikers.slots[..strikers.count] {
         if regs.models[j] == 0 {
             break;
         }
-        let t = line.across_from(man_pos(regs, units, i, k));
+        let p = man_pos(regs, units, i, k);
+        let t = if scattered {
+            nearest_man(regs, units, j, p)
+        } else {
+            line.across_from(p)
+        };
         let outcome = if rng.below(100) >= hit {
             Outcome::Parried
         } else {
@@ -4557,7 +4599,7 @@ mod tests {
 
     use gc_fixed::FxVec2;
 
-    use super::{Block, CROWDED_TURNS, SKIRMISH_STEP};
+    use super::{Block, CROWDED_TURNS, SKIRMISH_STEP, men_under, nearest_man};
     use crate::scenario::{DRILL_UNITS, NORTH};
     use crate::test_util::{order, spawn};
     use crate::{Command, RegimentHandle, UnitStats, World};
@@ -4770,5 +4812,42 @@ mod tests {
             }
         }
         assert!((w.regiments.position[i] - spot).length() > SKIRMISH_STEP / 2);
+    }
+
+    /// A blow on men running away falls on the one standing nearest.
+    #[test]
+    fn a_blow_on_a_rout_falls_on_the_nearest_man() {
+        let mut w = world();
+        let h = spawn(&mut w, 0, FOOT, 60, 60);
+        let i = w.regiments.resolve(h).unwrap();
+        let p = FxVec2::from_ints(70, 60);
+        assert_ne!(nearest_man(&w.regiments, &DRILL_UNITS, i, p), 5);
+        w.regiments.awake[i] = 1;
+        w.regiments.men_of_mut(i)[5] = crate::bodies::Body {
+            dx: 3 * 256,
+            ..Default::default()
+        };
+        let at = super::man_pos(&w.regiments, &DRILL_UNITS, i, 5);
+        let theirs = nearest_man(&w.regiments, &DRILL_UNITS, i, at);
+        assert_eq!(theirs, 5);
+    }
+
+    /// A volley falls on the men under it: all of a block standing where
+    /// it was aimed, part of one that has walked half out from under it.
+    #[test]
+    fn a_volley_falls_on_the_men_under_it() {
+        let mut w = world();
+        let h = spawn(&mut w, 0, FOOT, 60, 60);
+        let i = w.regiments.resolve(h).unwrap();
+        let r = &w.regiments;
+        let block = Block::of(r, &DRILL_UNITS, i);
+        let models = r.models[i];
+        assert_eq!(men_under(r, &DRILL_UNITS, i, &block, block.centre), models);
+        let at = block.centre + block.forward * (block.half_depth + gc_fixed::Fx::ONE);
+        let under = men_under(r, &DRILL_UNITS, i, &block, at);
+        assert!(under > 0 && under < models, "{under} of {models}");
+        let away =
+            block.centre + block.forward * (block.half_depth * 2 + gc_fixed::Fx::from_int(3));
+        assert_eq!(men_under(r, &DRILL_UNITS, i, &block, away), 0);
     }
 }

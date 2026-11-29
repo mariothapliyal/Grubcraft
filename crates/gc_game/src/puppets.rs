@@ -218,9 +218,11 @@ impl Heed {
     }
 }
 /// A routing regiment's soldiers spread this much further apart (as a
-/// fraction of their spacing) and this much further off their slots, in tiles.
-const ROUT_SPREAD: f32 = 0.8;
-const ROUT_JITTER: f32 = 0.45;
+/// fraction of their spacing) and this much further off their slots, in
+/// tiles. The simulation scatters their bodies as they run
+/// (`gc_sim::bodies::ROUT_SPREAD`), so the screen adds only a little.
+const ROUT_SPREAD: f32 = 0.0;
+const ROUT_JITTER: f32 = 0.15;
 /// A regiment fully out of order (pushing through friends): ranks open up by
 /// this fraction, soldiers stand this much further off their slots, in
 /// tiles, and drift about them by this much more, at this rate, looking
