@@ -15,8 +15,8 @@ use crate::heroes::HeroGrowth;
 use crate::nav::CELLS_PER_TILE;
 use crate::scenario::{DRILL_UNITS, NORTH};
 use crate::steering::{
-    BREAKOUT_COOLDOWN, DODGE_COOLDOWN, DODGE_COST, GUARD_BREAK_TICKS, Gait, HEAVY_INTERVAL,
-    HEAVY_WINDUP, LIGHT_INTERVAL, LIGHT_WINDUP, Power, STAMINA_MAX, STEER_TICKS,
+    BREAKOUT_COOLDOWN, DODGE_COOLDOWN, DODGE_COST, DODGE_NO_REGEN, GUARD_BREAK_TICKS, Gait,
+    HEAVY_INTERVAL, HEAVY_WINDUP, LIGHT_INTERVAL, LIGHT_WINDUP, Power, STAMINA_MAX, STEER_TICKS,
 };
 use crate::test_util::spawn;
 use crate::{
@@ -680,6 +680,36 @@ fn a_dodge_moves_two_and_a_half_tiles_for_stamina_and_cools_down() {
     w.steering.set_stamina(&w.regiments, i, 10);
     assert!(!tick(&mut w, 0, steer(hero, SOUTH, NORTH, Gait::Dodge, 5)));
     assert_eq!(STAMINA_MAX, 10_000);
+}
+
+#[test]
+fn stamina_does_not_come_back_for_a_second_after_a_dodge() {
+    let mut w = battle(1);
+    let hero = hero_at(&mut w, 0, HERO, 60, 60);
+    assert!(tick(&mut w, 0, steer(hero, EAST, EAST, Gait::Walk, 1)));
+    assert!(tick(&mut w, 0, steer(hero, SOUTH, NORTH, Gait::Dodge, 2)));
+    let after = w.steering_of(hero).unwrap().stamina();
+    assert!(after <= 100 - 30 + 1, "a dodge costs 30: {after}");
+    // (keep the steer alive) the first second regains nothing
+    for t in 0..(DODGE_NO_REGEN - 2) {
+        let keep = (t % 8 == 0).then_some(PlayerCommand {
+            player: 0,
+            command: steer(hero, EAST, EAST, Gait::Stop, 3),
+        });
+        w.tick(keep.as_slice());
+    }
+    assert_eq!(
+        w.steering_of(hero).unwrap().stamina(),
+        after,
+        "regained too soon"
+    );
+    for _ in 0..40 {
+        w.tick(&[]);
+    }
+    assert!(
+        w.steering_of(hero).unwrap().stamina() > after,
+        "never came back"
+    );
 }
 
 #[test]

@@ -79,7 +79,10 @@ pub const REGEN: u16 = 12 * 100 / SECOND as u16;
 /// Spent a tick sprinting (15 a second).
 pub const SPRINT_DRAIN: u16 = 15 * 100 / SECOND as u16;
 /// What a dodge costs (20).
-pub const DODGE_COST: u16 = 20 * 100;
+pub const DODGE_COST: u16 = 30 * 100;
+/// Stamina does not come back for this many ticks from the start of a dodge
+/// (Mario, 2026-11-29: dodge spam kept a hero alive almost for ever).
+pub const DODGE_NO_REGEN: u32 = SECOND;
 /// A hero out of breath walks until its stamina is back to this (20).
 pub const RECOVER: u16 = 20 * 100;
 
@@ -589,7 +592,9 @@ impl Steering {
                 if r.stamina == 0 {
                     r.exhausted = true;
                 }
-            } else if !r.guard {
+            } else if !r.guard
+                && !(r.dodge_until != 0 && tick < r.dodge_until + DODGE_NO_REGEN - DODGE_TICKS)
+            {
                 r.stamina = (r.stamina + REGEN).min(STAMINA_MAX);
             }
             if r.exhausted && r.stamina >= RECOVER {
