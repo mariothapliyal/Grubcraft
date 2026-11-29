@@ -63,29 +63,42 @@ pub fn bake(t: &Terrain<'_>, tiles: u32) -> Vec<[u8; 4]> {
 
     // The fall: how far the water's own level changes across a tile, along
     // each axis, between points a half tile either side (where it covers
-    // the ground at both).
+    // the ground at both). This is the function the shader used to work out
+    // for every pixel (`water_fall` in world.wgsl: the river map eased
+    // between tile centres, a half tile either side), taken at the tile's
+    // centre and at the middle of each of its four edges, whichever is
+    // steepest: a step in the level between two tiles peaks on their edge, and
+    // read at the centres alone it would come out half as high, and the
+    // filtered texel would lose half of the white water.
+    let level_at = |x: f32, z: f32| -> f32 {
+        let (sx, sz) = (x - 0.5, z - 0.5);
+        let (ix, iz) = (sx.floor(), sz.floor());
+        let (fx, fz) = (sx - ix, sz - iz);
+        let (ix, iz) = (ix as i64, iz as i64);
+        let top = base[at(ix, iz)] * (1.0 - fx) + base[at(ix + 1, iz)] * fx;
+        let bottom = base[at(ix, iz + 1)] * (1.0 - fx) + base[at(ix + 1, iz + 1)] * fx;
+        top * (1.0 - fz) + bottom * fz
+    };
+    let fall_at = |x: f32, z: f32| -> f32 {
+        let mut sum = 0.0;
+        for (dx, dz) in [(0.5, 0.0), (0.0, 0.5)] {
+            let (a, b) = (level_at(x + dx, z + dz), level_at(x - dx, z - dz));
+            let covers = |level_over_line: f32, px: f32, pz: f32| {
+                t.water_level + level_over_line > heights(px, pz)
+            };
+            if covers(a, x + dx, z + dz) && covers(b, x - dx, z - dz) {
+                sum += (a - b).abs();
+            }
+        }
+        sum
+    };
     let fall: Vec<f32> = (0..n)
         .map(|i| {
-            let (x, z) = ((i % side) as i64, (i / side) as i64);
-            let centre = [x as f32 + 0.5, z as f32 + 0.5];
-            let mut sum = 0.0;
-            for axis in 0..2 {
-                let (d, e) = if axis == 0 {
-                    ((1, 0), [0.5, 0.0])
-                } else {
-                    ((0, 1), [0.0, 0.5])
-                };
-                let a = 0.5 * (base[at(x, z)] + base[at(x + d.0, z + d.1)]);
-                let b = 0.5 * (base[at(x - d.0, z - d.1)] + base[at(x, z)]);
-                let covers = |s: f32, level_over_line: f32| {
-                    t.water_level + level_over_line
-                        > heights(centre[0] + s * e[0], centre[1] + s * e[1])
-                };
-                if covers(1.0, a) && covers(-1.0, b) {
-                    sum += (a - b).abs();
-                }
-            }
-            sum
+            let (x, z) = ((i % side) as f32 + 0.5, (i / side) as f32 + 0.5);
+            [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5)]
+                .into_iter()
+                .map(|(dx, dz)| fall_at(x + dx, z + dz))
+                .fold(0.0, f32::max)
         })
         .collect();
 
@@ -325,8 +338,11 @@ mod tests {
             river(0, |x, z| ((10..14).contains(&z) && x < 12).then_some(2.6));
         let texels = bake_of(&heights, &levels, &flows);
         let fall = |x: usize| f32::from(texels[11 * TILES as usize + x][0]) / 255.0 * FALL_SCALE;
-        assert!(fall(11) > 0.25, "{}", fall(11));
-        assert!(fall(12) > 0.25, "{}", fall(12));
+        // The whole step (0.6, which fills the byte at FALL_SCALE), as the
+        // shader's own per-pixel function found it on the tiles' edge, not
+        // half of it.
+        assert!(fall(11) > 0.49, "{}", fall(11));
+        assert!(fall(12) > 0.49, "{}", fall(12));
         assert!(fall(4) < 0.01 && fall(20) < 0.01);
         // A step on dry ground (the bank, no water over it) is not a fall.
         let (heights, levels, flows) = river(0, |x, z| (z < 6 && x < 12).then_some(2.6));

@@ -386,7 +386,9 @@ struct Globals {
     /// ([`Renderer::set_wind`]).
     wind: [f32; 4],
     /// x: how far a flood or the melt has raised the water over the map's
-    /// line, in tiles (zero in a dry summer); y, z, w spare.
+    /// line, in tiles (zero in a dry summer); y: the highest the water can
+    /// stand anywhere on the map, in tiles of height (the early-out for deep
+    /// water rules dry ground out against it); z, w spare.
     ext: [f32; 4],
 }
 
@@ -427,6 +429,8 @@ struct TerrainGpu {
     water_base: Vec<f32>,
     /// Whether the river map holds any rise.
     rivered: bool,
+    /// The greatest of `water_base`, tiles (zero when it is empty).
+    water_base_top: f32,
 }
 
 pub struct Renderer {
@@ -1720,6 +1724,7 @@ impl Renderer {
         // `set_river_water`.
         let river_map = self.tile_map("river water", wgpu::TextureFormat::Rg16Float, tiles);
         let water_base = water_base(t.water_levels, t.water_level, tiles);
+        let water_base_top = water_base.iter().copied().fold(0.0, f32::max);
         if !water_base.is_empty() {
             let texels = river_texels(water_base.len(), |i| water_base[i], |_| 0.0);
             Self::write_tile_map(&self.queue, &river_map, tiles, 4, &texels);
@@ -1888,6 +1893,7 @@ impl Renderer {
             scar_map,
             scarred: false,
             river_map,
+            water_base_top,
             water_base,
             rivered: false,
         });
@@ -2244,9 +2250,13 @@ impl Renderer {
             ],
             // x: how far a flood or the melt has raised the water over the
             // map's line (zero in a dry summer), for the water's silt.
+            // y: the highest the water stands anywhere: the line, the
+            // tiles' own levels over it and the rivers' greatest rise.
             ext: [
                 (terrain.water_level - terrain.map_water_level).max(0.0),
-                0.0,
+                terrain.water_level
+                    + terrain.water_base_top
+                    + if terrain.rivered { MAX_RIVER_RISE } else { 0.0 },
                 0.0,
                 0.0,
             ],
@@ -2400,6 +2410,7 @@ impl Renderer {
                     rows: drawn_rows,
                     land: self.land_changes,
                     water: terrain.water_level.to_bits(),
+                    tier: self.quality.tier as u8,
                     weather: [
                         kept_ground::weather_step(globals.haze[3], 256.0),
                         kept_ground::weather_step(globals.misc[3], 256.0),
@@ -2723,6 +2734,11 @@ fn ground_slopes(heights: &[u16], size: u32, max_height: f32) -> Vec<[u16; 2]> {
     }
     out
 }
+
+/// The most the river map's rise can hold: a byte of half height units over
+/// 128 (see [`Renderer::set_river_water`]) is 255/128 of a tile, and a half
+/// float rounds a little: a hair over two tiles bounds both.
+const MAX_RIVER_RISE: f32 = 2.01;
 
 /// Each tile's own water level over the map's `line`, in tiles, from
 /// [`Terrain::water_levels`]; empty when every tile's is the line (or the

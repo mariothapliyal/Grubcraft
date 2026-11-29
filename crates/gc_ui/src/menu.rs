@@ -2012,13 +2012,11 @@ impl<N: Network> Menu<N> {
         st.skip(sp(10));
         ui.section(st.x, st.y, st.w, "DISPLAY");
         st.skip(sp(22));
-        let gnames: Vec<&str> = GraphicsPreset::ALL.iter().map(|g| g.name()).collect();
-        let mut gi = GraphicsPreset::ALL
-            .iter()
-            .position(|&g| g == s.graphics)
-            .unwrap_or(1);
+        let choices = GraphicsPreset::menu_choices(s.graphics);
+        let gnames: Vec<&str> = choices.iter().map(|g| g.name()).collect();
+        let mut gi = choices.iter().position(|&g| g == s.graphics).unwrap_or(1);
         if ui.stepper(st.next(row), "Graphics", &mut gi, &gnames) {
-            s.graphics = GraphicsPreset::ALL[gi];
+            s.graphics = choices[gi];
         }
         let snames: Vec<String> = UI_SCALES.iter().map(|v| format!("{v}%")).collect();
         let srefs: Vec<&str> = snames.iter().map(String::as_str).collect();
@@ -2117,7 +2115,7 @@ impl<N: Network> Menu<N> {
             note_y,
             1,
             theme::INK_MUTED,
-            "Graphics: High is sharp; Ultra adds water detail; Balanced eases resolution if the GPU lags.",
+            "Graphics: High is always sharp, with richer water; Balanced eases resolution if the GPU lags.",
         );
         ui.label(
             panel.x + 24,

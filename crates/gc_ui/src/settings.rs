@@ -60,6 +60,27 @@ impl GraphicsPreset {
         GraphicsPreset::Ultra,
     ];
 
+    /// The presets the settings menu offers. Ultra is left out until the
+    /// frame-time governor (the plan's stage 3) can hold its extra cost: it
+    /// is always full resolution, so on a weak GPU nothing would lower it.
+    /// It stays loadable from the settings file and `--quality ultra`.
+    pub const MENU: [GraphicsPreset; 3] = [
+        GraphicsPreset::Battery,
+        GraphicsPreset::Balanced,
+        GraphicsPreset::High,
+    ];
+
+    /// What the menu's stepper cycles through while `current` is chosen:
+    /// [`Self::MENU`], with Ultra shown too if that is what is set (from a
+    /// hand-edited file), so the stepper never lies about it.
+    pub fn menu_choices(current: GraphicsPreset) -> &'static [GraphicsPreset] {
+        if current == GraphicsPreset::Ultra {
+            &Self::ALL
+        } else {
+            &Self::MENU
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             GraphicsPreset::Battery => "Battery",
@@ -301,6 +322,26 @@ mod tests {
         assert_eq!(d[2], 1.0);
         // The ring of particles is sized for 1.0.
         assert!(d.iter().all(|&v| v <= 1.0));
+    }
+
+    #[test]
+    fn the_menu_leaves_ultra_out_unless_it_is_set() {
+        assert!(
+            !GraphicsPreset::menu_choices(GraphicsPreset::High).contains(&GraphicsPreset::Ultra)
+        );
+        assert_eq!(
+            GraphicsPreset::menu_choices(GraphicsPreset::Balanced),
+            &GraphicsPreset::MENU
+        );
+        assert!(
+            GraphicsPreset::menu_choices(GraphicsPreset::Ultra).contains(&GraphicsPreset::Ultra)
+        );
+        // Every menu choice is a preset.
+        assert!(
+            GraphicsPreset::MENU
+                .iter()
+                .all(|g| GraphicsPreset::ALL.contains(g))
+        );
     }
 
     #[test]
