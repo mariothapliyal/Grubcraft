@@ -5311,6 +5311,11 @@ impl Running {
                 fighter: fighter_of(stats, &r),
             };
             self.puppets.faced_about(r.handle, r.abouts);
+            self.puppets.set_bodies(
+                r.handle,
+                (self.world.men_off_slot(r.handle))
+                    .map(|v| Vec2::new(fx_to_f32(v.x), fx_to_f32(v.y))),
+            );
             // Manning a wall, the soldiers stand on its tiles.
             // At the head of a ladder they stand in their block, lifted to
             // the wall top, with ladders against the wall below them.
