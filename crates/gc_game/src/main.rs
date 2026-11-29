@@ -1859,6 +1859,8 @@ struct Input {
     command: bool,
     /// Ctrl and Cmd together (the Mac's fullscreen chord with F).
     ctrl_cmd: bool,
+    /// The click that refocused the window is not first person's.
+    refocus: take_command::RefocusGuard,
     arrows: [bool; 4], // up, down, left, right
     /// `,` turns the view left, `.` right.
     turn: [bool; 2],
@@ -2452,14 +2454,17 @@ impl ApplicationHandler for App {
             return;
         }
         if r.guide.is_some() && r.guide_event(&event) {
+            r.person_release_eaten(&event);
             return;
         }
         if r.menu_open {
             if r.viewer_event(&event) {
+                r.person_release_eaten(&event);
                 return;
             }
             match &event {
                 WindowEvent::MouseInput { state, button, .. } => {
+                    r.person_release_eaten(&event);
                     if *button == MouseButton::Left {
                         match state {
                             ElementState::Pressed => r.ui_input.pressed = true,
@@ -2486,6 +2491,12 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(f) => {
                 r.input.focused = f;
+                // Whatever was down is let go outside the window, unseen;
+                // and the click that comes back in is not an order.
+                r.person_buttons_reset();
+                if f {
+                    r.input.refocus.gained(Instant::now());
+                }
                 r.input.turn = [false; 2];
                 r.input.arrows = [false; 4];
                 r.sync_look_grab();
@@ -3108,6 +3119,10 @@ impl Running {
     }
 
     fn mouse_button(&mut self, state: ElementState, button: MouseButton) {
+        // The click that gave the window its focus back is not a blow.
+        if self.input.refocus.swallows(Instant::now(), state, button) && self.in_person() {
+            return;
+        }
         // With the mouse grabbed for looking, a click only finishes an armed
         // cast, aimed with the crosshair.
         if self.person_owns_button(state, button) {
@@ -4357,8 +4372,22 @@ impl Running {
         let Some(ride) = self.ride.take() else {
             return;
         };
-        // No key or button of first person may stay down behind it.
-        self.steer_in.release_all();
+        // The hero is told to stop where it stands (unless it is gone), and
+        // nothing of first person may stay down behind it.
+        if let Some(h) = self.steer_in.live_hero()
+            && self.world.regiments.get(h).is_some()
+        {
+            let mut closing = Vec::new();
+            self.steer_in.finish(ride.camera.yaw(), &mut closing);
+            let player = self.sandbox.side;
+            self.human_orders.extend(
+                closing
+                    .into_iter()
+                    .map(|command| PlayerCommand { player, command }),
+            );
+        }
+        self.steer_in.reset();
+        self.person_buttons_reset();
         self.person_lead = Vec2::ZERO;
         let focus = self
             .world
@@ -7271,7 +7300,10 @@ impl Running {
     }
 
     fn restart_match(&mut self, kind: MatchKind) {
-        // The regiment we rode with belongs to the last world.
+        // The regiment we rode with belongs to the last world: nothing may
+        // be sent for it (no closing Stop or Guard) into the new one.
+        self.steer_in.reset();
+        self.person_buttons_reset();
         self.leave_ride();
         // A match started from the showroom's menu leaves it, and the field
         // gets its trees back.

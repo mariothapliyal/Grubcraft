@@ -206,6 +206,33 @@ impl SteerInput {
         self.guard_want = false;
     }
 
+    /// Forget everything, as for a new match: nothing held, nothing sent
+    /// (so no closing `Stop` for a hero of the world that is gone), no hero.
+    /// The sequence number goes on, so an old `Steer`'s number is never reused.
+    pub fn reset(&mut self) {
+        self.release_all();
+        self.hero = None;
+        self.live = false;
+        self.guard_sent = false;
+        self.last = None;
+        self.last_face = None;
+        self.active_until = 0;
+    }
+
+    /// The hero being steered, if anything was sent for it that a closing
+    /// `Stop` has not answered.
+    pub fn live_hero(&self) -> Option<RegimentHandle> {
+        self.hero.filter(|_| self.live)
+    }
+
+    /// Close the hero held now (a lowered guard if it was up, and a `Stop`),
+    /// then forget everything: for stepping out of first person in the same
+    /// world, so the hero does not wait for its steering to lapse.
+    pub fn finish(&mut self, yaw: f32, out: &mut Vec<Command>) {
+        self.close(out, angle_of(yaw));
+        self.reset();
+    }
+
     /// The commands to send this tick. `hero` is the regiment held with the
     /// mouse grabbed (`None` otherwise: Tab, a menu, another window, or out
     /// of first person), `yaw` where the view looks, in radians. `now` is
@@ -259,21 +286,31 @@ impl SteerInput {
         } else if changed || due || (acting && self.last.is_none_or(|l| l.tick != now)) {
             self.steer(out, h, heading, face, gait);
         }
+        let guard_cmd = Command::Guard {
+            regiment: h,
+            up: self.guard_want,
+        };
+        let strike_cmd = strike.map(|heavy| Command::Strike {
+            regiment: h,
+            aim: face,
+            power: if heavy { Power::Heavy } else { Power::Light },
+        });
+        // A melee blow cannot be swung with the guard up (the sim refuses
+        // it): a blow let go in the pump the guard goes up in is sent before
+        // the guard, and one let go with the guard already up is dropped.
+        let guard_was_up = self.guard_sent;
         if guard_edge {
             self.guard_sent = self.guard_want;
-            out.push(Command::Guard {
-                regiment: h,
-                up: self.guard_want,
-            });
             self.live = true;
-        }
-        if let Some(heavy) = strike {
-            let power = if heavy { Power::Heavy } else { Power::Light };
-            out.push(Command::Strike {
-                regiment: h,
-                aim: face,
-                power,
-            });
+            if self.guard_want {
+                out.extend(strike_cmd);
+                out.push(guard_cmd);
+            } else {
+                out.push(guard_cmd);
+                out.extend(strike_cmd);
+            }
+        } else if !(guard_was_up && !self.ranged) {
+            out.extend(strike_cmd);
         }
     }
 
@@ -609,6 +646,73 @@ mod tests {
         let mut s = SteerInput::new();
         pump(&mut s, 0, Some(H), 0.0);
         assert!(pump(&mut s, 1, None, 0.0).is_empty());
+    }
+
+    #[test]
+    fn a_blow_let_go_as_the_guard_goes_up_is_sent_before_the_guard() {
+        let mut s = SteerInput::new();
+        pump(&mut s, 0, Some(H), 0.0);
+        s.button(Button::Strike, true, MS(0));
+        s.button(Button::Guard, true, MS(5));
+        s.button(Button::Strike, false, MS(10));
+        let out = pump(&mut s, 1, Some(H), 0.0);
+        let strike = out
+            .iter()
+            .position(|c| matches!(c, Command::Strike { .. }))
+            .expect("the blow goes");
+        let guard = out
+            .iter()
+            .position(|c| matches!(c, Command::Guard { up: true, .. }))
+            .expect("the guard goes");
+        assert!(strike < guard, "{out:?}");
+        // Pumped between: the guard is already up, so the blow is dropped.
+        let mut s = SteerInput::new();
+        pump(&mut s, 0, Some(H), 0.0);
+        s.button(Button::Strike, true, MS(0));
+        pump(&mut s, 1, Some(H), 0.0);
+        s.button(Button::Guard, true, MS(5));
+        pump(&mut s, 2, Some(H), 0.0);
+        s.button(Button::Strike, false, MS(10));
+        let out = pump(&mut s, 3, Some(H), 0.0);
+        assert!(!out.iter().any(|c| matches!(c, Command::Strike { .. })));
+        // Guard let go with the blow: the blow still follows the guard down.
+        let mut s = SteerInput::new();
+        s.set_ranged(false);
+        s.button(Button::Guard, true, MS(0));
+        pump(&mut s, 0, Some(H), 0.0);
+        s.button(Button::Guard, false, MS(1));
+        s.button(Button::Strike, true, MS(2));
+        s.button(Button::Strike, false, MS(3));
+        let out = pump(&mut s, 1, Some(H), 0.0);
+        let strike = out.iter().position(|c| matches!(c, Command::Strike { .. }));
+        let down = out
+            .iter()
+            .position(|c| matches!(c, Command::Guard { up: false, .. }));
+        assert!(down < strike && strike.is_some(), "{out:?}");
+    }
+
+    #[test]
+    fn a_reset_forgets_the_hero_without_a_stop_and_finish_stops_it() {
+        let mut s = SteerInput::new();
+        s.key(Key::Forward, true);
+        s.button(Button::Guard, true, MS(0));
+        pump(&mut s, 0, Some(H), 0.0);
+        assert_eq!(s.live_hero(), Some(H));
+        let mut closing = Vec::new();
+        let mut t = s.clone();
+        t.finish(0.0, &mut closing);
+        assert!(matches!(closing[0], Command::Guard { up: false, .. }));
+        assert_eq!(steers(&closing)[0].2, Gait::Stop);
+        assert!(!t.live() && t.live_hero().is_none() && !t.busy());
+        // Reset: nothing at all for a new world's pump, whoever it steers.
+        s.reset();
+        assert!(!s.live() && !s.busy() && s.live_hero().is_none());
+        let other = RegimentHandle {
+            index: 9,
+            generation: 4,
+        };
+        assert!(pump(&mut s, 1, Some(other), 0.0).is_empty());
+        assert!(pump(&mut s, 2, None, 0.0).is_empty());
     }
 
     #[test]

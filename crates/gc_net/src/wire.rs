@@ -1120,6 +1120,21 @@ mod tests {
     fn every_sample_command() -> Vec<Command> {
         let stats = gc_sim::scenario::DRILL_UNITS[0];
         vec![
+            Command::Cast {
+                regiment: h(7, 2),
+                ability: 1,
+                target: CastTarget::Hero,
+            },
+            Command::Cast {
+                regiment: h(7, 2),
+                ability: 0,
+                target: CastTarget::Point(v(300, -400)),
+            },
+            Command::Cast {
+                regiment: h(7, 2),
+                ability: 1,
+                target: CastTarget::Regiment(h(9, 1)),
+            },
             Command::SpawnRegiment {
                 unit: 3,
                 position: v(-5000, 70_000),
@@ -1575,6 +1590,128 @@ mod tests {
         assert_eq!(read_command(&mut Reader::new(&w.buf)), None);
     }
 
+    /// The kind of a command, by an exhaustive match: adding a `Command`
+    /// variant does not compile until it is named here (and in `KINDS`).
+    fn kind_name(command: &Command) -> &'static str {
+        match command {
+            Command::SpawnRegiment { .. } => "SpawnRegiment",
+            Command::SpawnHero { .. } => "SpawnHero",
+            Command::MoveTo { .. } => "MoveTo",
+            Command::Attack { .. } => "Attack",
+            Command::AttackMove { .. } => "AttackMove",
+            Command::Then { .. } => "Then",
+            Command::RemoveRegiment { .. } => "RemoveRegiment",
+            Command::TuneUnit { .. } => "TuneUnit",
+            Command::SetFormation { .. } => "SetFormation",
+            Command::FallBack { .. } => "FallBack",
+            Command::Brace { .. } => "Brace",
+            Command::Hold { .. } => "Hold",
+            Command::Skirmish { .. } => "Skirmish",
+            Command::Run { .. } => "Run",
+            Command::Torches { .. } => "Torches",
+            Command::Burn { .. } => "Burn",
+            Command::DeployZone { .. } => "DeployZone",
+            Command::Ready => "Ready",
+            Command::SpawnStructure { .. } => "SpawnStructure",
+            Command::AttackStructure { .. } => "AttackStructure",
+            Command::Gather { .. } => "Gather",
+            Command::Trade { .. } => "Trade",
+            Command::Build { .. } => "Build",
+            Command::Clear { .. } => "Clear",
+            Command::Fell { .. } => "Fell",
+            Command::Dump { .. } => "Dump",
+            Command::Construct { .. } => "Construct",
+            Command::CallOff { .. } => "CallOff",
+            Command::Train { .. } => "Train",
+            Command::Untrain { .. } => "Untrain",
+            Command::Upgrade { .. } => "Upgrade",
+            Command::Rally { .. } => "Rally",
+            Command::RemoveStructure { .. } => "RemoveStructure",
+            Command::HandOver { .. } => "HandOver",
+            Command::Concede => "Concede",
+            Command::UsePower { .. } => "UsePower",
+            Command::Cast { .. } => "Cast",
+            Command::Evolve { .. } => "Evolve",
+            Command::Ransom { .. } => "Ransom",
+            Command::Recruit { .. } => "Recruit",
+            Command::Steer { .. } => "Steer",
+            Command::Strike { .. } => "Strike",
+            Command::Guard { .. } => "Guard",
+            Command::Execute { .. } => "Execute",
+            Command::FocusTower { .. } => "FocusTower",
+            Command::SetGate { .. } => "SetGate",
+            Command::BuildWall { .. } => "BuildWall",
+            Command::DrawLine { .. } => "DrawLine",
+            Command::PlanLine { .. } => "PlanLine",
+            Command::RaiseWall { .. } => "RaiseWall",
+            Command::PlanWall { .. } => "PlanWall",
+            Command::DropPlan { .. } => "DropPlan",
+            Command::WorkPlan { .. } => "WorkPlan",
+            Command::ManWall { .. } => "ManWall",
+            Command::Climb { .. } => "Climb",
+            Command::PlantStakes { .. } => "PlantStakes",
+        }
+    }
+
+    const KINDS: [&str; 56] = [
+        "SpawnRegiment",
+        "SpawnHero",
+        "MoveTo",
+        "Attack",
+        "AttackMove",
+        "Then",
+        "RemoveRegiment",
+        "TuneUnit",
+        "SetFormation",
+        "FallBack",
+        "Brace",
+        "Hold",
+        "Skirmish",
+        "Run",
+        "Torches",
+        "Burn",
+        "DeployZone",
+        "Ready",
+        "SpawnStructure",
+        "AttackStructure",
+        "Gather",
+        "Trade",
+        "Build",
+        "Clear",
+        "Fell",
+        "Dump",
+        "Construct",
+        "CallOff",
+        "Train",
+        "Untrain",
+        "Upgrade",
+        "Rally",
+        "RemoveStructure",
+        "HandOver",
+        "Concede",
+        "UsePower",
+        "Cast",
+        "Evolve",
+        "Ransom",
+        "Recruit",
+        "Steer",
+        "Strike",
+        "Guard",
+        "Execute",
+        "FocusTower",
+        "SetGate",
+        "BuildWall",
+        "DrawLine",
+        "PlanLine",
+        "RaiseWall",
+        "PlanWall",
+        "DropPlan",
+        "WorkPlan",
+        "ManWall",
+        "Climb",
+        "PlantStakes",
+    ];
+
     /// No two kinds of command share a tag: the tag a command is written
     /// under reads back as the same kind, and every tag from 0 to the last
     /// is used by exactly one kind (variants that carry a flag in the tag,
@@ -1587,8 +1724,7 @@ mod tests {
             let mut w = Writer::new();
             write_command(&mut w, &command);
             let tag = w.buf[0];
-            let kind = format!("{command:?}");
-            let kind = kind.split([' ', '(']).next().unwrap().to_string();
+            let kind = kind_name(&command).to_string();
             match seen.iter().find(|(t, _)| *t == tag) {
                 Some((_, k)) => assert_eq!(*k, kind, "tag {tag} used by two kinds"),
                 None => seen.push((tag, kind)),
@@ -1615,6 +1751,13 @@ mod tests {
                             | "Clear"
                     ),
                 "{kind} writes under tags {tag} and {others:?}"
+            );
+        }
+        // Every kind has a sample (so every kind was checked above).
+        for kind in KINDS {
+            assert!(
+                seen.iter().any(|(_, k)| k == kind),
+                "no sample command of kind {kind}"
             );
         }
         for tag in [58u8, 59, 60] {

@@ -2249,7 +2249,8 @@ impl World {
             self.tick,
         );
         // What each steered hero does this tick, now its fight is found.
-        self.steering.drive_all(&self.regiments, self.tick);
+        self.steering
+            .drive_all(&mut self.regiments, &self.units, &self.stances, self.tick);
         self.combat.push_lines(
             &mut self.regiments,
             &self.stances,
@@ -2634,9 +2635,15 @@ impl World {
                 let held = self.regiments.resolve(regiment).is_some_and(|i| {
                     self.regiments.engaged[i].is_some() || self.regiments.breaking_out(i)
                 });
+                // A hero steered before pays the steered break-out's
+                // cooldown (and keeps one under way) however it is sent.
+                let barred = self
+                    .regiments
+                    .resolve(regiment)
+                    .is_some_and(|i| self.steering.bars_break_out(&self.regiments, i, self.tick));
                 let done = self.march(regiment, step);
                 if done {
-                    if hero && held && !hunt {
+                    if hero && held && !hunt && !barred {
                         self.regiments.break_out(regiment);
                     }
                     self.regiments.fresh(regiment, hunt.then_some(step));

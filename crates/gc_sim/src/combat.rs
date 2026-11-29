@@ -581,6 +581,9 @@ pub struct Combat {
     big_holder: bool,
     /// Per regiment: whether it is listed in `holder` this tick.
     marked: Vec<bool>,
+    /// Per regiment: whether a player's hand is on it this tick (a hero
+    /// with a live steer), so crowding never reads it as at ease.
+    steered: Vec<bool>,
     /// Marks for visiting each regiment once per search (see `each_near`).
     seen: Vec<Cell<u32>>,
     search: Cell<u32>,
@@ -822,6 +825,7 @@ impl Combat {
             holder: vec![false; BUCKETS * OWNER_SLOTS],
             big_holder: false,
             marked: vec![false; regiment_capacity],
+            steered: vec![false; regiment_capacity],
             seen: vec![Cell::new(0); regiment_capacity],
             search: Cell::new(0),
             civil: Vec::new(),
@@ -1668,6 +1672,9 @@ impl Combat {
         tick: u32,
     ) {
         self.build_grid(regs, units, steering);
+        for i in 0..regs.alive.len() {
+            self.steered[i] = regs.alive[i] && steering.live(regs, i, tick);
+        }
         self.crowding(regs, units, stances, nav, brigades, conquest, tick);
         self.drifted = false;
         for i in 0..regs.alive.len() {
@@ -2318,6 +2325,7 @@ impl Combat {
     /// re-forming, and not a worker or a caravan about its business.
     fn at_ease(&self, regs: &Regiments, conquest: Option<&Conquest>, i: usize) -> bool {
         regs.idle(i)
+            && !self.steered[i]
             && regs.engaged[i].is_none()
             && !regs.morale_state[i].broken()
             && !regs.braced[i]
@@ -3409,6 +3417,9 @@ impl Combat {
                 && !Self::in_contact(regs, units, stances, i)
             {
                 self.aimed_volley(regs, units, stances, terrain, vision, i, p, crouch, tick)
+            } else if steering.guarding(regs, i, tick) {
+                // Guard up: no blow, whatever was wound up before it.
+                false
             } else {
                 let found = Self::soldier_under(regs, units, stances, i, p.aim);
                 match found {
@@ -3433,9 +3444,9 @@ impl Combat {
 
     /// The enemy soldier hero slot `i`'s blow at `aim` finds: of the
     /// regiments in contact with it, the soldier whose place is nearest
-    /// the aim line, within its reach (and half a tile) and 40 degrees of
-    /// the aim. Ties go to the lower regiment slot, then soldier.
-    fn soldier_under(
+    /// the aim line, within the hero's radius plus [`REACH`] plus half a
+    /// tile ([`Fx::HALF`]) of its middle and 40 degrees of the aim. Ties go to the lower regiment slot, then soldier.
+    pub(crate) fn soldier_under(
         regs: &Regiments,
         units: &[UnitStats],
         stances: &Stances,
@@ -3443,7 +3454,7 @@ impl Combat {
         aim: Angle,
     ) -> Option<(usize, u16)> {
         let me = Block::of(regs, units, i);
-        let limit = (me.radius() + REACH + Fx::ONE).raw() as u64;
+        let limit = (me.radius() + REACH + Fx::HALF).raw() as u64;
         let way = aim.to_vec();
         let mut best: Option<(u64, usize, u16)> = None;
         for j in 0..regs.alive.len() {
@@ -3549,15 +3560,17 @@ impl Combat {
         landed = landed * veterancy::damage_percent(regs, i) / 100;
         if regs.hero_level[j] > 0 {
             landed = landed * crate::heroes::HERO_EXPOSED_PERCENT / 100;
-            if steering.blocks(regs, j, tick, regs.position[i]) {
-                let blocked = landed - landed * steering::GUARD_MELEE_PERCENT / 100;
-                landed -= blocked;
-                steering.wear(regs, j, tick, blocked * u64::from(hit) / 100);
-            }
         }
         let heavy = power == Power::Heavy;
         if heavy {
             landed = landed * steering::HEAVY_PERCENT / 100;
+        }
+        // A raised guard, worn by the damage it turned (after the heavy
+        // blow's extra: docs/46 6.4).
+        if regs.hero_level[j] > 0 && steering.blocks(regs, j, tick, regs.position[i]) {
+            let blocked = landed - landed * steering::GUARD_MELEE_PERCENT / 100;
+            landed -= blocked;
+            steering.wear(regs, j, tick, blocked * u64::from(hit) / 100);
         }
         struck_on(regs, j, side);
         let ranks_before = formation::ranks(regs.files[j], regs.models[j]);
@@ -4320,7 +4333,7 @@ impl Edge {
 }
 
 /// Where soldier `k` of regiment `i` stands.
-fn slot_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
+pub(crate) fn slot_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
     let (fs, rs) = units[regs.unit[i] as usize].spacing(regs.formation[i]);
     let local = formation::slot_offset(k, regs.files[i], regs.models[i], fs, rs);
     formation::local_to_world(regs.position[i], regs.facing[i], local)

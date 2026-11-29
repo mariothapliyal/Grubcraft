@@ -2245,9 +2245,16 @@ fn is_steering(command: &Command) -> bool {
 /// a `Steer` for that regiment that is not a `Dodge` (a one-shot, which a
 /// newer steer must not swallow): dropping a `Steer` from before a
 /// `Strike`, `Guard` or `Cast` would change what those find when they are
-/// applied.
+/// applied. Nor does a closing `Stop` replace a waiting walking `Steer`: that
+/// one may be the first steer that makes the hero take command, and the `Stop`
+/// alone would not.
 fn coalesce_steer(inbox: &mut VecDeque<PlayerCommand>, new: &PlayerCommand) -> bool {
-    let Command::Steer { regiment, .. } = new.command else {
+    let Command::Steer {
+        regiment,
+        gait: new_gait,
+        ..
+    } = new.command
+    else {
         return false;
     };
     let Some(at) = inbox.iter().rposition(|c| c.player == new.player) else {
@@ -2258,7 +2265,10 @@ fn coalesce_steer(inbox: &mut VecDeque<PlayerCommand>, new: &PlayerCommand) -> b
             regiment: old,
             gait,
             ..
-        } if old == regiment && gait != Gait::Dodge => {
+        } if old == regiment
+            && gait != Gait::Dodge
+            && (new_gait != Gait::Stop || gait == Gait::Stop) =>
+        {
             inbox.remove(at);
             true
         }
@@ -2925,12 +2935,29 @@ mod tests {
         let mut inbox = VecDeque::new();
         queue(&mut inbox, steer(1, 5, Gait::Walk, 1));
         queue(&mut inbox, steer(1, 5, Gait::Sprint, 2));
-        queue(&mut inbox, steer(1, 5, Gait::Stop, 3));
+        queue(&mut inbox, steer(1, 5, Gait::Sprint, 3));
         assert_eq!(seqs(&inbox), [3]);
         // Another hero, another player: each keeps its own.
         queue(&mut inbox, steer(1, 6, Gait::Walk, 4));
         queue(&mut inbox, steer(2, 5, Gait::Walk, 5));
         assert_eq!(seqs(&inbox), [3, 4, 5]);
+    }
+
+    #[test]
+    fn a_stop_never_replaces_a_waiting_walking_steer() {
+        let mut inbox = VecDeque::new();
+        queue(&mut inbox, steer(1, 5, Gait::Walk, 1));
+        queue(&mut inbox, steer(1, 5, Gait::Stop, 2));
+        assert_eq!(
+            seqs(&inbox),
+            [1, 2],
+            "the walk may be the one taking command"
+        );
+        // A Stop is still replaced by what follows it, and by another Stop.
+        queue(&mut inbox, steer(1, 5, Gait::Stop, 3));
+        assert_eq!(seqs(&inbox), [1, 3]);
+        queue(&mut inbox, steer(1, 5, Gait::Walk, 4));
+        assert_eq!(seqs(&inbox), [1, 4]);
     }
 
     #[test]

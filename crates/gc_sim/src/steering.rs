@@ -19,7 +19,8 @@ use gc_fixed::{Angle, Fx, FxVec2};
 
 use crate::heroes::MAX_HEROES;
 use crate::regiments::{Regiments, hash_handle};
-use crate::{PlayerId, RegimentHandle, StateHasher, TICKS_PER_SECOND, World};
+use crate::stances::Stances;
+use crate::{PlayerId, RegimentHandle, StateHasher, TICKS_PER_SECOND, UnitStats, World};
 
 /// How a steered hero's legs move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +48,7 @@ const SECOND: u32 = TICKS_PER_SECOND;
 
 /// A steer lasts this long after it is applied unless it is sent again
 /// (2 s: a late turn, a hitch or a poor link must not drop the hero out of
-/// first person; the client sends a keepalive every half second).
+/// first person; the client sends a keepalive every 4 ticks).
 pub const STEER_TICKS: u32 = 2 * SECOND;
 /// A face-only steer sent this soon after a [`crate::Command::Strike`] or
 /// `Guard` still counts as steering (2 s).
@@ -402,18 +403,38 @@ impl Steering {
         }
     }
 
+    /// Slot `i`'s stamina in hundredths of a point, for tests.
+    #[cfg(test)]
+    pub(crate) fn stamina_raw(&self, regs: &Regiments, i: usize) -> u16 {
+        self.get(regs, i).map_or(0, |r| r.stamina)
+    }
+
+    /// Slot `i`'s record, for tests.
+    #[cfg(test)]
+    pub(crate) fn get_mut_for_test(&mut self, regs: &Regiments, i: usize) -> &mut Record {
+        self.get_mut(regs, i).unwrap()
+    }
+
+    /// Start slot `i`'s steered break-out cooldown at `tick`, for tests.
+    #[cfg(test)]
+    pub(crate) fn start_breakout_cooldown(&mut self, regs: &Regiments, i: usize, tick: u32) {
+        if let Some(r) = self.get_mut(regs, i) {
+            r.breakout_ok_at = tick + BREAKOUT_COOLDOWN;
+        }
+    }
+
     /// Whether slot `i` has a live steer, whatever its gait.
     pub(crate) fn live(&self, regs: &Regiments, i: usize, tick: u32) -> bool {
         !self.list.is_empty() && self.get(regs, i).is_some_and(|r| r.live(tick))
     }
 
-    /// Whether slot `i`'s legs are asked to go (for a ranged hero, that it
-    /// does not shoot on its own).
     /// Whether slot `i` has an aimed blow or shot wound up.
     pub(crate) fn winding(&self, regs: &Regiments, i: usize) -> bool {
         !self.list.is_empty() && self.get(regs, i).is_some_and(|r| r.pending.is_some())
     }
 
+    /// Whether slot `i`'s legs are asked to go (for a ranged hero, that it
+    /// does not shoot on its own).
     pub(crate) fn walking(&self, regs: &Regiments, i: usize, tick: u32) -> bool {
         !self.list.is_empty() && self.get(regs, i).is_some_and(|r| r.walking(tick))
     }
@@ -469,6 +490,25 @@ impl Steering {
         }
     }
 
+    /// Whether slot `i` has a blocking guard up (not a crouch) and live.
+    pub(crate) fn guarding(&self, regs: &Regiments, i: usize, tick: u32) -> bool {
+        !self.list.is_empty()
+            && self
+                .get(regs, i)
+                .is_some_and(|r| r.guard && !r.crouch && r.live(tick))
+    }
+
+    /// Whether a legacy break-out (an ordinary move order) of slot `i` is
+    /// barred: the hero has been steered and is still breaking out, or its
+    /// steered-break-out cooldown has not run down. Otherwise a move order
+    /// then a `Steer` would be a free reset of the cooldown.
+    pub(crate) fn bars_break_out(&self, regs: &Regiments, i: usize, tick: u32) -> bool {
+        !self.list.is_empty()
+            && self
+                .get(regs, i)
+                .is_some_and(|r| r.breakout_cooling(tick) > 0 || regs.breaking_out(i))
+    }
+
     /// Whether slot `i` crouches to shoot (a ranged hero's raised guard).
     pub(crate) fn crouching(&self, regs: &Regiments, i: usize, tick: u32) -> bool {
         !self.list.is_empty()
@@ -499,7 +539,13 @@ impl Steering {
     /// Once a tick, after the fights are found and before anyone moves:
     /// lapse what has lapsed, spend and regain stamina, and work out what
     /// each steered hero does this tick.
-    pub(crate) fn drive_all(&mut self, regs: &Regiments, tick: u32) {
+    pub(crate) fn drive_all(
+        &mut self,
+        regs: &mut Regiments,
+        units: &[UnitStats],
+        stances: &Stances,
+        tick: u32,
+    ) {
         for r in &mut self.list {
             let Some(i) = regs.resolve(r.regiment) else {
                 continue;
@@ -507,6 +553,17 @@ impl Steering {
             let live = r.live(tick);
             if !live {
                 r.guard = false;
+            }
+            // A steered break-out ends as soon as the steer walks the hero
+            // back within reach of a foe: it is no way to stay untouchable
+            // while fighting (the first tick after it begins is its own).
+            if live
+                && r.walking(tick)
+                && regs.breaking_out(i)
+                && regs.falling_back[i] < crate::combat::FALL_BACK_TICKS
+                && crate::combat::Combat::in_contact(regs, units, stances, i)
+            {
+                regs.end_break_out(i);
             }
             let breaking = regs.breaking_out(i);
             if r.was_breaking && !breaking {
@@ -519,8 +576,14 @@ impl Steering {
             }
             let engaged = regs.engaged[i].is_some();
             let legs = live && matches!(r.gait, Gait::Walk | Gait::Sprint);
-            let sprint =
-                legs && r.gait == Gait::Sprint && !r.exhausted && !r.guard && !engaged && !held;
+            // No sprint in melee contact, locked or merely within reach.
+            let sprint = legs
+                && r.gait == Gait::Sprint
+                && !r.exhausted
+                && !r.guard
+                && !engaged
+                && !held
+                && !crate::combat::Combat::in_contact(regs, units, stances, i);
             if sprint {
                 r.stamina = r.stamina.saturating_sub(SPRINT_DRAIN);
                 if r.stamina == 0 {
@@ -624,6 +687,9 @@ impl World {
         regs.about_left[i] = 0;
         regs.held[i] = 0;
         regs.clear[i] = 0;
+        regs.hold[i] = false;
+        regs.skirmish[i] = false;
+        regs.braced[i] = false;
     }
 
     /// [`crate::Command::Steer`].
@@ -726,6 +792,11 @@ impl World {
         let rec = self.steering.ensure(&self.regiments, i, tick);
         rec.guard = up;
         rec.crouch = up && ranged;
+        // A raised guard (not a ranged hero's crouch) calls off a melee
+        // blow still winding: guard up means no Strike (docs/46 6.3).
+        if up && !ranged {
+            rec.pending = None;
+        }
         // Only raising it counts as doing something: a guard let down is
         // not a reason to stay steered.
         if up {

@@ -36,6 +36,9 @@ const EYE_OF_HEIGHT: f32 = 0.9;
 /// The eye's height when the hero has no model to measure.
 const EYE_FALLBACK: f32 = 1.4;
 
+/// What is said when first person waits for a rejoining client to catch up.
+const REJOIN_NOTICE: &str = "Catching up with the match: first person comes back after.";
+
 /// The hint under the top edge, as short phrases that wrap into rows.
 const HINT: [&str; 9] = [
     "WASD: walk",
@@ -95,6 +98,72 @@ fn button_is_persons(
     grabbed && !(button == MouseButton::Left && armed)
 }
 
+/// How long after the window regains focus its first clicks are ignored.
+const REFOCUS_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// The click that brings the window back into focus is not the hero's: no
+/// blow, guard or taking command. After focus is gained, mouse presses (and
+/// their releases, and a release of a button held from outside) are ignored
+/// until every button has been seen released, or [`REFOCUS_GRACE`] has passed.
+#[derive(Default, Debug)]
+pub struct RefocusGuard {
+    since: Option<std::time::Instant>,
+    held: [bool; 3],
+}
+
+impl RefocusGuard {
+    /// The window gained focus at `now`.
+    pub fn gained(&mut self, now: std::time::Instant) {
+        self.since = Some(now);
+        self.held = [false; 3];
+    }
+
+    /// Whether this button event is the refocusing click's, to be ignored.
+    pub fn swallows(
+        &mut self,
+        now: std::time::Instant,
+        state: ElementState,
+        button: MouseButton,
+    ) -> bool {
+        let Some(since) = self.since else {
+            return false;
+        };
+        let slot = match button {
+            MouseButton::Left => 0,
+            MouseButton::Right => 1,
+            MouseButton::Middle => 2,
+            _ => return false,
+        };
+        if now.saturating_duration_since(since) >= REFOCUS_GRACE {
+            self.since = None;
+            return false;
+        }
+        match state {
+            ElementState::Pressed => self.held[slot] = true,
+            ElementState::Released => {
+                self.held[slot] = false;
+                if !self.held.iter().any(|&d| d) {
+                    self.since = None;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Whether first person's sends may go on a network match: not while it is
+/// held for a pause, replayed after a rejoin (`catching_up` or `rejoining`,
+/// when the host drops them) or standing for a dropped player (`waiting`).
+fn sends_allowed(held: bool, catching_up: bool, rejoining: bool, waiting: bool) -> bool {
+    !(held || catching_up || rejoining || waiting)
+}
+
+/// Whether 1 and 2 arm the hero's abilities: not with Ctrl (or Cmd) down,
+/// when they are the group-save keys.
+fn arms_ability(command_down: bool) -> bool {
+    !command_down
+}
+
 /// The walking key a physical key is, if it is one.
 fn walking_key(code: KeyCode) -> Option<Key> {
     Some(match code {
@@ -134,8 +203,8 @@ impl Running {
         }
         // A client that rejoined and is still replaying the match is behind
         // the world its hero lives in (and the host's cover mind has it).
-        if self.online.is_some() && self.menu.net().catching_up() {
-            return self.say("Catching up with the match: first person comes back after.".into());
+        if self.person_gated() {
+            return self.say(REJOIN_NOTICE.into());
         }
         if !self.menu.settings().take_command {
             return self.say("Turn on Take command (preview) in Settings first.".into());
@@ -169,6 +238,7 @@ impl Running {
             camera,
         });
         self.person_free = false;
+        self.person_buttons_reset();
         // Nothing held from before, and a prediction of this hero alone.
         self.steer_in.release_all();
         self.predict.reset();
@@ -181,10 +251,15 @@ impl Running {
     /// guide, another window, Tab's order bar). Run every frame.
     pub fn sync_look_grab(&mut self) {
         // The mode drops while this client replays the match it rejoined.
-        if self.in_person() && self.online.is_some() && self.menu.net().catching_up() {
+        if self.in_person() && self.person_gated() {
             self.leave_ride();
+            self.say(REJOIN_NOTICE.into());
         }
+        // Nothing is steered while the match stands still (a pause, a wait
+        // for a dropped player): the mouse is let go and with it every key
+        // and blow, so none fires on resume.
         let want = self.in_person()
+            && !self.person_blocked()
             && !self.person_free
             && self.input.focused
             && !self.menu_open
@@ -317,7 +392,7 @@ impl Running {
             | KeyCode::SuperRight => false,
             // The hero's two abilities, aimed with the crosshair.
             // (with Ctrl they stay the group-save keys)
-            KeyCode::Digit1 | KeyCode::Digit2 if self.input.ctrl_cmd => false,
+            KeyCode::Digit1 | KeyCode::Digit2 if !arms_ability(self.input.command) => false,
             KeyCode::Digit1 | KeyCode::Digit2 => {
                 if fresh && let Some(h) = self.embodied() {
                     self.hero_press(h, u8::from(code == KeyCode::Digit2));
@@ -349,6 +424,11 @@ impl Running {
             _ => 2,
         };
         self.person_down[slot] = down;
+        if slot == 2 {
+            // A middle press or release taken here is no camera pan's: a pan
+            // begun before first person must not stay stuck to the cursor.
+            self.input.middle_down = None;
+        }
         match button {
             MouseButton::Left => self.steer_in.button(Button::Strike, down, at),
             MouseButton::Right => {
@@ -360,6 +440,35 @@ impl Running {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// No button is down as far as first person knows (focus was lost, the
+    /// menu or guide ate a release, the ride ended or the match restarted),
+    /// and no middle-button pan is under way.
+    pub(crate) fn person_buttons_reset(&mut self) {
+        self.person_down = [false; 3];
+        self.input.middle_down = None;
+    }
+
+    /// A mouse release that the guide or the menu swallowed: first person's
+    /// own record of that button is over.
+    pub(crate) fn person_release_eaten(&mut self, event: &winit::event::WindowEvent) {
+        if let winit::event::WindowEvent::MouseInput {
+            state: ElementState::Released,
+            button,
+            ..
+        } = event
+        {
+            match button {
+                MouseButton::Left => self.person_down[0] = false,
+                MouseButton::Right => self.person_down[1] = false,
+                MouseButton::Middle => {
+                    self.person_down[2] = false;
+                    self.input.middle_down = None;
+                }
+                _ => {}
+            }
         }
     }
 
@@ -449,16 +558,39 @@ impl Running {
         (self.world.tick_count() as f32 + into_tick) * TICK.as_secs_f32()
     }
 
+    /// Whether this client may not take command yet: it is replaying the
+    /// match it rejoined, and the host drops its steers until it has caught
+    /// up (docs/46 section 8).
+    fn person_gated(&mut self) -> bool {
+        if self.online.is_none() {
+            return false;
+        }
+        let net = self.menu.net();
+        net.catching_up() || net.rejoin_progress().is_some()
+    }
+
     /// Whether `tick`'s sends may go: not while the match is held for a
-    /// pause or a catching-up player (docs/46, 5.6).
+    /// pause, a catching-up player or a dropped player the host waits for
+    /// (docs/46, 5.6), so no `Steer` piles up behind the stand-still.
     pub fn person_may_send(&mut self) -> bool {
         match self.online {
             Some(_) => {
                 let net = self.menu.net();
-                net.hold().is_none() && !net.catching_up()
+                sends_allowed(
+                    net.hold().is_some(),
+                    net.catching_up(),
+                    net.rejoin_progress().is_some(),
+                    net.paused_for_player(),
+                )
             }
             None => true,
         }
+    }
+
+    /// Whether the match stands still for the person (paused, or held for
+    /// a pause or a missing player).
+    fn person_blocked(&mut self) -> bool {
+        self.paused || !self.person_may_send()
     }
 
     /// Where the first-person eye stands this frame: the drawn hero with
@@ -587,6 +719,49 @@ mod tests {
         assert!(rows.len() >= 2, "it does wrap here");
         // And at the standard scale it still sits in a line or two.
         assert!(hint_rows(hint_chars(1280, pad)).len() <= 2);
+    }
+
+    #[test]
+    fn sends_wait_for_every_kind_of_stand_still() {
+        assert!(sends_allowed(false, false, false, false));
+        assert!(!sends_allowed(true, false, false, false), "a pause");
+        assert!(!sends_allowed(false, true, false, false), "behind");
+        assert!(!sends_allowed(false, false, true, false), "rejoining");
+        assert!(
+            !sends_allowed(false, false, false, true),
+            "waiting for a dropped player"
+        );
+    }
+
+    #[test]
+    fn ctrl_or_cmd_with_1_and_2_is_the_group_save_not_an_ability() {
+        assert!(arms_ability(false));
+        assert!(!arms_ability(true));
+    }
+
+    #[test]
+    fn the_click_that_refocuses_is_ignored_with_its_release() {
+        use ElementState::{Pressed, Released};
+        use MouseButton::{Left, Right};
+        use std::time::Instant;
+        let t0 = Instant::now();
+        let ms = |n| t0 + std::time::Duration::from_millis(n);
+        let mut g = RefocusGuard::default();
+        // Not armed: nothing is ignored.
+        assert!(!g.swallows(ms(0), Pressed, Left));
+        g.gained(ms(0));
+        assert!(g.swallows(ms(10), Pressed, Left));
+        assert!(g.swallows(ms(60), Released, Left));
+        // All buttons seen released: later clicks are the hero's.
+        assert!(!g.swallows(ms(80), Pressed, Left));
+        // A button held from outside is ignored, then the grace ends it.
+        g.gained(ms(1000));
+        assert!(g.swallows(ms(1010), Pressed, Right));
+        assert!(!g.swallows(ms(1000 + 200), Released, Right));
+        assert!(!g.swallows(ms(1210), Pressed, Left));
+        // Other buttons are nobody's.
+        g.gained(ms(2000));
+        assert!(!g.swallows(ms(2001), Pressed, MouseButton::Back));
     }
 
     #[test]

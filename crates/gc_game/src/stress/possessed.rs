@@ -1,5 +1,5 @@
 //! The balance gate of first person (docs/46-first-person-hero.md, 6.8):
-//! every melee hero of the roster, alone on open ground, is ringed by the
+//! every hero of the roster (melee and ranged), alone on open ground, is ringed by the
 //! same three regiments (two Chitin Guard and a Mantid Reapers, as in the
 //! `heroes` scenario: Mario's mark is that three regiments kill a hero in
 //! about 30 s) and fights under five scripts, over many seeds:
@@ -16,15 +16,24 @@
 //! - **poor**: walks into the middle of the three, swings along its walk,
 //!   never guards;
 //! - **exploit-walk** and **exploit-dodge**: strike, disengage (walking
-//!   away, or a Dodge back), close again and strike (must neither be
-//!   unkillable nor free: it still takes damage, outlasts perfect play by at
-//!   most 3 times, and does no more than 3 times perfect play's damage for
-//!   each hit point it loses).
+//!   away, or a Dodge back), close again and strike.
+//!
+//! The two ranged heroes (the Onmyoji and the Refractor) play the same
+//! names with ranged scripts: perfect stands crouched and shoots heavy
+//! shots at the nearest regiment (walking out at 15%); `kite` walks away
+//! from the foes while shooting; `exploit-walk` is the same at a sprint;
+//! `exploit-dodge` stands and shoots and Dodges away when a foe closes to
+//! 4 tiles; poor walks into the middle and shoots.
 //!
 //! Hard failures: possessed-idle within 10% of autopilot, and the exploit
-//! sanity bounds. Two checks are **report-only** lines marked `NEEDS MARIO`,
-//! because a miss is a balance call, not a bug (Mario's rule: no stat
-//! changes without his OK): poor play lasting at least 75% as long as
+//! bounds that mean "must not make a hero unkillable or damage-for-free", for
+//! each exploit script (and the kite) against perfect play: it must fall in
+//! some seed whenever autopilot usually falls (`fell` above 0 when
+//! autopilot's is 50% or more), it must lose at least a quarter of perfect
+//! play's hit points for each hit point of damage it deals, and its damage a
+//! second must be at most twice perfect play's. Two checks are
+//! **report-only** lines marked `NEEDS MARIO`, because a miss is a balance
+//! call, not a bug (Mario's rule: no stat changes without his OK): poor play lasting at least 75% as long as
 //! autopilot, and perfect play being no worse than autopilot.
 //!
 //! Per fight it measures the foes' hit points lost and men killed, the
@@ -73,17 +82,37 @@ enum Script {
     Exploit,
     /// Strike, Dodge back, close, strike.
     DodgeExploit,
+    /// A ranged hero's walk-and-shoot retreat.
+    Kite,
 }
 
-const SCRIPTS: [(Script, &str); 7] = [
-    (Script::Autopilot, "autopilot"),
-    (Script::Idle, "possessed-idle"),
-    (Script::Perfect, "perfect"),
-    (Script::Stand, "perfect-no-retreat"),
-    (Script::Poor, "poor"),
-    (Script::Exploit, "exploit-walk"),
-    (Script::DodgeExploit, "exploit-dodge"),
-];
+/// The scripts a hero plays: a ranged hero's perfect play never differs
+/// from its no-retreat play by more than the retreat, so it plays the kite
+/// instead of `perfect-no-retreat`.
+fn scripts_for(ranged: bool) -> Vec<(Script, &'static str)> {
+    let mut v = vec![
+        (Script::Autopilot, "autopilot"),
+        (Script::Idle, "possessed-idle"),
+        (Script::Perfect, "perfect"),
+    ];
+    v.push(if ranged {
+        (Script::Kite, "kite")
+    } else {
+        (Script::Stand, "perfect-no-retreat")
+    });
+    v.extend([
+        (Script::Poor, "poor"),
+        (Script::Exploit, "exploit-walk"),
+        (Script::DodgeExploit, "exploit-dodge"),
+    ]);
+    v
+}
+
+/// A ranged hero's kite starts walking when a foe is this close (tiles).
+const KITE_NEAR: i32 = 10;
+/// ... and its exploit variants.
+const SPRINT_KITE_NEAR: i32 = 12;
+const DODGE_NEAR: i32 = 4;
 
 /// Perfect play walks out of the fight at this share of its hit points.
 const RETREAT_PERCENT: u32 = 15;
@@ -93,6 +122,8 @@ const RETREAT_PERCENT: u32 = 15;
 struct Fight {
     /// Ticks the hero lasted (the cap if it did not fall).
     lasted: u32,
+    /// Ticks the fight ran (shorter than `lasted` when the foes broke).
+    ticks: u32,
     fell: bool,
     /// The foes' hit points lost, and soldiers killed.
     foe_hp: u32,
@@ -106,6 +137,7 @@ struct Fight {
 #[derive(Clone, Copy, Default)]
 struct Median {
     lasted: u32,
+    ticks: u32,
     fell_percent: u32,
     foe_hp: u32,
     killed: u32,
@@ -126,6 +158,7 @@ fn medians(fights: &[Fight]) -> Median {
     let of = |f: fn(&Fight) -> u32| median(fights.iter().map(f).collect());
     Median {
         lasted: of(|f| f.lasted),
+        ticks: of(|f| f.ticks),
         fell_percent: fights.iter().filter(|f| f.fell).count() as u32 * 100
             / fights.len().max(1) as u32,
         foe_hp: of(|f| f.foe_hp),
@@ -142,12 +175,19 @@ fn run(real: &Real, report: &mut Report) {
         .filter(|&n| n > 0)
         .unwrap_or(DEFAULT_SEEDS);
     let (guard, reapers) = (real.unit("Chitin Guard"), real.unit("Mantid Reapers"));
-    let heroes: Vec<(u16, String, gc_data::Faction)> = (real.data.conquest_units.iter())
+    let heroes: Vec<(u16, String, gc_data::Faction, bool)> = (real.data.conquest_units.iter())
         .enumerate()
-        .filter(|(i, u)| u.hero() && real.units[*i].range.raw() == 0)
-        .map(|(i, u)| (i as u16, u.name().to_string(), u.faction()))
+        .filter(|(_, u)| u.hero())
+        .map(|(i, u)| {
+            let ranged = real.units[i].range.raw() > 0;
+            (i as u16, u.name().to_string(), u.faction(), ranged)
+        })
         .collect();
-    report.check("the roster has melee heroes", !heroes.is_empty());
+    report.check("the roster has melee heroes", heroes.iter().any(|h| !h.3));
+    report.check(
+        "the roster has two ranged heroes",
+        heroes.iter().filter(|h| h.3).count() == 2,
+    );
     report.metric("seeds per hero and script", seeds);
 
     let mut md = String::new();
@@ -159,10 +199,10 @@ fn run(real: &Real, report: &mut Report) {
          reported, never capped.\n",
         CAP / SECOND
     );
-    for (unit, name, faction) in &heroes {
-        let results: Vec<(Script, &str, Median)> = SCRIPTS
-            .iter()
-            .map(|&(script, label)| {
+    for (unit, name, faction, ranged) in &heroes {
+        let results: Vec<(Script, &str, Median)> = scripts_for(*ranged)
+            .into_iter()
+            .map(|(script, label)| {
                 let fights: Vec<Fight> = (0..seeds)
                     .map(|s| {
                         fight(
@@ -172,6 +212,7 @@ fn run(real: &Real, report: &mut Report) {
                             *faction,
                             [guard, reapers],
                             script,
+                            *ranged,
                             9000 + s,
                         )
                     })
@@ -244,45 +285,27 @@ fn run(real: &Real, report: &mut Report) {
             ),
             perfect.foe_hp >= auto.foe_hp || perfect.lasted > auto.lasted,
         );
-        let stand = m(Script::Stand);
-        needs_mario(
-            format!(
-                "{name}: perfect play that never retreats does at least autopilot's damage, or outlasts it \
-                 ({}/{} hp, {}/{} ticks)",
-                stand.foe_hp, auto.foe_hp, stand.lasted, auto.lasted
-            ),
-            stand.foe_hp >= auto.foe_hp || stand.lasted > auto.lasted,
-        );
+        if !*ranged {
+            let stand = m(Script::Stand);
+            needs_mario(
+                format!(
+                    "{name}: perfect play that never retreats does at least autopilot's damage, or outlasts it \
+                     ({}/{} hp, {}/{} ticks)",
+                    stand.foe_hp, auto.foe_hp, stand.lasted, auto.lasted
+                ),
+                stand.foe_hp >= auto.foe_hp || stand.lasted > auto.lasted,
+            );
+        }
         md.push('\n');
-        for (script, kind) in [(Script::Exploit, "walk"), (Script::DodgeExploit, "dodge")] {
+        let mut exploits = vec![(Script::Exploit, "walk"), (Script::DodgeExploit, "dodge")];
+        if *ranged {
+            exploits.push((Script::Kite, "kite"));
+        }
+        for (script, kind) in exploits {
             let exploit = m(script);
-            report.check(
-                format!(
-                    "{name}: the {kind} exploit does not outlast perfect play by more than 3 \
-                     times ({} vs {} ticks)",
-                    exploit.lasted, perfect.lasted
-                ),
-                exploit.lasted <= 3 * perfect.lasted,
-            );
-            report.check(
-                format!(
-                    "{name}: the {kind} exploit still takes damage (median {}% of the hero's \
-                     hit points)",
-                    exploit.hero_hp_percent
-                ),
-                exploit.hero_hp > 0,
-            );
-            // Damage dealt for each hit point lost, per mille to stay in integers.
-            let per_hp = |r: &Median| u64::from(r.foe_hp) * 1000 / u64::from(r.hero_hp.max(1));
-            report.check(
-                format!(
-                    "{name}: the {kind} exploit deals at most 3 times perfect play's damage per \
-                     hit point lost ({} vs {} per mille)",
-                    per_hp(&exploit),
-                    per_hp(&perfect)
-                ),
-                per_hp(&exploit) <= 3 * per_hp(&perfect),
-            );
+            for (what, ok) in exploit_bounds(auto, perfect, exploit) {
+                report.check(format!("{name}: the {kind} exploit {what}"), ok);
+            }
         }
     }
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/stress");
@@ -320,6 +343,7 @@ fn table_of(name: &str, results: &[(Script, &str, Median)], auto: Median) -> Str
 
 /// One fight: `unit` (a hero of `faction`) at level 1 in the middle of the
 /// map, ringed by `foes`, played by `script`, in the match seeded `seed`.
+#[allow(clippy::too_many_arguments)]
 fn fight(
     real: &Real,
     report: &mut Report,
@@ -327,6 +351,7 @@ fn fight(
     faction: gc_data::Faction,
     [guard, reapers]: [u16; 2],
     script: Script,
+    ranged: bool,
     seed: u64,
 ) -> Fight {
     let factions = [Some(faction), Some(gc_data::Faction::Brood)];
@@ -387,9 +412,10 @@ fn fight(
                     }),
             );
         }
-        let cmds = play(script, &world, hero, &ring, t, &mut walking_out);
+        let cmds = play(script, ranged, &world, hero, &ring, t, &mut walking_out);
         orders.extend(cmds.into_iter().map(|c| order(0, c)));
         report.tick(&mut world, &orders);
+        out.ticks = t + 1;
         if world.regiments.get(hero).is_none() {
             out.lasted = t + 1;
             out.fell = true;
@@ -454,6 +480,7 @@ fn steer(regiment: RegimentHandle, heading: Angle, face: Angle, gait: Gait) -> C
 /// What the script does this tick.
 fn play(
     script: Script,
+    ranged: bool,
     world: &World,
     hero: RegimentHandle,
     ring: &[RegimentHandle],
@@ -474,8 +501,23 @@ fn play(
     let rec = world.steering_of(hero).copied();
     let now = world.tick_count();
     let mut cmds = Vec::new();
-    let ready = rec.is_some_and(|r| r.pending.is_none() && now >= r.ready_at && me.engaged);
+    // A ranged hero shoots without contact (the sim refuses a shot still
+    // reloading, which costs nothing).
+    let ready =
+        rec.is_some_and(|r| r.pending.is_none() && now >= r.ready_at && (me.engaged || ranged));
     let guarded = rec.is_some_and(|r| r.guard);
+    if ranged && !matches!(script, Script::Idle | Script::Poor) {
+        return play_ranged(
+            script,
+            world,
+            hero,
+            me.position,
+            (at, middle),
+            walking_out,
+            (ready, guarded),
+            rec,
+        );
+    }
     match script {
         Script::Autopilot => {}
         Script::Idle => {
@@ -570,6 +612,7 @@ fn play(
                 });
             }
         }
+        Script::Kite => {}
         Script::Exploit => {
             // Strike, walk away for a while, turn round, strike again.
             let phase = t % 48;
@@ -609,4 +652,197 @@ fn play(
         }
     }
     cmds
+}
+
+/// A ranged hero's scripts (idle and poor are the melee ones, with the shot
+/// allowed out of contact).
+#[allow(clippy::too_many_arguments)]
+fn play_ranged(
+    script: Script,
+    world: &World,
+    hero: RegimentHandle,
+    me: FxVec2,
+    (at, middle): (FxVec2, FxVec2),
+    walking_out: &mut bool,
+    (ready, guarded): (bool, bool),
+    rec: Option<gc_sim::steering::Record>,
+) -> Vec<Command> {
+    let mut cmds = Vec::new();
+    let toward = Angle::of_vec(at - me);
+    let dist = (at - me).length();
+    let now = world.tick_count();
+    let shoot = |power| Command::Strike {
+        regiment: hero,
+        aim: toward,
+        power,
+    };
+    // Away from the middle of the foes, bent along the map's edge so the
+    // retreat does not stop at the wall (the map is 128 tiles).
+    let mut away = Angle::of_vec(me - middle);
+    let limit = Fx::from_int(TILES as i32 / 2 - 24);
+    let c = Fx::from_int(TILES as i32 / 2);
+    let (dx, dy) = (me.x - c, me.y - c);
+    if dx.abs() > limit || dy.abs() > limit {
+        away = away.wrapping_add(Angle::QUARTER);
+    }
+    let near = |n: i32| dist < Fx::from_int(n);
+    match script {
+        Script::Perfect | Script::Stand => {
+            let (left, full) = world.health_of(hero).unwrap_or((1, 1));
+            if left * 100 <= full * RETREAT_PERCENT {
+                *walking_out = true;
+            }
+            if *walking_out {
+                cmds.push(steer(hero, away, toward, Gait::Walk));
+            } else {
+                // Crouched (a steadying guard) and a heavy, truer shot
+                // whenever it is loaded.
+                if !guarded && rec.is_some_and(|r| r.pending.is_none()) {
+                    cmds.push(Command::Guard {
+                        regiment: hero,
+                        up: true,
+                    });
+                }
+                cmds.push(steer(hero, toward, toward, Gait::Stop));
+                if ready {
+                    cmds.push(shoot(Power::Heavy));
+                }
+            }
+        }
+        Script::Kite | Script::Exploit => {
+            let (limit, gait) = if script == Script::Kite {
+                (KITE_NEAR, Gait::Walk)
+            } else {
+                (SPRINT_KITE_NEAR, Gait::Sprint)
+            };
+            if guarded {
+                cmds.push(Command::Guard {
+                    regiment: hero,
+                    up: false,
+                });
+            }
+            if near(limit) {
+                cmds.push(steer(hero, away, toward, gait));
+            } else {
+                cmds.push(steer(hero, toward, toward, Gait::Stop));
+            }
+            if ready {
+                cmds.push(shoot(Power::Light));
+            }
+        }
+        _ => {
+            // Exploit-dodge: stand and shoot, Dodge out when one closes.
+            let can_dodge = rec.is_some_and(|r| {
+                r.dodge_cooling(now) == 0 && r.stamina() >= 40 && !r.winded() && !r.held(now)
+            });
+            if guarded {
+                cmds.push(Command::Guard {
+                    regiment: hero,
+                    up: false,
+                });
+            }
+            if near(DODGE_NEAR) && can_dodge {
+                cmds.push(steer(hero, away, toward, Gait::Dodge));
+            } else {
+                cmds.push(steer(hero, toward, toward, Gait::Stop));
+            }
+            if ready {
+                cmds.push(shoot(Power::Light));
+            }
+        }
+    }
+    cmds
+}
+
+/// The exploit sanity bounds, as (what, holds): the exploit must neither
+/// make a hero unkillable nor damage for free, measured against perfect play.
+fn exploit_bounds(auto: Median, perfect: Median, exploit: Median) -> Vec<(String, bool)> {
+    // Damage dealt a second, in hundredths of a hit point.
+    let dps =
+        |r: &Median| u64::from(r.foe_hp) * 100 * u64::from(SECOND) / u64::from(r.ticks.max(1));
+    // Hit points lost for each hit point dealt, per mille.
+    let cost = |r: &Median| u64::from(r.hero_hp) * 1000 / u64::from(r.foe_hp.max(1));
+    let mut v = Vec::new();
+    // Only a hero that usually falls on autopilot: one seed in sixteen
+    // is noise, not a hero that falls.
+    if auto.fell_percent >= 50 {
+        v.push((
+            format!(
+                "still falls in some seed, as autopilot usually does ({}% vs {}%)",
+                exploit.fell_percent, auto.fell_percent
+            ),
+            exploit.fell_percent > 0,
+        ));
+    }
+    v.push((
+        format!(
+            "loses at least a quarter of perfect play's hit points for each hit point it deals \
+             ({} vs {} per mille)",
+            cost(&exploit),
+            cost(&perfect)
+        ),
+        u128::from(exploit.hero_hp) * u128::from(perfect.foe_hp.max(1)) * 4
+            >= u128::from(perfect.hero_hp) * u128::from(exploit.foe_hp.max(1)),
+    ));
+    v.push((
+        format!(
+            "deals at most twice perfect play's damage a second ({} vs {} hp/s x100)",
+            dps(&exploit),
+            dps(&perfect)
+        ),
+        u128::from(exploit.foe_hp) * u128::from(perfect.ticks.max(1))
+            <= 2 * u128::from(perfect.foe_hp) * u128::from(exploit.ticks.max(1)),
+    ));
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(ticks: u32, fell: u32, foe_hp: u32, hero_hp: u32) -> Median {
+        Median {
+            lasted: if fell > 0 { ticks } else { CAP },
+            ticks,
+            fell_percent: fell,
+            foe_hp,
+            hero_hp,
+            ..Median::default()
+        }
+    }
+
+    fn fails(auto: Median, perfect: Median, exploit: Median) -> usize {
+        exploit_bounds(auto, perfect, exploit)
+            .iter()
+            .filter(|b| !b.1)
+            .count()
+    }
+
+    #[test]
+    fn the_exploit_bounds_catch_an_unkillable_hero() {
+        let auto = m(1000, 100, 500, 800);
+        let perfect = m(CAP, 0, 900, 700);
+        // The old bounds passed this: it never falls (so "lasted <= 3 x
+        // perfect" held at the cap) and took 1 hit point.
+        assert!(fails(auto, perfect, m(CAP, 0, 900, 1)) >= 2);
+        // A hero that falls like the others, at a fair price, passes.
+        assert_eq!(fails(auto, perfect, m(1500, 50, 600, 700)), 0);
+    }
+
+    #[test]
+    fn the_exploit_bounds_catch_free_and_fast_damage() {
+        let auto = m(1000, 100, 500, 800);
+        let perfect = m(CAP, 0, 900, 700);
+        // Cheap damage: 1 hit point lost for 900 dealt.
+        assert_eq!(fails(auto, perfect, m(1500, 20, 900, 5)), 1);
+        // Triple perfect's damage a second at the same price in hit points.
+        let fast = m(CAP / 3, 20, 900, 700);
+        assert_eq!(fails(auto, perfect, fast), 1);
+        // No hero that autopilot spares need fall.
+        let spared = m(CAP, 0, 500, 100);
+        assert_eq!(fails(spared, perfect, m(CAP, 0, 900, 700)), 0);
+        // ... and one seed in sixteen falling on autopilot is noise.
+        let noisy = m(CAP, 6, 500, 100);
+        assert_eq!(fails(noisy, perfect, m(CAP, 0, 900, 700)), 0);
+    }
 }

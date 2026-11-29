@@ -105,6 +105,10 @@ struct Lag {
     /// missed (a turn due and none come) and frames where it played two
     /// turns at once: its world hitched or jumped.
     hitches: u32,
+    /// Coalesced-away steers that played anyway, and how many were sent in
+    /// such pairs.
+    leaked: u32,
+    paired: usize,
 }
 
 struct Machine {
@@ -121,6 +125,11 @@ struct Machine {
     /// of each one that played.
     steers: Vec<(u32, Duration)>,
     steer_lags: Vec<u64>,
+    /// Numbers of steers sent in a pair with a newer one, in one frame:
+    /// the host must coalesce them, so none may ever play.
+    doomed: Vec<u32>,
+    /// Doomed steers that played anyway.
+    leaked: u32,
     next_steer: Duration,
     steer_count: u32,
     last_turn: Option<Duration>,
@@ -138,6 +147,8 @@ impl Machine {
             lags: Vec::new(),
             steers: Vec::new(),
             steer_lags: Vec::new(),
+            doomed: Vec::new(),
+            leaked: 0,
             next_steer: Duration::ZERO,
             steer_count: 0,
             last_turn: None,
@@ -156,21 +167,30 @@ impl Machine {
         let mut orders = orders;
         if measuring && now >= self.next_steer {
             self.next_steer = now + STEER_EVERY;
-            self.steer_count += 1;
-            self.steers.push((self.steer_count, now));
-            orders.push(PlayerCommand {
-                player: self.player,
-                command: Command::Steer {
-                    regiment: RegimentHandle {
-                        index: self.steer_count,
-                        generation: 0,
+            // Every fourth one comes as a pair in one frame, the older of
+            // which the host must coalesce away. All steer the same hero,
+            // the counter riding in `face`.
+            let pair = self.steer_count % 4 == 3;
+            for k in 0..if pair { 2 } else { 1 } {
+                self.steer_count += 1;
+                if pair && k == 0 {
+                    self.doomed.push(self.steer_count);
+                }
+                self.steers.push((self.steer_count, now));
+                orders.push(PlayerCommand {
+                    player: self.player,
+                    command: Command::Steer {
+                        regiment: RegimentHandle {
+                            index: 1,
+                            generation: 0,
+                        },
+                        move_heading: gc_fixed::Angle(0),
+                        face: gc_fixed::Angle(self.steer_count as u16),
+                        gait: Gait::Walk,
+                        seq: self.steer_count as u8,
                     },
-                    move_heading: gc_fixed::Angle(0),
-                    face: gc_fixed::Angle(0),
-                    gait: Gait::Walk,
-                    seq: self.steer_count as u8,
-                },
-            });
+                });
+            }
         }
         self.lan.submit(orders);
         while let Some(turn) = self.lan.next_turn(now_net) {
@@ -188,14 +208,16 @@ impl Machine {
             self.last_turn = Some(now);
             // The newest of our own steers this turn played: it and every
             // one before it are acknowledged (a coalesced steer never plays).
-            let played = turn
+            let counters: Vec<u32> = turn
                 .iter()
                 .filter(|c| c.player == self.player)
                 .filter_map(|c| match c.command {
-                    Command::Steer { regiment, .. } => Some(regiment.index),
+                    Command::Steer { face, .. } => Some(u32::from(face.0)),
                     _ => None,
                 })
-                .max();
+                .collect();
+            self.leaked += counters.iter().filter(|n| self.doomed.contains(n)).count() as u32;
+            let played = counters.iter().copied().max();
             if let Some(newest) = played {
                 if let Some(&(_, at)) = self.steers.iter().find(|&&(n, _)| n == newest) {
                     self.steer_lags.push((now - at).as_millis() as u64);
@@ -278,6 +300,8 @@ fn measure(network: Route, seconds: u64) -> Lag {
         host_steer: host.steer_lags,
         joiner_steer: joiner.steer_lags,
         hitches: joiner.hitches,
+        leaked: host.leaked + joiner.leaked,
+        paired: host.doomed.len() + joiner.doomed.len(),
     }
 }
 
@@ -367,6 +391,8 @@ fn orders_come_through_quickly_over_tailscale() {
             "{name}: joiner steers {:?}",
             lag.joiner_steer
         );
+        assert!(lag.paired > 20, "{name}: only {} pairs sent", lag.paired);
+        assert_eq!(lag.leaked, 0, "{name}: coalesced steers played");
         for steers in [&lag.host_steer, &lag.joiner_steer] {
             // 60 s at 5 a second is 300, less the 5 s before measuring.
             assert!(

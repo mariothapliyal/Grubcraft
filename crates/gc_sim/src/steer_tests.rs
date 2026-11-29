@@ -1585,3 +1585,306 @@ fn a_ranged_hero_aimed_volley_carries_a_split_beam_charge() {
     assert_eq!(up, 2, "the charge was not spent");
     assert_eq!(dmg * 2, plain * 3, "{dmg} vs {plain}");
 }
+
+fn guard_cmd(h: RegimentHandle, up: bool) -> Command {
+    Command::Guard { regiment: h, up }
+}
+
+fn move_to(h: RegimentHandle, x: i32, y: i32) -> Command {
+    Command::MoveTo {
+        regiment: h,
+        target: FxVec2::from_ints(x, y),
+        facing: None,
+        files: 0,
+        pace: gc_fixed::Fx::ZERO,
+        brigade: 0,
+    }
+}
+
+#[test]
+fn a_guard_raised_in_the_wind_up_calls_the_blow_off() {
+    // Guard down, Strike, Guard up in one tick: no blow, and none lands
+    // while the guard stays up.
+    let (mut w, hero, foe) = duel(11);
+    let i = slot(&w, hero);
+    let before = hp_of(&w, foe);
+    assert!(tick(&mut w, 0, stand(hero, NORTH)));
+    w.tick(&[
+        PlayerCommand {
+            player: 0,
+            command: guard_cmd(hero, false),
+        },
+        PlayerCommand {
+            player: 0,
+            command: strike(hero, NORTH, Power::Light),
+        },
+        PlayerCommand {
+            player: 0,
+            command: guard_cmd(hero, true),
+        },
+    ]);
+    assert!(
+        w.steering_of(hero).unwrap().pending.is_none(),
+        "the blow is still winding under a raised guard"
+    );
+    let mut hurt = 0;
+    for t in 0..120u32 {
+        let keep = (t % 10 == 0).then_some(PlayerCommand {
+            player: 0,
+            command: guard_cmd(hero, true),
+        });
+        w.tick(keep.as_slice());
+        let r = w.steering_of(hero).unwrap();
+        assert_eq!(r.last_hit, 0, "a blow connected under a raised guard");
+        assert!(r.pending.is_none());
+        hurt = before - hp_of(&w, foe);
+    }
+    let _ = (i, hurt);
+}
+
+#[test]
+fn a_blow_due_under_a_raised_guard_whiffs() {
+    let (mut w, hero, _) = duel(12);
+    assert!(tick(&mut w, 0, stand(hero, NORTH)));
+    assert!(tick(&mut w, 0, strike(hero, NORTH, Power::Light)));
+    // Force the guard up with the blow still wound up (as an old record
+    // or another route might leave it): the blow must not land.
+    let i = slot(&w, hero);
+    let r = w.steering.get_mut_for_test(&w.regiments, i);
+    r.guard = true;
+    for _ in 0..8 {
+        w.tick(&[]);
+    }
+    let r = w.steering_of(hero).unwrap();
+    assert_eq!(r.last_hit, 0);
+    assert!(r.pending.is_none(), "the blow stayed pending");
+}
+
+#[test]
+fn a_steered_break_out_ends_when_the_steer_walks_back_into_reach() {
+    let (mut w, hero, foe) = duel(13);
+    let i = slot(&w, hero);
+    let away = steer(hero, SOUTH, NORTH, Gait::Walk, 1);
+    let mut t = 0;
+    while !w.regiments.breaking_out(i) {
+        let c = (t % 10 == 0).then_some(PlayerCommand {
+            player: 0,
+            command: away,
+        });
+        w.tick(c.as_slice());
+        t += 1;
+        assert!(t < 200, "never broke out");
+    }
+    // Turn and walk straight back at the foe.
+    let back = steer(hero, NORTH, NORTH, Gait::Walk, 2);
+    let (mut immune_in_contact, mut touched) = (0, false);
+    let before = hp_of(&w, hero);
+    for t in 0..200u32 {
+        let c = (t % 10 == 0).then_some(PlayerCommand {
+            player: 0,
+            command: back,
+        });
+        w.tick(c.as_slice());
+        let contact = Combat::in_contact(&w.regiments, &w.units, &w.stances, i);
+        touched |= contact;
+        if contact && w.regiments.breaking_out(i) {
+            immune_in_contact += 1;
+        }
+    }
+    assert!(touched, "never walked back to the foe");
+    assert!(
+        immune_in_contact <= 1,
+        "{immune_in_contact} ticks in contact while breaking out"
+    );
+    assert!(hp_of(&w, hero) < before, "walked into the foe untouched");
+    let _ = foe;
+}
+
+#[test]
+fn a_move_order_cannot_reset_the_break_out_cooldown() {
+    // A hero that was steered pays the cooldown on an ordinary move order
+    // as well: strike, MoveTo, Steer, strike is not free.
+    let cut = |cooling: bool| {
+        let (mut w, hero, _) = duel(14);
+        let i = slot(&w, hero);
+        assert!(tick(&mut w, 0, stand(hero, NORTH)));
+        if cooling {
+            let now = w.tick_count();
+            w.steering.start_breakout_cooldown(&w.regiments, i, now);
+        }
+        assert!(tick(&mut w, 0, move_to(hero, 60, 90)));
+        w.tick(&[]);
+        let broke = w.regiments.breaking_out(i);
+        (broke, w.regiments.engaged[i].is_some())
+    };
+    let (free, _) = cut(false);
+    assert!(free, "a move order stopped cutting a hero out of a fight");
+    let (barred, locked) = cut(true);
+    assert!(!barred, "MoveTo ignored the break-out cooldown");
+    assert!(locked, "the hero left its lock for nothing");
+}
+
+#[test]
+fn a_move_order_does_not_refresh_a_break_out_under_way() {
+    let (mut w, hero, _) = duel(15);
+    let i = slot(&w, hero);
+    let away = steer(hero, SOUTH, NORTH, Gait::Walk, 1);
+    let mut t = 0;
+    while !w.regiments.breaking_out(i) {
+        let c = (t % 10 == 0).then_some(PlayerCommand {
+            player: 0,
+            command: away,
+        });
+        w.tick(c.as_slice());
+        t += 1;
+        assert!(t < 200, "never broke out");
+    }
+    for _ in 0..20 {
+        w.tick(&[]);
+    }
+    let left = w.regiments.falling_back[i];
+    assert!(left > 0 && w.regiments.breaking_out(i));
+    assert!(tick(&mut w, 0, move_to(hero, 60, 90)));
+    assert!(
+        w.regiments.falling_back[i] < left,
+        "a move order gave a fresh immunity ({} after {left})",
+        w.regiments.falling_back[i]
+    );
+}
+
+#[test]
+fn a_steered_hero_is_not_at_ease_for_crowding() {
+    // A line parked on top of an idle hero makes room by shoving it aside
+    // (or moving itself); with a live steer the hero is left where the
+    // player has it and the line is the one that gives way.
+    let moved = |steered: bool| {
+        let mut w = battle(16);
+        let line = spawn(&mut w, 0, LINE, 60, 60);
+        let hero = hero_at(&mut w, 0, HERO, 60, 60);
+        let (from, line_from) = (pos(&w, hero), w.regiments.position[slot(&w, line)]);
+        for t in 0..200u32 {
+            let c = (steered && t % 10 == 0).then_some(PlayerCommand {
+                player: 0,
+                command: stand(hero, NORTH),
+            });
+            w.tick(c.as_slice());
+        }
+        (
+            dist(pos(&w, hero), from),
+            dist(w.regiments.position[slot(&w, line)], line_from),
+        )
+    };
+    let (idle, idle_line) = moved(false);
+    let (held, held_line) = moved(true);
+    assert!(
+        idle > 300,
+        "the control hero was not shoved ({idle}, {idle_line})"
+    );
+    assert!(
+        held < 100,
+        "the steered hero was shoved ({held}, {held_line})"
+    );
+}
+
+#[test]
+fn taking_command_stops_hold_skirmish_and_bracing() {
+    let mut w = battle(17);
+    let hero = hero_at(&mut w, 0, HERO, 60, 60);
+    let i = slot(&w, hero);
+    w.regiments.hold[i] = true;
+    w.regiments.skirmish[i] = true;
+    w.regiments.braced[i] = true;
+    assert!(tick(&mut w, 0, steer(hero, EAST, EAST, Gait::Walk, 1)));
+    assert!(!w.regiments.hold[i]);
+    assert!(!w.regiments.skirmish[i]);
+    assert!(!w.regiments.braced[i]);
+}
+
+#[test]
+fn a_heavy_blow_wears_the_guard_by_its_own_damage() {
+    // Wear is worked out on the damage after the heavy blow's 160%.
+    let wear = |power: Power| {
+        let mut w = battle(18);
+        let hit = hero_at(&mut w, 0, HERO, 60, 60);
+        let guard = hero_at(&mut w, 1, RONIN, 60, 59);
+        let g = slot(&w, guard);
+        w.regiments.facing[g] = SOUTH;
+        assert!(tick(&mut w, 1, steer(guard, SOUTH, SOUTH, Gait::Stop, 1)));
+        for t in 0..40u32 {
+            let c = (t % 10 == 0).then_some(PlayerCommand {
+                player: 1,
+                command: guard_cmd(guard, true),
+            });
+            w.tick(c.as_slice());
+        }
+        assert!(w.steering.guarding(&w.regiments, g, w.tick_count()));
+        assert!(tick(&mut w, 0, steer(hit, NORTH, NORTH, Gait::Stop, 1)));
+        let before = w.steering.stamina_raw(&w.regiments, g);
+        assert!(tick(&mut w, 0, strike(hit, NORTH, power)));
+        for _ in 0..10 {
+            w.tick(&[PlayerCommand {
+                player: 1,
+                command: guard_cmd(guard, true),
+            }]);
+        }
+        assert!(w.steering_of(hit).unwrap().pending.is_none());
+        u32::from(before - w.steering.stamina_raw(&w.regiments, g))
+    };
+    let (light, heavy) = (wear(Power::Light), wear(Power::Heavy));
+    assert!(light > 0, "the guard took no wear");
+    let ratio = heavy * 100 / light;
+    assert!(
+        (150..=170).contains(&ratio),
+        "heavy wore {heavy} against {light}"
+    );
+}
+
+#[test]
+fn a_blow_finds_only_a_soldier_within_half_a_tile_of_reach() {
+    use crate::combat::{REACH, slot_pos};
+    let (mut w, hero, foe) = duel(19);
+    let (i, j) = (slot(&w, hero), slot(&w, foe));
+    let radius = crate::combat::Block::of(&w.regiments, &w.units, i).radius();
+    let limit = radius + REACH + gc_fixed::Fx::HALF;
+    let mut found = 0;
+    for steps in 0..30 {
+        w.regiments.position[j] = FxVec2::from_ints(60, 58)
+            + FxVec2::new(gc_fixed::Fx::from_ratio(steps - 10, 10), gc_fixed::Fx::ZERO);
+        for a in 0..16u16 {
+            let aim = Angle(a * 4096);
+            if let Some((jj, k)) = Combat::soldier_under(&w.regiments, &w.units, &w.stances, i, aim)
+            {
+                found += 1;
+                let d = slot_pos(&w.regiments, &w.units, jj, k) - w.regiments.position[i];
+                assert!(
+                    d.length() <= limit,
+                    "found a soldier {:?} beyond {:?}",
+                    d.length(),
+                    limit
+                );
+            }
+        }
+    }
+    assert!(found > 0);
+}
+
+#[test]
+fn no_sprint_in_melee_contact_even_when_not_locked() {
+    let (mut w, hero, foe) = duel(20);
+    let (i, j) = (slot(&w, hero), slot(&w, foe));
+    assert!(tick(&mut w, 0, stand(hero, WEST)));
+    // Within reach of the foe, but nobody can lock (it is pulling out).
+    w.regiments.leave_fight(i);
+    w.regiments.leave_fight(j);
+    w.regiments.falling_back[i] = 200;
+    w.steering.set_stamina(&w.regiments, i, 50);
+    let start = w.steering.stamina_raw(&w.regiments, i);
+    assert!(tick(&mut w, 0, steer(hero, WEST, WEST, Gait::Sprint, 1)));
+    assert!(w.regiments.engaged[i].is_none(), "it was locked after all");
+    assert!(Combat::in_contact(&w.regiments, &w.units, &w.stances, i));
+    let now = w.steering.stamina_raw(&w.regiments, i);
+    assert!(
+        now >= start,
+        "sprinting drained {start} to {now} in melee contact"
+    );
+}
