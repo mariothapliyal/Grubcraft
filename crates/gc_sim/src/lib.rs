@@ -4313,6 +4313,15 @@ impl World {
         (0..n).map(move |k| i.map_or(FxVec2::ZERO, |i| self.regiments.off_slot(i, k as u16)))
     }
 
+    /// Where each soldier of regiment `h` stands, in slot order: his slot,
+    /// or where his body has been pushed to off it (see [`bodies`]);
+    /// nothing if `h` is gone.
+    pub fn men_at(&self, h: RegimentHandle) -> impl Iterator<Item = FxVec2> + '_ {
+        let i = self.regiments.resolve(h);
+        let n = i.map_or(0, |i| self.regiments.models[i]);
+        (0..n).filter_map(move |k| i.map(|i| combat::man_pos(&self.regiments, &self.units, i, k)))
+    }
+
     /// Whether `party`'s side can see regiment `h` (see [`vision`]). Always
     /// true on a map with no cover and no fog of war, and for a party's own
     /// and its allies' regiments; false for a regiment that is gone.

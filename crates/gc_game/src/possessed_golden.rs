@@ -10,7 +10,7 @@
 //!
 //! - walks toward them, sprints, and dodges once sideways (`Steer` with the
 //!   Walk, Sprint and Dodge gaits, a keepalive every 4 ticks);
-//! - on contact, swings once away from every foe (a whiff), then light
+//! - on contact, swings once where no foe stands (a whiff), then light
 //!   blows and one heavy blow at the nearest (`Strike`), with the guard
 //!   raised and lowered between them (`Guard`);
 //! - walks out of the lock, which takes the break-out cost, and
@@ -156,8 +156,9 @@ impl Script {
             .iter()
             .filter(|r| r.owner == 1 && r.models > 0 && self.ids.foes.contains(&r.unit))
             .collect();
-        // The Brood hunt the hero, a second at a time.
-        if t.is_multiple_of(SECOND) {
+        // The Brood hunt the hero, a second at a time, while they can see
+        // him (one broken out of the fight may be out of their sight).
+        if t.is_multiple_of(SECOND) && world.faces(1, hero) {
             for r in foes.iter().filter(|r| !r.engaged && !r.morale.broken()) {
                 out.push(order(
                     1,
@@ -259,9 +260,15 @@ impl Script {
                         out.push(cmd(c));
                     }
                     let (aim, power) = if !self.whiffed {
-                        // A blow aimed away from every foe: a whiff.
+                        // A blow aimed where no foe stands: a whiff. (The
+                        // foes' ranks close round a lone hero, so the
+                        // widest gap between their men, not just away from
+                        // the nearest block.)
                         self.whiffed = true;
-                        (away, Power::Light)
+                        (
+                            clearest(world, foes.iter().map(|r| r.handle), me.position, away),
+                            Power::Light,
+                        )
                     } else if self.lights >= 4 && !self.heavy {
                         self.heavy = true;
                         (toward, Power::Heavy)
@@ -366,6 +373,32 @@ pub fn record() -> Replay {
          {SECONDS} seconds"
     );
     replay
+}
+
+/// Of sixteen ways round `at`, the one whose nearest foe soldier within
+/// three tiles is furthest off its line, as an angle (`fallback` first, so
+/// it wins ties).
+fn clearest(
+    world: &World,
+    foes: impl Iterator<Item = RegimentHandle>,
+    at: FxVec2,
+    fallback: Angle,
+) -> Angle {
+    let near: Vec<Angle> = foes
+        .flat_map(|h| world.men_at(h))
+        .filter(|&p| (p - at).length() < Fx::from_int(3))
+        .map(|p| Angle::of_vec(p - at))
+        .collect();
+    let off = |a: Angle| {
+        near.iter()
+            .map(|&m| (m.0.wrapping_sub(a.0) as i16).unsigned_abs())
+            .min()
+            .unwrap_or(u16::MAX)
+    };
+    (0..16u16)
+        .map(|n| fallback.wrapping_add(Angle(n * 0x1000)))
+        .max_by_key(|&a| (off(a), core::cmp::Reverse(a.0.wrapping_sub(fallback.0))))
+        .unwrap_or(fallback)
 }
 
 #[cfg(test)]

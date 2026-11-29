@@ -4410,7 +4410,7 @@ pub(crate) fn slot_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) 
 
 /// Where soldier `k` of regiment `i` really stands: his slot, or where his
 /// body has been pushed to off it (see [`crate::bodies`]).
-fn man_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
+pub(crate) fn man_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
     slot_pos(regs, units, i, k) + regs.off_slot(i, k)
 }
 

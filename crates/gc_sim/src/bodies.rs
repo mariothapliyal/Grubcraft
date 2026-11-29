@@ -254,7 +254,9 @@ pub(crate) fn step(
         let round = foe.map(|j| Round::of(&Block::of(regs, units, j), centre));
         let wrapping =
             round.is_some() && !regs.braced[i] && !regs.hold[i] && !regs.morale_state[i].broken();
-        // Each man eases back toward his slot, or his place round the end.
+        // Each man eases back toward his slot, or his place round the end,
+        // at a walk or a run but never faster than his unit marches.
+        let fastest = stats.speed / crate::TICKS_PER_SECOND as i32;
         let (mut rank, mut file) = (0i32, 0i32);
         let ranks = i32::from(formation::ranks(files, models));
         for k in 0..models {
@@ -282,6 +284,8 @@ pub(crate) fn step(
             let pull = goal - off;
             let v = body.velocity() * Fx::from_ratio(DAMP, 16)
                 + FxVec2::new(pull.x / PULL, pull.y / PULL);
+            // No faster than he can run.
+            let v = FxVec2::new(v.x.clamp(-fastest, fastest), v.y.clamp(-fastest, fastest));
             body.set(off + v, v);
         }
         // Only men standing in the friend's block or the foe's (or within a

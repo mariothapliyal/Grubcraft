@@ -1898,7 +1898,7 @@ fn a_heavy_blow_wears_the_guard_by_its_own_damage() {
 
 #[test]
 fn a_blow_finds_only_a_soldier_within_half_a_tile_of_reach() {
-    use crate::combat::{REACH, slot_pos};
+    use crate::combat::{REACH, man_pos};
     let (mut w, hero, foe) = duel(19);
     let (i, j) = (slot(&w, hero), slot(&w, foe));
     let radius = crate::combat::Block::of(&w.regiments, &w.units, i).radius();
@@ -1912,7 +1912,8 @@ fn a_blow_finds_only_a_soldier_within_half_a_tile_of_reach() {
             if let Some((jj, k)) = Combat::soldier_under(&w.regiments, &w.units, &w.stances, i, aim)
             {
                 found += 1;
-                let d = slot_pos(&w.regiments, &w.units, jj, k) - w.regiments.position[i];
+                // Where he stands, his body off his slot (see `bodies`).
+                let d = man_pos(&w.regiments, &w.units, jj, k) - w.regiments.position[i];
                 assert!(
                     d.length() <= limit,
                     "found a soldier {:?} beyond {:?}",
