@@ -20,7 +20,7 @@ use gc_ai::{
 };
 use gc_fixed::Pcg32;
 use gc_sim::scenario::DRILL_UNITS;
-use gc_sim::{Capacities, MatchSetup, PlayerCommand, PlayerId, UnitId, World};
+use gc_sim::{Capacities, Command, MatchSetup, PlayerCommand, PlayerId, UnitId, World};
 use glam::Vec2;
 
 const MAP: u32 = 256;
@@ -54,6 +54,9 @@ struct Outcome {
     left: f32,
     their_left: f32,
     orders: u32,
+    /// `Steer`, `Strike` and `Guard` commands either side sent: the hero's
+    /// own, which no computer player may give (docs/46).
+    hand_commands: u32,
     /// The side under test's orders by priority, and attention spent.
     order_mix: String,
     journal: Vec<String>,
@@ -161,6 +164,7 @@ fn fight(seed: u64, side: Side, against: Side) -> Outcome {
     let mut view = Perception::new();
     let mut winner = None;
     let mut last_verdict = None;
+    let mut hand_commands = 0;
     while world.tick_count() < LIMIT {
         out.clear();
         view.capture(&world);
@@ -170,6 +174,15 @@ fn fight(seed: u64, side: Side, against: Side) -> Outcome {
             }
         }
         minds.tick(&world, &mut out);
+        hand_commands += out
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c.command,
+                    Command::Steer { .. } | Command::Strike { .. } | Command::Guard { .. }
+                )
+            })
+            .count() as u32;
         world.tick(&out);
         if let Some(v) = world.verdict() {
             winner = Some(v.holder);
@@ -211,6 +224,7 @@ fn fight(seed: u64, side: Side, against: Side) -> Outcome {
         left,
         their_left,
         orders: mind.map_or(0, Mind::orders_sent),
+        hand_commands,
         order_mix: mind.map_or(String::new(), |m| {
             let o = m.orders();
             format!(
@@ -333,6 +347,19 @@ fn a_battle_plays_out_the_same_every_time() {
         (a.ticks, a.orders, a.journal),
         (b.ticks, b.orders, b.journal)
     );
+}
+
+#[test]
+fn no_computer_player_ever_takes_hold_of_a_hero() {
+    // Steer, Strike and Guard are a human's hands (docs/46): a whole
+    // battle between two minds, and one against the scripted charge, send
+    // none.
+    let general = Side::Mind(Difficulty::General);
+    for (seed, against) in [(5, Side::Mind(Difficulty::Veteran)), (6, Side::Charge)] {
+        let o = fight(seed, general, against);
+        assert!(o.orders > 20, "the mind hardly played: {o:?}");
+        assert_eq!(o.hand_commands, 0, "a computer player steered a hero");
+    }
 }
 
 fn print_verdict(v: &gc_ai::Verdict) {

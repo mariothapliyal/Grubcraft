@@ -80,6 +80,12 @@ pub enum Event {
         from: MoraleState,
         to: MoraleState,
     },
+    /// Hero `striker`'s aimed blow (see [`crate::steering`]) found no
+    /// soldier in its arc: it struck at `aim` and hit nothing.
+    Whiff {
+        striker: RegimentHandle,
+        aim: gc_fixed::Angle,
+    },
     /// A regiment met an enemy in melee, having fought nobody last tick.
     Contact {
         regiment: RegimentHandle,
@@ -434,6 +440,7 @@ impl Events {
                 }),
         );
         list.extend_from_slice(combat.landed());
+        list.extend((combat.whiffs().iter()).map(|&(striker, aim)| Event::Whiff { striker, aim }));
         for (i, b) in self.before.iter().enumerate() {
             if !b.alive {
                 continue;

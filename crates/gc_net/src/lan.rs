@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
+use gc_sim::steering::Gait;
 use gc_sim::{Command, PlayerCommand, PlayerId};
 use gc_ui::lobby::{
     COLORS, DEFAULT_AI_LEVEL, DiscoveredGame, LobbySettings, LobbyState, MAX_ARMY, MAX_PLAYERS,
@@ -557,7 +558,10 @@ impl Lan {
         let send = match &mut self.role {
             Role::Host(h) => {
                 if let Some(g) = &mut h.game {
-                    g.inbox.extend(commands);
+                    for c in commands {
+                        coalesce_steer(&mut g.inbox, &c);
+                        g.inbox.push_back(c);
+                    }
                 }
                 false
             }
@@ -1103,19 +1107,32 @@ impl Lan {
             }
             Msg::Orders { commands } => {
                 let peer = &h.peers[index];
+                let catching_up = peer.catch_up_to.is_some();
                 if let (Some(g), Some(player)) = (&mut h.game, peer.player) {
                     // The host raises every army and sets out the
                     // deployment; a joiner only orders its own regiments.
                     // Every machine would apply the sandbox's spawning,
                     // removing and tuning alike, so nothing would flag it.
-                    let queued = g.inbox.iter().filter(|c| c.player == player).count();
-                    g.inbox.extend(
-                        commands
-                            .into_iter()
-                            .filter(|c| c.command.is_player_order())
-                            .take(MAX_QUEUED_ORDERS.saturating_sub(queued))
-                            .map(|c| PlayerCommand { player, ..c }),
-                    );
+                    let mut queued = g.inbox.iter().filter(|c| c.player == player).count();
+                    for c in commands
+                        .into_iter()
+                        .filter(|c| c.command.is_player_order())
+                        // A catching-up client steers a world seconds
+                        // behind; its steering would fight the mind that
+                        // covers the side (docs/46 section 8).
+                        .filter(|c| !(catching_up && is_steering(&c.command)))
+                        .map(|c| PlayerCommand { player, ..c })
+                    {
+                        // A steer that replaces one still waiting adds no
+                        // order to the queue, so a steady stream of them
+                        // never crowds real orders out of it.
+                        if coalesce_steer(&mut g.inbox, &c) {
+                            g.inbox.push_back(c);
+                        } else if queued < MAX_QUEUED_ORDERS {
+                            g.inbox.push_back(c);
+                            queued += 1;
+                        }
+                    }
                 }
             }
             Msg::Hash { tick, hash } => {
@@ -2211,6 +2228,54 @@ fn h_name(role: &Role, index: usize) -> String {
     }
 }
 
+/// A first-person command (docs/46): `Steer`, `Strike` or `Guard`.
+fn is_steering(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Steer { .. } | Command::Strike { .. } | Command::Guard { .. }
+    )
+}
+
+/// Drop the `Steer` waiting in `inbox` that `new` (a `Steer` for the same
+/// regiment from the same player) makes stale, and say whether there was
+/// one (docs/46 5.6). The caller then queues `new` at the back, so it keeps
+/// its place among the player's later orders.
+///
+/// Only the player's latest waiting command qualifies, and only when it is
+/// a `Steer` for that regiment that is not a `Dodge` (a one-shot, which a
+/// newer steer must not swallow): dropping a `Steer` from before a
+/// `Strike`, `Guard` or `Cast` would change what those find when they are
+/// applied. Nor does a closing `Stop` replace a waiting walking `Steer`: that
+/// one may be the first steer that makes the hero take command, and the `Stop`
+/// alone would not.
+fn coalesce_steer(inbox: &mut VecDeque<PlayerCommand>, new: &PlayerCommand) -> bool {
+    let Command::Steer {
+        regiment,
+        gait: new_gait,
+        ..
+    } = new.command
+    else {
+        return false;
+    };
+    let Some(at) = inbox.iter().rposition(|c| c.player == new.player) else {
+        return false;
+    };
+    match inbox[at].command {
+        Command::Steer {
+            regiment: old,
+            gait,
+            ..
+        } if old == regiment
+            && gait != Gait::Dodge
+            && (new_gait != Gait::Stop || gait == Gait::Stop) =>
+        {
+            inbox.remove(at);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Split queued orders into messages that each fit a packet.
 fn orders_messages(outbox: &mut Vec<PlayerCommand>) -> Vec<Msg> {
     let mut msgs = Vec::new();
@@ -2828,6 +2893,97 @@ mod tests {
             parse_address("not an address!"),
             Err(NetError::BadAddress(_))
         ));
+    }
+
+    fn hero(index: u32) -> gc_sim::RegimentHandle {
+        gc_sim::RegimentHandle {
+            index,
+            generation: 1,
+        }
+    }
+
+    fn steer(player: PlayerId, index: u32, gait: Gait, seq: u8) -> PlayerCommand {
+        PlayerCommand {
+            player,
+            command: Command::Steer {
+                regiment: hero(index),
+                move_heading: gc_fixed::Angle(1),
+                face: gc_fixed::Angle(2),
+                gait,
+                seq,
+            },
+        }
+    }
+
+    fn queue(inbox: &mut VecDeque<PlayerCommand>, c: PlayerCommand) {
+        coalesce_steer(inbox, &c);
+        inbox.push_back(c);
+    }
+
+    fn seqs(inbox: &VecDeque<PlayerCommand>) -> Vec<u8> {
+        inbox
+            .iter()
+            .filter_map(|c| match c.command {
+                Command::Steer { seq, .. } => Some(seq),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_newer_steer_replaces_the_one_waiting() {
+        let mut inbox = VecDeque::new();
+        queue(&mut inbox, steer(1, 5, Gait::Walk, 1));
+        queue(&mut inbox, steer(1, 5, Gait::Sprint, 2));
+        queue(&mut inbox, steer(1, 5, Gait::Sprint, 3));
+        assert_eq!(seqs(&inbox), [3]);
+        // Another hero, another player: each keeps its own.
+        queue(&mut inbox, steer(1, 6, Gait::Walk, 4));
+        queue(&mut inbox, steer(2, 5, Gait::Walk, 5));
+        assert_eq!(seqs(&inbox), [3, 4, 5]);
+    }
+
+    #[test]
+    fn a_stop_never_replaces_a_waiting_walking_steer() {
+        let mut inbox = VecDeque::new();
+        queue(&mut inbox, steer(1, 5, Gait::Walk, 1));
+        queue(&mut inbox, steer(1, 5, Gait::Stop, 2));
+        assert_eq!(
+            seqs(&inbox),
+            [1, 2],
+            "the walk may be the one taking command"
+        );
+        // A Stop is still replaced by what follows it, and by another Stop.
+        queue(&mut inbox, steer(1, 5, Gait::Stop, 3));
+        assert_eq!(seqs(&inbox), [1, 3]);
+        queue(&mut inbox, steer(1, 5, Gait::Walk, 4));
+        assert_eq!(seqs(&inbox), [1, 4]);
+    }
+
+    #[test]
+    fn a_steer_never_swallows_what_came_between_or_a_dodge() {
+        let mut inbox = VecDeque::new();
+        queue(&mut inbox, steer(1, 5, Gait::Walk, 1));
+        queue(
+            &mut inbox,
+            PlayerCommand {
+                player: 1,
+                command: Command::Guard {
+                    regiment: hero(5),
+                    up: true,
+                },
+            },
+        );
+        queue(&mut inbox, steer(1, 5, Gait::Walk, 2));
+        assert_eq!(seqs(&inbox), [1, 2]);
+        // Another player's order in between does not matter.
+        let mut inbox = VecDeque::new();
+        queue(&mut inbox, steer(1, 5, Gait::Dodge, 1));
+        queue(&mut inbox, steer(1, 5, Gait::Walk, 2));
+        assert_eq!(seqs(&inbox), [1, 2], "a dodge is kept");
+        queue(&mut inbox, steer(2, 9, Gait::Walk, 3));
+        queue(&mut inbox, steer(1, 5, Gait::Walk, 4));
+        assert_eq!(seqs(&inbox), [1, 3, 4]);
     }
 
     #[test]

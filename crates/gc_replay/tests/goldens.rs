@@ -103,8 +103,11 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::PlantStakes { .. } => "PlantStakes",
         Command::Burn { .. } => "Burn",
         Command::Concede => "Concede",
+        Command::Steer { .. } => "Steer",
+        Command::Strike { .. } => "Strike",
+        Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 50] = [
+    const KINDS: [&str; 53] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -155,6 +158,9 @@ fn the_goldens_cover_every_kind_of_command() {
         "Recruit",
         "SpawnHero",
         "Execute",
+        "Steer",
+        "Strike",
+        "Guard",
     ];
     let seen: BTreeSet<&str> = goldens()
         .iter()
@@ -171,10 +177,11 @@ fn the_goldens_cover_every_kind_of_command() {
 /// rewritten by `cargo run --release -p gc_replay -- pin` (or by
 /// `scripts/rules-bump.py`, which also takes the next free version).
 const PINNED: (u32, &[(&str, u64)]) = (
-    106,
+    107,
     &[
         ("conquest-evolve-tithe-1v1", 0x4295a8b7563a8faa),
         ("conquest-heroes-1v1", 0xea325de31eae3556),
+        ("conquest-heroes-possessed", 0xfb5b805ef57f63e3),
         ("conquest-prisoners-1v1", 0xd9fbf2f6bc9dded8),
         ("conquest-ribcage-1v1", 0xed4aec36bec6991e),
         ("conquest-river-1v1", 0xf5b2939463f0369a),

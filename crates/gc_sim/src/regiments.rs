@@ -11,6 +11,7 @@ use crate::nav::{self, Nav};
 use crate::orders::{NO_PLAN, Plan, PlanIndex, Plans, Queue, Step};
 use crate::reinforce::Refill;
 use crate::state::{State, packed_state};
+use crate::steering::{Drive, Steering, percent_of};
 use crate::terrain::Terrain;
 use crate::{Formation, PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitId, UnitStats};
 
@@ -2191,6 +2192,7 @@ impl Regiments {
             .map(|i| self.view(i))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step_movement(
         &mut self,
         nav: &mut Nav,
@@ -2198,6 +2200,8 @@ impl Regiments {
         combat: &Combat,
         units: &[UnitStats],
         stances: &Stances,
+        steering: &Steering,
+        tick: u32,
     ) {
         for i in 0..self.alive.len() {
             // On a wall, the wall holds it where it stands.
@@ -2239,6 +2243,13 @@ impl Regiments {
                 self.squeeze(i, nav, terrain, units);
             }
             let turn = self.turn[i];
+            // A hero a player steers goes where it is pointed, in melee too
+            // (see [`crate::steering`]): before the lock below, which would
+            // hold it.
+            if let Some(drive) = steering.drive_of(self, i, tick) {
+                self.step_steered(i, drive, coasting, nav, terrain, combat, units);
+                continue;
+            }
             if self.engaged[i].is_some() {
                 // Locked in melee: only turn toward the enemy (set by combat).
                 if let Some(want) = self.target_facing[i] {
@@ -2570,6 +2581,118 @@ impl Regiments {
                 }
             }
         }
+    }
+
+    /// One tick of a hero a player steers (see [`crate::steering`]): it
+    /// turns to the face it was given, and steps along its heading at its
+    /// gait's pace through the same going, crowd, water and walls as a
+    /// marching regiment, but with no route, no spacing from friends (it
+    /// shoulders through them at half pace) and no lock: walking out of touch with the
+    /// foe it fights is a break-out, and costs one (see
+    /// [`Regiments::steered_break_out`]). `coasting` is the momentum it
+    /// had at the start of the tick.
+    #[allow(clippy::too_many_arguments)]
+    fn step_steered(
+        &mut self,
+        i: usize,
+        drive: Drive,
+        coasting: u16,
+        nav: &mut Nav,
+        terrain: &Terrain,
+        combat: &Combat,
+        units: &[UnitStats],
+    ) {
+        // It marches to nothing and hunts nothing on its own.
+        self.target[i] = None;
+        self.target_facing[i] = None;
+        self.attack_target[i] = None;
+        self.home[i] = None;
+        self.run_up[i] = 0;
+        // A cocoon sits as it is; a trap or a stun holds it but for the turn.
+        if self.cocoon_left[i] > 0 {
+            return;
+        }
+        self.facing[i] = self.facing[i].turn_toward(drive.face, self.turn[i]);
+        if self.trapped_left[i] > 0 || drive.held {
+            return;
+        }
+        let stats = &units[self.unit[i] as usize];
+        let here = self.position[i];
+        let (heading, step) = if let Some(way) = drive.dodge {
+            (way, crate::steering::dodge_step())
+        } else if drive.percent > 0 {
+            let dir = drive.heading.to_vec();
+            let pace = self.marched(i, self.speed[i]);
+            let size = stats.block_size_in(self.formation[i], self.files[i], self.models[i]);
+            let step = percent_of(pace, drive.percent);
+            let step = combat.air().march(terrain.block_going(
+                step,
+                here,
+                dir,
+                stats.mass,
+                self.facing[i],
+                size,
+            ));
+            (
+                drive.heading,
+                crate::combat::shouldering(step, self.crowd[i]),
+            )
+        } else {
+            return;
+        };
+        debug_assert!(step <= combat.max_step(), "a step outruns the crowd check");
+        let dir = heading.to_vec();
+        let next = here + dir * step;
+        // Out of a lock beyond what its foe lets go: a break-out, if it may.
+        // A dodge that carries it out of touch pays the same: it is no
+        // way to leave a lock for nothing.
+        if let Some(j) = self.foe(i)
+            && combat.parts_from(self, units, i, j, next)
+        {
+            if drive.locked {
+                return;
+            }
+            self.steered_break_out(i);
+        }
+        let to = if drive.dodge.is_some() {
+            // It cannot cross blocked ground (nor slide along it).
+            (!nav.blocks(self.owner[i], here, next)).then_some(next)
+        } else {
+            nav.slide(self.owner[i], here, next)
+        };
+        if let Some(to) = to {
+            self.position[i] = to;
+            if drive.dodge.is_none() {
+                // Wading, the current carries it down a little.
+                let drift = terrain.drift(to, dir, step);
+                if drift != FxVec2::ZERO && !nav.blocks(self.owner[i], to, to + drift) {
+                    self.position[i] = to + drift;
+                }
+            }
+        }
+        let stepped = (self.position[i] - here).dot(dir).max(Fx::ZERO);
+        self.set_keep(i, KEEP_STEPPED, stepped > Fx::ZERO);
+        self.momentum[i] = ease_momentum(coasting, hundredths_per_second(stepped));
+    }
+
+    /// A steered hero walks out of its lock: as a hero cut its way out
+    /// (see [`Regiments::break_out`]) each foe gets its parting blow and
+    /// nobody can lock it for a while, from any side, but with no march
+    /// to take over: its steer carries it on.
+    pub(crate) fn steered_break_out(&mut self, i: usize) {
+        if self.falling_back[i] > 0 {
+            return;
+        }
+        let h = self.handle(i);
+        for k in 0..self.alive.len() {
+            if self.alive[k] && self.engaged[k] == Some(h) {
+                self.strike[k] = Strike::Early;
+            }
+        }
+        self.leave_fight(i);
+        self.end_run(i);
+        self.falling_back[i] = crate::combat::FALL_BACK_TICKS;
+        self.breaking_out[i] = true;
     }
 
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
