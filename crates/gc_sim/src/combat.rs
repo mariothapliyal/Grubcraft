@@ -3502,7 +3502,7 @@ impl Combat {
                 continue;
             }
             for k in 0..regs.models[j] {
-                let d = slot_pos(regs, units, j, k) - me.centre;
+                let d = man_pos(regs, units, j, k) - me.centre;
                 if d.length_sq_raw() > limit * limit {
                     continue;
                 }
