@@ -111,6 +111,17 @@ fn charge_at(
     panic!("the regiments never met");
 }
 
+/// Ticks while the charge drives `foot` back (its men running on), up to
+/// the longest a run-in lasts.
+fn drive(w: &mut World, foot: RegimentHandle) {
+    for _ in 0..gc_sim::bodies::RUN_IN_TICKS {
+        if view(w, foot).ploughed == 0 {
+            return;
+        }
+        w.tick(&[]);
+    }
+}
+
 const AHEAD: ((i32, i32), Angle) = ((100, 60), SOUTH);
 const RIGHT: ((i32, i32), Angle) = ((140, 100), WEST);
 
@@ -129,9 +140,7 @@ fn heavy_horse_ploughs_into_the_ranks_and_drives_them_back() {
     assert!(v.disorder > 0, "their ranks are thrown");
     assert!(v.giving_ground);
     let (start, horse_start) = (v.position, view(&w, horse).position);
-    for _ in 0..v.ploughed {
-        w.tick(&[]);
-    }
+    drive(&mut w, foot);
     let (v, h) = (view(&w, foot), view(&w, horse));
     assert_eq!(v.ploughed, 0, "and then they hold again");
     // Driven back south, away from the horse, which follows them in.
@@ -185,13 +194,31 @@ fn a_flank_charge_drives_a_fighting_line_away_from_the_charger() {
     let v = view(&w, foot);
     assert_eq!(v.ploughed_by, Some(horse), "the flank is bowled over");
     let (start, front_at) = (v.position, view(&w, front).position);
-    for _ in 0..v.ploughed {
-        w.tick(&[]);
-    }
+    drive(&mut w, foot);
     let moved = view(&w, foot).position - start;
     let slid = view(&w, front).position - front_at;
     assert!(tiles(slid.x).abs() < 0.05, "the foe in front slid {slid:?}");
     // Driven west, away from the horse, not back from the foot in front.
     assert!(tiles(moved.x) < -0.3, "moved {moved:?}");
     assert!(tiles(moved.y).abs() < 0.1, "moved {moved:?}");
+}
+
+#[test]
+fn the_riders_run_on_into_the_ranks_ahead_of_their_block() {
+    let (mut w, _foot, horse) = charge(HEAVY, AHEAD);
+    // How far south of their block the riders stand, on average.
+    let ahead = |w: &World| {
+        let at = view(w, horse).position;
+        let men: Vec<FxVec2> = w.men_at(horse).collect();
+        men.iter().map(|m| tiles(m.y - at.y)).sum::<f32>() / men.len() as f32
+    };
+    let before = ahead(&w);
+    for _ in 0..5 {
+        w.tick(&[]);
+    }
+    let after = ahead(&w);
+    assert!(
+        after - before > 0.3,
+        "the riders ran on {before} -> {after} tiles"
+    );
 }

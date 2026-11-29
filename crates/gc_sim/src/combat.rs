@@ -225,12 +225,8 @@ pub const GIVE_GROUND: Fx = Fx::from_ratio(1, 50);
 pub const PLOUGH_AT: u64 = 200;
 /// ...against the heft of the ranks it hits: up to this many deep on its
 /// front, one on its flank or rear (nobody braces a side), weighed by how
-/// closely they stand (see [`ploughs`], [`Formation::hold_percent`]).
+/// closely they stand (see [`hold_weight`], [`Formation::hold_percent`]).
 const PLOUGH_DEPTH: u16 = 4;
-/// Ticks a ploughed regiment is driven back, per unit of weight the charge
-/// has over it, and at most.
-const PLOUGH_TICKS_PER: u64 = 5;
-pub const PLOUGH_TICKS: u8 = 40;
 
 /// A regiment losing the exchange by up to this share of the blows
 /// traded, in percent (weighted by mass), holds its ground; losing by
@@ -254,27 +250,32 @@ fn driven(regs: &Regiments, i: usize) -> u8 {
     ((losing_by - HOLDS_WITHIN) * 100 / (DRIVEN_AT - HOLDS_WITHIN)).clamp(0, 100) as u8
 }
 
-/// How many ticks regiment `i`, charging home on regiment `j`'s `front`
-/// or not, drives `j` back (0: it doesn't plough in): its weight at the run
-/// against the weight of the ranks it hits, so cavalry ploughs through thin
-/// or loose infantry but stalls on a deep, close block, and anyone hit on
-/// the flank or rear is easily bowled over.
-fn ploughs(regs: &Regiments, units: &[UnitStats], i: usize, j: usize, front: bool) -> u8 {
-    // In hundredths of a heft, rounding no fast charge down to nothing.
-    let weight = units[regs.unit[i] as usize].mass.heft()
+/// How heavy each man of regiment `i` comes on as it hits home, in
+/// hundredths of a heft (see [`PLOUGH_AT`]): its heft times its momentum,
+/// harder in a wedge.
+pub(crate) fn run_weight(regs: &Regiments, units: &[UnitStats], i: usize) -> u16 {
+    (units[regs.unit[i] as usize].mass.heft()
         * u64::from(regs.momentum[i])
         * regs.formation[i].charge_percent()
-        / PLOUGH_AT;
+        / PLOUGH_AT)
+        .clamp(1, u64::from(u16::MAX)) as u16
+}
+
+/// How heavily each man of regiment `j` stands against a charge on its
+/// `front` or not, in hundredths of a heft: his heft times the ranks
+/// behind him (up to [`PLOUGH_DEPTH`] on its front, one on a flank or rear,
+/// since nobody braces a side), weighed by how closely they stand
+/// ([`Formation::hold_percent`]).
+pub(crate) fn hold_weight(regs: &Regiments, units: &[UnitStats], j: usize, front: bool) -> u16 {
     let depth = if front {
         formation::ranks(regs.files[j], regs.models[j]).min(PLOUGH_DEPTH)
     } else {
         1
     };
-    let hold = units[regs.unit[j] as usize].mass.heft()
+    (units[regs.unit[j] as usize].mass.heft()
         * u64::from(depth)
-        * regs.formation[j].hold_percent(front);
-    let over = weight.saturating_sub(hold) / 100;
-    (over * PLOUGH_TICKS_PER).min(u64::from(PLOUGH_TICKS)) as u8
+        * regs.formation[j].hold_percent(front))
+    .clamp(1, u64::from(u16::MAX)) as u16
 }
 
 /// The most a charge's speed can add to its unit's charge bonus, percent:
@@ -543,7 +544,7 @@ impl Block {
     }
 
     /// The side of this block that faces `point`.
-    fn side_facing(&self, point: FxVec2) -> Side {
+    pub(crate) fn side_facing(&self, point: FxVec2) -> Side {
         let d = point - self.centre;
         let along = d.dot(self.forward);
         let across = d.dot(self.right);
@@ -1883,33 +1884,24 @@ impl Combat {
                         );
                         regs.charge_bonus[i] =
                             scaled(bonus, regs.formation[i].charge_percent() * impact / 100);
-                        // Heavy enough, it ploughs into the ranks: they are
-                        // driven back from it, and the charger strikes the
-                        // men it knocks aside at once. (Routers are only
-                        // run down.)
-                        // Up onto high ground, it hits home too slowly to
-                        // plough in.
+                        // Its men run on into the foe's at the speed they
+                        // hit home at, as heavy as they came: heavy enough,
+                        // they shove the ranks back off their slots and the
+                        // regiment is driven back (see `crate::bodies`).
+                        // (Routers are only run down.) Up onto high ground,
+                        // it hits home too slowly to run in.
                         let uphill = terrain.downhill(regs.position[j], regs.position[i]);
-                        let ploughed = if regs.morale_state[j].broken() || uphill {
-                            0
-                        } else {
-                            ploughs(regs, units, i, j, front())
-                        };
+                        if !regs.morale_state[j].broken() && !uphill && regs.models[i] > 1 {
+                            regs.run_in[i] = crate::bodies::RUN_IN_TICKS;
+                            regs.run_speed[i] = regs.momentum[i];
+                            regs.run_weight[i] = run_weight(regs, units, i);
+                            // Who runs into it: driven back only once its
+                            // men are shoved (`ploughed`).
+                            regs.ploughed_by[j] = Some(regs.handle(i));
+                        }
                         // The charge is spent: to charge again at full
                         // weight it must pull out and run up again.
                         regs.momentum[i] = 0;
-                        if ploughed > 0 {
-                            regs.ploughed[j] = ploughed;
-                            regs.ploughed_by[j] = Some(regs.handle(i));
-                            // Bowled over from a flank or rear, it is hit
-                            // hard enough already (see `Side::damage_percent`).
-                            if front() {
-                                regs.disorder(j);
-                            }
-                            if regs.strike[i] == Strike::Turn {
-                                regs.strike[i] = Strike::Early;
-                            }
-                        }
                     }
                     // Caught from the flank or rear while falling back.
                     regs.falling_back[i] = 0;
