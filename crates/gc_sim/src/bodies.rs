@@ -217,8 +217,8 @@ pub(crate) fn step(
         let (fs, rs) = stats.spacing(regs.formation[i]);
         let radius = (fs.min(rs) * BODY_TENTHS / 20).raw();
         let margin = Fx::from_raw(radius) * 2 + Fx::HALF;
-        // Where each slot stands, worked out as `slot_world` does but with
-        // the block's turn looked up once.
+        // Where each slot stands, worked out as `formation::slot_offset`
+        // and `local_to_world` do, with the block's turn looked up once.
         let rot = regs.facing[i].wrapping_add(Angle::QUARTER);
         let (c, s) = (rot.cos(), rot.sin());
         let centre = regs.position[i];
@@ -274,13 +274,6 @@ pub(crate) fn step(
         let (offset, v) = (body.offset() + (to - from), body.velocity());
         body.set(offset, v);
     }
-}
-
-/// Where slot `k` of regiment `i` stands in its block.
-pub(crate) fn slot_world(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
-    let (fs, rs) = units[regs.unit[i] as usize].spacing(regs.formation[i]);
-    let local = formation::slot_offset(k, regs.files[i], regs.models[i], fs, rs);
-    formation::local_to_world(regs.position[i], regs.facing[i], local)
 }
 
 /// Each pair of friendly men of different regiments whose bodies overlap is
