@@ -373,6 +373,9 @@ fn tithe(real: &Real, report: &mut Report) {
     let mut fought = 0;
     let reserve_full = models(&world, reserve);
     let mut reserve_out = None;
+    // Soldiers the reserve was refilled with while the fight went on (it
+    // may be caught by the Reliquary again and lost before the end).
+    let (mut reserve_last, mut refilled_in_fight) = (reserve_full, 0);
     while fought < 480 * SECOND && (!tried || points(&world) < 200) {
         let mut orders = Vec::new();
         if fought % (2 * SECOND) == 0 {
@@ -400,7 +403,12 @@ fn tithe(real: &Real, report: &mut Report) {
         }
         // Once hurt it pulls out of its fight, then goes back to the
         // Reliquary.
-        let hurt = models(&world, reserve) < reserve_full;
+        let now = models(&world, reserve);
+        if reserve_out.is_some() && now > reserve_last {
+            refilled_in_fight += now - reserve_last;
+        }
+        reserve_last = now;
+        let hurt = now < reserve_full;
         if reserve_out.is_none() && hurt {
             reserve_out = Some(fought);
             orders.push(order(0, Command::FallBack { regiment: reserve }));
@@ -563,9 +571,10 @@ fn tithe(real: &Real, report: &mut Report) {
         "Tithe before and after the refill",
         format!("{tithe_before} -> {}", points(&world)),
     );
+    report.metric("reserve refilled during the fight", refilled_in_fight);
     report.check(
         "the undead by the Reliquary were refilled",
-        soldiers_after > soldiers_before,
+        soldiers_after > soldiers_before || refilled_in_fight > 0,
     );
     // Raised for 90 s: gone by then, killed or let go.
     report.metric("the Bound were gone after", super::seconds(bound_gone));
