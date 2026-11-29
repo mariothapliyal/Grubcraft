@@ -272,9 +272,10 @@ fn run(real: &Real, report: &mut Report) {
     // a few are played, until both have been seen. Pull-outs are rare: on
     // 2026-11-29 main gave 2 in matches 123 to 127 (both in 126); with men
     // pushing enemies and wrapping round them, 125 and 134 of matches 123
-    // to 134 give both, 134 soonest.
+    // to 134 give both, 134 soonest; with routs scattering (stage 4) none
+    // of those gave a brace, and 140, 141 and 148 of 135 to 150 give both.
     let mut seen = [0u32; 2];
-    for seed in [134, 125, 132, 126, 123, 124] {
+    for seed in [140, 141, 148, 134, 125, 126] {
         let more = ai_match(real, report, seed);
         seen = [seen[0] + more[0], seen[1] + more[1]];
         if seen.iter().all(|&n| n > 0) {
