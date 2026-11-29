@@ -5,6 +5,7 @@
 
 use gc_assets::anim::{Act, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
+use gc_assets::ground::Ground;
 use gc_assets::model::Models;
 use gc_assets::{Aligned, Pack};
 
@@ -28,6 +29,17 @@ static DETAIL: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/detail
 pub fn load_detail() -> Result<Detail<'static>, String> {
     let pack = Pack::parse(&DETAIL.0).map_err(|e| format!("embedded detail pack: {e}"))?;
     Detail::from_pack(&pack).map_err(|e| format!("embedded detail pack: {e}"))
+}
+
+static GROUND: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/terrain-ultra.pak"));
+
+/// The embedded Ultra ground textures (`assets/terrain-ultra.pak`). They are
+/// part of the executable but reach the GPU only on the Ultra preset. A
+/// failure means the committed pack is broken, so Ultra draws the standard
+/// ground.
+pub fn load_ground() -> Result<Ground<'static>, String> {
+    let pack = Pack::parse(&GROUND.0).map_err(|e| format!("embedded ground pack: {e}"))?;
+    Ground::from_pack(&pack).map_err(|e| format!("embedded ground pack: {e}"))
 }
 
 /// What a soldier is doing, which picks the clip he plays.

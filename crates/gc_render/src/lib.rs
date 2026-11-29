@@ -10,9 +10,12 @@
 //! The renderer knows nothing about windows or input: the caller hands it a
 //! surface target and per-frame camera and instance data.
 
+use gc_platform::logln;
+
 mod debug_font;
 mod detail;
 mod effects;
+mod ground_ultra;
 mod kept_ground;
 mod lights;
 mod look;
@@ -392,8 +395,26 @@ struct Globals {
     ext: [f32; 4],
 }
 
+/// The map's own textures in the world bind group.
+struct WorldViews {
+    heightmap: wgpu::TextureView,
+    fog: wgpu::TextureView,
+    tint: wgpu::TextureView,
+    cliff: wgpu::TextureView,
+    occlusion: wgpu::TextureView,
+    land: wgpu::TextureView,
+    scar: wgpu::TextureView,
+    look: wgpu::TextureView,
+    river: wgpu::TextureView,
+    slope: wgpu::TextureView,
+    water_data: wgpu::TextureView,
+}
+
 struct TerrainGpu {
     bind_group: wgpu::BindGroup,
+    /// What the bind groups are made of, to make them again when the
+    /// ground arrays change (see [`Renderer::set_quality`]).
+    views: WorldViews,
     /// The same with the sun's view, for drawing the shadow map.
     shadow_bind_group: wgpu::BindGroup,
     tiles: u32,
@@ -488,6 +509,15 @@ pub struct Renderer {
     /// scenery is (see surface.rs); both share the rock's sampler.
     ground: rock::RockTextures,
     scenery_detail: rock::RockTextures,
+    /// The Ultra ground's pack, as the game gave it (see
+    /// [`Renderer::set_ground_pack`]), and what was made of it: only while the
+    /// tier is Ultra, and the GPU reads BC7.
+    ground_pack: Option<gc_assets::ground::Ground<'static>>,
+    ultra: Option<ground_ultra::UltraGround>,
+    /// The Ultra ground could not be made (said once, not tried again).
+    ultra_failed: bool,
+    /// The world pipelines' layout, for the Ultra ones.
+    world_layout: wgpu::PipelineLayout,
     /// Bound where the shadow map would be while the shadow map is drawn.
     no_shadow_map: wgpu::TextureView,
     post: post::PostGpu,
@@ -1248,6 +1278,10 @@ impl Renderer {
             rock_sampler,
             ground,
             scenery_detail,
+            ground_pack: None,
+            ultra: None,
+            ultra_failed: false,
+            world_layout: layout,
             no_shadow_map,
             post,
             post_targets,
@@ -1319,8 +1353,77 @@ impl Renderer {
     /// Which looks to draw from the next frame on: the Graphics preset's
     /// tier and Clarity. Nothing is rebuilt; the shaders read it each
     /// frame, so it may change as often as the game likes.
+    ///
+    /// On Ultra the ground is the Ultra roster (see
+    /// [`Renderer::set_ground_pack`]), made when the tier first is Ultra
+    /// (a hitch of a fraction of a second, so the game sets the tier before
+    /// the map loads) and dropped again when it falls.
     pub fn set_quality(&mut self, quality: &Quality) {
         self.quality = *quality;
+        if (quality.tier == Tier::Ultra) != self.ultra.is_some() {
+            self.refresh_ultra();
+        }
+    }
+
+    /// The Ultra ground textures (`assets/terrain-ultra.pak`, embedded by the
+    /// game). Nothing is uploaded until the tier is Ultra.
+    pub fn set_ground_pack(&mut self, pack: Option<gc_assets::ground::Ground<'static>>) {
+        self.ground_pack = pack;
+        self.ultra_failed = false;
+        if self.ultra.is_some() || self.quality.tier == Tier::Ultra {
+            self.refresh_ultra();
+        }
+    }
+
+    /// Make or drop the Ultra ground to match the tier, and bind the arrays
+    /// that are in use to the map's world bind groups.
+    fn refresh_ultra(&mut self) {
+        let want = self.quality.tier == Tier::Ultra && self.ground_pack.is_some();
+        if !want {
+            if let Some(u) = self.ultra.take() {
+                self.static_gpu_bytes -= u.bytes;
+                self.rebind_world();
+            }
+            return;
+        }
+        if self.ultra.is_some() || self.ultra_failed {
+            return;
+        }
+        let Some(pack) = self.ground_pack else { return };
+        let keep_layouts = self.kept_ground.as_ref().map(|k| {
+            k.pipeline_layouts(&self.device, &self.bind_group_layout)
+        });
+        let layouts = ground_ultra::Layouts {
+            world: &self.world_layout,
+            keep: keep_layouts.as_ref().map(|l| &l.0),
+            kept: keep_layouts.as_ref().map(|l| &l.1),
+        };
+        let mut up = upload::Uploader::new(&self.device, &self.queue);
+        match ground_ultra::UltraGround::new(&mut up, &pack, &layouts, self.hdr_target) {
+            Ok(u) => {
+                drop(up);
+                self.static_gpu_bytes += u.bytes;
+                self.ultra = Some(u);
+                self.rebind_world();
+            }
+            Err(e) => {
+                drop(up);
+                logln!("grubcraft: Ultra ground off: {e}");
+                self.ultra_failed = true;
+            }
+        }
+    }
+
+    /// Make the map's world bind groups again, for ground arrays that changed.
+    fn rebind_world(&mut self) {
+        let Some(t) = &self.terrain else { return };
+        let bind_group = self.world_bind_group(&t.views, &self.globals, &self.shadow_map);
+        let shadow_bind_group =
+            self.world_bind_group(&t.views, &self.shadow_globals, &self.no_shadow_map);
+        if let Some(t) = &mut self.terrain {
+            t.bind_group = bind_group;
+            t.shadow_bind_group = shadow_bind_group;
+        }
     }
 
     /// The wind, in tiles a second along x and z, from the next frame on
@@ -1757,104 +1860,22 @@ impl Renderer {
             bytemuck::cast_slice(look),
         );
         let look_view = look_map.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = |globals: &wgpu::Buffer, shadow_map| {
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("world"),
-                layout: &self.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: globals.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(shadow_map),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::TextureView(&fog_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: wgpu::BindingResource::Sampler(&self.soft_sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: wgpu::BindingResource::TextureView(&tint_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: wgpu::BindingResource::TextureView(&self.rock.color),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: wgpu::BindingResource::TextureView(&self.rock.normal),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 9,
-                        resource: wgpu::BindingResource::Sampler(&self.rock_sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 10,
-                        resource: wgpu::BindingResource::TextureView(&cliff_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 11,
-                        resource: wgpu::BindingResource::TextureView(&occlusion_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 12,
-                        resource: wgpu::BindingResource::TextureView(&self.ground.color),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 13,
-                        resource: wgpu::BindingResource::TextureView(&self.ground.normal),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 14,
-                        resource: wgpu::BindingResource::TextureView(&self.scenery_detail.color),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 15,
-                        resource: wgpu::BindingResource::TextureView(&self.scenery_detail.normal),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 16,
-                        resource: wgpu::BindingResource::TextureView(&land_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 17,
-                        resource: wgpu::BindingResource::TextureView(&scar_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 18,
-                        resource: wgpu::BindingResource::TextureView(&look_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 19,
-                        resource: wgpu::BindingResource::TextureView(&river_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 20,
-                        resource: wgpu::BindingResource::TextureView(&slope_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 21,
-                        resource: wgpu::BindingResource::TextureView(&water_data_view),
-                    },
-                ],
-            })
+        let views = WorldViews {
+            heightmap: view,
+            fog: fog_view,
+            tint: tint_view,
+            cliff: cliff_view,
+            occlusion: occlusion_view,
+            land: land_view,
+            scar: scar_view,
+            look: look_view,
+            river: river_view,
+            slope: slope_view,
+            water_data: water_data_view,
         };
-        let shadow_bind_group = bind_group(&self.shadow_globals, &self.no_shadow_map);
-        let bind_group = bind_group(&self.globals, &self.shadow_map);
+        let shadow_bind_group =
+            self.world_bind_group(&views, &self.shadow_globals, &self.no_shadow_map);
+        let bind_group = self.world_bind_group(&views, &self.globals, &self.shadow_map);
 
         let chunks_per_side = tiles.div_ceil(CHUNK_TILES);
         let chunk_count = chunks_per_side * chunks_per_side;
@@ -1880,6 +1901,7 @@ impl Renderer {
         self.terrain = Some(TerrainGpu {
             bind_group,
             shadow_bind_group,
+            views,
             tiles,
             chunks_per_side,
             max_height: t.max_height,
@@ -1897,6 +1919,115 @@ impl Renderer {
             water_base,
             rivered: false,
         });
+    }
+
+    /// The world bind group of the map held in `v`, drawing as `globals` say
+    /// with `shadow_map` bound: its ground arrays and the sampler that reads
+    /// them are the Ultra ground's while that is made, else the Standard ones.
+    fn world_bind_group(
+        &self,
+        v: &WorldViews,
+        globals: &wgpu::Buffer,
+        shadow_map: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let (ground_color, ground_normal, ground_sampler) = match &self.ultra {
+            Some(u) => (&u.color, &u.normal, &u.sampler),
+            None => (&self.ground.color, &self.ground.normal, &self.rock_sampler),
+        };
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("world"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&v.heightmap),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(shadow_map),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&v.fog),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&self.soft_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&v.tint),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&self.rock.color),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&self.rock.normal),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(ground_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(&v.cliff),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&v.occlusion),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(ground_color),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(ground_normal),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&self.scenery_detail.color),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: wgpu::BindingResource::TextureView(&self.scenery_detail.normal),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: wgpu::BindingResource::TextureView(&v.land),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: wgpu::BindingResource::TextureView(&v.scar),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: wgpu::BindingResource::TextureView(&v.look),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 19,
+                    resource: wgpu::BindingResource::TextureView(&v.river),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 20,
+                    resource: wgpu::BindingResource::TextureView(&v.slope),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 21,
+                    resource: wgpu::BindingResource::TextureView(&v.water_data),
+                },
+            ],
+        })
     }
 
     /// A texture with a texel for each map tile, to be filled by
@@ -2456,13 +2587,14 @@ impl Renderer {
                     &self.sun_chunks,
                     sun_chunks_at,
                 )
-            } else if let Some((pipeline, images)) =
-                self.kept_ground.as_ref().and_then(|k| k.pass(ground_use))
-            {
+            } else if let Some((pipeline, images)) = self.kept_ground.as_ref().and_then(|k| {
+                k.pass(ground_use, self.ultra.as_ref().and_then(|u| u.kept.as_ref()))
+            }) {
                 pass.set_bind_group(1, images, &[]);
                 (pipeline, &self.visible_chunks, 0)
             } else {
-                (&self.terrain_pipeline, &self.visible_chunks, 0)
+                let plain = self.ultra.as_ref().map_or(&self.terrain_pipeline, |u| &u.terrain);
+                (plain, &self.visible_chunks, 0)
             };
             if chunks.is_empty() {
                 return 0;

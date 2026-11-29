@@ -1935,6 +1935,22 @@ impl App {
         if let Some(scale) = opts.world_scale {
             renderer.set_world_scale(scale);
         }
+        // The Graphics preset is known now: on Ultra the ground textures go
+        // to the GPU before the first map, not on the first frame of it.
+        {
+            let settings = gc_ui::settings::settings_path()
+                .as_deref()
+                .map_or_else(Settings::default, Settings::load);
+            renderer.set_ground_pack(
+                models::load_ground()
+                    .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
+                    .ok(),
+            );
+            renderer.set_quality(&gc_render::Quality {
+                tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
+                clarity: settings.clarity,
+            });
+        }
         // The game opens on the map a two-player battle from a new lobby
         // would be on, or on one opened with `--map`.
         let first_key = battle_map(
@@ -6053,12 +6069,7 @@ impl Running {
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).
         self.renderer.set_quality(&gc_render::Quality {
-            tier: match self.preset() {
-                gc_ui::settings::GraphicsPreset::Battery
-                | gc_ui::settings::GraphicsPreset::Balanced => gc_render::Tier::Standard,
-                gc_ui::settings::GraphicsPreset::High => gc_render::Tier::High,
-                gc_ui::settings::GraphicsPreset::Ultra => gc_render::Tier::Ultra,
-            },
+            tier: tier_of(self.preset()),
             clarity: self.menu.settings().clarity,
         });
         // The water rises in a flood (docs/32-changing-land.md) and drops
@@ -11418,6 +11429,16 @@ fn by_name<T: Copy>(all: &[T], name: fn(T) -> &'static str, text: &str) -> Optio
 }
 
 /// The prepared look a lobby's time of day stands for.
+/// The renderer's tier of look for a Graphics preset.
+fn tier_of(preset: gc_ui::settings::GraphicsPreset) -> gc_render::Tier {
+    use gc_ui::settings::GraphicsPreset;
+    match preset {
+        GraphicsPreset::Battery | GraphicsPreset::Balanced => gc_render::Tier::Standard,
+        GraphicsPreset::High => gc_render::Tier::High,
+        GraphicsPreset::Ultra => gc_render::Tier::Ultra,
+    }
+}
+
 fn preset_of(time_of_day: gc_ui::lobby::TimeOfDay) -> gc_render::LookPreset {
     use gc_ui::lobby::TimeOfDay;
     match time_of_day {

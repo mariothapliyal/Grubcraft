@@ -29,12 +29,14 @@
 //! Usage: gc_artbake [--config assets-src/models.ron] [--shared DIR]
 //!                   [--out assets/models.pak] [--report | --check]
 //!        gc_artbake --detail [--out assets/detail.pak] [--check]  (the shared detail textures)
+//!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //! `--report` prints each model's most common colours, for choosing team colours.
 //! `--check` bakes nothing: it checks `--out` and its manifest.
 
 mod detail;
 mod manifest;
 mod rig;
+mod terrain;
 mod textures;
 
 use std::collections::{BTreeMap, HashMap};
@@ -350,6 +352,7 @@ struct Options {
     check: bool,
     /// Bake or check the shared detail textures instead of a model pack.
     detail: bool,
+    terrain: bool,
 }
 
 impl Options {
@@ -375,6 +378,7 @@ fn main() {
         report: false,
         check: false,
         detail: false,
+        terrain: false,
     };
     let mut out_given = false;
     let mut args = std::env::args().skip(1);
@@ -390,6 +394,10 @@ fn main() {
             }
             "--detail" => {
                 opts.detail = true;
+                continue;
+            }
+            "--terrain" => {
+                opts.terrain = true;
                 continue;
             }
             _ => {}
@@ -408,8 +416,15 @@ fn main() {
     if opts.detail && !out_given {
         opts.out = root.join("assets/detail.pak");
     }
+    if opts.terrain && !out_given {
+        opts.out = root.join("assets/terrain-ultra.pak");
+    }
     let detail_dir = opts.repo_src.join("detail");
-    let result = if opts.detail && opts.check {
+    let result = if opts.terrain && opts.check {
+        terrain::check(&opts.shared, &opts.repo_src, &opts.out)
+    } else if opts.terrain {
+        terrain::run(&opts.shared, &opts.repo_src, &opts.out)
+    } else if opts.detail && opts.check {
         detail::check(&detail_dir, &opts.out)
     } else if opts.detail {
         detail::run(&detail_dir, &opts.out)
@@ -426,7 +441,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]"
+        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]"
     );
     std::process::exit(2);
 }
@@ -1980,6 +1995,7 @@ mod tests {
             report: false,
             check: false,
             detail: false,
+            terrain: false,
         };
         let mut config: Config = ron::from_str(
             r#"(models: [(
