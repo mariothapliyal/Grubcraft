@@ -330,11 +330,14 @@ fn the_general_beats_the_veteran_more_often_than_not() {
     assert!(wins >= 80, "won {wins} of 150");
 }
 
+/// On 2026-11-29 it won 242 of 300 other seeds (31 to 330) on main and 240
+/// with men's bodies (option C stage 2), about 80%: 30 battles put the
+/// bar on a few seeds (these gave 20), so 90 are played.
 #[test]
 fn the_veteran_beats_the_recruit_seven_times_in_ten() {
     let veteran = Side::Mind(Difficulty::Veteran);
-    let wins = contest(veteran, Side::Mind(Difficulty::Recruit), 1..=30);
-    assert!(wins >= 21, "won {wins} of 30");
+    let wins = contest_parallel(veteran, Side::Mind(Difficulty::Recruit), 1..=90);
+    assert!(wins >= 63, "won {wins} of 90");
 }
 
 #[test]
