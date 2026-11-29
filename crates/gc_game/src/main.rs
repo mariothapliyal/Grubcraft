@@ -5171,8 +5171,7 @@ impl Running {
             self.push_clearing_marks();
             self.push_power_aim();
             let hm = &self.heightmap;
-            self.siege
-                .set_density(self.preset().effects_density());
+            self.siege.set_density(self.preset().effects_density());
             // Behind the menu its time stands still, as the particles' do.
             let siege_dt = if self.menu_open && self.online.is_none() {
                 0.0
@@ -6018,10 +6017,9 @@ impl Running {
         } else {
             0.0
         };
-        let shafts =
-            (riding && !plain && preset != gc_ui::settings::GraphicsPreset::Battery)
-                .then(|| cinema::sun_shafts(view_proj, look.sun_dir()))
-                .flatten();
+        let shafts = (riding && !plain && preset != gc_ui::settings::GraphicsPreset::Battery)
+            .then(|| cinema::sun_shafts(view_proj, look.sun_dir()))
+            .flatten();
         let picture = gc_render::Cinema {
             tilt,
             shafts: shafts.map_or(0.0, |(_, strength)| strength),

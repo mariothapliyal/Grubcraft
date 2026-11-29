@@ -37,7 +37,12 @@ impl Quality {
     /// The four lanes of `Globals.quality`: x the tier, y 1 under Clarity,
     /// z and w spare.
     pub(crate) fn lanes(self) -> [f32; 4] {
-        [self.tier.lane(), f32::from(u8::from(self.clarity)), 0.0, 0.0]
+        [
+            self.tier.lane(),
+            f32::from(u8::from(self.clarity)),
+            0.0,
+            0.0,
+        ]
     }
 }
 

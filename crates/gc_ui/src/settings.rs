@@ -52,7 +52,6 @@ impl<'de> Deserialize<'de> for GraphicsPreset {
     }
 }
 
-
 impl GraphicsPreset {
     pub const ALL: [GraphicsPreset; 4] = [
         GraphicsPreset::Battery,

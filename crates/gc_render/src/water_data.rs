@@ -47,9 +47,13 @@ pub fn bake(t: &Terrain<'_>, tiles: u32) -> Vec<[u8; 4]> {
             t.water_level
         }
     };
-    let at = |x: i64, z: i64| (z.clamp(0, side as i64 - 1) as usize) * side + x.clamp(0, side as i64 - 1) as usize;
+    let at = |x: i64, z: i64| {
+        (z.clamp(0, side as i64 - 1) as usize) * side + x.clamp(0, side as i64 - 1) as usize
+    };
     // Each tile's water above the line, and whether the water covers it.
-    let base: Vec<f32> = (0..n).map(|i| (level(i) - t.water_level).max(0.0)).collect();
+    let base: Vec<f32> = (0..n)
+        .map(|i| (level(i) - t.water_level).max(0.0))
+        .collect();
     let wet: Vec<bool> = (0..n)
         .map(|i| {
             let (x, z) = ((i % side) as f32 + 0.5, (i / side) as f32 + 0.5);
@@ -66,7 +70,11 @@ pub fn bake(t: &Terrain<'_>, tiles: u32) -> Vec<[u8; 4]> {
             let centre = [x as f32 + 0.5, z as f32 + 0.5];
             let mut sum = 0.0;
             for axis in 0..2 {
-                let (d, e) = if axis == 0 { ((1, 0), [0.5, 0.0]) } else { ((0, 1), [0.0, 0.5]) };
+                let (d, e) = if axis == 0 {
+                    ((1, 0), [0.5, 0.0])
+                } else {
+                    ((0, 1), [0.0, 0.5])
+                };
                 let a = 0.5 * (base[at(x, z)] + base[at(x + d.0, z + d.1)]);
                 let b = 0.5 * (base[at(x - d.0, z - d.1)] + base[at(x, z)]);
                 let covers = |s: f32, level_over_line: f32| {
@@ -170,7 +178,11 @@ pub fn bake(t: &Terrain<'_>, tiles: u32) -> Vec<[u8; 4]> {
     (0..n)
         .map(|i| {
             let byte = |v: f32| (v * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-            let tiles_away = if dist[i] >= far { SHORE_REACH } else { dist[i] as f32 / 3.0 };
+            let tiles_away = if dist[i] >= far {
+                SHORE_REACH
+            } else {
+                dist[i] as f32 / 3.0
+            };
             [
                 byte(fall[i] / FALL_SCALE),
                 byte(0.5 + 0.5 * (smoothed[i][0] / FLOW_SCALE).clamp(-1.0, 1.0)),
@@ -206,7 +218,10 @@ mod tests {
 
     /// A flat map with a river along x (rows `z0..z1` below the line, tiles)
     /// at `flow`, and a lake level on the tiles `levels` says.
-    fn river(flow: u8, lake_level: impl Fn(usize, usize) -> Option<f32>) -> (Vec<u16>, Vec<f32>, Vec<u8>) {
+    fn river(
+        flow: u8,
+        lake_level: impl Fn(usize, usize) -> Option<f32>,
+    ) -> (Vec<u16>, Vec<f32>, Vec<u8>) {
         let size = (TILES * SPT + 1) as usize;
         let max_height = 10.0;
         let mut heights = vec![(5.0 / max_height * 65535.0) as u16; size * size];
@@ -251,7 +266,10 @@ mod tests {
 
     fn decode(texel: [u8; 4]) -> ([f32; 2], f32) {
         let v = |b: u8| (f32::from(b) / 255.0 * 2.0 - 1.0) * FLOW_SCALE;
-        ([v(texel[1]), v(texel[2])], f32::from(texel[3]) / 255.0 * SHORE_REACH)
+        (
+            [v(texel[1]), v(texel[2])],
+            f32::from(texel[3]) / 255.0 * SHORE_REACH,
+        )
     }
 
     #[test]
@@ -303,7 +321,8 @@ mod tests {
     fn the_falls_are_where_the_water_steps_down() {
         // The river's own level is 2.6 above x = 12 and the line (2.0)
         // below it.
-        let (heights, levels, flows) = river(0, |x, z| ((10..14).contains(&z) && x < 12).then_some(2.6));
+        let (heights, levels, flows) =
+            river(0, |x, z| ((10..14).contains(&z) && x < 12).then_some(2.6));
         let texels = bake_of(&heights, &levels, &flows);
         let fall = |x: usize| f32::from(texels[11 * TILES as usize + x][0]) / 255.0 * FALL_SCALE;
         assert!(fall(11) > 0.25, "{}", fall(11));

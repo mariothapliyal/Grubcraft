@@ -329,10 +329,22 @@ mod tests {
                 None => assert_eq!((x, z), (0.0, 0.0), "byte {byte:#x}"),
                 Some((way, speed)) => {
                     let unit = way.to_vec();
-                    let speed = f32::from(gc_sim::terrain::DRIFT_PERCENT[usize::from(speed)]) / 100.0;
-                    let want = (unit.x.raw() as f32 / 65536.0 * speed, unit.y.raw() as f32 / 65536.0 * speed);
-                    assert!((x - want.0).abs() < 0.01, "byte {byte:#x}: {x} against {}", want.0);
-                    assert!((z - want.1).abs() < 0.01, "byte {byte:#x}: {z} against {}", want.1);
+                    let speed =
+                        f32::from(gc_sim::terrain::DRIFT_PERCENT[usize::from(speed)]) / 100.0;
+                    let want = (
+                        unit.x.raw() as f32 / 65536.0 * speed,
+                        unit.y.raw() as f32 / 65536.0 * speed,
+                    );
+                    assert!(
+                        (x - want.0).abs() < 0.01,
+                        "byte {byte:#x}: {x} against {}",
+                        want.0
+                    );
+                    assert!(
+                        (z - want.1).abs() < 0.01,
+                        "byte {byte:#x}: {z} against {}",
+                        want.1
+                    );
                 }
             }
         }

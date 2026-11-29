@@ -77,8 +77,8 @@ pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::Cinema;
 pub use quality::{Quality, Tier};
-pub use water_data::flow_vector;
 pub use timing::GpuTimes;
+pub use water_data::flow_vector;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
 use scenery::Part;
@@ -3651,7 +3651,10 @@ mod tests {
             .map(str::trim)
             .filter(|n| !n.is_empty())
             .collect();
-        assert_eq!(&names[names.len() - 4..], ["lights", "quality", "wind", "ext"]);
+        assert_eq!(
+            &names[names.len() - 4..],
+            ["lights", "quality", "wind", "ext"]
+        );
     }
 
     #[test]
