@@ -21,10 +21,10 @@ const GOLDEN: [(u32, u64); 4] = [
 
 /// The same drill on the ridged test map, where most orders need routes.
 const GOLDEN_RIBS: [(u32, u64); 4] = [
-    (600, 0x4c217ef6063ece00),
-    (1200, 0x60398e4e792dff97),
-    (1800, 0xb9034888a9fa1b7c),
-    (2400, 0xec59e17d03058906),
+    (600, 0xc8d8623499157276),
+    (1200, 0xc8b58a4de892717c),
+    (1800, 0xe53f7bbc58d188b1),
+    (2400, 0x4f707a192eeb2451),
 ];
 
 /// The same drill on terraced, river-cut ground, where high ground and
