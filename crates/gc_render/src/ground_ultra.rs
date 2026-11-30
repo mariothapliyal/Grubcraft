@@ -347,6 +347,25 @@ mod tests {
         assert!(!standard.contains("ug_"));
         assert!(!standard.contains("gm_mean"));
         assert!(!standard.contains("ROCK_LAYER"));
+        assert!(!standard.contains("ur_amp"));
+    }
+
+    /// The relief (stage 2) is one lane of the globals, `ext.z`, which is
+    /// the dev switch: its two entries (the ground's zone and the rock's)
+    /// read it, and the amplitude table has a case for each of the 13 layers.
+    #[test]
+    fn the_relief_runs_only_when_the_switch_lane_says() {
+        let text = ultra();
+        assert_eq!(text.matches("g.ext.z").count(), 2);
+        let table = text
+            .split("fn ur_amp")
+            .nth(1)
+            .and_then(|t| t.split("\n}\n").next())
+            .expect("the amplitude table");
+        for layer in 0..12 {
+            assert!(table.contains(&format!("case {layer}:")), "layer {layer}");
+        }
+        assert!(table.contains("default:"), "the rock is the default");
     }
 
     #[test]

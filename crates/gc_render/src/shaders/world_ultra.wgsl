@@ -143,8 +143,9 @@ fn ug_normal(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m0: f32) ->
 // the relief is full, and it fades out to nothing at the larger.
 const UR_PIXEL: vec2<f32> = vec2<f32>(0.01, 0.03);
 // The eye's height over the ground (tiles) the relief fades out over: a
-// hero's eye is 1 to 2, the strategy camera's closest zoom 7.
-const UR_EYE: vec2<f32> = vec2<f32>(10.0, 16.0);
+// hero's eye is 1 to 2, the strategy camera's closest zoom (14 tiles out,
+// steeply down) about 11 to 12.
+const UR_EYE: vec2<f32> = vec2<f32>(13.0, 20.0);
 // Rock: the eye's distance (tiles) over which its offset fades out.
 const UR_ROCK_DIST: vec2<f32> = vec2<f32>(12.0, 20.0);
 // A view this flat (y of the unit vector to the eye) takes the shift of one
@@ -152,8 +153,13 @@ const UR_ROCK_DIST: vec2<f32> = vec2<f32>(12.0, 20.0);
 // view cannot swim or tear.
 const UR_GRAZE: f32 = 0.3;
 const UR_ROCK_GRAZE: f32 = 0.35;
-// Height taps of the ground's march (it stops at the first surface).
-const UR_STEPS: i32 = 8;
+// Height taps of the ground's march, from the fewest (at the edge of the
+// zone, where the shift is small) to the most (it stops at the first
+// surface).
+const UR_STEPS_MIN: i32 = 3;
+const UR_STEPS_MAX: i32 = 6;
+// The cavity is looked up where the relief is at least this strong.
+const UR_CAV_FROM: f32 = 0.25;
 // How much the height's hollows (the height under its own blur) darken
 // the albedo and the ambient light.
 const UR_CAV_GAIN: f32 = 2.4;
@@ -212,10 +218,10 @@ fn ug_height(layer: i32, q: vec2<f32>, lod: f32, m: f32) -> f32 {
 // The ground's relief: how far down the layer's relief (0 its top, 1 its
 // lowest) the view ray from the eye meets the surface. `total` is how far in
 // tiles (x, z) the ray moves between the top and the bottom. A linear search
-// of `UR_STEPS` height taps that stops at the first one under the surface,
-// then the crossing is found between it and the one before by a secant (no
-// more taps).
-fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32) -> f32 {
+// of `steps` height taps that stops at the first one under the surface, then
+// the crossing is found between it and the one before by a secant (no more
+// taps).
+fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32, steps: i32) -> f32 {
     let inv = 1.0 / gm_tile(u32(layer));
     let flip = vec2<f32>(1.0, -1.0);
     var t_prev = 0.0;
@@ -224,8 +230,8 @@ fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32) -> f3
     if d_prev >= 0.0 {
         return 0.0;
     }
-    for (var i = 1; i <= UR_STEPS; i++) {
-        let t = f32(i) / f32(UR_STEPS);
+    for (var i = 1; i <= steps; i++) {
+        let t = f32(i) / f32(steps);
         let d = ug_height(layer, (xz + total * t) * flip * inv, lod, m) - (1.0 - t);
         if d >= 0.0 {
             return mix(t_prev, t, -d_prev / max(d - d_prev, 1e-4));
@@ -578,7 +584,12 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
                 lod_r = ug_lod(dpx.xz * inv, dpy.xz * inv);
                 let to_eye = normalize(g.camera_pos.xyz - world);
                 total = -to_eye.xz / max(to_eye.y, UR_GRAZE) * (ur_amp(li.x) * rz);
-                pxz = xz + total * ug_march(li.x, xz, total, lod_r, um);
+                let steps = UR_STEPS_MIN + i32(f32(UR_STEPS_MAX - UR_STEPS_MIN) * rz + 0.5);
+                pxz = xz + total * ug_march(li.x, xz, total, lod_r, um, steps);
+                // The grit lies at the relief's middle depth and moves with it
+                // as a whole (a shift that followed the height would bend the
+                // pebbles).
+                ug_gs = total * 0.5;
             }
             var ta0 = ug_color(li.x, pxz, dpx.xz, dpy.xz, um);
             var ta1 = vec4<f32>(0.0);
@@ -628,15 +639,12 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
             hh = (ta0.w * wt.x + ta1.w * wt.y + ta2.w * wt.z);
             ug_h = hh;
             // The hollows of the height (it lies under its own blur, three
-            // mips coarser) are darker, and let less ambient light in. The
-            // grit lies at the relief's middle depth and moves with it as a
-            // whole (a shift that followed the height would bend the pebbles).
+            // mips coarser) are darker, and let less ambient light in.
             var cav = 0.0;
-            if rz > 0.0 {
+            if rz > UR_CAV_FROM {
                 let inv = 1.0 / gm_tile(u32(li.x));
                 let hc = ug_height(li.x, pxz * vec2<f32>(1.0, -1.0) * inv, lod_r + 3.0, um);
-                cav = rz * own_h * clamp((hc - ta0.w) * UR_CAV_GAIN, 0.0, 1.0);
-                ug_gs = total * 0.5;
+                cav = smoothstep(UR_CAV_FROM, 2.0 * UR_CAV_FROM, rz) * own_h * clamp((hc - ta0.w) * UR_CAV_GAIN, 0.0, 1.0);
             }
             ug_ao = 1.0 - UR_CAV_AMBIENT * cav;
             stony = pri[4] + pri[6] + pri[9] * 0.9;
