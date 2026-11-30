@@ -80,6 +80,9 @@ fn section(name: &str) -> &'static str {
 /// `world` with each splice's piece replaced by its section; `None` for the
 /// one that cannot be found exactly once, in order.
 fn splice(world: &str) -> Result<String, String> {
+    // A Windows checkout may turn the shader's line ends into CRLF, and the
+    // anchors below span lines, so match on LF text.
+    let world = &world.replace("\r\n", "\n");
     let mut out = String::with_capacity(world.len() + ULTRA.len());
     let mut at = 0;
     for s in &SPLICES {
@@ -310,6 +313,14 @@ mod tests {
         assert!(!source.contains("let r = rock_surface(world"));
         assert!(!source.contains("srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)) * grit"));
         assert!(!source.contains("mix(albedo, SNOW_ALBEDO, cover * 0.92)"));
+    }
+
+    #[test]
+    fn the_splices_apply_to_a_crlf_checkout_too() {
+        // Windows checkouts may turn the shader's line ends into CRLF.
+        let crlf = rock::WORLD.replace('\n', "\r\n");
+        let source = splice(&crlf).expect("every splice applies");
+        assert!(source.contains("ug_slot(li.x"));
     }
 
     #[test]
