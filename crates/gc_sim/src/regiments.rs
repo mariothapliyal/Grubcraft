@@ -593,13 +593,23 @@ regiment_fields! {
     awake: u8 = 0,
     /// The friend whose block it overlapped deepest when it last looked
     /// (every [`crate::bodies::LOOK_EVERY`] ticks): his men may push its
-    /// men (see [`crate::bodies`]).
+    /// men (see [`crate::bodies`]). For a broken regiment, within a tick,
+    /// the enemy that has caught up with it.
     near_friend: Option<RegimentHandle> = None,
     /// How many men it had, and in how many files, when its men were last
     /// laid out (see [`crate::bodies`]): when either changes while it is
     /// awake, each man sets off from where he stood.
     laid_models: u16 = 0,
     laid_files: u16 = 0,
+    /// Ticks left of the run-in of the charge it last hit home with: its
+    /// men carry on into the foe's at the speed they hit home at, as heavy
+    /// as they came, until the bodies they run into stop them (see
+    /// [`crate::bodies`]).
+    run_in: u8 = 0,
+    /// How fast it hit home, in hundredths of a tile a second, and how
+    /// heavy each of its men came on, in hundredths of a heft.
+    run_speed: u16 = 0,
+    run_weight: u16 = 0,
     /// Ticks it has stepped forward since it last halted or fought, up to
     /// [`crate::combat::RUN_UP_TICKS`]: only a run-up makes a charge.
     run_up: u8 = 0,
@@ -622,8 +632,9 @@ regiment_fields! {
     /// [`GIVE_GROUND`](crate::combat::GIVE_GROUND), from the exchange as it
     /// stood at its last blow.
     giving: u8 = 0,
-    /// Ticks left of being driven back at full pace by a charge that
-    /// ploughed into it (see `combat::ploughs`), whatever the exchange says.
+    /// Ticks left of being driven back at full pace by a charge whose men
+    /// shoved its men back off their slots (see [`crate::bodies`]),
+    /// whatever the exchange says.
     ploughed: u8 = 0,
     /// The charger that ploughed into it.
     ploughed_by: Option<RegimentHandle> = None,
@@ -1520,6 +1531,7 @@ impl Regiments {
         self.giving[i] = 0;
         self.ploughed[i] = 0;
         self.ploughed_by[i] = None;
+        self.run_in[i] = 0;
     }
 
     /// The charger driving slot `i` back after ploughing into it: only
@@ -2846,7 +2858,8 @@ pub struct RegimentView {
     /// Pulling out of a fight in good order (see [`Regiments::fall_back`]).
     pub falling_back: bool,
     /// Ticks left of being driven back by a charge that ploughed into its
-    /// ranks, up to [`PLOUGH_TICKS`](crate::combat::PLOUGH_TICKS).
+    /// ranks (a few at a time, renewed while the charge's men shove its men
+    /// back, see [`crate::bodies`]).
     pub ploughed: u8,
     /// The charger that ploughed in, while it does.
     pub ploughed_by: Option<RegimentHandle>,

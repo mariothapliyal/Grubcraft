@@ -225,12 +225,8 @@ pub const GIVE_GROUND: Fx = Fx::from_ratio(1, 50);
 pub const PLOUGH_AT: u64 = 200;
 /// ...against the heft of the ranks it hits: up to this many deep on its
 /// front, one on its flank or rear (nobody braces a side), weighed by how
-/// closely they stand (see [`ploughs`], [`Formation::hold_percent`]).
+/// closely they stand (see [`hold_weight`], [`Formation::hold_percent`]).
 const PLOUGH_DEPTH: u16 = 4;
-/// Ticks a ploughed regiment is driven back, per unit of weight the charge
-/// has over it, and at most.
-const PLOUGH_TICKS_PER: u64 = 5;
-pub const PLOUGH_TICKS: u8 = 40;
 
 /// A regiment losing the exchange by up to this share of the blows
 /// traded, in percent (weighted by mass), holds its ground; losing by
@@ -254,27 +250,32 @@ fn driven(regs: &Regiments, i: usize) -> u8 {
     ((losing_by - HOLDS_WITHIN) * 100 / (DRIVEN_AT - HOLDS_WITHIN)).clamp(0, 100) as u8
 }
 
-/// How many ticks regiment `i`, charging home on regiment `j`'s `front`
-/// or not, drives `j` back (0: it doesn't plough in): its weight at the run
-/// against the weight of the ranks it hits, so cavalry ploughs through thin
-/// or loose infantry but stalls on a deep, close block, and anyone hit on
-/// the flank or rear is easily bowled over.
-fn ploughs(regs: &Regiments, units: &[UnitStats], i: usize, j: usize, front: bool) -> u8 {
-    // In hundredths of a heft, rounding no fast charge down to nothing.
-    let weight = units[regs.unit[i] as usize].mass.heft()
+/// How heavy each man of regiment `i` comes on as it hits home, in
+/// hundredths of a heft (see [`PLOUGH_AT`]): its heft times its momentum,
+/// harder in a wedge.
+pub(crate) fn run_weight(regs: &Regiments, units: &[UnitStats], i: usize) -> u16 {
+    (units[regs.unit[i] as usize].mass.heft()
         * u64::from(regs.momentum[i])
         * regs.formation[i].charge_percent()
-        / PLOUGH_AT;
+        / PLOUGH_AT)
+        .clamp(1, u64::from(u16::MAX)) as u16
+}
+
+/// How heavily each man of regiment `j` stands against a charge on its
+/// `front` or not, in hundredths of a heft: his heft times the ranks
+/// behind him (up to [`PLOUGH_DEPTH`] on its front, one on a flank or rear,
+/// since nobody braces a side), weighed by how closely they stand
+/// ([`Formation::hold_percent`]).
+pub(crate) fn hold_weight(regs: &Regiments, units: &[UnitStats], j: usize, front: bool) -> u16 {
     let depth = if front {
         formation::ranks(regs.files[j], regs.models[j]).min(PLOUGH_DEPTH)
     } else {
         1
     };
-    let hold = units[regs.unit[j] as usize].mass.heft()
+    (units[regs.unit[j] as usize].mass.heft()
         * u64::from(depth)
-        * regs.formation[j].hold_percent(front);
-    let over = weight.saturating_sub(hold) / 100;
-    (over * PLOUGH_TICKS_PER).min(u64::from(PLOUGH_TICKS)) as u8
+        * regs.formation[j].hold_percent(front))
+    .clamp(1, u64::from(u16::MAX)) as u16
 }
 
 /// The most a charge's speed can add to its unit's charge bonus, percent:
@@ -543,7 +544,7 @@ impl Block {
     }
 
     /// The side of this block that faces `point`.
-    fn side_facing(&self, point: FxVec2) -> Side {
+    pub(crate) fn side_facing(&self, point: FxVec2) -> Side {
         let d = point - self.centre;
         let along = d.dot(self.forward);
         let across = d.dot(self.right);
@@ -1883,33 +1884,24 @@ impl Combat {
                         );
                         regs.charge_bonus[i] =
                             scaled(bonus, regs.formation[i].charge_percent() * impact / 100);
-                        // Heavy enough, it ploughs into the ranks: they are
-                        // driven back from it, and the charger strikes the
-                        // men it knocks aside at once. (Routers are only
-                        // run down.)
-                        // Up onto high ground, it hits home too slowly to
-                        // plough in.
+                        // Its men run on into the foe's at the speed they
+                        // hit home at, as heavy as they came: heavy enough,
+                        // they shove the ranks back off their slots and the
+                        // regiment is driven back (see `crate::bodies`).
+                        // (Routers are only run down.) Up onto high ground,
+                        // it hits home too slowly to run in.
                         let uphill = terrain.downhill(regs.position[j], regs.position[i]);
-                        let ploughed = if regs.morale_state[j].broken() || uphill {
-                            0
-                        } else {
-                            ploughs(regs, units, i, j, front())
-                        };
+                        if !regs.morale_state[j].broken() && !uphill && regs.models[i] > 1 {
+                            regs.run_in[i] = crate::bodies::RUN_IN_TICKS;
+                            regs.run_speed[i] = regs.momentum[i];
+                            regs.run_weight[i] = run_weight(regs, units, i);
+                            // Who runs into it: driven back only once its
+                            // men are shoved (`ploughed`).
+                            regs.ploughed_by[j] = Some(regs.handle(i));
+                        }
                         // The charge is spent: to charge again at full
                         // weight it must pull out and run up again.
                         regs.momentum[i] = 0;
-                        if ploughed > 0 {
-                            regs.ploughed[j] = ploughed;
-                            regs.ploughed_by[j] = Some(regs.handle(i));
-                            // Bowled over from a flank or rear, it is hit
-                            // hard enough already (see `Side::damage_percent`).
-                            if front() {
-                                regs.disorder(j);
-                            }
-                            if regs.strike[i] == Strike::Turn {
-                                regs.strike[i] = Strike::Early;
-                            }
-                        }
                     }
                     // Caught from the flank or rear while falling back.
                     regs.falling_back[i] = 0;
@@ -3307,7 +3299,17 @@ impl Combat {
                 tower: tower.is_some(),
                 kind: vs.kind[v],
             };
+            // It falls on the men under it: those who walked out from
+            // under it, or ran apart, are missed.
+            let under = men_under(regs, units, j, &block, at);
+            if under == 0 {
+                if self.tell {
+                    self.landed.push(landed(0));
+                }
+                continue;
+            }
             let (mut expected, side) = falls_on(regs, units, terrain, j, &block, &fall);
+            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1));
             // A raised guard turns some of what comes at its front.
             if steering.blocks(regs, j, tick, fall.from) {
                 let kept = expected * steering::GUARD_MISSILE_PERCENT / 100;
@@ -4414,6 +4416,30 @@ pub(crate) fn man_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -
     slot_pos(regs, units, i, k) + regs.off_slot(i, k)
 }
 
+/// The soldier of regiment `j` whose body stands nearest `p` (the first
+/// in slot order of any as near).
+fn nearest_man(regs: &Regiments, units: &[UnitStats], j: usize, p: FxVec2) -> u16 {
+    (0..regs.models[j])
+        .min_by_key(|&t| ((man_pos(regs, units, j, t) - p).length_sq_raw(), t))
+        .unwrap_or(0)
+}
+
+/// How many of regiment `j`'s soldiers stand under a volley aimed at `at`
+/// (its block `block`, as it would stand there, a tile wider each way).
+fn men_under(regs: &Regiments, units: &[UnitStats], j: usize, block: &Block, at: FxVec2) -> u16 {
+    let models = regs.models[j];
+    if regs.awake[j] == 0 && block.centre == at {
+        return models;
+    }
+    let (wide, deep) = (block.half_width + Fx::ONE, block.half_depth + Fx::ONE);
+    (0..models)
+        .filter(|&k| {
+            let d = man_pos(regs, units, j, k) - at;
+            d.dot(block.right).abs() <= wide && d.dot(block.forward).abs() <= deep
+        })
+        .count() as u16
+}
+
 /// Whether regiment `i`'s flank by its last file is nearer `point` than
 /// the one by its first.
 fn last_file_nearer(regs: &Regiments, units: &[UnitStats], i: usize, point: FxVec2) -> bool {
@@ -4496,11 +4522,19 @@ fn duel(
         index: j as u32,
         generation: regs.generation[j],
     };
+    // Men running away keep no line: each blow falls on the nearest of
+    // them, a straggler first.
+    let scattered = regs.morale_state[j].broken();
     for &(k, share) in &strikers.slots[..strikers.count] {
         if regs.models[j] == 0 {
             break;
         }
-        let t = line.across_from(man_pos(regs, units, i, k));
+        let p = man_pos(regs, units, i, k);
+        let t = if scattered {
+            nearest_man(regs, units, j, p)
+        } else {
+            line.across_from(p)
+        };
         let outcome = if rng.below(100) >= hit {
             Outcome::Parried
         } else {
@@ -4565,7 +4599,7 @@ mod tests {
 
     use gc_fixed::FxVec2;
 
-    use super::{Block, CROWDED_TURNS, SKIRMISH_STEP};
+    use super::{Block, CROWDED_TURNS, SKIRMISH_STEP, men_under, nearest_man};
     use crate::scenario::{DRILL_UNITS, NORTH};
     use crate::test_util::{order, spawn};
     use crate::{Command, RegimentHandle, UnitStats, World};
@@ -4778,5 +4812,42 @@ mod tests {
             }
         }
         assert!((w.regiments.position[i] - spot).length() > SKIRMISH_STEP / 2);
+    }
+
+    /// A blow on men running away falls on the one standing nearest.
+    #[test]
+    fn a_blow_on_a_rout_falls_on_the_nearest_man() {
+        let mut w = world();
+        let h = spawn(&mut w, 0, FOOT, 60, 60);
+        let i = w.regiments.resolve(h).unwrap();
+        let p = FxVec2::from_ints(70, 60);
+        assert_ne!(nearest_man(&w.regiments, &DRILL_UNITS, i, p), 5);
+        w.regiments.awake[i] = 1;
+        w.regiments.men_of_mut(i)[5] = crate::bodies::Body {
+            dx: 3 * 256,
+            ..Default::default()
+        };
+        let at = super::man_pos(&w.regiments, &DRILL_UNITS, i, 5);
+        let theirs = nearest_man(&w.regiments, &DRILL_UNITS, i, at);
+        assert_eq!(theirs, 5);
+    }
+
+    /// A volley falls on the men under it: all of a block standing where
+    /// it was aimed, part of one that has walked half out from under it.
+    #[test]
+    fn a_volley_falls_on_the_men_under_it() {
+        let mut w = world();
+        let h = spawn(&mut w, 0, FOOT, 60, 60);
+        let i = w.regiments.resolve(h).unwrap();
+        let r = &w.regiments;
+        let block = Block::of(r, &DRILL_UNITS, i);
+        let models = r.models[i];
+        assert_eq!(men_under(r, &DRILL_UNITS, i, &block, block.centre), models);
+        let at = block.centre + block.forward * (block.half_depth + gc_fixed::Fx::ONE);
+        let under = men_under(r, &DRILL_UNITS, i, &block, at);
+        assert!(under > 0 && under < models, "{under} of {models}");
+        let away =
+            block.centre + block.forward * (block.half_depth * 2 + gc_fixed::Fx::from_int(3));
+        assert_eq!(men_under(r, &DRILL_UNITS, i, &block, away), 0);
     }
 }
