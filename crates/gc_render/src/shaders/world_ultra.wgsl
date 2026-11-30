@@ -162,27 +162,29 @@ const UR_STEPS_MAX: i32 = 6;
 const UR_CAV_FROM: f32 = 0.25;
 // How much the height's hollows (the height under its own blur) darken
 // the albedo and the ambient light.
-const UR_CAV_GAIN: f32 = 2.4;
-const UR_CAV_ALBEDO: f32 = 0.5;
-const UR_CAV_AMBIENT: f32 = 0.6;
+const UR_CAV_GAIN: f32 = 3.0;
+const UR_CAV_ALBEDO: f32 = 0.6;
+const UR_CAV_AMBIENT: f32 = 0.7;
 
-// How deep the kit's relief goes (tiles, from its top to its lowest): a few
-// texels of a tile of 4 are 0.02, a pebble or a clod's height is more.
+// How deep the kit's relief goes (tiles, from its top to its lowest). A tile
+// of a kit is 2 to 5 tiles of ground across, so 0.06 to 0.1 is a pebble's or a
+// clod's height at about 1 cm in 10 of its width: the first tuning, 0.02 to
+// 0.04, moved the lookups by less than a pixel at three paces and did not show.
 fn ur_amp(layer: i32) -> f32 {
     switch layer {
-        case 0: { return 0.045; }
-        case 1: { return 0.06; }
-        case 2: { return 0.05; }
-        case 3: { return 0.065; }
-        case 4: { return 0.065; }
-        case 5: { return 0.045; }
-        case 6: { return 0.075; }
-        case 7: { return 0.06; }
-        case 8: { return 0.06; }
-        case 9: { return 0.025; }
-        case 10: { return 0.03; }
-        case 11: { return 0.05; }
-        default: { return 0.075; }
+        case 0: { return 0.06; }
+        case 1: { return 0.085; }
+        case 2: { return 0.07; }
+        case 3: { return 0.09; }
+        case 4: { return 0.09; }
+        case 5: { return 0.06; }
+        case 6: { return 0.105; }
+        case 7: { return 0.085; }
+        case 8: { return 0.085; }
+        case 9: { return 0.035; }
+        case 10: { return 0.04; }
+        case 11: { return 0.07; }
+        default: { return 0.1; }
     }
 }
 
