@@ -13,6 +13,8 @@
 //! took command: it erased the hero's queue and march, and any ordinary
 //! order given after releases the steering).
 
+use std::time::Duration;
+
 use gc_fixed::{Angle, FxVec2};
 use glam::Vec2;
 use winit::event::{ElementState, KeyEvent, MouseButton};
@@ -24,10 +26,13 @@ use gc_sim::{Command, PlayerCommand, RegimentHandle, RegimentView};
 use gc_ui::Rect;
 use gc_ui::ui::theme;
 
+use crate::army_wheel::{self, Release, Slice};
 use crate::camera::FollowCamera;
+use crate::person_hud::{self, Guard, Notice};
+use crate::selection::Picked;
 use crate::steer_input::{self, Button, Key};
 use crate::steer_predict;
-use crate::{Ride, Running, TICK, fx_to_f32, to_fx};
+use crate::{Ride, Running, TICK, drawn_position, from_fx_vec, fx_to_f32, fx_vec, to_fx};
 
 /// Radians the view turns for one raw mouse count at the standard speed.
 const LOOK_PER_COUNT: f32 = 0.0022;
@@ -40,13 +45,15 @@ const EYE_FALLBACK: f32 = 1.4;
 const REJOIN_NOTICE: &str = "Catching up with the match: first person comes back after.";
 
 /// The hint under the top edge, as short phrases that wrap into rows.
-const HINT: [&str; 9] = [
+const HINT: [&str; 11] = [
     "WASD: walk",
     "Shift: sprint",
     "Space: sidestep",
     "Click: strike (hold: heavy)",
     "Right: guard (crouch)",
     "1 and 2: abilities (click to aim)",
+    "Hold Q: army wheel",
+    "E: to me",
     "Wheel: third person",
     "Tab: orders",
     "F6: leave",
@@ -186,6 +193,22 @@ fn walking_key(code: KeyCode) -> Option<Key> {
     })
 }
 
+/// The digit a key is, 1 to 9, as the wheel's group pick takes it.
+fn wheel_digit(code: KeyCode) -> Option<usize> {
+    const DIGITS: [KeyCode; 9] = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+    ];
+    DIGITS.iter().position(|&d| d == code).map(|i| i + 1)
+}
+
 /// An [`Angle`] in radians, as the camera counts them.
 fn radians_of(a: Angle) -> f32 {
     f32::from(a.0) / 65536.0 * std::f32::consts::TAU
@@ -276,6 +299,11 @@ impl Running {
             && self.guide.is_none()
             && !self.chat_is_open()
             && self.match_started;
+        // The wheel goes with the grab: a pause, the menu, Tab or a lost
+        // window closes it without an order.
+        if !want {
+            self.wheel.cancel();
+        }
         if want == self.look_grabbed {
             return;
         }
@@ -306,6 +334,12 @@ impl Running {
     /// Raw mouse motion, in counts: turn the view while the mouse is grabbed.
     pub fn person_look(&mut self, dx: f32, dy: f32) {
         if !self.look_grabbed {
+            return;
+        }
+        // While the wheel is open the mouse leans on its slices and the
+        // view stays where it is.
+        if self.wheel.is_open() {
+            self.wheel.motion(dx, dy);
             return;
         }
         let settings = self.menu.settings();
@@ -349,7 +383,39 @@ impl Running {
                 }
                 return true;
             }
+            // Esc closes the wheel first, and is not the menu's then.
+            KeyCode::Escape if self.wheel.is_open() => {
+                if fresh {
+                    self.wheel.cancel();
+                }
+                return true;
+            }
             _ => {}
+        }
+        // Digits while the wheel is open pick the control group.
+        if self.wheel.is_open()
+            && let Some(n) = wheel_digit(code)
+        {
+            if fresh && self.wheel.pick_group(n) {
+                self.say(format!("Wheel: group {} (release on a slice)", n));
+            }
+            return true;
+        }
+        // Q held is the Warlord's wheel; its release (always ours while it
+        // is open) gives the order. A release with the wheel shut is, as
+        // ever, the ordinary game's.
+        if code == KeyCode::KeyQ {
+            if event.state == ElementState::Released {
+                if self.wheel.is_open() {
+                    self.wheel_release();
+                    return true;
+                }
+            } else if self.look_grabbed {
+                if fresh {
+                    self.wheel.open();
+                }
+                return true;
+            }
         }
         // The walking keys: let go always counts (and stays the ordinary
         // game's); pressed they walk the hero while the mouse is grabbed.
@@ -409,6 +475,13 @@ impl Running {
                 }
                 true
             }
+            // "To me!": the active group marches to the hero.
+            KeyCode::KeyE => {
+                if fresh {
+                    self.call_to_me();
+                }
+                true
+            }
             // Every other key is swallowed: no order may leave by accident.
             _ => {
                 if fresh {
@@ -416,6 +489,173 @@ impl Running {
                 }
                 true
             }
+        }
+    }
+
+    /// Q went up: give the order the wheel came to, if any.
+    fn wheel_release(&mut self) {
+        let now = self.person_clock.elapsed();
+        let sending = !self.person_blocked();
+        match self.wheel.release(now, sending) {
+            Release::Order { slice, group } => self.army_order(slice, group, slice.label(), now),
+            Release::Limited => self.say("One army order every half second".into()),
+            Release::Idle | Release::Nothing | Release::Closed => {}
+        }
+    }
+
+    /// E: "To me!", the active group marches to the hero.
+    fn call_to_me(&mut self) {
+        let now = self.person_clock.elapsed();
+        let sending = !self.person_blocked();
+        match self.wheel.permit(now, sending) {
+            army_wheel::Permit::Go => self.army_order(Slice::FollowMe, None, "To me!", now),
+            army_wheel::Permit::Limited => self.say("One army order every half second".into()),
+            army_wheel::Permit::Closed => {}
+        }
+    }
+
+    /// Order the active group (the digits' pick, else the control group last
+    /// recalled, else each regiment of yours within 30 tiles of the hero) to
+    /// do what `slice` says, through the ordinary order paths: they act on
+    /// the selection, so it is the group for the length of the call and the
+    /// hero is selected again after. Counts the order for the half-second
+    /// limit only if something was sent.
+    fn army_order(&mut self, slice: Slice, picked: Option<usize>, call: &str, now: Duration) {
+        let Some(hero) = self.embodied() else {
+            return;
+        };
+        let Some(hero_at) = self.world.regiments.position(hero).map(from_fx_vec) else {
+            return;
+        };
+        let side = self.sandbox.side;
+        // Orders only reach regiments this side commands (its own, unless
+        // handed over; an ally's handed to it), and only from a hero it
+        // commands: the sim drops the rest.
+        let stances = self.world.stances();
+        if !self
+            .world
+            .regiments
+            .get(hero)
+            .is_some_and(|r| stances.can_command(side, r.owner))
+        {
+            return;
+        }
+        let recalled = self.last_group_key.map(|(n, _)| n);
+        let active = {
+            let (world, prev, alpha) = (&self.world, &self.prev_positions, self.alpha);
+            let mine = |h: RegimentHandle| {
+                h != hero
+                    && world
+                        .regiments
+                        .get(h)
+                        .is_some_and(|r| stances.can_command(side, r.owner))
+            };
+            let near = || {
+                let items = (world
+                    .regiments
+                    .iter()
+                    .filter(|r| stances.can_command(side, r.owner)))
+                .map(|r| (r.handle, drawn_position(prev, alpha, &r)));
+                army_wheel::within(hero_at, items, army_wheel::NEAR_TILES)
+            };
+            army_wheel::active_group(picked, recalled, &self.control_groups, near, mine)
+        };
+        if active.members.is_empty() {
+            let why = match active.group {
+                Some(n) => format!("{call}: group {} holds no regiments", crate::army_label(n)),
+                None => format!("{call}: none of your regiments within 30 tiles"),
+            };
+            return self.say(why);
+        }
+        // Where the crosshair points, for the two orders that need it.
+        let point = (slice == Slice::AdvanceToMySight)
+            .then(|| self.ground_under_cursor())
+            .flatten();
+        if slice == Slice::AdvanceToMySight && point.is_none() {
+            return self.say(person_hud::order_notice(Notice::NoGround, 0));
+        }
+        let foe = (slice == Slice::Charge)
+            .then(|| self.enemy_under_cursor())
+            .flatten()
+            .filter(|&h| {
+                (self.world.regiments.get(h)).is_some_and(|r| stances.hostile(side, r.owner))
+            });
+        if slice == Slice::Charge && foe.is_none() {
+            return self.say(person_hud::order_notice(Notice::NoEnemy, 0));
+        }
+        let members = active.members;
+        let n = members.len();
+        let before = self.human_orders.len();
+        let saved = std::mem::replace(&mut self.selected, Picked::from(members.clone()));
+        let order = |target: Vec2| gc_sim::formation::GroupOrder {
+            target: fx_vec(target),
+            facing: None,
+            width: None,
+            brigade: 0,
+        };
+        match slice {
+            Slice::FollowMe => {
+                self.issue_march(order(hero_at), false, false);
+                if self.human_orders.len() > before {
+                    self.say(person_hud::order_notice(Notice::Follows, n));
+                }
+            }
+            Slice::RunToMe => {
+                self.issue_march(order(hero_at), false, false);
+                let marched = self.human_orders.len();
+                // run() says why itself when it sends nothing.
+                self.run();
+                if self.human_orders.len() > marched {
+                    self.say(person_hud::order_notice(Notice::Runs, n));
+                }
+            }
+            Slice::AdvanceToMySight => {
+                if let Some(p) = point {
+                    self.issue_march(order(p), true, false);
+                    if self.human_orders.len() > before {
+                        self.say(person_hud::order_notice(Notice::Advances, n));
+                    }
+                }
+            }
+            Slice::Charge => {
+                if let Some(target) = foe {
+                    self.issue_attack(target, false);
+                    if self.human_orders.len() > before {
+                        self.say(person_hud::order_notice(Notice::Charges, n));
+                    }
+                }
+            }
+            Slice::HoldHere => self.toggle_hold(),
+            Slice::FallBack => self.fall_back(),
+            Slice::Skirmish => {
+                let units = self.world.units();
+                let bows: Vec<_> = (members.iter())
+                    .filter(|&&h| {
+                        (self.world.regiments.get(h))
+                            .is_some_and(|r| units[r.unit as usize].can_skirmish())
+                    })
+                    .copied()
+                    .collect();
+                self.selected = Picked::from(bows);
+                if !self.toggle_skirmish() {
+                    self.say("Skirmish: none of them shoot".into());
+                }
+            }
+            Slice::Brace => {
+                let units = self.world.units();
+                let spears: Vec<_> = (members.iter())
+                    .filter(|&&h| {
+                        (self.world.regiments.get(h)).is_some_and(|r| units[r.unit as usize].reach)
+                    })
+                    .copied()
+                    .collect();
+                self.selected = Picked::from(spears);
+                self.toggle_brace();
+            }
+        }
+        self.selected = saved;
+        if self.human_orders.len() > before {
+            self.wheel.sent(now);
         }
     }
 
@@ -697,6 +937,43 @@ impl Running {
                 .draw
                 .text((screen.0 - tw) / 2, y, 1, theme::INK, text);
         }
+        if let Some(h) = self.embodied() {
+            // The wheel fills the middle of the screen: the marks under the
+            // crosshair wait until it shuts (its order's notice follows).
+            if !self.wheel.is_open() && !show_wheel_knob() {
+                self.draw_breath(screen, h);
+                self.draw_status(screen);
+            }
+            self.draw_group_strip(screen);
+        }
+        if show_hud_knob() {
+            // Made-up readings, for a screenshot of the marks (a replay
+            // cannot walk, guard or give an order).
+            self.draw_breath_of(screen, 15, Guard::Up);
+            self.draw_status_text(screen, &person_hud::order_notice(Notice::Follows, 3));
+            let tile = |label, regiments, hp, morale| person_hud::Tile {
+                label,
+                regiments,
+                hp,
+                morale,
+            };
+            let tiles = [
+                tile(1, 3, 0.9, 0.8),
+                tile(2, 2, 0.5, 0.6),
+                tile(3, 12, 0.2, 0.3),
+                tile(4, 1, 1.0, 1.0),
+            ];
+            self.draw_tiles(screen, &tiles);
+        }
+        // GC_SHOW_WHEEL=1 holds the wheel open, leaning on Charge, so a
+        // headless screenshot can see it (the replay cannot press Q).
+        if show_wheel_knob() && !self.wheel.is_open() {
+            self.wheel.open();
+            self.wheel.motion(60.0, -60.0);
+        }
+        if self.wheel.is_open() {
+            self.draw_wheel(screen);
+        }
         crate::hud::upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,
@@ -704,6 +981,174 @@ impl Running {
             scale,
         );
     }
+
+    /// The stamina bar under the crosshair, and a mark while the guard is up
+    /// (a blocking guard, or a ranged hero's crouch). Nothing before the hero
+    /// has been steered: the sim has no stamina for it yet.
+    fn draw_breath(&mut self, screen: (i32, i32), hero: RegimentHandle) {
+        let tick = self.world.tick_count();
+        let Some(rec) = self.world.steering_of(hero) else {
+            return;
+        };
+        let guard = match (rec.guard && rec.live(tick), rec.crouch) {
+            (false, _) => Guard::Down,
+            (true, false) => Guard::Up,
+            (true, true) => Guard::Crouch,
+        };
+        self.draw_breath_of(screen, rec.stamina(), guard);
+    }
+
+    fn draw_breath_of(&mut self, screen: (i32, i32), stamina: u8, guard: Guard) {
+        let (cx, cy) = (screen.0 / 2, screen.1 / 2);
+        let bar = person_hud::stamina_rect(cx, cy);
+        let low = person_hud::stamina_low(stamina);
+        self.hud.draw.shadow(bar, 2);
+        self.hud.draw.rect(bar, theme::INK);
+        self.hud.draw.meter(
+            bar.inset(2),
+            f32::from(stamina) / 100.0,
+            if low { theme::MADDER } else { theme::WELD },
+            theme::LINEN_DK,
+        );
+        // The number as well as the colour, so the warning is not colour alone.
+        let text = person_hud::stamina_text(stamina);
+        let w = gc_ui::draw::text_width(&text, 1);
+        let below = bar.bottom() + 1;
+        let back = Rect::new(cx - w / 2 - 3, below, w + 6, gc_ui::draw::text_height(1));
+        self.hud.draw.rect(back, theme::INK);
+        self.hud.draw.text(cx - w / 2, below, 1, theme::TEXT, &text);
+        if let Some(word) = guard.word() {
+            let r = person_hud::guard_rect(cx, cy, word);
+            self.hud.draw.shadow(r, 2);
+            self.hud.draw.boxed(r, theme::INK, 2);
+            let ww = gc_ui::draw::text_width(word, 1);
+            self.hud
+                .draw
+                .text(r.x + (r.w - ww) / 2, r.y + 3, 1, theme::LINEN, word);
+        }
+    }
+
+    /// The last thing said (what an army order came to), under the crosshair
+    /// while it is fresh.
+    fn draw_status(&mut self, screen: (i32, i32)) {
+        let Some((message, at)) = &self.sandbox.message else {
+            return;
+        };
+        if at.elapsed() > crate::MESSAGE_TIME {
+            return;
+        }
+        let message = message.clone();
+        self.draw_status_text(screen, &message);
+    }
+
+    fn draw_status_text(&mut self, screen: (i32, i32), message: &str) {
+        let text = person_hud::status_text(message, screen.0);
+        let r = person_hud::status_rect(screen, &text);
+        self.hud.draw.shadow(r, 2);
+        self.hud.draw.boxed(r, theme::LINEN, 2);
+        self.hud.draw.text(r.x + 8, r.y + 4, 1, theme::INK, &text);
+    }
+
+    /// Up to nine control-group tiles along the foot: the key, how many
+    /// regiments, and bars for health and morale. The group last recalled is
+    /// outlined, as is the one the wheel's digit picked.
+    fn draw_group_strip(&mut self, screen: (i32, i32)) {
+        let units_alive = |h: RegimentHandle| {
+            let (hp, full) = self.world.health_of(h)?;
+            let r = self.world.regiments.get(h)?;
+            (r.owner == self.sandbox.side).then_some((hp, full, r.morale_points))
+        };
+        let tiles: Vec<_> = (1..=person_hud::MAX_TILES)
+            .filter_map(|n| {
+                let members: Vec<_> = self.control_groups[n]
+                    .iter()
+                    .filter_map(|&h| units_alive(h))
+                    .collect();
+                person_hud::tile_of(crate::army_label(n), &members)
+            })
+            .collect();
+        self.draw_tiles(screen, &tiles);
+    }
+
+    fn draw_tiles(&mut self, screen: (i32, i32), tiles: &[person_hud::Tile]) {
+        let rects = person_hud::tile_rects(screen, tiles.len());
+        let lit = self.wheel.picked().or(self.last_group_key.map(|(n, _)| n));
+        for (t, r) in tiles.iter().zip(rects) {
+            self.hud.draw.shadow(r, 2);
+            self.hud.draw.boxed(r, theme::LINEN, 2);
+            if lit == Some(t.label % 10) {
+                self.hud.draw.border(r, 2, theme::WELD);
+            }
+            self.hud
+                .draw
+                .text(r.x + 2, r.y + 2, 1, theme::INK, &person_hud::tile_text(t));
+            let bar = |y| Rect::new(r.x + 4, y, r.w - 8, 5);
+            let y = r.y + 2 + gc_ui::draw::text_height(1) + 2;
+            self.hud.draw.meter(
+                bar(y),
+                t.hp,
+                if t.hp < 0.35 {
+                    theme::MADDER
+                } else {
+                    theme::WODE
+                },
+                theme::LINEN_DK,
+            );
+            self.hud
+                .draw
+                .meter(bar(y + 7), t.morale, theme::INK_MUTED, theme::LINEN_DK);
+        }
+    }
+
+    /// The wheel: its eight slices round the crosshair, the one the mouse
+    /// leans on lit, a dot for the virtual cursor and the group line.
+    fn draw_wheel(&mut self, screen: (i32, i32)) {
+        let (cx, cy) = (screen.0 / 2, screen.1 / 2);
+        let (th, lean) = (gc_ui::draw::text_height(1), self.wheel.leaning());
+        for (i, slice) in army_wheel::SLICES.iter().enumerate() {
+            let r = person_hud::wheel_slice_rect(screen, i, slice.label());
+            let lit = lean == Some(*slice);
+            self.hud.draw.shadow(r, 2);
+            self.hud
+                .draw
+                .boxed(r, if lit { theme::WELD } else { theme::LINEN }, 2);
+            self.hud.draw.text(
+                r.x + person_hud::WHEEL_PAD,
+                r.y + person_hud::WHEEL_PAD / 2,
+                1,
+                theme::INK,
+                slice.label(),
+            );
+        }
+        let k = self.wheel.cursor() / army_wheel::REACH;
+        let (dx, dy) = (cx + (k.x * 80.0) as i32, cy + (k.y * 50.0) as i32);
+        self.hud
+            .draw
+            .rect(Rect::new(dx - 4, dy - 4, 8, 8), theme::INK);
+        self.hud
+            .draw
+            .rect(Rect::new(dx - 3, dy - 3, 6, 6), theme::MADDER);
+        let line = person_hud::wheel_line(self.wheel.picked(), screen.0);
+        let r = person_hud::wheel_line_rect(screen, &line);
+        self.hud.draw.shadow(r, 2);
+        self.hud.draw.boxed(r, theme::LINEN, 2);
+        self.hud
+            .draw
+            .text(r.x + 8, r.y + (r.h - th) / 2, 1, theme::INK, &line);
+    }
+}
+
+/// Whether GC_SHOW_HUD is set: a dev knob that draws the stamina bar, the
+/// guard mark, a status line and group tiles with made-up readings.
+fn show_hud_knob() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GC_SHOW_HUD").is_some_and(|v| v != "0"))
+}
+
+/// Whether GC_SHOW_WHEEL is set: a dev knob that draws the wheel open.
+fn show_wheel_knob() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GC_SHOW_WHEEL").is_some_and(|v| v != "0"))
 }
 
 #[cfg(test)]
