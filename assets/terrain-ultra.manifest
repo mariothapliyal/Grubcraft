@@ -1,0 +1,39 @@
+# Written by `cargo run -p gc_artbake --release -- --terrain` beside terrain-ultra.pak
+# and checked by `cargo run -p gc_artbake -- --terrain --check` in CI. Do not edit by hand.
+# Hashes are XXH3-128. Sources marked "not in the repo" are the layer images
+# tools/ground_textures/prepare_ultra.py writes into the project's shared folder (terrain-ultra/),
+# hashed by their decoded texels (another PNG encoder writes other bytes for the same picture);
+# CI cannot check them, so a change to one shows only in a re-bake.
+manifest = 1
+baker = gc_artbake terrain 2
+schema = 1
+pack = fdb407c010947bf3fc63dd79bc6334dd
+pack_bytes = 36351248
+source terrain-ultra/materials.json = 34ba912e0c50d0e9cb098abaab04413e
+source shared:terrain-ultra/layers.ron = a90cb444506ba309e3c2d58a3a4cf437 not in the repo
+source shared:terrain-ultra/00_grass_a.png = e2efd2a167eb24c87475dab19d260cb2 not in the repo
+source shared:terrain-ultra/00_grass_b.png = 82a179f510a3870ab6f8aa1142fe4cd0 not in the repo
+source shared:terrain-ultra/01_soil_a.png = 9fca6d76640aa60a535254a1a41df912 not in the repo
+source shared:terrain-ultra/01_soil_b.png = 1823639454c8944135450a59407d2552 not in the repo
+source shared:terrain-ultra/02_meadow_a.png = c2397c00a4cc84eed27cb35ad735d96c not in the repo
+source shared:terrain-ultra/02_meadow_b.png = 020f00e01b1c49a9ed873027ae350712 not in the repo
+source shared:terrain-ultra/03_forest_a.png = ea693517eb8a84efe0532b78d42fc3b2 not in the repo
+source shared:terrain-ultra/03_forest_b.png = 724aebb9a8f56725107c0cf84cf84440 not in the repo
+source shared:terrain-ultra/04_litter_a.png = 7d466691df3f3c8bc07432b359e6e5d4 not in the repo
+source shared:terrain-ultra/04_litter_b.png = 7e9e61083afbcdcd59fc741dcd0d14e1 not in the repo
+source shared:terrain-ultra/05_mud_a.png = 4acfa35b0884c392647b4c94c04c08ab not in the repo
+source shared:terrain-ultra/05_mud_b.png = 5992dc2fdcfea76c68a76f3300fa1b3c not in the repo
+source shared:terrain-ultra/06_gravel_a.png = dd70514cec01547e07b4061425d9d9bf not in the repo
+source shared:terrain-ultra/06_gravel_b.png = bd76217c04ef93fadb333564a8a3dd1e not in the repo
+source shared:terrain-ultra/07_highland_a.png = 0c1b8786e837d0da4a570d3806c52dad not in the repo
+source shared:terrain-ultra/07_highland_b.png = 5891b2358901430836a3527f90975b09 not in the repo
+source shared:terrain-ultra/08_moss_a.png = 5606dfb9e958b571b875b8a8135c50b7 not in the repo
+source shared:terrain-ultra/08_moss_b.png = fd349f30198c1000e98eeb73c3322545 not in the repo
+source shared:terrain-ultra/09_sand_a.png = 255f4701a495bcb0e36096cb8aa8dbae not in the repo
+source shared:terrain-ultra/09_sand_b.png = ba739534288fd58f1f1866a66a1fc806 not in the repo
+source shared:terrain-ultra/10_snow_a.png = d0aef80ecf1ba45977cf6ed5ea227736 not in the repo
+source shared:terrain-ultra/10_snow_b.png = 691d7b9d68c79d5d8edacb23660f7c10 not in the repo
+source shared:terrain-ultra/11_path_a.png = 61ec4b2112866e85d2f912bba4b366ce not in the repo
+source shared:terrain-ultra/11_path_b.png = 817a5cdb17da33da634acb4f6c76a78e not in the repo
+source shared:terrain-ultra/12_rock_a.png = 5d72e4c29853cdbac169b2281455d9ae not in the repo
+source shared:terrain-ultra/12_rock_b.png = f8fe98f7eb9fb4805c66c921b390b395 not in the repo

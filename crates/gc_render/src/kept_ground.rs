@@ -144,12 +144,39 @@ impl KeptGround {
 
     /// The terrain pipeline and its images for `using`, unless the ground
     /// is worked out as without them.
-    pub fn pass(&self, using: Use) -> Option<(&wgpu::RenderPipeline, &wgpu::BindGroup)> {
+    ///
+    /// `ultra` is the Ultra ground's pair of pipelines (storing, reading),
+    /// which stand in for the Standard ones while it is made.
+    pub fn pass<'a>(
+        &'a self,
+        using: Use,
+        ultra: Option<&'a (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    ) -> Option<(&'a wgpu::RenderPipeline, &'a wgpu::BindGroup)> {
+        let (keep, kept) =
+            ultra.map_or((&self.keep_pipeline, &self.kept_pipeline), |u| (&u.0, &u.1));
         match using {
             Use::None => None,
-            Use::Keep => Some((&self.keep_pipeline, &self.images.keep)),
-            Use::Kept => Some((&self.kept_pipeline, &self.images.kept)),
+            Use::Keep => Some((keep, &self.images.keep)),
+            Use::Kept => Some((kept, &self.images.kept)),
         }
+    }
+
+    /// The pipeline layouts the storing and the reading pipelines are made
+    /// with (the world's bind group, then the images), for pipelines made
+    /// later from another shader.
+    pub fn pipeline_layouts(
+        &self,
+        device: &wgpu::Device,
+        world: &wgpu::BindGroupLayout,
+    ) -> (wgpu::PipelineLayout, wgpu::PipelineLayout) {
+        let make = |second: &wgpu::BindGroupLayout| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("world and kept ground"),
+                bind_group_layouts: &[Some(world), Some(second)],
+                immediate_size: 0,
+            })
+        };
+        (make(&self.keep_layout), make(&self.kept_layout))
     }
 
     /// Before a frame that stores the ground: mark every pixel as holding

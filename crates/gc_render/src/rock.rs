@@ -19,6 +19,10 @@ pub const WARP: f32 = 0.5;
 /// which never reads higher than the heightmap's top, so it adds nothing.
 pub const RELIEF_MAX: f32 = SMALL_RELIEF + CRAG_RELIEF + SPIRE_RELIEF;
 
+/// The world shader's own text (`world_source` puts constants in front of it;
+/// the Ultra ground splices into it, see ground_ultra.rs).
+pub(crate) const WORLD: &str = include_str!("shaders/world.wgsl");
+
 /// The world shader with the relief's, the lands' and the ground patterns'
 /// constants in front of it.
 pub(crate) fn world_source() -> String {
@@ -32,7 +36,7 @@ pub(crate) fn world_source() -> String {
     for (name, value) in crate::GROUND_CLASSES {
         head.push_str(&format!("const GROUND_{name}: u32 = {value}u;\n"));
     }
-    head + include_str!("shaders/world.wgsl")
+    head + WORLD
 }
 
 /// The cliff mask texture's contents: for each half-tile cell, 0 unless

@@ -81,6 +81,8 @@ jobs:
       - run: cargo run --release -p gc_scenebake -- --check
       - name: Surface detail textures
         run: cargo run --release -p gc_artbake -- --detail --check
+      - name: Ultra ground textures
+        run: cargo run --release -p gc_artbake -- --terrain --check
       - name: Building packs (one per faction)
         shell: bash
         run: |

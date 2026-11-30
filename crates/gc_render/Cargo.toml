@@ -15,6 +15,7 @@ glam.workspace = true
 # Decodes the rock textures compiled into the binary (see rock.rs).
 png = "0.17"
 wgpu.workspace = true
+pollster.workspace = true
 
 [lints]
 workspace = true

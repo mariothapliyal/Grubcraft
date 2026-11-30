@@ -12,7 +12,8 @@ Generated 2026-10-12 right after download, with later downloads added in their o
 | Ant, author mujtaba-io | "CC0" | opengameart.org/content/ant-3d-model-rigging-animated-low-poly-ish |
 | Alien Bug, author CDmir | "CC0" | opengameart.org/content/alien-bug-animated |
 | Quaternius Ultimate Monsters, Ultimate Modular Men, Easy Enemy Pack, LowPoly RPG Characters | Pack pages say "License: CC0". The packs contain no licence file. quaternius.com/license.html describes a Quaternius Asset License that forbids redistributing raw assets, so they stay out of the repo | quaternius.com/packs/<pack>.html |
-| ambientCG Ground054, Grass001, Rock035 (Rock035 also baked to 512px PNGs for the terrain shader, see the last section) | ambientCG API reports CC0 for all assets | ambientcg.com |
+| ambientCG Ground054, Grass001, Rock035 (Rock035 also baked to 512px PNGs for the terrain shader, see the "Baked for the terrain shader" section) | ambientCG API reports CC0 for all assets | ambientcg.com |
+| The Ultra ground's other ambientCG and Poly Haven sets | Licence lines read from each asset's page, 2026-11-29 | see "Ultra ground textures" at the end |
 | Battle-cry voices, read 2026-10-16: Voice Clip Pack - Male Adventurer RPG (author field wolfwoot, uploaded by 2DPIXX; the page asks for credit as "Brandon Song", optional) | "License(s): CC0" and "Feel free to use for whatever type of project." on the OpenGameArt page | opengameart.org/content/voice-clip-pack-male-adventurer-rpg |
 | Battlecry, author spookymodem | "License(s): CC-BY 3.0" on the OpenGameArt page ("A deep warcry before charging into battle."). **Credit required**: it is in CREDITS.md and on the credits screen | opengameart.org/content/battlecry |
 | Zombie / Skeleton / Monster Voice Effects (author field ArcadeParty, uploaded by Snabisch) | "License(s): CC0" on the OpenGameArt page | opengameart.org/content/zombie-skeleton-monster-voice-effects |
@@ -1042,3 +1043,43 @@ b5ea95eb0a58c94bf31cfa5dc95b7b0014ce2b9dc22c309aba3565389ac7a2c8  bark014_albedo
 cef2215af139406764545963dab13264de7be678cee86be827b815537bfa77a3  moss002_albedo.png
 2e71cad181bafde46dceb073123d90ae3bc96e8a801c03411fd59984834b6473  moss002_normal.png
 ```
+
+## Ultra ground textures (`assets/terrain-ultra.pak`, stage 1)
+
+The Ultra graphics preset paints the terrain from 13 CC0 kits at 1,024 px, baked to BC7 into `assets/terrain-ultra.pak` (see `docs/31-surface-detail.md`, "Ultra textures, stage 1"). The roster, its order and the per-layer settings are `assets-src/terrain-ultra/materials.json`. `tools/ground_textures/fetch.py` downloads each set's 1K JPG maps (colour, normal, roughness, ambient occlusion, displacement) into its own directory and writes a `SOURCE.txt` with the licence line from the asset's page, its URL and the file hashes; `tools/ground_textures/prepare_ultra.py` turns a set into the two layer images and `layers.ron` in the shared folder (`terrain-ultra/`), and `gc_artbake --terrain` bakes the pack from those. The source JPG and PNG files are not in the repository, only the pack and its manifest (`gc_artbake --terrain --check`).
+
+To rebuild the pack from scratch (the shared folder is `/mnt/project-files/assets-src`: `terrain-ultra-sets/` holds the downloaded sets, `terrain-ultra/` the layer images):
+
+```
+python3 -I tools/ground_textures/fetch.py /mnt/project-files/assets-src/terrain-ultra-sets \
+    ambientcg:Grass001 ambientcg:Ground054 polyhaven:leafy_grass polyhaven:forest_ground_04 \
+    ambientcg:ScatteredLeaves009 polyhaven:brown_mud_leaves_01 ambientcg:Gravel041 ambientcg:Ground109 \
+    polyhaven:aerial_grass_rock polyhaven:dense_sand ambientcg:Snow010A ambientcg:Ground069 ambientcg:Rock035
+python3 -I tools/ground_textures/prepare_ultra.py assets-src/terrain-ultra/materials.json \
+    /mnt/project-files/assets-src/terrain-ultra-sets /mnt/project-files/assets-src/terrain-ultra
+cargo run -p gc_artbake --release -- --terrain --shared /mnt/project-files/assets-src
+```
+
+(the `fetch.py` ids are `materials.json`'s sets in its order; each set goes into a new directory, so one already in `terrain-ultra-sets/` stops it.) The layer images' hashes in `terrain-ultra.manifest` are of their decoded texels, not their PNG bytes, so another Pillow or zlib that writes other bytes for the same picture does not make `--check` call the pack stale.
+
+Licence lines, as the pages gave them on 2026-11-29. ambientCG: "All assets are released under the Creative Commons CC0 license, making them free to use without attribution - even in commercial circumstances." Poly Haven: "CC0 1.0 Universal - public domain dedication, no attribution required". All thirteen kits are CC0.
+
+| Layer | Set | Page | Download |
+|---|---|---|---|
+| grass | ambientCG Grass001 | https://ambientcg.com/view?id=Grass001 | `Grass001_1K-JPG.zip`, sha256 `902f447a64171c8099589642d5bf2d1d6e52c40e94d957eb78eae722084b0cfb` |
+| soil | ambientCG Ground054 | https://ambientcg.com/view?id=Ground054 | `Ground054_1K-JPG.zip`, sha256 `b325ec2f167dce95a0fabc61a2104641288cf20915419578c3efdb46200c563e` |
+| meadow | Poly Haven leafy_grass (Charlotte Baglioni, all) | https://polyhaven.com/a/leafy_grass | `leafy_grass_diff_1k.jpg` `cfa40bc9d9417d18`; `leafy_grass_nor_gl_1k.jpg` `832328216adc0a7e`; `leafy_grass_rough_1k.jpg` `0c2a1d91aacb8e54`; `leafy_grass_ao_1k.jpg` `0a53eeb9a89531b5`; `leafy_grass_disp_1k.jpg` `3c78000885796046` (sha256, first 16 hex digits) |
+| forest | Poly Haven forest_ground_04 (Rob Tuytel, photography, processing; Rico Cilliers, minor adjustment) | https://polyhaven.com/a/forest_ground_04 | `forest_ground_04_diff_1k.jpg` `50a4dda30875020c`; `forest_ground_04_nor_gl_1k.jpg` `9c3a0200e02ce40e`; `forest_ground_04_rough_1k.jpg` `89d4d50395eb9282`; `forest_ground_04_ao_1k.jpg` `d948c7578a122fdb`; `forest_ground_04_disp_1k.jpg` `fe78a817ebc14f3b` (sha256, first 16 hex digits) |
+| litter | ambientCG ScatteredLeaves009 | https://ambientcg.com/view?id=ScatteredLeaves009 | `ScatteredLeaves009_1K-JPG.zip`, sha256 `204e8832ec987fbc26f1a62053444a4df4f2ca7eb4dd8ed91e1ed03ab361be87` |
+| mud | Poly Haven brown_mud_leaves_01 (Rob Tuytel, all) | https://polyhaven.com/a/brown_mud_leaves_01 | `brown_mud_leaves_01_diff_1k.jpg` `c598c555f13cd532`; `brown_mud_leaves_01_nor_gl_1k.jpg` `8dd5166ddcc293ce`; `brown_mud_leaves_01_rough_1k.jpg` `9f84b7e7b5fdd2ff`; `brown_mud_leaves_01_ao_1k.jpg` `313206ae1529264d`; `brown_mud_leaves_01_disp_1k.jpg` `8b0974a73980650d` (sha256, first 16 hex digits) |
+| gravel | ambientCG Gravel041 | https://ambientcg.com/view?id=Gravel041 | `Gravel041_1K-JPG.zip`, sha256 `89943da9f2aa8555235f16b0bc8eee22bf8eae471bfc5431bedc95eaec468f58` |
+| highland | ambientCG Ground109 | https://ambientcg.com/view?id=Ground109 | `Ground109_1K-JPG.zip`, sha256 `be2cdb97845d895bddcf75f3d7a307301e1cb22dee2c41c47b9af0b64ee0db3d` |
+| moss | Poly Haven aerial_grass_rock (Rob Tuytel, all) | https://polyhaven.com/a/aerial_grass_rock | `aerial_grass_rock_diff_1k.jpg` `57b8041bfe0d0f01`; `aerial_grass_rock_nor_gl_1k.jpg` `1aa3e23bff453f15`; `aerial_grass_rock_rough_1k.jpg` `b9f3f76aba74007f`; `aerial_grass_rock_ao_1k.jpg` `4ad3b0c6d03f3a42`; `aerial_grass_rock_disp_1k.jpg` `c2eb4b602346c28c` (sha256, first 16 hex digits) |
+| sand | Poly Haven dense_sand (Dimitrios Savva, all) | https://polyhaven.com/a/dense_sand | `dense_sand_diff_1k.jpg` `0d2430c115167a2d`; `dense_sand_nor_gl_1k.jpg` `776fe4f5008ee504`; `dense_sand_rough_1k.jpg` `79bd42b58ee4c463`; `dense_sand_ao_1k.jpg` `28f4d82aaf88d5a7`; `dense_sand_disp_1k.jpg` `d0bf37757e865513` (sha256, first 16 hex digits) |
+| snow | ambientCG Snow010A | https://ambientcg.com/view?id=Snow010A | `Snow010A_1K-JPG.zip`, sha256 `06852017cc69c885b4ee375f4dc8cf16184456b7f6f02de821fb7d2f3cbe8768` |
+| path | ambientCG Ground069 | https://ambientcg.com/view?id=Ground069 | `Ground069_1K-JPG.zip`, sha256 `cfec3d6f534308f5f18779771eb0352cbaf853e2c8728824925e0f6c369b27b9` |
+| rock | ambientCG Rock035 | https://ambientcg.com/view?id=Rock035 | `Rock035_1K-JPG.zip`, sha256 `c5e4dbd7d5555734498834c1e09b799ef3d1f00c61fe08c0d953b93a8fb1bb95` |
+
+Not used, though fetched while choosing: ambientCG Ground030, Ground032, Ground078, Ground080, Ground081 (1,024 by 512, rejected), Ground086, Ground093A, Ground097, Pathway003, Pathway004, Snow004, Snow005; Poly Haven coast_sand_01, coast_sand_05, snow_02.
+
+Colour is matched between the sets in `prepare_ultra.py`, not in the shader: moss has a gain and rock is lifted to a target mean (its albedo is near black and is used for light and dark only). Heights come from each set's displacement map (lightly blurred, stretched so the 1st to 99th percentile fills 0 to 1).

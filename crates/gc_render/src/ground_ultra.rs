@@ -1,0 +1,411 @@
+//! The Ultra ground on the GPU: the biome roster of `assets/terrain-ultra.pak`
+//! (13 kits of two BC7 layers, 1,024 px) as two texture arrays, an
+//! anisotropic sampler, and the terrain pipelines built from a copy of the
+//! world shader whose `ground_material` is the Ultra one. All of it is made
+//! only when the Graphics preset is Ultra (and the GPU reads BC7), so
+//! Battery, Balanced and High keep their memory, their load time and their
+//! shader as they were. See docs/31-surface-detail.md, "Ultra textures,
+//! stage 1", and `shaders/world_ultra.wgsl`.
+
+use gc_assets::ground::{Ground, GroundArray, GroundMaterial, LAYERS, MIPS, SIDE};
+
+use crate::detail::upload_bc7_layers;
+use crate::upload::Uploader;
+use crate::{CHUNK_INSTANCE_BYTES, Hdr, Target, make_pipeline, rock};
+
+/// The Ultra shader's text with LF line ends. A Windows checkout may turn the
+/// file's line ends into CRLF, and the section markers and splice anchors
+/// span lines, so everything matches on LF text.
+fn ultra() -> &'static str {
+    static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LF.get_or_init(|| include_str!("shaders/world_ultra.wgsl").replace("\r\n", "\n"))
+}
+
+/// Anisotropy of the Ultra ground sampler: first-person views graze the
+/// ground at 5 to 10 degrees, which needs a ratio of 6 to 11.
+const ANISOTROPY: u16 = 16;
+
+/// A piece of `ground_material` the Ultra shader replaces, from the line
+/// that starts it up to (not including) the line that follows it.
+struct Splice {
+    /// The section of world_ultra.wgsl that takes its place.
+    section: &'static str,
+    from: &'static str,
+    to: &'static str,
+}
+
+/// The pieces, in the order they occur in world.wgsl. Each text must occur
+/// once (a test checks), so a change to world.wgsl that moves one fails there.
+const SPLICES: [Splice; 6] = [
+    Splice {
+        section: "declare",
+        from: "    var nd = n;\n    var wet = 0.0;\n",
+        to: "    if rock < 1.0 {\n        let grassy",
+    },
+    Splice {
+        section: "detail",
+        from: "        let grassy = grass_in * (1.0 - dry_in) * (1.0 - fringe * 0.7);\n",
+        to: "    }\n\n    // Marks on the ground (and none on rock)",
+    },
+    Splice {
+        section: "mud",
+        from: "            let mud = habitat_ground(GROUND_MUD, xz, pixel);\n",
+        to: "        }\n        let worn = smoothstep(0.25, 0.75, scar.b + ragged) * keep;",
+    },
+    Splice {
+        section: "worn",
+        from: "        albedo = mix(albedo, srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)) * grit, worn * 0.85);\n",
+        to: "        albedo = mix(albedo, srgb_to_linear(vec3<f32>(0.27, 0.17, 0.1)) * grit, felled);\n",
+    },
+    Splice {
+        section: "snow",
+        from: "        albedo = mix(albedo, SNOW_ALBEDO, cover * 0.92);\n",
+        to: "        land_rough = mix(land_rough, 1.0, cover);\n",
+    },
+    Splice {
+        section: "rock",
+        from: "        let r = rock_surface(world, n, dpx, dpy);\n",
+        to: "        // Strata: bands of colour by height, wobbled sideways.\n",
+    },
+];
+
+/// The text of a section of world_ultra.wgsl: from the line after
+/// `// ==== name` to the next such line.
+fn section(name: &str) -> &'static str {
+    let marker = format!("// ==== {name}\n");
+    let ultra = ultra();
+    let start = ultra
+        .find(&marker)
+        .unwrap_or_else(|| panic!("world_ultra.wgsl has no section {name}"))
+        + marker.len();
+    let end = ultra[start..]
+        .find("// ==== ")
+        .map_or(ultra.len(), |at| start + at);
+    &ultra[start..end]
+}
+
+/// `world` with each splice's piece replaced by its section; `None` for the
+/// one that cannot be found exactly once, in order.
+fn splice(world: &str) -> Result<String, String> {
+    // A Windows checkout may turn the shader's line ends into CRLF, and the
+    // anchors below span lines, so match on LF text.
+    let world = &world.replace("\r\n", "\n");
+    let mut out = String::with_capacity(world.len() + ultra().len());
+    let mut at = 0;
+    for s in &SPLICES {
+        let rest = &world[at..];
+        let count = world.matches(s.from).count();
+        if count != 1 {
+            return Err(format!(
+                "world.wgsl has {count} of the text the {} splice starts at",
+                s.section
+            ));
+        }
+        let from = rest
+            .find(s.from)
+            .ok_or_else(|| format!("the {} splice is out of order", s.section))?;
+        let to = rest[from..]
+            .find(s.to)
+            .ok_or_else(|| format!("the {} splice never ends", s.section))?;
+        out.push_str(&rest[..from]);
+        out.push_str(section(s.section));
+        at += from + to;
+    }
+    out.push_str(&world[at..]);
+    Ok(out)
+}
+
+/// WGSL functions for the pack's material table (`gm_mean` and the like),
+/// switches over the layer number rather than constant arrays, which Metal
+/// does not take as program-wide constants.
+fn material_table(materials: &[GroundMaterial]) -> String {
+    let mut out = String::new();
+    let mut each =
+        |name: &str, ty: &str, value: &dyn Fn(&GroundMaterial) -> String, default: &str| {
+            out.push_str(&format!("fn {name}(i: u32) -> {ty} {{\n    switch i {{\n"));
+            for (k, m) in materials.iter().enumerate() {
+                out.push_str(&format!("        case {k}u: {{ return {}; }}\n", value(m)));
+            }
+            out.push_str(&format!(
+                "        default: {{ return {default}; }}\n    }}\n}}\n"
+            ));
+        };
+    each(
+        "gm_mean",
+        "vec3<f32>",
+        &|m| {
+            format!(
+                "vec3<f32>({:?}, {:?}, {:?})",
+                m.mean[0], m.mean[1], m.mean[2]
+            )
+        },
+        "vec3<f32>(0.2)",
+    );
+    each("gm_chroma", "f32", &|m| format!("{:?}", m.chroma), "0.5");
+    each("gm_own", "f32", &|m| format!("{:?}", m.own), "0.0");
+    each("gm_tile", "f32", &|m| format!("{:?}", m.tile), "4.0");
+    each("gm_normal", "f32", &|m| format!("{:?}", m.normal), "1.0");
+    each("gm_k", "f32", &|m| format!("{:?}", m.height_k), "0.5");
+    out
+}
+
+/// The world shader for Ultra: the Standard source with the Ultra ground in
+/// it and the pack's material table written in front.
+pub(crate) fn world_source(materials: &[GroundMaterial]) -> Result<String, String> {
+    let standard = rock::world_source();
+    let body = rock::WORLD;
+    let head = standard
+        .strip_suffix(body)
+        .ok_or("the Standard source does not end with world.wgsl")?;
+    Ok(format!(
+        "{head}{}{}{}",
+        material_table(materials),
+        splice(body)?,
+        section("functions"),
+    ))
+}
+
+/// The arrays, sampler and pipelines of the Ultra ground.
+pub(crate) struct UltraGround {
+    pub color: wgpu::TextureView,
+    pub normal: wgpu::TextureView,
+    pub sampler: wgpu::Sampler,
+    pub terrain: wgpu::RenderPipeline,
+    pub bytes: u64,
+    /// The kept ground's two pipelines, where it is on.
+    pub kept: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+}
+
+/// Pipeline layouts the Ultra pipelines are made with: the world's, and
+/// with the kept ground's two images where that is on.
+pub(crate) struct Layouts<'a> {
+    pub world: &'a wgpu::PipelineLayout,
+    pub keep: Option<&'a wgpu::PipelineLayout>,
+    pub kept: Option<&'a wgpu::PipelineLayout>,
+}
+
+impl UltraGround {
+    /// Upload `ground` and build the pipelines, when the GPU takes BC7 and
+    /// enough array layers; otherwise none (Ultra then draws the Standard
+    /// ground).
+    pub fn new(
+        up: &mut Uploader<'_>,
+        ground: &Ground<'_>,
+        layouts: &Layouts<'_>,
+        hdr: Hdr,
+    ) -> Result<UltraGround, String> {
+        let device = up.device;
+        if !device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        {
+            return Err("the GPU does not read BC7".into());
+        }
+        if LAYERS > device.limits().max_texture_array_layers as usize {
+            return Err("too few texture array layers".into());
+        }
+        let mut array = |which: GroundArray, format, label: &str| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: SIDE,
+                    height: SIDE,
+                    depth_or_array_layers: LAYERS as u32,
+                },
+                mip_level_count: MIPS,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            upload_bc7_layers(up, &texture, ground.array(which), SIDE, MIPS);
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        let color = array(
+            GroundArray::Albedo,
+            wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+            "ultra ground albedo and height",
+        );
+        let normal = array(
+            GroundArray::Normal,
+            wgpu::TextureFormat::Bc7RgbaUnorm,
+            "ultra ground normal, roughness and occlusion",
+        );
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ultra ground"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: ANISOTROPY,
+            ..Default::default()
+        });
+        let source = world_source(ground.materials)?;
+        // A shader or pipeline a backend refuses (its own code generation can
+        // fail where naga's validation passed) would otherwise only reach the
+        // uncaptured-error handler and leave the terrain undrawn: with the
+        // scope it is an `Err`, and Ultra falls back to the Standard ground.
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("world.wgsl, Ultra ground"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline = |layout: &wgpu::PipelineLayout, fs: &str| {
+            make_pipeline(
+                device,
+                layout,
+                &shader,
+                "terrain ultra",
+                "vs_terrain",
+                Target::Color(hdr, fs),
+                wgpu::VertexBufferLayout {
+                    array_stride: CHUNK_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Uint32x2, 1 => Uint32],
+                },
+            )
+        };
+        let terrain = pipeline(layouts.world, "fs_terrain");
+        let kept = layouts.keep.zip(layouts.kept).map(|(keep, kept)| {
+            (
+                pipeline(keep, "fs_terrain_keep"),
+                pipeline(kept, "fs_terrain_kept"),
+            )
+        });
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(format!(
+                "the Ultra ground's shader or pipelines failed: {e}"
+            ));
+        }
+        // Per layer with every mip: 4/3 of a byte a texel (BC7 is one), two arrays.
+        let bytes = size_of_val(ground.textures) as u64;
+        Ok(UltraGround {
+            color,
+            normal,
+            sampler,
+            terrain,
+            bytes,
+            kept,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_assets::Pack;
+
+    /// The materials of the committed pack.
+    fn pack_materials() -> Vec<GroundMaterial> {
+        static PACK: &gc_assets::Aligned<[u8]> =
+            &gc_assets::Aligned(*include_bytes!("../../../assets/terrain-ultra.pak"));
+        let pack = Pack::parse(&PACK.0).expect("the pack parses");
+        Ground::from_pack(&pack)
+            .expect("the pack is a ground pack")
+            .materials
+            .to_vec()
+    }
+
+    #[test]
+    fn the_splices_each_find_their_text_once_and_in_order() {
+        let source = splice(rock::WORLD).expect("every splice applies");
+        // The Ultra pieces are in, the Standard ones they replace are out.
+        assert!(source.contains("ug_slot(li.x"));
+        assert!(source.contains("rock_surface_ultra(world"));
+        assert!(!source.contains("let r = rock_surface(world"));
+        assert!(!source.contains("srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)) * grit"));
+        assert!(!source.contains("mix(albedo, SNOW_ALBEDO, cover * 0.92)"));
+    }
+
+    #[test]
+    fn the_splices_apply_to_a_crlf_checkout_too() {
+        // Windows checkouts may turn the shader's line ends into CRLF.
+        let crlf = rock::WORLD.replace("\r\n", "\n").replace('\n', "\r\n");
+        let source = splice(&crlf).expect("every splice applies");
+        assert!(source.contains("ug_slot(li.x"));
+    }
+
+    #[test]
+    fn the_ultra_text_has_lf_line_ends_whatever_the_checkout() {
+        assert!(!ultra().contains('\r'));
+        assert!(section("declare").ends_with('\n'));
+    }
+
+    #[test]
+    fn the_standard_source_knows_nothing_of_ultra() {
+        let standard = rock::world_source();
+        assert!(!standard.contains("ug_"));
+        assert!(!standard.contains("gm_mean"));
+        assert!(!standard.contains("ROCK_LAYER"));
+    }
+
+    #[test]
+    fn the_ultra_source_validates_and_has_every_entry_point() {
+        let source = world_source(&pack_materials()).expect("builds");
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        for name in [
+            "vs_terrain",
+            "fs_terrain",
+            "fs_terrain_keep",
+            "fs_terrain_kept",
+        ] {
+            assert!(
+                module.entry_points.iter().any(|e| e.name == name),
+                "{name} is an entry point"
+            );
+        }
+    }
+
+    #[test]
+    fn the_material_table_has_a_case_per_layer() {
+        let materials = pack_materials();
+        assert_eq!(materials.len(), LAYERS);
+        let table = material_table(&materials);
+        for k in 0..LAYERS {
+            assert!(table.contains(&format!("case {k}u:")));
+        }
+    }
+
+    /// The layer numbers the shader's priors and the marks use are the
+    /// pack's, by name (world_ultra.wgsl, "functions").
+    #[test]
+    fn the_layers_are_the_ones_the_shader_names() {
+        let names = [
+            "grass", "soil", "meadow", "forest", "litter", "mud", "gravel", "highland", "moss",
+            "sand", "snow", "path", "rock",
+        ];
+        let materials = pack_materials();
+        for (k, name) in names.iter().enumerate() {
+            assert_eq!(materials[k].name_str(), *name, "layer {k}");
+        }
+        assert_eq!(gc_assets::ground::ROCK, names.len() - 1);
+    }
+
+    /// The habitat patterns that take their ground from a layer are
+    /// patterns that exist, and each says which layer in the shader.
+    #[test]
+    fn the_habitat_layers_agree_with_the_ground_classes() {
+        let classes: Vec<&str> = crate::GROUND_CLASSES.iter().map(|c| c.0).collect();
+        for name in [
+            "LITTER", "MUD", "DAMP", "GRAVEL", "MOSS", "BOG", "HEATHER", "STRAW", "FLOWERS",
+        ] {
+            assert!(classes.contains(&name), "{name} is a ground class");
+            assert!(
+                ultra().contains(&format!("GROUND_{name}")),
+                "world_ultra.wgsl handles {name}"
+            );
+        }
+    }
+}

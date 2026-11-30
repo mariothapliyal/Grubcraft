@@ -16,7 +16,16 @@ targets = [
 # Vulnerabilities and unmaintained crates fail the build. When one hits a
 # crate we cannot update, add its id below with the reason and a date to
 # revisit; never leave one in silently.
-ignore = []
+ignore = [
+    # curve25519-dalek 4.1.3: scalar multiplication bug in the AVX-512
+    # backend only. We build on stable with no `curve25519_dalek_backend`
+    # cfg, no `target-cpu=native` and no avx512 target features, so the
+    # faulty backend is never compiled. x25519-dalek 2.0.1 pins
+    # curve25519-dalek ^4, so there is nothing to update to. Mario chose to
+    # ignore it on 2026-11-30. Revisit when x25519-dalek moves to
+    # curve25519-dalek 5, or on 2027-01-31, whichever comes first.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is not compiled in any of our builds" },
+]
 
 [licenses]
 # Permissive licences only. Anything else (GPL, ...) needs a decision from

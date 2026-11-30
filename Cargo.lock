@@ -888,6 +888,7 @@ dependencies = [
  "glam",
  "naga",
  "png",
+ "pollster",
  "wgpu",
 ]
 
