@@ -13,7 +13,13 @@ use crate::detail::upload_bc7_layers;
 use crate::upload::Uploader;
 use crate::{CHUNK_INSTANCE_BYTES, Hdr, Target, make_pipeline, rock};
 
-const ULTRA: &str = include_str!("shaders/world_ultra.wgsl");
+/// The Ultra shader's text with LF line ends. A Windows checkout may turn the
+/// file's line ends into CRLF, and the section markers and splice anchors
+/// span lines, so everything matches on LF text.
+fn ultra() -> &'static str {
+    static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LF.get_or_init(|| include_str!("shaders/world_ultra.wgsl").replace("\r\n", "\n"))
+}
 
 /// Anisotropy of the Ultra ground sampler: first-person views graze the
 /// ground at 5 to 10 degrees, which needs a ratio of 6 to 11.
@@ -67,14 +73,15 @@ const SPLICES: [Splice; 6] = [
 /// `// ==== name` to the next such line.
 fn section(name: &str) -> &'static str {
     let marker = format!("// ==== {name}\n");
-    let start = ULTRA
+    let ultra = ultra();
+    let start = ultra
         .find(&marker)
         .unwrap_or_else(|| panic!("world_ultra.wgsl has no section {name}"))
         + marker.len();
-    let end = ULTRA[start..]
+    let end = ultra[start..]
         .find("// ==== ")
-        .map_or(ULTRA.len(), |at| start + at);
-    &ULTRA[start..end]
+        .map_or(ultra.len(), |at| start + at);
+    &ultra[start..end]
 }
 
 /// `world` with each splice's piece replaced by its section; `None` for the
@@ -83,7 +90,7 @@ fn splice(world: &str) -> Result<String, String> {
     // A Windows checkout may turn the shader's line ends into CRLF, and the
     // anchors below span lines, so match on LF text.
     let world = &world.replace("\r\n", "\n");
-    let mut out = String::with_capacity(world.len() + ULTRA.len());
+    let mut out = String::with_capacity(world.len() + ultra().len());
     let mut at = 0;
     for s in &SPLICES {
         let rest = &world[at..];
@@ -324,6 +331,12 @@ mod tests {
     }
 
     #[test]
+    fn the_ultra_text_has_lf_line_ends_whatever_the_checkout() {
+        assert!(!ultra().contains('\r'));
+        assert!(section("declare").ends_with('\n'));
+    }
+
+    #[test]
     fn the_standard_source_knows_nothing_of_ultra() {
         let standard = rock::world_source();
         assert!(!standard.contains("ug_"));
@@ -390,7 +403,7 @@ mod tests {
         ] {
             assert!(classes.contains(&name), "{name} is a ground class");
             assert!(
-                ULTRA.contains(&format!("GROUND_{name}")),
+                ultra().contains(&format!("GROUND_{name}")),
                 "world_ultra.wgsl handles {name}"
             );
         }
