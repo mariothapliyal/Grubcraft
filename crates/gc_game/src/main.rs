@@ -155,6 +155,7 @@
 mod aftermath;
 mod ambient;
 mod army_shape;
+mod army_wheel;
 mod atmosphere;
 #[cfg(test)]
 mod balance_gate;
@@ -194,6 +195,7 @@ mod ground_look;
 mod headless;
 mod land;
 mod lights;
+mod person_hud;
 mod steer_input;
 mod steer_predict;
 #[cfg(test)]
@@ -1077,6 +1079,8 @@ struct Running {
     person_free: bool,
     /// What the keys and buttons of first person have asked for.
     steer_in: steer_input::SteerInput,
+    /// The Warlord's wheel (hold Q in first person) and its rate limit.
+    wheel: army_wheel::Wheel,
     /// Where the first-person eye is while the sim catches up (visual only).
     predict: steer_predict::Predictor,
     /// Wall clock for how long a blow is held.
@@ -2231,6 +2235,7 @@ impl App {
             look_grabbed: false,
             person_free: false,
             steer_in: steer_input::SteerInput::new(),
+            wheel: army_wheel::Wheel::new(),
             predict: steer_predict::Predictor::new(),
             person_clock: Instant::now(),
             person_down: [false; 3],
@@ -7658,6 +7663,7 @@ impl Running {
         self.columns.clear();
         self.road_preview = None;
         self.last_group_key = None;
+        self.wheel.cancel();
         // Regiment handles are reissued: a leftover pick or cool-down from
         // the last match would match the new match's regiments.
         self.formation_pick = None;

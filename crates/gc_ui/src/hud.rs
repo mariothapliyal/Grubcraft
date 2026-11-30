@@ -361,7 +361,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             (", .", "Turn the view"),
             ("Home", "Reset rotation"),
             ("Y", "Ride a regiment"),
-            ("F6", "Hero's eye: WASD, Shift, Space, mouse"),
+            ("F6", "Hero's eye: WASD; hold Q wheel; E"),
             ("F8", "Director camera"),
             ("G", "Show blocked ground"),
             ("F9", "Change the light"),
