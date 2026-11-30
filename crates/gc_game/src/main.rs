@@ -129,7 +129,12 @@
 //! the sound card; `--no-shadows`, `--no-glow` and `--no-aa` turn off the sun's
 //! shadows, the glow around bright light and the anti-aliasing, and
 //! `--no-kept-ground` works the ground out afresh every frame even while the
-//! camera holds still (to measure what keeping it saves); `--latency 1|2|3` sets
+//! camera holds still (to measure what keeping it saves); `--ultra-relief on|off`
+//! turns Ultra's relief from the textures' heights (parallax near the eye,
+//! cavity occlusion, rock relief) off to compare it in a screenshot (on by
+//! default, no effect below Ultra); `GC_EYE_NUDGE=DX,DZ` (tiles, a dev knob)
+//! moves a hero's first-person eye by that much, to see the parallax shift
+//! between two frames; `--latency 1|2|3` sets
 //! frames in flight; `--render-scale F` renders at a
 //! fraction of the window's pixels; `--draw all|terrain|blocks|none` turns
 //! parts of the frame off to measure what they cost; `--lod 0..3` draws
@@ -404,6 +409,21 @@ fn lying_bodies(puppets: &Puppets) -> impl Iterator<Item = Vec2> + '_ {
     (puppets.corpses())
         .filter(|c| c.sink == 0.0 && !c.yielded)
         .map(|c| aftermath::body_at(c.rest, c.rest_facing))
+}
+
+/// `GC_EYE_NUDGE=DX,DZ` (a dev knob): tiles added to a hero's first-person
+/// eye, to show the Ultra parallax's shift between two frames. Zero unset.
+fn eye_nudge() -> Vec2 {
+    static NUDGE: std::sync::OnceLock<Vec2> = std::sync::OnceLock::new();
+    *NUDGE.get_or_init(|| {
+        std::env::var("GC_EYE_NUDGE")
+            .ok()
+            .and_then(|v| {
+                let (x, z) = v.split_once(',')?;
+                Some(Vec2::new(x.trim().parse().ok()?, z.trim().parse().ok()?))
+            })
+            .unwrap_or(Vec2::ZERO)
+    })
 }
 
 /// Ground height for the cameras: the terrain, or the water's surface where
@@ -825,6 +845,15 @@ fn parse_args() -> Options {
             opts.render.keep_ground = false;
             continue;
         }
+        if flag == "--ultra-relief" {
+            // `on` or `off`; a value that is neither is a usage error.
+            match args.next().as_deref() {
+                Some("on") => opts.render.ultra_relief = true,
+                Some("off") => opts.render.ultra_relief = false,
+                _ => usage(),
+            }
+            continue;
+        }
         if flag == "--no-glow" {
             opts.render.glow = false;
             continue;
@@ -1015,7 +1044,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--latency 1|2|3] \
+        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--latency 1|2|3] \
          [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still]"
     );
     std::process::exit(2);
@@ -4469,7 +4498,7 @@ impl Running {
         if self.in_person()
             && let Some((t, r)) = &mut target
         {
-            t.centre = self.predicted_eye(r, t.centre);
+            t.centre = self.predicted_eye(r, t.centre) + eye_nudge();
         }
         let target = target.map(|(t, _)| t);
         let heightmap = &self.heightmap;
@@ -7658,7 +7687,7 @@ impl Running {
             MatchKind::Battle(setup) if conquest => self.set_out_conquest(&setup),
             MatchKind::Battle(setup) => self.set_out_battle(&setup),
             MatchKind::Replay(r) => self.watch(*r, stats_before),
-            MatchKind::Sandbox { .. } => {}
+            MatchKind::Sandbox { .. } => self.start_zoom(camera::DEFAULT_DISTANCE),
         }
         if let Some(note) = map_note {
             self.say(note.into());

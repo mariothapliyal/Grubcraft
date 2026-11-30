@@ -245,6 +245,12 @@ pub struct RendererOptions {
     /// and only light it again (see `kept_ground`): about a quarter of a
     /// still frame's work, for 32 bytes a pixel of the world's image.
     pub keep_ground: bool,
+    /// Ultra's relief from the textures' heights (parallax on the ground
+    /// near the eye, cavity occlusion, rock relief; docs/31-surface-
+    /// detail.md, "Ultra textures, stage 2"). A dev switch to compare in
+    /// screenshots: it is one lane of the globals (`ext.z`), not a pipeline,
+    /// and does nothing below Ultra.
+    pub ultra_relief: bool,
 }
 
 impl Default for RendererOptions {
@@ -258,6 +264,7 @@ impl Default for RendererOptions {
             glow: true,
             msaa: 4,
             keep_ground: true,
+            ultra_relief: true,
         }
     }
 }
@@ -2394,8 +2401,12 @@ impl Renderer {
                 terrain.water_level
                     + terrain.water_base_top
                     + if terrain.rivered { MAX_RIVER_RISE } else { 0.0 },
-                0.0,
-                0.0,
+                // z: 1 for Ultra's relief from the textures' heights, 0 for
+                // the dev switch's off (`RendererOptions::ultra_relief`).
+                f32::from(u8::from(self.options.ultra_relief)),
+                // w: the world image's height over 720 lines, which the
+                // relief's zone measures a pixel's footprint by.
+                self.world_size().1 as f32 / 720.0,
             ],
         };
         self.post.write_grade(
