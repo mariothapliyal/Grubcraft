@@ -299,3 +299,17 @@ The instruction-count baseline was re-blessed: drill +3.5%, pathing storm +0.4%,
 | `conquest-6p` | | p99 4.17 ms on main, 4.80 ms here (budget 5.0) |
 
 Sim heap in the grand battle 7.17 MB (budget 8): each body gained a byte for the slot a man stepped up from. This container ran main's six-player Conquest at 4.2 ms p99, against 2.3 ms on the one stage 1 was measured on, so the absolute times are this machine's.
+
+## Route searching back to its 0.4 ms (2026-11-30)
+
+**Why:** on 2026-11-30 the drill's p99 tick went over its 2 ms budget on CI's Linux runner on main (2,015 µs), and on Windows on #461 (2,043 and 2,054 µs). Almost every tick in the slowest 1% was one where the drill orders every regiment at once (every 10th tick, in the first 2,000 ticks). Such a tick cost 14.1 million instructions, against 9.7 million for the ticks between. Of the extra 4.4 million, 3.4 million went on route searching: about 16 searches in the tick, roughly 0.65 ms, against the 0.4 ms pathfinding share in [12](12-performance.md). Option C's bodies add about 19% to an ordinary early tick, spread over every fighting man. Two speedups that gave the same results were tried and saved nothing measurable, so the cut came from the searching.
+
+**Change:** `nav::WORK_PER_TICK` 32,000 to 20,000 work units a tick. Route smoothing was already counted in that work. Big maps keep 64,000, so six-player Conquest routes come as quickly as before. This is a sim change: the searches a tick doesn't fit wait for the next.
+
+| Drill, 2,000 ticks (callgrind) | 32,000 | 20,000 | 16,000 |
+|---|---|---|---|
+| Instructions in an order tick | 14.1 M | 12.7 M (-10%) | 12.1 M (-14%) |
+| `pathing-storm` route wait (budget 40 ticks) | 19 ticks | 29 ticks | 34 ticks |
+| `pathing-storm` standing (until the last one set off) | 4 ticks | 5 ticks | 6 ticks |
+
+**What it costs players:** when 120 regiments are ordered across a small map at once, the last of them gets its own route 10 ticks later than before (half a second). Each of them still sets off within 5 ticks, on a route lent by a neighbour ([10](10-architecture.md)). A single order is searched in the tick it is given, as before.

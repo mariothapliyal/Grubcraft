@@ -30,7 +30,7 @@
 //!
 //! Searches are budgeted: requests queue up and each tick serves them in
 //! order until [`WORK_PER_TICK`] units of work are spent (at least one request
-//! a tick; twice as much on a big map), so a hundred regiments ordered at
+//! a tick; more on a big map), so a hundred regiments ordered at
 //! once can't stall a tick. Meanwhile a route just found is lent to those
 //! still waiting that stand near it and go near where it goes (a group
 //! ordered together), so they set off behind it at once (see
@@ -120,12 +120,15 @@ const WALL_PENALTY: [[u8; MAX_BERTH as usize + 1]; MAX_BERTH as usize + 1] = {
 /// the last leg of the stored waypoints starts, the rest is searched for.
 pub const MAX_WAYPOINTS: usize = 16;
 /// Search work allowed per tick, in [`POP_WORK`] per search step and 1 per
-/// cell checked along a line.
-pub const WORK_PER_TICK: u32 = 32_000;
-/// Twice that on a big map (at least [`BIG_MAP_CELLS`] across), whose
-/// routes are longer and whose ticks have the big-map budget (5 ms
-/// against 2 ms, docs/12-performance.md).
-pub const BIG_MAP_WORK_PER_TICK: u32 = 2 * WORK_PER_TICK;
+/// cell checked along a line (route smoothing included). About 0.4 ms of
+/// searching on CI's Linux runner, the pathfinding share of a tick in
+/// docs/12-performance.md; at 32,000 it took about 0.65 ms in the ticks a
+/// whole army was ordered in, and set the drill's slowest ticks.
+pub const WORK_PER_TICK: u32 = 20_000;
+/// More on a big map (at least [`BIG_MAP_CELLS`] across), whose routes
+/// are longer and whose ticks have the big-map budget (5 ms against 2 ms,
+/// docs/12-performance.md).
+pub const BIG_MAP_WORK_PER_TICK: u32 = 64_000;
 pub const BIG_MAP_CELLS: i32 = 512 * CELLS_PER_TILE;
 const POP_WORK: u32 = 4;
 /// Longest run of open sector edge one portal serves; longer runs get several.
