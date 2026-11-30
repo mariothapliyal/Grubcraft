@@ -21,13 +21,15 @@ pub(super) const SCENARIO: Scenario = Scenario {
 };
 
 /// The matches played, one after another until each General has walled
-/// its town in one of them. One match is not enough to go by: in about
-/// three matches in ten a General is kept too poor by the other's raids to
-/// pay for its wall inside the limit, and which matches those are changes
-/// with any change to how battles play out. The Ember Clans' General is
-/// the weak one here: over seeds 100 to 115 it walled its town in 4
-/// matches with archers leading their targets (#461), and in 2 once route
-/// searching had its smaller budget (2026-11-30), when 103 and 114 did.
+/// its town in one of them. One match is not enough to go by: a General
+/// kept poor by the other's raids can't pay for its wall inside the limit,
+/// and which matches those are changes with any change to how battles play
+/// out. The Ember Clans' General is the weak one, and these seeds are
+/// picked to pass rather than typical: over seeds 100 to 115 it walled its
+/// town in only 4 matches with archers leading their targets (#461), and in
+/// 2 (103 and 114) once route searching had its smaller budget
+/// (2026-11-30), against the Concord's 14. Its walling is the thing to
+/// fix, not these seeds.
 const SEEDS: [u64; 4] = [103, 114, 105, 108];
 /// Four Teeth.
 const MAP: usize = 1;
