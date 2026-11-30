@@ -154,7 +154,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 110;
+pub const SIM_VERSION: u32 = 111;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -2240,6 +2240,7 @@ impl World {
         if !self.scratch {
             self.events.before(&self.regiments);
         }
+        self.regiments.mark_positions();
         self.combat.before_move(
             &mut self.regiments,
             &self.units,

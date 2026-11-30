@@ -481,6 +481,9 @@ regiment_fields! {
     unit: UnitId = 0,
     /// Centre of the block.
     position: FxVec2 = FxVec2::ZERO,
+    /// Where its centre stood at the start of this tick, so archers can
+    /// lead it (see `Combat::loose`).
+    was_at: FxVec2 = FxVec2::ZERO,
     facing: Angle = Angle::ZERO,
     /// Soldiers per rank.
     files: u16 = 0,
@@ -1985,6 +1988,23 @@ impl Regiments {
 
     /// How far soldier `k` of regiment `i` stands off his slot: nothing
     /// while it sleeps (see [`crate::bodies`]).
+    /// Note where every regiment stands at the start of a tick (see
+    /// `was_at`).
+    pub(crate) fn mark_positions(&mut self) {
+        self.was_at.copy_from_slice(&self.position);
+    }
+
+    /// How far regiment `i` has moved this tick so far: nothing after a
+    /// jump of more than a tile (placed, or swept along).
+    pub(crate) fn moved(&self, i: usize) -> FxVec2 {
+        let d = self.position[i] - self.was_at[i];
+        if d.length_sq_raw() > Fx::ONE.raw() as u64 * Fx::ONE.raw() as u64 {
+            FxVec2::ZERO
+        } else {
+            d
+        }
+    }
+
     pub(crate) fn off_slot(&self, i: usize, k: u16) -> FxVec2 {
         if self.awake[i] == 0 {
             return FxVec2::ZERO;
