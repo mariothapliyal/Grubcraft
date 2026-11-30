@@ -313,3 +313,5 @@ Sim heap in the grand battle 7.17 MB (budget 8): each body gained a byte for the
 | `pathing-storm` standing (until the last one set off) | 4 ticks | 5 ticks | 6 ticks |
 
 **What it costs players:** when 120 regiments are ordered across a small map at once, the last of them gets its own route 10 ticks later than before (half a second). Each of them still sets off within 5 ticks, on a route lent by a neighbour ([10](10-architecture.md)). A single order is searched in the tick it is given, as before.
+
+**Instruction baseline re-blessed** in the same PR (#461). Against the old baseline, which was older than all of option C, the counts were: drill +1.6%, pathing-storm +3.5%, field-8000pt-2v2 +5.1%. That's option C's bodies, archers leading their targets, and searches that now wait a tick for room.
