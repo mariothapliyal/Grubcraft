@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn the_splices_apply_to_a_crlf_checkout_too() {
         // Windows checkouts may turn the shader's line ends into CRLF.
-        let crlf = rock::WORLD.replace('\n', "\r\n");
+        let crlf = rock::WORLD.replace("\r\n", "\n").replace('\n', "\r\n");
         let source = splice(&crlf).expect("every splice applies");
         assert!(source.contains("ug_slot(li.x"));
     }
