@@ -67,12 +67,22 @@ fn ug_far(ux: vec2<f32>, uy: vec2<f32>, win: vec2<f32>) -> f32 {
     return smoothstep(win.x, win.y, max(min(a, b), max(a, b) / UG_ANISO));
 }
 
-// The mip a lookup of `ux`, `uy` (its screen derivatives, a repeat being 1) is
-// made from: the sampler's footprint, in texels, as the far test measures it.
-fn ug_lod(ux: vec2<f32>, uy: vec2<f32>) -> f32 {
+// The mip of a level lookup made along the view: the footprint's geometric
+// mean (a level lookup has no anisotropic taps, and the anisotropy-reduced
+// footprint `ug_far` measures would pick a level too fine along the view and
+// shimmer).
+fn ug_lod_iso(ux: vec2<f32>, uy: vec2<f32>) -> f32 {
     let a = length(ux) * UG_SIDE;
     let b = length(uy) * UG_SIDE;
-    return log2(max(max(min(a, b), max(a, b) / UG_ANISO), 1.0));
+    return log2(max(sqrt(a * b), 1.0));
+}
+
+// The anti-tiling blend `ug_color` makes a layer's lookup with at this
+// footprint: `m0` less what the far fade takes (the height the relief marches
+// must be the one drawn).
+fn ug_blend_near(layer: i32, dx: vec2<f32>, dy: vec2<f32>, m0: f32) -> f32 {
+    let inv = 1.0 / gm_tile(u32(layer));
+    return m0 * (1.0 - ug_far(dx * inv * UG_SHARP, dy * inv * UG_SHARP, UG_FAR));
 }
 
 // One layer of array A at `p`: its colour (linear, the two lookups blended
@@ -136,35 +146,46 @@ fn ug_normal(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m0: f32) ->
 // only the lookups' position (never `world`, so shadows, fog, water depth
 // and foam do not see it) and the near-eye grit with it. The height also
 // darkens the hollows between pebbles and clods. Rock near the eye takes a
-// one-step offset on each plane. `g.ext.z` is the dev switch (0 is off, and
-// then nothing here runs and the pixel is stage 1's, bit for bit).
+// one-step offset on its dominant plane. `g.ext.z` is the dev switch (0 is
+// off, and then nothing here runs and the pixel takes stage 1's path: the
+// lookups at the ground's own xz, no cavity).
 
-// Where a pixel's footprint (tiles of ground a pixel covers) is this small
-// the relief is full, and it fades out to nothing at the larger.
+// Where a pixel's footprint (tiles of ground a pixel covers, at 720 lines;
+// `g.ext.w` scales it for the world image's real height, so the zone covers
+// the same share of the screen at every resolution) is this small the relief
+// is full, and it fades out to nothing at the larger.
 const UR_PIXEL: vec2<f32> = vec2<f32>(0.01, 0.03);
 // The eye's height over the ground (tiles) the relief fades out over: a
-// hero's eye is 1 to 2, the strategy camera's closest zoom (14 tiles out,
-// steeply down) about 11 to 12.
-const UR_EYE: vec2<f32> = vec2<f32>(13.0, 20.0);
-// Rock: the eye's distance (tiles) over which its offset fades out.
+// hero's eye is 1 to 2.5 (the ride's is 2.5, a hill's valley a little more);
+// the strategy camera's closest zoom (14 tiles out at 30 degrees) is 7, so
+// it is outside the zone and pays nothing.
+const UR_EYE: vec2<f32> = vec2<f32>(3.0, 5.0);
+// Rock: the eye's distance (tiles) over which its offset fades out (on top of
+// the same pixel and eye-height fades as the ground's).
 const UR_ROCK_DIST: vec2<f32> = vec2<f32>(12.0, 20.0);
+// Two layers whose priors are this close (the dominant's lead over the
+// second) take no relief: the dominant layer is picked by a hard comparison,
+// and its march and its cavity would jump where two priors cross.
+const UR_LEAD: f32 = 0.12;
 // A view this flat (y of the unit vector to the eye) takes the shift of one
-// this steep: the shift is at most 1 / 0.3 times the depth, so a grazing
-// view cannot swim or tear.
+// this steep: the ground's shift is at most 1 / 0.3 times the depth, so a
+// grazing view cannot swim or tear.
 const UR_GRAZE: f32 = 0.3;
-const UR_ROCK_GRAZE: f32 = 0.35;
 // Height taps of the ground's march, from the fewest (at the edge of the
 // zone, where the shift is small) to the most (it stops at the first
-// surface).
-const UR_STEPS_MIN: i32 = 3;
+// surface; a secant and one more tap follow).
+const UR_STEPS_MIN: f32 = 3.0;
 const UR_STEPS_MAX: i32 = 6;
 // The cavity is looked up where the relief is at least this strong.
 const UR_CAV_FROM: f32 = 0.25;
-// How much the height's hollows (the height under its own blur) darken
-// the albedo and the ambient light.
+// How much the height's hollows (the height under its own blur) darken the
+// albedo (less under Clarity, where the palette leads and the kit's own
+// contrast is held down). There is no ambient half: bare ground is lit by
+// `shade`, which has no occlusion term, so one would show on faction land and
+// wet ground only, with a seam where those begin.
 const UR_CAV_GAIN: f32 = 3.0;
 const UR_CAV_ALBEDO: f32 = 0.6;
-const UR_CAV_AMBIENT: f32 = 0.7;
+const UR_CAV_CLARITY: f32 = 0.5;
 
 // How deep the kit's relief goes (tiles, from its top to its lowest). A tile
 // of a kit is 2 to 5 tiles of ground across, so 0.06 to 0.1 is a pebble's or a
@@ -195,10 +216,15 @@ fn ur_zone(world: vec3<f32>, pixel: f32, slope: f32) -> f32 {
     if g.ext.z < 0.5 {
         return 0.0;
     }
+    return ur_near(world, pixel) * (1.0 - smoothstep(0.04, 0.14, slope));
+}
+
+// The footprint's and the eye's height's share of the zone, for the ground and
+// the rock alike (`pixel` in tiles, as the pixel's own, not yet scaled).
+fn ur_near(world: vec3<f32>, pixel: f32) -> f32 {
     let eye = g.camera_pos.y - world.y;
-    return (1.0 - smoothstep(UR_PIXEL.x, UR_PIXEL.y, pixel))
-        * (1.0 - smoothstep(UR_EYE.x, UR_EYE.y, eye))
-        * (1.0 - smoothstep(0.04, 0.14, slope));
+    return (1.0 - smoothstep(UR_PIXEL.x, UR_PIXEL.y, pixel * g.ext.w))
+        * (1.0 - smoothstep(UR_EYE.x, UR_EYE.y, eye));
 }
 
 // A kit's height at the texture position `q` (a repeat is 1) from the mip
@@ -220,10 +246,12 @@ fn ug_height(layer: i32, q: vec2<f32>, lod: f32, m: f32) -> f32 {
 // The ground's relief: how far down the layer's relief (0 its top, 1 its
 // lowest) the view ray from the eye meets the surface. `total` is how far in
 // tiles (x, z) the ray moves between the top and the bottom. A linear search
-// of `steps` height taps that stops at the first one under the surface, then
-// the crossing is found between it and the one before by a secant (no more
-// taps).
-fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32, steps: i32) -> f32 {
+// of `steps` (a fraction: the step's length is 1 / steps, the last one stops
+// at the bottom, so the grid, and with it the result, changes continuously
+// with the zone) height taps that stops at the first one under the surface,
+// then the crossing is found between it and the one before by a secant, and
+// once more from one tap at the secant's end.
+fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32, steps: f32) -> f32 {
     let inv = 1.0 / gm_tile(u32(layer));
     let flip = vec2<f32>(1.0, -1.0);
     var t_prev = 0.0;
@@ -232,14 +260,23 @@ fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32, steps
     if d_prev >= 0.0 {
         return 0.0;
     }
-    for (var i = 1; i <= steps; i++) {
-        let t = f32(i) / f32(steps);
+    let dt = 1.0 / steps;
+    for (var i = 1; i <= UR_STEPS_MAX; i++) {
+        let t = min(f32(i) * dt, 1.0);
         let d = ug_height(layer, (xz + total * t) * flip * inv, lod, m) - (1.0 - t);
         if d >= 0.0 {
-            return mix(t_prev, t, -d_prev / max(d - d_prev, 1e-4));
+            let ts = mix(t_prev, t, -d_prev / max(d - d_prev, 1e-4));
+            let da = ug_height(layer, (xz + total * ts) * flip * inv, lod, m) - (1.0 - ts);
+            if da >= 0.0 {
+                return mix(t_prev, ts, -d_prev / max(da - d_prev, 1e-4));
+            }
+            return mix(ts, t, -da / max(d - da, 1e-4));
         }
         t_prev = t;
         d_prev = d;
+        if t >= 1.0 {
+            break;
+        }
     }
     return 1.0;
 }
@@ -323,7 +360,8 @@ fn rock_plane_ultra(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m0: f32) -> vec
 
 // The rock's cracks and pits (low in the kit's height) are darker near the eye.
 fn ur_rock_cav(h: f32, rz: f32) -> f32 {
-    return mix(1.0, 0.55 + 0.45 * smoothstep(0.05, 0.55, h), rz);
+    let held = select(1.0, UR_CAV_CLARITY, g.quality.y > 0.5);
+    return mix(1.0, 0.55 + 0.45 * smoothstep(0.05, 0.55, h), rz * held);
 }
 
 struct PlaneN {
@@ -392,25 +430,33 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
     let axy = vec2<f32>(dpy.z, -dpy.y);
     let ayy = vec2<f32>(dpy.x, -dpy.z);
     let azy = vec2<f32>(dpy.x, -dpy.y);
-    // Relief: within a few paces of the eye each plane's lookup is moved
-    // along the view by how deep its height says the surface is (one cheap
-    // height read a plane, then the lookups as before at the moved place).
+    // Relief: within a few paces of a low eye, and only where a pixel is
+    // small, the dominant plane's lookup (a plane that carries over a third
+    // of the pixel, fading in from a quarter) is moved along the view by how
+    // deep its height says the surface is (one cheap height read, then the
+    // lookups as before at the moved place). The shift is the view's own
+    // sideways part times the depth (offset limiting: not divided by how
+    // steeply the view meets the plane, which would swim on a wall seen along
+    // its face).
     let to_eye = g.camera_pos.xyz - p;
     let dist = length(to_eye);
     var rz = 0.0;
     var v = vec3<f32>(0.0);
     var lod_r = 0.0;
     if g.ext.z > 0.5 {
-        rz = 1.0 - smoothstep(UR_ROCK_DIST.x, UR_ROCK_DIST.y, dist);
+        rz = (1.0 - smoothstep(UR_ROCK_DIST.x, UR_ROCK_DIST.y, dist))
+            * ur_near(p, max(length(dpx), length(dpy)));
     }
+    var mh = m;
     if rz > 0.0 {
         v = to_eye / max(dist, 1e-3);
-        lod_r = ug_lod(vec2<f32>(length(dpx) * rt, 0.0), vec2<f32>(length(dpy) * rt, 0.0));
+        lod_r = ug_lod_iso(vec2<f32>(length(dpx) * rt, 0.0), vec2<f32>(length(dpy) * rt, 0.0));
+        mh = m * (1.0 - far);
     }
     let amp = ur_amp(ROCK_LAYER) * rz;
     if w.x > 0.04 && w.x >= wmin {
         if rz > 0.0 {
-            let k = (1.0 - ug_height(ROCK_LAYER, ax * rt, lod_r, m)) * amp / max(abs(v.x), UR_ROCK_GRAZE);
+            let k = (1.0 - ug_height(ROCK_LAYER, ax * rt, lod_r, mh)) * amp * smoothstep(0.25, 0.35, w.x);
             ax = ax + vec2<f32>(-v.z, v.y) * k;
         }
         c0 = rock_plane_ultra(ax, axx, axy, m);
@@ -418,7 +464,7 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
     }
     if w.y > 0.04 && w.y >= wmin {
         if rz > 0.0 {
-            let k = (1.0 - ug_height(ROCK_LAYER, ay * rt, lod_r, m)) * amp / max(abs(v.y), UR_ROCK_GRAZE);
+            let k = (1.0 - ug_height(ROCK_LAYER, ay * rt, lod_r, mh)) * amp * smoothstep(0.25, 0.35, w.y);
             ay = ay + vec2<f32>(-v.x, v.z) * k;
         }
         c1 = rock_plane_ultra(ay, ayx, ayy, m);
@@ -426,7 +472,7 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
     }
     if w.z > 0.04 && w.z >= wmin {
         if rz > 0.0 {
-            let k = (1.0 - ug_height(ROCK_LAYER, az * rt, lod_r, m)) * amp / max(abs(v.z), UR_ROCK_GRAZE);
+            let k = (1.0 - ug_height(ROCK_LAYER, az * rt, lod_r, mh)) * amp * smoothstep(0.25, 0.35, w.z);
             az = az + vec2<f32>(-v.x, v.y) * k;
         }
         c2 = rock_plane_ultra(az, azx, azy, m);
@@ -487,11 +533,9 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
     // laid against (0 to 1).
     var ug_h = 0.5;
     // Where the relief moves the lookups (tiles; the ground's xz when it is
-    // off or far), how far it moves the grit, and the hollows' ambient
-    // occlusion.
+    // off or far) and how far it moves the grit.
     var pxz = xz;
     var ug_gs = vec2<f32>(0.0);
-    var ug_ao = 1.0;
 // ==== detail
         let grassy = grass_in * (1.0 - dry_in) * (1.0 - fringe * 0.7);
         let base = albedo;
@@ -578,16 +622,22 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
             // Relief: the lookups of this pixel are made where the view ray
             // meets the dominant layer's surface, not where it meets the
             // flat ground.
-            let rz = ur_zone(world, pixel, slope);
+            // The relief fades out where the dominant layer is not clearly
+            // ahead of the second, so that no shift jumps where they swap.
+            let lead = smoothstep(0.0, UR_LEAD, lw.x - lw.y);
+            let rz = ur_zone(world, pixel, slope) * lead;
             var total = vec2<f32>(0.0);
             var lod_r = 0.0;
+            // The anti-tiling blend as drawn (`ug_color`'s), for the heights.
+            var mh = um;
             if rz > 0.0 {
                 let inv = 1.0 / gm_tile(u32(li.x));
-                lod_r = ug_lod(dpx.xz * inv, dpy.xz * inv);
+                lod_r = ug_lod_iso(dpx.xz * inv, dpy.xz * inv);
+                mh = ug_blend_near(li.x, dpx.xz, dpy.xz, um);
                 let to_eye = normalize(g.camera_pos.xyz - world);
                 total = -to_eye.xz / max(to_eye.y, UR_GRAZE) * (ur_amp(li.x) * rz);
-                let steps = UR_STEPS_MIN + i32(f32(UR_STEPS_MAX - UR_STEPS_MIN) * rz + 0.5);
-                pxz = xz + total * ug_march(li.x, xz, total, lod_r, um, steps);
+                let steps = mix(UR_STEPS_MIN, f32(UR_STEPS_MAX), rz);
+                pxz = xz + total * ug_march(li.x, xz, total, lod_r, mh, steps);
                 // The grit lies at the relief's middle depth and moves with it
                 // as a whole (a shift that followed the height would bend the
                 // pebbles).
@@ -641,14 +691,14 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
             hh = (ta0.w * wt.x + ta1.w * wt.y + ta2.w * wt.z);
             ug_h = hh;
             // The hollows of the height (it lies under its own blur, three
-            // mips coarser) are darker, and let less ambient light in.
+            // mips coarser) are darker.
             var cav = 0.0;
             if rz > UR_CAV_FROM {
                 let inv = 1.0 / gm_tile(u32(li.x));
-                let hc = ug_height(li.x, pxz * vec2<f32>(1.0, -1.0) * inv, lod_r + 3.0, um);
-                cav = smoothstep(UR_CAV_FROM, 2.0 * UR_CAV_FROM, rz) * own_h * clamp((hc - ta0.w) * UR_CAV_GAIN, 0.0, 1.0);
+                let hc = ug_height(li.x, pxz * vec2<f32>(1.0, -1.0) * inv, lod_r + 3.0, mh);
+                let held = select(1.0, UR_CAV_CLARITY, g.quality.y > 0.5);
+                cav = smoothstep(UR_CAV_FROM, 2.0 * UR_CAV_FROM, rz) * own_h * held * clamp((hc - ta0.w) * UR_CAV_GAIN, 0.0, 1.0);
             }
-            ug_ao = 1.0 - UR_CAV_AMBIENT * cav;
             stony = pri[4] + pri[6] + pri[9] * 0.9;
             let lawn = 1.0 + (mac.x - 0.5) * 0.16 + (mac.y - 0.5) * 0.16;
             // A little of the kit's occlusion, for the crevices.
@@ -716,8 +766,5 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
             albedo = mix(albedo, snow_col, snow_k * 0.95);
             nd = normalize(mix(nd, vec3<f32>(0.0, 1.0, 0.0), cover * 0.5));
         }
-// ==== ao
-    m.ground = ground;
-    m.ao = ug_ao;
 // ==== rock
         let r = rock_surface_ultra(world, n, dpx, dpy);

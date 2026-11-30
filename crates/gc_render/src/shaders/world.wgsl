@@ -63,7 +63,8 @@ struct Globals {
     // x: how far a flood or the melt has raised the water over the map's
     // line, in tiles (zero in a dry summer); y: the highest the water stands
     // anywhere; z: 1 for Ultra's relief from the textures' heights, 0 with
-    // the dev switch off (world_ultra.wgsl); w spare.
+    // the dev switch off, w: the world image's height over 720 lines
+    // (both world_ultra.wgsl's relief).
     ext: vec4<f32>,
 };
 

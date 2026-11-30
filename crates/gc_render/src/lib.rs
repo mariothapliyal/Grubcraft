@@ -2404,7 +2404,9 @@ impl Renderer {
                 // z: 1 for Ultra's relief from the textures' heights, 0 for
                 // the dev switch's off (`RendererOptions::ultra_relief`).
                 f32::from(u8::from(self.options.ultra_relief)),
-                0.0,
+                // w: the world image's height over 720 lines, which the
+                // relief's zone measures a pixel's footprint by.
+                self.world_size().1 as f32 / 720.0,
             ],
         };
         self.post.write_grade(

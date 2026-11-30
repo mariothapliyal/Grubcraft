@@ -36,7 +36,7 @@ struct Splice {
 
 /// The pieces, in the order they occur in world.wgsl. Each text must occur
 /// once (a test checks), so a change to world.wgsl that moves one fails there.
-const SPLICES: [Splice; 7] = [
+const SPLICES: [Splice; 6] = [
     Splice {
         section: "declare",
         from: "    var nd = n;\n    var wet = 0.0;\n",
@@ -61,11 +61,6 @@ const SPLICES: [Splice; 7] = [
         section: "snow",
         from: "        albedo = mix(albedo, SNOW_ALBEDO, cover * 0.92);\n",
         to: "        land_rough = mix(land_rough, 1.0, cover);\n",
-    },
-    Splice {
-        section: "ao",
-        from: "    m.ground = ground;\n    m.ao = 1.0;\n",
-        to: "    m.glow = land_glow;\n",
     },
     Splice {
         section: "rock",

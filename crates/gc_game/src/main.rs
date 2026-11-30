@@ -411,8 +411,6 @@ fn lying_bodies(puppets: &Puppets) -> impl Iterator<Item = Vec2> + '_ {
         .map(|c| aftermath::body_at(c.rest, c.rest_facing))
 }
 
-/// Ground height for the cameras: the terrain, or the water's surface where
-/// it is deeper than the bed.
 /// `GC_EYE_NUDGE=DX,DZ` (a dev knob): tiles added to a hero's first-person
 /// eye, to show the Ultra parallax's shift between two frames. Zero unset.
 fn eye_nudge() -> Vec2 {
@@ -428,6 +426,8 @@ fn eye_nudge() -> Vec2 {
     })
 }
 
+/// Ground height for the cameras: the terrain, or the water's surface where
+/// it is deeper than the bed.
 fn ground_of(map: &Map, p: Vec2) -> f32 {
     map.surface_at(p.x, p.y)
 }
@@ -7687,7 +7687,7 @@ impl Running {
             MatchKind::Battle(setup) if conquest => self.set_out_conquest(&setup),
             MatchKind::Battle(setup) => self.set_out_battle(&setup),
             MatchKind::Replay(r) => self.watch(*r, stats_before),
-            MatchKind::Sandbox { .. } => {}
+            MatchKind::Sandbox { .. } => self.start_zoom(camera::DEFAULT_DISTANCE),
         }
         if let Some(note) = map_note {
             self.say(note.into());
