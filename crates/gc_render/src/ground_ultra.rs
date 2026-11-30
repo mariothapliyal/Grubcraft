@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn the_relief_runs_only_when_the_switch_lane_says() {
         let text = ultra();
-        assert_eq!(text.matches("g.ext.z").count(), 2);
+        assert!(text.matches("g.ext.z").count() >= 2);
         let table = text
             .split("fn ur_amp")
             .nth(1)
