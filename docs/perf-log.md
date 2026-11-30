@@ -299,3 +299,29 @@ The instruction-count baseline was re-blessed: drill +3.5%, pathing storm +0.4%,
 | `conquest-6p` | | p99 4.17 ms on main, 4.80 ms here (budget 5.0) |
 
 Sim heap in the grand battle 7.17 MB (budget 8): each body gained a byte for the slot a man stepped up from. This container ran main's six-player Conquest at 4.2 ms p99, against 2.3 ms on the one stage 1 was measured on, so the absolute times are this machine's.
+
+## Route searching back to its 0.4 ms (2026-11-30)
+
+**Why:** on 2026-11-30 the drill's p99 tick went over its 2 ms budget on CI's Linux runner on main (2,015 µs), and on Windows on #461 (2,043 and 2,054 µs). Almost every tick in the slowest 1% was one where the drill orders every regiment at once (every 10th tick, in the first 2,000 ticks). Such a tick cost 14.1 million instructions, against 9.7 million for the ticks between. Of the extra 4.4 million, 3.4 million went on route searching: about 16 searches in the tick, roughly 0.65 ms, against the 0.4 ms pathfinding share in [12](12-performance.md). Option C's bodies add about 19% to an ordinary early tick, spread over every fighting man. Two speedups that gave the same results were tried and saved nothing measurable, so the cut came from the searching.
+
+**Change:** `nav::WORK_PER_TICK` 32,000 to 20,000 work units a tick on a 256-tile map. Route smoothing was already counted in that work. A map wider than that, short of 512 tiles, gets as much more as it is wider (25,000 at 320 tiles, 35,000 at 448), because its routes are longer. Big maps keep 64,000. This is a sim change: the searches a tick doesn't fit wait for the next.
+
+| Drill, 2,000 ticks (callgrind) | 32,000 | 20,000 | 16,000 |
+|---|---|---|---|
+| Instructions in an order tick | 14.1 M | 12.7 M (-10%) | 12.1 M (-14%) |
+| `pathing-storm` route wait (budget 40 ticks) | 19 ticks | 29 ticks | 34 ticks |
+| `pathing-storm` standing (until the last one set off) | 4 ticks | 5 ticks | 6 ticks |
+
+The same storm (4 players with 30 regiments each, ordered across the map at once) on wider maps, measured with a throwaway scenario. Last own route / last to set off, in ticks:
+
+| Map | 32,000 everywhere | 20,000 everywhere | 20,000 scaled by width |
+|---|---|---|---|
+| 320 tiles | 21 / 5 | 31 / 7 | 27 / 6 |
+| 448 tiles (Medium Conquest) | 31 / 7 | 46 / 10 | 30 / 7 |
+| 448 tiles, 60 regiments each | 59 / 14 | 89 / 21 | 56 / 13 |
+
+The drill's p99 in the full pre-PR check on this cloud container came to 1,964 µs, against 2,400 to 2,600 µs here before the change. Its route queue peaks at 15 waiting, as before: the line checks each order makes before queueing a search come out of the same budget, and they do not crowd the searches out.
+
+**What it costs players:** when 120 regiments are ordered across a 256-tile map at once, the last of them gets its own route 10 ticks later than before (half a second). Each of them still sets off within 5 ticks, on a route lent by a neighbour ([10](10-architecture.md)). A single order is searched in the tick it is given, as before.
+
+**Instruction baseline re-blessed** in the same PR (#461). Against the old baseline, which was older than all of option C, the counts were: drill +1.6%, pathing-storm +3.5%, field-8000pt-2v2 +5.1%. That's option C's bodies, archers leading their targets, and searches that now wait a tick for room.
