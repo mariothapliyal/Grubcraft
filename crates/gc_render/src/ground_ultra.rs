@@ -363,6 +363,27 @@ mod tests {
         assert!(table.contains("default:"), "the rock is the default");
     }
 
+    /// The relief's eye-height window keeps a hero's eye (the ride's is 2.5
+    /// tiles over the ground) inside it and the strategy camera at its
+    /// closest zoom (14 tiles out at 30 degrees: 7 up, `camera.rs`) outside,
+    /// so the commander's view pays nothing at any resolution.
+    #[test]
+    fn the_eye_window_has_a_hero_in_and_the_strategy_camera_out() {
+        let line = ultra()
+            .lines()
+            .find(|l| l.starts_with("const UR_EYE"))
+            .expect("the eye window");
+        let nums: Vec<f32> = line
+            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .filter(|t| t.contains('.') && t.len() > 1)
+            .map(|t| t.parse().expect("a number"))
+            .collect();
+        assert_eq!(nums.len(), 2, "{line}");
+        let (full, gone) = (nums[0], nums[1]);
+        assert!(full >= 2.5, "a hero's eye is fully inside");
+        assert!(gone <= 7.0, "the strategy camera's closest zoom is outside");
+    }
+
     #[test]
     fn the_ultra_source_validates_and_has_every_entry_point() {
         let source = world_source(&pack_materials()).expect("builds");
