@@ -173,7 +173,7 @@ const UR_LEAD: f32 = 0.12;
 const UR_GRAZE: f32 = 0.3;
 // Height taps of the ground's march, from the fewest (at the edge of the
 // zone, where the shift is small) to the most (it stops at the first
-// surface; a secant and one more tap follow).
+// surface; a secant follows, with no more taps).
 const UR_STEPS_MIN: f32 = 3.0;
 const UR_STEPS_MAX: i32 = 6;
 // The cavity is looked up where the relief is at least this strong.
@@ -249,8 +249,9 @@ fn ug_height(layer: i32, q: vec2<f32>, lod: f32, m: f32) -> f32 {
 // of `steps` (a fraction: the step's length is 1 / steps, the last one stops
 // at the bottom, so the grid, and with it the result, changes continuously
 // with the zone) height taps that stops at the first one under the surface,
-// then the crossing is found between it and the one before by a secant, and
-// once more from one tap at the secant's end.
+// then the crossing is found between it and the one before by a secant (no
+// more taps: a second one at the secant's end was tried and cost a tenth of a
+// frame for a shift the stills do not show).
 fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32, steps: f32) -> f32 {
     let inv = 1.0 / gm_tile(u32(layer));
     let flip = vec2<f32>(1.0, -1.0);
@@ -265,12 +266,7 @@ fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32, steps
         let t = min(f32(i) * dt, 1.0);
         let d = ug_height(layer, (xz + total * t) * flip * inv, lod, m) - (1.0 - t);
         if d >= 0.0 {
-            let ts = mix(t_prev, t, -d_prev / max(d - d_prev, 1e-4));
-            let da = ug_height(layer, (xz + total * ts) * flip * inv, lod, m) - (1.0 - ts);
-            if da >= 0.0 {
-                return mix(t_prev, ts, -d_prev / max(da - d_prev, 1e-4));
-            }
-            return mix(ts, t, -da / max(d - da, 1e-4));
+            return mix(t_prev, t, -d_prev / max(d - d_prev, 1e-4));
         }
         t_prev = t;
         d_prev = d;
@@ -455,7 +451,7 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
     }
     let amp = ur_amp(ROCK_LAYER) * rz;
     if w.x > 0.04 && w.x >= wmin {
-        if rz > 0.0 {
+        if rz > 0.0 && w.x > 0.25 {
             let k = (1.0 - ug_height(ROCK_LAYER, ax * rt, lod_r, mh)) * amp * smoothstep(0.25, 0.35, w.x);
             ax = ax + vec2<f32>(-v.z, v.y) * k;
         }
@@ -463,7 +459,7 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
         s.x = w.x + 0.3 * mix(0.5, c0.w, 1.0 - far);
     }
     if w.y > 0.04 && w.y >= wmin {
-        if rz > 0.0 {
+        if rz > 0.0 && w.y > 0.25 {
             let k = (1.0 - ug_height(ROCK_LAYER, ay * rt, lod_r, mh)) * amp * smoothstep(0.25, 0.35, w.y);
             ay = ay + vec2<f32>(-v.x, v.z) * k;
         }
@@ -471,7 +467,7 @@ fn rock_surface_ultra(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32
         s.y = w.y + 0.3 * mix(0.5, c1.w, 1.0 - far);
     }
     if w.z > 0.04 && w.z >= wmin {
-        if rz > 0.0 {
+        if rz > 0.0 && w.z > 0.25 {
             let k = (1.0 - ug_height(ROCK_LAYER, az * rt, lod_r, mh)) * amp * smoothstep(0.25, 0.35, w.z);
             az = az + vec2<f32>(-v.x, v.y) * k;
         }
