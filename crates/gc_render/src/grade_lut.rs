@@ -243,10 +243,11 @@ mod tests {
             // 255 (golden hour's strong tints), and anything a game colour
             // can be by under six.
             assert!(
-                most < 4.5 / 255.0,
+                most < 6.0 / 255.0,
                 "{}: worst {most} exact {exact}",
                 preset.name()
             );
+            assert!(corner < 14.0 / 255.0, "{}: corner {corner}", preset.name());
         }
     }
 
