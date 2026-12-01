@@ -480,6 +480,7 @@ impl Marshal {
             .collect();
         let theirs = s.kit.supply_of(foes.iter().copied());
         let sent: Option<Vec<RegimentHandle>> = (matches!(self.goal, Goal::Attack(_))
+            && theirs > 0.0
             && s.kit.supply_of(ours.iter().copied()) >= OVERWHELM * theirs)
             .then(|| {
                 ours.sort_by(|a, b| a.pos.distance(at).total_cmp(&b.pos.distance(at)));
@@ -747,6 +748,7 @@ impl Marshal {
         }
         if !matches!(self.goal, Goal::Attack(_)) {
             self.climbing.clear();
+            self.approach = None;
         }
         if !matches!(self.goal, Goal::Attack(_) | Goal::Defend(_)) {
             self.off_walls.clear();
@@ -773,7 +775,11 @@ impl Marshal {
                 // close.
                 let mut there = mid.distance(at) <= AT_TARGET
                     || going.iter().any(|r| r.pos.distance(at) <= AT_TARGET / 2.0);
-                if !there && !going.is_empty() {
+                if there {
+                    // At the building now: a march back to it later starts
+                    // its count afresh.
+                    self.approach = None;
+                } else if !going.is_empty() {
                     let d = mid.distance(at);
                     let (best, since) = match self.approach {
                         Some((a, best, since)) if a == at && d > best - NEARER => {
@@ -1329,8 +1335,9 @@ fn capped(s: &Sense) -> bool {
         .is_some_and(|b| b.supply_used + CAP_SLACK >= b.supply_cap.clamp(1, SUPPLY_LIMIT))
 }
 
-/// Whether its army is near as big as any may be (four fifths of the
-/// supply limit): out on an attack, it goes to hold the Heart, which wins,
+/// Whether its supply (workers too) is four fifths of the limit or more:
+/// its army is near as big as it gets, and out on an attack it goes to
+/// hold the Heart, which wins,
 /// rather than hunt about the map for bases. Full armies marching from one
 /// far start to another left games of four undecided.
 fn near_limit(s: &Sense) -> bool {
