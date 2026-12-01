@@ -77,11 +77,12 @@ pub struct SceneryBatch {
 }
 
 /// World shader: the shared part (`Globals`, terrain height, lighting, fog of
-/// war) followed by the scenery entry points.
-pub(crate) fn shader_source() -> String {
+/// war) followed by the scenery entry points, on the Standard world shader
+/// (`high` false) or on the High and Ultra one.
+pub(crate) fn shader_source_for(high: bool) -> String {
     format!(
         "{}\nconst SWAY_MAX: f32 = {:?};\nconst POSITION_SCALE: f32 = {:?};\n{}",
-        crate::rock::world_source(),
+        crate::rock::world_source_for(high),
         SWAY_MAX,
         POSITION_SCALE,
         include_str!("shaders/scenery.wgsl")
@@ -225,8 +226,9 @@ pub(crate) fn make(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     hdr: crate::Hdr,
+    high: bool,
 ) -> SceneryGpu {
-    let source = shader_source();
+    let source = shader_source_for(high);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("scenery.wgsl"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -449,7 +451,7 @@ mod tests {
 
     #[test]
     fn the_scenery_shader_has_its_entry_points() {
-        let source = shader_source();
+        let source = shader_source_for(true);
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         let names: Vec<&str> = module

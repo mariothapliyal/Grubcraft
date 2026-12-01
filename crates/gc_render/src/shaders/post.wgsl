@@ -12,6 +12,7 @@
 
 // Composite only.
 @group(0) @binding(2) var bloom: texture_2d<f32>;
+//#if high
 
 // What the composite grades the frame with (`Grade` in post.rs).
 struct Grade {
@@ -53,6 +54,7 @@ struct Grade {
 @group(0) @binding(4) var lut: texture_2d<f32>;
 
 const LUMA = vec3<f32>(0.2126, 0.7152, 0.0722);
+//#endif
 
 // How strongly the glow adds to the frame; 0 with the glow off.
 override BLOOM_STRENGTH: f32 = 0.0;
@@ -111,6 +113,7 @@ fn fs_bloom_prefilter(in: Fullscreen) -> @location(0) vec4<f32> {
     return vec4<f32>(min(c * keep, vec3<f32>(32.0)), 1.0);
 }
 
+//#if high
 // High and Ultra's first step: the same 13 taps, but each of the five
 // overlapping boxes they make is weighted by 1 / (1 + its brightness) before
 // they are added (Karis, "High quality bloom", 2013), so one blazing pixel
@@ -159,6 +162,7 @@ fn fs_bloom_prefilter_hq(in: Fullscreen) -> @location(0) vec4<f32> {
     return vec4<f32>(min(c * keep, vec3<f32>(32.0)), 1.0);
 }
 
+//#endif
 @fragment
 fn fs_bloom_down(in: Fullscreen) -> @location(0) vec4<f32> {
     return vec4<f32>(downsample(in.uv), 1.0);
@@ -176,6 +180,7 @@ fn fs_bloom_up(in: Fullscreen) -> @location(0) vec4<f32> {
     return vec4<f32>(c / 16.0, 1.0);
 }
 
+//#if high
 
 // High and Ultra's step up: the same tent, and the coarse levels (the wide,
 // faint halo) take a warm cast, as light scattering inside a lens and film
@@ -196,6 +201,28 @@ fn fs_bloom_up_hq(in: Fullscreen) -> @location(0) vec4<f32> {
     let warm = grade.bloom.w * smoothstep(1.0, 3.5, level);
     return vec4<f32>(c / 16.0 * mix(vec3<f32>(1.0), HALATION, warm), 1.0);
 }
+//#else
+// What the composite grades the frame with (`Grade` in post.rs).
+struct Grade {
+    // x: exposure, y: contrast, z: saturation, w: vignette
+    tone: vec4<f32>,
+    // rgb: tint of the dark end
+    shadow_tint: vec4<f32>,
+    // rgb: tint of the bright end
+    light_tint: vec4<f32>,
+    // x: film grain, y: time in seconds, z: the world's resolution as a share
+    // of the screen's (under 1 it is scaled up, and sharpened), w: how much
+    // it is sharpened at full resolution
+    film: vec4<f32>,
+    // xy: the shake (an offset of the picture), z: the zoom that hides its
+    // edges, w: the height of each letterbox bar, as a share of the screen
+    camera: vec4<f32>,
+    // x: tilt-shift strength, y: sun shaft strength, zw: where the sun is on
+    // the screen (a share of its width and height)
+    focus: vec4<f32>,
+};
+@group(0) @binding(3) var<uniform> grade: Grade;
+//#endif
 
 // The film curve: Narkowicz's fit of the ACES curve (2015). look.rs has its
 // inverse, which turns an authored colour into the HDR value that draws as it.
@@ -203,6 +230,7 @@ fn film(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+//#if high
 // High and Ultra's curve. Below an HDR value of 2 (about 0.96 once drawn,
 // above every authored sky, haze and paint colour but the very whitest) it
 // is the plain curve per channel, so those colours (look.rs turns an sRGB
@@ -365,6 +393,9 @@ fn lens_ghosts(uv: vec2<f32>) -> vec3<f32> {
     }
     return acc;
 }
+//#else
+const LUMA = vec3<f32>(0.2126, 0.7152, 0.0722);
+//#endif
 
 fn hash12(p: vec2<f32>) -> f32 {
     var q = fract(vec3<f32>(p.xyx) * 0.1031);
@@ -443,6 +474,7 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
         c = textureSampleLevel(src, src_sampler, uv, 0.0).rgb;
     }
     if BLOOM_STRENGTH > 0.0 {
+//#if high
         c += textureSampleLevel(bloom, src_sampler, uv, 0.0).rgb * (BLOOM_STRENGTH * grade.bloom.z);
         if grade.view.z > 0.5 && grade.focus.y > 0.0 {
             c += lens_ghosts(uv) * (BLOOM_STRENGTH * 0.16 * grade.focus.y);
@@ -450,6 +482,9 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     }
     if grade.mode.x > 0.5 && (grade.air.x + grade.air.y + grade.air.z) > 0.0 {
         c = precipitation(c, uv, vec2<f32>(textureDimensions(src)).x / vec2<f32>(textureDimensions(src)).y);
+//#else
+        c += textureSampleLevel(bloom, src_sampler, uv, 0.0).rgb * BLOOM_STRENGTH;
+//#endif
     }
     // Sun shafts: march from here toward the sun, gathering the bright sky
     // seen through gaps (what is in the way is dark and gathers nothing).
@@ -469,6 +504,7 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
         }
         c += shaft / f32(SHAFT_STEPS) * grade.focus.y * grade.light_tint.rgb;
     }
+//#if high
     var p: vec3<f32>;
     if grade.mode.x > 0.5 && grade.mode.y > 0.5 {
         // High and Ultra: the hue-keeping curve, saturation, then the rest of
@@ -486,6 +522,15 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
         p = pow(t, vec3<f32>(1.0 / 2.2));
         p = clamp((p - 0.45) * grade.tone.y + 0.45, vec3<f32>(0.0), vec3<f32>(1.0));
     }
+//#else
+    // Film curve, then split toning: cool shade, warm light.
+    var t = film(c * grade.tone.x);
+    t = t * mix(grade.shadow_tint.rgb, grade.light_tint.rgb, smoothstep(0.05, 0.7, dot(t, LUMA)));
+    // Saturation, then contrast round mid grey in display space.
+    t = max(mix(vec3<f32>(dot(t, LUMA)), t, grade.tone.z), vec3<f32>(0.0));
+    var p = pow(t, vec3<f32>(1.0 / 2.2));
+    p = clamp((p - 0.45) * grade.tone.y + 0.45, vec3<f32>(0.0), vec3<f32>(1.0));
+//#endif
     // Vignette.
     let q = in.uv - 0.5;
     p = p * (1.0 - grade.tone.w * smoothstep(0.15, 0.75, dot(q, q) * 2.2));

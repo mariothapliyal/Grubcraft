@@ -166,15 +166,12 @@ pub(crate) fn material_table(materials: &[GroundMaterial]) -> String {
 /// The world shader for Ultra: the Standard source with the Ultra ground in
 /// it and the pack's material table written in front.
 pub(crate) fn world_source(materials: &[GroundMaterial]) -> Result<String, String> {
-    let standard = rock::world_source();
-    let body = rock::WORLD;
-    let head = standard
-        .strip_suffix(body)
-        .ok_or("the Standard source does not end with world.wgsl")?;
+    let head = rock::world_head();
+    let body = rock::world_body(true);
     Ok(format!(
         "{head}{}{}{}",
         material_table(materials),
-        splice(body)?,
+        splice(&body)?,
         section("functions"),
     ))
 }
@@ -489,7 +486,7 @@ mod tests {
 
     #[test]
     fn the_splices_each_find_their_text_once_and_in_order() {
-        let source = splice(rock::WORLD).expect("every splice applies");
+        let source = splice(&rock::world_body(true)).expect("every splice applies");
         // The Ultra pieces are in, the Standard ones they replace are out.
         assert!(source.contains("ug_slot(li.x"));
         assert!(source.contains("rock_surface_ultra(UR_KIT0 + k0, world"));
@@ -503,7 +500,7 @@ mod tests {
     #[test]
     fn the_splices_apply_to_a_crlf_checkout_too() {
         // Windows checkouts may turn the shader's line ends into CRLF.
-        let crlf = rock::WORLD.replace("\r\n", "\n").replace('\n', "\r\n");
+        let crlf = rock::world_body(true).replace('\n', "\r\n");
         let source = splice(&crlf).expect("every splice applies");
         assert!(source.contains("ug_slot(li.x"));
     }
@@ -516,7 +513,7 @@ mod tests {
 
     #[test]
     fn the_standard_source_knows_nothing_of_ultra() {
-        let standard = rock::world_source();
+        let standard = rock::world_source_for(false);
         assert!(!standard.contains("ug_"));
         assert!(!standard.contains("gm_mean"));
         assert!(!standard.contains("ROCK_LAYER"));

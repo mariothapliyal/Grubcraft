@@ -67,11 +67,13 @@ struct Globals {
     // the dev switch off, w: the world image's height over 720 lines
     // (both world_ultra.wgsl's relief).
     ext: vec4<f32>,
+//#if high
     // x: how many of Ultra's extras the governor has shed (0 to 5, in the
     // order of quality.rs's SHED_ORDER), y: the ceiling on a world colour (HDR
     // scale; 0 for none), z: how thick the mist on the water is (0 to 1),
     // w: spare.
     fx: vec4<f32>,
+//#endif
 };
 
 // Every lit varying a fragment shader reads is `@interpolate(perspective,
@@ -277,6 +279,7 @@ fn seen_at(xz: vec2<f32>) -> f32 {
 }
 
 fn veil(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
+//#if high
     if g.quality.x < 0.5 || g.quality.y > 0.5 {
         let seen = seen_at(xz);
         let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
@@ -308,6 +311,12 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let tinted = mix(c, c * clamp(warm, vec3<f32>(0.6), vec3<f32>(1.5)), rim * 0.55);
     let grey = vec3<f32>(luma(tinted));
     return mix(tinted, grey, out * 0.5) * (1.0 - dark);
+//#else
+    let seen = seen_at(xz);
+    let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
+    let grey = vec3<f32>(luma(c));
+    return mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen);
+//#endif
 }
 
 fn hash2(p: vec2<f32>) -> f32 {
@@ -341,6 +350,7 @@ fn luma(c: vec3<f32>) -> f32 {
 const STRAW = vec3<f32>(0.325, 0.237, 0.056);
 
 fn ambient_light(n: vec3<f32>) -> vec3<f32> {
+//#if high
     let hemisphere = mix(g.ground_ambient.rgb, g.sky_ambient.rgb, n.y * 0.5 + 0.5);
     if g.quality.x < 0.5 {
         return hemisphere;
@@ -392,6 +402,9 @@ fn ground_bounce(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let hue = clamp(land / max(luma(land), 0.02), vec3<f32>(0.6), vec3<f32>(1.6));
     let toward = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
     return g.ground_ambient.rgb * (hue - 1.0) * (0.7 * tint.a * toward);
+//#else
+    return mix(g.ground_ambient.rgb, g.sky_ambient.rgb, n.y * 0.5 + 0.5);
+//#endif
 }
 
 // How much of the way to the air's colour a point is, 0 to 1. The air is
@@ -407,6 +420,7 @@ fn air_amount(world: vec3<f32>, dist: f32) -> f32 {
     return clamp(1.0 - exp(-dist * g.fog.a * g.air.z * along), 0.0, 1.0);
 }
 
+//#if high
 // Mist that lies on the low ground (High and Ultra): thick at dawn and dusk
 // and after rain (`g.fx.z`, from the game's atmosphere), in a layer a couple
 // of tiles deep over the water line that thins exponentially upward, so it
@@ -448,6 +462,7 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     return min(1.0 - exp(-tau), BANK_MOST * mist);
 }
 
+//#endif
 // Fade lit colour into the air, which is warmer toward the sun. Its colours
 // are in the HDR scale.
 fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
@@ -457,6 +472,7 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let f2 = facing * facing;
     let f4 = f2 * f2;
     let toward = 0.8 * f4 * f4;
+//#if high
     var amount = air_amount(world, dist);
     if g.quality.x > 0.5 {
         amount = 1.0 - (1.0 - amount) * (1.0 - fog_bank(world, dist));
@@ -469,6 +485,9 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
         return min(out, vec3<f32>(g.fx.y));
     }
     return out;
+//#else
+    return mix(c, mix(g.fog.rgb, g.haze.rgb, toward), air_amount(world, dist));
+//#endif
 }
 
 // How hard the wind leans on whatever stands at `xz` right now (0.15 to
@@ -698,7 +717,11 @@ fn model_contact(world: vec3<f32>, up: f32) -> f32 {
 // light the surface gives out on top.
 fn shade_ao(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, ao: f32, emit: vec3<f32>) -> vec3<f32> {
     let ndl = sun_ndl(n, world);
+//#if high
     return finish(albedo * (g.sun_color.rgb * ndl + (ambient_light(n) + ground_bounce(world, n)) * ao + local_lights(world, n)) + emit, world);
+//#else
+    return finish(albedo * (g.sun_color.rgb * ndl + ambient_light(n) * ao + local_lights(world, n)) + emit, world);
+//#endif
 }
 
 fn shade(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
@@ -716,11 +739,15 @@ fn shade_material(
     metal: f32,
     ao: f32,
     emit: vec3<f32>,
+//#if high
     kernel: f32,
 ) -> vec3<f32> {
     if g.quality.x > 0.5 {
         return shade_ggx(albedo, n, world, rough, metal, ao, emit, kernel);
     }
+//#else
+) -> vec3<f32> {
+//#endif
     let sun = g.sun_dir.xyz;
     let ndl = sun_ndl(n, world);
     let v = normalize(g.camera_pos.xyz - world);
@@ -729,6 +756,7 @@ fn shade_material(
     let f0 = mix(vec3<f32>(0.04), albedo, metal);
     let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
     let spec = fresnel * pow(max(dot(n, h), 0.0), power) * (power + 8.0) / 25.13;
+//#if high
     let ambient = (ambient_light(n) + ground_bounce(world, n)) * ao;
     let diffuse = albedo * (1.0 - metal);
     let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + f0 * ambient * 0.6;
@@ -805,6 +833,11 @@ fn shade_ggx(
     let r = reflect(-v, n);
     let env = sky_probe(r, n, rough) * env_brdf(f0, rough, ndv) * ao;
     let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + env;
+//#else
+    let ambient = ambient_light(n) * ao;
+    let diffuse = albedo * (1.0 - metal);
+    let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + f0 * ambient * 0.6;
+//#endif
     return finish(c + emit, world);
 }
 
@@ -2718,7 +2751,11 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 shadow = meadow.shadow;
             }
             if wetness > 0.0 {
+//#if high
                 if tier > 1.5 && g.fx.x < 2.5 && g.misc.w > 0.4 && wetness > 0.7 {
+//#else
+                if tier > 1.5 && g.misc.w > 0.4 && wetness > 0.7 {
+//#endif
                     // Rain on the pools.
                     let tilt = rain_rings(xz, pixel) * smoothstep(0.4, 0.8, g.misc.w);
                     n = normalize(n + vec3<f32>(tilt.x, 0.0, tilt.y));
@@ -2736,7 +2773,11 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 emit = emit + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror;
                 rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
             }
+//#if high
             if tier > 1.5 && g.fx.x < 3.5 {
+//#else
+            if tier > 1.5 {
+//#endif
                 let eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).b;
                 if eco > 0.05 {
                     if shadow < 0.0 {
@@ -2753,7 +2794,11 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
         if rough > 1.5 {
             c = shade_ao(albedo, n, world, ground_contact(world), emit);
         } else {
+//#if high
             c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit, 0.0);
+//#else
+            c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit);
+//#endif
         }
         c = c * ground_shade(world);
     }
@@ -3822,8 +3867,10 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     let bt = cross(n0, t) * select(-1.0, 1.0, in.tangent.w >= 0.0);
     let nt = vec3<f32>(nxy, sqrt(max(1.0 - dot(nxy, nxy), 0.0)));
     let n = normalize(t * nt.x + bt * nt.y + n0 * nt.z);
+//#if high
     // Derivatives here, in uniform control flow (nothing above returns).
     let kernel = normal_kernel(dpdx(n), dpdy(n));
+//#endif
     // Rain darkens what it soaks and leaves it glossy (cloth, leather and
     // wood most; metal already shines).
     // Metal is left alone (a rough metal given a tight highlight would glint
@@ -3837,7 +3884,11 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
+//#if high
     let c = shade_material(albedo, n, in.world, rough, e.a, ao, e.rgb, kernel) + albedo * rim(n, in.world);
+//#else
+    let c = shade_material(albedo, n, in.world, rough, e.a, ao, e.rgb) + albedo * rim(n, in.world);
+//#endif
     // The selection glows as brightly in rain as in the dry.
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }

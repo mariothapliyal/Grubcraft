@@ -573,6 +573,9 @@ fn bind_groups(
 }
 
 pub(crate) struct SoldiersGpu {
+    /// The pipelines' layout, for the ones made from the other shader text
+    /// (`other_pipelines`).
+    layout: wgpu::PipelineLayout,
     /// For models painted in vertex colours.
     pub pipeline: wgpu::RenderPipeline,
     pub textured_pipeline: wgpu::RenderPipeline,
@@ -599,6 +602,61 @@ pub(crate) struct SoldiersGpu {
     threads: u32,
     /// Soldiers the pose pass poses this frame (a workgroup each).
     posed: u32,
+}
+
+/// The vertex buffers of the soldiers' draws: the model, then the instances.
+fn vertex_buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
+    [
+        Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<ModelVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &MODEL_ATTRIBUTES,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<SoldierInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE_ATTRIBUTES,
+        }),
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn soldier_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    label: &str,
+    vs: &str,
+    target: crate::Target<'_>,
+    cull_mode: Option<wgpu::Face>,
+    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+) -> wgpu::RenderPipeline {
+    let (targets, fs) = target.color();
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(vs),
+            compilation_options: Default::default(),
+            buffers,
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode,
+            ..Default::default()
+        },
+        depth_stencil: Some(target.depth_state()),
+        multisample: target.multisample(),
+        fragment: fs.map(|fs| wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fs),
+            compilation_options: Default::default(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 pub(crate) fn make(
@@ -704,45 +762,11 @@ pub(crate) fn make(
     let pose_pipeline = compute_pipeline("soldier posing", "cs_pose");
     let skin_pipeline = compute_pipeline("soldier skinning", "cs_skin");
     let pipeline = |label, vs, target: crate::Target<'_>, cull_mode, buffers: &[_]| {
-        let (targets, fs) = target.color();
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: shader,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers,
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode,
-                ..Default::default()
-            },
-            depth_stencil: Some(target.depth_state()),
-            multisample: target.multisample(),
-            fragment: fs.map(|fs| wgpu::FragmentState {
-                module: shader,
-                entry_point: Some(fs),
-                compilation_options: Default::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
+        soldier_pipeline(
+            device, &layout, shader, label, vs, target, cull_mode, buffers,
+        )
     };
-    let buffers = [
-        Some(wgpu::VertexBufferLayout {
-            array_stride: size_of::<ModelVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &MODEL_ATTRIBUTES,
-        }),
-        Some(wgpu::VertexBufferLayout {
-            array_stride: size_of::<SoldierInstance>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &INSTANCE_ATTRIBUTES,
-        }),
-    ];
+    let buffers = vertex_buffers();
     // The low-poly packs model cloaks and blades as single faces; textured
     // models are built closed, so their back faces can be skipped.
     let textured_pipeline = pipeline(
@@ -832,6 +856,7 @@ pub(crate) fn make(
         mapped_at_creation: false,
     });
     SoldiersGpu {
+        layout,
         pipeline,
         textured_pipeline,
         ghost_pipeline,
@@ -852,6 +877,39 @@ pub(crate) fn make(
 }
 
 impl SoldiersGpu {
+    /// The coloured and the textured soldiers' pipelines made from `shader`,
+    /// the world shader's other text (the ones in `self` are the first
+    /// tier's).
+    pub fn other_pipelines(
+        &self,
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        hdr: crate::Hdr,
+    ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+        let buffers = vertex_buffers();
+        let make = |label, vs, fs, cull_mode| {
+            soldier_pipeline(
+                device,
+                &self.layout,
+                shader,
+                label,
+                vs,
+                crate::Target::Color(hdr, fs),
+                cull_mode,
+                &buffers,
+            )
+        };
+        (
+            make("soldiers", "vs_soldier", "fs_soldier", None),
+            make(
+                "textured soldiers",
+                "vs_soldier_textured",
+                "fs_soldier_textured",
+                Some(wgpu::Face::Back),
+            ),
+        )
+    }
+
     /// Plan the frame's soldiers: the first `count` uploaded instances by
     /// `batches`, each at its level of detail. Gives every soldier a place
     /// for its skinned vertices and uploads where they are. A frame that
@@ -1058,7 +1116,12 @@ impl SoldiersGpu {
 
     /// Draw the planned soldiers into the frame or (with `shadow`) the
     /// shadow map. Returns draw calls, soldiers and triangles drawn.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, shadow: bool) -> (u32, u32, u64) {
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        shadow: bool,
+        other: Option<&(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    ) -> (u32, u32, u64) {
         let (mut calls, mut drawn, mut tris) = (0, 0, 0);
         let Some(models) = self.models.as_ref().filter(|_| !self.draws.is_empty()) else {
             return (calls, drawn, tris);
@@ -1077,8 +1140,8 @@ impl SoldiersGpu {
             if !shadow && kind_now != Some(kind) {
                 pass.set_pipeline(match kind {
                     (true, _) => &self.ghost_pipeline,
-                    (false, true) => &self.textured_pipeline,
-                    (false, false) => &self.pipeline,
+                    (false, true) => other.map_or(&self.textured_pipeline, |o| &o.1),
+                    (false, false) => other.map_or(&self.pipeline, |o| &o.0),
                 });
                 kind_now = Some(kind);
             }

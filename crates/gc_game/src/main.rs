@@ -2050,12 +2050,22 @@ impl App {
         let size = window.inner_size();
         self.memory_timeline.mark("window open");
 
+        // The Graphics preset the game starts at picks which of the world
+        // shader's two texts its pipelines are made from first (the other is
+        // made only if the tier ever needs it).
+        let settings = gc_ui::settings::settings_path()
+            .as_deref()
+            .map_or_else(Settings::default, Settings::load);
+        let render_options = gc_render::RendererOptions {
+            first_tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
+            ..opts.render
+        };
         let mut renderer = tagged_alloc::scope(Tag::Render, || {
             pollster::block_on(Renderer::new(
                 window.clone(),
                 size.width,
                 size.height,
-                opts.render,
+                render_options,
             ))
         })?;
         self.memory_timeline.mark("gpu device + pipelines");
@@ -2065,9 +2075,6 @@ impl App {
         // The Graphics preset is known now: on Ultra the ground textures go
         // to the GPU before the first map, not on the first frame of it.
         {
-            let settings = gc_ui::settings::settings_path()
-                .as_deref()
-                .map_or_else(Settings::default, Settings::load);
             renderer.set_ground_pack(
                 models::load_ground()
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))

@@ -27,7 +27,10 @@ pub(crate) struct PostGpu {
     /// averaging, a lower threshold, a warm halation on the coarse levels).
     prefilter_hq: wgpu::RenderPipeline,
     up_hq: wgpu::RenderPipeline,
-    pub composite: wgpu::RenderPipeline,
+    /// The composite of the Standard text, and of the High and Ultra text
+    /// (`PostGpu::composite` picks).
+    composite_std: wgpu::RenderPipeline,
+    composite_hq: wgpu::RenderPipeline,
     glow: bool,
     /// The grade (see [`Grade`]), read by the composite and the glow.
     grade: wgpu::Buffer,
@@ -172,10 +175,17 @@ pub(crate) fn make(
             texture(4),
         ],
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("post.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/post.wgsl").into()),
-    });
+    // Two texts of the one file (`variant.rs`): Standard's is what it always
+    // was, and High and Ultra's has the filmic curve, the grade table and the
+    // weather veils. Neither pays for the other's code.
+    let module = |label, high| {
+        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(source(high).into()),
+        })
+    };
+    let shader = module("post.wgsl", false);
+    let shader_high = module("post.wgsl, High and Ultra", true);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("post"),
         mag_filter: wgpu::FilterMode::Linear,
@@ -184,50 +194,51 @@ pub(crate) fn make(
     });
     // The glow chain's pipelines draw into the HDR format; `None` for
     // `chain` is the composite, drawing to the screen.
-    let pipeline = |label, fs, chain: Option<Option<wgpu::BlendState>>| {
-        let (layout, format, blend) = match chain {
-            Some(blend) => (&chain_layout, hdr_format, blend),
-            None => (&composite_layout, screen_format, None),
-        };
-        let strength = if glow { BLOOM_STRENGTH } else { 0.0 };
-        let constants: &[(&str, f64)] = match chain {
-            Some(_) => &[],
-            None => &[("BLOOM_STRENGTH", strength)],
-        };
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(label),
-            bind_group_layouts: &[Some(layout)],
-            immediate_size: 0,
-        });
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_fullscreen"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(fs),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants,
-                    ..Default::default()
+    let pipeline =
+        |shader: &wgpu::ShaderModule, label, fs, chain: Option<Option<wgpu::BlendState>>| {
+            let (layout, format, blend) = match chain {
+                Some(blend) => (&chain_layout, hdr_format, blend),
+                None => (&composite_layout, screen_format, None),
+            };
+            let strength = if glow { BLOOM_STRENGTH } else { 0.0 };
+            let constants: &[(&str, f64)] = match chain {
+                Some(_) => &[],
+                None => &[("BLOOM_STRENGTH", strength)],
+            };
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("vs_fullscreen"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
                 },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    };
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some(fs),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants,
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
     let lut = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("grade table"),
         size: wgpu::Extent3d {
@@ -254,12 +265,18 @@ pub(crate) fn make(
     });
     PostGpu {
         hdr_format,
-        prefilter: pipeline("glow prefilter", "fs_bloom_prefilter", Some(None)),
-        down: pipeline("glow down", "fs_bloom_down", Some(None)),
-        up: pipeline("glow up", "fs_bloom_up", Some(add)),
-        prefilter_hq: pipeline("glow prefilter hq", "fs_bloom_prefilter_hq", Some(None)),
-        up_hq: pipeline("glow up hq", "fs_bloom_up_hq", Some(add)),
-        composite: pipeline("composite", "fs_composite", None),
+        prefilter: pipeline(&shader, "glow prefilter", "fs_bloom_prefilter", Some(None)),
+        down: pipeline(&shader, "glow down", "fs_bloom_down", Some(None)),
+        up: pipeline(&shader, "glow up", "fs_bloom_up", Some(add)),
+        prefilter_hq: pipeline(
+            &shader_high,
+            "glow prefilter hq",
+            "fs_bloom_prefilter_hq",
+            Some(None),
+        ),
+        up_hq: pipeline(&shader_high, "glow up hq", "fs_bloom_up_hq", Some(add)),
+        composite_std: pipeline(&shader, "composite", "fs_composite", None),
+        composite_hq: pipeline(&shader_high, "composite hq", "fs_composite", None),
         chain_layout,
         composite_layout,
         sampler,
@@ -278,10 +295,25 @@ pub(crate) fn make(
     }
 }
 
+/// The post shader's text for Standard (`high` false) or for High and Ultra.
+fn source(high: bool) -> String {
+    crate::variant::select(include_str!("shaders/post.wgsl"), high)
+}
+
 /// The fewest frames between two makes of the grade table.
 const LUT_EVERY: u32 = 8;
 
 impl PostGpu {
+    /// The pipeline that grades the frame onto the screen: the High and Ultra
+    /// one when this frame's grade is theirs (`write_grade` says).
+    pub fn composite(&self) -> &wgpu::RenderPipeline {
+        if self.hq.get() {
+            &self.composite_hq
+        } else {
+            &self.composite_std
+        }
+    }
+
     /// Upload the grade of `look`, and the time for the film grain.
     #[allow(clippy::too_many_arguments)]
     pub fn write_grade(
