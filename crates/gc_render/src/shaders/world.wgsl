@@ -286,12 +286,12 @@ fn veil(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     return veil_alive(c, xz);
 }
 
-// The shroud as High and Ultra draw it, alive: the same steps of light (in
-// view 1, seen before about 0.55, never seen about 0.2, which is all the
-// player reads), but the edge between them is looked up through a slow warp,
+// The shroud as High and Ultra draw it, alive: the same steps of light (the
+// colour times 1 in view, about 0.59 where seen before and about 0.28 where
+// never seen, which is all the player reads), but the edge between them is looked up through a slow warp,
 // so it drifts like mist and not a map's cell edge (by at most 0.35 of a
 // tile, under the width the fog map's own filtering already softens it by),
-// the darkness of the shrouded ground breathes by about a tenth, and where
+// the light of the shrouded ground breathes by a tenth of itself, and where
 // what is in view meets what was seen the edge takes a thin rim of the sun's
 // colour. Clarity keeps the plain shroud: competitive readability first.
 fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
@@ -301,7 +301,7 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
     let breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
-    let dark = (1.0 - (0.1 + 0.9 * seen)) * (1.0 + breath);
+    let dark = 1.0 - min((0.1 + 0.9 * seen) * (1.0 + breath), 1.0);
     // The rim: where `seen` crosses between the two ends of the edge.
     let rim = exp(-pow((seen - 0.78) / 0.09, 2.0)) * clamp(luma(g.sun_color.rgb), 0.0, 1.0);
     let warm = g.sun_color.rgb / max(luma(g.sun_color.rgb), 0.05);

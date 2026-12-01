@@ -368,13 +368,13 @@ impl PostGpu {
             ],
             // The plain glow: a threshold of 2.2 and a knee of 0.8, as it always
             // was. High and Ultra: light from about the white of sunlit paint
-            // glows, over a wide knee, less strongly and with a warm halation.
+            // glows, over a knee that starts it near 0.55, less strongly and with a warm halation.
             bloom: if tier == Tier::Standard {
                 [2.2, 0.8, 1.0, 0.0]
             } else {
                 [
                     1.15,
-                    1.0,
+                    0.6,
                     if ultra { 0.7 } else { 0.62 },
                     if ultra { 0.55 } else { 0.35 },
                 ]

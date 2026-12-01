@@ -203,10 +203,11 @@ fn film(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-// High and Ultra's curve. Below the white of sunlit paint it is the plain
-// curve per channel, so every authored colour (look.rs turns an sRGB colour
-// into the HDR value that draws as it with the inverse of that curve) lands
-// where it always did. Above it the colour keeps its ratios instead: the
+// High and Ultra's curve. Below an HDR value of 2 (about 0.96 once drawn,
+// above every authored sky, haze and paint colour but the very whitest) it
+// is the plain curve per channel, so those colours (look.rs turns an sRGB
+// colour into the HDR value that draws as it with the inverse of that curve)
+// land where they always did. Above it the colour keeps its ratios instead: the
 // plain curve squeezes each channel on its own, so a blazing orange turns
 // yellow and a bright blue turns cyan; here the brightest channel is
 // curved and the others follow in proportion, and what is far past the
@@ -217,7 +218,7 @@ fn film_hue(x: vec3<f32>) -> vec3<f32> {
     let peak = film(vec3<f32>(m)).x;
     var keep = x * (peak / max(m, 1e-4));
     keep = mix(keep, vec3<f32>(peak), smoothstep(3.0, 14.0, m));
-    return mix(per, keep, smoothstep(0.9, 3.0, m));
+    return mix(per, keep, smoothstep(2.0, 5.0, m));
 }
 
 // The grade of a display colour from the table, by hand: a filtered tap on
@@ -328,7 +329,7 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
         let band = vnoise2(uv * vec2<f32>(2.6 * aspect, 1.3) - drift) * 0.65 + vnoise2(uv * vec2<f32>(6.1 * aspect, 3.0) - drift * 2.0) * 0.35;
         let veil = grade.air.z * smoothstep(0.3, 0.85, band) * (0.25 + 0.75 * uv.y);
         let dust = vec3<f32>(0.95, 0.62, 0.34) * (0.08 + 0.5 * luma);
-        out = mix(out, dust, min(veil * 0.32 * strength, 0.4));
+        out = mix(out, dust, min(veil * 0.2 * strength, 0.25));
         var grit = 0.0;
         for (var i = 0; i < 2; i++) {
             // The rain's cells turned on their side: streaks along the wind.
@@ -342,8 +343,9 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
 // Ghosts of the sun's glow, for the ride and first person on Ultra: the glow
 // mirrored through the middle of the picture a few times, each in its own tint
 // and fading toward the edge, as light bouncing between a lens's glass does.
-// Taken from the finished glow image, so they cost five taps where the sun is
-// on the screen and nothing elsewhere.
+// Taken from the finished glow image, so they cost five taps a pixel while the
+// sun is near the screen (`grade.focus.y`) and nothing otherwise. They mirror
+// the whole glow image, so a fire or a torch ghosts too, faintly.
 fn lens_ghosts(uv: vec2<f32>) -> vec3<f32> {
     var acc = vec3<f32>(0.0);
     for (var i = 0; i < 5; i++) {
