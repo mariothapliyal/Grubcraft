@@ -47,6 +47,18 @@ const HERO_REVIVE: &str =
 const HERO_ABILITIES: &str =
     "Two, on keys A and S: the first ranks up at levels 1, 4 and 7, the ultimate opens at level 6";
 
+/// Taking command of a hero from its own eye (docs/46-first-person-hero.md).
+/// Each line is one row of the hero's Overview card; the numbers are the
+/// simulation's (a test pins them).
+const FP_ENTER: &str = "Select it, press F6 (Settings, Take command). WASD walk, the mouse looks, Shift sprints, Space sidesteps";
+const FP_BLOWS: &str = "Left button: tap for a light blow, hold 0.6 s and let go for a heavy one. Right button holds the guard up (pace halves)";
+const FP_STAMINA: &str = "100 points: a sprint drains 15 a second, a sidestep costs 30 and then waits 2 s, a winded hero under 20 walks. Resting refills it";
+const FP_ARMY: &str = "Hold Q for the wheel: Advance, Charge, Skirmish, Brace, Fall back, Run to me, Follow me, Hold here. E calls the army to you. Tab gives the mouse back";
+const FP_FALL: &str = "When it dies the view sinks, then lifts to the map and first person ends. Revive it at its building, select it and press F6 again";
+const FP_HELD: &str = "Stunned, trapped or cocooned, the legs are refused and a red line says why";
+const FP_SHOOT: &str = "A ranged hero shoots standing or crouched (right button), not walking. Crouching steadies the aim by 10 points. The crosshair arms light over the reload";
+const FP_LATE: &str = "A joiner on a slow link has a late hero: its keys reach the host after a delay, so blows and guards land later than the host's";
+
 // ---- the roster files, as much of them as the Guide reads ----------------
 
 #[derive(Deserialize)]
@@ -1289,6 +1301,15 @@ impl Ctx<'_> {
         fact(&mut facts, "Break out", HERO_BREAK_OUT);
         fact(&mut facts, "Revive", HERO_REVIVE);
         fact(&mut facts, "Abilities", HERO_ABILITIES);
+        fact(&mut facts, "Take command", FP_ENTER);
+        fact(&mut facts, "Blows, guard", FP_BLOWS);
+        fact(&mut facts, "Stamina", FP_STAMINA);
+        if g.missile_damage > 0 {
+            fact(&mut facts, "Shooting", FP_SHOOT);
+        }
+        fact(&mut facts, "Army", FP_ARMY);
+        fact(&mut facts, "Held, fallen", format!("{FP_HELD}. {FP_FALL}"));
+        fact(&mut facts, "Online", FP_LATE);
 
         let mut links = Facts::new();
         fact(&mut links, "Hired at", h.hired_at.clone());
@@ -1340,6 +1361,45 @@ mod tests {
         let [a, b, c] = RANK_LEVELS;
         assert!(HERO_ABILITIES.contains(&format!("levels {a}, {b} and {c}")));
         assert!(HERO_ABILITIES.contains(&format!("opens at level {ULTIMATE_LEVEL}")));
+    }
+
+    #[test]
+    fn the_first_person_rows_give_the_sims_numbers() {
+        use gc_sim::steering::*;
+        assert!(FP_STAMINA.contains(&format!("{} points", STAMINA_MAX / 100)));
+        assert!(FP_STAMINA.contains(&format!(
+            "drains {} a second",
+            u32::from(SPRINT_DRAIN) * 20 / 100
+        )));
+        assert!(FP_STAMINA.contains(&format!("costs {}", DODGE_COST / 100)));
+        assert!(FP_STAMINA.contains(&format!("waits {} s", DODGE_COOLDOWN / 20)));
+        assert!(FP_STAMINA.contains(&format!("under {} walks", RECOVER / 100)));
+        assert!(FP_BLOWS.contains("pace halves") && GUARD_PERCENT == 50);
+        assert!(FP_SHOOT.contains(&format!("by {} points", gc_sim::steering::STEADY_ACCURACY)));
+    }
+
+    #[test]
+    fn hero_rows_are_plain_ascii_and_the_ranged_ones_shoot() {
+        let mut ranged = 0;
+        let mut heroes = 0;
+        for f in &load().factions {
+            for u in f.troops.iter().filter(|u| u.tag == "hero") {
+                heroes += 1;
+                ranged += usize::from(u.facts.iter().any(|(l, _)| l == "Shooting"));
+                for (l, v) in &u.facts {
+                    assert!(
+                        v.chars().all(|c| (' '..='~').contains(&c)) && v.len() <= 260,
+                        "{}: row {l:?} is not plain or is too long",
+                        u.name
+                    );
+                }
+                for want in ["Take command", "Blows, guard", "Stamina", "Army", "Online"] {
+                    assert!(u.facts.iter().any(|(l, _)| l == want), "{}: {want}", u.name);
+                }
+            }
+        }
+        assert_eq!(heroes, 12);
+        assert_eq!(ranged, 2, "the Onmyoji and the Refractor shoot");
     }
 
     /// The simulation's ability table (`gc_sim::abilities`) and the
