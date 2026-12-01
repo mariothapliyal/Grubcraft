@@ -145,10 +145,35 @@ pub fn bake(t: &Terrain<'_>, tiles: u32) -> Vec<[u8; 4]> {
         })
         .collect();
 
-    // The distance to the nearest dry tile, a two-pass chamfer (3 for a
-    // step, 4 for a diagonal), in tiles.
+    // The distance to the nearest dry tile, in tiles (see `chamfer`).
     let far = u32::MAX / 2;
-    let mut dist: Vec<u32> = wet.iter().map(|&w| if w { far } else { 0 }).collect();
+    let dry: Vec<bool> = wet.iter().map(|&w| !w).collect();
+    let dist = chamfer(&dry, side);
+
+    (0..n)
+        .map(|i| {
+            let byte = |v: f32| (v * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            let tiles_away = if dist[i] >= far {
+                SHORE_REACH
+            } else {
+                dist[i] as f32 / 3.0
+            };
+            [
+                byte(fall[i] / FALL_SCALE),
+                byte(0.5 + 0.5 * (smoothed[i][0] / FLOW_SCALE).clamp(-1.0, 1.0)),
+                byte(0.5 + 0.5 * (smoothed[i][1] / FLOW_SCALE).clamp(-1.0, 1.0)),
+                byte(tiles_away / SHORE_REACH),
+            ]
+        })
+        .collect()
+}
+
+/// The distance from each tile of a `side` by `side` map to the nearest
+/// `source` tile, a two-pass chamfer (3 for a step, 4 for a diagonal, so a
+/// third of a tile per unit); `u32::MAX / 2` where there is none.
+pub(crate) fn chamfer(source: &[bool], side: usize) -> Vec<u32> {
+    let far = u32::MAX / 2;
+    let mut dist: Vec<u32> = source.iter().map(|&s| if s { 0 } else { far }).collect();
     for z in 0..side {
         for x in 0..side {
             let i = z * side + x;
@@ -187,28 +212,30 @@ pub fn bake(t: &Terrain<'_>, tiles: u32) -> Vec<[u8; 4]> {
             dist[i] = d;
         }
     }
+    dist
+}
 
-    (0..n)
+/// Which tiles the water covers (its level over the ground at the tile's
+/// centre), row by row, `tiles` a side.
+pub(crate) fn wet_tiles(t: &Terrain<'_>, tiles: u32) -> Vec<bool> {
+    let side = tiles as usize;
+    let spt = t.samples_per_tile as f32;
+    (0..side * side)
         .map(|i| {
-            let byte = |v: f32| (v * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-            let tiles_away = if dist[i] >= far {
-                SHORE_REACH
+            let level = if t.water_levels.len() == side * side {
+                t.water_levels[i]
             } else {
-                dist[i] as f32 / 3.0
+                t.water_level
             };
-            [
-                byte(fall[i] / FALL_SCALE),
-                byte(0.5 + 0.5 * (smoothed[i][0] / FLOW_SCALE).clamp(-1.0, 1.0)),
-                byte(0.5 + 0.5 * (smoothed[i][1] / FLOW_SCALE).clamp(-1.0, 1.0)),
-                byte(tiles_away / SHORE_REACH),
-            ]
+            let (x, z) = ((i % side) as f32 + 0.5, (i / side) as f32 + 0.5);
+            level > bilinear_height(t, x * spt, z * spt)
         })
         .collect()
 }
 
 /// The ground's height at sample coordinates `(sx, sz)`, in tiles, as the
 /// shader's `height_at` finds it.
-fn bilinear_height(t: &Terrain<'_>, sx: f32, sz: f32) -> f32 {
+pub(crate) fn bilinear_height(t: &Terrain<'_>, sx: f32, sz: f32) -> f32 {
     let size = i64::from(t.size);
     let sample = |x: i64, z: i64| {
         let (x, z) = (x.clamp(0, size - 1), z.clamp(0, size - 1));

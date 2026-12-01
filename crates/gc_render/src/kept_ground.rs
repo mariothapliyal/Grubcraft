@@ -22,7 +22,8 @@ pub(crate) struct GroundKey {
     pub camera: [u32; 3],
     /// The rows of the world's image drawn.
     pub rows: u32,
-    /// `Renderer::land_changes`.
+    /// `Renderer::land_changes`: the land's heights, the rivers and the
+    /// ecology texture (`Renderer::set_canopy`) all bump it.
     pub land: u64,
     /// The water line.
     pub water: u32,

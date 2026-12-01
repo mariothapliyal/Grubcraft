@@ -1327,6 +1327,8 @@ struct Running {
     lens: bool,
     /// Marks over ground no regiment can cross, and whether to show them (G).
     blocked_marks: Vec<BoxInstance>,
+    /// The occluders of the renderer's contact field, kept between fills.
+    occluders: Vec<gc_render::Occluder>,
     show_blocked: bool,
     /// The map's trees and tall grass.
     scenery: scenery::Scenery,
@@ -1391,6 +1393,10 @@ struct Running {
     /// to compare them; and run the picture's clock (the wind, the water,
     /// the film grain) by frames, a 30th of a second each, so the two match.
     still_at: Option<u64>,
+    /// `GC_FELL_AT` (a frame number, a dev knob): at that frame fell every
+    /// tree and bush within 12 tiles of the camera's focus, as a clearing
+    /// would, to see the contact field take their shade away.
+    fell_at: Option<u64>,
     /// The news line's word on the weather and nearby fires.
     sky_news: sky_news::SkyNews,
     /// The First Harvest tutorial and the contextual hints.
@@ -2164,6 +2170,7 @@ impl App {
                 scenery::Scenery::new(&heightmap, opts.seed, &scenery_models)
             }
         });
+        renderer.set_canopy(&scenery.canopy());
         let building_table = buildings::Table::new(&game_data);
         let (world, prev_positions, pending) = tagged_alloc::scope(Tag::Sim, || {
             let mut world = World::new(&MatchSetup {
@@ -2392,6 +2399,7 @@ impl App {
                 .then(resolution::AutoResolution::default),
             lens: false,
             blocked_marks,
+            occluders: Vec::new(),
             show_blocked: false,
             scenery,
             scenery_models,
@@ -2433,6 +2441,9 @@ impl App {
             recording: None,
             watching: None,
             still_at: std::env::var("GC_STILL_AT")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok()),
+            fell_at: std::env::var("GC_FELL_AT")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok()),
             play_from: std::env::var("GC_PLAY_FROM")
@@ -7489,6 +7500,7 @@ impl Running {
             self.scenery = tagged_alloc::scope(Tag::Render, || {
                 scenery::Scenery::new(&self.heightmap, self.seed, &self.scenery_models)
             });
+            self.renderer.set_canopy(&self.scenery.canopy());
         }
         // The last battle's recording is done.
         self.save_recording();
@@ -7899,6 +7911,7 @@ impl Running {
         self.scenery = tagged_alloc::scope(Tag::Render, || {
             scenery::Scenery::new(&self.heightmap, trees, &self.scenery_models)
         });
+        self.renderer.set_canopy(&self.scenery.canopy());
     }
 
     /// Move the camera out to `default` tiles from the ground, or to where
@@ -9755,6 +9768,14 @@ impl Running {
                 .map(|s| (s.tile.0, s.tile.1, s.width, s.depth))
         });
         self.scenery.set_footprints(rects);
+        if self.fell_at == Some(self.stats.frames) {
+            let (fx, fy) = (focus.x as i32, focus.y as i32);
+            self.scenery.fell(
+                (fy - 12..=fy + 12)
+                    .flat_map(|y| (fx - 12..=fx + 12).map(move |x| (x, y)))
+                    .filter(|&(x, y)| (x - fx).pow(2) + (y - fy).pow(2) <= 144),
+            );
+        }
         let map = &self.heightmap;
         let nodes = self
             .world
@@ -9843,6 +9864,14 @@ impl Running {
         );
         let (instances, batches) = self.scenery.frame(focus, distance, !self.commander, cull);
         self.renderer.set_scenery_frame(instances, batches);
+        // The shade the trees, rocks and buildings near the camera leave in
+        // the ambient light (High and Ultra): redrawn only when they change
+        // or the camera leaves the square it covers.
+        let version = self.scenery.version();
+        if let Some(origin) = self.renderer.contacts_wanted([focus.x, focus.y], version) {
+            self.scenery.occluders(origin, &mut self.occluders);
+            self.renderer.set_contacts(origin, version, &self.occluders);
+        }
     }
 
     /// The stacks and heaps of logs against the finished halls and

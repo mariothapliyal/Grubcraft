@@ -55,10 +55,7 @@ struct SceneryOut {
 fn gust(xz: vec2<f32>, phase: f32) -> vec2<f32> {
     let t = g.misc.y;
     let across = vec2<f32>(-WIND_DIR.y, WIND_DIR.x);
-    let along = dot(xz, WIND_DIR);
-    let patches = vnoise(xz * 0.035 - WIND_DIR * t * 0.9);
-    let swell = 0.5 + 0.5 * sin(along * 0.45 - t * 1.4);
-    let lean = 0.15 + patches * (0.35 + 0.5 * swell);
+    let lean = gust_lean(xz);
     let flutter = sin(t * 3.1 + phase * 6.2832) * 0.06 + sin(t * 7.3 + phase * 12.566) * 0.025;
     return WIND_DIR * (lean + flutter) + across * (flutter * 0.8);
 }
@@ -366,7 +363,7 @@ fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0
     let unsnowed = albedo;
     // Snow on what faces up, the Highland's peaks' too.
     albedo = mix(albedo, SNOW_ALBEDO, dusting(n, in.at) * SNOW_ON_SCENERY);
-    var c = shade(albedo, n, in.world);
+    var c = shade_ao(albedo, n, in.world, model_contact(in.world, in.local.y), vec3<f32>(0.0));
     // Leaves and blades pass light on: with the sun behind them they glow,
     // yellower than they are lit from the front.
     let behind = max(dot(-n, g.sun_dir.xyz), 0.0);

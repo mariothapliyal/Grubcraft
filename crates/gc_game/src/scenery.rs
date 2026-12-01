@@ -17,8 +17,11 @@ use gc_assets::{Aligned, Pack};
 use gc_map::def::Land;
 use gc_map::grown::Habitat;
 use gc_map::{Kind as Site, Map};
-use gc_render::{Cull, MAX_SCENERY_INSTANCES, SceneryBatch, SceneryInstance, surface_kind};
+use gc_render::{
+    Cull, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
+};
 use glam::{Vec2, Vec3};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The scenery models, baked by `tools/gc_scenebake` and embedded in the
 /// executable.
@@ -460,6 +463,26 @@ impl<'a> Terrain<'a> {
     }
 }
 
+/// How far round a building's footprint its contact shadow reaches, in tiles,
+/// and how strong it is at its strongest.
+const BUILDING_MARGIN: f32 = 0.9;
+const BUILDING_OCCLUSION: f32 = 0.45;
+
+/// The occluders one piece of scenery of `class` (0 tree, 1 bush or rock)
+/// and crown or body radius `r` makes, pushed on `out`. Trees: the crown at
+/// low strength (it shades the ground it hangs over) and a firm disc at
+/// the trunk. Bushes: a soft disc. Rocks: a firmer one, wider than the rock.
+fn shapes(class: u8, rock: bool, r: f32, at: [f32; 2], out: &mut Vec<Occluder>) {
+    match (class, rock) {
+        (0, _) => {
+            out.push(Occluder::disc(at, (r * 1.15).max(0.5), 0.2, 1.0));
+            out.push(Occluder::disc(at, (r * 0.3).clamp(0.35, 0.8), 0.45, 0.8));
+        }
+        (_, false) => out.push(Occluder::disc(at, (r * 1.2).max(0.3), 0.4, 1.0)),
+        (_, true) => out.push(Occluder::disc(at, (r * 1.4).max(0.3), 0.5, 1.0)),
+    }
+}
+
 /// One piece of scenery as stored: 12 bytes.
 #[derive(Clone, Copy, Debug)]
 struct Placed {
@@ -577,7 +600,19 @@ struct Near {
     screen: bool,
 }
 
+/// Hands out the numbers `Scenery::version` is made of, so two sceneries
+/// never share one.
+static VERSIONS: AtomicU64 = AtomicU64::new(0);
+
+fn next_version() -> u64 {
+    VERSIONS.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct Scenery {
+    /// Changes whenever what stands changes (trees felled or grown back, a
+    /// building raised or taken away): the renderer's contact field is
+    /// drawn again then, and not otherwise. Unique to this scenery.
+    version: u64,
     models: SceneryModels,
     tiles: u32,
     /// Chunks per side.
@@ -620,6 +655,7 @@ impl Scenery {
     fn blank(n: u32, models: &SceneryModels) -> Scenery {
         let side = n.div_ceil(CHUNK);
         Scenery {
+            version: next_version(),
             models: models.clone(),
             tiles: n,
             side,
@@ -682,6 +718,7 @@ impl Scenery {
             return;
         }
         std::mem::swap(&mut self.rects, &mut self.spare);
+        self.version = next_version();
         self.occupied.fill(0);
         self.occupied_chunks.fill(false);
         let n = self.tiles as i32;
@@ -707,6 +744,12 @@ impl Scenery {
                 continue;
             }
             let i = y as usize * n as usize + x as usize;
+            // Only a tile with something standing on it changes what the
+            // contact field is made of (fires and clearing fell open ground
+            // all the time).
+            if self.felled[i / 64] >> (i % 64) & 1 == 0 && self.standing((x, y)).next().is_some() {
+                self.version = next_version();
+            }
             self.felled[i / 64] |= 1 << (i % 64);
             self.felled_chunks[((y as u32 / CHUNK) * self.side + x as u32 / CHUNK) as usize] = true;
         }
@@ -753,6 +796,119 @@ impl Scenery {
             })
     }
 
+    /// What the scenery stands on now (see the field's note).
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// How thickly trees stand over each tile, for the ground's colour
+    /// ([`gc_render::Renderer::set_canopy`]): the sum over the trees of
+    /// their crowns' area in tiles (times 2.5, so a tree 1.5 tiles across
+    /// counts about 6), row by row, a byte a tile. Everything the map grows;
+    /// felling does not change it (it is the woods the ground grew under).
+    pub fn canopy(&self) -> Vec<u8> {
+        let n = self.tiles as usize;
+        let mut out = vec![0u8; n * n];
+        for (k, c) in self.chunks.iter().enumerate() {
+            let (ox, oy) = (
+                (k as u32 % self.side) * CHUNK,
+                (k as u32 / self.side) * CHUNK,
+            );
+            for p in &c.classes[0] {
+                let info = &self.models.info[usize::from(p.model)];
+                let (tx, ty) = (
+                    ox + u32::from(p.x) / STEPS as u32,
+                    oy + u32::from(p.y) / STEPS as u32,
+                );
+                let r = info.radius * f32::from(p.scale) / 100.0;
+                let weight = (r * r * 2.5).round().clamp(1.0, 24.0) as u8;
+                if let Some(cell) = out.get_mut(ty as usize * n + tx as usize) {
+                    *cell = cell.saturating_add(weight);
+                }
+            }
+        }
+        out
+    }
+
+    /// The shapes that shut the sky out of the ground and of what stands on
+    /// it, in the `gc_render::contact::TILES` tiles square whose
+    /// north-west corner is `origin`: a tree's crown (low strength) and the
+    /// disc at its trunk's foot, bushes, rocks, and building footprints with
+    /// a margin. What is felled or under a building is left out. Nearest the
+    /// square's middle first, so a forest too dense to list loses its far
+    /// edge.
+    pub fn occluders(&self, origin: [f32; 2], out: &mut Vec<Occluder>) {
+        out.clear();
+        let span = gc_render::CONTACT_TILES as f32;
+        let middle = Vec2::new(origin[0] + span * 0.5, origin[1] + span * 0.5);
+        // Buildings first: they matter most and are few.
+        for &(x, y, w, d) in &self.rects {
+            let (cx, cy) = (x as f32 + f32::from(w) * 0.5, y as f32 + f32::from(d) * 0.5);
+            if (cx - middle.x).abs() <= span * 0.5 + 8.0
+                && (cy - middle.y).abs() <= span * 0.5 + 8.0
+            {
+                out.push(Occluder::footprint(
+                    x as f32,
+                    y as f32,
+                    f32::from(w),
+                    f32::from(d),
+                    BUILDING_MARGIN,
+                    BUILDING_OCCLUSION,
+                ));
+            }
+        }
+        let mut near: Vec<(f32, usize)> = self
+            .chunks
+            .iter()
+            .enumerate()
+            .filter_map(|(k, c)| {
+                let centre = Vec2::new(c.centre.x, c.centre.z);
+                let d = (centre - middle).abs().max_element();
+                (d <= span * 0.5 + CHUNK as f32).then_some((d, k))
+            })
+            .collect();
+        near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let n = self.tiles as usize;
+        for (_, k) in near {
+            let c = &self.chunks[k];
+            let (ox, oy) = (
+                (k as u32 % self.side) * CHUNK,
+                (k as u32 / self.side) * CHUNK,
+            );
+            let blocked = self.occupied_chunks[k];
+            let felling = self.felled_chunks[k];
+            for class in 0..2 {
+                for p in &c.classes[class] {
+                    let info = &self.models.info[usize::from(p.model)];
+                    let (tx, ty) = (
+                        ox + u32::from(p.x) / STEPS as u32,
+                        oy + u32::from(p.y) / STEPS as u32,
+                    );
+                    let i = ty as usize * n + tx as usize;
+                    let bit = |bits: &[u64]| bits[i / 64] >> (i % 64) & 1 != 0;
+                    if (blocked && bit(&self.occupied))
+                        || (felling && !info.rock && bit(&self.felled))
+                    {
+                        continue;
+                    }
+                    let at = [
+                        ox as f32 + f32::from(p.x) / STEPS,
+                        oy as f32 + f32::from(p.y) / STEPS,
+                    ];
+                    if at[0] < origin[0]
+                        || at[1] < origin[1]
+                        || at[0] >= origin[0] + span
+                        || at[1] >= origin[1] + span
+                    {
+                        continue;
+                    }
+                    let r = info.radius * f32::from(p.scale) / 100.0;
+                    shapes(info.class, info.rock, r, at, out);
+                }
+            }
+        }
+    }
+
     /// Whether a building (or the margin round one) covers `tile`.
     pub fn occupied_at(&self, tile: (i32, i32)) -> bool {
         let n = self.tiles as i32;
@@ -766,6 +922,9 @@ impl Scenery {
 
     /// Put every felled tree and bush back (a new match on the same map).
     pub fn regrow(&mut self) {
+        if self.felled_chunks.iter().any(|&f| f) {
+            self.version = next_version();
+        }
         self.felled.fill(0);
         self.felled_chunks.fill(false);
     }
@@ -1992,6 +2151,102 @@ mod tests {
             s.frame(focus, 10.0, true, &Cull::EVERYTHING).0.len(),
             before.len()
         );
+    }
+
+    #[test]
+    fn the_contact_field_lists_trees_until_they_are_felled_and_buildings_with_a_margin() {
+        let w = World::new();
+        let mut s = w.build(7, &models());
+        let mut list = Vec::new();
+        s.occluders([0.0, 0.0], &mut list);
+        let before = list.len();
+        assert!(before > 400, "{before}");
+        // A tree makes a crown and a trunk foot, a bush or rock one disc.
+        assert!(
+            list.iter()
+                .any(|o| o.params[0] == 0.2 && o.params[1] == 1.0)
+        );
+        // Only what lies in the square is listed.
+        s.occluders([200.0, 200.0], &mut list);
+        assert!(list.is_empty());
+        // Felling a tile's trees takes its occluders out and moves the
+        // version; felling it again moves nothing.
+        s.occluders([0.0, 0.0], &mut list);
+        let v0 = s.version();
+        s.fell((10..30).flat_map(|y| (10..30).map(move |x| (x, y))));
+        assert_ne!(s.version(), v0);
+        let v1 = s.version();
+        s.fell([(12, 12)].into_iter());
+        assert_eq!(s.version(), v1);
+        // A tile with nothing standing on it moves nothing either.
+        let bare = (30..60)
+            .flat_map(|y| (30..60).map(move |x| (x, y)))
+            .find(|&t| s.standing(t).next().is_none())
+            .expect("a bare tile");
+        s.fell([bare].into_iter());
+        assert_eq!(s.version(), v1);
+        s.occluders([0.0, 0.0], &mut list);
+        assert!(list.len() < before / 2, "{} of {before}", list.len());
+        // A building adds a rounded box, a tile bigger each way and then
+        // some, and a new list moves the version; the same list again does not.
+        let without = list.len();
+        s.set_footprints([(40, 40, 4, 3)].into_iter());
+        let v2 = s.version();
+        assert_ne!(v2, v1);
+        s.occluders([0.0, 0.0], &mut list);
+        let boxes: Vec<_> = list.iter().filter(|o| o.params[1] < 0.9).collect();
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].at, [42.0, 41.5]);
+        assert_eq!(
+            boxes[0].half,
+            [2.0 + BUILDING_MARGIN, 1.5 + BUILDING_MARGIN]
+        );
+        assert!(list.len() >= without);
+        s.set_footprints([(40, 40, 4, 3)].into_iter());
+        assert_eq!(s.version(), v2);
+        s.regrow();
+        assert_ne!(s.version(), v2);
+        // Two sceneries never share a version.
+        assert_ne!(
+            w.build(7, &models()).version(),
+            w.build(7, &models()).version()
+        );
+    }
+
+    #[test]
+    fn canopy_is_where_the_trees_are() {
+        let w = World::new();
+        let s = w.build(7, &models());
+        let canopy = s.canopy();
+        assert_eq!(canopy.len(), (N * N) as usize);
+        let at = |x: usize, y: usize| canopy[y * N as usize + x];
+        let middle: u32 = (16..24)
+            .flat_map(|y| (16..24).map(move |x| u32::from(at(x, y))))
+            .sum();
+        assert!(middle >= 30, "the middle of the wood: {middle}");
+        assert_eq!(at(50, 50), 0, "open ground");
+        let total: u32 = canopy.iter().map(|&c| u32::from(c)).sum();
+        assert!(total > 100, "{total}");
+    }
+
+    #[test]
+    fn the_shapes_a_tree_a_bush_and_a_rock_make() {
+        let mut out = Vec::new();
+        shapes(0, false, 2.0, [5.0, 6.0], &mut out);
+        assert_eq!(out.len(), 2, "a crown and a trunk foot");
+        assert!(out[0].half[0] > out[1].half[0] && out[0].params[0] < out[1].params[0]);
+        out.clear();
+        shapes(1, false, 0.5, [0.0; 2], &mut out);
+        shapes(1, true, 0.5, [0.0; 2], &mut out);
+        assert_eq!(out.len(), 2);
+        assert!(
+            out[1].params[0] > out[0].params[0],
+            "a rock shades harder than a bush"
+        );
+        // Even the smallest has a disc a camera can see.
+        out.clear();
+        shapes(0, false, 0.0, [0.0; 2], &mut out);
+        assert!(out.iter().all(|o| o.half[0] >= 0.3));
     }
 
     #[test]

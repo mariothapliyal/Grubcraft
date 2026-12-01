@@ -12,8 +12,10 @@
 
 use gc_platform::logln;
 
+mod contact;
 mod debug_font;
 mod detail;
+mod ecology;
 mod effects;
 mod ground_ultra;
 mod kept_ground;
@@ -73,6 +75,7 @@ const LOD_DISTANCES: [f32; TERRAIN_LEVELS - 1] = [128.0, 256.0, 384.0];
 const CHUNK_INSTANCE_BYTES: u64 = 12;
 /// Fixed capacity of the box instance buffer (soldiers and markers); never reallocated.
 pub const MAX_BOX_INSTANCES: usize = 65_536;
+pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, GHOST, Glow, HitStyle, ICHOR};
 pub use lights::{MAX_LIGHTS, PointLight};
 use look::rgba;
@@ -416,6 +419,8 @@ struct WorldViews {
     river: wgpu::TextureView,
     slope: wgpu::TextureView,
     water_data: wgpu::TextureView,
+    ecology: wgpu::TextureView,
+    contact: wgpu::TextureView,
 }
 
 struct TerrainGpu {
@@ -460,6 +465,11 @@ struct TerrainGpu {
     rivered: bool,
     /// The greatest of `water_base`, tiles (zero when it is empty).
     water_base_top: f32,
+    /// The ecology bake's texels (a tile each) and its texture, kept so the
+    /// trees' canopy can be written into the blue byte when the game has
+    /// placed them ([`Renderer::set_canopy`]).
+    ecology_texels: Vec<[u8; 4]>,
+    ecology_map: wgpu::Texture,
 }
 
 pub struct Renderer {
@@ -539,6 +549,8 @@ pub struct Renderer {
     lights: Vec<PointLight>,
     /// Which looks to draw (see [`Renderer::set_quality`]).
     quality: Quality,
+    /// The contact and canopy occlusion field (contact.rs).
+    contact: contact::Contact,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
     wind: [f32; 2],
     /// The chunk grid's triangles at every level of detail, one after the
@@ -1017,6 +1029,28 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // The ecology bake and the contact field: read by `shade`,
+                // which models light with in the vertex stage too.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 22,
+                    visibility: world_stages,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 23,
+                    visibility: world_stages,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1243,7 +1277,9 @@ impl Renderer {
             hdr_target,
             adapter_info.transient_saves_memory == Some(true),
         );
+        let contact = contact::Contact::new(&device);
         let static_gpu_bytes = rock.bytes
+            + contact.bytes()
             + ground.bytes
             + scenery_detail.bytes
             + 2 * size_of::<Globals>() as u64
@@ -1299,6 +1335,7 @@ impl Renderer {
             look: Look::default(),
             lights: Vec::new(),
             quality: Quality::default(),
+            contact,
             wind: [0.0; 2],
             chunk_indices,
             chunk_instances,
@@ -1869,6 +1906,20 @@ impl Renderer {
             bytemuck::cast_slice(&water_data::bake(t, tiles)),
         );
         let water_data_view = water_data.create_view(&wgpu::TextureViewDescriptor::default());
+        // What the ground's colour follows: water, hollows, sun, trees.
+        let ecology_map = self.tile_map("ground ecology", wgpu::TextureFormat::Rgba8Unorm, tiles);
+        let ecology_texels = ecology::bake(t, tiles);
+        Self::write_tile_map(
+            &self.queue,
+            &ecology_map,
+            tiles,
+            4,
+            bytemuck::cast_slice(&ecology_texels),
+        );
+        let ecology_view = ecology_map.create_view(&wgpu::TextureViewDescriptor::default());
+        // The contact field is the renderer's, not the map's, but its
+        // contents are the old map's.
+        self.contact.invalidate();
         // The ground's look by tile; a single neutral texel when there is
         // none, which the shader reads as nothing to look up.
         let (look_side, look): (u32, &[[u8; 4]]) = if t.look.is_empty() {
@@ -1898,6 +1949,8 @@ impl Renderer {
             river: river_view,
             slope: slope_view,
             water_data: water_data_view,
+            ecology: ecology_view,
+            contact: self.contact.view.clone(),
         };
         let shadow_bind_group =
             self.world_bind_group(&views, &self.shadow_globals, &self.no_shadow_map);
@@ -1944,7 +1997,50 @@ impl Renderer {
             water_base_top,
             water_base,
             rivered: false,
+            ecology_texels,
+            ecology_map,
         });
+    }
+
+    /// How thickly trees stand over each tile, row by row (a count scaled to
+    /// the crowns, 8 or more for a full stand), for the ground's colour:
+    /// darker, mossier ground under them (High and Ultra). Call it after
+    /// the scenery is made; a map with no trees need not.
+    pub fn set_canopy(&mut self, canopy: &[u8]) {
+        let Some(t) = &mut self.terrain else { return };
+        let side = t.tiles as usize;
+        ecology::set_canopy(&mut t.ecology_texels, canopy, side);
+        Self::write_tile_map(
+            &self.queue,
+            &t.ecology_map,
+            t.tiles,
+            4,
+            bytemuck::cast_slice(&t.ecology_texels),
+        );
+        // The canopy is in the grass's and the soil's colour, which the kept
+        // ground stores (the kept shadow map's key counts this too, which a
+        // rare call can afford).
+        self.land_changes += 1;
+    }
+
+    /// Whether the contact field (the shadow the trees, rocks and buildings
+    /// leave in the ambient light) wants the occluders of a new square, and
+    /// where its corner would be: the camera has moved out of the old one,
+    /// the scenery's `version` has changed, or it holds nothing yet. Always
+    /// `None` in the standard tier, which does not read it. The answer is
+    /// followed by [`Renderer::set_contacts`].
+    pub fn contacts_wanted(&mut self, focus: [f32; 2], version: u64) -> Option<[f32; 2]> {
+        if self.quality.tier == Tier::Standard || self.terrain.is_none() {
+            return None;
+        }
+        self.contact.wants(focus, version)
+    }
+
+    /// The occluders of the square whose corner is `origin` (as
+    /// `contacts_wanted` said), made by `version` of the scenery. Drawn into
+    /// the field in the next frame.
+    pub fn set_contacts(&mut self, origin: [f32; 2], version: u64, occluders: &[Occluder]) {
+        self.contact.fill(&self.queue, origin, version, occluders);
     }
 
     /// The world bind group of the map held in `v`, drawing as `globals` say
@@ -2051,6 +2147,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 21,
                     resource: wgpu::BindingResource::TextureView(&v.water_data),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 22,
+                    resource: wgpu::BindingResource::TextureView(&v.ecology),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 23,
+                    resource: wgpu::BindingResource::TextureView(&v.contact),
                 },
             ],
         })
@@ -2398,7 +2502,16 @@ impl Renderer {
                 look.cloud.clamp(0.0, 1.0),
             ],
             lights: lights::pack(&self.lights),
-            quality: self.quality.lanes(),
+            quality: {
+                // z, w: where the contact field's square is (it is made for the
+                // Standard tier too, but read only above it).
+                let mut lanes = self.quality.lanes();
+                // With no square yet the field is far off the map, so nothing is read.
+                let [cx, cz] = self.contact.origin.unwrap_or([-1.0e6; 2]);
+                lanes[2] = cx;
+                lanes[3] = cz;
+                lanes
+            },
             wind: [
                 self.wind[0],
                 self.wind[1],
@@ -2654,6 +2767,10 @@ impl Renderer {
         if !bare {
             self.soldiers
                 .skin(&mut encoder, &terrain.bind_group, timer.as_mut());
+        }
+        // The contact field, when the scenery or the camera's square changed.
+        if !bare && self.quality.tier != Tier::Standard {
+            self.contact.draw(&mut encoder, timer.as_mut());
         }
         if shadows && !bare && !use_still {
             let mut pass = depth_pass(
