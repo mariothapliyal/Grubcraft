@@ -277,6 +277,7 @@ pub(crate) fn make(
 
 impl PostGpu {
     /// Upload the grade of `look`, and the time for the film grain.
+    #[allow(clippy::too_many_arguments)]
     pub fn write_grade(
         &self,
         queue: &wgpu::Queue,
