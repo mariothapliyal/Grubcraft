@@ -55,7 +55,8 @@ struct Globals {
     // w its flicker seed. `2 * MAX_LIGHTS` vectors.
     lights: array<vec4<f32>, 48>,
     // x: the quality tier (0 standard, 1 High, 2 Ultra), y: 1 under Clarity
-    // (quality.rs).
+    // (quality.rs), zw: the corner of the contact field's square, in tiles
+    // (contact.rs).
     quality: vec4<f32>,
     // xy: the wind's direction and strength in tiles a second (x east, y
     // south), z: its speed.
@@ -158,6 +159,12 @@ fn ghost_shade(clip: vec4<f32>, n: vec3<f32>, world: vec3<f32>, tint: vec3<f32>)
 // r how steeply the water's own level falls (white water), gb the current
 // there as a vector, a the distance to the nearest dry tile. Filtered.
 @group(0) @binding(21) var water_data: texture_2d<f32>;
+// What the ground's colour follows beyond height, a texel a tile (ecology.rs):
+// r moisture, g sun exposure, b the trees' canopy.
+@group(0) @binding(22) var ecology: texture_2d<f32>;
+// How much of the sky the trees, rocks and buildings near the camera leave
+// open, 2 texels a tile, 1 for all of it (contact.rs).
+@group(0) @binding(23) var contact_field: texture_2d<f32>;
 
 fn river_texel(p: vec2<i32>) -> vec2<f32> {
     let size = vec2<i32>(textureDimensions(river_map));
@@ -330,6 +337,19 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return mix(c, mix(g.fog.rgb, g.haze.rgb, toward), air_amount(world, dist));
 }
 
+// How hard the wind leans on whatever stands at `xz` right now (0.15 to
+// 1): slow patches of stronger wind roll across the map with a travelling
+// swell inside them. The scenery's `gust` (scenery.wgsl) sways its vertices
+// by this, and the meadow's bands (`meadow_bands`) are drawn from the same
+// numbers, so they lie where the blades lean.
+fn gust_lean(xz: vec2<f32>) -> f32 {
+    let t = g.misc.y;
+    let along = dot(xz, WIND_DIR);
+    let patches = vnoise(xz * 0.035 - WIND_DIR * t * 0.9);
+    let swell = 0.5 + 0.5 * sin(along * 0.45 - t * 1.4);
+    return 0.15 + patches * (0.35 + 0.5 * swell);
+}
+
 // Soft cloud shadows drifting over the land.
 fn clouds(xz: vec2<f32>) -> f32 {
     if g.ground_ambient.a <= 0.0 {
@@ -494,15 +514,79 @@ fn dusting(n: vec3<f32>, at: vec2<f32>) -> f32 {
     return snow_lying(look_byte(vec2<i32>(at))) * smoothstep(0.45, 0.9, n.y);
 }
 
-fn shade(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+// ------------------------------------------------------- contact occlusion
+//
+// High and Ultra darken the sky's light, and only that, where trees, rocks,
+// bushes and buildings crowd it out (contact.rs fills the field). The ground
+// takes it as it is (its height is the drawn one); a model takes it faded
+// out with its height over the ground, so its feet sit in it and its top
+// does not. The most it takes away is `CONTACT_CAP`, half as much under
+// Clarity.
+
+// Tiles a side of the field's square, and the most of the ambient it takes
+// (`TILES` and `CAP` of contact.rs).
+const CONTACT_TILES: f32 = 256.0;
+const CONTACT_CAP: f32 = 0.5;
+
+// The ambient light's share left at `xz`: 1 in the open.
+fn contact_open(xz: vec2<f32>) -> f32 {
+    let uv = (xz - vec2<f32>(g.quality.z, g.quality.w)) / CONTACT_TILES;
+    // The square's own edge fades to open over ten tiles.
+    let inside = smoothstep(0.0, 0.04, min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)));
+    let open = textureSampleLevel(contact_field, soft_sampler, uv, 0.0).r;
+    let share = select(1.0, 0.5, g.quality.y > 0.5);
+    return 1.0 - share * (1.0 - max(open, 1.0 - CONTACT_CAP)) * inside;
+}
+
+// For ground, whose height is the drawn one.
+fn ground_contact(world: vec3<f32>) -> f32 {
+    if g.quality.x < 0.5 {
+        return 1.0;
+    }
+    return contact_open(world.xz);
+}
+
+// For a model: its feet sit in it, and a body or a crown above the
+// ground (a bush's top, a soldier's head) does not.
+fn model_contact(world: vec3<f32>) -> f32 {
+    if g.quality.x < 0.5 {
+        return 1.0;
+    }
+    let open = contact_open(world.xz);
+    if open > 0.995 {
+        return 1.0;
+    }
+    let up = world.y - height_at(world.xz);
+    return mix(open, 1.0, smoothstep(0.08, 0.8, up));
+}
+
+// `ao` is the sky light's whole share already (the ground's contact too).
+fn shade_ao(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, ao: f32) -> vec3<f32> {
     let ndl = sun_ndl(n, world);
-    return finish(albedo * (g.sun_color.rgb * ndl + ambient_light(n) + local_lights(world, n)), world);
+    return finish(albedo * (g.sun_color.rgb * ndl + ambient_light(n) * ao + local_lights(world, n)), world);
+}
+
+fn shade(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    return shade_ao(albedo, n, world, model_contact(world));
 }
 
 // Textured surfaces: diffuse plus a normalised Blinn-Phong highlight whose
 // size follows roughness, metals tinting their highlight by the albedo,
 // occlusion darkening the ambient light, and emitted light on top.
 fn shade_material(
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    world: vec3<f32>,
+    rough: f32,
+    metal: f32,
+    ao: f32,
+    emit: vec3<f32>,
+) -> vec3<f32> {
+    return shade_material_ao(albedo, n, world, rough, metal, ao * model_contact(world), emit);
+}
+
+// `shade_material` with the sky light's whole share given.
+fn shade_material_ao(
     albedo: vec3<f32>,
     n: vec3<f32>,
     world: vec3<f32>,
@@ -1228,6 +1312,12 @@ struct GroundMat {
     moves: bool,
     // The ground under deep water, stood in for by `deep_bed`.
     deep: bool,
+    // How wet it is, 0 to 1 in sixteenths (a puddle, a bog's pool, mud, wet
+    // soil): `light_ground` mirrors the sky in it, High and Ultra only.
+    wet: f32,
+    // How much of it is open grass, 0 to 1 in sixteenths: the meadow's wind
+    // shows on it.
+    grass: f32,
 };
 
 const PLAIN_GROUND: f32 = 2.0;
@@ -1380,8 +1470,12 @@ fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
         let at = vec2<i32>(in.clip.xy);
         let tag = bitcast<u32>(distance(in.world, g.camera_pos.xyz));
         textureStore(keep_a, at, vec4<u32>(tag, bitcast<vec3<u32>>(m.albedo)));
+        // The tag's low byte is free (the match is a few times 1e-6 of the
+        // distance, KEPT_MATCH, and a byte of mantissa is 3e-5 of it only in
+        // the bits the compare below leaves out): the sixteenths of wet and
+        // of grass go in it, High and Ultra's.
         textureStore(keep_b, at, vec4<u32>(
-            tag,
+            (tag & 0xFFFFFF00u) | kept_bits(m),
             pack2x16snorm(oct_fold(m.n)),
             pack2x16unorm(vec2<f32>(m.rough / PLAIN_GROUND, m.ao)),
             bitcast<u32>(m.ground),
@@ -1401,7 +1495,7 @@ fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
     let b = textureLoad(kept_b, at, 0);
     let dist = distance(in.world, g.camera_pos.xyz);
     var m: GroundMat;
-    if a.x == b.x && abs(bitcast<f32>(a.x) - dist) <= dist * KEPT_MATCH {
+    if (a.x >> 8u) == (b.x >> 8u) && abs(bitcast<f32>(a.x) - dist) <= dist * KEPT_MATCH {
         // Stored ground was not under deep water, so there is no need to ask.
         let rough_ao = unpack2x16unorm(b.z);
         m = GroundMat(
@@ -1413,6 +1507,8 @@ fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
             bitcast<f32>(b.w),
             false,
             false,
+            f32((b.x >> 4u) & 15u) / 15.0,
+            f32(b.x & 15u) / 15.0,
         );
     } else if is_deep(in.world.xz, h0) {
         m = deep_bed(in.world, h0);
@@ -1425,6 +1521,60 @@ fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
 // How near, as a share of the distance, a pixel's ground must be to the
 // kept ground's to be the same: a few times a float's precision.
 const KEPT_MATCH: f32 = 4e-6;
+
+// The wet and the grass of a kept pixel, a sixteenth each (zero in the
+// standard tier, whose tag is stored whole, as it always was).
+fn kept_bits(m: GroundMat) -> u32 {
+    return (u32(m.wet * 15.0 + 0.5) << 4u) | u32(m.grass * 15.0 + 0.5);
+}
+
+// ------------------------------------------------------------ living ground
+//
+// High and Ultra's grass follows what the map knows of its place (the
+// `ecology` bake): lush and deeper green where the ground holds water, bleached
+// on the dry, sunny rises, mossy and cool in shade, dark under trees, and
+// varied over tens of tiles by a warped noise, so a meadow has a watershed
+// and not one colour. It shifts only the plain grass and soil; the habitat's
+// and the lands' own colours go over it, so a colour that says something
+// (mud, bog, a faction's land) is never imitated, and the shifts are small
+// beside the gap between a land's grass and another's.
+
+// The varied tint's size: how far the macro noise swings the grass.
+const ECO_MACRO: f32 = 1.0;
+
+fn ecology_grass(grass: vec3<f32>, eco: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
+    let moist = eco.x;
+    let sun = eco.y;
+    let canopy = eco.z;
+    var c = grass;
+    // Variation over tens of tiles, the lookup warped so it has no grain.
+    let warp = vec2<f32>(vnoise(xz * 0.021 + vec2<f32>(3.0, 9.0)), vnoise(xz * 0.021 + vec2<f32>(11.0, 2.0))) - 0.5;
+    let macro_a = vnoise(xz * 0.014 + warp * 5.0);
+    let macro_b = vnoise(xz * 0.045 + warp * 3.0 + vec2<f32>(40.0, 7.0));
+    let hue = mix(vec3<f32>(1.1, 1.03, 0.82), vec3<f32>(0.9, 0.99, 1.1), macro_a);
+    c = c * mix(vec3<f32>(1.0), hue * (0.92 + 0.16 * macro_b), ECO_MACRO);
+    // Where the ground holds water the grass is deeper and bluer green.
+    let lush = smoothstep(0.35, 0.9, moist);
+    c = c * mix(vec3<f32>(1.0), vec3<f32>(0.86, 1.1, 0.84), lush * 0.7);
+    // Dry, sunny rises are bleached toward straw.
+    let bleach = smoothstep(0.4, 0.05, moist) * smoothstep(0.45, 0.85, sun);
+    let straw = vec3<f32>(0.34, 0.28, 0.12) * clamp(luma(c) / 0.17, 0.7, 1.25);
+    c = mix(c, straw, bleach * 0.6);
+    // Shade (turned from the sun, and damp) is mossy and cool.
+    let moss = smoothstep(0.42, 0.1, sun) * smoothstep(0.25, 0.6, moist);
+    c = c * mix(vec3<f32>(1.0), vec3<f32>(0.8, 0.98, 0.9) * 0.88, moss * 0.7);
+    // Under trees: dark, with the litter of leaves in it.
+    let litter = vec3<f32>(0.075, 0.055, 0.025) * (0.7 + 0.6 * vnoise(xz * 1.9));
+    c = mix(c, litter + c * 0.25, canopy * 0.6);
+    return c;
+}
+
+// The palette's soil and the grass over it, at the water's edge: dark and
+// damp.
+fn ecology_soil(albedo: vec3<f32>, soil: vec3<f32>, eco: vec3<f32>) -> vec3<f32> {
+    let damp = smoothstep(0.82, 1.0, eco.x);
+    return mix(albedo, soil * 0.5, damp * 0.45);
+}
 
 // What the ground is at `world`, before it is lit. `dpx` and `dpy` are the
 // position's screen derivatives, taken by the caller in uniform control flow.
@@ -1503,6 +1653,13 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         let drift = smoothstep(0.2, 0.8, vnoise(xz * 0.11 + vec2<f32>(5.0, 17.0)));
         grass = mix(grass, STRAW * clamp(shade_of, 0.6, 1.3), parched * mix(0.4, 0.65, drift));
     }
+    // Living ground (High and Ultra): the grass follows the water, the sun
+    // and the trees, under the habitat's and the lands' colours.
+    var eco = vec3<f32>(0.0, 0.5, 0.0);
+    if g.quality.x > 0.5 {
+        eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).rgb;
+        grass = ecology_grass(grass, eco, xz);
+    }
     let dry = srgb_to_linear(vec3<f32>(0.62, 0.55, 0.33));
     let bone = srgb_to_linear(vec3<f32>(0.85, 0.8, 0.68));
     let grass_in = smoothstep(0.16, 0.26, h);
@@ -1513,6 +1670,9 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // Large-scale painterly variation so flat areas aren't flat colour.
     let v = vnoise(xz * 0.08) * 0.16 + vnoise(xz * 0.5) * 0.08;
     albedo = albedo * (0.88 + v);
+    if g.quality.x > 0.5 {
+        albedo = ecology_soil(albedo, soil, eco);
+    }
 
     // Rock: where the surface is steeper than the walkable 0.6 a tile
     // (slope 0.14), its edge broken up by noise, with a dirt fringe around it
@@ -1528,6 +1688,9 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     let fringe = smoothstep(0.1, 0.18, slope + jitter) * (1.0 - rock);
     albedo = mix(albedo, soil * (0.75 + 0.5 * vnoise(xz * 2.3)), fringe * 0.7);
 
+    // How much of the pixel is open grass (the meadow's wind shows on it).
+    let grass_k = grass_in * (1.0 - dry_in) * (1.0 - fringe * 0.7) * (1.0 - rock);
+    var snow_k = 0.0;
     // Grass where the palette is grass, soil elsewhere (dry, bone and the
     // dirt fringe are soil's), the small scale put on the palette. Fully
     // rock ground has none of it.
@@ -1649,12 +1812,18 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         if pool > 0.0 {
             nd = normalize(mix(nd, vec3<f32>(0.0, 1.0, 0.0), pool));
             wet = max(wet, pool);
-            let to_eye = normalize(g.camera_pos.xyz - world);
-            let r = reflect(-to_eye, nd);
-            let mirror = 0.06 + 0.5 * pow(1.0 - max(dot(to_eye, nd), 0.0), 4.0);
-            land_glow = land_glow + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror * pool;
             landed = true;
-            puddled = true;
+            // Standard looks mirror the sky here, which moves with the
+            // camera, so a puddled pixel is never kept. High and Ultra
+            // mirror it in `light_ground` from the wet this leaves, with
+            // every other wet ground, and the pixel is kept.
+            if g.quality.x < 0.5 {
+                let to_eye = normalize(g.camera_pos.xyz - world);
+                let r = reflect(-to_eye, nd);
+                let mirror = 0.06 + 0.5 * pow(1.0 - max(dot(to_eye, nd), 0.0), 4.0);
+                land_glow = land_glow + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror * pool;
+                puddled = true;
+            }
         }
     }
     // Snow that has settled: patches that grow into a blanket as more lies,
@@ -1671,6 +1840,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         albedo = mix(albedo, SNOW_ALBEDO, cover * 0.92);
         nd = normalize(mix(nd, vec3<f32>(0.0, 1.0, 0.0), cover * 0.5));
         land_rough = mix(land_rough, 1.0, cover);
+        snow_k = cover;
     }
     // Standing water shines.
     if wet > 0.0 {
@@ -1685,6 +1855,11 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // A faction's land that pulses or glints, and puddles mirroring the
     // sky, change from frame to frame: they are never kept.
     m.moves = land_moves || puddled;
+    if g.quality.x > 0.5 {
+        // Sixteenths, so what is kept is what is lit.
+        m.wet = floor(clamp(wet, 0.0, 1.0) * 15.0 + 0.5) / 15.0;
+        m.grass = floor(clamp(grass_k * (1.0 - land_k) * (1.0 - snow_k) * (1.0 - wet), 0.0, 1.0) * 15.0 + 0.5) / 15.0;
+    }
     if rock > 0.0 {
         let r = rock_surface(world, n, dpx, dpy);
         // Strata: bands of colour by height, wobbled sideways.
@@ -2200,6 +2375,100 @@ fn ground_shade(world: vec3<f32>) -> f32 {
     return mix(1.0, skyward, g.air.y * unfogged);
 }
 
+// ------------------------------------------------- the ground's own light
+//
+// What High and Ultra add to the ground after the kept read, because it
+// moves with the wind, the clock or the camera: the meadow's wind, the sky in
+// every wet place, rain on the pools, sun through the canopy.
+
+// The wind's strength for the meadow: 0 in a dead calm, 1 at the preview's
+// breeze (0.7 tiles a second), more in a storm.
+fn meadow_wind() -> f32 {
+    return min(sqrt(g.wind.z / 0.7), 1.6);
+}
+
+// Where the gusts are strong (0 to 1): `gust_lean` is the maths the grass
+// blades' vertices sway by (scenery.wgsl), so these bands lie where the
+// blades lean.
+fn meadow_bands(xz: vec2<f32>) -> f32 {
+    return smoothstep(0.1, 0.55, clamp((gust_lean(xz) - 0.15) / 0.85, 0.0, 1.0));
+}
+
+struct Meadow {
+    albedo: vec3<f32>,
+    glow: vec3<f32>,
+}
+
+// The wind on open grass: the bands of gust turn the blades to show their
+// pale undersides, straw-yellow, a share that grows with the wind. Ultra adds
+// a sheen at grazing angles and a glow where the sun is low behind the
+// grass. All broad (tens of tiles across), so nothing shimmers; the sheen's
+// streaks fade with the pixel's size.
+fn meadow_wind_look(
+    albedo: vec3<f32>,
+    grass: f32,
+    n: vec3<f32>,
+    world: vec3<f32>,
+    pixel: f32,
+) -> Meadow {
+    var out: Meadow;
+    out.albedo = albedo;
+    out.glow = vec3<f32>(0.0);
+    let strength = meadow_wind() * select(1.0, 0.4, g.quality.y > 0.5);
+    let bands = meadow_bands(world.xz) * grass * strength;
+    if bands <= 0.0 {
+        return out;
+    }
+    let pale = albedo * vec3<f32>(1.32, 1.2, 0.78) + vec3<f32>(0.012, 0.009, 0.0);
+    out.albedo = mix(albedo, pale, min(bands * 0.45, 0.6));
+    if g.quality.x > 1.5 {
+        let to_eye = normalize(g.camera_pos.xyz - world);
+        let graze = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
+        let lit = max(dot(n, g.sun_dir.xyz), 0.0) * sunlight_soft(world, n);
+        let fine = 0.6 + 0.4 * vnoise(world.xz * 3.1 + vec2<f32>(g.misc.y * 0.8, 0.0));
+        let far = 1.0 - smoothstep(0.12, 0.3, pixel);
+        let sheen = graze * bands * lit * mix(1.0, fine, far) * 0.22;
+        // Backscatter: looking toward a low sun through the grass.
+        let toward = max(dot(-to_eye, g.sun_dir.xyz), 0.0);
+        let low = 1.0 - smoothstep(0.25, 0.7, g.sun_dir.y);
+        let back = pow(toward, 4.0) * low * bands * 0.35;
+        out.glow = vec3<f32>(0.5, 0.42, 0.18) * g.sun_color.rgb * (sheen + back) * lit;
+    }
+    return out;
+}
+
+// Rain on a pool: rings spreading from drops, each cell's drops at their own
+// times; a tilt for the normal. Ultra's, where the ground is soaked.
+fn rain_rings(xz: vec2<f32>, pixel: f32) -> vec2<f32> {
+    let cell_size = 0.9;
+    let p = xz / cell_size;
+    let cell = floor(p);
+    let f = fract(p) - 0.5;
+    let seed = hash2(cell);
+    let t = fract(g.misc.y * (0.6 + 0.5 * hash2(cell + vec2<f32>(7.0, 3.0))) + seed);
+    let centre = (vec2<f32>(hash2(cell + vec2<f32>(1.0, 5.0)), hash2(cell + vec2<f32>(9.0, 2.0))) - 0.5) * 0.5;
+    let d = f - centre;
+    let r = length(d);
+    let radius = t * 0.5;
+    let ring = exp(-pow((r - radius) * 14.0, 2.0)) * (1.0 - t) * (1.0 - t);
+    let way = d / max(r, 1e-3);
+    // Gone as the ring thins past what a pixel can show.
+    let fade = 1.0 - smoothstep(0.08, 0.2, pixel);
+    return way * ring * fade * 0.35;
+}
+
+// Sun through holes in the leaves, over ground the canopy has shaded
+// (Ultra): sparse bright patches that drift a little with the wind. `lit` is
+// the sun that reached the ground, 0 under a crown.
+fn dapple(xz: vec2<f32>, canopy: f32, lit: f32, pixel: f32) -> f32 {
+    let drift = vec2<f32>(g.misc.y * 0.05, g.misc.y * 0.03);
+    let a = vnoise(xz * 0.9 + drift);
+    let b = vnoise(xz * 2.3 - drift * 2.0 + vec2<f32>(5.0, 1.0));
+    let holes = smoothstep(0.62, 0.8, a * 0.65 + b * 0.35);
+    let far = 1.0 - smoothstep(0.1, 0.25, pixel);
+    return holes * far * canopy * (1.0 - lit);
+}
+
 // The ground's pixel lit, under its water, through the fog of war. `pixel`
 // is the tiles one pixel covers there.
 fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
@@ -2218,17 +2487,50 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     } else {
         var albedo = m.albedo;
         var rough = m.rough;
-        if tier > 0.5 && depth <= 0.0 && depth > -WET_BANK {
-            // The bank above the water is wet: darker, and it takes the
-            // sun's highlight.
-            let wb = wet_bank(xz, depth) * (1.0 - g.sky_top.w) * (1.0 - 0.5 * g.light_meta.y);
-            albedo = albedo * mix(1.0, 0.62, wb);
-            rough = min(rough, mix(PLAIN_GROUND, 0.42, wb));
+        var wetness = m.wet;
+        var n = m.n;
+        var emit = m.glow;
+        if tier > 0.5 {
+            if depth <= 0.0 && depth > -WET_BANK {
+                // The bank above the water is wet: darker, and it takes the
+                // sun's highlight.
+                let wb = wet_bank(xz, depth) * (1.0 - g.sky_top.w) * (1.0 - 0.5 * g.light_meta.y);
+                albedo = albedo * mix(1.0, 0.62, wb);
+                rough = min(rough, mix(PLAIN_GROUND, 0.42, wb));
+                wetness = max(wetness, wb * 0.6);
+            }
+            if m.grass > 0.0 {
+                let meadow = meadow_wind_look(albedo, m.grass, n, world, pixel);
+                albedo = meadow.albedo;
+                emit = emit + meadow.glow;
+            }
+            if wetness > 0.0 {
+                if tier > 1.5 && g.misc.w > 0.4 && wetness > 0.7 {
+                    // Rain on the pools.
+                    let tilt = rain_rings(xz, pixel) * smoothstep(0.4, 0.8, g.misc.w);
+                    n = normalize(n + vec3<f32>(tilt.x, 0.0, tilt.y));
+                }
+                // Every wet place mirrors the sky (a puddle, a bog's pool,
+                // mud, the damp bank): the more the wetter.
+                let to_eye = normalize(g.camera_pos.xyz - world);
+                let r = reflect(-to_eye, n);
+                let mirror = 0.06 + 0.5 * pow(1.0 - max(dot(to_eye, n), 0.0), 4.0);
+                emit = emit + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror * wetness;
+                rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
+            }
+            if tier > 1.5 {
+                let eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).b;
+                if eco > 0.05 {
+                    let lit = sunlight_soft(world, n);
+                    let spot = dapple(xz, eco, lit, pixel);
+                    emit = emit + albedo * g.sun_color.rgb * max(dot(n, g.sun_dir.xyz), 0.0) * spot * 0.6;
+                }
+            }
         }
-        if rough > 1.5 {
-            c = shade(albedo, m.n, world);
+        if rough > 1.5 && !(tier > 0.5 && dot(emit, emit) > 0.0) {
+            c = shade_ao(albedo, n, world, ground_contact(world));
         } else {
-            c = shade_material(albedo, m.n, world, rough, 0.0, m.ao, m.glow);
+            c = shade_material_ao(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit);
         }
         c = c * ground_shade(world);
     }

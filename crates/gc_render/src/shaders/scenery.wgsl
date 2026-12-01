@@ -55,10 +55,7 @@ struct SceneryOut {
 fn gust(xz: vec2<f32>, phase: f32) -> vec2<f32> {
     let t = g.misc.y;
     let across = vec2<f32>(-WIND_DIR.y, WIND_DIR.x);
-    let along = dot(xz, WIND_DIR);
-    let patches = vnoise(xz * 0.035 - WIND_DIR * t * 0.9);
-    let swell = 0.5 + 0.5 * sin(along * 0.45 - t * 1.4);
-    let lean = 0.15 + patches * (0.35 + 0.5 * swell);
+    let lean = gust_lean(xz);
     let flutter = sin(t * 3.1 + phase * 6.2832) * 0.06 + sin(t * 7.3 + phase * 12.566) * 0.025;
     return WIND_DIR * (lean + flutter) + across * (flutter * 0.8);
 }
