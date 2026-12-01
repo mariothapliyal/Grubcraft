@@ -1417,8 +1417,8 @@ mod tests {
         let mut wrapped = Atmosphere::new(None, None);
         wrapped.tune_key(TuneKey::Up, false);
         wrapped.tune_key(TuneKey::More, false);
-        assert!((wrapped.extra(Extra::BroodGlow) - 1.1).abs() < 1e-5);
-        assert!(wrapped.values().contains("Brood glow"));
+        assert!((wrapped.extra(Extra::Filmic) - 2.0).abs() < 1e-5);
+        assert!(wrapped.values().contains("New curve"));
     }
 
     #[test]
