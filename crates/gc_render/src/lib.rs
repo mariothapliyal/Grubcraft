@@ -259,6 +259,12 @@ pub struct RendererOptions {
     /// screenshots: it is one lane of the globals (`ext.z`), not a pipeline,
     /// and does nothing below Ultra.
     pub ultra_relief: bool,
+    /// Ultra's detail over buildings and units (the 512 px classes, the unit
+    /// class maps and the steep parallax; docs/31-surface-detail.md, "Ultra
+    /// textures, stage 4"). A dev switch to compare in screenshots: off, Ultra
+    /// draws them with the Standard 256 px detail as High does. It does
+    /// nothing below Ultra.
+    pub ultra_detail: bool,
     /// High and Ultra's hue-keeping film curve and grade table, in place of
     /// the plain curve (docs/30-cinematic-lighting.md, "Air, light and
     /// colour"). A dev switch for A/B screenshots, and the tuning panel's
@@ -284,6 +290,7 @@ impl Default for RendererOptions {
             msaa: 4,
             keep_ground: true,
             ultra_relief: true,
+            ultra_detail: true,
             filmic: true,
             first_tier: Tier::Standard,
         }
@@ -1536,6 +1543,7 @@ impl Renderer {
     /// models.
     fn refresh_soldier_ultra(&mut self) {
         let want = self.quality.tier == Tier::Ultra
+            && self.options.ultra_detail
             && self.detail_pack.is_some()
             && self.soldiers.models.is_some();
         if !want {
