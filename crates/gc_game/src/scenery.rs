@@ -2159,7 +2159,10 @@ mod tests {
         let before = list.len();
         assert!(before > 400, "{before}");
         // A tree makes a crown and a trunk foot, a bush or rock one disc.
-        assert!(list.iter().any(|o| o.params[0] == 0.2 && o.params[1] == 1.0));
+        assert!(
+            list.iter()
+                .any(|o| o.params[0] == 0.2 && o.params[1] == 1.0)
+        );
         // Only what lies in the square is listed.
         s.occluders([200.0, 200.0], &mut list);
         assert!(list.is_empty());
@@ -2184,14 +2187,20 @@ mod tests {
         let boxes: Vec<_> = list.iter().filter(|o| o.params[1] < 0.9).collect();
         assert_eq!(boxes.len(), 1);
         assert_eq!(boxes[0].at, [42.0, 41.5]);
-        assert_eq!(boxes[0].half, [2.0 + BUILDING_MARGIN, 1.5 + BUILDING_MARGIN]);
+        assert_eq!(
+            boxes[0].half,
+            [2.0 + BUILDING_MARGIN, 1.5 + BUILDING_MARGIN]
+        );
         assert!(list.len() >= without);
         s.set_footprints([(40, 40, 4, 3)].into_iter());
         assert_eq!(s.version(), v2);
         s.regrow();
         assert_ne!(s.version(), v2);
         // Two sceneries never share a version.
-        assert_ne!(w.build(7, &models()).version(), w.build(7, &models()).version());
+        assert_ne!(
+            w.build(7, &models()).version(),
+            w.build(7, &models()).version()
+        );
     }
 
     #[test]
@@ -2201,7 +2210,9 @@ mod tests {
         let canopy = s.canopy();
         assert_eq!(canopy.len(), (N * N) as usize);
         let at = |x: usize, y: usize| canopy[y * N as usize + x];
-        let middle: u32 = (16..24).flat_map(|y| (16..24).map(move |x| u32::from(at(x, y)))).sum();
+        let middle: u32 = (16..24)
+            .flat_map(|y| (16..24).map(move |x| u32::from(at(x, y))))
+            .sum();
         assert!(middle >= 30, "the middle of the wood: {middle}");
         assert_eq!(at(50, 50), 0, "open ground");
         let total: u32 = canopy.iter().map(|&c| u32::from(c)).sum();
@@ -2218,7 +2229,10 @@ mod tests {
         shapes(1, false, 0.5, [0.0; 2], &mut out);
         shapes(1, true, 0.5, [0.0; 2], &mut out);
         assert_eq!(out.len(), 2);
-        assert!(out[1].params[0] > out[0].params[0], "a rock shades harder than a bush");
+        assert!(
+            out[1].params[0] > out[0].params[0],
+            "a rock shades harder than a bush"
+        );
         // Even the smallest has a disc a camera can see.
         out.clear();
         shapes(0, false, 0.0, [0.0; 2], &mut out);

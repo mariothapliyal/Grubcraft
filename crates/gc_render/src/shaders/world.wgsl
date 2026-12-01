@@ -1551,7 +1551,7 @@ fn ecology_grass(grass: vec3<f32>, eco: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let warp = vec2<f32>(vnoise(xz * 0.021 + vec2<f32>(3.0, 9.0)), vnoise(xz * 0.021 + vec2<f32>(11.0, 2.0))) - 0.5;
     let macro_a = smoothstep(0.25, 0.75, vnoise(xz * 0.014 + warp * 5.0));
     let macro_b = vnoise(xz * 0.045 + warp * 3.0 + vec2<f32>(40.0, 7.0));
-    let hue = mix(vec3<f32>(1.16, 1.05, 0.7), vec3<f32>(0.84, 0.97, 1.16), macro_a);
+    let hue = mix(vec3<f32>(1.11, 1.04, 0.76), vec3<f32>(0.87, 0.98, 1.13), macro_a);
     c = c * mix(vec3<f32>(1.0), hue * (0.84 + 0.3 * macro_b), ECO_MACRO);
     // Where the ground holds water the grass is deeper and bluer green.
     let lush = smoothstep(0.35, 0.9, moist);

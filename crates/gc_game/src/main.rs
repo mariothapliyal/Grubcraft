@@ -1393,6 +1393,10 @@ struct Running {
     /// to compare them; and run the picture's clock (the wind, the water,
     /// the film grain) by frames, a 30th of a second each, so the two match.
     still_at: Option<u64>,
+    /// `GC_FELL_AT` (a frame number, a dev knob): at that frame fell every
+    /// tree and bush within 12 tiles of the camera's focus, as a clearing
+    /// would, to see the contact field take their shade away.
+    fell_at: Option<u64>,
     /// The news line's word on the weather and nearby fires.
     sky_news: sky_news::SkyNews,
     /// The First Harvest tutorial and the contextual hints.
@@ -2437,6 +2441,9 @@ impl App {
             recording: None,
             watching: None,
             still_at: std::env::var("GC_STILL_AT")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok()),
+            fell_at: std::env::var("GC_FELL_AT")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok()),
             play_from: std::env::var("GC_PLAY_FROM")
@@ -9761,6 +9768,14 @@ impl Running {
                 .map(|s| (s.tile.0, s.tile.1, s.width, s.depth))
         });
         self.scenery.set_footprints(rects);
+        if self.fell_at == Some(self.stats.frames) {
+            let (fx, fy) = (focus.x as i32, focus.y as i32);
+            self.scenery.fell(
+                (fy - 12..=fy + 12)
+                    .flat_map(|y| (fx - 12..=fx + 12).map(move |x| (x, y)))
+                    .filter(|&(x, y)| (x - fx).pow(2) + (y - fy).pow(2) <= 144),
+            );
+        }
         let map = &self.heightmap;
         let nodes = self
             .world

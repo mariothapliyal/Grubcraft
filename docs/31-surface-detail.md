@@ -362,3 +362,46 @@ Looked at in the review and left:
 - **The Ultra scenery module is a second large shader compiled when the tier switches to Ultra, in the same error scope as the ground's**: its hitch on a Mac was not measured, and a scenery-only compile failure would drop the whole Ultra ground to the fallback. A scope of its own for the scenery pipeline (falling back to the Standard scenery pipeline) is a small change nobody has asked for yet.
 - **The bark's cavity darkens on average**: `furrow` times the occlusion has a mean below 1 and is not divided by the kit's average (which needs the kits' average of that product, a number nobody measured), so trunks are darkest near the eye and come back up as the kit fades at 21 to 35 tiles. It is part of why the trunks read dark; the sun, not this, is most of it.
 - **The bark's moss and foot apply to every model tagged broadleaf or conifer** (fences, log piles, stumps): on purpose, and said under "The bark".
+
+## Living ground, stage 2 (2026-12-01)
+
+The second stage of the next-generation graphics plan (`/mnt/project-files/plans/graphics-generation-plan.md`, "Stage 2: Living ground and grounded things"), for the High and Ultra presets, Mario's "it's about improving the graphics in first person" and "be bold". Render only: no `gc_sim` change, no `SIM_VERSION`, `FORMAT_VERSION` or `PROTOCOL_VERSION` bump, the golden replays byte for byte as they were. Battery draws what it drew, and so does Balanced: every new texture read is behind `g.quality.x > 0.5` (or 1.5 for Ultra's), and a Standard-tier pixel runs the same arithmetic as before (the new `ao * 1.0` and `ambient * 1.0` multiplies are exact).
+
+What reaches the GPU: two new bindings in the world bind group, 22 `ecology` (RGBA8, a texel a tile, made at `set_terrain`) and 23 `contact_field` (R8, 2 texels a tile over a 256 tile square round the camera, drawn by its own small pass). Both are visible to the vertex stage as well as the fragment stage, because `shade` reads the field and particles and scenery light in the vertex stage. `Globals.quality.zw` carries the field's corner in tiles (the lanes were spare); no new Globals vector, so the size test is untouched.
+
+### The ecology bake (`ecology.rs`, High and Ultra)
+
+One texel a tile, computed on the CPU at `set_terrain` beside `look::ground_occlusion`, a handful of milliseconds on a 256 tile map:
+
+- **r, moisture**: the chamfer distance to water (`water_data::chamfer`, shared with the water bake, `exp(-d / 7 tiles)`) and how far the tile lies below the mean of its 13 by 13 neighbourhood (hollows hold water, rises shed it), blurred over 3 by 3.
+- **g, sun exposure**: 0.5 on flat ground, up on slopes that face the average sun (due south, 40 degrees up: the bake cannot know the hour) and on rises, down on slopes turned from it and in hollows.
+- **b, canopy**: how thickly trees stand over the tile. The game counts crown area per tile from its own scatter (`Scenery::canopy`) and hands it over with `Renderer::set_canopy` after every `Scenery::new`; the renderer spreads it over 5 by 5 and writes the blue byte. A map with no scenery keeps it 0.
+- a is spare.
+
+`ground_material` reads it once (the one fetch a kept-ground pixel pays, only when it is worked out) and `ecology_grass` shifts the grass, `ecology_soil` the soil at the water's edge: deeper, bluer green where moist; bleached toward straw on dry, sunny rises; mossy and cool in shade; dark leaf litter under canopy; and a domain-warped macro variation of tens of tiles in hue and value so a meadow is not one colour. It runs **under** the habitat, scar and land layers: a bog, mud, a faction's land or a worn track mixes over it exactly as before, so ground colour as information is not imitated, and the shifts stay small beside the gap between a land's grass and another's. The deep-water stand-in (`deep_bed`) does not read it (the water hides it).
+
+### The contact and canopy occlusion field (`contact.rs`, `contact.wgsl`, High and Ultra)
+
+Where trees, rocks, bushes and buildings crowd the sky out of the ground and out of the feet of what stands on them. The game lists the occluders in the 256 tile square round the camera (`Scenery::occluders`: a tree's crown at strength 0.2 and a firm disc at its trunk foot, 0.45; a bush 0.4; a rock, hut or well 0.5, wider than itself; a building footprint with a 0.9 tile margin as a rounded box, 0.45; nearest the square's middle first, 65,536 at most), and one instanced pass draws soft discs and rounded boxes into the R8 map, each multiplying what is there by `1 - s` (`src * dst` blending), so overlaps compose as the sky left open. The pass is drawn **only when** the scenery's `version` changes (a tree felled or grown back through `Scenery::fell` and `regrow`, a footprint list that differs) or the camera leaves the middle 144 tiles of the square (the square then snaps to a 16 tile grid): `Renderer::contacts_wanted` says whether, and the game builds the list only then. The shader (`contact_open`) multiplies the **ambient light only** by the field (`CONTACT_CAP` 0.5 at most, halved under Clarity), fading to open over the last ten tiles of the square. The ground takes it as it is (`shade_ao` from `light_ground`, after the kept-ground read, so kept and not-kept ground agree); a model takes it faded out over 0.08 to 0.8 tiles of height above the ground (`model_contact`, in `shade` and `shade_material`), so a building's feet and a bush's base sit in it and a crown or a head does not. Soldiers keep their own contact quads. A felled tree leaves the field at the next redraw (the `GC_FELL_AT=N` dev knob fells everything within 12 tiles of the camera's focus at frame N, to see it). Walls are not drawn into the field in this stage: they are not in the footprint list.
+
+### The unified wet mirror (High and Ultra)
+
+The puddle's sky mirror moved from `ground_material` into `light_ground`: any ground with `wet` (a puddle, a bog's pool, mud, the damp bank above a waterline) mirrors the sky there, by Fresnel, and a puddled pixel is no longer a pixel that moves, so **rain puddles are kept** on High and Ultra. The Standard tier keeps the old code in `ground_material` (it cannot move without changing its pixels, and it keeps its pixels: the same rain still is pixel for pixel main's). Ultra adds rain rings on the pools when the ground is well soaked (`rain_rings`, drops in 0.9 tile cells, fading out with the pixel's size).
+
+The kept ground did not need the plan's RGB9E5 repack: the tag in `keep_b.x` is the distance bits of the same pixel as `keep_a.x` and is compared to it only to see that both halves are of one fragment; its low byte now carries sixteenths of `wet` and of `grass` (the match against the camera distance is still made on `keep_a.x`, exact), and the two tags are compared above that byte. A Standard-tier pixel stores `wet` and `grass` as zero. `GroundKey` is unchanged (the tier is in it already).
+
+### Meadow wind (High and Ultra)
+
+`gust_lean` (world.wgsl) is the maths the grass blades' vertices sway by (the leaning part of `gust` in scenery.wgsl, which now calls it), and `meadow_bands` draws bands of the same numbers on the ground, after the kept read: where the gust is strong the blades turn their pale undersides to the eye, a straw-yellow tint (`meadow_wind_look`), strength from the wind uniform (`0.3 + 0.7 * sqrt(speed / 0.7)`, capped: a dead calm keeps a third, as the vertices always sway a little). It is broad (bands 14 tiles across, moving 3 a second; patches of 28), so nothing shimmers at any distance. Ultra adds a grazing-angle sheen and a backscatter glow where the sun is low behind the grass, both lit by one soft shadow tap; the sheen's fine streaks fade with the pixel's size. Clarity keeps 40%.
+
+### Dapple (Ultra)
+
+Under canopy a drifting sparse pattern of leaf holes (`dapple`) adds sun back where the shadow map says a crown shades the ground: one soft shadow tap and one ecology fetch, only where the canopy byte is over 0.05.
+
+### Gating
+
+Battery and Balanced: nothing. High: the ecology palette, the contact field, the unified mirror, the wind bands. Ultra adds rain rings, dapple, the sheen and the backscatter. Ultra's own ground splice (`world_ultra.wgsl`) is untouched: all of this is in `world.wgsl`, outside the replaced pieces, so High and Ultra share it. `Tier::Standard` skips the contact pass and never samples either texture; the field's texture and instance buffer are allocated always (about 2.3 MB of GPU memory).
+
+### Not done in this stage
+
+Snow glitter and the lee drifts (the plan's cut line); the RGB9E5 repack of the kept ground (not needed: see above); wall segments as capsules in the field; a tree's felling animation keeps the field's shade only until the tile is marked (the shade goes at once, the tree takes a moment to fall).
