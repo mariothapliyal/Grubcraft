@@ -1,7 +1,7 @@
 {
   "about": "The Ultra detail classes (docs/31-surface-detail.md, 'Ultra textures, stage 4'). Read by tools/ground_textures/prepare_detail_ultra.py (the classes with a `set`: CC0 sets fetched by tools/ground_textures/fetch.py, ids and licence lines in assets-src/MANIFEST.md) and by gc_artbake --detail-ultra (the numbers the shader reads, ClassParams in gc_assets/src/detail.rs). The classes with no `set` (bone, chitin, organic, crystal, earth: no CC0 set exists) are made by scripts/gen_detail.py --ultra. Order is the class order of DetailClass. depth: relief depth in repeats; rows and phase: courses along v and where the first joint lies; jitter: how far a course may shift along u, in repeats; vary: colour variation over several repeats; normal: share of the relief's tilt taken; unit_tiles: repeats across a soldier's atlas when a unit wears the class by its class map.",
   "side": 512,
-  "unit_maps": 0,
+  "unit_maps": 55,
   "classes": [
     {"name": "stone",   "set": "ambientcg_Bricks096",      "zoom": 1, "chroma": 0.30, "contrast": 0.55, "cavity": 0.6, "rough": 0.8, "depth": 0.030, "rows": 0, "phase": 0, "jitter": 0, "vary": 0.30, "normal": 1.0, "unit_tiles": 0},
     {"name": "brick",   "set": "ambientcg_Bricks105",      "zoom": 1, "chroma": 0.30, "contrast": 0.8, "cavity": 0.6, "rough": 0.8, "depth": 0.020, "rows": 32, "phase": 0, "jitter": 0.0476, "vary": 0.25, "normal": 1.0, "unit_tiles": 0},
