@@ -1722,19 +1722,25 @@ pub(crate) mod tests {
         }
         assert!(traps >= 1, "no General laid a trap; the last game: {last}");
         assert!(towers >= 1, "no bolt or blast tower put up in any game");
-        // Raising a tower waits on tier 2 with Marrow to spare, which most
-        // games end before now that shattered regiments leave the field and
-        // armies fight on (about one game in 14), and fewer still once
-        // routers give themselves up (none of seeds 1 to 30 with prisoners
-        // and the column of march): more Clans games until one does, a
-        // known one first.
-        for seed in core::iter::once(35).chain((1..=40).filter(|&s| s != 35)) {
+        // Raising a tower waits on tier 2 with Grub and Marrow to spare,
+        // which one-on-ones on Ribcage Pass now end before (none of seeds 1
+        // to 120 since the Generals finish a beaten side, 2026-12-01): more
+        // Clans games of four on Four Teeth until one does, a known one
+        // first.
+        for seed in core::iter::once(1).chain(2..=12) {
             if raised > 0 {
                 break;
             }
-            let most;
-            (most, last) = general(Faction::EmberClans, seed);
-            raised += most.raised;
+            let played = play(
+                1,
+                0,
+                &[Faction::EmberClans; 4],
+                &[Difficulty::General],
+                seed,
+                40,
+            );
+            raised += (played.sides.iter()).map(|s| s.works.raised).sum::<u32>();
+            last = played.report();
         }
         assert!(
             raised >= 1,
