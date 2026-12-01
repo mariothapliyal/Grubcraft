@@ -811,7 +811,7 @@ impl Scenery {
                 (k as u32 % self.side) * CHUNK,
                 (k as u32 / self.side) * CHUNK,
             );
-            for p in c.classes[0].iter() {
+            for p in &c.classes[0] {
                 let info = &self.models.info[usize::from(p.model)];
                 let (tx, ty) = (
                     ox + u32::from(p.x) / STEPS as u32,
@@ -875,7 +875,7 @@ impl Scenery {
             let blocked = self.occupied_chunks[k];
             let felling = self.felled_chunks[k];
             for class in 0..2 {
-                for p in c.classes[class].iter() {
+                for p in &c.classes[class] {
                     let info = &self.models.info[usize::from(p.model)];
                     let (tx, ty) = (
                         ox + u32::from(p.x) / STEPS as u32,
