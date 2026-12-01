@@ -363,7 +363,7 @@ fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0
     let unsnowed = albedo;
     // Snow on what faces up, the Highland's peaks' too.
     albedo = mix(albedo, SNOW_ALBEDO, dusting(n, in.at) * SNOW_ON_SCENERY);
-    var c = shade(albedo, n, in.world);
+    var c = shade_ao(albedo, n, in.world, model_contact(in.world, in.local.y), vec3<f32>(0.0));
     // Leaves and blades pass light on: with the sun behind them they glow,
     // yellower than they are lit from the front.
     let behind = max(dot(-n, g.sun_dir.xyz), 0.0);

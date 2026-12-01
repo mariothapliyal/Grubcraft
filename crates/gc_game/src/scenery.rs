@@ -744,7 +744,10 @@ impl Scenery {
                 continue;
             }
             let i = y as usize * n as usize + x as usize;
-            if self.felled[i / 64] >> (i % 64) & 1 == 0 {
+            // Only a tile with something standing on it changes what the
+            // contact field is made of (fires and clearing fell open ground
+            // all the time).
+            if self.felled[i / 64] >> (i % 64) & 1 == 0 && self.standing((x, y)).next().is_some() {
                 self.version = next_version();
             }
             self.felled[i / 64] |= 1 << (i % 64);
@@ -2174,6 +2177,13 @@ mod tests {
         assert_ne!(s.version(), v0);
         let v1 = s.version();
         s.fell([(12, 12)].into_iter());
+        assert_eq!(s.version(), v1);
+        // A tile with nothing standing on it moves nothing either.
+        let bare = (30..60)
+            .flat_map(|y| (30..60).map(move |x| (x, y)))
+            .find(|&t| s.standing(t).next().is_none())
+            .expect("a bare tile");
+        s.fell([bare].into_iter());
         assert_eq!(s.version(), v1);
         s.occluders([0.0, 0.0], &mut list);
         assert!(list.len() < before / 2, "{} of {before}", list.len());

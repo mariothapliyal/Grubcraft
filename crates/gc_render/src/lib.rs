@@ -2017,6 +2017,10 @@ impl Renderer {
             4,
             bytemuck::cast_slice(&t.ecology_texels),
         );
+        // The canopy is in the grass's and the soil's colour, which the kept
+        // ground stores (the kept shadow map's key counts this too, which a
+        // rare call can afford).
+        self.land_changes += 1;
     }
 
     /// Whether the contact field (the shadow the trees, rocks and buildings
@@ -2025,7 +2029,7 @@ impl Renderer {
     /// the scenery's `version` has changed, or it holds nothing yet. Always
     /// `None` in the standard tier, which does not read it. The answer is
     /// followed by [`Renderer::set_contacts`].
-    pub fn contacts_wanted(&self, focus: [f32; 2], version: u64) -> Option<[f32; 2]> {
+    pub fn contacts_wanted(&mut self, focus: [f32; 2], version: u64) -> Option<[f32; 2]> {
         if self.quality.tier == Tier::Standard || self.terrain.is_none() {
             return None;
         }
@@ -2502,7 +2506,8 @@ impl Renderer {
                 // z, w: where the contact field's square is (it is made for the
                 // Standard tier too, but read only above it).
                 let mut lanes = self.quality.lanes();
-                let [cx, cz] = self.contact.origin.unwrap_or([0.0; 2]);
+                // With no square yet the field is far off the map, so nothing is read.
+                let [cx, cz] = self.contact.origin.unwrap_or([-1.0e6; 2]);
                 lanes[2] = cx;
                 lanes[3] = cz;
                 lanes

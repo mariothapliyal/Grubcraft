@@ -24,10 +24,20 @@ pub const MAX_OCCLUDERS: usize = 65536;
 /// `CONTACT_CAP`).
 #[cfg(test)]
 const CAP: f32 = 0.5;
-/// How far from the square's middle the camera may wander before the square
-/// moves, in tiles, and the steps the square moves in.
-const SAFE: f32 = 72.0;
+/// How far from the square's middle the camera's focus may wander before the
+/// square moves, in tiles, and the steps the square moves in. The square's
+/// own edge fades over `EDGE` tiles (`contact_open` in world.wgsl), so ground
+/// as far as `TILES / 2 - EDGE - SAFE` (64) from the focus holds the whole
+/// field in any direction: past the strategy view's half-width at its
+/// default zoom, and the fade beyond it is slow enough not to pop as the
+/// square snaps.
+const SAFE: f32 = 40.0;
+/// The tiles the square's edge fades over (the shader's `CONTACT_EDGE`).
+#[cfg(test)]
+const EDGE: f32 = 24.0;
 const SNAP: f32 = 16.0;
+/// The frames a changed scenery waits before the field is filled again.
+const REFILL_EVERY: u32 = 20;
 
 /// One occluder: a shape on the ground, 32 bytes.
 #[repr(C)]
@@ -122,6 +132,8 @@ pub(crate) struct Contact {
     /// until a fill.
     pub origin: Option<[f32; 2]>,
     version: u64,
+    /// Frames since the last fill (`wants` calls).
+    waited: u32,
     /// Filled and not yet drawn.
     dirty: bool,
 }
@@ -235,6 +247,7 @@ impl Contact {
             count: 0,
             origin: None,
             version: u64::MAX,
+            waited: 0,
             dirty: false,
         }
     }
@@ -249,8 +262,14 @@ impl Contact {
     /// The corner the square should be refilled for, if it should: it holds
     /// nothing yet, the scenery's `version` has moved, or `focus` is near
     /// its edge.
-    pub fn wants(&self, focus: [f32; 2], version: u64) -> Option<[f32; 2]> {
-        if self.origin.is_none() || version != self.version {
+    ///
+    /// A new `version` waits for `REFILL_EVERY` calls (frames) since the last
+    /// fill, so a forest fire or a woodcutters' economy that moves it every
+    /// tick costs one fill in twenty frames, not one every frame; the shade
+    /// of a felled tree lingering a third of a second is not seen.
+    pub fn wants(&mut self, focus: [f32; 2], version: u64) -> Option<[f32; 2]> {
+        self.waited = self.waited.saturating_add(1);
+        if self.origin.is_none() || (version != self.version && self.waited >= REFILL_EVERY) {
             return window_for(focus, None);
         }
         window_for(focus, self.origin)
@@ -272,6 +291,7 @@ impl Contact {
         self.count = list.len() as u32;
         self.origin = Some(origin);
         self.version = version;
+        self.waited = 0;
         self.dirty = true;
     }
 
@@ -366,11 +386,19 @@ mod tests {
         let first = window_for([100.0, 100.0], None).unwrap();
         assert_eq!(first, [-32.0, -32.0]);
         // Within the safe distance of the square's middle: no move.
-        assert_eq!(window_for([100.0 + 60.0, 100.0 - 60.0], Some(first)), None);
+        assert_eq!(window_for([100.0 + 30.0, 100.0 - 30.0], Some(first)), None);
         // Past it: a new one, on the grid of steps, centred on the camera.
-        let next = window_for([100.0 + 80.0, 100.0], Some(first)).unwrap();
+        let next = window_for([100.0 + 50.0, 100.0], Some(first)).unwrap();
         assert_eq!(next[0] % 16.0, 0.0);
-        assert!((next[0] + 128.0 - 180.0).abs() <= 8.0, "{next:?}");
+        assert!((next[0] + 128.0 - 150.0).abs() <= 8.0, "{next:?}");
+    }
+
+    #[test]
+    fn the_whole_field_reaches_past_the_strategy_views_half_width() {
+        // From the focus, in any direction, the field holds at full strength
+        // for at least this far, however far the camera wandered.
+        let whole = TILES as f32 * 0.5 - EDGE - SAFE;
+        assert!(whole >= 64.0, "{whole}");
     }
 
     #[test]
@@ -378,6 +406,7 @@ mod tests {
         let world = include_str!("shaders/world.wgsl");
         assert!(world.contains(&format!("const CONTACT_TILES: f32 = {:.1};", TILES as f32)));
         assert!(world.contains(&format!("const CONTACT_CAP: f32 = {CAP:.1};")));
+        assert!(world.contains(&format!("const CONTACT_EDGE: f32 = {EDGE:.1};")));
     }
 
     #[test]
