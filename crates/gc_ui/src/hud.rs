@@ -42,6 +42,18 @@ pub const GRID_SLOTS: usize = GRID_COLS * GRID_ROWS;
 /// The key on each slot (docs/08-ui-ux.md: one grid, the same keys everywhere).
 pub const GRID_KEYS: [char; GRID_SLOTS] =
     ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
+/// The key text of a grid slot's tooltip: the grid key, and for a hero's
+/// ability also its key from the hero's eye (F6: 1 and 2, docs/46).
+fn slot_key_text(i: usize, icon: Icon) -> String {
+    let hero = (HERO_SLOT_FIRST..HERO_SLOT_FIRST + HERO_ABILITIES).contains(&i)
+        && matches!(icon, Icon::Skill | Icon::Ultimate);
+    if hero {
+        format!("{} or {} in F6 view", GRID_KEYS[i], i - HERO_SLOT_FIRST + 1)
+    } else {
+        GRID_KEYS[i].to_string()
+    }
+}
+
 /// A hero's two abilities take the A and S slots (docs/44).
 pub const HERO_SLOT_FIRST: usize = 4;
 pub const HERO_ABILITIES: usize = 2;
@@ -1366,7 +1378,7 @@ impl Hud {
                     id: i as u32,
                     anchor: cell,
                     name: slot.label.to_string(),
-                    key: GRID_KEYS[i].to_string(),
+                    key: slot_key_text(i, slot.icon),
                     text: slot.tip.to_string(),
                     note: match slot.state {
                         SlotState::Off => "Not available now".to_string(),
@@ -3074,6 +3086,18 @@ mod tests {
             ..HudInput::default()
         };
         run(hud, input, &[], &[]).1
+    }
+
+    #[test]
+    fn a_hero_abilitys_tooltip_names_its_first_person_key() {
+        assert_eq!(slot_key_text(4, Icon::Skill), "A or 1 in F6 view");
+        assert_eq!(slot_key_text(5, Icon::Ultimate), "S or 2 in F6 view");
+        assert_eq!(slot_key_text(4, Icon::Flag), "A");
+        assert_eq!(slot_key_text(0, Icon::Skill), "Q");
+        assert!(
+            slot_key_text(5, Icon::Ultimate).len() <= 20,
+            "a short key hint"
+        );
     }
 
     #[test]

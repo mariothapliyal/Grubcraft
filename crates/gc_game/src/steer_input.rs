@@ -84,6 +84,18 @@ pub struct SteerInput {
     left: bool,
     right: bool,
     sprint: bool,
+    /// Sprint and Guard latch on a press instead of following the key
+    /// (the settings' hold-or-toggle, default hold).
+    sprint_toggle: bool,
+    guard_toggle: bool,
+    /// Whether the Shift key and the guard button are physically down now,
+    /// so a key repeat or a double event flips a latch only once.
+    sprint_down: bool,
+    guard_down: bool,
+    /// The hero cannot act (stunned, cocooned): no blow, no sidestep.
+    locked: bool,
+    /// The legs are refused (held, cocooned): no sidestep either.
+    moves_locked: bool,
     /// Space was pressed since the last pump.
     dodge: bool,
     /// When (on the caller's clock) the Strike button went down, while it
@@ -132,13 +144,59 @@ impl SteerInput {
             Key::Back => self.back = down,
             Key::Left => self.left = down,
             Key::Right => self.right = down,
-            Key::Sprint => self.sprint = down,
+            Key::Sprint => {
+                let pressed = down && !self.sprint_down;
+                self.sprint_down = down;
+                if !self.sprint_toggle {
+                    self.sprint = down;
+                } else if pressed {
+                    self.sprint = !self.sprint;
+                }
+            }
+        }
+    }
+
+    /// Hold-or-toggle for Sprint and Guard (the settings'). A change of
+    /// mode lets go of anything latched, so nothing stays on that the new
+    /// mode's release cannot reach.
+    pub fn set_toggles(&mut self, guard: bool, sprint: bool) {
+        if self.guard_toggle != guard {
+            self.guard_toggle = guard;
+            self.guard_want = self.guard_down && !guard;
+        }
+        if self.sprint_toggle != sprint {
+            self.sprint_toggle = sprint;
+            self.sprint = self.sprint_down && !sprint;
+        }
+    }
+
+    /// The hero cannot act now (stunned or cocooned, from the sim's own
+    /// state): a blow or sidestep let go meanwhile is dropped, not sent,
+    /// since the sim refuses them. Steers still go, so the body follows
+    /// the view when the hold ends.
+    pub fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
+        if locked {
+            self.dodge = false;
+            self.strike_down = None;
+            self.strike_done = None;
+            self.held_shot = None;
+        }
+    }
+
+    /// The hero cannot move now (held fast, too): a sidestep is dropped.
+    pub fn set_moves_locked(&mut self, locked: bool) {
+        self.moves_locked = locked;
+        if locked {
+            self.dodge = false;
         }
     }
 
     /// Space went down: a sidestep.
     pub fn sidestep(&mut self) {
-        self.dodge = true;
+        if !self.locked && !self.moves_locked {
+            self.dodge = true;
+        }
     }
 
     /// Whether the hero held is a ranged one (it may strike while the right
@@ -163,6 +221,7 @@ impl SteerInput {
     /// clock (how long a blow was held is measured on it).
     pub fn button(&mut self, button: Button, down: bool, at: Duration) {
         match (button, down) {
+            (Button::Strike, true) if self.locked => {}
             (Button::Strike, true) => {
                 // A melee blow cannot be swung with the guard up (the sim
                 // refuses it), so the press is ignored rather than sent.
@@ -175,7 +234,15 @@ impl SteerInput {
                     self.strike_done = Some(at.saturating_sub(since) >= HEAVY_HOLD);
                 }
             }
-            (Button::Guard, down) => self.guard_want = down,
+            (Button::Guard, down) => {
+                let pressed = down && !self.guard_down;
+                self.guard_down = down;
+                if !self.guard_toggle {
+                    self.guard_want = down;
+                } else if pressed {
+                    self.guard_want = !self.guard_want;
+                }
+            }
         }
     }
 
@@ -230,6 +297,8 @@ impl SteerInput {
         self.left = false;
         self.right = false;
         self.sprint = false;
+        self.sprint_down = false;
+        self.guard_down = false;
         self.dodge = false;
         self.strike_down = None;
         self.strike_done = None;
@@ -288,6 +357,10 @@ impl SteerInput {
             return;
         };
         self.hero = Some(h);
+        // A toggled sprint ends when the legs stop.
+        if self.sprint_toggle && self.sprint && !self.moving() {
+            self.sprint = false;
+        }
         let mv = self.heading(face);
         let gait = self.gait();
         let heading = mv.unwrap_or(face);
@@ -912,5 +985,193 @@ mod tests {
             }
         }
         assert!(last < 255, "wrapped past 255 ({last})");
+    }
+
+    #[test]
+    fn sprint_toggle_latches_on_a_press_and_ignores_repeats_and_the_release() {
+        let mut s = SteerInput::new();
+        s.set_toggles(false, true);
+        s.key(Key::Forward, true);
+        pump(&mut s, 0, Some(H), 0.0);
+        s.key(Key::Sprint, true);
+        s.key(Key::Sprint, true); // an OS key repeat
+        s.key(Key::Sprint, false); // the release does not end it
+        assert_eq!(s.gait(), Gait::Sprint);
+        assert_eq!(steers(&pump(&mut s, 1, Some(H), 0.0))[0].2, Gait::Sprint);
+        // A second press ends it.
+        s.key(Key::Sprint, true);
+        s.key(Key::Sprint, false);
+        assert_eq!(s.gait(), Gait::Walk);
+    }
+
+    #[test]
+    fn a_toggled_sprint_ends_when_the_legs_stop() {
+        let mut s = SteerInput::new();
+        s.set_toggles(false, true);
+        s.key(Key::Forward, true);
+        s.key(Key::Sprint, true);
+        s.key(Key::Sprint, false);
+        pump(&mut s, 0, Some(H), 0.0);
+        s.key(Key::Forward, false);
+        pump(&mut s, 1, Some(H), 0.0);
+        s.key(Key::Forward, true);
+        assert_eq!(
+            s.gait(),
+            Gait::Walk,
+            "a fresh walk does not start sprinting"
+        );
+    }
+
+    #[test]
+    fn guard_toggle_latches_and_sends_one_up_and_one_down() {
+        let mut s = SteerInput::new();
+        s.set_toggles(true, false);
+        s.button(Button::Guard, true, MS(0));
+        s.button(Button::Guard, false, MS(50));
+        let up = pump(&mut s, 0, Some(H), 0.0);
+        assert!(
+            up.iter()
+                .any(|c| matches!(c, Command::Guard { up: true, .. }))
+        );
+        // Still up with the button long since released.
+        assert!(
+            pump(&mut s, 10, Some(H), 0.0)
+                .iter()
+                .all(|c| !matches!(c, Command::Guard { .. }))
+        );
+        s.button(Button::Guard, true, MS(900));
+        s.button(Button::Guard, false, MS(950));
+        let down = pump(&mut s, 11, Some(H), 0.0);
+        assert!(
+            down.iter()
+                .any(|c| matches!(c, Command::Guard { up: false, .. }))
+        );
+    }
+
+    #[test]
+    fn hold_is_still_the_default() {
+        let mut s = SteerInput::new();
+        s.button(Button::Guard, true, MS(0));
+        assert!(s.busy());
+        s.button(Button::Guard, false, MS(10));
+        pump(&mut s, 0, Some(H), 0.0);
+        s.key(Key::Forward, true);
+        s.key(Key::Sprint, true);
+        assert_eq!(s.gait(), Gait::Sprint);
+        s.key(Key::Sprint, false);
+        assert_eq!(s.gait(), Gait::Walk);
+    }
+
+    /// Everything that takes the mouse away (Tab, a menu, focus loss, a
+    /// pause) pumps with no hero or calls `release_all`; F6 and death
+    /// finish or reset. A latched toggle must not survive any of them.
+    #[test]
+    fn toggles_let_go_when_the_mouse_is_taken_away() {
+        let latched = || {
+            let mut s = SteerInput::new();
+            s.set_toggles(true, true);
+            s.key(Key::Forward, true);
+            s.key(Key::Sprint, true);
+            s.key(Key::Sprint, false);
+            s.button(Button::Guard, true, MS(0));
+            s.button(Button::Guard, false, MS(10));
+            let out = pump(&mut s, 0, Some(H), 0.0);
+            assert!(
+                out.iter()
+                    .any(|c| matches!(c, Command::Guard { up: true, .. }))
+            );
+            s
+        };
+        // Tab, menu, focus loss: release_all, then the next pump closes.
+        let mut s = latched();
+        s.release_all();
+        let out = pump(&mut s, 1, Some(H), 0.0);
+        assert!(
+            out.iter()
+                .any(|c| matches!(c, Command::Guard { up: false, .. }))
+        );
+        assert_eq!(s.gait(), Gait::Stop);
+        // No hero (the grab was dropped): the same, and nothing latched.
+        let mut s = latched();
+        let out = pump(&mut s, 1, None, 0.0);
+        assert!(
+            out.iter()
+                .any(|c| matches!(c, Command::Guard { up: false, .. }))
+        );
+        assert_eq!(s.gait(), Gait::Stop);
+        assert!(!s.busy());
+        // F6: finish closes the guard and stops, and forgets the latches.
+        let mut s = latched();
+        let mut out = Vec::new();
+        s.finish(0.0, &mut out);
+        assert!(
+            out.iter()
+                .any(|c| matches!(c, Command::Guard { up: false, .. }))
+        );
+        assert!(!s.busy() && s.gait() == Gait::Stop);
+        // Death: reset sends nothing and forgets the latches.
+        let mut s = latched();
+        s.reset();
+        assert!(!s.busy() && s.gait() == Gait::Stop && s.live_hero().is_none());
+        assert!(pump(&mut s, 2, None, 0.0).is_empty());
+        // A later press starts from released, not from the old latch.
+        s.key(Key::Forward, true);
+        assert_eq!(s.gait(), Gait::Walk);
+    }
+
+    #[test]
+    fn changing_the_mode_lets_go_of_a_latch() {
+        let mut s = SteerInput::new();
+        s.set_toggles(true, true);
+        s.key(Key::Forward, true);
+        s.key(Key::Sprint, true);
+        s.key(Key::Sprint, false);
+        s.button(Button::Guard, true, MS(0));
+        s.button(Button::Guard, false, MS(1));
+        s.set_toggles(false, false);
+        assert_eq!(s.gait(), Gait::Walk);
+        assert!(!s.busy() || s.walking());
+        let out = pump(&mut s, 0, Some(H), 0.0);
+        assert!(
+            out.iter()
+                .all(|c| !matches!(c, Command::Guard { up: true, .. }))
+        );
+    }
+
+    #[test]
+    fn a_locked_hero_sends_no_blow_and_no_sidestep() {
+        let mut s = SteerInput::new();
+        s.set_locked(true);
+        s.button(Button::Strike, true, MS(0));
+        s.button(Button::Strike, false, MS(50));
+        s.sidestep();
+        let out = pump(&mut s, 0, Some(H), 0.0);
+        assert!(out.iter().all(|c| !matches!(c, Command::Strike { .. })));
+        assert!(steers(&out).iter().all(|st| st.2 != Gait::Dodge));
+        // A blow in the making when the lock fell is dropped too.
+        let mut s = SteerInput::new();
+        s.button(Button::Strike, true, MS(0));
+        s.set_locked(true);
+        s.button(Button::Strike, false, MS(50));
+        assert!(pump(&mut s, 0, Some(H), 0.0).is_empty());
+        // Unlocked, blows go again.
+        s.set_locked(false);
+        s.button(Button::Strike, true, MS(100));
+        s.button(Button::Strike, false, MS(150));
+        let out = pump(&mut s, 1, Some(H), 0.0);
+        assert!(out.iter().any(|c| matches!(c, Command::Strike { .. })));
+    }
+
+    #[test]
+    fn a_held_hero_drops_the_sidestep() {
+        let mut s = SteerInput::new();
+        s.set_moves_locked(true);
+        s.sidestep();
+        let out = pump(&mut s, 0, Some(H), 0.0);
+        assert!(steers(&out).iter().all(|st| st.2 != Gait::Dodge));
+        s.set_moves_locked(false);
+        s.sidestep();
+        let out = pump(&mut s, 1, Some(H), 0.0);
+        assert!(steers(&out).iter().any(|st| st.2 == Gait::Dodge));
     }
 }

@@ -1084,6 +1084,13 @@ impl Running {
                 &[h] => hero_panel(&self.world, h, &self.units.names, |p| {
                     crate::color_of(&self.parties, p)
                 }),
+                // The hero that fell in first person stays on the panel,
+                // with its revive timer, until it stands again.
+                [] => self.fx.fallen.and_then(|(player, unit)| {
+                    fallen_panel(&self.world, player, unit, &self.units.names, |p| {
+                        crate::color_of(&self.parties, p)
+                    })
+                }),
                 _ => None,
             }
         };
@@ -2652,6 +2659,73 @@ pub(crate) fn draw_hint(draw: &mut DrawList, screen: (i32, i32), text: &str, row
     );
 }
 
+/// Seconds a revive has left from the ticks the front of its queue has, or
+/// the "not under way" mark when nothing counts down yet.
+pub(crate) fn revive_secs_of(ticks_left: Option<u32>) -> u32 {
+    match ticks_left {
+        Some(t) => t.div_ceil(gc_sim::TICKS_PER_SECOND).max(1),
+        None => gc_ui::hero::NO_REVIVE,
+    }
+}
+
+/// The panel for `player`'s hero of type `unit` while it lies dead: its name,
+/// level and abilities (none usable), and a revive timer from the training
+/// queue that holds it (`NO_REVIVE` until one is queued: a revive is bought
+/// at a building, in Conquest). `None` for a hero that stands.
+pub(crate) fn fallen_panel<'a>(
+    world: &gc_sim::World,
+    player: gc_sim::PlayerId,
+    unit: gc_sim::UnitId,
+    names: &'a [String],
+    color: impl Fn(gc_sim::PlayerId) -> [u8; 3],
+) -> Option<HeroPanel<'a>> {
+    let hero = world
+        .heroes()
+        .find(|h| h.owner == player && h.unit == unit && h.dead())?;
+    let ticks_left = world.production().and_then(|production| {
+        let structures = world.structures()?;
+        structures
+            .iter()
+            .filter(|b| b.owner == player)
+            .find_map(|b| {
+                let k = production
+                    .queue_of(b.handle)
+                    .iter()
+                    .position(|&q| q == unit)?;
+                Some(production.ticks_left(b.handle, k))
+            })
+    });
+    let xp = match hero.next_level_xp() {
+        Some(next) => {
+            let from = hero.level_start_xp();
+            (hero.xp.saturating_sub(from)) as f32 / (next - from).max(1) as f32
+        }
+        None => 1.0,
+    };
+    Some(HeroPanel {
+        name: names.get(usize::from(hero.unit))?,
+        role: "hero",
+        color: color(hero.owner),
+        level: hero.level,
+        hp: 0,
+        max_hp: 0,
+        xp,
+        abilities: [0, 1].map(|slot| {
+            let a = hero.ability(slot);
+            HeroAbility {
+                short: a.map_or("", |a| a.short),
+                rank: gc_sim::abilities::rank(slot, hero.level),
+                max_rank: gc_sim::abilities::rank(slot, u8::MAX),
+                passive: a.is_some_and(|a| a.passive),
+                cooldown_secs: 0,
+                sweep: 0.0,
+            }
+        }),
+        items: [None; 3],
+        revive_secs: Some(revive_secs_of(ticks_left.flatten())),
+    })
+}
+
 /// The panel for regiment `h`, if it is a hero.
 pub(crate) fn hero_panel<'a>(
     world: &gc_sim::World,
@@ -2686,6 +2760,12 @@ pub(crate) fn hero_panel<'a>(
                 cooldown_secs: crate::faction_powers::cooling_secs(
                     hero.cooling(slot, world.tick_count()),
                 ),
+                // The sim keeps the cooldown in ticks, so the sweep is exact
+                // (the whole seconds are only the label's).
+                sweep: gc_ui::hero::sweep_of(
+                    hero.cooling(slot, world.tick_count()),
+                    a.map_or(0, |a| u32::from(a.cooldown_secs) * gc_sim::TICKS_PER_SECOND),
+                ),
             }
         }),
         items: [None; 3],
@@ -2702,6 +2782,7 @@ fn preview_hero(color: [u8; 3]) -> HeroPanel<'static> {
         max_rank: 3,
         passive,
         cooldown_secs,
+        sweep: if cooldown_secs > 0 { 0.4 } else { 0.0 },
     };
     HeroPanel {
         name: "The Daimyo",
@@ -2774,6 +2855,19 @@ fn view_outline(view_proj: glam::Mat4, plane: f32, map: f32) -> [[f32; 2]; 4] {
 mod tests {
     use super::*;
     use crate::camera::RtsCamera;
+
+    #[test]
+    fn a_revive_timer_counts_whole_seconds_up_and_says_when_it_is_not_running() {
+        assert_eq!(revive_secs_of(Some(1)), 1);
+        assert_eq!(revive_secs_of(Some(20)), 1);
+        assert_eq!(revive_secs_of(Some(21)), 2);
+        assert_eq!(
+            revive_secs_of(Some(0)),
+            1,
+            "never shows 0:00 while it counts"
+        );
+        assert_eq!(revive_secs_of(None), gc_ui::hero::NO_REVIVE);
+    }
 
     /// The raft's tooltip and hint quote the sim's numbers.
     #[test]

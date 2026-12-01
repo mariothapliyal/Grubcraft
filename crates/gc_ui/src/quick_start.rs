@@ -33,7 +33,7 @@ const STEPS: [Step; 6] = [
     Step {
         title: "Train",
         scene: train,
-        text: "Select a finished building and press a button to hire regiments (five can queue). Heroes come from your hero building.",
+        text: "Select a building, press a button to hire regiments (five queue). Heroes: hire one, select it, press F6 to fight from its eye.",
     },
     Step {
         title: "Command",
@@ -283,6 +283,36 @@ mod tests {
         for s in &STEPS {
             assert!(s.text.len() <= 130, "{} is wordy", s.title);
             assert!(s.text.is_ascii() && s.title.is_ascii());
+        }
+    }
+
+    #[test]
+    fn the_train_step_points_at_the_heros_eye() {
+        let t = STEPS.iter().find(|s| s.title == "Train").unwrap();
+        assert!(
+            t.text.contains("F6"),
+            "Quick Start names the first-person key"
+        );
+    }
+
+    /// No step's text is cut short at the Guide's 720p size: every wrapped
+    /// line has room in its row.
+    #[test]
+    fn every_steps_text_shows_whole_at_720p() {
+        // The Guide's panel at 1280x720 (see `guide::layout`): the page
+        // spans list and card, 1192 by 552.
+        let area = Rect::new(44, 100, 1192, 552);
+        let inner = area.inset(10);
+        let top = inner.y + 2 * CELL_H + 6;
+        let n = STEPS.len() as i32;
+        let row_h = ((inner.bottom() - top - (n - 1) * GAP) / n).clamp(40, ART_H + 12);
+        let side = row_h - 12;
+        let x = 8 + side * ART_W / ART_H + 14;
+        let chars = ((inner.w - x - 10) / CELL_W).max(1) as usize;
+        let room = (row_h - 12 - 2 * CELL_H - 4 - 2) / CELL_H;
+        for s in &STEPS {
+            let lines = wrap(s.text, chars).len() as i32;
+            assert!(lines <= room, "{}: {lines} lines, room for {room}", s.title);
         }
     }
 
