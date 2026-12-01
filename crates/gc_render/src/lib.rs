@@ -17,6 +17,7 @@ mod debug_font;
 mod detail;
 mod ecology;
 mod effects;
+mod grade_lut;
 mod ground_ultra;
 mod kept_ground;
 mod lights;
@@ -255,6 +256,11 @@ pub struct RendererOptions {
     /// screenshots: it is one lane of the globals (`ext.z`), not a pipeline,
     /// and does nothing below Ultra.
     pub ultra_relief: bool,
+    /// High and Ultra's hue-keeping film curve and grade table, in place of
+    /// the plain curve (docs/30-cinematic-lighting.md, "Air, light and
+    /// colour"). A dev switch for A/B screenshots, and the tuning panel's
+    /// (`Renderer::set_filmic`); it does nothing below High.
+    pub filmic: bool,
 }
 
 impl Default for RendererOptions {
@@ -269,6 +275,7 @@ impl Default for RendererOptions {
             msaa: 4,
             keep_ground: true,
             ultra_relief: true,
+            filmic: true,
         }
     }
 }
@@ -558,6 +565,8 @@ pub struct Renderer {
     quality: Quality,
     /// What the weather puts in the air (see [`Renderer::set_air`]).
     air: Air,
+    /// The tuning panel's switch for the film curve ([`Renderer::set_filmic`]).
+    filmic_tuned: bool,
     /// The contact and canopy occlusion field (contact.rs).
     contact: contact::Contact,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
@@ -1345,6 +1354,7 @@ impl Renderer {
             lights: Vec::new(),
             quality: Quality::default(),
             air: Air::default(),
+            filmic_tuned: true,
             contact,
             wind: [0.0; 2],
             chunk_indices,
@@ -1514,6 +1524,12 @@ impl Renderer {
     /// (the sky's, from the game).
     pub fn set_wind(&mut self, wind: [f32; 2]) {
         self.wind = wind;
+    }
+
+    /// Switch High and Ultra's film curve and grade table on or off (the
+    /// A/B of the tuning panel, F10), from the next frame on.
+    pub fn set_filmic(&mut self, on: bool) {
+        self.filmic_tuned = on;
     }
 
     /// What the weather puts in the air, from the next frame on: the mist
@@ -2574,6 +2590,9 @@ impl Renderer {
             frame.time_seconds,
             &self.cinema,
             self.world_scale,
+            &self.quality,
+            self.options.filmic && self.filmic_tuned,
+            self.world_size().1,
         );
         // With nothing to draw the frame is a bare clear: no uploads and no
         // depth buffer, to measure the floor cost of presenting.

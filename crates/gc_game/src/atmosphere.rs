@@ -394,19 +394,23 @@ pub enum Extra {
     TorchLight,
     TorchFlames,
     BroodGlow,
+    /// 1 draws High and Ultra's film curve and grade table; moved down to 0
+    /// it is the plain curve (an A/B for the eye).
+    Filmic,
 }
 
 /// The extras of the tuning panel, in `Extra` order: name and how much a
 /// key press moves it. Each runs from 0 (off) to `EXTRA_MOST` times.
-const EXTRAS: [(&str, f32); 4] = [
+const EXTRAS: [(&str, f32); 5] = [
     ("Thunder volume", 0.1),
     ("Torch light", 0.1),
     ("Torch flames", 0.1),
     ("Brood glow", 0.1),
+    ("New curve (1 on)", 1.0),
 ];
 const EXTRA_MOST: f32 = 3.0;
 // `Extra` indexes `EXTRAS`: the last variant must be the last row.
-const _: () = assert!(Extra::BroodGlow as usize + 1 == EXTRAS.len());
+const _: () = assert!(Extra::Filmic as usize + 1 == EXTRAS.len());
 
 /// The tuning panel's state.
 #[derive(Default)]
