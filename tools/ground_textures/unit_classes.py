@@ -15,7 +15,7 @@ other and into the bare atlas and do not meet in a hard line).
 
 The class is decided from the atlas's own maps: metalness (the ORM map's blue) makes iron or
 bronze, the team mask makes cloth, emitted light and near black make none, and the rest is
-sorted by colour (skin is left bare, dark browns are leather, saturated mid browns wood, pale
+sorted by colour (skin takes a fine leather grain at half strength, dark browns are leather, saturated mid browns wood, pale
 greys and creams cloth or bone), with a palette per faction: the Ember Clans' soldiers are cloth,
 leather, iron and wood; the Choir's are glass (crystal) and iron; the Concord's add bone; the
 Brood's are chitin, soft organic parts, and bone. It is a heuristic and an honest one: it will
@@ -89,7 +89,11 @@ def classify(faction, rgb, team, rough, metal, glow):
     out = np.where(team > 0.5, CLOTH if faction != "choir" else CRYSTAL, out)
     out = np.where(metal > 0.5, np.where(warm_metal, BRONZE, IRON), out)
     out = np.where((glow > 0.3) | dark, 0, out)
-    return out.astype(np.uint8)
+    # Bare skin (a hero's arm in first person) takes a fine leather grain, a half as strongly
+    # as the rest: pores and the sheen of a hide, not a wrinkled one.
+    bare = skin & (metal <= 0.5) & (team <= 0.5) & (glow <= 0.3) & ~dark & (faction in ("ember", "concord"))
+    out = np.where(bare, LEATHER, out)
+    return out.astype(np.uint8), bare
 
 
 def smooth(classes):
@@ -129,7 +133,12 @@ def main():
         else:
             rough, metal = np.full((SIDE, SIDE), 0.7, np.float32), np.zeros((SIDE, SIDE), np.float32)
         glow = load(shared, maps["emissive"], "RGB").max(axis=2) if "emissive" in maps else np.zeros((SIDE, SIDE), np.float32)
-        cls, strength = smooth(classify(faction, rgb, team, rough, metal, glow))
+        raw, bare = classify(faction, rgb, team, rough, metal, glow)
+        cls, strength = smooth(raw)
+        # Skin: the commonest of its 3 x 3, at half strength.
+        pad = np.pad(bare.astype(np.float32), 1, mode="edge")
+        share = sum(pad[1 + dy : 1 + dy + SIDE, 1 + dx : 1 + dx + SIDE] for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9.0
+        strength = np.where(share > 0.5, np.minimum(strength, 7), strength).astype(np.uint8)
         strength = np.where(cls == 0, 0, strength)
         Image.fromarray((cls | (strength << 4)).astype(np.uint8), "L").save(out / "units" / f"{n:02}.png", optimize=True)
         hist = np.bincount(cls.ravel(), minlength=16) / cls.size
