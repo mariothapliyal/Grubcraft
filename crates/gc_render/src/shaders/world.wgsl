@@ -1549,10 +1549,10 @@ fn ecology_grass(grass: vec3<f32>, eco: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     var c = grass;
     // Variation over tens of tiles, the lookup warped so it has no grain.
     let warp = vec2<f32>(vnoise(xz * 0.021 + vec2<f32>(3.0, 9.0)), vnoise(xz * 0.021 + vec2<f32>(11.0, 2.0))) - 0.5;
-    let macro_a = vnoise(xz * 0.014 + warp * 5.0);
+    let macro_a = smoothstep(0.25, 0.75, vnoise(xz * 0.014 + warp * 5.0));
     let macro_b = vnoise(xz * 0.045 + warp * 3.0 + vec2<f32>(40.0, 7.0));
-    let hue = mix(vec3<f32>(1.1, 1.03, 0.82), vec3<f32>(0.9, 0.99, 1.1), macro_a);
-    c = c * mix(vec3<f32>(1.0), hue * (0.92 + 0.16 * macro_b), ECO_MACRO);
+    let hue = mix(vec3<f32>(1.16, 1.05, 0.7), vec3<f32>(0.84, 0.97, 1.16), macro_a);
+    c = c * mix(vec3<f32>(1.0), hue * (0.84 + 0.3 * macro_b), ECO_MACRO);
     // Where the ground holds water the grass is deeper and bluer green.
     let lush = smoothstep(0.35, 0.9, moist);
     c = c * mix(vec3<f32>(1.0), vec3<f32>(0.86, 1.1, 0.84), lush * 0.7);
@@ -2381,10 +2381,11 @@ fn ground_shade(world: vec3<f32>) -> f32 {
 // moves with the wind, the clock or the camera: the meadow's wind, the sky in
 // every wet place, rain on the pools, sun through the canopy.
 
-// The wind's strength for the meadow: 0 in a dead calm, 1 at the preview's
-// breeze (0.7 tiles a second), more in a storm.
+// The wind's strength for the meadow: 0.3 in a dead calm (the blades still
+// sway a little, as the vertices do), 1 at the preview's breeze (0.7 tiles
+// a second), more in a storm.
 fn meadow_wind() -> f32 {
-    return min(sqrt(g.wind.z / 0.7), 1.6);
+    return 0.3 + 0.7 * min(sqrt(g.wind.z / 0.7), 1.5);
 }
 
 // Where the gusts are strong (0 to 1): `gust_lean` is the maths the grass
@@ -2514,7 +2515,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 // mud, the damp bank): the more the wetter.
                 let to_eye = normalize(g.camera_pos.xyz - world);
                 let r = reflect(-to_eye, n);
-                let mirror = 0.06 + 0.5 * pow(1.0 - max(dot(to_eye, n), 0.0), 4.0);
+                let mirror = 0.12 + 0.75 * pow(1.0 - max(dot(to_eye, n), 0.0), 3.0);
                 emit = emit + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror * wetness;
                 rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
             }

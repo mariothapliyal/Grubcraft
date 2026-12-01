@@ -24,7 +24,7 @@ use crate::water_data::{bilinear_height, chamfer, wet_tiles};
 pub const REACH: f32 = 7.0;
 /// The radius of the neighbourhood a tile is compared with for hollows and
 /// rises, in tiles.
-const NEIGHBOURHOOD: usize = 4;
+const NEIGHBOURHOOD: usize = 6;
 /// Where the sun is on the average day, for which slopes are bright: due
 /// south (heading 180, the way the Look presets run) and 40 degrees up.
 /// Unit length; x east, y up, z south.
@@ -75,7 +75,7 @@ pub(crate) fn texels(
             // Hollows (the neighbourhood's mean above the tile) hold water,
             // rises shed it: +1 for a tile a tile below its surroundings.
             let hollow = (around[i] - height[i]).clamp(-1.0, 1.0);
-            let moisture = (0.22 + 0.7 * near + 0.38 * hollow).clamp(0.0, 1.0);
+            let moisture = (0.34 + 0.66 * near + 1.4 * hollow).clamp(0.0, 1.0);
             // The slope's normal from central differences over two tiles.
             let dx = (at(x + 1, z) - at(x - 1, z)) * 0.5;
             let dz = (at(x, z + 1) - at(x, z - 1)) * 0.5;
@@ -211,7 +211,7 @@ mod tests {
             m(28)
         );
         assert!(m(3) > 150, "the bank is moist: {}", m(3));
-        assert!(m(28) < 90, "far ground is dry: {}", m(28));
+        assert!(m(28) < 100, "far ground is dry: {}", m(28));
     }
 
     #[test]
@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn a_map_without_water_is_not_all_moist() {
         let t = texels_of(|_, _| 3.0, |_, _| false);
-        assert!(t.iter().all(|p| p[0] < 80), "{:?}", at(&t, 5, 5));
+        assert!(t.iter().all(|p| p[0] < 100), "{:?}", at(&t, 5, 5));
     }
 
     #[test]

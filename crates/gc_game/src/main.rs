@@ -1327,6 +1327,8 @@ struct Running {
     lens: bool,
     /// Marks over ground no regiment can cross, and whether to show them (G).
     blocked_marks: Vec<BoxInstance>,
+    /// The occluders of the renderer's contact field, kept between fills.
+    occluders: Vec<gc_render::Occluder>,
     show_blocked: bool,
     /// The map's trees and tall grass.
     scenery: scenery::Scenery,
@@ -2164,6 +2166,7 @@ impl App {
                 scenery::Scenery::new(&heightmap, opts.seed, &scenery_models)
             }
         });
+        renderer.set_canopy(&scenery.canopy());
         let building_table = buildings::Table::new(&game_data);
         let (world, prev_positions, pending) = tagged_alloc::scope(Tag::Sim, || {
             let mut world = World::new(&MatchSetup {
@@ -2392,6 +2395,7 @@ impl App {
                 .then(resolution::AutoResolution::default),
             lens: false,
             blocked_marks,
+            occluders: Vec::new(),
             show_blocked: false,
             scenery,
             scenery_models,
@@ -7489,6 +7493,7 @@ impl Running {
             self.scenery = tagged_alloc::scope(Tag::Render, || {
                 scenery::Scenery::new(&self.heightmap, self.seed, &self.scenery_models)
             });
+            self.renderer.set_canopy(&self.scenery.canopy());
         }
         // The last battle's recording is done.
         self.save_recording();
@@ -7899,6 +7904,7 @@ impl Running {
         self.scenery = tagged_alloc::scope(Tag::Render, || {
             scenery::Scenery::new(&self.heightmap, trees, &self.scenery_models)
         });
+        self.renderer.set_canopy(&self.scenery.canopy());
     }
 
     /// Move the camera out to `default` tiles from the ground, or to where
@@ -9843,6 +9849,14 @@ impl Running {
         );
         let (instances, batches) = self.scenery.frame(focus, distance, !self.commander, cull);
         self.renderer.set_scenery_frame(instances, batches);
+        // The shade the trees, rocks and buildings near the camera leave in
+        // the ambient light (High and Ultra): redrawn only when they change
+        // or the camera leaves the square it covers.
+        let version = self.scenery.version();
+        if let Some(origin) = self.renderer.contacts_wanted([focus.x, focus.y], version) {
+            self.scenery.occluders(origin, &mut self.occluders);
+            self.renderer.set_contacts(origin, version, &self.occluders);
+        }
     }
 
     /// The stacks and heaps of logs against the finished halls and

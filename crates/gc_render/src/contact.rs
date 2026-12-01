@@ -19,7 +19,7 @@ pub const TEXELS_PER_TILE: u32 = 2;
 pub const SIDE: u32 = TILES * TEXELS_PER_TILE;
 /// The most occluders one fill takes (past it the nearest to the middle
 /// would be better kept; the game orders them that way).
-pub const MAX_OCCLUDERS: usize = 32768;
+pub const MAX_OCCLUDERS: usize = 65536;
 /// The most of the ambient light the field takes away (the shader's
 /// `CONTACT_CAP`).
 #[cfg(test)]

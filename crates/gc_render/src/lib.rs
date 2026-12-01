@@ -75,7 +75,7 @@ const LOD_DISTANCES: [f32; TERRAIN_LEVELS - 1] = [128.0, 256.0, 384.0];
 const CHUNK_INSTANCE_BYTES: u64 = 12;
 /// Fixed capacity of the box instance buffer (soldiers and markers); never reallocated.
 pub const MAX_BOX_INSTANCES: usize = 65_536;
-pub use contact::Occluder;
+pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, GHOST, Glow, HitStyle, ICHOR};
 pub use lights::{MAX_LIGHTS, PointLight};
 use look::rgba;
