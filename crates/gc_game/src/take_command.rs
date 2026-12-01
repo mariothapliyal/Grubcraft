@@ -22,13 +22,16 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::CursorGrabMode;
 
 use gc_platform::logln;
+use gc_sim::steering::Gait;
 use gc_sim::{Command, PlayerCommand, RegimentHandle, RegimentView};
 use gc_ui::Rect;
 use gc_ui::ui::theme;
 
 use crate::army_wheel::{self, Release, Slice};
-use crate::camera::FollowCamera;
+use crate::camera::{FollowCamera, RideTarget, ViewTrim};
+use crate::person_feel::{self, Fall, Feel, Hit, Lock, Markers, PersonSound};
 use crate::person_hud::{self, Guard, Notice};
+use crate::person_ranged::{self, Shots};
 use crate::selection::Picked;
 use crate::steer_input::{self, Button, Key};
 use crate::steer_predict;
@@ -41,8 +44,66 @@ const EYE_OF_HEIGHT: f32 = 0.9;
 /// The eye's height when the hero has no model to measure.
 const EYE_FALLBACK: f32 = 1.4;
 
+/// How hard a fresh hold (stun, trap, cocoon) shakes the screen, in full
+/// shakes (see `cinema::CHARGE_HIT`); Reduced screen shake silences it.
+const LOCK_SHAKE: f32 = 0.25;
+/// And the fall of the hero itself.
+const FALL_SHAKE: f32 = 0.5;
+/// Said under the crosshair while the view waits at a fallen hero's eye.
+const FALLEN_LINE: &str = "Your hero has fallen: revive it at a building, then F6";
+/// How far the crosshair's arms open at a confirmed hit, in UI pixels.
+const CROSS_OPEN: i32 = 5;
+
 /// What is said when first person waits for a rejoining client to catch up.
 const REJOIN_NOTICE: &str = "Catching up with the match: first person comes back after.";
+
+/// The presentation state of first person that is not the camera's, the
+/// keys' or the predictor's: the feel layer, damage markers, the death fall
+/// and what the hero is held by (docs/46, 4.4 and 4.5).
+#[derive(Default)]
+pub(crate) struct PersonFx {
+    pub feel: Feel,
+    pub markers: Markers,
+    /// The hero's eye falling after its death, until the view lifts.
+    pub fall: Option<Fall>,
+    /// The hero held, as its player and unit (a regiment's handle means
+    /// nothing once it is dead; the hero record outlives it).
+    pub held: Option<(gc_sim::PlayerId, gc_sim::UnitId)>,
+    /// The hero that fell, until it stands again (or the match ends): the
+    /// hero panel shows its revive timer.
+    pub fallen: Option<(gc_sim::PlayerId, gc_sim::UnitId)>,
+    /// Where the eye stood last frame, to count the ground it walks.
+    pub last_eye: Option<Vec2>,
+    /// What holds the hero now.
+    pub lock: Lock,
+    /// The last aimed blow of the hero that was seen to connect (its tick).
+    pub last_hit: u32,
+    /// Where the eye stood when the hero fell (the view stays there).
+    pub eye_target: Option<RideTarget>,
+    /// The hero's own volleys (a ranged hero's reload sweep and hit tell).
+    pub shots: Shots,
+}
+
+impl PersonFx {
+    /// First person was entered or left: no motion carried over.
+    pub fn reset_view(&mut self) {
+        self.feel.reset();
+        self.markers.clear();
+        self.fall = None;
+        self.held = None;
+        self.last_eye = None;
+        self.lock = Lock::Free;
+        self.last_hit = 0;
+        self.eye_target = None;
+        self.shots.clear();
+    }
+
+    /// A new match: nothing of the last one stays, the fallen hero too.
+    pub fn reset_match(&mut self) {
+        self.reset_view();
+        self.fallen = None;
+    }
+}
 
 /// The hint under the top edge, as short phrases that wrap into rows.
 const HINT: [&str; 11] = [
@@ -61,7 +122,7 @@ const HINT: [&str; 11] = [
 
 /// Said in the hint, on a row of its own, while a ranged hero's shot let go
 /// on the move is held back (the sim refuses shots on the move).
-const STAND_STILL: &str = "Stand still to shoot";
+const STAND_STILL: &str = person_ranged::STAND_OR_CROUCH;
 
 /// The hint's phrases packed into rows no wider than `max_chars` letters
 /// (a phrase is never split; one wider than a row gets a row of its own),
@@ -225,7 +286,9 @@ impl Running {
     /// The hero whose eye the view is at.
     pub(crate) fn embodied(&self) -> Option<RegimentHandle> {
         let ride = self.ride.as_ref()?;
-        ride.camera.is_in_person().then_some(ride.regiment)
+        // A hero that has fallen is nobody's to steer: nothing is sent for
+        // its corpse while the view waits at its eye.
+        (ride.camera.is_in_person() && self.fx.fall.is_none()).then_some(ride.regiment)
     }
 
     /// F6: step into the selected hero, or step back out.
@@ -277,6 +340,10 @@ impl Running {
         self.predict.reset();
         self.person_t = None;
         self.person_lead = Vec2::ZERO;
+        self.fx.reset_view();
+        self.fx.held = self.world.hero_of(h).map(|hero| (hero.owner, hero.unit));
+        // A hero stood again is no longer the fallen one.
+        self.fx.fallen = None;
     }
 
     /// Grab the mouse for looking while in first person with nothing else
@@ -298,7 +365,9 @@ impl Running {
             && !self.menu_open
             && self.guide.is_none()
             && !self.chat_is_open()
-            && self.match_started;
+            && self.match_started
+            // The hero fell: the mouse is let go and the view only waits.
+            && self.fx.fall.is_none();
         // The wheel goes with the grab: a pause, the menu, Tab or a lost
         // window closes it without an order.
         if !want {
@@ -345,8 +414,11 @@ impl Running {
         let settings = self.menu.settings();
         let per_count = LOOK_PER_COUNT * settings.look_scale();
         let up = if settings.look_invert_y { dy } else { -dy };
+        // A hit-stop holds the turning back for a few frames (and gives it
+        // all back after).
+        let (yaw, pitch) = self.fx.feel.look(dx * per_count, up * per_count);
         if let Some(ride) = &mut self.ride {
-            ride.camera.look(dx * per_count, up * per_count);
+            ride.camera.look(yaw, pitch);
         }
     }
 
@@ -748,6 +820,11 @@ impl Running {
             self.steer_in.set_ranged(ranged);
             self.steer_in
                 .set_contact(view.as_ref().is_some_and(|r| r.engaged));
+            let settings = self.menu.settings();
+            self.steer_in
+                .set_toggles(settings.guard_toggle, settings.sprint_toggle);
+            self.steer_in.set_locked(self.fx.lock.acts_locked());
+            self.steer_in.set_moves_locked(self.fx.lock.moves_locked());
         }
         self.steer_in.pump(tick, hero, yaw, &mut out);
         // Offline a send is at the start of the tick about to be played;
@@ -758,28 +835,43 @@ impl Running {
             0.0
         };
         let (side, now) = (self.sandbox.side, self.sim_secs(into_tick));
+        let locked = self.fx.lock.moves_locked();
+        let calm = self.menu.settings().reduced_shake;
         for command in out {
-            if let Command::Steer {
-                regiment,
-                move_heading,
-                face,
-                gait,
-                seq,
-            } = command
-            {
-                let world_tick = self.world.tick_count();
-                let can_dodge = self
-                    .world
-                    .steering_of(regiment)
-                    .is_none_or(|rec| rec.stamina() >= 20 && rec.dodge_cooling(world_tick) == 0);
-                self.predict.sent(
-                    now,
-                    seq,
-                    radians_of(move_heading),
-                    radians_of(face),
+            match command {
+                Command::Steer {
+                    regiment,
+                    move_heading,
+                    face,
                     gait,
-                    can_dodge,
-                );
+                    seq,
+                } => {
+                    let world_tick = self.world.tick_count();
+                    let can_dodge = !locked
+                        && self.world.steering_of(regiment).is_none_or(|rec| {
+                            rec.stamina() >= 20 && rec.dodge_cooling(world_tick) == 0
+                        });
+                    // The sim refuses the legs while the hero is held: the
+                    // model must not walk what the sim will not.
+                    let walked = if locked { Gait::Stop } else { gait };
+                    self.predict.sent(
+                        now,
+                        seq,
+                        radians_of(move_heading),
+                        radians_of(face),
+                        walked,
+                        can_dodge,
+                    );
+                    if gait == Gait::Dodge && can_dodge {
+                        self.person_sound(PersonSound::Dodge);
+                    }
+                }
+                Command::Strike { power, .. } => {
+                    self.fx
+                        .feel
+                        .swing(power == gc_sim::steering::Power::Heavy, calm);
+                }
+                _ => {}
             }
             self.human_orders.push(PlayerCommand {
                 player: side,
@@ -802,6 +894,18 @@ impl Running {
         if let Some(seq) = acked {
             self.predict.ack(self.sim_secs(0.0), seq);
         }
+    }
+
+    /// Where the first-person eye stood on the last frame, on the ground.
+    pub(crate) fn take_eye(&self) -> Option<Vec2> {
+        self.fx.last_eye
+    }
+
+    /// The hero has cast a jump (a dash, a burrow charge): the eye takes
+    /// the next jump of the drawn hero whole, however short.
+    pub(crate) fn person_blink(&mut self) {
+        let now = self.sim_secs(0.0);
+        self.predict.blink(now);
     }
 
     /// Sim time in seconds: the ticks played, and `into_tick` of the next.
@@ -864,6 +968,22 @@ impl Running {
             })
             .flatten();
         let guard = (self.world.steering_of(r.handle)).is_some_and(|rec| rec.guard);
+        // What holds the hero (the sim's own word): the eye does not walk
+        // while the sim refuses the legs, and a fresh hold shakes the view.
+        let tick = self.world.tick_count();
+        let lock = person_feel::lock_of(
+            self.world
+                .regiments
+                .feedback(r.handle)
+                .and_then(|f| f.waiting),
+            (self.world.steering_of(r.handle)).is_some_and(|rec| rec.held(tick)),
+        );
+        if lock.shakes_after(self.fx.lock) {
+            let at = from_fx_vec(r.position);
+            self.cinema
+                .blow(at, at, crate::camera::MIN_DISTANCE, LOCK_SHAKE);
+        }
+        self.fx.lock = lock;
         let (world, owner) = (&self.world, r.owner);
         let walkable = move |p: Vec2| {
             world
@@ -877,6 +997,7 @@ impl Running {
             pace,
             contact: r.engaged,
             guard,
+            locked: lock.moves_locked(),
             live,
             walkable: &walkable,
         });
@@ -885,31 +1006,271 @@ impl Running {
         eye
     }
 
+    /// The feel layer for a frame: the view's bob, sway, kick and sprint
+    /// widening laid on the camera, the footfalls sounded, the damage
+    /// markers aged. `eye` is where the eye stands this frame.
+    pub(crate) fn person_feel(&mut self, dt: f32, eye: Vec2, engaged: bool) {
+        let calm = self.menu.settings().reduced_shake;
+        let moved = match self.fx.last_eye.replace(eye) {
+            // A jump (the Ronin's dash, a snap of the predictor) is no walk.
+            Some(last) if last.distance(eye) < 1.5 => last.distance(eye),
+            _ => 0.0,
+        };
+        let sprint = self.steer_in.gait() == Gait::Sprint;
+        let walking = self.look_grabbed && self.steer_in.walking() && !self.fx.lock.moves_locked();
+        let frame = self
+            .fx
+            .feel
+            .frame(dt, moved, walking && sprint && !engaged, calm);
+        if let Some(ride) = &mut self.ride {
+            ride.camera.set_trim(frame.trim);
+            if frame.thawed != (0.0, 0.0) {
+                ride.camera.look(frame.thawed.0, frame.thawed.1);
+            }
+        }
+        self.fx.markers.step(dt);
+        if walking {
+            for _ in 0..frame.footfalls {
+                self.person_sound(PersonSound::Footfall {
+                    sprint: sprint && !engaged,
+                });
+            }
+        }
+    }
+
+    /// One of the hero's own sounds, unless the mixer is closed or this
+    /// client is catching up on a match it rejoined.
+    pub(crate) fn person_sound(&mut self, sound: PersonSound) {
+        let catching_up = self.online.is_some() && self.menu.net().catching_up();
+        if let Some(sounds) = self.sounds.as_ref().filter(|_| !catching_up) {
+            sounds.person(sound);
+        }
+    }
+
+    /// The melee blows of the tick just played, as they matter to the hero
+    /// held: its own confirmed (the crosshair opens, the view stops for a
+    /// moment, a ring), those taken (a marker where they came from and a
+    /// kick toward them), and those its guard turned aside (a clink).
+    pub(crate) fn person_blows(&mut self) {
+        let Some(h) = self.embodied() else {
+            return;
+        };
+        if self.online.is_some() && self.menu.net().catching_up() {
+            return;
+        }
+        let Some(at) = self.world.regiments.position(h).map(from_fx_vec) else {
+            return;
+        };
+        self.person_volleys(h);
+        let tick = self.world.tick_count();
+        let guard_up = (self.world.steering_of(h))
+            .is_some_and(|rec| rec.guard && !rec.crouch && rec.live(tick));
+        let yaw = self.ride.as_ref().map_or(0.0, |r| r.camera.yaw());
+        let calm = self.menu.settings().reduced_shake;
+        let (mut landed, mut blocked) = (false, false);
+        for b in self.world.blows() {
+            match person_feel::read_blow(b, h, guard_up) {
+                Some(Hit::Landed) => landed = true,
+                Some(Hit::Took { striker }) => {
+                    let from = (self.world.regiments.position(striker)).map_or(at, from_fx_vec);
+                    let rel = person_feel::bearing(yaw, at, from);
+                    self.fx.markers.push(rel);
+                    self.fx.feel.struck(rel, calm);
+                }
+                Some(Hit::Blocked) => {
+                    blocked = true;
+                    let from = (self.world.regiments.position(b.striker)).map_or(at, from_fx_vec);
+                    self.fx.markers.push(person_feel::bearing(yaw, at, from));
+                }
+                None => {}
+            }
+        }
+        // One sound each per tick, however many soldiers' blows it was.
+        if landed {
+            self.fx.feel.landed(calm);
+            self.person_sound(PersonSound::HitConfirm);
+        }
+        if blocked {
+            self.person_sound(PersonSound::GuardClink);
+        }
+    }
+
+    /// A ranged hero's volleys this tick: note which are its own (the
+    /// reload sweep counts from the last), and open the crosshair when one
+    /// came down and felled soldiers. Cheap for a melee hero: no volley of
+    /// its is ever in the list.
+    fn person_volleys(&mut self, hero: RegimentHandle) {
+        use person_ranged::Landing;
+        let now = self.world.tick_count();
+        for v in self.world.volleys() {
+            self.fx.shots.seen(v.id, v.shooter.regiment() == Some(hero));
+        }
+        let mut hit = false;
+        for e in self.world.events() {
+            if let gc_sim::events::Event::Landed { volley, lost, .. } = *e
+                && self.fx.shots.landed(volley, lost) == Landing::Hit
+            {
+                hit = true;
+            }
+        }
+        self.fx.shots.prune(now);
+        if hit {
+            self.fx.feel.shot_told();
+            self.person_sound(PersonSound::HitConfirm);
+        }
+    }
+
+    /// The ranged hero's numbers for the crosshair: its roster accuracy,
+    /// its reload in ticks and whether it is crouched (the guard of a ranged
+    /// hero is a steadying crouch). `None` for a melee hero.
+    fn ranged_of(&self, hero: RegimentHandle) -> Option<(u8, u16, bool)> {
+        let r = self.world.regiments.get(hero)?;
+        let stats = &self.units.stats[r.unit as usize];
+        if stats.range.raw() <= 0 {
+            return None;
+        }
+        let tick = self.world.tick_count();
+        let crouch = (self.world.steering_of(hero))
+            .is_some_and(|rec| rec.guard && rec.crouch && rec.live(tick));
+        Some((stats.accuracy, stats.reload_ticks, crouch))
+    }
+
+    /// Whether the hero held has fallen: its regiment is gone and its record
+    /// says dead (so not a match that ended, or a regiment that vanished).
+    pub(crate) fn hero_has_fallen(&self) -> bool {
+        let Some((owner, unit)) = self.fx.held else {
+            return false;
+        };
+        (self
+            .world
+            .heroes()
+            .find(|h| h.owner == owner && h.unit == unit))
+        .is_some_and(gc_sim::heroes::Hero::dead)
+    }
+
+    /// The hero held has died: first person ends (nothing more is sent, the
+    /// keys and buttons are let go, the wheel shut) but the view stays at the
+    /// eye while the body falls, and lifts away after
+    /// [`person_feel::DEATH_HOLD_SECS`].
+    pub(crate) fn begin_fall(&mut self) {
+        // The hero is gone: there is nothing to close, so no Stop or Guard
+        // goes out for it, only the keys and blows are forgotten.
+        self.steer_in.reset();
+        self.person_buttons_reset();
+        self.wheel.cancel();
+        self.predict.reset();
+        self.person_t = None;
+        self.person_lead = Vec2::ZERO;
+        self.fx.fall = Some(Fall::new());
+        self.fx.fallen = self.fx.held;
+        self.fx.lock = Lock::Free;
+        self.fx.markers.clear();
+        // The sway and kicks end; the carry of the view is the fall's now.
+        self.fx.feel.reset();
+        if let Some(t) = self.fx.eye_target {
+            self.cinema
+                .blow(t.centre, t.centre, crate::camera::MIN_DISTANCE, FALL_SHAKE);
+        }
+        self.say("Your hero has fallen".into());
+    }
+
+    /// A frame of the fall: the eye sinks with the body, and after the hold
+    /// the view lifts to the bird's-eye camera (revive on the hero panel,
+    /// then F6 again).
+    pub(crate) fn update_fall(&mut self, dt: f32) {
+        let Some(fall) = &mut self.fx.fall else {
+            return;
+        };
+        let over = fall.step(dt);
+        let height = self.ride.as_ref().map_or(1.4, |r| r.camera.eye_height());
+        // Reduced screen shake: no sink or tip of the view at all.
+        let trim: ViewTrim = if self.menu.settings().reduced_shake {
+            ViewTrim::default()
+        } else {
+            fall.pose(height)
+        };
+        let target = self.fx.eye_target;
+        let heightmap = &self.heightmap;
+        if let (Some(ride), Some(target)) = (&mut self.ride, target) {
+            ride.camera.set_trim(trim);
+            ride.camera
+                .update(dt, target, |p| crate::ground_of(heightmap, p));
+        }
+        if over || target.is_none() {
+            self.leave_ride();
+        }
+    }
+
     /// The first-person screen: a crosshair, the hero's panel and a line of
     /// what the keys do.
     pub fn run_person_hud(&mut self) {
         let (screen, scale) = self.ui_screen();
         self.hud.draw.clear();
         let (cx, cy) = (screen.0 / 2, screen.1 / 2);
+        let falling = self.fx.fall.is_some();
+        self.draw_edges(screen);
         let cross = |draw: &mut gc_ui::DrawList, r: Rect| {
             draw.rect(Rect::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), theme::INK);
             draw.rect(r, theme::LINEN);
         };
-        for r in [
-            Rect::new(cx - 9, cy - 1, 6, 2),
-            Rect::new(cx + 4, cy - 1, 6, 2),
-            Rect::new(cx - 1, cy - 9, 2, 6),
-            Rect::new(cx - 1, cy + 4, 2, 6),
-        ] {
-            cross(&mut self.hud.draw, r);
+        // The crosshair opens for a moment at a confirmed hit; a fallen
+        // hero aims at nothing.
+        let open = (self.fx.feel.crosshair_open() * CROSS_OPEN as f32).round() as i32;
+        if !falling {
+            // A ranged hero's crosshair carries the reload (its arms light
+            // one after another) and its aim (the arms stand wider the
+            // looser the shot, and a crouch draws them in).
+            let ranged = self.embodied().and_then(|h| self.ranged_of(h));
+            let (spread, progress) = match ranged {
+                Some((accuracy, reload, crouch)) => {
+                    let now = self.sim_secs(self.alpha) / TICK.as_secs_f32();
+                    (
+                        person_ranged::spread_px(person_ranged::aim_percent(accuracy, crouch)),
+                        person_ranged::reload_progress(now, self.fx.shots.last(), reload),
+                    )
+                }
+                None => (0, 1.0),
+            };
+            for (i, r) in person_ranged::arms(cx, cy, open, spread)
+                .into_iter()
+                .enumerate()
+            {
+                cross(&mut self.hud.draw, r);
+                if progress < 1.0 {
+                    // Still reloading: the arm greys, and lights as it fills.
+                    self.hud.draw.rect(r, theme::LINEN_DK);
+                    let lit = person_ranged::arm_lit(r, i, person_ranged::arm_fill(i, progress));
+                    self.hud.draw.rect(lit, theme::LINEN);
+                }
+            }
+            if let Some((accuracy, _, crouch)) = ranged {
+                let text = person_ranged::aim_text(accuracy, crouch);
+                let r = person_ranged::aim_rect(cx, cy, &text);
+                self.hud.draw.shadow(r, 2);
+                self.hud.draw.boxed(r, theme::INK, 2);
+                let ink = if crouch { theme::WELD } else { theme::LINEN };
+                self.hud.draw.text(r.x + 4, r.y + 2, 1, ink, &text);
+            }
         }
-        if let Some(h) = self.embodied()
-            && let Some(panel) = crate::hud::hero_panel(&self.world, h, &self.units.names, |p| {
+        self.draw_markers(screen);
+        let panel = match (self.embodied(), self.fx.fallen) {
+            (Some(h), _) => crate::hud::hero_panel(&self.world, h, &self.units.names, |p| {
                 crate::color_of(&self.parties, p)
-            })
-        {
+            }),
+            // The hero fell: its panel counts the revive down.
+            (None, Some((player, unit))) if falling => {
+                crate::hud::fallen_panel(&self.world, player, unit, &self.units.names, |p| {
+                    crate::color_of(&self.parties, p)
+                })
+            }
+            _ => None,
+        };
+        if let Some(panel) = panel {
             let mut over = Vec::new();
             gc_ui::hero::draw(&mut self.hud.draw, screen.1, &panel, &mut over);
+        }
+        if falling {
+            self.draw_alert_text(screen, FALLEN_LINE);
         }
         let pad = 8;
         let gap = 4;
@@ -1031,6 +1392,15 @@ impl Running {
     /// The last thing said (what an army order came to), under the crosshair
     /// while it is fresh.
     fn draw_status(&mut self, screen: (i32, i32)) {
+        // Why the hero cannot do as asked comes before anything else said.
+        if let Some(line) = self.fx.lock.line() {
+            return self.draw_alert_text(screen, line);
+        }
+        // A ranged hero's shot held back for its legs says so under the
+        // crosshair, where the eye already is (the hint at the top as well).
+        if self.steer_in.stand_still_hint() {
+            return self.draw_alert_text(screen, STAND_STILL);
+        }
         let Some((message, at)) = &self.sandbox.message else {
             return;
         };
@@ -1039,6 +1409,64 @@ impl Running {
         }
         let message = message.clone();
         self.draw_status_text(screen, &message);
+    }
+
+    /// A warning line in the status place: red, so it is not read as a
+    /// message.
+    fn draw_alert_text(&mut self, screen: (i32, i32), message: &str) {
+        let text = person_hud::status_text(message, screen.0);
+        let r = person_hud::status_rect(screen, &text);
+        self.hud.draw.shadow(r, 2);
+        self.hud.draw.boxed(r, theme::MADDER, 2);
+        self.hud.draw.text(r.x + 8, r.y + 4, 1, theme::LINEN, &text);
+    }
+
+    /// The screen's edge: a darkening while the hero is held or has fallen,
+    /// and a grey wash at low health. Drawn first, under the rest.
+    fn draw_edges(&mut self, screen: (i32, i32)) {
+        let mut layers = [(0.0f32, 0.0f32, [0u8; 3]); 3];
+        let mut n = 0;
+        if let Some(fall) = &self.fx.fall {
+            // Darker and redder as the body goes down.
+            let k = (fall.seconds() / person_feel::FALL_SECS).clamp(0.0, 1.0);
+            layers[n] = (0.4 + 0.5 * k, 220.0, [70, 6, 6]);
+            n += 1;
+        } else if let Some(h) = self.embodied() {
+            if let Some((hp, max)) = self.world.health_of(h) {
+                let wash = person_feel::low_hp_strength(hp, max);
+                layers[n] = (wash, 140.0, [150, 150, 150]);
+                n += 1;
+            }
+            layers[n] = (self.fx.lock.vignette(), 180.0, [12, 10, 34]);
+            n += 1;
+        }
+        for &(strength, most, [r, g, b]) in &layers[..n] {
+            let draw = &mut self.hud.draw;
+            person_feel::for_each_band(screen, strength, most, |rect, alpha| {
+                draw.rect(rect, [r, g, b, alpha]);
+            });
+        }
+    }
+
+    /// Where blows came from: a red box on the screen's ellipse in that
+    /// direction, with a short pointer toward the middle, fading.
+    fn draw_markers(&mut self, screen: (i32, i32)) {
+        let [r, g, b, _] = theme::MADDER;
+        for (rel, strength) in self.fx.markers.iter() {
+            let alpha = (255.0 * strength).round() as u8;
+            let box_ = person_feel::marker_rect(screen, rel);
+            self.hud.draw.rect(box_, [20, 12, 6, alpha]);
+            self.hud.draw.rect(box_.inset(2), [r, g, b, alpha]);
+            // A pointer from the box toward the crosshair.
+            let (dx, dy) = (-rel.sin() * 16.0, rel.cos() * 16.0);
+            let tip = Rect::new(
+                box_.x + box_.w / 2 - 3 + dx.round() as i32,
+                box_.y + box_.h / 2 - 3 + dy.round() as i32,
+                6,
+                6,
+            );
+            self.hud.draw.rect(tip, [r, g, b, alpha]);
+        }
     }
 
     fn draw_status_text(&mut self, screen: (i32, i32), message: &str) {
@@ -1155,6 +1583,68 @@ fn show_wheel_knob() -> bool {
 mod tests {
     use super::*;
     use gc_ui::settings::Settings;
+
+    #[test]
+    fn a_view_reset_keeps_the_fallen_hero_for_its_panel_and_a_new_match_clears_it() {
+        let mut fx = PersonFx {
+            fall: Some(Fall::new()),
+            held: Some((0, 3)),
+            fallen: Some((0, 3)),
+            lock: Lock::Held,
+            ..PersonFx::default()
+        };
+        fx.markers.push(1.0);
+        fx.reset_view();
+        assert!(fx.fall.is_none() && fx.held.is_none() && fx.lock == Lock::Free);
+        assert!(fx.markers.is_empty());
+        assert_eq!(fx.fallen, Some((0, 3)), "its revive timer is still shown");
+        fx.reset_match();
+        assert_eq!(fx.fallen, None);
+    }
+
+    /// The new first-person pieces (docs/46, 4.4 and 4.5) fit a 720p window
+    /// at the standard scale and at the largest (150% with larger text).
+    #[test]
+    fn the_hold_lines_the_fall_line_and_the_markers_fit_at_720p() {
+        for (ui_scale, larger_text) in [(100, false), (150, true)] {
+            let scale = Settings {
+                ui_scale,
+                larger_text,
+                ..Settings::default()
+            }
+            .effective_ui_scale();
+            let screen = ((1280.0 / scale) as i32, (720.0 / scale) as i32);
+            let inside = |r: Rect, what: &str| {
+                assert!(
+                    r.x >= 0 && r.y >= 0 && r.right() <= screen.0 && r.bottom() <= screen.1,
+                    "{what}: {r:?} off a {screen:?} screen"
+                );
+            };
+            let lines = [Lock::Held, Lock::Cocooned, Lock::GuardBroken]
+                .iter()
+                .filter_map(|l| l.line())
+                .chain([FALLEN_LINE]);
+            for line in lines {
+                let text = person_hud::status_text(line, screen.0);
+                // Whole at the standard scale; cut to fit only at the largest.
+                if ui_scale == 100 {
+                    assert_eq!(text, line);
+                }
+                inside(person_hud::status_rect(screen, &text), line);
+            }
+            for i in 0..16 {
+                let rel = i as f32 / 16.0 * std::f32::consts::TAU;
+                let r = person_feel::marker_rect(screen, rel);
+                inside(r, "marker");
+                // Never under the hero panel in the bottom-left corner.
+                let panel = Rect::new(0, screen.1 - 126, person_hud::PANEL_W + 8, 126);
+                assert!(r.intersect(panel).is_none(), "marker {i} on the panel");
+            }
+            for (r, _) in person_feel::edge_bands(screen, 1.0, 200.0) {
+                inside(r, "edge band");
+            }
+        }
+    }
 
     #[test]
     fn the_hint_fits_at_the_largest_ui_scale_in_a_1280_window() {

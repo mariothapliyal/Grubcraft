@@ -154,6 +154,13 @@ pub struct Settings {
     pub look_invert_y: bool,
     /// First person's vertical field of view, degrees.
     pub eye_fov: u16,
+    /// Guard (the right button) toggles on a press instead of being held,
+    /// in first person (docs/46, section 3). A file-only setting: the
+    /// settings screen has no room for a row.
+    pub guard_toggle: bool,
+    /// Sprint (Shift) toggles on a press instead of being held, in first
+    /// person. A file-only setting.
+    pub sprint_toggle: bool,
     /// The address (or join code) of the game this player last joined, for
     /// the Play screen's Rejoin button after a crash or restart; empty for
     /// none. The password is never saved.
@@ -189,6 +196,8 @@ impl Default for Settings {
             look_speed: 100,
             look_invert_y: false,
             eye_fov: 75,
+            guard_toggle: false,
+            sprint_toggle: false,
             last_game: String::new(),
         }
     }
@@ -392,6 +401,30 @@ mod tests {
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn first_person_toggles_default_to_hold_and_round_trip() {
+        let d = Settings::default();
+        assert!(!d.guard_toggle && !d.sprint_toggle, "hold is the default");
+        let path = temp("rt_toggles").join("settings.ron");
+        let s = Settings {
+            guard_toggle: true,
+            sprint_toggle: true,
+            reduced_shake: true,
+            ..Default::default()
+        };
+        s.save(&path).unwrap();
+        let back = Settings::load(&path);
+        assert!(back.guard_toggle && back.sprint_toggle && back.reduced_shake);
+        assert_eq!(back, s);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        // A file from before them loads with both off.
+        let old = temp("old_toggles");
+        std::fs::write(&old, "(take_command: true)").unwrap();
+        let o = Settings::load(&old);
+        assert!(o.take_command && !o.guard_toggle && !o.sprint_toggle);
+        let _ = std::fs::remove_file(&old);
     }
 
     #[test]

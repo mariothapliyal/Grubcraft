@@ -387,9 +387,27 @@ enum ViewKind {
     InPerson(InPerson),
 }
 
+/// How the first-person view is carried, apart from where the mouse says it
+/// looks: the feel layer's bob, sway, kick and sprint widening, and the fall
+/// of a dead hero's eye (`person_feel`). Presentation only: it moves what is
+/// drawn, never the heading the hero's blows and steers are aimed along.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ViewTrim {
+    /// Radians turned round the map (positive towards +y).
+    pub yaw: f32,
+    /// Radians up.
+    pub pitch: f32,
+    /// Tiles the eye is raised (negative: lowered).
+    pub lift: f32,
+    /// Radians added to the vertical field of view.
+    pub fov: f32,
+}
+
 /// A first-person view: the mouse owns where it looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct InPerson {
+    /// The feel layer's carry of the view.
+    trim: ViewTrim,
     /// Looking up (positive) or down, radians.
     pitch: f32,
     /// Height of the eye above the ground, in tiles.
@@ -447,6 +465,7 @@ impl FollowCamera {
         let mut cam = FollowCamera::new(target, ground_at);
         cam.back = 0.0;
         cam.view = ViewKind::InPerson(InPerson {
+            trim: ViewTrim::default(),
             pitch: 0.0,
             height,
             fov_y: fov_deg.clamp(EYE_FOV_RANGE.0, EYE_FOV_RANGE.1).to_radians(),
@@ -474,6 +493,29 @@ impl FollowCamera {
     /// Whether the hero is being seen from behind rather than from its eye.
     pub fn is_third_person(&self) -> bool {
         matches!(self.view, ViewKind::InPerson(p) if p.orbit > ORBIT_THIRD)
+    }
+
+    /// Carry the view by `trim` from now on (replacing the last). Does
+    /// nothing behind a block.
+    pub fn set_trim(&mut self, trim: ViewTrim) {
+        if let ViewKind::InPerson(p) = &mut self.view {
+            p.trim = trim;
+        }
+    }
+
+    /// The eye's height above the ground in first person, in tiles.
+    pub fn eye_height(&self) -> f32 {
+        match self.view {
+            ViewKind::InPerson(p) => p.height,
+            ViewKind::Behind => RIDE_EYE_HEIGHT,
+        }
+    }
+
+    fn trim(&self) -> ViewTrim {
+        match self.view {
+            ViewKind::InPerson(p) => p.trim,
+            ViewKind::Behind => ViewTrim::default(),
+        }
     }
 
     /// Turn the view by the mouse: `yaw` radians round the map (positive
@@ -552,8 +594,15 @@ impl FollowCamera {
             ViewKind::Behind => RIDE_EYE_HEIGHT,
             ViewKind::InPerson(p) => p.height,
         };
-        let y = self.ground + height - self.orbit_out() * self.pitch().sin();
-        Vec3::new(xz.x, y.max(self.floor), xz.y)
+        let trim = self.trim();
+        let y = self.ground + height + trim.lift - self.orbit_out() * self.pitch().sin();
+        // A fallen eye may go below the usual clearance, down to the grass.
+        let floor = if trim.lift < 0.0 {
+            self.floor - RIDE_MIN_CLEARANCE + 0.2
+        } else {
+            self.floor
+        };
+        Vec3::new(xz.x, y.max(floor), xz.y)
     }
 
     /// How high the ground is under the eye (smoothed), for working out
@@ -571,7 +620,7 @@ impl FollowCamera {
     fn fov_y(&self) -> f32 {
         match self.view {
             ViewKind::Behind => RIDE_FOV_Y,
-            ViewKind::InPerson(p) => p.fov_y,
+            ViewKind::InPerson(p) => (p.fov_y + p.trim.fov).clamp(0.2, 2.6),
         }
     }
 
@@ -594,8 +643,9 @@ impl FollowCamera {
 
     /// The direction the camera looks.
     pub fn forward(&self) -> Vec3 {
-        let f = self.forward_xz();
-        let pitch = self.pitch();
+        let trim = self.trim();
+        let f = Vec2::from_angle(self.heading + trim.yaw);
+        let pitch = (self.pitch() + trim.pitch).clamp(-1.55, 1.55);
         Vec3::new(f.x * pitch.cos(), pitch.sin(), f.y * pitch.cos())
     }
 

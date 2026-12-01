@@ -6,7 +6,7 @@ use gc_sim::abilities::{Aim, CastTarget};
 use gc_sim::{Command, RegimentHandle};
 
 use crate::hud::Armed;
-use crate::{Running, buildings, fx_vec, viewer};
+use crate::{Running, buildings, from_fx_vec, fx_vec, person_cast, steer_predict, viewer};
 
 impl Running {
     /// The one selected regiment, when it is a hero of your side with a kit
@@ -93,9 +93,61 @@ impl Running {
             // Cast at once when pressed, never aimed.
             Aim::Hero => None,
         };
+        // A hero steered by hand never walks to cast: the crosshair's point
+        // is brought to the edge of reach, and a foe beyond it is told.
+        let target = match (target, self.reach_of(h)) {
+            (Some(target), Some((hero, true))) => {
+                match self.in_reach(hero, target, a.range, a.name) {
+                    Ok(t) => Some(t),
+                    Err(say) => {
+                        self.hud.armed = None;
+                        self.say(say);
+                        return;
+                    }
+                }
+            }
+            (target, _) => target,
+        };
         if let Some(target) = target {
             self.hud.armed = None;
+            if self.embodied() == Some(h) && steer_predict::is_blink(a.name) {
+                self.person_blink();
+            }
             self.send_cast(h, slot, target);
+        }
+    }
+
+    /// Where hero `h` stands, and whether it is steered by hand now (a live
+    /// steering record: the sim then refuses a cast out of reach).
+    fn reach_of(&self, h: RegimentHandle) -> Option<(glam::Vec2, bool)> {
+        self.embodied().filter(|e| *e == h)?;
+        let at = from_fx_vec(self.world.regiments.position(h)?);
+        let live = (self.world.steering_of(h)).is_some_and(|rec| rec.live(self.world.tick_count()));
+        Some((at, live))
+    }
+
+    /// `target` as it can be sent from a hero at `hero` with `range`: a
+    /// point clamped to reach, a regiment out of reach refused with words.
+    fn in_reach(
+        &self,
+        hero: glam::Vec2,
+        target: CastTarget,
+        range: u8,
+        name: &str,
+    ) -> Result<CastTarget, String> {
+        match target {
+            CastTarget::Point(p) => {
+                let at = person_cast::point_in_reach(hero, from_fx_vec(p), range);
+                Ok(CastTarget::Point(fx_vec(at)))
+            }
+            CastTarget::Regiment(t) => {
+                let there = self.world.regiments.position(t).map(from_fx_vec);
+                match there.and_then(|p| person_cast::out_by(hero, p, range)) {
+                    Some(by) => Err(person_cast::too_far_text(name, by)),
+                    None => Ok(target),
+                }
+            }
+            CastTarget::Hero => Ok(target),
         }
     }
 

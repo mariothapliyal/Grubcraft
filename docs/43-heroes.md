@@ -26,7 +26,7 @@ Since H2, the heroes whose strength is in their abilities (the Maestro, the Magn
 
 Heroes are the smallest bodies on the field, so passages are never the problem; how they fight and travel with an army is.
 
-- **Through gates, bridges, fords and walls:** a hero's footprint is 1.0 by 1.0 tiles (the Ronin, the Undertaker) to 1.4 by 2.0 (the mounted Daimyo), under every passage's width check (the clearance check covers it with the rest of the roster). Heroes don't man walls, so a hero goes through the gate.
+- **Through gates, bridges, fords and walls:** a hero's footprint is 1.0 by 1.0 tiles (the Ronin, the Undertaker) to 1.4 by 2.0 (the mounted Daimyo); the Devourer at 1.75 by 2.5 is the largest, under every passage's width check (the clearance check covers it with the rest of the roster). Heroes don't man walls, so a hero goes through the gate.
 - **On the march:** in a group order a hero is a member of the brigade like any regiment; as a block one model wide it packs into any row and never forms a column. Heroes walk at 3.25 to 5.5 (the Daimyo rides), against 2.25 to 7.0 for regiments, so most outrun the line they lead; the computer players move them in the army's brigade, not on their own.
 - **In combat** (retuned 2026-11-22 for Mario: "strong shock impact, strategic assets, but not invincible; three regiments should kill one in about 30 s; it should be able to fight its way out"):
   - **Toughness:** hit points about 8% lower, melee defence 5 lower and growth a level about 10% lower than the first rosters.
@@ -79,3 +79,4 @@ The Usurer swings the Concord's battles by about 40 points; the Daimyo moves the
 
 The Concord no longer runs away with it; the Clans now trail the Brood, whose cheaper Queen comes at level 9. The golden replay `field-heroes-1v1` was recorded before the prices (it keeps its level-5 Usurer); its test records the match afresh, with the Usurer at level 1.
 
+**Taking command (docs/46).** A selected hero can be played from its own eye (F6, Settings > Take command): WASD, a sprint with stamina, blows, a guard, a sidestep, the abilities at the crosshair, and the army wheel. A fallen hero ends first person (the view sinks, then lifts to the map) and is revived at its building as before; press F6 again once it stands. The Guide's hero cards say how, and say plainly that a joiner on a slow link has a late hero.

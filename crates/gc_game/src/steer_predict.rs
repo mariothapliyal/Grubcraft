@@ -32,6 +32,13 @@ pub const SNAP_TILES: f32 = 2.0;
 /// An authoritative position that moves further than this between two
 /// frames is a teleport: the eye goes with it.
 pub const TELEPORT_TILES: f32 = 3.0;
+/// After the hero casts a blink (the Ronin's Iaijutsu Dash, the Devourer's
+/// Burrow Charge), for this long (seconds: the cast's trip to the sim and
+/// the turn that plays it) a jump of more than [`BLINK_TILES`] is the blink,
+/// however short the aimed line was. A dash aimed two tiles ahead is under
+/// [`TELEPORT_TILES`] and would otherwise be eased as if it were a walk.
+pub const BLINK_WINDOW: f32 = 2.0;
+pub const BLINK_TILES: f32 = 0.8;
 /// With nothing in flight the eye follows the drawn hero and loses any
 /// leftover offset at this rate.
 const SETTLE_RATE: f32 = 12.0;
@@ -78,6 +85,10 @@ pub struct Frame<'a> {
     pub contact: bool,
     /// The guard is up (50% pace).
     pub guard: bool,
+    /// The sim refuses the legs (held fast, stunned, cocooned, guard
+    /// broken): the eye stays where the sim has the hero, whatever the keys
+    /// ask and whatever steers are still in flight.
+    pub locked: bool,
     /// What the keys ask for right now: heading and facing in radians and
     /// the gait. `None` for a hero not being walked by hand.
     pub live: Option<(f32, f32, Gait)>,
@@ -104,6 +115,13 @@ pub struct Predictor {
     /// correction leaves smoothly.
     offset: Vec2,
     last_auth: Option<Vec2>,
+    /// A blink is expected until this time (see [`BLINK_WINDOW`]).
+    blink_until: f32,
+}
+
+/// Whether ability `name` moves its hero in one jump (the sim's `blink`).
+pub fn is_blink(name: &str) -> bool {
+    matches!(name, "Iaijutsu Dash" | "Burrow Charge")
 }
 
 /// `a` is at or before `b` in a sequence that wraps at 256.
@@ -114,6 +132,12 @@ fn at_or_before(a: u8, b: u8) -> bool {
 impl Predictor {
     pub fn new() -> Predictor {
         Predictor::default()
+    }
+
+    /// The hero has just cast a blink at `now`: the next jump of the drawn
+    /// hero is taken whole.
+    pub fn blink(&mut self, now: f32) {
+        self.blink_until = now + BLINK_WINDOW;
     }
 
     /// Forget everything (first person was left, or the hero changed).
@@ -289,9 +313,11 @@ impl Predictor {
     pub fn frame(&mut self, f: &Frame) -> Vec2 {
         self.prune(f.now);
         let ease = |rate: f32| 1.0 - (-f.dt.max(0.0) * rate).exp();
-        let teleported = self
-            .last_auth
-            .is_some_and(|last| last.distance(f.auth) > TELEPORT_TILES);
+        let jump = self.last_auth.map_or(0.0, |last| last.distance(f.auth));
+        let teleported = jump > TELEPORT_TILES || (f.now < self.blink_until && jump > BLINK_TILES);
+        if teleported {
+            self.blink_until = f32::MIN;
+        }
         self.last_auth = Some(f.auth);
         let walking = f
             .live
@@ -299,7 +325,7 @@ impl Predictor {
         let shown = if teleported {
             self.offset = Vec2::ZERO;
             f.auth
-        } else if self.unacked.is_empty() && !walking {
+        } else if f.locked || (self.unacked.is_empty() && !walking) {
             // Nothing in flight: the eye is the drawn hero, and what was
             // left of an earlier correction fades.
             self.offset *= (-f.dt.max(0.0) * SETTLE_RATE).exp();
@@ -352,6 +378,7 @@ mod tests {
             pace: 3.0,
             contact: false,
             guard: false,
+            locked: false,
             live,
             walkable,
         }
@@ -477,6 +504,22 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_hero_is_not_walked_whatever_the_keys_and_steers_say() {
+        let mut p = Predictor::new();
+        let live = Some((0.0, 0.0, Gait::Walk));
+        p.sent(0.0, 1, 0.0, 0.0, Gait::Walk, true);
+        p.sent(0.1, 2, 0.0, 0.0, Gait::Dodge, true);
+        let mut t = 0.0;
+        for _ in 0..30 {
+            t += 1.0 / 60.0;
+            let mut f = frame(1.0 / 60.0, t, Vec2::new(2.0, 1.0), live, &open);
+            f.locked = true;
+            // The sim keeps the hero where it is: so does the eye.
+            assert_eq!(p.frame(&f), Vec2::new(2.0, 1.0), "t {t}");
+        }
+    }
+
+    #[test]
     fn walking_leads_the_authoritative_hero_by_what_is_in_flight() {
         let mut p = Predictor::new();
         let live = Some((0.0, 0.0, Gait::Walk));
@@ -572,6 +615,62 @@ mod tests {
         let away = Vec2::new(12.0, 0.0);
         let eye = p.frame(&frame(0.016, 0.032, away, live, &open));
         assert_eq!(eye, away);
+    }
+
+    #[test]
+    fn a_short_dash_is_eased_unless_it_was_cast_and_then_it_snaps() {
+        // A dash aimed 2.5 tiles ahead jumps under TELEPORT_TILES.
+        let hop = |blink: bool, dist: f32| {
+            let mut p = Predictor::new();
+            p.frame(&frame(0.016, 1.0, Vec2::ZERO, None, &open));
+            // Walking, with a steer in flight, so the eye is predicted.
+            let live = Some((0.0, 0.0, Gait::Walk));
+            p.sent(1.0, 1, 0.0, 0.0, Gait::Walk, true);
+            if blink {
+                p.blink(1.0);
+            }
+            let at = Vec2::new(dist, 0.0);
+            let eye = p.frame(&frame(0.016, 1.016, at, live, &open));
+            (eye.x - at.x).abs()
+        };
+        // Cast: the eye is at the drawn hero (give or take the steer in
+        // flight), whatever the length of the line.
+        for d in [1.0, 2.5, 8.0] {
+            assert!(hop(true, d) < 0.2, "blink {d}");
+        }
+        // Not cast, a 1-tile jump is eased: the eye is still behind it.
+        assert!(hop(false, 1.0) > 0.3);
+        // The Dash's whole range snaps either way.
+        assert!(hop(false, 10.0) < 0.2);
+    }
+
+    #[test]
+    fn a_blink_is_taken_once_and_lapses() {
+        let mut p = Predictor::new();
+        p.frame(&frame(0.016, 0.0, Vec2::ZERO, None, &open));
+        p.blink(0.0);
+        let a = Vec2::new(1.5, 0.0);
+        assert_eq!(p.frame(&frame(0.016, 0.5, a, None, &open)), a);
+        // The window is spent by the first jump: a second small one is not
+        // taken whole (here with nothing in flight the eye is auth plus a
+        // fading offset, so it still lands on the drawn hero, never beyond).
+        let b = Vec2::new(3.0, 0.0);
+        let eye = p.frame(&frame(0.016, 0.6, b, None, &open));
+        assert!((eye - b).length() < 0.01);
+        // A blink never cast within the window does not linger.
+        let mut q = Predictor::new();
+        q.frame(&frame(0.016, 0.0, Vec2::ZERO, None, &open));
+        q.blink(0.0);
+        let far = Vec2::new(1.0, 0.0);
+        let eye = q.frame(&frame(0.016, BLINK_WINDOW + 1.0, far, None, &open));
+        assert!((eye - far).length() < 0.01);
+    }
+
+    #[test]
+    fn only_the_two_jumping_abilities_blink() {
+        assert!(is_blink("Iaijutsu Dash"));
+        assert!(is_blink("Burrow Charge"));
+        assert!(!is_blink("Kitsune Storm"));
     }
 
     #[test]

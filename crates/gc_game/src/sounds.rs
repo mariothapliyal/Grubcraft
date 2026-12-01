@@ -1337,6 +1337,27 @@ impl Sounds {
         }
     }
 
+    /// A sound of the hero held in first person: centred, at the eye. The
+    /// banks have no footstep, dodge or guard samples, so these borrow:
+    /// footfalls are the heavy thump pitched down and quiet (louder and a
+    /// little faster at a sprint), a clink is the parry's ring of steel, a
+    /// confirmed blow the clang of armour (brighter), a sidestep the arrow
+    /// release slowed to a whoosh.
+    pub fn person(&self, sound: crate::person_feel::PersonSound) {
+        use crate::person_feel::PersonSound as P;
+        if self.hushed {
+            return;
+        }
+        let (id, gain, speed, priority) = match sound {
+            P::Footfall { sprint: false } => (SoundId::HitHeavy, 0.09, 0.55, PRI_ARROWS),
+            P::Footfall { sprint: true } => (SoundId::HitHeavy, 0.15, 0.68, PRI_ARROWS),
+            P::GuardClink => (SoundId::HitParry, 0.75, 0.95, PRI_CRY),
+            P::HitConfirm => (SoundId::HitArmour, 0.4, 1.15, PRI_CRY),
+            P::Dodge => (SoundId::ArrowRelease, 0.3, 0.6, PRI_BLOWS),
+        };
+        self.audio.play_muffled(id, gain, 0.0, priority, 0.0, speed);
+    }
+
     /// Thunder, heard everywhere: `loud` (0 to 1) is how near the stroke
     /// was; the further ones come duller (the muffling distance gives).
     /// `volume` is the tuning panel's multiplier: 1 plays the nearest
