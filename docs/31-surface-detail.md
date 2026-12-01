@@ -405,3 +405,9 @@ Battery and Balanced: nothing. High: the ecology palette, the contact field, the
 ### Not done in this stage
 
 Snow glitter and the lee drifts (the plan's cut line); the RGB9E5 repack of the kept ground (not needed: see above); wall segments as capsules in the field; a tree's felling animation keeps the field's shade only until the tile is marked (the shade goes at once, the tree takes a moment to fall).
+
+### Measured (lavapipe, 1280x760, 20 frames a run, three runs a cell)
+
+Whole-pass GPU time, the strategy view over the river-storm field replay at noon: Balanced main 748 ms, this branch 767 ms (773, 748, 779: inside main's own spread of 672 to 815, and the pass is the same shaders and no contact pass); High main 722, this branch 782 (**+8%**); Ultra main 959, this branch 1,006 (**+5%**). First person (one run a cell): Balanced 893 to 987, High 863 to 905, Ultra 4,175 to 4,321 (Ultra's bark dominates). A single lavapipe run moves by 10% on its own, so these say "a few percent", no more. The cost is the ground's and the models' extra taps (ecology, field) and the wind and mirror maths; the contact pass itself runs only on a change. Not measured on a real GPU.
+
+Battery and Balanced stills of eight views are within main-against-main noise of main's (`screenshots/graphics-stage2/pixel-diff-results.txt`), and the rain puddle stills are pixel for pixel identical.
