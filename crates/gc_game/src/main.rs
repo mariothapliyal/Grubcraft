@@ -6274,20 +6274,15 @@ impl Running {
         self.renderer.set_wind([wind.x, wind.y]);
         // What the weather puts in the air, for the High and Ultra looks
         // (mist banks on the water, the rain and snow veils).
-        let (weather, amount) = self.atmosphere.weather();
+        let (rain, snow) = self.atmosphere.precipitation();
         self.renderer.set_air(gc_render::Air {
             mist: self.atmosphere.mist(),
-            rain: if weather == gc_render::Weather::Rain {
-                amount
-            } else {
-                0.0
-            },
-            snow: if weather == gc_render::Weather::Snow {
-                amount
-            } else {
-                0.0
-            },
-            dust: 0.0,
+            rain,
+            snow,
+            dust: self.atmosphere.dust(),
+            // How far the view is from what it looks at, in tiles: the rain
+            // the particles draw thins out with it, the veils take over.
+            zoom: view_distance,
         });
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).

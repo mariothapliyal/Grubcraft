@@ -39,7 +39,8 @@ pub struct Quality {
 
 /// What the weather puts in the air, each 0 to 1: the game sets it from its
 /// atmosphere ([`crate::Renderer::set_air`]). The High and Ultra looks read
-/// it (fog banks on the water, the rain and snow veils, the waste's dust).
+/// it (fog banks on the water, the rain and snow veils, the waste's dust);
+/// all but `zoom` run from 0 to 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Air {
     /// The mist on the water: thick at dawn and dusk and after rain.
@@ -49,6 +50,9 @@ pub struct Air {
     pub snow: f32,
     /// The dust the waste's wind carries.
     pub dust: f32,
+    /// How far the camera is from what it looks at, in tiles (the strategy
+    /// view's zoom; a ride's is a few paces).
+    pub zoom: f32,
 }
 
 impl Air {
@@ -65,6 +69,11 @@ impl Air {
             rain: c(self.rain),
             snow: c(self.snow),
             dust: c(self.dust),
+            zoom: if self.zoom.is_finite() {
+                self.zoom.clamp(0.0, 400.0)
+            } else {
+                0.0
+            },
         }
     }
 }

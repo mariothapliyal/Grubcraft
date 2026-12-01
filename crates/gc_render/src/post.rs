@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 use crate::grade_lut::{self, GradeKey};
 use crate::look::{Look, rgba};
-use crate::quality::{Quality, Tier};
+use crate::quality::{Air, Quality, Tier};
 
 /// How strongly the glow adds to the frame.
 const BLOOM_STRENGTH: f64 = 0.55;
@@ -97,6 +97,14 @@ struct Grade {
     /// strongly it adds (a multiplier on the glow's own strength), w how warm
     /// the coarse levels are (the halation).
     bloom: [f32; 4],
+    /// The weather's veils (High and Ultra). x: rain, y: snow, z: the
+    /// waste's dust (each 0 to 1), w: how many layers of rain and snow to
+    /// draw (0 for none).
+    air: [f32; 4],
+    /// x: how far the rain leans across the screen (a shear of its streaks),
+    /// y: how strong the veils are at this zoom, z: 1 where Ultra's
+    /// extras (the lens ghosts) are on, w spare.
+    view: [f32; 4],
 }
 
 /// Images sized to the frame, remade when the window resizes.
@@ -280,6 +288,8 @@ impl PostGpu {
         filmic: bool,
         world_height: u32,
         peak_white: f32,
+        air: &Air,
+        screen_right_wind: f32,
     ) {
         // Clarity keeps the plain curve and the plain glow, whatever the tier.
         let tier = if quality.clarity {
@@ -309,6 +319,9 @@ impl PostGpu {
             }
         }
         let ultra = tier == Tier::Ultra;
+        // Ultra's extras go while the governor holds the sky's off.
+        let extras = ultra && quality.shed_lane() < 4.5;
+        let veils = tier != Tier::Standard;
         let grade = Grade {
             tone: [look.exposure, look.contrast, look.saturation, look.vignette],
             shadow_tint: rgba(look.shadow_tint, 0.0),
@@ -352,6 +365,25 @@ impl PostGpu {
                     if ultra { 0.55 } else { 0.35 },
                 ]
             },
+            air: [
+                if veils { air.rain } else { 0.0 },
+                if veils { air.snow } else { 0.0 },
+                if veils { air.dust } else { 0.0 },
+                // Three layers on High, five (two nearer ones) on Ultra.
+                match (veils, extras) {
+                    (false, _) => 0.0,
+                    (true, false) => 3.0,
+                    (true, true) => 5.0,
+                },
+            ],
+            view: [
+                screen_right_wind,
+                // The rain the particles draw thins out toward the strategy
+                // view's far zooms, where these take over.
+                0.55 + 0.45 * ((air.zoom - 40.0) / 90.0).clamp(0.0, 1.0),
+                f32::from(u8::from(extras)),
+                0.0,
+            ],
         };
         queue.write_buffer(&self.grade, 0, bytemuck::bytes_of(&grade));
     }
@@ -523,9 +555,9 @@ impl PostGpu {
 mod tests {
     use super::*;
 
-    /// The shader's `Grade` is eight vec4s; the buffer must match it.
+    /// The shader's `Grade` is ten vec4s; the buffer must match it.
     #[test]
     fn the_grade_uniform_matches_the_shaders() {
-        assert_eq!(size_of::<Grade>(), 128);
+        assert_eq!(size_of::<Grade>(), 160);
     }
 }

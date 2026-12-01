@@ -2624,6 +2624,14 @@ impl Renderer {
             self.options.filmic && self.filmic_tuned,
             self.world_size().1,
             self.peak_white,
+            &self.air,
+            // How the wind runs across the screen: its part along the camera's
+            // right (the view's first row, on the ground plane).
+            {
+                let right = glam::Vec2::new(frame.view_proj.x_axis.x, frame.view_proj.z_axis.x)
+                    .normalize_or_zero();
+                right.dot(glam::Vec2::from(self.wind)) * 0.12
+            },
         );
         // With nothing to draw the frame is a bare clear: no uploads and no
         // depth buffer, to measure the floor cost of presenting.

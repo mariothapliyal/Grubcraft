@@ -388,9 +388,9 @@ fn air_amount(world: vec3<f32>, dist: f32) -> f32 {
 // the way `air_amount` does it, from the eye's height and the point's. It
 // never takes more than `BANK_MOST` of a colour, so what stands in a bank is
 // still seen. It reads no texture (the particle's vertex shader calls it too).
-const BANK_DEPTH: f32 = 1.8;
-const BANK_DENSITY: f32 = 0.5;
-const BANK_MOST: f32 = 0.6;
+const BANK_DEPTH: f32 = 1.4;
+const BANK_DENSITY: f32 = 0.2;
+const BANK_MOST: f32 = 0.42;
 fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     let mist = g.fx.z;
     if mist <= 0.01 {
@@ -408,7 +408,7 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     let drift = g.wind.xy * (g.misc.y * 0.6);
     let p = world.xz * 0.045 - drift;
     let n = vnoise(p) * 0.65 + vnoise(p * 2.3 + vec2<f32>(7.0, 3.0) - drift * 0.5) * 0.35;
-    let clump = smoothstep(0.28, 0.72, n);
+    let clump = smoothstep(0.4, 0.8, n);
     let tau = BANK_DENSITY * mist * clump * dist * along;
     return min(1.0 - exp(-tau), BANK_MOST);
 }

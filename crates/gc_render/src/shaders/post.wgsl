@@ -39,6 +39,12 @@ struct Grade {
     // High and Ultra's glow. x: threshold, y: knee, z: a multiplier on the
     // glow's strength, w: how warm the coarse levels are (the halation)
     bloom: vec4<f32>,
+    // The weather's veils (High and Ultra). x: rain, y: snow, z: the waste's
+    // dust, w: how many layers of rain and snow (0 for none)
+    air: vec4<f32>,
+    // x: the lean of the rain across the screen, y: how strong the veils are
+    // at this zoom, z: 1 where Ultra's extras are on
+    view: vec4<f32>,
 };
 @group(0) @binding(3) var<uniform> grade: Grade;
 
@@ -228,6 +234,111 @@ fn grade_table(u: vec3<f32>) -> vec3<f32> {
     return mix(a, b, z - s0);
 }
 
+// ---- the weather in front of the lens (High and Ultra). The particles draw
+// rain and snow in the world, where the camera is near them; from the
+// strategy view's far zooms (past about 110 tiles) they are specks, so these
+// layers of streaks and flakes, drawn on the screen over the finished glow,
+// carry the weather at every zoom. Layers are at different scales and speeds,
+// so the near ones move across the far ones (a parallax), and a gust mask
+// rolling with the wind thickens and thins them in sheets. Cells of a grid,
+// each holding at most one streak or flake; nothing is read from a texture.
+
+fn vnoise2(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash12(i), hash12(i + vec2<f32>(1.0, 0.0)), u.x),
+        mix(hash12(i + vec2<f32>(0.0, 1.0)), hash12(i + vec2<f32>(1.0, 1.0)), u.x),
+        u.y,
+    );
+}
+
+// How much of a pixel the rain of one layer covers: a streak per occupied
+// cell, leaning with the wind and falling at the layer's speed.
+fn rain_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f32) -> f32 {
+    let scale = 46.0 * pow(0.68, i);
+    var p = vec2<f32>(uv.x * aspect, uv.y) * scale;
+    p.x += p.y * lean;
+    p.y -= t * (1.3 + 0.55 * i) * scale;
+    let cell = floor(p);
+    let f = fract(p);
+    let h = hash12(cell + vec2<f32>(i * 17.0, 3.0));
+    if h > density {
+        return 0.0;
+    }
+    let width = 0.05 + 0.025 * i;
+    let x = width + (1.0 - 2.0 * width) * hash12(cell * 1.7 + vec2<f32>(5.0, i));
+    let across = 1.0 - smoothstep(0.0, width, abs(f.x - x));
+    let along = smoothstep(0.0, 0.18, f.y) * (1.0 - smoothstep(0.55, 0.95, f.y));
+    return across * along * (0.55 + 0.45 * hash12(cell + vec2<f32>(11.0, 29.0)));
+}
+
+// Soft flakes: a disc in each occupied cell, wobbling as it falls.
+fn snow_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f32) -> f32 {
+    let scale = 30.0 * pow(0.66, i);
+    var p = vec2<f32>(uv.x * aspect, uv.y) * scale;
+    p.x += p.y * lean * 0.5;
+    p.y -= t * (0.16 + 0.07 * i) * scale;
+    p.x += sin(t * 0.8 + p.y * 0.6 + i * 2.1) * 0.35;
+    let cell = floor(p);
+    let f = fract(p);
+    let h = hash12(cell + vec2<f32>(i * 13.0, 9.0));
+    if h > density {
+        return 0.0;
+    }
+    let centre = vec2<f32>(0.5) + (vec2<f32>(hash12(cell + vec2<f32>(3.0, 1.0)), hash12(cell + vec2<f32>(8.0, 6.0))) - 0.5) * 0.5;
+    let radius = 0.1 + 0.07 * i + 0.08 * hash12(cell + vec2<f32>(21.0, 4.0));
+    return 1.0 - smoothstep(radius * 0.25, radius, length(f - centre));
+}
+
+fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
+    let t = grade.film.y;
+    let lean = grade.view.x;
+    let strength = grade.view.y;
+    let layers = i32(grade.air.w);
+    let luma = dot(c, LUMA);
+    var out = c;
+    // A gust mask, rolling with the wind: the weather comes in sheets.
+    let gust = 0.55 + 0.45 * smoothstep(0.3, 0.8, vnoise2(uv * vec2<f32>(2.2 * aspect, 1.1) - vec2<f32>(t * (0.05 + lean * 0.4), 0.0)));
+    if grade.air.x > 0.0 && layers > 0 {
+        let density = (0.04 + 0.30 * grade.air.x) * gust;
+        var rain = 0.0;
+        for (var i = 0; i < layers; i++) {
+            // Far layers are fine and many, near ones coarse and faint.
+            rain += rain_layer(uv, aspect, t, f32(i), density, lean) * (0.8 - 0.1 * f32(i));
+        }
+        // Rain shows against what is behind it: faint in the dark, brighter
+        // over light ground.
+        let tone = vec3<f32>(0.78, 0.86, 1.0) * (0.10 + 0.55 * luma);
+        out += tone * min(rain, 1.0) * (grade.air.x * 0.9 + 0.1) * strength;
+    }
+    if grade.air.y > 0.0 && layers > 0 {
+        let density = (0.05 + 0.35 * grade.air.y) * gust;
+        var snow = 0.0;
+        for (var i = 0; i < layers; i++) {
+            snow += snow_layer(uv, aspect, t, f32(i), density, lean) * (0.9 - 0.12 * f32(i));
+        }
+        out += vec3<f32>(0.92, 0.95, 1.0) * (0.14 + 0.6 * luma) * min(snow, 1.0) * strength;
+    }
+    if grade.air.z > 0.0 {
+        // The waste's dust: a warm veil in drifting bands, and grit blown
+        // along the ground.
+        let drift = vec2<f32>(t * (0.07 + lean * 0.3) + 3.0, 0.0);
+        let band = vnoise2(uv * vec2<f32>(2.6 * aspect, 1.3) - drift) * 0.65 + vnoise2(uv * vec2<f32>(6.1 * aspect, 3.0) - drift * 2.0) * 0.35;
+        let veil = grade.air.z * smoothstep(0.3, 0.85, band) * (0.25 + 0.75 * uv.y);
+        let dust = vec3<f32>(0.95, 0.62, 0.34) * (0.08 + 0.5 * luma);
+        out = mix(out, dust, min(veil * 0.32 * strength, 0.4));
+        var grit = 0.0;
+        for (var i = 0; i < 2; i++) {
+            // The rain's cells turned on their side: streaks along the wind.
+            grit += rain_layer(vec2<f32>(uv.y, 1.0 - uv.x + 0.0), 1.0 / aspect, t, f32(i + 1), 0.16 * grade.air.z, -0.35) * 0.6;
+        }
+        out += dust * min(grit, 1.0) * grade.air.z * 0.7 * strength;
+    }
+    return out;
+}
+
 // Ghosts of the sun's glow, for the ride and first person on Ultra: the glow
 // mirrored through the middle of the picture a few times, each in its own tint
 // and fading toward the edge, as light bouncing between a lens's glass does.
@@ -331,9 +442,12 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     }
     if BLOOM_STRENGTH > 0.0 {
         c += textureSampleLevel(bloom, src_sampler, uv, 0.0).rgb * (BLOOM_STRENGTH * grade.bloom.z);
-        if grade.mode.x > 1.5 && grade.focus.y > 0.0 {
+        if grade.view.z > 0.5 && grade.focus.y > 0.0 {
             c += lens_ghosts(uv) * (BLOOM_STRENGTH * 0.16 * grade.focus.y);
         }
+    }
+    if grade.mode.x > 0.5 && (grade.air.x + grade.air.y + grade.air.z) > 0.0 {
+        c = precipitation(c, uv, vec2<f32>(textureDimensions(src)).x / vec2<f32>(textureDimensions(src)).y);
     }
     // Sun shafts: march from here toward the sun, gathering the bright sky
     // seen through gaps (what is in the way is dark and gathers nothing).

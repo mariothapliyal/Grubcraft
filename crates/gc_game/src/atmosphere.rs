@@ -522,6 +522,27 @@ impl Atmosphere {
         }
     }
 
+    /// How hard it rains and snows now, each 0 to 1 (a fall that is clearing
+    /// still counts for what is left of it), for the screen-space veils.
+    pub fn precipitation(&self) -> (f32, f32) {
+        let of = |kind: Weather| {
+            [self.leaving, (self.weather, self.fade)]
+                .into_iter()
+                .filter(|&(weather, _)| weather == kind)
+                .map(|(_, amount)| amount)
+                .fold(0.0, f32::max)
+                .clamp(0.0, 1.0)
+        };
+        (of(Weather::Rain), of(Weather::Snow))
+    }
+
+    /// How much of the air round the camera is the Waste's, 0 to 1: the
+    /// dust its wind lifts shows as a veil over the picture.
+    pub fn dust(&self) -> f32 {
+        self.shares
+            .map_or(0.0, |s| s[Land::Waste as usize].clamp(0.0, 1.0))
+    }
+
     /// How thick the mist on the water is, 0 to 1: it follows the clock (see
     /// `mist_at`) and the ground's wetness, and is none in fog (the whole
     /// air is thick already). A fair sky with no clock is the usual 17:00.
