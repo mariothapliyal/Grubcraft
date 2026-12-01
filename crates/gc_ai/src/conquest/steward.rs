@@ -288,7 +288,10 @@ impl Steward {
         self.sent
             .retain(|&(_, t)| s.now < t + reaction + SENT_TICKS);
         self.busy.retain(|&(_, _, t)| s.now <= t + reaction);
-        self.ledger.saving = (0, 0);
+        // What it saved for at its last think (a building, the next tier):
+        // the army it trains first while arming, before the build and the
+        // tier up that set it again, keeps it back too.
+        let saved = std::mem::take(&mut self.ledger.saving);
         self.ledger.tier = look.tier;
 
         self.arming = self.must_arm(s, &look);
@@ -311,7 +314,13 @@ impl Steward {
         }
         let soldiers_first = self.arming && !(due && s.now < since + OPENING_HOLD);
         if soldiers_first {
+            // A hero or hero building it saves for this think goes first.
+            let for_hero = self.ledger.saving;
+            if for_hero == (0, 0) {
+                self.ledger.saving = saved;
+            }
             self.train_army(s, clicks, &look);
+            self.ledger.saving = for_hero;
         }
         self.train_workers(s, clicks, &look);
         self.build(s, clicks, &look, rally, front);

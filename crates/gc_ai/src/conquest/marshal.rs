@@ -65,6 +65,12 @@ const FOCUS_BONUS: f32 = 0.3;
 /// the Heart, and none holding it, are a brawl there: an army setting out
 /// leaves them to it and goes for a base.
 const BRAWL_REACH: f32 = 20.0;
+/// An attacking army this many times the enemies' supply about a battle
+/// sends only some to it: those nearest, about [`SENT_SHARE`] times their
+/// supply and at least [`SENT_FEWEST`] regiments.
+const OVERWHELM: f32 = 4.0;
+const SENT_SHARE: f32 = 2.0;
+const SENT_FEWEST: usize = 3;
 /// An attack under way on a base turns back for the Heart only once an
 /// enemy has held it this long: in a game of four, someone holds it for a
 /// moment every few minutes, and armies that turned back each time never
@@ -77,6 +83,10 @@ const THREAT: f32 = 30.0;
 /// Enemies at an outlying building call the whole army home once they are
 /// this share of its soldiers.
 const THREAT_SHARE: f32 = 0.25;
+/// Enemies at home call it back once they are this share: a lone raider
+/// or scout by the hall called a winning army back from every attack, and
+/// games of four went undecided.
+const HOME_SHARE: f32 = 0.1;
 /// Regiments holding the Heart stand this far from its middle; the rest
 /// screen them further out.
 const HEART_RING: f32 = 3.5;
@@ -87,6 +97,17 @@ const HEART_HOLDERS: usize = 6;
 const RALLY_OUT: f32 = 16.0;
 /// Within this many tiles of its target the army goes for the buildings.
 const AT_TARGET: f32 = 20.0;
+/// An army on the march that comes no nearer its target than this in
+/// [`STUCK_TICKS`] (out of battle) can't get at it: close, it knocks down
+/// what is in the way; further off, or still no nearer after as long
+/// again, it leaves that building be for [`GIVE_UP_TICKS`]. Armies at
+/// a building across water from them marched to and fro for the rest of
+/// the match.
+const NEARER: f32 = 4.0;
+const STUCK_TICKS: u32 = 60 * TICKS_PER_SECOND;
+const GIVE_UP_TICKS: u32 = 5 * 60 * TICKS_PER_SECOND;
+/// Buildings this near one it gave up on are left be with it.
+const GIVEN_UP_REACH: f32 = 12.0;
 /// How far from a foot regiment an enemy holding a raised wall is climbed
 /// to on ladders, in tiles.
 const CLIMB_REACH: f32 = 14.0;
@@ -203,6 +224,11 @@ pub struct Marshal {
     /// It has set out on an attack or for the Heart: its opening's first
     /// wave is spent.
     attacked: bool,
+    /// The building it marches on, the nearest its army's middle has come
+    /// to it, and since when it has come no nearer.
+    approach: Option<(Vec2, f32, u32)>,
+    /// Buildings it could not get at, and until when it leaves them be.
+    given_up: Vec<(Vec2, u32)>,
     orders: Orders,
     wants: Vec<Want>,
     battle_wants: Vec<Want>,
@@ -244,6 +270,8 @@ impl Marshal {
             heart_beaten: 0,
             raid_until: 0,
             attacked: false,
+            approach: None,
+            given_up: Vec::new(),
             orders: Orders::new(party, reaction_ticks, orders_per_minute),
             wants: Vec::new(),
             battle_wants: Vec::new(),
@@ -434,12 +462,42 @@ impl Marshal {
         let at = b.at;
         let holders = &self.holders;
         let manning = &self.manning;
+        let free = |r: &Seen| {
+            s.kit.is_fighter(r.unit)
+                && !holders.contains(&r.handle)
+                && !manning.iter().any(|m| m.0 == r.handle)
+                && !lent.contains(&r.handle)
+        };
+        // At a base it attacks, a few enemies (fresh from its barracks, say)
+        // don't hold up a far bigger army: those nearest them, enough to
+        // beat them, fight, and the rest go on knocking the base down. Its
+        // whole army fighting every regiment as it came out left the base
+        // standing to the end of the match.
+        let mut ours: Vec<&Seen> = army
+            .iter()
+            .copied()
+            .filter(|r| free(r) && r.pos.distance(at) <= BATTLE_REACH)
+            .collect();
+        let theirs = s.kit.supply_of(foes.iter().copied());
+        let sent: Option<Vec<RegimentHandle>> = (matches!(self.goal, Goal::Attack(_))
+            && theirs > 0.0
+            && s.kit.supply_of(ours.iter().copied()) >= OVERWHELM * theirs)
+            .then(|| {
+                ours.sort_by(|a, b| a.pos.distance(at).total_cmp(&b.pos.distance(at)));
+                let mut supply = 0.0;
+                ours.iter()
+                    .enumerate()
+                    .take_while(|&(i, r)| {
+                        let more = i < SENT_FEWEST || supply < SENT_SHARE * theirs;
+                        supply += s.kit.supply_of([*r]);
+                        more
+                    })
+                    .map(|(_, r)| r.handle)
+                    .collect()
+            });
         view.subset(&mut b.view, |r| {
             let fights = if r.owner == party {
-                s.kit.is_fighter(r.unit)
-                    && !holders.contains(&r.handle)
-                    && !manning.iter().any(|m| m.0 == r.handle)
-                    && !lent.contains(&r.handle)
+                free(r) && sent.as_ref().is_none_or(|h| h.contains(&r.handle))
             } else {
                 !s.kit.all_workers.contains(&r.unit)
             };
@@ -470,6 +528,7 @@ impl Marshal {
     /// Choose the army's goal and march it there.
     fn decide(&mut self, c: &mut Ctx, s: &Sense, army: &[&Seen], home: Option<Vec2>) {
         let Some(rally) = self.rally else { return };
+        self.given_up.retain(|&(_, until)| s.now < until);
         // It sets out once its wave is gathered, or with what it has when
         // its supply is full and waiting gains nothing.
         let have = s.kit.supply_of(army.iter().copied());
@@ -506,7 +565,7 @@ impl Marshal {
         if enough
             && !holding
             && self.heart_stalemate(s.now, beaten_enough)
-            && let Some((t, note)) = raid_target(s, centroid(army))
+            && let Some((t, note)) = raid_target(self.open_buildings(s), s, centroid(army))
                 .map(|t| (t, "going to break a base"))
                 .or_else(|| {
                     self.target(s, centroid(army))
@@ -609,12 +668,15 @@ impl Marshal {
                     matches!(self.goal, Goal::Heart(_))
                         || heart_alarm(s, heart_holder(s))
                         || heart_now().enemy_holds && spymaster::enemies(s).len() < 2
+                        || near_limit(s)
                 }) {
                     if !matches!(self.goal, Goal::Heart(_)) {
-                        c.journal.note(
-                            s.now,
-                            "They hold the Heart: going to take it back".to_string(),
-                        );
+                        let note = if heart_now().enemy_holds {
+                            "They hold the Heart: going to take it back"
+                        } else {
+                            "Our army is near its fullest: going to hold the Heart"
+                        };
+                        c.journal.note(s.now, note.to_string());
                     }
                     self.contesting_since.get_or_insert(s.now);
                     self.goal = Goal::Heart(heart);
@@ -626,10 +688,22 @@ impl Marshal {
                     }
                 } else {
                     let mid = centroid_of(s.view, &self.out).unwrap_or(rally);
-                    let t = raiding
-                        .then(|| raid_target(s, mid))
-                        .flatten()
-                        .or_else(|| self.target(s, mid));
+                    // It keeps on at the building it marches on while that
+                    // stands: picked afresh each think, the target flipped
+                    // between enemies as its focus did, and the army went
+                    // to and fro between them.
+                    let standing = |at: Vec2| {
+                        self.open_buildings(s)
+                            .iter()
+                            .any(|b| b.at.distance(at) <= 1.0)
+                    };
+                    let t = match self.goal {
+                        Goal::Attack(at) if standing(at) => Some(at),
+                        _ => raiding
+                            .then(|| raid_target(self.open_buildings(s), s, mid))
+                            .flatten()
+                            .or_else(|| self.target(s, mid)),
+                    };
                     match t {
                         Some(t) => self.goal = Goal::Attack(t),
                         None => {
@@ -674,6 +748,7 @@ impl Marshal {
         }
         if !matches!(self.goal, Goal::Attack(_)) {
             self.climbing.clear();
+            self.approach = None;
         }
         if !matches!(self.goal, Goal::Attack(_) | Goal::Defend(_)) {
             self.off_walls.clear();
@@ -698,8 +773,31 @@ impl Marshal {
                 // There once its middle is, or its van: a big army crowds
                 // round a base in a corner and its middle may never get
                 // close.
-                let there = mid.distance(at) <= AT_TARGET
+                let mut there = mid.distance(at) <= AT_TARGET
                     || going.iter().any(|r| r.pos.distance(at) <= AT_TARGET / 2.0);
+                if there {
+                    // At the building now: a march back to it later starts
+                    // its count afresh.
+                    self.approach = None;
+                } else if !going.is_empty() {
+                    let d = mid.distance(at);
+                    let (best, since) = match self.approach {
+                        Some((a, best, since)) if a == at && d > best - NEARER => {
+                            // A fight on the way isn't being stuck.
+                            let since = if self.battle.is_some() { s.now } else { since };
+                            (best, since)
+                        }
+                        _ => (d, s.now),
+                    };
+                    self.approach = Some((at, best, since));
+                    let stuck = s.now >= since + STUCK_TICKS;
+                    there = stuck && d <= AT_TARGET * 2.0;
+                    if stuck && (!there || s.now >= since + 2 * STUCK_TICKS) {
+                        self.given_up.push((at, s.now + GIVE_UP_TICKS));
+                        self.approach = None;
+                        there = false;
+                    }
+                }
                 if !there {
                     // A plain march: as an attack-move, a wave turned on
                     // every defender it met short of the base and six-player
@@ -801,10 +899,21 @@ impl Marshal {
         }
     }
 
+    /// The enemy buildings it has seen standing, but those it gave up on
+    /// for now (see [`STUCK_TICKS`]).
+    fn open_buildings(&self, s: &Sense) -> Vec<Sighted> {
+        let mut all = enemy_buildings(s);
+        all.retain(|b| {
+            !(self.given_up.iter())
+                .any(|&(at, until)| s.now < until && at.distance(b.at) <= GIVEN_UP_REACH)
+        });
+        all
+    }
+
     /// Where to attack: the enemy building it knows of nearest `from`,
     /// else the nearest enemy start it hasn't looked at.
     fn target(&mut self, s: &Sense, from: Vec2) -> Option<Vec2> {
-        if let Some(at) = nearest(focused(s, enemy_buildings(s)), from) {
+        if let Some(at) = nearest(focused(s, self.open_buildings(s)), from) {
             return Some(at);
         }
         let home = s.view.regiments.iter().filter(|r| r.owner == s.party);
@@ -883,7 +992,7 @@ impl Marshal {
     /// distance.
     fn best_odds(&mut self, s: &Sense, army: &[&Seen], from: Vec2) -> Option<(Vec2, f32)> {
         let mut nearest: Vec<(u8, Vec2)> = Vec::new();
-        let seen = enemy_buildings(s);
+        let seen = self.open_buildings(s);
         // Only enemies whose army it has seen: odds against an army it
         // knows nothing of would be a guess.
         for b in &seen {
@@ -1226,12 +1335,21 @@ fn capped(s: &Sense) -> bool {
         .is_some_and(|b| b.supply_used + CAP_SLACK >= b.supply_cap.clamp(1, SUPPLY_LIMIT))
 }
 
+/// Whether its supply (workers too) is four fifths of the limit or more:
+/// its army is near as big as it gets, and out on an attack it goes to
+/// hold the Heart, which wins,
+/// rather than hunt about the map for bases. Full armies marching from one
+/// far start to another left games of four undecided.
+fn near_limit(s: &Sense) -> bool {
+    s.world
+        .bank(s.party)
+        .is_some_and(|b| b.supply_used >= SUPPLY_LIMIT * 4 / 5)
+}
+
 /// Where to raid: the nearest enemy main building it has seen, as
 /// breaking those is what wins.
-fn raid_target(s: &Sense, from: Vec2) -> Option<Vec2> {
-    let mains = enemy_buildings(s)
-        .into_iter()
-        .filter(|b| b.role == Role::Main);
+fn raid_target(buildings: Vec<Sighted>, s: &Sense, from: Vec2) -> Option<Vec2> {
+    let mains = buildings.into_iter().filter(|b| b.role == Role::Main);
     nearest(focused(s, mains.collect()), from)
 }
 
@@ -1435,7 +1553,8 @@ fn threat_to_home(s: &Sense, army: &[&Seen], home: Option<Vec2>) -> Option<(Vec2
         .collect();
     let theirs: u32 = near.iter().map(|r| u32::from(r.models)).sum();
     let ours: u32 = army.iter().map(|r| u32::from(r.models)).sum();
-    let serious = at_home || theirs as f32 >= THREAT_SHARE * ours as f32;
+    let share = if at_home { HOME_SHARE } else { THREAT_SHARE };
+    let serious = theirs as f32 >= share * ours as f32;
     (!near.is_empty() && serious).then(|| (centroid(&near), at_home))
 }
 

@@ -38,8 +38,10 @@ impl Steward {
         let trains =
             (look.mine.iter()).any(|m| m.finished() && trains_fighters(s, m.view.building));
         // Not while short of an army, nor before the second tier: a hero
-        // building early costs an army its first fight.
-        let ready = trains && look.army.len() >= ARMY_FIRST && !self.arming && look.tier >= 2;
+        // building early costs an army its first fight. Arming doesn't hold
+        // it back: a General arms most of a match, and held back by it, the
+        // Choir built one in 13 of 48 four-player matches (docs/18-ai.md).
+        let ready = trains && look.army.len() >= ARMY_FIRST && look.tier >= 2;
         ready.then(|| (b, self.inner_spot(look)))
     }
 
