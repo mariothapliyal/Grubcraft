@@ -263,6 +263,38 @@ pub fn bake(dir: &Path) -> Result<Vec<u8>, String> {
     Ok(pack.finish())
 }
 
+/// How many materials the soldier model pack beside `out` (`models.pak`) has,
+/// or `None` when it is not there. The class maps are numbered by it: the
+/// shader reads the map of material `n` for the model pack's material `n`, so
+/// the two counts must be equal (and `unit_classes.py` must list the materials
+/// in the order `gc_artbake` bakes them, which only a re-bake of both shows).
+fn soldier_materials(out: &Path) -> Result<Option<usize>, String> {
+    let path = out.with_file_name("models.pak");
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Ok(None);
+    };
+    let mut store = vec![0u128; bytes.len().div_ceil(16)];
+    bytemuck::cast_slice_mut::<u128, u8>(&mut store)[..bytes.len()].copy_from_slice(&bytes);
+    let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
+    let pack = gc_assets::Pack::parse(view).map_err(|e| format!("{}: {e}", path.display()))?;
+    let models = gc_assets::model::Models::from_pack(&pack)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Some(models.materials()))
+}
+
+/// The error for a class map count that is not the model pack's material
+/// count.
+fn unit_map_mismatch(maps: usize, out: &Path) -> Result<(), String> {
+    match soldier_materials(out)? {
+        Some(materials) if materials != maps => Err(format!(
+            "{maps} unit class maps but models.pak has {materials} materials: the maps are \
+             numbered by material, so a textured model added to or taken out of \
+             assets-src/models.ron needs unit_classes.py run again and the pack re-baked"
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn repo_config(repo_src: &Path) -> Result<Vec<u8>, String> {
     read(&repo_src.join(CONFIG))
 }
@@ -275,6 +307,7 @@ pub fn run(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
     }
     std::fs::write(out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
     let cfg = classes(&dir)?;
+    unit_map_mismatch(cfg.unit_maps, out)?;
     let mut m = Manifest::new();
     m.set("manifest", FORMAT);
     m.set("baker", &format!("gc_artbake detail-ultra {BAKER_VERSION}"));
@@ -330,6 +363,19 @@ pub fn check(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
     match repo_config(repo_src) {
         Ok(data) => stale.expect(CONFIG, &format!("source {CONFIG}"), hash_hex(&data)),
         Err(e) => stale.found.push(e),
+    }
+    if let Err(e) = std::fs::read(out)
+        .map_err(|e| format!("{}: {e}", out.display()))
+        .and_then(|bytes| {
+            let mut store = vec![0u128; bytes.len().div_ceil(16)];
+            bytemuck::cast_slice_mut::<u128, u8>(&mut store)[..bytes.len()].copy_from_slice(&bytes);
+            let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
+            let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
+            let detail = gc_assets::detail::Detail::from_pack(&pack).map_err(|e| e.to_string())?;
+            unit_map_mismatch(detail.unit_maps(), out)
+        })
+    {
+        stale.found.push(e);
     }
     let dir = images_dir(shared);
     let prefix = format!("source shared:{SHARED_DIR}/");

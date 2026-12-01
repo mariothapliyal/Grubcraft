@@ -3,7 +3,7 @@
 //! buildings layer them over their baked atlas (`fs_soldier_textured` in
 //! `world.wgsl`); scenery can bind the same view.
 
-use gc_assets::detail::{BLOCK_SIDE, DETAIL_MIPS, DETAIL_SIZE, Detail, LAYERS};
+use gc_assets::detail::{BLOCK_SIDE, DETAIL_MIPS, DETAIL_SIZE, Detail, LAYERS, LAYERS_PER_CLASS};
 use gc_assets::model::Block;
 
 use crate::upload::Uploader;
@@ -21,10 +21,13 @@ impl DetailGpu {
     /// texel leaves a surface as it is, since the binding must exist.
     pub fn new(up: &mut Uploader<'_>, detail: Option<&Detail<'_>>) -> Self {
         let device = up.device;
-        let real = detail.filter(|_| {
-            device
-                .features()
-                .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        let real = detail.filter(|d| {
+            // A schema 2 pack (512 px) is the Ultra path's, not this one's.
+            d.side == DETAIL_SIZE
+                && d.layers_per_class == LAYERS_PER_CLASS
+                && device
+                    .features()
+                    .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
                 && LAYERS <= device.limits().max_texture_array_layers as usize
         });
         let (format, side, mips) = if real.is_some() {

@@ -16,20 +16,24 @@
 // The detail fades out between half this many repeats under one pixel (32 of
 // the 512 texels, as the Standard pack's 32 of its 256) and all of it.
 const UD_FOOTPRINT: f32 = 32.0 / 512.0;
-// A unit's detail repeats this often across its atlas at most (the footprint
-// fade is made with it before the class map is read, which says the real one).
-const UD_UNIT_MAX_TILES: f32 = 24.0;
+// (`UD_UNIT_MIN_TILES`, written with the class table: how often the least
+// repeated class of a unit repeats across its atlas. The footprint fade made
+// with it before the class map is read is the widest any class can have, so
+// the read is never skipped for a class that would still show.)
 // The relief's reach: its pixel footprint (repeats a pixel covers, at 720
 // lines) it is full below and gone above, and the eye's distance in tiles.
 const UD_RELIEF_PIXEL: vec2<f32> = vec2<f32>(0.004, 0.012);
 const UD_RELIEF_EYE: vec2<f32> = vec2<f32>(2.5, 4.0);
-// Height taps of the march, at a head-on view and at a grazing one.
+// Height taps of the march at a head-on view and at a grazing one (the count
+// is rounded up, the last tap is the bottom).
 const UD_STEPS: vec2<f32> = vec2<f32>(6.0, 8.0);
 // The share of a mix of two classes the taller one takes: how far a class's
 // height must lead for it to cover the other (heights are 0 to 1).
 const UD_BLEND_DEPTH: f32 = 0.2;
-// A view this flat (cosine to the surface) takes the shift of one this steep.
-const UD_GRAZE: f32 = 0.3;
+// The relief fades out as the view flattens (cosine to the surface) from the
+// second value to the first: a flatter view would shift the detail by many
+// texels and the march, with so few taps, would tear into bands.
+const UD_GRAZE: vec2<f32> = vec2<f32>(0.3, 0.55);
 
 struct UdSample {
     albedo: vec4<f32>,
@@ -74,12 +78,12 @@ fn ud_height_mix(share: f32, ha: f32, hb: f32) -> f32 {
     return bb / max(ba + bb, 1e-4);
 }
 
-// Colour variation over several repeats (and a little from repeat to repeat),
-// 1 on average, so a wall of one class is not one stamp.
+// Colour variation over several repeats (and a little, smoothly, at the scale
+// of one: no cell edge shows), 1 on average, so a wall of one class is not one stamp.
 fn ud_vary(cls: u32, duv: vec2<f32>) -> f32 {
     let seed = vec2<f32>(f32(cls) * 13.7, f32(cls) * 5.3);
     let broad = vnoise(duv * 0.29 + seed) * 2.0 - 1.0;
-    let each = hash2(floor(duv) + seed) * 2.0 - 1.0;
+    let each = vnoise(duv * 1.7 + seed * 1.3) * 2.0 - 1.0;
     return 1.0 + ud_var(cls) * (0.7 * broad + 0.3 * each);
 }
 
@@ -124,7 +128,7 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     let tagged = class_a != 0u && repeat != 0u;
     // A repeat of the Ultra pack covers a tile: half as often as the Standard
     // one at twice the texels, the same texel density.
-    var tiles = select(UD_UNIT_MAX_TILES, 0.5 * DETAIL_TILES[max(repeat, 1u) - 1u], tagged);
+    var tiles = select(UD_UNIT_MIN_TILES, 0.5 * DETAIL_TILES[max(repeat, 1u) - 1u], tagged);
     var strength = 1.0;
     var fp = sqrt(max(dot(uv_dx, uv_dx), dot(uv_dy, uv_dy))) * tiles;
     var fade = 1.0 - smoothstep(0.5 * UD_FOOTPRINT, UD_FOOTPRINT, fp);
@@ -134,7 +138,8 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         share_b = 0.0;
         let material = u32(in.layer / 3);
         if fade > 0.0 && material < textureNumLayers(unit_classes) {
-            let at = clamp(vec2<i32>(floor(in.uv * 256.0)), vec2<i32>(0), vec2<i32>(255));
+            let side = vec2<i32>(textureDimensions(unit_classes));
+            let at = clamp(vec2<i32>(floor(in.uv * vec2<f32>(side))), vec2<i32>(0), side - vec2<i32>(1));
             let c = textureLoad(unit_classes, at, i32(material), 0).x;
             class_a = c & 15u;
             strength = f32(c >> 4u) / 15.0;
@@ -147,8 +152,9 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     if class_a != 0u && tiles > 0.0 && fade > 0.0 {
         let ddx = uv_dx * tiles;
         let ddy = uv_dy * tiles;
-        var duv = in.uv * tiles;
-        duv.x = duv.x + ud_course_shift(class_a, duv);
+        // The detail's uv before the courses' shift and the relief's move.
+        let duv0 = in.uv * tiles;
+        var duv = duv0;
         let two = class_b != 0u && share_b > 0.0;
 
         // Relief: a steep parallax in the detail's own uv, close to the eye
@@ -156,58 +162,68 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         // 0.06 to 0.2 tile, the shift under 0.03 of a repeat).
         let eye = g.camera_pos.xyz - in.world;
         let dist = length(eye);
+        let view = eye / max(dist, 1e-4);
+        let facing = dot(view, n0);
         let zone = select(0.0, 1.0, g.ext.z > 0.5)
             * (1.0 - smoothstep(UD_RELIEF_PIXEL.x, UD_RELIEF_PIXEL.y, fp * g.ext.w))
-            * (1.0 - smoothstep(UD_RELIEF_EYE.x, UD_RELIEF_EYE.y, dist));
+            * (1.0 - smoothstep(UD_RELIEF_EYE.x, UD_RELIEF_EYE.y, dist))
+            * smoothstep(UD_GRAZE.x, UD_GRAZE.y, facing);
         if zone > 0.0 {
             // Unit world directions of the detail's +u and +v, from the
             // derivatives (so no tangent convention matters), and the view.
+            // The cotangent frame is the gradient of u (and v) times the
+            // determinant of the screen's derivatives and the normal, which is
+            // negative on a face that looks at the camera (window y points
+            // down), so it is turned back by that sign.
             let dp2perp = cross(wp_dy, n0);
             let dp1perp = cross(n0, wp_dx);
-            let tu = dp2perp * ddx.x + dp1perp * ddy.x;
-            let tv = dp2perp * ddx.y + dp1perp * ddy.y;
-            let view = eye / max(dist, 1e-4);
-            let vz = max(dot(view, n0), UD_GRAZE);
+            let flip = select(-1.0, 1.0, dot(wp_dx, dp2perp) >= 0.0);
+            let tu = (dp2perp * ddx.x + dp1perp * ddy.x) * flip;
+            let tv = (dp2perp * ddx.y + dp1perp * ddy.y) * flip;
+            let vz = max(facing, UD_GRAZE.x);
             let along = vec2<f32>(
                 dot(view, tu) * inverseSqrt(max(dot(tu, tu), 1e-12)),
                 dot(view, tv) * inverseSqrt(max(dot(tv, tv), 1e-12)),
             );
-            // Where the ray goes between the top and the bottom, in repeats.
+            // Where the ray goes between the top and the bottom, in repeats
+            // (away from the eye, so the way the view leans, backwards).
             let cls_h = select(class_a, class_b, two && share_b > 0.5);
             let total = -along / vz * ud_depth(cls_h) * zone;
             let lod = clamp(log2(max(fp * 512.0, 1.0)), 0.0, 4.0);
-            let steps = mix(UD_STEPS.y, UD_STEPS.x, clamp(vz, 0.0, 1.0));
+            let steps = ceil(mix(UD_STEPS.y, UD_STEPS.x, clamp(vz, 0.0, 1.0)));
             let n = i32(steps);
             var prev_t = 0.0;
             var prev_gap = 0.0;
             var hit_t = 1.0;
-            var found = false;
             for (var i = 1; i <= 8; i = i + 1) {
                 if i > n {
                     break;
                 }
                 let ti = f32(i) / steps;
+                // The height where the ray is, in the course that is there.
+                var tap = duv0 + total * ti;
+                tap.x = tap.x + ud_course_shift(cls_h, tap);
                 // How far under the ray the surface is here (positive: the
                 // ray is still above it).
-                let gap = (1.0 - ud_height(cls_h, duv + total * ti, lod)) - ti;
+                let gap = (1.0 - ud_height(cls_h, tap, lod)) - ti;
                 if gap <= 0.0 {
                     hit_t = mix(prev_t, ti, prev_gap / max(prev_gap - gap, 1e-4));
-                    found = true;
                     break;
                 }
                 prev_t = ti;
                 prev_gap = gap;
             }
-            if !found {
-                hit_t = 1.0;
-            }
-            duv = duv + total * hit_t;
+            duv = duv0 + total * hit_t;
         }
+        // Each course of bricks has its own move along u (a whole number of
+        // bricks), taken where the ray ends.
+        let shift_a = ud_course_shift(class_a, duv);
+        duv.x = duv.x + shift_a;
 
         var d = ud_sample(class_a, duv, ddx, ddy);
         if two {
             var duv_b = duv;
-            duv_b.x = duv_b.x + ud_course_shift(class_b, duv) - ud_course_shift(class_a, duv);
+            duv_b.x = duv_b.x + ud_course_shift(class_b, duv) - shift_a;
             let second = ud_sample(class_b, duv_b, ddx, ddy);
             let m = ud_height_mix(share_b, d.relief.w, second.relief.w);
             d = UdSample(mix(d.albedo, second.albedo, m), mix(d.relief, second.relief, m));

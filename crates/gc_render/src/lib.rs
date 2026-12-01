@@ -1476,7 +1476,15 @@ impl Renderer {
             self.refresh_ultra();
         }
         self.refresh_other();
-        if (quality.tier == Tier::Ultra) != self.soldiers.ultra.is_some() {
+        // The Ultra soldier detail is made when the tier first is Ultra and
+        // kept while it is High or Ultra (the frame-time governor steps
+        // between the two, and making it again costs a shader compile and
+        // the pack's upload in the middle of a match); the draw takes the
+        // pipeline of the tier it is at. It is dropped when the tier falls to
+        // Standard (the preset left Ultra), the models change or the pack does.
+        self.soldiers.ultra_on = quality.tier == Tier::Ultra;
+        let has = self.soldiers.ultra.is_some();
+        if (quality.tier == Tier::Ultra && !has) || (quality.tier == Tier::Standard && has) {
             self.refresh_soldier_ultra();
         }
     }
@@ -1540,9 +1548,10 @@ impl Renderer {
     }
 
     /// Make or drop the Ultra soldier detail to match the tier and the
-    /// models.
+    /// models (made on Ultra, kept on High once made).
     fn refresh_soldier_ultra(&mut self) {
-        let want = self.quality.tier == Tier::Ultra
+        let kept = self.quality.tier == Tier::High && self.soldiers.ultra.is_some();
+        let want = (self.quality.tier == Tier::Ultra || kept)
             && self.options.ultra_detail
             && self.detail_pack.is_some()
             && self.soldiers.models.is_some();

@@ -736,6 +736,24 @@ mod tests {
     use super::*;
     use gc_assets::model::ClipKind;
 
+    /// The Ultra class maps are numbered by the soldier pack's materials (the
+    /// shader reads map `n` for material `n`); a textured model added to or
+    /// taken out of models.ron without a new bake of both would shift every
+    /// later soldier onto another material's classes.
+    #[test]
+    fn the_unit_class_maps_are_one_a_soldier_material() {
+        static SOLDIERS: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/models.pak"));
+        let pack = Pack::parse(&SOLDIERS.0).expect("models.pak parses");
+        let soldiers = Models::from_pack(&pack).expect("models.pak loads");
+        let detail = load_detail_ultra().expect("detail-ultra.pak loads");
+        assert_eq!(
+            detail.unit_maps(),
+            soldiers.materials(),
+            "detail-ultra.pak's unit class maps and models.pak's materials differ: \
+             re-run tools/ground_textures/unit_classes.py and re-bake --detail-ultra"
+        );
+    }
+
     #[test]
     fn looks_stay_in_range_and_vary() {
         let looks: Vec<Look> = (0..=255).map(look).collect();

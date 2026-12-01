@@ -630,9 +630,12 @@ pub(crate) struct SoldiersGpu {
     skin_pipeline: wgpu::ComputePipeline,
     pub models_layout: wgpu::BindGroupLayout,
     pub skin_layout: wgpu::BindGroupLayout,
-    /// The Ultra detail's textures, layout and textured pipeline, while the
-    /// tier is Ultra (see `soldiers_ultra.rs`).
+    /// The Ultra detail's textures, layout and textured pipeline, made on
+    /// Ultra and kept on High (see `soldiers_ultra.rs`).
     pub ultra: Option<crate::soldiers_ultra::UltraSoldiers>,
+    /// Whether the tier is Ultra now: `ultra` stays made while the governor
+    /// holds the tier at High, but is drawn with only on Ultra.
+    pub ultra_on: bool,
     pub instances: wgpu::Buffer,
     pub models: Option<ModelGpu>,
     /// This frame's runs of soldiers, from `prepare`.
@@ -918,6 +921,7 @@ pub(crate) fn make(
         models_layout,
         skin_layout,
         ultra: None,
+        ultra_on: false,
         instances,
         models: None,
         draws: Vec::new(),
@@ -1192,7 +1196,7 @@ impl SoldiersGpu {
             .ultra
             .as_ref()
             .zip(models.ultra_group.as_ref())
-            .filter(|_| !shadow);
+            .filter(|_| !shadow && self.ultra_on);
         pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint32);
         if shadow {
             pass.set_pipeline(&self.shadow_pipeline);

@@ -55,6 +55,15 @@ fn class_table(params: &[ClassParams]) -> String {
     each("ud_var", &|p| p.vary, "0.0");
     each("ud_normal", &|p| p.normal, "1.0");
     each("ud_unit_tiles", &|p| p.unit_tiles, "0.0");
+    // The least a unit's class repeats across its atlas: the shader's footprint
+    // fade with it is the widest one, made before the class map is read.
+    let least = params
+        .iter()
+        .map(|p| p.unit_tiles)
+        .filter(|&t| t > 0.0)
+        .fold(f32::INFINITY, f32::min);
+    let least = if least.is_finite() { least } else { 1.0 };
+    out.push_str(&format!("const UD_UNIT_MIN_TILES: f32 = {least:?};\n"));
     out
 }
 
@@ -315,6 +324,13 @@ mod tests {
         assert_eq!(t.matches("case 15u:").count(), 7);
         assert_eq!(t.matches("case 1u:").count(), 7);
         assert!(t.contains("fn ud_unit_tiles("));
+        // The unit gate is the least of the classes' unit repeats.
+        let least = params()
+            .iter()
+            .map(|p| p.unit_tiles)
+            .filter(|&t| t > 0.0)
+            .fold(f32::INFINITY, f32::min);
+        assert!(t.contains(&format!("const UD_UNIT_MIN_TILES: f32 = {least:?};")));
     }
 
     #[test]
