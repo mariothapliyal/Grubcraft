@@ -80,6 +80,19 @@ const AIRS: [LandAir; Land::ALL.len()] = [
 const MIST_AFTER_RAIN: f32 = 0.5;
 const MIST_STILL_HOUR: f32 = 17.0;
 
+/// `GC_MIST_HOUR=H` (a dev knob, for screenshots): the mist is the one that
+/// hour of the day would lay, whatever the light and the clock say (6 for
+/// the dawn's thickest).
+fn mist_hour_override() -> Option<f32> {
+    static HOUR: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *HOUR.get_or_init(|| {
+        std::env::var("GC_MIST_HOUR")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|h| h.is_finite())
+    })
+}
+
 /// The mist on the water at an hour of the day (0 to 24), 0 to 1: thick at
 /// dawn, gone by mid-morning and through the noon, rising again toward
 /// dusk and lying thinly through the night.
@@ -394,19 +407,23 @@ pub enum Extra {
     TorchLight,
     TorchFlames,
     BroodGlow,
+    /// 1 draws High and Ultra's film curve and grade table; moved down to 0
+    /// it is the plain curve (an A/B for the eye).
+    Filmic,
 }
 
 /// The extras of the tuning panel, in `Extra` order: name and how much a
 /// key press moves it. Each runs from 0 (off) to `EXTRA_MOST` times.
-const EXTRAS: [(&str, f32); 4] = [
+const EXTRAS: [(&str, f32); 5] = [
     ("Thunder volume", 0.1),
     ("Torch light", 0.1),
     ("Torch flames", 0.1),
     ("Brood glow", 0.1),
+    ("New curve (1 on)", 1.0),
 ];
 const EXTRA_MOST: f32 = 3.0;
 // `Extra` indexes `EXTRAS`: the last variant must be the last row.
-const _: () = assert!(Extra::BroodGlow as usize + 1 == EXTRAS.len());
+const _: () = assert!(Extra::Filmic as usize + 1 == EXTRAS.len());
 
 /// The tuning panel's state.
 #[derive(Default)]
@@ -518,6 +535,27 @@ impl Atmosphere {
         }
     }
 
+    /// How hard it rains and snows now, each 0 to 1 (a fall that is clearing
+    /// still counts for what is left of it), for the screen-space veils.
+    pub fn precipitation(&self) -> (f32, f32) {
+        let of = |kind: Weather| {
+            [self.leaving, (self.weather, self.fade)]
+                .into_iter()
+                .filter(|&(weather, _)| weather == kind)
+                .map(|(_, amount)| amount)
+                .fold(0.0, f32::max)
+                .clamp(0.0, 1.0)
+        };
+        (of(Weather::Rain), of(Weather::Snow))
+    }
+
+    /// How much of the air round the camera is the Waste's, 0 to 1: the
+    /// dust its wind lifts shows as a veil over the picture.
+    pub fn dust(&self) -> f32 {
+        self.shares
+            .map_or(0.0, |s| s[Land::Waste as usize].clamp(0.0, 1.0))
+    }
+
     /// How thick the mist on the water is, 0 to 1: it follows the clock (see
     /// `mist_at`) and the ground's wetness, and is none in fog (the whole
     /// air is thick already). A fair sky with no clock is the usual 17:00.
@@ -525,6 +563,7 @@ impl Atmosphere {
         // The clock's hour while the light follows it, else the hour the
         // chosen look stands for.
         let hour = match self.sky {
+            _ if mist_hour_override().is_some() => mist_hour_override().unwrap_or(0.0),
             Some(sky) if self.following_day() => sky.hour,
             Some(_) => match self.preset {
                 LookPreset::Noon | LookPreset::Overcast | LookPreset::Storm => 12.0,
@@ -1378,8 +1417,8 @@ mod tests {
         let mut wrapped = Atmosphere::new(None, None);
         wrapped.tune_key(TuneKey::Up, false);
         wrapped.tune_key(TuneKey::More, false);
-        assert!((wrapped.extra(Extra::BroodGlow) - 1.1).abs() < 1e-5);
-        assert!(wrapped.values().contains("Brood glow"));
+        assert!((wrapped.extra(Extra::Filmic) - 2.0).abs() < 1e-5);
+        assert!(wrapped.values().contains("New curve"));
     }
 
     #[test]

@@ -13,7 +13,9 @@ use crate::lobby::{
     RosterUnit, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting,
     army_points, field_map_tiles, fresh_map_seed, map_code, maps_for, parse_map_code, thousands,
 };
-use crate::settings::{FRAME_CAPS, GraphicsPreset, LOOK_SPEEDS, Settings, UI_SCALES};
+use crate::settings::{
+    FRAME_CAPS, GraphicsPreset, GraphicsStatus, LOOK_SPEEDS, Settings, UI_SCALES,
+};
 use crate::ui::{ButtonStyle, Ui, theme};
 
 /// One team for each lobby slot.
@@ -217,6 +219,8 @@ pub struct Menu<N: Network = LocalNetwork> {
     preview: Option<MapPreview>,
     /// The faction whose primer the Primer screen shows.
     primer_faction: Faction,
+    /// What the game says of the graphics it draws (the Settings screen).
+    graphics: GraphicsStatus,
 }
 
 /// Vertical flow of equally wide rows.
@@ -280,6 +284,7 @@ impl<N: Network> Menu<N> {
             wanted_preview: None,
             preview: None,
             primer_faction: Faction::EmberClans,
+            graphics: GraphicsStatus::default(),
         }
     }
 
@@ -395,6 +400,12 @@ impl<N: Network> Menu<N> {
     /// the Copy button to say.
     pub fn copied(&mut self, ok: bool) {
         self.copied = Some(ok);
+    }
+
+    /// What the game says of the graphics it draws: whether Ultra is offered,
+    /// and what the governor has switched off. Set whenever it changes.
+    pub fn set_graphics_status(&mut self, status: GraphicsStatus) {
+        self.graphics = status;
     }
 
     /// Whether a match is running behind the menu, which adds Resume.
@@ -1979,6 +1990,7 @@ impl<N: Network> Menu<N> {
         let gap = sp(6);
         let top = panel.y + sp(60).max(52);
         let before = self.settings.clone();
+        let status = self.graphics.clone();
         let s = &mut self.settings;
 
         // Left column: player and display.
@@ -2012,7 +2024,7 @@ impl<N: Network> Menu<N> {
         st.skip(sp(10));
         ui.section(st.x, st.y, st.w, "DISPLAY");
         st.skip(sp(22));
-        let choices = GraphicsPreset::menu_choices(s.graphics);
+        let choices = GraphicsPreset::menu_choices(s.graphics, status.ultra_offered);
         let gnames: Vec<&str> = choices.iter().map(|g| g.name()).collect();
         let mut gi = choices.iter().position(|&g| g == s.graphics).unwrap_or(1);
         if ui.stepper(st.next(row), "Graphics", &mut gi, &gnames) {
@@ -2109,21 +2121,33 @@ impl<N: Network> Menu<N> {
             }
         }
 
+        // The notes sit where they always did, just above Back. When the
+        // governor has something to say it takes the second line, and the
+        // "not working yet" note moves beside the Back button, so nothing
+        // climbs into the steppers above.
         let note_y = panel.bottom() - 52 - 36;
         ui.label(
             panel.x + 24,
             note_y,
             1,
             theme::INK_MUTED,
-            "Graphics: High is always sharp, with richer water; Balanced eases resolution if the GPU lags.",
+            self.settings.graphics.describe(),
         );
-        ui.label(
-            panel.x + 24,
-            note_y + 16,
-            1,
-            theme::INK_MUTED,
-            "Not working yet: Effects, Unit voices, Interface, palette, banners.",
-        );
+        let unfinished = "Not working yet: Effects, Unit voices, Interface, palette, banners.";
+        if let Some(held) = &status.held {
+            // The honest line: what the governor has switched off, in the
+            // ink of a warning so it is not read as a description.
+            ui.label(panel.x + 24, note_y + 16, 1, theme::INK, held);
+            ui.label(
+                panel.x + 24 + 140 + 16,
+                panel.bottom() - 52 + 18,
+                1,
+                theme::INK_MUTED,
+                unfinished,
+            );
+        } else {
+            ui.label(panel.x + 24, note_y + 16, 1, theme::INK_MUTED, unfinished);
+        }
         let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
         let done = ui.button(back, "Back", ButtonStyle::Primary, true);
         let changed = self.settings != before;

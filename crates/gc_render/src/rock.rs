@@ -19,13 +19,19 @@ pub const WARP: f32 = 0.5;
 /// which never reads higher than the heightmap's top, so it adds nothing.
 pub const RELIEF_MAX: f32 = SMALL_RELIEF + CRAG_RELIEF + SPIRE_RELIEF;
 
-/// The world shader's own text (`world_source` puts constants in front of it;
-/// the Ultra ground splices into it, see ground_ultra.rs).
+/// The world shader's own text, with both tiers' parts (`variant.rs`);
+/// `world_body` picks one. The Ultra ground splices into the High and Ultra
+/// text, see ground_ultra.rs.
 pub(crate) const WORLD: &str = include_str!("shaders/world.wgsl");
 
-/// The world shader with the relief's, the lands' and the ground patterns'
-/// constants in front of it.
-pub(crate) fn world_source() -> String {
+/// The world shader's text for Standard (`high` false) or for High and Ultra.
+pub(crate) fn world_body(high: bool) -> String {
+    crate::variant::select(WORLD, high)
+}
+
+/// The relief's, the lands' and the ground patterns' constants, which go in
+/// front of the world shader.
+pub(crate) fn world_head() -> String {
     let mut head = format!(
         "const SMALL_RELIEF: f32 = {SMALL_RELIEF:?};\nconst CRAG_RELIEF: f32 = {CRAG_RELIEF:?};\nconst SPIRE_RELIEF: f32 = {SPIRE_RELIEF:?};\nconst WARP: f32 = {WARP:?};\nconst LAND_BROOD: u32 = {}u;\nconst LAND_CLANS: u32 = {}u;\nconst LAND_CHOIR: u32 = {}u;\nconst LAND_CONCORD: u32 = {}u;\n",
         crate::LAND_BROOD,
@@ -36,7 +42,13 @@ pub(crate) fn world_source() -> String {
     for (name, value) in crate::GROUND_CLASSES {
         head.push_str(&format!("const GROUND_{name}: u32 = {value}u;\n"));
     }
-    head + WORLD
+    head
+}
+
+/// The world shader with the constants in front of it, for Standard
+/// (`high` false) or for High and Ultra.
+pub(crate) fn world_source_for(high: bool) -> String {
+    world_head() + &world_body(high)
 }
 
 /// The cliff mask texture's contents: for each half-tile cell, 0 unless

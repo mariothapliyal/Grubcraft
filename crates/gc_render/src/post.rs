@@ -2,7 +2,11 @@
 //! into, the glow (a chain of half-size images, see `shaders/post.wgsl`),
 //! and the composite that grades both onto the screen.
 
+use std::cell::Cell;
+
+use crate::grade_lut::{self, GradeKey};
 use crate::look::{Look, rgba};
+use crate::quality::{Air, Quality, Tier};
 
 /// How strongly the glow adds to the frame.
 const BLOOM_STRENGTH: f64 = 0.55;
@@ -19,10 +23,26 @@ pub(crate) struct PostGpu {
     prefilter: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
-    pub composite: wgpu::RenderPipeline,
+    /// The glow's first and last steps as High and Ultra draw them (Karis
+    /// averaging, a lower threshold, a warm halation on the coarse levels).
+    prefilter_hq: wgpu::RenderPipeline,
+    up_hq: wgpu::RenderPipeline,
+    /// The composite of the Standard text, and of the High and Ultra text
+    /// (`PostGpu::composite` picks).
+    composite_std: wgpu::RenderPipeline,
+    composite_hq: wgpu::RenderPipeline,
     glow: bool,
-    /// The grade (see [`Grade`]), read by the composite.
+    /// The grade (see [`Grade`]), read by the composite and the glow.
     grade: wgpu::Buffer,
+    /// The grade table (`grade_lut`), read by the composite on High and
+    /// Ultra, and what it was last made from.
+    lut: wgpu::Texture,
+    lut_view: wgpu::TextureView,
+    lut_key: Cell<Option<GradeKey>>,
+    /// Frames to wait before the table is made again (see `LUT_EVERY`).
+    lut_wait: Cell<u32>,
+    /// Whether the High and Ultra glow is the one drawn this frame.
+    hq: Cell<bool>,
 }
 
 /// The picture's own motion: the screen shake and the letterbox bars
@@ -72,6 +92,24 @@ struct Grade {
     /// Tilt-shift strength, sun shaft strength, and the sun's place on the
     /// screen.
     focus: [f32; 4],
+    /// x: the tier (0 standard, 1 High, 2 Ultra), y: 1 for the hue-keeping
+    /// film curve and the grade table (0 for the plain curve), z: the peak
+    /// white of the display in the HDR scale (1 for an ordinary screen; a
+    /// bright display raises it, `Renderer::set_peak_white`), w: the height of
+    /// the glow's first level in texels.
+    mode: [f32; 4],
+    /// The glow of High and Ultra: x the threshold, y the knee, z how
+    /// strongly it adds (a multiplier on the glow's own strength), w how warm
+    /// the coarse levels are (the halation).
+    bloom: [f32; 4],
+    /// The weather's veils (High and Ultra). x: rain, y: snow, z: the
+    /// waste's dust (each 0 to 1), w: how many layers of rain and snow to
+    /// draw (0 for none).
+    air: [f32; 4],
+    /// x: how far the rain leans across the screen (a shear of its streaks),
+    /// y: how strong the veils are at this zoom, z: 1 where Ultra's
+    /// extras (the lens ghosts) are on, w spare.
+    view: [f32; 4],
 }
 
 /// Images sized to the frame, remade when the window resizes.
@@ -113,9 +151,19 @@ pub(crate) fn make(
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     };
+    let grade_entry = wgpu::BindGroupLayoutEntry {
+        binding: 3,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
     let chain_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("glow level"),
-        entries: &[texture(0), sampler_entry],
+        entries: &[texture(0), sampler_entry, grade_entry],
     });
     let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("composite"),
@@ -123,22 +171,21 @@ pub(crate) fn make(
             texture(0),
             sampler_entry,
             texture(2),
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            grade_entry,
+            texture(4),
         ],
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("post.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/post.wgsl").into()),
-    });
+    // Two texts of the one file (`variant.rs`): Standard's is what it always
+    // was, and High and Ultra's has the filmic curve, the grade table and the
+    // weather veils. Neither pays for the other's code.
+    let module = |label, high| {
+        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(source(high).into()),
+        })
+    };
+    let shader = module("post.wgsl", false);
+    let shader_high = module("post.wgsl, High and Ultra", true);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("post"),
         mag_filter: wgpu::FilterMode::Linear,
@@ -147,50 +194,66 @@ pub(crate) fn make(
     });
     // The glow chain's pipelines draw into the HDR format; `None` for
     // `chain` is the composite, drawing to the screen.
-    let pipeline = |label, fs, chain: Option<Option<wgpu::BlendState>>| {
-        let (layout, format, blend) = match chain {
-            Some(blend) => (&chain_layout, hdr_format, blend),
-            None => (&composite_layout, screen_format, None),
-        };
-        let strength = if glow { BLOOM_STRENGTH } else { 0.0 };
-        let constants: &[(&str, f64)] = match chain {
-            Some(_) => &[],
-            None => &[("BLOOM_STRENGTH", strength)],
-        };
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(label),
-            bind_group_layouts: &[Some(layout)],
-            immediate_size: 0,
-        });
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_fullscreen"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(fs),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants,
-                    ..Default::default()
+    let pipeline =
+        |shader: &wgpu::ShaderModule, label, fs, chain: Option<Option<wgpu::BlendState>>| {
+            let (layout, format, blend) = match chain {
+                Some(blend) => (&chain_layout, hdr_format, blend),
+                None => (&composite_layout, screen_format, None),
+            };
+            let strength = if glow { BLOOM_STRENGTH } else { 0.0 };
+            let constants: &[(&str, f64)] = match chain {
+                Some(_) => &[],
+                None => &[("BLOOM_STRENGTH", strength)],
+            };
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("vs_fullscreen"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
                 },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    };
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some(fs),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants,
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+    let lut = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("grade table"),
+        size: wgpu::Extent3d {
+            width: grade_lut::WIDTH as u32,
+            height: grade_lut::SIZE as u32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let lut_view = lut.create_view(&Default::default());
     let add = wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
         dst_factor: wgpu::BlendFactor::One,
@@ -202,14 +265,27 @@ pub(crate) fn make(
     });
     PostGpu {
         hdr_format,
-        prefilter: pipeline("glow prefilter", "fs_bloom_prefilter", Some(None)),
-        down: pipeline("glow down", "fs_bloom_down", Some(None)),
-        up: pipeline("glow up", "fs_bloom_up", Some(add)),
-        composite: pipeline("composite", "fs_composite", None),
+        prefilter: pipeline(&shader, "glow prefilter", "fs_bloom_prefilter", Some(None)),
+        down: pipeline(&shader, "glow down", "fs_bloom_down", Some(None)),
+        up: pipeline(&shader, "glow up", "fs_bloom_up", Some(add)),
+        prefilter_hq: pipeline(
+            &shader_high,
+            "glow prefilter hq",
+            "fs_bloom_prefilter_hq",
+            Some(None),
+        ),
+        up_hq: pipeline(&shader_high, "glow up hq", "fs_bloom_up_hq", Some(add)),
+        composite_std: pipeline(&shader, "composite", "fs_composite", None),
+        composite_hq: pipeline(&shader_high, "composite hq", "fs_composite", None),
         chain_layout,
         composite_layout,
         sampler,
         glow,
+        lut,
+        lut_view,
+        lut_key: Cell::new(None),
+        lut_wait: Cell::new(0),
+        hq: Cell::new(false),
         grade: device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grade"),
             size: size_of::<Grade>() as u64,
@@ -219,8 +295,27 @@ pub(crate) fn make(
     }
 }
 
+/// The post shader's text for Standard (`high` false) or for High and Ultra.
+fn source(high: bool) -> String {
+    crate::variant::select(include_str!("shaders/post.wgsl"), high)
+}
+
+/// The fewest frames between two makes of the grade table.
+const LUT_EVERY: u32 = 8;
+
 impl PostGpu {
+    /// The pipeline that grades the frame onto the screen: the High and Ultra
+    /// one when this frame's grade is theirs (`write_grade` says).
+    pub fn composite(&self) -> &wgpu::RenderPipeline {
+        if self.hq.get() {
+            &self.composite_hq
+        } else {
+            &self.composite_std
+        }
+    }
+
     /// Upload the grade of `look`, and the time for the film grain.
+    #[allow(clippy::too_many_arguments)]
     pub fn write_grade(
         &self,
         queue: &wgpu::Queue,
@@ -228,7 +323,51 @@ impl PostGpu {
         time_seconds: f32,
         cinema: &Cinema,
         world_scale: f32,
+        quality: &Quality,
+        filmic: bool,
+        world_height: u32,
+        peak_white: f32,
+        air: &Air,
+        screen_right_wind: f32,
     ) {
+        // Clarity keeps the plain curve and the plain glow, whatever the tier.
+        let tier = if quality.clarity {
+            Tier::Standard
+        } else {
+            quality.tier
+        };
+        self.hq.set(tier != Tier::Standard);
+        if tier != Tier::Standard {
+            let key = GradeKey::of(look);
+            // The table is made on the CPU, so a look that moves every frame
+            // (the clock, the land under the camera, the weather) is let be
+            // for a few frames between makes; the first is at once.
+            let wait = self.lut_wait.get().saturating_sub(1);
+            self.lut_wait.set(wait);
+            let first = self.lut_key.get().is_none();
+            if self.lut_key.get() != Some(key) && (first || wait == 0) {
+                self.lut_key.set(Some(key));
+                self.lut_wait.set(LUT_EVERY);
+                queue.write_texture(
+                    self.lut.as_image_copy(),
+                    &grade_lut::build(&key),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(grade_lut::WIDTH as u32 * 4),
+                        rows_per_image: Some(grade_lut::SIZE as u32),
+                    },
+                    wgpu::Extent3d {
+                        width: grade_lut::WIDTH as u32,
+                        height: grade_lut::SIZE as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+        let ultra = tier == Tier::Ultra;
+        // Ultra's extras go while the governor holds the sky's off.
+        let extras = ultra && quality.shed_lane() < 4.5;
+        let veils = tier != Tier::Standard;
         let grade = Grade {
             tone: [look.exposure, look.contrast, look.saturation, look.vignette],
             shadow_tint: rgba(look.shadow_tint, 0.0),
@@ -252,6 +391,44 @@ impl PostGpu {
                 cinema.shafts.clamp(0.0, 1.0),
                 cinema.sun[0],
                 cinema.sun[1],
+            ],
+            mode: [
+                tier.lane(),
+                f32::from(u8::from(tier != Tier::Standard && filmic)),
+                peak_white,
+                (world_height / 2).max(1) as f32,
+            ],
+            // The plain glow: a threshold of 2.2 and a knee of 0.8, as it always
+            // was. High and Ultra: light from about the white of sunlit paint
+            // glows, over a knee that starts it near 0.55, less strongly and with a warm halation.
+            bloom: if tier == Tier::Standard {
+                [2.2, 0.8, 1.0, 0.0]
+            } else {
+                [
+                    1.15,
+                    0.6,
+                    if ultra { 0.7 } else { 0.62 },
+                    if ultra { 0.55 } else { 0.35 },
+                ]
+            },
+            air: [
+                if veils { air.rain } else { 0.0 },
+                if veils { air.snow } else { 0.0 },
+                if veils { air.dust } else { 0.0 },
+                // Three layers on High, five (two nearer ones) on Ultra.
+                match (veils, extras) {
+                    (false, _) => 0.0,
+                    (true, false) => 3.0,
+                    (true, true) => 5.0,
+                },
+            ],
+            view: [
+                screen_right_wind,
+                // The rain the particles draw thins out toward the strategy
+                // view's far zooms, where these take over.
+                0.55 + 0.45 * ((air.zoom - 40.0) / 90.0).clamp(0.0, 1.0),
+                f32::from(u8::from(extras)),
+                0.0,
             ],
         };
         queue.write_buffer(&self.grade, 0, bytemuck::bytes_of(&grade));
@@ -326,6 +503,10 @@ impl PostGpu {
                 binding: 1,
                 resource: wgpu::BindingResource::Sampler(&self.sampler),
             },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: self.grade.as_entire_binding(),
+            },
         ];
         if let Some(glow) = glow {
             entries.push(wgpu::BindGroupEntry {
@@ -333,8 +514,8 @@ impl PostGpu {
                 resource: wgpu::BindingResource::TextureView(glow),
             });
             entries.push(wgpu::BindGroupEntry {
-                binding: 3,
-                resource: self.grade.as_entire_binding(),
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&self.lut_view),
             });
         }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -398,20 +579,19 @@ impl PostGpu {
         let Some(first) = t.levels.first() else {
             return 0;
         };
-        pass(encoder, &self.prefilter, &t.hdr_group, &first.view, clear);
+        let (prefilter, up) = if self.hq.get() {
+            (&self.prefilter_hq, &self.up_hq)
+        } else {
+            (&self.prefilter, &self.up)
+        };
+        pass(encoder, prefilter, &t.hdr_group, &first.view, clear);
         for pair in t.levels.windows(2) {
             let [big, small] = pair else { unreachable!() };
             pass(encoder, &self.down, &big.group, &small.view, clear);
         }
         for pair in t.levels.windows(2).rev() {
             let [big, small] = pair else { unreachable!() };
-            pass(
-                encoder,
-                &self.up,
-                &small.group,
-                &big.view,
-                wgpu::LoadOp::Load,
-            );
+            pass(encoder, up, &small.group, &big.view, wgpu::LoadOp::Load);
         }
         (t.levels.len() * 2 - 1) as u32
     }
@@ -421,9 +601,9 @@ impl PostGpu {
 mod tests {
     use super::*;
 
-    /// The shader's `Grade` is six vec4s; the buffer must match it.
+    /// The shader's `Grade` is ten vec4s; the buffer must match it.
     #[test]
     fn the_grade_uniform_matches_the_shaders() {
-        assert_eq!(size_of::<Grade>(), 96);
+        assert_eq!(size_of::<Grade>(), 160);
     }
 }

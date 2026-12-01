@@ -104,7 +104,7 @@ fn splice(scenery: &str) -> Result<String, String> {
 pub(crate) fn shader_source(materials: &[GroundMaterial]) -> Result<String, String> {
     Ok(format!(
         "{}\nconst SWAY_MAX: f32 = {:?};\nconst POSITION_SCALE: f32 = {:?};\n{}{}{}{}",
-        crate::rock::world_source(),
+        crate::rock::world_source_for(true),
         SWAY_MAX,
         POSITION_SCALE,
         crate::ground_ultra::material_table(materials),
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn the_standard_scenery_knows_nothing_of_ultra() {
-        let standard = crate::scenery::shader_source();
+        let standard = crate::scenery::shader_source_for(false);
         assert!(!standard.contains("bark_surface"));
         assert!(!standard.contains("UB_OAK"));
         assert!(!standard.contains("gm_mean"));

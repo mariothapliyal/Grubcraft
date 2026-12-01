@@ -22,7 +22,13 @@ const UB_MOSS: i32 = 19;
 // mip-averaged to its mean, so what the four BC7 reads buy there is nothing
 // to see; at the Standard reach they were 200 ms of a pitched strategy view
 // over a pine highland on lavapipe.
-const UB_REACH: f32 = 35.0;
+const UB_REACH_FULL: f32 = 35.0;
+// The governor's first step shortens it (`g.fx.x`, quality.rs): a trunk 16
+// tiles off is about the last that shows the furrows at the strategy camera.
+const UB_REACH_SHED: f32 = 16.0;
+fn ub_reach() -> f32 {
+    return select(UB_REACH_FULL, UB_REACH_SHED, g.fx.x > 0.5);
+}
 // Where a trunk's foot of gathered soil and litter reaches (tiles of model space).
 const UB_FOOT: f32 = 0.14;
 
@@ -120,13 +126,14 @@ fn bark_surface(layer: i32, p: vec3<f32>, nl: vec3<f32>, dpx: vec3<f32>, dpy: ve
 }
 
 // ==== bark
-            if leaf < 0.98 && eye < UB_REACH {
+            let reach = ub_reach();
+            if leaf < 0.98 && eye < reach {
                 let layer = bark_layer(in.kind, in.at);
                 // Each tree's bark is moved by its own offset, so a row of
                 // oaks is not one trunk stamped (no reads, one hash).
                 let b = bark_surface(layer, in.local + bark_offset(in.at), nl, dpx, dpy);
                 // The bark fades in as it comes within reach, not at a line.
-                let rf = 1.0 - smoothstep(0.6 * UB_REACH, UB_REACH, eye);
+                let rf = 1.0 - smoothstep(0.6 * reach, reach, eye);
                 // The furrows are dark: the low parts of the kit's relief, and
                 // its occlusion, deepen the grooves.
                 let furrow = 0.45 + 0.55 * smoothstep(0.08, 0.6, b.h);

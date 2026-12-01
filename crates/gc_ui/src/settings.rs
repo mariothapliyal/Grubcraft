@@ -28,8 +28,10 @@ pub enum GraphicsPreset {
     /// and a current (docs/31-surface-detail.md, "Water, stage 1").
     High,
     /// High, and the looks that cost the most: sparkle and light patterns
-    /// on the water. Always full resolution, with no governor yet to lower
-    /// it, so it is for a GPU with room to spare.
+    /// on the water, the Ultra textures with their relief, lens ghosts and
+    /// the ground's bounce light. Always full resolution; the frame-time
+    /// governor (the game's `resolution::Governor`) switches the heaviest
+    /// looks off, one at a time, while the frames lag.
     Ultra,
 }
 
@@ -60,10 +62,11 @@ impl GraphicsPreset {
         GraphicsPreset::Ultra,
     ];
 
-    /// The presets the settings menu offers. Ultra is left out until the
-    /// frame-time governor (the plan's stage 3) can hold its extra cost: it
-    /// is always full resolution, so on a weak GPU nothing would lower it.
-    /// It stays loadable from the settings file and `--quality ultra`.
+    /// The presets the settings menu offers on any GPU. Ultra joins them
+    /// where the game can hold it to the frame time (the GPU times its
+    /// passes and is not a software renderer; `resolution::Capabilities`):
+    /// its governor sheds Ultra's heaviest looks when the frames lag. It stays
+    /// loadable from the settings file and `--quality ultra` on any GPU.
     pub const MENU: [GraphicsPreset; 3] = [
         GraphicsPreset::Battery,
         GraphicsPreset::Balanced,
@@ -71,13 +74,33 @@ impl GraphicsPreset {
     ];
 
     /// What the menu's stepper cycles through while `current` is chosen:
-    /// [`Self::MENU`], with Ultra shown too if that is what is set (from a
-    /// hand-edited file), so the stepper never lies about it.
-    pub fn menu_choices(current: GraphicsPreset) -> &'static [GraphicsPreset] {
-        if current == GraphicsPreset::Ultra {
+    /// [`Self::MENU`], with Ultra when the GPU can hold it (`ultra_offered`)
+    /// or when that is what is set (from a hand-edited file, or a GPU that
+    /// has changed), so the stepper never lies about it.
+    pub fn menu_choices(current: GraphicsPreset, ultra_offered: bool) -> &'static [GraphicsPreset] {
+        if ultra_offered || current == GraphicsPreset::Ultra {
             &Self::ALL
         } else {
             &Self::MENU
+        }
+    }
+
+    /// One line for the Settings screen: what the preset costs and what it is
+    /// for (at most about 100 characters, the screen's width).
+    pub fn describe(self) -> &'static str {
+        match self {
+            GraphicsPreset::Battery => {
+                "Battery: half the GPU left idle; the world may draw as low as half size, a third of the effects."
+            }
+            GraphicsPreset::Balanced => {
+                "Balanced: full size while the GPU keeps up, down to 70% if it cannot. Three quarters of the effects."
+            }
+            GraphicsPreset::High => {
+                "High: always sharp, every effect; filmic colour, soft glow, mist and rain. Costs a little more."
+            }
+            GraphicsPreset::Ultra => {
+                "Ultra: High plus relief, bark, rain rings, lens ghosts. For a recent GPU; it eases off if frames lag."
+            }
         }
     }
 
@@ -99,6 +122,19 @@ impl GraphicsPreset {
             GraphicsPreset::High | GraphicsPreset::Ultra => 1.0,
         }
     }
+}
+
+/// What the game tells the Settings screen about the graphics it is drawing
+/// (the menu cannot know: it has no GPU).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphicsStatus {
+    /// Ultra is in the Graphics stepper: the GPU times its passes and is not
+    /// a software renderer, so the governor can hold it to the frame time.
+    pub ultra_offered: bool,
+    /// What the governor has switched off while the frames lag, as a line for
+    /// the player ("Ultra is easing off: ground relief and rain rings are
+    /// off."), or `None` while the picture is as the preset says.
+    pub held: Option<String>,
 }
 
 /// UI scale steps in percent, as docs/08-ui-ux.md#settings asks (75 to 150).
@@ -334,16 +370,22 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_leaves_ultra_out_unless_it_is_set() {
-        assert!(
-            !GraphicsPreset::menu_choices(GraphicsPreset::High).contains(&GraphicsPreset::Ultra)
-        );
+    fn the_menu_offers_ultra_only_where_the_gpu_can_hold_it() {
+        let has = |current, offered| {
+            GraphicsPreset::menu_choices(current, offered).contains(&GraphicsPreset::Ultra)
+        };
+        assert!(!has(GraphicsPreset::High, false));
+        assert!(!has(GraphicsPreset::Balanced, false));
+        assert!(has(GraphicsPreset::High, true));
+        // Set from a file on a GPU that cannot hold it, it is still shown.
+        assert!(has(GraphicsPreset::Ultra, false));
         assert_eq!(
-            GraphicsPreset::menu_choices(GraphicsPreset::Balanced),
+            GraphicsPreset::menu_choices(GraphicsPreset::Balanced, false),
             &GraphicsPreset::MENU
         );
-        assert!(
-            GraphicsPreset::menu_choices(GraphicsPreset::Ultra).contains(&GraphicsPreset::Ultra)
+        assert_eq!(
+            GraphicsPreset::menu_choices(GraphicsPreset::High, true),
+            &GraphicsPreset::ALL
         );
         // Every menu choice is a preset.
         assert!(
@@ -351,6 +393,15 @@ mod tests {
                 .iter()
                 .all(|g| GraphicsPreset::ALL.contains(g))
         );
+    }
+
+    #[test]
+    fn every_preset_has_a_note_that_fits_the_settings_screen() {
+        for g in GraphicsPreset::ALL {
+            let note = g.describe();
+            assert!(note.starts_with(g.name()), "{note}");
+            assert!(note.chars().count() <= 104, "{note}");
+        }
     }
 
     #[test]

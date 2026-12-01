@@ -347,13 +347,14 @@ pub(crate) fn atlas() -> Vec<(u32, u32, Vec<u8>)> {
 
 // ---------------------------------------------------------------- GPU
 
-/// The particle shader: the shared world part followed by the particles.
-pub(crate) fn shader_source() -> String {
+/// The particle shader: the shared world part followed by the particles, on
+/// the Standard world shader (`high` false) or on the High and Ultra one.
+pub(crate) fn shader_source_for(high: bool) -> String {
     format!(
         "{}\nconst FX_STRETCH: u32 = {}u;\nconst FX_ADDITIVE: u32 = {}u;\nconst FX_GROUND: u32 = {}u;\n\
          const FX_SOFT: u32 = {}u;\nconst FX_WIND: u32 = {}u;\nconst FX_FLICKER: u32 = {}u;\n\
          const FX_COLUMNS: u32 = {}u;\nconst FX_ROWS: u32 = {}u;\n{}",
-        crate::rock::world_source(),
+        crate::rock::world_source_for(high),
         flags::STRETCH,
         flags::ADDITIVE,
         flags::GROUND,
@@ -368,6 +369,9 @@ pub(crate) fn shader_source() -> String {
 
 pub(crate) struct ParticlesGpu {
     pipeline: wgpu::RenderPipeline,
+    /// What the pipeline is made with, for the one made from the other
+    /// shader text (`other_pipeline`).
+    layout: wgpu::PipelineLayout,
     instances: wgpu::Buffer,
     atlas_group: wgpu::BindGroup,
     atlas_bytes: u64,
@@ -376,11 +380,79 @@ pub(crate) struct ParticlesGpu {
     pending: Vec<ParticleInstance>,
 }
 
+/// The particle pipeline made from the Standard world shader (`high` false)
+/// or from the High and Ultra one.
+fn pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    hdr: crate::Hdr,
+    high: bool,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("particles.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(shader_source_for(high).into()),
+    });
+    let instance_layout = wgpu::VertexBufferLayout {
+        array_stride: size_of::<ParticleInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Float32, 3 => Float32, 4 => Float32x2,
+            5 => Unorm8x4, 6 => Unorm8x4, 7 => Float32x3, 8 => Uint8x4
+        ],
+    };
+    // Premultiplied: alpha for dust and smoke, and a zero alpha adds light.
+    let premultiplied = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("particles"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_particle"),
+            compilation_options: Default::default(),
+            buffers: &[Some(instance_layout)],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            cull_mode: None,
+            ..Default::default()
+        },
+        // Tested against the world, writing nothing.
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: crate::DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: hdr.multisample(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_particle"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: hdr.format,
+                blend: Some(wgpu::BlendState {
+                    color: premultiplied,
+                    alpha: premultiplied,
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 pub(crate) fn make(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     world_layout: &wgpu::BindGroupLayout,
     hdr: crate::Hdr,
+    high: bool,
 ) -> ParticlesGpu {
     let levels = atlas();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -471,65 +543,10 @@ pub(crate) fn make(
         bind_group_layouts: &[Some(world_layout), Some(&atlas_layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("particles.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(shader_source().into()),
-    });
-    let instance_layout = wgpu::VertexBufferLayout {
-        array_stride: size_of::<ParticleInstance>() as u64,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &wgpu::vertex_attr_array![
-            0 => Float32x3, 1 => Float32x3, 2 => Float32, 3 => Float32, 4 => Float32x2,
-            5 => Unorm8x4, 6 => Unorm8x4, 7 => Float32x3, 8 => Uint8x4
-        ],
-    };
-    // Premultiplied: alpha for dust and smoke, and a zero alpha adds light.
-    let premultiplied = wgpu::BlendComponent {
-        src_factor: wgpu::BlendFactor::One,
-        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-        operation: wgpu::BlendOperation::Add,
-    };
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("particles"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_particle"),
-            compilation_options: Default::default(),
-            buffers: &[Some(instance_layout)],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            cull_mode: None,
-            ..Default::default()
-        },
-        // Tested against the world, writing nothing.
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: crate::DEPTH_FORMAT,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        multisample: hdr.multisample(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_particle"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: hdr.format,
-                blend: Some(wgpu::BlendState {
-                    color: premultiplied,
-                    alpha: premultiplied,
-                }),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
+    let pipeline = pipeline(device, &layout, hdr, high);
     ParticlesGpu {
         pipeline,
+        layout,
         instances: device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("particles"),
             size: (MAX_PARTICLES * size_of::<ParticleInstance>()) as u64,
@@ -601,14 +618,31 @@ impl ParticlesGpu {
         self.pending.clear();
     }
 
+    /// The pipeline made from the world shader's other text: `high` is the
+    /// text it is made from (the one in `pipeline` is the first tier's).
+    pub fn other_pipeline(
+        &self,
+        device: &wgpu::Device,
+        hdr: crate::Hdr,
+        high: bool,
+    ) -> wgpu::RenderPipeline {
+        pipeline(device, &self.layout, hdr, high)
+    }
+
     /// Draw the slots that may still hold a live particle (the shader skips
-    /// the dead among them) into the world pass. Returns the draw calls.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> u32 {
+    /// the dead among them) into the world pass, with `other` (the pipeline
+    /// of the other shader text) where the tier wants it. Returns the draw
+    /// calls.
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        other: Option<&wgpu::RenderPipeline>,
+    ) -> u32 {
         let runs = self.ring.live_runs();
         if runs[0].1 == 0 {
             return 0;
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(other.unwrap_or(&self.pipeline));
         pass.set_bind_group(1, &self.atlas_group, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         let mut calls = 0;
@@ -712,7 +746,7 @@ mod tests {
 
     #[test]
     fn the_particle_shader_has_its_entry_points() {
-        let source = shader_source();
+        let source = shader_source_for(true);
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         let names: Vec<&str> = module
