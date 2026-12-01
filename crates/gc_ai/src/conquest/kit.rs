@@ -87,6 +87,9 @@ pub struct Kit {
     /// takes of supply. A player knows these by sight, and the Spymaster
     /// sizes an enemy army by them.
     pub all_units: Vec<(Faction, u8)>,
+    /// The other factions' fighting units: the regiments it may recruit
+    /// from prisoners (turncoats), which fight in its army like its own.
+    pub turncoats: Vec<UnitId>,
     /// Every start on the map, in tiles (centre of the start tile), in the
     /// map's order. Public knowledge: the map shows them.
     pub starts: Vec<Vec2>,
@@ -117,6 +120,7 @@ impl Kit {
     pub fn is_fighter(&self, id: UnitId) -> bool {
         self.unit(id)
             .is_some_and(|u| u.fighter || u.unit.hero.is_some())
+            || self.turncoats.contains(&id)
     }
 
     /// The unit type that trades: the Concord's Caravan.
