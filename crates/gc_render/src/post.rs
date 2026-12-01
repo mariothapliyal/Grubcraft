@@ -36,6 +36,8 @@ pub(crate) struct PostGpu {
     lut: wgpu::Texture,
     lut_view: wgpu::TextureView,
     lut_key: Cell<Option<GradeKey>>,
+    /// Frames to wait before the table is made again (see `LUT_EVERY`).
+    lut_wait: Cell<u32>,
     /// Whether the High and Ultra glow is the one drawn this frame.
     hq: Cell<bool>,
 }
@@ -265,6 +267,7 @@ pub(crate) fn make(
         lut,
         lut_view,
         lut_key: Cell::new(None),
+        lut_wait: Cell::new(0),
         hq: Cell::new(false),
         grade: device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grade"),
@@ -274,6 +277,9 @@ pub(crate) fn make(
         }),
     }
 }
+
+/// The fewest frames between two makes of the grade table.
+const LUT_EVERY: u32 = 8;
 
 impl PostGpu {
     /// Upload the grade of `look`, and the time for the film grain.
@@ -301,8 +307,15 @@ impl PostGpu {
         self.hq.set(tier != Tier::Standard);
         if tier != Tier::Standard {
             let key = GradeKey::of(look);
-            if self.lut_key.get() != Some(key) {
+            // The table is made on the CPU, so a look that moves every frame
+            // (the clock, the land under the camera, the weather) is let be
+            // for a few frames between makes; the first is at once.
+            let wait = self.lut_wait.get().saturating_sub(1);
+            self.lut_wait.set(wait);
+            let first = self.lut_key.get().is_none();
+            if self.lut_key.get() != Some(key) && (first || wait == 0) {
                 self.lut_key.set(Some(key));
+                self.lut_wait.set(LUT_EVERY);
                 queue.write_texture(
                     self.lut.as_image_copy(),
                     &grade_lut::build(&key),

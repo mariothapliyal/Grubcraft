@@ -1399,6 +1399,14 @@ impl Renderer {
         self.timer.is_some()
     }
 
+    /// Whether the GPU reads BC-compressed textures (Ultra's ground and
+    /// scenery packs are BC7).
+    pub fn reads_bc_textures(&self) -> bool {
+        self.device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+    }
+
     /// Whether the adapter is a software renderer (a CPU standing in for a
     /// GPU, as lavapipe is).
     pub fn is_software(&self) -> bool {

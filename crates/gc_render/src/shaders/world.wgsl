@@ -415,8 +415,8 @@ fn air_amount(world: vec3<f32>, dist: f32) -> f32 {
 // along rivers and over fens and not over every low field. It drifts in
 // patches with the wind. The air it adds along the view ray is worked out
 // the way `air_amount` does it, from the eye's height and the point's. It
-// never takes more than `BANK_MOST` of a colour, so what stands in a bank is
-// still seen. The ecology bake is read in the vertex stage too (particles).
+// never takes more than `BANK_MOST` of a colour (less where the mist is thin,
+// by the mist's share of it), so what stands in a bank is still seen. The ecology bake is read in the vertex stage too (particles).
 const BANK_DEPTH: f32 = 2.6;
 const BANK_DENSITY: f32 = 0.5;
 const BANK_MOST: f32 = 0.5;
@@ -441,7 +441,11 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     let n = vnoise(p) * 0.65 + vnoise(p * 2.3 + vec2<f32>(7.0, 3.0) - drift * 0.5) * 0.35;
     let clump = smoothstep(0.3, 0.75, n);
     let tau = BANK_DENSITY * mist * wet * clump * dist * along;
-    return min(1.0 - exp(-tau), BANK_MOST);
+    // The depth along the ray grows with the distance, so at strategy
+    // distances any mist would reach the cap: the cap is the mist's own
+    // share of `BANK_MOST` (a third of dawn's at golden hour, not nearly all
+    // of it), and the bank is seen through, never over, the units in it.
+    return min(1.0 - exp(-tau), BANK_MOST * mist);
 }
 
 // Fade lit colour into the air, which is warmer toward the sun. Its colours
@@ -712,9 +716,10 @@ fn shade_material(
     metal: f32,
     ao: f32,
     emit: vec3<f32>,
+    kernel: f32,
 ) -> vec3<f32> {
     if g.quality.x > 0.5 {
-        return shade_ggx(albedo, n, world, rough, metal, ao, emit);
+        return shade_ggx(albedo, n, world, rough, metal, ao, emit, kernel);
     }
     let sun = g.sun_dir.xyz;
     let ndl = sun_ndl(n, world);
@@ -740,6 +745,15 @@ fn shade_material(
 // blurred toward the ambient light by roughness, in place of a flat
 // `f0 * ambient * 0.6`. Light is by the mobile split-sum fit (Karis, 2014).
 const GGX_MAX: f32 = 16.0;
+
+// The variance of the normal across the pixel (Kaplanyan; Tokuyoshi and
+// Kaplanyan). It needs derivatives, so a caller asks for it while control
+// flow is uniform and hands the number down: the ground lights itself after
+// early returns and per-pixel branches, where a derivative is undefined, and
+// passes 0 (its normals are smooth and its detail fades with the mips).
+fn normal_kernel(dn: vec3<f32>, dm: vec3<f32>) -> f32 {
+    return min(2.0 * 0.25 * (dot(dn, dn) + dot(dm, dm)), 0.18);
+}
 fn env_brdf(f0: vec3<f32>, rough: f32, ndv: f32) -> vec3<f32> {
     let r = rough * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
     let a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
@@ -766,6 +780,7 @@ fn shade_ggx(
     metal: f32,
     ao: f32,
     emit: vec3<f32>,
+    kernel: f32,
 ) -> vec3<f32> {
     let sun = g.sun_dir.xyz;
     let ndl = sun_ndl(n, world);
@@ -775,11 +790,8 @@ fn shade_ggx(
     let ndh = max(dot(n, h), 0.0);
     let vdh = max(dot(v, h), 0.0);
     let geo = max(dot(n, sun), 0.0);
-    // Specular anti-aliasing: the variance of the normal across the pixel
-    // widens the highlight (Kaplanyan; Tokuyoshi and Kaplanyan).
-    let dn = dpdx(n);
-    let dm = dpdy(n);
-    let kernel = min(2.0 * 0.25 * (dot(dn, dn) + dot(dm, dm)), 0.18);
+    // `kernel` is the specular anti-aliasing: the variance of the normal
+    // across the pixel, which widens the highlight (`normal_kernel`).
     let alpha = max(rough * rough, 0.04);
     let a2 = clamp(alpha * alpha + kernel, 0.0016, 1.0);
     let denom = ndh * ndh * (a2 - 1.0) + 1.0;
@@ -2741,7 +2753,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
         if rough > 1.5 {
             c = shade_ao(albedo, n, world, ground_contact(world), emit);
         } else {
-            c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit);
+            c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit, 0.0);
         }
         c = c * ground_shade(world);
     }
@@ -3810,6 +3822,8 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     let bt = cross(n0, t) * select(-1.0, 1.0, in.tangent.w >= 0.0);
     let nt = vec3<f32>(nxy, sqrt(max(1.0 - dot(nxy, nxy), 0.0)));
     let n = normalize(t * nt.x + bt * nt.y + n0 * nt.z);
+    // Derivatives here, in uniform control flow (nothing above returns).
+    let kernel = normal_kernel(dpdx(n), dpdy(n));
     // Rain darkens what it soaks and leaves it glossy (cloth, leather and
     // wood most; metal already shines).
     // Metal is left alone (a rough metal given a tight highlight would glint
@@ -3823,7 +3837,7 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
-    let c = shade_material(albedo, n, in.world, rough, e.a, ao, e.rgb) + albedo * rim(n, in.world);
+    let c = shade_material(albedo, n, in.world, rough, e.a, ao, e.rgb, kernel) + albedo * rim(n, in.world);
     // The selection glows as brightly in rain as in the dry.
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }

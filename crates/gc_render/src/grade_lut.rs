@@ -38,12 +38,19 @@ pub struct GradeKey {
     pub light_tint: [f32; 3],
 }
 
+/// The key's numbers are rounded to this many steps to one: a look that
+/// follows the clock, the land under the camera and the weather moves every
+/// frame, and the table is made on the CPU (about 200,000 powers), so it is
+/// remade only when a number has moved by a step the 8-bit table could show.
+pub const KEY_STEPS: f32 = 256.0;
+
 impl GradeKey {
     pub fn of(look: &Look) -> GradeKey {
+        let q = |v: f32| (v * KEY_STEPS).round() / KEY_STEPS;
         GradeKey {
-            contrast: look.contrast,
-            shadow_tint: look.shadow_tint,
-            light_tint: look.light_tint,
+            contrast: q(look.contrast),
+            shadow_tint: look.shadow_tint.map(q),
+            light_tint: look.light_tint.map(q),
         }
     }
 
@@ -269,5 +276,24 @@ mod tests {
             assert!(luma(p) >= last - 1e-3);
             last = luma(p);
         }
+    }
+
+    /// A look that follows the clock through a whole day (and the land and
+    /// weather easing on top) makes a few dozen different keys, not one for
+    /// every frame.
+    #[test]
+    fn a_look_that_follows_the_clock_makes_few_keys() {
+        let mut keys: Vec<GradeKey> = Vec::new();
+        let frames = 24 * 60 * 10;
+        for i in 0..frames {
+            let hour = 24.0 * i as f32 / frames as f32;
+            let key = GradeKey::of(&Look::of_day(hour));
+            if keys.last() != Some(&key) {
+                keys.push(key);
+            }
+        }
+        // Rebuilds in a day of 14,400 frames: a few hundred at most.
+        assert!(keys.len() < 600, "{} rebuilds", keys.len());
+        assert!(keys.len() > 3, "{} rebuilds", keys.len());
     }
 }

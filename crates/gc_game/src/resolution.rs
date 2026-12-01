@@ -184,9 +184,19 @@ pub enum Held {
 /// half at 60 fps): a hitch of a map loading or a battle's first volley is
 /// not a reason.
 const HOT_WINDOWS: u32 = 3;
-/// The fewest windows between two changes (ten seconds), so a step is judged
-/// by what it did before the next one is taken.
+/// The fewest windows between two changes (ten seconds at 60 fps), so a step
+/// is judged by what it did before the next one is taken.
 const MIN_DWELL: u32 = 20;
+/// While the GPU is this far over its target (a share of it), the dwell is
+/// only `FAST_DWELL` windows: a window is 30 frames, so at 20 fps the full
+/// dwell would be half a minute a step, and a GPU that far over is not
+/// waiting on the last step's verdict.
+const FAR_OVER: f32 = 1.5;
+const FAST_DWELL: u32 = 2;
+/// The governor never aims at a frame shorter than this (a 60th of a second):
+/// on a 144 or 240 Hz screen a frame at 100 fps is not a lag worth shedding
+/// the tier for, and High was never governed before.
+const LEAST_BUDGET_MS: f32 = 1000.0 / 60.0;
 /// Windows of room (under `RESTORE_BELOW` of the target) before a look comes
 /// back: a minute, then one at a time.
 const RESTORE_WINDOWS: u32 = 120;
@@ -211,9 +221,18 @@ pub struct Governor {
     since_change: u32,
     /// Windows since a look last came back, while that is recent.
     since_restore: Option<u32>,
-    /// The lowest level a restore may go back to this session: a look that
+    /// The lowest level a restore may go back to this session, for each
+    /// preset (a level means a different step on each ladder): a look that
     /// was shed again soon after it came back stays off.
-    floor: u8,
+    floor: [u8; 2],
+}
+
+/// Which ladder `preset` is on, for the things kept for each.
+fn ladder_slot(preset: GraphicsPreset) -> usize {
+    match preset {
+        GraphicsPreset::Ultra => 0,
+        _ => 1,
+    }
 }
 
 impl Default for Governor {
@@ -224,7 +243,7 @@ impl Default for Governor {
             calm: 0,
             since_change: MIN_DWELL,
             since_restore: None,
-            floor: 0,
+            floor: [0; 2],
         }
     }
 }
@@ -258,8 +277,16 @@ impl Governor {
         }
     }
 
-    /// A new session of play: nothing is remembered but the lesson that a
-    /// look which came back and was shed again stays off.
+    /// Whether what is held back stays off for the rest of the session (it
+    /// came back, was shed again at once, and is not given another chance).
+    pub fn stays_off(&self, preset: GraphicsPreset) -> bool {
+        let level = self.level.min(ladder_len(preset));
+        level > 0 && level <= self.floor[ladder_slot(preset)]
+    }
+
+    /// A new session of play (or a change of preset): nothing is remembered
+    /// but the lesson, kept for each preset, that a look which came back and
+    /// was shed again stays off.
     pub fn start_over(&mut self) {
         self.level = 0;
         self.hot = 0;
@@ -287,21 +314,28 @@ impl Governor {
             self.calm = 0;
             return self.level;
         }
-        let target = budget_ms * GOVERN_BUSY;
+        let target = budget_ms.max(LEAST_BUDGET_MS) * GOVERN_BUSY;
+        let slot = ladder_slot(preset);
+        self.floor[slot] = self.floor[slot].min(top);
         if gpu_ms > target {
             self.calm = 0;
             self.hot += 1;
-            if self.hot >= HOT_WINDOWS && self.level < top && self.since_change >= MIN_DWELL {
+            let dwell = if gpu_ms > target * FAR_OVER {
+                FAST_DWELL
+            } else {
+                MIN_DWELL
+            };
+            if self.hot >= HOT_WINDOWS && self.level < top && self.since_change >= dwell {
                 self.level += 1;
                 // A look that comes back and goes again within moments is
                 // not worth having: it stays off.
                 if self.since_restore.take().is_some() {
-                    self.floor = self.floor.max(self.level);
+                    self.floor[slot] = self.floor[slot].max(self.level);
                 }
                 self.hot = 0;
                 self.since_change = 0;
             }
-        } else if gpu_ms < target * RESTORE_BELOW && self.level > self.floor {
+        } else if gpu_ms < target * RESTORE_BELOW && self.level > self.floor[slot] {
             self.hot = 0;
             self.calm += 1;
             if self.calm >= RESTORE_WINDOWS && self.since_change >= MIN_DWELL {
@@ -333,7 +367,12 @@ pub fn drawn(preset: GraphicsPreset, level: u8) -> (gc_render::Tier, u8) {
 
 /// The line the Settings screen and the overlay say when the governor has
 /// stepped down, so the picture never quietly differs from the preset.
-pub fn held_line(preset: GraphicsPreset, held: Held) -> String {
+pub fn held_line(preset: GraphicsPreset, held: Held, stays_off: bool) -> String {
+    let later = if stays_off {
+        "it stays off this session"
+    } else {
+        "it tries again later"
+    };
     match held {
         Held::Extras(n) => {
             let n = usize::from(n).min(gc_render::SHED_ORDER.len());
@@ -349,12 +388,10 @@ pub fn held_line(preset: GraphicsPreset, held: Held) -> String {
             )
         }
         Held::High => {
-            "Ultra has eased down to High's looks to hold the frame rate; it tries again later."
-                .to_string()
+            format!("Ultra has eased down to High's looks to hold the frame rate; {later}.")
         }
         Held::Standard => {
-            "High has eased down to Balanced's looks to hold the frame rate; it tries again later."
-                .to_string()
+            format!("High has eased down to Balanced's looks to hold the frame rate; {later}.")
         }
     }
 }
@@ -368,19 +405,26 @@ pub struct Capabilities {
     /// A software renderer (a CPU standing in for a GPU), where every look
     /// costs far more than on a real one.
     pub software: bool,
+    /// The GPU reads BC-compressed textures, which Ultra's ground and scenery
+    /// packs are (without it Ultra draws without its main extras).
+    pub bc: bool,
 }
 
 impl Capabilities {
-    pub fn probe(timed: bool, software: bool) -> Capabilities {
-        Capabilities { timed, software }
+    pub fn probe(timed: bool, software: bool, bc: bool) -> Capabilities {
+        Capabilities {
+            timed,
+            software,
+            bc,
+        }
     }
 
     /// Whether the Settings menu offers Ultra: the governor needs the
-    /// GPU's own times to hold it to the frame time, and a software renderer
-    /// could never hold it. (`--quality ultra` and a saved setting still work
+    /// GPU's own times to hold it to the frame time, a software renderer
+    /// could never hold it, and its textures need BC. (`--quality ultra` and a saved setting still work
     /// anywhere, for tests and screenshots.)
     pub fn offers_ultra(self) -> bool {
-        self.timed && !self.software
+        self.timed && !self.software && self.bc
     }
 }
 
@@ -390,11 +434,11 @@ mod capability_tests {
 
     #[test]
     fn ultra_is_offered_only_on_a_real_gpu_that_times_its_passes() {
-        let real = Capabilities::probe(true, false);
+        let real = Capabilities::probe(true, false, true);
         assert!(real.offers_ultra());
-        assert!(Capabilities::probe(true, false).offers_ultra());
-        assert!(!Capabilities::probe(false, false).offers_ultra());
-        assert!(!Capabilities::probe(true, true).offers_ultra());
+        assert!(!Capabilities::probe(false, false, true).offers_ultra());
+        assert!(!Capabilities::probe(true, true, true).offers_ultra());
+        assert!(!Capabilities::probe(true, false, false).offers_ultra());
         assert!(!Capabilities::default().offers_ultra());
     }
 
@@ -411,7 +455,7 @@ mod capability_tests {
 
     #[test]
     fn the_line_for_the_player_names_what_is_off() {
-        let line = held_line(GraphicsPreset::Ultra, Held::Extras(2));
+        let line = held_line(GraphicsPreset::Ultra, Held::Extras(2), false);
         assert!(
             line.contains("bark reach") && line.contains("ground relief"),
             "{line}"
@@ -424,14 +468,14 @@ mod capability_tests {
                 (GraphicsPreset::Ultra, Held::High),
                 (GraphicsPreset::High, Held::Standard),
             ] {
-                assert!(
-                    held_line(p, h).chars().count() <= 104,
-                    "{}",
-                    held_line(p, h)
-                );
+                for stays in [false, true] {
+                    let line = held_line(p, h, stays);
+                    assert!(line.chars().count() <= 104, "{line}");
+                }
             }
         }
-        assert!(held_line(GraphicsPreset::Ultra, Held::High).contains("High"));
+        assert!(held_line(GraphicsPreset::Ultra, Held::High, false).contains("High"));
+        assert!(held_line(GraphicsPreset::Ultra, Held::High, true).contains("stays off"));
     }
 }
 
@@ -498,12 +542,44 @@ mod governor_tests {
         // All of Ultra's extras, then the tier: six steps, and no more.
         assert_eq!(last, gc_render::SHED_STEPS + 1);
         assert_eq!(changed_at.len(), 6);
-        // The first needs only the hot windows; the rest wait out the dwell.
+        // The first needs only the hot windows; the rest wait out the dwell,
+        // which is short for a GPU as far over as this one (60 ms to 15).
         assert_eq!(changed_at[0], HOT_WINDOWS - 1);
+        for pair in changed_at.windows(2) {
+            assert!(pair[1] - pair[0] >= FAST_DWELL, "{pair:?}");
+        }
+        assert_eq!(g.held(GraphicsPreset::Ultra), Some(Held::High));
+    }
+
+    #[test]
+    fn a_gpu_a_little_over_waits_out_the_whole_dwell_between_steps() {
+        let mut g = Governor::default();
+        let mut last = 0;
+        let mut changed_at = Vec::new();
+        for w in 0..400u32 {
+            // 18 ms against a target of 15: over, but not far over.
+            let l = g.update(18.0, BUDGET, GraphicsPreset::Ultra);
+            if l != last {
+                changed_at.push(w);
+                last = l;
+            }
+        }
+        assert_eq!(changed_at.len(), 6);
         for pair in changed_at.windows(2) {
             assert!(pair[1] - pair[0] >= MIN_DWELL, "{pair:?}");
         }
-        assert_eq!(g.held(GraphicsPreset::Ultra), Some(Held::High));
+    }
+
+    #[test]
+    fn a_fast_screen_does_not_shed_a_gpu_that_holds_sixty() {
+        // 144 Hz: a 6.9 ms frame, and a GPU that takes 8 ms of it is still
+        // well past 100 frames a second, so nothing is shed.
+        let mut g = Governor::default();
+        for p in [GraphicsPreset::High, GraphicsPreset::Ultra] {
+            for _ in 0..500 {
+                assert_eq!(g.update(8.0, 1000.0 / 144.0, p), 0);
+            }
+        }
     }
 
     #[test]
@@ -600,6 +676,43 @@ mod governor_tests {
         // Taken to Balanced in the menu, nothing is held.
         assert_eq!(g.update(10.0, BUDGET, GraphicsPreset::Balanced), 0);
         assert_eq!(g.held(GraphicsPreset::Balanced), None);
+    }
+
+    #[test]
+    fn a_relapse_on_ultra_does_not_hold_high_down() {
+        let mut g = Governor::default();
+        let ultra = GraphicsPreset::Ultra;
+        for _ in 0..HOT_WINDOWS {
+            g.update(30.0, BUDGET, ultra);
+        }
+        for _ in 0..RESTORE_WINDOWS + MIN_DWELL {
+            g.update(5.0, BUDGET, ultra);
+        }
+        for _ in 0..HOT_WINDOWS {
+            g.update(30.0, BUDGET, ultra);
+        }
+        assert_eq!(g.level(), 1);
+        assert!(g.stays_off(ultra));
+        // The player takes High in the menu: its one step is its own.
+        g.start_over();
+        let high = GraphicsPreset::High;
+        assert!(!g.stays_off(high));
+        for _ in 0..HOT_WINDOWS {
+            g.update(30.0, BUDGET, high);
+        }
+        assert_eq!(g.level(), 1);
+        assert!(!g.stays_off(high));
+        for _ in 0..RESTORE_WINDOWS + MIN_DWELL {
+            g.update(5.0, BUDGET, high);
+        }
+        assert_eq!(g.level(), 0, "High comes back");
+        // And back on Ultra the lesson is still there.
+        g.start_over();
+        for _ in 0..HOT_WINDOWS {
+            g.update(30.0, BUDGET, ultra);
+        }
+        assert_eq!(g.level(), 1);
+        assert!(g.stays_off(ultra));
     }
 
     #[test]

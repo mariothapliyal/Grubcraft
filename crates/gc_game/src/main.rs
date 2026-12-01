@@ -1353,7 +1353,7 @@ struct Running {
     /// What the GPU allows (`resolution::Capabilities`), and the status last
     /// told to the Settings screen, by what it was made from.
     caps: resolution::Capabilities,
-    graphics_told: Option<(gc_ui::settings::GraphicsPreset, u8, bool)>,
+    graphics_told: Option<(gc_ui::settings::GraphicsPreset, u8, bool, bool)>,
     /// Whether the AI lens is showing (L).
     lens: bool,
     /// Marks over ground no regiment can cross, and whether to show them (G).
@@ -2316,8 +2316,11 @@ impl App {
         };
 
         let now = Instant::now();
-        let caps =
-            resolution::Capabilities::probe(renderer.can_time_passes(), renderer.is_software());
+        let caps = resolution::Capabilities::probe(
+            renderer.can_time_passes(),
+            renderer.is_software(),
+            renderer.reads_bc_textures(),
+        );
         self.running = Some(Running {
             window,
             renderer,
@@ -3277,7 +3280,8 @@ impl Running {
     fn tell_graphics_status(&mut self) {
         let preset = self.preset();
         let level = self.governor.level();
-        let key = (preset, level, self.caps.offers_ultra());
+        let stays = self.governor.stays_off(preset);
+        let key = (preset, level, self.caps.offers_ultra(), stays);
         if self.graphics_told == Some(key) {
             return;
         }
@@ -3288,7 +3292,7 @@ impl Running {
                 held: self
                     .governor
                     .held(preset)
-                    .map(|h| resolution::held_line(preset, h)),
+                    .map(|h| resolution::held_line(preset, h, stays)),
             });
     }
 
@@ -9320,7 +9324,11 @@ impl Running {
             .governor
             .held(self.preset())
             .map_or(String::new(), |h| {
-                format!("\ngovern  {}", resolution::held_line(self.preset(), h))
+                let stays = self.governor.stays_off(self.preset());
+                format!(
+                    "\ngovern  {}",
+                    resolution::held_line(self.preset(), h, stays)
+                )
             });
         let gpu_times = self.renderer.gpu_times().map_or(String::new(), |t| {
             let parts: Vec<String> = (t.parts.iter())

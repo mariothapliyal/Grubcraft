@@ -2121,7 +2121,11 @@ impl<N: Network> Menu<N> {
             }
         }
 
-        let note_y = panel.bottom() - 52 - 52;
+        // The notes sit where they always did, just above Back. When the
+        // governor has something to say it takes the second line, and the
+        // "not working yet" note moves beside the Back button, so nothing
+        // climbs into the steppers above.
+        let note_y = panel.bottom() - 52 - 36;
         ui.label(
             panel.x + 24,
             note_y,
@@ -2129,18 +2133,21 @@ impl<N: Network> Menu<N> {
             theme::INK_MUTED,
             self.settings.graphics.describe(),
         );
-        // The honest line: what the governor has switched off, in the ink of
-        // a warning so it is not read as a description.
+        let unfinished = "Not working yet: Effects, Unit voices, Interface, palette, banners.";
         if let Some(held) = &status.held {
+            // The honest line: what the governor has switched off, in the
+            // ink of a warning so it is not read as a description.
             ui.label(panel.x + 24, note_y + 16, 1, theme::INK, held);
+            ui.label(
+                panel.x + 24 + 140 + 16,
+                panel.bottom() - 52 + 18,
+                1,
+                theme::INK_MUTED,
+                unfinished,
+            );
+        } else {
+            ui.label(panel.x + 24, note_y + 16, 1, theme::INK_MUTED, unfinished);
         }
-        ui.label(
-            panel.x + 24,
-            note_y + 32,
-            1,
-            theme::INK_MUTED,
-            "Not working yet: Effects, Unit voices, Interface, palette, banners.",
-        );
         let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
         let done = ui.button(back, "Back", ButtonStyle::Primary, true);
         let changed = self.settings != before;
