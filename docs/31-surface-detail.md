@@ -363,6 +363,92 @@ Looked at in the review and left:
 - **The bark's cavity darkens on average**: `furrow` times the occlusion has a mean below 1 and is not divided by the kit's average (which needs the kits' average of that product, a number nobody measured), so trunks are darkest near the eye and come back up as the kit fades at 21 to 35 tiles. It is part of why the trunks read dark; the sun, not this, is most of it.
 - **The bark's moss and foot apply to every model tagged broadleaf or conifer** (fences, log piles, stumps): on purpose, and said under "The bark".
 
+## Ultra textures, stage 4 (2026-12-01)
+
+Buildings and soldiers, Ultra only; render only (no `gc_sim`, format, protocol or golden change). Battery, Balanced and High do not run any of it, the Standard 256 px pack, the Standard shaders and the Standard bind-group layouts are untouched, and High and Balanced are **pixel for pixel main's** on every view checked (below).
+
+### What reaches the GPU, and when
+
+`assets/detail-ultra.pak` (14.1 MB; schema 2 of `gc_assets::detail`, which carries the side and the layers per class instead of constants, and the new tables `detail/shape`, `detail/params` and `detail/units`) holds the 15 classes of the Standard pack at **512 px**, two layers each, BC7 with mips (10.5 MB), and the unit class maps (55 materials, 256 x 256 R8, 3.6 MB). `gc_artbake --detail-ultra [--check]` bakes and checks it (one thread a class; manifest `assets/detail-ultra.manifest`); `tools/ground_textures/prepare_detail_ultra.py` makes the real classes from CC0 sets, `scripts/gen_detail.py --ultra` the procedural ones, `tools/ground_textures/unit_classes.py` the class maps; licences in `assets-src/MANIFEST.md`, `CREDITS.md` and [16](16-art-sourcing.md#the-ultra-building-and-unit-detail-2026-12-01). It is embedded in the executable (all tiers carry it, only Ultra uploads it: `Renderer::set_detail`, called by the game when the models load and when the tier changes) and the repository grows by 14.1 MB once. `assets/detail.pak` (Standard, 256 px) is not touched; the schema-1 reader and its tests are as they were.
+
+| Class | Source | Class | Source |
+|---|---|---|---|
+| stone | ambientCG Bricks096 | leather | ambientCG Leather030 (x2) |
+| brick | ambientCG Bricks105 | iron | ambientCG Metal064 |
+| wood | ambientCG Wood060 | bronze | ambientCG Metal017 |
+| planks | ambientCG Planks039 | bone, chitin, organic, crystal, earth | procedural, regenerated at 512 px |
+| plaster | ambientCG Plaster007 | cloth | ambientCG Fabric030 (x4) |
+| tile | ambientCG RoofingTiles014B | | |
+
+### The shader
+
+A separate Ultra entry, `fs_soldier_textured_ultra` (`soldier_ultra.wgsl`), in a module made of the world shader's source plus that file (`soldiers_ultra.rs`), with its own bind-group layout (the Standard one plus the class maps at binding 17) and its own pipeline. The draw loop swaps the group and the pipeline for the textured kind on Ultra; the module is built under an error scope and a failure keeps the Standard pipeline (`soldier_ultra_failed`). `Renderer::set_detail` hands the pack over, the bind groups are rebuilt when it changes, and `RendererOptions::ultra_detail` / `--ultra-detail on|off` turn it off on Ultra for before and after pictures (`--ultra-relief off` also switches off the parallax lane).
+
+- **512 px, one tile a repeat.** The detail's uv is the atlas uv times the vertex tag's repeat, **halved**: the Standard repeat covers half a tile at 256 px, this one a tile at 512, the same texel density with twice the detail's own resolution. Soldiers' classes are read from the class map, with a tile count per class (`unit_tiles`: cloth 24, leather 16, iron and bronze 12, bone 12, chitin and organic 10, wood 8, crystal 8).
+- **Height blend.** Where a face wears two classes, the mix is decided by their heights (`ud_height_mix`, a soft winner over `UD_BLEND_DEPTH` 0.2), so a brick-and-stone join shows the higher one and not a dissolve. The Standard detail had the height channel and did not read it.
+- **Steep parallax in the detail's own uv** (6 to 8 taps, fewer at a graze, `UD_STEPS`), from the dominant class's height, with the shift in the detail's uv only (the atlas is not moved, so no seam against the baked colour). It runs only where a pixel covers under 0.004 to 0.012 of a tile (a 720-line measure scaled by the world's height; `UD_RELIEF_PIXEL`) and the eye is within 2.5 to 4 tiles (`UD_RELIEF_EYE`), so it is a first-person and closest-zoom effect; the depth is a per-class number (`ClassParams::depth`, 0.4 to 3 percent of a tile). The world directions of the detail's +u and +v come from the derivatives, so no tangent convention matters. The tangent frame of the model is not trusted for it.
+- **Toksvig roughness.** The relief mips are baked with the mean normal's shortening folded into the roughness change (`0.5 * (1 - L) / L`), so a far pixel's flattened bumps read as rougher and not as a mirror. **RNM** lays the detail's tilt on the baked normal. The detail's anisotropy is the sampler's (8x).
+- **Brick bond and macro variation.** The brick class's courses are moved by whole bricks (`ud_course_shift`, 32 `rows` a repeat and `jitter` 0.0476), so the bond stays whole and no two repeats are the same wall; every class takes a low value noise plus a hash per repeat (`ud_vary`) of its `vary` strength. Jitter is brick only.
+- **Unit class maps.** A soldier's atlas has no class vertices, so a 256 px map per material says, per atlas texel, a class (low four bits) and how strongly it applies (high four, falling off at region edges). The class is guessed from the atlas's own maps by `unit_classes.py` (metalness makes iron or bronze, the team mask cloth, emission and near black none, the rest by colour with a palette per faction; bare skin takes a fine leather grain at half strength). It is a heuristic: it labels some texels wrongly (see "What it looks like").
+
+### Read budget
+
+Level reads a pixel on the textured kind (the atlas's three, `a`, `b` and `e`, are the same as the Standard kind's):
+
+| | Standard | Ultra |
+|---|---|---|
+| Atlas | 3 | 3 |
+| Class map (units only) | 0 | 1, inside the detail's footprint |
+| Detail, one class | 2 | 2 (each an anisotropic read, up to 8 taps) |
+| Detail, two classes (buildings at joins) | 4 | 4 |
+| Parallax height taps | 0 | up to 8, only inside the eye's 2.5 to 4 tiles and the pixel-size window |
+| **Typical, outside the zone** | 5 to 7 | 5 to 7 (units 6) |
+| **Worst case** | 7 | **15** (a two-class building pixel at the eye: 3 + 4 + 8); a unit 14 |
+
+Outside the relief zone the cost over the Standard kind is the 512 px texels and the macro noise (a few ALU); inside it, up to 8 more reads a pixel. **Nothing beyond 1/16 of a repeat a pixel is worked out** (`UD_FOOTPRINT` 32/512, fading from half that), as for the Standard detail.
+
+### Measured
+
+All on lavapipe (software Vulkan), 1280x720, `--no-aa --no-governor --no-kept-ground --gpu-times --frames 40` (the last 20 timed), total GPU ms a frame, 3 runs each, the baseline **the head of PR 469's own binary** (stage 3's Ultra, no switch needed: stage 4 is a pipeline of its own). The machine was shared and its load average 4 to 5, and **the first run of every cell is 30 to 70% slower than the other two** (2,103 against 1,274 and 1,239 ms for the first-person base): the three runs are all listed and the ratios below are from runs 2 and 3, which agree to 3%.
+
+| View | main | this branch | ratio |
+|---|---|---|---|
+| Ultra, first person (`conquest-heroes-1v1`, `GC_WATCH_FROM=400`, F6 with `GC_TAKE_ANY_HERO=1`) | 2,103, 1,274, 1,239 | 2,491, 1,245, 1,236 | **1.00** (runs 2 and 3), 1.18 (run 1, load) |
+| High, first person (same) | 552, 328, 336 | 435, 332, 328 | 1.00 |
+| Ultra, strategy (same replay, no F6, 149 soldiers and the base) | 1,073, 840, 848 | 1,092, 840, 845 | 1.00 |
+| High, strategy (same) | 566, 461, 462 | 583, 461, 457 | 1.00 |
+| Ultra, **a wall filling the screen** (showroom Clan Hall, `GC_SHOWROOM_VIEW=0.3,90,10,2.5,0,-1.2`, `--ultra-detail off` against `on`) | 2,523, 2,536, 2,546 | 3,367, 3,458, 3,397 | **1.34** |
+| Ultra, **a roof filling the screen** (`0.3,90,30,2.0,0,0.8`) | 2,373, 2,401, 2,397 | 3,104, 3,086, 3,081 | **1.29** |
+
+- **A hero's ordinary first-person and strategy views pay nothing measurable**, because in them a building or a soldier is few pixels and the detail's footprint cut-off and the parallax's pixel and eye windows leave most of those out. **That is a property of the scenes chosen, not a promise:** the replay's hero faces a cliff and a wood, with an arm in a corner, so the textured kind is a small share of the frame (the soldiers pass is 238 ms of 1,236 in first person). The strategy view's soldiers pass (about 540 ms of 840 on Ultra) is the same on both and is the Standard kind's cost (149 soldiers and a building at 1280x720 on a software rasterizer).
+- **A building at the eye, filling the screen, is the cost: 1.29 to 1.34 times** (a whole-frame ratio; the showroom frame is 97 to 99% the textured pass, so the pass's own ratio is the same). That is the upper bound: the 512 px layers' texels, the anisotropic taps and, inside the relief zone, up to 8 more reads a pixel. The same view is the one where the stage looks best.
+- **High and Balanced are main's, pixel for pixel.** `compare -metric AE` between the head of PR 469's binary and this branch, 1280x720, `GC_STILL_AT=6`, `--no-aa`, the two views of stage 3's check: a highland strategy view (`GC_CAMERA_AT=80.5,48.5,0,18`, `--conquest land-mixed --seed 7 --distance 35`) and a forest view at 14 tiles (`252.5,200.5,0,15`, `land-wild --seed 3`), at High and at Balanced: **0 pixels in all four**; main against itself is 0 as well. (A first try on a showroom and on a replay's first person differed by 8.7 and 622 thousand pixels at High: those scenes move with time, wind and animals; main against itself was not checked on them, so that was taken for the scenes' own movement and the two fixed views above were used instead.) The frames are `before-high-main-*`, `after-high-stage4-*` and the Balanced pair.
+- **Memory.** The executable grows from 352.0 to 366.1 MB (+14.1 MB, the ceiling is 400 MB; every tier carries the pack, only Ultra uploads it); the repository by the pack and its manifest once (14.1 MB). The GPU's heap on Ultra went from 511.5 to 525.0 MiB (**+13.4 MiB**, the pack's own 13.4 MiB: the 512 px layers with mips about 10.0 MiB and the 55 class maps, uncompressed, 3.4 MiB; the plan said about 11. The Standard pack stays uploaded, because the Standard pipeline remains the fallback); High, 458.2 MiB on both.
+
+### What it looks like
+
+Real-game screenshots on lavapipe at 1280x720 in `/mnt/project-files/screenshots/ultra-textures-stage4/` (not in the repository). `before-*` is Ultra with `--ultra-detail off` (the Standard 256 px detail, which is main's Ultra look), `after-*` is Ultra with stage 4, `side-by-side-*` the two stacked (before on top), `high-*` and `side-by-side-ultra-vs-high-*` High against Ultra. The showroom views use `GC_SHOWROOM_VIEW`, a dev knob that closes the camera in. Read plainly:
+
+- **Roofs: clearly better** (`ember-roof`, `land-*`). The Ember roof's Standard look is a regular brick grid; the Ultra one is real tiles with ridges, grime and a break-up from tile to tile. In the closest-zoom Conquest frames (`after-land-*`, the Hall's roofs and eaves at 14 tiles) the tiles are visible and the roof reads as layered, against a smoother roof in the before frames. About 6% darker than the Standard roof (a mean shift of the tile set's contrast).
+- **Plaster walls: better, close up** (`ember-wall`): real plaster cracks and stains where the Standard wall is nearly smooth; at the strategy camera's closest zoom the walls look the same to the eye.
+- **Soldiers (`unit-queen`: clearly better; others subtle).** The Queen-in-Waiting's chitin shows a plate pattern and its soft parts a pebbled organic grain, at the size they have in a tight frame; the Katana Samurai's lacquered armour changes only slightly (a fine grain); the Daimyo's white horse reads a little woven, **because the heuristic labelled it cloth** (a mislabel the report names: nothing in the horse's maps says "hide").
+- **A hero's arm and weapon in first person: barely visible.** In the one first-person frame with an arm (`fp-arm`: the Usurer's arm in the corner of a view on Ribcage Pass) the skin takes a fine leather grain at half strength and **the difference is hard to see at 1280x720**; the Usurer in the showroom (`hero-usurer`) differs from before by 134 thousand pixels but to the eye hardly at all (a very fine grain on a black coat). The first version of the unit class maps had no class for skin at all and showed no change; the skin to leather rule fixed that and the result is subtle on purpose (it must not look like a wrinkled hide).
+- **Other factions' buildings (`concord-house`, `choir-cathedral`, `brood-hive`): subtle to modest.** The Concord house's brick and green metal roof change little; the Choir cathedral's iron frames gain a rough grain and its pale caps come out a little darker; the Hive's shell shows a pebbled grain at the size of the frame. None looks worse and none is a clear gain over High (`ultra-vs-high-*`).
+- **Per start base** (`land-ribcage_pass`, `four_teeth`, `land-mixed`, `land-wild`, `land-plains`: the start of each, with the Ember Hall at 14 tiles, the closest zoom): the same Hall on each land's ground; the roof's tiles show in each, the walls hardly.
+- **Not captured:** a scene in which a bronze surface is clear (the Metal017 set is weak: its contrast is low and a bronze fitting reads as a dark brown), the steep parallax as a parallax (it is a fraction of a tile; in the tile roof it shows as the ridges standing out), and a Clarity frame.
+- **Verdict.** The stage does what the plan said and no more: at the strategy camera's closest zoom and from a hero's eye a **roof is better, a plaster wall a little better, a soldier in a tight frame better when its class is right**, and everything else is within a first look's noise. It costs nothing measurable in ordinary views and 1.3 times when a building fills the screen. The textures are real, but a building has 8 to 18 atlas texels a tile and a soldier about 199, so the 512 px detail shows only where the eye is within a few tiles.
+
+### Not done in this stage
+
+- A real-GPU measurement (lavapipe decodes BC7 in software; the cost on a Mac or a discrete GPU is unknown).
+- Course jitter is **brick only**; other classes have `jitter` 0.
+- The unit class heuristic is a guess per faction (the Daimyo's horse reads as cloth; skin takes leather at half strength; some soldiers' parts are mislabelled). A hand-painted map per hero would fix the ones that matter.
+- The bronze set (Metal017) is weak; a better one would help the Choir's and the Concord's fittings.
+- The parallax uses the dominant class's height only (not the blend of two).
+- The unit class maps are nearest-sampled at 256 px, so a region's edge is a texel wide in a tight frame.
+- A frame with a hero's arm and sword large in the frame (the replays' heroes stand at cliffs or in a dark wood) and a Clarity frame.
+- The shared target directory's hazard, noted in the report: another checkout's builds of the same-named workspace crates leave stale rlibs (touch `crates/*/src/lib.rs` and `main.rs`).
+
 ## Living ground, stage 2 (2026-12-01)
 
 The second stage of the next-generation graphics plan (`/mnt/project-files/plans/graphics-generation-plan.md`, "Stage 2: Living ground and grounded things"), for the High and Ultra presets, Mario's "it's about improving the graphics in first person" and "be bold". Render only: no `gc_sim` change, no `SIM_VERSION`, `FORMAT_VERSION` or `PROTOCOL_VERSION` bump, the golden replays byte for byte as they were. Battery draws what it drew, and so does Balanced: every new texture read is behind `g.quality.x > 0.5` (or 1.5 for Ultra's), and a Standard-tier pixel runs the same arithmetic as before (the new `ao * 1.0` and `ambient * 1.0` multiplies are exact).
