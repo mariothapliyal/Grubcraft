@@ -276,7 +276,7 @@ fn rain_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f3
 
 // Soft flakes: a disc in each occupied cell, wobbling as it falls.
 fn snow_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f32) -> f32 {
-    let scale = 30.0 * pow(0.66, i);
+    let scale = 44.0 * pow(0.72, i);
     var p = vec2<f32>(uv.x * aspect, uv.y) * scale;
     p.x += p.y * lean * 0.5;
     p.y -= t * (0.16 + 0.07 * i) * scale;
@@ -288,8 +288,8 @@ fn snow_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f3
         return 0.0;
     }
     let centre = vec2<f32>(0.5) + (vec2<f32>(hash12(cell + vec2<f32>(3.0, 1.0)), hash12(cell + vec2<f32>(8.0, 6.0))) - 0.5) * 0.5;
-    let radius = 0.1 + 0.07 * i + 0.08 * hash12(cell + vec2<f32>(21.0, 4.0));
-    return 1.0 - smoothstep(radius * 0.25, radius, length(f - centre));
+    let radius = 0.12 + 0.02 * i + 0.06 * hash12(cell + vec2<f32>(21.0, 4.0));
+    return 1.0 - smoothstep(radius * 0.3, radius, length(f - centre));
 }
 
 fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
@@ -302,7 +302,7 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
     // A gust mask, rolling with the wind: the weather comes in sheets.
     let gust = 0.55 + 0.45 * smoothstep(0.3, 0.8, vnoise2(uv * vec2<f32>(2.2 * aspect, 1.1) - vec2<f32>(t * (0.05 + lean * 0.4), 0.0)));
     if grade.air.x > 0.0 && layers > 0 {
-        let density = (0.04 + 0.30 * grade.air.x) * gust;
+        let density = (0.05 + 0.34 * grade.air.x) * gust;
         var rain = 0.0;
         for (var i = 0; i < layers; i++) {
             // Far layers are fine and many, near ones coarse and faint.
@@ -314,10 +314,10 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
         out += tone * min(rain, 1.0) * (grade.air.x * 0.9 + 0.1) * strength;
     }
     if grade.air.y > 0.0 && layers > 0 {
-        let density = (0.05 + 0.35 * grade.air.y) * gust;
+        let density = (0.05 + 0.25 * grade.air.y) * gust;
         var snow = 0.0;
         for (var i = 0; i < layers; i++) {
-            snow += snow_layer(uv, aspect, t, f32(i), density, lean) * (0.9 - 0.12 * f32(i));
+            snow += snow_layer(uv, aspect, t, f32(i), density, lean) * (0.85 - 0.12 * f32(i));
         }
         out += vec3<f32>(0.92, 0.95, 1.0) * (0.14 + 0.6 * luma) * min(snow, 1.0) * strength;
     }

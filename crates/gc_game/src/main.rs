@@ -136,7 +136,8 @@
 //! cavity occlusion, rock relief) off to compare it in a screenshot (on by
 //! default, no effect below Ultra); `--filmic on|off` the same for High and Ultra's
 //! hue-keeping film curve and grade table (the plain curve when off; the tuning
-//! panel, F10, has the same switch); `GC_EYE_NUDGE=DX,DZ` (tiles, a dev knob)
+//! panel, F10, has the same switch); `GC_MIST_HOUR=H` (a dev knob) lays the
+//! mist that hour of the day would (6 is the dawn's thickest); `GC_EYE_NUDGE=DX,DZ` (tiles, a dev knob)
 //! moves a hero's first-person eye by that much, to see the parallax shift
 //! between two frames; `--latency 1|2|3` sets
 //! frames in flight; `--render-scale F` renders at a

@@ -80,6 +80,19 @@ const AIRS: [LandAir; Land::ALL.len()] = [
 const MIST_AFTER_RAIN: f32 = 0.5;
 const MIST_STILL_HOUR: f32 = 17.0;
 
+/// `GC_MIST_HOUR=H` (a dev knob, for screenshots): the mist is the one that
+/// hour of the day would lay, whatever the light and the clock say (6 for
+/// the dawn's thickest).
+fn mist_hour_override() -> Option<f32> {
+    static HOUR: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *HOUR.get_or_init(|| {
+        std::env::var("GC_MIST_HOUR")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|h| h.is_finite())
+    })
+}
+
 /// The mist on the water at an hour of the day (0 to 24), 0 to 1: thick at
 /// dawn, gone by mid-morning and through the noon, rising again toward
 /// dusk and lying thinly through the night.
@@ -550,6 +563,7 @@ impl Atmosphere {
         // The clock's hour while the light follows it, else the hour the
         // chosen look stands for.
         let hour = match self.sky {
+            _ if mist_hour_override().is_some() => mist_hour_override().unwrap_or(0.0),
             Some(sky) if self.following_day() => sky.hour,
             Some(_) => match self.preset {
                 LookPreset::Noon | LookPreset::Overcast | LookPreset::Storm => 12.0,
