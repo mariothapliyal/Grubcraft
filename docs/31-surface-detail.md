@@ -267,3 +267,88 @@ Real-game screenshots, Daimyo's and Usurer's eyes (F6) on lavapipe at 1280x720, 
 ### Not done in this stage
 
 Rock, bark, trees (stage 3), buildings and units (stage 4); the frame-time governor. No sun-direction self-shadow in the relief (see above). Relief on slopes steeper than 0.14 is faded out, not marched (the march treats the ground as flat). Motion (swim and stair-stepping while walking, the first thing the plan asks Mario to judge) cannot be seen in a still: the grazing clamp, the secant and the step grid that changes continuously with the zone are what guard against it, and it needs a look on the Mac with F6 and WASD over soil and gravel, with these in mind: the shift is faded to nothing where two layers' priors are within 0.12 of each other (a band along each border, where the relief goes flat rather than tears), the grit and the kit's pebbles slide against each other as the eye moves, and the march takes at most 6 taps, so a thin spike between two taps can still be missed.
+
+## Ultra textures, stage 3 (2026-12-01)
+
+Rocks, bark and trees, Ultra only; render only (no `gc_sim`, format, protocol or golden change). Battery, Balanced and High do not run any of it, the Standard shaders and the Standard bind-group layouts are untouched, and High and Balanced are **pixel for pixel main's** on every view checked (below).
+
+### What reaches the GPU, and when
+
+`assets/scenery-ultra.pak` (19.57 MB, 7 materials at 1,024 px, BC7, the format of `terrain-ultra.pak`; `gc_artbake --scenery-ultra [--check]` bakes and checks it; licences in `assets-src/MANIFEST.md` and `CREDITS.md`) is embedded next to the ground pack and, on Ultra only, appended as **layers 13 to 19** of the ground arrays, which grow from 13 to 20 layers (+19.6 MB of BC7 plus mips on the GPU, about +18.7 MiB; no new binding, no new bind-group layout, so nothing a Standard pipeline sees changes). It is a second pack, and `terrain-ultra.pak` is not re-committed, because the 36 MB would be in the repository's history twice. The repository grows by 19.6 MB once; the executable by 19.6 MB (332.2 to 351.9 MB). Layer 12 (Rock035) stays in the first pack: the scenery's Standard stone detail still reads it, and the terrain rock no longer does on Ultra.
+
+| Layers | Kit | Source | Used for |
+|---|---|---|---|
+| 13 | slate | ambientCG Rock050 | Highland and high ground |
+| 14 | strata | ambientCG Rock051 | Meadow and valley outcrops |
+| 15 | sandstone | Poly Haven `rock_face_03` | the Waste |
+| 16 | mossrock | ambientCG Rock053 | forest and fen |
+| 17 | oak | Poly Haven `bark_brown_02` | broadleaf trees |
+| 18 | pine | Poly Haven `pine_bark` | conifers and dead wood |
+| 19 | mossbark | ambientCG Bark016 | on one tree in four (oak) or ten (pine) |
+
+Rock063 (not square) and Bark012 (plain) were looked at and left out.
+
+### The rock
+
+`world_ultra.wgsl`, the `rock` and `rockm` splices (a seventh splice, `rockm`, is new: wet roughness).
+
+- **Which kit.** There is no land-id texture, so `ur_land` reads the land from the ground's own tint (the Land colours of `gc_data`, with thresholds tuned to them): meadow and valley, forest and fen (the mossy kit), highland, waste. `ur_kit_weights` weighs the four kits by land and by altitude (slate rises with height on every land). Faction lands never paint on rock.
+- **Blend.** One kit where the leader is 0.55 ahead of the second, otherwise the two blended by their heights (`ur_rock_mix`: the higher texel wins, softly), so a strata band shows where the kits meet and not a dissolve.
+- **Crevices, ledges and tops.** From the height already fetched (`r.h`), no further read: soil in the low crevices, moss in the low parts of the damp kits and lands, and snow on tops and ledges in the cold (the snow cover already on the ground sets how much).
+- **Rain.** Rock darkens (down to 70%) and gets glossier (`rockm`) as the ground gets wet.
+- **Clarity.** Under Clarity the palette stone leads: the kit gives the detail and the stone's own colour is mixed back in (as stage 1 does for the ground), so the cliffs read as the palette's cliffs and not as a photograph pasted on them.
+- **Scenery stones keep the Standard Rock035 detail**, with only the kit's hue (chosen by land and altitude, zero extra reads) multiplied in. The first version put the kit textures on the stones; at 1K over an object a tile across, the far-fade windows of the stage 1 sampler mip-average the detail flat from a strategy camera, and the stones came out darker and smoother than main's. That was cut and is the reason this is a hue and not a texture.
+
+### The bark
+
+A separate Ultra fragment shader and pipeline (`scenery_ultra.rs` and `scenery_ultra.wgsl`; `UltraGround::scenery`, passed to `scenery::draw`). The source is the Standard scenery shader with three sections replaced, spliced at the same named points as the ground's: `stone`, `bark` and `foot`. The splicing normalises CRLF to LF first (Windows checkouts), with tests for CRLF and LF, one that the Standard source knows nothing of Ultra, and naga validation of the result.
+
+- **Variant.** `bark_layer(kind, at)`: oak for broadleaf trees, pine for conifers and dead wood, and a mossbark one on some of each, from a hash of the instance's place (stable from frame to frame). It needs nothing from the CPU: bits 24 to 31 of the instance's `kind` were checked and are free (`gc_game::scenery` uses 0 to 7 for the detail, 8 to 15 for the tip and 16 to 23 for the fall), and nothing was put in them.
+- **Furrows.** The kit's height deepens the grooves (the furrow floor is 45% of the colour) and its occlusion mixes in at 0.5; `muted()` takes the kit's own chroma (`gm_chroma`, raised from the Standard bark's).
+- **Moss.** A band on the lower trunk that thins upward, weighed by how low the relief is (the furrows), in clumps, thicker on some trees than on others (the mossbark kit has its own).
+- **Foot.** A trunk's foot (`UB_FOOT`, 0.14 tile) takes soil and litter, as a rock's does (`STONE_FOOT`), and only where the surface is bark (not the leaf).
+- **Reach.** The bark detail fades in from 70% of its reach to the reach instead of at a line.
+
+### Read budget
+
+Reads of the kit arrays per pixel (the roughly 7 small data-map reads are the same on every tier). Added by this stage:
+
+| | Reads |
+|---|---|
+| Terrain rock, one kit | 2 per triplanar plane (colour and height in one, normal, roughness and occlusion in the other): about 6 on a steep pixel (three planes) |
+| Terrain rock where two kits blend | about 12 |
+| Stage 1's anti-tiling second lookups and stage 2's relief | on top of these where they run, as before; the rock fringe (ground and rock) is the worst pixel and was about 30 in stage 1, up to 52 with stage 2 |
+| Bark | 4 (two planes, two reads each), **no extra for the height, the moss or the occlusion**: they come out of the same reads |
+| Scenery stone | none added |
+
+The rock's kit change adds no reads over stage 1 and 2's single-kit rock (it swaps the layer) except where two kits blend, which doubles the plane reads of those pixels.
+
+### Measured
+
+All on lavapipe (software Vulkan), `--no-aa --gpu-times --no-kept-ground`, 1280x720, 40 frames (20 timed), total GPU ms a frame, 3 runs each. The baseline is **main's own binary** (stage 2's Ultra, built with the camera knob), not a switch of this branch: stage 3 has no on/off switch, its Ultra scenery is a pipeline of its own.
+
+| View | main | this branch | ratio |
+|---|---|---|---|
+| Ultra, first person (`field-heroes-1v1`, `GC_WATCH_FROM=150`, F6 with `GC_TAKE_ANY_HERO=1`) | 1516.9, 1527.9, 1441.7 (1495.5) | 2416.2, 2494.0, 2286.6 (2398.9) | **1.60** |
+| Ultra, strategy view at its closest zoom (`--sandbox --map four_teeth --distance 14`) | 620.4, 661.5, 616.7 (632.8) | 612.9, 666.1, 626.1 (635.0) | 1.00 |
+| High, strategy view (same) | 322.7, 320.8, 319.2 (320.9) | 324.1, 296.8, 316.1 (312.3) | 0.97, inside the noise |
+
+- **First person pays 60%, and all of it is the scenery pass's bark.** The pass breakdown of the first-person runs: `world/scenery` 513 ms on main, 1,390 ms here; terrain 53 and 51, soldiers 738 and 754, the rest equal. Switching the three Ultra pieces off one at a time in a throwaway build (an environment variable that took a splice out, not committed) put the scenery pass at 515 and 530 ms (bark off), 1,354 and 1,521 (foot off) and 1,430 and 1,371 (stone off), and 543 and 474 with all three off. **The stone hue and the foot cost nothing measurable; the bark kits cost 870 ms.** The reason is the kits themselves: the Standard bark reads the 2.6 MB detail pack's small textures, which stay in the lavapipe's texture cache, and the Ultra bark reads 1,024 px BC7 maps (four reads a pixel, as the Standard bark) which are decoded in software; a trunk fills a big part of a first-person frame. An isotropic footprint (no anisotropic taps) was tried and made no difference (1,338 ms against 1,390), so it is not the sampler. **A GPU decodes BC7 in the texture unit and the cost there is not known; a base Apple GPU at native resolution has not been measured.** If it shows on one, the bark kits are the lever: a smaller reach for the kit, or the Standard bark with only the foot and the moss band.
+- **The strategy camera pays nothing**, because the bark detail is out of its reach (the Standard shader's `reach`) and stones keep their Standard detail.
+- **High and Balanced are main's, pixel for pixel.** Whole-frame `compare -metric AE` between main (built with the camera knob) and this branch, 1280x720, `GC_STILL_AT=6`, `--no-aa`: highland strategy (`GC_CAMERA_AT=80.5,48.5,0,18`, Mixed seed 7, distance 35) and a forest view at 14 tiles (`252.5,200.5,0,15`, Wild seed 3), at Balanced and at High: **0 pixels in all four**; main against itself on the High highland view is 0 as well. The frames are `before-balanced-*`, `after-balanced-*`, `before-high-*` and `after-high-*` (`hl` and `fo`). Memory: GPU 519.3 MB on main, 537.9 MB here on Ultra (+18.6 MB).
+- **Executable and repository.** The pack is embedded, so the executable grows from 332.2 to 351.9 MB (all tiers carry it, only Ultra uploads it); the repository by 19.6 MB, once (the pack and its manifest; the sources are in `/mnt/project-files/assets-src`, not in git).
+
+### What it looks like
+
+Real-game screenshots on lavapipe at 1280x720, in `/mnt/project-files/screenshots/ultra-textures-stage3/` (not in the repository): `before-*` is main (the Ultra of stage 2, built with the same camera knob, `GC_CAMERA_AT`), `after-*` this branch, `side-by-side-*` both. Four lands at strategy zoom (`*-strategy`, `*-strategy-b` from two sides) and at eye height (`*-eye`, `*-eye-b`), the forest at about 14 and 60 tiles, snow, rain and autumn. Read plainly:
+
+- **Terrain rock at strategy zoom (`*-strategy`): a small change, not a clear improvement.** About 3% of the pixels differ from main's by more than 3% (29,435 and 29,969 of 921,600 on the highland and waste frames; 1,438 on the forest frame, where the rock is a few small stones). What changes: the rock faces take a darker, more muted grey in the highland (slate), a warm brown on the Waste's stones and cliffs (the sandstone hue is plainly visible on the waste frame: the standing stones are brown where main's are grey), and the high flat tops show less of the pale grey-white they had. The strata and the crevices cannot be seen at 35 tiles: the kits' 1K texels are mip-averaged flat from there, the same finding as for the stones. Whether the darker highland rock is better is a matter of taste; it is **not** visibly more detailed.
+- **Terrain rock at eye height (`*-eye`): subtle.** The highland frame (slate against main's Rock035) has the same silhouette and about the same brightness, a bit more break-up on the large faces, and the rock fringe is unchanged. The meadow frame has a visible change on the standing stone at the right (darker, with crack lines). Both are dark scenes (the sun is low in these views), so the kits' colour and detail are not at their best, and **no frame was found in which the four kits read as four different rocks side by side**; the lands' hue is what shows.
+- **Bark (`forest-bark-14-lit`, 14 tiles, shadows off): hard to see.** The forest's trunks are in deep shade under the canopy in every view tried (the frames are near black on them). Lifted four times in brightness (`crop` of the trunks, in the frame's own folder), the new trunks have clearly more furrow and grain than main's smooth ones, and a few moss-coloured patches low on the trunks; at the brightness a player sees them the difference is small. At 60 tiles (`forest-treeline-60`) the frames are the same to the eye (the bark is out of reach).
+- **Snow, rain and autumn: not shown.** `--weather snow|rain` and `--season autumn|winter` did not change the conquest scenes' state (the HUD stays on Spring with its fixed rain), so those frames (`snow-highland`, `rain-forest`, `autumn-forest`) show an overcast sky and are not evidence for the snow on the tops, the rain darkening or the autumn look. That code was looked at in review and tested to compile and validate, not seen working.
+- **Cliffs under Clarity** were not captured in a frame; the Clarity branch mixes the palette stone back in as in stage 1 and is covered only by the shader's validation.
+- **Verdict.** The rock kits are in and work, the lands' hue shows, and nothing looks worse; but **the stage did not show a clear visual gain in the frames above, at a cost of 60% of a first-person frame on lavapipe (all bark)**. Stone and foot are free and the bark kit is the part to judge on a real GPU before it is kept.
+
+### Not done in this stage
+
+Buildings and units (stage 4); the frame-time governor. A real-GPU measurement of the bark. A scene in which snow, rain and autumn can be shown (the dev flags do not set them in a conquest scene). A screenshot of a Clarity cliff. A per-instance variant stored in the instance's `kind` (it is a hash of the place instead). The strata and crevice detail of the kits is invisible from the strategy camera by the 1K mip averaging; a 2K kit or a detail layer would be needed to show it there, at four times the pack.

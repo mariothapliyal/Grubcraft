@@ -121,6 +121,18 @@ pub(crate) fn upload_bc7_layers(
     side: u32,
     mips: u32,
 ) {
+    upload_bc7_layers_from(up, texture, blocks, side, mips, 0);
+}
+
+/// [`upload_bc7_layers`] into the layers of `texture` from `first` on.
+pub(crate) fn upload_bc7_layers_from(
+    up: &mut Uploader<'_>,
+    texture: &wgpu::Texture,
+    blocks: &[Block],
+    side: u32,
+    mips: u32,
+    first: u32,
+) {
     let per_layer: usize = (0..mips)
         .map(|mip| ((side >> mip) / BLOCK_SIDE).pow(2) as usize)
         .sum();
@@ -138,7 +150,7 @@ pub(crate) fn upload_bc7_layers(
                     origin: wgpu::Origin3d {
                         x: 0,
                         y: 0,
-                        z: layer as u32,
+                        z: first + layer as u32,
                     },
                     aspect: wgpu::TextureAspect::All,
                 },

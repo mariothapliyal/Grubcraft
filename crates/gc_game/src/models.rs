@@ -33,13 +33,22 @@ pub fn load_detail() -> Result<Detail<'static>, String> {
 
 static GROUND: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/terrain-ultra.pak"));
 
-/// The embedded Ultra ground textures (`assets/terrain-ultra.pak`). They are
-/// part of the executable but reach the GPU only on the Ultra preset. A
-/// failure means the committed pack is broken, so Ultra draws the standard
-/// ground.
-pub fn load_ground() -> Result<Ground<'static>, String> {
+static SCENERY_ULTRA: &Aligned<[u8]> =
+    &Aligned(*include_bytes!("../../../assets/scenery-ultra.pak"));
+
+/// The embedded Ultra ground textures (`assets/terrain-ultra.pak`) and the
+/// Ultra rock and bark kits (`assets/scenery-ultra.pak`, which the renderer
+/// appends to the ground's arrays). They are part of the executable but
+/// reach the GPU only on the Ultra preset. A failure means a committed pack
+/// is broken, so Ultra draws the standard ground.
+pub fn load_ground() -> Result<(Ground<'static>, Ground<'static>), String> {
     let pack = Pack::parse(&GROUND.0).map_err(|e| format!("embedded ground pack: {e}"))?;
-    Ground::from_pack(&pack).map_err(|e| format!("embedded ground pack: {e}"))
+    let ground = Ground::from_pack(&pack).map_err(|e| format!("embedded ground pack: {e}"))?;
+    let pack =
+        Pack::parse(&SCENERY_ULTRA.0).map_err(|e| format!("embedded scenery-ultra pack: {e}"))?;
+    let extra =
+        Ground::extra_from_pack(&pack).map_err(|e| format!("embedded scenery-ultra pack: {e}"))?;
+    Ok((ground, extra))
 }
 
 /// What a soldier is doing, which picks the clip he plays.

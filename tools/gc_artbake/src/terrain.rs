@@ -1,5 +1,7 @@
 //! The Ultra ground textures (`assets/terrain-ultra.pak`): thirteen
-//! materials of two 1,024 px BC7 layers each, baked from the layer images
+//! materials of two 1,024 px BC7 layers each, and the scenery pack
+//! (`assets/scenery-ultra.pak`: four rock kits and three bark kits, the same
+//! format, which the renderer appends to the ground's arrays), baked from the layer images
 //! `tools/ground_textures/prepare_ultra.py` writes (colour and height, then
 //! normal, roughness and occlusion; the shared folder keeps them, since
 //! they are 60 MB of PNG). See `gc_assets::ground` and
@@ -19,7 +21,7 @@
 use std::path::{Path, PathBuf};
 
 use gc_assets::ground::{
-    BLOCKS_PER_LAYER, GROUND_SCHEMA, GroundMaterial, GroundTables, LAYERS, MIPS, SIDE,
+    BLOCKS_PER_LAYER, EXTRA_LAYERS, GROUND_SCHEMA, GroundMaterial, GroundTables, LAYERS, MIPS, SIDE,
 };
 use gc_assets::manifest::{Manifest, hash_hex};
 use serde::Deserialize;
@@ -36,8 +38,39 @@ const BAKER_VERSION: u32 = 2;
 /// roughness gains this times the loss over the length kept).
 const TOKSVIG: f32 = 0.5;
 
-const CONFIG: &str = "terrain-ultra/materials.json";
 const LAYERS_RON: &str = "layers.ron";
+
+/// One of the two packs this mode bakes.
+#[derive(Clone, Copy)]
+pub struct Set {
+    /// The roster the baker's layer images were prepared from (repo).
+    config: &'static str,
+    /// The folder of the layer images in the shared folder.
+    shared_dir: &'static str,
+    /// Materials in the pack.
+    layers: usize,
+    /// What the manifest calls the baker (and its flag).
+    label: &'static str,
+    pub default_out: &'static str,
+}
+
+/// `assets/terrain-ultra.pak`: the thirteen ground kits.
+pub const GROUND: Set = Set {
+    config: "terrain-ultra/materials.json",
+    shared_dir: "terrain-ultra",
+    layers: LAYERS,
+    label: "terrain",
+    default_out: "assets/terrain-ultra.pak",
+};
+
+/// `assets/scenery-ultra.pak`: four rock kits and three bark kits.
+pub const SCENERY: Set = Set {
+    config: "scenery-ultra/materials.json",
+    shared_dir: "scenery-ultra",
+    layers: EXTRA_LAYERS,
+    label: "scenery",
+    default_out: "assets/scenery-ultra.pak",
+};
 
 #[derive(Deserialize)]
 struct Layers {
@@ -56,12 +89,12 @@ struct LayerConfig {
     height_k: f32,
 }
 
-/// The layer images' directory: the shared folder's `terrain-ultra`.
-pub fn layers_dir(shared: &Path) -> PathBuf {
-    shared.join("terrain-ultra")
+/// The layer images' directory: the shared folder's `terrain-ultra` (or `scenery-ultra`).
+pub fn layers_dir(shared: &Path, set: &Set) -> PathBuf {
+    shared.join(set.shared_dir)
 }
 
-fn layers(dir: &Path) -> Result<Layers, String> {
+fn layers(dir: &Path, set: &Set) -> Result<Layers, String> {
     let path = dir.join(LAYERS_RON);
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let layers: Layers = ron::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -72,11 +105,12 @@ fn layers(dir: &Path) -> Result<Layers, String> {
             layers.side
         ));
     }
-    if layers.layers.len() != LAYERS {
+    if layers.layers.len() != set.layers {
         return Err(format!(
-            "{}: {} layers, the pack holds {LAYERS}",
+            "{}: {} layers, the pack holds {}",
             path.display(),
-            layers.layers.len()
+            layers.layers.len(),
+            set.layers
         ));
     }
     Ok(layers)
@@ -183,8 +217,8 @@ fn bake_layer(dir: &Path, n: usize, name: &str) -> Result<[Vec<[u8; 16]>; 2], St
 }
 
 /// The pack's bytes, baked from the layer images in `dir`.
-pub fn bake(dir: &Path) -> Result<Vec<u8>, String> {
-    let cfg = layers(dir)?;
+pub fn bake(dir: &Path, set: &Set) -> Result<Vec<u8>, String> {
+    let cfg = layers(dir, set)?;
     // One thread a layer: a layer's BC7 encode is the slow part.
     let baked: Vec<Result<[Vec<[u8; 16]>; 2], String>> = std::thread::scope(|s| {
         let jobs: Vec<_> = cfg
@@ -235,75 +269,98 @@ fn sources(cfg: &Layers) -> Vec<String> {
     all
 }
 
-fn repo_config(repo_src: &Path) -> Result<Vec<u8>, String> {
-    read(&repo_src.join(CONFIG))
+fn repo_config(repo_src: &Path, set: &Set) -> Result<Vec<u8>, String> {
+    read(&repo_src.join(set.config))
 }
 
-pub fn run(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
-    let dir = layers_dir(shared);
-    let bytes = bake(&dir)?;
+pub fn run(shared: &Path, repo_src: &Path, out: &Path, set: &Set) -> Result<(), String> {
+    let dir = layers_dir(shared, set);
+    let bytes = bake(&dir, set)?;
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     std::fs::write(out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
-    let cfg = layers(&dir)?;
+    let cfg = layers(&dir, set)?;
     let mut m = Manifest::new();
     m.set("manifest", FORMAT);
-    m.set("baker", &format!("gc_artbake terrain {BAKER_VERSION}"));
+    m.set(
+        "baker",
+        &format!("gc_artbake {} {BAKER_VERSION}", set.label),
+    );
     m.set("schema", &GROUND_SCHEMA.to_string());
     m.set("pack", &hash_hex(&bytes));
     m.set("pack_bytes", &bytes.len().to_string());
     m.set(
-        &format!("source {CONFIG}"),
-        &hash_hex(&repo_config(repo_src)?),
+        &format!("source {}", set.config),
+        &hash_hex(&repo_config(repo_src, set)?),
     );
     for name in sources(&cfg) {
         m.set(
-            &format!("source shared:terrain-ultra/{name}"),
+            &format!("source shared:{}/{name}", set.shared_dir),
             &format!("{} not in the repo", image_hash(&dir.join(&name))?),
         );
     }
-    let header = "Written by `cargo run -p gc_artbake --release -- --terrain` beside terrain-ultra.pak\n\
-        and checked by `cargo run -p gc_artbake -- --terrain --check` in CI. Do not edit by hand.\n\
+    let flag = if set.label == "terrain" {
+        "--terrain"
+    } else {
+        "--scenery-ultra"
+    };
+    let header = format!(
+        "Written by `cargo run -p gc_artbake --release -- {flag}` beside {}\n\
+        and checked by `cargo run -p gc_artbake -- {flag} --check` in CI. Do not edit by hand.\n\
         Hashes are XXH3-128. Sources marked \"not in the repo\" are the layer images\n\
-        tools/ground_textures/prepare_ultra.py writes into the project's shared folder (terrain-ultra/),\n\
+        tools/ground_textures/prepare_ultra.py writes into the project's shared folder ({}/),\n\
         hashed by their decoded texels (another PNG encoder writes other bytes for the same picture);\n\
-        CI cannot check them, so a change to one shows only in a re-bake.";
+        CI cannot check them, so a change to one shows only in a re-bake.",
+        set.default_out.trim_start_matches("assets/"),
+        set.shared_dir,
+    );
     let path = manifest_path(out);
-    std::fs::write(&path, m.render(header)).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::write(&path, m.render(&header)).map_err(|e| format!("{}: {e}", path.display()))?;
     println!(
-        "wrote {} ({:.1} MB): {LAYERS} materials, {SIDE} px, BC7",
+        "wrote {} ({:.1} MB): {} materials, {SIDE} px, BC7",
         out.display(),
-        bytes.len() as f64 / 1e6
+        bytes.len() as f64 / 1e6,
+        set.layers
     );
     Ok(())
 }
 
 /// Compare the committed pack with its manifest, the config the repo holds
 /// and the layer images where the shared folder has them.
-pub fn check(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
+pub fn check(shared: &Path, repo_src: &Path, out: &Path, set: &Set) -> Result<(), String> {
     let path = manifest_path(out);
     let text = std::fs::read_to_string(&path).map_err(|e| {
         format!(
-            "{}: {e} (run `cargo run -p gc_artbake --release -- --terrain` to write it)",
-            path.display()
+            "{}: {e} (run `cargo run -p gc_artbake --release -- {}` to write it)",
+            path.display(),
+            if set.label == "terrain" {
+                "--terrain"
+            } else {
+                "--scenery-ultra"
+            }
         )
     })?;
     let m = Manifest::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut stale = Stale::new(&m);
     stale.pack(
         out,
-        format!("gc_artbake terrain {BAKER_VERSION}"),
+        format!("gc_artbake {} {BAKER_VERSION}", set.label),
         GROUND_SCHEMA,
     );
-    match repo_config(repo_src) {
-        Ok(data) => stale.expect(CONFIG, &format!("source {CONFIG}"), hash_hex(&data)),
+    match repo_config(repo_src, set) {
+        Ok(data) => stale.expect(
+            set.config,
+            &format!("source {}", set.config),
+            hash_hex(&data),
+        ),
         Err(e) => stale.found.push(e),
     }
-    let dir = layers_dir(shared);
+    let dir = layers_dir(shared, set);
+    let prefix = format!("source shared:{}/", set.shared_dir);
     let (mut compared, mut unchecked) = (0, 0);
     for (key, value) in m.entries() {
-        let Some(name) = key.strip_prefix("source shared:terrain-ultra/") else {
+        let Some(name) = key.strip_prefix(prefix.as_str()) else {
             continue;
         };
         let path = dir.join(name);
@@ -332,9 +389,14 @@ pub fn check(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{} is stale:\n  {}\nRe-bake with `cargo run -p gc_artbake --release -- --terrain --out {}` and commit the pack and its manifest together.",
+        "{} is stale:\n  {}\nRe-bake with `cargo run -p gc_artbake --release -- {} --out {}` and commit the pack and its manifest together.",
         out.display(),
         stale.found.join("\n  "),
+        if set.label == "terrain" {
+            "--terrain"
+        } else {
+            "--scenery-ultra"
+        },
         out.display(),
     ))
 }

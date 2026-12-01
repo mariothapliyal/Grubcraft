@@ -30,6 +30,7 @@
 //!                   [--out assets/models.pak] [--report | --check]
 //!        gc_artbake --detail [--out assets/detail.pak] [--check]  (the shared detail textures)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
+//!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
 //! `--report` prints each model's most common colours, for choosing team colours.
 //! `--check` bakes nothing: it checks `--out` and its manifest.
 
@@ -353,6 +354,8 @@ struct Options {
     /// Bake or check the shared detail textures instead of a model pack.
     detail: bool,
     terrain: bool,
+    /// The Ultra rock and bark kits (`--scenery-ultra`), the terrain mode's other pack.
+    scenery_ultra: bool,
 }
 
 impl Options {
@@ -379,6 +382,7 @@ fn main() {
         check: false,
         detail: false,
         terrain: false,
+        scenery_ultra: false,
     };
     let mut out_given = false;
     let mut args = std::env::args().skip(1);
@@ -400,6 +404,10 @@ fn main() {
                 opts.terrain = true;
                 continue;
             }
+            "--scenery-ultra" => {
+                opts.scenery_ultra = true;
+                continue;
+            }
             _ => {}
         }
         let Some(value) = args.next() else { usage() };
@@ -417,13 +425,21 @@ fn main() {
         opts.out = root.join("assets/detail.pak");
     }
     if opts.terrain && !out_given {
-        opts.out = root.join("assets/terrain-ultra.pak");
+        opts.out = root.join(terrain::GROUND.default_out);
+    }
+    if opts.scenery_ultra && !out_given {
+        opts.out = root.join(terrain::SCENERY.default_out);
     }
     let detail_dir = opts.repo_src.join("detail");
-    let result = if opts.terrain && opts.check {
-        terrain::check(&opts.shared, &opts.repo_src, &opts.out)
-    } else if opts.terrain {
-        terrain::run(&opts.shared, &opts.repo_src, &opts.out)
+    let set = if opts.scenery_ultra {
+        &terrain::SCENERY
+    } else {
+        &terrain::GROUND
+    };
+    let result = if (opts.terrain || opts.scenery_ultra) && opts.check {
+        terrain::check(&opts.shared, &opts.repo_src, &opts.out, set)
+    } else if opts.terrain || opts.scenery_ultra {
+        terrain::run(&opts.shared, &opts.repo_src, &opts.out, set)
     } else if opts.detail && opts.check {
         detail::check(&detail_dir, &opts.out)
     } else if opts.detail {
@@ -441,7 +457,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]"
+        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]"
     );
     std::process::exit(2);
 }
@@ -1996,6 +2012,7 @@ mod tests {
             check: false,
             detail: false,
             terrain: false,
+            scenery_ultra: false,
         };
         let mut config: Config = ron::from_str(
             r#"(models: [(
