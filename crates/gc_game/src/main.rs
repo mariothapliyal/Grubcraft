@@ -125,6 +125,8 @@
 //! and switch to one);
 //! `--quality battery|balanced|high|ultra` draws this run at that Graphics preset instead
 //! of the saved one (not saved: it is for measuring and for screenshots, docs/31-surface-detail.md);
+//! `--no-governor` keeps High and Ultra from shedding looks when the frames lag
+//! (docs/12-performance.md, "The governor"), for screenshots on a slow GPU;
 //! `--overlay` starts with the dev overlay shown; `--no-audio` never opens
 //! the sound card; `--no-shadows`, `--no-glow` and `--no-aa` turn off the sun's
 //! shadows, the glow around bright light and the anti-aliasing, and
@@ -667,6 +669,9 @@ struct Options {
     /// Time each pass on the GPU and print the averages at exit
     /// (`--gpu-times`, with `--frames`).
     gpu_times: bool,
+    /// Never shed looks to hold the frame time (`--no-governor`), for
+    /// screenshots and measurements on a GPU too slow to hold them.
+    no_governor: bool,
     /// Draw this run at this Graphics preset (`--quality`) instead of the
     /// saved one; it is never saved.
     quality: Option<gc_ui::settings::GraphicsPreset>,
@@ -754,6 +759,7 @@ impl Options {
             hidden_frames: None,
             overlay: false,
             gpu_times: false,
+            no_governor: false,
             quality: None,
             world_scale: None,
             menu: None,
@@ -837,6 +843,10 @@ fn parse_args() -> Options {
         }
         if flag == "--gpu-times" {
             opts.gpu_times = true;
+            continue;
+        }
+        if flag == "--no-governor" {
+            opts.no_governor = true;
             continue;
         }
         if flag == "--menu" || flag == "--no-menu" {
@@ -1102,7 +1112,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 fn usage() -> ! {
     eprintln!(
         "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--latency 1|2|3] \
-         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still]"
+         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still]"
     );
     std::process::exit(2);
 }
@@ -1323,6 +1333,16 @@ struct Running {
     /// The world's resolution as the graphics preset picks it; `None` when
     /// `--world-scale` or `--gpu-times` fixed it.
     auto_resolution: Option<resolution::AutoResolution>,
+    /// High and Ultra's frame-time governor (`resolution::Governor`), the
+    /// preset it last governed (a new preset starts afresh), and whether
+    /// `--no-governor` turned it off.
+    governor: resolution::Governor,
+    governed_preset: Option<gc_ui::settings::GraphicsPreset>,
+    no_governor: bool,
+    /// What the GPU allows (`resolution::Capabilities`), and the status last
+    /// told to the Settings screen, by what it was made from.
+    caps: resolution::Capabilities,
+    graphics_told: Option<(gc_ui::settings::GraphicsPreset, u8, bool)>,
     /// Whether the AI lens is showing (L).
     lens: bool,
     /// Marks over ground no regiment can cross, and whether to show them (G).
@@ -2045,6 +2065,7 @@ impl App {
             renderer.set_quality(&gc_render::Quality {
                 tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
                 clarity: settings.clarity,
+                shed: 0,
             });
         }
         // The game opens on the map a two-player battle from a new lobby
@@ -2284,6 +2305,8 @@ impl App {
         };
 
         let now = Instant::now();
+        let caps =
+            resolution::Capabilities::probe(renderer.can_time_passes(), renderer.is_software());
         self.running = Some(Running {
             window,
             renderer,
@@ -2397,6 +2420,11 @@ impl App {
             quality_override: opts.quality,
             auto_resolution: (opts.world_scale.is_none() && !opts.gpu_times)
                 .then(resolution::AutoResolution::default),
+            governor: resolution::Governor::default(),
+            governed_preset: None,
+            no_governor: opts.no_governor,
+            caps,
+            graphics_told: None,
             lens: false,
             blocked_marks,
             occluders: Vec::new(),
@@ -3186,23 +3214,40 @@ impl Running {
             .unwrap_or(self.menu.settings().graphics)
     }
 
-    /// Every half second, set the world's resolution from the GPU's time
-    /// for the frames since (see `resolution`), unless `--world-scale` or
-    /// `--gpu-times` fixed it. The GPU is timed only while something reads
-    /// the times: this, the dev overlay or `--gpu-times`.
+    /// Every half second, set the world's resolution (Balanced and Battery)
+    /// or what is shed (High and Ultra) from the GPU's time for the frames
+    /// since (see `resolution`), unless `--world-scale` or `--gpu-times`
+    /// fixed it. The GPU is timed only while something reads the times: this,
+    /// the dev overlay or `--gpu-times`.
     fn choose_resolution(&mut self) {
-        let aim = resolution::aim(self.preset());
+        let preset = self.preset();
+        let aim = resolution::aim(preset);
         let shown = self.overlay || self.opts_gpu_times;
         let auto = self.auto_resolution.is_some() && aim.is_some();
-        self.renderer.set_gpu_timing(shown || auto, shown);
+        let govern = self.auto_resolution.is_some()
+            && !self.no_governor
+            && resolution::ladder_len(preset) > 0;
+        self.renderer.set_gpu_timing(shown || auto || govern, shown);
+        if self.governed_preset != Some(preset) {
+            self.governed_preset = Some(preset);
+            self.governor.start_over();
+        }
         let budget = self.frame_budget_ms();
         let Some(auto_resolution) = &mut self.auto_resolution else {
             return;
         };
         if aim.is_none() {
-            // High: full resolution, at once.
+            // High and Ultra: full resolution, at once; the governor sheds
+            // looks instead, once a window of frames has been timed.
             let scale = auto_resolution.update(0.0, 0.0, None);
             self.renderer.set_world_scale(scale);
+            if govern
+                && self.renderer.gpu_frames() >= resolution::WINDOW_FRAMES
+                && let Some(times) = self.renderer.gpu_times()
+            {
+                self.governor.update(times.total, budget, preset);
+                self.renderer.reset_gpu_times();
+            }
             return;
         }
         if self.renderer.gpu_frames() < resolution::WINDOW_FRAMES {
@@ -3214,6 +3259,26 @@ impl Running {
         let scale = auto_resolution.update(times.total, budget, aim);
         self.renderer.set_world_scale(scale);
         self.renderer.reset_gpu_times();
+    }
+
+    /// Tell the Settings screen whether Ultra is offered and what the
+    /// governor has switched off, when either has changed.
+    fn tell_graphics_status(&mut self) {
+        let preset = self.preset();
+        let level = self.governor.level();
+        let key = (preset, level, self.caps.offers_ultra());
+        if self.graphics_told == Some(key) {
+            return;
+        }
+        self.graphics_told = Some(key);
+        self.menu
+            .set_graphics_status(gc_ui::settings::GraphicsStatus {
+                ultra_offered: key.2,
+                held: self
+                    .governor
+                    .held(preset)
+                    .map(|h| resolution::held_line(preset, h)),
+            });
     }
 
     /// `--gpu-times`: each pass's average GPU time, at exit.
@@ -6197,10 +6262,13 @@ impl Running {
         self.renderer.set_wind([wind.x, wind.y]);
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).
+        let (tier, shed) = resolution::drawn(self.preset(), self.governor.level());
         self.renderer.set_quality(&gc_render::Quality {
-            tier: tier_of(self.preset()),
+            tier,
             clarity: self.menu.settings().clarity,
+            shed,
         });
+
         // The water rises in a flood (docs/32-changing-land.md) and drops
         // in a dry summer (docs/38-living-waterways.md).
         let t = self.world.terrain();
@@ -6695,6 +6763,7 @@ impl Running {
             self.resume_at = Some(Instant::now() + SKIPPED_FRAME_PAUSE);
         } else {
             self.choose_resolution();
+            self.tell_graphics_status();
         }
         profile::frame_mark();
         // The panel names the selection's formation, which orders, routs and
@@ -9222,6 +9291,12 @@ impl Running {
             String::new()
         };
         let info = self.renderer.adapter_info();
+        let governed = self
+            .governor
+            .held(self.preset())
+            .map_or(String::new(), |h| {
+                format!("\ngovern  {}", resolution::held_line(self.preset(), h))
+            });
         let gpu_times = self.renderer.gpu_times().map_or(String::new(), |t| {
             let parts: Vec<String> = (t.parts.iter())
                 .map(|(name, ms)| format!("{name} {ms:.2}"))
@@ -9245,7 +9320,7 @@ impl Running {
              heap    {}\n\
              data    {}\n\
              audio   {}\n\
-             gpu     {} via {:?}{gpu_times}",
+             gpu     {} via {:?}{gpu_times}{governed}",
             ms(self.stats.frame_max),
             self.world.tick_count(),
             ms(self.stats.tick_max),

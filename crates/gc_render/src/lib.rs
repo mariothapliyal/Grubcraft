@@ -83,7 +83,7 @@ pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::Cinema;
-pub use quality::{Quality, Tier};
+pub use quality::{Air, Quality, SHED_ORDER, SHED_STEPS, Tier};
 pub use timing::GpuTimes;
 pub use water_data::flow_vector;
 /// Most quads one frame of menu UI may draw.
@@ -404,6 +404,13 @@ struct Globals {
     /// stand anywhere on the map, in tiles of height (the early-out for deep
     /// water rules dry ground out against it); z, w spare.
     ext: [f32; 4],
+    /// The air and the governor's lanes (docs/30-cinematic-lighting.md,
+    /// "Air, light and colour"). x: how many of Ultra's extras the governor
+    /// has shed ([`Quality::shed`]); y: the ceiling on a world colour before
+    /// the multisamples are resolved, in the HDR scale (0 for none); z: how
+    /// thick the mist on the water is, 0 to 1 ([`Renderer::set_air`]); w
+    /// spare.
+    fx: [f32; 4],
 }
 
 /// The map's own textures in the world bind group.
@@ -549,6 +556,8 @@ pub struct Renderer {
     lights: Vec<PointLight>,
     /// Which looks to draw (see [`Renderer::set_quality`]).
     quality: Quality,
+    /// What the weather puts in the air (see [`Renderer::set_air`]).
+    air: Air,
     /// The contact and canopy occlusion field (contact.rs).
     contact: contact::Contact,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
@@ -1335,6 +1344,7 @@ impl Renderer {
             look: Look::default(),
             lights: Vec::new(),
             quality: Quality::default(),
+            air: Air::default(),
             contact,
             wind: [0.0; 2],
             chunk_indices,
@@ -1365,6 +1375,17 @@ impl Renderer {
             covered: 0.0,
             world_scale: 1.0,
         })
+    }
+
+    /// Whether the GPU can time its passes (`gpu_times` answers).
+    pub fn can_time_passes(&self) -> bool {
+        self.timer.is_some()
+    }
+
+    /// Whether the adapter is a software renderer (a CPU standing in for a
+    /// GPU, as lavapipe is).
+    pub fn is_software(&self) -> bool {
+        self.adapter_info.device_type == wgpu::DeviceType::Cpu
     }
 
     pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
@@ -1493,6 +1514,14 @@ impl Renderer {
     /// (the sky's, from the game).
     pub fn set_wind(&mut self, wind: [f32; 2]) {
         self.wind = wind;
+    }
+
+    /// What the weather puts in the air, from the next frame on: the mist
+    /// on the water, the rain and the snow falling, and the dust of the
+    /// waste (the game's, from the atmosphere). Read by the High and Ultra
+    /// looks only.
+    pub fn set_air(&mut self, air: Air) {
+        self.air = air.clamped();
     }
 
     /// The point lights of the next frame (the first [`MAX_LIGHTS`] are
@@ -2529,11 +2558,15 @@ impl Renderer {
                     + if terrain.rivered { MAX_RIVER_RISE } else { 0.0 },
                 // z: 1 for Ultra's relief from the textures' heights, 0 for
                 // the dev switch's off (`RendererOptions::ultra_relief`).
-                f32::from(u8::from(self.options.ultra_relief)),
+                // The governor's second step switches it off too.
+                f32::from(u8::from(
+                    self.options.ultra_relief && self.quality.shed_lane() < 1.5,
+                )),
                 // w: the world image's height over 720 lines, which the
                 // relief's zone measures a pixel's footprint by.
                 self.world_size().1 as f32 / 720.0,
             ],
+            fx: [self.quality.shed_lane(), 0.0, self.air.mist, 0.0],
         };
         self.post.write_grade(
             &self.queue,
@@ -2684,7 +2717,9 @@ impl Renderer {
                     rows: drawn_rows,
                     land: self.land_changes,
                     water: terrain.water_level.to_bits(),
-                    tier: self.quality.tier as u8,
+                    // The tier, and the extras the governor has shed (they are in
+                    // what is stored).
+                    tier: self.quality.tier as u8 | (self.quality.shed_lane() as u8) << 4,
                     weather: [
                         kept_ground::weather_step(globals.haze[3], 256.0),
                         kept_ground::weather_step(globals.misc[3], 256.0),
@@ -3937,12 +3972,13 @@ mod tests {
     /// "Water, stage 1").
     #[test]
     fn globals_layout_is_stable() {
-        // 3 matrices, 14 vectors, 48 for the lights, 3 appended.
-        assert_eq!(size_of::<Globals>(), (3 * 4 + 14 + 2 * MAX_LIGHTS + 3) * 16);
+        // 3 matrices, 14 vectors, 48 for the lights, 4 appended.
+        assert_eq!(size_of::<Globals>(), (3 * 4 + 14 + 2 * MAX_LIGHTS + 4) * 16);
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(std::mem::offset_of!(Globals, quality), 1184);
         assert_eq!(std::mem::offset_of!(Globals, wind), 1200);
         assert_eq!(std::mem::offset_of!(Globals, ext), 1216);
+        assert_eq!(std::mem::offset_of!(Globals, fx), 1232);
         let shader = rock::world_source();
         let tail = shader
             .split("struct Globals {")
@@ -3957,8 +3993,8 @@ mod tests {
             .filter(|n| !n.is_empty())
             .collect();
         assert_eq!(
-            &names[names.len() - 4..],
-            ["lights", "quality", "wind", "ext"]
+            &names[names.len() - 5..],
+            ["lights", "quality", "wind", "ext", "fx"]
         );
     }
 

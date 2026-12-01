@@ -67,6 +67,11 @@ struct Globals {
     // the dev switch off, w: the world image's height over 720 lines
     // (both world_ultra.wgsl's relief).
     ext: vec4<f32>,
+    // x: how many of Ultra's extras the governor has shed (0 to 5, in the
+    // order of quality.rs's SHED_ORDER), y: the ceiling on a world colour (HDR
+    // scale; 0 for none), z: how thick the mist on the water is (0 to 1),
+    // w: spare.
+    fx: vec4<f32>,
 };
 
 // Every lit varying a fragment shader reads is `@interpolate(perspective,
@@ -2507,7 +2512,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 shadow = meadow.shadow;
             }
             if wetness > 0.0 {
-                if tier > 1.5 && g.misc.w > 0.4 && wetness > 0.7 {
+                if tier > 1.5 && g.fx.x < 2.5 && g.misc.w > 0.4 && wetness > 0.7 {
                     // Rain on the pools.
                     let tilt = rain_rings(xz, pixel) * smoothstep(0.4, 0.8, g.misc.w);
                     n = normalize(n + vec3<f32>(tilt.x, 0.0, tilt.y));
@@ -2525,7 +2530,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 emit = emit + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror;
                 rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
             }
-            if tier > 1.5 {
+            if tier > 1.5 && g.fx.x < 3.5 {
                 let eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).b;
                 if eco > 0.05 {
                     if shadow < 0.0 {

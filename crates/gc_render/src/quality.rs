@@ -31,11 +31,63 @@ pub struct Quality {
     /// (sparkle, light patterns on the water) are off, and the rest is kept
     /// to what shows where things are.
     pub clarity: bool,
+    /// How many of Ultra's heaviest extras the frame-time governor has
+    /// switched off, 0 to [`SHED_STEPS`] (docs/12-performance.md, "The
+    /// governor"). It means nothing below Ultra. The order is `SHED_ORDER`.
+    pub shed: u8,
 }
+
+/// What the weather puts in the air, each 0 to 1: the game sets it from its
+/// atmosphere ([`crate::Renderer::set_air`]). The High and Ultra looks read
+/// it (fog banks on the water, the rain and snow veils, the waste's dust).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Air {
+    /// The mist on the water: thick at dawn and dusk and after rain.
+    pub mist: f32,
+    /// How hard it rains and snows.
+    pub rain: f32,
+    pub snow: f32,
+    /// The dust the waste's wind carries.
+    pub dust: f32,
+}
+
+impl Air {
+    pub(crate) fn clamped(self) -> Air {
+        let c = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        Air {
+            mist: c(self.mist),
+            rain: c(self.rain),
+            snow: c(self.snow),
+            dust: c(self.dust),
+        }
+    }
+}
+
+/// The Ultra extras the governor sheds, one more with each step of
+/// [`Quality::shed`], the heaviest first: the bark kits' reach, the ground's
+/// relief, the rain's rings on pools, the dapple under the trees, and the
+/// sky's extras (lens ghosts, the ground's bounce light, the deepest rain).
+/// Past the last the game lowers the tier itself.
+pub const SHED_ORDER: [&str; SHED_STEPS as usize] = [
+    "bark reach",
+    "ground relief",
+    "rain rings",
+    "canopy dapple",
+    "sky extras",
+];
+
+/// How many extras there are to shed.
+pub const SHED_STEPS: u8 = 5;
 
 impl Quality {
     /// The four lanes of `Globals.quality`: x the tier, y 1 under Clarity,
-    /// z and w spare.
+    /// z and w the contact field's corner (the renderer writes them).
     pub(crate) fn lanes(self) -> [f32; 4] {
         [
             self.tier.lane(),
@@ -43,6 +95,16 @@ impl Quality {
             0.0,
             0.0,
         ]
+    }
+
+    /// How many extras are shed, as the shaders read it (0 below Ultra,
+    /// where nothing is shed).
+    pub(crate) fn shed_lane(self) -> f32 {
+        if self.tier == Tier::Ultra {
+            f32::from(self.shed.min(SHED_STEPS))
+        } else {
+            0.0
+        }
     }
 }
 
@@ -62,7 +124,21 @@ mod tests {
         let q = Quality {
             tier: Tier::High,
             clarity: true,
+            shed: 0,
         };
         assert_eq!(q.lanes(), [1.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn shedding_counts_only_on_ultra_and_stops_at_the_last_step() {
+        let q = |tier, shed| Quality {
+            tier,
+            clarity: false,
+            shed,
+        };
+        assert_eq!(q(Tier::Ultra, 3).shed_lane(), 3.0);
+        assert_eq!(q(Tier::Ultra, 200).shed_lane(), f32::from(SHED_STEPS));
+        assert_eq!(q(Tier::High, 3).shed_lane(), 0.0);
+        assert_eq!(SHED_ORDER.len(), usize::from(SHED_STEPS));
     }
 }
