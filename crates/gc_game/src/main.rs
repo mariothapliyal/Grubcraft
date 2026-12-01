@@ -2080,6 +2080,11 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
                     .ok(),
             );
+            renderer.set_detail(
+                models::load_detail_ultra()
+                    .map_err(|e| logln!("grubcraft: Ultra detail off: {e}"))
+                    .ok(),
+            );
             renderer.set_quality(&gc_render::Quality {
                 tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
                 clarity: settings.clarity,

@@ -31,6 +31,19 @@ pub fn load_detail() -> Result<Detail<'static>, String> {
     Detail::from_pack(&pack).map_err(|e| format!("embedded detail pack: {e}"))
 }
 
+static DETAIL_ULTRA: &Aligned<[u8]> =
+    &Aligned(*include_bytes!("../../../assets/detail-ultra.pak"));
+
+/// The embedded Ultra surface detail (`assets/detail-ultra.pak`, schema 2:
+/// the classes at 512 px and the soldier materials' class maps). It is part
+/// of the executable but reaches the GPU only on the Ultra preset. A failure
+/// means the committed pack is broken, so Ultra keeps the Standard detail.
+pub fn load_detail_ultra() -> Result<Detail<'static>, String> {
+    let pack =
+        Pack::parse(&DETAIL_ULTRA.0).map_err(|e| format!("embedded detail-ultra pack: {e}"))?;
+    Detail::from_pack(&pack).map_err(|e| format!("embedded detail-ultra pack: {e}"))
+}
+
 static GROUND: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/terrain-ultra.pak"));
 
 static SCENERY_ULTRA: &Aligned<[u8]> =

@@ -33,6 +33,7 @@ mod scenery_ultra;
 mod settle;
 mod shadows;
 mod soldiers;
+mod soldiers_ultra;
 mod surface;
 mod timing;
 mod upload;
@@ -570,6 +571,11 @@ pub struct Renderer {
     other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
+    /// The Ultra detail pack (`assets/detail-ultra.pak`), as the game gave it
+    /// (see [`Renderer::set_detail`]).
+    detail_pack: Option<gc_assets::detail::Detail<'static>>,
+    /// The Ultra soldier detail could not be made (said once, not tried again).
+    soldier_ultra_failed: bool,
     /// The world pipelines' layout, for the Ultra ones.
     world_layout: wgpu::PipelineLayout,
     /// Bound where the shadow map would be while the shadow map is drawn.
@@ -1355,6 +1361,8 @@ impl Renderer {
             first_high,
             other: None,
             other_failed: false,
+            detail_pack: None,
+            soldier_ultra_failed: false,
             world_layout: layout,
             no_shadow_map,
             post,
@@ -1461,6 +1469,9 @@ impl Renderer {
             self.refresh_ultra();
         }
         self.refresh_other();
+        if (quality.tier == Tier::Ultra) != self.soldiers.ultra.is_some() {
+            self.refresh_soldier_ultra();
+        }
     }
 
     /// Make the pipelines of the world shader's other text when the tier
@@ -1501,6 +1512,66 @@ impl Renderer {
     /// from.
     fn wants_other(&self) -> bool {
         (self.quality.tier != Tier::Standard) != self.first_high
+    }
+
+    /// The Ultra surface detail (`assets/detail-ultra.pak`: the fifteen
+    /// classes at 512 px and the soldier materials' class maps), embedded by
+    /// the game. Nothing is uploaded until the tier is Ultra; it is layered
+    /// over buildings and units in place of the Standard 256 px pack.
+    pub fn set_detail(&mut self, pack: Option<gc_assets::detail::Detail<'static>>) {
+        self.detail_pack = pack;
+        self.soldier_ultra_failed = false;
+        if let Some(u) = self.soldiers.ultra.take() {
+            self.static_gpu_bytes -= u.bytes;
+            if let Some(m) = &mut self.soldiers.models {
+                m.ultra_group = None;
+            }
+        }
+        if self.quality.tier == Tier::Ultra {
+            self.refresh_soldier_ultra();
+        }
+    }
+
+    /// Make or drop the Ultra soldier detail to match the tier and the
+    /// models.
+    fn refresh_soldier_ultra(&mut self) {
+        let want = self.quality.tier == Tier::Ultra
+            && self.detail_pack.is_some()
+            && self.soldiers.models.is_some();
+        if !want {
+            if let Some(u) = self.soldiers.ultra.take() {
+                self.static_gpu_bytes -= u.bytes;
+            }
+            if let Some(m) = &mut self.soldiers.models {
+                m.ultra_group = None;
+            }
+            return;
+        }
+        if self.soldier_ultra_failed {
+            return;
+        }
+        let Some(pack) = self.detail_pack else { return };
+        if self.soldiers.ultra.is_none() {
+            let mut up = upload::Uploader::new(&self.device, &self.queue);
+            match soldiers_ultra::UltraSoldiers::new(
+                &mut up,
+                &pack,
+                &self.bind_group_layout,
+                self.hdr_target,
+            ) {
+                Ok(u) => {
+                    self.static_gpu_bytes += u.bytes;
+                    self.soldiers.ultra = Some(u);
+                }
+                Err(e) => {
+                    drop(up);
+                    logln!("grubcraft: Ultra detail off: {e}");
+                    self.soldier_ultra_failed = true;
+                    return;
+                }
+            }
+        }
+        self.soldiers.make_ultra_group(&self.device);
     }
 
     /// The Ultra ground textures (`assets/terrain-ultra.pak`) and the Ultra rock
@@ -1762,6 +1833,12 @@ impl Renderer {
             models,
             detail,
         )?);
+        // New models: the Ultra group is made for them from what is there.
+        if self.soldiers.ultra.is_some() {
+            self.soldiers.make_ultra_group(&self.device);
+        } else if self.quality.tier == Tier::Ultra {
+            self.refresh_soldier_ultra();
+        }
         Ok(())
     }
 
