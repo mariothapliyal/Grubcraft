@@ -410,14 +410,16 @@ fn air_amount(world: vec3<f32>, dist: f32) -> f32 {
 // Mist that lies on the low ground (High and Ultra): thick at dawn and dusk
 // and after rain (`g.fx.z`, from the game's atmosphere), in a layer a couple
 // of tiles deep over the water line that thins exponentially upward, so it
-// fills the valleys and river bottoms and leaves the rises clear. It drifts
-// in patches with the wind. The air it adds along the view ray is worked out
+// fills the valleys and river bottoms and leaves the rises clear, and stronger
+// where the ground holds water (the ecology bake's moisture, red), so it lies
+// along rivers and over fens and not over every low field. It drifts in
+// patches with the wind. The air it adds along the view ray is worked out
 // the way `air_amount` does it, from the eye's height and the point's. It
 // never takes more than `BANK_MOST` of a colour, so what stands in a bank is
-// still seen. It reads no texture (the particle's vertex shader calls it too).
-const BANK_DEPTH: f32 = 1.4;
-const BANK_DENSITY: f32 = 0.2;
-const BANK_MOST: f32 = 0.42;
+// still seen. The ecology bake is read in the vertex stage too (particles).
+const BANK_DEPTH: f32 = 2.6;
+const BANK_DENSITY: f32 = 0.5;
+const BANK_MOST: f32 = 0.5;
 fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     let mist = g.fx.z;
     if mist <= 0.01 {
@@ -432,11 +434,13 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     if abs(d) > 0.05 {
         along = (exp(-k * b) - exp(-k * a)) / (k * d);
     }
+    let moist = textureSampleLevel(ecology, soft_sampler, world.xz / f32(textureDimensions(ecology).x), 0.0).r;
+    let wet = smoothstep(0.12, 0.7, moist);
     let drift = g.wind.xy * (g.misc.y * 0.6);
     let p = world.xz * 0.045 - drift;
     let n = vnoise(p) * 0.65 + vnoise(p * 2.3 + vec2<f32>(7.0, 3.0) - drift * 0.5) * 0.35;
-    let clump = smoothstep(0.4, 0.8, n);
-    let tau = BANK_DENSITY * mist * clump * dist * along;
+    let clump = smoothstep(0.3, 0.75, n);
+    let tau = BANK_DENSITY * mist * wet * clump * dist * along;
     return min(1.0 - exp(-tau), BANK_MOST);
 }
 
