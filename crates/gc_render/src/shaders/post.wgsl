@@ -44,8 +44,14 @@ struct Grade {
     // dust, w: how many layers of rain and snow (0 for none)
     air: vec4<f32>,
     // x: the lean of the rain across the screen, y: how strong the veils are
-    // at this zoom, z: 1 where Ultra's extras are on
+    // at this zoom, z: 1 where Ultra's extras are on, w: how many sources of
+    // haze and shock there are
     view: vec4<f32>,
+    // The sources of heat haze and shock rings (`Distortion` in post.rs):
+    // xy where on the screen, z how big (a share of its height), w how far
+    // they move the picture (above zero a shimmering column over a fire,
+    // below it a ring of shocked air).
+    distort: array<vec4<f32>, 12>,
 };
 @group(0) @binding(3) var<uniform> grade: Grade;
 
@@ -448,10 +454,61 @@ fn upscaled(uv: vec2<f32>, scale: f32) -> vec3<f32> {
     return sharpened(uv, max(amount, grade.film.w));
 }
 
+//#if high
+// How far the sources of heat and shock move the picture at `at` (a share of
+// the screen). Each has an early-out: a pixel far from every source pays a
+// few compares for each.
+fn air_bend(at: vec2<f32>) -> vec2<f32> {
+    let aspect = f32(textureDimensions(src).x) / f32(textureDimensions(src).y);
+    let t = grade.film.y;
+    var bend = vec2<f32>(0.0);
+    let count = u32(grade.view.w);
+    for (var i = 0u; i < count; i++) {
+        let d = grade.distort[i];
+        let p = (at - d.xy) * vec2<f32>(aspect, 1.0);
+        let r = d.z;
+        if d.w > 0.0 {
+            // Heat: the air shimmers in a column that rises from the source,
+            // wider at the foot and dying out above.
+            if abs(p.x) > r * 2.2 || p.y > r * 0.8 || p.y < -r * 6.0 {
+                continue;
+            }
+            let q = vec2<f32>(p.x / (r * (1.0 + 0.5 * clamp(-p.y / r, 0.0, 3.0))), (p.y + r * 1.5) / (r * 3.2));
+            let fall = exp(-dot(q, q) * 2.2);
+            let wave = vec2<f32>(
+                sin(p.y / r * 9.0 - t * 7.0 + p.x / r * 3.0 + f32(i)),
+                cos(p.y / r * 7.0 - t * 5.3 + p.x / r * 2.3),
+            );
+            bend += wave * (fall * d.w);
+        } else {
+            // A ring of shocked air: the picture is pushed along the ring's
+            // normal where the front is, and a little back inside it.
+            let dist = length(p);
+            if dist > r * 1.5 || dist < 1e-4 {
+                continue;
+            }
+            let front = (dist - r) / (0.16 * r + 0.004);
+            let band = exp(-front * front) - 0.35 * exp(-(front + 1.6) * (front + 1.6));
+            bend += (p / dist) * vec2<f32>(1.0 / aspect, 1.0) * (band * d.w);
+        }
+    }
+    return bend;
+}
+//#endif
+
 @fragment
 fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     // The picture, shaken: zoomed in about the middle and moved.
+//#if high
+    let shaken = (in.uv - 0.5) / grade.camera.z + 0.5 + grade.camera.xy;
+    // High and Ultra: bent by the heat over fires and by shock rings.
+    var uv = shaken;
+    if grade.view.w > 0.5 {
+        uv += air_bend(in.uv);
+    }
+//#else
     let uv = (in.uv - 0.5) / grade.camera.z + 0.5 + grade.camera.xy;
+//#endif
     var c: vec3<f32>;
     // Tilt-shift: out of focus toward the top and bottom edges, so the
     // battlefield looks like a table of miniatures. The centre stays sharp.

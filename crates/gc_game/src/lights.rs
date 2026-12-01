@@ -8,7 +8,7 @@
 //! glows the viewer can see this frame are kept (the caller filters them), so
 //! a light never shows a fire in the fog.
 
-use gc_render::{Glow, MAX_LIGHTS, PointLight};
+use gc_render::{BASE_LIGHTS, Flash, Glow, MAX_LIGHTS, PointLight};
 use glam::Vec2;
 
 /// A glow not reported again for this many seconds of effects time goes out,
@@ -42,15 +42,59 @@ struct Item {
     quiet: f32,
 }
 
+/// A flash that is lit: how long since it began.
+struct Burst {
+    flash: Flash,
+    age: f32,
+}
+
+/// The most flashes alive at once.
+const MOST_BURSTS: usize = 48;
+/// How much brighter than its place in the ranking a flash is counted: a
+/// burst is brief, so it is picked before a steady fire of the same size.
+const FLASH_RANK: f32 = 3.0;
+/// By day a flash is this much of what it is at night.
+const FLASH_DAY: f32 = 0.35;
+
+/// How bright a flash is `t` (0 to 1) of the way through its life: a quick
+/// rise to the top, then a decay that is fast at first.
+fn flash_envelope(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let rise = (t / 0.1).min(1.0);
+    rise * rise * (3.0 - 2.0 * rise) * (1.0 - t).powi(2)
+}
+
 #[derive(Default)]
 pub struct Lights {
     items: Vec<Item>,
+    bursts: Vec<Burst>,
+}
+
+/// How many lights may be drawn: Ultra's 40 until the governor sheds that
+/// step, else 24.
+pub fn light_cap(ultra: bool, shed: u8) -> usize {
+    if ultra && shed < gc_render::SHED_LIGHTS_AT {
+        MAX_LIGHTS
+    } else {
+        BASE_LIGHTS
+    }
 }
 
 impl Lights {
     /// Forget everything (a new match).
     pub fn clear(&mut self) {
         self.items.clear();
+        self.bursts.clear();
+    }
+
+    /// Start these flashes now (the caller has kept only those the viewer
+    /// sees).
+    pub fn flash(&mut self, flashes: impl IntoIterator<Item = Flash>) {
+        for flash in flashes {
+            if self.bursts.len() < MOST_BURSTS {
+                self.bursts.push(Burst { flash, age: 0.0 });
+            }
+        }
     }
 
     /// The lights to draw. `dt` seconds of effects time have passed since
@@ -64,18 +108,49 @@ impl Lights {
         focus: Vec2,
         distance: f32,
         darkness: f32,
+        cap: usize,
     ) -> Vec<PointLight> {
+        let cap = cap.clamp(1, MAX_LIGHTS);
         // Age first, so a glow reported this frame is full strength however
         // long the frame was.
         for item in &mut self.items {
             item.quiet += dt.max(0.0);
         }
         self.items.retain(|i| i.quiet < KEEP);
+        for burst in &mut self.bursts {
+            burst.age += dt.max(0.0);
+        }
+        self.bursts.retain(|b| b.age < b.flash.life);
         self.note(glows);
         let far = 1.0 - ((distance - (REACH - REACH_FADE)) / REACH_FADE).clamp(0.0, 1.0);
         if far <= 0.0 {
             return Vec::new();
         }
+        let day = FLASH_DAY + (1.0 - FLASH_DAY) * darkness.clamp(0.0, 1.0);
+        let bursts: Vec<(f32, PointLight)> = self
+            .bursts
+            .iter()
+            .filter_map(|b| {
+                let f = &b.flash;
+                let level = f.strength * flash_envelope(b.age / f.life) * day * far;
+                if level <= 0.02 {
+                    return None;
+                }
+                let at = Vec2::new(f.pos.x, f.pos.z);
+                let score = FLASH_RANK * level * f.radius * f.radius / (25.0 + at.distance_squared(focus));
+                let [r, g, bl] = f.color.map(|c| (f32::from(c) / 255.0).powf(2.2));
+                let k = level * BRIGHTNESS * 0.8;
+                Some((
+                    score,
+                    PointLight {
+                        pos: f.pos,
+                        radius: f.radius,
+                        color: [r * k, g * k, bl * k],
+                        seed: seed_of(f.pos.x, f.pos.z),
+                    },
+                ))
+            })
+            .collect();
         let mut ranked: Vec<(f32, &Item, f32)> = self
             .items
             .iter()
@@ -100,12 +175,18 @@ impl Lights {
             })
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        ranked
+        // Flashes take their places first: the rest are the glows, ranked.
+        let mut out: Vec<(f32, PointLight)> = bursts;
+        out.sort_by(|a, b| b.0.total_cmp(&a.0));
+        out.truncate(cap);
+        let room = cap - out.len();
+        let mut lights: Vec<PointLight> = out.into_iter().map(|(_, l)| l).collect();
+        let glows: Vec<PointLight> = ranked
             .into_iter()
-            .take(MAX_LIGHTS)
+            .take(room)
             .enumerate()
             .map(|(rank, (_, i, level))| {
-                let last = MAX_LIGHTS - rank;
+                let last = room - rank;
                 let rank_fade = if last <= FADE_RANKS {
                     last as f32 / (FADE_RANKS + 1) as f32
                 } else {
@@ -123,7 +204,9 @@ impl Lights {
                         .unwrap_or_else(|| seed_of(i.glow.pos.x, i.glow.pos.z)),
                 }
             })
-            .collect()
+            .collect();
+        lights.extend(glows);
+        lights
     }
 
     /// Glows reported this frame. One near an item that was already
@@ -194,7 +277,7 @@ mod tests {
     const HERE: Vec2 = Vec2::new(5.0, 5.0);
 
     fn lit(lights: &mut Lights, dt: f32, glows: &[Glow], darkness: f32) -> Vec<PointLight> {
-        lights.frame(dt, glows.iter().copied(), HERE, 40.0, darkness)
+        lights.frame(dt, glows.iter().copied(), HERE, 40.0, darkness, BASE_LIGHTS)
     }
 
     #[test]
@@ -310,7 +393,7 @@ mod tests {
                     }
                 })
                 .collect();
-            lights.frame(0.07, glows, HERE, 40.0, 1.0);
+            lights.frame(0.07, glows, HERE, 40.0, 1.0, BASE_LIGHTS);
         }
         assert!(lights.items.len() <= 2, "{}", lights.items.len());
     }
@@ -319,11 +402,11 @@ mod tests {
     fn the_biggest_nearest_lights_are_sent_and_the_last_few_fade_in_rank() {
         let mut lights = Lights::default();
         let glows: Vec<Glow> = (0..100).map(|i| glow(i as f32 * 2.0, 0.0)).collect();
-        let sent = lights.frame(0.0, glows, Vec2::new(100.0, 0.0), 40.0, 1.0);
-        assert_eq!(sent.len(), MAX_LIGHTS);
+        let sent = lights.frame(0.0, glows, Vec2::new(100.0, 0.0), 40.0, 1.0, BASE_LIGHTS);
+        assert_eq!(sent.len(), BASE_LIGHTS);
         for l in &sent {
             assert!(
-                (l.pos.x - 100.0).abs() <= MAX_LIGHTS as f32 + 2.0,
+                (l.pos.x - 100.0).abs() <= BASE_LIGHTS as f32 + 2.0,
                 "{}",
                 l.pos.x
             );
@@ -348,14 +431,14 @@ mod tests {
             })
             .chain([fire])
             .collect();
-        let sent = lights.frame(0.0, lamps, HERE, 40.0, 1.0);
+        let sent = lights.frame(0.0, lamps, HERE, 40.0, 1.0, BASE_LIGHTS);
         assert!(sent.iter().any(|l| l.radius == 7.0));
     }
 
     #[test]
     fn lights_are_hdr_colour_and_far_cameras_get_none_with_a_fade_before() {
         let mut lights = Lights::default();
-        let sent = lights.frame(0.0, [glow(5.0, 5.0)], HERE, 40.0, 1.0);
+        let sent = lights.frame(0.0, [glow(5.0, 5.0)], HERE, 40.0, 1.0, BASE_LIGHTS);
         let c = sent[0].color;
         assert!(c[0] > c[1] && c[1] > c[2] && c[2] > 0.0, "{c:?}");
         assert!(
@@ -368,7 +451,7 @@ mod tests {
     }
 
     fn lit_at(lights: &mut Lights, distance: f32) -> Vec<PointLight> {
-        lights.frame(0.0, [glow(5.0, 5.0)], HERE, distance, 1.0)
+        lights.frame(0.0, [glow(5.0, 5.0)], HERE, distance, 1.0, BASE_LIGHTS)
     }
 
     #[test]

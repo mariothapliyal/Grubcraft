@@ -24,6 +24,7 @@ mod lights;
 mod look;
 mod looks;
 mod overlay;
+mod particle_atlas;
 mod particles;
 mod post;
 mod quality;
@@ -79,14 +80,14 @@ const CHUNK_INSTANCE_BYTES: u64 = 12;
 /// Fixed capacity of the box instance buffer (soldiers and markers); never reallocated.
 pub const MAX_BOX_INSTANCES: usize = 65_536;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
-pub use effects::{DUST, Effects, GHOST, Glow, HitStyle, ICHOR};
-pub use lights::{MAX_LIGHTS, PointLight};
+pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
+pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
 pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
-pub use post::Cinema;
-pub use quality::{Air, Quality, SHED_ORDER, SHED_STEPS, Tier};
+pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
+pub use quality::{Air, Quality, SHED_LIGHTS_AT, SHED_ORDER, SHED_STEPS, Tier};
 pub use timing::GpuTimes;
 pub use water_data::flow_vector;
 /// Most quads one frame of menu UI may draw.
@@ -406,7 +407,7 @@ struct Globals {
     /// cover ([`Look::cloud`]).
     light_meta: [f32; 4],
     /// Each light's position and radius, then its colour and seed.
-    lights: [[f32; 4]; 2 * MAX_LIGHTS],
+    lights: [[f32; 4]; 2 * BASE_LIGHTS],
     /// The lanes later looks need, added together in one change so the
     /// layout moves once (docs/31-surface-detail.md, "Water, stage 1").
     /// x: the quality tier (0 standard, 1 High, 2 Ultra), y: 1 under
@@ -427,6 +428,9 @@ struct Globals {
     /// thick the mist on the water is, 0 to 1 ([`Renderer::set_air`]); w
     /// spare.
     fx: [f32; 4],
+    /// The lights past the first [`BASE_LIGHTS`], for Ultra (High and Ultra's
+    /// shader text only; the Standard struct stops short of `fx`).
+    lights_extra: [[f32; 4]; 2 * (MAX_LIGHTS - BASE_LIGHTS)],
 }
 
 /// The most a world colour may be before the samples are averaged, in the
@@ -580,6 +584,9 @@ pub struct Renderer {
     look: Look,
     /// The frame's point lights (see [`Renderer::set_lights`]).
     lights: Vec<PointLight>,
+    /// The sources of heat haze and shock rings (see
+    /// [`Renderer::set_distortions`]).
+    distortions: Vec<Distortion>,
     /// Which looks to draw (see [`Renderer::set_quality`]).
     quality: Quality,
     /// What the weather puts in the air (see [`Renderer::set_air`]).
@@ -1361,6 +1368,7 @@ impl Renderer {
             post_targets,
             look: Look::default(),
             lights: Vec::new(),
+            distortions: Vec::new(),
             quality: Quality::default(),
             air: Air::default(),
             filmic_tuned: true,
@@ -1457,6 +1465,8 @@ impl Renderer {
     /// the map loads) and dropped again when it falls.
     pub fn set_quality(&mut self, quality: &Quality) {
         self.quality = *quality;
+        self.particles
+            .prepare(&self.device, &self.queue, quality.tier);
         if (quality.tier == Tier::Ultra) != self.ultra.is_some() {
             self.refresh_ultra();
         }
@@ -1611,6 +1621,25 @@ impl Renderer {
     pub fn set_lights(&mut self, lights: &[PointLight]) {
         self.lights.clear();
         self.lights.extend(lights.iter().take(MAX_LIGHTS));
+    }
+
+    /// The places the air bends the picture this frame: a shimmer over each
+    /// fire and a ring from each blast (the first [`MAX_DISTORTIONS`] in
+    /// front of the camera are used). High and Ultra only, and not under
+    /// Clarity; an empty list costs nothing.
+    pub fn set_distortions(&mut self, list: &[Distortion]) {
+        self.distortions.clear();
+        self.distortions.extend_from_slice(list);
+    }
+
+    /// How many lights this frame draws: Ultra's forty until the governor has
+    /// shed them, else [`BASE_LIGHTS`].
+    fn light_cap(&self) -> usize {
+        if self.quality.tier == Tier::Ultra && self.quality.shed < quality::SHED_LIGHTS_AT {
+            MAX_LIGHTS
+        } else {
+            BASE_LIGHTS
+        }
     }
 
     /// Start particles at the next frame (see [`Particle`], and the recipes
@@ -2536,7 +2565,7 @@ impl Renderer {
             .map_or(0.0, |t| (frame.time_seconds - t).clamp(0.0, 0.25));
         self.last_frame_time = Some(frame.time_seconds);
         self.fx_time += dt * self.fx_speed;
-        self.particles.flush(&self.queue, self.fx_time);
+        self.particles.flush(&self.device, &self.queue, self.fx_time);
 
         let Some(terrain) = self.terrain.as_ref().filter(|_| !self.hidden) else {
             return self.skip();
@@ -2607,12 +2636,13 @@ impl Renderer {
             sky_top: rgba(look.hdr(look.sky_top), look.ice.clamp(0.0, 1.0)),
             sky_horizon: rgba(look.hdr(look.sky_horizon), 0.0),
             light_meta: [
-                self.lights.len().min(MAX_LIGHTS) as f32,
+                // Standard's text reads only the first BASE_LIGHTS.
+                self.lights.len().min(self.light_cap()).min(BASE_LIGHTS) as f32,
                 look.snow.clamp(0.0, 1.0),
                 look.stars.clamp(0.0, 1.0),
                 look.cloud.clamp(0.0, 1.0),
             ],
-            lights: lights::pack(&self.lights),
+            lights: lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]).0,
             quality: {
                 // z, w: where the contact field's square is (it is made for the
                 // Standard tier too, but read only above it).
@@ -2663,8 +2693,11 @@ impl Renderer {
                 } else {
                     self.air.mist
                 },
-                0.0,
+                // w: how many lights there are in all, for the text that has
+                // room for Ultra's forty.
+                self.lights.len().min(self.light_cap()) as f32,
             ],
+            lights_extra: lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]).1,
         };
         self.post.write_grade(
             &self.queue,
@@ -2684,6 +2717,11 @@ impl Renderer {
                     .normalize_or_zero();
                 right.dot(glam::Vec2::from(self.wind)) * 0.12
             },
+            &post::project_distortions(
+                &self.distortions,
+                frame.view_proj,
+                self.world_size().0 as f32 / self.world_size().1.max(1) as f32,
+            ),
         );
         // With nothing to draw the frame is a bare clear: no uploads and no
         // depth buffer, to measure the floor cost of presenting.
@@ -3070,7 +3108,11 @@ impl Renderer {
             draw_calls += 1;
             split(&mut pass, "world/boxes+sky");
             // Particles over the finished world and sky.
-            draw_calls += self.particles.draw(&mut pass, other.map(|o| &o.particles));
+            draw_calls += self.particles.draw(
+                &mut pass,
+                other.map(|o| &o.particles),
+                self.quality.tier != Tier::Standard,
+            );
             split(&mut pass, "world/particles");
             drop(pass);
             draw_calls += self
@@ -4052,8 +4094,12 @@ mod tests {
     /// any shader, and all of it is in the High and Ultra text.
     #[test]
     fn the_standard_text_has_none_of_the_high_looks() {
-        const HIGH_ONLY: [&str; 16] = [
+        const HIGH_ONLY: [&str; 20] = [
             "g.fx",
+            "fire_ramp",
+            "particle_lights",
+            "lights_extra",
+            "FX_FIRE",
             "veil_alive",
             "fog_bank",
             "ground_bounce",
@@ -4171,8 +4217,12 @@ mod tests {
     /// "Water, stage 1").
     #[test]
     fn globals_layout_is_stable() {
-        // 3 matrices, 14 vectors, 48 for the lights, 4 appended.
-        assert_eq!(size_of::<Globals>(), (3 * 4 + 14 + 2 * MAX_LIGHTS + 4) * 16);
+        // 3 matrices, 14 vectors, 48 for the lights, 4 appended, then Ultra's
+        // sixteen more lights.
+        assert_eq!(
+            size_of::<Globals>(),
+            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS)) * 16
+        );
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(std::mem::offset_of!(Globals, quality), 1184);
         assert_eq!(std::mem::offset_of!(Globals, wind), 1200);
@@ -4195,8 +4245,8 @@ mod tests {
             .filter(|n| !n.is_empty())
             .collect();
         assert_eq!(
-            &names[names.len() - 5..],
-            ["lights", "quality", "wind", "ext", "fx"]
+            &names[names.len() - 6..],
+            ["lights", "quality", "wind", "ext", "fx", "lights_extra"]
         );
     }
 

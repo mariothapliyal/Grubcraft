@@ -15,6 +15,7 @@ use glam::{Vec2, Vec3};
 
 mod ambient;
 
+use crate::Tier;
 use crate::look::Weather;
 use crate::particles::{Particle, Shape, flags};
 
@@ -87,9 +88,50 @@ pub struct Effects {
     /// Places that gave light this frame (lamps, flames), for the game to
     /// turn into point lights at night.
     glows: Vec<Glow>,
+    /// Short bursts of light and shock, for the tiers that draw them.
+    flashes: Vec<Flash>,
+    /// Places giving off heat this frame, for the haze over them.
+    heats: Vec<Heat>,
     rng: Rng,
     density: f32,
+    /// Which looks the recipes make (see [`Effects::set_tier`]).
+    tier: Tier,
 }
+
+/// A burst of light that rises and dies away in a fraction of a second: a
+/// round landing, a charge, a spell, a clash of steel (Ultra only; the game
+/// turns them into short point lights, and into a shock ring where
+/// `shock` is more than zero).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flash {
+    pub pos: Vec3,
+    /// sRGB.
+    pub color: [u8; 3],
+    /// How far its light reaches, in tiles.
+    pub radius: f32,
+    /// How bright it is at the top of its rise, 0 to about 3.
+    pub strength: f32,
+    /// How long it lasts, in seconds of effects time.
+    pub life: f32,
+    /// How far in tiles a ring of shocked air runs out from it in its life,
+    /// 0 for none.
+    pub shock: f32,
+}
+
+/// A place that gives off heat: the air over it shimmers (High and Ultra).
+/// Reported each frame it burns, as a [`Glow`] is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heat {
+    pub pos: Vec3,
+    /// How wide the shimmer is, in tiles.
+    pub radius: f32,
+    /// 0 to 1.
+    pub strength: f32,
+}
+
+/// The most flashes and heats kept between two takes.
+const MAX_FLASHES: usize = 48;
+const MAX_HEATS: usize = 64;
 
 /// A place that shines: a lit window, a fire. Recorded by [`Effects::lamp`]
 /// and [`Effects::flames`] whenever they are called (a frame at a time), so
@@ -138,8 +180,11 @@ impl Effects {
         Effects {
             out: Vec::new(),
             glows: Vec::new(),
+            flashes: Vec::new(),
+            heats: Vec::new(),
             rng: Rng::new(seed),
             density: 1.0,
+            tier: Tier::Standard,
         }
     }
 
@@ -148,6 +193,79 @@ impl Effects {
     /// small puffs and still sometimes makes a single spark.
     pub fn set_density(&mut self, density: f32) {
         self.density = density.clamp(0.0, 1.0);
+    }
+
+    /// Which looks to make: Standard keeps the plain recipes; High swaps the
+    /// fire for fewer, bigger tongues drawn as blackbody light and makes the
+    /// smoke bigger and fewer; Ultra adds flashes of light.
+    pub fn set_tier(&mut self, tier: Tier) {
+        self.tier = tier;
+    }
+
+    fn rich(&self) -> bool {
+        self.tier != Tier::Standard
+    }
+
+    /// Hand over the flashes recorded since the last call (none below Ultra).
+    pub fn take_flashes(&mut self) -> Vec<Flash> {
+        std::mem::take(&mut self.flashes)
+    }
+
+    /// Hand over the heat recorded since the last call (none on Standard).
+    pub fn take_heats(&mut self) -> Vec<Heat> {
+        std::mem::take(&mut self.heats)
+    }
+
+    /// A burst of light at `pos` (Ultra only), `radius` tiles round, at
+    /// `strength` (0 to about 3), lasting `life` seconds, and a ring of
+    /// shocked air running `shock` tiles out if that is above zero.
+    pub fn flash(&mut self, pos: Vec3, color: [u8; 3], radius: f32, strength: f32, life: f32, shock: f32) {
+        // High keeps the flash only for its shock ring; Ultra lights with it.
+        if !self.rich() || (self.tier != Tier::Ultra && shock <= 0.0) || self.flashes.len() >= MAX_FLASHES {
+            return;
+        }
+        // Two within half a tile of each other are the one.
+        if self
+            .flashes
+            .iter()
+            .any(|f| f.pos.distance_squared(pos) < 0.25 && f.radius >= radius)
+        {
+            return;
+        }
+        self.flashes.push(Flash {
+            pos,
+            color,
+            radius,
+            strength,
+            life,
+            shock,
+        });
+    }
+
+    /// Record that the air over `pos` is hot (High and Ultra).
+    fn heat(&mut self, pos: Vec3, radius: f32, strength: f32) {
+        if !self.rich() {
+            return;
+        }
+        if let Some(same) = self
+            .heats
+            .iter_mut()
+            .find(|h| h.pos.distance_squared(pos) < 0.36)
+        {
+            if strength > same.strength {
+                *same = Heat {
+                    pos,
+                    radius,
+                    strength,
+                };
+            }
+        } else if self.heats.len() < MAX_HEATS {
+            self.heats.push(Heat {
+                pos,
+                radius,
+                strength,
+            });
+        }
     }
 
     /// Hand over the particles collected, leaving the list empty.
@@ -308,7 +426,12 @@ impl Effects {
             placed: false,
         });
         let area = half * half * 4.0;
-        for _ in 0..self.count(area * 2.2 * strength * dt) {
+        self.heat(pos + Vec3::Y * 0.4, half + 0.8, strength.min(1.0) * 0.8);
+        if self.rich() {
+            self.tongues(pos, half, 0.22..0.4, area * 0.9 * strength * dt, 0.06);
+        }
+        let flames = if self.rich() { 0.0 } else { area * 2.2 * strength * dt };
+        for _ in 0..self.count(flames) {
             let at = Vec2::new(self.rng.between(-half, half), self.rng.between(-half, half));
             let size = self.rng.between(0.25, 0.45);
             let shape = if self.rng.unit() < 0.5 {
@@ -397,6 +520,13 @@ impl Effects {
     pub fn blast(&mut self, pos: Vec3, reach: f32) {
         self.dust_burst(pos, reach * 0.6, 8.0, [120, 100, 80]);
         self.ring(pos + Vec3::Y * 0.1, [255, 160, 70], reach);
+        self.flash(pos + Vec3::Y * 0.6, [255, 170, 80], reach * 2.6 + 1.5, 3.0, 0.55, reach * 1.6);
+        self.heat(pos + Vec3::Y * 0.6, reach * 0.9, 1.0);
+        if self.rich() {
+            self.fireballs(pos, reach);
+            self.embers(pos, reach * 0.4, 8.0);
+            return;
+        }
         for _ in 0..self.count(10.0) {
             let dir = self.rng.disc();
             self.out.push(Particle {
@@ -460,11 +590,103 @@ impl Effects {
 
     // ------------------------------------------------------------ smoke and fire
 
+    /// The flag that makes a bright particle fire (blackbody light) where the
+    /// tier draws it, and nothing on Standard.
+    fn fire_flag(&self) -> u8 {
+        if self.rich() { flags::FIRE } else { 0 }
+    }
+
+    /// `rate` flame tongues a second-share (already times `dt`) rising from
+    /// the square of half-width `spread` round `pos`, each as tall as a quad
+    /// of radius `radius` (a tongue fills a little under it) and starting
+    /// `lift_off` above the ground. High and Ultra: few and big, hot at the
+    /// foot, torn off at the tip, drawn as blackbody light.
+    fn tongues(
+        &mut self,
+        pos: Vec3,
+        spread: f32,
+        radius: std::ops::Range<f32>,
+        amount: f32,
+        lift_off: f32,
+    ) {
+        for _ in 0..self.count(amount) {
+            let at = Vec2::new(self.rng.between(-spread, spread), self.rng.between(-spread, spread));
+            let r = self.rng.between(radius.start, radius.end);
+            let shape = Shape::TONGUES[(self.rng.next() % 4) as usize];
+            let seed = self.rng.byte();
+            self.out.push(Particle {
+                pos: pos + Vec3::new(at.x, r * 0.9 + lift_off, at.y),
+                vel: Vec3::new(0.0, self.rng.between(0.3, 0.8), 0.0),
+                life: self.rng.between(0.55, 1.0),
+                size: [r, r * 0.55],
+                color: [255, 255, 70, 235],
+                color_end: [255, 60, 0, 0],
+                drag: 1.0,
+                lift: 1.1,
+                shape,
+                flags: flags::ADDITIVE | flags::FIRE | flags::FLICKER,
+                seed,
+                ..Particle::default()
+            });
+        }
+    }
+
+    /// A blast's fire (High and Ultra): a white-hot flash, lumpy fireballs
+    /// that roll up and cool through orange and red, and a few tongues.
+    fn fireballs(&mut self, pos: Vec3, reach: f32) {
+        for _ in 0..self.count(3.0) {
+            let seed = self.rng.byte();
+            self.out.push(Particle {
+                pos: pos + Vec3::Y * (reach * 0.2),
+                life: self.rng.between(0.14, 0.22),
+                size: [reach * 0.5, reach * 0.9],
+                color: [255, 255, 200, 255],
+                color_end: [255, 200, 0, 0],
+                drag: 1.0,
+                shape: Shape::Glow,
+                flags: flags::ADDITIVE | flags::FIRE,
+                seed,
+                ..Particle::default()
+            });
+        }
+        for _ in 0..self.count(5.0) {
+            let dir = self.rng.disc();
+            let shape = Shape::FIREBALLS[(self.rng.next() % 2) as usize];
+            let seed = self.rng.byte();
+            let r = reach * self.rng.between(0.4, 0.62);
+            let spin = self.spin(4);
+            self.out.push(Particle {
+                pos: pos + Vec3::new(dir.x, 0.0, dir.y) * (reach * 0.25) + Vec3::Y * (r * 0.5),
+                vel: Vec3::new(dir.x * 1.6, self.rng.between(0.8, 2.2), dir.y * 1.6),
+                life: self.rng.between(0.5, 0.85),
+                size: [r * 0.7, r * 1.15],
+                color: [255, 255, 80, 240],
+                color_end: [255, 40, 0, 0],
+                drag: 2.2,
+                lift: 0.6,
+                shape,
+                flags: flags::ADDITIVE | flags::FIRE,
+                spin,
+                seed,
+                ..Particle::default()
+            });
+        }
+        self.tongues(pos, reach * 0.35, reach * 0.35..reach * 0.6, 4.0, 0.0);
+    }
+
     /// Smoke rising from `pos` for `dt` seconds of burning: call it every
     /// frame (`dt` the frame time). `size` is the fire's radius in tiles
     /// (a house fire is about 1) and `dark` how black it is, 0 to 1.
     pub fn smoke(&mut self, pos: Vec3, size: f32, dark: f32, dt: f32) {
-        for _ in 0..self.count(14.0 * size * dt) {
+        // High and Ultra: half the puffs, each bigger (the billow shader
+        // erodes them into wisps), lit orange from within while they are
+        // young.
+        let (rate, big, born) = if self.rich() {
+            (7.0, 1.35, flags::EMBER)
+        } else {
+            (14.0, 1.0, 0)
+        };
+        for _ in 0..self.count(rate * size * dt) {
             let at = self.rng.disc() * (size * 0.5);
             let shade = (self.rng.between(0.8, 1.15) * mix(205.0, 95.0, dark)).min(255.0) as u8;
             let shape = self.puff();
@@ -473,13 +695,13 @@ impl Effects {
                 pos: pos + Vec3::new(at.x, 0.0, at.y),
                 vel: Vec3::new(0.0, self.rng.between(0.7, 1.4), 0.0),
                 life: self.rng.between(3.5, 6.0),
-                size: [size * 0.3, size * self.rng.between(1.1, 1.9)],
+                size: [size * 0.3 * big, size * self.rng.between(1.1, 1.9) * big],
                 color: [shade, shade.saturating_sub(2), shade.saturating_sub(5), 170],
                 color_end: [shade, shade, shade, 0],
                 drag: 0.7,
                 lift: 0.35,
                 shape,
-                flags: flags::WIND,
+                flags: flags::WIND | born,
                 spin,
                 seed,
                 ..Particle::default()
@@ -499,6 +721,30 @@ impl Effects {
             seed: None,
             placed: false,
         });
+        self.heat(pos + Vec3::Y * (0.5 + size), size * 1.3 + 0.4, (size * 1.6).min(1.0));
+        if self.rich() {
+            self.tongues(pos, size * 0.5, size * 0.8..size * 1.2, 14.0 * size * dt, 0.05);
+            // A low glow at the foot, to hold the tongues together.
+            for _ in 0..self.count(4.0 * size * dt) {
+                let at = self.rng.disc() * (size * 0.4);
+                let seed = self.rng.byte();
+                self.out.push(Particle {
+                    pos: pos + Vec3::new(at.x, 0.1 * size + 0.04, at.y),
+                    vel: Vec3::new(0.0, self.rng.between(0.2, 0.6), 0.0),
+                    life: self.rng.between(0.4, 0.8),
+                    size: [size * 0.7, size * 0.3],
+                    color: [255, 200, 90, 150],
+                    color_end: [255, 70, 0, 0],
+                    drag: 1.0,
+                    lift: 0.9,
+                    shape: Shape::Glow,
+                    flags: flags::ADDITIVE | flags::FIRE | flags::FLICKER,
+                    seed,
+                    ..Particle::default()
+                });
+            }
+            return;
+        }
         for _ in 0..self.count(40.0 * size * dt) {
             let at = self.rng.disc() * (size * 0.6);
             let shape = if self.rng.unit() < 0.5 {
@@ -529,6 +775,10 @@ impl Effects {
     /// no light of its own (a whole regiment's torches are one
     /// [`Effects::regiment_light`]), so a crowd of torches cannot fill the list.
     pub fn torch(&mut self, pos: Vec3, dt: f32) {
+        if self.rich() {
+            self.tongues(pos, 0.01, 0.075..0.11, 4.0 * dt, 0.0);
+            return;
+        }
         for _ in 0..self.count(7.0 * dt) {
             let at = self.rng.disc() * 0.015;
             let (seed, spin) = (self.rng.byte(), self.spin(6));
@@ -578,6 +828,7 @@ impl Effects {
     /// its own big enough to light the ground round it, such as a burning
     /// building's.
     pub fn fire_light(&mut self, pos: Vec3, radius: f32, strength: f32) {
+        self.heat(pos, radius * 0.4, (strength * 0.7).min(1.0));
         self.glow(Glow {
             pos,
             color: [255, 140, 50],
@@ -605,7 +856,7 @@ impl Effects {
                 drag: 0.5,
                 lift: 0.5,
                 shape: Shape::Glow,
-                flags: flags::ADDITIVE | flags::FLICKER | flags::WIND,
+                flags: flags::ADDITIVE | flags::FLICKER | flags::WIND | self.fire_flag(),
                 seed: self.rng.byte(),
                 ..Particle::default()
             });
@@ -630,10 +881,13 @@ impl Effects {
                 gravity: 9.0,
                 drag: 0.9,
                 shape: Shape::Streak,
-                flags: flags::STRETCH | flags::ADDITIVE,
+                flags: flags::STRETCH | flags::ADDITIVE | self.fire_flag(),
                 seed: self.rng.byte(),
                 ..Particle::default()
             });
+        }
+        if amount >= 4.0 {
+            self.flash(pos, [255, 214, 140], 1.4, 1.4, 0.16, 0.0);
         }
     }
 
@@ -712,16 +966,21 @@ impl Effects {
                 ..Particle::default()
             });
         }
-        for _ in 0..self.count(16.0 * dt) {
+        if self.rich() {
+            // Fewer, bigger, white-hot at the pot: a streak of fire.
+            self.tongues(pos, 0.02, 0.1..0.16, 9.0 * dt, 0.0);
+        }
+        let glows = if self.rich() { 7.0 } else { 16.0 };
+        for _ in 0..self.count(glows * dt) {
             self.out.push(Particle {
                 pos,
                 vel: Vec3::new(0.0, self.rng.between(0.0, 0.3), 0.0),
                 life: self.rng.between(0.2, 0.4),
-                size: [0.12, 0.04],
+                size: if self.rich() { [0.2, 0.07] } else { [0.12, 0.04] },
                 color: [255, 170, 60, 220],
                 color_end: [255, 60, 10, 0],
                 shape: Shape::Glow,
-                flags: flags::ADDITIVE | flags::FLICKER,
+                flags: flags::ADDITIVE | flags::FLICKER | self.fire_flag(),
                 seed: self.rng.byte(),
                 ..Particle::default()
             });

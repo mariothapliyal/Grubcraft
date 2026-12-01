@@ -193,6 +193,7 @@ mod field_balance;
 mod fog;
 mod footprints;
 mod fx_demo;
+mod haze;
 #[cfg(test)]
 mod goldens;
 mod ground_look;
@@ -1209,6 +1210,8 @@ struct Running {
     effects: effects::Field,
     /// The lamps and fires that light the ground at night.
     lights: lights::Lights,
+    /// The shimmer over fires and the rings from blasts (High and Ultra).
+    haze: haze::Haze,
     /// The living world: trees coming down as land is cleared.
     ambient: ambient::Ambient,
     /// Spent arrows stuck in the ground and the fallen.
@@ -2368,6 +2371,7 @@ impl App {
             puppets: Puppets::new(capacities.regiments as usize, MAX_CORPSES),
             effects: effects::Field::new(opts.fx),
             lights: lights::Lights::default(),
+            haze: haze::Haze::default(),
             ambient: ambient::Ambient::new(opts.fell_demo, opts.hamlet_demo),
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
@@ -6304,6 +6308,8 @@ impl Running {
             clarity: self.menu.settings().clarity,
             shed,
         });
+        // The recipes make High's fire and Ultra's flashes by the same tier.
+        self.effects.set_tier(tier);
 
         // The water rises in a flood (docs/32-changing-land.md) and drops
         // in a dry summer (docs/38-living-waterways.md).
@@ -6768,14 +6774,40 @@ impl Running {
         } else {
             glows.clear();
         }
+        // Bursts of light (Ultra) the viewer sees, with the same sight filter.
+        let (tier_now, shed_now) = resolution::drawn(self.preset(), self.governor.level());
+        let mut flashes = self.effects.take_flashes();
+        let mut heats = self.effects.take_heats();
+        let sees = |p: glam::Vec3| reveal || fog.sees_tile((p.x.floor() as i32, p.z.floor() as i32));
+        if showing {
+            flashes.retain(|f| sees(f.pos));
+            heats.retain(|h| sees(h.pos));
+            self.haze.add(flashes.iter().copied());
+            if tier_now == gc_render::Tier::Ultra {
+                self.lights.flash(flashes);
+            }
+        } else {
+            heats.clear();
+        }
         let lights = self.lights.frame(
             dt.as_secs_f32() * fx_speed,
             glows,
             view_focus,
             view_distance,
             ambient::touches::dusk_of(look.sun_dir().y),
+            lights::light_cap(tier_now == gc_render::Tier::Ultra, shed_now),
         );
         self.renderer.set_lights(&lights);
+        // The air over fires and blasts, bent in the composite (High and
+        // Ultra; the renderer draws none under Clarity).
+        let bent = self.haze.frame(
+            dt.as_secs_f32() * fx_speed,
+            &heats,
+            view_focus,
+            view_distance,
+            self.menu.settings().reduced_shake,
+        );
+        self.renderer.set_distortions(&bent);
         let frame = FrameParams {
             view_proj,
             camera_pos: eye,
@@ -7879,6 +7911,7 @@ impl Running {
         self.fresh_puppets();
         self.effects.clear();
         self.lights.clear();
+        self.haze.clear();
         self.renderer.clear_particles();
         self.arrows = field::Arrows::new(field::MAX_STUCK);
         self.siege.clear();

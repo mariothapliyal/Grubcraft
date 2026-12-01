@@ -108,8 +108,72 @@ struct Grade {
     air: [f32; 4],
     /// x: how far the rain leans across the screen (a shear of its streaks),
     /// y: how strong the veils are at this zoom, z: 1 where Ultra's
-    /// extras (the lens ghosts) are on, w spare.
+    /// extras (the lens ghosts) are on, w: how many distortions there are.
     view: [f32; 4],
+    /// Heat haze and shock rings (High and Ultra), at most
+    /// [`MAX_DISTORTIONS`]: the source's place on the screen (xy, a share of
+    /// its size), its radius (z, a share of the screen's height) and its
+    /// strength (w, a share of the screen's height the picture is moved by;
+    /// above zero a column of shimmering air over a fire, below it a ring
+    /// of shocked air). `view.w` counts them.
+    distort: [[f32; 4]; MAX_DISTORTIONS],
+}
+
+/// A place the air bends the picture (see [`Renderer::set_distortions`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Distortion {
+    /// Where it is in the world (tiles, `y` up).
+    pub pos: glam::Vec3,
+    /// How far it reaches, in tiles: the column's width, or the ring's own
+    /// radius now.
+    pub radius: f32,
+    /// 0 to 1.
+    pub amount: f32,
+    /// A ring of shocked air rather than the shimmer over a fire.
+    pub ring: bool,
+}
+
+/// The most sources the composite bends the picture for.
+pub const MAX_DISTORTIONS: usize = 12;
+
+/// How far a full-strength shimmer moves the picture, and a full-strength
+/// ring: shares of the screen's height (about 2.4 and 3.2 pixels at 1080).
+const HAZE_SHIFT: f32 = 0.0022;
+const SHOCK_SHIFT: f32 = 0.0030;
+
+/// The sources as the composite reads them: where each is on the screen and
+/// how big, the first `MAX_DISTORTIONS` that are in front of the camera and
+/// near the screen. `aspect` is the screen's width over its height.
+pub(crate) fn project_distortions(
+    list: &[Distortion],
+    view_proj: glam::Mat4,
+    aspect: f32,
+) -> ([[f32; 4]; MAX_DISTORTIONS], usize) {
+    let mut out = [[0.0; 4]; MAX_DISTORTIONS];
+    let mut n = 0;
+    let right = glam::Vec3::new(view_proj.x_axis.x, view_proj.y_axis.x, view_proj.z_axis.x)
+        .normalize_or_zero();
+    for d in list {
+        if n == MAX_DISTORTIONS {
+            break;
+        }
+        let at = view_proj * d.pos.extend(1.0);
+        let edge = view_proj * (d.pos + right * d.radius).extend(1.0);
+        if at.w <= 0.1 || edge.w <= 0.1 || !(d.amount > 0.0) {
+            continue;
+        }
+        let (a, e) = (at.truncate() / at.w, edge.truncate() / edge.w);
+        // Wholly off the screen: nothing to bend.
+        let reach = (e.x - a.x).abs() * 3.0;
+        if a.x.abs() > 1.0 + reach || a.y.abs() > 1.0 + reach * aspect {
+            continue;
+        }
+        let radius = ((e.x - a.x).abs() * 0.5 * aspect).clamp(0.004, 0.6);
+        let shift = if d.ring { -SHOCK_SHIFT } else { HAZE_SHIFT } * d.amount.clamp(0.0, 1.0);
+        out[n] = [a.x * 0.5 + 0.5, 0.5 - a.y * 0.5, radius, shift];
+        n += 1;
+    }
+    (out, n)
 }
 
 /// Images sized to the frame, remade when the window resizes.
@@ -329,6 +393,7 @@ impl PostGpu {
         peak_white: f32,
         air: &Air,
         screen_right_wind: f32,
+        distortions: &([[f32; 4]; MAX_DISTORTIONS], usize),
     ) {
         // Clarity keeps the plain curve and the plain glow, whatever the tier.
         let tier = if quality.clarity {
@@ -366,7 +431,7 @@ impl PostGpu {
         }
         let ultra = tier == Tier::Ultra;
         // Ultra's extras go while the governor holds the sky's off.
-        let extras = ultra && quality.shed_lane() < 4.5;
+        let extras = ultra && quality.shed_lane() < 6.5;
         let veils = tier != Tier::Standard;
         let grade = Grade {
             tone: [look.exposure, look.contrast, look.saturation, look.vignette],
@@ -428,8 +493,14 @@ impl PostGpu {
                 // view's far zooms, where these take over.
                 0.55 + 0.45 * ((air.zoom - 40.0) / 90.0).clamp(0.0, 1.0),
                 f32::from(u8::from(extras)),
-                0.0,
+                // Under Clarity (the plain tier above) there is no haze.
+                if tier == Tier::Standard {
+                    0.0
+                } else {
+                    distortions.1 as f32
+                },
             ],
+            distort: distortions.0,
         };
         queue.write_buffer(&self.grade, 0, bytemuck::bytes_of(&grade));
     }
