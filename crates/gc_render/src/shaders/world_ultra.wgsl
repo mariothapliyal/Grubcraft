@@ -541,11 +541,72 @@ fn rock_surface_ultra(layer: i32, p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, d
 // rock is one of four real kits, chosen by the land and the altitude, and
 // blended by height where two meet.
 
-// How much of each land the ground tint says at `xz` (the tint is the land's
-// grass colour, averaged over four tiles; the lookup is wobbled as the
-// ground's own is, so a rock's land border runs with the grass's): x meadow
-// (and valley), y forest and fen (the mossy lands), z highland, w waste. They
-// sum to 1. A map without lands is all meadow, and its altitude chooses.
+// The six lands' ground colours, sRGB bytes: `gc_map::def::Land::colour`, in
+// the order of `Land::ALL` (meadow, forest, fen, highland, waste, valley). The
+// ground tint is these, averaged over four tiles and blended between texels,
+// and a test in ground_ultra.rs holds this table to the lands' own.
+fn ur_land_colour(i: i32) -> vec3<f32> {
+    switch i {
+        case 0: { return vec3<f32>(112.0, 150.0, 70.0) / 255.0; }
+        case 1: { return vec3<f32>(72.0, 98.0, 52.0) / 255.0; }
+        case 2: { return vec3<f32>(104.0, 112.0, 66.0) / 255.0; }
+        case 3: { return vec3<f32>(128.0, 120.0, 104.0) / 255.0; }
+        case 4: { return vec3<f32>(196.0, 184.0, 150.0) / 255.0; }
+        default: { return vec3<f32>(92.0, 156.0, 76.0) / 255.0; }
+    }
+}
+
+// The kit group of land `i` (of `ur_land_colour`): 0 meadow and valley, 1
+// forest and fen (the mossy lands), 2 highland, 3 waste.
+fn ur_land_group(i: i32) -> i32 {
+    switch i {
+        case 0, 5: { return 0; }
+        case 1, 2: { return 1; }
+        case 3: { return 2; }
+        default: { return 3; }
+    }
+}
+
+// How much of each land a tint colour `t` (0 to 1) says: the tint between two
+// lands is a mix of their two colours, so the pair of lands whose line the
+// colour lies nearest to, and how far along it, give the shares (x meadow and
+// valley, y forest and fen, z highland, w waste; they sum to 1). Colour
+// thresholds read a border between two lands as a third (the meadow to waste
+// blend crosses the highland's blue long before it reaches the waste's red);
+// this reads it as the two. A tint that lies on no line is read as the nearest
+// one's mix.
+fn ur_land_of(t: vec3<f32>) -> vec4<f32> {
+    var best = 1e9;
+    var bi = 0;
+    var bj = 0;
+    var bs = 0.0;
+    for (var i = 0; i < 5; i++) {
+        let ci = ur_land_colour(i);
+        for (var j = i + 1; j < 6; j++) {
+            let d = ur_land_colour(j) - ci;
+            let s = clamp(dot(t - ci, d) / dot(d, d), 0.0, 1.0);
+            let e = t - (ci + d * s);
+            let res = dot(e, e);
+            // The first of equal fits wins (every line through a land's own
+            // colour fits it), so a pure land is one pair's end, not noise.
+            if res < best - 1e-5 {
+                best = res;
+                bi = i;
+                bj = j;
+                bs = s;
+            }
+        }
+    }
+    var out = vec4<f32>(0.0);
+    out[ur_land_group(bi)] += 1.0 - bs;
+    out[ur_land_group(bj)] += bs;
+    return out;
+}
+
+// How much of each land the ground tint says at `xz` (the lookup is wobbled as
+// the ground's own is, so a rock's land border runs with the grass's), as
+// `ur_land_of` reads it. A map without lands is all meadow, and its altitude
+// chooses.
 fn ur_land(xz: vec2<f32>) -> vec4<f32> {
     if textureDimensions(ground_tint).x <= 1u {
         return vec4<f32>(1.0, 0.0, 0.0, 0.0);
@@ -553,32 +614,54 @@ fn ur_land(xz: vec2<f32>) -> vec4<f32> {
     let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
     let wobble = vec2<f32>(vnoise(xz * 0.07), vnoise(xz * 0.07 + vec2<f32>(37.0, 11.0))) - 0.5;
     let t = textureSampleLevel(ground_tint, soft_sampler, (xz + wobble * 10.0) / tiles, 0.0).rgb;
-    let waste = smoothstep(0.58, 0.7, t.r);
-    let high = smoothstep(0.32, 0.38, t.b) * (1.0 - waste);
-    let green = 1.0 - waste - high;
-    // The forest is dark, the fen is not green enough to be a meadow.
-    let mossy = green * max(1.0 - smoothstep(0.3, 0.38, t.r), 1.0 - smoothstep(0.05, 0.09, t.g - t.r));
-    return vec4<f32>(green - mossy, mossy, high, waste);
+    return ur_land_of(t);
 }
 
 // The four rock kits' shares for a land and the altitude `h` (0 to 1 of the
 // map's height): x slate, y strata, z sandstone, w mossy rock. The highland
 // is slate, the waste sandstone, the meadow grey lichen strata, the forest
-// mossy; high ground of any green land turns to slate, and the low highland
-// shows some strata. They sum to 1.
+// mossy; high ground of any green land turns to slate. They sum to 1. The
+// highland is slate through and through (a land that is the commonest place
+// for rock should be one kit, a read per plane, not two): its strata is the
+// meadow's, across the border.
 fn ur_kit_weights(land: vec4<f32>, h: f32) -> vec4<f32> {
     let alt = smoothstep(0.45, 0.85, h);
     return vec4<f32>(
-        land.z * (0.55 + 0.45 * alt) + (land.x + land.y) * alt * 0.6,
-        land.x * (1.0 - alt * 0.6) + land.z * (0.45 - 0.45 * alt),
+        land.z * (0.75 + 0.25 * alt) + (land.x + land.y) * alt * 0.6,
+        land.x * (1.0 - alt * 0.6) + land.z * (0.25 - 0.25 * alt),
         land.w,
         land.y * (1.0 - alt * 0.6),
     );
 }
 
-// How far behind the top kit (in share) the second may be and not be read,
-// and the weight of the kits' relief in the blend (the ground's formula).
-const UR_KIT_LEAD: f32 = 0.55;
+// A hue fix for one kit: the forest's rock (Rock053, rust and moss) has the
+// rust in its mean, and on cliffs and stones alike it read orange, as the
+// waste's sandstone does; this takes it to an olive grey, so the mossy lands
+// do not share a hue with the waste.
+fn ur_kit_fix(i: i32) -> vec3<f32> {
+    if i == 3 {
+        return vec3<f32>(0.72, 1.03, 1.25);
+    }
+    return vec3<f32>(1.0);
+}
+
+// The hue the land's and the altitude's rock gives a stone (the kits' shares
+// of each kit's own mean hue, at luminance 1): the scenery shader's stones are
+// the Standard Rock035 detail with this multiplied in.
+fn ur_stone_hue(land: vec4<f32>, h: f32) -> vec3<f32> {
+    let sw = ur_kit_weights(land, h);
+    var hue = vec3<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let m = gm_mean(u32(UR_KIT0 + i)) * ur_kit_fix(i);
+        hue += sw[i] * m / luma(m);
+    }
+    return hue;
+}
+
+// How far behind the top kit (in share) the second may be and not be read (it
+// fades out over the last 0.2 of that), and the weight of the kits' relief in
+// the blend (the ground's formula).
+const UR_KIT_LEAD: f32 = 0.5;
 const UR_KIT_K: f32 = 0.35;
 
 fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
@@ -832,29 +915,39 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
         }
 // ==== rock
         // The kit or kits the land and the altitude name; the second is read
-        // only where it can show (a lead of 0.55 or more over it, with the
-        // height's share at most 0.35, leaves it no weight).
+        // only where it has weight. Its weight fades out as the leader's lead
+        // over it comes to 0.5, and as the third kit comes level with it (so
+        // no kit appears at a line where the second and third swap places).
         let rl = ur_land(xz);
         let kw = ur_kit_weights(rl, h);
         var k0 = 0;
         var w0 = kw.x;
         var k1 = -1;
         var w1 = -1.0;
+        var w2 = -1.0;
         for (var i = 1; i < 4; i++) {
             let v = kw[i];
             if v > w0 {
                 k1 = k0;
+                w2 = w1;
                 w1 = w0;
                 k0 = i;
                 w0 = v;
             } else if v > w1 {
                 k1 = i;
+                w2 = w1;
                 w1 = v;
+            } else if v > w2 {
+                w2 = v;
             }
         }
         var r = rock_surface_ultra(UR_KIT0 + k0, world, n, dpx, dpy);
-        if k1 >= 0 && w1 > 0.02 && w0 - w1 < UR_KIT_LEAD {
-            let r1 = rock_surface_ultra(UR_KIT0 + k1, world, n, dpx, dpy);
+        r.albedo = r.albedo * ur_kit_fix(k0);
+        let two = smoothstep(0.0, 0.12, w1 - max(w2, 0.0)) * smoothstep(0.0, 0.05, w1)
+            * (1.0 - smoothstep(UR_KIT_LEAD - 0.2, UR_KIT_LEAD, w0 - w1));
+        if k1 >= 0 && two > 0.0 {
+            var r1 = rock_surface_ultra(UR_KIT0 + k1, world, n, dpx, dpy);
+            r1.albedo = r1.albedo * ur_kit_fix(k1);
             // Their heights decide where each stands, as the ground's do, and
             // are gone as the pixel grows (strategy views blend by share).
             let rt = 1.0 / gm_tile(u32(UR_KIT0));
@@ -864,7 +957,7 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
             let top = max(s0, s1);
             let a0 = max(s0 - (top - UG_DEPTH), 0.0);
             let a1 = max(s1 - (top - UG_DEPTH), 0.0);
-            r = ur_rock_mix(r, r1, a1 / (a0 + a1));
+            r = ur_rock_mix(r, r1, a1 / (a0 + a1) * two);
         }
         // Mostly the kit's own colour, with the strata's slow bands and warmth
         // over it: the kit has its own strata, so the bands are quiet.
@@ -894,13 +987,15 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
         let tops = smoothstep(0.35, 0.8, r.h);
         let soil_k = up * (0.1 + 0.4 * crev);
         rc = mix(rc, soil * 0.55, soil_k * 0.7);
-        // Moss wants damp: the mossy lands most, the meadow some, rain more,
-        // and not on the high bare stone.
-        let damp = clamp(rl.y + rl.x * 0.4 + g.misc.w * 0.5, 0.0, 1.0) * (1.0 - smoothstep(0.55, 0.85, h));
+        // Moss wants damp: the mossy lands most, the meadow some, and not on
+        // the high bare stone. It is the climate's, not the weather's (rain
+        // darkens the stone below, it does not grow moss on the desert), and
+        // under Clarity there is none, so a cliff reads as a cliff.
+        let damp = clamp(rl.y + rl.x * 0.4, 0.0, 1.0) * (1.0 - smoothstep(0.55, 0.85, h));
         let patch_n = 0.55 + 0.9 * vnoise(xz * 0.8 + vec2<f32>(world.y * 1.7, 5.0));
         let moss_k = clamp((up * 0.5 + crev * 0.55) * damp * patch_n, 0.0, 1.0);
         let moss_col = srgb_to_linear(vec3<f32>(0.2, 0.31, 0.1)) * (0.55 + 0.9 * r.h);
-        rc = mix(rc, moss_col, moss_k * 0.8 * (1.0 - 0.5 * select(0.0, 1.0, g.quality.y > 0.5)));
+        rc = mix(rc, moss_col, moss_k * 0.8 * select(1.0, 0.0, g.quality.y > 0.5));
         // Snow on the ledges and crests; with more of it the crevices fill.
         let snow_k = clamp(lying * 1.5 * (up * 0.9 + 0.1) * mix(0.35 + 0.65 * tops, 1.0, lying * lying), 0.0, 1.0);
         rc = mix(rc, SNOW_ALBEDO, snow_k * 0.85);

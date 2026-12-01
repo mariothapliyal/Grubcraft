@@ -884,6 +884,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "gc_assets",
+ "gc_map",
  "gc_platform",
  "glam",
  "naga",

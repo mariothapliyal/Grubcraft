@@ -39,13 +39,7 @@ struct Splice {
 
 /// In the order they occur in scenery.wgsl; each text occurs once (a test
 /// checks), so a change to scenery.wgsl that moves one fails there.
-const SPLICES: [Splice; 3] = [
-    // A stone: the rock kit its land and altitude name, as the cliffs'.
-    Splice {
-        section: "stone",
-        from: "            let r = rock_surface(in.local * STONE_SCALE, nl, dpx * STONE_SCALE, dpy * STONE_SCALE);\n",
-        to: "            if in.kind == DETAIL_MOSSY_STONE {\n",
-    },
+const SPLICES: [Splice; 2] = [
     // The tree's bark: the Ultra kit, with the furrows, moss and the fade.
     Splice {
         section: "bark",
@@ -145,7 +139,7 @@ mod tests {
     #[test]
     fn the_splices_each_find_their_text_once_and_in_order() {
         let source = splice(standard()).expect("every splice applies");
-        assert!(source.contains("bark_surface(layer, in.local"));
+        assert!(source.contains("bark_surface(layer, in.local + bark_offset"));
         assert!(!source.contains("var b: Surface;"));
         assert!(source.contains("UB_FOOT"));
         assert!(!source.contains("triplanar(1, BARK_CONIFER_MEAN"));
@@ -165,7 +159,7 @@ mod tests {
         assert!(
             splice(&scenery)
                 .expect("every splice applies")
-                .contains("bark_surface(layer, in.local")
+                .contains("bark_surface(layer, in.local + bark_offset")
         );
     }
 

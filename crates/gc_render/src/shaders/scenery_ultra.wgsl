@@ -4,6 +4,8 @@
 // into a copy of scenery.wgsl: the "functions" section is appended, and each
 // other section replaces the piece of `fs_scenery` named in scenery_ultra.rs,
 // so the Standard scenery shader (Battery, Balanced, High) is not touched.
+// The stones keep the Standard shader's detail; only their hue is the Ultra's
+// (the "foot" section, which runs at every distance, so it cannot pop).
 // The bark kits are layers 17 to 19 of the Ultra ground arrays (bindings 12
 // and 13, read with the Ultra sampler), and the pack's material table
 // (`gm_mean`, `gm_chroma`, `gm_tile`, `gm_normal`) is written in front.
@@ -30,6 +32,16 @@ fn bark_layer(kind: u32, at: vec2<f32>) -> i32 {
         return select(UB_PINE, UB_MOSS, v > 0.9);
     }
     return select(UB_OAK, UB_MOSS, v > 0.64);
+}
+
+// Where on the bark kit a tree at `at` takes its trunk from (model units, more
+// than the biggest kit's repeat).
+fn bark_offset(at: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        hash2(at * 1.7 + vec2<f32>(13.0, 5.0)),
+        hash2(at * 2.3 + vec2<f32>(3.0, 17.0)),
+        hash2(at * 3.1 + vec2<f32>(29.0, 11.0)),
+    ) * 8.0;
 }
 
 struct BarkTap {
@@ -101,27 +113,12 @@ fn bark_surface(layer: i32, p: vec3<f32>, nl: vec3<f32>, dpx: vec3<f32>, dpy: ve
     return r;
 }
 
-// ==== stone
-            let r = rock_surface(in.local * STONE_SCALE, nl, dpx * STONE_SCALE, dpy * STONE_SCALE);
-            albedo = albedo * mix(1.0, rock_pattern(r.albedo), 0.85);
-            // The land's and the altitude's rock gives the stone its colour (the
-            // cliffs' own choice, `ur_land`): the hue of the kit, at the stone's
-            // own brightness. The detail is Rock035's, as on every preset: a
-            // stone is small, and the kits' 1K texels over it are mip-averaged
-            // flat from a strategy camera.
-            let sl = ur_land(in.at);
-            let sw = ur_kit_weights(sl, height_at(in.at) / g.map.y);
-            var hue = vec3<f32>(0.0);
-            for (var i = 0; i < 4; i++) {
-                let m = gm_mean(u32(UR_KIT0 + i));
-                hue += sw[i] * m / luma(m);
-            }
-            albedo = albedo * mix(vec3<f32>(1.0), hue, 0.85);
-            detailed = r.n;
 // ==== bark
             if leaf < 0.98 {
                 let layer = bark_layer(in.kind, in.at);
-                let b = bark_surface(layer, in.local, nl, dpx, dpy);
+                // Each tree's bark is moved by its own offset, so a row of
+                // oaks is not one trunk stamped (no reads, one hash).
+                let b = bark_surface(layer, in.local + bark_offset(in.at), nl, dpx, dpy);
                 // The bark fades in as it comes within reach, not at a line.
                 let rf = 1.0 - smoothstep(0.7 * reach, reach, eye);
                 // The furrows are dark: the low parts of the kit's relief, and
@@ -149,6 +146,13 @@ fn bark_surface(layer: i32, p: vec3<f32>, nl: vec3<f32>, dpx: vec3<f32>, dpy: ve
     // pop). A trunk's foot is wider, with litter in it, and only where the
     // surface is bark.
     if in.kind >= DETAIL_STONE {
+        // The hue of the rock the land and the altitude name (the cliffs' own
+        // choice, `ur_land`), at the stone's own brightness: at every
+        // distance, since it reads no texture and a hue that began at the
+        // detail's reach would be a ring on the ground. Less of it under
+        // Clarity, where the cliffs take the palette's stone back.
+        let hue = ur_stone_hue(ur_land(in.at), height_at(in.at) / g.map.y);
+        albedo = albedo * mix(vec3<f32>(1.0), hue, 0.85 * select(1.0, 0.4, g.quality.y > 0.5));
         let foot = 1.0 - smoothstep(0.0, STONE_FOOT, in.local.y);
         if foot > 0.0 {
             let soil = srgb_to_linear(vec3<f32>(0.32, 0.23, 0.14)) * (0.6 + 0.8 * vnoise(in.local.xz * 9.0));

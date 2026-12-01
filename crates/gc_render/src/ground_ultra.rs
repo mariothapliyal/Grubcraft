@@ -358,6 +358,125 @@ mod tests {
         all
     }
 
+    /// The six land colours the shader's `ur_land_colour` lists, bytes, in its order.
+    fn shader_land_colours() -> Vec<[u8; 3]> {
+        let body = functions();
+        let from = body.find("fn ur_land_colour").expect("the colour table");
+        let table = &body[from..from + body[from..].find("\n}\n").unwrap()];
+        table
+            .lines()
+            .filter_map(|l| l.split("vec3<f32>(").nth(1))
+            .map(|l| {
+                let n: Vec<u8> = l
+                    .split(')')
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|v| v.trim().parse::<f32>().unwrap() as u8)
+                    .collect();
+                [n[0], n[1], n[2]]
+            })
+            .collect()
+    }
+
+    /// `ur_land_of` as the shader has it: the pair of lands whose line the
+    /// tint lies nearest to, and how far along it (group 0 meadow and valley,
+    /// 1 forest and fen, 2 highland, 3 waste).
+    fn land_groups(t: [f32; 3], colours: &[[u8; 3]]) -> [f32; 4] {
+        let c = |i: usize| colours[i].map(|v| f32::from(v) / 255.0);
+        let group = |i: usize| match i {
+            0 | 5 => 0,
+            1 | 2 => 1,
+            3 => 2,
+            _ => 3,
+        };
+        let (mut best, mut pick) = (1e9_f32, (0, 0, 0.0_f32));
+        for i in 0..5 {
+            for j in i + 1..6 {
+                let (a, b) = (c(i), c(j));
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let dot = |u: [f32; 3], v: [f32; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                let s =
+                    (dot([t[0] - a[0], t[1] - a[1], t[2] - a[2]], d) / dot(d, d)).clamp(0.0, 1.0);
+                let e = [
+                    t[0] - a[0] - d[0] * s,
+                    t[1] - a[1] - d[1] * s,
+                    t[2] - a[2] - d[2] * s,
+                ];
+                let res = dot(e, e);
+                if res < best - 1e-5 {
+                    best = res;
+                    pick = (i, j, s);
+                }
+            }
+        }
+        let mut out = [0.0; 4];
+        out[group(pick.0)] += 1.0 - pick.2;
+        out[group(pick.1)] += pick.2;
+        out
+    }
+
+    /// The rock's land reading is held to the lands' own colours: the table in
+    /// the shader is `Land::colour`, a pure land reads as itself, and every
+    /// blend between two lands (as the tint's bilinear filter makes them, in
+    /// bytes) gives its weight (all but a few percent near an end, where the
+    /// bytes' rounding lets another line fit) to those two lands and no third:
+    /// the waste's border with the meadow is no highland.
+    #[test]
+    fn the_rock_reads_the_lands_from_their_colours_and_a_border_as_its_two_lands() {
+        use gc_map::def::Land;
+        let colours = shader_land_colours();
+        let lands: Vec<[u8; 3]> = Land::ALL.iter().map(|l| l.colour()).collect();
+        assert_eq!(
+            colours, lands,
+            "the shader's table is Land::colour, in Land::ALL's order"
+        );
+        let group = |l: usize| match l {
+            0 | 5 => 0,
+            1 | 2 => 1,
+            3 => 2,
+            _ => 3,
+        };
+        let bytes = |c: [u8; 3]| c.map(f32::from);
+        for (i, a) in lands.iter().enumerate() {
+            let w = land_groups(bytes(*a).map(|v| v / 255.0), &colours);
+            assert!(
+                w[group(i)] > 0.99,
+                "{:?} reads as itself: {w:?}",
+                Land::ALL[i]
+            );
+            for (j, b) in lands.iter().enumerate().skip(i + 1) {
+                for k in 0..=32_u8 {
+                    let s = f32::from(k) / 32.0;
+                    let (ca, cb) = (bytes(*a), bytes(*b));
+                    // Quantised to bytes, as the texture is.
+                    let t = [0, 1, 2].map(|n| (ca[n] + (cb[n] - ca[n]) * s).round() / 255.0);
+                    let w = land_groups(t, &colours);
+                    let ends = if group(i) == group(j) {
+                        w[group(i)]
+                    } else {
+                        w[group(i)] + w[group(j)]
+                    };
+                    assert!(
+                        ends > 0.9,
+                        "{:?} to {:?} at {s}: a third land has weight: {w:?}",
+                        Land::ALL[i],
+                        Land::ALL[j]
+                    );
+                    if group(i) != group(j) {
+                        assert!(
+                            (w[group(j)] - s).abs() < 0.1,
+                            "{:?} to {:?} at {s}: reads {:?}",
+                            Land::ALL[i],
+                            Land::ALL[j],
+                            w
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_splices_each_find_their_text_once_and_in_order() {
         let source = splice(rock::WORLD).expect("every splice applies");
