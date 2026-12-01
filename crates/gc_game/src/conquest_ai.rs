@@ -35,27 +35,27 @@ pub fn kit(data: &GameData, table: &Table, map: &Map, faction: Faction) -> Kit {
             stats: table.stats[i],
         })
         .collect();
+    // A regiment for the line: trained at a building, costing something
+    // and taking supply, and not a worker, caravan, healer, Reclaimer or
+    // hero (the Steward hires those itself).
+    let fighter = |rec: &gc_data::ConquestUnitRecord| {
+        let unit = conquest::unit_of(rec);
+        !unit.worker
+            && unit.hero.is_none()
+            && rec.class() != Class::Support
+            && unit.trained_at.is_some()
+            && unit.supply > 0
+            && unit.cost_grub + unit.cost_marrow > 0
+    };
     let units: Vec<KitUnit> = data
         .conquest_units
         .iter()
         .enumerate()
         .filter(|(_, rec)| rec.faction() == faction)
-        .map(|(u, rec)| {
-            let unit = conquest::unit_of(rec);
-            // A regiment for the line: trained at a building, costing
-            // something and taking supply, and not a worker, caravan,
-            // healer, Reclaimer or hero (the Steward hires those itself).
-            let fighter = !unit.worker
-                && unit.hero.is_none()
-                && rec.class() != Class::Support
-                && unit.trained_at.is_some()
-                && unit.supply > 0
-                && unit.cost_grub + unit.cost_marrow > 0;
-            KitUnit {
-                id: u as u16,
-                unit,
-                fighter,
-            }
+        .map(|(u, rec)| KitUnit {
+            id: u as u16,
+            unit: conquest::unit_of(rec),
+            fighter: fighter(rec),
         })
         .collect();
     Kit {
@@ -84,6 +84,10 @@ pub fn kit(data: &GameData, table: &Table, map: &Map, faction: Faction) -> Kit {
             .conquest_units
             .iter()
             .map(|rec| (rec.faction(), conquest::unit_of(rec).supply))
+            .collect(),
+        turncoats: (data.conquest_units.iter().enumerate())
+            .filter(|(_, rec)| rec.faction() != faction && fighter(rec))
+            .map(|(u, _)| u as u16)
             .collect(),
         starts: map
             .starts()
@@ -421,6 +425,9 @@ pub(crate) mod tests {
         /// Each side's most regiments marching in one brigade at once
         /// (docs/42), checked each second.
         pub brigaded: Vec<usize>,
+        /// When each side's main building first stood at the second and
+        /// third tiers, and when it first had a hero, checked each second.
+        pub tiered: Vec<[Option<u32>; 3]>,
     }
 
     /// How near two sides' regiments in melee count as having met.
@@ -607,6 +614,7 @@ pub(crate) mod tests {
         let mut works = vec![Works::default(); factions.len()];
         let mut first_contact = None;
         let mut brigaded = vec![0; factions.len()];
+        let mut tiered = vec![[None; 3]; factions.len()];
         let mut ledgers = vec![Ledger::default(); factions.len()];
         // The starting store isn't income.
         for (p, l) in ledgers.iter_mut().enumerate() {
@@ -725,6 +733,17 @@ pub(crate) mod tests {
                 l.last = (b.grub, b.marrow);
             }
             if t.is_multiple_of(TICKS_PER_SECOND) {
+                for (p, at) in tiered.iter_mut().enumerate() {
+                    let tier = world.structures().map_or(0, |st| st.tier_of(p as PlayerId));
+                    for (i, need) in [2, 3].into_iter().enumerate() {
+                        if tier >= need {
+                            at[i].get_or_insert(t);
+                        }
+                    }
+                    if world.heroes().any(|h| h.owner == p as PlayerId) {
+                        at[2].get_or_insert(t);
+                    }
+                }
                 let mut marching: std::collections::HashMap<(PlayerId, u16), usize> =
                     Default::default();
                 for r in world.regiments.iter() {
@@ -855,6 +874,7 @@ pub(crate) mod tests {
             ticks: world.tick_count(),
             first_contact,
             brigaded,
+            tiered,
             sides: factions
                 .iter()
                 .enumerate()
@@ -983,6 +1003,110 @@ pub(crate) mod tests {
             drop(minds);
             drop(world);
         }
+    }
+
+    /// When computer players reach the second tier and hire a hero, and
+    /// how long a match takes to end (docs/18-ai.md, "Tier and finish"):
+    /// four-player matches (`AI_LEVEL`, default Veteran) on the made maps,
+    /// Wilds and grown, at the playtest size (448 tiles), each faction at
+    /// each start in turn, `AI_GAMES` of them (default 16) of up to
+    /// `AI_MINUTES` (default 45), four at a time, seeds from `AI_FROM`
+    /// (default 11).
+    ///
+    /// `AI_LEVEL=General cargo test --release -p gc_game tier_survey -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measuring run, not a check: run it by hand with --release"]
+    fn tier_survey() {
+        let games = env_number("AI_GAMES", 16) as usize;
+        let minutes = env_number("AI_MINUTES", 45) as u32;
+        let level = levels_from_env()[0];
+        // AI_FROM: the first match's seed (each next one the next seed).
+        let from = env_number("AI_FROM", 11);
+        let made = gc_map::SHIPPED.len()..gc_map::SHIPPED.len() + 8;
+        let jobs: Vec<(usize, u64, Vec<Faction>)> = (0..games)
+            .map(|g| {
+                let map = made.start + g % made.len();
+                let factions = (0..4).map(|i| Faction::ALL[(i + g) % 4]).collect();
+                (map, from + g as u64, factions)
+            })
+            .collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((map, seed, factions)) = jobs.get(i) else {
+                            break;
+                        };
+                        let played = play(*map, 448, factions, &[level], *seed, minutes);
+                        results.lock().unwrap().push((i, played));
+                    }
+                });
+            }
+        });
+        let mut results = results.into_inner().unwrap();
+        results.sort_by_key(|r| r.0);
+        let clock = |t: Option<u32>| match t {
+            Some(t) => format!("{:>2}:{:02}", t / 1200, t / 20 % 60),
+            None => "   --".into(),
+        };
+        // By faction: tier-2 times and heroes hired.
+        let mut by: std::collections::BTreeMap<String, (Vec<u32>, usize, Vec<u32>)> =
+            Default::default();
+        let mut ends = Vec::new();
+        for (i, played) in &results {
+            let (map, seed, factions) = &jobs[*i];
+            let end = played.verdict.map(|v| v.tick);
+            println!(
+                "map {map} seed {seed}: {}",
+                match played.verdict {
+                    Some(v) => format!("side {} wins by {:?} at {}", v.holder, v.by, clock(end)),
+                    None => format!("undecided at {}", clock(Some(played.ticks))),
+                }
+            );
+            ends.extend(end);
+            for (p, f) in factions.iter().enumerate() {
+                let [t2, t3, hero] = played.tiered[p];
+                let st = &played.sides[p];
+                println!(
+                    "  side {p} {f:?}: tier 2 {}, tier 3 {}, first hero {}; at the end {} buildings, {} regiments, supply {}",
+                    clock(t2),
+                    clock(t3),
+                    clock(hero),
+                    st.buildings,
+                    st.regiments,
+                    st.bank.supply_used
+                );
+                let e = by.entry(format!("{f:?}")).or_default();
+                e.0.extend(t2);
+                e.1 += 1;
+                e.2.extend(hero);
+            }
+        }
+        println!("faction        tier 2 (median, latest, reached)  first hero (median, reached)");
+        let median = |v: &mut Vec<u32>| {
+            v.sort_unstable();
+            v.get(v.len() / 2).copied()
+        };
+        for (f, (mut t2, n, mut heroes)) in by {
+            println!(
+                "{f:<14} {} {}  {:>2}/{n}               {}  {:>2}/{n}",
+                clock(median(&mut t2)),
+                clock(t2.last().copied()),
+                t2.len(),
+                clock(median(&mut heroes)),
+                heroes.len()
+            );
+        }
+        ends.sort_unstable();
+        println!(
+            "decided {}/{}, median end {}",
+            ends.len(),
+            results.len(),
+            clock(ends.get(ends.len() / 2).copied())
+        );
     }
 
     /// The levels named by `AI_LEVEL`, a name or an index each, one per
@@ -1598,19 +1722,25 @@ pub(crate) mod tests {
         }
         assert!(traps >= 1, "no General laid a trap; the last game: {last}");
         assert!(towers >= 1, "no bolt or blast tower put up in any game");
-        // Raising a tower waits on tier 2 with Marrow to spare, which most
-        // games end before now that shattered regiments leave the field and
-        // armies fight on (about one game in 14), and fewer still once
-        // routers give themselves up (none of seeds 1 to 30 with prisoners
-        // and the column of march): more Clans games until one does, a
-        // known one first.
-        for seed in core::iter::once(35).chain((1..=40).filter(|&s| s != 35)) {
+        // Raising a tower waits on tier 2 with Grub and Marrow to spare,
+        // which one-on-ones on Ribcage Pass now end before (none of seeds 1
+        // to 120 since the Generals finish a beaten side, 2026-12-01): more
+        // Clans games of four on Four Teeth until one does, a known one
+        // first.
+        for seed in core::iter::once(1).chain(2..=12) {
             if raised > 0 {
                 break;
             }
-            let most;
-            (most, last) = general(Faction::EmberClans, seed);
-            raised += most.raised;
+            let played = play(
+                1,
+                0,
+                &[Faction::EmberClans; 4],
+                &[Difficulty::General],
+                seed,
+                40,
+            );
+            raised += (played.sides.iter()).map(|s| s.works.raised).sum::<u32>();
+            last = played.report();
         }
         assert!(
             raised >= 1,

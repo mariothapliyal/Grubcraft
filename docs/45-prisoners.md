@@ -72,7 +72,7 @@ Mario chose this on 2026-11-28 ("Ransom and work and recruit, but also mass exec
   - the regiment is veteran (rank 1 or more), or the player is short of army;
   - it holds that lot's price twice over, and the supply free;
   - it has paid no ransom in the last 60 seconds.
-- **Recruit:** short of an army, with nothing to ransom, it recruits on the same terms (twice the price in hand, the supply free, one deal a minute).
+- **Recruit:** short of an army, with nothing to ransom, it recruits on the same terms (twice the price in hand, the supply free, one deal a minute). Its recruits march and fight with its army like its own regiments (since 2026-12-01, `Kit::turncoats`): before, it didn't count another faction's units as fighters, so they stood idle at home and took up its supply; in one four-player match a Brood General held 36 of them, sat at full supply with no army for 20 minutes, and the match went undecided.
 - **Execution:** never. No quarter costs it more than it gains.
 
 ## Numbers (first pass)

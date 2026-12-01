@@ -195,7 +195,10 @@ mod ground_look;
 mod headless;
 mod land;
 mod lights;
+mod person_cast;
+mod person_feel;
 mod person_hud;
+mod person_ranged;
 mod steer_input;
 mod steer_predict;
 #[cfg(test)]
@@ -1144,6 +1147,8 @@ struct Running {
     /// Where the eye is ahead of the drawn hero (the body goes there when
     /// the view is pulled back).
     person_lead: Vec2,
+    /// First person's feel layer, damage markers and death fall.
+    fx: take_command::PersonFx,
     heightmap: Arc<Map>,
     /// Which lobby map `heightmap` is; `None` for one opened with `--map`.
     map_key: Option<MapKey>,
@@ -2293,6 +2298,7 @@ impl App {
             person_down: [false; 3],
             person_t: None,
             person_lead: Vec2::ZERO,
+            fx: take_command::PersonFx::default(),
             heightmap,
             map_key: opts.map.is_none().then_some(first_key),
             world,
@@ -4514,6 +4520,9 @@ impl Running {
         self.steer_in.reset();
         self.person_buttons_reset();
         self.person_lead = Vec2::ZERO;
+        // No carry of the view, damage marker or fall goes on past the
+        // ride (the fallen hero stays, for its panel's revive timer).
+        self.fx.reset_view();
         let focus = self
             .world
             .regiments
@@ -4545,6 +4554,10 @@ impl Running {
         let Some(handle) = self.ride.as_ref().map(|ride| ride.regiment) else {
             return;
         };
+        // The hero fell: the view waits at its eye, then lifts.
+        if self.fx.fall.is_some() {
+            return self.update_fall(dt);
+        }
         let mut target = self
             .world
             .regiments
@@ -4555,7 +4568,15 @@ impl Running {
         if self.in_person()
             && let Some((t, r)) = &mut target
         {
-            t.centre = self.predicted_eye(r, t.centre) + eye_nudge();
+            let eye = self.predicted_eye(r, t.centre);
+            t.centre = eye + eye_nudge();
+            self.person_feel(dt, eye, r.engaged);
+            self.fx.eye_target = Some(*t);
+        }
+        // A hero's regiment is gone because it died: the eye falls with it.
+        if target.is_none() && self.in_person() && self.hero_has_fallen() {
+            self.begin_fall();
+            return self.update_fall(dt);
         }
         let target = target.map(|(t, _)| t);
         let heightmap = &self.heightmap;
@@ -5402,6 +5423,10 @@ impl Running {
             .embodied()
             .filter(|_| (self.ride.as_ref()).is_some_and(|r| r.camera.is_third_person()));
         let haste_glow = self.haste_glow();
+        // From the hero's eye, soldiers of friends within a step of it are
+        // not drawn (docs/46, 4.6): one shoved through the hero would fill
+        // the view.
+        let near_eye = embodied.and(self.take_eye());
         // Soldiers stand only where a regiment of theirs could walk (an
         // open gate is ground to them; a shut one is wall), and in plain
         // walking line of their block's centre: not up a cliff face onto
@@ -5455,6 +5480,7 @@ impl Running {
             } else {
                 pos
             };
+            let friendly = !self.world.stances().hostile(viewer, r.owner);
             let [cr, cg, cb] = color_of(&self.parties, r.owner);
             let selected =
                 self.selected.regiments().contains(&r.handle) || self.boxed.contains(&r.handle);
@@ -5815,6 +5841,12 @@ impl Running {
                     deck,
                     |s| {
                         let mut s = s;
+                        if let Some(eye) = near_eye
+                            && friendly
+                            && person_ranged::hides_near_eye(eye, s.pos)
+                        {
+                            return;
+                        }
                         // His head turns are from the way the puppets face him.
                         let puppet_facing = s.facing;
                         // At the wall: the ranks step up to it, and the front
@@ -7450,6 +7482,7 @@ impl Running {
         self.steer_in.reset();
         self.person_buttons_reset();
         self.leave_ride();
+        self.fx.reset_match();
         // A match started from the showroom's menu leaves it, and the field
         // gets its trees back.
         if self.showroom.take().is_some() {
@@ -8875,6 +8908,7 @@ impl Running {
         for b in self.world.blows() {
             self.puppets.struck(b);
         }
+        self.person_blows();
     }
 
     /// A storm, fog or snow coming in or clearing, and woods catching fire

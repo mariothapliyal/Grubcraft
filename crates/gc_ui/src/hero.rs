@@ -34,6 +34,34 @@ pub struct HeroAbility<'a> {
     pub passive: bool,
     /// Seconds until it can be used again; 0 is ready.
     pub cooldown_secs: u32,
+    /// How much of the cooldown is still to run, 0 (ready) to 1 (just cast):
+    /// the sweep over the button. The sim counts it in ticks, so this is
+    /// smooth where `cooldown_secs` is whole seconds.
+    pub sweep: f32,
+}
+
+/// The sweep's share left for `ticks_left` of a `total_ticks` cooldown, from
+/// nothing up to a whole. A cooldown cut short or lengthened by something the
+/// sim did stays in range, and no total (a passive, or a cooldown of nothing)
+/// is no sweep.
+pub fn sweep_of(ticks_left: u32, total_ticks: u32) -> f32 {
+    if ticks_left == 0 || total_ticks == 0 {
+        return 0.0;
+    }
+    (ticks_left as f32 / total_ticks as f32).clamp(0.0, 1.0)
+}
+
+/// The shaded part of an ability button `cell` for a `sweep` left: the whole
+/// button just after a cast, drawing back up to nothing as the cooldown runs
+/// out, so what is shaded is the part still to wait. At least a pixel while
+/// anything is left.
+pub fn sweep_rect(cell: Rect, sweep: f32) -> Rect {
+    let inner = cell.inset(2);
+    if sweep <= 0.0 {
+        return Rect::new(inner.x, inner.y, inner.w, 0);
+    }
+    let h = (inner.h as f32 * sweep.clamp(0.0, 1.0)).ceil() as i32;
+    Rect::new(inner.x, inner.y, inner.w, h.clamp(1, inner.h))
 }
 
 impl HeroAbility<'_> {
@@ -52,6 +80,10 @@ impl HeroAbility<'_> {
         }
     }
 }
+
+/// `revive_secs` for a fallen hero whose revive is not under way (nothing
+/// queued, or waiting its turn): the panel shows "--:--".
+pub const NO_REVIVE: u32 = u32::MAX;
 
 /// What to show for the selected hero.
 #[derive(Clone, Copy, Debug)]
@@ -92,7 +124,11 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
     if let Some(secs) = hero.revive_secs {
         draw.rect(portrait, theme::LINEN_DK);
         draw.text_centered(portrait, 1, theme::MADDER, "DEAD");
-        let t = format!("{}:{:02}", secs / 60, secs % 60);
+        let t = if secs == NO_REVIVE {
+            "--:--".to_string()
+        } else {
+            format!("{}:{:02}", secs / 60, secs % 60)
+        };
         let below = Rect::new(portrait.x, portrait.bottom() - 18, portrait.w, 16);
         draw.text_centered(below, 1, muted_ink(), &t);
     } else {
@@ -114,7 +150,11 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
         hp_frac,
         health_color(hp_frac),
     );
-    let hp = format!("{}/{}", hero.hp, hero.max_hp);
+    let hp = if hero.revive_secs.is_some() {
+        "Fallen".to_string()
+    } else {
+        format!("{}/{}", hero.hp, hero.max_hp)
+    };
     draw.meter(
         Rect::new(x, r.y + 54, w, 4),
         hero.xp,
@@ -138,6 +178,11 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
             _ => (theme::LINEN_DK, muted_ink()),
         };
         draw.boxed(cell, back, 2);
+        if a.rank > 0 && a.cooldown_secs > 0 {
+            // The shade draws back up as the cooldown runs out.
+            let [r, g, b, _] = theme::INK;
+            draw.rect(sweep_rect(cell, a.sweep), [r, g, b, 70]);
+        }
         let mut k = [0u8; 4];
         draw.text(
             cell.x + 3,
@@ -182,6 +227,7 @@ mod tests {
             max_rank: 3,
             passive,
             cooldown_secs,
+            sweep: 0.0,
         };
         HeroPanel {
             name: "The Daimyo",
@@ -253,6 +299,28 @@ mod tests {
     }
 
     #[test]
+    fn a_fallen_hero_with_no_revive_under_way_shows_dashes_and_fallen() {
+        let mut h = hero();
+        h.hp = 0;
+        h.revive_secs = Some(NO_REVIVE);
+        let (mut d, mut over) = (DrawList::default(), Vec::new());
+        draw(&mut d, 592, &h, &mut over);
+        let glyph = |c: char| u32::from(c as u8 - b' ');
+        let has = |text: &str| {
+            let t: Vec<u32> = text.chars().map(glyph).collect();
+            d.quads
+                .windows(t.len())
+                .any(|w| w.iter().map(|q| q.glyph).eq(t.iter().copied()))
+        };
+        assert!(
+            has("--:--"),
+            "no huge timer for a revive that is not running"
+        );
+        assert!(has("Fallen"));
+        assert!(!has("0/0"));
+    }
+
+    #[test]
     fn a_long_cooldown_stays_clear_of_the_key_letter() {
         let mut h = hero();
         h.abilities[0].cooldown_secs = 130;
@@ -266,5 +334,47 @@ mod tests {
                 .windows(2)
                 .any(|w| w[0].glyph == t[0] && w[1].glyph == t[1])
         );
+    }
+
+    #[test]
+    fn the_sweep_is_the_share_of_the_cooldown_left_and_stays_in_range() {
+        assert_eq!(sweep_of(0, 280), 0.0);
+        assert_eq!(sweep_of(280, 280), 1.0);
+        assert!((sweep_of(70, 280) - 0.25).abs() < 1e-6);
+        // Whole seconds hide what ticks show: 19 ticks and 1 tick are both
+        // "1s" on the label but not on the sweep.
+        assert!(sweep_of(19, 280) > sweep_of(1, 280) * 10.0);
+        // A cooldown cut short below what is left, or none at all.
+        assert_eq!(sweep_of(300, 280), 1.0);
+        assert_eq!(sweep_of(5, 0), 0.0);
+    }
+
+    #[test]
+    fn the_sweep_shade_shrinks_with_the_cooldown_and_fits_the_button() {
+        let cell = Rect::new(10, 10, ABILITY_W, ROW_H);
+        let full = sweep_rect(cell, 1.0);
+        assert_eq!((full.w, full.h), (ABILITY_W - 4, ROW_H - 4));
+        assert_eq!(sweep_rect(cell, 0.0).h, 0);
+        let (half, tenth) = (sweep_rect(cell, 0.5), sweep_rect(cell, 0.1));
+        assert!(full.h > half.h && half.h > tenth.h && tenth.h >= 1);
+        // The last tick of a long cooldown still shows a pixel.
+        assert_eq!(sweep_rect(cell, 0.001).h, 1);
+        for s in [0.0, 0.3, 1.0, 5.0] {
+            let r = sweep_rect(cell, s);
+            assert!(r.x >= cell.x && r.right() <= cell.right() && r.bottom() <= cell.bottom());
+        }
+    }
+
+    #[test]
+    fn a_cooling_ability_draws_its_shade_and_a_ready_one_does_not() {
+        let quads = |sweep: f32, secs: u32| {
+            let mut h = hero();
+            h.abilities[0].cooldown_secs = secs;
+            h.abilities[0].sweep = sweep;
+            let mut d = DrawList::default();
+            draw(&mut d, 720, &h, &mut Vec::new());
+            d.quads.len()
+        };
+        assert!(quads(0.5, 10) > quads(0.0, 0));
     }
 }
