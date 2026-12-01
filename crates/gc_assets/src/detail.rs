@@ -320,8 +320,7 @@ impl<'a> Detail<'a> {
                 unit_side: 0,
             });
         };
-        let shape: &[Shape] =
-            read_table(ULTRA_SCHEMA, shape.bytes).map_err(DetailError::Table)?;
+        let shape: &[Shape] = read_table(ULTRA_SCHEMA, shape.bytes).map_err(DetailError::Table)?;
         let &[shape] = shape else {
             return Err(DetailError::BadShape);
         };
@@ -336,7 +335,8 @@ impl<'a> Detail<'a> {
         let side_ok = shape.side.is_power_of_two() && shape.side >= BLOCK_SIDE;
         let unit_ok = shape.unit_maps == 0
             || (shape.unit_side.is_power_of_two()
-                && unit_classes.len() == shape.unit_maps as usize * (shape.unit_side as usize).pow(2));
+                && unit_classes.len()
+                    == shape.unit_maps as usize * (shape.unit_side as usize).pow(2));
         if !side_ok
             || !unit_ok
             || shape.classes as usize != CLASSES
@@ -354,7 +354,11 @@ impl<'a> Detail<'a> {
             side: shape.side,
             layers_per_class: shape.layers_per_class as usize,
             params,
-            unit_classes: if shape.unit_maps == 0 { &[] } else { unit_classes },
+            unit_classes: if shape.unit_maps == 0 {
+                &[]
+            } else {
+                unit_classes
+            },
             unit_side: shape.unit_side,
         })
     }
@@ -542,8 +546,7 @@ mod tests {
         let bytes = w.finish();
         let store = aligned_copy(&bytes);
         let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-        Detail::from_pack(&Pack::parse(view).unwrap())
-            .map(|d| (d.side, d.layers(), d.unit_maps()))
+        Detail::from_pack(&Pack::parse(view).unwrap()).map(|d| (d.side, d.layers(), d.unit_maps()))
     }
 
     #[test]

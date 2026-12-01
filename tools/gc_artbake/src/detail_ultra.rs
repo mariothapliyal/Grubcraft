@@ -134,7 +134,13 @@ fn relief_chain(layer: Layer, mips: u32) -> Vec<(u32, Vec<u8>)> {
         .iter()
         .map(|p: &Px| {
             let (x, y) = (p[0] * 2.0 - 1.0, p[1] * 2.0 - 1.0);
-            [x, y, (1.0 - x * x - y * y).max(0.0).sqrt(), p[2] - 0.5, p[3]]
+            [
+                x,
+                y,
+                (1.0 - x * x - y * y).max(0.0).sqrt(),
+                p[2] - 0.5,
+                p[3],
+            ]
         })
         .collect();
     let mut out = Vec::new();
@@ -147,13 +153,8 @@ fn relief_chain(layer: Layer, mips: u32) -> Vec<(u32, Vec<u8>)> {
                     let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-4);
                     let lost = (1.0 - len) / len.max(0.05);
                     let rough = a[3] + TOKSVIG * lost;
-                    [
-                        a[0] * 0.5 + 0.5,
-                        a[1] * 0.5 + 0.5,
-                        rough + 0.5,
-                        a[4],
-                    ]
-                    .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
+                    [a[0] * 0.5 + 0.5, a[1] * 0.5 + 0.5, rough + 0.5, a[4]]
+                        .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
                 })
                 .collect(),
         ));

@@ -34,7 +34,9 @@ const ANISOTROPY: u16 = 8;
 fn class_table(params: &[ClassParams]) -> String {
     let mut out = String::new();
     let mut each = |name: &str, value: &dyn Fn(&ClassParams) -> f32, default: &str| {
-        out.push_str(&format!("fn {name}(cls: u32) -> f32 {{\n    switch cls {{\n"));
+        out.push_str(&format!(
+            "fn {name}(cls: u32) -> f32 {{\n    switch cls {{\n"
+        ));
         for (k, p) in params.iter().enumerate() {
             out.push_str(&format!(
                 "        case {}u: {{ return {:?}; }}\n",

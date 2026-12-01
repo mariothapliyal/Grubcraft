@@ -31,8 +31,7 @@ pub fn load_detail() -> Result<Detail<'static>, String> {
     Detail::from_pack(&pack).map_err(|e| format!("embedded detail pack: {e}"))
 }
 
-static DETAIL_ULTRA: &Aligned<[u8]> =
-    &Aligned(*include_bytes!("../../../assets/detail-ultra.pak"));
+static DETAIL_ULTRA: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/detail-ultra.pak"));
 
 /// The embedded Ultra surface detail (`assets/detail-ultra.pak`, schema 2:
 /// the classes at 512 px and the soldier materials' class maps). It is part

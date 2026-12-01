@@ -581,7 +581,14 @@ fn bind_groups(
     soldiers: &SoldiersGpu,
     m: &Parts<'_>,
 ) -> (wgpu::BindGroup, wgpu::BindGroup) {
-    let draw = draw_group(device, &soldiers.models_layout, m, m.detail, m.detail_sampler, None);
+    let draw = draw_group(
+        device,
+        &soldiers.models_layout,
+        m,
+        m.detail,
+        m.detail_sampler,
+        None,
+    );
     let [lo, hi] = vertex_entries(m.vertices, m.split);
     let skin = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("soldier skinning"),
