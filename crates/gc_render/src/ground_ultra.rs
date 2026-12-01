@@ -358,16 +358,20 @@ mod tests {
         all
     }
 
-    /// The six land colours the shader's `ur_land_colour` lists, bytes, in its order.
+    /// The six land colours the shader's `UL_*` constants list, bytes, in
+    /// `Land::ALL`'s order (meadow, forest, fen, highland, waste, valley).
     fn shader_land_colours() -> Vec<[u8; 3]> {
         let body = functions();
-        let from = body.find("fn ur_land_colour").expect("the colour table");
-        let table = &body[from..from + body[from..].find("\n}\n").unwrap()];
-        table
-            .lines()
-            .filter_map(|l| l.split("vec3<f32>(").nth(1))
-            .map(|l| {
-                let n: Vec<u8> = l
+        ["MEADOW", "FOREST", "FEN", "HIGHLAND", "WASTE", "VALLEY"]
+            .map(|name| {
+                let line = body
+                    .lines()
+                    .find(|l| l.starts_with(&format!("const UL_{name}:")))
+                    .unwrap_or_else(|| panic!("UL_{name}"));
+                let n: Vec<u8> = line
+                    .split("vec3<f32>(")
+                    .nth(1)
+                    .unwrap()
                     .split(')')
                     .next()
                     .unwrap()
@@ -376,7 +380,7 @@ mod tests {
                     .collect();
                 [n[0], n[1], n[2]]
             })
-            .collect()
+            .to_vec()
     }
 
     /// `ur_land_of` as the shader has it: the pair of lands whose line the
@@ -426,6 +430,12 @@ mod tests {
     fn the_rock_reads_the_lands_from_their_colours_and_a_border_as_its_two_lands() {
         use gc_map::def::Land;
         let colours = shader_land_colours();
+        // The 15 lines of the shader are every pair of the six lands.
+        assert_eq!(
+            functions().matches("b = ur_fit(b, t, UL_").count(),
+            15,
+            "a line for every pair of lands"
+        );
         let lands: Vec<[u8; 3]> = Land::ALL.iter().map(|l| l.colour()).collect();
         assert_eq!(
             colours, lands,

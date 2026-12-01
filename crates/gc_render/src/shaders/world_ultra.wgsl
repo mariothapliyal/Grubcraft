@@ -545,26 +545,38 @@ fn rock_surface_ultra(layer: i32, p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, d
 // the order of `Land::ALL` (meadow, forest, fen, highland, waste, valley). The
 // ground tint is these, averaged over four tiles and blended between texels,
 // and a test in ground_ultra.rs holds this table to the lands' own.
-fn ur_land_colour(i: i32) -> vec3<f32> {
-    switch i {
-        case 0: { return vec3<f32>(112.0, 150.0, 70.0) / 255.0; }
-        case 1: { return vec3<f32>(72.0, 98.0, 52.0) / 255.0; }
-        case 2: { return vec3<f32>(104.0, 112.0, 66.0) / 255.0; }
-        case 3: { return vec3<f32>(128.0, 120.0, 104.0) / 255.0; }
-        case 4: { return vec3<f32>(196.0, 184.0, 150.0) / 255.0; }
-        default: { return vec3<f32>(92.0, 156.0, 76.0) / 255.0; }
-    }
+const UL_MEADOW: vec3<f32> = vec3<f32>(112.0, 150.0, 70.0) / 255.0;
+const UL_FOREST: vec3<f32> = vec3<f32>(72.0, 98.0, 52.0) / 255.0;
+const UL_FEN: vec3<f32> = vec3<f32>(104.0, 112.0, 66.0) / 255.0;
+const UL_HIGHLAND: vec3<f32> = vec3<f32>(128.0, 120.0, 104.0) / 255.0;
+const UL_WASTE: vec3<f32> = vec3<f32>(196.0, 184.0, 150.0) / 255.0;
+const UL_VALLEY: vec3<f32> = vec3<f32>(92.0, 156.0, 76.0) / 255.0;
+
+// One line between two lands' colours as a fit for the tint `t`: `best` is
+// (the distance squared to the best line so far, how far along it, and the
+// kit groups of its two ends: 0 meadow and valley, 1 forest and fen, 2
+// highland, 3 waste); the line from `a` (group `ga`) to `b` (`gb`) replaces
+// it if it fits better. The first of equal fits wins (every line through a
+// land's own colour fits it), so a pure land is one line's end, not noise.
+fn ur_fit(best: vec4<f32>, t: vec3<f32>, a: vec3<f32>, ga: f32, b: vec3<f32>, gb: f32) -> vec4<f32> {
+    let d = b - a;
+    let s = clamp(dot(t - a, d) / dot(d, d), 0.0, 1.0);
+    let e = t - (a + d * s);
+    let res = dot(e, e);
+    // Not a branch, and a straight line of code: this runs for every pixel of
+    // a stone (an instance's hue is the same over all of them), and as a loop
+    // over a table it was 40% of a strategy frame on lavapipe.
+    let better = res < best.x - 1e-5;
+    return select(best, vec4<f32>(res, s, ga, gb), better);
 }
 
-// The kit group of land `i` (of `ur_land_colour`): 0 meadow and valley, 1
-// forest and fen (the mossy lands), 2 highland, 3 waste.
-fn ur_land_group(i: i32) -> i32 {
-    switch i {
-        case 0, 5: { return 0; }
-        case 1, 2: { return 1; }
-        case 3: { return 2; }
-        default: { return 3; }
-    }
+fn ur_group(g: f32) -> vec4<f32> {
+    return vec4<f32>(
+        select(0.0, 1.0, g < 0.5),
+        select(0.0, 1.0, g > 0.5 && g < 1.5),
+        select(0.0, 1.0, g > 1.5 && g < 2.5),
+        select(0.0, 1.0, g > 2.5),
+    );
 }
 
 // How much of each land a tint colour `t` (0 to 1) says: the tint between two
@@ -574,33 +586,25 @@ fn ur_land_group(i: i32) -> i32 {
 // thresholds read a border between two lands as a third (the meadow to waste
 // blend crosses the highland's blue long before it reaches the waste's red);
 // this reads it as the two. A tint that lies on no line is read as the nearest
-// one's mix.
+// one's mix. The 15 lines are all the pairs of the six lands.
 fn ur_land_of(t: vec3<f32>) -> vec4<f32> {
-    var best = 1e9;
-    var bi = 0;
-    var bj = 0;
-    var bs = 0.0;
-    for (var i = 0; i < 5; i++) {
-        let ci = ur_land_colour(i);
-        for (var j = i + 1; j < 6; j++) {
-            let d = ur_land_colour(j) - ci;
-            let s = clamp(dot(t - ci, d) / dot(d, d), 0.0, 1.0);
-            let e = t - (ci + d * s);
-            let res = dot(e, e);
-            // The first of equal fits wins (every line through a land's own
-            // colour fits it), so a pure land is one pair's end, not noise.
-            if res < best - 1e-5 {
-                best = res;
-                bi = i;
-                bj = j;
-                bs = s;
-            }
-        }
-    }
-    var out = vec4<f32>(0.0);
-    out[ur_land_group(bi)] += 1.0 - bs;
-    out[ur_land_group(bj)] += bs;
-    return out;
+    var b = vec4<f32>(1e9, 0.0, 0.0, 0.0);
+    b = ur_fit(b, t, UL_MEADOW, 0.0, UL_FOREST, 1.0);
+    b = ur_fit(b, t, UL_MEADOW, 0.0, UL_FEN, 1.0);
+    b = ur_fit(b, t, UL_MEADOW, 0.0, UL_HIGHLAND, 2.0);
+    b = ur_fit(b, t, UL_MEADOW, 0.0, UL_WASTE, 3.0);
+    b = ur_fit(b, t, UL_MEADOW, 0.0, UL_VALLEY, 0.0);
+    b = ur_fit(b, t, UL_FOREST, 1.0, UL_FEN, 1.0);
+    b = ur_fit(b, t, UL_FOREST, 1.0, UL_HIGHLAND, 2.0);
+    b = ur_fit(b, t, UL_FOREST, 1.0, UL_WASTE, 3.0);
+    b = ur_fit(b, t, UL_FOREST, 1.0, UL_VALLEY, 0.0);
+    b = ur_fit(b, t, UL_FEN, 1.0, UL_HIGHLAND, 2.0);
+    b = ur_fit(b, t, UL_FEN, 1.0, UL_WASTE, 3.0);
+    b = ur_fit(b, t, UL_FEN, 1.0, UL_VALLEY, 0.0);
+    b = ur_fit(b, t, UL_HIGHLAND, 2.0, UL_WASTE, 3.0);
+    b = ur_fit(b, t, UL_HIGHLAND, 2.0, UL_VALLEY, 0.0);
+    b = ur_fit(b, t, UL_WASTE, 3.0, UL_VALLEY, 0.0);
+    return ur_group(b.z) * (1.0 - b.y) + ur_group(b.w) * b.y;
 }
 
 // How much of each land the ground tint says at `xz` (the lookup is wobbled as
@@ -650,12 +654,15 @@ fn ur_kit_fix(i: i32) -> vec3<f32> {
 // the Standard Rock035 detail with this multiplied in.
 fn ur_stone_hue(land: vec4<f32>, h: f32) -> vec3<f32> {
     let sw = ur_kit_weights(land, h);
-    var hue = vec3<f32>(0.0);
-    for (var i = 0; i < 4; i++) {
-        let m = gm_mean(u32(UR_KIT0 + i)) * ur_kit_fix(i);
-        hue += sw[i] * m / luma(m);
-    }
-    return hue;
+    let hue = sw.x * ur_kit_hue(0) + sw.y * ur_kit_hue(1) + sw.z * ur_kit_hue(2) + sw.w * ur_kit_hue(3);
+    // A stone is a little rock: the kits' own hues at full strength read as
+    // paint on it (the waste's sandstone turned salmon pink).
+    return muted(hue, 0.7);
+}
+
+fn ur_kit_hue(i: i32) -> vec3<f32> {
+    let m = gm_mean(u32(UR_KIT0 + i)) * ur_kit_fix(i);
+    return m / luma(m);
 }
 
 // How far behind the top kit (in share) the second may be and not be read (it
