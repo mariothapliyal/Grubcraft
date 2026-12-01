@@ -439,7 +439,7 @@ fn camera_knob() -> Option<(Option<String>, Vec<f32>)> {
 fn cliffiest(map: &Map, land: gc_map::def::Land) -> Option<(Vec2, usize)> {
     let tiles = map.tiles as i32;
     let cells = map.cliff_cells();
-    let per = gc_sim::nav::CELLS_PER_TILE as i32;
+    let per = gc_sim::nav::CELLS_PER_TILE;
     let side = tiles * per;
     let mut best: Option<(Vec2, usize)> = None;
     for cy in (8..tiles - 8).step_by(4) {
