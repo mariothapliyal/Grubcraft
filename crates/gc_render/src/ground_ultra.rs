@@ -1,5 +1,6 @@
 //! The Ultra ground on the GPU: the biome roster of `assets/terrain-ultra.pak`
-//! (13 kits of two BC7 layers, 1,024 px) as two texture arrays, an
+//! (13 kits of two BC7 layers, 1,024 px) and the rock and bark kits of
+//! `assets/scenery-ultra.pak` (7 more, stage 3, layers 13 to 19) as two texture arrays, an
 //! anisotropic sampler, and the terrain pipelines built from a copy of the
 //! world shader whose `ground_material` is the Ultra one. All of it is made
 //! only when the Graphics preset is Ultra (and the GPU reads BC7), so
@@ -7,9 +8,9 @@
 //! shader as they were. See docs/31-surface-detail.md, "Ultra textures,
 //! stage 1", and `shaders/world_ultra.wgsl`.
 
-use gc_assets::ground::{Ground, GroundArray, GroundMaterial, LAYERS, MIPS, SIDE};
+use gc_assets::ground::{EXTRA_LAYERS, Ground, GroundArray, GroundMaterial, LAYERS, MIPS, SIDE};
 
-use crate::detail::upload_bc7_layers;
+use crate::detail::upload_bc7_layers_from;
 use crate::upload::Uploader;
 use crate::{CHUNK_INSTANCE_BYTES, Hdr, Target, make_pipeline, rock};
 
@@ -36,7 +37,7 @@ struct Splice {
 
 /// The pieces, in the order they occur in world.wgsl. Each text must occur
 /// once (a test checks), so a change to world.wgsl that moves one fails there.
-const SPLICES: [Splice; 6] = [
+const SPLICES: [Splice; 7] = [
     Splice {
         section: "declare",
         from: "    var nd = n;\n    var wet = 0.0;\n",
@@ -62,10 +63,17 @@ const SPLICES: [Splice; 6] = [
         from: "        albedo = mix(albedo, SNOW_ALBEDO, cover * 0.92);\n",
         to: "        land_rough = mix(land_rough, 1.0, cover);\n",
     },
+    // The terrain rock: the kit chosen by land and altitude, its colour,
+    // what collects in its crevices and on its ledges, and the rain.
     Splice {
         section: "rock",
         from: "        let r = rock_surface(world, n, dpx, dpy);\n",
-        to: "        // Strata: bands of colour by height, wobbled sideways.\n",
+        to: "        m.albedo = mix(albedo, rc, rock);\n",
+    },
+    Splice {
+        section: "rockm",
+        from: "        m.rough = mix(1.0, max(r.rough, 0.75), rock);\n",
+        to: "        m.ao = mix(1.0, cavity * tall, rock);\n",
     },
 ];
 
@@ -82,6 +90,12 @@ fn section(name: &str) -> &'static str {
         .find("// ==== ")
         .map_or(ultra.len(), |at| start + at);
     &ultra[start..end]
+}
+
+/// The Ultra ground's functions (the rock kits among them), for the Ultra
+/// scenery shader, whose stones are the same kits.
+pub(crate) fn functions() -> &'static str {
+    section("functions")
 }
 
 /// `world` with each splice's piece replaced by its section; `None` for the
@@ -118,7 +132,7 @@ fn splice(world: &str) -> Result<String, String> {
 /// WGSL functions for the pack's material table (`gm_mean` and the like),
 /// switches over the layer number rather than constant arrays, which Metal
 /// does not take as program-wide constants.
-fn material_table(materials: &[GroundMaterial]) -> String {
+pub(crate) fn material_table(materials: &[GroundMaterial]) -> String {
     let mut out = String::new();
     let mut each =
         |name: &str, ty: &str, value: &dyn Fn(&GroundMaterial) -> String, default: &str| {
@@ -171,6 +185,8 @@ pub(crate) struct UltraGround {
     pub normal: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
     pub terrain: wgpu::RenderPipeline,
+    /// The scenery's, with the Ultra bark (see scenery_ultra.rs).
+    pub scenery: wgpu::RenderPipeline,
     pub bytes: u64,
     /// The kept ground's two pipelines, where it is on.
     pub kept: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
@@ -191,6 +207,7 @@ impl UltraGround {
     pub fn new(
         up: &mut Uploader<'_>,
         ground: &Ground<'_>,
+        extra: &Ground<'_>,
         layouts: &Layouts<'_>,
         hdr: Hdr,
     ) -> Result<UltraGround, String> {
@@ -201,7 +218,7 @@ impl UltraGround {
         {
             return Err("the GPU does not read BC7".into());
         }
-        if LAYERS > device.limits().max_texture_array_layers as usize {
+        if LAYERS + EXTRA_LAYERS > device.limits().max_texture_array_layers as usize {
             return Err("too few texture array layers".into());
         }
         let mut array = |which: GroundArray, format, label: &str| {
@@ -210,7 +227,7 @@ impl UltraGround {
                 size: wgpu::Extent3d {
                     width: SIDE,
                     height: SIDE,
-                    depth_or_array_layers: LAYERS as u32,
+                    depth_or_array_layers: (LAYERS + EXTRA_LAYERS) as u32,
                 },
                 mip_level_count: MIPS,
                 sample_count: 1,
@@ -219,7 +236,8 @@ impl UltraGround {
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            upload_bc7_layers(up, &texture, ground.array(which), SIDE, MIPS);
+            upload_bc7_layers_from(up, &texture, ground.array(which), SIDE, MIPS, 0);
+            upload_bc7_layers_from(up, &texture, extra.array(which), SIDE, MIPS, LAYERS as u32);
             texture.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
@@ -245,7 +263,14 @@ impl UltraGround {
             anisotropy_clamp: ANISOTROPY,
             ..Default::default()
         });
-        let source = world_source(ground.materials)?;
+        let materials: Vec<GroundMaterial> = ground
+            .materials
+            .iter()
+            .chain(extra.materials)
+            .copied()
+            .collect();
+        let source = world_source(&materials)?;
+        let scenery_source = crate::scenery_ultra::shader_source(&materials)?;
         // A shader or pipeline a backend refuses (its own code generation can
         // fail where naga's validation passed) would otherwise only reach the
         // uncaptured-error handler and leave the terrain undrawn: with the
@@ -277,18 +302,30 @@ impl UltraGround {
                 pipeline(kept, "fs_terrain_kept"),
             )
         });
+        let scenery_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("scenery.wgsl, Ultra bark"),
+            source: wgpu::ShaderSource::Wgsl(scenery_source.into()),
+        });
+        let scenery = crate::scenery::color_pipeline(
+            device,
+            layouts.world,
+            &scenery_shader,
+            "scenery ultra",
+            hdr,
+        );
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(format!(
                 "the Ultra ground's shader or pipelines failed: {e}"
             ));
         }
         // Per layer with every mip: 4/3 of a byte a texel (BC7 is one), two arrays.
-        let bytes = size_of_val(ground.textures) as u64;
+        let bytes = (size_of_val(ground.textures) + size_of_val(extra.textures)) as u64;
         Ok(UltraGround {
             color,
             normal,
             sampler,
             terrain,
+            scenery,
             bytes,
             kept,
         })
@@ -300,15 +337,154 @@ mod tests {
     use super::*;
     use gc_assets::Pack;
 
-    /// The materials of the committed pack.
+    /// The materials of the committed packs: the ground's thirteen, then the
+    /// scenery pack's seven (the Ultra shader's table has all twenty).
     fn pack_materials() -> Vec<GroundMaterial> {
         static PACK: &gc_assets::Aligned<[u8]> =
             &gc_assets::Aligned(*include_bytes!("../../../assets/terrain-ultra.pak"));
+        static EXTRA: &gc_assets::Aligned<[u8]> =
+            &gc_assets::Aligned(*include_bytes!("../../../assets/scenery-ultra.pak"));
         let pack = Pack::parse(&PACK.0).expect("the pack parses");
-        Ground::from_pack(&pack)
+        let mut all = Ground::from_pack(&pack)
             .expect("the pack is a ground pack")
             .materials
+            .to_vec();
+        let extra = Pack::parse(&EXTRA.0).expect("the scenery pack parses");
+        all.extend_from_slice(
+            Ground::extra_from_pack(&extra)
+                .expect("the pack is a scenery pack")
+                .materials,
+        );
+        all
+    }
+
+    /// The six land colours the shader's `UL_*` constants list, bytes, in
+    /// `Land::ALL`'s order (meadow, forest, fen, highland, waste, valley).
+    fn shader_land_colours() -> Vec<[u8; 3]> {
+        let body = functions();
+        ["MEADOW", "FOREST", "FEN", "HIGHLAND", "WASTE", "VALLEY"]
+            .map(|name| {
+                let line = body
+                    .lines()
+                    .find(|l| l.starts_with(&format!("const UL_{name}:")))
+                    .unwrap_or_else(|| panic!("UL_{name}"));
+                let n: Vec<u8> = line
+                    .split("vec3<f32>(")
+                    .nth(1)
+                    .unwrap()
+                    .split(')')
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|v| v.trim().parse::<f32>().unwrap() as u8)
+                    .collect();
+                [n[0], n[1], n[2]]
+            })
             .to_vec()
+    }
+
+    /// `ur_land_of` as the shader has it: the pair of lands whose line the
+    /// tint lies nearest to, and how far along it (group 0 meadow and valley,
+    /// 1 forest and fen, 2 highland, 3 waste).
+    fn land_groups(t: [f32; 3], colours: &[[u8; 3]]) -> [f32; 4] {
+        let c = |i: usize| colours[i].map(|v| f32::from(v) / 255.0);
+        let group = |i: usize| match i {
+            0 | 5 => 0,
+            1 | 2 => 1,
+            3 => 2,
+            _ => 3,
+        };
+        let (mut best, mut pick) = (1e9_f32, (0, 0, 0.0_f32));
+        for i in 0..5 {
+            for j in i + 1..6 {
+                let (a, b) = (c(i), c(j));
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let dot = |u: [f32; 3], v: [f32; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                let s =
+                    (dot([t[0] - a[0], t[1] - a[1], t[2] - a[2]], d) / dot(d, d)).clamp(0.0, 1.0);
+                let e = [
+                    t[0] - a[0] - d[0] * s,
+                    t[1] - a[1] - d[1] * s,
+                    t[2] - a[2] - d[2] * s,
+                ];
+                let res = dot(e, e);
+                if res < best - 1e-5 {
+                    best = res;
+                    pick = (i, j, s);
+                }
+            }
+        }
+        let mut out = [0.0; 4];
+        out[group(pick.0)] += 1.0 - pick.2;
+        out[group(pick.1)] += pick.2;
+        out
+    }
+
+    /// The rock's land reading is held to the lands' own colours: the table in
+    /// the shader is `Land::colour`, a pure land reads as itself, and every
+    /// blend between two lands (as the tint's bilinear filter makes them, in
+    /// bytes) gives its weight (all but a few percent near an end, where the
+    /// bytes' rounding lets another line fit) to those two lands and no third:
+    /// the waste's border with the meadow is no highland.
+    #[test]
+    fn the_rock_reads_the_lands_from_their_colours_and_a_border_as_its_two_lands() {
+        use gc_map::def::Land;
+        let colours = shader_land_colours();
+        // The 15 lines of the shader are every pair of the six lands.
+        assert_eq!(
+            functions().matches("b = ur_fit(b, t, UL_").count(),
+            15,
+            "a line for every pair of lands"
+        );
+        let lands: Vec<[u8; 3]> = Land::ALL.iter().map(|l| l.colour()).collect();
+        assert_eq!(
+            colours, lands,
+            "the shader's table is Land::colour, in Land::ALL's order"
+        );
+        let group = |l: usize| match l {
+            0 | 5 => 0,
+            1 | 2 => 1,
+            3 => 2,
+            _ => 3,
+        };
+        let bytes = |c: [u8; 3]| c.map(f32::from);
+        for (i, a) in lands.iter().enumerate() {
+            let w = land_groups(bytes(*a).map(|v| v / 255.0), &colours);
+            assert!(
+                w[group(i)] > 0.99,
+                "{:?} reads as itself: {w:?}",
+                Land::ALL[i]
+            );
+            for (j, b) in lands.iter().enumerate().skip(i + 1) {
+                for k in 0..=32_u8 {
+                    let s = f32::from(k) / 32.0;
+                    let (ca, cb) = (bytes(*a), bytes(*b));
+                    // Quantised to bytes, as the texture is.
+                    let t = [0, 1, 2].map(|n| (ca[n] + (cb[n] - ca[n]) * s).round() / 255.0);
+                    let w = land_groups(t, &colours);
+                    let ends = if group(i) == group(j) {
+                        w[group(i)]
+                    } else {
+                        w[group(i)] + w[group(j)]
+                    };
+                    assert!(
+                        ends > 0.9,
+                        "{:?} to {:?} at {s}: a third land has weight: {w:?}",
+                        Land::ALL[i],
+                        Land::ALL[j]
+                    );
+                    if group(i) != group(j) {
+                        assert!(
+                            (w[group(j)] - s).abs() < 0.1,
+                            "{:?} to {:?} at {s}: reads {:?}",
+                            Land::ALL[i],
+                            Land::ALL[j],
+                            w
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -316,7 +492,9 @@ mod tests {
         let source = splice(rock::WORLD).expect("every splice applies");
         // The Ultra pieces are in, the Standard ones they replace are out.
         assert!(source.contains("ug_slot(li.x"));
-        assert!(source.contains("rock_surface_ultra(world"));
+        assert!(source.contains("rock_surface_ultra(UR_KIT0 + k0, world"));
+        assert!(source.contains("ur_land(xz)"));
+        assert!(!source.contains("soil * 0.9, smoothstep(0.82, 0.95, n.y)"));
         assert!(!source.contains("let r = rock_surface(world"));
         assert!(!source.contains("srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)) * grit"));
         assert!(!source.contains("mix(albedo, SNOW_ALBEDO, cover * 0.92)"));
@@ -411,9 +589,9 @@ mod tests {
     #[test]
     fn the_material_table_has_a_case_per_layer() {
         let materials = pack_materials();
-        assert_eq!(materials.len(), LAYERS);
+        assert_eq!(materials.len(), LAYERS + EXTRA_LAYERS);
         let table = material_table(&materials);
-        for k in 0..LAYERS {
+        for k in 0..LAYERS + EXTRA_LAYERS {
             assert!(table.contains(&format!("case {k}u:")));
         }
     }
@@ -423,14 +601,34 @@ mod tests {
     #[test]
     fn the_layers_are_the_ones_the_shader_names() {
         let names = [
-            "grass", "soil", "meadow", "forest", "litter", "mud", "gravel", "highland", "moss",
-            "sand", "snow", "path", "rock",
+            "grass",
+            "soil",
+            "meadow",
+            "forest",
+            "litter",
+            "mud",
+            "gravel",
+            "highland",
+            "moss",
+            "sand",
+            "snow",
+            "path",
+            "rock",
+            "slate",
+            "strata",
+            "sandstone",
+            "mossrock",
+            "oak",
+            "pine",
+            "mossbark",
         ];
         let materials = pack_materials();
         for (k, name) in names.iter().enumerate() {
             assert_eq!(materials[k].name_str(), *name, "layer {k}");
         }
-        assert_eq!(gc_assets::ground::ROCK, names.len() - 1);
+        assert_eq!(gc_assets::ground::ROCK, 12);
+        // The rock kits the terrain shader picks from start at UR_KIT0.
+        assert!(ultra().contains("const UR_KIT0: i32 = 13;"));
     }
 
     /// The habitat patterns that take their ground from a layer are

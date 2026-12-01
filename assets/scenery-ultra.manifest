@@ -1,0 +1,27 @@
+# Written by `cargo run -p gc_artbake --release -- --scenery-ultra` beside scenery-ultra.pak
+# and checked by `cargo run -p gc_artbake -- --scenery-ultra --check` in CI. Do not edit by hand.
+# Hashes are XXH3-128. Sources marked "not in the repo" are the layer images
+# tools/ground_textures/prepare_ultra.py writes into the project's shared folder (scenery-ultra/),
+# hashed by their decoded texels (another PNG encoder writes other bytes for the same picture);
+# CI cannot check them, so a change to one shows only in a re-bake.
+manifest = 1
+baker = gc_artbake scenery 2
+schema = 1
+pack = 483b8a1faa02c0a5e8ad5ef8c72c03df
+pack_bytes = 19573808
+source scenery-ultra/materials.json = b54b080ffa51fec803066bdffa2c8d50
+source shared:scenery-ultra/layers.ron = 76933f64c4f80fc4903624bb52c6fc81 not in the repo
+source shared:scenery-ultra/00_slate_a.png = ab5d9cc309f543e8764e475033b11dbe not in the repo
+source shared:scenery-ultra/00_slate_b.png = 5196e65eb06d7dd22cf3ddb44eedc9ce not in the repo
+source shared:scenery-ultra/01_strata_a.png = dea60b88892ed8905ad1e5f91b10dcfb not in the repo
+source shared:scenery-ultra/01_strata_b.png = f7ef62cfcfd862ba8cbbd48f898aeccb not in the repo
+source shared:scenery-ultra/02_sandstone_a.png = 2bfb4a14a8bb17e911638f5869c8e05a not in the repo
+source shared:scenery-ultra/02_sandstone_b.png = d7d193be2e70f7d1cf4daf8c1c737b69 not in the repo
+source shared:scenery-ultra/03_mossrock_a.png = 7dc64eb61888e1882ed76c3eb0f4e66f not in the repo
+source shared:scenery-ultra/03_mossrock_b.png = 1df835f70edf66d91837df9abc9d6c16 not in the repo
+source shared:scenery-ultra/04_oak_a.png = fcdc703293b384bc32b7589ae07c3f47 not in the repo
+source shared:scenery-ultra/04_oak_b.png = 2c91647ab4a99944bae411ee99b08343 not in the repo
+source shared:scenery-ultra/05_pine_a.png = d204a957d7c03533129452e11e93edc7 not in the repo
+source shared:scenery-ultra/05_pine_b.png = 07562acbf240b3577d3fced2b999d6de not in the repo
+source shared:scenery-ultra/06_mossbark_a.png = fc03ef36796e6c78c3ab141a6bd7fe00 not in the repo
+source shared:scenery-ultra/06_mossbark_b.png = eee28fd6ac56cb5681081998275f5142 not in the repo

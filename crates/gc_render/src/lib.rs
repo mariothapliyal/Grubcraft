@@ -25,6 +25,7 @@ mod post;
 mod quality;
 mod rock;
 mod scenery;
+mod scenery_ultra;
 mod settle;
 mod shadows;
 mod soldiers;
@@ -519,7 +520,10 @@ pub struct Renderer {
     /// The Ultra ground's pack, as the game gave it (see
     /// [`Renderer::set_ground_pack`]), and what was made of it: only while the
     /// tier is Ultra, and the GPU reads BC7.
-    ground_pack: Option<gc_assets::ground::Ground<'static>>,
+    ground_pack: Option<(
+        gc_assets::ground::Ground<'static>,
+        gc_assets::ground::Ground<'static>,
+    )>,
     ultra: Option<ground_ultra::UltraGround>,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
@@ -1372,9 +1376,16 @@ impl Renderer {
         }
     }
 
-    /// The Ultra ground textures (`assets/terrain-ultra.pak`, embedded by the
-    /// game). Nothing is uploaded until the tier is Ultra.
-    pub fn set_ground_pack(&mut self, pack: Option<gc_assets::ground::Ground<'static>>) {
+    /// The Ultra ground textures (`assets/terrain-ultra.pak`) and the Ultra rock
+    /// and bark kits (`assets/scenery-ultra.pak`), embedded by the game, as one
+    /// pair that is used together. Nothing is uploaded until the tier is Ultra.
+    pub fn set_ground_pack(
+        &mut self,
+        pack: Option<(
+            gc_assets::ground::Ground<'static>,
+            gc_assets::ground::Ground<'static>,
+        )>,
+    ) {
         self.ground_pack = pack;
         self.ultra_failed = false;
         // A new pack replaces the arrays that were made from the old one.
@@ -1401,7 +1412,9 @@ impl Renderer {
         if self.ultra.is_some() || self.ultra_failed {
             return;
         }
-        let Some(pack) = self.ground_pack else { return };
+        let Some((pack, extra)) = self.ground_pack else {
+            return;
+        };
         let keep_layouts = self
             .kept_ground
             .as_ref()
@@ -1412,7 +1425,7 @@ impl Renderer {
             kept: keep_layouts.as_ref().map(|l| &l.1),
         };
         let mut up = upload::Uploader::new(&self.device, &self.queue);
-        match ground_ultra::UltraGround::new(&mut up, &pack, &layouts, self.hdr_target) {
+        match ground_ultra::UltraGround::new(&mut up, &pack, &extra, &layouts, self.hdr_target) {
             Ok(u) => {
                 drop(up);
                 self.static_gpu_bytes += u.bytes;
@@ -2653,7 +2666,7 @@ impl Renderer {
             pass.set_bind_group(0, &terrain.shadow_bind_group, &[]);
             draw_calls += draw_terrain(&mut pass, true);
             if self.options.draw_blocks {
-                draw_calls += self.scenery.draw(&mut pass, Part::Shadow).0;
+                draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
             }
             draw_calls += self.soldiers.draw(&mut pass, true).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
@@ -2673,7 +2686,7 @@ impl Renderer {
                 pass.set_bind_group(0, &terrain.shadow_bind_group, &[]);
                 draw_calls += draw_terrain(&mut pass, true);
                 if self.options.draw_blocks {
-                    draw_calls += self.scenery.draw(&mut pass, Part::StillShadow).0;
+                    draw_calls += self.scenery.draw(&mut pass, Part::StillShadow, None).0;
                 }
             }
             // (Untimed: a copy is no pass. 8 MB, a fraction of a
@@ -2692,7 +2705,7 @@ impl Renderer {
             );
             pass.set_bind_group(0, &terrain.shadow_bind_group, &[]);
             if self.options.draw_blocks {
-                draw_calls += self.scenery.draw(&mut pass, Part::MovingShadow).0;
+                draw_calls += self.scenery.draw(&mut pass, Part::MovingShadow, None).0;
             }
             draw_calls += self.soldiers.draw(&mut pass, true).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
@@ -2755,7 +2768,11 @@ impl Renderer {
             // then fail the depth test before they are shaded. (Apple's
             // GPUs sort this out themselves; others do not.)
             let (calls, scenery_instances, scenery_tris) = if self.options.draw_blocks {
-                self.scenery.draw(&mut pass, Part::World)
+                self.scenery.draw(
+                    &mut pass,
+                    Part::World,
+                    self.ultra.as_ref().map(|u| &u.scenery),
+                )
             } else {
                 (0, 0, 0)
             };

@@ -151,16 +151,16 @@ pub(crate) struct SceneryGpu {
     still_version: u64,
 }
 
-pub(crate) fn make(
+/// A scenery pipeline made from `shader` (the Standard module or the Ultra
+/// one): the entry `vs` and the target's fragment.
+fn make_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
-    hdr: crate::Hdr,
-) -> SceneryGpu {
-    let source = shader_source();
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("scenery.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
+    shader: &wgpu::ShaderModule,
+    label: &str,
+    vs: &str,
+    target: Target<'_>,
+) -> wgpu::RenderPipeline {
     let vertex_layout = wgpu::VertexBufferLayout {
         array_stride: size_of::<SceneryVertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
@@ -173,35 +173,66 @@ pub(crate) fn make(
             3 => Float32x2, 4 => Float32x2, 5 => Float32, 6 => Unorm8x4, 7 => Uint32
         ],
     };
-    let pipeline = |label, vs, target: Target<'_>| {
-        let (targets, fs) = target.color();
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers: &[Some(vertex_layout.clone()), Some(instance_layout.clone())],
-            },
-            // Leaves and blades may be single planes.
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(target.depth_state()),
-            multisample: target.multisample(),
-            fragment: fs.map(|fs| wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(fs),
-                compilation_options: Default::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    };
+    let (targets, fs) = target.color();
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(vs),
+            compilation_options: Default::default(),
+            buffers: &[Some(vertex_layout), Some(instance_layout)],
+        },
+        // Leaves and blades may be single planes.
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(target.depth_state()),
+        multisample: target.multisample(),
+        fragment: fs.map(|fs| wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fs),
+            compilation_options: Default::default(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The world pass's scenery pipeline made from another module (the Ultra
+/// one: see scenery_ultra.rs).
+pub(crate) fn color_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    label: &str,
+    hdr: crate::Hdr,
+) -> wgpu::RenderPipeline {
+    make_pipeline(
+        device,
+        layout,
+        shader,
+        label,
+        "vs_scenery",
+        Target::Color(hdr, "fs_scenery"),
+    )
+}
+
+pub(crate) fn make(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    hdr: crate::Hdr,
+) -> SceneryGpu {
+    let source = shader_source();
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("scenery.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let pipeline =
+        |label, vs, target: Target<'_>| make_pipeline(device, layout, &shader, label, vs, target);
     SceneryGpu {
         pipeline: pipeline("scenery", "vs_scenery", Target::Color(hdr, "fs_scenery")),
         shadow_pipeline: pipeline("scenery shadow", "vs_scenery_depth", Target::Shadow),
@@ -349,7 +380,12 @@ impl SceneryGpu {
     /// map, whose bind group 0 the caller has set. The sun only needs a
     /// silhouette, so it draws no level finer than `SHADOW_LOD`, and only
     /// the batches that cast shadows. Returns draw calls, instances and triangles drawn.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, part: Part) -> (u32, u32, u64) {
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        part: Part,
+        ultra: Option<&wgpu::RenderPipeline>,
+    ) -> (u32, u32, u64) {
         let (mut calls, mut drawn, mut tris) = (0, 0, 0);
         let Some(models) = self.models.as_ref().filter(|_| !self.draws.is_empty()) else {
             return (calls, drawn, tris);
@@ -358,7 +394,7 @@ impl SceneryGpu {
         pass.set_pipeline(if shadow {
             &self.shadow_pipeline
         } else {
-            &self.pipeline
+            ultra.unwrap_or(&self.pipeline)
         });
         pass.set_vertex_buffer(0, models.vertices.slice(..));
         pass.set_vertex_buffer(1, self.instances.slice(..));

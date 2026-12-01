@@ -1,0 +1,13 @@
+{
+  "about": "The Ultra rock and bark kits (docs/31-surface-detail.md, 'Ultra textures, stage 3'). Read by tools/ground_textures/prepare_ultra.py, which writes the layer images gc_artbake --scenery-ultra bakes into assets/scenery-ultra.pak. Order is the layer order in the pak: the renderer appends the seven to the ground's thirteen as layers 13 to 19 of the same two arrays. Sets are CC0, fetched by tools/ground_textures/fetch.py; ids and licence lines are in assets-src/MANIFEST.md.",
+  "side": 1024,
+  "layers": [
+    {"name": "slate",    "set": "ambientcg_Rock050",      "chroma": 0.30, "own": 1.00, "tile": 3.0, "normal": 1.0, "height_k": 0.50, "luma": 0.17},
+    {"name": "strata",   "set": "ambientcg_Rock051",      "chroma": 0.30, "own": 1.00, "tile": 3.0, "normal": 1.0, "height_k": 0.50, "luma": 0.23},
+    {"name": "sandstone","set": "polyhaven_rock_face_03", "chroma": 0.30, "own": 1.00, "tile": 3.0, "normal": 1.0, "height_k": 0.50, "luma": 0.22},
+    {"name": "mossrock", "set": "ambientcg_Rock053",      "chroma": 0.30, "own": 1.00, "tile": 3.0, "normal": 1.0, "height_k": 0.50, "luma": 0.17},
+    {"name": "oak",      "set": "polyhaven_bark_brown_02","chroma": 0.60, "own": 0.00, "tile": 0.7, "normal": 1.0, "height_k": 0.50},
+    {"name": "pine",     "set": "polyhaven_pine_bark",    "chroma": 0.60, "own": 0.00, "tile": 0.7, "normal": 1.0, "height_k": 0.50},
+    {"name": "mossbark", "set": "ambientcg_Bark016",      "chroma": 0.60, "own": 0.00, "tile": 0.7, "normal": 1.0, "height_k": 0.50}
+  ]
+}

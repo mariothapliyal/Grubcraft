@@ -1083,3 +1083,30 @@ Licence lines, as the pages gave them on 2026-11-29. ambientCG: "All assets are 
 Not used, though fetched while choosing: ambientCG Ground030, Ground032, Ground078, Ground080, Ground081 (1,024 by 512, rejected), Ground086, Ground093A, Ground097, Pathway003, Pathway004, Snow004, Snow005; Poly Haven coast_sand_01, coast_sand_05, snow_02.
 
 Colour is matched between the sets in `prepare_ultra.py`, not in the shader: moss has a gain and rock is lifted to a target mean (its albedo is near black and is used for light and dark only). Heights come from each set's displacement map (lightly blurred, stretched so the 1st to 99th percentile fills 0 to 1).
+
+## Ultra rock and bark textures (`assets/scenery-ultra.pak`, stage 3)
+
+The Ultra graphics preset's terrain rock and tree bark come from 7 more CC0 kits at 1,024 px, baked to BC7 into `assets/scenery-ultra.pak` (19.57 MB; see `docs/31-surface-detail.md`, "Ultra textures, stage 3"). It has the format of `terrain-ultra.pak` (`gc_assets::ground`) with 7 materials, which the renderer appends to the ground's two texture arrays as layers 13 to 19. The roster and its order are `assets-src/scenery-ultra/materials.json`; `fetch.py`, `prepare_ultra.py` and `gc_artbake --scenery-ultra` work as for the ground. Sets considered and not used: ambientCG Rock063 (not square) and Bark012 (plain), both downloaded to look at and left out.
+
+To rebuild the pack from scratch (the layer images are in `/mnt/project-files/assets-src/scenery-ultra/`, the sets in `terrain-ultra-sets/`):
+
+```
+python3 -I tools/ground_textures/fetch.py /mnt/project-files/assets-src/terrain-ultra-sets \
+    ambientcg:Rock050 ambientcg:Rock051 polyhaven:rock_face_03 ambientcg:Rock053 \
+    polyhaven:bark_brown_02 polyhaven:pine_bark ambientcg:Bark016
+python3 -I tools/ground_textures/prepare_ultra.py assets-src/scenery-ultra/materials.json \
+    /mnt/project-files/assets-src/terrain-ultra-sets /mnt/project-files/assets-src/scenery-ultra
+cargo run -p gc_artbake --release -- --scenery-ultra --shared /mnt/project-files/assets-src
+```
+
+Licence lines, as the pages gave them on 2026-12-01 (`fetch.py` stops when a page does not carry one). ambientCG: "All assets are released under the Creative Commons CC0 license, making them free to use without attribution - even in commercial circumstances." Poly Haven: "CC0 1.0 Universal - public domain dedication, no attribution required". All seven kits are CC0.
+
+| Layer | Set | Page | Download |
+|---|---|---|---|
+| slate | ambientCG Rock050 | https://ambientcg.com/view?id=Rock050 | `Rock050_1K-JPG.zip`, sha256 `c4c6ca085ad782c402263118f4e45b0b61498542d38a3078c519cdc15a688f1f` |
+| strata | ambientCG Rock051 | https://ambientcg.com/view?id=Rock051 | `Rock051_1K-JPG.zip`, sha256 `036c5c18beb3c63cca9411c898d3a42a6a0dd923b5672ee35b021cd81b888aa9` |
+| sandstone | Poly Haven rock_face_03 (Dario Barresi, photography; Rico Cilliers, processing) | https://polyhaven.com/a/rock_face_03 | `rock_face_03_diff_1k.jpg` `ea48e0e47ad42c8b`; `rock_face_03_nor_gl_1k.jpg` `c6423169583f3171`; `rock_face_03_rough_1k.jpg` `9e3d9a2fd7524489`; `rock_face_03_ao_1k.jpg` `be3536db0cf69c95`; `rock_face_03_disp_1k.jpg` `fb053bfd46cef976` (sha256, first 16 hex digits) |
+| mossrock | ambientCG Rock053 | https://ambientcg.com/view?id=Rock053 | `Rock053_1K-JPG.zip`, sha256 `c25530800236d1ed38ba8e28616918cd3cc66b5d261a7d3ec0f5bb1b66f544cc` |
+| oak | Poly Haven bark_brown_02 (Rob Tuytel, all) | https://polyhaven.com/a/bark_brown_02 | `bark_brown_02_diff_1k.jpg` `920fa0bed0c9d78c`; `bark_brown_02_nor_gl_1k.jpg` `0d5e691e8ad8bcd0`; `bark_brown_02_rough_1k.jpg` `68125592de36e15b`; `bark_brown_02_ao_1k.jpg` `f3572613f143ca84`; `bark_brown_02_disp_1k.jpg` `03a771fd43038257` (sha256, first 16 hex digits) |
+| pine | Poly Haven pine_bark (Dimitrios Savva, all) | https://polyhaven.com/a/pine_bark | `pine_bark_diff_1k.jpg` `89ddfbff0388d30c`; `pine_bark_nor_gl_1k.jpg` `666e5f175a010f12`; `pine_bark_rough_1k.jpg` `04f466447098d0b6`; `pine_bark_ao_1k.jpg` `10dc4aba5e505b28`; `pine_bark_disp_1k.jpg` `c60297bdf591983f` (sha256, first 16 hex digits) |
+| mossbark | ambientCG Bark016 | https://ambientcg.com/view?id=Bark016 | `Bark016_1K-JPG.zip`, sha256 `68dd19eb9308feed22faf2eda041f62b04bc4b0e4de7113978682642f7286301` |

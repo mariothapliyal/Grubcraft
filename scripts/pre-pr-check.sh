@@ -82,6 +82,7 @@ if grep -qE '^(assets|assets-src|tools/gc_artbake|tools/gc_scenebake|tools/gc_sf
   run cargo run -q --release -p gc_scenebake -- --check
   run cargo run -q --release -p gc_artbake -- --detail --check
   run cargo run -q --release -p gc_artbake -- --terrain --check
+  run cargo run -q --release -p gc_artbake -- --scenery-ultra --check
   for config in assets-src/buildings/*.ron; do
     faction=$(basename "$config" .ron)
     run cargo run -q --release -p gc_artbake -- --config "$config" --out "assets/buildings/$faction.pak" --check

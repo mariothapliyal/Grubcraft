@@ -416,6 +416,58 @@ fn lying_bodies(puppets: &Puppets) -> impl Iterator<Item = Vec2> + '_ {
         .map(|c| aftermath::body_at(c.rest, c.rest_facing))
 }
 
+/// `GC_CAMERA_AT` (a dev knob, for screenshots): where the strategy camera
+/// starts. `X,Z[,YAW[,PITCH]]` puts its focus on that tile; `land:NAME[,YAW[,PITCH]]`
+/// puts it on the cliffs of that land (`meadow`, `forest`, `fen`, `highland`,
+/// `waste`, `valley`) where there are most within 8 tiles, and logs where it
+/// looked. YAW and PITCH are degrees; a low PITCH with `--distance` is a view
+/// from a hero's eye height (the eye is `distance * sin(PITCH)` tiles up).
+fn camera_knob() -> Option<(Option<String>, Vec<f32>)> {
+    let v = std::env::var("GC_CAMERA_AT").ok()?;
+    let mut parts = v.split(',');
+    let first = parts.next()?.trim();
+    let nums: Vec<f32> = parts.filter_map(|p| p.trim().parse().ok()).collect();
+    if let Some(land) = first.strip_prefix("land:") {
+        Some((Some(land.to_ascii_lowercase()), nums))
+    } else {
+        let x = first.parse().ok()?;
+        let mut all = vec![x];
+        all.extend(nums);
+        Some((None, all))
+    }
+}
+
+/// The tile of `map` with the most cliff cells of `land` within 8 tiles (a
+/// block's centre, stepping 4 tiles), and the count.
+fn cliffiest(map: &Map, land: gc_map::def::Land) -> Option<(Vec2, usize)> {
+    let tiles = map.tiles as i32;
+    let cells = map.cliff_cells();
+    let per = gc_sim::nav::CELLS_PER_TILE;
+    let side = tiles * per;
+    let mut best: Option<(Vec2, usize)> = None;
+    for cy in (8..tiles - 8).step_by(4) {
+        for cx in (8..tiles - 8).step_by(4) {
+            if map.land_at((cy * tiles + cx) as usize) != Some(land) {
+                continue;
+            }
+            let mut n = 0;
+            for y in (cy - 8) * per..(cy + 8) * per {
+                for x in (cx - 8) * per..(cx + 8) * per {
+                    if cells[(y * side + x) as usize] == 1
+                        && map.land_at(((y / per) * tiles + x / per) as usize) == Some(land)
+                    {
+                        n += 1;
+                    }
+                }
+            }
+            if best.is_none_or(|(_, b)| n > b) {
+                best = Some((Vec2::new(cx as f32 + 0.5, cy as f32 + 0.5), n));
+            }
+        }
+    }
+    best
+}
+
 /// `GC_EYE_NUDGE=DX,DZ` (a dev knob): tiles added to a hero's first-person
 /// eye, to show the Ultra parallax's shift between two frames. Zero unset.
 fn eye_nudge() -> Vec2 {
@@ -7854,6 +7906,34 @@ impl Running {
     fn start_zoom(&mut self, default: f32) {
         self.camera
             .set_distance(self.start_distance.unwrap_or(default));
+        // `GC_CAMERA_AT`, a dev knob for screenshots.
+        if let Some((land, nums)) = camera_knob() {
+            let (focus, angles) = match land {
+                None => (
+                    nums.first()
+                        .zip(nums.get(1))
+                        .map(|(&x, &z)| Vec2::new(x, z)),
+                    nums.get(2..).unwrap_or(&[]).to_vec(),
+                ),
+                Some(name) => {
+                    let found = gc_map::def::Land::ALL
+                        .into_iter()
+                        .find(|l| format!("{l:?}").to_ascii_lowercase() == name)
+                        .and_then(|l| cliffiest(&self.heightmap, l));
+                    logln!("grubcraft: camera knob, {name}: {found:?}");
+                    (found.map(|f| f.0), nums)
+                }
+            };
+            if let Some(focus) = focus {
+                self.camera.focus = focus;
+            }
+            if let Some(&yaw) = angles.first() {
+                self.camera.yaw = yaw.to_radians();
+            }
+            if let Some(&pitch) = angles.get(1) {
+                self.camera.pitch = pitch.to_radians();
+            }
+        }
     }
 
     /// Raise and deploy every side's army for a lobby Field Battle, and put

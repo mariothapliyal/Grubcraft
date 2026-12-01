@@ -84,6 +84,22 @@ Free CC0 art gets us **placeholder-grade fantasy soldiers, monsters, castles, te
 | UI sounds | Kenney Interface Sounds (100) | CC0 | |
 | Music | Not found | | Needs a separate pass (see [09](09-art-and-audio.md#audio-sourcing)) |
 
+### The Ultra rock and bark (2026-12-01)
+
+Seven more CC0 kits, 1K JPG maps, baked to BC7 into `assets/scenery-ultra.pak` ([31](31-surface-detail.md#ultra-textures-stage-3-2026-12-01)); licence lines, URLs and hashes are in `assets-src/MANIFEST.md` and every set is in `CREDITS.md`.
+
+| Material | Set | Why this one |
+|---|---|---|
+| slate | ambientCG Rock 050 | Dark grey slate for the Highland and high ground |
+| strata | ambientCG Rock 051 | Grey stone with lichen strata: the meadow's outcrops |
+| sandstone | Poly Haven `rock_face_03` | Warm brown cracked stone for the Waste |
+| mossrock | ambientCG Rock 053 | Rust and moss on grey stone, for the forest and the fen |
+| oak | Poly Haven `bark_brown_02` | Furrowed bark with moss on its low side |
+| pine | Poly Haven `pine_bark` | Reddish plated bark for conifers |
+| moss-grown bark | ambientCG Bark 016 | Bark grown over with moss, on some trees of each kind |
+
+Looked at and left out: ambientCG Rock 063 (not square) and Bark 012 (plain yellow-brown).
+
 ### The Ultra ground (2026-11-29)
 
 Thirteen CC0 kits, one per material, all from ambientCG and Poly Haven, 1K JPG maps, baked to BC7 (`assets/terrain-ultra.pak`, [31](31-surface-detail.md)). Every licence line was read on the asset's own page and is recorded, with the URL and the file hashes, in `assets-src/MANIFEST.md`; every set is in `CREDITS.md`, which drives the in-game credits.
