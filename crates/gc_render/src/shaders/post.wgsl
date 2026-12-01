@@ -355,9 +355,11 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     }
     var p: vec3<f32>;
     if grade.mode.x > 0.5 && grade.mode.y > 0.5 {
-        // High and Ultra: the hue-keeping curve, then the grade as a table
-        // (split toning, saturation and contrast, made once for the look).
-        let t = film_hue(c * grade.tone.x);
+        // High and Ultra: the hue-keeping curve, saturation, then the rest of
+        // the grade as a table (split toning and contrast, made once for the
+        // look; grade_lut.rs).
+        var t = film_hue(c * grade.tone.x);
+        t = max(mix(vec3<f32>(dot(t, LUMA)), t, grade.tone.z), vec3<f32>(0.0));
         p = min(grade_table(pow(t, vec3<f32>(1.0 / 2.2))), vec3<f32>(grade.mode.z));
     } else {
         // Film curve, then split toning: cool shade, warm light.

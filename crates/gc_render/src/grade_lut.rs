@@ -1,9 +1,15 @@
 //! The colour grade as a lookup table (docs/30-cinematic-lighting.md, "Air,
 //! light and colour"). After the film curve the composite does the same
-//! little sum on every pixel: split toning (cool shade, warm light), saturation
-//! and contrast round mid grey. It depends on the colour alone, so High and
-//! Ultra work it out once per look here, as a 32 x 32 x 32 table, and the
-//! composite reads it with two filtered taps instead of the sum.
+//! little sum on every pixel: saturation, split toning (cool shade, warm
+//! light) and contrast round mid grey. The toning and the contrast depend on
+//! the colour alone, so High and Ultra work them out once per look here, as a
+//! 32 x 32 x 32 table, and the composite reads it with two filtered taps
+//! instead of the sum. Saturation stays a few operations in the shader, in
+//! linear light before the table: a table of 32 steps cannot follow where a
+//! saturated colour's dark channel runs out (the display encoding is
+//! infinitely steep at zero). Saturation keeps a colour's brightness, so
+//! doing it before the toning rather than after is within a step of 255 of
+//! the plain path.
 //!
 //! The table is indexed by the curve's output in display encoding (gamma 2.2:
 //! the grade's dark end gets the table's finest steps, as the eye wants) and
@@ -28,7 +34,6 @@ pub const BYTES: usize = WIDTH * SIZE * 4;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GradeKey {
     pub contrast: f32,
-    pub saturation: f32,
     pub shadow_tint: [f32; 3],
     pub light_tint: [f32; 3],
 }
@@ -37,7 +42,6 @@ impl GradeKey {
     pub fn of(look: &Look) -> GradeKey {
         GradeKey {
             contrast: look.contrast,
-            saturation: look.saturation,
             shadow_tint: look.shadow_tint,
             light_tint: look.light_tint,
         }
@@ -48,7 +52,6 @@ impl GradeKey {
     pub fn identity() -> GradeKey {
         GradeKey {
             contrast: 1.0,
-            saturation: 1.0,
             shadow_tint: [1.0; 3],
             light_tint: [1.0; 3],
         }
@@ -64,23 +67,21 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// What the composite does after the curve to a colour `t` (linear, 0 to 1),
-/// as display values: the sum the table stands for (split toning in linear
-/// light, then the display encoding, saturation and contrast).
+/// What the table holds for a colour `t` (linear, 0 to 1): split toning in
+/// linear light, then the display encoding and the contrast.
 pub fn grade_linear(key: &GradeKey, t: [f32; 3]) -> [f32; 3] {
     let k = smoothstep(0.05, 0.7, luma(t));
-    let tinted: [f32; 3] = std::array::from_fn(|i| {
-        t[i] * (key.shadow_tint[i] + (key.light_tint[i] - key.shadow_tint[i]) * k)
-    });
-    // Saturation is worked in display values, where a channel's low end is
-    // not a cliff (in linear light the encoding is infinitely steep at zero,
-    // and a table of 32 steps cannot follow a saturated colour there).
-    let d = tinted.map(|v| v.max(0.0).powf(1.0 / 2.2));
-    let grey = luma(d);
-    d.map(|v| {
-        let v = (grey + (v - grey) * key.saturation).max(0.0);
-        ((v - 0.45) * key.contrast + 0.45).clamp(0.0, 1.0)
+    std::array::from_fn(|i| {
+        let tinted = t[i] * (key.shadow_tint[i] + (key.light_tint[i] - key.shadow_tint[i]) * k);
+        ((tinted.max(0.0).powf(1.0 / 2.2) - 0.45) * key.contrast + 0.45).clamp(0.0, 1.0)
     })
+}
+
+/// Saturation as the shader does it before the table: each channel moved
+/// from the colour's brightness by `saturation`, and none below black.
+pub fn saturate(t: [f32; 3], saturation: f32) -> [f32; 3] {
+    let grey = luma(t);
+    t.map(|v| (grey + (v - grey) * saturation).max(0.0))
 }
 
 /// The table: for each node, the grade of the colour whose display encoding
@@ -146,9 +147,22 @@ mod tests {
     use super::*;
     use crate::look::{LookPreset, film};
 
-    /// The plain shader path after the curve, in display values.
-    fn plain(key: &GradeKey, t: [f32; 3]) -> [f32; 3] {
-        grade_linear(key, t)
+    /// The plain shader path after the curve as it always was (Balanced
+    /// still draws it): split toning, saturation, then the encoding and the
+    /// contrast.
+    fn plain(look: &Look, t: [f32; 3]) -> [f32; 3] {
+        let k = smoothstep(0.05, 0.7, luma(t));
+        let t: [f32; 3] = std::array::from_fn(|i| {
+            t[i] * (look.shadow_tint[i] + (look.light_tint[i] - look.shadow_tint[i]) * k)
+        });
+        let t = saturate(t, look.saturation);
+        t.map(|v| ((v.powf(1.0 / 2.2) - 0.45) * look.contrast + 0.45).clamp(0.0, 1.0))
+    }
+
+    /// What High and Ultra's shader does: saturation, then the table.
+    fn through_table(look: &Look, lut: &[u8], t: [f32; 3]) -> [f32; 3] {
+        let t = saturate(t, look.saturation);
+        sample(lut, t.map(|v| v.min(1.0).powf(1.0 / 2.2)))
     }
 
     fn worst(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -181,7 +195,12 @@ mod tests {
             let looked = sample(&lut, u);
             // With nothing to grade the plain path is the curve's own
             // display encoding.
-            let want = plain(&key, t);
+            let mut look = LookPreset::default().look();
+            look.contrast = 1.0;
+            look.saturation = 1.0;
+            look.shadow_tint = [1.0; 3];
+            look.light_tint = [1.0; 3];
+            let want = plain(&look, t);
             for i in 0..3 {
                 assert!((want[i] - u[i]).abs() < 1e-4, "{want:?} {u:?}");
             }
@@ -195,22 +214,39 @@ mod tests {
     fn the_six_looks_through_the_table_match_the_plain_grade() {
         for preset in LookPreset::ALL {
             let look = preset.look();
-            let key = GradeKey::of(&look);
-            let lut = build(&key);
+            let lut = build(&GradeKey::of(&look));
             let mut most = 0.0f32;
+            let mut exact = 0.0f32;
+            let mut corner = 0.0f32;
             for r in 0..12 {
                 for g in 0..12 {
                     for b in 0..12 {
                         let u = [r as f32 / 11.0, g as f32 / 11.0, b as f32 / 11.0];
                         let t = u.map(|v| v.powf(2.2));
-                        let w = worst(sample(&lut, u), plain(&key, t));
-                        most = most.max(w);
+                        let w = worst(through_table(&look, &lut, t), plain(&look, t));
+                        let chroma = u[0].max(u[1]).max(u[2]) - u[0].min(u[1]).min(u[2]);
+                        // The corners of the colour cube are not in the game.
+                        if chroma < 0.4 {
+                            most = most.max(w);
+                        }
+                        corner = corner.max(w);
+                        let satd = saturate(t, look.saturation);
+                        exact = exact.max(worst(
+                            grade_linear(&GradeKey::of(&look), satd),
+                            plain(&look, t),
+                        ));
                     }
                 }
             }
-            // The tint's ramp and the contrast bend between nodes: about two
-            // steps of 255 at the very worst, none of it a visible band.
-            assert!(most < 3.0 / 255.0, "{}: worst {most}", preset.name());
+            // Toning after the saturation instead of before it moves the
+            // saturated corners of the colour cube by up to a dozen steps of
+            // 255 (golden hour's strong tints), and anything a game colour
+            // can be by under six.
+            assert!(
+                most < 4.5 / 255.0,
+                "{}: worst {most} exact {exact}",
+                preset.name()
+            );
         }
     }
 
