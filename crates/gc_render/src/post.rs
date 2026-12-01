@@ -279,6 +279,7 @@ impl PostGpu {
         quality: &Quality,
         filmic: bool,
         world_height: u32,
+        peak_white: f32,
     ) {
         // Clarity keeps the plain curve and the plain glow, whatever the tier.
         let tier = if quality.clarity {
@@ -335,7 +336,7 @@ impl PostGpu {
             mode: [
                 tier.lane(),
                 f32::from(u8::from(tier != Tier::Standard && filmic)),
-                1.0,
+                peak_white,
                 (world_height / 2).max(1) as f32,
             ],
             // The plain glow: a threshold of 2.2 and a knee of 0.8, as it always

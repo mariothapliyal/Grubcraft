@@ -77,6 +77,7 @@ pub fn grade_linear(key: &GradeKey, t: [f32; 3]) -> [f32; 3] {
     })
 }
 
+#[cfg(test)]
 /// Saturation as the shader does it before the table: each channel moved
 /// from the colour's brightness by `saturation`, and none below black.
 pub fn saturate(t: [f32; 3], saturation: f32) -> [f32; 3] {
@@ -106,6 +107,7 @@ pub fn build(key: &GradeKey) -> Vec<u8> {
     out
 }
 
+#[cfg(test)]
 /// The table read at the display colour `u` as the shader reads it: a
 /// bilinear tap on each of the two slices `u`'s blue lies between, blended
 /// by its fraction.

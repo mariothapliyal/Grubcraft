@@ -314,7 +314,57 @@ fn luma(c: vec3<f32>) -> f32 {
 const STRAW = vec3<f32>(0.325, 0.237, 0.056);
 
 fn ambient_light(n: vec3<f32>) -> vec3<f32> {
-    return mix(g.ground_ambient.rgb, g.sky_ambient.rgb, n.y * 0.5 + 0.5);
+    let hemisphere = mix(g.ground_ambient.rgb, g.sky_ambient.rgb, n.y * 0.5 + 0.5);
+    if g.quality.x < 0.5 {
+        return hemisphere;
+    }
+    return hemisphere + sky_directional(n);
+}
+
+// High and Ultra: the light of the sky is not the same from every side. Two
+// terms that average to nothing over the sphere of directions, so the
+// average ambient light is today's two constants (the six looks and the F10
+// panel keep their meaning) and only its distribution moves:
+//   a band round the horizon, which takes the horizon sky's colour (the
+//   amber of a low sun, the grey of a front) where a hemisphere's blend has
+//   only the zenith's;
+//   a lean toward the sun: a surface turned to it takes more, and warmer,
+//   light from the sky near the sun, one turned away less, and cooler.
+// (1 - y^2 averages 2/3 over the sphere; x or z of a unit vector, 0.)
+const SKY_BAND: f32 = 0.5;
+const SKY_LEAN: f32 = 0.22;
+fn sky_directional(n: vec3<f32>) -> vec3<f32> {
+    let mean = (g.sky_ambient.rgb + g.ground_ambient.rgb) * 0.5;
+    let horizon = g.sky_horizon.rgb / max(luma(g.sky_horizon.rgb), 1e-3);
+    let band = (1.0 - n.y * n.y) - 0.6666667;
+    let sun = g.sun_dir.xyz;
+    let lean = dot(n, vec3<f32>(sun.x, 0.0, sun.z));
+    let lit = clamp(luma(g.sun_color.rgb), 0.0, 1.0);
+    let warm = g.sun_color.rgb / max(luma(g.sun_color.rgb), 1e-3);
+    let d = mean * (horizon - 1.0) * (SKY_BAND * band)
+        + mean * (1.0 + (warm - 1.0) * 1.5) * (SKY_LEAN * lit * lean);
+    return max(d, -hemisphere_floor(n));
+}
+
+// What the directional terms may take away at most: they never darken a
+// surface by more than the hemisphere gives it.
+fn hemisphere_floor(n: vec3<f32>) -> vec3<f32> {
+    return mix(g.ground_ambient.rgb, g.sky_ambient.rgb, n.y * 0.5 + 0.5) * 0.6;
+}
+
+// Ultra: light the ground sends up to the sides and undersides of things
+// stands in the land's colour (a meadow's green, the waste's red) at the
+// ground's brightness: only the hue of the ambient light moves.
+fn ground_bounce(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if g.quality.x < 1.5 || g.fx.x > 4.5 || textureDimensions(ground_tint).x <= 1u {
+        return vec3<f32>(0.0);
+    }
+    let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
+    let tint = textureSampleLevel(ground_tint, soft_sampler, world.xz / tiles, 0.0);
+    let land = srgb_to_linear(tint.rgb);
+    let hue = clamp(land / max(luma(land), 0.02), vec3<f32>(0.6), vec3<f32>(1.6));
+    let toward = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
+    return g.ground_ambient.rgb * (hue - 1.0) * (0.7 * tint.a * toward);
 }
 
 // How much of the way to the air's colour a point is, 0 to 1. The air is
@@ -330,6 +380,39 @@ fn air_amount(world: vec3<f32>, dist: f32) -> f32 {
     return clamp(1.0 - exp(-dist * g.fog.a * g.air.z * along), 0.0, 1.0);
 }
 
+// Mist that lies on the low ground (High and Ultra): thick at dawn and dusk
+// and after rain (`g.fx.z`, from the game's atmosphere), in a layer a couple
+// of tiles deep over the water line that thins exponentially upward, so it
+// fills the valleys and river bottoms and leaves the rises clear. It drifts
+// in patches with the wind. The air it adds along the view ray is worked out
+// the way `air_amount` does it, from the eye's height and the point's. It
+// never takes more than `BANK_MOST` of a colour, so what stands in a bank is
+// still seen. It reads no texture (the particle's vertex shader calls it too).
+const BANK_DEPTH: f32 = 1.8;
+const BANK_DENSITY: f32 = 0.5;
+const BANK_MOST: f32 = 0.6;
+fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
+    let mist = g.fx.z;
+    if mist <= 0.01 {
+        return 0.0;
+    }
+    let k = 1.0 / BANK_DEPTH;
+    let base = g.misc.x;
+    let a = max(g.camera_pos.y - base, 0.0);
+    let b = max(world.y - base, 0.0);
+    var along = exp(-k * b);
+    let d = a - b;
+    if abs(d) > 0.05 {
+        along = (exp(-k * b) - exp(-k * a)) / (k * d);
+    }
+    let drift = g.wind.xy * (g.misc.y * 0.6);
+    let p = world.xz * 0.045 - drift;
+    let n = vnoise(p) * 0.65 + vnoise(p * 2.3 + vec2<f32>(7.0, 3.0) - drift * 0.5) * 0.35;
+    let clump = smoothstep(0.28, 0.72, n);
+    let tau = BANK_DENSITY * mist * clump * dist * along;
+    return min(1.0 - exp(-tau), BANK_MOST);
+}
+
 // Fade lit colour into the air, which is warmer toward the sun. Its colours
 // are in the HDR scale.
 fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
@@ -339,7 +422,18 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let f2 = facing * facing;
     let f4 = f2 * f2;
     let toward = 0.8 * f4 * f4;
-    return mix(c, mix(g.fog.rgb, g.haze.rgb, toward), air_amount(world, dist));
+    var amount = air_amount(world, dist);
+    if g.quality.x > 0.5 {
+        amount = 1.0 - (1.0 - amount) * (1.0 - fog_bank(world, dist));
+    }
+    let out = mix(c, mix(g.fog.rgb, g.haze.rgb, toward), amount);
+    // No world colour past the ceiling before the samples are averaged: one
+    // blazing sample would drag its whole pixel to white (docs/30:55). A
+    // Globals value, so a display with more headroom can raise it.
+    if g.fx.y > 0.0 {
+        return min(out, vec3<f32>(g.fx.y));
+    }
+    return out;
 }
 
 // How hard the wind leans on whatever stands at `xz` right now (0.15 to
@@ -569,7 +663,7 @@ fn model_contact(world: vec3<f32>, up: f32) -> f32 {
 // light the surface gives out on top.
 fn shade_ao(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, ao: f32, emit: vec3<f32>) -> vec3<f32> {
     let ndl = sun_ndl(n, world);
-    return finish(albedo * (g.sun_color.rgb * ndl + ambient_light(n) * ao + local_lights(world, n)) + emit, world);
+    return finish(albedo * (g.sun_color.rgb * ndl + (ambient_light(n) + ground_bounce(world, n)) * ao + local_lights(world, n)) + emit, world);
 }
 
 fn shade(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
@@ -588,6 +682,9 @@ fn shade_material(
     ao: f32,
     emit: vec3<f32>,
 ) -> vec3<f32> {
+    if g.quality.x > 0.5 {
+        return shade_ggx(albedo, n, world, rough, metal, ao, emit);
+    }
     let sun = g.sun_dir.xyz;
     let ndl = sun_ndl(n, world);
     let v = normalize(g.camera_pos.xyz - world);
@@ -596,9 +693,75 @@ fn shade_material(
     let f0 = mix(vec3<f32>(0.04), albedo, metal);
     let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
     let spec = fresnel * pow(max(dot(n, h), 0.0), power) * (power + 8.0) / 25.13;
-    let ambient = ambient_light(n) * ao;
+    let ambient = (ambient_light(n) + ground_bounce(world, n)) * ao;
     let diffuse = albedo * (1.0 - metal);
     let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + f0 * ambient * 0.6;
+    return finish(c + emit, world);
+}
+
+// High and Ultra's textured surfaces (docs/30-cinematic-lighting.md, "Air,
+// light and colour"): the sun's highlight is GGX with Smith's visibility (a
+// tight core with a long tail, as real metal and varnish have, in place of
+// Blinn-Phong's even bell), anti-aliased from how fast the normal turns across
+// the pixel so a thin spear's glint does not shimmer; and the sky the surface
+// mirrors, which is what a metal is mostly made of, is the analytic sky
+// along the reflected ray (its horizon, its zenith and the glow round the sun),
+// blurred toward the ambient light by roughness, in place of a flat
+// `f0 * ambient * 0.6`. Light is by the mobile split-sum fit (Karis, 2014).
+const GGX_MAX: f32 = 16.0;
+fn env_brdf(f0: vec3<f32>, rough: f32, ndv: f32) -> vec3<f32> {
+    let r = rough * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
+    let ab = vec2<f32>(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+fn sky_probe(r: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
+    let sun = g.sun_dir.xyz;
+    let up = mix(g.sky_horizon.rgb, g.sky_top.rgb, pow(clamp(r.y, 0.0, 1.0), 0.45))
+        + g.sun_color.rgb * (pow(max(dot(r, sun), 0.0), 12.0) * 0.25);
+    // Below the horizon a surface sees the ground: the ambient light of the
+    // ground, not a second sky.
+    let down = g.ground_ambient.rgb * 0.9;
+    let probe = mix(down, up, smoothstep(-0.12, 0.22, r.y));
+    return mix(probe, ambient_light(n) * 1.1, rough * rough);
+}
+
+fn shade_ggx(
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    world: vec3<f32>,
+    rough: f32,
+    metal: f32,
+    ao: f32,
+    emit: vec3<f32>,
+) -> vec3<f32> {
+    let sun = g.sun_dir.xyz;
+    let ndl = sun_ndl(n, world);
+    let v = normalize(g.camera_pos.xyz - world);
+    let h = normalize(sun + v);
+    let ndv = max(dot(n, v), 1e-3);
+    let ndh = max(dot(n, h), 0.0);
+    let vdh = max(dot(v, h), 0.0);
+    let geo = max(dot(n, sun), 0.0);
+    // Specular anti-aliasing: the variance of the normal across the pixel
+    // widens the highlight (Kaplanyan; Tokuyoshi and Kaplanyan).
+    let dn = dpdx(n);
+    let dm = dpdy(n);
+    let kernel = min(2.0 * 0.25 * (dot(dn, dn) + dot(dm, dm)), 0.18);
+    let alpha = max(rough * rough, 0.04);
+    let a2 = clamp(alpha * alpha + kernel, 0.0016, 1.0);
+    let denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    let d = a2 / (3.14159265 * denom * denom);
+    let vis = 0.5 / (geo * sqrt(ndv * ndv * (1.0 - a2) + a2) + ndv * sqrt(geo * geo * (1.0 - a2) + a2) + 1e-4);
+    let f0 = mix(vec3<f32>(0.04), albedo, metal);
+    let fresnel = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
+    let spec = min(fresnel * (d * vis), vec3<f32>(GGX_MAX));
+    let ambient = (ambient_light(n) + ground_bounce(world, n)) * ao;
+    let diffuse = albedo * (1.0 - metal);
+    let r = reflect(-v, n);
+    let env = sky_probe(r, n, rough) * env_brdf(f0, rough, ndv) * ao;
+    let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + env;
     return finish(c + emit, world);
 }
 

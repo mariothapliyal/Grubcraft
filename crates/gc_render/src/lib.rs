@@ -420,6 +420,10 @@ struct Globals {
     fx: [f32; 4],
 }
 
+/// The most a world colour may be before the samples are averaged, in the
+/// HDR scale (sunlit white paint is about 1.7): High and Ultra only.
+const WORLD_CEILING: f32 = 24.0;
+
 /// The map's own textures in the world bind group.
 struct WorldViews {
     heightmap: wgpu::TextureView,
@@ -565,6 +569,8 @@ pub struct Renderer {
     quality: Quality,
     /// What the weather puts in the air (see [`Renderer::set_air`]).
     air: Air,
+    /// The display's peak white, in the HDR scale (1 for an ordinary screen).
+    peak_white: f32,
     /// The tuning panel's switch for the film curve ([`Renderer::set_filmic`]).
     filmic_tuned: bool,
     /// The contact and canopy occlusion field (contact.rs).
@@ -1355,6 +1361,7 @@ impl Renderer {
             quality: Quality::default(),
             air: Air::default(),
             filmic_tuned: true,
+            peak_white: 1.0,
             contact,
             wind: [0.0; 2],
             chunk_indices,
@@ -1530,6 +1537,13 @@ impl Renderer {
     /// A/B of the tuning panel, F10), from the next frame on.
     pub fn set_filmic(&mut self, on: bool) {
         self.filmic_tuned = on;
+    }
+
+    /// The display's peak white as a multiple of an ordinary screen's, from
+    /// the next frame on: 1 for SDR. A bright (HDR) display raises it, and the
+    /// ceiling on a world colour and the grade's peak follow.
+    pub fn set_peak_white(&mut self, peak: f32) {
+        self.peak_white = peak.clamp(1.0, 8.0);
     }
 
     /// What the weather puts in the air, from the next frame on: the mist
@@ -2582,7 +2596,23 @@ impl Renderer {
                 // relief's zone measures a pixel's footprint by.
                 self.world_size().1 as f32 / 720.0,
             ],
-            fx: [self.quality.shed_lane(), 0.0, self.air.mist, 0.0],
+            // z: the mist, none under Clarity (a bank hides what stands in it).
+            fx: [
+                self.quality.shed_lane(),
+                // y: the ceiling on a world colour before the multisamples are
+                // averaged (High and Ultra; none below).
+                if self.quality.tier == Tier::Standard {
+                    0.0
+                } else {
+                    WORLD_CEILING * self.peak_white
+                },
+                if self.quality.clarity {
+                    0.0
+                } else {
+                    self.air.mist
+                },
+                0.0,
+            ],
         };
         self.post.write_grade(
             &self.queue,
@@ -2593,6 +2623,7 @@ impl Renderer {
             &self.quality,
             self.options.filmic && self.filmic_tuned,
             self.world_size().1,
+            self.peak_white,
         );
         // With nothing to draw the frame is a bare clear: no uploads and no
         // depth buffer, to measure the floor cost of presenting.

@@ -6272,6 +6272,23 @@ impl Running {
             .set_filmic(self.atmosphere.extra(atmosphere::Extra::Filmic) > 0.5);
         let wind = self.atmosphere.wind();
         self.renderer.set_wind([wind.x, wind.y]);
+        // What the weather puts in the air, for the High and Ultra looks
+        // (mist banks on the water, the rain and snow veils).
+        let (weather, amount) = self.atmosphere.weather();
+        self.renderer.set_air(gc_render::Air {
+            mist: self.atmosphere.mist(),
+            rain: if weather == gc_render::Weather::Rain {
+                amount
+            } else {
+                0.0
+            },
+            snow: if weather == gc_render::Weather::Snow {
+                amount
+            } else {
+                0.0
+            },
+            dust: 0.0,
+        });
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).
         let (tier, shed) = resolution::drawn(self.preset(), self.governor.level());
