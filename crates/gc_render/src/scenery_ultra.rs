@@ -2,8 +2,10 @@
 //! (three 1,024 px kits in the Ultra ground arrays, layers 17 to 19: an oak,
 //! a pine and a moss-grown bark, chosen by where each tree stands), the
 //! furrows' cavity, a moss band on the lower trunk, a trunk foot and a
-//! smooth fade at the detail's reach. Foliage keeps its one plane and its
-//! Standard textures. It is made only with the Ultra ground (see
+//! smooth fade at the kits' own reach (35 tiles). Foliage keeps its one plane
+//! and its Standard textures, and the stones their Standard detail with the
+//! hue of the rock kit their land names (in the foot section, at every
+//! distance). It is made only with the Ultra ground (see
 //! ground_ultra.rs), as a pipeline of its own, so Battery, Balanced and High
 //! keep the Standard scenery shader as it was. See docs/31-surface-detail.md,
 //! "Ultra textures, stage 3", and `shaders/scenery_ultra.wgsl`.
