@@ -800,7 +800,25 @@ These are stills from lavapipe, taken again after the review fixes (the shadow t
 
 Summary: visible in these stills is the narrower, harder shadow at a soldier's feet at zoom 4 (in a crop), the first-person grass shadows, and the fog check. Not visible at these sizes: the soldiers at zoom 1 and 8, the trees' penumbrae, the wide edges under Overcast and Storm, the seam, and any light beam. Changed in a way the stage did not aim for: the whole frame is a little hazier and brighter toward the sun (2 to 4 grey levels in the open views, which the shafts' lit-air term causes). Not tested in a still: the wide-penumbra sampling at Overcast and Storm against a lit tree line, the shaft grain and the penumbra in motion, and the near map's coarse-LOD casters on rocks and soldiers at close zoom.
 
-@@MEASUREMENTS@@
+**Measurements**
+
+Lavapipe at 1280 by 720, `--gpu-times --no-governor`, 40 frames, GPU time per frame as the renderer's own timer reports it (a CPU rasteriser: it overstates a real GPU's cost, and the Mac cost is unmeasured). The *base* is the build of `32a436ad`; *stage 6* is this branch. Ultra: two runs per cell, run one then run two, then the mean; High: one run. Three scenes: a battle (`field-1v1` replay from 60 seconds, noon, distance 40), first person (the `field-heroes-1v1` replay from 100 seconds, golden hour, in the hero's eye) and a still wild view toward the sun (golden hour, distance 40).
+
+| Scene, tier | Base (ms) | Stage 6 (ms) | Stage 6 over base |
+|---|---|---|---|
+| Battle, Ultra | 998, 1026 (mean 1012) | 1073, 1209 (mean 1141) | 1.13 |
+| First person, Ultra | 1733, 1839 (mean 1786) | 1748, 1924 (mean 1836) | 1.03 |
+| Wild view, Ultra | 1280, 1304 (mean 1292) | 1754, 1653 (mean 1704) | 1.32 |
+| Battle, High | 711 | 705 | 0.99 |
+| First person, High | 599 | 604 | 1.01 |
+| Wild view, High | 784 | 741 | 0.95 |
+
+- High is the same code and the same text, so its ratios are the noise of the machine (up to 5% here). The Ultra runs of the battle scene spread by 12% between two runs of the same binary, so the 1.13 is a bound, not a figure.
+- The near pass (`shadow near`) costs 72 and 80 ms in the battle scene (6 to 7% of the frame), 117 and 124 ms in first person (6 to 7%) and 101 and 96 ms in the wild view (6%). It draws every scenery caster, soldier and box that the far map draws (see Not done), and its time is nearly the same in all three scenes, so most of it is that fixed vertex work.
+- The wild view looks toward the sun at golden hour, where the shafts are strongest, and it is the one that grows by a third: about 100 ms of it is the near pass and the rest, about 300 ms, is in the world pass (`world` 1099 to 1410 ms), where the shafts' twelve steps of shadow lookups at every pixel of the ground and the scenery and the wider shadow filtering run (the two were not separated by a run with one of them off). First person has no marched shafts and grows by 3%, inside the noise.
+- The `shadow` pass (the far map) is about the same as the base's in all three scenes.
+- On a real GPU the shadow lookups are cheaper and the vertex work of the near pass probably dearer than here, so the proportions may differ; the governor's order (shafts, then the near map) is a guess until a Mac or an integrated GPU is timed.
+- An earlier run of the battle scene on a build before the review fixes was killed when its display server was shut down; it was run again and is not in the table.
 
 **Not done**
 
