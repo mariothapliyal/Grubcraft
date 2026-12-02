@@ -479,7 +479,7 @@ mod capability_tests {
             gc_render::SHED_ORDER[usize::from(gc_render::SHED_MARKS_AT) - 1],
             "ground marks"
         );
-        assert!(gc_render::SHED_FLUTTER_AT < gc_render::SHED_MARKS_AT);
+        const { assert!(gc_render::SHED_FLUTTER_AT < gc_render::SHED_MARKS_AT) };
         assert_eq!(
             gc_render::SHED_ORDER.len(),
             usize::from(gc_render::SHED_STEPS)
