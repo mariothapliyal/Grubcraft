@@ -33,7 +33,7 @@ const STEPS: [Step; 6] = [
     Step {
         title: "Train",
         scene: train,
-        text: "Select a building, press a button to hire regiments (five queue). Heroes: hire one, select it, press F6 to fight from its eye.",
+        text: "Select a building, press a button to hire (five queue). Heroes: hire one, select it, press F6 (Settings first).",
     },
     Step {
         title: "Command",

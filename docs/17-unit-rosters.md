@@ -60,6 +60,7 @@ Heroes take and deal ×1.0 against everything. Siege units deal ×3.0 to Fortifi
 
 - **Heroes** never rout. They cost 200 Grub and 50 Marrow, take 40 s to hire at the faction's hero building, and use 5 supply. Each has two abilities (since H2, 2026-11-22; the others were dropped, [44 · Hero abilities](44-hero-abilities.md)): a basic one with three ranks (written 1/2/3 below; ranks at levels 1, 4 and 7) and an ultimate from level 6. Hero stats grow every level by the amounts listed.
 - **Hero leadership** (decided 2026-11-22, [43 · Heroes](43-heroes.md)): a hero leads its player's regiments within 16 tiles as the Field Battle general does (1 morale a second, breaking point 5 lower, undead strike 10% harder); its fall costs those within 16 tiles 10 morale.
+- **Field Battle prices** (2026-11-29, #452): a hero's price at level 1 in a Field Battle army is 600 points, except the Usurer and the Ronin (900) and the Queen-in-Waiting and the Refractor (450). Each level adds 15% of the level-1 price. The numbers are in [43 · Heroes](43-heroes.md#field-battle-balance-with-heroes).
 - **Workers** and Support units are not counted as regiments for the "6 to 8 regiment types" rule in 03.
 - Every Brood regiment and worker also costs one larva.
 
@@ -250,9 +251,9 @@ Larvae are not spent on abilities. Each Hive and Hatchery Pit holds up to 3 larv
 
 | Hero | Role | HP (+/lvl) | Speed | Turn | Spacing | Atk / Def / Dmg (+/lvl) | Chg | Ranged (dmg +/lvl) |
 |---|---|---|---|---|---|---|---|---|
-| The Queen-in-Waiting | Mother, support | 280 (+27) | 3.5 | 160 | 1.6 / 1.6 | 40 / 40 / 14 (+2) | 0 | |
-| The Devourer | Bruiser | 390 (+40) | 4.0 | 180 | 1.6 / 1.6 | 60 / 40 / 24 (+3) | 30 | |
-| The Whisperer | Controller | 260 (+25) | 3.5 | 200 | 1.0 / 1.0 | 35 / 35 / 12 (+1) | 0 | |
+| The Queen-in-Waiting | Mother, support | 280 (+27) | 3.5 | 160 | 1.6 / 2.4 | 40 / 40 / 14 (+2) | 0 | |
+| The Devourer | Bruiser | 390 (+40) | 4.0 | 180 | 1.75 / 2.5 | 60 / 40 / 24 (+3) | 30 | |
+| The Whisperer | Controller | 260 (+25) | 3.5 | 200 | 1.4 / 2.0 | 35 / 35 / 12 (+1) | 0 | |
 
 - **The Queen-in-Waiting** (hired at the Queen's Chamber)
   - **Spawn Brood** · active · 40 s — Hatches 1/2/3 Spawnlings regiments beside her for 30 s. [Summon]
@@ -654,4 +655,4 @@ The in-game Guide ([08 · UI/UX](08-ui-ux.md#guide)) shows the numbers of this f
 - **Units.** `tagline` is the one-line benefit shown wherever the unit appears as something a building trains, hires or evolves into. A unit's own Upgrades tab lists its evolutions and its roster abilities (the roster's `effect` is the benefit line).
 - **Class counters.** `classes.ron` holds the damage multipliers of [Classes and counters](#classes-and-counters) as `(attacker, target, multiplier)` rows. A troop's "Strong against" is every class it deals more than x1.0 to, and its "Weak against" every class that deals it more than x1.0 or that it deals less than x1.0 to. Heroes take and deal x1.0.
 - **Rules, checked by `guide_data` tests.** Every building, unit and hero in the rosters has exactly one entry, and every entry names something in the roster. Summaries are at most 350 characters, taglines at most 80, text is printable ASCII (the font draws nothing else) with no stray spaces. Every tier upgrade has a note, and no note names something that does not exist. Adding a roster entry without prose fails `cargo test -p gc_game guide_data`.
-- **Hero hire cost.** Rosters have no field for it (the baker gives every hero the same price), so the Guide prints that price (200 Grub and 50 Marrow, 40 s, 5 supply) and the level, leadership and revive rules from [43 · Heroes](43-heroes.md). The abilities listed above do nothing until H2.
+- **Hero hire cost.** Rosters have no field for it (the baker gives every hero the same price), so the Guide prints that price (200 Grub and 50 Marrow, 40 s, 5 supply) and the level, leadership and revive rules from [43 · Heroes](43-heroes.md). The abilities listed above have worked since H2 (2026-11-28).

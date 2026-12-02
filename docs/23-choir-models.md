@@ -2,7 +2,7 @@
 
 The Shard Choir is the crystal faction of Grubcraft. Its units are crystal constructs: bodies of frosted glass, glowing with cyan veins, with violet accents and parts that float free of the body. This document covers its eleven 3D models: how they are made, where the sources live, and the numbers behind them. The look itself is described in [09 · Art and Audio](09-art-and-audio.md), and the credits for the free packs we build on are in [CREDITS.md](../CREDITS.md).
 
-**Built so far:** all eleven models are built to final quality and listed in `assets-src/models.ron`; Shardlings replace the old Alien stand-in. The game draws only one of them today (see [Known limits](#known-limits)).
+**Built so far:** all eleven models are built to final quality and listed in `assets-src/models.ron`; Shardlings replace the old Alien stand-in. The game draws all of them (checked 2026-12-02).
 
 ## What this is
 
@@ -80,7 +80,7 @@ The build tools need Blender's Python module (`pip install bpy` in a virtual env
 
 ## Known limits
 
-- **Only one of the eleven is drawn in the game today.** The game draws models only for unit types listed in `data/units.ron`, and Shardlings is the only Choir unit listed there. The rest appear in the Unit viewer on the main menu and in the `--showroom all` view, which shows every model.
+- **Every one is drawn in the game.** Conquest, the Field Battle army builder and the sandbox's All factions tab use each faction's whole roster, and the game finds each unit's model by its name (`UnitTable::of` in `crates/gc_game/src/main.rs`). The `--showroom all` view still shows every model side by side.
 - **Floating parts are rigid and keyed, not physics.** They drift, lag and fall because their motion is set at chosen frames. Nothing is simulated.
 - **Glass is opaque.** The engine has no transparency for soldiers, so the glass is suggested by colour, veins and glow, not by seeing through it.
 - **Skyglass and Monolith hover by their clips only.** The game has no flying layer, so their hover is what their clips show and nothing more.

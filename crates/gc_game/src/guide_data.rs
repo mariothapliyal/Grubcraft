@@ -50,10 +50,10 @@ const HERO_ABILITIES: &str =
 /// Taking command of a hero from its own eye (docs/46-first-person-hero.md).
 /// Each line is one row of the hero's Overview card; the numbers are the
 /// simulation's (a test pins them).
-const FP_ENTER: &str = "Select it, press F6 (Settings, Take command). WASD walk, the mouse looks, Shift sprints, Space sidesteps";
+const FP_ENTER: &str = "Turn on Hero view (F6) in Settings. Select the hero, press F6. WASD walk, the mouse looks, Shift sprints, Space sidesteps";
 const FP_BLOWS: &str = "Left button: tap for a light blow, hold 0.6 s and let go for a heavy one. Right button holds the guard up (pace halves)";
 const FP_STAMINA: &str = "100 points: a sprint drains 15 a second, a sidestep costs 30 and then waits 2 s, a winded hero under 20 walks. Resting refills it";
-const FP_ARMY: &str = "Hold Q for the wheel: Advance, Charge, Skirmish, Brace, Fall back, Run to me, Follow me, Hold here. E calls the army to you. Tab gives the mouse back";
+const FP_ARMY: &str = "Hold Q for the wheel: Advance to my sight, Charge, Skirmish, Brace, Fall back, Run to me, Follow me, Hold here. E calls the army to you. Tab gives the mouse back";
 const FP_FALL: &str = "When it dies the view sinks, then lifts to the map and first person ends. Revive it at its building, select it and press F6 again";
 const FP_HELD: &str = "Stunned, trapped or cocooned, the legs are refused and a red line says why";
 const FP_SHOOT: &str = "A ranged hero shoots standing or crouched (right button), not walking. Crouching steadies the aim by 10 points. The crosshair arms light over the reload";
