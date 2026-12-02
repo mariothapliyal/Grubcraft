@@ -374,9 +374,11 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
     if in.cell.z < -0.5 {
         // Soot is dark, so the fire's light shows on its underside: the part
         // of the puff that faces down takes the light of the fires round it
-        // and the warmth it was born in, most at the foot of the column. At
-        // night the warmth is held down so the body stays a dark shape of its
-        // own and does not turn into a pink haze.
+        // and the warmth it was born in, most at the foot of the column. The
+        // warm underside is capped at (0.5, 0.2, 0.06) at every light level;
+        // the factor mix(1.0, 0.4, dim) only cuts it further at night, so the
+        // body stays a dark shape of its own and does not turn into a pink
+        // haze.
         let dim = 1.0 - smoothstep(0.03, 0.3, dot(in.amb, vec3<f32>(0.3333)));
         let below = smoothstep(0.35, -0.85, in.uv.w);
         let young = 1.0 - smoothstep(0.0, 0.7, u);

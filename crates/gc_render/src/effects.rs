@@ -1954,6 +1954,14 @@ mod tests {
             assert_eq!(p.color[3], 255);
         }
         assert!(hearth.iter().all(|p| p.flags & flags::SOOT == 0));
+        // Fire soot is born about 0.4 of the puff's size above the ground
+        // (size is 1.0 here); hearth and Standard smoke are born on it.
+        assert!(
+            fire.iter().all(|p| (p.pos.y - 0.4).abs() < 1e-4),
+            "{:?}",
+            fire.iter().map(|p| p.pos.y).collect::<Vec<_>>()
+        );
+        assert!(hearth.iter().all(|p| p.pos.y == 0.0));
         // No more cover than Standard's column: count times radius squared.
         let cover =
             |v: &[Particle]| -> f32 { v.iter().map(|p| p.size[1] * p.size[1]).sum::<f32>() };
@@ -1968,6 +1976,8 @@ mod tests {
             cover(&fire),
             cover(&std)
         );
+        // Standard's output is unchanged: born on the ground, even for fire.
+        assert!(!std.is_empty() && std.iter().all(|p| p.pos.y == 0.0));
     }
 
     #[test]
