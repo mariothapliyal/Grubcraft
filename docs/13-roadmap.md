@@ -78,6 +78,7 @@ Conquest is the primary mode, but Field Battle is built first because it is the 
 
 ### M4 · The Reach Lives
 *Goal: the world feels alive and the game is learnable.*
+- **Finishing plan (2026-12-02):** [47 · The Reach Lives](47-the-reach-lives.md) builds what M4 still lacks in nine stages: creep camps, the relations ledger and hero items; playable hamlets; mercenary companies and frontier sites; Titan Events and Shrines; the post-game screen and Restage; the Codex and sound; Hollow Lung and Marrowfen; the water engine's last stages; and one playtest.
 - Grubfolk hamlets (market, mercenaries, rumours, raiding, reputation), creep camps and items, Shrines.
 - Titan Events (Tremors and Bloodseeps, Marrow Bloom, Heartbeat).
 - Tutorial "First Harvest" and faction primers for Clans and Brood; contextual hints; codex.
