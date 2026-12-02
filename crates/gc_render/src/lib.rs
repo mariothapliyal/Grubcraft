@@ -2805,12 +2805,7 @@ impl Renderer {
             .unwrap_or((Mat4::IDENTITY, 0.0));
         let (lights_base, lights_extra) =
             lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]);
-        self.trample_gate = match (self.quality.tier, self.quality.clarity) {
-            (Tier::Standard, _) => 0.0,
-            (Tier::Ultra, _) if self.quality.shed >= quality::SHED_MARKS_AT => 0.0,
-            (_, true) => 0.5,
-            _ => 1.0,
-        };
+        self.trample_gate = self.quality.trample_gate();
         let mut globals = Globals {
             view_proj: frame.view_proj.to_cols_array_2d(),
             camera_pos: frame.camera_pos.extend(1.0).to_array(),

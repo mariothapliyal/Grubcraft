@@ -6858,7 +6858,7 @@ impl Running {
         effects::in_sight_stamps(
             &mut stamps,
             showing,
-            tier_now == gc_render::Tier::Ultra && shed_now >= gc_render::SHED_MARKS_AT,
+            shed_now >= gc_render::SHED_MARKS_AT,
             |tile| reveal || fog.sees_tile(tile),
         );
         self.renderer

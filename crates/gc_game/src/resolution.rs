@@ -353,11 +353,16 @@ impl Governor {
 }
 
 /// The tier and extras to draw at: what `preset` asks for, less what the
-/// governor has shed at `level`.
+/// governor has shed at `level`. Ultra held at High's looks keeps every extra
+/// shed (`SHED_STEPS`, which the renderer reads below Ultra only for the ones
+/// High also has, the ground's marks), so a look shed four steps earlier does
+/// not come back at the most overloaded step.
 pub fn drawn(preset: GraphicsPreset, level: u8) -> (gc_render::Tier, u8) {
     use gc_render::Tier;
     match (preset, level) {
-        (GraphicsPreset::Ultra, l) if l > gc_render::SHED_STEPS => (Tier::High, 0),
+        (GraphicsPreset::Ultra, l) if l > gc_render::SHED_STEPS => {
+            (Tier::High, gc_render::SHED_STEPS)
+        }
         (GraphicsPreset::Ultra, l) => (Tier::Ultra, l),
         (GraphicsPreset::High, 0) => (Tier::High, 0),
         (GraphicsPreset::High, _) => (Tier::Standard, 0),
@@ -449,7 +454,33 @@ mod capability_tests {
         assert_eq!(drawn(GraphicsPreset::Ultra, 3), (Tier::Ultra, 3));
         assert_eq!(
             drawn(GraphicsPreset::Ultra, gc_render::SHED_STEPS + 1),
-            (Tier::High, 0)
+            (Tier::High, gc_render::SHED_STEPS)
+        );
+        // Ground marks are shed at their step and stay off down the ladder,
+        // High's looks included, and a High preset keeps them.
+        for level in 0..=gc_render::SHED_STEPS + 1 {
+            let (tier, shed) = drawn(GraphicsPreset::Ultra, level);
+            let marks = gc_render::Quality {
+                tier,
+                clarity: false,
+                shed,
+            }
+            .trample_gate();
+            assert_eq!(
+                marks > 0.0,
+                level < gc_render::SHED_MARKS_AT,
+                "level {level}"
+            );
+        }
+        let (tier, shed) = drawn(GraphicsPreset::High, 0);
+        assert!(
+            gc_render::Quality {
+                tier,
+                clarity: false,
+                shed
+            }
+            .trample_gate()
+                > 0.0
         );
         assert_eq!(drawn(GraphicsPreset::High, 0), (Tier::High, 0));
         assert_eq!(drawn(GraphicsPreset::High, 1), (Tier::Standard, 0));

@@ -33,7 +33,10 @@ pub struct Quality {
     pub clarity: bool,
     /// How many of Ultra's heaviest extras the frame-time governor has
     /// switched off, 0 to [`SHED_STEPS`] (docs/12-performance.md, "The
-    /// governor"). It means nothing below Ultra. The order is `SHED_ORDER`.
+    /// governor"). It means nothing to the shaders below Ultra; the game
+    /// draws Ultra held at High's looks as High with `SHED_STEPS` shed, which
+    /// keeps the ground's marks off ([`Quality::trample_gate`]). The order is
+    /// `SHED_ORDER`.
     pub shed: u8,
 }
 
@@ -123,6 +126,19 @@ impl Quality {
         ]
     }
 
+    /// How much of the ground's marks to show: 0 on Standard, and from the
+    /// governor's step [`SHED_MARKS_AT`] on at any tier above it (Ultra held
+    /// at High's looks keeps them off: they are not a look the ladder gives
+    /// back), half under Clarity, else 1.
+    pub fn trample_gate(self) -> f32 {
+        match (self.tier, self.clarity) {
+            (Tier::Standard, _) => 0.0,
+            _ if self.shed >= SHED_MARKS_AT => 0.0,
+            (_, true) => 0.5,
+            _ => 1.0,
+        }
+    }
+
     /// How many extras are shed, as the shaders read it (0 below Ultra,
     /// where nothing is shed).
     pub(crate) fn shed_lane(self) -> f32 {
@@ -166,5 +182,23 @@ mod tests {
         assert_eq!(q(Tier::Ultra, 200).shed_lane(), f32::from(SHED_STEPS));
         assert_eq!(q(Tier::High, 3).shed_lane(), 0.0);
         assert_eq!(SHED_ORDER.len(), usize::from(SHED_STEPS));
+    }
+
+    #[test]
+    fn the_marks_gate_stays_shut_from_its_step_down_to_high() {
+        let q = |tier, clarity, shed| Quality {
+            tier,
+            clarity,
+            shed,
+        };
+        assert_eq!(q(Tier::Standard, false, 0).trample_gate(), 0.0);
+        assert_eq!(q(Tier::High, false, 0).trample_gate(), 1.0);
+        assert_eq!(q(Tier::Ultra, true, 0).trample_gate(), 0.5);
+        assert_eq!(q(Tier::Ultra, false, SHED_MARKS_AT - 1).trample_gate(), 1.0);
+        for shed in SHED_MARKS_AT..=SHED_STEPS {
+            assert_eq!(q(Tier::Ultra, false, shed).trample_gate(), 0.0);
+            // Ultra held at High's looks (the game's `drawn`) stays shut.
+            assert_eq!(q(Tier::High, false, shed).trample_gate(), 0.0);
+        }
     }
 }
