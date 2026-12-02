@@ -196,8 +196,14 @@ impl Creeper {
                     return notes;
                 };
                 if h.ruined || h.razed {
-                    self.sacked += 1;
-                    notes.push(format!("Hamlet at ({:.0}, {:.0}) sacked", at.x, at.y));
+                    // Its sacker it counts Hostile; another's sack leaves it
+                    // only Wary of this party.
+                    if s.world.hamlet_stance(hamlet, s.party) == Stance::Hostile {
+                        self.sacked += 1;
+                        notes.push(format!("Hamlet at ({:.0}, {:.0}) sacked", at.x, at.y));
+                    } else {
+                        notes.push("Someone else sacked the hamlet first".to_string());
+                    }
                     self.end(s.now);
                 } else if (self.soldiers(s) as f32) < GIVE_UP_SHARE * started_with as f32
                     || s.now >= ends
@@ -380,9 +386,19 @@ fn choose(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> {
 /// A garrison strayed this far from its hamlet is no longer guarding it.
 const LEASH: f32 = gc_sim::hamlets::LEASH_TILES as f32;
 
-/// The market `s.party` trades at: the nearest hamlet to its home it has
-/// met, standing and not Hostile (see [`super::steward`]'s Envoy).
-pub fn market(s: &Sense, home: Vec2) -> Option<usize> {
+/// The market `s.party` trades at: the nearest hamlet to its first main
+/// building it has met, standing and not Hostile (see [`super::steward`]'s
+/// Envoy). The raiding party spares the same one.
+pub fn market(s: &Sense) -> Option<usize> {
+    let structures = s.world.structures()?;
+    let table = structures.buildings();
+    let home = (structures.iter())
+        .filter(|v| v.owner == s.party)
+        .find(|v| {
+            (table.get(usize::from(v.building)))
+                .is_some_and(|b| b.role == gc_sim::structures::Role::Main)
+        })
+        .map(|v| v2(v.centre()))?;
     met_hamlets(s)
         .filter(|&(_, _, stance)| stance != Stance::Hostile)
         .min_by(|a, b| a.1.distance(home).total_cmp(&b.1.distance(home)))
@@ -404,7 +420,7 @@ fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> 
         return None;
     }
     let ours = Force::of(s.view, party.iter().copied());
-    let spared = market(s, from);
+    let spared = market(s);
     // A rival army (seen now or last seen) near enough to punish a raid.
     let rival_near = |at: Vec2| {
         (s.view.regiments.iter().chain(s.view.last_seen())).any(|r| {
@@ -414,10 +430,15 @@ fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> 
                 && r.pos.distance(at) <= RAID_CLEAR
         })
     };
-    let beaten = |k: usize, at: Vec2| {
-        let guard = (s.world.hamlets().nth(k))
+    // Its guard on watch (within its leash of the green), if any.
+    let guard_of = |k: usize, at: Vec2| {
+        (s.world.hamlets().nth(k))
             .and_then(|h| h.garrison)
             .and_then(|g| s.world.regiments.get(g))
+            .filter(|g| v2(g.position).distance(at) <= LEASH)
+    };
+    let beaten = |k: usize, at: Vec2| {
+        let guard = guard_of(k, at)
             .and_then(|g| synth(s, g.unit, at, party[0], gc_sim::GRUBFOLK, Some(g.models)));
         let e = estimate(&ours, &Force::of(s.view, guard.iter()), Approach::CONTACT);
         e.margin >= WIN_MARGIN && e.ours_lost <= MOST_LOST
@@ -425,6 +446,9 @@ fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> 
     met_hamlets(s)
         .filter(|&(k, at, stance)| {
             stance != Stance::Friendly
+                // Only a Hostile hamlet can be sacked; attacking its guard
+                // makes it so, and with no guard there is nothing to attack.
+                && (stance == Stance::Hostile || guard_of(k, at).is_some())
                 && Some(k) != spared
                 && at.distance(from) <= REACH
                 && !rival_near(at)

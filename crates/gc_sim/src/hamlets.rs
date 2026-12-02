@@ -146,6 +146,9 @@ pub(crate) struct Hamlet {
     sack: Option<(PlayerId, u32)>,
     /// Since when it has had no garrison (killed with no sack).
     bare_since: Option<u32>,
+    /// The players who attacked it since the ledger last settled (a
+    /// bitmask): one order to many regiments is one attack.
+    provoked: u8,
 }
 
 /// Why a trade or gift was refused.
@@ -349,6 +352,7 @@ impl Hamlets {
                 None => h.u8(u8::MAX),
             }
             h.u32(x.bare_since.map_or(u32::MAX, |t| t));
+            h.u8(x.provoked);
         }
         self.ledger.hash_into(h);
     }
@@ -398,8 +402,8 @@ pub(crate) enum Move {
     Met(u16, u8),
     /// Hamlet `k` was sacked by the player.
     Sacked(u16, PlayerId),
-    /// Hamlet `k` rebuilds (or raises a new garrison).
-    Raise(u16),
+    /// Hamlet `k` rebuilds (`true`), or raises a new garrison.
+    Raise(u16, bool),
 }
 
 impl Hamlets {
@@ -455,7 +459,7 @@ impl Hamlets {
                 if now >= h.ruined_until {
                     h.ruined_until = 0;
                     h.sack = None;
-                    moves.push(Move::Raise(k as u16));
+                    moves.push(Move::Raise(k as u16, true));
                 }
                 continue;
             }
@@ -507,7 +511,7 @@ impl Hamlets {
                         && enemy(regs, at, CLEAR_TILES).is_none()
                     {
                         h.bare_since = None;
-                        moves.push(Move::Raise(k as u16));
+                        moves.push(Move::Raise(k as u16, false));
                     }
                 }
             }
@@ -698,19 +702,23 @@ impl crate::World {
                     at,
                 });
             }
-            Move::Raise(k) => {
+            Move::Raise(k, rebuilt) => {
                 let k = usize::from(k);
                 let h = self.hamlets.list[k];
                 if h.garrison.and_then(|g| self.regiments.resolve(g)).is_none() {
                     self.raise_garrison(k);
                 }
-                if let Some(c) = &mut self.conquest {
+                if rebuilt && let Some(c) = &mut self.conquest {
                     c.economy.close_post(k, false);
                 }
-                self.events.hamlet(Event::HamletRaised {
-                    hamlet: k as u16,
-                    at: h.setup.at,
-                });
+                // Told only when it rebuilt or a guard did come (no room on
+                // the green: it tries again later).
+                if rebuilt || self.hamlets.list[k].garrison.is_some() {
+                    self.events.hamlet(Event::HamletRaised {
+                        hamlet: k as u16,
+                        at: h.setup.at,
+                    });
+                }
             }
         }
     }
@@ -728,6 +736,9 @@ impl crate::World {
     /// with them the bands' foes) are worked out afresh.
     fn settle_hamlets(&mut self) {
         let players = self.stances.players_mask();
+        for h in &mut self.hamlets.list {
+            h.provoked = 0;
+        }
         // The ledger is lent out so the stances and events can change.
         let mut ledger = core::mem::take(&mut self.hamlets.ledger);
         ledger.fade();
@@ -887,7 +898,10 @@ impl crate::World {
         if !self.spares(player, target) {
             return;
         }
-        if let Some(k) = self.hamlet_of(target) {
+        if let Some(k) = self.hamlet_of(target)
+            && self.hamlets.list[k].provoked >> player & 1 == 0
+        {
+            self.hamlets.list[k].provoked |= 1 << player;
             (self.hamlets.ledger).remember_with_kin(k, player, Deed::Attacked, Deed::KinAttacked);
         }
     }

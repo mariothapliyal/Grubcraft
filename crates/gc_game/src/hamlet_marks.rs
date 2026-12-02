@@ -168,6 +168,9 @@ pub struct HamletMark {
     /// Whether the viewer has met it.
     pub met: bool,
     pub stance: Stance,
+    /// Whether its middle is in the viewer's sight now (else `view` is as
+    /// last seen, and live answers about it would give the fog away).
+    pub in_sight: bool,
 }
 
 impl HamletMark {
@@ -211,10 +214,15 @@ impl HamletMemory {
         for (k, v) in live.enumerate() {
             let met = v.known >> side & 1 != 0;
             let stance = opinion(k);
-            let view = if seen(&v) {
+            let in_sight = seen(&v);
+            let view = if in_sight {
                 v
             } else if let Some(last) = self.marks.get(k) {
-                last.view
+                // A sack seen once is not known to go on out of sight.
+                HamletView {
+                    sack: None,
+                    ..last.view
+                }
             } else {
                 HamletView {
                     ruined: false,
@@ -226,7 +234,12 @@ impl HamletMemory {
                     ..v
                 }
             };
-            let now = HamletMark { view, met, stance };
+            let now = HamletMark {
+                view,
+                met,
+                stance,
+                in_sight,
+            };
             match self.marks.get_mut(k) {
                 Some(m) => *m = now,
                 None => self.marks.push(now),

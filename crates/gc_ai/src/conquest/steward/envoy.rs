@@ -58,10 +58,10 @@ impl Steward {
             return;
         }
         self.next_envoy = s.now + THINK;
-        let (Some(home), Some(bank)) = (self.home, s.world.bank(s.party)) else {
+        let Some(bank) = s.world.bank(s.party) else {
             return;
         };
-        let Some(k) = creeper::market(s, home) else {
+        let Some(k) = creeper::market(s) else {
             self.trip = None;
             return;
         };

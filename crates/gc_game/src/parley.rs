@@ -143,6 +143,16 @@ impl Running {
     /// with nobody near, a trader must come.
     pub fn trader_near(&self, k: usize) -> Result<RegimentHandle, Refused> {
         let side = self.sandbox.side;
+        // Out of sight, no trader of yours is near it (and the hamlet's
+        // live answer would give the fog away).
+        if !self
+            .hamlet_memory
+            .marks()
+            .get(k)
+            .is_some_and(|m| m.in_sight)
+        {
+            return Err(Refused::NoTrader);
+        }
         self.world.deal_quote(side, k, true)?;
         let at = self.world.hamlets().nth(k).ok_or(Refused::NoHamlet)?.at;
         let at = from_fx_vec(at);
@@ -232,16 +242,34 @@ impl Running {
                 },
             }
         };
+        // Out of sight, a burnt hamlet is known only as last seen.
+        let mark = self.hamlet_memory.marks().get(k).copied();
+        let gift_check = |lots: u8| match mark {
+            Some(m) if !m.in_sight && m.met => {
+                if m.ruined() {
+                    Err(Refused::Ruined)
+                } else {
+                    let rich = self
+                        .world
+                        .bank(side)
+                        .is_some_and(|b| b.grub >= u32::from(lots) * LOT_GRUB);
+                    if rich { Ok(()) } else { Err(Refused::TooPoor) }
+                }
+            }
+            _ => self.world.gift_check(side, k, lots),
+        };
         let gift = |lots: u8, label: &'static str| {
             let grub = u32::from(lots) * LOT_GRUB;
             let what = format!("Gift {grub} Grub");
-            match self.world.gift_check(side, k, lots) {
+            match gift_check(lots) {
                 Ok(()) => Answer {
                     label,
                     detail: "Grub".into(),
                     tip: format!(
-                        "{what} to {name}: they will like you about {} better.",
-                        grub / 20
+                        "{what} to {name}: they will like you up to {} better (gifts \
+                         count for {} at most, fading).",
+                        grub / 20,
+                        gc_sim::relations::rule(gc_sim::relations::Deed::Gift).liking_cap
                     ),
                     state: SlotState::Ready,
                     icon: Icon::Heart,
@@ -306,7 +334,10 @@ impl Running {
             }
             _ => {
                 let lots = if slot == SLOT_GIFT { 1 } else { BIG_GIFT_LOTS };
-                if let Err(why) = self.world.gift_check(side, k, lots) {
+                // Out of sight the order just goes (the simulation refuses
+                // it if the hamlet has burnt meanwhile): no live answer.
+                let seen = (self.hamlet_memory.marks().get(k)).is_some_and(|m| m.in_sight);
+                if let (true, Err(why)) = (seen, self.world.gift_check(side, k, lots)) {
                     self.say(hamlet_marks::refusal_words(why));
                     return true;
                 }
@@ -360,6 +391,16 @@ impl Running {
             } else {
                 "Burnt out: it will rebuild in time".into()
             });
+            return Some(panel);
+        }
+        if !mark.in_sight {
+            panel.quotes.push(format!(
+                "Out of sight: last seen at {:.1} Grub a Marrow",
+                crate::fx_to_f32(mark.view.price)
+            ));
+            panel
+                .quotes
+                .push(format!("A trader must stand within {TRADE_TILES} tiles"));
             return Some(panel);
         }
         match (

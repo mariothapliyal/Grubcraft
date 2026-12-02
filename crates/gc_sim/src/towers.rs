@@ -553,7 +553,7 @@ impl Structures {
             let close = |p: &&Pool| {
                 (p.at.x - at.x).abs() <= near
                     && (p.at.y - at.y).abs() <= near
-                    && stances.hostile(p.owner, regs.owner[j])
+                    && regs.fights_party(stances, p.owner, j)
             };
             if !self.pools.iter().any(|p| close(&p)) {
                 continue;

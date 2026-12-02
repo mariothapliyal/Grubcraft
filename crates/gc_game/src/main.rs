@@ -9307,7 +9307,12 @@ impl Running {
                         lines.push(hamlet_marks::sacked_line(false, &who, name, grub, marrow));
                     }
                 }
-                Event::HamletRaised { .. } if met => lines.push(hamlet_marks::raised_line(name)),
+                Event::HamletRaised { at, .. } if met => {
+                    let at = from_fx_vec(at);
+                    if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
+                        lines.push(hamlet_marks::raised_line(name));
+                    }
+                }
                 _ => {}
             }
         }

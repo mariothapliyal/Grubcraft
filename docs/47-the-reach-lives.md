@@ -67,7 +67,7 @@ Veteran and up send their hero and a small army to clear the nearest camp it can
 - **Three relations between regiments:** they *fight* (party hostility, then the band's foes for a garrison), they are *allied* (teammates; a garrison is no player's ally, so heals and morale never count it), or neither: a Neutral garrison and a player's army make way for each other like friends and never fight.
 - **No stray-arrow rule.** The sim has no friendly fire, so a fight beside a Neutral hamlet never touches it. An Attack order, a charge or a targeted ability on a garrison is what makes its hamlet Hostile.
 - **The deeds table is a rules table** in `gc_sim::relations`, like the item and ability tables, not `data/relations.ron`. Every hamlet starts at liking +10 and trust 50 for every player (faction leanings later).
-- A garrison killed with no sack is raised again after 3 minutes with none of the hamlet's enemies near. A sacked hamlet closes to caravan trade and to Hire Militia until it rebuilds.
+- A garrison killed with no sack is raised again after 3 minutes with none of the hamlet's enemies near. A sacked hamlet closes to caravan trade and to Hire Militia until it rebuilds. The Concord's caravans pay at any standing hamlet whatever its stance (their trade is the economy's, unchanged in 2a); Barter at the hamlet itself needs it met and not Hostile. One held-hamlet rule (no unbroken regiment the player fights, other than a garrison, within 10 tiles) serves trade, sacking and Hire Militia. One Attack order given to many regiments is one attack on the hamlet.
 
 ### The ledger (engine hook 7, first half)
 
