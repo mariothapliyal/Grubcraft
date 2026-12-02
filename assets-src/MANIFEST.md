@@ -1110,3 +1110,36 @@ Licence lines, as the pages gave them on 2026-12-01 (`fetch.py` stops when a pag
 | oak | Poly Haven bark_brown_02 (Rob Tuytel, all) | https://polyhaven.com/a/bark_brown_02 | `bark_brown_02_diff_1k.jpg` `920fa0bed0c9d78c`; `bark_brown_02_nor_gl_1k.jpg` `0d5e691e8ad8bcd0`; `bark_brown_02_rough_1k.jpg` `68125592de36e15b`; `bark_brown_02_ao_1k.jpg` `f3572613f143ca84`; `bark_brown_02_disp_1k.jpg` `03a771fd43038257` (sha256, first 16 hex digits) |
 | pine | Poly Haven pine_bark (Dimitrios Savva, all) | https://polyhaven.com/a/pine_bark | `pine_bark_diff_1k.jpg` `89ddfbff0388d30c`; `pine_bark_nor_gl_1k.jpg` `666e5f175a010f12`; `pine_bark_rough_1k.jpg` `04f466447098d0b6`; `pine_bark_ao_1k.jpg` `10dc4aba5e505b28`; `pine_bark_disp_1k.jpg` `c60297bdf591983f` (sha256, first 16 hex digits) |
 | mossbark | ambientCG Bark016 | https://ambientcg.com/view?id=Bark016 | `Bark016_1K-JPG.zip`, sha256 `68dd19eb9308feed22faf2eda041f62b04bc4b0e4de7113978682642f7286301` |
+
+## Ultra building and unit detail (`assets/detail-ultra.pak`, stage 4)
+
+The Ultra graphics preset's detail over buildings and units: the fifteen surface classes of `assets/detail.pak` (`gc_assets::detail`, docs/31 "How it works") at 512 px instead of 256, BC7 with mips, in schema 2 of the detail pack (10.5 MB, plus the soldier materials' class maps). Ten classes are made from CC0 sets (below), five (bone, chitin, organic, crystal, earth: no CC0 set exists) by `scripts/gen_detail.py --ultra`. `assets-src/detail-ultra/materials.json` holds the roster and the numbers the shader reads (`ClassParams`). The prepared images are in `/mnt/project-files/assets-src/detail-ultra/` (the sets in `detail-ultra-sets/`), not in git.
+
+```
+python3 -I tools/ground_textures/fetch.py /mnt/project-files/assets-src/detail-ultra-sets \
+    ambientcg:Bricks096 ambientcg:Bricks105 ambientcg:Wood060 ambientcg:Planks039 ambientcg:Plaster007 \
+    ambientcg:RoofingTiles014B ambientcg:Fabric030 ambientcg:Leather030 ambientcg:Metal064 ambientcg:Metal017
+python3 -I tools/ground_textures/prepare_detail_ultra.py assets-src/detail-ultra/materials.json \
+    /mnt/project-files/assets-src/detail-ultra-sets /mnt/project-files/assets-src/detail-ultra
+python3 -I scripts/gen_detail.py --ultra /mnt/project-files/assets-src/detail-ultra
+python3 -I tools/ground_textures/unit_classes.py assets-src/models.ron /mnt/project-files/assets-src /mnt/project-files/assets-src/detail-ultra
+cargo run -p gc_artbake --release -- --detail-ultra --shared /mnt/project-files/assets-src
+```
+
+Licence line, as the pages gave it on 2026-12-01 (`fetch.py` stops when a page does not carry one): "All assets are released under the Creative Commons CC0 license, making them free to use without attribution - even in commercial circumstances." All ten sets are CC0. Roofing Tiles 006 was downloaded and looked at, and left out.
+
+| Class | Set | Page | Download sha256 |
+|---|---|---|---|
+| stone | ambientCG Bricks096 | https://ambientcg.com/view?id=Bricks096 | `2792e7e47e68baa25dbeab4aba41849105ba378524bae79f2f1c5fa8f0e983e2` |
+| brick | ambientCG Bricks105 | https://ambientcg.com/view?id=Bricks105 | `d81326d3193b279c226d24eb0dd311fa0126ff208f9e7248adfb9f8dc94be0db` |
+| wood | ambientCG Wood060 | https://ambientcg.com/view?id=Wood060 | `d24016c47f4c385bb029cd52d616de97da1509cbc033c49b5670a549d194b136` |
+| planks | ambientCG Planks039 | https://ambientcg.com/view?id=Planks039 | `233def6e21fb12b28abd0c518a6598c039ace8002534eb359606977d3321b9d1` |
+| plaster | ambientCG Plaster007 | https://ambientcg.com/view?id=Plaster007 | `75c7d96a8e60c4c5073767508e34e88c73677a3641e40bb8aaa0f1d6674391c0` |
+| tile | ambientCG RoofingTiles014B | https://ambientcg.com/view?id=RoofingTiles014B | `62a52cd30b95a91b159fedf3b7f056f88316f16ec479daae285937052fe181f9` |
+| cloth | ambientCG Fabric030 | https://ambientcg.com/view?id=Fabric030 | `82d4d00ccf901cf4707c5489005945ab8574933fc60437e26c6737f0436699e0` |
+| leather | ambientCG Leather030 | https://ambientcg.com/view?id=Leather030 | `0cdd772843bcaefb15fcec99b49c8d6436ab2f1535f39bf3a00ae65bc1e2aa06` |
+| iron | ambientCG Metal064 | https://ambientcg.com/view?id=Metal064 | `1628646a22490dd21cce631144eccbd686b8a94ed8f50e7537a725b58ca7eda5` |
+| bronze | ambientCG Metal017 | https://ambientcg.com/view?id=Metal017 | `a05e42146e81fae1a67178c817d85d106f4e5723a69a0f1dc3ba87291d273ce8` |
+
+Each is turned into a colour change (the set's colour as its ratio to its own mean, with a per-class contrast and only a share of its hue kept, since the baked atlas owns the colour), a cavity (the set's occlusion map, or the hollows of its height where it has none), a normal, a roughness change and a height (see `prepare_detail_ultra.py`). Bricks096, Bricks105 and Planks039 are twice as wide as they are tall and are halved and stacked so they tile both ways. Bronze (Metal017) is an eroded, mostly grey set with beige patches; it reads as weathered bronze only as a grain over the baked colour.
+

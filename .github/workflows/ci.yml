@@ -85,6 +85,8 @@ jobs:
         run: cargo run --release -p gc_artbake -- --terrain --check
       - name: Ultra rock and bark textures
         run: cargo run --release -p gc_artbake -- --scenery-ultra --check
+      - name: Ultra building and unit detail
+        run: cargo run --release -p gc_artbake -- --detail-ultra --check
       - name: Building packs (one per faction)
         shell: bash
         run: |

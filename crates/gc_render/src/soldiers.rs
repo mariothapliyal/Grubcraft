@@ -64,7 +64,7 @@ const _: () = assert!(gc_assets::model::MAX_BONES < 64);
 /// the rest: the team weight and material, the last two bytes of the
 /// tangent (the second is the bitangent's handedness), colour and texture
 /// coordinate.
-const MODEL_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
+pub(crate) const MODEL_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Uint8x2,
         offset: offset_of!(ModelVertex, team) as u64,
@@ -95,7 +95,7 @@ const MODEL_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
 
 /// The instance attributes the world pass reads: the flags (the highlight
 /// is the second byte) and the team colour.
-const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
+pub(crate) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Unorm8x4,
         offset: offset_of!(SoldierInstance, flags) as u64,
@@ -220,6 +220,8 @@ pub fn pitch_bytes(radians: f32) -> [u8; 2] {
 pub const FEET_AS_POSED: u8 = 255;
 
 const _: () = assert!(size_of::<SoldierInstance>() == 64);
+/// Bytes in one soldier instance.
+pub(crate) const INSTANCE_BYTES: u64 = size_of::<SoldierInstance>() as u64;
 
 /// A run of instances drawn with one model at one level of detail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -349,6 +351,9 @@ pub(crate) struct ModelGpu {
     detail: DetailGpu,
     /// For the shadow and world passes.
     pub bind_group: wgpu::BindGroup,
+    /// The world pass's own for the Ultra textured pipeline (the same
+    /// bindings, the Ultra detail and the class maps), while that is made.
+    pub ultra_group: Option<wgpu::BindGroup>,
     /// For the skinning pass.
     pub skin_group: wgpu::BindGroup,
     /// Per model, what the planner needs of it.
@@ -425,6 +430,9 @@ impl ModelGpu {
         }
         if skin || palette {
             (self.bind_group, self.skin_group) = bind_groups(device, soldiers, &self.parts());
+            if let Some(u) = &soldiers.ultra {
+                self.ultra_group = Some(u.bind_group(device, &self.parts()));
+            }
         }
     }
 }
@@ -498,7 +506,7 @@ fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
 }
 
 /// What the bind groups bind.
-struct Parts<'a> {
+pub(crate) struct Parts<'a> {
     vertices: &'a wgpu::Buffer,
     split: u32,
     origins: &'a wgpu::Buffer,
@@ -515,41 +523,72 @@ struct Parts<'a> {
     detail_sampler: &'a wgpu::Sampler,
 }
 
+/// The world pass's group: the Standard one (`detail` the 256 px pack), or the
+/// Ultra one (its pack, its sampler, and the unit class maps as binding 17).
+pub(crate) fn draw_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    m: &Parts<'_>,
+    detail: &wgpu::TextureView,
+    detail_sampler: &wgpu::Sampler,
+    units: Option<&wgpu::TextureView>,
+) -> wgpu::BindGroup {
+    let mut entries = vec![
+        entry(0, m.skin_pos),
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::TextureView(m.srgb),
+        },
+        wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::TextureView(m.linear),
+        },
+        wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::Sampler(m.sampler),
+        },
+        entry(4, m.skin_shade),
+        entry(5, m.origins),
+        wgpu::BindGroupEntry {
+            binding: 6,
+            resource: wgpu::BindingResource::TextureView(detail),
+        },
+        wgpu::BindGroupEntry {
+            binding: 7,
+            resource: wgpu::BindingResource::Sampler(detail_sampler),
+        },
+    ];
+    if let Some(units) = units {
+        entries.push(wgpu::BindGroupEntry {
+            binding: 17,
+            resource: wgpu::BindingResource::TextureView(units),
+        });
+    }
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(if units.is_some() {
+            "soldier models, Ultra"
+        } else {
+            "soldier models"
+        }),
+        layout,
+        entries: &entries,
+    })
+}
+
 /// The bind groups of the passes that draw and of the skinning pass.
 fn bind_groups(
     device: &wgpu::Device,
     soldiers: &SoldiersGpu,
     m: &Parts<'_>,
 ) -> (wgpu::BindGroup, wgpu::BindGroup) {
-    let draw = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("soldier models"),
-        layout: &soldiers.models_layout,
-        entries: &[
-            entry(0, m.skin_pos),
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(m.srgb),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(m.linear),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::Sampler(m.sampler),
-            },
-            entry(4, m.skin_shade),
-            entry(5, m.origins),
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: wgpu::BindingResource::TextureView(m.detail),
-            },
-            wgpu::BindGroupEntry {
-                binding: 7,
-                resource: wgpu::BindingResource::Sampler(m.detail_sampler),
-            },
-        ],
-    });
+    let draw = draw_group(
+        device,
+        &soldiers.models_layout,
+        m,
+        m.detail,
+        m.detail_sampler,
+        None,
+    );
     let [lo, hi] = vertex_entries(m.vertices, m.split);
     let skin = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("soldier skinning"),
@@ -591,6 +630,12 @@ pub(crate) struct SoldiersGpu {
     skin_pipeline: wgpu::ComputePipeline,
     pub models_layout: wgpu::BindGroupLayout,
     pub skin_layout: wgpu::BindGroupLayout,
+    /// The Ultra detail's textures, layout and textured pipeline, made on
+    /// Ultra and kept on High (see `soldiers_ultra.rs`).
+    pub ultra: Option<crate::soldiers_ultra::UltraSoldiers>,
+    /// Whether the tier is Ultra now: `ultra` stays made while the governor
+    /// holds the tier at High, but is drawn with only on Ultra.
+    pub ultra_on: bool,
     pub instances: wgpu::Buffer,
     pub models: Option<ModelGpu>,
     /// This frame's runs of soldiers, from `prepare`.
@@ -659,13 +704,12 @@ fn soldier_pipeline(
     })
 }
 
-pub(crate) fn make(
-    device: &wgpu::Device,
-    world_layout: &wgpu::BindGroupLayout,
-    world_pipeline_layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
-    hdr: crate::Hdr,
-) -> SoldiersGpu {
+/// The bindings of the world pass's model group: the skinned positions, then
+/// the material array seen as sRGB (colour layers) and as linear (the normal
+/// layer), its sampler, the skinned normals and tangents, where each
+/// instance's skinned vertices start, and the shared surface detail array and
+/// its repeating sampler. The Ultra group adds one (`soldiers_ultra.rs`).
+pub(crate) fn models_layout_entries() -> [wgpu::BindGroupLayoutEntry; 8] {
     let materials = |binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -676,6 +720,41 @@ pub(crate) fn make(
         },
         count: None,
     };
+    let storage = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let sampler = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    };
+    [
+        storage(0),
+        materials(1),
+        materials(2),
+        sampler(3),
+        storage(4),
+        storage(5),
+        materials(6),
+        sampler(7),
+    ]
+}
+
+pub(crate) fn make(
+    device: &wgpu::Device,
+    world_layout: &wgpu::BindGroupLayout,
+    world_pipeline_layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    hdr: crate::Hdr,
+) -> SoldiersGpu {
     let storage = |binding, visibility, read_only| wgpu::BindGroupLayoutEntry {
         binding,
         visibility,
@@ -686,35 +765,10 @@ pub(crate) fn make(
         },
         count: None,
     };
-    let vertex = wgpu::ShaderStages::VERTEX;
     let compute = wgpu::ShaderStages::COMPUTE;
     let models_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("soldier models"),
-        entries: &[
-            // The skinned positions, then the material array seen as sRGB
-            // (colour layers) and as linear (the normal layer), its
-            // sampler, the skinned normals and tangents, and where each
-            // instance's skinned vertices start.
-            storage(0, vertex, true),
-            materials(1),
-            materials(2),
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            storage(4, vertex, true),
-            storage(5, vertex, true),
-            // The shared surface detail array and its repeating sampler.
-            materials(6),
-            wgpu::BindGroupLayoutEntry {
-                binding: 7,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-        ],
+        entries: &models_layout_entries(),
     });
     let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("soldier skinning"),
@@ -866,6 +920,8 @@ pub(crate) fn make(
         skin_pipeline,
         models_layout,
         skin_layout,
+        ultra: None,
+        ultra_on: false,
         instances,
         models: None,
         draws: Vec::new(),
@@ -908,6 +964,14 @@ impl SoldiersGpu {
                 Some(wgpu::Face::Back),
             ),
         )
+    }
+
+    /// The Ultra world-pass group for the uploaded models, from the Ultra
+    /// detail that is made.
+    pub(crate) fn make_ultra_group(&mut self, device: &wgpu::Device) {
+        if let (Some(u), Some(m)) = (&self.ultra, &mut self.models) {
+            m.ultra_group = Some(u.bind_group(device, &m.parts()));
+        }
     }
 
     /// Plan the frame's soldiers: the first `count` uploaded instances by
@@ -1127,6 +1191,12 @@ impl SoldiersGpu {
             return (calls, drawn, tris);
         };
         pass.set_bind_group(1, &models.bind_group, &[]);
+        // The Ultra textured pipeline has a group of its own (more bindings).
+        let ultra = self
+            .ultra
+            .as_ref()
+            .zip(models.ultra_group.as_ref())
+            .filter(|_| !shadow && self.ultra_on);
         pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint32);
         if shadow {
             pass.set_pipeline(&self.shadow_pipeline);
@@ -1138,11 +1208,23 @@ impl SoldiersGpu {
         for d in self.draws.iter().filter(|d| !(shadow && d.shadowless)) {
             let kind = (d.shadowless, d.textured);
             if !shadow && kind_now != Some(kind) {
-                pass.set_pipeline(match kind {
-                    (true, _) => &self.ghost_pipeline,
-                    (false, true) => other.map_or(&self.textured_pipeline, |o| &o.1),
-                    (false, false) => other.map_or(&self.pipeline, |o| &o.0),
-                });
+                let was_ultra = matches!(kind_now, Some((false, true))) && ultra.is_some();
+                match (kind, ultra) {
+                    ((false, true), Some((u, group))) => {
+                        pass.set_pipeline(&u.pipeline);
+                        pass.set_bind_group(1, group, &[]);
+                    }
+                    _ => {
+                        pass.set_pipeline(match kind {
+                            (true, _) => &self.ghost_pipeline,
+                            (false, true) => other.map_or(&self.textured_pipeline, |o| &o.1),
+                            (false, false) => other.map_or(&self.pipeline, |o| &o.0),
+                        });
+                        if was_ultra {
+                            pass.set_bind_group(1, &models.bind_group, &[]);
+                        }
+                    }
+                }
                 kind_now = Some(kind);
             }
             // The sun only needs a silhouette, so its pass never draws the
@@ -1375,6 +1457,7 @@ pub(crate) fn upload(
         sampler,
         detail,
         bind_group,
+        ultra_group: None,
         skin_group,
         levels: levels_of.collect(),
         split,

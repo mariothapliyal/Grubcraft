@@ -14,16 +14,27 @@ Voronoi, modulo-indexed geometry, np.roll for derivatives), so it tiles in
 both directions. Each class has its own fixed seed.
 
 Usage:  python3 -I scripts/gen_detail.py [--no-sheet]
+        python3 -I scripts/gen_detail.py --ultra OUT_DIR [--only bone,chitin,...]
+
+--ultra writes the classes with no CC0 set to use (bone, chitin, organic,
+crystal and earth) at 512 x 512 for the Ultra pack: one repeat then covers a
+whole tile where a 256 one covers half of one (same texel density), so every
+feature count doubles and every width in tile units halves. Nothing of the
+default run changes (the committed 256 px images are what it makes).
 """
 
 import argparse
 import os
+import sys
 import time
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-W = 256                      # texel size of one tile (one tile = 0.5 m)
+# Texel size of one tile. --ultra makes 512, and FS (the feature scale) 2: a
+# repeat then covers twice the ground at the same texel density.
+W = 512 if "--ultra" in sys.argv else 256
+FS = W // 256
 SEED_BASE = 7000             # class i uses seed SEED_BASE + i unless overridden
 # chitin: its 14x14 plate layout puts a plate edge on the wrap column for some
 # seeds, which trips the seam heuristic (ratio 1.0-2.4 across seeds). 7015 gives
@@ -368,11 +379,11 @@ def cls_bronze(rng):
 
 def cls_bone(rng):
     # Smooth and warm: long fibre streaks along u, tiny pores, hairline cracks.
-    streak = noise(rng, 30, 1.2, su=16)
-    fine = noise(rng, 6, 0.8)
-    pores = sstep(2.4, 3.0, noise(rng, 120, 0.4))
-    f1, f2, _, _, _ = voronoi(rng, 5, 5, 0.9)
-    cr = (1.0 - sstep(0.001, 0.0045, f2 - f1)) * sstep(0.2, 0.6, noise(rng, 3, 0.7))
+    streak = noise(rng, 30 * FS, 1.2, su=16)
+    fine = noise(rng, 6 * FS, 0.8)
+    pores = sstep(2.4, 3.0, noise(rng, 120 * FS, 0.4))
+    f1, f2, _, _, _ = voronoi(rng, 5 * FS, 5 * FS, 0.9)
+    cr = (1.0 - sstep(0.001 / FS, 0.0045 / FS, f2 - f1)) * sstep(0.2, 0.6, noise(rng, 3, 0.7))
     return dict(
         tone=0.03 * streak + 0.02 * fine - 0.05 * pores - 0.05 * cr,
         tint_amt=np.ones((W, W)),
@@ -386,15 +397,15 @@ def cls_bone(rng):
 def cls_chitin(rng):
     # Overlapping scales from a 14x14 Voronoi: domed plates, raised rims,
     # glossy centres, rough dark seams, per-plate tone jitter.
-    f1, f2, idx, _, _ = voronoi(rng, 14, 14, 0.85)
+    f1, f2, idx, _, _ = voronoi(rng, 14 * FS, 14 * FS, 0.85)
     d = f2 - f1
-    pj = rng.uniform(-1, 1, 196)[idx]
-    dome = np.clip(d / 0.03, 0.0, 1.0)
-    ridge = np.exp(-(d / 0.005) ** 2)
-    seam = 1.0 - sstep(0.0, 0.01, d)
+    pj = rng.uniform(-1, 1, (14 * FS) ** 2)[idx]
+    dome = np.clip(d / (0.03 / FS), 0.0, 1.0)
+    ridge = np.exp(-(d / (0.005 / FS)) ** 2)
+    seam = 1.0 - sstep(0.0, 0.01 / FS, d)
     return dict(
         tone=0.07 * pj + 0.04 * dome + 0.06 * ridge,
-        cav=0.6 * (1.0 - sstep(0.002, 0.01, d)),
+        cav=0.6 * (1.0 - sstep(0.002 / FS, 0.01 / FS, d)),
         h=0.6 * dome + 0.8 * ridge,
         rough=-0.35 * dome + 0.45 * seam,
         slope=0.6)
@@ -402,21 +413,21 @@ def cls_chitin(rng):
 
 def cls_organic(rng):
     # Lumpy membrane with a branching vein network from zero-set ridges.
-    lumps = 0.6 * noise(rng, 4, 0.9) + 0.4 * noise(rng, 12, 0.7)
-    vein_n = 0.6 * noise(rng, 9, 0.6) + 0.4 * noise(rng, 16, 0.6)
+    lumps = 0.6 * noise(rng, 4 * FS, 0.9) + 0.4 * noise(rng, 12 * FS, 0.7)
+    vein_n = 0.6 * noise(rng, 9 * FS, 0.6) + 0.4 * noise(rng, 16 * FS, 0.6)
     vein = np.exp(-(vein_n / 0.25) ** 2)
     return dict(
         tone=0.04 * lumps - 0.07 * vein,
         cav=0.4 * vein,
         h=0.5 * lumps + 0.15 * vein,
-        rough=-0.55 + 0.1 * noise(rng, 10, 0.7),
+        rough=-0.55 + 0.1 * noise(rng, 10 * FS, 0.7),
         slope=0.4)
 
 
 def cls_crystal(rng):
     # Planar facets: constant height per Voronoi cell plus a gentle tilt,
     # lighter facet edges, internal fracture lines, very glossy.
-    NC = 7
+    NC = 7 * FS
     f1, f2, idx, px, py = voronoi(rng, NC, NC, 1.0)
     n = NC * NC
     cz = rng.uniform(-1, 1, n) * 0.5
@@ -426,8 +437,8 @@ def cls_crystal(rng):
     dx = pdiff(U, px[idx])
     dy = pdiff(V, py[idx])
     h = cz[idx] + ax[idx] * dx + ay[idx] * dy
-    edge = 1.0 - sstep(0.002, 0.008, f2 - f1)
-    frac = np.exp(-(noise(rng, 5, 0.6) / 0.12) ** 2) * sstep(0.2, 0.7, noise(rng, 3, 0.6))
+    edge = 1.0 - sstep(0.002 / FS, 0.008 / FS, f2 - f1)
+    frac = np.exp(-(noise(rng, 5 * FS, 0.6) / 0.12) ** 2) * sstep(0.2, 0.7, noise(rng, 3 * FS, 0.6))
     return dict(
         tone=0.08 * tf[idx] + 0.2 * edge - 0.12 * frac,
         cav=0.4 * frac + 0.2 * edge,
@@ -438,11 +449,11 @@ def cls_crystal(rng):
 
 def cls_earth(rng):
     # Clumpy soil with small embedded pebble domes.
-    clumps = 0.7 * noise(rng, 18, 0.9) + 0.3 * noise(rng, 50, 0.6)
-    f1, _, idx, _, _ = voronoi(rng, 9, 9, 1.0)
-    n = 81
+    clumps = 0.7 * noise(rng, 18 * FS, 0.9) + 0.3 * noise(rng, 50 * FS, 0.6)
+    f1, _, idx, _, _ = voronoi(rng, 9 * FS, 9 * FS, 1.0)
+    n = (9 * FS) ** 2
     has = (rng.random(n) < 0.3)[idx]
-    rad = rng.uniform(0.012, 0.022, n)[idx]
+    rad = rng.uniform(0.012 / FS, 0.022 / FS, n)[idx]
     ptone = rng.uniform(-0.12, 0.12, n)[idx]
     pebble = np.sqrt(np.clip(1.0 - (f1 / rad) ** 2, 0.0, 1.0)) * has
     contact = has * (1.0 - np.clip(pebble / 0.3, 0.0, 1.0))
@@ -517,26 +528,44 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--no-sheet", action="store_true",
                         help="skip writing the contact sheet")
+    parser.add_argument("--ultra", metavar="OUT_DIR",
+                        help="write the 512 px procedural classes there")
+    parser.add_argument("--only", default="bone,chitin,organic,crystal,earth",
+                        help="with --ultra: the classes to make")
     args = parser.parse_args()
 
     t0 = time.time()
-    os.makedirs(OUT_DIR, exist_ok=True)
+    out_dir = args.ultra or OUT_DIR
+    only = set(args.only.split(",")) if args.ultra else None
+    os.makedirs(out_dir, exist_ok=True)
     results = {}
     for cid, (name, fn) in enumerate(CLASSES, start=1):
-        rng = np.random.default_rng(SEED_OVERRIDE.get(name, SEED_BASE + cid))
-        albedo, normal = build(fn(rng))
-        check_seamless(f"{name}_d", albedo)
-        check_seamless(f"{name}_n", normal)
+        if only is not None and name not in only:
+            continue
+        seed = SEED_OVERRIDE.get(name, SEED_BASE + cid)
+        for attempt in range(40 if args.ultra else 1):
+            # The 512 px classes: a plate layout that puts an edge on the wrap
+            # column fails the seam check, so the next seed is tried (the
+            # first that passes is always the same one).
+            rng = np.random.default_rng(seed + 1000 * attempt)
+            albedo, normal = build(fn(rng))
+            try:
+                check_seamless(f"{name}_d", albedo)
+                check_seamless(f"{name}_n", normal)
+                break
+            except AssertionError:
+                if attempt == (39 if args.ultra else 0):
+                    raise
 
-        d_path = os.path.join(OUT_DIR, f"{name}_d.png")
-        n_path = os.path.join(OUT_DIR, f"{name}_n.png")
+        d_path = os.path.join(out_dir, f"{name}_d.png")
+        n_path = os.path.join(out_dir, f"{name}_n.png")
         Image.fromarray(albedo, "RGBA").save(d_path, optimize=True)
         Image.fromarray(normal, "RGBA").save(n_path, optimize=True)
         results[name] = (albedo, normal)
         print(f"{cid:2d} {name:8s} {os.path.getsize(d_path):7d} B  "
               f"{os.path.getsize(n_path):7d} B")
 
-    if not args.no_sheet:
+    if not args.no_sheet and not args.ultra:
         write_sheet(results, SHEET_PATH)
     print(f"done in {time.time() - t0:.1f} s")
 
