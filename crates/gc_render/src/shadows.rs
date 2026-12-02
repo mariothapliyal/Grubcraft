@@ -120,9 +120,6 @@ pub const NEAR_REACH: f32 = 220.0;
 /// `NEAR_BLEND`).
 #[cfg(test)]
 pub const NEAR_BLEND: f32 = 0.1;
-/// A camera nearer than this to what it looks at is a ride or first person
-/// (a few paces); the near square is then put ahead of the eye.
-const RIDE_ZOOM: f32 = 8.0;
 
 /// The near map's size in bytes (the far map's: 16 bits a texel).
 pub fn near_map_bytes() -> u64 {
@@ -136,11 +133,13 @@ pub fn near_side(zoom: f32) -> f32 {
 
 /// Where on the ground (x, z in tiles) the near square is centred: round
 /// the point the camera looks at, or, for a ride or first person, a little
-/// ahead of the eye along the way it faces on the ground. `forward` is the
-/// view's direction (any length); `zoom` the distance to what is looked at.
-pub fn near_centre(eye: Vec3, forward: Vec3, zoom: f32, side: f32) -> glam::Vec2 {
+/// ahead of the eye along the way it faces on the ground (`ride`, which the
+/// game says: a ride's `zoom` is the strategy camera's nearest, 14 tiles, so
+/// the distance cannot tell the two apart). `forward` is the view's
+/// direction (any length); `zoom` the distance to what is looked at.
+pub fn near_centre(eye: Vec3, forward: Vec3, zoom: f32, side: f32, ride: bool) -> glam::Vec2 {
     let flat = glam::Vec2::new(forward.x, forward.z).normalize_or_zero();
-    if zoom < RIDE_ZOOM {
+    if ride {
         return glam::Vec2::new(eye.x, eye.z) + flat * side * 0.3;
     }
     let f = forward.normalize_or_zero();
@@ -353,17 +352,24 @@ mod tests {
     fn the_near_square_is_centred_on_the_focus_or_ahead_of_the_eye() {
         let eye = Vec3::new(100.0, 30.0, 100.0);
         let down = Vec3::new(0.0, -0.8, -0.6);
-        let c = near_centre(eye, down, 50.0, 40.0);
+        let c = near_centre(eye, down, 50.0, 40.0, false);
         assert!((c - glam::Vec2::new(100.0, 70.0)).length() < 1e-3, "{c}");
-        // A ride: ahead of the eye along the ground, by a third of the side.
+        // A ride: ahead of the eye along the ground, by 0.3 of the side, at
+        // the zoom the game passes for it (the strategy camera's nearest, 14
+        // tiles, which is not a "close" zoom to the renderer).
         let level = Vec3::new(1.0, -0.05, 0.0);
-        let c = near_centre(Vec3::new(10.0, 2.0, 20.0), level, 3.0, 24.0);
+        let side = near_side(14.0);
+        assert_eq!(side, NEAR_SIDE_MIN);
+        let c = near_centre(Vec3::new(10.0, 2.0, 20.0), level, 14.0, side, true);
         assert!(
-            (c - glam::Vec2::new(10.0 + 7.2, 20.0)).length() < 1e-3,
+            (c - glam::Vec2::new(10.0 + 0.3 * side, 20.0)).length() < 1e-3,
             "{c}"
         );
+        // The strategy camera at the same zoom looks along its ray instead.
+        let c = near_centre(Vec3::new(10.0, 2.0, 20.0), level, 14.0, side, false);
+        assert!((c - glam::Vec2::new(24.0, 20.0)).length() < 0.1, "{c}");
         // Straight down: no direction on the ground, so under the eye.
-        let c = near_centre(Vec3::new(10.0, 2.0, 20.0), -Vec3::Y, 3.0, 24.0);
+        let c = near_centre(Vec3::new(10.0, 2.0, 20.0), -Vec3::Y, 3.0, 24.0, true);
         assert!((c - glam::Vec2::new(10.0, 20.0)).length() < 1e-3, "{c}");
     }
 

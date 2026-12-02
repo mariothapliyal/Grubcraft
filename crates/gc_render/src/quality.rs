@@ -56,6 +56,10 @@ pub struct Air {
     /// How far the camera is from what it looks at, in tiles (the strategy
     /// view's zoom; a ride's is a few paces).
     pub zoom: f32,
+    /// The camera is a ride or first person: its `zoom` is then only the
+    /// strategy camera's nearest (the near shadow square is put ahead of the
+    /// eye, not along the view ray).
+    pub ride: bool,
 }
 
 impl Air {
@@ -77,6 +81,7 @@ impl Air {
             } else {
                 0.0
             },
+            ride: self.ride,
         }
     }
 }

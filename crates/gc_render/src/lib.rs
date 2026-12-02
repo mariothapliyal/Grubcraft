@@ -112,7 +112,7 @@ use shadows::{SHADOW_BIAS, SHADOW_FORMAT, SHADOW_SIZE};
 /// artistic multiplier on the physical amount, which at these air densities
 /// is too faint to see), and how far along the view ray it is looked for.
 const SHAFT_SCATTER: f32 = 1.0;
-const SHAFT_REACH: f32 = 120.0;
+const SHAFT_REACH: f32 = 100.0;
 /// The near shadow map is not drawn with the sun lower than this (its
 /// height as a share of its length): the square's fit would be a long sliver.
 const NEAR_SUN_LOW: f32 = 0.03;
@@ -2051,7 +2051,13 @@ impl Renderer {
             return None;
         }
         let side = shadows::near_side(self.air.zoom);
-        let centre = shadows::near_centre(frame.camera_pos, forward, self.air.zoom, side);
+        let centre = shadows::near_centre(
+            frame.camera_pos,
+            forward,
+            self.air.zoom,
+            side,
+            self.air.ride,
+        );
         let ground = terrain.ground_height(centre);
         Some(shadows::near_view_proj(
             centre,
@@ -3065,7 +3071,10 @@ impl Renderer {
                 f32::from(u8::from(self.near_mark)),
             ],
             shaft: [
-                if looks.shafts && !night {
+                // (A ride keeps its screen-space shafts instead: the marched
+                // ones look away from the sun with the near map's shadows
+                // on the trunks beside the eye, and take the glow.)
+                if looks.shafts && !night && !self.air.ride {
                     SHAFT_SCATTER * look.shafts.clamp(0.0, 2.0)
                 } else {
                     0.0
@@ -3195,7 +3204,8 @@ impl Renderer {
             },
         };
         // Ultra's marched shafts (in the world pass) take the place of the
-        // ride's screen-space ones (the composite's).
+        // strategy camera's screen-space ones (the composite's); a ride has
+        // no marched ones, so it keeps its own.
         let cinema = Cinema {
             shafts: if near_uniform.shaft[0] > 0.0 {
                 0.0
@@ -4842,11 +4852,6 @@ mod tests {
         }
     }
 
-    /// `Globals` is written to the GPU as bytes and read by `world.wgsl`'s
-    /// struct of the same name, which every world shader shares: the two
-    /// must move together. The last three vectors are the lanes added for
-    /// the quality tier, the wind and later looks (docs/31-surface-detail.md,
-    /// "Water, stage 1").
     /// `NearShadow` is written to the GPU as bytes and read by
     /// shadow_ultra.wgsl's struct of the same name.
     #[test]
@@ -4878,6 +4883,11 @@ mod tests {
         assert!(source.contains("@group(0) @binding(26) var<uniform> ns: NearShadow;"));
     }
 
+    /// `Globals` is written to the GPU as bytes and read by `world.wgsl`'s
+    /// struct of the same name, which every world shader shares: the two
+    /// must move together. The last three vectors are the lanes added for
+    /// the quality tier, the wind and later looks (docs/31-surface-detail.md,
+    /// "Water, stage 1").
     #[test]
     fn globals_layout_is_stable() {
         // 3 matrices, 14 vectors, 48 for the lights, 4 appended, then Ultra's

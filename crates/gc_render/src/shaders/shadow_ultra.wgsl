@@ -4,25 +4,29 @@
 //
 // `sunlight_taps` and `finish` of world.wgsl are renamed (`sunlight_taps_fixed`
 // and `finish_air`) and the two below take their names, calling them where the
-// Ultra looks are off (shed by the governor, or the near map not made), so with
-// every look off the picture is the High one.
+// Ultra looks are off (shed by the governor, or the near map not made): with
+// the hardening and the near map both off the shadows are High's, and with
+// the shafts off the air is.
 //
 //   sunlight_taps: contact-hardening shadows (PCSS-lite) over two maps. The
 //     far map (the camera's whole view, as before) and the near map (a small
 //     square round where the camera looks, drawn again each frame): a pixel
 //     inside the near square reads only it, over the outer tenth of the
-//     square's half-width the two blend. Each is read with eight taps spread
+//     square's half-width the two blend. Each is read at the point and with eight taps spread
 //     over the widest edge a tall caster would make; where they all agree
 //     (nearly every pixel) that is the answer, and only where they do not, in
-//     a penumbra, are the blockers looked for (six loads), the distance to
+//     a penumbra, are the blockers looked for (seven loads), the distance to
 //     them found and the edge filtered again over a radius that grows with it
 //     (the sun's apparent size times the distance, clamped to 0.8 to 8
-//     texels), in twelve fixed taps (a fixed pattern, so an edge does not
-//     crawl). The receiver's own depth slope goes into every tap's depth.
+//     texels), in twelve taps (a fixed pattern, turned by a per-point angle
+//     where the edge is wide, so it is fine grain and not bands). The
+//     receiver's own depth slope goes into every tap's depth. The early-out
+//     and the blocker search both look at the point itself first, so a
+//     shadow a texel or two across (a spear's) is not missed.
 //   finish: the air's colour as before, and the sun's light in it: a few
-//     jittered steps along the view ray look the shadow map up and the
-//     air that stands in shadow takes less of the sun's light than the air
-//     that does not, most looking toward the sun.
+//     jittered steps along the view ray look the shadow map up; the air that
+//     stands in shadow takes light off the colour and the air in the sun
+//     adds a little, both most looking toward the sun.
 //
 // ==== bindings
 // The near map, and what the Ultra shadows read that Globals does not: a
@@ -60,6 +64,12 @@ fn spiral_at(i: u32, n: f32) -> vec2<f32> {
     return vec2<f32>(cos(a), sin(a)) * sqrt((f32(i) + 0.5) / n);
 }
 
+// The same point turned by `rot` (a cosine and a sine).
+fn spiral_turned(i: u32, n: f32, rot: vec2<f32>) -> vec2<f32> {
+    let p = spiral_at(i, n);
+    return vec2<f32>(p.x * rot.x - p.y * rot.y, p.x * rot.y + p.y * rot.x);
+}
+
 // The radius, in texels, an edge is filtered over for a blocker `dist` tiles
 // nearer the sun: `penumbra_texels` in shadows.rs.
 fn penumbra_texels(dist: f32, texel: f32) -> f32 {
@@ -71,28 +81,32 @@ fn penumbra_texels(dist: f32, texel: f32) -> f32 {
 // own depth runs with a tile along the map's x and y (tiles of depth for a tile
 // across), so a tap off the middle compares with the depth the surface really
 // has there.
-fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<f32>) -> f32 {
+fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<f32>, turn: f32) -> f32 {
     let dims = f32(textureDimensions(t).x);
     let unit = 1.0 / dims;
     let range = ns.near.w;
     let pcss = ns.soft.x > 0.5;
     let reach = select(SHADOW_SOFTNESS, max(penumbra_texels(BLOCKER_REACH, texel), 2.0), pcss);
-    var lit = 0.0;
+    // The point itself, then the eight around it: a shadow a texel or two
+    // across (the spear's) is under the middle tap or between the others.
+    var lit = textureSampleCompareLevel(t, shadow_sampler, uv, z);
     for (var i = 0u; i < 8u; i++) {
         let o = SHADOW_SPIRAL[i] * reach;
         lit += textureSampleCompareLevel(t, shadow_sampler, uv + o * unit,
             z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range);
     }
-    lit *= 0.125;
+    lit /= 9.0;
     if !pcss || lit < 0.002 || lit > 0.998 {
         return lit;
     }
-    // A penumbra: the blockers within the widest edge, from six loads.
+    // A penumbra: the blockers at the point and within the widest edge, from
+    // seven loads.
     var depth = 0.0;
     var found = 0.0;
     let size = vec2<f32>(textureDimensions(t));
-    for (var i = 0u; i < 6u; i++) {
-        let o = spiral_at(i, 6.0) * reach;
+    for (var i = 0u; i < 7u; i++) {
+        // (The first is the point itself.)
+        let o = select(spiral_at(i - 1u, 6.0) * reach, vec2<f32>(0.0), i == 0u);
         let zt = z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range;
         let at = clamp(vec2<i32>(floor((uv + o * unit) * size)), vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1));
         let d = textureLoad(t, at, 0);
@@ -105,9 +119,12 @@ fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<
         return lit;
     }
     let r = penumbra_texels(depth / found * range, texel);
+    // Where the edge is wide the twelve taps are turned by an angle that
+    // changes point to point: fine grain, not twelve copies of the edge.
+    let rot = select(vec2<f32>(1.0, 0.0), vec2<f32>(cos(turn), sin(turn)), r > 3.0);
     var sum = 0.0;
     for (var i = 0u; i < 12u; i++) {
-        let o = spiral_at(i, 12.0) * r;
+        let o = spiral_turned(i, 12.0, rot) * r;
         sum += textureSampleCompareLevel(t, shadow_sampler, uv + o * unit,
             z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range);
     }
@@ -118,7 +135,8 @@ fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<
 // near and far maps. `taps` is as for sunlight_taps_fixed: one tap (light that
 // only tints) stays on the far map as it was.
 fn sunlight_taps(world: vec3<f32>, n: vec3<f32>, taps: u32) -> f32 {
-    if taps == 1u || g.shadow.y < 0.5 || g.quality.x < 1.5 {
+    if taps == 1u || g.shadow.y < 0.5 || g.quality.x < 1.5
+        || (ns.soft.x < 0.5 && ns.near.y < 0.5) {
         return sunlight_taps_fixed(world, n, taps);
     }
     // How the surface's depth runs across the map: where along the sun's way
@@ -128,6 +146,8 @@ fn sunlight_taps(world: vec3<f32>, n: vec3<f32>, taps: u32) -> f32 {
     let ey = normalize(vec3<f32>(vp[0][1], vp[1][1], vp[2][1]));
     let ndl = max(dot(n, g.sun_dir.xyz), 0.25);
     let grad = vec2<f32>(dot(n, ex), dot(n, ey)) / ndl;
+    // An angle for the wide edges' taps, fixed over the ground.
+    let turn = 6.2831853 * gradient_noise(vec2<f32>(world.x + world.y * 0.37, world.z + world.y * 0.61) * 48.0);
     var near_w = 0.0;
     var lit_near = 1.0;
     if ns.near.y > 0.5 {
@@ -135,7 +155,7 @@ fn sunlight_taps(world: vec3<f32>, n: vec3<f32>, taps: u32) -> f32 {
         let edge = max(abs(cn.x), abs(cn.y));
         if edge < 1.0 && cn.z >= 0.0 && cn.z < 1.0 {
             near_w = 1.0 - smoothstep(1.0 - NEAR_BLEND, 1.0, edge);
-            lit_near = map_light(shadow_near, cn.xy * vec2<f32>(0.5, -0.5) + 0.5, cn.z, ns.near.z, grad);
+            lit_near = map_light(shadow_near, cn.xy * vec2<f32>(0.5, -0.5) + 0.5, cn.z, ns.near.z, grad, turn);
         }
     }
     var lit = lit_near;
@@ -144,7 +164,7 @@ fn sunlight_taps(world: vec3<f32>, n: vec3<f32>, taps: u32) -> f32 {
         let c = g.sun_view_proj * vec4<f32>(world + n * g.shadow.x, 1.0);
         let edge = max(abs(c.x), abs(c.y));
         if edge < 1.0 && c.z < 1.0 {
-            lit_far = map_light(shadow_map, c.xy * vec2<f32>(0.5, -0.5) + 0.5, c.z, ns.soft.z, grad);
+            lit_far = map_light(shadow_map, c.xy * vec2<f32>(0.5, -0.5) + 0.5, c.z, ns.soft.z, grad, turn);
             lit_far = mix(lit_far, 1.0, smoothstep(g.shadow.z, 1.0, edge));
         }
         lit = mix(lit_far, lit_near, near_w);
@@ -155,16 +175,19 @@ fn sunlight_taps(world: vec3<f32>, n: vec3<f32>, taps: u32) -> f32 {
 
 // ---- the sun's light in the air
 
-const SHAFT_STEPS: u32 = 8u;
+const SHAFT_STEPS: u32 = 12u;
 // The Henyey-Greenstein anisotropy of the air, and the share of a lit column
-// the air's own colour already holds (so open air is as it was and only air in
-// shadow takes less light).
+// the air's own colour already holds: a column lit more than that adds the
+// sun's light (up to 0.15 of its colour times the strength), one lit less
+// takes it off.
 const SHAFT_ANISOTROPY: f32 = 0.5;
 const SHAFT_BASE: f32 = 0.85;
-// The most a column's strength is, and the least of its colour air in shadow
-// keeps (a share of what it was).
+// The most a column's strength is, and the least of its colour a pixel keeps
+// (a share of what it was: shadowed air takes at most 30% off, so a unit the
+// shafts do not touch (particles, vertex-colour soldiers) is not left far
+// brighter than the ground behind it).
 const SHAFT_MOST: f32 = 0.7;
-const SHAFT_LEAST: f32 = 0.45;
+const SHAFT_LEAST: f32 = 0.7;
 
 // Interleaved gradient noise (Jimenez): a fixed pattern over the pixels.
 fn gradient_noise(p: vec2<f32>) -> f32 {
@@ -205,7 +228,8 @@ fn air_light(p: vec3<f32>, off: vec2<f32>) -> f32 {
 // the camera to `world`: the air's thickness over the first `ns.shaft.y` tiles
 // of the ray (the same law as the fog's), times the phase toward the sun, times
 // how much more or less of the sun's light the air along it has than a lit
-// column's share. Zero where there is nothing to see: no air, or the sun away.
+// column's share (`SHAFT_BASE`): lit air adds a little, air in shadow takes
+// light off. Zero where there is nothing to see: no air, or the sun away.
 var<private> shaft_for: vec3<f32> = vec3<f32>(1.0e9);
 var<private> shaft_is: vec3<f32> = vec3<f32>(0.0);
 fn shaft_light(world: vec3<f32>) -> vec3<f32> {
@@ -233,8 +257,9 @@ fn shaft_light(world: vec3<f32>) -> vec3<f32> {
     var lit = 0.0;
     for (var i = 0u; i < SHAFT_STEPS; i++) {
         let t = (f32(i) + jitter) / f32(SHAFT_STEPS);
-        // More taps near the eye, where the air in view is: spaced as t squared.
-        let p = eye + ray * (reach * t * t);
+        // More taps near the eye, where the air in view is: spaced as t to
+        // the one and a half (the last covers an eighth of the reach).
+        let p = eye + ray * (reach * t * sqrt(t));
         lit += air_light(p, spiral_at(i, 8.0) * spread);
     }
     lit /= f32(SHAFT_STEPS);
