@@ -18,6 +18,7 @@ mod ambient;
 use crate::Tier;
 use crate::look::Weather;
 use crate::particles::{Particle, Shape, flags};
+use crate::trample::{Stamp, StampKind};
 
 /// A small, fast pseudo-random generator for effects (xorshift32).
 #[derive(Clone, Debug)]
@@ -92,10 +93,19 @@ pub struct Effects {
     flashes: Vec<Flash>,
     /// Places giving off heat this frame, for the haze over them.
     heats: Vec<Heat>,
+    /// Marks on the ground this frame (trample, blood, char), for the tiers
+    /// that keep them.
+    stamps: Vec<Stamp>,
     rng: Rng,
+    /// The chances the marks take (a stream of its own, so the particles
+    /// are the same whether or not the marks are kept).
+    mark_rng: Rng,
     density: f32,
     /// Which looks the recipes make (see [`Effects::set_tier`]).
     tier: Tier,
+    /// Which tier's share of ground marks to keep (`tier`'s by default; a
+    /// caller whose recipes stay plain can set this alone).
+    marks: Tier,
 }
 
 /// A burst of light that rises and dies away in a fraction of a second: a
@@ -134,6 +144,8 @@ const SOOTY: f32 = 0.5;
 /// The most flashes and heats kept between two takes.
 const MAX_FLASHES: usize = 48;
 const MAX_HEATS: usize = 64;
+/// The most ground stamps kept between two takes.
+const MAX_STAMPS: usize = 1536;
 
 /// A place that shines: a lit window, a fire. Recorded by [`Effects::lamp`]
 /// and [`Effects::flames`] whenever they are called (a frame at a time), so
@@ -184,9 +196,12 @@ impl Effects {
             glows: Vec::new(),
             flashes: Vec::new(),
             heats: Vec::new(),
+            stamps: Vec::new(),
             rng: Rng::new(seed),
+            mark_rng: Rng::new(seed ^ 0x9e37_79b9),
             density: 1.0,
             tier: Tier::Standard,
+            marks: Tier::Standard,
         }
     }
 
@@ -202,6 +217,7 @@ impl Effects {
     /// smoke bigger and fewer; Ultra adds flashes of light.
     pub fn set_tier(&mut self, tier: Tier) {
         self.tier = tier;
+        self.marks = tier;
     }
 
     fn rich(&self) -> bool {
@@ -212,6 +228,72 @@ impl Effects {
     /// on High only those with a shock ring).
     pub fn take_flashes(&mut self) -> Vec<Flash> {
         std::mem::take(&mut self.flashes)
+    }
+
+    /// Keep ground marks for `tier` without changing the recipes of the
+    /// particles (the siege's effects stay as they are).
+    pub fn set_marks_tier(&mut self, tier: Tier) {
+        self.marks = tier;
+    }
+
+    /// Whether ground marks are kept at all (not on Standard).
+    pub fn marks_on(&self) -> bool {
+        self.marks != Tier::Standard
+    }
+
+    /// A chance of `p` for a mark: always false, and no draw made, when
+    /// marks are not kept, so Standard's effects are exactly what they were.
+    pub fn mark_chance(&mut self, p: f32) -> bool {
+        self.marks_on() && self.mark_rng.unit() < p
+    }
+
+    /// A number from `lo` to `hi` for a mark (the middle when none is kept).
+    pub fn mark_between(&mut self, lo: f32, hi: f32) -> f32 {
+        if self.marks_on() {
+            self.mark_rng.between(lo, hi)
+        } else {
+            (lo + hi) * 0.5
+        }
+    }
+
+    /// Hand over the ground marks recorded since the last call (none on
+    /// Standard). The caller keeps only those the viewer sees.
+    pub fn take_stamps(&mut self) -> Vec<Stamp> {
+        std::mem::take(&mut self.stamps)
+    }
+
+    /// Mark the ground at `pos` (its tile on the map), heading `dir`, `size`
+    /// tiles across, at a strength that varies a little by chance. Kept on
+    /// High and Ultra only, and High keeps half of them (its map has half the
+    /// texels a tile, and a march is thick with feet).
+    pub fn stamp(&mut self, kind: StampKind, pos: Vec3, dir: Vec2, size: f32) {
+        if self.marks == Tier::Standard {
+            return;
+        }
+        let strength = self.mark_rng.between(0.65, 1.0);
+        self.stamp_with(kind, pos, dir, size, strength);
+    }
+
+    /// [`Effects::stamp`] at a given strength (0 to 1).
+    pub fn stamp_with(&mut self, kind: StampKind, pos: Vec3, dir: Vec2, size: f32, strength: f32) {
+        let keep = match self.marks {
+            Tier::Standard => return,
+            Tier::High => 0.5,
+            Tier::Ultra => 1.0,
+        };
+        // Blood and char are rarer and read at a glance; only the many small
+        // marks of a march and a melee are thinned.
+        let thin = matches!(kind, StampKind::Foot | StampKind::Churn);
+        if self.stamps.len() >= MAX_STAMPS || (thin && self.mark_rng.unit() >= keep) {
+            return;
+        }
+        self.stamps.push(Stamp {
+            kind,
+            pos: [pos.x, pos.z],
+            dir: dir.to_array(),
+            size,
+            strength,
+        });
     }
 
     /// Hand over the heat recorded since the last call (none on Standard).
@@ -430,6 +512,17 @@ impl Effects {
     pub fn ground_fire(&mut self, pos: Vec3, half: f32, strength: f32, dt: f32) {
         if strength <= 0.0 {
             return;
+        }
+        // A burning pool chars the ground it covers, a patch at a time.
+        if self.mark_chance(dt * 2.5 * strength) {
+            let d = self.mark_rng.disc() * half * 0.6;
+            self.stamp_with(
+                StampKind::Scorch,
+                pos + Vec3::new(d.x, 0.0, d.y),
+                Vec2::X,
+                half * 0.55,
+                0.45 * strength.min(1.0),
+            );
         }
         self.glow(Glow {
             pos: pos + Vec3::Y * 0.5,
@@ -1443,6 +1536,38 @@ fn brighten(c: [u8; 3], k: f32) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The marks draw their chances from a stream of their own: the particles
+    /// are the same whether marks are kept or not, and Standard draws nothing
+    /// for them.
+    #[test]
+    fn marks_do_not_change_the_particles() {
+        let run = |tier| {
+            let mut fx = Effects::new(7);
+            fx.set_tier(Tier::Standard);
+            fx.set_marks_tier(tier);
+            let p = Vec3::new(10.0, 2.0, 10.0);
+            for _ in 0..40 {
+                fx.stamp(StampKind::Foot, p, Vec2::X, 0.3);
+                let _ = fx.mark_chance(0.5);
+                fx.ground_fire(p, 1.0, 1.0, 0.5);
+                fx.footstep(p, Vec2::X, 3.0, DUST);
+                fx.dust_burst(p, 2.0, 12.0, DUST);
+            }
+            (fx.take(), fx.take_stamps().len())
+        };
+        let (plain, none) = run(Tier::Standard);
+        let (marked, some) = run(Tier::Ultra);
+        assert_eq!(none, 0);
+        assert!(some > 0);
+        assert_eq!(plain.len(), marked.len());
+        assert!(
+            plain
+                .iter()
+                .zip(&marked)
+                .all(|(a, b)| a.pos == b.pos && a.vel == b.vel)
+        );
+    }
 
     fn all_recipes(fx: &mut Effects) {
         let p = Vec3::new(10.0, 2.0, 10.0);

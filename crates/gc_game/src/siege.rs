@@ -15,7 +15,7 @@
 use std::f32::consts::{PI, TAU};
 
 use gc_data::Faction;
-use gc_render::{BoxInstance, Effects, GHOST, ICHOR, Particle};
+use gc_render::{BoxInstance, Effects, GHOST, ICHOR, Particle, StampKind};
 use gc_sim::structures::{Armour, Breaker, Role, WallTwist};
 use gc_sim::{PlayerId, RegimentHandle, StructureHandle};
 use glam::{Vec2, Vec3};
@@ -557,6 +557,17 @@ impl Siege {
         self.fx.take_glows()
     }
 
+    /// The marks on the ground (char under fires, a fallen wall's churn)
+    /// recorded since the last call.
+    pub fn take_stamps(&mut self) -> Vec<gc_render::Stamp> {
+        self.fx.take_stamps()
+    }
+
+    /// Which tier's ground marks to keep (the particles' recipes stay plain).
+    pub fn set_marks_tier(&mut self, tier: gc_render::Tier) {
+        self.fx.set_marks_tier(tier);
+    }
+
     /// Forget everything (a new match, or a seek).
     pub fn clear(&mut self) {
         let regiments = self.struck.len();
@@ -906,6 +917,15 @@ impl Siege {
         let reach = look.size().max_element().clamp(1.5, 6.0);
         let pieces = (12.0 + area).min(48.0);
         let colours = look.stuff.colours;
+        // A building coming down churns the ground it stood on, and timber
+        // burns it.
+        let size = (look.size() * 0.5).max_element().clamp(0.8, 4.0);
+        self.fx
+            .stamp_with(StampKind::Churn, foot, Vec2::X, size, 1.0);
+        if look.stuff.style == Style::Timber {
+            self.fx
+                .stamp_with(StampKind::Scorch, foot, Vec2::X, size * 0.9, 0.85);
+        }
         self.fx.dust_burst(
             foot,
             reach * 0.8,
@@ -1026,6 +1046,21 @@ impl Siege {
                 let reach = FIRE_LIGHT_REACH + look.size().length() * 0.5 * (1.0 + burning);
                 let at = up(centre, look.base + look.top * 0.7);
                 self.fx.fire_light(at, reach, 1.15 + 0.35 * burning);
+                // A burning building chars the ground under and round it.
+                if self.fx.mark_chance(dt * 1.5) {
+                    let off = Vec2::new(
+                        self.fx.mark_between(-1.0, 1.0),
+                        self.fx.mark_between(-1.0, 1.0),
+                    ) * look.size()
+                        * 0.45;
+                    self.fx.stamp_with(
+                        StampKind::Scorch,
+                        up(centre + off, look.base),
+                        Vec2::X,
+                        0.7 + look.size().min_element() * 0.12,
+                        0.35 + 0.3 * burning,
+                    );
+                }
             }
         }
         for f in &self.falls {

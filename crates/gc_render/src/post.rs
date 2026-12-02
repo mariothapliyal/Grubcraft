@@ -434,7 +434,7 @@ impl PostGpu {
         }
         let ultra = tier == Tier::Ultra;
         // Ultra's extras go while the governor holds the sky's off.
-        let extras = ultra && quality.shed_lane() < 6.5;
+        let extras = ultra && quality.shed_lane() < 8.5;
         let veils = tier != Tier::Standard;
         let grade = Grade {
             tone: [look.exposure, look.contrast, look.saturation, look.vignette],

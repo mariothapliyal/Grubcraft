@@ -33,7 +33,10 @@ pub struct Quality {
     pub clarity: bool,
     /// How many of Ultra's heaviest extras the frame-time governor has
     /// switched off, 0 to [`SHED_STEPS`] (docs/12-performance.md, "The
-    /// governor"). It means nothing below Ultra. The order is `SHED_ORDER`.
+    /// governor"). It means nothing to the shaders below Ultra; the game
+    /// draws Ultra held at High's looks as High with `SHED_STEPS` shed, which
+    /// keeps the ground's marks off ([`Quality::trample_gate`]). The order is
+    /// `SHED_ORDER`.
     pub shed: u8,
 }
 
@@ -82,7 +85,8 @@ impl Air {
 /// [`Quality::shed`], the heaviest first: the bark kits' reach, the ground's
 /// relief, the smoke's flow and self-shadow (a second and a third tap on the
 /// most overdrawn thing in the game), the extra sixteen of Ultra's forty
-/// lights, the rain's rings on pools, the dapple under the trees, and the
+/// lights, the leaves' flutter in the wind, the ground's marks (stamps, decay
+/// and the reads that show them), the rain's rings on pools, the dapple under the trees, and the
 /// sky's extras (lens ghosts, the ground's bounce light, the deepest rain).
 /// Past the last the game lowers the tier itself.
 pub const SHED_ORDER: [&str; SHED_STEPS as usize] = [
@@ -90,17 +94,25 @@ pub const SHED_ORDER: [&str; SHED_STEPS as usize] = [
     "ground relief",
     "smoke flow",
     "extra lights",
+    "leaf flutter",
+    "ground marks",
     "rain rings",
     "canopy dapple",
     "sky extras",
 ];
 
 /// How many extras there are to shed.
-pub const SHED_STEPS: u8 = 7;
+pub const SHED_STEPS: u8 = 9;
 
 /// The step at which the extra lights go (counting from one, as
 /// [`SHED_ORDER`] does): the frame's list is back to [`crate::BASE_LIGHTS`].
 pub const SHED_LIGHTS_AT: u8 = 4;
+
+/// The step at which the leaves stop fluttering (the vertex shader's high
+/// frequency sway) and the one at which the ground's marks stop being
+/// stamped, decayed and drawn.
+pub const SHED_FLUTTER_AT: u8 = 5;
+pub const SHED_MARKS_AT: u8 = 6;
 
 impl Quality {
     /// The four lanes of `Globals.quality`: x the tier, y 1 under Clarity,
@@ -112,6 +124,19 @@ impl Quality {
             0.0,
             0.0,
         ]
+    }
+
+    /// How much of the ground's marks to show: 0 on Standard, and from the
+    /// governor's step [`SHED_MARKS_AT`] on at any tier above it (Ultra held
+    /// at High's looks keeps them off: they are not a look the ladder gives
+    /// back), half under Clarity, else 1.
+    pub fn trample_gate(self) -> f32 {
+        match (self.tier, self.clarity) {
+            (Tier::Standard, _) => 0.0,
+            _ if self.shed >= SHED_MARKS_AT => 0.0,
+            (_, true) => 0.5,
+            _ => 1.0,
+        }
     }
 
     /// How many extras are shed, as the shaders read it (0 below Ultra,
@@ -157,5 +182,58 @@ mod tests {
         assert_eq!(q(Tier::Ultra, 200).shed_lane(), f32::from(SHED_STEPS));
         assert_eq!(q(Tier::High, 3).shed_lane(), 0.0);
         assert_eq!(SHED_ORDER.len(), usize::from(SHED_STEPS));
+    }
+
+    #[test]
+    fn the_marks_gate_stays_shut_from_its_step_down_to_high() {
+        let q = |tier, clarity, shed| Quality {
+            tier,
+            clarity,
+            shed,
+        };
+        assert_eq!(q(Tier::Standard, false, 0).trample_gate(), 0.0);
+        assert_eq!(q(Tier::High, false, 0).trample_gate(), 1.0);
+        assert_eq!(q(Tier::Ultra, true, 0).trample_gate(), 0.5);
+        assert_eq!(q(Tier::Ultra, false, SHED_MARKS_AT - 1).trample_gate(), 1.0);
+        for shed in SHED_MARKS_AT..=SHED_STEPS {
+            assert_eq!(q(Tier::Ultra, false, shed).trample_gate(), 0.0);
+            // Ultra held at High's looks (the game's `drawn`) stays shut.
+            assert_eq!(q(Tier::High, false, shed).trample_gate(), 0.0);
+        }
+    }
+
+    #[test]
+    fn the_shaders_shed_at_the_steps_of_the_order() {
+        // Each shader tests `g.fx.x` (the shed count) against half a step
+        // below the step it goes at; a look inserted into `SHED_ORDER` moves
+        // the ones after it, and this finds a threshold left behind.
+        let step = |name: &str| {
+            SHED_ORDER
+                .iter()
+                .position(|n| *n == name)
+                .unwrap_or_else(|| panic!("{name} is not on the ladder")) as f32
+                + 1.0
+        };
+        let world = include_str!("shaders/world.wgsl");
+        let scenery = include_str!("shaders/scenery.wgsl");
+        let particles = include_str!("shaders/particles.wgsl");
+        let post = include_str!("post.rs");
+        let checks: [(&str, String, &str); 7] = [
+            (scenery, "g.fx.x > {}", "leaf flutter"),
+            (particles, "g.quality.x > 1.5 && g.fx.x < {}", "smoke flow"),
+            (world, "g.marks.z > 0.0 && g.fx.x < {}", "ground marks"),
+            (world, "g.fx.x < {} && g.misc.w", "rain rings"),
+            (world, "tier > 1.5 && g.fx.x < {}", "canopy dapple"),
+            (world, "g.fx.x > {} ||", "sky extras"),
+            (post, "shed_lane() < {}", "sky extras"),
+        ]
+        .map(|(src, pat, name)| (src, pat.to_string(), name));
+        for (src, pat, name) in checks {
+            let want = pat.replace("{}", &format!("{:.1}", step(name) - 0.5));
+            assert!(src.contains(&want), "{name}: expected `{want}`");
+        }
+        assert_eq!(step("leaf flutter"), f32::from(SHED_FLUTTER_AT));
+        assert_eq!(step("ground marks"), f32::from(SHED_MARKS_AT));
+        assert_eq!(step("extra lights"), f32::from(SHED_LIGHTS_AT));
     }
 }

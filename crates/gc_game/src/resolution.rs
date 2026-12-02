@@ -353,11 +353,16 @@ impl Governor {
 }
 
 /// The tier and extras to draw at: what `preset` asks for, less what the
-/// governor has shed at `level`.
+/// governor has shed at `level`. Ultra held at High's looks keeps every extra
+/// shed (`SHED_STEPS`, which the renderer reads below Ultra only for the ones
+/// High also has, the ground's marks), so a look shed four steps earlier does
+/// not come back at the most overloaded step.
 pub fn drawn(preset: GraphicsPreset, level: u8) -> (gc_render::Tier, u8) {
     use gc_render::Tier;
     match (preset, level) {
-        (GraphicsPreset::Ultra, l) if l > gc_render::SHED_STEPS => (Tier::High, 0),
+        (GraphicsPreset::Ultra, l) if l > gc_render::SHED_STEPS => {
+            (Tier::High, gc_render::SHED_STEPS)
+        }
         (GraphicsPreset::Ultra, l) => (Tier::Ultra, l),
         (GraphicsPreset::High, 0) => (Tier::High, 0),
         (GraphicsPreset::High, _) => (Tier::Standard, 0),
@@ -449,7 +454,33 @@ mod capability_tests {
         assert_eq!(drawn(GraphicsPreset::Ultra, 3), (Tier::Ultra, 3));
         assert_eq!(
             drawn(GraphicsPreset::Ultra, gc_render::SHED_STEPS + 1),
-            (Tier::High, 0)
+            (Tier::High, gc_render::SHED_STEPS)
+        );
+        // Ground marks are shed at their step and stay off down the ladder,
+        // High's looks included, and a High preset keeps them.
+        for level in 0..=gc_render::SHED_STEPS + 1 {
+            let (tier, shed) = drawn(GraphicsPreset::Ultra, level);
+            let marks = gc_render::Quality {
+                tier,
+                clarity: false,
+                shed,
+            }
+            .trample_gate();
+            assert_eq!(
+                marks > 0.0,
+                level < gc_render::SHED_MARKS_AT,
+                "level {level}"
+            );
+        }
+        let (tier, shed) = drawn(GraphicsPreset::High, 0);
+        assert!(
+            gc_render::Quality {
+                tier,
+                clarity: false,
+                shed
+            }
+            .trample_gate()
+                > 0.0
         );
         assert_eq!(drawn(GraphicsPreset::High, 0), (Tier::High, 0));
         assert_eq!(drawn(GraphicsPreset::High, 1), (Tier::Standard, 0));
@@ -470,8 +501,22 @@ mod capability_tests {
             gc_render::SHED_ORDER[usize::from(gc_render::SHED_LIGHTS_AT) - 1],
             "extra lights"
         );
+        // The stage 5 looks: leaf flutter, then the ground marks.
+        assert_eq!(
+            gc_render::SHED_ORDER[usize::from(gc_render::SHED_FLUTTER_AT) - 1],
+            "leaf flutter"
+        );
+        assert_eq!(
+            gc_render::SHED_ORDER[usize::from(gc_render::SHED_MARKS_AT) - 1],
+            "ground marks"
+        );
+        const { assert!(gc_render::SHED_FLUTTER_AT < gc_render::SHED_MARKS_AT) };
+        assert_eq!(
+            gc_render::SHED_ORDER.len(),
+            usize::from(gc_render::SHED_STEPS)
+        );
         // Every line fits the Settings screen (104 characters of 8 px).
-        for n in 0..=7 {
+        for n in 0..=gc_render::SHED_STEPS {
             for (p, h) in [
                 (GraphicsPreset::Ultra, Held::Extras(n)),
                 (GraphicsPreset::Ultra, Held::High),
@@ -593,18 +638,18 @@ mod governor_tests {
 
     #[test]
     fn it_stops_at_the_first_step_that_brings_the_frame_in() {
-        // Each look is 1.5 ms over a base of 8, so the frame is 20, 18.5,
-        // 17, 15.5 and then 14 ms against a target of 15: four steps are
-        // enough (the ladder is eight long).
+        // Each look is 1.5 ms over a base of 8, so the frame comes in at 14 ms
+        // against a target of 15 once six of the looks are off (the ladder
+        // is ten long: nine looks and the drop to the High tier).
         let mut g = Governor::default();
         let top = ladder_len(GraphicsPreset::Ultra);
-        assert_eq!(top, 8);
+        assert_eq!(top, 10);
         for _ in 0..600 {
             let ms = gpu(8.0, 1.5, g.level(), top);
             g.update(ms, BUDGET, GraphicsPreset::Ultra);
         }
-        assert_eq!(g.level(), 4);
-        assert_eq!(g.held(GraphicsPreset::Ultra), Some(Held::Extras(4)));
+        assert_eq!(g.level(), 6);
+        assert_eq!(g.held(GraphicsPreset::Ultra), Some(Held::Extras(6)));
     }
 
     #[test]

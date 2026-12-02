@@ -5,7 +5,7 @@
 //! still gallery stops time and sets the whole show out afresh every frame,
 //! each effect at several ages, for a picture.
 
-use gc_render::{DUST, Effects, HitStyle};
+use gc_render::{DUST, Effects, HitStyle, StampKind};
 use glam::{Vec2, Vec3};
 
 /// Seconds (of effects time) between the one-shots.
@@ -18,12 +18,16 @@ const STATION: f32 = 1.3;
 pub enum Mode {
     Live,
     Still,
+    /// `--marks-demo`: a scripted set of marks on the ground at the focus
+    /// (marching files, a melee with blood, char), laid once.
+    Marks,
 }
 
 pub struct Demo {
     mode: Mode,
     clock: f32,
     next: f32,
+    laid: bool,
 }
 
 impl Demo {
@@ -32,6 +36,7 @@ impl Demo {
             mode,
             clock: 0.0,
             next: 0.0,
+            laid: false,
         }
     }
 
@@ -45,11 +50,19 @@ impl Demo {
         match self.mode {
             Mode::Live => SPEED,
             Mode::Still => 0.0,
+            Mode::Marks => 1.0,
         }
     }
 
     /// Set off this frame's effects, `dt` seconds of effects time on.
     pub fn play(&mut self, fx: &mut Effects, dt: f32, focus: Vec2, ground: &impl Fn(Vec2) -> f32) {
+        if self.mode == Mode::Marks {
+            if !self.laid {
+                self.laid = true;
+                lay_marks(fx, focus, ground);
+            }
+            return;
+        }
         self.clock += dt;
         let burst = self.clock >= self.next;
         if burst {
@@ -72,6 +85,7 @@ impl Demo {
                     }
                 }
             }
+            Mode::Marks => {}
             Mode::Still => {
                 for (row, age) in [(-1.2, 0.12), (0.0, 0.35), (1.2, 0.8), (2.4, 1.5)] {
                     let mark = fx.mark();
@@ -87,6 +101,79 @@ impl Demo {
                 }
             }
         }
+    }
+}
+
+/// The marks of a fight laid out once for stills (`--marks-demo`): files of
+/// soldiers marching past (north: two passes, south: one lighter), a melee
+/// with blood to the east, scorch to the west, and a lone track.
+fn lay_marks(fx: &mut Effects, focus: Vec2, ground: &impl Fn(Vec2) -> f32) {
+    let mut seed = 0x2545_f491_u32;
+    let mut roll = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    let at = |p: Vec2| Vec3::new(p.x, ground(p), p.y);
+    // Files marching east: nine files, a stride every half tile, three passes.
+    for pass in 0..3 {
+        for file in 0..9 {
+            let z = -7.0 + file as f32 * 0.45 + (roll() - 0.5) * 0.1;
+            for step in 0..46 {
+                let x = -12.0 + step as f32 * 0.5 + (roll() - 0.5) * 0.15;
+                if pass == 2 && file % 2 == 1 {
+                    continue;
+                }
+                fx.stamp(StampKind::Foot, at(focus + Vec2::new(x, z)), Vec2::X, 0.24);
+            }
+        }
+    }
+    // A lone, lighter track further south, for snow and rain.
+    for step in 0..40 {
+        let x = -10.0 + step as f32 * 0.55;
+        fx.stamp(
+            StampKind::Foot,
+            at(focus + Vec2::new(x, 7.5)),
+            Vec2::X,
+            0.25,
+        );
+        fx.stamp(
+            StampKind::Foot,
+            at(focus + Vec2::new(x + 0.2, 7.9)),
+            Vec2::X,
+            0.25,
+        );
+    }
+    // The melee: churn all over a patch, blood in it, the dead lying thick.
+    let melee = focus + Vec2::new(6.0, 1.5);
+    for _ in 0..260 {
+        let d = Vec2::new(roll() - 0.5, roll() - 0.5) * 7.0;
+        if d.length() < 3.5 {
+            let dir = Vec2::from_angle(roll() * std::f32::consts::TAU);
+            fx.stamp_with(
+                StampKind::Churn,
+                at(melee + d),
+                dir,
+                0.4 + roll() * 0.2,
+                0.8,
+            );
+        }
+    }
+    for _ in 0..90 {
+        let d = Vec2::new(roll() - 0.5, roll() - 0.5) * 6.0;
+        if d.length() < 3.0 {
+            let dir = Vec2::from_angle(roll() * std::f32::consts::TAU);
+            fx.stamp(StampKind::Blood, at(melee + d), dir, 0.25 + roll() * 0.3);
+        }
+    }
+    // Char: a burnt pool and two smaller fires.
+    let burnt = focus + Vec2::new(-6.0, 1.0);
+    for (off, size) in [
+        (Vec2::ZERO, 2.2),
+        (Vec2::new(2.5, 1.0), 1.1),
+        (Vec2::new(-2.0, 2.0), 1.4),
+    ] {
+        fx.stamp_with(StampKind::Scorch, at(burnt + off), Vec2::X, size, 0.9);
+        fx.stamp_with(StampKind::Scorch, at(burnt + off), Vec2::X, size * 0.6, 0.7);
     }
 }
 

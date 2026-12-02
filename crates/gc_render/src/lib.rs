@@ -37,6 +37,7 @@ mod soldiers;
 mod soldiers_ultra;
 mod surface;
 mod timing;
+mod trample;
 mod upload;
 mod variant;
 mod water_data;
@@ -88,8 +89,11 @@ pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
-pub use quality::{Air, Quality, SHED_LIGHTS_AT, SHED_ORDER, SHED_STEPS, Tier};
+pub use quality::{
+    Air, Quality, SHED_FLUTTER_AT, SHED_LIGHTS_AT, SHED_MARKS_AT, SHED_ORDER, SHED_STEPS, Tier,
+};
 pub use timing::GpuTimes;
+pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
 pub use water_data::flow_vector;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
@@ -444,6 +448,10 @@ struct Globals {
     /// The lights past the first [`BASE_LIGHTS`], for Ultra (High and Ultra's
     /// shader text only; the Standard struct stops short of `fx`).
     lights_extra: [[f32; 4]; 2 * (MAX_LIGHTS - BASE_LIGHTS)],
+    /// The ground marks (trample.rs; High and Ultra's text only): xy the
+    /// window's corner in tiles, z the share of the marks drawn (0 off, 1 on,
+    /// a half under Clarity), w 1 with Full blood (blood is drawn red), else 0.
+    marks: [f32; 4],
 }
 
 /// The most a world colour may be before the samples are averaged, in the
@@ -465,6 +473,8 @@ struct WorldViews {
     water_data: wgpu::TextureView,
     ecology: wgpu::TextureView,
     contact: wgpu::TextureView,
+    /// The ground marks map, or a blank texel while there is none.
+    trample: wgpu::TextureView,
 }
 
 struct TerrainGpu {
@@ -615,6 +625,18 @@ pub struct Renderer {
     filmic_tuned: bool,
     /// The contact and canopy occlusion field (contact.rs).
     contact: contact::Contact,
+    /// The ground's memory of fights: trample, blood, scorch, snow tracks
+    /// (trample.rs), made when the tier first is High.
+    trample: Option<trample::Trample>,
+    /// What the map held when it was replaced or dropped, resolved for the
+    /// game's scars at the next `take_resolved_marks`.
+    trample_carry: Vec<ResolvedMark>,
+    /// What stands in for it in the bind group until then (and on Standard).
+    trample_blank: wgpu::TextureView,
+    /// 0 off, 1 on, a half under Clarity: the shader's `marks.z` (`marks.w` is Full blood).
+    trample_gate: f32,
+    /// Full blood: the marks' blood is drawn red, not as a dark stain.
+    full_blood: bool,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
     wind: [f32; 2],
     /// The chunk grid's triangles at every level of detail, one after the
@@ -1115,6 +1137,17 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // The ground marks (trample.rs): read in the fragment stage.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 24,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1327,6 +1360,7 @@ impl Renderer {
             adapter_info.transient_saves_memory == Some(true),
         );
         let contact = contact::Contact::new(&device);
+        let trample_blank = trample_blank_view(&device, &queue);
         let static_gpu_bytes = rock.bytes
             + contact.bytes()
             + ground.bytes
@@ -1394,6 +1428,11 @@ impl Renderer {
             filmic_tuned: true,
             peak_white: 1.0,
             contact,
+            trample: None,
+            trample_carry: Vec::new(),
+            trample_blank,
+            trample_gate: 0.0,
+            full_blood: false,
             wind: [0.0; 2],
             chunk_indices,
             chunk_instances,
@@ -1490,6 +1529,7 @@ impl Renderer {
         if (quality.tier == Tier::Ultra) != self.ultra.is_some() {
             self.refresh_ultra();
         }
+        self.refresh_trample();
         self.refresh_other();
         // The Ultra soldier detail is made when the tier first is Ultra and
         // kept while it is High or Ultra (the frame-time governor steps
@@ -1853,6 +1893,7 @@ impl Renderer {
                 .kept_ground
                 .as_ref()
                 .map_or(0, kept_ground::KeptGround::bytes)
+            + self.trample.as_ref().map_or(0, trample::Trample::bytes)
             + self.post_targets.gpu_bytes
             + self.overlay.gpu_bytes
             + self.ui.gpu_bytes
@@ -2160,6 +2201,9 @@ impl Renderer {
         // The contact field is the renderer's, not the map's, but its
         // contents are the old map's.
         self.contact.invalidate();
+        if let Some(t) = &mut self.trample {
+            t.reset();
+        }
         // The ground's look by tile; a single neutral texel when there is
         // none, which the shader reads as nothing to look up.
         let (look_side, look): (u32, &[[u8; 4]]) = if t.look.is_empty() {
@@ -2191,6 +2235,7 @@ impl Renderer {
             water_data: water_data_view,
             ecology: ecology_view,
             contact: self.contact.view.clone(),
+            trample: self.trample_view(),
         };
         let shadow_bind_group =
             self.world_bind_group(&views, &self.shadow_globals, &self.no_shadow_map);
@@ -2281,6 +2326,75 @@ impl Renderer {
     /// the field in the next frame.
     pub fn set_contacts(&mut self, origin: [f32; 2], version: u64, occluders: &[Occluder]) {
         self.contact.fill(&self.queue, origin, version, occluders);
+    }
+
+    /// The ground marks map's view for the bind group: the real one, or a
+    /// blank texel where there is none.
+    fn trample_view(&self) -> wgpu::TextureView {
+        self.trample
+            .as_ref()
+            .map_or_else(|| self.trample_blank.clone(), |t| t.view.clone())
+    }
+
+    /// Hand over what the viewer's side saw mark the ground this frame
+    /// (`Effects::take_stamps`, already filtered to what it sees) and move
+    /// the marks' window to follow `focus`. Does nothing below High, or
+    /// before `set_terrain`. Call it every frame the camera moves, with an
+    /// empty list if nothing marked the ground.
+    pub fn stamp_ground(&mut self, focus: [f32; 2], stamps: &[Stamp]) {
+        if self.quality.tier == Tier::Standard || self.terrain.is_none() {
+            return;
+        }
+        if let Some(t) = &mut self.trample {
+            t.follow(focus);
+            t.add(stamps);
+        }
+    }
+
+    /// Whether blood in the ground's marks is red (the Settings' Full blood)
+    /// or only a dark stain in the soil, the default. From the next frame on.
+    pub fn set_full_blood(&mut self, full: bool) {
+        self.full_blood = full;
+    }
+
+    /// The tiles the ground marks' window has left behind since the last
+    /// call, with what they held, for the game to carry into its per-tile
+    /// scars (the window follows the camera; the ground does not forget).
+    pub fn take_resolved_marks(&mut self) -> Vec<ResolvedMark> {
+        let mut out = std::mem::take(&mut self.trample_carry);
+        if let Some(t) = &mut self.trample {
+            out.extend(t.take_resolved());
+        }
+        out
+    }
+
+    /// Make, grow or drop the ground marks map for the tier: 8 texels a tile
+    /// on High, 16 on Ultra, none on Standard. It never shrinks while High
+    /// or Ultra (the governor steps between them; the map stays, at 16 MB
+    /// after Ultra). A new map starts empty; what the old held goes to the
+    /// scars.
+    fn refresh_trample(&mut self) {
+        let want = match self.quality.tier {
+            Tier::Standard => 0,
+            Tier::High => trample::TEXELS_HIGH,
+            Tier::Ultra => trample::TEXELS_ULTRA,
+        };
+        let have = self.trample.as_ref().map_or(0, |t| t.per);
+        if want == have || (want > 0 && have > want) {
+            return;
+        }
+        // What the old map held is not lost with it: it goes to the scars.
+        if let Some(old) = &mut self.trample {
+            self.trample_carry.extend(old.drain());
+        }
+        self.trample = (want > 0).then(|| trample::Trample::new(&self.device, want));
+        if let Some(t) = &mut self.terrain {
+            t.views.trample = self
+                .trample
+                .as_ref()
+                .map_or_else(|| self.trample_blank.clone(), |m| m.view.clone());
+        }
+        self.rebind_world();
     }
 
     /// The world bind group of the map held in `v`, drawing as `globals` say
@@ -2395,6 +2509,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 23,
                     resource: wgpu::BindingResource::TextureView(&v.contact),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 24,
+                    resource: wgpu::BindingResource::TextureView(&v.trample),
                 },
             ],
         })
@@ -2699,6 +2817,7 @@ impl Renderer {
             .unwrap_or((Mat4::IDENTITY, 0.0));
         let (lights_base, lights_extra) =
             lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]);
+        self.trample_gate = self.quality.trample_gate();
         let mut globals = Globals {
             view_proj: frame.view_proj.to_cols_array_2d(),
             camera_pos: frame.camera_pos.extend(1.0).to_array(),
@@ -2801,6 +2920,19 @@ impl Renderer {
                 self.lights.len().min(self.light_cap()) as f32,
             ],
             lights_extra,
+            marks: {
+                let [ox, oz] = self
+                    .trample
+                    .as_ref()
+                    .and_then(|t| t.origin)
+                    .map_or([-1.0e6; 2], |o| [o[0] as f32, o[1] as f32]);
+                [
+                    ox,
+                    oz,
+                    self.trample_gate,
+                    f32::from(u8::from(self.full_blood)),
+                ]
+            },
         };
         self.post.write_grade(
             &self.queue,
@@ -3070,6 +3202,17 @@ impl Renderer {
         // The contact field, when the scenery or the camera's square changed.
         if !bare && self.quality.tier != Tier::Standard {
             self.contact.draw(&mut encoder, timer.as_mut());
+            // The ground's marks: its stamps, its decay and the clears that
+            // follow the camera, only on a frame that has any.
+            if let Some(marks) = &mut self.trample {
+                if self.trample_gate > 0.0 {
+                    marks.draw(&mut encoder, &self.queue, dt, timer.as_mut());
+                } else {
+                    // Shed: the map is not drawn, but it ages (so what it
+                    // held does not come back at full strength).
+                    marks.idle(dt);
+                }
+            }
         }
         if shadows && !bare && !use_still {
             let mut pass = depth_pass(
@@ -3901,6 +4044,36 @@ fn srgb_to_linear(c: f32) -> f64 {
     }
 }
 
+/// A one texel stand-in for the ground marks map where there is none.
+fn trample_blank_view(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let size = wgpu::Extent3d {
+        width: 1,
+        height: 1,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ground marks, blank"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        &[0, 0, 0, 0],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        size,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4204,7 +4377,12 @@ mod tests {
     /// any shader, and all of it is in the High and Ultra text.
     #[test]
     fn the_standard_text_has_none_of_the_high_looks() {
-        const HIGH_ONLY: [&str; 20] = [
+        const HIGH_ONLY: [&str; 25] = [
+            "g.marks",
+            "trample_map",
+            "hem_wear",
+            "crown_light",
+            "leaf_flutter",
             "g.fx",
             "fire_ramp",
             "particle_lights",
@@ -4251,7 +4429,11 @@ mod tests {
         // The Standard text and the High and Ultra text of each shader that
         // has two (`variant.rs`).
         let post = |high| variant::select(include_str!("shaders/post.wgsl"), high);
-        let mut sources = vec![include_str!("shaders/overlay.wgsl").to_string()];
+        let mut sources = vec![
+            include_str!("shaders/overlay.wgsl").to_string(),
+            // The ground marks' passes (one text, no variants).
+            include_str!("shaders/trample.wgsl").to_string(),
+        ];
         for high in [false, true] {
             sources.push(rock::world_source_for(high));
             sources.push(post(high));
@@ -4328,10 +4510,10 @@ mod tests {
     #[test]
     fn globals_layout_is_stable() {
         // 3 matrices, 14 vectors, 48 for the lights, 4 appended, then Ultra's
-        // sixteen more lights.
+        // sixteen more lights and the ground marks' vector.
         assert_eq!(
             size_of::<Globals>(),
-            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS)) * 16
+            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 1) * 16
         );
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(std::mem::offset_of!(Globals, quality), 1184);
@@ -4355,8 +4537,16 @@ mod tests {
             .filter(|n| !n.is_empty())
             .collect();
         assert_eq!(
-            &names[names.len() - 6..],
-            ["lights", "quality", "wind", "ext", "fx", "lights_extra"]
+            &names[names.len() - 7..],
+            [
+                "lights",
+                "quality",
+                "wind",
+                "ext",
+                "fx",
+                "lights_extra",
+                "marks"
+            ]
         );
     }
 

@@ -887,11 +887,11 @@ fn parse_args() -> Options {
             opts.host = true;
             continue;
         }
-        if flag == "--fx-demo" || flag == "--fx-still" {
-            opts.fx = Some(if flag == "--fx-demo" {
-                fx_demo::Mode::Live
-            } else {
-                fx_demo::Mode::Still
+        if flag == "--fx-demo" || flag == "--fx-still" || flag == "--marks-demo" {
+            opts.fx = Some(match flag.as_str() {
+                "--fx-demo" => fx_demo::Mode::Live,
+                "--marks-demo" => fx_demo::Mode::Marks,
+                _ => fx_demo::Mode::Still,
             });
             continue;
         }
@@ -1147,7 +1147,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 fn usage() -> ! {
     eprintln!(
         "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--ultra-detail on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
-         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still]"
+         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo]"
     );
     std::process::exit(2);
 }
@@ -6357,6 +6357,9 @@ impl Running {
         });
         // The recipes make High's fire and Ultra's flashes by the same tier.
         self.effects.set_tier(tier);
+        self.siege.set_marks_tier(tier);
+        self.renderer
+            .set_full_blood(self.menu.settings().full_blood);
 
         // The water rises in a flood (docs/32-changing-land.md) and drops
         // in a dry summer (docs/38-living-waterways.md).
@@ -6844,6 +6847,23 @@ impl Running {
         } else {
             heats.clear();
         }
+        // The ground's memory (High and Ultra): the marks of the feet, blows,
+        // blood and fires the viewer sees now. A stamp, like a light, would
+        // show an army in the fog, so only those on a tile the viewer sees are
+        // kept; the unit viewer and a rejoining player's catch-up make none.
+        // The map follows the camera's focus; what it leaves behind is carried
+        // into the per-tile scars.
+        let mut stamps = self.effects.take_stamps();
+        stamps.extend(self.siege.take_stamps());
+        effects::in_sight_stamps(
+            &mut stamps,
+            showing,
+            shed_now >= gc_render::SHED_MARKS_AT,
+            |tile| reveal || fog.sees_tile(tile),
+        );
+        self.renderer
+            .stamp_ground([view_focus.x, view_focus.y], &stamps);
+        self.scars.resolve(&self.renderer.take_resolved_marks());
         let lights = self.lights.frame(
             dt.as_secs_f32() * fx_speed,
             glows,

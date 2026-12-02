@@ -4,7 +4,7 @@
 //! feeds back into the simulation, and effects of what the viewer cannot see
 //! are never made, so the dust never shows an army the fog hides.
 
-use gc_render::{DUST, Effects, Glow, HitStyle, Particle, Weather};
+use gc_render::{DUST, Effects, Glow, HitStyle, Particle, StampKind, Weather};
 use glam::{Vec2, Vec3};
 
 use crate::ambient::Style;
@@ -15,6 +15,12 @@ use crate::puppets::Hit;
 /// walk, more at a run.
 const FOOTSTEP_RATE: f32 = 0.25;
 const FOOTSTEP_RATE_PER_SPEED: f32 = 0.3;
+/// How often a soldier on the move puts a foot down that leaves a mark in the
+/// ground (a second at a walk, and more with speed), and how big a rut it
+/// leaves, in tiles.
+const FOOTPRINT_RATE: f32 = 1.2;
+const FOOTPRINT_RATE_PER_SPEED: f32 = 0.5;
+const FOOTPRINT_SIZE: f32 = 0.22;
 /// Full blood: the dark spray thrown low from a wound (flesh, ichor), its
 /// size for each point of a blow's weight, and the factor on the usual
 /// wound spray.
@@ -123,6 +129,7 @@ impl Field {
         self.fx.take_glows();
         self.fx.take_flashes();
         self.fx.take_heats();
+        self.fx.take_stamps();
     }
 
     /// A soldier at `pos` moved along `dir` at `speed` tiles a second for
@@ -135,22 +142,46 @@ impl Field {
         {
             self.fx.footstep(pos, dir, speed, DUST);
         }
+        // The ground keeps the track: an elongated rut along his heading.
+        if speed > 0.5
+            && self
+                .fx
+                .mark_chance(dt * (FOOTPRINT_RATE + FOOTPRINT_RATE_PER_SPEED * speed))
+        {
+            self.fx.stamp(
+                StampKind::Foot,
+                pos,
+                dir,
+                FOOTPRINT_SIZE * (0.8 + 0.1 * speed.min(3.0)),
+            );
+        }
+    }
+
+    /// The marks on the ground this frame (the ground's trample, blood and
+    /// char), none on Standard. The caller keeps those the viewer sees.
+    pub fn take_stamps(&mut self) -> Vec<gc_render::Stamp> {
+        self.fx.take_stamps()
     }
 
     /// A volley's arrows came down at `pos` and `lost` soldiers fell: a puff
     /// of dust and a few clods, more for a bloodier volley.
     pub fn arrows_landed(&mut self, pos: Vec3, lost: u16) {
         let n = f32::from(lost.clamp(1, 12));
+        self.fx
+            .stamp(StampKind::Churn, pos, Vec2::X, 0.45 + 0.04 * n);
         self.impact(pos, 0.5 + 0.08 * n, 2.0 + 0.5 * n, 1.5 + 0.3 * n, 0.5);
     }
 
     /// A blast tower's round came down at `pos`.
     pub fn blast_landed(&mut self, pos: Vec3) {
+        self.fx
+            .stamp_with(StampKind::Scorch, pos, Vec2::X, 1.3, 0.9);
         self.fx.blast(pos, 2.0);
     }
 
     /// A tower's bolt struck at `pos`: dust and a few splinters.
     pub fn bolt_landed(&mut self, pos: Vec3) {
+        self.fx.stamp(StampKind::Churn, pos, Vec2::X, 0.5);
         self.impact(pos, 0.8, 4.0, 3.0, 0.8);
     }
 
@@ -168,12 +199,15 @@ impl Field {
     /// than a charge's.
     pub fn cast(&mut self, pos: Vec3) {
         self.fx
+            .stamp_with(StampKind::Scorch, pos, Vec2::X, 0.9, 0.5);
+        self.fx
             .flash(pos + Vec3::Y * 0.8, [200, 170, 255], 4.5, 1.8, 0.4, 0.0);
         self.impact(pos, 1.6, 10.0, 6.0, 0.9);
     }
 
     /// Two regiments met at `pos` with a charge.
     pub fn charge_hit(&mut self, pos: Vec3) {
+        self.fx.stamp_with(StampKind::Churn, pos, Vec2::X, 1.3, 1.0);
         self.fx
             .flash(pos + Vec3::Y * 0.7, [255, 220, 170], 5.0, 1.6, 0.3, 2.2);
         self.impact(pos, 2.2, 16.0, 8.0, 1.0);
@@ -185,6 +219,50 @@ impl Field {
     /// most for a killing one. `armoured` has his armour ring too.
     pub fn blow(&mut self, pos: Vec3, dir: Vec2, hit: Hit, style: HitStyle, armoured: bool) {
         let along = Vec3::new(dir.x, 0.15, dir.y);
+        // The feet under the blow scuff the ground, and flesh that was cut
+        // or killed stains it (the ichor and the crystal of the other
+        // factions do not: only the soil's own dark red is drawn).
+        let feet = Vec3::new(pos.x, pos.y - 0.55, pos.z);
+        if hit != Hit::Parried {
+            let heavy = matches!(hit, Hit::Crushed | Hit::Killed);
+            self.fx
+                .stamp(StampKind::Churn, feet, dir, if heavy { 0.5 } else { 0.38 });
+        }
+        if style == HitStyle::Flesh {
+            let dir3 = if dir.length_squared() > 1e-6 {
+                dir.normalize()
+            } else {
+                Vec2::X
+            };
+            match hit {
+                Hit::Wounded if self.fx.mark_chance(0.45) => {
+                    self.fx.stamp(
+                        StampKind::Blood,
+                        feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.25,
+                        dir3,
+                        0.22,
+                    );
+                }
+                Hit::Crushed => {
+                    self.fx.stamp(
+                        StampKind::Blood,
+                        feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.3,
+                        dir3,
+                        0.32,
+                    );
+                }
+                Hit::Killed => {
+                    self.fx.stamp_with(StampKind::Blood, feet, dir3, 0.5, 1.0);
+                    self.fx.stamp(
+                        StampKind::Blood,
+                        feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.35,
+                        dir3,
+                        0.3,
+                    );
+                }
+                _ => {}
+            }
+        }
         match hit {
             Hit::Parried => self.fx.sparks(pos, along, 5.0),
             Hit::Blocked => {
@@ -569,9 +647,65 @@ impl Field {
     }
 }
 
+/// Keep the ground marks the viewer may see. Nothing is kept when the map
+/// is not shown (the unit viewer, an online catch-up) or when the governor
+/// has shed the marks; otherwise only a mark on a tile `sees` accepts is
+/// kept, as a point light is (a mark would show an army in the fog).
+pub fn in_sight_stamps(
+    stamps: &mut Vec<gc_render::Stamp>,
+    showing: bool,
+    shed_marks: bool,
+    sees: impl Fn((i32, i32)) -> bool,
+) {
+    if showing && !shed_marks {
+        stamps.retain(|s| sees((s.pos[0].floor() as i32, s.pos[1].floor() as i32)));
+    } else {
+        stamps.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stamps_at(tiers: gc_render::Tier, spots: &[(f32, f32)]) -> Vec<gc_render::Stamp> {
+        let mut f = Field::new(None);
+        f.set_tier(tiers);
+        // A footprint is a matter of chance: walk long enough to leave some.
+        for &(x, z) in spots {
+            for _ in 0..200 {
+                f.footstep(0.1, Vec3::new(x, 0.0, z), Vec2::X, 2.0);
+            }
+        }
+        f.take_stamps()
+    }
+
+    #[test]
+    fn standard_makes_no_marks_and_high_does() {
+        let spots = [(10.5, 10.5), (40.5, 10.5)];
+        assert!(stamps_at(gc_render::Tier::Standard, &spots).is_empty());
+        assert!(!stamps_at(gc_render::Tier::High, &spots).is_empty());
+        assert!(!stamps_at(gc_render::Tier::Ultra, &spots).is_empty());
+    }
+
+    #[test]
+    fn a_mark_on_a_tile_in_the_fog_is_dropped() {
+        let mut stamps = stamps_at(gc_render::Tier::Ultra, &[(10.5, 10.5), (40.5, 10.5)]);
+        let all = stamps.len();
+        in_sight_stamps(&mut stamps, true, false, |(x, _)| x < 20);
+        assert!(!stamps.is_empty() && stamps.len() < all);
+        assert!(stamps.iter().all(|s| s.pos[0] < 20.0));
+    }
+
+    #[test]
+    fn no_marks_behind_the_unit_viewer_a_catch_up_or_a_shed_step() {
+        for (showing, shed) in [(false, false), (true, true), (false, true)] {
+            let mut stamps = stamps_at(gc_render::Tier::Ultra, &[(10.5, 10.5)]);
+            assert!(!stamps.is_empty());
+            in_sight_stamps(&mut stamps, showing, shed, |_| true);
+            assert!(stamps.is_empty(), "showing {showing} shed {shed}");
+        }
+    }
 
     #[test]
     fn every_blow_throws_something_and_a_kill_more_than_a_parry() {

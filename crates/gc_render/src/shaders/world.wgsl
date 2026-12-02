@@ -68,7 +68,7 @@ struct Globals {
     // (both world_ultra.wgsl's relief).
     ext: vec4<f32>,
 //#if high
-    // x: how many of Ultra's extras the governor has shed (0 to 7, in the
+    // x: how many of Ultra's extras the governor has shed (0 to 9, in the
     // order of quality.rs's SHED_ORDER), y: the ceiling on a world colour (HDR
     // scale; 0 for none), z: how thick the mist on the water is (0 to 1),
     // w: how many lights there are in all (`lights_extra`).
@@ -76,6 +76,10 @@ struct Globals {
     // The lights past the first 24, for Ultra (the same pairs as `lights`);
     // `fx.w` counts them all.
     lights_extra: array<vec4<f32>, 32>,
+    // The ground marks (trample.rs): xy the window's corner in tiles, z the
+    // share of them drawn (0 off, 1 on, a half under Clarity), w 1 with Full
+    // blood (blood is red) and 0 without (a dark stain in the soil).
+    marks: vec4<f32>,
 //#endif
 };
 
@@ -176,6 +180,14 @@ fn ghost_shade(clip: vec4<f32>, n: vec3<f32>, world: vec3<f32>, tint: vec3<f32>)
 // open, 2 texels a tile, 1 for all of it (contact.rs).
 @group(0) @binding(23) var contact_field: texture_2d<f32>;
 
+//#if high
+// The ground's memory of fights (trample.rs): r how deep the earth is trodden
+// and rutted, g blood, b scorch, a how fresh. A toroidal map of 128 tiles that
+// follows the camera: a tile is at `xz / 128` wrapped, read with the repeating
+// rock sampler, and nothing is drawn outside the window `g.marks.xy`.
+@group(0) @binding(24) var trample_map: texture_2d<f32>;
+
+//#endif
 fn river_texel(p: vec2<i32>) -> vec2<f32> {
     let size = vec2<i32>(textureDimensions(river_map));
     return textureLoad(river_map, clamp(p, vec2<i32>(0, 0), size - vec2<i32>(1, 1)), 0).rg;
@@ -396,7 +408,7 @@ fn hemisphere_floor(n: vec3<f32>) -> vec3<f32> {
 // stands in the land's colour (a meadow's green, the waste's red) at the
 // ground's brightness: only the hue of the ambient light moves.
 fn ground_bounce(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    if g.quality.x < 1.5 || g.fx.x > 6.5 || textureDimensions(ground_tint).x <= 1u {
+    if g.quality.x < 1.5 || g.fx.x > 8.5 || textureDimensions(ground_tint).x <= 1u {
         return vec3<f32>(0.0);
     }
     let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
@@ -741,6 +753,14 @@ fn shade_ao(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, ao: f32, emit: ve
 //#endif
 }
 
+//#if high
+// `shade_ao` with the sun's share (the cosine term, shadowed) given, for a
+// surface that has found its shadow already.
+fn shade_ao_sun(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, ao: f32, emit: vec3<f32>, direct: f32) -> vec3<f32> {
+    return finish(albedo * (g.sun_color.rgb * direct + (ambient_light(n) + ground_bounce(world, n)) * ao + local_lights(world, n)) + emit, world);
+}
+
+//#endif
 fn shade(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return shade_ao(albedo, n, world, 1.0, vec3<f32>(0.0));
 }
@@ -2744,6 +2764,128 @@ fn dapple(xz: vec2<f32>, canopy: f32, lit: f32, pixel: f32) -> f32 {
     return holes * far * canopy * (1.0 - lit);
 }
 
+//#if high
+// ------------------------------------------------------------ ground marks
+//
+// What fights leave on the ground (`trample_map`): the earth trodden into
+// ruts that catch the light and hold the rain, snow trodden back to soil,
+// blood stained into the soil, char under fires.
+
+const MARKS_WINDOW: f32 = 128.0;
+// How far the window's edge fades out the marks, in tiles (trample.rs EDGE).
+const MARKS_EDGE: f32 = 12.0;
+// How deep a full rut is, in tiles: the normal tilts by the map's slope times it.
+const RUT_DEPTH: f32 = 0.2;
+// Trodden soil's and char's colour (sRGB, made linear where used).
+const TROD_SOIL = vec3<f32>(0.31, 0.23, 0.15);
+const BLOOD_FRESH = vec3<f32>(0.30, 0.012, 0.008);
+const BLOOD_DRIED = vec3<f32>(0.075, 0.02, 0.014);
+
+// The marks at `xz`, faded out toward the window's edge and by the share
+// drawn: x trodden, y blood, z scorch, w fresh. All zero outside.
+fn marks_fade(xz: vec2<f32>) -> f32 {
+    let o = g.marks.xy;
+    let inside = min(min(xz.x - o.x, o.x + MARKS_WINDOW - xz.x), min(xz.y - o.y, o.y + MARKS_WINDOW - xz.y));
+    return smoothstep(0.0, MARKS_EDGE, inside) * g.marks.z;
+}
+
+// What the marks do to the ground's light (`light_ground`, after the kept
+// ground is read, so the kept ground does not know of them): `albedo`,
+// the normal, how wet it is, its roughness and the share of grass left.
+struct Marked {
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    wet: f32,
+    rough: f32,
+    grass: f32,
+};
+
+fn marked_ground(
+    xz: vec2<f32>,
+    pixel: f32,
+    albedo_in: vec3<f32>,
+    n_in: vec3<f32>,
+    wet_in: f32,
+    rough_in: f32,
+    grass_in: f32,
+    depth: f32,
+) -> Marked {
+    var r: Marked;
+    r.albedo = albedo_in;
+    r.n = n_in;
+    r.wet = wet_in;
+    r.rough = rough_in;
+    r.grass = grass_in;
+    // Flat, dry ground only: not on cliffs, not under the water.
+    let flat_ground = smoothstep(0.72, 0.9, n_in.y) * (1.0 - smoothstep(-0.02, 0.1, depth));
+    let fade = marks_fade(xz);
+    if fade <= 0.0 || flat_ground <= 0.0 {
+        return r;
+    }
+    let uv = xz / MARKS_WINDOW;
+    let raw = textureSampleLevel(trample_map, rock_sampler, uv, 0.0);
+    let mk = raw * fade;
+    if mk.x + mk.y + mk.z <= 0.01 {
+        return r;
+    }
+    var albedo = albedo_in;
+    // The marks' own grain: a ragged edge, and grit in what is turned up.
+    let ragged = (nz(xz * 2.7) - 0.5) * 0.3;
+    let grit = 0.75 + 0.5 * nz(xz * 5.3 + vec2<f32>(3.0, 9.0));
+    // Rut depth tilts the normal: the slope of the map across a texel (a
+    // finer map only helps close to the eye, so it fades as a pixel grows).
+    let texel = 1.0 / f32(textureDimensions(trample_map).x);
+    let per = 1.0 / (MARKS_WINDOW * texel);
+    let fine = 1.0 - smoothstep(0.5 * texel * MARKS_WINDOW, 2.0 * texel * MARKS_WINDOW, pixel);
+    var tilt = vec2<f32>(0.0);
+    if fine > 0.0 && mk.x > 0.02 {
+        let cx = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(texel, 0.0), 0.0).x;
+        let cz = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(0.0, texel), 0.0).x;
+        tilt = -vec2<f32>(cx - raw.x, cz - raw.x) * per * RUT_DEPTH * fine * fade;
+    }
+    let comp = smoothstep(0.03, 0.38, mk.x + ragged * smoothstep(0.0, 0.1, mk.x)) * flat_ground;
+    r.n = normalize(n_in + vec3<f32>(tilt.x, 0.0, tilt.y) * flat_ground);
+    // Trodden earth: bare soil in place of grass, a little darker, turned
+    // soil lying in grit; wetter while fresh.
+    let soil = srgb_to_linear(TROD_SOIL) * grit;
+    // Where snow lies, the tracks show the soil under it.
+    let snowy = smoothstep(0.35, 0.62, albedo.b) * smoothstep(0.0, 0.05, snow_lying(look_byte(vec2<i32>(xz))));
+    let reveal = smoothstep(0.03, 0.3, mk.x) * flat_ground;
+    albedo = mix(albedo, soil * 0.8, reveal * snowy * 0.92);
+    albedo = mix(albedo, soil, comp * 0.8 * (1.0 - snowy));
+    albedo = albedo * (1.0 - 0.3 * comp * mk.w);
+    r.grass = grass_in * (1.0 - smoothstep(0.02, 0.35, mk.x * 1.5));
+    // Blood: a dark stain soaked into the soil; red and wet while fresh with
+    // Full blood, drying brown.
+    let stain = smoothstep(0.08, 0.5, mk.y + ragged * smoothstep(0.0, 0.1, mk.y)) * flat_ground;
+    if stain > 0.0 {
+        if g.marks.w > 0.5 {
+            let red = mix(BLOOD_DRIED, BLOOD_FRESH, mk.w);
+            albedo = mix(albedo, red * grit, stain * 0.85);
+            r.wet = max(r.wet, stain * mk.w * 0.7);
+        } else {
+            albedo = mix(albedo, albedo * vec3<f32>(0.42, 0.36, 0.34), stain * 0.7);
+        }
+        r.grass = r.grass * (1.0 - stain * 0.6);
+    }
+    // Char under fires and fallen walls, with a little grey ash over it.
+    let char_k = smoothstep(0.1, 0.55, mk.z + ragged * smoothstep(0.0, 0.1, mk.z)) * flat_ground;
+    if char_k > 0.0 {
+        let ash = smoothstep(0.55, 0.8, fbm(xz * 0.9 + vec2<f32>(21.0, 8.0))) * (1.0 - mk.z * 0.5);
+        let burnt = mix(srgb_to_linear(vec3<f32>(0.1, 0.095, 0.09)), srgb_to_linear(vec3<f32>(0.34, 0.32, 0.29)), ash) * grit;
+        albedo = mix(albedo, burnt, char_k * 0.9);
+        r.grass = r.grass * (1.0 - char_k);
+        r.wet = r.wet * (1.0 - char_k);
+    }
+    r.albedo = albedo;
+    // Ruts hold the rain and shine while fresh.
+    let rained = smoothstep(0.1, 0.5, g.misc.w);
+    r.wet = max(r.wet, max(comp * rained * 0.9, mk.w * comp * 0.3));
+    r.rough = min(r.rough, mix(PLAIN_GROUND, 0.5, mk.w * stain));
+    return r;
+}
+
+//#endif
 // The ground's pixel lit, under its water, through the fog of war. `pixel`
 // is the tiles one pixel covers there.
 fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
@@ -2774,16 +2916,31 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 rough = min(rough, mix(PLAIN_GROUND, 0.42, wb));
                 wetness = max(wetness, wb * 0.6);
             }
+//#if high
+            var grass = m.grass;
+            if g.marks.z > 0.0 && g.fx.x < 5.5 {
+                let marked = marked_ground(xz, pixel, albedo, n, wetness, rough, grass, depth);
+                albedo = marked.albedo;
+                n = marked.n;
+                wetness = marked.wet;
+                rough = marked.rough;
+                grass = marked.grass;
+            }
+            var shadow = -1.0;
+            if grass > 0.0 {
+                let meadow = meadow_wind_look(albedo, grass, n, world, pixel, shadow);
+//#else
             var shadow = -1.0;
             if m.grass > 0.0 {
                 let meadow = meadow_wind_look(albedo, m.grass, n, world, pixel, shadow);
+//#endif
                 albedo = meadow.albedo;
                 emit = emit + meadow.glow;
                 shadow = meadow.shadow;
             }
             if wetness > 0.0 {
 //#if high
-                if tier > 1.5 && g.fx.x < 4.5 && g.misc.w > 0.4 && wetness > 0.7 {
+                if tier > 1.5 && g.fx.x < 6.5 && g.misc.w > 0.4 && wetness > 0.7 {
 //#else
                 if tier > 1.5 && g.misc.w > 0.4 && wetness > 0.7 {
 //#endif
@@ -2805,7 +2962,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
             }
 //#if high
-            if tier > 1.5 && g.fx.x < 5.5 {
+            if tier > 1.5 && g.fx.x < 7.5 {
 //#else
             if tier > 1.5 {
 //#endif
@@ -3043,6 +3200,10 @@ struct SoldierIn {
     @location(5) team_color: vec4<f32>,
     // The normal's z byte, then the detail classes (four bits each).
     @location(6) detail_classes: vec2<u32>,
+//#if high
+    // The instance's lift above the ground (the hem is for those on it).
+    @location(7) lift: f32,
+//#endif
 };
 
 struct SoldierOut {
@@ -3069,6 +3230,11 @@ struct TexturedOut {
     // The surface detail: two classes (bits 0 to 3 and 4 to 7), the share of
     // the second (8 to 11) and how finely it repeats (12 to 15).
     @location(8) @interpolate(flat) detail: u32,
+//#if high
+    // The hem's two numbers at the vertex (`hem_at`): the height over his
+    // feet and the water's depth there.
+    @location(9) @interpolate(perspective, centroid) hem: vec2<f32>,
+//#endif
 };
 
 // The soldier's tone byte (128 neutral) as -1 to 1.
@@ -3821,6 +3987,9 @@ fn vs_soldier_textured(v: SoldierIn) -> TexturedOut {
     out.tone = tone_of(v.team_color.a);
     out.detail = v.detail_classes.y | (u32(round(v.vcolor.a * 255.0)) << 8u);
     out.highlight = v.flags.y;
+//#if high
+    out.hem = hem_at(p.world, v.lift);
+//#endif
     return out;
 }
 
@@ -3907,6 +4076,12 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     // Metal is left alone (a rough metal given a tight highlight would glint
     // past the bloom threshold when the sun comes back), and a team colour
     // darkens by half as much so sides stay apart.
+//#if high
+    // The hem: dust, mud, snow and the river's wet on the lowest part.
+    let hem = hem_wear(albedo, rough, in.world, in.hem, a.a, e.a);
+    albedo = hem.rgb;
+    rough = hem.a;
+//#endif
     let dry = albedo;
     let soaked = drench(n) * (1.0 - e.a);
     albedo = albedo * (1.0 - WET_DARK * soaked * (1.0 - 0.5 * a.a));
@@ -3924,6 +4099,93 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }
 
+//#if high
+// ------------------------------------------------------------- soldier hem
+//
+// The lowest part of a soldier takes the ground he stands on (High and
+// Ultra): dust where the ground is dry and trodden, mud where rain or the
+// scar map's soak has made it soft, snow where it lies, and in a river the
+// water's wet up to where it meets him (and a little more in a deep river),
+// darker and glossy.
+//
+// The vertex stage finds where each vertex is over his feet (`hem_at`: the
+// terrain's height or just under the water line, as `ground_at` stands him,
+// and the water's depth), so the fragment stage reads no height or river
+// texel to find that most of him is out of reach. A soldier lifted off the
+// ground (onto a bridge deck or a wall) has none: the ground under him is
+// not the ground he stands on.
+
+// How far up the hem reaches, in tiles (a soldier is 0.95 tall).
+const HEM_TOP: f32 = 0.28;
+const HEM_DUST = vec3<f32>(0.58, 0.48, 0.34);
+const HEM_MUD = vec3<f32>(0.2, 0.14, 0.09);
+// How high the wet line stands over the water's own surface, in tiles: a
+// soldier is stood just under the water line whatever the river's depth
+// (`ground_at`), so the wet is the water's reach to his boots plus what the
+// cloth wicks up, more in a deeper river.
+const HEM_WET_BASE: f32 = 0.06;
+const HEM_WET_WICK: f32 = 0.2;
+// The `up` that has no hem (far above any).
+const HEM_NONE: f32 = 99.0;
+
+// The hem's numbers for a vertex at `world` of a soldier lifted `lift` off
+// the ground: x the height over his feet (`HEM_NONE` when he is lifted), y
+// the depth of the water at the vertex.
+fn hem_at(world: vec3<f32>, lift: f32) -> vec2<f32> {
+    let terrain = height_at(world.xz);
+    let surface = water_surface(world.xz);
+    let up = world.y - max(terrain, surface - 0.05);
+    return vec2<f32>(select(up, HEM_NONE, lift > 0.001), max(surface - terrain, 0.0));
+}
+
+// `metal` (0 to 1) is how much of the surface is metal, which keeps more of
+// what it was; `team` is how much of it takes the team colour, which keeps
+// nearly all of it, so sides stay apart under mud and dust. `hem` is
+// `hem_at`'s. Returns the albedo and the roughness.
+fn hem_wear(albedo: vec3<f32>, rough: f32, world: vec3<f32>, hem: vec2<f32>, team: f32, metal: f32) -> vec4<f32> {
+    let up = hem.x;
+    let depth = hem.y;
+    // The wet line, over his feet: where the water meets him, and the wick.
+    let ford = select(0.0, HEM_WET_BASE + min(depth, 0.6) * HEM_WET_WICK, depth > 0.02);
+    if up > max(HEM_TOP, ford + 0.08) {
+        return vec4<f32>(albedo, rough);
+    }
+    let xz = world.xz;
+    var a = albedo;
+    var r = rough;
+    let own = (1.0 - 0.6 * metal) * (1.0 - 0.8 * team);
+    let near = smoothstep(HEM_TOP, 0.0, up);
+    let tile = vec2<i32>(xz);
+    let scar = textureSampleLevel(scar_map, soft_sampler, xz / f32(textureDimensions(scar_map).x), 0.0);
+    var churn = scar.b;
+    if g.marks.z > 0.0 {
+        churn = max(churn, textureSampleLevel(trample_map, rock_sampler, xz / MARKS_WINDOW, 0.0).x * marks_fade(xz));
+    }
+    let snow = snow_lying(look_byte(tile)) * (1.0 - smoothstep(0.0, 0.05, depth));
+    let soft = clamp(g.misc.w * 0.9 + scar.a, 0.0, 1.0);
+    let dry = 1.0 - soft;
+    let ragged = 0.75 + 0.5 * vnoise(vec2<f32>(xz.x * 7.0 + world.y * 5.0, xz.y * 7.0));
+    let dust = dry * (0.6 + 0.4 * churn) * (1.0 - snow) * pow(near, 0.6) * ragged * own;
+    let mud = soft * (0.85 + 0.15 * churn) * (1.0 - snow) * pow(near, 0.6) * ragged * own * 1.3;
+    let snowy = snow * smoothstep(0.55, 0.0, up / 0.5) * near * ragged * own * 0.75;
+    a = mix(a, srgb_to_linear(HEM_DUST) * (0.5 + 0.5 * luma(a) * 3.0), clamp(dust, 0.0, 0.85));
+    a = mix(a, srgb_to_linear(HEM_MUD), clamp(mud, 0.0, 0.92));
+    a = mix(a, SNOW_ALBEDO, clamp(snowy, 0.0, 0.7));
+    r = mix(r, max(r, 0.85), clamp(dust + snowy, 0.0, 1.0));
+    // Standing in the river: wet to the water's height, darker and glossy,
+    // with a ring of silt at the line.
+    if ford > 0.0 {
+        let wobble = (vnoise(vec2<f32>(world.x * 9.0 + g.misc.y * 0.6, world.z * 9.0)) - 0.5) * 0.04;
+        let wet = smoothstep(ford + 0.03, ford - 0.03, up + wobble) * own;
+        let line = smoothstep(ford - 0.05, ford, up + wobble) * smoothstep(ford + 0.07, ford, up + wobble) * own;
+        a = a * mix(1.0, 0.55, wet);
+        a = mix(a, srgb_to_linear(HEM_MUD) * 1.2, line * 0.4);
+        r = mix(r, min(r, 0.22), wet * 0.8);
+    }
+    return vec4<f32>(a, r);
+}
+
+//#endif
 // ---------------------------------------------------------------- contact shadows
 //
 // Under every soldier a soft dark patch on the ground, so feet sit in the
