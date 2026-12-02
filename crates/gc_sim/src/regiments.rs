@@ -2137,6 +2137,7 @@ impl Regiments {
                 generation: self.generation[i],
             },
             owner: self.owner[i],
+            band: self.band[i],
             unit: self.unit[i],
             position: self.position[i],
             facing: self.facing[i],
@@ -2826,6 +2827,9 @@ pub(crate) fn hash_handle(h: &mut StateHasher, handle: Option<RegimentHandle>) {
 pub struct RegimentView {
     pub handle: RegimentHandle,
     pub owner: PlayerId,
+    /// Its band (a hamlet's garrison), or 0 (see
+    /// [`crate::stances::Stances::fights`]).
+    pub band: u8,
     pub unit: UnitId,
     /// Centre of the block.
     pub position: FxVec2,

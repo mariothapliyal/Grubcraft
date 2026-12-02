@@ -310,6 +310,15 @@ impl Perception {
             if !sees && !in_dark {
                 continue;
             }
+            // A hamlet's garrison that doesn't fight this side is no one's
+            // business but the Envoy's (see `conquest::envoy`): every plan
+            // and battle leaves it be, as the sim's rules do.
+            if let Some(p) = party
+                && !self.stances.fights(p, 0, r.owner, r.band)
+                && self.stances.is_world(r.owner)
+            {
+                continue;
+            }
             let slot = r.handle.index as usize;
             if in_dark
                 && let Some((old, _)) = self.heard[slot]

@@ -10,6 +10,14 @@
 //! lost too many, after too long, or when the army needs it (defending
 //! home, a timing push). Like the raiders it is not part of the army while
 //! it is out.
+//!
+//! An opportunist that raids ([`super::strategy::Strategy::opportunist`]
+//! and `raids`), with no camp worth it, may send the party to sack a
+//! hamlet instead (docs/47, stage 2, "Computer players"): one it has met,
+//! standing, not Friendly to it and not the market it trades at, whose
+//! garrison the party beats cheaply, with no rival army seen within
+//! [`RAID_CLEAR`] of it. The party attacks the garrison, then holds the
+//! green until the hamlet is sacked.
 
 use gc_sim::camps::{CampView, Mood};
 use gc_sim::{RegimentHandle, TICKS_PER_SECOND};
@@ -17,8 +25,9 @@ use glam::Vec2;
 
 use super::Sense;
 use crate::estimator::{Approach, Force, estimate};
-use crate::orders::{ROUTINE, Want};
+use crate::orders::{Act, ROUTINE, Want};
 use crate::perception::{Seen, fx, v2};
+use gc_sim::relations::Stance;
 
 /// No party is sent before this tick.
 const FIRST: u32 = 150 * TICKS_PER_SECOND;
@@ -47,6 +56,10 @@ const TRIP_SLACK: u32 = 60;
 const LOOT_SECONDS: u32 = 40;
 /// The group of its moves (the raiders' is `u32::MAX - 10`).
 const GROUP: u32 = u32::MAX - 11;
+/// A hamlet with a rival army seen this near is not raided, tiles.
+const RAID_CLEAR: f32 = 40.0;
+/// Time for a sack beyond the walk: the fight and holding the green.
+const RAID_SECONDS: u32 = 90;
 
 /// Where the party is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +77,13 @@ enum Phase {
     /// Its heroes walking over the prize at `at`, until `ends` at the
     /// latest.
     Looting { at: Vec2, ends: u32 },
+    /// Sacking hamlet number `hamlet` at `at`.
+    Raiding {
+        hamlet: usize,
+        at: Vec2,
+        ends: u32,
+        started_with: u32,
+    },
 }
 
 impl Default for Phase {
@@ -79,6 +99,8 @@ pub struct Creeper {
     /// Camps set out for and camps it cleared (for the tests and the lens).
     trips: u32,
     cleared: u32,
+    /// Hamlets it has sacked.
+    sacked: u32,
 }
 
 impl Creeper {
@@ -94,6 +116,11 @@ impl Creeper {
 
     pub fn cleared(&self) -> u32 {
         self.cleared
+    }
+
+    /// Hamlets it has sacked.
+    pub fn sacked(&self) -> u32 {
+        self.sacked
     }
 
     /// Keep the party and its plan up to date; what is new, for the
@@ -158,6 +185,27 @@ impl Creeper {
                     self.end(s.now);
                 }
             }
+            Phase::Raiding {
+                hamlet,
+                at,
+                ends,
+                started_with,
+            } => {
+                let Some(h) = s.world.hamlets().nth(hamlet) else {
+                    self.end(s.now);
+                    return notes;
+                };
+                if h.ruined || h.razed {
+                    self.sacked += 1;
+                    notes.push(format!("Hamlet at ({:.0}, {:.0}) sacked", at.x, at.y));
+                    self.end(s.now);
+                } else if (self.soldiers(s) as f32) < GIVE_UP_SHARE * started_with as f32
+                    || s.now >= ends
+                {
+                    notes.push("The hamlet held: raiders back to the army".to_string());
+                    self.end(s.now);
+                }
+            }
             Phase::Looting { at, ends } => {
                 let lying = s
                     .world
@@ -187,6 +235,24 @@ impl Creeper {
         }
         let from = rally.unwrap_or(waiting[0].pos);
         let Some((camp, at)) = choose(s, waiting, from) else {
+            if let Some((hamlet, at)) = choose_raid(s, waiting, from) {
+                self.regiments = waiting.iter().map(|r| r.handle).collect();
+                let pace = s.slowest(waiting.iter().copied());
+                let walk = (from.distance(at) / pace) as u32 + RAID_SECONDS;
+                self.phase = Phase::Raiding {
+                    hamlet,
+                    at,
+                    ends: s.now + walk * TICKS_PER_SECOND,
+                    started_with: self.soldiers(s),
+                };
+                notes.push(format!(
+                    "Sacking the hamlet at ({:.0}, {:.0}) with {} regiments",
+                    at.x,
+                    at.y,
+                    self.regiments.len()
+                ));
+                return;
+            }
             // Nothing worth it: look again a little later.
             self.phase = Phase::Idle {
                 next: s.now + RETRY,
@@ -247,6 +313,24 @@ impl Creeper {
                     }
                 }
             }
+            Phase::Raiding { hamlet, at, .. } => {
+                // The garrison while it stands by the green, then the green.
+                let guard = (s.world.hamlets().nth(hamlet))
+                    .and_then(|h| h.garrison)
+                    .and_then(|g| s.world.regiments.get(g))
+                    .filter(|g| !g.morale.broken() && v2(g.position).distance(at) <= LEASH);
+                for &h in &self.regiments {
+                    wants.push(match guard {
+                        Some(g) => Want {
+                            regiment: h,
+                            act: Act::Attack(g.handle),
+                            priority: ROUTINE,
+                            group: GROUP,
+                        },
+                        None => s.go(h, at, true, ROUTINE, GROUP),
+                    });
+                }
+            }
         }
     }
 
@@ -263,6 +347,12 @@ impl Creeper {
             Phase::Looting { at, .. } => {
                 format!("picking up the prize at ({:.0}, {:.0})", at.x, at.y)
             }
+            Phase::Raiding { at, .. } => format!(
+                "{} regiments sacking the hamlet at ({:.0}, {:.0})",
+                self.regiments.len(),
+                at.x,
+                at.y
+            ),
         }
     }
 }
@@ -287,6 +377,96 @@ fn choose(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> {
         .map(|(k, _, at)| (k, at))
 }
 
+/// A garrison strayed this far from its hamlet is no longer guarding it.
+const LEASH: f32 = gc_sim::hamlets::LEASH_TILES as f32;
+
+/// The market `s.party` trades at: the nearest hamlet to its home it has
+/// met, standing and not Hostile (see [`super::steward`]'s Envoy).
+pub fn market(s: &Sense, home: Vec2) -> Option<usize> {
+    (s.world.hamlets().enumerate())
+        .filter(|(k, h)| {
+            h.known >> s.party & 1 == 1
+                && !h.ruined
+                && !h.razed
+                && s.world
+                    .hamlet_opinion(*k, s.party)
+                    .is_some_and(|o| o.stance != Stance::Hostile)
+        })
+        .min_by(|a, b| {
+            v2(a.1.at)
+                .distance(home)
+                .total_cmp(&v2(b.1.at).distance(home))
+        })
+        .map(|(k, _)| k)
+}
+
+/// The hamlet nearest `from`, within [`REACH`], that `party` would sack
+/// cheaply, if its level raids hamlets (see the module docs).
+fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> {
+    if !(s.plan.opportunist && s.plan.raids) {
+        return None;
+    }
+    let ours = Force::of(s.view, party.iter().copied());
+    let spared = market(s, from);
+    let rival_near = |at: Vec2| {
+        (s.view.regiments.iter().chain(s.view.last_seen()))
+            .any(|r| s.view.rival(s.party, r.owner) && r.pos.distance(at) <= RAID_CLEAR)
+    };
+    let mut near: Vec<(usize, Vec2)> = (s.world.hamlets().enumerate())
+        .filter(|(k, h)| {
+            h.known >> s.party & 1 == 1
+                && !h.ruined
+                && !h.razed
+                && Some(*k) != spared
+                && s.world
+                    .hamlet_opinion(*k, s.party)
+                    .is_some_and(|o| o.stance != Stance::Friendly)
+        })
+        .map(|(k, h)| (k, v2(h.at)))
+        .filter(|&(_, at)| at.distance(from) <= REACH && !rival_near(at))
+        .collect();
+    near.sort_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from)));
+    near.into_iter().find(|&(k, at)| {
+        let guard: Vec<Seen> = (s.world.hamlets().nth(k))
+            .and_then(|h| h.garrison)
+            .and_then(|g| s.world.regiments.get(g))
+            .and_then(|g| synth(s, g.unit, at, party[0], gc_sim::GRUBFOLK, Some(g.models)))
+            .into_iter()
+            .collect();
+        let e = estimate(&ours, &Force::of(s.view, guard.iter()), Approach::CONTACT);
+        e.margin >= WIN_MARGIN && e.ours_lost <= MOST_LOST
+    })
+}
+
+/// A regiment of `unit` at `at` as it reckons one it can't see, at full
+/// strength or `models` (built on `like`, one of its own, for the fields
+/// that don't matter).
+fn synth(
+    s: &Sense,
+    unit: gc_sim::UnitId,
+    at: Vec2,
+    like: &Seen,
+    owner: gc_sim::PlayerId,
+    models: Option<u16>,
+) -> Option<Seen> {
+    let stats = s.view.units.get(usize::from(unit))?.stats;
+    let models = models.unwrap_or(stats.models);
+    let (w, d) = stats.block_size_in(like.formation, stats.files, models);
+    Some(Seen {
+        owner,
+        unit,
+        pos: at,
+        width: fx(w),
+        depth: fx(d),
+        files: stats.files,
+        models,
+        full: stats.models,
+        engaged: false,
+        moving: false,
+        ..*like
+    })
+}
+
 /// Camp `c`'s creeps as it reckons them: those it has seen by the post,
 /// or, seen none, every creep the camp was laid out with at full strength
 /// (built on `like`, one of its own, for the fields that don't matter).
@@ -299,22 +479,6 @@ fn camp_creeps(s: &Sense, c: &CampView, at: Vec2, like: &Seen) -> Vec<Seen> {
         return seen;
     }
     (c.creeps.iter().flatten())
-        .filter_map(|&unit| {
-            let stats = s.view.units.get(usize::from(unit))?.stats;
-            let (w, d) = stats.block_size_in(like.formation, stats.files, stats.models);
-            Some(Seen {
-                owner: gc_sim::TITAN_SPAWN,
-                unit,
-                pos: at,
-                width: fx(w),
-                depth: fx(d),
-                files: stats.files,
-                models: stats.models,
-                full: stats.models,
-                engaged: false,
-                moving: false,
-                ..*like
-            })
-        })
+        .filter_map(|&unit| synth(s, unit, at, like, gc_sim::TITAN_SPAWN, None))
         .collect()
 }
