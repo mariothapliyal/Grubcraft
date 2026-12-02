@@ -647,9 +647,65 @@ impl Field {
     }
 }
 
+/// Keep the ground marks the viewer may see. Nothing is kept when the map
+/// is not shown (the unit viewer, an online catch-up) or when the governor
+/// has shed the marks; otherwise only a mark on a tile `sees` accepts is
+/// kept, as a point light is (a mark would show an army in the fog).
+pub fn in_sight_stamps(
+    stamps: &mut Vec<gc_render::Stamp>,
+    showing: bool,
+    shed_marks: bool,
+    sees: impl Fn((i32, i32)) -> bool,
+) {
+    if showing && !shed_marks {
+        stamps.retain(|s| sees((s.pos[0].floor() as i32, s.pos[1].floor() as i32)));
+    } else {
+        stamps.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stamps_at(tiers: gc_render::Tier, spots: &[(f32, f32)]) -> Vec<gc_render::Stamp> {
+        let mut f = Field::new(None);
+        f.set_tier(tiers);
+        // A footprint is a matter of chance: walk long enough to leave some.
+        for &(x, z) in spots {
+            for _ in 0..200 {
+                f.footstep(0.1, Vec3::new(x, 0.0, z), Vec2::X, 2.0);
+            }
+        }
+        f.take_stamps()
+    }
+
+    #[test]
+    fn standard_makes_no_marks_and_high_does() {
+        let spots = [(10.5, 10.5), (40.5, 10.5)];
+        assert!(stamps_at(gc_render::Tier::Standard, &spots).is_empty());
+        assert!(!stamps_at(gc_render::Tier::High, &spots).is_empty());
+        assert!(!stamps_at(gc_render::Tier::Ultra, &spots).is_empty());
+    }
+
+    #[test]
+    fn a_mark_on_a_tile_in_the_fog_is_dropped() {
+        let mut stamps = stamps_at(gc_render::Tier::Ultra, &[(10.5, 10.5), (40.5, 10.5)]);
+        let all = stamps.len();
+        in_sight_stamps(&mut stamps, true, false, |(x, _)| x < 20);
+        assert!(!stamps.is_empty() && stamps.len() < all);
+        assert!(stamps.iter().all(|s| s.pos[0] < 20.0));
+    }
+
+    #[test]
+    fn no_marks_behind_the_unit_viewer_a_catch_up_or_a_shed_step() {
+        for (showing, shed) in [(false, false), (true, true), (false, true)] {
+            let mut stamps = stamps_at(gc_render::Tier::Ultra, &[(10.5, 10.5)]);
+            assert!(!stamps.is_empty());
+            in_sight_stamps(&mut stamps, showing, shed, |_| true);
+            assert!(stamps.is_empty(), "showing {showing} shed {shed}");
+        }
+    }
 
     #[test]
     fn every_blow_throws_something_and_a_kill_more_than_a_parry() {

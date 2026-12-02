@@ -6855,12 +6855,12 @@ impl Running {
         // into the per-tile scars.
         let mut stamps = self.effects.take_stamps();
         stamps.extend(self.siege.take_stamps());
-        if showing && !(tier_now == gc_render::Tier::Ultra && shed_now >= gc_render::SHED_MARKS_AT)
-        {
-            stamps.retain(|s| sees(glam::Vec3::new(s.pos[0], 0.0, s.pos[1])));
-        } else {
-            stamps.clear();
-        }
+        effects::in_sight_stamps(
+            &mut stamps,
+            showing,
+            tier_now == gc_render::Tier::Ultra && shed_now >= gc_render::SHED_MARKS_AT,
+            |tile| reveal || fog.sees_tile(tile),
+        );
         self.renderer
             .stamp_ground([view_focus.x, view_focus.y], &stamps);
         self.scars.resolve(&self.renderer.take_resolved_marks());
