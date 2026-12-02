@@ -148,8 +148,12 @@ impl Field {
                 .fx
                 .chance(dt * (FOOTPRINT_RATE + FOOTPRINT_RATE_PER_SPEED * speed))
         {
-            self.fx
-                .stamp(StampKind::Foot, pos, dir, FOOTPRINT_SIZE * (0.8 + 0.1 * speed.min(3.0)));
+            self.fx.stamp(
+                StampKind::Foot,
+                pos,
+                dir,
+                FOOTPRINT_SIZE * (0.8 + 0.1 * speed.min(3.0)),
+            );
         }
     }
 
@@ -170,7 +174,8 @@ impl Field {
 
     /// A blast tower's round came down at `pos`.
     pub fn blast_landed(&mut self, pos: Vec3) {
-        self.fx.stamp_with(StampKind::Scorch, pos, Vec2::X, 1.3, 0.9);
+        self.fx
+            .stamp_with(StampKind::Scorch, pos, Vec2::X, 1.3, 0.9);
         self.fx.blast(pos, 2.0);
     }
 
@@ -193,7 +198,8 @@ impl Field {
     /// A hero's ability went off at `pos`: a burst of dust, a little less
     /// than a charge's.
     pub fn cast(&mut self, pos: Vec3) {
-        self.fx.stamp_with(StampKind::Scorch, pos, Vec2::X, 0.9, 0.5);
+        self.fx
+            .stamp_with(StampKind::Scorch, pos, Vec2::X, 0.9, 0.5);
         self.fx
             .flash(pos + Vec3::Y * 0.8, [200, 170, 255], 4.5, 1.8, 0.4, 0.0);
         self.impact(pos, 1.6, 10.0, 6.0, 0.9);
@@ -223,17 +229,36 @@ impl Field {
                 .stamp(StampKind::Churn, feet, dir, if heavy { 0.5 } else { 0.38 });
         }
         if style == HitStyle::Flesh {
-            let dir3 = if dir.length_squared() > 1e-6 { dir.normalize() } else { Vec2::X };
+            let dir3 = if dir.length_squared() > 1e-6 {
+                dir.normalize()
+            } else {
+                Vec2::X
+            };
             match hit {
                 Hit::Wounded if self.fx.chance(0.45) => {
-                    self.fx.stamp(StampKind::Blood, feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.25, dir3, 0.22);
+                    self.fx.stamp(
+                        StampKind::Blood,
+                        feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.25,
+                        dir3,
+                        0.22,
+                    );
                 }
                 Hit::Crushed => {
-                    self.fx.stamp(StampKind::Blood, feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.3, dir3, 0.32);
+                    self.fx.stamp(
+                        StampKind::Blood,
+                        feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.3,
+                        dir3,
+                        0.32,
+                    );
                 }
                 Hit::Killed => {
                     self.fx.stamp_with(StampKind::Blood, feet, dir3, 0.5, 1.0);
-                    self.fx.stamp(StampKind::Blood, feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.35, dir3, 0.3);
+                    self.fx.stamp(
+                        StampKind::Blood,
+                        feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.35,
+                        dir3,
+                        0.3,
+                    );
                 }
                 _ => {}
             }

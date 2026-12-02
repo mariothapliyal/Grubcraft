@@ -450,7 +450,7 @@ struct Globals {
     lights_extra: [[f32; 4]; 2 * (MAX_LIGHTS - BASE_LIGHTS)],
     /// The ground marks (trample.rs; High and Ultra's text only): xy the
     /// window's corner in tiles, z the share of the marks drawn (0 off, 1 on,
-    /// a half under Clarity), w how many texels a tile the map has.
+    /// a half under Clarity), w 1 with Full blood (blood is drawn red), else 0.
     marks: [f32; 4],
 }
 
@@ -632,6 +632,8 @@ pub struct Renderer {
     trample_blank: wgpu::TextureView,
     /// 0 off, 1 on, a half under Clarity: the shader's `marks.w`.
     trample_gate: f32,
+    /// Full blood: the marks' blood is drawn red, not as a dark stain.
+    full_blood: bool,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
     wind: [f32; 2],
     /// The chunk grid's triangles at every level of detail, one after the
@@ -1426,6 +1428,7 @@ impl Renderer {
             trample: None,
             trample_blank,
             trample_gate: 0.0,
+            full_blood: false,
             wind: [0.0; 2],
             chunk_indices,
             chunk_instances,
@@ -2344,6 +2347,12 @@ impl Renderer {
         }
     }
 
+    /// Whether blood in the ground's marks is red (the Settings' Full blood)
+    /// or only a dark stain in the soil, the default. From the next frame on.
+    pub fn set_full_blood(&mut self, full: bool) {
+        self.full_blood = full;
+    }
+
     /// The tiles the ground marks' window has left behind since the last
     /// call, with what they held, for the game to carry into its per-tile
     /// scars (the window follows the camera; the ground does not forget).
@@ -2905,8 +2914,17 @@ impl Renderer {
             ],
             lights_extra,
             marks: {
-                let [ox, oz] = self.trample.as_ref().and_then(|t| t.origin).map_or([-1.0e6; 2], |o| [o[0] as f32, o[1] as f32]);
-                [ox, oz, self.trample_gate, self.trample.as_ref().map_or(0.0, |t| t.per as f32)]
+                let [ox, oz] = self
+                    .trample
+                    .as_ref()
+                    .and_then(|t| t.origin)
+                    .map_or([-1.0e6; 2], |o| [o[0] as f32, o[1] as f32]);
+                [
+                    ox,
+                    oz,
+                    self.trample_gate,
+                    f32::from(u8::from(self.full_blood)),
+                ]
             },
         };
         self.post.write_grade(
@@ -4015,6 +4033,36 @@ fn srgb_to_linear(c: f32) -> f64 {
     }
 }
 
+/// A one texel stand-in for the ground marks map where there is none.
+fn trample_blank_view(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let size = wgpu::Extent3d {
+        width: 1,
+        height: 1,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ground marks, blank"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        &[0, 0, 0, 0],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        size,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4475,7 +4523,15 @@ mod tests {
             .collect();
         assert_eq!(
             &names[names.len() - 7..],
-            ["lights", "quality", "wind", "ext", "fx", "lights_extra", "marks"]
+            [
+                "lights",
+                "quality",
+                "wind",
+                "ext",
+                "fx",
+                "lights_extra",
+                "marks"
+            ]
         );
     }
 
@@ -4509,34 +4565,4 @@ mod tests {
         assert!(m.seen.len() <= MAX_GPU_DISTINCT);
         assert!(m.pending.len() <= MAX_GPU_MESSAGES);
     }
-}
-
-/// A one texel stand-in for the ground marks map where there is none.
-fn trample_blank_view(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
-    let size = wgpu::Extent3d {
-        width: 1,
-        height: 1,
-        depth_or_array_layers: 1,
-    };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("ground marks, blank"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    queue.write_texture(
-        texture.as_image_copy(),
-        &[0, 0, 0, 0],
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(4),
-            rows_per_image: Some(1),
-        },
-        size,
-    );
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }

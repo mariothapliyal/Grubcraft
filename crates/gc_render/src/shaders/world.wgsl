@@ -2835,7 +2835,7 @@ fn marked_ground(
         let cz = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(0.0, texel), 0.0).x;
         tilt = -vec2<f32>(cx - raw.x, cz - raw.x) * per * RUT_DEPTH * fine * fade;
     }
-    let comp = smoothstep(0.04, 0.55, mk.x + ragged * smoothstep(0.0, 0.1, mk.x)) * flat_ground;
+    let comp = smoothstep(0.03, 0.38, mk.x + ragged * smoothstep(0.0, 0.1, mk.x)) * flat_ground;
     r.n = normalize(n_in + vec3<f32>(tilt.x, 0.0, tilt.y) * flat_ground);
     // Trodden earth: bare soil in place of grass, a little darker, turned
     // soil lying in grit; wetter while fresh.

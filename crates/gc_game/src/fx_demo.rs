@@ -130,28 +130,48 @@ fn lay_marks(fx: &mut Effects, focus: Vec2, ground: &impl Fn(Vec2) -> f32) {
     // A lone, lighter track further south, for snow and rain.
     for step in 0..40 {
         let x = -10.0 + step as f32 * 0.55;
-        fx.stamp(StampKind::Foot, at(focus + Vec2::new(x, 7.5)), Vec2::X, 0.25);
-        fx.stamp(StampKind::Foot, at(focus + Vec2::new(x + 0.2, 7.9)), Vec2::X, 0.25);
+        fx.stamp(
+            StampKind::Foot,
+            at(focus + Vec2::new(x, 7.5)),
+            Vec2::X,
+            0.25,
+        );
+        fx.stamp(
+            StampKind::Foot,
+            at(focus + Vec2::new(x + 0.2, 7.9)),
+            Vec2::X,
+            0.25,
+        );
     }
     // The melee: churn all over a patch, blood in it, the dead lying thick.
     let melee = focus + Vec2::new(6.0, 1.5);
     for _ in 0..260 {
         let d = Vec2::new(roll() - 0.5, roll() - 0.5) * 7.0;
         if d.length() < 3.5 {
-            let dir = Vec2::from_angle(roll() * 6.28);
-            fx.stamp_with(StampKind::Churn, at(melee + d), dir, 0.4 + roll() * 0.2, 0.8);
+            let dir = Vec2::from_angle(roll() * std::f32::consts::TAU);
+            fx.stamp_with(
+                StampKind::Churn,
+                at(melee + d),
+                dir,
+                0.4 + roll() * 0.2,
+                0.8,
+            );
         }
     }
     for _ in 0..90 {
         let d = Vec2::new(roll() - 0.5, roll() - 0.5) * 6.0;
         if d.length() < 3.0 {
-            let dir = Vec2::from_angle(roll() * 6.28);
+            let dir = Vec2::from_angle(roll() * std::f32::consts::TAU);
             fx.stamp(StampKind::Blood, at(melee + d), dir, 0.25 + roll() * 0.3);
         }
     }
     // Char: a burnt pool and two smaller fires.
     let burnt = focus + Vec2::new(-6.0, 1.0);
-    for (off, size) in [(Vec2::ZERO, 2.2), (Vec2::new(2.5, 1.0), 1.1), (Vec2::new(-2.0, 2.0), 1.4)] {
+    for (off, size) in [
+        (Vec2::ZERO, 2.2),
+        (Vec2::new(2.5, 1.0), 1.1),
+        (Vec2::new(-2.0, 2.0), 1.4),
+    ] {
         fx.stamp_with(StampKind::Scorch, at(burnt + off), Vec2::X, size, 0.9);
         fx.stamp_with(StampKind::Scorch, at(burnt + off), Vec2::X, size * 0.6, 0.7);
     }

@@ -78,7 +78,7 @@ impl StampKind {
     /// A is a maximum, not a sum), 0 to 1.
     pub fn weights(self) -> [f32; 4] {
         match self {
-            StampKind::Foot => [0.085, 0.0, 0.0, 0.55],
+            StampKind::Foot => [0.14, 0.0, 0.0, 0.55],
             StampKind::Churn => [0.2, 0.0, 0.0, 0.9],
             StampKind::Blood => [0.0, 0.32, 0.0, 1.0],
             StampKind::Scorch => [0.04, 0.0, 0.45, 0.0],
@@ -878,9 +878,9 @@ mod tests {
         ] {
             let rects = clear_rects(from, to, per);
             let cleared = |tx: u32, tz: u32| {
-                rects.iter().any(|r| {
-                    tx >= r[0] && tx < r[0] + r[2] && tz >= r[1] && tz < r[1] + r[3]
-                })
+                rects
+                    .iter()
+                    .any(|r| tx >= r[0] && tx < r[0] + r[2] && tz >= r[1] && tz < r[1] + r[3])
             };
             let w = WINDOW as i32;
             for dz in 0..w {
@@ -907,16 +907,21 @@ mod tests {
         let passes = 360.0 / (4.0 / 60.0);
         assert!((d[0] * passes - 255.0).abs() < 1.0);
         // Freshness fades faster than blood, blood than char.
-        assert!(
-            DECAY_RATES[3] > DECAY_RATES[0]
-                && DECAY_RATES[0] > DECAY_RATES[1]
-                && DECAY_RATES[1] > DECAY_RATES[2]
-        );
+        const {
+            assert!(
+                DECAY_RATES[3] > DECAY_RATES[0]
+                    && DECAY_RATES[0] > DECAY_RATES[1]
+                    && DECAY_RATES[1] > DECAY_RATES[2]
+            );
+        }
         // A stalled frame is not lost: more time, more bytes.
         assert!(decay_bytes(1.0)[0] > decay_bytes(0.1)[0]);
         // Stochastic rounding: floor(p + h) averages p for h uniform.
         let p = 0.3f32;
-        let mean = (0..1000).map(|i| (p + i as f32 / 1000.0).floor()).sum::<f32>() / 1000.0;
+        let mean = (0..1000)
+            .map(|i| (p + i as f32 / 1000.0).floor())
+            .sum::<f32>()
+            / 1000.0;
         assert!((mean - p).abs() < 0.01);
     }
 

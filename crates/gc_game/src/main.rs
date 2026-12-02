@@ -6358,6 +6358,8 @@ impl Running {
         // The recipes make High's fire and Ultra's flashes by the same tier.
         self.effects.set_tier(tier);
         self.siege.set_marks_tier(tier);
+        self.renderer
+            .set_full_blood(self.menu.settings().full_blood);
 
         // The water rises in a flood (docs/32-changing-land.md) and drops
         // in a dry summer (docs/38-living-waterways.md).
