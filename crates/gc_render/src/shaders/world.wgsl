@@ -753,6 +753,14 @@ fn shade_ao(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, ao: f32, emit: ve
 //#endif
 }
 
+//#if high
+// `shade_ao` with the sun's share (the cosine term, shadowed) given, for a
+// surface that has found its shadow already.
+fn shade_ao_sun(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, ao: f32, emit: vec3<f32>, direct: f32) -> vec3<f32> {
+    return finish(albedo * (g.sun_color.rgb * direct + (ambient_light(n) + ground_bounce(world, n)) * ao + local_lights(world, n)) + emit, world);
+}
+
+//#endif
 fn shade(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return shade_ao(albedo, n, world, 1.0, vec3<f32>(0.0));
 }

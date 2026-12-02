@@ -85,7 +85,9 @@ fn wind_strength() -> f32 {
 // A fast flutter of the leaves themselves (Ultra, until the governor sheds
 // it): each leaf vertex moves a little on its own beat, in proportion to how
 // leafy its baked colour is, to the wind's own weight on it and to the
-// storm. Bare wood, rocks and trunks do not move.
+// storm. Bare wood, rocks and trunks do not move. The beat varies slowly
+// over a crown (a whole bough moves together and leaves differ by their own
+// tint), so the facets of a crown ripple rather than tear against each other.
 fn leaf_flutter(v: SceneryIn) -> vec3<f32> {
     if g.quality.x < 1.5 || g.fx.x > 4.5 {
         return vec3<f32>(0.0);
@@ -97,7 +99,7 @@ fn leaf_flutter(v: SceneryIn) -> vec3<f32> {
     let t = g.misc.y;
     let k = wind_strength();
     let p = vec3<f32>(v.pos.xyz) * (1.0 / POSITION_SCALE);
-    let beat = v.tint.a * 6.2832 + dot(p, vec3<f32>(11.0, 7.0, 13.0));
+    let beat = v.tint.a * 6.2832 + dot(p, vec3<f32>(1.7, 1.1, 2.0));
     let fast = vec3<f32>(
         sin(t * (8.0 + 2.5 * k) + beat),
         sin(t * (10.0 + 3.0 * k) + beat * 1.7 + 1.3),
@@ -111,7 +113,7 @@ fn leaf_flutter(v: SceneryIn) -> vec3<f32> {
 }
 
 // How far a leaf vertex moves in the flutter at the wind's weight 1, tiles.
-const FLUTTER: f32 = 0.05;
+const FLUTTER: f32 = 0.035;
 
 // The surface turns with the sway: the leaning crown's normals follow its
 // move (the vertex stage), so the light on a crown moves with the wind.
@@ -478,7 +480,7 @@ fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0
 const CROWN_CENTRE: f32 = 3.0;
 const BUSH_CENTRE: f32 = 0.28;
 // How far the lit normal is bent toward the crown's middle at a leaf.
-const CROWN_BEND: f32 = 0.6;
+const CROWN_BEND: f32 = 0.3;
 // How far the sun's light wraps round a leaf past its edge (0 is a plain
 // diffuse, 1 is half the sphere).
 const LEAF_WRAP: f32 = 0.45;
@@ -503,16 +505,26 @@ fn crown_light(in: SceneryOut, albedo: vec3<f32>, unsnowed: vec3<f32>, n: vec3<f
     }
     let eye = normalize(g.camera_pos.xyz - in.world);
     let sun = g.sun_dir.xyz;
-    let shadow = sunlight_soft(in.world, bent);
-    // Sky and ground light on the bent normal, the sun's own wrapped below.
-    var c = shade_ao(albedo, bent, in.world, model_contact(in.world, in.local.y), vec3<f32>(0.0));
+    // The sun's shadow once: the full filter where the sun lights the bent
+    // normal (it carries the plain diffuse), one tap where only the wrap
+    // does, none past its reach.
     let ndl = dot(bent, sun);
     let plain = max(ndl, 0.0);
+    var shadow = 0.0;
+    if ndl > 0.0 {
+        shadow = sunlight(in.world, bent);
+    } else if ndl > -LEAF_WRAP {
+        shadow = sunlight_soft(in.world, bent);
+    }
+    // Sky and ground light on the bent normal, the sun's own wrapped below.
+    var c = shade_ao_sun(albedo, bent, in.world, model_contact(in.world, in.local.y), vec3<f32>(0.0), plain * shadow);
     let wrapped = clamp((ndl + LEAF_WRAP) / (1.0 + LEAF_WRAP), 0.0, 1.0);
     c += albedo * g.sun_color.rgb * shadow * max(wrapped * wrapped - plain, 0.0) * 0.6 * lf;
     // The leaf's sheen: a tight highlight at the leaf's own (detail) normal.
     let half_v = normalize(sun + eye);
-    let sheen = pow(max(dot(n, half_v), 0.0), LEAF_GLOSS) * (1.0 - 0.7 * drench(n)) * lf;
+    // Fading out with distance, where a far crown's facets would sparkle.
+    let reach = 1.0 - smoothstep(0.3 * TREE_REACH, TREE_REACH, distance(in.world, g.camera_pos.xyz));
+    let sheen = pow(max(dot(n, half_v), 0.0), LEAF_GLOSS) * (1.0 - 0.7 * drench(n)) * lf * reach;
     c += g.sun_color.rgb * shadow * sheen * LEAF_SHEEN * vec3<f32>(0.9, 1.0, 0.7);
     // Light through the leaf, more where it is thin.
     let behind = max(dot(-n, sun), 0.0);
