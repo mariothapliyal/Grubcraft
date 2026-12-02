@@ -459,7 +459,7 @@ impl Structures {
         let mut behind: [(Fx, usize); MAX_PIERCED] = [(Fx::ZERO, usize::MAX); MAX_PIERCED];
         let mut n = 0;
         let place = placement!(regs, stances);
-        combat.each_near(&place, at, reach, Whose::Enemies(owner), |k| {
+        combat.each_near(&place, at, reach, Whose::Foes(owner, 0), |k| {
             let p = regs.position[k];
             let rel = p - at;
             let along = rel.dot(dir);

@@ -146,7 +146,7 @@ impl Manning {
         (self.holds.iter().enumerate())
             .filter(|&(n, h)| n != k && h.tiles[..usize::from(h.held)].contains(&t))
             .filter_map(|(_, h)| regs.resolve(h.regiment))
-            .find(|&j| stances.hostile(me, regs.owner[j]))
+            .find(|&j| regs.fights_party(stances, me, j))
     }
 
     /// The tiles regiment `h` holds, if it is on a wall.

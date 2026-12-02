@@ -390,7 +390,7 @@ fn local_strength(
             friends += u32::from(regs.models[j]);
         }
     });
-    combat.each_near(&at, p, local, Whose::Enemies(owner), |j| {
+    combat.each_near(&at, p, local, Whose::Foes(owner, regs.band[i]), |j| {
         if !regs.morale_state[j].broken() && vision.sees(owner, j, regs.owner[j]) {
             enemies += u32::from(regs.models[j]);
         }
@@ -555,7 +555,7 @@ fn rout(
     let state = &mut regs.morale_state;
     let reasons = &mut regs.why;
     let engaged = &regs.engaged;
-    combat.each_near(&at, p, near, Whose::Enemies(owner), |j| {
+    combat.each_near(&at, p, near, Whose::Foes(owner, regs.band[i]), |j| {
         if engaged[j] == Some(me) {
             adjust(
                 &mut morale[j],
@@ -589,7 +589,7 @@ fn flee(
         &at,
         p,
         Fx::from_int(RALLY_CLEAR_TILES),
-        Whose::Enemies(owner),
+        Whose::Foes(owner, regs.band[i]),
         |j| {
             if !vision.sees(owner, j, regs.owner[j]) {
                 return;

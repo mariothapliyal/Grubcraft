@@ -331,7 +331,7 @@ fn enemy_in_sight(
         &at,
         regs.position[i],
         Fx::from_int(SPEECH_TILES),
-        Whose::Enemies(owner),
+        Whose::Foes(owner, regs.band[i]),
         |j| seen |= vision.sees(owner, j, regs.owner[j]),
     );
     seen

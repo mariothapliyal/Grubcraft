@@ -478,6 +478,9 @@ macro_rules! regiment_fields {
 
 regiment_fields! {
     owner: PlayerId = 0,
+    /// Its band (a hamlet's garrison, see [`crate::stances::Stances::fights`]),
+    /// or 0 for none: a world regiment without one fights every player.
+    band: u8 = 0,
     unit: UnitId = 0,
     /// Centre of the block.
     position: FxVec2 = FxVec2::ZERO,
@@ -1085,6 +1088,16 @@ impl Regiments {
     }
 
     /// The live regiment `i` is locked in melee with, if any.
+    /// Whether regiments `i` and `j` fight (see [`Stances::fights`]).
+    pub(crate) fn fights(&self, stances: &Stances, i: usize, j: usize) -> bool {
+        stances.fights(self.owner[i], self.band[i], self.owner[j], self.band[j])
+    }
+
+    /// Whether a regiment of `owner`'s (in no band) and regiment `j` fight.
+    pub(crate) fn fights_party(&self, stances: &Stances, owner: PlayerId, j: usize) -> bool {
+        stances.fights(owner, 0, self.owner[j], self.band[j])
+    }
+
     pub(crate) fn foe(&self, i: usize) -> Option<usize> {
         self.engaged[i].and_then(|h| self.resolve(h))
     }

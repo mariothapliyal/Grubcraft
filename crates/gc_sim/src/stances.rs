@@ -34,7 +34,15 @@ pub struct Stances {
     /// the parties it fights as a bitmask; and the world's parties.
     foes: [u8; MAX_PARTIES],
     world: u8,
+    /// By band (see [`Stances::fights`]), the players its regiments fight,
+    /// as a bitmask; set by the relations ledger as hamlets' stances change,
+    /// so hashed. Band 0 is no band.
+    band_foes: [u8; MAX_BANDS],
 }
+
+/// The most bands a match holds (band 0 is none): a hamlet's garrison is
+/// one, and later a mercenary company.
+pub const MAX_BANDS: usize = 32;
 
 impl Default for Stances {
     fn default() -> Stances {
@@ -68,6 +76,7 @@ impl Stances {
             commander: Vec::new(),
             foes,
             world,
+            band_foes: [0; MAX_BANDS],
         }
     }
 
@@ -76,6 +85,50 @@ impl Stances {
         match self.foes.get(usize::from(a)) {
             Some(&f) if usize::from(b) < MAX_PARTIES => f >> b & 1 == 1,
             _ => a != b,
+        }
+    }
+
+    /// Whether regiment `a` (of party `a_owner`, in band `a_band`) and
+    /// regiment `b` fight: their parties are hostile and, where one is a
+    /// world regiment in a band, that band is hostile to the other's party.
+    /// The test every rule between two regiments asks; [`Stances::hostile`]
+    /// is for parties (orders, sight, buildings).
+    pub fn fights(&self, a_owner: PlayerId, a_band: u8, b_owner: PlayerId, b_band: u8) -> bool {
+        self.hostile(a_owner, b_owner)
+            && self.band_lets(a_owner, a_band, b_owner)
+            && self.band_lets(b_owner, b_band, a_owner)
+    }
+
+    /// Whether a regiment of `owner`'s in `band` may fight `other`'s: yes
+    /// without a band (or outside the world), else as the band's mask says.
+    fn band_lets(&self, owner: PlayerId, band: u8, other: PlayerId) -> bool {
+        band == 0
+            || !self.is_world(owner)
+            || (self.band_foes.get(usize::from(band))).is_some_and(|&m| m >> other & 1 == 1)
+    }
+
+    /// Whether `a` and `b` are on one side: the same party, or teammates.
+    /// The world's parties are no one's allies but their own (a Neutral
+    /// garrison neither fights a player nor takes their heals).
+    pub fn allied(&self, a: PlayerId, b: PlayerId) -> bool {
+        a == b || (!self.hostile(a, b) && self.is_world(a) == self.is_world(b))
+    }
+
+    /// The players band `band` fights, as a bitmask.
+    pub fn band_foes(&self, band: u8) -> u8 {
+        self.band_foes.get(usize::from(band)).copied().unwrap_or(0)
+    }
+
+    /// Band `band` fights `player` from now, or stops.
+    pub(crate) fn set_band_foe(&mut self, band: u8, player: PlayerId, on: bool) {
+        if let Some(m) = self.band_foes.get_mut(usize::from(band))
+            && usize::from(player) < MAX_PARTIES
+        {
+            if on {
+                *m |= 1 << player;
+            } else {
+                *m &= !(1 << player);
+            }
         }
     }
 
@@ -148,9 +201,12 @@ impl Stances {
         }
     }
 
-    /// Hash who commands whom, and nothing while every party commands its
-    /// own, so matches with no hand-over hash as they always have.
+    /// Hash the bands' foes, then who commands whom (nothing while every
+    /// party commands its own).
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
+        for &m in &self.band_foes {
+            h.u8(m);
+        }
         let handed = (self.commander.iter().enumerate()).any(|(p, &c)| usize::from(c) != p);
         if handed {
             for &c in &self.commander {
@@ -164,16 +220,20 @@ impl Stances {
         &self.team
     }
 
-    /// Bit `s` is set when a party whose id is `s` modulo `slots` is an ally
-    /// of `party` (or `party` itself). The combat grid files regiments by
+    /// Bit `s` is set when a party whose id is `s` modulo `slots` may hold
+    /// regiments `party`'s don't fight: itself, its allies and the world's
+    /// parties (a Neutral garrison is made way for like a friend), and for a
+    /// world party every slot. The combat grid files regiments by
     /// `owner % slots`, so a search for friends only visits these.
     pub(crate) fn friend_slots(&self, party: PlayerId, slots: usize) -> u32 {
         let mut mask = 1 << (party as usize % slots);
         if self.is_world(party) {
-            for p in (0..MAX_PARTIES).filter(|&p| self.world >> p & 1 == 1) {
-                mask |= 1 << (p % slots);
-            }
-        } else if let Some(&mine) = self.team.get(party as usize) {
+            return u32::MAX >> (32 - slots.min(32));
+        }
+        for p in (0..MAX_PARTIES).filter(|&p| self.world >> p & 1 == 1) {
+            mask |= 1 << (p % slots);
+        }
+        if let Some(&mine) = self.team.get(party as usize) {
             for (p, &t) in self.team.iter().enumerate() {
                 if t == mine {
                     mask |= 1 << (p % slots);
@@ -208,8 +268,8 @@ mod tests {
         // A party the lobby didn't list is on its own.
         assert!(s.hostile(0, 9));
         assert!(s.hostile(9, 0));
-        assert_eq!(s.friend_slots(0, 8), 0b0101);
-        assert_eq!(s.friend_slots(9, 8), 1 << 1);
+        assert_eq!(s.friend_slots(0, 8), 0b1100_0101);
+        assert_eq!(s.friend_slots(9, 8), 0b1100_0010);
     }
 
     #[test]
@@ -219,7 +279,8 @@ mod tests {
         assert!(!s.is_world(3));
         assert!(!s.hostile(TITAN_SPAWN, GRUBFOLK));
         assert!(s.hostile(TITAN_SPAWN, 0) && s.hostile(1, GRUBFOLK));
-        assert_eq!(s.friend_slots(TITAN_SPAWN, 8), 0b1100_0000);
+        assert_eq!(s.friend_slots(TITAN_SPAWN, 8), 0xFF);
+        assert_eq!(s.friend_slots(0, 8), 0b1100_0101);
         assert_eq!(s.players_mask(), 0b1111);
         // Eight listed parties leave no room for the world; nor do none.
         let eight = Stances::from_teams(&[0, 1, 2, 3, 4, 5, 6, 7]);

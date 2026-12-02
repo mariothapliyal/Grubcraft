@@ -124,7 +124,7 @@ impl Structures {
                         regs.alive[r]
                             // Not those up on its walkway or the wall.
                             && !regs.on_wall[r]
-                            && !stances.hostile(owner, regs.owner[r])
+                            && stances.allied(owner, regs.owner[r])
                             && (within(foot, regs.position[r], GATEWAY)
                                 // A hero walking by hand has somewhere to go
                                 // too (it holds no target of its own).

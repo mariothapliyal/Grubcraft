@@ -251,6 +251,7 @@ fn change_hands(regs: &mut Regiments, i: usize, to: PlayerId) {
     regs.vanish_from_fight(i);
     regs.halt(i);
     regs.owner[i] = to;
+    regs.band[i] = 0;
 }
 
 /// Where creep `k` of a camp at `at` stands at home: the first in the

@@ -377,7 +377,7 @@ impl Conquest {
         let held = |post: FxVec2| {
             (0..regs.alive.len()).any(|r| {
                 regs.alive[r]
-                    && stances.hostile(player, regs.owner[r])
+                    && regs.fights_party(stances, player, r)
                     && (regs.position[r] - post).length_sq_raw() <= clear
             })
         };
@@ -415,7 +415,7 @@ impl Conquest {
 /// nearest enemy regiment, or north with none.
 fn facing_foe(regs: &Regiments, stances: &Stances, player: PlayerId, at: FxVec2) -> Angle {
     let foe = (0..regs.alive.len())
-        .filter(|&r| regs.alive[r] && stances.hostile(player, regs.owner[r]))
+        .filter(|&r| regs.alive[r] && regs.fights_party(stances, player, r))
         .min_by_key(|&r| ((regs.position[r] - at).length_sq_raw(), r));
     foe.map_or(Angle::ZERO, |r| Angle::of_vec(regs.position[r] - at))
 }

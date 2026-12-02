@@ -329,7 +329,7 @@ impl Champions {
                 let d = (regs.position[a] - regs.position[b]).length_sq_raw();
                 if d > reach
                     || nearest.is_some_and(|(best, _, _)| d >= best)
-                    || !stances.hostile(regs.owner[a], regs.owner[b])
+                    || !regs.fights(stances, a, b)
                     || !vision.sees(regs.owner[a], b, regs.owner[b])
                     || !vision.sees(regs.owner[b], a, regs.owner[a])
                 {
@@ -401,7 +401,7 @@ fn pick(
     for i in 0..regs.alive.len() {
         let stats = &units[regs.unit[i] as usize];
         if !regs.alive[i]
-            || stances.hostile(regs.owner[a], regs.owner[i])
+            || !stances.allied(regs.owner[a], regs.owner[i])
             || regs.morale_state[i].broken()
             || regs.engaged[i].is_some()
             || regs.models[i] < 2
@@ -429,7 +429,7 @@ fn battle_begun(regs: &Regiments, stances: &Stances, sides: [PlayerId; 2]) -> bo
     (0..regs.alive.len()).any(|i| {
         regs.alive[i]
             && (regs.engaged[i].is_some() || regs.losses[i] > 0)
-            && sides.iter().any(|&s| !stances.hostile(s, regs.owner[i]))
+            && sides.iter().any(|&s| stances.allied(s, regs.owner[i]))
     })
 }
 

@@ -3822,7 +3822,7 @@ impl World {
                 if !regs.alive[j]
                     || regs.on_wall[j]
                     || regs.morale_state[j].broken()
-                    || !self.stances.hostile(owner, regs.owner[j])
+                    || !regs.fights(&self.stances, i, j)
                 {
                     return;
                 }
