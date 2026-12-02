@@ -33,6 +33,7 @@ mod brigade;
 pub(crate) mod camps;
 mod charges;
 mod column_of_march;
+mod company_turns;
 mod crossing;
 mod draw_the_road;
 mod dropped;
@@ -121,6 +122,7 @@ const SCENARIOS: &[Scenario] = &[
     hamlets::SCENARIO,
     mercenaries::SCENARIO,
     frontier::SCENARIO,
+    company_turns::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

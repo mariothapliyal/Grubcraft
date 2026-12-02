@@ -558,6 +558,32 @@ mod tests {
     }
 
     #[test]
+    fn medium_maps_have_two_companies_large_three_and_small_none() {
+        let data = crate::data::load();
+        for (size, want) in [
+            (gc_ui::lobby::MapSize::Small, 0),
+            (gc_ui::lobby::MapSize::Medium, 2),
+            (gc_ui::lobby::MapSize::Large, 3),
+        ] {
+            let tiles = size.conquest_tiles();
+            let map = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, 5);
+            let camps = camps_of(&data, &map);
+            let companies = companies_of(&data, &map, 9, &camps);
+            assert_eq!(companies.len(), want, "{size:?}");
+            let mut kinds: Vec<_> = companies.iter().map(|c| c.kind as u8).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            assert_eq!(kinds.len(), want, "one of each kind");
+            for c in &companies {
+                assert!((20..=80).contains(&c.honour));
+                assert!(c.roster.iter().flatten().count() >= 3, "{:?}", c.kind);
+                let clear = (camps.iter()).all(|camp| (camp.at - c.home).length_sq_raw() >= sq(12));
+                assert!(clear, "{:?} camps clear of the creeps", c.kind);
+            }
+        }
+    }
+
+    #[test]
     fn grown_conquest_maps_have_camps_with_creeps() {
         let data = crate::data::load();
         let map = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, 384, 5);

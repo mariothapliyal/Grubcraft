@@ -266,6 +266,14 @@ Dealing with hamlets uses one small panel, never a pop-up that pauses the game. 
 - **Rob:** click the lost caravan (its own block, or the ground by it with nothing of yours there). A **Rob** button appears on the first grid slot (Q), showing "300G 60M". It is greyed, with the reason, when the order is refused.
 - **News** says when a cache is taken, a scar is claimed, a caravan is rescued or robbed, and when a caravan is gone.
 
+## Mercenary companies (M4)
+
+*As built (stage 3b):* click one of a company's regiments to open its card.
+
+- **The card** shows the company's kind, its captain and roster, its price (the fee and the first minute, then the upkeep a minute), its honour in words (Fickle, Steady or Honourable) and its contract state.
+- **Hire, Outbid and Dismiss** are chips on the card. Each shows its answer first, as the other buttons do. A refusal gives its reason, for example "They trust their employer too well to be bought" (Loyal) or "They are not free to take your coin" (Taken).
+- **News** says when you hire a company, when its upkeep goes unpaid, when it leaves your service and when it turns.
+
 ## Guide
 
 <a id="guide"></a>An in-game reference for every building and troop of every faction, so a player never has to leave the game to learn what a Dojo trains or what counters a Rocket Cart.

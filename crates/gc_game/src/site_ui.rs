@@ -160,6 +160,9 @@ impl Running {
     /// A grid key or click while the Rob button is open: rob the caravan, or
     /// say why not. Whether the slot was the button's.
     pub fn rob_press(&mut self, slot: usize) -> bool {
+        if self.company_press(slot) {
+            return true;
+        }
         let Some(site) = self.rob.as_ref().map(|r| r.site) else {
             return false;
         };

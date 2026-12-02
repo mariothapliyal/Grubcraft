@@ -924,6 +924,11 @@ fn record_golden_replays() {
         println!("{}", replay.note);
         write(crate::mercenaries_golden::NAME, replay);
     }
+    if wanted(crate::companies_golden::NAME) {
+        let replay = crate::companies_golden::record();
+        println!("{}", replay.note);
+        write(crate::companies_golden::NAME, replay);
+    }
     if wanted(crate::frontier_golden::NAME) {
         let replay = crate::frontier_golden::record();
         println!("{}", replay.note);

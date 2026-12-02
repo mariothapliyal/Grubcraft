@@ -851,6 +851,7 @@ impl Running {
         // The hamlet panel closes when the selection changes under it.
         self.tend_parley();
         self.tend_rob();
+        self.tend_company();
         let now_ms = self.now_ms();
         let hover = self.world_hover();
         // Not a regiment, then maybe a creep camp or an item.
@@ -1070,6 +1071,8 @@ impl Running {
         let ability_tips = self.hero_selected().map(|h| self.ability_tips(h));
         let site_dots = self.site_dots();
         let rob = self.rob_answer();
+        let company = self.company_card();
+        let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1495,7 +1498,9 @@ impl Running {
             let stats = &self.units.stats[r.unit as usize];
             Some(HoverCard {
                 id: u64::from(h.index) << 32 | u64::from(h.generation),
-                name: &self.units.names[r.unit as usize],
+                name: company_title
+                    .as_deref()
+                    .unwrap_or(&self.units.names[r.unit as usize]),
                 enemy,
                 models: r.models,
                 max_models: stats.models,
@@ -1515,7 +1520,11 @@ impl Running {
         if let Some(a) = &rob {
             Running::rob_grid(a, &mut grid);
         }
-        let panel = parley.and_then(|c| c.panel.as_ref());
+        // A company's Hire or Outbid chip takes it too, with its card.
+        if let Some((_, a)) = &company {
+            Running::rob_grid(a, &mut grid);
+        }
+        let panel = (parley.and_then(|c| c.panel.as_ref())).or(company.as_ref().map(|c| &c.0));
         if hud.hud.parley.as_ref() != panel {
             hud.hud.parley = panel.cloned();
         }

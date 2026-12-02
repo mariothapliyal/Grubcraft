@@ -318,13 +318,18 @@ impl crate::World {
                     band_of(k),
                 );
                 if let Some((h, _)) = raised {
-                    self.vision
-                        .start(&self.regiments, &self.units, &self.terrain, h.index as usize);
+                    self.vision.start(
+                        &self.regiments,
+                        &self.units,
+                        &self.terrain,
+                        h.index as usize,
+                    );
                     *slot = Some(h);
                 }
             }
-            let own: u32 = (self.conquest.as_ref())
-                .map_or(0, |c| units_of(s).map(|u| u32::from(c.unit(u).supply)).sum());
+            let own: u32 = (self.conquest.as_ref()).map_or(0, |c| {
+                units_of(s).map(|u| u32::from(c.unit(u).supply)).sum()
+            });
             let rule = u32::from(s.kind.rule().supply);
             self.companies.list.push(Company {
                 setup: *s,
@@ -389,6 +394,12 @@ impl crate::World {
             },
             upkeep,
         }
+    }
+
+    /// What company `k` would ask of `player` to hire it now, and a minute
+    /// after: the price the card shows, wherever they stand.
+    pub fn company_quote(&self, player: PlayerId, k: usize) -> CompanyQuote {
+        self.company_price(k, player, 100)
     }
 
     /// Whether `player` has the supply for company `k` and can pay `q`.
@@ -626,7 +637,9 @@ impl crate::World {
             let regs = &self.regiments;
             (self.company_slots(k))
                 .filter_map(|i| regs.foe(i))
-                .fold(0u8, |m, e| m | 1u8.checked_shl(u32::from(regs.owner[e])).unwrap_or(0))
+                .fold(0u8, |m, e| {
+                    m | 1u8.checked_shl(u32::from(regs.owner[e])).unwrap_or(0)
+                })
         });
         let stances = &mut self.stances;
         kin.settle(
@@ -786,6 +799,8 @@ impl crate::World {
         if lapsed {
             self.companies.list[k].duty = Duty::Free;
             self.companies.list[k].next_wander = now + WANDER_SECS * TICKS_PER_SECOND;
+            let camp = self.company_camp(k);
+            self.company_march(k, camp);
             return;
         }
         let Some(r) = rival else { return };
@@ -794,10 +809,11 @@ impl crate::World {
         let foe_near = self.company_slots(k).any(|i| {
             let p = regs.position[i];
             (0..regs.alive.len()).any(|e| {
+                // A player's army, not creeps or Grubfolk, holds it off.
                 regs.alive[e]
                     && regs.models[e] > 0
                     && stances.hostile(to, regs.owner[e])
-                    && regs.owner[e] != GRUBFOLK
+                    && !stances.is_world(regs.owner[e])
                     && near(regs.position[e], p, HANDOVER_TILES)
             })
         });

@@ -85,13 +85,19 @@ fn a_company_costs_its_fee_and_first_minute_then_upkeep_each_minute() {
         command: Command::HireCompany { company: 0 },
     }]);
     assert_eq!(tick.commands_applied, 1);
-    assert!(
-        (w.events().iter())
-            .any(|e| matches!(e, Event::CompanyHired { company: 0, owner: 0 }))
-    );
+    assert!((w.events().iter()).any(|e| matches!(
+        e,
+        Event::CompanyHired {
+            company: 0,
+            owner: 0
+        }
+    )));
     assert_eq!(bank(&w, 0).0, before - 322);
     assert_eq!(owner_of(&w, 0), 0, "its regiments are player 0's");
-    assert!(matches!(w.companies()[0].duty, Duty::Serving { owner: 0, .. }));
+    assert!(matches!(
+        w.companies()[0].duty,
+        Duty::Serving { owner: 0, .. }
+    ));
     assert!(w.bank(0).unwrap().supply_used >= 12, "it takes its supply");
     let mut log = Vec::new();
     run(&mut w, 61, &mut log);
@@ -117,16 +123,22 @@ fn a_company_left_unpaid_twice_walks_turns_hostile_and_its_kin_charge_more() {
     assert!(w.conquest.as_mut().unwrap().economy.spend(0, grub, 0));
     let mut log = Vec::new();
     run(&mut w, 61, &mut log);
-    assert!(
-        log.iter()
-            .any(|e| matches!(e, Event::CompanyUnpaid { company: 0, owner: 0 }))
-    );
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::CompanyUnpaid {
+            company: 0,
+            owner: 0
+        }
+    )));
     assert_eq!(owner_of(&w, 0), 0, "warned, still serving");
     run(&mut w, 61, &mut log);
-    assert!(
-        log.iter()
-            .any(|e| matches!(e, Event::CompanyLeft { company: 0, from: 0 }))
-    );
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::CompanyLeft {
+            company: 0,
+            from: 0
+        }
+    )));
     assert_eq!(owner_of(&w, 0), GRUBFOLK, "it walked");
     run(&mut w, 1, &mut log);
     assert_eq!(kin_stance(&w, 0, 0), Stance::Hostile, "cheated");
@@ -174,7 +186,10 @@ fn a_company_serving_in_a_fight_stays_until_the_fight_is_over() {
     assert!(order(&mut w, 0, Command::DismissCompany { company: 0 }));
     run(&mut w, 3, &mut log);
     assert_eq!(owner_of(&w, 0), 0, "never mid-fight");
-    assert!(matches!(w.companies()[0].duty, Duty::Leaving { from: 0, .. }));
+    assert!(matches!(
+        w.companies()[0].duty,
+        Duty::Leaving { from: 0, .. }
+    ));
     // The foe falls: it leaves.
     let f = w.regiments.resolve(foe).unwrap();
     w.regiments.take_damage(f, 100_000);
@@ -211,7 +226,10 @@ fn a_low_honour_company_takes_an_outbid_walks_over_and_the_rival_pays_half_again
     run(&mut w, 30, &mut log);
     assert_eq!(owner_of(&w, 0), 1, "it came over");
     assert_eq!(bank(&w, 1).0, before - q.now.grub, "paid at the handover");
-    assert!(matches!(w.companies()[0].duty, Duty::Serving { owner: 1, .. }));
+    assert!(matches!(
+        w.companies()[0].duty,
+        Duty::Serving { owner: 1, .. }
+    ));
     assert!(w.regiments.get(rival).is_some());
 }
 

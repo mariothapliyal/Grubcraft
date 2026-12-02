@@ -86,6 +86,13 @@ enum Errand {
     Rumour(Vec2),
 }
 
+/// Whether its army is behind an enemy's it knows of.
+pub(super) fn behind(s: &Sense, look: &Look) -> bool {
+    spymaster::enemies(s)
+        .into_iter()
+        .any(|e| spymaster::odds(s, look.army.iter().copied(), spymaster::army_of(s, e)) <= BEHIND)
+}
+
 impl Steward {
     pub(super) fn envoy(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look) {
         if s.now < self.next_envoy {
@@ -217,12 +224,8 @@ impl Steward {
         let hired = (look.army.iter())
             .filter(|r| s.world.contract_of(r.handle).is_some())
             .count();
-        let behind = || {
-            spymaster::enemies(s).into_iter().any(|e| {
-                spymaster::odds(s, look.army.iter().copied(), spymaster::army_of(s, e)) <= BEHIND
-            })
-        };
-        if hired < HIRED_MOST && behind() {
+        // A company on its way, or serving, comes first (see `companies`).
+        if hired < HIRED_MOST && self.company_trip.is_none() && behind(s, look) {
             let offered = hamlet.kind.hires();
             let pick = HIRE_ORDER.into_iter().find(|kind| {
                 let r = HIRE_RULES[*kind as usize];
