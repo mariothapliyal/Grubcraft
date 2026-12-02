@@ -4418,7 +4418,11 @@ mod tests {
         // The Standard text and the High and Ultra text of each shader that
         // has two (`variant.rs`).
         let post = |high| variant::select(include_str!("shaders/post.wgsl"), high);
-        let mut sources = vec![include_str!("shaders/overlay.wgsl").to_string()];
+        let mut sources = vec![
+            include_str!("shaders/overlay.wgsl").to_string(),
+            // The ground marks' passes (one text, no variants).
+            include_str!("shaders/trample.wgsl").to_string(),
+        ];
         for high in [false, true] {
             sources.push(rock::world_source_for(high));
             sources.push(post(high));

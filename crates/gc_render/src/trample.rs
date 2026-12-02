@@ -35,9 +35,12 @@ pub const WINDOW: u32 = 128;
 pub const TEXELS_HIGH: u32 = 8;
 pub const TEXELS_ULTRA: u32 = 16;
 /// The window follows the camera's focus in steps of this many tiles, and
-/// moves once the focus is more than `SAFE` tiles from its middle.
+/// moves once the focus is more than `SAFE` tiles from its middle: often and
+/// in small steps (never more than a step or two at a time), so the edge
+/// where the marks fade never jumps far and what scrolls out is resolved a
+/// few columns at a time.
 const SNAP: i32 = 8;
-const SAFE: f32 = 26.0;
+const SAFE: f32 = SNAP as f32;
 /// The tiles at the window's edge the shader fades the marks over (so the
 /// edge is not a line, and a camera in the middle always has them whole).
 #[cfg(test)]
@@ -367,13 +370,44 @@ impl Ledger {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Uniform {
-    /// The window's corner in tiles, its side in tiles, and this pass's seed.
+    /// The window's corner in tiles, its side in tiles, and this pass's
+    /// number (the decay's hash takes it, so no pass repeats another).
     origin: [f32; 2],
     span: f32,
-    seed: f32,
+    pass_no: u32,
     /// Bytes to take off each channel this pass (as a chance, above one the
     /// whole steps and then the chance of one more).
     decay: [f32; 4],
+}
+
+/// When the decay pass is due: every `DECAY_EVERY` frames, with the seconds
+/// since the last, counted only while the map may hold something (an empty
+/// map has nothing to age, and the first stamps after a quiet spell must not
+/// be aged by the quiet).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Pace {
+    dt: f32,
+    frames: u32,
+}
+
+impl Pace {
+    /// A frame of `dt` seconds passes; true when a decay pass is due.
+    fn tick(&mut self, dt: f32, live: bool) -> bool {
+        if !live {
+            *self = Pace::default();
+            return false;
+        }
+        self.frames += 1;
+        self.dt += dt;
+        self.frames >= DECAY_EVERY
+    }
+
+    /// The seconds the due pass covers; the count starts again.
+    fn take(&mut self) -> f32 {
+        let dt = self.dt;
+        *self = Pace::default();
+        dt
+    }
 }
 
 /// The map and its passes.
@@ -396,10 +430,9 @@ pub(crate) struct Trample {
     clears: Vec<[u32; 4]>,
     resolved: Vec<Resolved>,
     ledger: Ledger,
-    /// Wall seconds since the last decay pass, frames since, and seconds
-    /// since anything was stamped.
-    decay_dt: f32,
-    frames: u32,
+    /// Wall seconds and frames since the last decay pass, and seconds since
+    /// anything was stamped.
+    pace: Pace,
     quiet: f32,
     /// The map may hold something.
     live: bool,
@@ -550,8 +583,7 @@ impl Trample {
             clears: vec![[0, 0, side, side]],
             resolved: Vec::new(),
             ledger: Ledger::default(),
-            decay_dt: 0.0,
-            frames: 0,
+            pace: Pace::default(),
             quiet: 0.0,
             live: false,
             passes: 0,
@@ -632,8 +664,7 @@ impl Trample {
         self.clears = vec![[0, 0, self.side, self.side]];
         self.resolved.clear();
         self.ledger = Ledger::default();
-        self.decay_dt = 0.0;
-        self.frames = 0;
+        self.pace = Pace::default();
         self.quiet = 0.0;
         self.live = false;
     }
@@ -653,12 +684,10 @@ impl Trample {
         dt: f32,
         timer: Option<&mut crate::timing::GpuTimer>,
     ) -> bool {
-        self.frames += 1;
-        self.decay_dt += dt;
+        let decay_now = self.pace.tick(dt, self.live);
         if self.live {
             self.quiet += dt;
         }
-        let decay_now = self.live && self.frames >= DECAY_EVERY;
         if self.clears.is_empty() && self.queued.is_empty() && !decay_now {
             return false;
         }
@@ -674,13 +703,12 @@ impl Trample {
             self.clears.push([0, 0, self.side, self.side]);
         }
         let mut decay = [0.0; 4];
-        if decay_now && !settled {
-            decay = decay_bytes(self.decay_dt);
-            self.ledger.decay(self.decay_dt);
-        }
         if decay_now {
-            self.frames = 0;
-            self.decay_dt = 0.0;
+            let dt = self.pace.take();
+            if !settled {
+                decay = decay_bytes(dt);
+                self.ledger.decay(dt);
+            }
         }
         self.passes = self.passes.wrapping_add(1);
         queue.write_buffer(
@@ -689,7 +717,7 @@ impl Trample {
             bytemuck::bytes_of(&Uniform {
                 origin: [origin[0] as f32, origin[1] as f32],
                 span: WINDOW as f32,
-                seed: (self.passes % 251) as f32 + 0.5,
+                pass_no: self.passes,
                 decay,
             }),
         );
@@ -815,11 +843,36 @@ mod tests {
         assert_eq!(first, [136, 40]);
         assert!(first[0] % SNAP == 0 && first[1] % SNAP == 0);
         // Inside the safe zone: no move.
-        assert_eq!(window_for([200.0 + 20.0, 100.0 - 20.0], Some(first)), None);
+        assert_eq!(window_for([200.0 + 6.0, 100.0 - 3.0], Some(first)), None);
         // Past it: re-centred, on the grid.
-        let next = window_for([200.0 + 30.0, 100.0], Some(first)).unwrap();
+        let next = window_for([200.0 + 10.0, 100.0], Some(first)).unwrap();
         assert_eq!(next[0] % SNAP, 0);
-        assert!((next[0] as f32 + 64.0 - 230.0).abs() <= SNAP as f32 / 2.0 + 0.1);
+        assert!((next[0] as f32 + 64.0 - 210.0).abs() <= SNAP as f32 / 2.0 + 0.1);
+    }
+
+    #[test]
+    fn the_window_never_jumps_far_while_the_camera_walks() {
+        // Walk the focus a long way, a frame's step at a time: every move of
+        // the corner is one or two steps, so the fade at the edge (and what
+        // is resolved into the scars) shifts a few columns at once, never a
+        // quarter of the window.
+        let mut origin = window_for([0.0, 0.0], None);
+        let mut at = origin.unwrap();
+        let mut moves = 0;
+        let mut x = 0.0f32;
+        while x < 400.0 {
+            x += 0.25;
+            if let Some(to) = window_for([x, 0.0], Some(at)) {
+                assert!((to[0] - at[0]).abs() <= 2 * SNAP, "{at:?} -> {to:?} at {x}");
+                at = to;
+                origin = Some(at);
+                moves += 1;
+            }
+            // The focus is always well inside, away from the faded edge.
+            let mid = at[0] as f32 + WINDOW as f32 * 0.5;
+            assert!((x - mid).abs() <= SAFE + 0.01, "{x} {mid}");
+        }
+        assert!(moves > 20 && origin.is_some());
     }
 
     #[test]
@@ -1024,5 +1077,176 @@ mod tests {
         let world = include_str!("shaders/world.wgsl");
         assert!(world.contains(&format!("const MARKS_WINDOW: f32 = {:.1};", WINDOW as f32)));
         assert!(world.contains(&format!("const MARKS_EDGE: f32 = {EDGE:.1};")));
+    }
+
+    #[test]
+    fn the_decay_clock_ignores_an_empty_map() {
+        let mut p = Pace::default();
+        // A long quiet spell with nothing in the map counts for nothing.
+        for _ in 0..100_000 {
+            assert!(!p.tick(1.0 / 60.0, false));
+        }
+        assert_eq!(p, Pace::default());
+        // The first stamps arrive: the pass is due only after its own frames,
+        // and covers their seconds, not the quiet.
+        let dt = 1.0 / 60.0;
+        for _ in 1..DECAY_EVERY {
+            assert!(!p.tick(dt, true));
+        }
+        assert!(p.tick(dt, true));
+        let t = p.take();
+        assert!((t - dt * DECAY_EVERY as f32).abs() < 1e-6, "{t}");
+        assert_eq!(p, Pace::default());
+        // Going quiet again (the map settled) starts over.
+        p.tick(dt, true);
+        assert!(!p.tick(dt, false));
+        assert_eq!(p, Pace::default());
+    }
+
+    /// The shader's `pcg4d` and the texel's draw, in Rust.
+    fn decay_draw(x: u32, y: u32, pass: u32) -> [f32; 4] {
+        let mut v = [x, y, pass, 0x9e37_79b9u32];
+        for c in &mut v {
+            *c = c.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        }
+        let step = |v: &mut [u32; 4]| {
+            v[0] = v[0].wrapping_add(v[1].wrapping_mul(v[3]));
+            v[1] = v[1].wrapping_add(v[2].wrapping_mul(v[0]));
+            v[2] = v[2].wrapping_add(v[0].wrapping_mul(v[1]));
+            v[3] = v[3].wrapping_add(v[1].wrapping_mul(v[2]));
+        };
+        step(&mut v);
+        for c in &mut v {
+            *c ^= *c >> 16;
+        }
+        step(&mut v);
+        v.map(|c| (c >> 8) as f32 / 16_777_216.0)
+    }
+
+    #[test]
+    fn the_decay_draws_leave_no_stripes_over_many_passes() {
+        // A texel that loses a step with chance p each pass, for ten times
+        // the 251 passes the old seed repeated after: every texel's total is
+        // near the binomial one, and neither the rows nor the columns fade
+        // at rates of their own (the old hash gave a row each its own rate).
+        let (n, passes) = (64usize, 2510u32);
+        let p = 0.047f32;
+        let mut lost = vec![0u32; n * n];
+        for pass in 0..passes {
+            for y in 0..n {
+                for x in 0..n {
+                    if (p + decay_draw(x as u32, y as u32, pass)[0]).floor() >= 1.0 {
+                        lost[y * n + x] += 1;
+                    }
+                }
+            }
+        }
+        let mean = passes as f32 * p;
+        let sd = (passes as f32 * p * (1.0 - p)).sqrt();
+        let all = lost.iter().sum::<u32>() as f32 / (n * n) as f32;
+        assert!((all - mean).abs() < 0.5, "{all} vs {mean}");
+        let row_means: Vec<f32> = (0..n)
+            .map(|y| lost[y * n..(y + 1) * n].iter().sum::<u32>() as f32 / n as f32)
+            .collect();
+        let col_means: Vec<f32> = (0..n)
+            .map(|x| (0..n).map(|y| lost[y * n + x]).sum::<u32>() as f32 / n as f32)
+            .collect();
+        let spread = |m: &[f32]| {
+            let a = m.iter().sum::<f32>() / m.len() as f32;
+            (m.iter().map(|v| (v - a) * (v - a)).sum::<f32>() / m.len() as f32).sqrt()
+        };
+        // The mean of 64 texels varies by sd / 8; allow half as much again.
+        let allowed = sd / (n as f32).sqrt() * 1.5;
+        assert!(
+            spread(&row_means) < allowed,
+            "{} {allowed}",
+            spread(&row_means)
+        );
+        assert!(
+            spread(&col_means) < allowed,
+            "{} {allowed}",
+            spread(&col_means)
+        );
+        // And a single texel is not far off either.
+        assert!(lost.iter().all(|&l| (l as f32 - mean).abs() < 6.0 * sd));
+    }
+
+    /// The shader's clip, in Rust: where the fragment `d` tiles from a stamp
+    /// quad's middle at `at` lies in a window at `origin`, tiles from its
+    /// corner.
+    fn window_rel(at: [f32; 2], origin: [f32; 2], d: [f32; 2]) -> [f32; 2] {
+        let w = WINDOW as f32;
+        [0, 1].map(|k| ((at[k] - origin[k]) % w + w) % w + d[k])
+    }
+
+    #[test]
+    fn a_stamp_at_the_windows_edge_does_not_ghost_on_the_far_side() {
+        let w = WINDOW as f32;
+        let inside = |r: [f32; 2]| r.iter().all(|&v| (0.0..w).contains(&v));
+        // A big collapse at the far edge of a window whose corner is at 0:
+        // the quad reaches 4.4 tiles past it, and none of that may be drawn
+        // (it would land on tiles 0 to 4, the window's near edge).
+        let mut s = foot([127.5, 60.0]);
+        s.kind = StampKind::Churn;
+        s.size = 4.0;
+        let quads = instances(&s, 0.1);
+        assert_eq!(quads.len(), 2);
+        let mut kept_far = 0;
+        let mut kept_near = 0;
+        for q in &quads {
+            let grid = |i: i32| i as f32 / 8.0;
+            for (cx, cz) in (-8..=8).flat_map(|i| (-8..=8).map(move |j| (grid(i), grid(j)))) {
+                let d = [
+                    q.along[0] * cx + q.across[0] * cz,
+                    q.along[1] * cx + q.across[1] * cz,
+                ];
+                let r = window_rel(q.at, [0.0, 0.0], d);
+                // A corner is drawn if it is on the texture and in the window.
+                let on_texture = inside([q.at[0] + d[0], q.at[1] + d[1]]);
+                if on_texture && inside(r) {
+                    if q.at[0] < w * 0.5 {
+                        kept_near += 1;
+                    } else {
+                        kept_far += 1;
+                    }
+                }
+            }
+        }
+        // The corners reaching past the edge are out, whichever copy draws them.
+        assert_eq!(kept_near, 0, "ghost on the near edge");
+        assert!(kept_far > 0 && kept_far < 17 * 17);
+        // A stamp mid-window is whole; one across the seam of a window that
+        // is not at 0 is whole too (the seam is not the window's edge).
+        assert!(inside(window_rel([60.0, 60.0], [0.0, 0.0], [2.0, -2.0])));
+        let origin = [-40.0, 0.0];
+        let at = [(90.0f32).rem_euclid(w), 60.0];
+        assert!(inside(window_rel(at, origin, [1.0, 1.0])));
+        assert!(!inside(window_rel(
+            [87.9 + w, 60.0],
+            [-40.0, 0.0],
+            [3.0, 0.0]
+        )));
+    }
+
+    #[test]
+    fn the_shader_clips_to_the_window_and_hashes_on_integers() {
+        let src = include_str!("shaders/trample.wgsl");
+        assert!(src.contains("discard;"));
+        assert!(src.contains("marks.origin"));
+        assert!(src.contains("pcg4d"));
+        assert!(src.contains("pass_no: u32"));
+        // No sine hash in the decay.
+        let decay = &src[src.find("fn fs_decay").unwrap()..src.find("fn fs_clear").unwrap()];
+        assert!(!decay.contains("sin("));
+        // The Rust mirror above agrees with the constants.
+        for text in [
+            "1664525u",
+            "1013904223u",
+            ">> vec4<u32>(16u)",
+            "0x9e3779b9u",
+            "16777216.0",
+        ] {
+            assert!(src.contains(text), "{text}");
+        }
     }
 }
