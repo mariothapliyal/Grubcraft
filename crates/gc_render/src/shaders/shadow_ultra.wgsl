@@ -37,7 +37,7 @@ struct NearShadow {
     near: vec4<f32>,
     // x: 1 with the contact-hardening shadows (0 for the fixed edge: shed, or
     // Clarity), y: the sun's apparent radius as a tangent (`Look::sun_size`),
-    // z: one far texel in tiles, w: unused.
+    // z: one far texel in tiles, w: 1 to mark the near map's square.
     soft: vec4<f32>,
     // x: how strong the sun's light in the air is (0 for none), y: how far
     // along the view ray it is looked for, in tiles.
@@ -149,7 +149,8 @@ fn sunlight_taps(world: vec3<f32>, n: vec3<f32>, taps: u32) -> f32 {
         }
         lit = mix(lit_far, lit_near, near_w);
     }
-    return lit * clouds(world.xz);
+    // (A dev mark: the near map's square, darkened, with its blend band.)
+    return lit * clouds(world.xz) * (1.0 - 0.2 * ns.soft.w * near_w);
 }
 
 // ---- the sun's light in the air
@@ -159,7 +160,11 @@ const SHAFT_STEPS: u32 = 8u;
 // the air's own colour already holds (so open air is as it was and only air in
 // shadow takes less light).
 const SHAFT_ANISOTROPY: f32 = 0.5;
-const SHAFT_BASE: f32 = 0.8;
+const SHAFT_BASE: f32 = 0.6;
+// The most a column's strength is, and the least of its colour air in shadow
+// keeps (a share of what it was).
+const SHAFT_MOST: f32 = 0.7;
+const SHAFT_LEAST: f32 = 0.45;
 
 // Interleaved gradient noise (Jimenez): a fixed pattern over the pixels.
 fn gradient_noise(p: vec2<f32>) -> f32 {
@@ -218,7 +223,7 @@ fn shaft_light(world: vec3<f32>) -> vec3<f32> {
     let phase = air_phase(dot(ray, g.sun_dir.xyz));
     // How thick the air is over the stretch (the fog law, to its far end).
     let thick = air_amount(eye + ray * reach, reach);
-    let strength = ns.shaft.x * phase * thick;
+    let strength = min(ns.shaft.x * phase * thick, SHAFT_MOST);
     if strength < 0.004 || reach < 2.0 {
         return shaft_is;
     }
@@ -243,7 +248,7 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     if ns.shaft.x <= 0.0 || g.quality.x < 1.5 {
         return out;
     }
-    let lit = max(out + shaft_light(world), vec3<f32>(0.0));
+    let lit = max(out + shaft_light(world), out * SHAFT_LEAST);
     if g.fx.y > 0.0 {
         return min(lit, vec3<f32>(g.fx.y));
     }

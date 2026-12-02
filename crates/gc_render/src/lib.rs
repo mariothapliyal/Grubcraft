@@ -111,7 +111,7 @@ use shadows::{SHADOW_BIAS, SHADOW_FORMAT, SHADOW_SIZE};
 /// Ultra's sun in the air: how strong it is at 1 on a look's `shafts` (an
 /// artistic multiplier on the physical amount, which at these air densities
 /// is too faint to see), and how far along the view ray it is looked for.
-const SHAFT_SCATTER: f32 = 0.18;
+const SHAFT_SCATTER: f32 = 1.0;
 const SHAFT_REACH: f32 = 120.0;
 /// The near shadow map is not drawn with the sun lower than this (its
 /// height as a share of its length): the square's fit would be a long sliver.
@@ -429,7 +429,7 @@ struct NearShadow {
     /// w: how deep both maps reach, in tiles.
     near: [f32; 4],
     /// x: 1 for contact-hardening edges, 0 for the fixed one; y: the sun's
-    /// apparent radius ([`Look::sun_size`]); z: one far texel in tiles.
+    /// apparent radius ([`Look::sun_size`]); z: one far texel in tiles, w: 1 to mark the near square (a dev aid).
     soft: [f32; 4],
     /// x: how strong the sun's light in the air is (0 for none), y: how far
     /// along the view ray it is looked for, in tiles.
@@ -575,7 +575,7 @@ impl TerrainGpu {
         if self.heights.is_empty() || self.heights_side == 0 {
             return 0.0;
         }
-        let side = self.heights_side as i64;
+        let side = i64::from(self.heights_side);
         let at = |v: f32| ((v * self.samples_per_tile as f32).round() as i64).clamp(0, side - 1);
         let h = self.heights[(at(xz.y) * side + at(xz.x)) as usize];
         f32::from(h) * (self.max_height / 65535.0)
@@ -618,6 +618,8 @@ pub struct Renderer {
     /// The near map's fit this frame (none when it is not drawn), for the
     /// frame's timings and tests.
     near_drawn: bool,
+    /// `GC_SHADOW_NEAR_MARK`: draw the near map's square darker.
+    near_mark: bool,
     /// The sun's view of what holds still (the ground, and scenery that
     /// does not sway), kept between frames and copied into the shadow map
     /// before what moves is drawn over it, and what it was drawn for. Most
@@ -1463,7 +1465,8 @@ impl Renderer {
             + contact.bytes()
             + ground.bytes
             + scenery_detail.bytes
-            + 3 * size_of::<Globals>() as u64 + size_of::<NearShadow>() as u64
+            + 3 * size_of::<Globals>() as u64
+            + size_of::<NearShadow>() as u64
             + 2 * u64::from(shadow_side)
                 * u64::from(shadow_side)
                 * u64::from(SHADOW_FORMAT.block_copy_size(None).unwrap_or(4))
@@ -1499,6 +1502,7 @@ impl Renderer {
             near_uniform,
             near_chunks: ChunkList::default(),
             near_drawn: false,
+            near_mark: std::env::var_os("GC_SHADOW_NEAR_MARK").is_some_and(|v| v != "0"),
             shadow_still,
             shadow_still_view,
             still: settle::Settle::default(),
@@ -1855,7 +1859,10 @@ impl Renderer {
     /// Make the map's world bind groups again, for ground arrays that changed.
     fn rebind_world(&mut self) {
         let Some(t) = &self.terrain else { return };
-        let near_map = self.near_shadow.as_ref().map_or(&self.no_shadow_map, |n| &n.view);
+        let near_map = self
+            .near_shadow
+            .as_ref()
+            .map_or(&self.no_shadow_map, |n| &n.view);
         let bind_group = self.world_bind_group(&t.views, &self.globals, &self.shadow_map, near_map);
         let shadow_bind_group = self.world_bind_group(
             &t.views,
@@ -2031,7 +2038,12 @@ impl Renderer {
     /// in tiles, for a camera looking along its view at what is `air.zoom`
     /// tiles away (see [`shadows::near_centre`]), standing the square on the
     /// ground there.
-    fn near_view(&self, frame: &FrameParams, terrain: &TerrainGpu, sun: Vec3) -> Option<(Mat4, f32)> {
+    fn near_view(
+        &self,
+        frame: &FrameParams,
+        terrain: &TerrainGpu,
+        sun: Vec3,
+    ) -> Option<(Mat4, f32)> {
         let inv = frame.view_proj.inverse();
         let forward = inv.project_point3(Vec3::new(0.0, 0.0, 1.0))
             - inv.project_point3(Vec3::new(0.0, 0.0, 0.0));
@@ -2428,7 +2440,10 @@ impl Renderer {
             &self.no_shadow_map,
             &self.no_shadow_map,
         );
-        let near_map = self.near_shadow.as_ref().map_or(&self.no_shadow_map, |n| &n.view);
+        let near_map = self
+            .near_shadow
+            .as_ref()
+            .map_or(&self.no_shadow_map, |n| &n.view);
         let bind_group = self.world_bind_group(&views, &self.globals, &self.shadow_map, near_map);
 
         let chunks_per_side = tiles.div_ceil(CHUNK_TILES);
@@ -3029,29 +3044,25 @@ impl Renderer {
             && !night
             && self.near_shadow.is_some()
             && self.air.zoom <= shadows::NEAR_REACH)
-            .then(|| self.near_view(&frame, terrain, sun))
+            .then(|| self.near_view(frame, terrain, sun))
             .flatten();
         self.near_drawn = near_fit.is_some();
         let near_uniform = NearShadow {
-            view_proj: near_fit
-                .map_or(Mat4::IDENTITY, |n| n.0)
-                .to_cols_array_2d(),
+            view_proj: near_fit.map_or(Mat4::IDENTITY, |n| n.0).to_cols_array_2d(),
             near: [
                 near_fit.map_or(0.0, |n| n.1 * 1.5),
                 f32::from(u8::from(near_fit.is_some())),
                 near_fit.map_or(0.0, |n| n.1),
-                shadows::depth_range(
-                    sun,
-                    terrain.tiles as f32,
-                    terrain.max_height + RELIEF_MAX,
-                ),
+                shadows::depth_range(sun, terrain.tiles as f32, terrain.max_height + RELIEF_MAX),
             ],
             soft: [
                 // (Clarity keeps the old fixed softness.)
                 f32::from(u8::from(looks.contact_hardening)),
                 look.sun_size.clamp(0.0, 0.5),
                 texel,
-                0.0,
+                // A dev mark (`GC_SHADOW_NEAR_MARK=1`): the near map's square
+                // drawn 20% darker, to see its edge and blend band.
+                f32::from(u8::from(self.near_mark)),
             ],
             shaft: [
                 if looks.shafts && !night {

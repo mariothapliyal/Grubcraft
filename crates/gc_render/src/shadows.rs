@@ -170,7 +170,14 @@ pub fn near_view_proj(
     let left = snap(c.x - side * 0.5);
     let bottom = snap(c.y - side * 0.5);
     let (near, far) = depth_span(&view, map_size, max_height);
-    let proj = orthographic(left, left + side, bottom, bottom + side, near - 1.0, far + 1.0);
+    let proj = orthographic(
+        left,
+        left + side,
+        bottom,
+        bottom + side,
+        near - 1.0,
+        far + 1.0,
+    );
     (proj * view, texel)
 }
 
@@ -351,7 +358,10 @@ mod tests {
         // A ride: ahead of the eye along the ground, by a third of the side.
         let level = Vec3::new(1.0, -0.05, 0.0);
         let c = near_centre(Vec3::new(10.0, 2.0, 20.0), level, 3.0, 24.0);
-        assert!((c - glam::Vec2::new(10.0 + 7.2, 20.0)).length() < 1e-3, "{c}");
+        assert!(
+            (c - glam::Vec2::new(10.0 + 7.2, 20.0)).length() < 1e-3,
+            "{c}"
+        );
         // Straight down: no direction on the ground, so under the eye.
         let c = near_centre(Vec3::new(10.0, 2.0, 20.0), -Vec3::Y, 3.0, 24.0);
         assert!((c - glam::Vec2::new(10.0, 20.0)).length() < 1e-3, "{c}");
@@ -374,7 +384,13 @@ mod tests {
         assert!(far.x.abs().max(far.y.abs()) > 1.0, "{far}");
         // The same depth range as the far map's (the sun's orientation is
         // the same), so a depth means the same height above in both.
-        let (f, _) = sun_view_proj(camera(Vec3::new(200.0, 0.0, 200.0)), sun, 512.0, 40.0, SHADOW_RANGE);
+        let (f, _) = sun_view_proj(
+            camera(Vec3::new(200.0, 0.0, 200.0)),
+            sun,
+            512.0,
+            40.0,
+            SHADOW_RANGE,
+        );
         let p = Vec3::new(210.0, 5.0, 190.0);
         assert!((m.project_point3(p).z - f.project_point3(p).z).abs() < 1e-5);
         let range = depth_range(sun, 512.0, 40.0);
@@ -424,7 +440,10 @@ mod tests {
         // In between it grows with the distance, linearly.
         let a = penumbra_texels(0.012, 6.0, texel);
         let b = penumbra_texels(0.012, 9.0, texel);
-        assert!(a > PENUMBRA_MIN && b < PENUMBRA_MAX && (b / a - 1.5).abs() < 1e-4, "{a} {b}");
+        assert!(
+            a > PENUMBRA_MIN && b < PENUMBRA_MAX && (b / a - 1.5).abs() < 1e-4,
+            "{a} {b}"
+        );
         // The far map's texels are ten times the size: the same shadow is
         // a tenth as many of them, so mostly the floor.
         assert_eq!(penumbra_texels(0.012, 6.0, texel * 10.0), PENUMBRA_MIN);
