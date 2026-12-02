@@ -82,7 +82,9 @@ impl Air {
 }
 
 /// The Ultra extras the governor sheds, one more with each step of
-/// [`Quality::shed`], the heaviest first: the bark kits' reach, the ground's
+/// [`Quality::shed`], the heaviest first: the sun's light in the air (the
+/// marched shafts), the near shadow map, the hardening of shadow edges, the
+/// bark kits' reach, the ground's
 /// relief, the smoke's flow and self-shadow (a second and a third tap on the
 /// most overdrawn thing in the game), the extra sixteen of Ultra's forty
 /// lights, the leaves' flutter in the wind, the ground's marks (stamps, decay
@@ -90,6 +92,9 @@ impl Air {
 /// sky's extras (lens ghosts, the ground's bounce light, the deepest rain).
 /// Past the last the game lowers the tier itself.
 pub const SHED_ORDER: [&str; SHED_STEPS as usize] = [
+    "sun shafts",
+    "near shadow",
+    "soft shadows",
     "bark reach",
     "ground relief",
     "smoke flow",
@@ -102,17 +107,29 @@ pub const SHED_ORDER: [&str; SHED_STEPS as usize] = [
 ];
 
 /// How many extras there are to shed.
-pub const SHED_STEPS: u8 = 9;
+pub const SHED_STEPS: u8 = 12;
+
+/// The steps at which Ultra's shadows go (counting from one, as
+/// [`SHED_ORDER`] does): the sun's light in the air first, then the near
+/// shadow map, then the hardening of shadow edges (they fall back to the
+/// fixed soft edge High has).
+pub const SHED_SHAFTS_AT: u8 = 1;
+pub const SHED_NEAR_AT: u8 = 2;
+pub const SHED_PCSS_AT: u8 = 3;
+
+/// The extras before the shaders' own ladder: the shaders count the
+/// steps from "bark reach" (`shed_lane`), as they did before the shadows.
+pub(crate) const SHED_LEAD: u8 = 3;
 
 /// The step at which the extra lights go (counting from one, as
 /// [`SHED_ORDER`] does): the frame's list is back to [`crate::BASE_LIGHTS`].
-pub const SHED_LIGHTS_AT: u8 = 4;
+pub const SHED_LIGHTS_AT: u8 = 7;
 
 /// The step at which the leaves stop fluttering (the vertex shader's high
 /// frequency sway) and the one at which the ground's marks stop being
 /// stamped, decayed and drawn.
-pub const SHED_FLUTTER_AT: u8 = 5;
-pub const SHED_MARKS_AT: u8 = 6;
+pub const SHED_FLUTTER_AT: u8 = 8;
+pub const SHED_MARKS_AT: u8 = 9;
 
 impl Quality {
     /// The four lanes of `Globals.quality`: x the tier, y 1 under Clarity,
@@ -140,10 +157,13 @@ impl Quality {
     }
 
     /// How many extras are shed, as the shaders read it (0 below Ultra,
-    /// where nothing is shed).
+    /// where nothing is shed). It counts from the bark's reach: the shadows'
+    /// three steps ahead of it are read from the Ultra shadows' own uniform
+    /// (`NearShadow`), so the Standard and High texts, whose thresholds are
+    /// these, are what they were.
     pub(crate) fn shed_lane(self) -> f32 {
         if self.tier == Tier::Ultra {
-            f32::from(self.shed.min(SHED_STEPS))
+            f32::from(self.shed.min(SHED_STEPS).saturating_sub(SHED_LEAD))
         } else {
             0.0
         }
@@ -178,8 +198,13 @@ mod tests {
             clarity: false,
             shed,
         };
-        assert_eq!(q(Tier::Ultra, 3).shed_lane(), 3.0);
-        assert_eq!(q(Tier::Ultra, 200).shed_lane(), f32::from(SHED_STEPS));
+        // The shaders count from the bark's reach, after the shadows' three.
+        assert_eq!(q(Tier::Ultra, 3).shed_lane(), 0.0);
+        assert_eq!(q(Tier::Ultra, 6).shed_lane(), 3.0);
+        assert_eq!(
+            q(Tier::Ultra, 200).shed_lane(),
+            f32::from(SHED_STEPS - SHED_LEAD)
+        );
         assert_eq!(q(Tier::High, 3).shed_lane(), 0.0);
         assert_eq!(SHED_ORDER.len(), usize::from(SHED_STEPS));
     }
@@ -207,12 +232,14 @@ mod tests {
         // Each shader tests `g.fx.x` (the shed count) against half a step
         // below the step it goes at; a look inserted into `SHED_ORDER` moves
         // the ones after it, and this finds a threshold left behind.
+        // (The shaders count from the bark's reach: `shed_lane`.)
         let step = |name: &str| {
             SHED_ORDER
                 .iter()
                 .position(|n| *n == name)
                 .unwrap_or_else(|| panic!("{name} is not on the ladder")) as f32
                 + 1.0
+                - f32::from(SHED_LEAD)
         };
         let world = include_str!("shaders/world.wgsl");
         let scenery = include_str!("shaders/scenery.wgsl");
@@ -232,8 +259,15 @@ mod tests {
             let want = pat.replace("{}", &format!("{:.1}", step(name) - 0.5));
             assert!(src.contains(&want), "{name}: expected `{want}`");
         }
-        assert_eq!(step("leaf flutter"), f32::from(SHED_FLUTTER_AT));
-        assert_eq!(step("ground marks"), f32::from(SHED_MARKS_AT));
-        assert_eq!(step("extra lights"), f32::from(SHED_LIGHTS_AT));
+        let lead = f32::from(SHED_LEAD);
+        assert_eq!(step("leaf flutter") + lead, f32::from(SHED_FLUTTER_AT));
+        assert_eq!(step("ground marks") + lead, f32::from(SHED_MARKS_AT));
+        assert_eq!(step("extra lights") + lead, f32::from(SHED_LIGHTS_AT));
+        // The three shadow looks go first, in the plan's order.
+        assert_eq!(SHED_ORDER[usize::from(SHED_SHAFTS_AT) - 1], "sun shafts");
+        assert_eq!(SHED_ORDER[usize::from(SHED_NEAR_AT) - 1], "near shadow");
+        assert_eq!(SHED_ORDER[usize::from(SHED_PCSS_AT) - 1], "soft shadows");
+        assert_eq!(usize::from(SHED_LEAD), 3);
+        assert_eq!(SHED_ORDER[usize::from(SHED_LEAD)], "bark reach");
     }
 }

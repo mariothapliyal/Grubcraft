@@ -32,6 +32,7 @@ mod rock;
 mod scenery;
 mod scenery_ultra;
 mod settle;
+mod shadow_ultra;
 mod shadows;
 mod soldiers;
 mod soldiers_ultra;
@@ -90,7 +91,8 @@ pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
 pub use quality::{
-    Air, Quality, SHED_FLUTTER_AT, SHED_LIGHTS_AT, SHED_MARKS_AT, SHED_ORDER, SHED_STEPS, Tier,
+    Air, Quality, SHED_FLUTTER_AT, SHED_LIGHTS_AT, SHED_MARKS_AT, SHED_NEAR_AT, SHED_ORDER,
+    SHED_PCSS_AT, SHED_SHAFTS_AT, SHED_STEPS, Tier,
 };
 pub use timing::GpuTimes;
 pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
@@ -105,6 +107,15 @@ pub use soldiers::{
 };
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 use shadows::{SHADOW_BIAS, SHADOW_FORMAT, SHADOW_SIZE};
+
+/// Ultra's sun in the air: how strong it is at 1 on a look's `shafts` (an
+/// artistic multiplier on the physical amount, which at these air densities
+/// is too faint to see), and how far along the view ray it is looked for.
+const SHAFT_SCATTER: f32 = 0.18;
+const SHAFT_REACH: f32 = 120.0;
+/// The near shadow map is not drawn with the sun lower than this (its
+/// height as a share of its length): the square's fit would be a long sliver.
+const NEAR_SUN_LOW: f32 = 0.03;
 /// The colour a frame with nothing drawn shows, in sRGB.
 const SKY: [f32; 3] = [0.62, 0.66, 0.70];
 
@@ -274,6 +285,13 @@ pub struct RendererOptions {
     /// draws them with the Standard 256 px detail as High does. It does
     /// nothing below Ultra.
     pub ultra_detail: bool,
+    /// Ultra's shadows and light in the air (a second, near shadow map over
+    /// the square the camera looks at, shadow edges that harden toward the
+    /// foot of what casts them, and the sun's light marched through the
+    /// air; docs/31-surface-detail.md, "Graphics stage 6"). A dev switch for
+    /// A/B screenshots: off, Ultra draws High's shadows. It does nothing
+    /// below Ultra.
+    pub ultra_shadows: bool,
     /// High and Ultra's hue-keeping film curve and grade table, in place of
     /// the plain curve (docs/30-cinematic-lighting.md, "Air, light and
     /// colour"). A dev switch for A/B screenshots, and the tuning panel's
@@ -301,6 +319,7 @@ impl Default for RendererOptions {
             ultra_relief: true,
             haze: true,
             ultra_detail: true,
+            ultra_shadows: true,
             filmic: true,
             first_tier: Tier::Standard,
         }
@@ -398,6 +417,25 @@ impl Cull {
     }
 }
 
+/// What Ultra's shadows read besides `Globals` (`NearShadow` in
+/// `shaders/shadow_ultra.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+struct NearShadow {
+    /// World to the near shadow map.
+    view_proj: [[f32; 4]; 4],
+    /// x: how far to push a lookup out along the surface normal (tiles), y:
+    /// 1 when the near map is drawn this frame, z: one near texel in tiles,
+    /// w: how deep both maps reach, in tiles.
+    near: [f32; 4],
+    /// x: 1 for contact-hardening edges, 0 for the fixed one; y: the sun's
+    /// apparent radius ([`Look::sun_size`]); z: one far texel in tiles.
+    soft: [f32; 4],
+    /// x: how strong the sun's light in the air is (0 for none), y: how far
+    /// along the view ray it is looked for, in tiles.
+    shaft: [f32; 4],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
@@ -484,6 +522,11 @@ struct TerrainGpu {
     views: WorldViews,
     /// The same with the sun's view, for drawing the shadow map.
     shadow_bind_group: wgpu::BindGroup,
+    /// The same with the near map's sun, for drawing it.
+    near_bind_group: wgpu::BindGroup,
+    /// The heightmap's samples, to stand the near map's square on the ground.
+    heights: Vec<u16>,
+    heights_side: u32,
     tiles: u32,
     chunks_per_side: u32,
     max_height: f32,
@@ -526,6 +569,19 @@ struct TerrainGpu {
     ecology_map: wgpu::Texture,
 }
 
+impl TerrainGpu {
+    /// The ground's height at `xz` tiles, from the nearest height sample.
+    fn ground_height(&self, xz: glam::Vec2) -> f32 {
+        if self.heights.is_empty() || self.heights_side == 0 {
+            return 0.0;
+        }
+        let side = self.heights_side as i64;
+        let at = |v: f32| ((v * self.samples_per_tile as f32).round() as i64).clamp(0, side - 1);
+        let h = self.heights[(at(xz.y) * side + at(xz.x)) as usize];
+        f32::from(h) * (self.max_height / 65535.0)
+    }
+}
+
 pub struct Renderer {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -551,6 +607,17 @@ pub struct Renderer {
     sky_pipeline: wgpu::RenderPipeline,
     shadow_map: wgpu::TextureView,
     shadow_texture: wgpu::Texture,
+    /// Ultra's near shadow map, made with the Ultra ground, and the buffers
+    /// it is drawn and read with: `Globals` as the near map's sun sees the
+    /// map, and what the Ultra shadows read (`NearShadow`).
+    near_shadow: Option<NearMap>,
+    near_globals: wgpu::Buffer,
+    near_uniform: wgpu::Buffer,
+    /// The chunks the near map's sun sees, drawn into it each frame.
+    near_chunks: ChunkList,
+    /// The near map's fit this frame (none when it is not drawn), for the
+    /// frame's timings and tests.
+    near_drawn: bool,
     /// The sun's view of what holds still (the ground, and scenery that
     /// does not sway), kept between frames and copied into the shadow map
     /// before what moves is drawn over it, and what it was drawn for. Most
@@ -897,6 +964,13 @@ impl Renderer {
         };
         let globals = uniform("globals");
         let shadow_globals = uniform("sun globals");
+        let near_globals = uniform("near sun globals");
+        let near_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("near shadow"),
+            size: size_of::<NearShadow>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         // The skinning pass stands soldiers on the terrain too.
         let world_stages = wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE;
@@ -1148,6 +1222,30 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // Ultra's near shadow map and what its shadows read besides
+                // `Globals` (shadow_ultra.wgsl). Only the Ultra shader text
+                // declares them (the others leave them be); the vertex stage
+                // may reach them through `sunlight_taps`, like the far map.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 25,
+                    visibility: lit_stages,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 26,
+                    visibility: lit_stages,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(size_of::<NearShadow>() as u64),
+                    },
+                    count: None,
+                },
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1365,7 +1463,7 @@ impl Renderer {
             + contact.bytes()
             + ground.bytes
             + scenery_detail.bytes
-            + 2 * size_of::<Globals>() as u64
+            + 3 * size_of::<Globals>() as u64 + size_of::<NearShadow>() as u64
             + 2 * u64::from(shadow_side)
                 * u64::from(shadow_side)
                 * u64::from(SHADOW_FORMAT.block_copy_size(None).unwrap_or(4))
@@ -1396,6 +1494,11 @@ impl Renderer {
             sky_pipeline,
             shadow_map,
             shadow_texture,
+            near_shadow: None,
+            near_globals,
+            near_uniform,
+            near_chunks: ChunkList::default(),
+            near_drawn: false,
             shadow_still,
             shadow_still_view,
             still: settle::Settle::default(),
@@ -1529,6 +1632,7 @@ impl Renderer {
         if (quality.tier == Tier::Ultra) != self.ultra.is_some() {
             self.refresh_ultra();
         }
+        self.refresh_near();
         self.refresh_trample();
         self.refresh_other();
         // The Ultra soldier detail is made when the tier first is Ultra and
@@ -1666,6 +1770,46 @@ impl Renderer {
         if self.quality.tier == Tier::Ultra {
             self.refresh_ultra();
         }
+        self.refresh_near();
+    }
+
+    /// Make or drop Ultra's near shadow map (the far map's size, 8 MB) to
+    /// match the Ultra ground, whose shader text reads it, and bind it.
+    fn refresh_near(&mut self) {
+        let want = self.ultra.is_some() && self.options.shadows && self.options.ultra_shadows;
+        if want == self.near_shadow.is_some() {
+            return;
+        }
+        if want {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("near sun shadow map"),
+                size: wgpu::Extent3d {
+                    width: SHADOW_SIZE,
+                    height: SHADOW_SIZE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: SHADOW_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let bytes = u64::from(SHADOW_SIZE)
+                * u64::from(SHADOW_SIZE)
+                * u64::from(SHADOW_FORMAT.block_copy_size(None).unwrap_or(2));
+            self.near_shadow = Some(NearMap {
+                _texture: texture,
+                view,
+                bytes,
+            });
+        } else {
+            self.near_shadow = None;
+            self.near_drawn = false;
+        }
+        self.rebind_world();
     }
 
     /// Make or drop the Ultra ground to match the tier, and bind the arrays
@@ -1713,10 +1857,22 @@ impl Renderer {
     /// Make the map's world bind groups again, for ground arrays that changed.
     fn rebind_world(&mut self) {
         let Some(t) = &self.terrain else { return };
-        let bind_group = self.world_bind_group(&t.views, &self.globals, &self.shadow_map);
-        let shadow_bind_group =
-            self.world_bind_group(&t.views, &self.shadow_globals, &self.no_shadow_map);
+        let near_map = self.near_shadow.as_ref().map_or(&self.no_shadow_map, |n| &n.view);
+        let bind_group = self.world_bind_group(&t.views, &self.globals, &self.shadow_map, near_map);
+        let shadow_bind_group = self.world_bind_group(
+            &t.views,
+            &self.shadow_globals,
+            &self.no_shadow_map,
+            &self.no_shadow_map,
+        );
+        let near_bind_group = self.world_bind_group(
+            &t.views,
+            &self.near_globals,
+            &self.no_shadow_map,
+            &self.no_shadow_map,
+        );
         if let Some(t) = &mut self.terrain {
+            t.near_bind_group = near_bind_group;
             t.bind_group = bind_group;
             t.shadow_bind_group = shadow_bind_group;
         }
@@ -1873,6 +2029,30 @@ impl Renderer {
         })
     }
 
+    /// Ultra's near shadow map: its view and projection and its texel's size
+    /// in tiles, for a camera looking along its view at what is `air.zoom`
+    /// tiles away (see [`shadows::near_centre`]), standing the square on the
+    /// ground there.
+    fn near_view(&self, frame: &FrameParams, terrain: &TerrainGpu, sun: Vec3) -> Option<(Mat4, f32)> {
+        let inv = frame.view_proj.inverse();
+        let forward = inv.project_point3(Vec3::new(0.0, 0.0, 1.0))
+            - inv.project_point3(Vec3::new(0.0, 0.0, 0.0));
+        if !forward.is_finite() {
+            return None;
+        }
+        let side = shadows::near_side(self.air.zoom);
+        let centre = shadows::near_centre(frame.camera_pos, forward, self.air.zoom, side);
+        let ground = terrain.ground_height(centre);
+        Some(shadows::near_view_proj(
+            centre,
+            ground,
+            side,
+            sun,
+            terrain.tiles as f32,
+            terrain.max_height + RELIEF_MAX,
+        ))
+    }
+
     /// Reach the sun's shadow map out to `tiles` from the camera, or back to
     /// the default (the bird's-eye camera's widest view) with `None`. A
     /// low camera that sees a long strip of ground asks for less, so the
@@ -1886,6 +2066,7 @@ impl Renderer {
     /// allocation wrapper), so a figure to read, not to enforce.
     pub fn gpu_bytes(&self) -> u64 {
         self.static_gpu_bytes
+            + self.near_shadow.as_ref().map_or(0, |n| n.bytes)
             + self.particles.rich_bytes()
             + self.terrain_gpu_bytes
             + self.world_targets.bytes
@@ -2237,17 +2418,28 @@ impl Renderer {
             contact: self.contact.view.clone(),
             trample: self.trample_view(),
         };
-        let shadow_bind_group =
-            self.world_bind_group(&views, &self.shadow_globals, &self.no_shadow_map);
-        let bind_group = self.world_bind_group(&views, &self.globals, &self.shadow_map);
+        let shadow_bind_group = self.world_bind_group(
+            &views,
+            &self.shadow_globals,
+            &self.no_shadow_map,
+            &self.no_shadow_map,
+        );
+        let near_bind_group = self.world_bind_group(
+            &views,
+            &self.near_globals,
+            &self.no_shadow_map,
+            &self.no_shadow_map,
+        );
+        let near_map = self.near_shadow.as_ref().map_or(&self.no_shadow_map, |n| &n.view);
+        let bind_group = self.world_bind_group(&views, &self.globals, &self.shadow_map, near_map);
 
         let chunks_per_side = tiles.div_ceil(CHUNK_TILES);
         let chunk_count = chunks_per_side * chunks_per_side;
         self.static_gpu_bytes -= self.chunk_instances.size();
-        // The camera's visible chunks, then the sun's.
+        // The camera's visible chunks, then the sun's, then the near map's.
         self.chunk_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("chunk instances"),
-            size: u64::from(chunk_count) * 2 * CHUNK_INSTANCE_BYTES,
+            size: u64::from(chunk_count) * 3 * CHUNK_INSTANCE_BYTES,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -2255,6 +2447,7 @@ impl Renderer {
         self.chunk_instance_capacity = chunk_count;
         self.visible_chunks = ChunkList::with_capacity(chunk_count as usize);
         self.sun_chunks = ChunkList::with_capacity(chunk_count as usize);
+        self.near_chunks = ChunkList::with_capacity(chunk_count as usize);
         self.chunk_levels = vec![0; chunk_count as usize];
         self.terrain_gpu_bytes = t.heights.len() as u64 * (2 + 4)
             + u64::from(tint_side * tint_side) * 4
@@ -2265,6 +2458,9 @@ impl Renderer {
         self.terrain = Some(TerrainGpu {
             bind_group,
             shadow_bind_group,
+            near_bind_group,
+            heights: t.heights.to_vec(),
+            heights_side: t.size,
             views,
             tiles,
             chunks_per_side,
@@ -2405,6 +2601,7 @@ impl Renderer {
         v: &WorldViews,
         globals: &wgpu::Buffer,
         shadow_map: &wgpu::TextureView,
+        near_map: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         let (ground_color, ground_normal, ground_sampler) = match &self.ultra {
             Some(u) => (&u.color, &u.normal, &u.sampler),
@@ -2513,6 +2710,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 24,
                     resource: wgpu::BindingResource::TextureView(&v.trample),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 25,
+                    resource: wgpu::BindingResource::TextureView(near_map),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 26,
+                    resource: self.near_uniform.as_entire_binding(),
                 },
             ],
         })
@@ -2815,6 +3020,57 @@ impl Renderer {
         let (sun_view_proj, texel) = self
             .sun_view(self.seen(frame.view_proj), terrain)
             .unwrap_or((Mat4::IDENTITY, 0.0));
+        // Ultra's shadows: which of the three looks are on (the governor
+        // sheds shafts, then the near map, then the hardening edges), and the
+        // near map's fit.
+        let ultra_shadows = self.quality.tier == Tier::Ultra
+            && self.ultra.is_some()
+            && self.options.ultra_shadows
+            && shadows;
+        let shed = self.quality.shed;
+        let night = sun.y < NEAR_SUN_LOW;
+        let near_fit = (ultra_shadows
+            && !night
+            && shed < SHED_NEAR_AT
+            && self.near_shadow.is_some()
+            && self.air.zoom <= shadows::NEAR_REACH)
+            .then(|| self.near_view(&frame, terrain, sun))
+            .flatten();
+        self.near_drawn = near_fit.is_some();
+        let near_uniform = NearShadow {
+            view_proj: near_fit
+                .map_or(Mat4::IDENTITY, |n| n.0)
+                .to_cols_array_2d(),
+            near: [
+                near_fit.map_or(0.0, |n| n.1 * 1.5),
+                f32::from(u8::from(near_fit.is_some())),
+                near_fit.map_or(0.0, |n| n.1),
+                shadows::depth_range(
+                    sun,
+                    terrain.tiles as f32,
+                    terrain.max_height + RELIEF_MAX,
+                ),
+            ],
+            soft: [
+                // Clarity keeps the old fixed softness.
+                f32::from(u8::from(
+                    ultra_shadows && shed < SHED_PCSS_AT && !self.quality.clarity,
+                )),
+                look.sun_size.clamp(0.0, 0.5),
+                texel,
+                0.0,
+            ],
+            shaft: [
+                if ultra_shadows && shed < SHED_SHAFTS_AT && !self.quality.clarity && !night {
+                    SHAFT_SCATTER * look.shafts.clamp(0.0, 2.0)
+                } else {
+                    0.0
+                },
+                SHAFT_REACH,
+                0.0,
+                0.0,
+            ],
+        };
         let (lights_base, lights_extra) =
             lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]);
         self.trample_gate = self.quality.trample_gate();
@@ -2934,11 +3190,21 @@ impl Renderer {
                 ]
             },
         };
+        // Ultra's marched shafts (in the world pass) take the place of the
+        // ride's screen-space ones (the composite's).
+        let cinema = Cinema {
+            shafts: if near_uniform.shaft[0] > 0.0 {
+                0.0
+            } else {
+                self.cinema.shafts
+            },
+            ..self.cinema
+        };
         self.post.write_grade(
             &self.queue,
             &look,
             frame.time_seconds,
-            &self.cinema,
+            &cinema,
             self.world_scale,
             &self.quality,
             self.options.filmic && self.filmic_tuned,
@@ -2973,6 +3239,13 @@ impl Renderer {
                 globals.view_proj = globals.sun_view_proj;
                 self.queue
                     .write_buffer(&self.shadow_globals, 0, bytemuck::bytes_of(&globals));
+                self.queue
+                    .write_buffer(&self.near_uniform, 0, bytemuck::bytes_of(&near_uniform));
+                if let Some((near_view_proj, _)) = near_fit {
+                    globals.view_proj = near_view_proj.to_cols_array_2d();
+                    self.queue
+                        .write_buffer(&self.near_globals, 0, bytemuck::bytes_of(&globals));
+                }
             }
         }
 
@@ -2981,6 +3254,7 @@ impl Renderer {
         // those the camera sees, then those the sun sees.
         let planes = frustum_planes(self.seen(frame.view_proj));
         let sun_planes = frustum_planes(sun_view_proj);
+        let near_planes = near_fit.map(|n| frustum_planes(n.0));
         let n = terrain.chunks_per_side;
         let size = CHUNK_TILES as f32;
         for cz in 0..n {
@@ -2993,13 +3267,17 @@ impl Renderer {
         // sun's the second.
         self.visible_chunks.clear();
         self.sun_chunks.clear();
+        self.near_chunks.clear();
         for cz in 0..n {
             for cx in 0..n {
                 let min = Vec3::new(cx as f32 * size, 0.0, cz as f32 * size);
                 let max = Vec3::new(min.x + size, terrain.max_height + RELIEF_MAX, min.z + size);
                 let camera_sees = aabb_visible(&planes, min, max);
                 let sun_sees = shadows && aabb_visible(&sun_planes, min, max);
-                if camera_sees || sun_sees {
+                let near_sees = near_planes
+                    .as_ref()
+                    .is_some_and(|planes| aabb_visible(planes, min, max));
+                if camera_sees || sun_sees || near_sees {
                     let level = self.chunk_levels[(cz * n + cx) as usize] as usize;
                     let instance = chunk_instance(&self.chunk_levels, n, [cx, cz]);
                     if camera_sees {
@@ -3008,12 +3286,20 @@ impl Renderer {
                     if sun_sees {
                         self.sun_chunks.levels[level].push(instance);
                     }
+                    if near_sees {
+                        self.near_chunks.levels[level].push(instance);
+                    }
                 }
             }
         }
         debug_assert!(self.visible_chunks.len() <= self.chunk_instance_capacity as usize);
         let sun_chunks_at = u64::from(self.chunk_instance_capacity) * CHUNK_INSTANCE_BYTES;
-        for (chunks, mut at) in [(&self.visible_chunks, 0), (&self.sun_chunks, sun_chunks_at)] {
+        let near_chunks_at = 2 * sun_chunks_at;
+        for (chunks, mut at) in [
+            (&self.visible_chunks, 0),
+            (&self.sun_chunks, sun_chunks_at),
+            (&self.near_chunks, near_chunks_at),
+        ] {
             for instances in &chunks.levels {
                 if !instances.is_empty() {
                     self.queue.write_buffer(
@@ -3028,6 +3314,7 @@ impl Renderer {
         if !self.options.draw_terrain {
             self.visible_chunks.clear();
             self.sun_chunks.clear();
+            self.near_chunks.clear();
         }
         let mut dropped = 0;
         let boxes = if self.options.draw_blocks {
@@ -3149,12 +3436,18 @@ impl Renderer {
         // One instanced draw per level of detail that has chunks; each
         // level's chunks sit together in the instance buffer, finest first.
         // The camera's ground is drawn as `ground_use` says.
-        let draw_terrain = |pass: &mut wgpu::RenderPass<'_>, shadow: bool| {
-            let (pipeline, chunks, at) = if shadow {
+        let draw_terrain = |pass: &mut wgpu::RenderPass<'_>, which: TerrainPass| {
+            let (pipeline, chunks, at) = if which == TerrainPass::Sun {
                 (
                     &self.terrain_shadow_pipeline,
                     &self.sun_chunks,
                     sun_chunks_at,
+                )
+            } else if which == TerrainPass::Near {
+                (
+                    &self.terrain_shadow_pipeline,
+                    &self.near_chunks,
+                    near_chunks_at,
                 )
             } else if let Some((pipeline, images)) = self.kept_ground.as_ref().and_then(|k| {
                 k.pass(
@@ -3223,7 +3516,7 @@ impl Renderer {
                 timer.as_mut().and_then(|t| t.render_pass("shadow")),
             );
             pass.set_bind_group(0, &terrain.shadow_bind_group, &[]);
-            draw_calls += draw_terrain(&mut pass, true);
+            draw_calls += draw_terrain(&mut pass, TerrainPass::Sun);
             if self.options.draw_blocks {
                 draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
             }
@@ -3243,7 +3536,7 @@ impl Renderer {
                     timer.as_mut().and_then(|t| t.render_pass("shadow still")),
                 );
                 pass.set_bind_group(0, &terrain.shadow_bind_group, &[]);
-                draw_calls += draw_terrain(&mut pass, true);
+                draw_calls += draw_terrain(&mut pass, TerrainPass::Sun);
                 if self.options.draw_blocks {
                     draw_calls += self.scenery.draw(&mut pass, Part::StillShadow, None).0;
                 }
@@ -3265,6 +3558,29 @@ impl Renderer {
             pass.set_bind_group(0, &terrain.shadow_bind_group, &[]);
             if self.options.draw_blocks {
                 draw_calls += self.scenery.draw(&mut pass, Part::MovingShadow, None).0;
+            }
+            draw_calls += self.soldiers.draw(&mut pass, true, None).0;
+            draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
+        }
+        if shadows
+            && !bare
+            && self.near_drawn
+            && let Some(near) = &self.near_shadow
+        {
+            // Ultra's near map: everything that casts, from the sun, over a
+            // small square, every frame (the far map's kept copy does not
+            // hold what moves, and its texels are too large for this square).
+            let mut pass = depth_pass(
+                &mut encoder,
+                "sun shadow near",
+                &near.view,
+                wgpu::LoadOp::Clear(1.0),
+                timer.as_mut().and_then(|t| t.render_pass("shadow near")),
+            );
+            pass.set_bind_group(0, &terrain.near_bind_group, &[]);
+            draw_calls += draw_terrain(&mut pass, TerrainPass::Near);
+            if self.options.draw_blocks {
+                draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
             }
             draw_calls += self.soldiers.draw(&mut pass, true, None).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
@@ -3348,7 +3664,7 @@ impl Renderer {
             soldiers_drawn = drawn;
             triangles = tris + scenery_tris;
             split(&mut pass, "world/soldiers");
-            draw_calls += draw_terrain(&mut pass, false);
+            draw_calls += draw_terrain(&mut pass, TerrainPass::Camera);
             split(&mut pass, "world/terrain");
             draw_calls += draw_boxes(&mut pass, other.map_or(&self.block_pipeline, |o| &o.block));
             draw_calls += self.soldiers.draw_contacts(&mut pass);
@@ -3976,6 +4292,23 @@ fn depth_pass<'a>(
         occlusion_query_set: None,
         multiview_mask: None,
     })
+}
+
+/// Ultra's near shadow map: a depth texture of the far map's size, made with
+/// the Ultra ground and dropped with it.
+struct NearMap {
+    /// Kept to be drawn into (`view`) and counted.
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    bytes: u64,
+}
+
+/// Which view the terrain is drawn from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TerrainPass {
+    Camera,
+    Sun,
+    Near,
 }
 
 /// The chunks one pass draws, grouped by level of detail so that each

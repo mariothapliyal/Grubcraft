@@ -87,6 +87,8 @@ impl LookPreset {
                 rim: 0.35,
                 foliage_glow: 0.3,
                 cloud_shadows: 0.2,
+                sun_size: 0.01,
+                shafts: 0.5,
                 ground_occlusion: 0.8,
                 contrast: 1.06,
                 saturation: 1.06,
@@ -109,6 +111,8 @@ impl LookPreset {
                 rim: 0.3,
                 foliage_glow: 0.1,
                 cloud_shadows: 0.5,
+                sun_size: 0.06,
+                shafts: 0.2,
                 exposure: 0.945,
                 contrast: 1.12,
                 saturation: 0.9,
@@ -132,6 +136,8 @@ impl LookPreset {
                 rim: 0.6,
                 foliage_glow: 0.15,
                 cloud_shadows: 0.8,
+                sun_size: 0.05,
+                shafts: 0.35,
                 contrast: 1.3,
                 saturation: 0.8,
                 vignette: 0.42,
@@ -154,6 +160,8 @@ impl LookPreset {
                 rim: 1.2,
                 foliage_glow: 0.7,
                 cloud_shadows: 0.25,
+                sun_size: 0.015,
+                shafts: 1.2,
                 exposure: 1.035,
                 contrast: 1.12,
                 saturation: 0.95,
@@ -177,6 +185,8 @@ impl LookPreset {
                 rim: 0.5,
                 foliage_glow: 0.05,
                 cloud_shadows: 0.2,
+                sun_size: 0.015,
+                shafts: 0.0,
                 exposure: 1.2,
                 contrast: 1.12,
                 saturation: 0.75,
@@ -234,6 +244,10 @@ impl Weather {
     }
 }
 
+/// How wide the sun looks to a shadow behind weather or a cloud deck (see
+/// [`Look::sun_size`]): a wide, even light.
+const WEATHER_SUN_SIZE: f32 = 0.07;
+
 /// The game's default look, and what the other presets change from.
 const GOLDEN_HOUR: Look = Look {
     sun: [-0.62, 0.36, -0.70],
@@ -247,6 +261,8 @@ const GOLDEN_HOUR: Look = Look {
     rim: 0.9,
     foliage_glow: 0.45,
     cloud_shadows: 0.4,
+    sun_size: 0.012,
+    shafts: 1.0,
     ground_occlusion: 1.0,
     wet: 0.0,
     snow: 0.0,
@@ -291,6 +307,16 @@ pub struct Look {
     pub foliage_glow: f32,
     /// How dark the clouds' shadows drifting over the land are, 0 none.
     pub cloud_shadows: f32,
+    /// How big the sun looks to a shadow, as the tangent of its apparent
+    /// radius (about 0.0047 for the real one; the looks are a little wider
+    /// than that, a cloud deck or a front much wider): Ultra's shadow edges
+    /// are as soft as this and the distance from what casts them make them,
+    /// sharp at a soldier's feet and wide under a tall tree (shadows.rs,
+    /// `penumbra_texels`). Standard and High keep their fixed soft edge.
+    pub sun_size: f32,
+    /// How strongly the air shows the sun's light through gaps (Ultra's sun
+    /// shafts), 1 for golden hour's, 0 none.
+    pub shafts: f32,
     /// How strongly the ground is darkened in valleys and at the foot of
     /// slopes, 0 off.
     pub ground_occlusion: f32,
@@ -425,6 +451,10 @@ impl Look {
             rim: mix(self.rim, self.rim * 0.4),
             foliage_glow: mix(self.foliage_glow, self.foliage_glow * 0.4),
             cloud_shadows: mix(self.cloud_shadows, (self.cloud_shadows * shadows).min(0.9)),
+            // Behind weather the sun is a wide dim patch: soft shadows, and
+            // shafts that are dim (the light is too) and broad.
+            sun_size: mix(self.sun_size, self.sun_size.max(WEATHER_SUN_SIZE)),
+            shafts: mix(self.shafts, self.shafts * 0.6),
             saturation: mix(self.saturation, self.saturation * saturation),
             sky_top: drain(self.sky_top, lift),
             sky_horizon: drain(self.sky_horizon, lift),
@@ -453,6 +483,8 @@ impl Look {
             rim: n(self.rim, other.rim),
             foliage_glow: n(self.foliage_glow, other.foliage_glow),
             cloud_shadows: n(self.cloud_shadows, other.cloud_shadows),
+            sun_size: n(self.sun_size, other.sun_size),
+            shafts: n(self.shafts, other.shafts),
             ground_occlusion: n(self.ground_occlusion, other.ground_occlusion),
             wet: n(self.wet, other.wet),
             snow: n(self.snow, other.snow),
@@ -520,6 +552,8 @@ impl Look {
             rim: mix(self.rim, self.rim * 0.7),
             foliage_glow: mix(self.foliage_glow, self.foliage_glow * 0.35),
             cloud_shadows: mix(self.cloud_shadows, self.cloud_shadows.max(0.5)),
+            sun_size: mix(self.sun_size, self.sun_size.max(WEATHER_SUN_SIZE)),
+            shafts: mix(self.shafts, self.shafts * 0.4),
             saturation: mix(self.saturation, self.saturation * 0.88),
             sky_top: drain(self.sky_top),
             sky_horizon: drain(self.sky_horizon),
@@ -799,7 +833,7 @@ macro_rules! share_knob {
 }
 
 /// Every knob of the tuning panel, in the order it lists them.
-pub const KNOBS: [Knob; 23] = [
+pub const KNOBS: [Knob; 25] = [
     Knob {
         name: "Sun height (deg)",
         step: 2.0,
@@ -834,6 +868,8 @@ pub const KNOBS: [Knob; 23] = [
     field_knob!("Rim light", 0.05, rim, 0.0),
     field_knob!("Leaf glow", 0.05, foliage_glow, 0.0),
     field_knob!("Cloud shadows", 0.05, cloud_shadows, 0.0),
+    field_knob!("Sun softness", 0.002, sun_size, 0.0),
+    field_knob!("Sun shafts", 0.05, shafts, 0.0),
     field_knob!("Valley shade", 0.05, ground_occlusion, 0.0),
     share_knob!("Wet", 0.05, wet),
     share_knob!("Snow", 0.05, snow),
