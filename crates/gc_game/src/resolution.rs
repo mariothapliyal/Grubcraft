@@ -447,7 +447,10 @@ mod capability_tests {
         use gc_render::Tier;
         assert_eq!(drawn(GraphicsPreset::Ultra, 0), (Tier::Ultra, 0));
         assert_eq!(drawn(GraphicsPreset::Ultra, 3), (Tier::Ultra, 3));
-        assert_eq!(drawn(GraphicsPreset::Ultra, 6), (Tier::High, 0));
+        assert_eq!(
+            drawn(GraphicsPreset::Ultra, gc_render::SHED_STEPS + 1),
+            (Tier::High, 0)
+        );
         assert_eq!(drawn(GraphicsPreset::High, 0), (Tier::High, 0));
         assert_eq!(drawn(GraphicsPreset::High, 1), (Tier::Standard, 0));
         assert_eq!(drawn(GraphicsPreset::Balanced, 4), (Tier::Standard, 0));
@@ -461,6 +464,12 @@ mod capability_tests {
             "{line}"
         );
         assert!(!line.contains("rain rings"), "{line}");
+        // The new looks are on the ladder, in the order the plan states.
+        assert_eq!(gc_render::SHED_ORDER[2], "smoke flow");
+        assert_eq!(
+            gc_render::SHED_ORDER[usize::from(gc_render::SHED_LIGHTS_AT) - 1],
+            "extra lights"
+        );
         // Every line fits the Settings screen (104 characters of 8 px).
         for n in 0..=7 {
             for (p, h) in [
@@ -539,9 +548,9 @@ mod governor_tests {
                 last = l;
             }
         }
-        // All of Ultra's extras, then the tier: six steps, and no more.
+        // All of Ultra's extras, then the tier, and no more.
         assert_eq!(last, gc_render::SHED_STEPS + 1);
-        assert_eq!(changed_at.len(), 6);
+        assert_eq!(changed_at.len(), usize::from(gc_render::SHED_STEPS) + 1);
         // The first needs only the hot windows; the rest wait out the dwell,
         // which is short for a GPU as far over as this one (60 ms to 15).
         assert_eq!(changed_at[0], HOT_WINDOWS - 1);
@@ -564,7 +573,7 @@ mod governor_tests {
                 last = l;
             }
         }
-        assert_eq!(changed_at.len(), 6);
+        assert_eq!(changed_at.len(), usize::from(gc_render::SHED_STEPS) + 1);
         for pair in changed_at.windows(2) {
             assert!(pair[1] - pair[0] >= MIN_DWELL, "{pair:?}");
         }
@@ -584,12 +593,14 @@ mod governor_tests {
 
     #[test]
     fn it_stops_at_the_first_step_that_brings_the_frame_in() {
-        // Each look is 3 ms over a base of 8, so the frame is 26, 23, 20, 17
-        // and then 14 ms against a target of 15: four steps are enough.
+        // Each look is 1.5 ms over a base of 8, so the frame is 20, 18.5,
+        // 17, 15.5 and then 14 ms against a target of 15: four steps are
+        // enough (the ladder is eight long).
         let mut g = Governor::default();
         let top = ladder_len(GraphicsPreset::Ultra);
+        assert_eq!(top, 8);
         for _ in 0..600 {
-            let ms = gpu(8.0, 3.0, g.level(), top);
+            let ms = gpu(8.0, 1.5, g.level(), top);
             g.update(ms, BUDGET, GraphicsPreset::Ultra);
         }
         assert_eq!(g.level(), 4);
@@ -623,15 +634,16 @@ mod governor_tests {
         for _ in 0..200 {
             g.update(60.0, BUDGET, GraphicsPreset::Ultra);
         }
-        assert_eq!(g.level(), 6);
-        let mut seen = vec![6];
-        for _ in 0..(RESTORE_WINDOWS as usize * 7) {
+        let top = ladder_len(GraphicsPreset::Ultra);
+        assert_eq!(g.level(), top);
+        let mut seen = vec![top];
+        for _ in 0..(RESTORE_WINDOWS as usize * (usize::from(top) + 1)) {
             let l = g.update(5.0, BUDGET, GraphicsPreset::Ultra);
             if l != *seen.last().unwrap() {
                 seen.push(l);
             }
         }
-        assert_eq!(seen, vec![6, 5, 4, 3, 2, 1, 0]);
+        assert_eq!(seen, (0..=top).rev().collect::<Vec<u8>>());
     }
 
     #[test]

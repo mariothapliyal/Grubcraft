@@ -8,8 +8,12 @@
 
 use glam::Vec3;
 
-/// The most lights in one frame. `world.wgsl` holds `2 * MAX_LIGHTS` vectors.
-pub const MAX_LIGHTS: usize = 24;
+/// The lights Standard and High draw, and the most in one frame (Ultra's):
+/// `world.wgsl` holds `2 * BASE_LIGHTS` vectors in `Globals.lights`, and the
+/// High and Ultra text the rest in `Globals.lights_extra`, after everything
+/// else, where the Standard struct stops short of it.
+pub const BASE_LIGHTS: usize = 24;
+pub const MAX_LIGHTS: usize = 40;
 
 /// One light.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,14 +30,25 @@ pub struct PointLight {
 }
 
 /// The lights as the shader reads them: for each, its position and radius,
-/// then its colour and seed.
-pub(crate) fn pack(lights: &[PointLight]) -> [[f32; 4]; 2 * MAX_LIGHTS] {
-    let mut out = [[0.0; 4]; 2 * MAX_LIGHTS];
+/// then its colour and seed. The first `BASE_LIGHTS` and the rest.
+pub(crate) fn pack(
+    lights: &[PointLight],
+) -> (
+    [[f32; 4]; 2 * BASE_LIGHTS],
+    [[f32; 4]; 2 * (MAX_LIGHTS - BASE_LIGHTS)],
+) {
+    let mut base = [[0.0; 4]; 2 * BASE_LIGHTS];
+    let mut extra = [[0.0; 4]; 2 * (MAX_LIGHTS - BASE_LIGHTS)];
     for (i, l) in lights.iter().take(MAX_LIGHTS).enumerate() {
-        out[2 * i] = [l.pos.x, l.pos.y, l.pos.z, l.radius.max(0.01)];
-        out[2 * i + 1] = [l.color[0], l.color[1], l.color[2], f32::from(l.seed)];
+        let slots = if i < BASE_LIGHTS {
+            &mut base[2 * i..2 * i + 2]
+        } else {
+            &mut extra[2 * (i - BASE_LIGHTS)..2 * (i - BASE_LIGHTS) + 2]
+        };
+        slots[0] = [l.pos.x, l.pos.y, l.pos.z, l.radius.max(0.01)];
+        slots[1] = [l.color[0], l.color[1], l.color[2], f32::from(l.seed)];
     }
-    out
+    (base, extra)
 }
 
 #[cfg(test)]
@@ -48,19 +63,35 @@ mod tests {
             color: [1.0, 0.5, 0.25],
             seed: 9,
         };
-        let packed = pack(&[one; MAX_LIGHTS + 5]);
-        assert_eq!(packed[0], [1.0, 2.0, 3.0, 4.0]);
-        assert_eq!(packed[1], [1.0, 0.5, 0.25, 9.0]);
-        assert_eq!(packed[2 * MAX_LIGHTS - 1][3], 9.0);
-        assert_eq!(pack(&[])[0], [0.0; 4]);
+        let (base, extra) = pack(&[one; MAX_LIGHTS + 5]);
+        assert_eq!(base[0], [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(base[1], [1.0, 0.5, 0.25, 9.0]);
+        assert_eq!(base[2 * BASE_LIGHTS - 1][3], 9.0);
+        // The lights past the base are the extra array's, and only to forty.
+        assert_eq!(extra[0], [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(extra[2 * (MAX_LIGHTS - BASE_LIGHTS) - 1][3], 9.0);
+        assert_eq!(pack(&[]).0[0], [0.0; 4]);
+        let few = pack(&[one; BASE_LIGHTS]);
+        assert_eq!(few.1[0], [0.0; 4]);
     }
 
     #[test]
     fn the_shader_holds_as_many_lights_as_the_renderer_sends() {
         let shader = include_str!("shaders/world.wgsl");
         assert!(
-            shader.contains(&format!("lights: array<vec4<f32>, {}>", 2 * MAX_LIGHTS)),
-            "world.wgsl's light array must hold 2 * MAX_LIGHTS vectors"
+            shader.contains(&format!("lights: array<vec4<f32>, {}>", 2 * BASE_LIGHTS)),
+            "world.wgsl's light array must hold 2 * BASE_LIGHTS vectors"
+        );
+        assert!(
+            shader.contains(&format!(
+                "lights_extra: array<vec4<f32>, {}>",
+                2 * (MAX_LIGHTS - BASE_LIGHTS)
+            )),
+            "world.wgsl's extra lights must hold 2 * (MAX_LIGHTS - BASE_LIGHTS) vectors"
+        );
+        assert!(
+            shader.contains(&format!("i < {BASE_LIGHTS}u")),
+            "world.wgsl's light loops must split at BASE_LIGHTS"
         );
     }
 }
