@@ -72,6 +72,37 @@ pub struct NodeDot {
     pub dry: bool,
 }
 
+/// What a creep camp is doing, for its marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CampMood {
+    Asleep,
+    Awake,
+    /// Walking home, or at home healing.
+    Home,
+}
+
+impl CampMood {
+    /// The marker's colour, on the minimap and the field alike: dim while
+    /// the camp sleeps, red awake, amber walking home.
+    pub fn color(self) -> [u8; 3] {
+        match self {
+            CampMood::Asleep => [120, 110, 90],
+            CampMood::Awake => [215, 60, 45],
+            CampMood::Home => [225, 160, 40],
+        }
+    }
+}
+
+/// A creep camp's post on the minimap (none once cleared).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CampDot {
+    /// Map position, in tiles.
+    pub pos: [f32; 2],
+    pub mood: CampMood,
+    /// A boss camp: its marker is larger.
+    pub boss: bool,
+}
+
 /// A building on the minimap, as its footprint.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Block {
@@ -379,6 +410,28 @@ pub(crate) fn draw_nodes(
         if let Some(dot) = Rect::new(x - 1, y - 1, 3, 3).intersect(bounds) {
             draw.rect(dot, rgb(color));
         }
+    }
+}
+
+/// Creep camps on the minimap `r`: a hollow square in the camp's mood
+/// colour, larger for a boss camp.
+pub(crate) fn draw_camps(
+    draw: &mut DrawList,
+    r: Rect,
+    to_screen: impl Fn([f32; 2]) -> (i32, i32),
+    camps: &[CampDot],
+) {
+    let bounds = r.inset(1);
+    for c in camps {
+        let (x, y) = to_screen(c.pos);
+        let size = if c.boss { 9 } else { 5 };
+        let sq = Rect::new(x - size / 2, y - size / 2, size, size);
+        if !bounds.contains(sq.x, sq.y) || !bounds.contains(sq.right() - 1, sq.bottom() - 1) {
+            continue;
+        }
+        draw.rect(sq.inset(-1), theme::INK);
+        draw.rect(sq, rgb(c.mood.color()));
+        draw.rect(sq.inset(1), theme::INK);
     }
 }
 

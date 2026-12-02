@@ -10,7 +10,8 @@ use gc_ui::DrawList;
 use gc_ui::Icon;
 use gc_ui::alerts::{Alert, AlertData, AlertKind};
 use gc_ui::conquest::{
-    Block, NodeDot, QUEUE_SLOTS, QueueItem, StructurePanel, TipLine, TipsCard, TopBar, Tuning,
+    Block, CampDot, NodeDot, QUEUE_SLOTS, QueueItem, StructurePanel, TipLine, TipsCard, TopBar,
+    Tuning,
 };
 use gc_ui::hero::{HeroAbility, HeroPanel};
 use gc_ui::hud::{
@@ -228,6 +229,8 @@ pub struct HudState {
     dots: Vec<Dot>,
     nodes: Vec<NodeDot>,
     blocks: Vec<Block>,
+    /// Creep camps not yet cleared, for the minimap.
+    camps: Vec<CampDot>,
     /// Conquest's top bar and idle-worker count, and the tick and side
     /// they were read for: they only change on a tick.
     readout: Option<Readout>,
@@ -663,17 +666,70 @@ impl Running {
         (self.world.idle_workers(side)).filter(|&h| !self.world.builds_only(h))
     }
 
+    /// Whether the mouse may rest on something in the world for a card or
+    /// tooltip: a match is on, nothing is over it, and no drag, placing or
+    /// menu has hold of it.
+    fn can_hover_world(&self) -> bool {
+        self.match_started
+            && !self.menu_open
+            && self.input.cursor.is_some()
+            && self.input.left_down.is_none()
+            && !self.sandbox.placing
+            && !self.hud_wants_mouse()
+    }
+
+    /// The creep camp or dropped item under the mouse, for its tooltip: a
+    /// name for the thing (a new one restarts the delay), its title and its
+    /// lines. Items only where the viewer sees; camps are known from the
+    /// start.
+    fn camp_or_item_under_cursor(&self) -> Option<(u64, String, Vec<String>)> {
+        const CAMP: u64 = 1 << 63;
+        const ITEM: u64 = 1 << 62;
+        if !self.can_hover_world() {
+            return None;
+        }
+        let p = self.ground_under_cursor()?;
+        let items: Vec<_> = self.world.items_on_ground().collect();
+        let seen = |at: Vec2| {
+            self.reveal_all
+                || self
+                    .fog
+                    .sees_tile((at.x.floor() as i32, at.y.floor() as i32))
+        };
+        let item = crate::camp_marks::nearest(
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (i, crate::from_fx_vec(d.at)))
+                .filter(|&(_, at)| seen(at)),
+            p,
+        );
+        if let Some(i) = item {
+            let d = items[i];
+            let (title, lines) = crate::camp_marks::item_tip(d.item)?;
+            let at = crate::from_fx_vec(d.at);
+            return Some((
+                ITEM | u64::from(d.item) << 32 | (at.x as u64) << 16 | at.y as u64,
+                title,
+                lines,
+            ));
+        }
+        let camps: Vec<_> = self.world.camps().collect();
+        let i = crate::camp_marks::camp_at(&camps, p)?;
+        let c = camps[i];
+        let master = c
+            .master
+            .and_then(|m| self.parties.get(usize::from(m)))
+            .map(|party| party.name.as_str());
+        let (title, lines) = crate::camp_marks::camp_tip(&c, master);
+        Some((CAMP | i as u64, title, lines))
+    }
+
     /// The regiment in the world the mouse is over, and whether it is an
     /// enemy's: a visible enemy block first, else one of yours. `None` over
     /// the HUD, while dragging a box, or off the window.
     fn world_hover(&self) -> Option<(gc_sim::RegimentHandle, bool)> {
-        if !self.match_started
-            || self.menu_open
-            || self.input.cursor.is_none()
-            || self.input.left_down.is_some()
-            || self.sandbox.placing
-            || self.hud_wants_mouse()
-        {
+        if !self.can_hover_world() {
             return None;
         }
         let side = self.sandbox.side;
@@ -771,6 +827,12 @@ impl Running {
 
         let now_ms = self.now_ms();
         let hover = self.world_hover();
+        // Not a regiment, then maybe a creep camp or an item.
+        let thing = if hover.is_none() {
+            self.camp_or_item_under_cursor()
+        } else {
+            None
+        };
         self.hud.hover_own = hover
             .filter(|&(_, enemy)| !enemy)
             .map(|(h, _)| h)
@@ -1023,6 +1085,14 @@ impl Running {
                 dry: n.left == 0,
             }));
         }
+        hud.camps.clear();
+        hud.camps.extend(self.world.camps().filter_map(|c| {
+            Some(CampDot {
+                pos: from_fx_vec(c.at).to_array(),
+                mood: crate::camp_marks::mood_of(c.mood)?,
+                boss: c.boss,
+            })
+        }));
         hud.blocks.clear();
         if let Some(structures) = self.world.structures() {
             let shown = crate::buildings::shown_to(&self.buildings, side, self.reveal_all);
@@ -1413,6 +1483,7 @@ impl Running {
                 dots: &hud.dots,
                 nodes: &hud.nodes,
                 blocks: &hud.blocks,
+                camps: &hud.camps,
                 view: &hud.view,
             },
             cards: &hud.cards,
@@ -1456,8 +1527,18 @@ impl Running {
         };
         hud.hud
             .frame(&mut hud.draw, screen, input, &data, &mut hud.events);
-        hud.hud
-            .hover_card(&mut hud.draw, screen, cursor, now_ms, hover_card.as_ref());
+        if let Some((id, title, lines)) = &thing {
+            let tip = gc_ui::hud::WorldTip {
+                id: *id,
+                title,
+                lines,
+            };
+            hud.hud
+                .world_tip(&mut hud.draw, screen, cursor, now_ms, &tip);
+        } else {
+            hud.hud
+                .hover_card(&mut hud.draw, screen, cursor, now_ms, hover_card.as_ref());
+        }
         self.hud.card_labels = card_labels;
         self.hud.card_details = card_details;
         self.hud.card_tips = card_tips;
@@ -2721,9 +2802,16 @@ pub(crate) fn fallen_panel<'a>(
                 sweep: 0.0,
             }
         }),
-        items: [None; 3],
+        items: hero_items(hero),
         revive_secs: Some(revive_secs_of(ticks_left.flatten())),
     })
+}
+
+/// The items `hero` carries, as the panel shows them.
+pub(crate) fn hero_items(
+    hero: &gc_sim::heroes::Hero,
+) -> [Option<gc_ui::hero::HeroItem<'static>>; 3] {
+    hero.items.map(|slot| crate::camp_marks::item_card(slot?))
 }
 
 /// The panel for regiment `h`, if it is a hero.
@@ -2768,7 +2856,7 @@ pub(crate) fn hero_panel<'a>(
                 ),
             }
         }),
-        items: [None; 3],
+        items: hero_items(hero),
         revive_secs: None,
     })
 }
@@ -2796,7 +2884,15 @@ fn preview_hero(color: [u8; 3]) -> HeroPanel<'static> {
             ability("Rally", 2, false, 12),
             ability("Banner", 0, false, 0),
         ],
-        items: [Some("Jade Charm"), None, None],
+        items: [
+            Some(gc_ui::hero::HeroItem {
+                name: "Gutworm Charm",
+                hp: 45,
+                ..Default::default()
+            }),
+            None,
+            None,
+        ],
         revive_secs: None,
     }
 }

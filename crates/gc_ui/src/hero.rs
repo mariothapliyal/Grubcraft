@@ -6,7 +6,7 @@
 //! (keys A and S), which the game fills from [`HeroPanel::abilities`].
 //! Drawn above the bar's left end, over the battlefield.
 
-use crate::draw::{CELL_W, DrawList, Rect, fit, text_width};
+use crate::draw::{CELL_W, DrawList, Rect, fit, mix, text_width};
 use crate::hud::{
     GRID_KEYS, HERO_ABILITIES, HERO_SLOT_FIRST, dim_ink, draw_portrait, health_color, ink_meter,
     linen_light, muted_ink,
@@ -85,6 +85,48 @@ impl HeroAbility<'_> {
 /// queued, or waiting its turn): the panel shows "--:--".
 pub const NO_REVIVE: u32 = u32::MAX;
 
+/// An item a hero carries: its name and what it gives (a zero gives nothing).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeroItem<'a> {
+    pub name: &'a str,
+    /// Hit points added.
+    pub hp: u16,
+    /// Melee damage added, in percent.
+    pub melee_percent: u16,
+    /// Missile damage added, in percent.
+    pub missile_percent: u16,
+    /// Hit points mended each second.
+    pub mend: u16,
+}
+
+impl HeroItem<'_> {
+    /// What the item gives, one line per effect: "+45 hit points",
+    /// "+15% melee damage", "+20% missile damage", "mends 2 hit points a
+    /// second".
+    pub fn effects(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.hp > 0 {
+            lines.push(format!("+{} hit points", self.hp));
+        }
+        if self.melee_percent > 0 {
+            lines.push(format!("+{}% melee damage", self.melee_percent));
+        }
+        if self.missile_percent > 0 {
+            lines.push(format!("+{}% missile damage", self.missile_percent));
+        }
+        if self.mend > 0 {
+            let points = if self.mend == 1 { "point" } else { "points" };
+            lines.push(format!("mends {} hit {points} a second", self.mend));
+        }
+        lines
+    }
+
+    /// The effects on one line, for a tooltip's body.
+    pub fn effect_text(&self) -> String {
+        self.effects().join(", ")
+    }
+}
+
 /// What to show for the selected hero.
 #[derive(Clone, Copy, Debug)]
 pub struct HeroPanel<'a> {
@@ -99,9 +141,34 @@ pub struct HeroPanel<'a> {
     /// Progress to the next level, 0 to 1.
     pub xp: f32,
     pub abilities: [HeroAbility<'a>; HERO_ABILITIES],
-    pub items: [Option<&'a str>; 3],
+    pub items: [Option<HeroItem<'a>>; 3],
     /// Seconds until the hero can be revived, when dead.
     pub revive_secs: Option<u32>,
+}
+
+/// Where item slot `slot` (0 to 2) is, on a screen whose bar starts at
+/// `bar_top`.
+pub fn item_cell(bar_top: i32, slot: usize) -> Rect {
+    let r = panel_rect(bar_top);
+    let first = r.x + 10 + HERO_ABILITIES as i32 * (ABILITY_W + GAP) + GAP * 2;
+    Rect::new(
+        first + slot as i32 * (ITEM_W + GAP),
+        r.bottom() - 10 - ROW_H,
+        ITEM_W,
+        ROW_H,
+    )
+}
+
+/// The item slot under `mouse` and where it is, for its tooltip: any of the
+/// three, empty or full. `None` when the panel is not drawn (too short a
+/// screen) or the mouse is elsewhere.
+pub fn item_under(bar_top: i32, mouse: (i32, i32)) -> Option<(usize, Rect)> {
+    if panel_rect(bar_top).y < 0 {
+        return None;
+    }
+    (0..3)
+        .map(|slot| (slot, item_cell(bar_top, slot)))
+        .find(|(_, cell)| cell.contains(mouse.0, mouse.1))
 }
 
 /// Where the panel sits on a screen whose bar starts at `bar_top`.
@@ -205,14 +272,17 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
         draw.text(cell.right() - 3 - tw, cell.y + 1, 1, ink, &line);
         cell_x += ABILITY_W + GAP;
     }
-    cell_x += GAP * 2;
-    for item in hero.items {
-        let cell = Rect::new(cell_x, row_y, ITEM_W, ROW_H);
-        draw.boxed(cell, linen_light(), 2);
-        if let Some(initial) = item.and_then(|n| n.chars().next()) {
+    for (slot, item) in hero.items.iter().enumerate() {
+        let cell = item_cell(bar_top, slot);
+        // An empty slot is dimmed; a full one is lit and shows its initial.
+        let back = match item {
+            Some(_) => linen_light(),
+            None => mix(theme::LINEN, theme::LINEN_DK, 0.35),
+        };
+        draw.boxed(cell, back, 2);
+        if let Some(initial) = item.and_then(|i| i.name.chars().next()) {
             draw.text_centered(cell, 1, theme::MADDER, &initial.to_string());
         }
-        cell_x += ITEM_W + GAP;
     }
 }
 
@@ -241,7 +311,15 @@ mod tests {
                 ability("Rally", 2, false, 0),
                 ability("Banner", 0, false, 0),
             ],
-            items: [Some("Jade Charm"), None, None],
+            items: [
+                Some(HeroItem {
+                    name: "Gutworm Charm",
+                    hp: 45,
+                    ..HeroItem::default()
+                }),
+                None,
+                None,
+            ],
             revive_secs: None,
         }
     }
@@ -376,5 +454,55 @@ mod tests {
             d.quads.len()
         };
         assert!(quads(0.5, 10) > quads(0.0, 0));
+    }
+
+    #[test]
+    fn an_items_effects_read_as_plain_lines() {
+        let charm = HeroItem {
+            name: "Gutworm Charm",
+            hp: 45,
+            ..HeroItem::default()
+        };
+        assert_eq!(charm.effects(), ["+45 hit points"]);
+        let plate = HeroItem {
+            name: "Golem Plate",
+            hp: 70,
+            melee_percent: 10,
+            mend: 1,
+            ..HeroItem::default()
+        };
+        assert_eq!(
+            plate.effect_text(),
+            "+70 hit points, +10% melee damage, mends 1 hit point a second"
+        );
+        let bow = HeroItem {
+            name: "Rib Fletchings",
+            missile_percent: 20,
+            ..HeroItem::default()
+        };
+        assert_eq!(bow.effects(), ["+20% missile damage"]);
+        let flask = HeroItem {
+            mend: 5,
+            ..HeroItem::default()
+        };
+        assert_eq!(flask.effects(), ["mends 5 hit points a second"]);
+        assert!(HeroItem::default().effects().is_empty());
+    }
+
+    #[test]
+    fn each_item_slot_is_found_under_the_mouse_and_sits_in_the_panel() {
+        let panel = panel_rect(592);
+        for slot in 0..3 {
+            let cell = item_cell(592, slot);
+            assert!(cell.x >= panel.x && cell.right() <= panel.right());
+            assert!(cell.bottom() <= panel.bottom());
+            let (at, rect) = item_under(592, (cell.x + 2, cell.y + 2)).unwrap();
+            assert_eq!((at, rect), (slot, cell));
+        }
+        assert!(item_under(592, (0, 0)).is_none());
+        assert!(
+            item_under(60, (20, 20)).is_none(),
+            "no panel on a short screen"
+        );
     }
 }
