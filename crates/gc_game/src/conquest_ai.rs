@@ -631,7 +631,7 @@ pub(crate) mod tests {
         }
         // A fighter's worth, by unit id (0 for workers and caravans, and
         // for creeps, which a player only borrows with Foreclose).
-        let mut worth: Vec<u32> = data
+        let worth: Vec<u32> = data
             .conquest_units
             .iter()
             .map(|rec| {
@@ -643,12 +643,13 @@ pub(crate) mod tests {
                 }
             })
             .collect();
-        worth.resize(units.len(), 0);
+        // Past the table (creeps) is worth nothing.
+        let worth_of = |unit: gc_sim::UnitId| worth.get(usize::from(unit)).copied().unwrap_or(0);
         let per_model: Vec<u32> = units.iter().map(|u| u32::from(u.models.max(1))).collect();
         // What `models` soldiers of `unit` are worth, pro rata.
         let value = |unit: gc_sim::UnitId, models: u16| {
             let u = usize::from(unit);
-            worth[u] * u32::from(models) / per_model[u]
+            worth_of(unit) * u32::from(models) / per_model[u]
         };
         // A fighter regiment as sampled: owner, unit, soldiers, where, in melee.
         type Alive = (PlayerId, gc_sim::UnitId, u16, gc_fixed::FxVec2, bool);
@@ -798,7 +799,7 @@ pub(crate) mod tests {
                     .iter()
                     // Players' fighters only, not neutrals.
                     .filter(|r| usize::from(r.owner) < ledgers.len())
-                    .filter(|r| worth[usize::from(r.unit)] > 0)
+                    .filter(|r| worth_of(r.unit) > 0)
                     .map(|r| (r.handle, (r.owner, r.unit, r.models, r.position, r.engaged)))
                     .collect();
                 for (h, &(owner, unit, m, at, _)) in &alive {
@@ -838,7 +839,7 @@ pub(crate) mod tests {
                     l.income[i] = (l.grub, l.marrow);
                     l.reached[i] = true;
                     for r in world.regiments.iter().filter(|r| r.owner == p as PlayerId) {
-                        if worth[usize::from(r.unit)] > 0 {
+                        if worth_of(r.unit) > 0 {
                             l.army[i] += value(r.unit, r.models);
                             l.soldiers[i] += u32::from(r.models);
                         }
@@ -896,7 +897,10 @@ pub(crate) mod tests {
                     s.kills_other = kills_other[p];
                     s.army_by_unit = vec![0; worth.len()];
                     for r in world.regiments.iter().filter(|r| r.owner == p as PlayerId) {
-                        s.army_by_unit[usize::from(r.unit)] += value(r.unit, r.models);
+                        // Borrowed creeps (Foreclose) are past the table.
+                        if let Some(a) = s.army_by_unit.get_mut(usize::from(r.unit)) {
+                            *a += value(r.unit, r.models);
+                        }
                     }
                     s
                 })
