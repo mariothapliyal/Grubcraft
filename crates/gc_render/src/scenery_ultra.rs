@@ -25,10 +25,11 @@ fn ultra() -> &'static str {
     LF.get_or_init(|| lf(include_str!("shaders/scenery_ultra.wgsl")))
 }
 
-/// The Standard scenery text with LF line ends.
+/// The scenery text the Ultra pieces splice into: the High and Ultra cut of
+/// scenery.wgsl (`variant.rs`), with LF line ends.
 fn standard() -> &'static str {
     static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LF.get_or_init(|| lf(include_str!("shaders/scenery.wgsl")))
+    LF.get_or_init(|| crate::variant::select(include_str!("shaders/scenery.wgsl"), true))
 }
 
 /// A piece of `fs_scenery` the Ultra shader replaces: from the line that
@@ -152,7 +153,7 @@ mod tests {
         // A Windows checkout may turn the shaders' line ends into CRLF; the
         // loader turns them back before anything is matched.
         let crlf = |t: &str| t.replace("\r\n", "\n").replace('\n', "\r\n");
-        let scenery = lf(&crlf(include_str!("shaders/scenery.wgsl")));
+        let scenery = crate::variant::select(&crlf(include_str!("shaders/scenery.wgsl")), true);
         assert_eq!(scenery, standard());
         assert_eq!(
             lf(&crlf(include_str!("shaders/scenery_ultra.wgsl"))),
