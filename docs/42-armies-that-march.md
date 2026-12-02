@@ -19,6 +19,16 @@ places where it lets go and regiments march as they did before.
 Stage 6 (woods, 22 November) and stage 2 (drilled movement) are built
 since; each has its own "in full" section at the end.
 
+**Status by stage (2026-12-02):**
+
+- Stage 0 (measuring tools) and stage 1 (brigades, #413, 2026-11-21): built.
+- Stage 2 (drilled movement, #423, 2026-11-22): built, `SIM_VERSION` 96.
+- Stage 3 (items 13 to 15, narrow places): measured and set aside (Mario, 2026-11-22).
+- Stage 4 (organisation, items 16 to 19): done. Item 16 advance in line (#427), item 17 standing armies (#430), item 18 draw the road (#441), item 19 column of march (#445, 2026-11-28).
+- Stage 5 (item 20, soldiers that walk the ground): not built. Its cost measurement went to Mario through the option C work instead ([28](28-soldier-combat.md), #453).
+- Stage 6 (woods, #417, 2026-11-22): built, `SIM_VERSION` 93.
+- Items 22 to 25: not built, and not needed on what was measured.
+
 ## What armies do today
 
 Four earlier passes (#136, #193, #333 and #390, then #392 and #400) made

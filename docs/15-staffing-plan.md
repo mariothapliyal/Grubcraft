@@ -90,7 +90,7 @@ Each table lists every workstream in the roadmap milestone, who leads, who helps
 
 ### M1 · Regiments on a field: one Opus engine thread
 
-The engine thread (currently running) stays Opus and builds the eight steps in order, one PR each. Inside it, helpers take the volume.
+The engine thread was Opus and built the eight steps in order, one PR each (all eight merged by 2026-10-15). Inside it, helpers took the volume.
 
 | Step | Lead | Helpers | Why this split |
 |---|---|---|---|
@@ -115,7 +115,7 @@ The engine thread (currently running) stays Opus and builds the eight steps in o
 | Network chaos test (latency, jitter, loss on loopback) | Opus | Haiku runs the soak and summarises | |
 | Desync detection and report files | **Opus alone**, high effort | | Debugging a desync is the archetypal Opus task |
 | Cross-platform determinism CI on golden replays | Opus decides what's hashed | Sonnet writes the macOS/Windows CI jobs; Haiku `ci-triage` | |
-| Replays: record and play back | Opus (format is versioned and hashed) | Haiku tests for round-trip | The file format and recorder exist (`gc_replay`, built for the M1 goldens); in-game recording and playback remain |
+| Replays: record and play back | Opus (format is versioned and hashed) | Haiku tests for round-trip | The file format and recorder exist (`gc_replay`, built for the M1 goldens). In-game replays, and desync reports as replay files, were built in step 6a (2026-10-15, see [11 · Networking](11-networking.md)) |
 | LAN discovery, Host/Join screens, lobby, version gate | Opus defines the lobby protocol | **Sonnet** builds the screens, as a `feature-builder` subagent or a second thread once the protocol is frozen | First point where a parallel Sonnet thread is reasonable: it only touches `gc_ui` and `gc_game`. **Started early (2026-10-12):** a Sonnet thread built the screens against a stub `Network` trait; `gc_net` implements it since M2 step 1 (2026-10-15) |
 | Field Battle mode: army builder, deployment, victory conditions | Opus for victory rules and deployment in the sim | Sonnet for the army builder UI; Haiku `data-entry` for point costs | |
 | Two battle maps | Sonnet | Haiku validates with `gc_mapcheck` once it exists | The Conquest maps (Ribcage Pass, The Four Teeth) and `gc_mapcheck` were built in M3 thread D (2026-10-15); random Field Battle maps (step 1, PR #107) and random Conquest maps (step 2) were built by the Random maps thread (2026-10-16) |
@@ -136,7 +136,7 @@ The sim's shape is settled after M2, so work splits into four parallel threads, 
 | Thread | Lead | Owns | Workstreams |
 |---|---|---|---|
 | **A · Economy and sim core** | Opus | `gc_sim`, `gc_data` schema | Workers, Grub seeps and Marrow veins, structures and construction, production queues, supply and upkeep, tech tiers, fog of war (sim side), Annihilation and Titan's Heart victories. Haiku `test-writer` and `data-entry` throughout |
-| **B · Factions and heroes** | Opus | Faction modules in `gc_sim`, `data/` faction files | Ember Clans economy and Honor; Brood veins, larvae, metamorphosis, Reclaimers; heroes, levelling, the effect-primitive ability system, items, altar revive. Starts after A lands the structure and production APIs; Haiku fills ability and item data |
+| **B · Factions and heroes** | Opus | Faction modules in `gc_sim`, `data/` faction files | Ember Clans economy and Honor; Brood veins, larvae, metamorphosis, Reclaimers; heroes, levelling, the effect-primitive ability system, items, altar revive. Starts after A lands the structure and production APIs; Haiku fills ability and item data. **Heroes built 2026-11-22 to 2026-12-01** (#419, #424, #439, #449, #466: levels, revive, two abilities each, Field Battles, computer players hiring them). Items were not checked |
 | **C · Conquest UI** | Sonnet | `gc_ui`, UI parts of `gc_render`, `gc_game` | Minimap, army tray, command grid, edge notifications, fog rendering, hero panel. Reads sim state through the presentation layer only |
 | **D · Maps and tools** | Sonnet | `tools/gc_mapcheck`, `data/maps/` | `gc_mapcheck` validator, Ribcage Pass (Duel), The Four Teeth (Warfield); Haiku runs fairness checks. **Built (2026-10-15):** the validator and both maps, as one PR |
 | **E · Conquest AI** | Opus | `gc_ai`, `tools/gc_arena`, `data/ai/` | Strategy, economy and scouting layers, Clans and Brood economy modules, armies, AI allies answering pings (AI-3). Builds on A's and B's APIs as they merge; Sonnet writes openings and personalities as data; Haiku `arena-runner` runs the ladders |
@@ -149,10 +149,10 @@ A and B both touch `gc_sim`, so they split by module and B starts once A's inter
 | Thread | Lead | Workstreams |
 |---|---|---|
 | **A · World systems** | Opus | Grubfolk hamlets (market, mercenaries, rumours, raiding, reputation), creep camps and items, Shrines, Titan Events (Tremors and Bloodseeps, Marrow Bloom, Heartbeat), "Restage this battle" (snapshot and re-seed), frontier sites and first contact (C-0 in [19](19-campaign.md#build-plan)); Sonnet writes the site content |
-| **B · Learnability** | Sonnet | Tutorial "First Harvest", Clans and Brood primers, contextual hints, codex. Opus reviews any tutorial scripting hook added to the sim; Haiku drafts codex entries from the design docs |
+| **B · Learnability** | Sonnet | Tutorial "First Harvest", Clans and Brood primers, contextual hints, codex. Opus reviews any tutorial scripting hook added to the sim; Haiku drafts codex entries from the design docs. **Built 2026-11-28** (#451): the First Harvest tutorial, contextual hints and faction primers |
 | **C · Audio** | Sonnet | `gc_audio`: unit voices, faction themes, battle ambience (the mixer, first sound set and adaptive music were built early, as a separate Sonnet thread). Haiku sources and licence-checks royalty-free audio |
 | **D · Maps and post-game** | Sonnet | Hollow Lung and Marrowfen, map validator improvements, post-game screen with graphs |
-| **Balance pass** | Opus | Haiku helpers run hundreds of headless matches through `gc_replay` with scripted players and tabulate win rates; Opus reads the numbers and proposes changes; **Mario** and friends confirm by playing |
+| **Balance pass** | Opus | Haiku helpers run hundreds of headless matches through `gc_replay` with scripted players and tabulate win rates; Opus reads the numbers and proposes changes; **Mario** and friends confirm by playing. The balance tournament and its gate were built 2026-11-22 (#429); the gate is still report-only |
 | **E · Relations and the living world** | Opus | The relations ledger, contracts and offer rule in `gc_sim` (with thread A, which owns hamlets and creeps), mercenary company minds and the Envoy in `gc_ai` (AI-4). Sonnet builds the parley panel; Haiku enters company rosters and relation events as data |
 | Exit: a newcomer learns and wins after the tutorial | | **A real newcomer** has to try it |
 

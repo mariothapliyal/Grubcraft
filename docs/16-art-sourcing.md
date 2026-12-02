@@ -100,6 +100,23 @@ Seven more CC0 kits, 1K JPG maps, baked to BC7 into `assets/scenery-ultra.pak` (
 
 Looked at and left out: ambientCG Rock 063 (not square) and Bark 012 (plain yellow-brown).
 
+### The Ultra building and unit detail (2026-12-01)
+
+Ten CC0 sets, one per surface class that has a real set, 1K JPG maps, prepared by `tools/ground_textures/prepare_detail_ultra.py` into the 512 px layers of `assets/detail-ultra.pak` ([31](31-surface-detail.md#ultra-textures-stage-4-2026-12-01)); licence lines, URLs and hashes are in `assets-src/MANIFEST.md` and every set is in `CREDITS.md`. All ten are ambientCG (CC0 confirmed on each asset's page).
+
+| Class | Set | Why this one |
+|---|---|---|
+| stone | Bricks 096 | Cut stone blocks that read as masonry at a tile's width |
+| brick | Bricks 105 | Red courses, 32 to a repeat so the bond stays whole under the course jitter |
+| wood, planks | Wood 060, Planks 039 | Grain, and boards with their joints |
+| plaster | Plaster 007 | Cracks and stains, the wall detail that shows most |
+| tile | Roofing Tiles 014B | Real tiles, where Standard shows a brick grid |
+| cloth | Fabric 030 | Woven, repeated four times so the weave is fine |
+| leather | Leather 030 | Repeated twice |
+| iron, bronze | Metal 064, Metal 017 | Worn metal; the bronze one is weak (below) |
+
+Bone, chitin, organic, crystal and earth have no CC0 set that fits, so `scripts/gen_detail.py --ultra` regenerates the Standard classes at 512 px (seed retries for the seam check). The source images stay in the shared folder, never the repository.
+
 ### The Ultra ground (2026-11-29)
 
 Thirteen CC0 kits, one per material, all from ambientCG and Poly Haven, 1K JPG maps, baked to BC7 (`assets/terrain-ultra.pak`, [31](31-surface-detail.md)). Every licence line was read on the asset's own page and is recorded, with the URL and the file hashes, in `assets-src/MANIFEST.md`; every set is in `CREDITS.md`, which drives the in-game credits.

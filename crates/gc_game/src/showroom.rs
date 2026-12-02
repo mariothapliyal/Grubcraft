@@ -270,6 +270,16 @@ fn layout(heights: &[f32], centre: Vec2) -> Layout {
     }
 }
 
+/// `GC_SHOWROOM_VIEW=SCALE[,YAW[,PITCH[,DX[,DZ[,DY]]]]]` (a dev knob, for
+/// screenshots): the showroom's camera, after it has fitted the models in
+/// view, takes its distance times SCALE (under 1 closes in to a wall, a roof or
+/// an arm), then YAW and PITCH in degrees, and its focus moved by DX and DZ
+/// tiles on the ground and DY up.
+fn view_knob() -> Option<Vec<f32>> {
+    let v = std::env::var("GC_SHOWROOM_VIEW").ok()?;
+    Some(v.split(',').filter_map(|p| p.trim().parse().ok()).collect())
+}
+
 impl Layout {
     /// The ground point at the middle of the arrangement.
     fn focus(&self) -> Vec2 {
@@ -293,6 +303,18 @@ impl Layout {
                 .flat_map(move |z| [bottom, top].map(|y| Vec3::new(x, y, z)))
         });
         camera.distance = camera.fit_distance(corners, FILL).clamp(NEAREST, FURTHEST);
+        if let Some(k) = view_knob() {
+            let at = |i: usize| k.get(i).copied();
+            camera.distance *= at(0).unwrap_or(1.0);
+            if let Some(yaw) = at(1) {
+                camera.yaw = yaw.to_radians();
+            }
+            if let Some(pitch) = at(2) {
+                camera.pitch = pitch.to_radians();
+            }
+            camera.focus += Vec2::new(at(3).unwrap_or(0.0), at(4).unwrap_or(0.0));
+            camera.focus_height += at(5).unwrap_or(0.0);
+        }
     }
 }
 

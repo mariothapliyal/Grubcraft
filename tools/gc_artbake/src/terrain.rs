@@ -119,7 +119,7 @@ fn layers(dir: &Path, set: &Set) -> Result<Layers, String> {
 /// The hash of a layer image's decoded texels (or, for `layers.ron`, its bytes) (and its size), not of its PNG
 /// bytes: another PNG encoder, or another zlib, writes different bytes for the
 /// same picture, and the manifest must say "changed" only when the picture did.
-fn image_hash(path: &Path) -> Result<String, String> {
+pub(crate) fn image_hash(path: &Path) -> Result<String, String> {
     if path.extension().is_none_or(|e| e != "png") {
         return Ok(hash_hex(&read(path)?));
     }

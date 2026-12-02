@@ -2,7 +2,7 @@
 
 The Carrion Concord is the merchant faction of Grubcraft. Its units are Dutch merchants, debt-collecting cavalry and skeletons with debt tags on their wrists, lit by mint ghost light and amber lanterns. This document covers its fourteen 3D models: how they are made, where the sources live, and the numbers behind them. The look itself is described in [09 · Art and Audio](09-art-and-audio.md), and the credits for the free packs we build on are in [CREDITS.md](../CREDITS.md).
 
-**Built so far:** all fourteen models are built to final quality and listed in `assets-src/models.ron`. The game draws only one of them today (see [Known limits](#known-limits)).
+**Built so far:** all fourteen models are built to final quality and listed in `assets-src/models.ron`. The game draws all of them (checked 2026-12-02).
 
 ## What this is
 
@@ -88,7 +88,7 @@ The build tools need Blender's Python module (`pip install bpy` in a virtual env
 
 ## Known limits
 
-- **Only one of the fourteen is drawn in the game today.** The game draws models only for unit types listed in `data/units.ron`, and Bone Pikes is the only Concord unit listed there. The rest appear in the `--showroom all` view, which shows every model.
+- **Every one is drawn in the game.** Conquest, the Field Battle army builder and the sandbox's All factions tab use each faction's whole roster, and the game finds each unit's model by its name (`UnitTable::of` in `crates/gc_game/src/main.rs`). The `--showroom all` view still shows every model side by side.
 - **Caravan and Debt Collectors use a skeletal horse.** Its bones and gaits come from `horse.py`, so any change to the horse changes both units.
 - **Ghost-cloth glow is a dim emissive map.** The glow on ghostly cloth comes from a dim emissive map (the map that says where a surface glows), so it is fainter than the mint light in the eyes and lanterns.
 - **Riders sit in a fixed seat.** The Debt Collectors' rider stays in one seat on the horse.

@@ -34,6 +34,7 @@ mod scenery_ultra;
 mod settle;
 mod shadows;
 mod soldiers;
+mod soldiers_ultra;
 mod surface;
 mod timing;
 mod upload;
@@ -263,6 +264,12 @@ pub struct RendererOptions {
     /// "Graphics stage 4"). A dev switch to compare in screenshots; the
     /// sources are simply left out of the grade when it is off.
     pub haze: bool,
+    /// Ultra's detail over buildings and units (the 512 px classes, the unit
+    /// class maps and the steep parallax; docs/31-surface-detail.md, "Ultra
+    /// textures, stage 4"). A dev switch to compare in screenshots: off, Ultra
+    /// draws them with the Standard 256 px detail as High does. It does
+    /// nothing below Ultra.
+    pub ultra_detail: bool,
     /// High and Ultra's hue-keeping film curve and grade table, in place of
     /// the plain curve (docs/30-cinematic-lighting.md, "Air, light and
     /// colour"). A dev switch for A/B screenshots, and the tuning panel's
@@ -289,6 +296,7 @@ impl Default for RendererOptions {
             keep_ground: true,
             ultra_relief: true,
             haze: true,
+            ultra_detail: true,
             filmic: true,
             first_tier: Tier::Standard,
         }
@@ -579,6 +587,11 @@ pub struct Renderer {
     other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
+    /// The Ultra detail pack (`assets/detail-ultra.pak`), as the game gave it
+    /// (see [`Renderer::set_detail`]).
+    detail_pack: Option<gc_assets::detail::Detail<'static>>,
+    /// The Ultra soldier detail could not be made (said once, not tried again).
+    soldier_ultra_failed: bool,
     /// The world pipelines' layout, for the Ultra ones.
     world_layout: wgpu::PipelineLayout,
     /// Bound where the shadow map would be while the shadow map is drawn.
@@ -1367,6 +1380,8 @@ impl Renderer {
             first_high,
             other: None,
             other_failed: false,
+            detail_pack: None,
+            soldier_ultra_failed: false,
             world_layout: layout,
             no_shadow_map,
             post,
@@ -1476,6 +1491,17 @@ impl Renderer {
             self.refresh_ultra();
         }
         self.refresh_other();
+        // The Ultra soldier detail is made when the tier first is Ultra and
+        // kept while it is High or Ultra (the frame-time governor steps
+        // between the two, and making it again costs a shader compile and
+        // the pack's upload in the middle of a match); the draw takes the
+        // pipeline of the tier it is at. It is dropped when the tier falls to
+        // Standard (the preset left Ultra), the models change or the pack does.
+        self.soldiers.ultra_on = quality.tier == Tier::Ultra;
+        let has = self.soldiers.ultra.is_some();
+        if (quality.tier == Tier::Ultra && !has) || (quality.tier == Tier::Standard && has) {
+            self.refresh_soldier_ultra();
+        }
     }
 
     /// Make the pipelines of the world shader's other text when the tier
@@ -1516,6 +1542,68 @@ impl Renderer {
     /// from.
     fn wants_other(&self) -> bool {
         (self.quality.tier != Tier::Standard) != self.first_high
+    }
+
+    /// The Ultra surface detail (`assets/detail-ultra.pak`: the fifteen
+    /// classes at 512 px and the soldier materials' class maps), embedded by
+    /// the game. Nothing is uploaded until the tier is Ultra; it is layered
+    /// over buildings and units in place of the Standard 256 px pack.
+    pub fn set_detail(&mut self, pack: Option<gc_assets::detail::Detail<'static>>) {
+        self.detail_pack = pack;
+        self.soldier_ultra_failed = false;
+        if let Some(u) = self.soldiers.ultra.take() {
+            self.static_gpu_bytes -= u.bytes;
+            if let Some(m) = &mut self.soldiers.models {
+                m.ultra_group = None;
+            }
+        }
+        if self.quality.tier == Tier::Ultra {
+            self.refresh_soldier_ultra();
+        }
+    }
+
+    /// Make or drop the Ultra soldier detail to match the tier and the
+    /// models (made on Ultra, kept on High once made).
+    fn refresh_soldier_ultra(&mut self) {
+        let kept = self.quality.tier == Tier::High && self.soldiers.ultra.is_some();
+        let want = (self.quality.tier == Tier::Ultra || kept)
+            && self.options.ultra_detail
+            && self.detail_pack.is_some()
+            && self.soldiers.models.is_some();
+        if !want {
+            if let Some(u) = self.soldiers.ultra.take() {
+                self.static_gpu_bytes -= u.bytes;
+            }
+            if let Some(m) = &mut self.soldiers.models {
+                m.ultra_group = None;
+            }
+            return;
+        }
+        if self.soldier_ultra_failed {
+            return;
+        }
+        let Some(pack) = self.detail_pack else { return };
+        if self.soldiers.ultra.is_none() {
+            let mut up = upload::Uploader::new(&self.device, &self.queue);
+            match soldiers_ultra::UltraSoldiers::new(
+                &mut up,
+                &pack,
+                &self.bind_group_layout,
+                self.hdr_target,
+            ) {
+                Ok(u) => {
+                    self.static_gpu_bytes += u.bytes;
+                    self.soldiers.ultra = Some(u);
+                }
+                Err(e) => {
+                    drop(up);
+                    logln!("grubcraft: Ultra detail off: {e}");
+                    self.soldier_ultra_failed = true;
+                    return;
+                }
+            }
+        }
+        self.soldiers.make_ultra_group(&self.device);
     }
 
     /// The Ultra ground textures (`assets/terrain-ultra.pak`) and the Ultra rock
@@ -1797,6 +1885,12 @@ impl Renderer {
             models,
             detail,
         )?);
+        // New models: the Ultra group is made for them from what is there.
+        if self.soldiers.ultra.is_some() {
+            self.soldiers.make_ultra_group(&self.device);
+        } else if self.quality.tier == Tier::Ultra {
+            self.refresh_soldier_ultra();
+        }
         Ok(())
     }
 

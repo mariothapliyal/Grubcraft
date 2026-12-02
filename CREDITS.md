@@ -58,6 +58,7 @@ If we change either model, say so in the credit ("adapted from ..."). The battle
 | Ground 054, Grass 001, Rock 035 textures (Rock 035 used for the in-game terrain rock) | ambientCG (ambientcg.com) | https://ambientcg.com |
 | Grass 001, Gravel 041, Ground 054, Ground 069, Ground 109, Rock 035, Scattered Leaves 009 and Snow 010A textures (the Ultra ground) | ambientCG (ambientcg.com) | https://ambientcg.com |
 | Rock 050, Rock 051, Rock 053 and Bark 016 textures (the Ultra rock and bark) | ambientCG (ambientcg.com) | https://ambientcg.com |
+| Bricks 096, Bricks 105, Wood 060, Planks 039, Plaster 007, Roofing Tiles 014 B, Fabric 030, Leather 030, Metal 064 and Metal 017 textures (the Ultra building and unit detail) | ambientCG (ambientcg.com) | https://ambientcg.com |
 | Rock Face 03, Bark Brown 02 and Pine Bark textures (the Ultra rock and bark) | Poly Haven (Dario Barresi with Rico Cilliers, Rob Tuytel, Dimitrios Savva) | https://polyhaven.com/textures |
 | Leafy Grass, Brown Mud Leaves 01, Forest Ground 04, Aerial Grass Rock and Dense Sand textures (the Ultra ground) | Poly Haven (Charlotte Baglioni, Rob Tuytel with Rico Cilliers, Dimitrios Savva) | https://polyhaven.com/textures |
 | Bark 001, Bark 014 and Moss 002 textures (bark, leaves and moss on the scenery) | ambientCG (ambientcg.com) | https://ambientcg.com |
