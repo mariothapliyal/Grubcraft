@@ -34,8 +34,8 @@ use gc_fixed::{Fx, FxVec2};
 
 use crate::abilities::{HeroKit, MAX_ZONES, Pending, Zone};
 use crate::combat::Combat;
-use crate::items::{self, Carried, ItemId, SLOTS};
 use crate::conquest::ConquestUnit;
+use crate::items::{self, Carried, ItemId, SLOTS};
 use crate::regiments::{Regiments, hash_handle};
 use crate::stances::Stances;
 use crate::structures::Refusal;
@@ -455,8 +455,7 @@ impl Heroes {
                 .filter_map(|(k, h)| {
                     let i = regs.resolve(h.regiment?)?;
                     let gap = (regs.position[i] - at).length_sq_raw();
-                    generals::near(regs.position[i], at, items::PICKUP_TILES)
-                        .then_some((gap, k, i))
+                    generals::near(regs.position[i], at, items::PICKUP_TILES).then_some((gap, k, i))
                 })
                 .min_by_key(|&(gap, k, _)| (gap, k));
             let Some((_, k, i)) = taker else {
@@ -471,7 +470,14 @@ impl Heroes {
             let Some(s) = stats.get(usize::from(h.unit)) else {
                 continue;
             };
-            set_level(regs, i, s, grow_by(units, h.unit), h.level, items::carried(&h.items));
+            set_level(
+                regs,
+                i,
+                s,
+                grow_by(units, h.unit),
+                h.level,
+                items::carried(&h.items),
+            );
             let more = items::ITEMS.get(usize::from(item)).map_or(0, |t| t.hp);
             for m in 0..regs.models[i] {
                 let hp = regs.hp_mut(i, m as u8);

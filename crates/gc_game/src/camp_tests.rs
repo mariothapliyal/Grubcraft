@@ -309,7 +309,10 @@ fn a_medium_camp_feeds_a_hero_and_drops_an_item_it_picks_up() {
     let hero_now = world.heroes().find(|x| x.owner == 0).expect("a hero");
     assert!(hero_now.xp > 0, "the creeps fed the hero nothing");
     // The prize lies at the post until a hero walks over it.
-    let got = |w: &World| w.heroes().any(|x| x.owner == 0 && x.items.iter().any(Option::is_some));
+    let got = |w: &World| {
+        w.heroes()
+            .any(|x| x.owner == 0 && x.items.iter().any(Option::is_some))
+    };
     if !got(&world) {
         assert_eq!(world.items_on_ground().count(), 1);
         let prize = world.items_on_ground().next().unwrap().at;

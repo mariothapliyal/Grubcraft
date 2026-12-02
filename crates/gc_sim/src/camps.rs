@@ -24,9 +24,9 @@
 //!   regiments, to command as their own. Then they are the camp's again,
 //!   whole, and walk home; the camp is still there to clear. Should they
 //!   all fall in its service, the camp is gone and pays nobody.
-//! - **No building near a camp.** Nothing is laid within [`LEASH_TILES`]
-//!   of a camp that isn't cleared, so no tower shoots one from a place its
-//!   creeps can't reach.
+//! - **No building near a camp.** Nothing is laid within [`GUARD_TILES`]
+//!   of a camp that isn't cleared, and towers never shoot creeps (they
+//!   can't reach a tower to answer it).
 //!
 //! The camps are looked at every [`LOOK_TICKS`]. Everything is reserved
 //! when the Conquest starts; the camps are in the state hash.
@@ -51,6 +51,11 @@ pub const AGGRO_NIGHT_TILES: i32 = 6;
 /// How far from its post a camp chases, in tiles: past the reach of any
 /// bow, so a camp can always get at what shoots it from its post.
 pub const LEASH_TILES: i32 = 32;
+/// Nothing is built within this many tiles of a camp not yet cleared
+/// (footprint middle to post): its aggro radius and a little, so no
+/// building stands among sleeping creeps. Towers never shoot creeps, so
+/// none can whittle a camp from beyond its reach.
+pub const GUARD_TILES: i32 = AGGRO_TILES + 4;
 /// What a creep at home with no foe near heals each second, in percent of
 /// its full hit points (all of them in 20 seconds).
 pub const HEAL_PERCENT: u32 = 5;

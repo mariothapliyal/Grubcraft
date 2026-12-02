@@ -46,8 +46,8 @@ fn guarded_posts(s: &Sense) -> Vec<Vec2> {
 /// A node is served by a drop-off within this many tiles of it.
 const SERVE: f32 = 22.0;
 /// A seep this near a creep camp not yet cleared (tiles) is not built by:
-/// the camp guards its leash and a little more.
-const GUARDED: f32 = gc_sim::camps::LEASH_TILES as f32 + 4.0;
+/// the camp guards its ground and a little more.
+const GUARDED: f32 = gc_sim::camps::GUARD_TILES as f32 + 4.0;
 /// Ticks a lay may take to show on the field before it is tried again.
 const LAY_TICKS: u32 = 3 * TICKS_PER_SECOND;
 /// Ticks a worker sent somewhere is left alone before it counts as idle.

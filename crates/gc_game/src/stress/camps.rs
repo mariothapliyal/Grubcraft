@@ -54,7 +54,16 @@ fn camp(world: &World, ok: impl Fn(&CampView) -> bool) -> Option<(usize, CampVie
 
 /// Open ground about `r` tiles from `at`, the `k`th way round first.
 fn beside(world: &World, at: FxVec2, r: i32, k: usize) -> Option<FxVec2> {
-    let dirs = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)];
+    let dirs = [
+        (1, 0),
+        (0, 1),
+        (-1, 0),
+        (0, -1),
+        (1, 1),
+        (-1, -1),
+        (1, -1),
+        (-1, 1),
+    ];
     (r..r + 12).find_map(|r| {
         (dirs.iter().cycle().skip(k).take(8))
             .map(|(dx, dy)| at + FxVec2::from_ints(dx * r, dy * r))
@@ -168,7 +177,12 @@ fn pulled(real: &Real, report: &mut Report) {
         return;
     };
     report.tick(&mut world, &[spawn(0, real.unit("Mounted Samurai"), near)]);
-    let Some(riders) = world.regiments.iter().find(|r| r.owner == 0).map(|r| r.handle) else {
+    let Some(riders) = world
+        .regiments
+        .iter()
+        .find(|r| r.owner == 0)
+        .map(|r| r.handle)
+    else {
         return;
     };
     let mut furthest = 0.0f32;
@@ -256,7 +270,11 @@ fn cleared(real: &Real, report: &mut Report) {
     let mut took = None;
     for t in 0..180 * SECOND {
         report.tick(&mut world, &[]);
-        if world.camps().nth(k).is_some_and(|c| c.mood == Mood::Cleared) {
+        if world
+            .camps()
+            .nth(k)
+            .is_some_and(|c| c.mood == Mood::Cleared)
+        {
             took = Some(t);
             break;
         }
@@ -267,7 +285,10 @@ fn cleared(real: &Real, report: &mut Report) {
         .sum();
     report.metric("small camp cleared after", super::seconds(took));
     report.metric("men lost", format!("{} of {before}", before - after));
-    report.check("three regiments and a hero clear a small camp", took.is_some());
+    report.check(
+        "three regiments and a hero clear a small camp",
+        took.is_some(),
+    );
     report.check(
         "losing at most a fifth of their men",
         (before - after) * 5 <= before,

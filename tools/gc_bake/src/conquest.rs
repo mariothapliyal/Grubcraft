@@ -221,8 +221,10 @@ fn power_record(
         Some(Built::Foreclose) => (cq::POWER_FORECLOSE, 0),
     };
     let tiles = match effect {
-        cq::POWER_RAISE | cq::POWER_HIRE | cq::POWER_FORECLOSE => u8::try_from(whole_tiles(a.radius).map_err(bad)?)
-            .map_err(|_| bad("reaches more than 255 tiles"))?,
+        cq::POWER_RAISE | cq::POWER_HIRE | cq::POWER_FORECLOSE => {
+            u8::try_from(whole_tiles(a.radius).map_err(bad)?)
+                .map_err(|_| bad("reaches more than 255 tiles"))?
+        }
         _ => 0,
     };
     let meter = match cq::METER_NAMES.iter().position(|&n| n == meter) {

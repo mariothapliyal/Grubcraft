@@ -121,7 +121,14 @@ fn world() -> World {
 
 fn cast(w: &mut World, x: i32, y: i32) -> bool {
     let target = PowerTarget::Point(FxVec2::from_ints(x, y));
-    order(w, 0, Command::UsePower { power: FORECLOSE, target })
+    order(
+        w,
+        0,
+        Command::UsePower {
+            power: FORECLOSE,
+            target,
+        },
+    )
 }
 
 fn creeps(w: &World) -> impl Iterator<Item = crate::RegimentView> + '_ {
@@ -143,7 +150,11 @@ fn a_foreclosed_camp_serves_then_walks_home_whole() {
     assert_eq!(creeps(&w).count(), 2);
     assert!(creeps(&w).all(|r| r.owner == TITAN_SPAWN));
     assert!(!cast(&mut w, 30, 30), "no camp near there");
-    assert_eq!(w.bank(0).unwrap().tithe, 200, "a refused cast costs nothing");
+    assert_eq!(
+        w.bank(0).unwrap().tithe,
+        200,
+        "a refused cast costs nothing"
+    );
     assert!(cast(&mut w, POST.0 - 6, POST.1));
     assert_eq!(w.bank(0).unwrap().tithe, 140);
     assert!(creeps(&w).all(|r| r.owner == 0), "they serve the caster");

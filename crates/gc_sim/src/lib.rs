@@ -24,9 +24,9 @@ pub mod blueprints;
 pub mod bodies;
 pub mod bridges;
 pub mod brigades;
-pub mod camps;
 #[cfg(test)]
 mod camp_sim_tests;
+pub mod camps;
 pub mod champions;
 pub mod chords;
 pub mod clearing;
@@ -3197,7 +3197,10 @@ impl World {
             return false;
         };
         // Foreclose needs a camp to take before it is paid for.
-        let foreclose = match (c.powers.stats().get(usize::from(power)).map(|p| p.effect), target) {
+        let foreclose = match (
+            c.powers.stats().get(usize::from(power)).map(|p| p.effect),
+            target,
+        ) {
             (Some(PowerEffect::Foreclose { tiles }), PowerTarget::Point(at)) => {
                 match self.camps.foreclosable(&self.regiments, at, tiles) {
                     Some(k) => Some(k),
@@ -3219,7 +3222,13 @@ impl World {
         if let (Cast::Done, Some(k)) = (cast, foreclose) {
             let lasts = (c.powers.stats().get(usize::from(power))).map_or(0, |p| p.duration_ticks);
             let mut slots = [0; camps::MAX_CAMP_REGIMENTS];
-            let n = (self.camps).foreclose(&mut self.regiments, k, player, self.tick + lasts, &mut slots);
+            let n = (self.camps).foreclose(
+                &mut self.regiments,
+                k,
+                player,
+                self.tick + lasts,
+                &mut slots,
+            );
             for &i in &slots[..n] {
                 self.vision
                     .start(&self.regiments, &self.units, &self.terrain, i);

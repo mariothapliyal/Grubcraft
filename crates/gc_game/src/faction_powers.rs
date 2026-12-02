@@ -79,9 +79,7 @@ impl Aim {
             PowerEffect::Summon { .. } => Some(Aim::Shrine),
             PowerEffect::Raise { tiles, .. }
             | PowerEffect::Hire { tiles, .. }
-            | PowerEffect::Foreclose { tiles } => {
-                Some(Aim::Ground(u16::from(tiles)))
-            }
+            | PowerEffect::Foreclose { tiles } => Some(Aim::Ground(u16::from(tiles))),
         }
     }
 

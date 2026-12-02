@@ -34,7 +34,7 @@ The world-party plumbing of choice 1 (bands, ownership moves, players-only victo
 - **The Old Mouth:** one boss on Large Conquest maps, in the map's deepest lair. Huge, slow, a single model with many hit points; drops a good item and shows the whole map to its killer's side for 20 seconds.
 - **Camps** are a few creep regiments at a camp site, in three sizes (small, medium, large), placed by the map from the sites that exist today ("The lair", "The old fort", camps by contested Marrow veins), and guarding what the map put near them.
 - **Rules, not a mind:** a camp sleeps at its post. It wakes when an enemy regiment comes within its **aggro radius** (12 tiles by day, 6 at night), fights, chases up to its **leash** (32 tiles from the post, past any bow's reach), then walks home and heals to full over 20 seconds. Woken creeps call the rest of their camp. Creeps never go hunting and never leave their leash.
-- **No free kills:** a creep walking home that is hurt by an enemy inside the leash turns and fights again, and nothing can be built within the leash of a camp's post, so a tower can't shoot a camp from beyond its reach.
+- **No free kills:** a creep walking home that is hurt by an enemy inside the leash turns and fights again; towers never shoot creeps, and nothing can be built within 16 tiles (aggro plus 4) of a camp not yet cleared.
 - **Rewards:** killing creeps gives hero experience through the existing rule (deaths near a hero), a camp's loot when its last creep falls (Grub, Marrow and a chance of an item, by camp size), and (once the ledger lands in stage 2) a memory with any hamlet within 30 tiles ("Killed creeps near our home"). Camps don't come back.
 
 ### Hero items

@@ -84,7 +84,12 @@ pub fn drop_of(tier: u8, camp: u16, tick: u32) -> Option<ItemId> {
     let of_tier = ITEMS.iter().filter(|i| i.tier == tier).count();
     let pick = (usize::from(camp) + tick as usize / crate::TICKS_PER_SECOND as usize)
         .checked_rem(of_tier)?;
-    let k = ITEMS.iter().enumerate().filter(|(_, i)| i.tier == tier).nth(pick)?.0;
+    let k = ITEMS
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| i.tier == tier)
+        .nth(pick)?
+        .0;
     ItemId::try_from(k).ok()
 }
 
@@ -100,7 +105,11 @@ pub struct Carried {
 /// What `slots` give together.
 pub fn carried(slots: &[Option<ItemId>; SLOTS]) -> Carried {
     let mut c = Carried::default();
-    for i in slots.iter().flatten().filter_map(|&k| ITEMS.get(usize::from(k))) {
+    for i in slots
+        .iter()
+        .flatten()
+        .filter_map(|&k| ITEMS.get(usize::from(k)))
+    {
         c.hp = c.hp.saturating_add(i.hp);
         c.melee_percent = c.melee_percent.saturating_add(i.melee_percent);
         c.missile_percent = c.missile_percent.saturating_add(i.missile_percent);

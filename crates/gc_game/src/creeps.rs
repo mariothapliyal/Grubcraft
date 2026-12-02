@@ -36,6 +36,9 @@ pub fn model_name(name: &str) -> &str {
         .map_or(name, |&(_, borrowed)| borrowed)
 }
 
+/// Maps this many tiles a side or more (Large) have the Old Mouth.
+const OLD_MOUTH_TILES: u32 = 640;
+
 /// How far a small camp's post stands from the contested Marrow vein it
 /// guards, in tiles, so its workers' ground stays clear of the creeps.
 const VEIN_OFFSET: i32 = 6;
@@ -137,9 +140,24 @@ pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
         }
     };
     let starts: Vec<(i32, i32)> = map.objects_of(Kind::Start).map(|o| o.at).collect();
+    // A large map with no Old Mouth of its own wakes it in the lair
+    // nearest its middle.
+    let mid = map.tiles as i32 / 2;
+    let boss_lair = (map.tiles >= OLD_MOUTH_TILES
+        && map.objects_of(Kind::OldMouth).next().is_none())
+    .then(|| {
+        (map.objects.iter().enumerate())
+            .filter(|(_, o)| o.kind == Kind::CreepCamp && o.label == "The lair")
+            .min_by_key(|(_, o)| (o.at.0 - mid).pow(2) + (o.at.1 - mid).pow(2))
+            .map(|(k, _)| k)
+    })
+    .flatten();
     let mut camps = Vec::new();
-    for o in &map.objects {
+    for (n, o) in map.objects.iter().enumerate() {
         match o.kind {
+            Kind::CreepCamp if boss_lair == Some(n) => {
+                camps.push(setup(tile_centre(o.at), BOSS_CAMP));
+            }
             Kind::CreepCamp => {
                 if let Some(k) = kind_of(&o.label) {
                     camps.push(setup(tile_centre(o.at), k));
@@ -164,26 +182,17 @@ pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
     }
     // Camps too near each other would wake together: the first of them
     // (a site's camp before a vein's) guards that ground alone.
-    // Nor does any guard ground a start builds on.
-    let far_from_starts = |c: &CampSetup| {
-        starts.iter().all(|&s| {
-            let gap = (c.at - tile_centre(s)).length_sq_raw();
-            gap >= sq(START_CLEAR)
-        })
-    };
     let mut kept: Vec<CampSetup> = Vec::with_capacity(camps.len());
     for c in camps {
-        if far_from_starts(&c) && kept.iter().all(|k| (k.at - c.at).length_sq_raw() >= apart()) {
+        if kept
+            .iter()
+            .all(|k| (k.at - c.at).length_sq_raw() >= apart())
+        {
             kept.push(c);
         }
     }
     kept
 }
-
-/// No camp stands nearer a start than this, in tiles: its leash, where
-/// nothing is built, stays clear of the base a start grows (about 20
-/// tiles round its hall).
-pub const START_CLEAR: i32 = gc_sim::camps::LEASH_TILES + 20;
 
 fn sq(tiles: i32) -> u64 {
     u64::from(Fx::from_int(tiles).raw().unsigned_abs()).pow(2)
@@ -227,11 +236,14 @@ mod tests {
         let map = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, 384, 5);
         let camps = camps_of(&data, &map);
         assert!(camps.len() >= 2, "{} camps", camps.len());
-        let starts: Vec<_> = map.objects_of(Kind::Start).map(|o| tile_centre(o.at)).collect();
+        assert!(
+            !camps.iter().any(|c| c.boss),
+            "no Old Mouth on a 384-tile map"
+        );
+        let large = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, 640, 5);
+        let boss = camps_of(&data, &large).iter().filter(|c| c.boss).count();
+        assert_eq!(boss, 1, "a Large map has the Old Mouth");
         for (i, c) in camps.iter().enumerate() {
-            for &s in &starts {
-                assert!((c.at - s).length_sq_raw() >= sq(START_CLEAR), "a camp by a start");
-            }
             assert!(c.creeps.iter().flatten().count() > 0);
             for d in &camps[i + 1..] {
                 assert!((c.at - d.at).length_sq_raw() >= apart(), "camps too close");

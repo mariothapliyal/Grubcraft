@@ -475,7 +475,7 @@ impl Conquest {
                 gc_fixed::Fx::from_ratio(2 * y + d, 2),
             );
             if (self.guarded.iter())
-                .any(|&at| crate::camps::within(at, middle, crate::camps::LEASH_TILES))
+                .any(|&at| crate::camps::within(at, middle, crate::camps::GUARD_TILES))
             {
                 return Err(Refusal::Guarded);
             }

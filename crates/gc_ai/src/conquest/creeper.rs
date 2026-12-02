@@ -157,7 +157,10 @@ impl Creeper {
                 }
             }
             Phase::Looting { at, ends } => {
-                let lying = s.world.items_on_ground().any(|d| v2(d.at).distance(at) < 1.0);
+                let lying = s
+                    .world
+                    .items_on_ground()
+                    .any(|d| v2(d.at).distance(at) < 1.0);
                 if !lying || s.now >= ends {
                     self.end(s.now);
                 }
