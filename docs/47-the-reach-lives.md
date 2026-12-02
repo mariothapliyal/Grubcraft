@@ -1,0 +1,204 @@
+# 47 · The Reach Lives: finishing M4
+
+Mario's ask (2026-12-02, 2:22 pm NZDT): "Complete living world M4 comprehensively", with the order and staging left to Claude ("As you see fit"). This document is the plan for everything milestone M4 of [13 · Roadmap](13-roadmap.md#m4--the-reach-lives) still lacks, checked against `main` after #470 and against the gap list kept in the project files (`plans/roadmap-gaps.md`, refreshed 2026-12-02).
+
+It covers the open M4 rows: creep camps, hero items, the relations ledger, playable hamlets, mercenaries and mercenary companies, the parley panel and the Envoy, frontier sites and first contact, Titan Events, neutral Shrines, the post-game screen and "Restage this battle", the Codex, unit voices and faction themes, the two launch maps, and the water engine's last stages. Concord's Foreclose (an M5 power) is built here too, because it only waits on creep camps.
+
+Not in this plan: the movement overhaul's stage 5 and the Brood line footprints (the movement thread's), the tutorial, hints and primers (built, #451), and the newcomer test in M4's exit (it needs people).
+
+## Ground rules for every stage
+
+- **One sim thread for M4.** Sim changes are bundled into five PRs (stages 1 to 4 and 8), each taking one rules-version turn (`sim-next`, `scripts/rules-bump.py`) and re-blessing the golden replays once.
+- **No faction stat changes.** Existing units, buildings and powers keep their numbers. New systems get their own numbers, measured with headless tests and the balance tournament. If a new system moves a faction pair's Conquest result by more than 5 points, the new system's numbers change, not the faction's.
+- **Every PR:** `scripts/pre-pr-check.sh`, `/simplify` and `/code-review` on Opus, guides and docs updated in the same PR, its stress scenario added and run, and computer players using the feature before it counts as done.
+- **Conquest only,** unless a stage says otherwise. Field Battles keep their clean field.
+- **Helpers:** Sonnet 5.5 writes UI, render and tool work behind the sim API (parley panel, post-game screen, Codex pages, models); Haiku 5.5 does docs, tests and bench runs. The lead reviews every helper diff and keeps the sim, netcode and replay logic.
+
+## Two choices made up front
+
+Both were checked on Opus before building (see the end of this document).
+
+1. **World parties use the free party slots.** Matches hold at most six players, and the sim has room for eight parties (`MAX_PARTIES`). Party 6 is the **Titan-spawn** (creeps) and party 7 the **Grubfolk** (hamlet garrisons, militia not yet hired, and mercenary companies between contracts). The stance table already treats a party with no team as hostile to all, so creeps need no new combat code, and hook 8 (widening past eight parties, [18](18-ai.md#engine-hooks)) is not needed for M4.
+2. **Hollow Lung and Marrowfen are made as named grown maps**, not hand-drawn ones: presets of the Living Land generator ([27](27-living-land.md)) that steer it to each map's idea (a central bowl ringed by Shrines; Marrow-rich bog lowlands). They join the lobby's Land list beside Random, Plains, Mixed and Wild. Hand-drawn maps would be the only ones in the lobby that never change, and the grown maps already pass the fairness checks.
+
+## Stage 1 · Creep camps, the ledger and hero items (sim PR 1)
+
+### The ledger (engine hook 7, first half)
+
+- A party table: kind (Player, Titan-spawn, Grubfolk hamlet, Company), kin group, starting attitude.
+- For each ordered pair of parties, **liking** (−100 to +100) and **trust** (0 to 100), made of **memories** that fade. A fixed pool of 512 memories, the faintest forgotten first; one memory per kind of event per pair, repeats add up to a cap.
+- The event table lives in `data/relations.ron`, with the first-pass values of [18 · Relations](18-ai.md#memories-and-time).
+- **Stance** for rule-driven parties follows liking (Friendly at +30, Neutral at 0, Wary below 0, Hostile at −30, with a 5-point gap so it doesn't flicker). Hamlets each count as their own party in the ledger (up to 16), sharing the Grubfolk regiment slot 7; their stance decides what their garrison does.
+- Players' stances to each other stay the lobby's teams. Hashed, updated on events and once a second for fading.
+
+### Creep camps
+
+- **Creeps** are party 6 regiments with four new unit types in `data/units.ron`: **Gutworms** (seeps and bogs, burrow until an enemy is close, weak), **Bile Toads** (fords and bogs, slow, spit at range), **Marrow Golems** (Marrow veins, heavy and slow, drop 40 Marrow each on death) and **Rib Harpies** (ridges, fast light skirmishers). Harpies don't fly: the sim has no air layer, and adding one is not worth it for one creep.
+- **The Old Mouth:** one boss on Large Conquest maps, in the map's deepest lair. Huge, slow, a single model with many hit points; drops a good item and shows the whole map to its killer's side for 20 seconds.
+- **Camps** are a few creep regiments at a camp site, in three sizes (small, medium, large), placed by the map from the sites that exist today ("The lair", "The old fort", camps by contested Marrow veins), and guarding what the map put near them.
+- **Rules, not a mind:** a camp sleeps at its post. It wakes when an enemy regiment comes within its **aggro radius** (12 tiles by day, 6 at night), fights, chases up to its **leash** (20 tiles from the post), then walks home and heals to full over 20 seconds. Woken creeps call the rest of their camp. Creeps never go hunting and never leave their leash.
+- **Rewards:** killing creeps gives hero experience through the existing rule (deaths near a hero), a camp's loot when its last creep falls (Grub, Marrow and a chance of an item, by camp size), and a ledger memory with any hamlet within 30 tiles ("Killed creeps near our home"). Camps don't come back.
+
+### Hero items
+
+- `data/items.ron`: about 18 items in three tiers, each either **passive** (a stat aura or a hero stat: leadership reach, melee, defence, regeneration, pace) or **single-use** (a heal, a morale rally, a short sight reveal), reusing the hero ability effect primitives ([44](44-hero-abilities.md)).
+- **Three slots a hero.** An item dropped by a camp lies on the ground as a pickup; the nearest hero of the side that killed the camp (or any hero walking over it later) takes it. A full hero leaves it. A fallen hero keeps its items; a dead one revived at its building keeps them too.
+- Items come from camps in this stage and from Town and Bazaar markets in stage 2.
+
+### Foreclose (Concord, M5)
+
+The Tithe contract already listed in [03](03-factions.md) (60 Tithe, tier 2, 120 s cooldown): cast on a creep camp, its creeps serve the Concord for 120 seconds as a regiment the Concord commands, then go home to their post at full strength (and the camp is still there to be cleared later).
+
+### Real use
+
+- **Armies passing a camp.** Trails already avoid lairs (`grown/trails.rs`); the map keeps every camp at least its aggro radius plus 4 tiles off the trails and passes it doesn't guard, so a column of march on a trail never wakes one by accident. A stress scenario walks a six-regiment army past a camp on the nearest trail and checks no creep wakes.
+- **Clearing.** A tier-1 force (three regiments and a hero) clears a small camp and loses at most a fifth of its men; a medium camp needs four or five regiments; a large camp or the Old Mouth needs a tier-2 army. Measured in a headless test for each faction.
+- **Pulling and leash.** Creeps that chase to the leash and turn home take no free hits from the rule itself (they walk home in order, at their own pace), but a player can pull a camp into a prepared line on purpose. A stress scenario pulls a camp to its leash and back three times and checks the creeps end at their post at full health.
+- **Ford and bog camps.** Bile Toads and Gutworms live in water; the wading rules (slow, extra blows on waders) already apply to them, so fighting them in the ford is harder, and baiting them out onto dry ground is the play.
+- **Fights that spill.** Two players fighting by a camp wake it; it attacks whoever is nearest, so a battle fought on a lair's doorstep turns three-sided. Creeps share no side, so they never help either player.
+
+### Computer players
+
+Veteran and up send their hero and a small army to clear the nearest camp it can beat (by the same estimator the Marshal uses for fights) once its base is safe and before tier 2; General and Warlord take the Old Mouth with a tier-2 army. Every level picks up items. The Concord casts Foreclose on a camp near an enemy army or base.
+
+## Stage 2 · Playable hamlets (sim PR 2)
+
+### Hamlets as places
+
+- Each hamlet becomes a **Grubfolk party** in the ledger, with a **hall** (a neutral building with hit points), a **palisade** for Towns and the Bazaar, a **store** (Grub and Marrow, by size) and a **garrison** (a militia regiment of party 7 that stands on its green: light for a Village, medium for a Town, heavy for the Bazaar).
+- Grown maps place **Towns** and one **Bazaar** besides their Villages: on Medium and Large Conquest maps about one Town per two players and one Bazaar near the middle.
+- **First contact:** a hamlet is Unknown to a player until one of its units sees it; the first sighting pings the minimap and is a ledger event.
+
+### The market
+
+- Swap **Grub for Marrow** or back, in lots of 100 Grub, at the hamlet's price: a Village 4 Grub a Marrow, a Town 3.6, the Bazaar 3.2, plus 25% if the hamlet is Wary of you and 10% off if Friendly.
+- **Moving prices:** every trade moves that hamlet's price 5% against the side that traded (buying Marrow makes Marrow dearer); the price drifts back by 1% every 10 seconds. Each hamlet has one price for everyone, so a rival buying Marrow there makes it dearer for you too.
+- **Trading** is done by a worker or a Caravan standing at the hamlet (the Concord's caravan trade stays as it is), so markets are a reason to hold ground, and a trade is a ledger memory ("Traded with us", +2).
+- Towns and the Bazaar sell **items** (stage 1's list): two at a Town, four at the Bazaar, restocked every 5 minutes, bought by a hero standing at the hamlet.
+
+### Rumours
+
+Pay 60 Grub at a hamlet that is Neutral or better to reveal a circle of 24 tiles you choose within 64 tiles of the hamlet, for 30 seconds. The Bazaar's rumours reach the whole map.
+
+### Mercenaries for every faction
+
+- Hire from a hamlet that is Neutral or better, with a unit at it: a **Village** hires out **Grubfolk Militia** (spears); a **Town** also **Grubfolk Slingers** and a **hero-for-a-while** (a Grubfolk Reeve, level 3, for 5 minutes); the **Bazaar** also an **exotic**: **Titan-spawn Tamers**, a team driving a tamed Marrow Golem.
+- A hire costs a **fee** plus **upkeep** each minute (a Hire contract, [18](18-ai.md#deals-and-contracts)); stop paying and the regiment leaves after a minute's warning. Mercenaries take supply like your own troops.
+- Each hamlet has a **pool** (Village 2 regiments, Town 3, Bazaar 4) that refills one every 3 minutes; a hamlet hires out nothing while an enemy of yours holds it (the rule Hire Militia uses now).
+- The Concord's **Hire Militia** power stays as it is: its own cheaper, Tithe-paid way to hire at any hamlet.
+
+### Raiding, ruin and rebuilding
+
+- **Attacking** a hamlet's garrison or hall makes it Hostile to you, and every other hamlet Wary of you for about ten minutes (the ledger's kin rule). A Hostile hamlet's garrison shoots and fights your units within 12 tiles and won't trade.
+- **Raiding:** bring down the hall (and, for a Town or the Bazaar, a palisade gap first) and you take its store (Village about 400 Grub and 100 Marrow, Town 700 and 180, Bazaar 1,200 and 300). The hamlet burns (the fire rules, [32](32-changing-land.md)) and stands ruined for 5 minutes, then rebuilds, Hostile to the raider. A razed Bazaar never rebuilds.
+- **Hostile Takeover** (the Concord's Magnate, [17](17-unit-rosters.md)) is left for later; its hero ability list doesn't include it today.
+
+### The parley panel
+
+Select a hamlet's hall or garrison and the panel opens beside the command card ([08 · Parley](08-ui-ux.md#parley-planned-m4)): stance, liking and trust as bars with the top two reasons from the ledger ("You traded with us", "You burned Millbrook"), the current price, and at most four actions on the grid keys (Trade, Hire, Rumours, Gift). Each action shows its likely answer before you commit. No pop-up and no pause.
+
+### Real use
+
+- **Hamlets in the way of armies.** A hamlet's green, cottages and palisade are footprints on the walking grid. The palisade has two gates at least 8 tiles wide (a regiment in column passes; the clearance check covers them), always open to everyone but Hostile parties, so an army can march through a friendly Town in column, and Hostile ones must break a gap or go round. Villages have no palisade.
+- **Caravans and workers at the market.** Traders stand at the hall's door ring; up to six at once, others queue on the green as at a Counting House.
+- **Raids of each size.** One regiment can kill a Village garrison but not a Town's; a Town needs about three regiments and a gap in the palisade; the Bazaar needs a tier-2 army. Stress scenario `hamlet-raid`: three regiments raid a Village and a Town, checking the loot, the fire, the ruin timer and the rebuild.
+- **Fighting near a hamlet.** A fight between two players beside a Neutral hamlet doesn't wake its garrison; stray arrows that hit the garrison count as an attack by the shooter's side.
+- **With fire.** A burning hamlet lights dry woods next to it, as burning buildings do now.
+
+### Computer players
+
+The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trades at the nearest safe market when it lacks Marrow for what it wants to build and has Grub to spare; hires mercenaries when its army is behind and it has the Grub; keeps a useful hamlet Friendly; and raids a hamlet only if its personality's aggression or opportunism is high and no rival is near enough to punish it. Every choice is a command, and the panel shows the same answer it gets.
+
+## Stage 3 · Companies and the frontier (sim PR 3)
+
+### Mercenary companies
+
+- Two or three **companies** on each Medium or Large Conquest map, each with a captain (a hero-like regiment), a personality (honour, greed, vengefulness from [18](18-ai.md#personalities-and-faction-doctrine)), a roster of two to four regiments and a price: a **Grubfolk free company** (spears and slings), **Titan-spawn tamers** (a Golem and Toads) and **disgraced ronin** (swords and bows). They camp at a "company camp" site or at a hamlet, and wander between hamlets every few minutes.
+- **Hiring** is a Hire contract: a fee, then upkeep each minute, for 5 minutes or until cancelled. While it runs the company is **Serving**: the employer commands its regiments (the command test becomes "you own it, or you hold a contract over it", engine hook 2).
+- **Breaking and desertion:** stop paying and the company stops obeying, then walks away. A company with low honour and low trust in you may switch sides to a rival who offers enough more; that is a decision by its small mind, so it always arrives as a visible command and a news line. A cheated company tells every other company (kin), and they all want more from you.
+- **Small minds:** a Sovereign (stay paid, stay alive) and an Envoy (whom to offer itself to, when to raise the price, when to leave); while Serving, its regiments take the employer's orders.
+
+### Frontier sites and first contact (campaign C-0)
+
+- Grown Conquest maps place **4 to 8 frontier slots**, equally far from every start (checked by `gc_mapcheck`), and **3 or more Bloodseep sites** (for stage 4). The match seed fills each slot from [19 · Frontier sites](19-campaign.md#frontier-sites): ruined waystation (cache of 150 Grub and 40 Marrow), lost caravan (rescue it or rob it; gone in 2 minutes), hermit's hollow (50 Grub: next Tremor's place a minute early), Titan scar (reveals the land round it for the match), company camp, relic barrow (a good item, behind a strong camp).
+- **First sight** of any site, hamlet or company pings the minimap, raises an edge alert and is a ledger event.
+
+### Real use
+
+- Wandering companies keep to trails at a walk, in column, and step aside for armies on the trail like any friendly-to-all column; a company's camp is not on a trail.
+- A hired company in a player's army moves and fights through the same orders as the player's own regiments, including group orders and brigades ([42](42-armies-that-march.md)).
+- Stress scenario `company-turns`: a low-honour company Serving player 1 is outbid by player 2 in mid-battle and changes sides without leaving a regiment in two armies.
+
+### Computer players
+
+The Envoy scouts frontier slots with its scouts (the Spymaster's oldest-belief rule already sends them), takes caches, rescues caravans if it is friendly with hamlets, buys the hermit's secret when Tremors are on, and hires a company when it is behind and can pay. It never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
+
+## Stage 4 · Titan Events and Shrines (sim PR 4)
+
+### Titan Events ([04](04-economy.md#titan-events-the-living-world))
+
+- **Tremor** at minutes 12, 24 and 36: a beacon marks a Bloodseep site 60 s before a **Bloodseep** opens there (a Grub seep at double rate holding 5,000). The site is picked from the match seed among the sites furthest, on average, from every start, so it is always contested.
+- **Marrow Bloom**, randomly after minute 15: a creep-guarded vein refills to full, with a news line for players who can see it.
+- **Heartbeat** every 10 minutes: for 30 seconds regiments within 16 tiles of the Titan's Heart heal 1 hit point a soldier a second and gain morale.
+- **Gut Fog**, a map setting (off, light, heavy): banks of fog drift over low ground every few minutes and shrink sight ranges inside them to half.
+- **Lobby switch:** Titan Events on (default) or off. Gut Fog has its own setting. All events are seeded by the match seed, so lockstep and replays hold.
+
+### Neutral Shrines
+
+- A map's Shrines ("The standing stones" on grown maps; the Hollow Lung's rim) are captured by standing regiments within 5 tiles of one with no enemy within 5 tiles, for 20 seconds. A captured Shrine gives sight of 24 tiles round it and a small aura (regiments of its holder within 12 tiles regain morale faster), and pays the Clans Honor as an Ancestor Shrine does.
+- Shrines can be retaken the same way.
+
+### Real use
+
+- **A Bloodseep opening under an army:** the seep's footprint is pushed clear before it opens (regiments standing on it step aside, as for a new building), and workers can gather from it at once. Stress scenario `tremor`: two armies converge on a Bloodseep; checks the push-off and that both sides' workers can reach it.
+- **Fog in battle:** Gut Fog only changes sight, never movement; ambush rules read the shrunken sight, so fog makes the lowland ambushes of [20](20-ambushes.md) stronger, which is the point.
+- **Shrine capture by a big army:** capture counts regiments, not soldiers, so a single regiment is as good as ten, and a contested Shrine doesn't flip.
+
+### Computer players
+
+The Marshal treats a Tremor beacon as an objective worth contesting when its army is near even; the Steward sends workers to a held Bloodseep. Veteran and up capture Shrines on their side of the map and retake lost ones. Armies avoid fighting in heavy fog without detectors, or seek it as an ambusher by personality.
+
+## Stage 5 · After the battle (no sim change)
+
+- **Post-game screen:** the winner, graphs over time (income, army value, supply), a list of the biggest battles (by soldiers killed, found by grouping deaths close in time and place) with **Watch** (open the replay at that moment) and **Restage**, the most deadly regiment, and one funny stat. The numbers are sampled from the sim's public views every 10 seconds during the match (`gc_match`), so the sim is untouched.
+- **Restage this battle:** from a Conquest match's battle list, replay to the tick the battle began, copy the regiments that fought it (with their soldiers, veteran ranks and heroes), and start a Field Battle on the same map at that spot with only those armies, through `MatchSetup` (hook 6, [18](18-ai.md#engine-hooks)). Players choose which side they take; computer players take the rest.
+- Sonnet helper for the screen; the lead builds the restage copy.
+
+## Stage 6 · Codex and sound (no sim change)
+
+- **Codex:** a **Mechanics** tab in the Guide with short entries for every M4 system (creeps, items, hamlets, the market, raiding, reputation, companies, Titan Events, Shrines) and the older ones the Guide doesn't explain (morale, charges, formations, fog, upkeep, tiers, prisoners), each with its real numbers from the sim's constants, and good-against and weak-against rows on every troop card from the class table.
+- **Unit voices:** acknowledgements when a regiment is selected and ordered, and barks for "under attack" and "routing", in each faction's voice, from CC0 or CC-BY recordings (credited), at most one voice line at a time; the voices volume setting applied, and the effects and interface volumes with it.
+- **Faction themes:** a calm and a battle loop for the Brood, the Choir and the Concord (the Clans have theirs), and one neutral theme for the menus, made the same way as today's loops.
+
+## Stage 7 · Launch maps (map generator, no sim change)
+
+- **Hollow Lung** (2 to 4 players, Medium): a grown map steered to a great bowl in the middle, the Heart in it and four Shrines on its rim, the starts on the outer slope.
+- **Marrowfen** (2 to 4 players, Medium): low, wet ground, few Grub seeps and many Marrow veins, bogs and fords, more Bile Toad camps. Built for the Choir and the Concord.
+- Both are generator presets (choice 2 above) that pass `gc_mapcheck`'s fairness checks, with their own lobby entries.
+
+## Stage 8 · Water engine, last stages (sim PR 5)
+
+Paused by Mario on 2026-11-01 after stage 4c; listed here because M4 includes it. Stage 4d (computer players clearing log jams and repairing bridges), stage 5 (computer players using the river: fording where it is shallow, choosing crossings, using floods) and stage 6 (dams) from [39](39-water-engine.md). This stage starts last, and only if Mario doesn't stop it when the earlier stages land.
+
+## Stage 9 · M4 playtest
+
+One playtest in the real game with everything on: full six-player and 1v1 Conquest matches against computer players, clips of each new system, a report of what is clunky or breaks across systems, and fixes filed. Then the gap list and [13](13-roadmap.md) are updated.
+
+## Order and timing
+
+Stages 1 to 4 build in order (each needs the one before: the ledger, then hamlets on it, then companies on hamlets' contracts, then events that use camps and sites). Stages 5, 6 and 7 touch no sim and are handed to helpers alongside, each its own PR. Stage 8 follows stage 4. Stage 9 closes M4.
+
+## Numbers to measure, not guess
+
+| What | Target | How |
+|---|---|---|
+| Small camp vs tier-1 force | cleared, at most 20% losses | headless test, every faction |
+| Creeping's effect on faction pairs | no Conquest pair moves more than 5 points | balance tournament with creeps on, against main |
+| Market price | trading 1,000 Grub for Marrow at a Village costs about 30% more than the first lot's price | unit test |
+| Raid payoff | a Village raid pays back one regiment's cost; reputation loss costs more over a match | Conquest AI arena, raiders against traders |
+| Mercenary price | a hired regiment costs about 1.5 times a trained one of the same strength over 5 minutes | unit test from the rosters |
+| Sim cost | ledger and creeps under 0.05 ms a tick; sim heap within 8 MB | benchmarks in CI |
+
+## Checks on this plan
+
+Reviewed on Opus before building (2026-12-02). Notes from the review are folded in above.
