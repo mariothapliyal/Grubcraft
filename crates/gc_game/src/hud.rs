@@ -690,6 +690,7 @@ impl Running {
         const CAMP: u64 = 1 << 63;
         const ITEM: u64 = 1 << 62;
         const HAMLET: u64 = 1 << 61;
+        const SITE: u64 = 1 << 60;
         if !self.can_hover_world() {
             return None;
         }
@@ -724,6 +725,11 @@ impl Running {
             let (title, lines) = self.hamlet_tip(k)?;
             return Some((HAMLET | k as u64, title, lines));
         }
+        if let Some(k) = self.site_under_cursor()
+            && let Some((title, lines)) = self.site_tip(k)
+        {
+            return Some((SITE | k as u64, title, lines));
+        }
         let camps = self.camp_memory.views();
         let i = crate::camp_marks::camp_at(camps, p)?;
         let c = camps[i];
@@ -731,7 +737,10 @@ impl Running {
             .master
             .and_then(|m| self.parties.get(usize::from(m)))
             .map(|party| party.name.as_str());
-        let (title, lines) = crate::camp_marks::camp_tip(&c, master);
+        let (title, mut lines) = crate::camp_marks::camp_tip(&c, master);
+        if self.barrow_under_cursor() {
+            lines.push(crate::site_marks::barrow_line().to_string());
+        }
         Some((CAMP | i as u64, title, lines))
     }
 
@@ -837,6 +846,7 @@ impl Running {
 
         // The hamlet panel closes when the selection changes under it.
         self.tend_parley();
+        self.tend_rob();
         let now_ms = self.now_ms();
         let hover = self.world_hover();
         // Not a regiment, then maybe a creep camp or an item.
@@ -1054,6 +1064,8 @@ impl Running {
             }
         }
         let ability_tips = self.hero_selected().map(|h| self.ability_tips(h));
+        let site_dots = self.site_dots();
+        let rob = self.rob_answer();
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1128,6 +1140,14 @@ impl Running {
                 rect: [at.x - 2.0, at.y - 2.0, 4.0, 4.0],
                 color: m.color(),
                 selected: parley_open == Some(k),
+            });
+        }
+        // The frontier sites the viewer's side has found.
+        for &(at, color) in &site_dots {
+            hud.blocks.push(Block {
+                rect: [at.x - 1.5, at.y - 1.5, 3.0, 3.0],
+                color,
+                selected: false,
             });
         }
         if let Some(structures) = self.world.structures() {
@@ -1486,6 +1506,10 @@ impl Running {
         let parley = self.parley_cache.as_ref();
         if let Some(c) = parley {
             Running::parley_grid(&c.answers, &mut grid);
+        }
+        // A lost caravan's Rob button takes the first slot.
+        if let Some(a) = &rob {
+            Running::rob_grid(a, &mut grid);
         }
         let panel = parley.and_then(|c| c.panel.as_ref());
         if hud.hud.parley.as_ref() != panel {

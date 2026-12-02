@@ -39,6 +39,7 @@ mod dropped;
 mod evolve_tithe;
 mod forest;
 mod forest_pass;
+mod frontier;
 mod gate;
 mod gated_towns;
 pub(crate) mod hamlets;
@@ -119,6 +120,7 @@ const SCENARIOS: &[Scenario] = &[
     camps::SCENARIO,
     hamlets::SCENARIO,
     mercenaries::SCENARIO,
+    frontier::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

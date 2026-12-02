@@ -199,6 +199,7 @@ mod field;
 mod field_balance;
 mod fog;
 mod footprints;
+mod frontier_golden;
 mod fx_demo;
 #[cfg(test)]
 mod goldens;
@@ -264,6 +265,8 @@ mod scenery;
 mod selection;
 mod showroom;
 mod siege;
+mod site_marks;
+mod site_ui;
 mod sky_news;
 mod sounds;
 mod viewer;
@@ -1350,6 +1353,8 @@ struct Running {
     parley: Option<parley::Parley>,
     /// The parley panel and buttons as last built.
     parley_cache: Option<parley::ParleyCache>,
+    /// The lost caravan whose Rob button is open.
+    rob: Option<site_ui::RobOpen>,
     /// The names of mercenaries the viewer hired, by regiment, so the news
     /// can name one after it has left.
     hired_names: Vec<(RegimentHandle, String)>,
@@ -2484,6 +2489,7 @@ impl App {
             attack_warn: None,
             parley: None,
             parley_cache: None,
+            rob: None,
             hired_names: Vec::new(),
             hamlet_memory: Default::default(),
             order_marks: Vec::new(),
@@ -3499,6 +3505,7 @@ impl Running {
                     self.selected.clear();
                 }
                 self.parley = None;
+                self.rob = None;
                 if let Some(rect) = self.selection_box() {
                     self.regiments_in_box(rect);
                     for i in 0..self.boxed.len() {
@@ -3528,6 +3535,9 @@ impl Running {
                                 // Nothing of yours there: the hamlet's
                                 // garrison or green opens its parley panel.
                                 self.open_parley(k);
+                            } else if let Some(k) = self.site_under_cursor() {
+                                // A lost caravan offers to be robbed.
+                                self.open_rob(k);
                             }
                         }
                     }
@@ -5590,6 +5600,7 @@ impl Running {
         if !viewing {
             self.push_camp_marks();
             self.push_hamlet_marks();
+            self.push_site_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
@@ -7986,6 +7997,7 @@ impl Running {
         self.hamlet_memory.reset();
         self.parley = None;
         self.parley_cache = None;
+        self.rob = None;
         self.hired_names.clear();
         self.attack_warn = None;
         self.river_watch.reset();
@@ -9239,6 +9251,13 @@ impl Running {
             self.hamlet_news()
         };
         news.extend(hamlet_lines.iter().map(String::as_str));
+        // Frontier sites found, taken, rescued, robbed or left.
+        let site_lines = if old_news {
+            Vec::new()
+        } else {
+            self.site_news()
+        };
+        news.extend(site_lines.iter().map(String::as_str));
         // Said together, so none hides another from the same tick.
         if !news.is_empty() {
             self.say(news.join(". "));

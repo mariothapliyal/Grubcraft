@@ -191,9 +191,10 @@ fn the_goldens_cover_every_kind_of_command() {
 /// rewritten by `cargo run --release -p gc_replay -- pin` (or by
 /// `scripts/rules-bump.py`, which also takes the next free version).
 const PINNED: (u32, &[(&str, u64)]) = (
-    114,
+    115,
     &[
         ("conquest-evolve-tithe-1v1", 0x57c7dac8a4f91a95),
+        ("conquest-frontier-1v1", 0x62a8b5904ab2b6e4),
         ("conquest-hamlets-1v1", 0xd37009cfa0c2e801),
         ("conquest-heroes-1v1", 0x6f56f7e580b90b98),
         ("conquest-heroes-possessed", 0x38571f3f8a07dfa4),

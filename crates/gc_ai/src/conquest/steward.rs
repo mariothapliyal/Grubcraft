@@ -14,6 +14,7 @@
 mod bridgework;
 mod engineer;
 mod envoy;
+mod frontier;
 mod heroes;
 mod meters;
 mod ransom;
@@ -150,6 +151,10 @@ pub struct Steward {
     last_gift: u32,
     /// Rumours it has bought.
     rumours: u8,
+    /// Its next think about frontier sites, and its worker sent to one
+    /// (see `frontier`).
+    next_frontier: u32,
+    frontier_trip: Option<frontier::Trip>,
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
     sent: Vec<(RegimentHandle, u32)>,
@@ -348,6 +353,7 @@ impl Steward {
         self.evolve(s, clicks, &look, rally);
         self.contracts(s, clicks, &look);
         self.envoy(s, clicks, &look);
+        self.frontier(s, clicks, &look);
         self.tier_up(s, clicks, &look);
         self.raise_towers(s, clicks, &look);
         if !soldiers_first {
