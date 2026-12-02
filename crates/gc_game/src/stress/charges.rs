@@ -273,9 +273,11 @@ fn run(real: &Real, report: &mut Report) {
     // 2026-11-29 main gave 2 in matches 123 to 127 (both in 126); with men
     // pushing enemies and wrapping round them, 125 and 134 of matches 123
     // to 134 give both, 134 soonest; with routs scattering (stage 4) none
-    // of those gave a brace, and 140, 141 and 148 of 135 to 150 give both.
+    // of those gave a brace, and 140, 141 and 148 of 135 to 150 give both;
+    // with hamlets' garrisons on the map (docs/47, stage 2) only 126 of
+    // those six gave a pull-out, so it is played first.
     let mut seen = [0u32; 2];
-    for seed in [140, 141, 148, 134, 125, 126] {
+    for seed in [126, 140, 141, 148, 134, 125] {
         let more = ai_match(real, report, seed);
         seen = [seen[0] + more[0], seen[1] + more[1]];
         if seen.iter().all(|&n| n > 0) {
