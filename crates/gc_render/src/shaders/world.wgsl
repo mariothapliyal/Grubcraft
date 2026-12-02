@@ -4105,7 +4105,8 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
 // The lowest part of a soldier takes the ground he stands on (High and
 // Ultra): dust where the ground is dry and trodden, mud where rain or the
 // scar map's soak has made it soft, snow where it lies, and in a river the
-// water's wet up to as high as the ford is deep, darker and glossy.
+// water's wet up to where it meets him (and a little more in a deep river),
+// darker and glossy.
 //
 // The vertex stage finds where each vertex is over his feet (`hem_at`: the
 // terrain's height or just under the water line, as `ground_at` stands him,
@@ -4118,8 +4119,12 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
 const HEM_TOP: f32 = 0.28;
 const HEM_DUST = vec3<f32>(0.58, 0.48, 0.34);
 const HEM_MUD = vec3<f32>(0.2, 0.14, 0.09);
-// The most of a ford's depth the wet climbs, in tiles (the thigh).
-const HEM_WET_MAX: f32 = 0.6;
+// How high the wet line stands over the water's own surface, in tiles: a
+// soldier is stood just under the water line whatever the river's depth
+// (`ground_at`), so the wet is the water's reach to his boots plus what the
+// cloth wicks up, more in a deeper river.
+const HEM_WET_BASE: f32 = 0.06;
+const HEM_WET_WICK: f32 = 0.2;
 // The `up` that has no hem (far above any).
 const HEM_NONE: f32 = 99.0;
 
@@ -4140,8 +4145,8 @@ fn hem_at(world: vec3<f32>, lift: f32) -> vec2<f32> {
 fn hem_wear(albedo: vec3<f32>, rough: f32, world: vec3<f32>, hem: vec2<f32>, team: f32, metal: f32) -> vec4<f32> {
     let up = hem.x;
     let depth = hem.y;
-    // The wet line: as high as the water is deep, with a little splash.
-    let ford = select(0.0, min(depth * 0.9 + 0.05, HEM_WET_MAX), depth > 0.02);
+    // The wet line, over his feet: where the water meets him, and the wick.
+    let ford = select(0.0, HEM_WET_BASE + min(depth, 0.6) * HEM_WET_WICK, depth > 0.02);
     if up > max(HEM_TOP, ford + 0.08) {
         return vec4<f32>(albedo, rough);
     }
