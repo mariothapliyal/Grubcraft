@@ -32,6 +32,15 @@ const FAR: (i32, i32) = (100, 24);
 /// (kind, middle), each with a garrison; both players have 1000 Grub and
 /// Marrow.
 fn world(hamlets: &[(HamletKind, (i32, i32))]) -> World {
+    world_with(hamlets, &[], &[])
+}
+
+/// As [`world`], with creep camps and frontier sites.
+fn world_with(
+    hamlets: &[(HamletKind, (i32, i32))],
+    camps: &[crate::camps::CampSetup],
+    sites: &[crate::sites::SiteSetup],
+) -> World {
     let side = (MAP as i32 * CELLS_PER_TILE) as usize;
     let nav = vec![1u8; side * side];
     let base = DRILL_UNITS[0];
@@ -110,6 +119,8 @@ fn world(hamlets: &[(HamletKind, (i32, i32))]) -> World {
         start,
         hamlets: &setups,
         hires: [Some(SOLDIERS); crate::hamlets::HIRE_KINDS],
+        camps,
+        sites,
         ..ConquestSetup::default()
     }));
     w
@@ -701,4 +712,136 @@ fn a_sack_empties_the_pool() {
     assert_eq!(sacks(&log).len(), 1);
     assert!(w.regiments.get(raider).is_some());
     assert_eq!(w.stall(0).unwrap().0, 0);
+}
+
+// Frontier sites (see [`crate::sites`]).
+
+use crate::sites::{CACHE, ROB, SiteKind, SiteSetup};
+
+/// A village in the middle, and one site of `kind` at `SITE` (a caravan's
+/// attackers, a garrison-strength camp, five tiles east of it).
+fn site_world(kind: SiteKind) -> World {
+    let camp = crate::camps::CampSetup {
+        at: at((SITE.0 + 5, SITE.1)),
+        creeps: [Some(GARRISON), None, None, None],
+        grub: 0,
+        marrow: 0,
+        prize: 0,
+        boss: false,
+    };
+    let guarded = kind == SiteKind::Caravan;
+    let site = SiteSetup {
+        at: at(SITE),
+        kind,
+        camp: guarded.then_some(0),
+        caravan: guarded.then_some(WORKER),
+    };
+    let camps = if guarded { vec![camp] } else { Vec::new() };
+    world_with(&[(HamletKind::Village, MIDDLE)], &camps, &[site])
+}
+
+const SITE: (i32, i32) = (30, 100);
+
+fn bank(w: &World, p: PlayerId) -> (u32, u32) {
+    let b = w.bank(p).unwrap();
+    (b.grub, b.marrow)
+}
+
+#[test]
+fn the_first_regiment_at_a_waystation_finds_it_and_takes_its_cache() {
+    let mut w = site_world(SiteKind::Waystation);
+    let before = bank(&w, 0);
+    spawn(&mut w, 1, SOLDIERS, SITE.0 - 15, SITE.1);
+    let mut log = Vec::new();
+    run(&mut w, 2, &mut log);
+    assert_eq!(
+        w.sites()[0].seen,
+        0b10,
+        "found from within the meeting distance"
+    );
+    assert_eq!(w.sites()[0].taken, None, "too far to take it");
+    spawn(&mut w, 0, SOLDIERS, SITE.0 + 2, SITE.1);
+    run(&mut w, 2, &mut log);
+    assert_eq!(w.sites()[0].taken, Some(0));
+    assert_eq!(bank(&w, 0), (before.0 + CACHE.0, before.1 + CACHE.1));
+    assert!(
+        log.iter()
+            .any(|e| matches!(e, Event::CacheTaken { player: 0, .. }))
+    );
+}
+
+#[test]
+fn a_titan_scar_is_claimed_once_and_watched_for_the_match() {
+    let mut w = site_world(SiteKind::Scar);
+    spawn(&mut w, 1, SOLDIERS, SITE.0, SITE.1 + 2);
+    let mut log = Vec::new();
+    run(&mut w, 2, &mut log);
+    assert_eq!(w.sites()[0].taken, Some(1));
+    spawn(&mut w, 0, SOLDIERS, SITE.0 + 2, SITE.1);
+    run(&mut w, 2, &mut log);
+    assert_eq!(w.sites()[0].taken, Some(1), "the first claim holds");
+    assert_eq!(
+        w.sites.watches().collect::<Vec<_>>(),
+        vec![(1, at(SITE))],
+        "its claimer keeps a watch there"
+    );
+}
+
+#[test]
+fn a_lost_caravan_is_rescued_by_clearing_its_attackers() {
+    let mut w = site_world(SiteKind::Caravan);
+    let caravan = w.sites()[0].caravan.expect("the caravan is on the field");
+    let before = (bank(&w, 0), liking(&w, 0, 0));
+    spawn(&mut w, 0, SOLDIERS, SITE.0 + 5, SITE.1 - 3);
+    let mut log = Vec::new();
+    run(&mut w, 1, &mut log);
+    let creep = w.camps.list[0].members[0].unwrap();
+    let i = w.regiments.resolve(creep).unwrap();
+    w.regiments.take_damage(i, 10_000);
+    run(&mut w, 3, &mut log);
+    assert!(
+        log.iter()
+            .any(|e| matches!(e, Event::CaravanRescued { player: 0, .. }))
+    );
+    assert_eq!(w.sites()[0].taken, Some(0));
+    assert!(w.regiments.get(caravan).is_none(), "it goes on its way");
+    assert_eq!(bank(&w, 0).0, before.0.0 + crate::sites::RESCUE_GRUB);
+    assert!(liking(&w, 0, 0) > before.1, "the village hears of it");
+}
+
+#[test]
+fn a_lost_caravan_robbed_pays_more_and_every_hamlet_hears() {
+    let mut w = site_world(SiteKind::Caravan);
+    let rob = Command::Rob { site: 0 };
+    assert!(!order(&mut w, 0, rob), "nobody of theirs there");
+    let before = (bank(&w, 0), liking(&w, 0, 0));
+    spawn(&mut w, 0, SOLDIERS, SITE.0 - 4, SITE.1);
+    let mut log = Vec::new();
+    run(&mut w, 1, &mut log);
+    assert_eq!(w.rob_check(0, 0), Ok(ROB));
+    assert!(order(&mut w, 0, rob));
+    let robbed = |e: &Event| matches!(e, Event::CaravanRobbed { player: 0, .. });
+    assert!(
+        w.events().iter().any(robbed),
+        "told in the tick it was robbed"
+    );
+    let after = bank(&w, 0);
+    assert_eq!((after.0 - before.0.0, after.1 - before.0.1), ROB);
+    assert!(liking(&w, 0, 0) < before.1);
+    assert!(!order(&mut w, 1, rob), "robbed once");
+}
+
+#[test]
+fn a_lost_caravan_nobody_saves_goes_two_minutes_after_it_is_seen() {
+    let mut w = site_world(SiteKind::Caravan);
+    let mut log = Vec::new();
+    run(&mut w, 30, &mut log);
+    assert!(w.sites()[0].caravan.is_some(), "it waits unseen");
+    spawn(&mut w, 1, SOLDIERS, SITE.0 - 15, SITE.1);
+    run(&mut w, crate::sites::CARAVAN_SECS - 5, &mut log);
+    assert!(w.sites()[0].caravan.is_some());
+    run(&mut w, 10, &mut log);
+    assert!(w.sites()[0].caravan.is_none());
+    assert!(log.iter().any(|e| matches!(e, Event::CaravanGone { .. })));
+    assert_eq!(w.sites()[0].taken, None);
 }
