@@ -17,7 +17,6 @@
 //!   Militia from the hamlet nearest home while an enemy army is at its
 //!   buildings.
 
-use gc_sim::camps::Mood;
 use gc_sim::tithe::{KEEP_TILES, MIN_RAISED};
 use gc_sim::{Command, Meter, PowerEffect, PowerTarget, UnitId};
 use glam::Vec2;
@@ -295,7 +294,7 @@ impl Steward {
         // the Marshal's battle takes them in.
         if let Some(p) = foreclose {
             let camp = (s.world.camps())
-                .filter(|c| matches!(c.mood, Mood::Asleep | Mood::Home) && c.master.is_none())
+                .filter(gc_sim::camps::CampView::takeable)
                 .map(|c| v2(c.at))
                 .find(|&at| foes.iter().any(|f| f.distance(at) <= FORECLOSE_NEAR));
             if let Some(at) = camp

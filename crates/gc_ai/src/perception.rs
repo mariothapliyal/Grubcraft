@@ -467,7 +467,7 @@ impl Perception {
     /// against its rivals and deals with creeps on purpose (see
     /// [`crate::conquest::creeper`]).
     pub fn rival(&self, a: PlayerId, b: PlayerId) -> bool {
-        self.hostile(a, b) && !self.stances.is_world(b)
+        self.stances.rival(a, b)
     }
 
     /// Whether `party` is one of the world's (see [`Perception::rival`]).

@@ -30,7 +30,7 @@ mod bridge;
 mod bridge_flood;
 mod bridge_flood_armies;
 mod brigade;
-mod camps;
+pub(crate) mod camps;
 mod charges;
 mod column_of_march;
 mod crossing;

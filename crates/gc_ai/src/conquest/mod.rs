@@ -75,6 +75,11 @@ impl Sense<'_> {
     /// An order for `regiment` to walk to `to` (or the nearest ground it
     /// can stand on), for a party out on its own.
     fn walk(&self, regiment: RegimentHandle, to: Vec2, priority: u8, group: u32) -> Want {
+        self.go(regiment, to, false, priority, group)
+    }
+
+    /// [`Sense::walk`], fighting whatever it meets on the way (`hunt`).
+    fn go(&self, regiment: RegimentHandle, to: Vec2, hunt: bool, priority: u8, group: u32) -> Want {
         let to = self
             .terrain
             .nearest_walkable(to, 6.0)
@@ -85,11 +90,19 @@ impl Sense<'_> {
                 to,
                 facing: None,
                 pace: 0.0,
-                hunt: false,
+                hunt,
             },
             priority,
             group,
         }
+    }
+
+    /// The pace of the slowest of a party's regiments `rs`, tiles a
+    /// second, kept sensible for working out how long a trip takes.
+    fn slowest<'a>(&self, rs: impl Iterator<Item = &'a crate::perception::Seen>) -> f32 {
+        rs.map(|r| self.view.pace(r))
+            .fold(f32::MAX, f32::min)
+            .clamp(0.5, 50.0)
     }
 }
 

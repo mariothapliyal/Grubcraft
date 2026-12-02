@@ -11,12 +11,15 @@
 //!   how long it takes and what it costs them.
 
 use gc_data::Faction;
-use gc_fixed::{Angle, Fx, FxVec2};
+use gc_fixed::{Fx, FxVec2};
 use gc_sim::camps::{AGGRO_TILES, CampView, LEASH_TILES, Mood};
-use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, TITAN_SPAWN, Victories, World};
+use gc_sim::{
+    Command, PlayerCommand, PlayerId, RegimentHandle, TICKS_PER_SECOND, TITAN_SPAWN, Victories,
+    World,
+};
 use gc_ui::lobby::Tempo;
 
-use super::arena::Real;
+use super::arena::{self, Real};
 use super::{Report, Scenario};
 use crate::conquest;
 use crate::headless::Headless;
@@ -28,15 +31,17 @@ pub(super) const SCENARIO: Scenario = Scenario {
     run,
 };
 
-const SEED: u64 = 0xca4b;
-const TILES: u32 = 384;
+pub(crate) const SEED: u64 = 0xca4b;
+pub(crate) const TILES: u32 = 384;
 const SECOND: u32 = TICKS_PER_SECOND;
 
-fn tiles(v: FxVec2) -> f32 {
+pub(crate) fn tiles(v: FxVec2) -> f32 {
     v.length().raw() as f32 / Fx::ONE.raw() as f32
 }
 
-fn world(real: &Real) -> World {
+/// A fresh Conquest match on the real grown map: Ember Clans against the
+/// Brood.
+pub(crate) fn world(real: &Real) -> World {
     let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, TILES, SEED);
     let h = Headless::new(real, map, &[Faction::EmberClans, Faction::Brood], SEED);
     let plan = h.plan(Tempo::Standard, Victories::default());
@@ -44,7 +49,7 @@ fn world(real: &Real) -> World {
 }
 
 /// The camp nearest the map's middle that `ok` takes.
-fn camp(world: &World, ok: impl Fn(&CampView) -> bool) -> Option<(usize, CampView)> {
+pub(crate) fn camp(world: &World, ok: impl Fn(&CampView) -> bool) -> Option<(usize, CampView)> {
     let mid = Fx::from_int(TILES as i32 / 2);
     let mid = FxVec2::new(mid, mid);
     (world.camps().enumerate())
@@ -53,7 +58,7 @@ fn camp(world: &World, ok: impl Fn(&CampView) -> bool) -> Option<(usize, CampVie
 }
 
 /// Open ground about `r` tiles from `at`, the `k`th way round first.
-fn beside(world: &World, at: FxVec2, r: i32, k: usize) -> Option<FxVec2> {
+pub(crate) fn beside(world: &World, at: FxVec2, r: i32, k: usize) -> Option<FxVec2> {
     let dirs = [
         (1, 0),
         (0, 1),
@@ -71,41 +76,44 @@ fn beside(world: &World, at: FxVec2, r: i32, k: usize) -> Option<FxVec2> {
     })
 }
 
-fn spawn(player: PlayerId, unit: u16, at: FxVec2) -> PlayerCommand {
-    PlayerCommand {
+/// Player `player` puts down a regiment of `unit` at `at`.
+pub(crate) fn spawn_at(player: PlayerId, unit: u16, at: FxVec2) -> PlayerCommand {
+    arena::order(
         player,
-        command: Command::SpawnRegiment {
+        Command::SpawnRegiment {
             unit,
             position: at,
-            facing: Angle(0),
+            facing: arena::EAST,
         },
-    }
+    )
 }
 
-fn go(regiment: gc_sim::RegimentHandle, target: FxVec2, hunt: bool) -> PlayerCommand {
-    let (facing, files, pace, brigade) = (None, 0, Fx::ZERO, 0);
-    PlayerCommand {
-        player: 0,
-        command: if hunt {
-            Command::AttackMove {
-                regiment,
-                target,
-                facing,
-                files,
-                pace,
-                brigade,
-            }
-        } else {
-            Command::MoveTo {
-                regiment,
-                target,
-                facing,
-                files,
-                pace,
-                brigade,
-            }
+/// Player `player` puts down the hero `unit` (level 1) at `at`.
+pub(crate) fn hero_at(player: PlayerId, unit: u16, at: FxVec2) -> PlayerCommand {
+    arena::order(
+        player,
+        Command::SpawnHero {
+            unit,
+            position: at,
+            facing: arena::EAST,
+            level: 1,
         },
-    }
+    )
+}
+
+/// Player 0's `regiment` fights its way to `target`.
+pub(crate) fn attack_move(regiment: RegimentHandle, target: FxVec2) -> PlayerCommand {
+    arena::order(
+        0,
+        Command::AttackMove {
+            regiment,
+            target,
+            facing: None,
+            files: 0,
+            pace: Fx::ZERO,
+            brigade: 0,
+        },
+    )
 }
 
 fn run(real: &Real, report: &mut Report) {
@@ -131,15 +139,11 @@ fn passing_by(real: &Real, report: &mut Report) {
         return;
     };
     let line = real.ember_line();
-    let orders: Vec<_> = (0..6)
-        .map(|n| spawn(0, line[n % 3], from + FxVec2::from_ints(-(n as i32) * 6, 0)))
+    let regiments: Vec<_> = (0..6)
+        .map(|n| (line[n % 3], from + FxVec2::from_ints(-(n as i32) * 6, 0)))
         .collect();
-    report.tick(&mut world, &orders);
-    let mine: Vec<_> = (world.regiments.iter())
-        .filter(|r| r.owner == 0)
-        .map(|r| r.handle)
-        .collect();
-    let orders: Vec<_> = mine.iter().map(|&r| go(r, to, false)).collect();
+    let mine = arena::spawn(&mut world, 0, &regiments, arena::EAST);
+    let orders: Vec<_> = mine.iter().map(|&r| arena::move_to(0, r, to)).collect();
     report.tick(&mut world, &orders);
     let mut closest = f32::MAX;
     let mut woke = false;
@@ -176,22 +180,20 @@ fn pulled(real: &Real, report: &mut Report) {
         report.check("open ground round the camp", false);
         return;
     };
-    report.tick(&mut world, &[spawn(0, real.unit("Mounted Samurai"), near)]);
-    let Some(riders) = world
-        .regiments
-        .iter()
-        .find(|r| r.owner == 0)
-        .map(|r| r.handle)
-    else {
-        return;
-    };
+    let riders = arena::spawn(
+        &mut world,
+        0,
+        &[(real.unit("Mounted Samurai"), near)],
+        arena::EAST,
+    )[0];
     let mut furthest = 0.0f32;
     let mut woke = 0;
-    for pull in 0..3 {
-        let orders = [go(riders, near, false)];
+    for _ in 0..3 {
+        let orders = [arena::move_to(0, riders, near)];
         report.tick(&mut world, &orders);
         let mut awake = false;
-        for _ in 0..20 * SECOND {
+        // Back from the last pull's far point first.
+        for _ in 0..60 * SECOND {
             report.tick(&mut world, &[]);
             awake |= world.camps().nth(k).is_some_and(|c| c.mood == Mood::Awake);
             if awake {
@@ -199,7 +201,7 @@ fn pulled(real: &Real, report: &mut Report) {
             }
         }
         woke += u32::from(awake);
-        report.tick(&mut world, &[go(riders, away, false)]);
+        report.tick(&mut world, &[arena::move_to(0, riders, away)]);
         for _ in 0..40 * SECOND {
             report.tick(&mut world, &[]);
             for &(h, _) in &ours {
@@ -208,12 +210,13 @@ fn pulled(real: &Real, report: &mut Report) {
                 }
             }
         }
-        let _ = pull;
     }
     // Home, and healed.
     for _ in 0..30 * SECOND {
         report.tick(&mut world, &[]);
     }
+    let left = world.regiments.get(riders).map_or(0, |v| v.models);
+    report.metric("riders left", left);
     report.metric("times woken", woke);
     report.metric("furthest a creep chased, tiles", format!("{furthest:.1}"));
     report.check("the riders woke the camp each time", woke == 3);
@@ -248,24 +251,19 @@ fn cleared(real: &Real, report: &mut Report) {
     let mut orders = Vec::new();
     for (n, &u) in line.iter().enumerate() {
         if let Some(at) = beside(&world, c.at, AGGRO_TILES + 6, 2 * n) {
-            orders.push(spawn(0, u, at));
+            orders.push(spawn_at(0, u, at));
         }
     }
     if let Some(at) = beside(&world, c.at, AGGRO_TILES + 8, 1) {
-        orders.push(PlayerCommand {
-            player: 0,
-            command: Command::SpawnHero {
-                unit: real.unit("The Daimyo"),
-                position: at,
-                facing: Angle(0),
-                level: 1,
-            },
-        });
+        orders.push(hero_at(0, real.unit("The Daimyo"), at));
     }
     report.tick(&mut world, &orders);
-    let mine: Vec<_> = (world.regiments.iter()).filter(|r| r.owner == 0).collect();
-    let before: u32 = mine.iter().map(|r| u32::from(r.models)).sum();
-    let orders: Vec<_> = mine.iter().map(|r| go(r.handle, c.at, true)).collect();
+    let mine: Vec<_> = (world.regiments.iter())
+        .filter(|r| r.owner == 0)
+        .map(|r| r.handle)
+        .collect();
+    let before = arena::soldiers(&world, &mine);
+    let orders: Vec<_> = mine.iter().map(|&r| attack_move(r, c.at)).collect();
     report.tick(&mut world, &orders);
     let mut took = None;
     for t in 0..180 * SECOND {
@@ -279,10 +277,7 @@ fn cleared(real: &Real, report: &mut Report) {
             break;
         }
     }
-    let after: u32 = (world.regiments.iter())
-        .filter(|r| r.owner == 0)
-        .map(|r| u32::from(r.models))
-        .sum();
+    let after = arena::soldiers(&world, &mine);
     report.metric("small camp cleared after", super::seconds(took));
     report.metric("men lost", format!("{} of {before}", before - after));
     report.check(

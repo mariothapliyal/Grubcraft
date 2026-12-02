@@ -11,6 +11,8 @@ use gc_map::{Kind, Map};
 use gc_sim::UnitId;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS};
 
+use crate::conquest::tile_centre;
+
 /// The creep types, as named in `data/creeps.ron`.
 pub const GUTWORMS: &str = "Gutworms";
 pub const BILE_TOADS: &str = "Bile Toads";
@@ -107,11 +109,6 @@ fn kind_of(label: &str) -> Option<Kind_> {
             ..FORT_CAMP
         },
     })
-}
-
-/// The middle of tile `at`.
-fn tile_centre((x, y): (i32, i32)) -> FxVec2 {
-    FxVec2::from_ints(x, y) + FxVec2::new(Fx::HALF, Fx::HALF)
 }
 
 /// The world unit id of the creep called `name`: after every roster unit.

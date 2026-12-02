@@ -1444,7 +1444,6 @@ struct Running {
     /// The news line's word on the weather and nearby fires.
     sky_news: sky_news::SkyNews,
     /// The items each hero carried a tick ago, to see one taken.
-    item_watch: camp_marks::ItemWatch,
     /// The First Harvest tutorial and the contextual hints.
     coach: coach::Coach,
     /// The tick the news last told of debris striking our troops.
@@ -2532,7 +2531,6 @@ impl App {
                 .map(|s| s.saturating_mul(gc_sim::TICKS_PER_SECOND)),
             hold_camera: std::env::var_os("GC_HOLD_CAMERA").is_some(),
             sky_news: sky_news::SkyNews::default(),
-            item_watch: camp_marks::ItemWatch::default(),
             coach: coach::Coach::default(),
             debris_told: None,
             jam_told: None,
@@ -7647,7 +7645,6 @@ impl Running {
         self.recording = None;
         // The last match's weather and fires are no news in this one.
         self.sky_news = sky_news::SkyNews::default();
-        self.item_watch.reset();
         self.debris_told = None;
         self.jam_told = None;
         // A replay played with its own unit table; what was tuned before
@@ -8426,17 +8423,8 @@ impl Running {
     /// Where you may deploy: a dashed amber ring on the ground.
     fn push_zone_ring(instances: &mut Vec<BoxInstance>, centre: Vec2, radius: f32) {
         let dashes = ((std::f32::consts::TAU * radius / ZONE_DASH_SPACING) as usize).max(8);
-        for k in 0..dashes {
-            let along = Vec2::from_angle(std::f32::consts::TAU * k as f32 / dashes as f32);
-            instances.push(BoxInstance {
-                pos: (centre + along * radius).to_array(),
-                // Each dash lies along the ring.
-                facing: along.to_array(),
-                size: [ZONE_DASH, PLATE_HEIGHT, 0.25],
-                color: [235, 150, 40, 255],
-                lift: 0.01,
-            });
-        }
+        let size = [ZONE_DASH, PLATE_HEIGHT, 0.25];
+        camp_marks::push_dashed_ring(instances, centre, radius, dashes, size, [235, 150, 40]);
     }
 
     /// A ragged amber outline on the ground round a regiment out of order
@@ -9094,39 +9082,35 @@ impl Running {
         let side = self.sandbox.side;
         let tick = self.world.tick_count();
         let mut lines = Vec::new();
-        let cleared = self.world.camps_cleared().to_vec();
-        if !cleared.is_empty() {
-            let camps: Vec<_> = self.world.camps().collect();
-            for c in cleared {
-                let at = from_fx_vec(c.at);
-                let loot = camps.get(usize::from(c.camp));
-                let (grub, marrow) = loot.map_or((0, 0), |v| (v.grub, v.marrow));
-                if c.by == Some(side) {
-                    self.hud.note(gc_ui::alerts::AlertKind::Camp, at, tick);
-                    lines.push(camp_marks::cleared_line(true, "", grub, marrow));
-                } else if let Some(by) = c.by
-                    && (self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)))
-                {
-                    let who = party_name(&self.parties, by);
-                    lines.push(camp_marks::cleared_line(false, &who, grub, marrow));
+        for &e in self.world.events() {
+            match e {
+                gc_sim::events::Event::CampCleared { camp, by, at } => {
+                    let at = from_fx_vec(at);
+                    let loot = self.world.camps().nth(usize::from(camp));
+                    let (grub, marrow) = loot.map_or((0, 0), |v| (v.grub, v.marrow));
+                    if by == Some(side) {
+                        self.hud.note(gc_ui::alerts::AlertKind::Camp, at, tick);
+                        lines.push(camp_marks::cleared_line(true, "", grub, marrow));
+                    } else if let Some(by) = by
+                        && (self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)))
+                    {
+                        let who = party_name(&self.parties, by);
+                        lines.push(camp_marks::cleared_line(false, &who, grub, marrow));
+                    }
                 }
-            }
-        }
-        let took = self
-            .item_watch
-            .look(self.world.heroes().map(|h| (h.owner, h.unit, h.items)));
-        for (owner, unit, item) in took {
-            let (Some(card), Some(name)) = (
-                camp_marks::item_card(item),
-                self.units.names.get(usize::from(unit)),
-            ) else {
-                continue;
-            };
-            if owner == side {
-                lines.push(camp_marks::took_line(
-                    name.trim_start_matches("The "),
-                    card.name,
-                ));
+                gc_sim::events::Event::ItemTaken {
+                    hero, owner, item, ..
+                } if owner == side => {
+                    let name = (self.world.regiments.get(hero))
+                        .and_then(|r| self.units.names.get(usize::from(r.unit)));
+                    if let (Some(card), Some(name)) = (camp_marks::item_card(item), name) {
+                        lines.push(camp_marks::took_line(
+                            name.trim_start_matches("The "),
+                            card.name,
+                        ));
+                    }
+                }
+                _ => {}
             }
         }
         lines

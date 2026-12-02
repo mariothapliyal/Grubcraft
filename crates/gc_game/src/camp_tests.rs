@@ -4,86 +4,25 @@
 //! heal, a tier-1 force clears a small camp at a small cost and is paid
 //! for it, and nothing is built within a camp's leash.
 
-use gc_data::Faction;
-use gc_fixed::{Angle, Fx, FxVec2};
+use gc_fixed::FxVec2;
 use gc_sim::camps::{AGGRO_TILES, CampView, LEASH_TILES, Mood};
-use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, UnitId, Victories, World};
-use gc_ui::lobby::Tempo;
+use gc_sim::{PlayerCommand, TICKS_PER_SECOND, World};
 
-use crate::conquest;
-use crate::headless::{Headless, Real};
-
-const SEED: u64 = 0xca4b;
-const MAP_TILES: u32 = 384;
-
-fn match_on(real: &Real) -> (Headless<'_>, World) {
-    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, MAP_TILES, SEED);
-    let h = Headless::new(real, map, &[Faction::EmberClans, Faction::Brood], SEED);
-    let plan = h.plan(Tempo::Standard, Victories::default());
-    let world = h.world(&plan);
-    (h, world)
-}
-
-fn spawn(player: PlayerId, unit: UnitId, at: FxVec2) -> PlayerCommand {
-    PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: at,
-            facing: Angle(0),
-        },
-    }
-}
-
-fn hero(player: PlayerId, unit: UnitId, at: FxVec2) -> PlayerCommand {
-    PlayerCommand {
-        player,
-        command: Command::SpawnHero {
-            unit,
-            position: at,
-            facing: Angle(0),
-            level: 1,
-        },
-    }
-}
-
-fn tiles(v: FxVec2) -> f32 {
-    v.length().raw() as f32 / Fx::ONE.raw() as f32
-}
+use crate::headless::Real;
+use crate::stress::arena;
+use crate::stress::camps::{
+    attack_move, camp, hero_at, spawn_at as spawn, tiles, world as match_on,
+};
 
 /// The camp nearest the map's middle with exactly `regiments` creeps.
 fn camp_with(world: &World, regiments: u8) -> (usize, CampView) {
-    let mid = Fx::from_int(MAP_TILES as i32 / 2);
-    let mid = FxVec2::new(mid, mid);
-    world
-        .camps()
-        .enumerate()
-        .filter(|(_, c)| c.regiments == regiments)
-        .min_by_key(|(_, c)| (c.at - mid).length_sq_raw())
-        .expect("a camp of that size")
+    camp(world, |c| c.regiments == regiments).expect("a camp of that size")
 }
 
-/// Open ground `tiles` from `at`, towards the map's middle or away.
-fn beside(world: &World, at: FxVec2, tiles: i32, k: i32) -> FxVec2 {
-    let dirs = [
-        (1, 0),
-        (0, 1),
-        (-1, 0),
-        (0, -1),
-        (1, 1),
-        (-1, -1),
-        (1, -1),
-        (-1, 1),
-    ];
-    for r in tiles..tiles + 12 {
-        for (dx, dy) in dirs.iter().cycle().skip(k as usize).take(8) {
-            let p = at + FxVec2::from_ints(dx * r, dy * r);
-            if world.nav().walkable(0, p) {
-                return p;
-            }
-        }
-    }
-    panic!("no open ground near {at:?}");
+/// Open ground `tiles` from `at`, the `k`th way round first.
+fn beside(world: &World, at: FxVec2, tiles: i32, k: usize) -> FxVec2 {
+    crate::stress::camps::beside(world, at, tiles, k)
+        .unwrap_or_else(|| panic!("no open ground near {at:?}"))
 }
 
 fn run(world: &mut World, seconds: u32, orders: &mut Vec<PlayerCommand>) {
@@ -98,7 +37,7 @@ fn run(world: &mut World, seconds: u32, orders: &mut Vec<PlayerCommand>) {
 #[test]
 fn a_camp_sleeps_until_a_player_comes_near() {
     let real = Real::load();
-    let (_, mut world) = match_on(&real);
+    let mut world = match_on(&real);
     let (k, camp) = camp_with(&world, 1);
     assert_eq!(camp.mood, Mood::Asleep);
     let yari = real.unit("Yari Ashigaru");
@@ -123,7 +62,7 @@ fn a_camp_sleeps_until_a_player_comes_near() {
 #[test]
 fn creeps_chase_no_further_than_the_leash_and_go_home_to_heal() {
     let real = Real::load();
-    let (_, mut world) = match_on(&real);
+    let mut world = match_on(&real);
     let (k, camp) = camp_with(&world, 3);
     // Fast riders poke the camp, then ride far away.
     let riders = real.unit("Mounted Samurai");
@@ -138,17 +77,7 @@ fn creeps_chase_no_further_than_the_leash_and_go_home_to_heal() {
         .unwrap()
         .handle;
     let away = beside(&world, camp.at, LEASH_TILES + 30, 1);
-    orders.push(PlayerCommand {
-        player: 0,
-        command: Command::MoveTo {
-            regiment: me,
-            target: away,
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        },
-    });
+    orders.push(arena::move_to(0, me, away));
     // This camp's creeps: those that started near its post.
     let ours: Vec<_> = (world.regiments.iter())
         .filter(|r| r.owner == gc_sim::TITAN_SPAWN && tiles(r.position - camp.at) < 12.0)
@@ -187,35 +116,25 @@ fn creeps_chase_no_further_than_the_leash_and_go_home_to_heal() {
 #[test]
 fn a_tier_one_force_clears_a_small_camp_cheaply_and_is_paid() {
     let real = Real::load();
-    let (h, mut world) = match_on(&real);
+    let mut world = match_on(&real);
     let (k, camp) = camp_with(&world, 1);
-    let line = h.real.ember_line();
+    let line = real.ember_line();
     let daimyo = real.unit("The Daimyo");
     let mut orders = Vec::new();
     for (n, &u) in line.iter().enumerate() {
-        orders.push(spawn(
-            0,
-            u,
-            beside(&world, camp.at, AGGRO_TILES + 6, 2 * n as i32),
-        ));
+        orders.push(spawn(0, u, beside(&world, camp.at, AGGRO_TILES + 6, 2 * n)));
     }
-    orders.push(hero(0, daimyo, beside(&world, camp.at, AGGRO_TILES + 8, 1)));
+    orders.push(hero_at(
+        0,
+        daimyo,
+        beside(&world, camp.at, AGGRO_TILES + 8, 1),
+    ));
     run(&mut world, 1, &mut orders);
     let mine: Vec<_> = world.regiments.iter().filter(|r| r.owner == 0).collect();
     let men_before: u32 = mine.iter().map(|r| u32::from(r.models)).sum();
     let bank_before = world.bank(0).unwrap();
     for r in &mine {
-        orders.push(PlayerCommand {
-            player: 0,
-            command: Command::AttackMove {
-                regiment: r.handle,
-                target: camp.at,
-                facing: None,
-                files: 0,
-                pace: Fx::ZERO,
-                brigade: 0,
-            },
-        });
+        orders.push(attack_move(r.handle, camp.at));
     }
     let mut cleared_at = None;
     for s in 0..180 {
@@ -242,7 +161,7 @@ fn a_tier_one_force_clears_a_small_camp_cheaply_and_is_paid() {
 #[test]
 fn nothing_is_built_inside_a_camps_leash() {
     let real = Real::load();
-    let (_, world) = match_on(&real);
+    let world = match_on(&real);
     let (_, camp) = camp_with(&world, 1);
     let house = real.building("Farmstead");
     let at = beside(&world, camp.at, 10, 0);
@@ -256,22 +175,21 @@ fn nothing_is_built_inside_a_camps_leash() {
 #[test]
 fn a_medium_camp_feeds_a_hero_and_drops_an_item_it_picks_up() {
     let real = Real::load();
-    let (h, mut world) = match_on(&real);
-    let mid = Fx::from_int(MAP_TILES as i32 / 2);
-    let mid = FxVec2::new(mid, mid);
-    let (k, camp) = (world.camps().enumerate())
-        .filter(|(_, c)| c.prize == 1)
-        .min_by_key(|(_, c)| (c.at - mid).length_sq_raw())
-        .expect("a medium camp");
-    let line = h.real.ember_line();
+    let mut world = match_on(&real);
+    let (k, camp) = camp(&world, |c| c.prize == 1).expect("a medium camp");
+    let line = real.ember_line();
     let daimyo = real.unit("The Daimyo");
     let mut orders = Vec::new();
     for n in 0..5 {
         let u = line[n % line.len()];
-        let at = beside(&world, camp.at, AGGRO_TILES + 6, n as i32);
+        let at = beside(&world, camp.at, AGGRO_TILES + 6, n);
         orders.push(spawn(0, u, at));
     }
-    orders.push(hero(0, daimyo, beside(&world, camp.at, AGGRO_TILES + 8, 1)));
+    orders.push(hero_at(
+        0,
+        daimyo,
+        beside(&world, camp.at, AGGRO_TILES + 8, 1),
+    ));
     run(&mut world, 1, &mut orders);
     let mine: Vec<_> = (world.regiments.iter())
         .filter(|r| r.owner == 0)
@@ -279,17 +197,7 @@ fn a_medium_camp_feeds_a_hero_and_drops_an_item_it_picks_up() {
         .collect();
     let attack = |orders: &mut Vec<PlayerCommand>, target: FxVec2| {
         for &r in &mine {
-            orders.push(PlayerCommand {
-                player: 0,
-                command: Command::AttackMove {
-                    regiment: r,
-                    target,
-                    facing: None,
-                    files: 0,
-                    pace: Fx::ZERO,
-                    brigade: 0,
-                },
-            });
+            orders.push(attack_move(r, target));
         }
     };
     attack(&mut orders, camp.at);
@@ -318,17 +226,7 @@ fn a_medium_camp_feeds_a_hero_and_drops_an_item_it_picks_up() {
         let prize = world.items_on_ground().next().unwrap().at;
         for &r in &mine {
             if world.hero_of(r).is_some() {
-                orders.push(PlayerCommand {
-                    player: 0,
-                    command: Command::MoveTo {
-                        regiment: r,
-                        target: prize,
-                        facing: None,
-                        files: 0,
-                        pace: Fx::ZERO,
-                        brigade: 0,
-                    },
-                });
+                orders.push(arena::move_to(0, r, prize));
             }
         }
         for _ in 0..40 {

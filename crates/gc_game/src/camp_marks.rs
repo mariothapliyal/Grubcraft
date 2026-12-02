@@ -5,11 +5,13 @@
 
 use gc_render::BoxInstance;
 use gc_sim::camps::{CampView, Mood};
-use gc_sim::items::{ITEMS, ItemId, SLOTS};
-use gc_sim::{GRUBFOLK, PlayerId, TITAN_SPAWN, UnitId};
+use gc_sim::items::{ITEMS, ItemId};
+use gc_sim::{GRUBFOLK, PlayerId, TITAN_SPAWN};
 use gc_ui::conquest::CampMood;
 use gc_ui::hero::HeroItem;
 use glam::Vec2;
+
+use crate::buildings::plural;
 
 /// The creeps' colour: a sickly bone-ochre, none of the four players'.
 pub const CREEP_COLOR: [u8; 3] = [160, 140, 58];
@@ -53,11 +55,7 @@ pub fn item_card(item: ItemId) -> Option<HeroItem<'static>> {
 
 /// "1 creep" or "3 creeps".
 fn creeps_text(n: u8) -> String {
-    if n == 1 {
-        "1 creep".to_string()
-    } else {
-        format!("{n} creeps")
-    }
+    format!("{n} {}", plural(usize::from(n), "creep", "creeps"))
 }
 
 /// What the mouse on a camp's marker reads: the title, then its lines.
@@ -125,22 +123,40 @@ pub fn camp_at(camps: &[CampView], p: Vec2) -> Option<usize> {
     )
 }
 
-/// A dashed ring on the ground round a camp's post, in its mood's colour,
-/// wider for a boss camp.
-pub fn push_camp_ring(instances: &mut Vec<BoxInstance>, at: Vec2, mood: CampMood, boss: bool) {
-    let radius = if boss { 3.2 } else { 1.8 };
-    let [r, g, b] = mood.color();
-    let dashes = if boss { 20 } else { 12 };
+/// A dashed ring on the ground, `dashes` dashes of `size` (length, height,
+/// width) round `centre` at `radius`, each lying along the ring.
+pub fn push_dashed_ring(
+    instances: &mut Vec<BoxInstance>,
+    centre: Vec2,
+    radius: f32,
+    dashes: usize,
+    size: [f32; 3],
+    [r, g, b]: [u8; 3],
+) {
     for k in 0..dashes {
         let along = Vec2::from_angle(std::f32::consts::TAU * k as f32 / dashes as f32);
         instances.push(BoxInstance {
-            pos: (at + along * radius).to_array(),
+            pos: (centre + along * radius).to_array(),
             facing: along.to_array(),
-            size: [if boss { 0.7 } else { 0.5 }, 0.05, 0.14],
+            size,
             color: [r, g, b, 255],
             lift: 0.01,
         });
     }
+}
+
+/// A dashed ring on the ground round a camp's post, in its mood's colour,
+/// wider for a boss camp.
+pub fn push_camp_ring(instances: &mut Vec<BoxInstance>, at: Vec2, mood: CampMood, boss: bool) {
+    let (radius, dashes, length) = if boss { (3.2, 20, 0.7) } else { (1.8, 12, 0.5) };
+    push_dashed_ring(
+        instances,
+        at,
+        radius,
+        dashes,
+        [length, 0.05, 0.14],
+        mood.color(),
+    );
 }
 
 /// A small glowing marker where an item lies: a gem that bobs a little
@@ -164,48 +180,6 @@ pub fn push_item_marker(instances: &mut Vec<BoxInstance>, at: Vec2, time: f32) {
     });
 }
 
-/// The items each hero carried at the last look, to see one taken.
-#[derive(Clone, Debug, Default)]
-pub struct ItemWatch {
-    seen: Vec<(PlayerId, UnitId, [Option<ItemId>; SLOTS])>,
-}
-
-impl ItemWatch {
-    /// Forget everything (a new match).
-    pub fn reset(&mut self) {
-        self.seen.clear();
-    }
-
-    /// Look at the heroes (owner, type, items) as they are now, and return
-    /// each item a hero holds now that it did not at the last look. A hero
-    /// first seen is only noted.
-    pub fn look(
-        &mut self,
-        heroes: impl Iterator<Item = (PlayerId, UnitId, [Option<ItemId>; SLOTS])>,
-    ) -> Vec<(PlayerId, UnitId, ItemId)> {
-        let now: Vec<_> = heroes.collect();
-        let mut took: Vec<(PlayerId, UnitId, ItemId)> = Vec::new();
-        for &(owner, unit, items) in &now {
-            let Some(&(_, _, before)) =
-                self.seen.iter().find(|&&(o, u, _)| o == owner && u == unit)
-            else {
-                continue;
-            };
-            let count = |slots: &[Option<ItemId>; SLOTS], item| {
-                slots.iter().flatten().filter(|&&i| i == item).count()
-            };
-            for item in items.into_iter().flatten() {
-                let already = took.iter().filter(|&&t| t == (owner, unit, item)).count();
-                if count(&items, item) > count(&before, item) + already {
-                    took.push((owner, unit, item));
-                }
-            }
-        }
-        self.seen = now;
-        took
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,7 +191,6 @@ mod tests {
             creeps: [None; 4],
             mood: Mood::Asleep,
             regiments: 3,
-            hp: 100,
             grub: 40,
             marrow: 10,
             prize: 0,
@@ -331,20 +304,5 @@ mod tests {
         assert_eq!(camp_at(&camps, Vec2::new(10.0, 10.0)), None, "cleared");
         assert_eq!(camp_at(&camps, Vec2::new(30.8, 10.0)), Some(2));
         assert_eq!(camp_at(&camps, Vec2::new(40.0, 10.0)), None);
-    }
-
-    #[test]
-    fn a_hero_taking_an_item_is_noticed_once() {
-        let mut w = ItemWatch::default();
-        let hero = |items| std::iter::once((0, 5, items));
-        assert!(w.look(hero([None; 3])).is_empty(), "first look");
-        assert_eq!(w.look(hero([Some(4), None, None])), [(0, 5, 4)]);
-        assert!(w.look(hero([Some(4), None, None])).is_empty(), "no change");
-        // A second of the same kind is a second taking.
-        assert_eq!(w.look(hero([Some(4), Some(4), None])), [(0, 5, 4)]);
-        // Giving one up is not news.
-        assert!(w.look(hero([Some(4), None, None])).is_empty());
-        w.reset();
-        assert!(w.look(hero([Some(4), None, None])).is_empty());
     }
 }

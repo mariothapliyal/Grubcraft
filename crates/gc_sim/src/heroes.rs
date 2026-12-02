@@ -446,7 +446,9 @@ impl Heroes {
         regs: &mut Regiments,
         stats: &[UnitStats],
         units: &[ConquestUnit],
+        events: &mut crate::events::Events,
     ) {
+        let reach = u64::from(Fx::from_int(items::PICKUP_TILES).raw().unsigned_abs()).pow(2);
         let mut d = 0;
         while d < ground.list.len() {
             let at = ground.list[d].at;
@@ -455,7 +457,7 @@ impl Heroes {
                 .filter_map(|(k, h)| {
                     let i = regs.resolve(h.regiment?)?;
                     let gap = (regs.position[i] - at).length_sq_raw();
-                    generals::near(regs.position[i], at, items::PICKUP_TILES).then_some((gap, k, i))
+                    (gap <= reach).then_some((gap, k, i))
                 })
                 .min_by_key(|&(gap, k, _)| (gap, k));
             let Some((_, k, i)) = taker else {
@@ -467,22 +469,9 @@ impl Heroes {
             if let Some(slot) = h.items.iter_mut().find(|s| s.is_none()) {
                 *slot = Some(item);
             }
-            let Some(s) = stats.get(usize::from(h.unit)) else {
-                continue;
-            };
-            set_level(
-                regs,
-                i,
-                s,
-                grow_by(units, h.unit),
-                h.level,
-                items::carried(&h.items),
-            );
             let more = items::ITEMS.get(usize::from(item)).map_or(0, |t| t.hp);
-            for m in 0..regs.models[i] {
-                let hp = regs.hp_mut(i, m as u8);
-                *hp = hp.saturating_add(more);
-            }
+            restat(regs, stats, units, h, more);
+            events.item_taken(regs.handle(i), h.owner, item, at);
         }
     }
 
@@ -496,13 +485,8 @@ impl Heroes {
             ) else {
                 continue;
             };
-            if mend == 0 {
-                continue;
-            }
-            let full = full_hp(regs, s, i);
-            for m in 0..regs.models[i] {
-                let hp = regs.hp_mut(i, m as u8);
-                *hp = hp.saturating_add(mend).min(full);
+            if mend > 0 {
+                regs.mend(i, mend, full_hp(regs, s, i));
             }
         }
     }
@@ -555,15 +539,27 @@ fn level_up(
     h: &Hero,
     gained: u8,
 ) {
-    let grow = grow_by(units, h.unit);
+    let more = grow_by(units, h.unit).hp.saturating_mul(u16::from(gained));
+    restat(regs, stats, units, h, more);
+}
+
+/// Hero `h`'s regiment takes the stats of its level and items, and each
+/// of its soldiers gains `more` hit points (a level's, or an item's).
+fn restat(regs: &mut Regiments, stats: &[UnitStats], units: &[ConquestUnit], h: &Hero, more: u16) {
     let (Some(i), Some(s)) = (
         h.regiment.and_then(|r| regs.resolve(r)),
         stats.get(usize::from(h.unit)),
     ) else {
         return;
     };
-    set_level(regs, i, s, grow, h.level, items::carried(&h.items));
-    let more = grow.hp.saturating_mul(u16::from(gained));
+    set_level(
+        regs,
+        i,
+        s,
+        grow_by(units, h.unit),
+        h.level,
+        items::carried(&h.items),
+    );
     for m in 0..regs.models[i] {
         let hp = regs.hp_mut(i, m as u8);
         *hp = hp.saturating_add(more);

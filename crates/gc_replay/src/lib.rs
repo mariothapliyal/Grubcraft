@@ -1863,7 +1863,7 @@ mod tests {
         // A camp of the world's (with no team table it is never laid out,
         // but the record keeps it).
         let camps = [gc_sim::camps::CampSetup {
-            at: FxVec2::from_ints(50, 50),
+            at: FxVec2::from_ints(30, 30),
             creeps: [Some(1), None, None, None],
             grub: 60,
             marrow: 60,

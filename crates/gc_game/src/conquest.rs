@@ -371,7 +371,7 @@ pub fn victories(v: Victory) -> Victories {
 }
 
 /// The middle of tile `at`.
-fn tile_centre((x, y): (i32, i32)) -> FxVec2 {
+pub(crate) fn tile_centre((x, y): (i32, i32)) -> FxVec2 {
     FxVec2::from_ints(x, y) + FxVec2::new(Fx::HALF, Fx::HALF)
 }
 

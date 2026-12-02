@@ -43,7 +43,7 @@ const STEPS: [Step; 6] = [
     Step {
         title: "Win",
         scene: win,
-        text: "Clear creep camps for loot and hero items. Right-click enemy buildings to attack; break every enemy main building. Click i for tips.",
+        text: "Right-click enemy buildings to attack. Break every enemy main building. Creep camps pay loot. Click i for tips.",
     },
     Step {
         title: "Team up",

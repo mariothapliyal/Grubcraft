@@ -664,6 +664,31 @@ fn tip_frame(draw: &mut DrawList, r: Rect) {
     draw.border(r.inset(3), 1, theme::WELD);
 }
 
+/// Where a `w` by `h` tooltip goes beside the mouse: right of it, left of
+/// it near the screen's right edge, always wholly on the screen.
+fn tip_beside_mouse(screen: (i32, i32), mouse: (i32, i32), w: i32, h: i32) -> Rect {
+    let x = if mouse.0 + 16 + w + 4 > screen.0 {
+        mouse.0 - 12 - w
+    } else {
+        mouse.0 + 16
+    };
+    let x = x.clamp(4, (screen.0 - w - 4).max(4));
+    let y = (mouse.1 + 18).clamp(4, (screen.1 - h - 4).max(4));
+    Rect::new(x, y, w, h)
+}
+
+/// A tooltip's bold title and, under it, `body` in ink, one line each, in
+/// the frame `r`. Returns the y of the last line drawn.
+fn tip_title_and_lines(draw: &mut DrawList, r: Rect, title: &str, body: &[String]) -> i32 {
+    let mut ty = r.y + TIP_PAD - 1;
+    draw.text_bold(r.x + TIP_PAD, ty, 1, theme::MADDER, title);
+    for line in body {
+        ty += TIP_ROW;
+        draw.text(r.x + TIP_PAD, ty, 1, theme::INK, line);
+    }
+    ty
+}
+
 /// "40 of 60 soldiers".
 fn soldiers_text(models: u32, max_models: u32) -> String {
     format!("{models} of {max_models} soldiers")
@@ -950,21 +975,16 @@ impl Hud {
         let y = y.clamp(4, (screen.1 - h - 4).max(4));
         let r = Rect::new(x, y, w, h);
         tip_frame(draw, r);
-        let mut ty = r.y + PAD - 1;
-        draw.text_bold(r.x + PAD, ty, 1, theme::MADDER, &tip.name);
+        let mut ty = tip_title_and_lines(draw, r, &tip.name, &body);
         if !tip.key.is_empty() {
             let key = format!("[{}]", tip.key);
             draw.text(
                 r.right() - PAD - text_width(&key, 1),
-                ty,
+                r.y + PAD - 1,
                 1,
                 theme::WOAD,
                 &key,
             );
-        }
-        for line in &body {
-            ty += TIP_ROW;
-            draw.text(r.x + PAD, ty, 1, theme::INK, line);
         }
         if !tip.note.is_empty() {
             ty += TIP_ROW;
@@ -1019,14 +1039,7 @@ impl Hud {
         .unwrap_or(1);
         let lines = 4 + i32::from(why.is_some());
         let (w, h) = tip_size(chars, lines as usize);
-        let x = if mouse.0 + 16 + w + 4 > screen.0 {
-            mouse.0 - 12 - w
-        } else {
-            mouse.0 + 16
-        };
-        let x = x.clamp(4, (screen.0 - w - 4).max(4));
-        let y = (mouse.1 + 18).clamp(4, (screen.1 - h - 4).max(4));
-        let r = Rect::new(x, y, w, h);
+        let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
         let (tx, mut ty) = (r.x + PAD, r.y + PAD - 1);
         draw.text_bold(tx, ty, 1, theme::MADDER, &title);
@@ -1073,21 +1086,9 @@ impl Hud {
             .max()
             .unwrap_or(1);
         let (w, h) = tip_size(chars, 1 + body.len());
-        let x = if mouse.0 + 16 + w + 4 > screen.0 {
-            mouse.0 - 12 - w
-        } else {
-            mouse.0 + 16
-        };
-        let x = x.clamp(4, (screen.0 - w - 4).max(4));
-        let y = (mouse.1 + 18).clamp(4, (screen.1 - h - 4).max(4));
-        let r = Rect::new(x, y, w, h);
+        let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
-        let (tx, mut ty) = (r.x + TIP_PAD, r.y + TIP_PAD - 1);
-        draw.text_bold(tx, ty, 1, theme::MADDER, tip.title);
-        for line in &body {
-            ty += TIP_ROW;
-            draw.text(tx, ty, 1, theme::INK, line);
-        }
+        tip_title_and_lines(draw, r, tip.title, &body);
         Some(r)
     }
 

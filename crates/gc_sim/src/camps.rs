@@ -35,6 +35,8 @@ use alloc::vec::Vec;
 
 use gc_fixed::{Angle, Fx, FxVec2};
 
+use crate::combat::Combat;
+use crate::generals::near;
 use crate::regiments::{Regiments, hash_handle};
 use crate::stances::Stances;
 use crate::{PlayerId, RegimentHandle, StateHasher, TICKS_PER_SECOND, TITAN_SPAWN, UnitId};
@@ -75,13 +77,9 @@ pub struct CampSetup {
     pub marrow: u16,
     /// The tier of item it drops (1 to 3), 0 for none.
     pub prize: u8,
-    /// The Old Mouth's lair: clearing it shows the whole map to the side
-    /// that did for [`crate::camps::REVEAL_TICKS`].
+    /// The Old Mouth's lair, the map's one boss camp.
     pub boss: bool,
 }
-
-/// How long the Old Mouth's fall shows the map to its killer's side.
-pub const REVEAL_TICKS: u32 = 20 * TICKS_PER_SECOND;
 
 /// What a camp is doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,8 +121,6 @@ pub struct CampView {
     pub mood: Mood,
     /// Its creeps still standing.
     pub regiments: u8,
-    /// The hit points of every creep still standing.
-    pub hp: u32,
     pub grub: u16,
     pub marrow: u16,
     pub prize: u8,
@@ -134,20 +130,18 @@ pub struct CampView {
     pub master: Option<PlayerId>,
 }
 
-/// A camp cleared this tick: by whom, and what it paid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cleared {
-    pub camp: u16,
-    pub by: Option<PlayerId>,
-    pub at: FxVec2,
+impl CampView {
+    /// Whether creeping or Foreclose may take it on: at rest, serving
+    /// nobody.
+    pub fn takeable(&self) -> bool {
+        matches!(self.mood, Mood::Asleep | Mood::Home) && self.master.is_none()
+    }
 }
 
 /// Every camp of the match.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Camps {
     pub(crate) list: Vec<Camp>,
-    /// Camps cleared since the last tick was told (see [`crate::events`]).
-    pub(crate) cleared: Vec<Cleared>,
     /// The prizes cleared camps dropped, not yet picked up.
     pub(crate) ground: crate::items::Ground,
 }
@@ -158,21 +152,17 @@ impl Camps {
     }
 
     pub(crate) fn views<'a>(&'a self, regs: &'a Regiments) -> impl Iterator<Item = CampView> + 'a {
-        self.list.iter().map(move |c| {
-            let (regiments, hp) = c.standing(regs);
-            CampView {
-                at: c.setup.at,
-                creeps: c.setup.creeps,
-                mood: c.mood,
-                regiments,
-                hp,
-                grub: c.setup.grub,
-                marrow: c.setup.marrow,
-                prize: c.setup.prize,
-                boss: c.setup.boss,
-                cleared_by: c.cleared_by,
-                master: c.master.map(|(p, _)| p),
-            }
+        self.list.iter().map(move |c| CampView {
+            at: c.setup.at,
+            creeps: c.setup.creeps,
+            mood: c.mood,
+            regiments: c.standing(regs).0,
+            grub: c.setup.grub,
+            marrow: c.setup.marrow,
+            prize: c.setup.prize,
+            boss: c.setup.boss,
+            cleared_by: c.cleared_by,
+            master: c.master.map(|(p, _)| p),
         })
     }
 
@@ -198,6 +188,11 @@ impl Camps {
 }
 
 impl Camp {
+    /// See [`CampView::takeable`].
+    fn takeable(&self) -> bool {
+        matches!(self.mood, Mood::Asleep | Mood::Home) && self.master.is_none()
+    }
+
     /// Its creeps still standing, and their hit points.
     fn standing(&self, regs: &Regiments) -> (u8, u32) {
         let mut n = 0;
@@ -258,12 +253,6 @@ fn change_hands(regs: &mut Regiments, i: usize, to: PlayerId) {
     regs.owner[i] = to;
 }
 
-/// Whether `a` and `b` are within `tiles` of each other (centre to centre).
-pub(crate) fn within(a: FxVec2, b: FxVec2, tiles: i32) -> bool {
-    let r = u64::from(Fx::from_int(tiles).raw().unsigned_abs());
-    (a - b).length_sq_raw() <= r * r
-}
-
 /// Where creep `k` of a camp at `at` stands at home: the first in the
 /// middle, the rest round it.
 pub(crate) fn home_of(at: FxVec2, k: usize) -> FxVec2 {
@@ -280,6 +269,8 @@ pub(crate) enum Move {
     /// Back from serving someone (Foreclose): home, and looking about it
     /// afresh as a creep.
     Return(RegimentHandle, FxVec2),
+    /// The camp of this number was cleared.
+    Cleared(u16),
 }
 
 impl Camps {
@@ -307,19 +298,17 @@ impl Camps {
         }
         Camps {
             list,
-            cleared: Vec::with_capacity(setups.len().min(MAX_CAMPS)),
             ground: crate::items::Ground::new(),
         }
     }
 
     /// One look at every camp (see the module docs) at tick `now`, `dark`
     /// at night.
-    /// Returns what its creeps are to do; the camps cleared go in
-    /// [`Camps::cleared`].
+    /// What its creeps are to do, and the camps cleared, go in `moves`.
     pub(crate) fn look(
         &mut self,
         regs: &mut Regiments,
-        stances: &Stances,
+        near_foes: &Foes,
         hp_per_model: impl Fn(UnitId) -> u16,
         dark: bool,
         now: u32,
@@ -352,21 +341,17 @@ impl Camps {
             if standing == 0 {
                 camp.mood = Mood::Cleared;
                 camp.cleared_by = camp.nearest;
-                self.cleared.push(Cleared {
-                    camp: n as u16,
-                    by: camp.nearest,
-                    at: post,
-                });
+                moves.push(Move::Cleared(n as u16));
                 continue;
             }
             let hurt = hp < camp.hp;
             camp.hp = hp;
             // The nearest player's regiment to the post, inside the leash.
-            let foe = nearest_foe(regs, stances, post, LEASH_TILES);
+            let foe = near_foes.nearest(regs, post, LEASH_TILES);
             if let Some(f) = foe {
                 camp.nearest = Some(regs.owner[f]);
             }
-            let close = foe.is_some_and(|f| within(regs.position[f], post, aggro));
+            let close = foe.is_some_and(|f| near(regs.position[f], post, aggro));
             match camp.mood {
                 Mood::Asleep | Mood::Home => {
                     if close || (hurt && foe.is_some()) {
@@ -391,7 +376,7 @@ impl Camps {
             // Awake: home if any strayed past the leash or no foe is left.
             let strayed = camp
                 .creeps(regs)
-                .any(|i| !within(regs.position[i], post, LEASH_TILES));
+                .any(|i| !near(regs.position[i], post, LEASH_TILES));
             if strayed || foe.is_none() {
                 camp.mood = Mood::Home;
                 for (k, m) in camp.members.iter().enumerate() {
@@ -415,13 +400,14 @@ impl Camps {
                     .is_some_and(|t| {
                         regs.models[t] > 0
                             && !regs.morale_state[t].broken()
-                            && within(regs.position[t], post, LEASH_TILES)
+                            && near(regs.position[t], post, LEASH_TILES)
                     });
                 if keeps {
                     continue;
                 }
-                if let Some(t) = nearest_foe(regs, stances, regs.position[i], LEASH_TILES * 2)
-                    .filter(|&t| within(regs.position[t], post, LEASH_TILES))
+                if let Some(t) = near_foes
+                    .nearest(regs, regs.position[i], LEASH_TILES * 2)
+                    .filter(|&t| near(regs.position[t], post, LEASH_TILES))
                     .or(foe)
                 {
                     moves.push(Move::Attack(h, regs.handle(t)));
@@ -431,22 +417,35 @@ impl Camps {
     }
 }
 
-/// The player's fighting regiment nearest `at` within `tiles` (centre to
-/// centre), lowest slot first among equals.
-fn nearest_foe(regs: &Regiments, stances: &Stances, at: FxVec2, tiles: i32) -> Option<usize> {
-    let r = u64::from(Fx::from_int(tiles).raw().unsigned_abs());
-    (0..regs.alive.len())
-        .filter(|&j| {
-            regs.alive[j]
-                && regs.models[j] > 0
-                && !stances.is_world(regs.owner[j])
-                && stances.hostile(TITAN_SPAWN, regs.owner[j])
-                && !regs.morale_state[j].broken()
-        })
-        .map(|j| ((regs.position[j] - at).length_sq_raw(), j))
-        .filter(|&(d, _)| d <= r * r)
-        .min()
-        .map(|(_, j)| j)
+/// The players' fighting regiments a camp's look can go for, with a
+/// spatial grid to find them by.
+pub(crate) struct Foes<'a> {
+    pub(crate) combat: &'a Combat,
+    pub(crate) stances: &'a Stances,
+}
+
+impl Foes<'_> {
+    /// The player's fighting regiment nearest `at` within `tiles` (centre
+    /// to centre), lowest slot first among equals.
+    fn nearest(&self, regs: &Regiments, at: FxVec2, tiles: i32) -> Option<usize> {
+        let r = u64::from(Fx::from_int(tiles).raw().unsigned_abs());
+        let mut best: Option<(u64, usize)> = None;
+        let slack = Fx::from_int(tiles) + self.combat.max_step();
+        self.combat.near_enemies(at, slack, TITAN_SPAWN, |j| {
+            if !regs.alive[j]
+                || regs.models[j] == 0
+                || !self.stances.rival(TITAN_SPAWN, regs.owner[j])
+                || regs.morale_state[j].broken()
+            {
+                return;
+            }
+            let d = (regs.position[j] - at).length_sq_raw();
+            if d <= r * r && best.is_none_or(|b| (d, j) < b) {
+                best = Some((d, j));
+            }
+        });
+        best.map(|(_, j)| j)
+    }
 }
 
 impl Camps {
@@ -455,10 +454,9 @@ impl Camps {
     pub(crate) fn foreclosable(&self, regs: &Regiments, at: FxVec2, tiles: u8) -> Option<usize> {
         (self.list.iter().enumerate())
             .filter(|(_, c)| {
-                matches!(c.mood, Mood::Asleep | Mood::Home)
-                    && c.master.is_none()
+                c.takeable()
                     && c.creeps(regs).next().is_some()
-                    && within(c.setup.at, at, i32::from(tiles))
+                    && near(c.setup.at, at, i32::from(tiles))
             })
             .min_by_key(|(k, c)| ((c.setup.at - at).length_sq_raw(), *k))
             .map(|(k, _)| k)
@@ -476,11 +474,8 @@ impl Camps {
     ) -> usize {
         let camp = &mut self.list[k];
         let mut n = 0;
-        for i in (camp.members.iter().flatten())
-            .filter_map(|&h| regs.resolve(h))
-            .filter(|&i| regs.owner[i] == TITAN_SPAWN && regs.models[i] > 0)
-        {
-            out[n] = i;
+        for (slot, i) in out.iter_mut().zip(camp.creeps(regs)) {
+            *slot = i;
             n += 1;
         }
         for &i in &out[..n] {
@@ -495,7 +490,6 @@ impl crate::World {
     /// The camps' look (see the module docs), every [`LOOK_TICKS`], and
     /// what clearing one pays.
     pub(crate) fn tend_camps(&mut self) {
-        self.camps.cleared.clear();
         if self.camps.is_empty() || !self.tick.is_multiple_of(LOOK_TICKS) {
             return;
         }
@@ -510,6 +504,7 @@ impl crate::World {
                 &mut self.regiments,
                 &self.units,
                 &self.roster,
+                &mut self.events,
             );
         }
         let mut moves = core::mem::take(&mut self.camp_moves);
@@ -517,7 +512,10 @@ impl crate::World {
         let units = &self.units;
         self.camps.look(
             &mut self.regiments,
-            &self.stances,
+            &Foes {
+                combat: &self.combat,
+                stances: &self.stances,
+            },
             |unit| units.get(usize::from(unit)).map_or(1, |s| s.hp_per_model),
             dark,
             self.tick,
@@ -528,6 +526,7 @@ impl crate::World {
                 Move::Attack(h, target) => {
                     self.regiments.attack(h, target);
                 }
+                Move::Cleared(camp) => self.camp_cleared(camp),
                 Move::Home(h, home) | Move::Return(h, home) => {
                     if let (Move::Return(..), Some(i)) = (m, self.regiments.resolve(h)) {
                         self.vision
@@ -548,26 +547,26 @@ impl crate::World {
             }
         }
         self.camp_moves = moves;
-        for k in 0..self.camps.cleared.len() {
-            let Cleared { camp, by, .. } = self.camps.cleared[k];
-            let Some(c) = &mut self.conquest else {
-                continue;
-            };
-            let s = self.camps.list[usize::from(camp)].setup;
-            if let Some(item) = crate::items::drop_of(s.prize, camp, self.tick) {
-                // At its first creep's home: open ground, where the post
-                // itself may not be.
-                let c = &self.camps.list[usize::from(camp)];
-                let spot = (c.members.iter().zip(c.homes))
-                    .find_map(|(m, home)| m.map(|_| home))
-                    .unwrap_or(s.at);
-                self.camps.ground.drop_at(item, spot);
+    }
+
+    /// Camp number `camp` was cleared: it drops its prize, pays whoever
+    /// cleared it, and may be built near.
+    fn camp_cleared(&mut self, camp: u16) {
+        let c = &self.camps.list[usize::from(camp)];
+        let (s, by) = (c.setup, c.cleared_by);
+        self.events.camp_cleared(camp, by, s.at);
+        if let Some(item) = crate::items::drop_of(s.prize, camp, self.tick) {
+            // At its first creep's home: open ground, where the post itself
+            // may not be.
+            let spot = (c.members.iter().zip(c.homes))
+                .find_map(|(m, home)| m.map(|_| home))
+                .unwrap_or(s.at);
+            self.camps.ground.drop_at(item, spot);
+        }
+        if let Some(c) = &mut self.conquest {
+            if let Some(p) = by {
+                c.economy.refund(p, u32::from(s.grub), u32::from(s.marrow));
             }
-            let Some(p) = by else {
-                c.guarded.retain(|&g| g != s.at);
-                continue;
-            };
-            c.economy.refund(p, u32::from(s.grub), u32::from(s.marrow));
             c.guarded.retain(|&at| at != s.at);
         }
     }
@@ -580,10 +579,5 @@ impl crate::World {
     /// The items cleared camps dropped, lying where they fell.
     pub fn items_on_ground(&self) -> impl Iterator<Item = &crate::items::Dropped> {
         self.camps.ground.iter()
-    }
-
-    /// The camps cleared in the last tick.
-    pub fn camps_cleared(&self) -> &[Cleared] {
-        &self.camps.cleared
     }
 }

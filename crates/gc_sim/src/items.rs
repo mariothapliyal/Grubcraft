@@ -147,12 +147,10 @@ impl Ground {
     }
 
     /// Lay `item` at `at`: false with [`MAX_GROUND`] lying already.
-    pub(crate) fn drop_at(&mut self, item: ItemId, at: FxVec2) -> bool {
-        let room = self.list.len() < MAX_GROUND;
-        if room {
+    pub(crate) fn drop_at(&mut self, item: ItemId, at: FxVec2) {
+        if self.list.len() < MAX_GROUND {
             self.list.push(Dropped { item, at });
         }
-        room
     }
 
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {

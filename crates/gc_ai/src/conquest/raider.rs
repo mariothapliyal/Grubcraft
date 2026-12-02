@@ -253,11 +253,7 @@ impl Raider {
     /// The tick its way to `target` is given up on, if it heads there now.
     fn trip_ends(&self, s: &Sense, target: Spot) -> u32 {
         let mid = self.middle(s).unwrap_or(target.at);
-        let pace = self
-            .members(s)
-            .map(|r| s.view.pace(r))
-            .fold(f32::MAX, f32::min)
-            .clamp(0.5, 50.0);
+        let pace = s.slowest(self.members(s));
         s.now + ((mid.distance(target.at) / pace) * 2.0 + 30.0) as u32 * TICKS_PER_SECOND
     }
 

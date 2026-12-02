@@ -17,7 +17,7 @@ use glam::Vec2;
 
 use super::Sense;
 use crate::estimator::{Approach, Force, estimate};
-use crate::orders::{Act, ROUTINE, Want};
+use crate::orders::{ROUTINE, Want};
 use crate::perception::{Seen, fx, v2};
 
 /// No party is sent before this tick.
@@ -26,6 +26,8 @@ const FIRST: u32 = 150 * TICKS_PER_SECOND;
 const MIN_PARTY: usize = 3;
 /// Ticks between one party's end and the next.
 const COOLDOWN: u32 = 45 * TICKS_PER_SECOND;
+/// Ticks before it looks again when no camp was worth it.
+const RETRY: u32 = 10 * TICKS_PER_SECOND;
 /// The estimate it wants before it goes: a clear win, losing at most this
 /// share of its soldiers.
 const WIN_MARGIN: f32 = 0.35;
@@ -185,13 +187,14 @@ impl Creeper {
         }
         let from = rally.unwrap_or(waiting[0].pos);
         let Some((camp, at)) = choose(s, waiting, from) else {
+            // Nothing worth it: look again a little later.
+            self.phase = Phase::Idle {
+                next: s.now + RETRY,
+            };
             return;
         };
         self.regiments = waiting.iter().map(|r| r.handle).collect();
-        let pace = (waiting.iter())
-            .map(|r| s.view.pace(r))
-            .fold(f32::MAX, f32::min)
-            .clamp(0.5, 50.0);
+        let pace = s.slowest(waiting.iter().copied());
         let walk = (from.distance(at) / pace) as u32 * 2 + TRIP_SLACK;
         self.phase = Phase::Out {
             camp,
@@ -233,22 +236,8 @@ impl Creeper {
         match self.phase {
             Phase::Idle { .. } => {}
             Phase::Out { at, .. } => {
-                let to = s
-                    .terrain
-                    .nearest_walkable(at, 6.0)
-                    .unwrap_or_else(|| s.terrain.clamp(at, 2.0));
                 for &h in &self.regiments {
-                    wants.push(Want {
-                        regiment: h,
-                        act: Act::Move {
-                            to,
-                            facing: None,
-                            pace: 0.0,
-                            hunt: true,
-                        },
-                        priority: ROUTINE,
-                        group: GROUP,
-                    });
+                    wants.push(s.go(h, at, true, ROUTINE, GROUP));
                 }
             }
             Phase::Looting { at, .. } => {
@@ -282,16 +271,19 @@ impl Creeper {
 /// cheaply: its number and post.
 fn choose(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> {
     let ours = Force::of(s.view, party.iter().copied());
-    (s.world.camps().enumerate())
-        .filter(|(_, c)| matches!(c.mood, Mood::Asleep | Mood::Home) && c.master.is_none())
+    let mut near: Vec<(usize, CampView, Vec2)> = (s.world.camps().enumerate())
+        .filter(|(_, c)| c.takeable())
         .map(|(k, c)| (k, c, v2(c.at)))
         .filter(|&(_, _, at)| at.distance(from) <= REACH)
-        .filter(|(_, c, at)| {
+        .collect();
+    near.sort_by(|a, b| a.2.distance(from).total_cmp(&b.2.distance(from)));
+    // The nearest first: the battle estimate is the dear part.
+    near.into_iter()
+        .find(|(_, c, at)| {
             let creeps = camp_creeps(s, c, *at, party[0]);
             let e = estimate(&ours, &Force::of(s.view, creeps.iter()), Approach::CONTACT);
             e.margin >= WIN_MARGIN && e.ours_lost <= MOST_LOST
         })
-        .min_by(|a, b| a.2.distance(from).total_cmp(&b.2.distance(from)))
         .map(|(k, _, at)| (k, at))
 }
 
