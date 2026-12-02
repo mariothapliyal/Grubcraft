@@ -55,6 +55,15 @@ const MOST_BURSTS: usize = 48;
 const FLASH_RANK: f32 = 3.0;
 /// By day a flash is this much of what it is at night.
 const FLASH_DAY: f32 = 0.35;
+/// A flash this strong is a big one, and no more than `BIG_PER_SECOND` of
+/// them start in any second: a night melee or a siege can ring with them,
+/// and more than three a second is what a person with a sensitivity to
+/// flashing cannot be asked to watch.
+const BIG: f32 = 2.0;
+const BIG_PER_SECOND: usize = 3;
+/// The share of the lights that flashes may take (the rest are the fires
+/// and lamps, which a fight must not push out and let back in).
+const BURST_SHARE: usize = 4;
 
 /// How bright a flash is `t` (0 to 1) of the way through its life: a quick
 /// rise to the top, then a decay that is fast at first.
@@ -68,6 +77,8 @@ fn flash_envelope(t: f32) -> f32 {
 pub struct Lights {
     items: Vec<Item>,
     bursts: Vec<Burst>,
+    /// How long ago each big flash of the last second began.
+    big: Vec<f32>,
 }
 
 /// How many lights may be drawn: Ultra's 40 until the governor sheds that
@@ -85,15 +96,24 @@ impl Lights {
     pub fn clear(&mut self) {
         self.items.clear();
         self.bursts.clear();
+        self.big.clear();
     }
 
     /// Start these flashes now (the caller has kept only those the viewer
-    /// sees).
+    /// sees, and none where the player has asked for no flashing). Big ones
+    /// beyond three in a second are left out.
     pub fn flash(&mut self, flashes: impl IntoIterator<Item = Flash>) {
         for flash in flashes {
-            if self.bursts.len() < MOST_BURSTS {
-                self.bursts.push(Burst { flash, age: 0.0 });
+            if self.bursts.len() >= MOST_BURSTS {
+                break;
             }
+            if flash.strength >= BIG {
+                if self.big.len() >= BIG_PER_SECOND {
+                    continue;
+                }
+                self.big.push(0.0);
+            }
+            self.bursts.push(Burst { flash, age: 0.0 });
         }
     }
 
@@ -121,6 +141,10 @@ impl Lights {
             burst.age += dt.max(0.0);
         }
         self.bursts.retain(|b| b.age < b.flash.life);
+        for age in &mut self.big {
+            *age += dt.max(0.0);
+        }
+        self.big.retain(|a| *a < 1.0);
         self.note(glows);
         let far = 1.0 - ((distance - (REACH - REACH_FADE)) / REACH_FADE).clamp(0.0, 1.0);
         if far <= 0.0 {
@@ -176,11 +200,14 @@ impl Lights {
             })
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        // Flashes take their places first: the rest are the glows, ranked.
+        // The glows have their share of the places whatever the flashes do,
+        // and the flashes the rest (with any the glows leave empty), so a
+        // melee cannot push a fire out and let it back as the sparks die.
+        let room = cap - cap / BURST_SHARE;
+        let for_bursts = cap - ranked.len().min(room);
         let mut out: Vec<(f32, PointLight)> = bursts;
         out.sort_by(|a, b| b.0.total_cmp(&a.0));
-        out.truncate(cap);
-        let room = cap - out.len();
+        out.truncate(for_bursts);
         let mut lights: Vec<PointLight> = out.into_iter().map(|(_, l)| l).collect();
         let glows: Vec<PointLight> = ranked
             .into_iter()
@@ -476,9 +503,16 @@ mod tests {
             pos: glam::Vec3::new(x, 1.0, 5.0),
             color: [255, 200, 120],
             radius: 5.0,
-            strength: 2.0,
+            strength: 1.5,
             life: 0.4,
             shock: 0.0,
+        }
+    }
+
+    fn big_burst(x: f32) -> Flash {
+        Flash {
+            strength: 3.0,
+            ..burst(x)
         }
     }
 
@@ -531,12 +565,39 @@ mod tests {
     }
 
     #[test]
-    fn flashes_take_their_places_before_the_glows() {
+    fn flashes_cannot_push_the_fires_out() {
         let glows: Vec<Glow> = (0..60).map(|i| glow(5.0 + i as f32 * 4.0, 5.0)).collect();
         let mut lights = Lights::default();
         lights.flash((0..10).map(|i| burst(5.0 + i as f32)));
-        let sent = lights.frame(0.04, glows, HERE, 40.0, 1.0, BASE_LIGHTS);
+        let sent = lights.frame(0.04, glows.clone(), HERE, 40.0, 1.0, BASE_LIGHTS);
         assert_eq!(sent.len(), BASE_LIGHTS);
-        assert_eq!(sent.iter().filter(|l| l.radius == 5.0).count(), 10);
+        // A quarter of the places at most are the flashes' while fires
+        // want them; the glow at a given rank does not move with them.
+        assert_eq!(sent.iter().filter(|l| l.radius == 5.0).count(), BASE_LIGHTS / BURST_SHARE);
+        let mut quiet = Lights::default();
+        let none = quiet.frame(0.04, glows, HERE, 40.0, 1.0, BASE_LIGHTS);
+        let (a, b) = (
+            sent.iter().find(|l| l.radius == 3.0).unwrap(),
+            none.iter().find(|l| l.radius == 3.0).unwrap(),
+        );
+        assert_eq!(a.color, b.color, "the best fire is the same lit with or without a melee");
+        // With no fires the flashes have all the places.
+        let mut alone = Lights::default();
+        alone.flash((0..10).map(|i| burst(5.0 + i as f32)));
+        assert_eq!(alone.frame(0.04, [], HERE, 40.0, 1.0, BASE_LIGHTS).len(), 10);
+    }
+
+    #[test]
+    fn no_more_than_three_big_flashes_start_in_a_second() {
+        let mut lights = Lights::default();
+        lights.flash((0..8).map(|i| big_burst(5.0 + i as f32)));
+        assert_eq!(lights.bursts.len(), 3);
+        // Small ones are not rationed.
+        lights.flash((0..4).map(|i| burst(30.0 + i as f32)));
+        assert_eq!(lights.bursts.len(), 7);
+        // A second later there is room again.
+        lights.frame(1.1, [], HERE, 40.0, 1.0, MAX_LIGHTS);
+        lights.flash([big_burst(5.0)]);
+        assert_eq!(lights.bursts.len(), 1);
     }
 }

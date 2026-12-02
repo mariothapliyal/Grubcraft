@@ -6793,7 +6793,11 @@ impl Running {
             flashes.retain(|f| sees(f.pos));
             heats.retain(|h| sees(h.pos));
             self.haze.add(flashes.iter().copied());
-            if tier_now == gc_render::Tier::Ultra {
+            // A burst of light is a flash in the eye: none under Clarity or
+            // reduced shake, and the big ones are rationed (`Lights::flash`).
+            let settings = self.menu.settings();
+            if tier_now == gc_render::Tier::Ultra && !settings.clarity && !settings.reduced_shake
+            {
                 self.lights.flash(flashes);
             }
         } else {

@@ -12,9 +12,14 @@ use glam::Vec2;
 
 /// The most rings alive at once.
 const MOST_RINGS: usize = 16;
-/// A shimmer or a ring is this much of itself under the reduced-shake
-/// setting (the picture moves less, and never sharply).
+/// A shimmer is this much of itself under the reduced-shake setting (the
+/// picture moves less, and never sharply); a ring, which moves the whole
+/// picture outward in a blow, is dropped.
 const CALM: f32 = 0.35;
+/// The most rings drawn at once, of the twelve places: a barrage cannot push
+/// every fire's shimmer out of the list, so the shimmer does not come and go
+/// with each volley.
+const RING_SLOTS: usize = 6;
 /// The shimmer is no stronger than this where the camera is far (the
 /// strategy view), where a pixel of it would be a tile.
 const FAR_FADE: (f32, f32) = (70.0, 140.0);
@@ -60,14 +65,14 @@ impl Haze {
         self.rings.retain(|r| r.age < r.flash.life);
         let calm = if calm { CALM } else { 1.0 };
         let far = 1.0 - ((distance - FAR_FADE.0) / (FAR_FADE.1 - FAR_FADE.0)).clamp(0.0, 1.0);
-        let mut out: Vec<(f32, Distortion)> = Vec::new();
-        for r in &self.rings {
+        let mut rings: Vec<(f32, Distortion)> = Vec::new();
+        let drawn = if calm < 1.0 { &[][..] } else { &self.rings[..] };
+        for r in drawn {
             let t = (r.age / r.flash.life).clamp(0.0, 1.0);
             let reach = r.flash.shock * (1.0 - (1.0 - t) * (1.0 - t));
             let at = Vec2::new(r.flash.pos.x, r.flash.pos.z);
-            out.push((
-                // Rings come first: they are brief and say where it happened.
-                at.distance_squared(focus) - 1.0e6,
+            rings.push((
+                at.distance_squared(focus),
                 Distortion {
                     pos: r.flash.pos,
                     radius: reach.max(0.2),
@@ -76,10 +81,16 @@ impl Haze {
                 },
             ));
         }
+        // The rings nearest the camera first, and only the room they are
+        // allowed; they are brief and say where it happened.
+        rings.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rings.truncate(RING_SLOTS);
+        let mut out = rings;
+        let mut shimmer: Vec<(f32, Distortion)> = Vec::new();
         if far > 0.0 {
             for h in heats {
                 let at = Vec2::new(h.pos.x, h.pos.z);
-                out.push((
+                shimmer.push((
                     at.distance_squared(focus),
                     Distortion {
                         pos: h.pos,
@@ -90,7 +101,8 @@ impl Haze {
                 ));
             }
         }
-        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        shimmer.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.extend(shimmer);
         out.truncate(MAX_DISTORTIONS);
         out.into_iter().map(|(_, d)| d).collect()
     }
@@ -150,6 +162,29 @@ mod tests {
         assert_eq!(sent.len(), MAX_DISTORTIONS);
         assert!(sent.iter().all(|d| d.pos.x <= 33.0));
         assert!(sent.iter().all(|d| !d.ring));
+    }
+
+    #[test]
+    fn a_barrage_leaves_room_for_the_fires() {
+        let mut haze = Haze::default();
+        haze.add((0..12).map(|i| Flash {
+            pos: Vec3::new(i as f32, 1.0, 0.0),
+            ..blast()
+        }));
+        let heats: Vec<Heat> = (0..12).map(|i| heat(i as f32)).collect();
+        let sent = haze.frame(0.0, &heats, Vec2::ZERO, 40.0, false);
+        assert_eq!(sent.len(), MAX_DISTORTIONS);
+        assert_eq!(sent.iter().filter(|d| d.ring).count(), RING_SLOTS);
+        assert_eq!(sent.iter().filter(|d| !d.ring).count(), MAX_DISTORTIONS - RING_SLOTS);
+    }
+
+    #[test]
+    fn reduced_shake_drops_the_rings_and_calms_the_shimmer() {
+        let mut haze = Haze::default();
+        haze.add([blast()]);
+        let sent = haze.frame(0.0, &[heat(1.0)], Vec2::ZERO, 40.0, true);
+        assert_eq!(sent.len(), 1);
+        assert!(!sent[0].ring);
     }
 
     #[test]

@@ -99,9 +99,9 @@ pub struct Effects {
 }
 
 /// A burst of light that rises and dies away in a fraction of a second: a
-/// round landing, a charge, a spell, a clash of steel (Ultra only; the game
-/// turns them into short point lights, and into a shock ring where
-/// `shock` is more than zero).
+/// round landing, a charge, a spell, a clash of steel (the game turns them
+/// into short point lights on Ultra only, and into a shock ring on High and
+/// Ultra where `shock` is more than zero).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flash {
     pub pos: Vec3,
@@ -206,7 +206,8 @@ impl Effects {
         self.tier != Tier::Standard
     }
 
-    /// Hand over the flashes recorded since the last call (none below Ultra).
+    /// Hand over the flashes recorded since the last call (none on Standard;
+    /// on High only those with a shock ring).
     pub fn take_flashes(&mut self) -> Vec<Flash> {
         std::mem::take(&mut self.flashes)
     }
@@ -216,7 +217,8 @@ impl Effects {
         std::mem::take(&mut self.heats)
     }
 
-    /// A burst of light at `pos` (Ultra only), `radius` tiles round, at
+    /// A burst of light at `pos` (kept on Ultra, and on High where it has a
+    /// shock ring), `radius` tiles round, at
     /// `strength` (0 to about 3), lasting `life` seconds, and a ring of
     /// shocked air running `shock` tiles out if that is above zero.
     pub fn flash(
@@ -439,7 +441,7 @@ impl Effects {
         let area = half * half * 4.0;
         self.heat(pos + Vec3::Y * 0.4, half + 0.8, strength.min(1.0) * 0.8);
         if self.rich() {
-            self.tongues(pos, half, 0.22..0.4, area * 0.9 * strength * dt, 0.06);
+            self.tongues(pos, half, 0.22..0.4, area * 1.3 * strength * dt, 0.06);
         }
         let flames = if self.rich() {
             0.0
@@ -644,7 +646,7 @@ impl Effects {
                 vel: Vec3::new(0.0, self.rng.between(0.3, 0.8), 0.0),
                 life: self.rng.between(0.55, 1.0),
                 size: [r, r * 0.55],
-                color: [255, 255, 70, 235],
+                color: [255, 232, 70, 235],
                 color_end: [255, 60, 0, 0],
                 drag: 1.0,
                 lift: 1.1,
@@ -658,15 +660,18 @@ impl Effects {
 
     /// A blast's fire (High and Ultra): a white-hot flash, lumpy fireballs
     /// that roll up and cool through orange and red, and a few tongues.
+    /// Together they cover a little more of the screen than Standard's ten
+    /// glows (`high_fire_covers_no_more_screen_than_standards`): every pixel
+    /// of fire runs the ramp, so the cost is the area, not the count.
     fn fireballs(&mut self, pos: Vec3, reach: f32) {
-        for _ in 0..self.count(3.0) {
+        for _ in 0..self.count(2.0) {
             let seed = self.rng.byte();
             self.out.push(Particle {
                 pos: pos + Vec3::Y * (reach * 0.2),
                 life: self.rng.between(0.14, 0.22),
-                size: [reach * 0.5, reach * 0.9],
-                color: [255, 215, 140, 200],
-                color_end: [255, 170, 0, 0],
+                size: [reach * 0.35, reach * 0.6],
+                color: [255, 200, 130, 200],
+                color_end: [255, 150, 0, 0],
                 drag: 1.0,
                 shape: Shape::Glow,
                 flags: flags::ADDITIVE | flags::FIRE,
@@ -674,18 +679,18 @@ impl Effects {
                 ..Particle::default()
             });
         }
-        for _ in 0..self.count(5.0) {
+        for _ in 0..self.count(3.0) {
             let dir = self.rng.disc();
             let shape = Shape::FIREBALLS[(self.rng.next() % 2) as usize];
             let seed = self.rng.byte();
-            let r = reach * self.rng.between(0.4, 0.62);
+            let r = reach * self.rng.between(0.25, 0.4);
             let spin = self.spin(4);
             self.out.push(Particle {
                 pos: pos + Vec3::new(dir.x, 0.0, dir.y) * (reach * 0.25) + Vec3::Y * (r * 0.5),
                 vel: Vec3::new(dir.x * 1.6, self.rng.between(0.8, 2.2), dir.y * 1.6),
                 life: self.rng.between(0.5, 0.85),
                 size: [r * 0.7, r * 1.15],
-                color: [255, 255, 80, 240],
+                color: [255, 225, 80, 240],
                 color_end: [255, 40, 0, 0],
                 drag: 2.2,
                 lift: 0.6,
@@ -696,7 +701,7 @@ impl Effects {
                 ..Particle::default()
             });
         }
-        self.tongues(pos, reach * 0.35, reach * 0.35..reach * 0.6, 4.0, 0.0);
+        self.tongues(pos, reach * 0.35, reach * 0.22..reach * 0.35, 1.5, 0.0);
     }
 
     /// Smoke rising from `pos` for `dt` seconds of burning: call it every
@@ -760,8 +765,8 @@ impl Effects {
             self.tongues(
                 pos,
                 size * 0.5,
-                size * 1.0..size * 1.5,
-                12.0 * size * dt,
+                size * 0.6..size * 0.85,
+                7.0 * size * dt,
                 0.05,
             );
             return;
@@ -797,7 +802,7 @@ impl Effects {
     /// [`Effects::regiment_light`]), so a crowd of torches cannot fill the list.
     pub fn torch(&mut self, pos: Vec3, dt: f32) {
         if self.rich() {
-            self.tongues(pos, 0.01, 0.075..0.11, 4.0 * dt, 0.0);
+            self.tongues(pos, 0.01, 0.065..0.095, 3.0 * dt, 0.0);
             return;
         }
         for _ in 0..self.count(7.0 * dt) {
@@ -989,16 +994,16 @@ impl Effects {
         }
         if self.rich() {
             // Fewer, bigger, white-hot at the pot: a streak of fire.
-            self.tongues(pos, 0.02, 0.1..0.16, 9.0 * dt, 0.0);
+            self.tongues(pos, 0.02, 0.06..0.1, 4.0 * dt, 0.0);
         }
-        let glows = if self.rich() { 7.0 } else { 16.0 };
+        let glows = if self.rich() { 5.0 } else { 16.0 };
         for _ in 0..self.count(glows * dt) {
             self.out.push(Particle {
                 pos,
                 vel: Vec3::new(0.0, self.rng.between(0.0, 0.3), 0.0),
                 life: self.rng.between(0.2, 0.4),
                 size: if self.rich() {
-                    [0.2, 0.07]
+                    [0.14, 0.05]
                 } else {
                     [0.12, 0.04]
                 },
@@ -1825,6 +1830,57 @@ mod tests {
         assert!(mean(&high) > mean(&std));
         // A fire particle's colour is its heat: green starts high and cools.
         assert!(high.iter().all(|q| q.color[1] > q.color_end[1]));
+    }
+
+    /// The screen a fire covers, in tile-seconds (each particle's quad,
+    /// 4 r^2 averaged over its shrinking, times its life), made in `secs`
+    /// seconds of a recipe at 30 frames a second.
+    fn covered(tier: Tier, secs: f32, recipe: impl Fn(&mut Effects, f32)) -> f32 {
+        let mut total = 0.0;
+        for seed in 1..=40 {
+            let mut fx = Effects::new(seed);
+            fx.set_tier(tier);
+            for _ in 0..(secs * 30.0) as usize {
+                recipe(&mut fx, 1.0 / 30.0);
+            }
+            total += fx
+                .take()
+                .iter()
+                .filter(|q| q.flags & flags::ADDITIVE != 0 && q.shape != Shape::Streak)
+                .map(|q| {
+                    let (a, b) = (q.size[0], q.size[1]);
+                    q.life * 4.0 * (a * a + a * b + b * b) / 3.0
+                })
+                .sum::<f32>();
+        }
+        total / 40.0 / secs
+    }
+
+    #[test]
+    fn high_fire_covers_no_more_screen_than_standards() {
+        let p = Vec3::new(10.0, 2.0, 10.0);
+        let recipes: [(&str, &dyn Fn(&mut Effects, f32)); 6] = [
+            ("flames 1", &|fx, dt| fx.flames(p, 1.0, dt)),
+            ("flames 0.5", &|fx, dt| fx.flames(p, 0.5, dt)),
+            ("ground fire", &|fx, dt| fx.ground_fire(p, 1.0, 1.0, dt)),
+            ("torch", &|fx, dt| fx.torch(p, dt)),
+            ("trail", &|fx, dt| fx.trail(p, dt)),
+            ("blasts", &|fx, _| fx.blast(p, 2.0)),
+        ];
+        let mut bad = Vec::new();
+        for (name, recipe) in recipes {
+            // A blast goes off once a frame here: 30 a second, as a measure.
+            let secs = 3.0;
+            let std = covered(Tier::Standard, secs, recipe);
+            for tier in [Tier::High, Tier::Ultra] {
+                let rich = covered(tier, secs, recipe);
+                eprintln!("{name} {tier:?}: {rich:.2} against {std:.2} = {:.2}", rich / std);
+                if rich > std * 1.25 || rich < std * 0.4 {
+                    bad.push(format!("{name} {tier:?}: {rich} against {std}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]

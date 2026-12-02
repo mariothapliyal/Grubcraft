@@ -455,6 +455,9 @@ fn upscaled(uv: vec2<f32>, scale: f32) -> vec3<f32> {
 }
 
 //#if high
+// The most the picture is moved at any point (a share of the screen's height).
+const MOST_BEND: f32 = 0.0032;
+
 // How far the sources of heat and shock move the picture at `at` (a share of
 // the screen). Each has an early-out: a pixel far from every source pays a
 // few compares for each.
@@ -479,7 +482,7 @@ fn air_bend(at: vec2<f32>) -> vec2<f32> {
                 sin(p.y / r * 9.0 - t * 7.0 + p.x / r * 3.0 + f32(i)),
                 cos(p.y / r * 7.0 - t * 5.3 + p.x / r * 2.3),
             );
-            bend += wave * (fall * d.w);
+            bend += wave * vec2<f32>(1.0 / aspect, 1.0) * (fall * d.w);
         } else {
             // A ring of shocked air: the picture is pushed along the ring's
             // normal where the front is, and a little back inside it.
@@ -492,7 +495,10 @@ fn air_bend(at: vec2<f32>) -> vec2<f32> {
             bend += (p / dist) * vec2<f32>(1.0 / aspect, 1.0) * (band * d.w);
         }
     }
-    return bend;
+    // Sources overlap over a burning street: the sum never bends the
+    // picture more than the strongest of them can alone.
+    let most = length(bend);
+    return bend * min(1.0, MOST_BEND / max(most, 1e-6));
 }
 //#endif
 @fragment
@@ -503,7 +509,7 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     // High and Ultra: bent by the heat over fires and by shock rings.
     var uv = shaken;
     if grade.view.w > 0.5 {
-        uv += air_bend(in.uv);
+        uv += air_bend(shaken);
     }
 //#else
     let uv = (in.uv - 0.5) / grade.camera.z + 0.5 + grade.camera.xy;

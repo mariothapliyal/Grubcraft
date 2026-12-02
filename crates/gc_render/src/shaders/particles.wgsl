@@ -59,12 +59,17 @@ struct FxOut {
 //#endif
 };
 //#if high
+const FEW_LIGHTS: u32 = 8u;
 
 // The light the lamps and fires of the frame give a particle at `world`: from
 // every side, as a puff lit through is, so without `local_lights`' facing.
-fn particle_lights(world: vec3<f32>) -> vec3<f32> {
+//
+// It runs for each of a quad's four corners, so a puff that is not born in a
+// fire looks only at the first `FEW_LIGHTS` (the list is best first: flashes,
+// then the fires the camera cares most about).
+fn particle_lights(world: vec3<f32>, whole: bool) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-    let count = u32(g.fx.w);
+    let count = min(u32(g.fx.w), select(FEW_LIGHTS, 64u, whole));
     for (var i = 0u; i < count; i++) {
         var at: vec4<f32>;
         var tint: vec4<f32>;
@@ -220,8 +225,8 @@ fn vs_particle(p: FxIn) -> FxOut {
     var glow = vec4<f32>(0.0);
     if (flags & FX_ADDITIVE) == 0u {
         glow = vec4<f32>(
-            particle_lights(world),
-            select(0.0, 1.0 - smoothstep(0.0, 0.35, u), (flags & FX_EMBER) != 0u),
+            particle_lights(world, (flags & FX_EMBER) != 0u),
+            select(0.0, 1.0 - smoothstep(0.0, 0.2, u), (flags & FX_EMBER) != 0u),
         );
     }
     out.glow = glow;
@@ -253,7 +258,7 @@ fn vs_particle(p: FxIn) -> FxOut {
 
 //#if high
 // Fire as light: how hot it is (0 to 1) as a blackbody's colour in the HDR
-// scale, where sunlit white paint is about 1.7 and the glow starts at 2.2:
+// scale, where sunlit white paint is about 1.7 and the glow starts at 1.15:
 // dull red, orange, yellow, and a pale yellow-white at the heart.
 fn fire_ramp(h: f32) -> vec3<f32> {
     let x = clamp(h, 0.0, 1.0);
@@ -311,7 +316,7 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
         } else if row > 2.5 {
             spatial = mix(0.35, 1.0, tex.g);
         }
-        let heat = clamp(in.color.r * (0.2 + 0.62 * spatial), 0.0, 1.0);
+        let heat = clamp(in.color.r * (0.25 + 0.75 * spatial), 0.0, 1.0);
         let soot = a * 0.38 * (1.0 - smoothstep(0.12, 0.7, heat));
         return vec4<f32>(fire_ramp(heat) * (a * in.air.w), soot);
     }
@@ -339,8 +344,11 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
     }
     let direct = in.sun * (smoothstep(-0.35, 1.0, ndl) * (1.0 - 0.6 * behind) + in.sun_local.w + tex.a * 0.12);
     // The sky fills a puff more than it would a flat surface.
-    let lit = in.color.rgb * (direct + in.amb * 1.6 + in.glow.rgb * 0.28)
-        + vec3<f32>(1.0, 0.27, 0.04) * (in.glow.a * 0.18);
+    // A puff born in a fire is lit from within in its own colour (dark smoke
+    // stays dark, only warmer), not by a glow of its own that would turn it
+    // into haze.
+    let lit = in.color.rgb * (direct + in.amb * 1.6 + in.glow.rgb * 0.28
+        + vec3<f32>(1.0, 0.4, 0.1) * (in.glow.a * 2.2));
     let c = lit * in.air.w + in.air.rgb;
     return vec4<f32>(c * a, a);
 }
