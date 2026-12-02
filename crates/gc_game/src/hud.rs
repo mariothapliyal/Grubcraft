@@ -725,7 +725,8 @@ impl Running {
             let (title, lines) = self.hamlet_tip(k)?;
             return Some((HAMLET | k as u64, title, lines));
         }
-        if let Some(k) = self.site_under_cursor()
+        let site = self.site_at(p);
+        if let Some(k) = site
             && let Some((title, lines)) = self.site_tip(k)
         {
             return Some((SITE | k as u64, title, lines));
@@ -738,7 +739,10 @@ impl Running {
             .and_then(|m| self.parties.get(usize::from(m)))
             .map(|party| party.name.as_str());
         let (title, mut lines) = crate::camp_marks::camp_tip(&c, master);
-        if self.barrow_under_cursor() {
+        // A relic barrow's site has no tooltip of its own: its camp's says
+        // what it is.
+        let barrow = site.and_then(|k| self.world.sites().get(k));
+        if barrow.is_some_and(|s| s.setup.kind == gc_sim::sites::SiteKind::Barrow) {
             lines.push(crate::site_marks::barrow_line().to_string());
         }
         Some((CAMP | i as u64, title, lines))

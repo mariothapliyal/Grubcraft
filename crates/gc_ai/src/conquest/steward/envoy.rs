@@ -33,7 +33,7 @@ use glam::Vec2;
 use super::{Clicks, Look, MARROW_ENOUGH, Steward};
 use crate::conquest::kit::EconomyStyle;
 use crate::conquest::{Sense, creeper, spymaster};
-use crate::perception::{to_fx, to_fx_vec, v2};
+use crate::perception::{to_fx_vec, v2};
 
 /// How often the Envoy thinks.
 const THINK: u32 = 5 * TICKS_PER_SECOND;
@@ -190,26 +190,9 @@ impl Steward {
         if unsafe_ || !(buy || sell || visit) {
             return;
         }
-        // The free worker nearest the market (a Grub gatherer first).
-        let worker = self
-            .builder(s, look, at)
-            .filter(|&h| !s.world.builds_only(h));
-        let Some(w) = worker.and_then(|h| s.view.get(h)) else {
-            return;
-        };
-        let to: Vec2 = at + (w.pos - at).normalize_or_zero() * 4.0;
-        let order = Command::MoveTo {
-            regiment: w.handle,
-            target: to_fx_vec(to),
-            facing: None,
-            files: 0,
-            pace: to_fx(0.0),
-            brigade: 0,
-        };
-        if clicks.give(s.now, order) {
-            self.sent.push((w.handle, s.now));
+        if let Some(worker) = self.send_worker(s, clicks, look, at, 4.0) {
             self.trip = Some(Trip {
-                worker: w.handle,
+                worker,
                 hamlet: k,
                 trade: (buy || sell).then_some(buy),
                 ends: s.now + TRIP,

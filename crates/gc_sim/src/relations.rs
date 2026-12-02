@@ -302,6 +302,13 @@ impl Ledger {
         }
     }
 
+    /// Every hamlet remembers `p`'s `deed`.
+    pub(crate) fn remember_all(&mut self, p: PlayerId, deed: Deed) {
+        for k in 0..self.hamlets {
+            self.remember(k, p, deed, 1);
+        }
+    }
+
     /// A second goes by: every memory fades, and one faded to under half a
     /// point of each is forgotten.
     pub(crate) fn fade(&mut self) {

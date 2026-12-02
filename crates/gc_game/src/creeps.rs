@@ -192,26 +192,21 @@ pub fn sites_of(
     for (n, o) in slots.enumerate() {
         let at = tile_centre(o.at);
         let kind = kinds[n % kinds.len()];
+        // The caravan's attackers stand off its side; the barrow's guard on
+        // it. A guarded site with no room left for its camp is left out.
         let guard = match kind {
-            SiteKind::Caravan => Some(CARAVAN_CAMP),
-            SiteKind::Barrow => Some(BARROW_CAMP),
+            SiteKind::Caravan => Some((CARAVAN_CAMP, at + FxVec2::from_ints(CARAVAN_GAP, 0))),
+            SiteKind::Barrow => Some((BARROW_CAMP, at)),
             _ => None,
         };
-        let guarded = guard.is_some();
-        let camp = guard.filter(|_| camps.len() < MAX_CAMPS).map(|k| {
-            // The caravan's attackers stand off its side; the barrow's
-            // guard on it.
-            let post = if kind == SiteKind::Caravan {
-                at + FxVec2::from_ints(CARAVAN_GAP, 0)
-            } else {
-                at
-            };
-            camps.push(camp_setup(data, post, k));
-            (camps.len() - 1) as u16
-        });
-        if guarded && camp.is_none() {
-            continue;
-        }
+        let camp = match guard {
+            Some(_) if camps.len() >= MAX_CAMPS => continue,
+            Some((k, post)) => {
+                camps.push(camp_setup(data, post, k));
+                Some((camps.len() - 1) as u16)
+            }
+            None => None,
+        };
         sites.push(SiteSetup {
             at,
             kind,

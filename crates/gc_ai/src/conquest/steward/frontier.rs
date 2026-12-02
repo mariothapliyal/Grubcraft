@@ -18,7 +18,7 @@ use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 
 use super::{Clicks, Look, Steward};
 use crate::conquest::{Sense, creeper, spymaster};
-use crate::perception::{to_fx, to_fx_vec, v2};
+use crate::perception::v2;
 
 /// How often it thinks about the frontier.
 const THINK: u32 = 5 * TICKS_PER_SECOND;
@@ -64,31 +64,16 @@ impl Steward {
             return;
         };
         let Some((k, at)) = (0..sites.len())
-            .filter(|&k| sites[k].seen >> s.party & 1 == 1 && open(k))
+            .filter(|&k| sites[k].seen_by(s.party) && open(k))
             .map(|k| (k, v2(sites[k].setup.at)))
             .filter(|&(_, at)| at.distance(home) <= REACH)
             .min_by(|a, b| a.1.distance(home).total_cmp(&b.1.distance(home)))
         else {
             return;
         };
-        let Some(w) = (self.builder(s, look, at))
-            .filter(|&h| !s.world.builds_only(h))
-            .and_then(|h| s.view.get(h))
-        else {
-            return;
-        };
-        let order = Command::MoveTo {
-            regiment: w.handle,
-            target: to_fx_vec(at),
-            facing: None,
-            files: 0,
-            pace: to_fx(0.0),
-            brigade: 0,
-        };
-        if clicks.give(s.now, order) {
-            self.sent.push((w.handle, s.now));
+        if let Some(worker) = self.send_worker(s, clicks, look, at, 0.0) {
             self.frontier_trip = Some(Trip {
-                worker: w.handle,
+                worker,
                 site: k,
                 ends: s.now + TRIP,
             });

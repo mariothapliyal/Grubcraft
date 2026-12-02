@@ -342,8 +342,7 @@ impl Scout {
             }
             p.own = friendly.iter().any(|f| f.distance(p.at) <= NEAR_OWN);
             // A site its side has found (the world says so) is looked at.
-            let found =
-                |k: usize| (s.world.sites().get(k)).is_some_and(|v| v.seen >> s.party & 1 == 1);
+            let found = |k: usize| (s.world.sites().get(k)).is_some_and(|v| v.seen_by(s.party));
             if p.site.is_some_and(found) {
                 p.seen.get_or_insert(s.now);
             }

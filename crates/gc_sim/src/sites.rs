@@ -26,6 +26,7 @@ use alloc::vec::Vec;
 use gc_fixed::FxVec2;
 
 use crate::events::Event;
+use crate::generals::near;
 use crate::hamlets::{MEET_TILES, Refused, TRADE_TILES};
 use crate::regiments::Regiments;
 use crate::relations::Deed;
@@ -43,9 +44,10 @@ pub const RESCUE_GRUB: u32 = 120;
 pub const ROB: (u32, u32) = (300, 60);
 /// How long a caravan waits once first seen, seconds.
 pub const CARAVAN_SECS: u32 = 120;
-/// The band a lost caravan stands in: fighting nobody (bands past the
-/// hamlets'; companies take those after it).
-pub const CARAVAN_BAND: u8 = 16;
+/// The band a lost caravan stands in: fighting nobody (the first past the
+/// hamlets' bands, 1 to [`crate::hamlets::MAX_HAMLETS`]; companies take
+/// those after it).
+pub const CARAVAN_BAND: u8 = crate::hamlets::MAX_HAMLETS as u8 + 1;
 /// The most sites a map holds (its frontier slots).
 pub const MAX_SITES: usize = 8;
 
@@ -90,8 +92,15 @@ pub struct Site {
     pub taken: Option<PlayerId>,
     /// A lost caravan's regiment, while it waits.
     pub caravan: Option<RegimentHandle>,
-    /// The tick a seen caravan leaves; 0 before anyone sees it.
-    pub leaves: u32,
+    /// The tick a seen caravan leaves (none before anyone sees it).
+    pub leaves: Option<u32>,
+}
+
+impl Site {
+    /// Whether player `p` has found it.
+    pub fn seen_by(&self, p: PlayerId) -> bool {
+        self.seen >> p & 1 == 1
+    }
 }
 
 /// The map's frontier sites.
@@ -105,10 +114,6 @@ pub struct Sites {
 impl Sites {
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
-    }
-
-    pub fn list(&self) -> &[Site] {
-        &self.list
     }
 
     /// The claimed scars' watches: whose and where.
@@ -128,7 +133,7 @@ impl Sites {
             h.u8(s.seen);
             h.u8(s.taken.unwrap_or(u8::MAX));
             crate::regiments::hash_handle(h, s.caravan);
-            h.u32(s.leaves);
+            h.u32(s.leaves.unwrap_or(0));
         }
     }
 }
@@ -152,7 +157,7 @@ impl World {
                 seen: 0,
                 taken: None,
                 caravan: None,
-                leaves: 0,
+                leaves: None,
             })
             .collect();
         self.sites.told = Vec::with_capacity(MAX_SITES);
@@ -161,23 +166,23 @@ impl World {
             let (SiteKind::Caravan, Some(unit)) = (s.kind, s.caravan) else {
                 continue;
             };
-            let (regs, units, nav) = (&mut self.regiments, &self.units, &self.nav);
-            let Some(stats) = units.get(usize::from(unit)) else {
+            let raised = crate::hamlets::raise(
+                &mut self.regiments,
+                &self.units,
+                &self.nav,
+                unit,
+                s.at,
+                CARAVAN_BAND,
+            );
+            let Some((h, _)) = raised else {
                 continue;
             };
-            let spots = core::iter::once(s.at).chain(crate::powers::rings_round(s.at, 0));
-            let Some(spot) = crate::powers::spot_among(regs, nav, stats, GRUBFOLK, spots) else {
-                continue;
-            };
-            let facing = gc_fixed::Angle::ZERO;
-            let Some(h) = regs.spawn(GRUBFOLK, unit, spot, facing, stats) else {
-                continue;
-            };
-            if let Some(i) = regs.resolve(h) {
-                regs.band[i] = CARAVAN_BAND;
-                self.vision
-                    .start(&self.regiments, &self.units, &self.terrain, i);
-            }
+            self.vision.start(
+                &self.regiments,
+                &self.units,
+                &self.terrain,
+                h.index as usize,
+            );
             self.sites.list[k].caravan = Some(h);
         }
     }
@@ -200,16 +205,20 @@ impl World {
         }
         let players = self.stances.players_mask();
         for k in 0..self.sites.list.len() {
-            let s = self.sites.list[k];
-            let at = s.setup.at;
-            // First sight, each player's.
-            for p in 0..MAX_PARTIES as PlayerId {
-                let bit = 1u8 << p;
-                if players & bit == 0 || s.seen & bit != 0 {
-                    continue;
-                }
-                if nearest_player(&self.regiments, at, MEET_TILES, bit).is_some() {
-                    self.sites.list[k].seen |= bit;
+            let at = self.sites.list[k].setup.at;
+            // First sight: one pass for every player yet to find it.
+            let unseen = players & !self.sites.list[k].seen;
+            if unseen != 0 {
+                let regs = &self.regiments;
+                let met = (0..regs.alive.len())
+                    .filter(|&r| {
+                        regs.alive[r]
+                            && unseen >> regs.owner[r] & 1 == 1
+                            && near(regs.position[r], at, MEET_TILES)
+                    })
+                    .fold(0u8, |m, r| m | 1 << regs.owner[r]);
+                self.sites.list[k].seen |= met;
+                for p in (0..MAX_PARTIES as PlayerId).filter(|&p| met >> p & 1 == 1) {
                     self.events.hamlet(Event::FirstSight {
                         player: p,
                         site: k as u16,
@@ -221,20 +230,20 @@ impl World {
             if s.taken.is_some() {
                 continue;
             }
+            let taker = || nearest_player(&self.regiments, at, TAKE_TILES, players);
             match s.setup.kind {
-                SiteKind::Waystation | SiteKind::Scar => {
-                    let Some(p) = nearest_player(&self.regiments, at, TAKE_TILES, players) else {
-                        continue;
-                    };
+                SiteKind::Waystation => {
+                    let Some(p) = taker() else { continue };
                     self.sites.list[k].taken = Some(p);
-                    let (event, (grub, marrow)) = match s.setup.kind {
-                        SiteKind::Waystation => (Event::CacheTaken { player: p, at }, CACHE),
-                        _ => (Event::ScarClaimed { player: p, at }, (0, 0)),
-                    };
                     if let Some(c) = &mut self.conquest {
-                        c.economy.refund(p, grub, marrow);
+                        c.economy.refund(p, CACHE.0, CACHE.1);
                     }
-                    self.events.hamlet(event);
+                    self.events.hamlet(Event::CacheTaken { player: p, at });
+                }
+                SiteKind::Scar => {
+                    let Some(p) = taker() else { continue };
+                    self.sites.list[k].taken = Some(p);
+                    self.events.hamlet(Event::ScarClaimed { player: p, at });
                 }
                 SiteKind::Caravan => self.tend_caravan(k),
                 SiteKind::Barrow => {}
@@ -266,11 +275,15 @@ impl World {
             self.sites.list[k].caravan = None;
             return;
         }
-        if s.leaves == 0 && s.seen != 0 {
-            self.sites.list[k].leaves = self.tick + CARAVAN_SECS * TICKS_PER_SECOND;
-        } else if s.leaves != 0 && self.tick >= s.leaves {
-            self.caravan_leaves(k, None);
-            self.events.hamlet(Event::CaravanGone { at });
+        match s.leaves {
+            None if s.seen != 0 => {
+                self.sites.list[k].leaves = Some(self.tick + CARAVAN_SECS * TICKS_PER_SECOND);
+            }
+            Some(t) if self.tick >= t => {
+                self.caravan_leaves(k, None);
+                self.events.hamlet(Event::CaravanGone { at });
+            }
+            _ => {}
         }
     }
 
@@ -288,9 +301,7 @@ impl World {
 
     /// Every hamlet hears of `p`'s deed.
     fn hamlets_hear(&mut self, p: PlayerId, deed: Deed) {
-        for h in 0..self.hamlets.list.len() {
-            self.hamlets.ledger.remember(h, p, deed, 1);
-        }
+        self.hamlets.ledger.remember_all(p, deed);
     }
 
     /// What robbing site `k`'s caravan would take for `player`, or why

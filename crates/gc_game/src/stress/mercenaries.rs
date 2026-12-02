@@ -46,7 +46,12 @@ fn rich_world(real: &Real) -> World {
 }
 
 /// `s` seconds, the orders given in the first tick, the events kept.
-fn play(world: &mut World, report: &mut Report, s: u32, orders: &[PlayerCommand]) -> Vec<Event> {
+pub(super) fn play(
+    world: &mut World,
+    report: &mut Report,
+    s: u32,
+    orders: &[PlayerCommand],
+) -> Vec<Event> {
     let mut log = Vec::new();
     report.tick(world, orders);
     log.extend_from_slice(world.events());

@@ -874,6 +874,35 @@ impl Steward {
             .map(|w| w.handle)
     }
 
+    /// Walk the free worker nearest `at` (see [`Steward::builder`]) to
+    /// `stop_short` tiles from it, on its own side: the worker sent, if
+    /// the order was given.
+    fn send_worker(
+        &mut self,
+        s: &Sense,
+        clicks: &mut Clicks,
+        look: &Look,
+        at: Vec2,
+        stop_short: f32,
+    ) -> Option<RegimentHandle> {
+        let w = (self.builder(s, look, at))
+            .filter(|&h| !s.world.builds_only(h))
+            .and_then(|h| s.view.get(h))?;
+        let to = at + (w.pos - at).normalize_or_zero() * stop_short;
+        let order = Command::MoveTo {
+            regiment: w.handle,
+            target: to_fx_vec(to),
+            facing: None,
+            files: 0,
+            pace: to_fx(0.0),
+            brigade: 0,
+        };
+        clicks.give(s.now, order).then(|| {
+            self.sent.push((w.handle, s.now));
+            w.handle
+        })
+    }
+
     /// Workers in training or ordered, across its buildings.
     fn workers_queued(&self, s: &Sense, look: &Look) -> usize {
         let Some(p) = s.world.production() else {

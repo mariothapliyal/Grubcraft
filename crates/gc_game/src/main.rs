@@ -199,6 +199,7 @@ mod field;
 mod field_balance;
 mod fog;
 mod footprints;
+#[cfg(test)]
 mod frontier_golden;
 mod fx_demo;
 #[cfg(test)]

@@ -54,13 +54,13 @@ pub fn mark_color(kind: SiteKind, taken: bool) -> [u8; 3] {
 /// Whether site `s` is shown to `side`: it has found it, or the whole map is
 /// in view.
 pub fn shown(s: &Site, side: PlayerId, reveal_all: bool) -> bool {
-    reveal_all || s.seen >> side & 1 != 0
+    reveal_all || s.seen_by(side)
 }
 
 /// The seconds a seen caravan has left at `tick`, given the tick it leaves
-/// (0 before anyone has seen it, so no countdown).
-pub fn leaves_in_secs(leaves: u32, tick: u32) -> Option<u32> {
-    (leaves != 0).then(|| leaves.saturating_sub(tick).div_ceil(TICKS_PER_SECOND))
+/// (none before anyone has seen it, so no countdown).
+pub fn leaves_in_secs(leaves: Option<u32>, tick: u32) -> Option<u32> {
+    leaves.map(|t| t.saturating_sub(tick).div_ceil(TICKS_PER_SECOND))
 }
 
 /// A mark's dash count by kind, so the marks differ for the colour-blind:
@@ -218,9 +218,12 @@ mod tests {
 
     #[test]
     fn a_caravan_counts_down_only_once_seen() {
-        assert_eq!(leaves_in_secs(0, 500), None);
-        assert_eq!(leaves_in_secs(500 + TICKS_PER_SECOND * 7, 500), Some(7));
-        assert_eq!(leaves_in_secs(400, 500), Some(0));
+        assert_eq!(leaves_in_secs(None, 500), None);
+        assert_eq!(
+            leaves_in_secs(Some(500 + TICKS_PER_SECOND * 7), 500),
+            Some(7)
+        );
+        assert_eq!(leaves_in_secs(Some(400), 500), Some(0));
         let (_, unseen) = site_tip(SiteKind::Caravan, false, None);
         assert!(unseen[0].contains("120 s after"));
         let (title, seen) = site_tip(SiteKind::Caravan, false, Some(45));
@@ -261,7 +264,7 @@ mod tests {
             seen: 0b10,
             taken: None,
             caravan: None,
-            leaves: 0,
+            leaves: None,
         };
         assert!(shown(&s, 1, false));
         assert!(!shown(&s, 0, false));

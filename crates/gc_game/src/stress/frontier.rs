@@ -12,11 +12,12 @@
 
 use gc_sim::events::Event;
 use gc_sim::sites::{CACHE, ROB, SiteKind, TAKE_TILES};
-use gc_sim::{Command, PlayerCommand, TICKS_PER_SECOND, Victories, World};
+use gc_sim::{Command, TICKS_PER_SECOND, Victories, World};
 use gc_ui::lobby::{MapSize, Tempo};
 
 use super::arena;
 use super::camps::{beside, tiles};
+use super::mercenaries::play;
 use super::{Report, Scenario};
 use crate::conquest;
 use crate::headless::{Headless, Real};
@@ -46,16 +47,15 @@ fn fresh(game: &Headless) -> World {
     world
 }
 
-/// `s` seconds, the orders given in the first tick, the events kept.
-fn play(world: &mut World, report: &mut Report, s: u32, orders: &[PlayerCommand]) -> Vec<Event> {
-    let mut log = Vec::new();
-    report.tick(world, orders);
-    log.extend_from_slice(world.events());
-    for _ in 1..s * SECOND {
-        report.tick(world, &[]);
-        log.extend_from_slice(world.events());
-    }
-    log
+/// Player `p`'s Grub and Marrow.
+fn bank(world: &World, p: gc_sim::PlayerId) -> (u32, u32) {
+    (world.bank(p).map(|b| (b.grub, b.marrow))).unwrap_or_default()
+}
+
+/// Whether `log` tells player 0 finding site `k`.
+fn found(log: &[Event], k: usize) -> bool {
+    (log.iter())
+        .any(|e| matches!(*e, Event::FirstSight { player: 0, site, .. } if usize::from(site) == k))
 }
 
 fn site_of(world: &World, kind: SiteKind) -> Option<usize> {
@@ -76,7 +76,7 @@ fn run(real: &Real, report: &mut Report) {
     );
     for kind in SiteKind::ALL {
         report.check(
-            &format!("the map has a {kind:?}"),
+            format!("the map has a {kind:?}"),
             site_of(&world, kind).is_some(),
         );
     }
@@ -96,24 +96,13 @@ fn waystation(real: &Real, report: &mut Report, world: &mut World) {
         report.check("open ground by the waystation", false);
         return;
     };
-    let before = world
-        .bank(0)
-        .map(|b| (b.grub, b.marrow))
-        .unwrap_or_default();
+    let before = bank(world, 0);
     let unit = real.ember_line()[0];
     arena::spawn(world, 0, &[(unit, by)], arena::EAST);
     let log = play(world, report, 3, &[]);
-    let after = world
-        .bank(0)
-        .map(|b| (b.grub, b.marrow))
-        .unwrap_or_default();
+    let after = bank(world, 0);
     report.metric("bank", format!("{before:?} -> {after:?}"));
-    report.check(
-        "player 0 finds the waystation",
-        log.iter().any(
-            |e| matches!(*e, Event::FirstSight { player: 0, site, .. } if usize::from(site) == k),
-        ),
-    );
+    report.check("player 0 finds the waystation", found(&log, k));
     report.check(
         "the first regiment there takes the cache",
         world.sites()[k].taken == Some(0)
@@ -128,10 +117,7 @@ fn waystation(real: &Real, report: &mut Report, world: &mut World) {
     // Nothing more for a second comer.
     let banked = after;
     play(world, report, 2, &[]);
-    let again = world
-        .bank(0)
-        .map(|b| (b.grub, b.marrow))
-        .unwrap_or_default();
+    let again = bank(world, 0);
     report.check(
         "a cache is taken once",
         again.0 < banked.0 + CACHE.0 && again.1 < banked.1 + CACHE.1,
@@ -158,17 +144,7 @@ fn scar(real: &Real, report: &mut Report, world: &mut World) {
     );
     // It walks far off; the scar still watches for its side.
     let away = beside(world, at, 40, 3).unwrap_or(by);
-    let walk = arena::order(
-        1,
-        Command::MoveTo {
-            regiment: mine,
-            target: away,
-            facing: None,
-            files: 0,
-            pace: gc_fixed::Fx::ZERO,
-            brigade: 0,
-        },
-    );
+    let walk = arena::move_to(1, mine, away);
     play(world, report, 30, &[walk]);
     let gone = world
         .regiments
@@ -210,21 +186,16 @@ fn caravan(real: &Real, report: &mut Report, world: &mut World) {
     let unit = real.ember_line()[0];
     arena::spawn(world, 0, &[(unit, by)], arena::EAST);
     let log = play(world, report, 2, &[]);
-    report.check(
-        "player 0 finds the caravan",
-        log.iter().any(
-            |e| matches!(*e, Event::FirstSight { player: 0, site, .. } if usize::from(site) == k),
-        ),
-    );
+    report.check("player 0 finds the caravan", found(&log, k));
     report.check(
         "a caravan by player 0 can be robbed",
         world.rob_check(0, k) == Ok(ROB),
     );
-    let before = (world.bank(0).map(|b| (b.grub, b.marrow))).unwrap_or_default();
+    let before = bank(world, 0);
     let liked = liking(world);
     let rob = arena::order(0, Command::Rob { site: k as u8 });
     let log = play(world, report, 2, &[rob]);
-    let after = (world.bank(0).map(|b| (b.grub, b.marrow))).unwrap_or_default();
+    let after = bank(world, 0);
     report.metric("bank", format!("{before:?} -> {after:?}"));
     report.metric(
         "liking at every hamlet",
@@ -280,10 +251,10 @@ fn computer_players(report: &mut Report, game: &Headless) {
                 Event::CacheTaken { player, .. } | Event::ScarClaimed { player, .. }
                     if *player < 2 =>
                 {
-                    taken += 1
+                    taken += 1;
                 }
                 Event::CaravanRobbed { .. } | Event::CaravanRescued { .. } => {
-                    robbed_or_rescued += 1
+                    robbed_or_rescued += 1;
                 }
                 _ => {}
             }

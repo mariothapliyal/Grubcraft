@@ -41,17 +41,21 @@ impl Running {
         caravan.unwrap_or_else(|| from_fx_vec(s.setup.at))
     }
 
-    /// The site the mouse is on, if any: a caravan's block, else the ground
-    /// within a few tiles of a shown site.
+    /// The site the mouse is on, if any: the ground within a few tiles of
+    /// a shown site (a caravan where it stands, so on its block too).
     pub fn site_under_cursor(&self) -> Option<usize> {
-        if let Some(h) = self.regiment_containing_cursor()
-            && let Some((k, _)) = self.shown_sites().find(|(_, s)| s.caravan == Some(h))
-        {
-            return Some(k);
-        }
-        let p = self.ground_under_cursor()?;
+        self.site_at(self.ground_under_cursor()?)
+    }
+
+    /// The shown site at ground point `p`, if any.
+    pub fn site_at(&self, p: Vec2) -> Option<usize> {
         let spots = self.shown_sites().map(|(k, s)| (k, self.site_spot(s)));
         site_marks::site_at(spots, p)
+    }
+
+    /// Whether site `k` is a lost caravan still waiting.
+    fn caravan_waits(&self, k: usize) -> bool {
+        (self.world.sites().get(k)).is_some_and(|s| s.caravan.is_some())
     }
 
     /// The tooltip for the mouse on site `k`: its title and lines. A barrow
@@ -70,25 +74,12 @@ impl Running {
         Some((title, lines))
     }
 
-    /// Whether the mouse is on a shown relic barrow, for its camp's tooltip
-    /// to say what it is.
-    pub fn barrow_under_cursor(&self) -> bool {
-        let Some(p) = self.ground_under_cursor() else {
-            return false;
-        };
-        let spots = (self.shown_sites())
-            .filter(|(_, s)| s.setup.kind == SiteKind::Barrow)
-            .map(|(k, s)| (k, self.site_spot(s)));
-        site_marks::site_at(spots, p).is_some()
-    }
-
     /// A mark on the ground at each shown site (dark once taken).
     pub fn push_site_marks(&mut self) {
-        let marks: Vec<(Vec2, SiteKind, bool)> = (self.shown_sites())
-            .map(|(_, s)| (from_fx_vec(s.setup.at), s.setup.kind, s.taken.is_some()))
-            .collect();
-        for (at, kind, taken) in marks {
-            site_marks::push_mark(&mut self.instances, at, kind, taken);
+        let (side, all) = (self.sandbox.side, self.reveal_all);
+        for s in (self.world.sites().iter()).filter(|s| site_marks::shown(s, side, all)) {
+            let at = from_fx_vec(s.setup.at);
+            site_marks::push_mark(&mut self.instances, at, s.setup.kind, s.taken.is_some());
         }
     }
 
@@ -104,12 +95,7 @@ impl Running {
 
     /// Open the Rob button for the caravan at site `k`, if one waits there.
     pub fn open_rob(&mut self, k: usize) {
-        let waiting = self
-            .world
-            .sites()
-            .get(k)
-            .is_some_and(|s| s.caravan.is_some());
-        if waiting {
+        if self.caravan_waits(k) {
             self.rob = Some(RobOpen {
                 site: k,
                 selection: self.selected.regiments().to_vec(),
@@ -120,11 +106,12 @@ impl Running {
     /// Close the Rob button when the selection has changed since it opened,
     /// or when the caravan is gone.
     pub fn tend_rob(&mut self) {
-        if let Some(r) = &self.rob {
-            let waiting = (self.world.sites().get(r.site)).is_some_and(|s| s.caravan.is_some());
-            if !waiting || r.selection != self.selected.regiments() || self.watching.is_some() {
-                self.rob = None;
-            }
+        if let Some(r) = &self.rob
+            && (!self.caravan_waits(r.site)
+                || r.selection != self.selected.regiments()
+                || self.watching.is_some())
+        {
+            self.rob = None;
         }
     }
 
@@ -151,13 +138,7 @@ impl Running {
 
     /// Put the Rob button on the grid's first slot.
     pub fn rob_grid<'a>(answer: &'a Answer, grid: &mut [gc_ui::hud::GridSlot<'a>; GRID_SLOTS]) {
-        grid[SLOT_BUY] = gc_ui::hud::GridSlot {
-            label: answer.label,
-            detail: &answer.detail,
-            state: answer.state,
-            icon: answer.icon,
-            tip: &answer.tip,
-        };
+        grid[SLOT_BUY] = answer.slot();
     }
 
     /// A grid key or click while the Rob button is open: rob the caravan, or
@@ -181,22 +162,19 @@ impl Running {
     /// they took, claimed, rescued or robbed, and a caravan they had found
     /// going on its way.
     pub fn site_news(&mut self) -> Vec<String> {
-        let side = self.sandbox.side;
-        let tick = self.world.tick_count();
         let mut lines = Vec::new();
-        let events: Vec<Event> = self.world.events().to_vec();
-        for e in events {
+        if self.world.sites().is_empty() {
+            return lines;
+        }
+        let (side, all) = (self.sandbox.side, self.reveal_all);
+        let (world, hud) = (&self.world, &mut self.hud);
+        let tick = world.tick_count();
+        for &e in world.events() {
             match e {
                 Event::FirstSight { player, site, at } if player == side => {
-                    let kind = self
-                        .world
-                        .sites()
-                        .get(usize::from(site))
-                        .map(|s| s.setup.kind);
-                    if let Some(kind) = kind {
-                        self.hud
-                            .note(gc_ui::alerts::AlertKind::Site, from_fx_vec(at), tick);
-                        lines.push(site_marks::found_line(kind));
+                    if let Some(s) = world.sites().get(usize::from(site)) {
+                        hud.note(gc_ui::alerts::AlertKind::Site, from_fx_vec(at), tick);
+                        lines.push(site_marks::found_line(s.setup.kind));
                     }
                 }
                 Event::CacheTaken { player, .. } if player == side => {
@@ -212,7 +190,8 @@ impl Running {
                     lines.push(site_marks::robbed_line());
                 }
                 Event::CaravanGone { at } => {
-                    let known = self.shown_sites().any(|(_, s)| s.setup.at == at);
+                    let known = (world.sites().iter())
+                        .any(|s| s.setup.at == at && site_marks::shown(s, side, all));
                     if known {
                         lines.push(site_marks::gone_line().to_string());
                     }
