@@ -704,6 +704,7 @@ impl Running {
                 .map(|(i, d)| (i, crate::from_fx_vec(d.at)))
                 .filter(|&(_, at)| seen(at)),
             p,
+            crate::camp_marks::HOVER_TILES,
         );
         if let Some(i) = item {
             let d = items[i];
@@ -861,8 +862,7 @@ impl Running {
             }
         }
         // The parley panel, and its four buttons' answers.
-        let parley_panel = self.parley_panel();
-        let parley_answers = self.parley.as_ref().map(|p| self.parley_answers(p.hamlet));
+        self.refresh_parley();
         let parley_open = self.parley.as_ref().map(|p| p.hamlet);
         let mut card_labels = std::mem::take(&mut self.hud.card_labels);
         let mut card_details = std::mem::take(&mut self.hud.card_details);
@@ -1475,10 +1475,14 @@ impl Running {
             })
         });
         // A hamlet's parley buttons go over the grid's first row.
-        if let Some(answers) = &parley_answers {
-            Running::parley_grid(answers, &mut grid);
+        let parley = self.parley_cache.as_ref();
+        if let Some(c) = parley {
+            Running::parley_grid(&c.answers, &mut grid);
         }
-        hud.hud.parley = parley_panel;
+        let panel = parley.and_then(|c| c.panel.as_ref());
+        if hud.hud.parley.as_ref() != panel {
+            hud.hud.parley = panel.cloned();
+        }
         hud.events.clear();
         let data = HudData {
             grid: &grid,

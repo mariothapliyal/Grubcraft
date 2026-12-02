@@ -16,17 +16,16 @@
 //! ```
 
 use gc_data::Faction;
-use gc_fixed::{Angle, FxVec2};
+use gc_fixed::FxVec2;
 use gc_replay::{Recorder, Replay};
 use gc_sim::hamlets::HamletKind;
-use gc_sim::{
-    Command, PlayerCommand, PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitId, Victories, World,
-};
+use gc_sim::{Command, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, UnitId, Victories, World};
 use gc_ui::lobby::Tempo;
 
 use crate::conquest;
 use crate::headless::{Headless, Real};
-use crate::stress::camps::beside;
+use crate::stress::arena::{move_to, order};
+use crate::stress::camps::{beside, spawn_at};
 
 pub const NAME: &str = "conquest-hamlets-1v1";
 const SEED: u64 = 0xca4b;
@@ -63,15 +62,14 @@ const DEALS: u8 = 5;
 impl Script {
     fn tick(&mut self, world: &World, out: &mut Vec<PlayerCommand>) {
         let t = world.tick_count();
-        let order = |player: PlayerId, command| PlayerCommand { player, command };
         let view = |k: usize| world.hamlets().nth(k).expect("hamlet");
         if t == RAISE_AT {
             let at = beside(world, view(self.market).at, 5, 0).expect("room by the market");
-            out.push(order(0, spawn(self.worker, at)));
+            out.push(spawn_at(0, self.worker, at));
             for (n, &unit) in self.raiders.iter().enumerate() {
                 let at = beside(world, view(self.prey).at, 16 + 6 * n as i32, 2)
                     .expect("room by the prey");
-                out.push(order(0, spawn(unit, at)));
+                out.push(spawn_at(0, unit, at));
             }
             return;
         }
@@ -81,17 +79,7 @@ impl Script {
                 .map(|r| r.handle);
             // The worker walks over to the market's middle.
             if let Some(regiment) = self.trader {
-                out.push(order(
-                    0,
-                    Command::MoveTo {
-                        regiment,
-                        target: view(self.market).at,
-                        facing: None,
-                        files: 0,
-                        brigade: 0,
-                        pace: gc_fixed::Fx::ZERO,
-                    },
-                ));
+                out.push(move_to(0, regiment, view(self.market).at));
             }
         }
         // The market: a deal every three seconds.
@@ -152,27 +140,9 @@ impl Script {
         if self.raiding && !self.holding && guard_gone && !prey.ruined {
             self.holding = true;
             for &regiment in &raiders {
-                out.push(order(
-                    0,
-                    Command::MoveTo {
-                        regiment,
-                        target: prey.at,
-                        facing: None,
-                        files: 0,
-                        brigade: 0,
-                        pace: gc_fixed::Fx::ZERO,
-                    },
-                ));
+                out.push(move_to(0, regiment, prey.at));
             }
         }
-    }
-}
-
-fn spawn(unit: UnitId, position: FxVec2) -> Command {
-    Command::SpawnRegiment {
-        unit,
-        position,
-        facing: Angle(0),
     }
 }
 

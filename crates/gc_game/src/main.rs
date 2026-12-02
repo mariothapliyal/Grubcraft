@@ -1346,6 +1346,8 @@ struct Running {
     attack_warn: Option<(RegimentHandle, Instant)>,
     /// The hamlet whose parley panel is open.
     parley: Option<parley::Parley>,
+    /// The parley panel and buttons as last built.
+    parley_cache: Option<parley::ParleyCache>,
     /// The hamlets as the viewer last saw them (never the live state under
     /// fog).
     hamlet_memory: hamlet_marks::HamletMemory,
@@ -2476,6 +2478,7 @@ impl App {
             attack_mark: None,
             attack_warn: None,
             parley: None,
+            parley_cache: None,
             hamlet_memory: Default::default(),
             order_marks: Vec::new(),
             sim_clock: Duration::ZERO,
@@ -3573,7 +3576,7 @@ impl Running {
                     .is_none()
                     .then(|| self.body_under_cursor(false))
                     .flatten()
-                    .filter(|&h| !self.peaceful_garrison(h));
+                    .filter(|&h| !self.world.spares(self.sandbox.side, h));
                 // A tower picks its target; it has nothing to rally.
                 if drag.is_none() && self.tower_right_click(body, plain) {
                     self.input.right_down = None;
@@ -3605,7 +3608,7 @@ impl Running {
                 }
                 let target = body
                     .or_else(|| plain.and_then(|p| self.enemy_at(p)))
-                    .filter(|&h| !self.peaceful_garrison(h));
+                    .filter(|&h| !self.world.spares(self.sandbox.side, h));
                 // Shift queues a move or an attack after the current orders.
                 let queue = self.input.shift;
                 let mut ordered = false;
@@ -7954,6 +7957,7 @@ impl Running {
         self.camp_memory.reset();
         self.hamlet_memory.reset();
         self.parley = None;
+        self.parley_cache = None;
         self.attack_warn = None;
         self.river_watch.reset();
         self.river_picture.reset();
@@ -8512,11 +8516,7 @@ impl Running {
                 let at = from_fx_vec(v.at);
                 reveal || fog.sees_tile((at.x as i32, at.y as i32))
             },
-            |k| {
-                world
-                    .hamlet_opinion(k, side)
-                    .map_or(gc_sim::relations::Stance::Neutral, |o| o.stance)
-            },
+            |k| world.hamlet_stance(k, side),
         );
     }
 
@@ -9204,10 +9204,12 @@ impl Running {
             news.extend(camp_lines.iter().map(String::as_str));
         }
         // Hamlets met, turning on the viewer, sacked or raising a guard.
-        let hamlet_lines = self.hamlet_news();
-        if !old_news {
-            news.extend(hamlet_lines.iter().map(String::as_str));
-        }
+        let hamlet_lines = if old_news {
+            Vec::new()
+        } else {
+            self.hamlet_news()
+        };
+        news.extend(hamlet_lines.iter().map(String::as_str));
         // Said together, so none hides another from the same tick.
         if !news.is_empty() {
             self.say(news.join(". "));

@@ -14,29 +14,15 @@
 
 use gc_fixed::FxVec2;
 use gc_sim::events::Event;
-use gc_sim::hamlets::{BURN_RING, HamletKind, RUIN_SECS, SACK_SECS};
+use gc_sim::hamlets::{HamletKind, RUIN_SECS, SACK_SECS, burn_ring};
 use gc_sim::relations::Stance;
 use gc_sim::{Command, PlayerCommand, TICKS_PER_SECOND, World};
 
 use super::arena;
-use super::camps::{SEED, beside, tiles};
+use super::camps::{beside, tiles, world};
 use super::{Report, Scenario, seconds};
-use crate::conquest;
-use crate::headless::{Headless, Real};
-
-/// A Medium grown Conquest map (from 448 tiles the land has Towns and a
-/// Bazaar), Ember Clans against the Brood.
-fn world(real: &Real) -> World {
-    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, 448, SEED);
-    let h = Headless::new(
-        real,
-        map,
-        &[gc_data::Faction::EmberClans, gc_data::Faction::Brood],
-        SEED,
-    );
-    let plan = h.plan(gc_ui::lobby::Tempo::Standard, gc_sim::Victories::default());
-    h.world(&plan)
-}
+use crate::headless::Real;
+use gc_ui::lobby::MapSize;
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "hamlets",
@@ -76,7 +62,7 @@ fn below(p: FxVec2, dy: i32) -> FxVec2 {
 /// A column and then a line of three regiments march through the green of
 /// a hamlet (a Town if the map has one), with no fight and no man lost.
 fn passing(real: &Real, report: &mut Report) {
-    let mut world = world(real);
+    let mut world = world(real, MapSize::Medium.conquest_tiles());
     let Some(k) = find(&world, HamletKind::Town, None).or(find(&world, HamletKind::Village, None))
     else {
         report.check("the map has a hamlet to march through", false);
@@ -224,10 +210,8 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
                 Event::HamletRaised { hamlet, .. } if usize::from(hamlet) == k => {
                     raised.get_or_insert(t);
                 }
-                Event::Kindled { x, y } => {
-                    if tiles(FxVec2::from_ints(x, y) - h.at) <= BURN_TILES {
-                        burnt += 1;
-                    }
+                Event::Kindled { x, y } if tiles(FxVec2::from_ints(x, y) - h.at) <= BURN_TILES => {
+                    burnt += 1;
                 }
                 _ => {}
             }
@@ -329,20 +313,14 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
 /// The tiles of the ring round `at` that a sack burns where something
 /// grows.
 fn burnable_ring(world: &World, at: FxVec2) -> usize {
-    let (cx, cy) = (at.x.floor_int(), at.y.floor_int());
-    let (r0, r1) = BURN_RING;
     let terrain = world.terrain();
-    (cy - r1..=cy + r1)
-        .flat_map(|y| (cx - r1..=cx + r1).map(move |x| (x, y)))
-        .filter(|&(x, y)| {
-            let d2 = (x - cx).pow(2) + (y - cy).pow(2);
-            (r0 * r0..=r1 * r1).contains(&d2) && gc_sim::fire::burn_ticks(terrain.growth(x, y)) > 0
-        })
+    (burn_ring(at))
+        .filter(|&(x, y)| gc_sim::fire::burn_ticks(terrain.growth(x, y)) > 0)
         .count()
 }
 
 fn raids(real: &Real, report: &mut Report) {
-    let mut world = world(real);
+    let mut world = world(real, MapSize::Medium.conquest_tiles());
     let (Some(v), Some(t)) = (
         find(&world, HamletKind::Village, None),
         find(&world, HamletKind::Town, None),

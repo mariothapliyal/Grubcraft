@@ -62,10 +62,15 @@ fn labelled_bar(
     draw.text(x, y, 1, ink_muted(), label);
     let track = Rect::new(x + BAR_AT * CELL_W, y + (CELL_H - BAR_H) / 2, w, BAR_H);
     draw.rect(track.inset(-1), theme::INK);
-    draw.rect(track, mix(theme::LINEN, theme::INK, 0.15));
-    let color = if v < 0 { theme::MADDER } else { theme::WODE };
-    draw.rect(bar_fill(track, lo, hi, v), color);
-    if lo < 0 {
+    let empty = mix(theme::LINEN, theme::INK, 0.15);
+    if lo == 0 {
+        // One-way: fills from the left.
+        draw.meter(track, v as f32 / hi.max(1) as f32, theme::WODE, empty);
+    } else {
+        // Two-way: grows out from the zero line in the middle.
+        draw.rect(track, empty);
+        let color = if v < 0 { theme::MADDER } else { theme::WODE };
+        draw.rect(bar_fill(track, lo, hi, v), color);
         let mid = track.x + track.w / 2;
         draw.rect(Rect::new(mid, track.y - 2, 1, track.h + 4), theme::INK);
     }

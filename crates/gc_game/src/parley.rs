@@ -15,14 +15,13 @@
 use std::time::Instant;
 
 use gc_sim::hamlets::{LOT_GRUB, Quote, Refused, TRADE_TILES};
-use gc_sim::relations::Stance;
 use gc_sim::{Command, PlayerCommand, RegimentHandle};
 use gc_ui::hud::{GRID_SLOTS, SlotState};
 use gc_ui::icons::Icon;
 use gc_ui::parley::ParleyPanel;
 
 use crate::hamlet_marks::{self, ATTACK_WARNING, CONFIRM_SECS};
-use crate::{Running, from_fx_vec, fx_to_f32};
+use crate::{Running, from_fx_vec};
 
 /// The grid slots the actions take: Q, W, E and R.
 pub const SLOT_BUY: usize = 0;
@@ -49,6 +48,19 @@ pub struct Answer {
     pub tip: String,
     pub state: SlotState,
     pub icon: Icon,
+}
+
+/// What the panel and its buttons last showed, and what that was built
+/// from: rebuilt only when the sim tick, the open hamlet, the selection or
+/// the attack warning change, not every frame.
+#[derive(Clone, Debug, Default)]
+pub struct ParleyCache {
+    tick: u32,
+    hamlet: usize,
+    warned: bool,
+    selection: Vec<RegimentHandle>,
+    pub panel: Option<ParleyPanel>,
+    pub answers: [Answer; 4],
 }
 
 /// The tip for a button the hamlet would refuse.
@@ -95,25 +107,12 @@ impl Running {
         Some((hamlet_marks::hamlet_name(k, kind), kind))
     }
 
-    /// How hamlet `k` counts your side.
-    fn stance_to_me(&self, k: usize) -> Stance {
-        (self.world.hamlet_opinion(k, self.sandbox.side)).map_or(Stance::Neutral, |o| o.stance)
-    }
-
-    /// Whether `h` is the garrison of a hamlet that is not Hostile to you:
-    /// a regiment that smart orders must never attack.
-    pub fn peaceful_garrison(&self, h: RegimentHandle) -> bool {
-        self.world
-            .hamlet_of(h)
-            .is_some_and(|k| self.stance_to_me(k) != Stance::Hostile)
-    }
-
     /// An explicit attack on `target`. A garrison of a hamlet that is not
-    /// Hostile asks for a second click within [`CONFIRM_SECS`] first, and
+    /// Hostile (one the world spares) asks for a second click within [`CONFIRM_SECS`] first, and
     /// says what it costs; anything else goes straight ahead. Whether the
     /// attack may be sent now.
     pub fn confirm_attack(&mut self, target: RegimentHandle) -> bool {
-        if !self.peaceful_garrison(target) {
+        if !self.world.spares(self.sandbox.side, target) {
             return true;
         }
         let now = Instant::now();
@@ -137,54 +136,63 @@ impl Running {
             .then_some(ATTACK_WARNING)
     }
 
-    /// Who would carry out a trade at hamlet `k`: the nearest selected
-    /// trader within [`TRADE_TILES`] of its middle, else the nearest of
-    /// your own, with what the simulation says of the trade. With nobody
-    /// near, the answer is the hamlet's own (it has not met you, it is
-    /// burnt) or that a trader must come.
-    pub fn trader_for(
-        &self,
-        k: usize,
-        buy: bool,
-    ) -> (Option<RegimentHandle>, Result<Quote, Refused>) {
+    /// Who would carry out a trade at hamlet `k`: the nearest of your
+    /// workers or caravans within [`TRADE_TILES`] of its middle, one that is
+    /// selected before any other. When the hamlet will not deal at all (it
+    /// has not met you, it is burnt, it is Hostile) that is the answer;
+    /// with nobody near, a trader must come.
+    pub fn trader_near(&self, k: usize) -> Result<RegimentHandle, Refused> {
         let side = self.sandbox.side;
-        let Some(at) = self.world.hamlets().nth(k).map(|v| from_fx_vec(v.at)) else {
-            return (None, Err(Refused::NoHamlet));
-        };
+        self.world.deal_quote(side, k, true)?;
+        let at = self.world.hamlets().nth(k).ok_or(Refused::NoHamlet)?.at;
+        let at = from_fx_vec(at);
         let reach = TRADE_TILES as f32;
-        let mut best: Option<(f32, RegimentHandle, Result<Quote, Refused>)> = None;
-        // Soldiers are not traders: they are not candidates.
-        let probe = |h: RegimentHandle, p: glam::Vec2, best: &mut Option<(f32, _, _)>| {
-            let d = p.distance(at);
-            if d > reach || best.as_ref().is_some_and(|b| b.0 <= d) {
-                return;
-            }
-            let answer = self.world.barter_check(side, h, k, buy);
-            if answer != Err(Refused::NoTrader) {
-                *best = Some((d, h, answer));
-            }
+        let picked = self.selected.regiments();
+        // Yours and near, the selected first and then by distance; the sim
+        // says which of them are traders.
+        let mut near: Vec<(bool, f32, RegimentHandle)> = (self.world.regiments.iter())
+            .filter(|r| r.owner == side)
+            .map(|r| (from_fx_vec(r.position).distance(at), r.handle))
+            .filter(|&(d, _)| d <= reach)
+            .map(|(d, h)| (!picked.contains(&h), d, h))
+            .collect();
+        near.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        near.into_iter()
+            .map(|(_, _, h)| h)
+            .find(|&h| self.world.barter_check(side, h, k, true) != Err(Refused::NoTrader))
+            .ok_or(Refused::NoTrader)
+    }
+
+    /// The trader for a trade at hamlet `k` and what the simulation says
+    /// the trade would cost, or why not.
+    pub fn trader_for(&self, k: usize, buy: bool) -> Result<(RegimentHandle, Quote), Refused> {
+        let trader = self.trader_near(k)?;
+        let quote = self.world.barter_check(self.sandbox.side, trader, k, buy)?;
+        Ok((trader, quote))
+    }
+
+    /// Bring the panel and the four buttons up to date for the open hamlet,
+    /// rebuilding them only when what they are built from has changed (and
+    /// dropping them with the panel).
+    pub fn refresh_parley(&mut self) {
+        let Some(k) = self.parley.as_ref().map(|p| p.hamlet) else {
+            self.parley_cache = None;
+            return;
         };
-        for &h in self.selected.regiments() {
-            if let Some(r) = self.world.regiments.get(h)
-                && r.owner == side
-            {
-                probe(h, from_fx_vec(r.position), &mut best);
-            }
-        }
-        if best.is_none() {
-            for r in self.world.regiments.iter().filter(|r| r.owner == side) {
-                probe(r.handle, from_fx_vec(r.position), &mut best);
-            }
-        }
-        if let Some((_, h, answer)) = best {
-            return (Some(h), answer);
-        }
-        // Nobody near enough: ask with any regiment of yours, which gets
-        // the hamlet's own refusal if it has one.
-        let any = self.world.regiments.iter().find(|r| r.owner == side);
-        match any.map(|r| self.world.barter_check(side, r.handle, k, buy)) {
-            Some(Err(why)) => (None, Err(why)),
-            _ => (None, Err(Refused::NoTrader)),
+        let (tick, warned) = (self.world.tick_count(), self.warning_for(k).is_some());
+        let fresh = self.parley_cache.as_ref().is_some_and(|c| {
+            (c.tick, c.hamlet, c.warned) == (tick, k, warned)
+                && c.selection == self.selected.regiments()
+        });
+        if !fresh {
+            self.parley_cache = Some(ParleyCache {
+                tick,
+                hamlet: k,
+                warned,
+                selection: self.selected.regiments().to_vec(),
+                panel: self.parley_panel(),
+                answers: self.parley_answers(k),
+            });
         }
     }
 
@@ -193,13 +201,16 @@ impl Running {
         let Some((name, _)) = self.hamlet_called(k) else {
             return Default::default();
         };
+        let side = self.sandbox.side;
+        // One trader for both buttons.
+        let trader = self.trader_near(k);
         let trade = |buy: bool| {
             let (label, what) = if buy {
                 ("Buy", "Buy Marrow")
             } else {
                 ("Sell", "Sell Marrow")
             };
-            let (_, answer) = self.trader_for(k, buy);
+            let answer = trader.and_then(|h| self.world.barter_check(side, h, k, buy));
             match answer {
                 Ok(q) => Answer {
                     label,
@@ -221,7 +232,6 @@ impl Running {
                 },
             }
         };
-        let side = self.sandbox.side;
         let gift = |lots: u8, label: &'static str| {
             let grub = u32::from(lots) * LOT_GRUB;
             let what = format!("Gift {grub} Grub");
@@ -283,22 +293,21 @@ impl Running {
             SLOT_BUY | SLOT_SELL => {
                 let buy = slot == SLOT_BUY;
                 match self.trader_for(k, buy) {
-                    (Some(trader), Ok(_)) => Command::Barter {
+                    Ok((trader, _)) => Command::Barter {
                         trader,
                         hamlet: k as u8,
                         buy,
                     },
-                    (_, Err(why)) => {
-                        self.say(hamlet_marks::refusal_words(why).into());
+                    Err(why) => {
+                        self.say(hamlet_marks::refusal_words(why));
                         return true;
                     }
-                    (None, Ok(_)) => return true,
                 }
             }
             _ => {
                 let lots = if slot == SLOT_GIFT { 1 } else { BIG_GIFT_LOTS };
                 if let Err(why) = self.world.gift_check(side, k, lots) {
-                    self.say(hamlet_marks::refusal_words(why).into());
+                    self.say(hamlet_marks::refusal_words(why));
                     return true;
                 }
                 Command::Gift {
@@ -330,7 +339,8 @@ impl Running {
         if !mark.met {
             return Some(panel);
         }
-        let opinion = self.world.hamlet_opinion(k, self.sandbox.side)?;
+        let side = self.sandbox.side;
+        let opinion = self.world.hamlet_opinion(k, side)?;
         panel.stance = hamlet_marks::stance_word(opinion.stance).to_string();
         panel.stance_color = hamlet_marks::mark_color(true, false, opinion.stance);
         panel.liking = opinion.liking;
@@ -352,18 +362,24 @@ impl Running {
             });
             return Some(panel);
         }
-        let price = fx_to_f32(mark.view.price);
-        let buy = hamlet_marks::lot_marrow(price, opinion.stance, true);
-        let sell = hamlet_marks::lot_marrow(price, opinion.stance, false);
-        panel
-            .quotes
-            .push(format!("Buy: {LOT_GRUB} Grub for {buy} Marrow"));
-        panel
-            .quotes
-            .push(format!("Sell: {sell} Marrow for {LOT_GRUB} Grub"));
-        panel
-            .quotes
-            .push("A trader must stand within 8 tiles".into());
+        match (
+            self.world.deal_quote(side, k, true),
+            self.world.deal_quote(side, k, false),
+        ) {
+            (Ok(buy), Ok(sell)) => {
+                panel
+                    .quotes
+                    .push(format!("Buy: {} Grub for {} Marrow", buy.grub, buy.marrow));
+                panel.quotes.push(format!(
+                    "Sell: {} Marrow for {} Grub",
+                    sell.marrow, sell.grub
+                ));
+                panel
+                    .quotes
+                    .push(format!("A trader must stand within {TRADE_TILES} tiles"));
+            }
+            (Err(why), _) | (_, Err(why)) => panel.quotes.push(hamlet_marks::refusal_words(why)),
+        }
         Some(panel)
     }
 

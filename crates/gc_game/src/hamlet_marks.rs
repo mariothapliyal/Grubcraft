@@ -5,12 +5,12 @@
 //! saw them. All of it is read from the world; none of it changes play.
 
 use gc_render::BoxInstance;
-use gc_sim::hamlets::{HamletKind, HamletView, LOT_GRUB, Quote, Refused, SACK_SECS, SACK_TILES};
+use gc_sim::hamlets::{HamletKind, HamletView, Quote, Refused, SACK_SECS, SACK_TILES, TRADE_TILES};
 use gc_sim::relations::{Deed, Stance};
 use gc_sim::{PlayerId, TICKS_PER_SECOND};
 use glam::Vec2;
 
-use crate::camp_marks::push_dashed_ring;
+use crate::camp_marks::{nearest, push_dashed_ring};
 
 /// How far from a hamlet's middle a click still opens its panel: its green.
 pub const GREEN_TILES: f32 = SACK_TILES as f32;
@@ -103,16 +103,19 @@ pub fn reason_line(deed: Deed, points: i32) -> String {
 }
 
 /// Why a trade or gift would be refused, in plain words.
-pub fn refusal_words(why: Refused) -> &'static str {
+pub fn refusal_words(why: Refused) -> String {
     match why {
         Refused::NoHamlet => "There is no such place",
         Refused::Unknown => "You have not met them yet",
         Refused::Ruined => "They are burnt out and have nothing to trade",
         Refused::Hostile => "They will not deal with you",
         Refused::Held => "Enemy troops hold their green",
-        Refused::NoTrader => "Bring a worker or caravan within 8 tiles",
+        Refused::NoTrader => {
+            return format!("Bring a worker or caravan within {TRADE_TILES} tiles");
+        }
         Refused::TooPoor => "You cannot afford it",
     }
+    .to_string()
 }
 
 /// What one lot of Marrow costs or pays: "100 Grub buys 25 Marrow" when
@@ -123,23 +126,6 @@ pub fn quote_text(q: Quote, buy: bool) -> String {
     } else {
         format!("{} Marrow sells for {} Grub", q.marrow, q.grub)
     }
-}
-
-/// How many Marrow a lot of [`LOT_GRUB`] Grub trades for at `price` (Grub a
-/// Marrow, before stance) for a player of `stance`, buying or selling. The
-/// simulation's own sum, for showing a price before a trader is near
-/// enough for it to be asked.
-pub fn lot_marrow(price: f32, stance: Stance, buy: bool) -> u32 {
-    let price = if buy {
-        match stance {
-            Stance::Wary => price * 1.25,
-            Stance::Friendly => price * 0.9,
-            _ => price,
-        }
-    } else {
-        price * 0.7
-    };
-    ((LOT_GRUB as f32 / price.max(1.0 / 16.0)).floor() as u32).max(1)
 }
 
 /// The warning shown before attacking a hamlet that is not Hostile to you.
@@ -257,13 +243,8 @@ impl HamletMemory {
 /// Which hamlet's green the ground point `p` is on, if any: the nearest
 /// middle within [`GREEN_TILES`].
 pub fn hamlet_at(marks: &[HamletMark], p: Vec2) -> Option<usize> {
-    marks
-        .iter()
-        .enumerate()
-        .map(|(k, m)| (k, crate::from_fx_vec(m.view.at).distance_squared(p)))
-        .filter(|&(_, d)| d <= GREEN_TILES * GREEN_TILES)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(k, _)| k)
+    let middles = (marks.iter().enumerate()).map(|(k, m)| (k, crate::from_fx_vec(m.view.at)));
+    nearest(middles, p, GREEN_TILES)
 }
 
 /// How far a sack has got (0 to 1) at `tick`, having begun at `since`.
@@ -354,16 +335,6 @@ mod tests {
         };
         assert_eq!(quote_text(q, true), "100 Grub buys 25 Marrow");
         assert_eq!(quote_text(q, false), "25 Marrow sells for 100 Grub");
-    }
-
-    #[test]
-    fn the_shown_lot_follows_the_stance_rules() {
-        // 4 Grub a Marrow: 25 for a Neutral buyer, fewer when Wary, more
-        // when Friendly, and a seller gets 70% of the price.
-        assert_eq!(lot_marrow(4.0, Stance::Neutral, true), 25);
-        assert_eq!(lot_marrow(4.0, Stance::Wary, true), 20);
-        assert_eq!(lot_marrow(4.0, Stance::Friendly, true), 27);
-        assert_eq!(lot_marrow(4.0, Stance::Friendly, false), 35);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use gc_sim::{PlayerCommand, TICKS_PER_SECOND, World};
 use crate::headless::Real;
 use crate::stress::arena;
 use crate::stress::camps::{
-    attack_move, camp, hero_at, spawn_at as spawn, tiles, world as match_on,
+    TILES, attack_move, camp, hero_at, spawn_at as spawn, tiles, world as match_on,
 };
 
 /// The camp nearest the map's middle with exactly `regiments` creeps.
@@ -37,7 +37,7 @@ fn run(world: &mut World, seconds: u32, orders: &mut Vec<PlayerCommand>) {
 #[test]
 fn a_camp_sleeps_until_a_player_comes_near() {
     let real = Real::load();
-    let mut world = match_on(&real);
+    let mut world = match_on(&real, TILES);
     let (k, camp) = camp_with(&world, 2);
     assert_eq!(camp.mood, Mood::Asleep);
     let yari = real.unit("Yari Ashigaru");
@@ -62,7 +62,7 @@ fn a_camp_sleeps_until_a_player_comes_near() {
 #[test]
 fn creeps_chase_no_further_than_the_leash_and_go_home_to_heal() {
     let real = Real::load();
-    let mut world = match_on(&real);
+    let mut world = match_on(&real, TILES);
     let (k, camp) = camp_with(&world, 3);
     // Fast riders poke the camp, then ride far away.
     let riders = real.unit("Mounted Samurai");
@@ -116,7 +116,7 @@ fn creeps_chase_no_further_than_the_leash_and_go_home_to_heal() {
 #[test]
 fn a_tier_one_force_clears_a_small_camp_cheaply_and_is_paid() {
     let real = Real::load();
-    let mut world = match_on(&real);
+    let mut world = match_on(&real, TILES);
     let (k, camp) = camp_with(&world, 2);
     let line = real.ember_line();
     let daimyo = real.unit("The Daimyo");
@@ -161,7 +161,7 @@ fn a_tier_one_force_clears_a_small_camp_cheaply_and_is_paid() {
 #[test]
 fn nothing_is_built_inside_a_camps_leash() {
     let real = Real::load();
-    let world = match_on(&real);
+    let world = match_on(&real, TILES);
     let (_, camp) = camp_with(&world, 2);
     let house = real.building("Farmstead");
     let at = beside(&world, camp.at, 10, 0);
@@ -175,7 +175,7 @@ fn nothing_is_built_inside_a_camps_leash() {
 #[test]
 fn a_medium_camp_feeds_a_hero_and_drops_an_item_it_picks_up() {
     let real = Real::load();
-    let mut world = match_on(&real);
+    let mut world = match_on(&real, TILES);
     let (k, camp) = camp(&world, |c| c.prize == 1 && c.regiments == 3).expect("a medium camp");
     let line = real.ember_line();
     let daimyo = real.unit("The Daimyo");
