@@ -160,7 +160,7 @@ const SHAFT_STEPS: u32 = 8u;
 // the air's own colour already holds (so open air is as it was and only air in
 // shadow takes less light).
 const SHAFT_ANISOTROPY: f32 = 0.5;
-const SHAFT_BASE: f32 = 0.6;
+const SHAFT_BASE: f32 = 0.85;
 // The most a column's strength is, and the least of its colour air in shadow
 // keeps (a share of what it was).
 const SHAFT_MOST: f32 = 0.7;
