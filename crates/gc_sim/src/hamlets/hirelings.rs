@@ -131,6 +131,11 @@ pub const RESTOCK_SECS: u32 = 300;
 /// What an item of each tier costs (Grub, Marrow).
 pub const ITEM_PRICES: [(u32, u32); 3] = [(150, 0), (300, 0), (500, 100)];
 
+/// An item of `tier`'s price (Grub, Marrow) before the hamlet's stance.
+pub fn item_price(tier: u8) -> (u32, u32) {
+    ITEM_PRICES[usize::from(tier.clamp(1, 3)) - 1]
+}
+
 impl HamletKind {
     /// The mercenaries it hires out.
     pub fn hires(self) -> &'static [Hire] {
@@ -256,12 +261,15 @@ impl Services {
         }
     }
 
-    /// The supply `owner`'s mercenaries take.
-    pub(crate) fn supply_of(&self, owner: PlayerId) -> u32 {
-        (self.contracts.iter())
-            .filter(|c| c.owner == owner)
-            .map(|c| u32::from(c.kind.rule().supply))
-            .sum()
+    /// The supply each player's mercenaries take.
+    fn supply(&self) -> [u32; MAX_PARTIES] {
+        let mut hired = [0; MAX_PARTIES];
+        for c in &self.contracts {
+            if let Some(v) = hired.get_mut(usize::from(c.owner)) {
+                *v += u32::from(c.kind.rule().supply);
+            }
+        }
+        hired
     }
 
     /// Hamlet `k` was sacked: its pool is empty.
@@ -384,10 +392,11 @@ impl crate::World {
         let stance = self.served(player, k)?;
         let s = &self.hamlets.services;
         let h = &self.hamlets.list[k];
-        if !h.setup.kind.hires().contains(&kind) || s.units[kind as usize].is_none() {
-            return Err(Refused::NoneLeft);
-        }
-        if s.stalls[k].pool == 0 || s.contracts.len() >= MAX_CONTRACTS {
+        if !h.setup.kind.hires().contains(&kind)
+            || s.units[kind as usize].is_none()
+            || s.stalls[k].pool == 0
+            || s.contracts.len() >= MAX_CONTRACTS
+        {
             return Err(Refused::NoneLeft);
         }
         let r = kind.rule();
@@ -435,7 +444,7 @@ impl crate::World {
         let Some(spot) = crate::powers::spot_among(regs, nav, stats, player, spots) else {
             return false;
         };
-        let facing = gc_fixed::Angle::ZERO;
+        let facing = crate::tithe::facing_foe(regs, &self.stances, player, spot);
         let Some(h) =
             crate::powers::put_down(regs, units, player, unit, (spot, facing), None, lasts)
         else {
@@ -499,35 +508,30 @@ impl crate::World {
 
     /// Mercenary `h` leaves the field (not a loss: no corpses, no Tithe).
     fn mercenary_leaves(&mut self, h: RegimentHandle) {
-        let contracts = &mut self.hamlets.services.contracts;
-        let owner = contracts.iter().find(|c| c.regiment == h).map(|c| c.owner);
-        contracts.retain(|c| c.regiment != h);
+        let s = &mut self.hamlets.services;
+        let owner = s
+            .contracts
+            .iter()
+            .find(|c| c.regiment == h)
+            .map(|c| c.owner);
+        s.contracts.retain(|c| c.regiment != h);
+        if let Some(owner) = owner {
+            (s.told).push(crate::events::Event::MercenaryLeft { owner, regiment: h });
+        }
+        self.count_hired();
         let Some(i) = self.regiments.resolve(h) else {
             return;
         };
-        if let Some(c) = &mut self.conquest {
-            c.stop_work(i);
-        }
+        self.leave_off(h);
         self.regiments.vanish_from_fight(i);
         self.regiments.despawn(h);
-        self.count_hired();
-        if let Some(owner) = owner {
-            self.events
-                .hamlet(crate::events::Event::MercenaryLeft { owner, regiment: h });
-        }
     }
 
     /// What a rumour of a circle round `at` from hamlet `k` would cost
     /// `player`, or why not.
     pub fn rumour_check(&self, player: PlayerId, k: usize, at: FxVec2) -> Result<Quote, Refused> {
         let stance = self.served(player, k)?;
-        let s = &self.hamlets.services;
-        let ready = s
-            .rumour_ready
-            .get(usize::from(player))
-            .copied()
-            .unwrap_or(u32::MAX);
-        if self.tick < ready {
+        if self.tick < self.rumour_ready(player) {
             return Err(Refused::Busy);
         }
         let h = &self.hamlets.list[k];
@@ -608,7 +612,7 @@ impl crate::World {
             return Err(Refused::NoHero);
         }
         let tier = items::ITEMS.get(usize::from(item)).map_or(1, |i| i.tier);
-        let q = priced(stance, ITEM_PRICES[usize::from(tier.clamp(1, 3)) - 1]);
+        let q = priced(stance, item_price(tier));
         if !self.can_pay(player, q) {
             return Err(Refused::TooPoor);
         }
@@ -634,15 +638,15 @@ impl crate::World {
         }
         self.hamlets.services.stalls[k].stock[slot] = None;
         let at = self.hamlets.list[k].setup.at;
-        (self.heroes).give(
-            hero,
-            item,
-            at,
-            &mut self.regiments,
-            &self.units,
-            &self.roster,
-            &mut self.events,
-        );
+        let given = (self.heroes).give(hero, item, &mut self.regiments, &self.units, &self.roster);
+        if let Some(owner) = given {
+            (self.hamlets.services.told).push(crate::events::Event::ItemTaken {
+                hero,
+                owner,
+                item,
+                at,
+            });
+        }
         self.hamlets.ledger.remember(k, player, Deed::Traded, 1);
         true
     }
@@ -659,7 +663,11 @@ impl crate::World {
             .map(|h| (h.setup.kind, h.standing()));
         self.hamlets.services.tend(kinds, now);
         let regs = &self.regiments;
+        let before = self.hamlets.services.contracts.len();
         (self.hamlets.services.contracts).retain(|c| regs.resolve(c.regiment).is_some());
+        if self.hamlets.services.contracts.len() != before {
+            self.count_hired();
+        }
         let mut n = 0;
         while n < self.hamlets.services.contracts.len() {
             let c = self.hamlets.services.contracts[n];
@@ -690,15 +698,11 @@ impl crate::World {
                 n -= 1;
             }
         }
-        self.count_hired();
     }
 
     /// Tell the economy the supply each player's mercenaries take.
     fn count_hired(&mut self) {
-        let mut hired = [0; MAX_PARTIES];
-        for (p, v) in hired.iter_mut().enumerate() {
-            *v = self.hamlets.services.supply_of(p as PlayerId);
-        }
+        let hired = self.hamlets.services.supply();
         if let Some(c) = &mut self.conquest {
             c.economy.set_hired(hired);
         }

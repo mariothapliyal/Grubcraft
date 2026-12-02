@@ -242,8 +242,7 @@ impl Steward {
             && spare >= RUMOUR_GRUB + GRUB_SPARE
             && spymaster::enemy_buildings(s).is_empty()
         {
-            let home = creeper::home(s)?;
-            let start = super::super::nearest_other_start(s, home)?;
+            let start = super::super::nearest_other_start(s, self.home?)?;
             return Some(Errand::Rumour(start));
         }
         None

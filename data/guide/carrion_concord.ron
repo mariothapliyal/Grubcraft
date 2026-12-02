@@ -374,7 +374,7 @@
         (
             name: "Grubfolk Militia",
             tagline: "Hired spearmen: leave after 120 s.",
-            summary: "Spearmen hired from a hamlet with Hire Militia. A burnt-out hamlet refuses it, and so does one with an enemy within 10 tiles. They cost no supply and leave after 120 seconds, or at once if their hamlet is razed. A quick stopgap spear line when cavalry surprises you; they cannot be trained at a building.",
+            summary: "Spearmen hired from a hamlet with Hire Militia. A burnt-out hamlet refuses it, and so does one with an enemy within 10 tiles. They cost no supply and leave after 120 seconds, or at once if their hamlet is razed. A quick stopgap spear line; they cannot be trained at a building. Any faction can also hire them at a hamlet, for a fee and upkeep.",
         ),
         (
             name: "The Magnate",

@@ -390,24 +390,19 @@ const LEASH: f32 = gc_sim::hamlets::LEASH_TILES as f32;
 /// building it has met, standing and not Hostile (see [`super::steward`]'s
 /// Envoy). The raiding party spares the same one.
 pub fn market(s: &Sense) -> Option<usize> {
-    let home = home(s)?;
-    met_hamlets(s)
-        .filter(|&(_, _, stance)| stance != Stance::Hostile)
-        .min_by(|a, b| a.1.distance(home).total_cmp(&b.1.distance(home)))
-        .map(|(k, _, _)| k)
-}
-
-/// The middle of `s.party`'s first main building, if it has one.
-pub fn home(s: &Sense) -> Option<Vec2> {
     let structures = s.world.structures()?;
     let table = structures.buildings();
-    (structures.iter())
+    let home = (structures.iter())
         .filter(|v| v.owner == s.party)
         .find(|v| {
             (table.get(usize::from(v.building)))
                 .is_some_and(|b| b.role == gc_sim::structures::Role::Main)
         })
-        .map(|v| v2(v.centre()))
+        .map(|v| v2(v.centre()))?;
+    met_hamlets(s)
+        .filter(|&(_, _, stance)| stance != Stance::Hostile)
+        .min_by(|a, b| a.1.distance(home).total_cmp(&b.1.distance(home)))
+        .map(|(k, _, _)| k)
 }
 
 /// The standing hamlets `s.party` has met: number, middle and how it counts

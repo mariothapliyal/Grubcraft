@@ -3693,7 +3693,7 @@ impl World {
     /// Regiment `h` was given another order: it stops attacking any
     /// building, gathering, trading and planting stakes (see
     /// `Conquest::stop_work`).
-    fn leave_off(&mut self, h: RegimentHandle) {
+    pub(crate) fn leave_off(&mut self, h: RegimentHandle) {
         if let (Some(conquest), Some(i)) = (&mut self.conquest, self.regiments.resolve(h)) {
             conquest.stop_work(i);
         }

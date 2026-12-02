@@ -25,7 +25,7 @@ pub const OLD_MOUTH: &str = "The Old Mouth";
 pub const GARRISONS: [&str; 3] = ["Village Guard", "Town Watch", "Bazaar Guard"];
 /// The hamlets' mercenaries, in the order of `gc_sim::hamlets::Hire`: the
 /// first is the Concord roster's, the rest are in `data/creeps.ron`.
-pub const HIRES: [&str; 4] = [
+pub const HIRES: [&str; gc_sim::hamlets::HIRE_KINDS] = [
     "Grubfolk Militia",
     "Grubfolk Slingers",
     "Grubfolk Reeve",
@@ -136,7 +136,7 @@ fn creep_id(data: &GameData, name: &str) -> Option<UnitId> {
 }
 
 /// The unit each kind of mercenary is: a roster unit or a creep.
-pub fn hires_of(data: &GameData) -> [Option<UnitId>; 4] {
+pub fn hires_of(data: &GameData) -> [Option<UnitId>; gc_sim::hamlets::HIRE_KINDS] {
     HIRES.map(|name| {
         (data.conquest_units.iter().position(|u| u.name() == name))
             .and_then(|k| UnitId::try_from(k).ok())

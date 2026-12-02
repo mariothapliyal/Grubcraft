@@ -133,11 +133,11 @@ impl Steward {
             return;
         };
         let spare = bank.grub.saturating_sub(self.ledger.saving.0);
-        for me in look
-            .army
-            .iter()
-            .filter(|r| s.world.heroes().any(|h| h.regiment == Some(r.handle)))
-        {
+        // The cheapest item, at a Friendly hamlet.
+        if spare < gc_sim::hamlets::item_price(1).0 * 9 / 10 + SHOP_SPARE {
+            return;
+        }
+        for me in (look.army.iter()).filter(|r| s.world.hero_of(r.handle).is_some()) {
             for k in 0..s.world.hamlets().count() {
                 let Some((_, stock)) = s.world.stall(k) else {
                     continue;

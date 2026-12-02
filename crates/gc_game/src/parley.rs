@@ -25,7 +25,7 @@
 use std::time::Instant;
 
 use gc_sim::hamlets::{
-    Hire, HireQuote, ITEM_PRICES, LOT_GRUB, Quote, RUMOUR_REACH, RUMOUR_TILES, Refused, TRADE_TILES,
+    Hire, HireQuote, LOT_GRUB, Quote, RUMOUR_REACH, RUMOUR_TILES, Refused, TRADE_TILES, item_price,
 };
 use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle};
 use gc_ui::hud::{GRID_SLOTS, Mercenary, SlotState};
@@ -577,7 +577,7 @@ impl Running {
             },
             Err(why) => {
                 // Without a hero the list price is all that can be said.
-                let (grub, marrow) = ITEM_PRICES[usize::from(card.tier.clamp(1, 3)) - 1];
+                let (grub, marrow) = item_price(card.tier);
                 Answer {
                     label,
                     detail: hamlet_marks::cost_short(grub, marrow),
