@@ -206,6 +206,13 @@ pub fn record() -> Replay {
     let mut plan = game.plan(Tempo::Swift, Victories::BOTH);
     plan.start[0] = STORES;
     plan.start[1] = STORES;
+    // Recorded before frontier sites (docs/47 stage 3): its chase is
+    // fine-grained enough that a caravan and the sites' camps on the map
+    // change who gives up, so the match has none (their camps come last).
+    if let Some(first) = plan.sites.iter().filter_map(|s| s.camp).min() {
+        plan.camps.truncate(usize::from(first));
+    }
+    plan.sites.clear();
     let mut world = game.world(&plan);
     let mut rec = Recorder::new(&game.setup(), &world, String::new()).conquest(plan);
     game.open(&mut world, |w, orders| rec.tick(w, orders));

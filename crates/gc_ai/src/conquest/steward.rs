@@ -14,6 +14,7 @@
 mod bridgework;
 mod engineer;
 mod envoy;
+mod frontier;
 mod heroes;
 mod meters;
 mod ransom;
@@ -150,6 +151,10 @@ pub struct Steward {
     last_gift: u32,
     /// Rumours it has bought.
     rumours: u8,
+    /// Its next think about frontier sites, and its worker sent to one
+    /// (see `frontier`).
+    next_frontier: u32,
+    frontier_trip: Option<frontier::Trip>,
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
     sent: Vec<(RegimentHandle, u32)>,
@@ -348,6 +353,7 @@ impl Steward {
         self.evolve(s, clicks, &look, rally);
         self.contracts(s, clicks, &look);
         self.envoy(s, clicks, &look);
+        self.frontier(s, clicks, &look);
         self.tier_up(s, clicks, &look);
         self.raise_towers(s, clicks, &look);
         if !soldiers_first {
@@ -866,6 +872,35 @@ impl Steward {
             .min_by(near)
             .or_else(|| look.workers.iter().filter(free).min_by(near))
             .map(|w| w.handle)
+    }
+
+    /// Walk the free worker nearest `at` (see [`Steward::builder`]) to
+    /// `stop_short` tiles from it, on its own side: the worker sent, if
+    /// the order was given.
+    fn send_worker(
+        &mut self,
+        s: &Sense,
+        clicks: &mut Clicks,
+        look: &Look,
+        at: Vec2,
+        stop_short: f32,
+    ) -> Option<RegimentHandle> {
+        let w = (self.builder(s, look, at))
+            .filter(|&h| !s.world.builds_only(h))
+            .and_then(|h| s.view.get(h))?;
+        let to = at + (w.pos - at).normalize_or_zero() * stop_short;
+        let order = Command::MoveTo {
+            regiment: w.handle,
+            target: to_fx_vec(to),
+            facing: None,
+            files: 0,
+            pace: to_fx(0.0),
+            brigade: 0,
+        };
+        clicks.give(s.now, order).then(|| {
+            self.sent.push((w.handle, s.now));
+            w.handle
+        })
     }
 
     /// Workers in training or ordered, across its buildings.

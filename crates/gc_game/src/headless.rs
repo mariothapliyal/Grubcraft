@@ -117,6 +117,7 @@ impl<'a> Headless<'a> {
             &self.factions,
             tempo,
             victories,
+            self.seed,
         )
     }
 

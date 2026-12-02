@@ -212,6 +212,9 @@ pub struct ConquestSetup<'a> {
     /// The unit each kind of mercenary is (see [`crate::hamlets::Hire`]),
     /// if the match has it.
     pub hires: [Option<crate::UnitId>; crate::hamlets::HIRE_KINDS],
+    /// The frontier sites, what the match seed put in the map's slots (see
+    /// [`crate::sites`]).
+    pub sites: &'a [crate::sites::SiteSetup],
 }
 
 impl ConquestSetup<'_> {
@@ -239,6 +242,7 @@ impl Default for ConquestSetup<'_> {
             camps: &[],
             hamlets: &[],
             hires: [None; crate::hamlets::HIRE_KINDS],
+            sites: &[],
         }
     }
 }

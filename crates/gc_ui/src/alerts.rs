@@ -34,6 +34,8 @@ pub enum AlertKind {
     Ping,
     /// A creep camp was cleared here.
     Camp,
+    /// A frontier site was found here.
+    Site,
 }
 
 impl AlertKind {
@@ -44,6 +46,7 @@ impl AlertKind {
             AlertKind::Rout => "R",
             AlertKind::Ping => "P",
             AlertKind::Camp => "C",
+            AlertKind::Site => "S",
         }
     }
 
@@ -54,6 +57,7 @@ impl AlertKind {
             AlertKind::Rout => ROUT,
             AlertKind::Ping => theme::WOAD,
             AlertKind::Camp => theme::WELD,
+            AlertKind::Site => theme::WODE,
         }
     }
 }

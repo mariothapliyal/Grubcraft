@@ -94,6 +94,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Dismiss { .. } => "Dismiss",
         Command::Rumour { .. } => "Rumour",
         Command::BuyItem { .. } => "BuyItem",
+        Command::Rob { .. } => "Rob",
         Command::FocusTower { .. } => "FocusTower",
         Command::SetGate { .. } => "SetGate",
         Command::BuildWall { .. } => "BuildWall",
@@ -113,7 +114,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Strike { .. } => "Strike",
         Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 59] = [
+    const KINDS: [&str; 60] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -170,6 +171,7 @@ fn the_goldens_cover_every_kind_of_command() {
         "Dismiss",
         "Rumour",
         "BuyItem",
+        "Rob",
         "Steer",
         "Strike",
         "Guard",
@@ -189,9 +191,10 @@ fn the_goldens_cover_every_kind_of_command() {
 /// rewritten by `cargo run --release -p gc_replay -- pin` (or by
 /// `scripts/rules-bump.py`, which also takes the next free version).
 const PINNED: (u32, &[(&str, u64)]) = (
-    114,
+    115,
     &[
         ("conquest-evolve-tithe-1v1", 0x57c7dac8a4f91a95),
+        ("conquest-frontier-1v1", 0xb57ba7f440603387),
         ("conquest-hamlets-1v1", 0xd37009cfa0c2e801),
         ("conquest-heroes-1v1", 0x6f56f7e580b90b98),
         ("conquest-heroes-possessed", 0x38571f3f8a07dfa4),

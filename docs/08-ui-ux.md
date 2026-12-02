@@ -258,6 +258,14 @@ Dealing with hamlets uses one small panel, never a pop-up that pauses the game. 
 - **News** says when you hire ("Hired Militia at Millbrook"), when upkeep goes unpaid ("Cannot pay Militia's upkeep: it leaves in a minute unless paid") and when a mercenary leaves your service ("Militia has left your service").
 - A hamlet that is Wary of you sells none of this, and its buttons say so.
 
+## Frontier sites (M4)
+
+*As built (stage 3, first half, 2026-12-03):* a site is hidden until one of your regiments comes near it, and [47](47-the-reach-lives.md#frontier-sites-and-first-contact-campaign-c-0) has the rules.
+
+- **First sight** of a site raises a green **S** on the edge alert and a news line. After that the site shows as a ground mark and a minimap dot. Its tooltip gives the site's name; a lost caravan's says how long it has left ("leaves in N s").
+- **Rob:** click the lost caravan (its own block, or the ground by it with nothing of yours there). A **Rob** button appears on the first grid slot (Q), showing "300G 60M". It is greyed, with the reason, when the order is refused.
+- **News** says when a cache is taken, a scar is claimed, a caravan is rescued or robbed, and when a caravan is gone.
+
 ## Guide
 
 <a id="guide"></a>An in-game reference for every building and troop of every faction, so a player never has to leave the game to learn what a Dojo trains or what counters a Rocket Cart.

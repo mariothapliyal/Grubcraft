@@ -76,6 +76,19 @@ pub struct Answer {
     pub icon: Icon,
 }
 
+impl Answer {
+    /// The answer as a button on the command grid.
+    pub fn slot(&self) -> gc_ui::hud::GridSlot<'_> {
+        gc_ui::hud::GridSlot {
+            label: self.label,
+            detail: &self.detail,
+            state: self.state,
+            icon: self.icon,
+            tip: &self.tip,
+        }
+    }
+}
+
 /// What the panel and its buttons last showed, and what that was built
 /// from: rebuilt only when the sim tick, the open hamlet, the selection or
 /// the attack warning change, not every frame.
@@ -355,13 +368,7 @@ impl Running {
             if i > SLOT_GIFT_BIG && a.label.is_empty() {
                 continue;
             }
-            grid[i] = gc_ui::hud::GridSlot {
-                label: a.label,
-                detail: &a.detail,
-                state: a.state,
-                icon: a.icon,
-                tip: &a.tip,
-            };
+            grid[i] = a.slot();
         }
     }
 

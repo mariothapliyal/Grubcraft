@@ -141,6 +141,8 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 
 ### Mercenary companies
 
+*Not built yet: this is the plan, and companies come in the next PR.*
+
 - Two or three **companies** on each Medium or Large Conquest map, each with a captain (a hero-like regiment), a personality (honour, greed, vengefulness from [18](18-ai.md#personalities-and-faction-doctrine)), a roster of two to four regiments and a price: a **Grubfolk free company** (spears and slings), **Titan-spawn tamers** (a Golem and Toads) and **disgraced ronin** (swords and bows). They camp at a "company camp" site or at a hamlet, and wander between hamlets every few minutes.
 - **Hiring** is a Hire contract: a fee, then upkeep each minute, for 5 minutes or until cancelled. While it runs the company is **Serving**: the employer commands its regiments (the command test becomes "you own it, or you hold a contract over it", engine hook 2).
 - **Changing sides is never mid-fight:** a company changes employer only when none of its regiments is fighting or within 10 tiles of its new enemy, and the move happens whole at the start of a tick.
@@ -152,15 +154,27 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 - Grown Conquest maps have **4 to 8 frontier slots** and **3 or more Bloodseep sites** from stage 1's map change, equally far from every start (checked by `gc_mapcheck`). The match seed fills each slot from [19 · Frontier sites](19-campaign.md#frontier-sites): ruined waystation (cache of 150 Grub and 40 Marrow), lost caravan (rescue it or rob it; gone in 2 minutes), hermit's hollow (50 Grub: next Tremor's place a minute early), Titan scar (reveals the land round it for the match), company camp, relic barrow (a good item, behind a strong camp).
 - **First sight** of any site, hamlet or company pings the minimap, raises an edge alert and is a ledger event.
 
+*As built (2026-12-03, sim PR A):* the ruined waystation, the lost caravan, the Titan scar and the relic barrow are in the sim. Hermit's hollow and the company camp are not built yet: the hermit waits for stage 4's Tremors, and companies come in the next PR.
+
+- **Slots.** Grown Conquest maps already place one slot per start (4 on Medium, 6 on Large; a Small two-player map has one per start). The match seed shuffles the four kinds and fills each slot in turn, so a Medium map has one of each kind. There are at most 8 sites.
+- **Ruined waystation.** The first regiment within 4 tiles takes the cache: 150 Grub and 40 Marrow. Any regiment counts, a worker too. Once only.
+- **Lost caravan.** A Grubfolk Caravan regiment that never routs, beset by a creep camp of 2 regiments 5 tiles away. Killing the camp's creeps rescues it: 120 Grub to the rescuer, and every hamlet likes them more (ledger deed "Rescued", +15 liking). Robbing it is the order `Command::Rob { site }` (replay tag 69, net tag 67). It needs a standing regiment of yours within 8 tiles of the caravan, and it pays 300 Grub and 60 Marrow. Every hamlet likes you less (deed "Robbed", -20 liking, slow to fade). The caravan leaves 2 minutes after anyone first sees it if nobody rescued or robbed it.
+- **Titan scar.** The first regiment within 4 tiles claims it for its side for the whole match. That side then sees round it (a vision post, radius 20), even after the regiment leaves.
+- **Relic barrow.** A strong creep camp (the lair camp's creeps) stands on it. The prize is always a tier-3 item.
+- **Feedback.** `Event::FirstSight` fires when a player's regiment first comes within the hamlets' meeting distance (MEET_TILES) of a site. The UI shows a green "S" alert and a news line, and the site stays on the ground and the minimap from then on.
+
 ### Real use
 
 - Wandering companies keep to trails at a walk, in column, and step aside for armies on the trail like any friendly-to-all column; a company's camp is not on a trail.
 - A hired company in a player's army moves and fights through the same orders as the player's own regiments, including group orders and brigades ([42](42-armies-that-march.md)).
 - Stress scenario `company-turns`: a low-honour company Serving player 1 is outbid by player 2 in mid-battle and changes sides without leaving a regiment in two armies.
+- Stress scenario `frontier`: each site kind on a grown Medium map, and two General computer players who find sites and take a cache or scar.
 
 ### Computer players
 
-The Envoy scouts frontier slots with its scouts (the Spymaster's oldest-belief rule already sends them), takes caches, rescues caravans if it is friendly with hamlets, buys the hermit's secret when Tremors are on, and hires a company when it is behind and can pay. It never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
+*As built (2026-12-03):* the scouts visit unseen frontier sites once they have seen the enemy starts. The Steward sends one free worker at a time to a seen, untaken waystation or Titan scar within 80 tiles of home, when no enemy army is within 20 tiles of it. The Steward robs a caravan that one of its regiments stands by when most hamlets it has met are Wary of it or worse (or it has met none). Otherwise its army clears the caravan's creeps like any camp, which rescues it.
+
+Still to come: the Envoy buys the hermit's secret when Tremors are on (stage 4), and hires a company when it is behind and can pay (the next PR). It never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
 
 ## Stage 4 · Titan Events and Shrines (sim PR 4)
 

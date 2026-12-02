@@ -382,7 +382,7 @@ impl Hamlets {
 
 /// The nearest live, unbroken regiment within `tiles` of `at` that `keep`
 /// takes (the lowest slot among equals).
-fn nearest_fighting(
+pub(crate) fn nearest_fighting(
     regs: &Regiments,
     at: FxVec2,
     tiles: i32,
@@ -609,17 +609,18 @@ pub fn burn_ring(at: FxVec2) -> impl Iterator<Item = (i32, i32)> {
         })
 }
 
-/// Raise hamlet `s`'s garrison in band `band` at room near its middle.
-fn raise(
+/// Raise a Grubfolk regiment of `unit` in band `band` at room near `at`
+/// (a hamlet's garrison, a lost caravan).
+pub(crate) fn raise(
     regs: &mut Regiments,
     units: &[crate::UnitStats],
     nav: &crate::nav::Nav,
-    s: &HamletSetup,
+    unit: UnitId,
+    at: FxVec2,
     band: u8,
 ) -> Option<(RegimentHandle, FxVec2)> {
-    let unit = s.garrison?;
     let stats = units.get(usize::from(unit))?;
-    let spots = core::iter::once(s.at).chain(crate::powers::rings_round(s.at, 0));
+    let spots = core::iter::once(at).chain(crate::powers::rings_round(at, 0));
     let spot = crate::powers::spot_among(regs, nav, stats, GRUBFOLK, spots)?;
     let h = regs.spawn(GRUBFOLK, unit, spot, gc_fixed::Angle::ZERO, stats)?;
     regs.band[h.index as usize] = band;
@@ -648,7 +649,10 @@ impl crate::World {
     /// becomes its home, and it starts to see.
     fn raise_garrison(&mut self, k: usize) {
         let (regs, units, nav) = (&mut self.regiments, &self.units, &self.nav);
-        let raised = raise(regs, units, nav, &self.hamlets.list[k].setup, band_of(k));
+        let s = &self.hamlets.list[k].setup;
+        let raised = s
+            .garrison
+            .and_then(|unit| raise(regs, units, nav, unit, s.at, band_of(k)));
         let h = &mut self.hamlets.list[k];
         h.garrison = raised.map(|(g, _)| g);
         if let Some((g, home)) = raised {

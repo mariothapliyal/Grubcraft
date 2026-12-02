@@ -521,7 +521,7 @@ impl Running {
     /// and the battle grid should have it.
     pub fn card_press(&mut self, slot: usize) -> bool {
         // A hamlet's parley panel takes the first row of the grid.
-        if self.parley_press(slot) {
+        if self.parley_press(slot) || self.rob_press(slot) {
             return true;
         }
         let Some(card) = self.conquest_card() else {

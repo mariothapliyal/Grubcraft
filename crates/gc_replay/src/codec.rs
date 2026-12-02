@@ -783,6 +783,10 @@ impl Writer {
                 self.u8(hamlet);
                 self.u8(slot);
             }
+            Command::Rob { site } => {
+                self.u8(69);
+                self.u8(site);
+            }
             Command::UsePower { power, target } => {
                 self.u8(22);
                 self.u8(power);
@@ -1480,6 +1484,7 @@ impl<'a> Reader<'a> {
                 hamlet: self.u8()?,
                 slot: self.u8()?,
             },
+            69 => Command::Rob { site: self.u8()? },
             22 => Command::UsePower {
                 power: self.u8()?,
                 target: match self.u8()? {
@@ -1675,6 +1680,7 @@ mod tests {
                 hamlet: 1,
                 slot: 3,
             },
+            Command::Rob { site: 2 },
             Command::SpawnStructure {
                 building: 3,
                 tile: (-2, 140),
