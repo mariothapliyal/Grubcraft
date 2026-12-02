@@ -132,10 +132,12 @@ pub struct Ambush {
     pub volley: bool,
 }
 
-/// A building as a watcher in fog of war.
+/// A building, or a rumour (see [`crate::hamlets`]), as a watcher in fog
+/// of war.
 #[derive(Clone, Copy)]
 struct Post {
-    slot: usize,
+    /// The building's slot; none for a rumour.
+    slot: Option<usize>,
     owner: PlayerId,
     block: Block,
     /// How far it sees, as the sky lets it, and how far it sees a
@@ -180,8 +182,10 @@ pub(crate) struct Vision {
     /// looks on its first tick whatever its turn (see [`SIGHT_EVERY`]).
     unlooked: Vec<bool>,
     /// In fog of war, this tick: each building's owner, footprint and
-    /// sight.
+    /// sight, then each rumour's.
     posts: Vec<Post>,
+    /// The live rumours, by whose and where (see [`Vision::hear`]).
+    rumours: Vec<(PlayerId, FxVec2)>,
     /// The same posts by where they stand, in square cells
     /// [`POST_CELL`] tiles across, row by row: cell `k`'s posts are
     /// `by_cell[cell_start[k]..cell_start[k + 1]]`.
@@ -263,6 +267,7 @@ impl Vision {
             sight_linger: Vec::new(),
             unlooked: Vec::new(),
             posts: Vec::new(),
+            rumours: Vec::new(),
             by_cell: Vec::new(),
             cell_start: Vec::new(),
             cells: 0,
@@ -310,14 +315,26 @@ impl Vision {
         self.in_sight = vec![0; capacity];
         self.sight_linger = vec![0; capacity * PARTIES];
         self.unlooked = vec![false; capacity];
-        self.posts = Vec::with_capacity(buildings);
-        self.by_cell = Vec::with_capacity(buildings);
+        let posts = buildings + crate::MAX_PARTIES;
+        self.posts = Vec::with_capacity(posts);
+        self.by_cell = Vec::with_capacity(posts);
+        self.rumours = Vec::with_capacity(crate::MAX_PARTIES);
         self.cells = (map_tiles as usize).div_ceil(POST_CELL as usize).max(1);
         self.cell_start = vec![0; self.cells * self.cells + 1];
     }
 
     pub(crate) fn fogged(&self) -> bool {
         self.fog
+    }
+
+    /// The live rumours, for the next update's watch: each lets its owner's
+    /// side see [`crate::hamlets::RUMOUR_TILES`] round its point, dark or
+    /// not. Only in fog of war.
+    pub(crate) fn hear(&mut self, rumours: impl Iterator<Item = (PlayerId, FxVec2)>) {
+        if self.fog {
+            self.rumours.clear();
+            self.rumours.extend(rumours.take(crate::MAX_PARTIES));
+        }
     }
 
     /// In fog of war, as of the last tick: each standing building's owner,
@@ -458,13 +475,23 @@ impl Vision {
             // A hidden trap keeps no watch, and nobody sees it from one.
             let watching = s.standing().filter(|&slot| !s.stats_of(slot).hidden());
             self.posts.extend(watching.map(|slot| Post {
-                slot,
+                slot: Some(slot),
                 owner: s.owner_of(slot),
                 block: s.block(slot),
                 // As far as the sky lets it see.
                 sight: self.air.sight(s.sight(slot)),
                 lit_sight: self.air.lit_sight(s.sight(slot)),
             }));
+            let sight = crate::hamlets::rumour_sight();
+            let half = Fx::ONE / 2;
+            self.posts
+                .extend(self.rumours.iter().map(|&(owner, at)| Post {
+                    slot: None,
+                    owner,
+                    block: Block::square(at, half, half),
+                    sight,
+                    lit_sight: sight,
+                }));
             self.sort_posts();
         }
         // Timers, and regiments new to their slots.
@@ -1005,15 +1032,19 @@ impl Vision {
             .fold(0u8, |m, p| m | 1 << p);
         for post in &self.posts {
             let o = post.owner as usize;
+            // A rumour is no building to be seen.
+            let Some(slot) = post.slot else {
+                continue;
+            };
             if o >= PARTIES
-                || !looks_now(post.slot as u32, tick)
-                || structures.seen(post.slot) & present == present
+                || !looks_now(slot as u32, tick)
+                || structures.seen(slot) & present == present
             {
                 continue;
             }
             let block = post.block;
             let sight = self.sight();
-            let mut seen = self.allies[o] | structures.seen(post.slot);
+            let mut seen = self.allies[o] | structures.seen(slot);
             combat.each_near(
                 &at,
                 block.centre,
@@ -1031,7 +1062,7 @@ impl Vision {
             );
             // Each building looks as far as its own sight.
             seen |= self.posts_near(&block, post.owner, Fx::MAX, false);
-            structures.mark_seen(post.slot, seen);
+            structures.mark_seen(slot, seen);
         }
     }
 

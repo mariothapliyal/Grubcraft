@@ -271,6 +271,10 @@ pub struct Economy {
     /// The posts closed to trade (a sacked hamlet, see
     /// [`crate::hamlets`]), as a bitmask by index.
     closed: u32,
+    /// The supply each player's mercenaries take (their units have no
+    /// roster entry; see [`crate::hamlets`]), as the hamlets last worked
+    /// it out.
+    hired: [u32; MAX_PARTIES],
     node_resource: Vec<Resource>,
     node_at: Vec<FxVec2>,
     node_left: Vec<u32>,
@@ -348,6 +352,7 @@ impl Economy {
             real,
             posts: setup.posts.to_vec(),
             closed: 0,
+            hired: [0; MAX_PARTIES],
             node_resource: (setup.nodes.iter().map(|n| n.resource))
                 .chain(core::iter::repeat_n(Resource::Grub, MAX_PILES))
                 .collect(),
@@ -397,7 +402,7 @@ impl Economy {
         units: &[ConquestUnit],
         regs: &Regiments,
     ) -> [u32; MAX_PARTIES] {
-        let mut used = [0; MAX_PARTIES];
+        let mut used = self.hired;
         for r in 0..regs.alive.len() {
             if regs.alive[r]
                 && let Some(u) = used.get_mut(usize::from(regs.owner[r]))
@@ -414,6 +419,11 @@ impl Economy {
             }
         }
         used
+    }
+
+    /// The supply each player's mercenaries take now.
+    pub(crate) fn set_hired(&mut self, hired: [u32; MAX_PARTIES]) {
+        self.hired = hired;
     }
 
     /// Whether `p` has `grub` and `marrow` in store.
@@ -1104,6 +1114,9 @@ impl Economy {
             h.i32(at.y.raw());
         }
         h.u32(self.closed);
+        for v in self.hired {
+            h.u32(v);
+        }
         for p in 0..MAX_PARTIES {
             h.u32(self.grub[p]);
             h.u32(self.marrow[p]);

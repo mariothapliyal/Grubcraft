@@ -57,6 +57,8 @@ Grubfolk are small, round, hard-working neutral farmers who live by seeps and ha
 
 *As built in stage 2a:* the markets trade Grub and Marrow only, and the garrisons are the Village Guard, Town Watch and Bazaar Guard (`data/creeps.ron`). Items, mercenaries and rumours come in stage 2b. There is no hall and no palisade yet, so the table's palisade and walls are not in play.
 
+*As built in stage 2b:* a Village hires out Grubfolk Militia; a Town also Slingers and a Reeve, and sells two items (tiers 1 and 2); the Bazaar also Tamers, and sells four items (tiers 1 to 3). Every hamlet sells rumours. Prices, pools and rules are in [47 · stage 2](47-the-reach-lives.md#stage-2--playable-hamlets-sim-prs-2-and-3).
+
 ### Reputation
 Each hamlet keeps a stance to each player: **Friendly**, **Neutral**, **Wary** or **Hostile**. The stance follows the hamlet's liking: Friendly from +30, Neutral from 0, Wary below 0 and Hostile from -30, with a 5-point gap so it doesn't flicker. Every hamlet starts at liking +10 (Neutral) for every player. Liking is built from fading memories of what you did, kept in the relations ledger (the rules table is in `gc_sim::relations`; see [18 · AI](18-ai.md#memories-and-time)), so the parley panel can always say why. The full stage 2a rules are in [47 · stage 2](47-the-reach-lives.md#stage-2--playable-hamlets-sim-prs-2-and-3).
 - Trading nudges a hamlet towards Friendly: +2 liking a trade, up to +30, fading by half every 5 minutes. Friendly hamlets charge 10% less for the Marrow you buy from them.

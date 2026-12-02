@@ -73,6 +73,9 @@ pub enum Armed {
     /// Conquest: the point or enemy regiment the selected hero casts its
     /// ability at (0 basic, 1 ultimate; docs/44).
     Cast(u8),
+    /// Conquest: the ground a rumour from this hamlet (its number) is
+    /// bought for, chosen by a left-click.
+    Rumour(u8),
 }
 
 /// Slots of the command grid, row by row (docs/08-ui-ux.md#screen-layout-1080p-reference).
@@ -644,6 +647,7 @@ impl Running {
             },
             ground,
             general,
+            mercenary: first.filter(|_| n == 1).and_then(|h| self.mercenary_of(h)),
             orders,
             // A queue is shown for one regiment only.
             queued: if n == 1 { queued } else { 0 },
@@ -915,6 +919,7 @@ impl Running {
         let handover = self.handover_text(side);
         let ransom = self.ransom_text(side);
         let (recruit, execute) = self.captor_texts(side);
+        let dismiss = self.dismiss_text(side);
         // The online match kit: the pause and the team's surrender vote as
         // the host tells them, the live pings and where they are on screen.
         let in_net_match = self.online.as_ref().is_some_and(|o| o.ended.is_none());
@@ -1052,7 +1057,9 @@ impl Running {
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
-        if self.selected.regiments().is_empty() && !matches!(hud.armed, Some(Armed::Power(_))) {
+        if self.selected.regiments().is_empty()
+            && !matches!(hud.armed, Some(Armed::Power(_) | Armed::Rumour(_)))
+        {
             hud.armed = None;
         }
         hud.dots.clear();
@@ -1272,7 +1279,8 @@ impl Running {
                 | Armed::Clear
                 | Armed::Fell
                 | Armed::Dump
-                | Armed::Power(_),
+                | Armed::Power(_)
+                | Armed::Rumour(_),
             )
             | None => {}
         }
@@ -1514,6 +1522,11 @@ impl Running {
                 tip,
                 lit: *lit,
             }),
+            dismiss: dismiss.as_ref().map(|(label, tip, lit)| HandOverButton {
+                label,
+                tip,
+                lit: *lit,
+            }),
             hero,
             minimap: MinimapData {
                 map_tiles: map,
@@ -1584,6 +1597,7 @@ impl Running {
         self.hud.power_details = power_details;
         // What to click for a power being aimed, else the ride's way out.
         if let Some(text) = (self.power_hint())
+            .or_else(|| self.rumour_hint())
             .or_else(|| self.ride_hint())
             .or_else(|| self.place_hint())
             .or_else(|| self.clearing_hint())
@@ -1664,6 +1678,7 @@ impl Running {
             HudEvent::Ransom => self.ransom_next(),
             HudEvent::Recruit => self.recruit_next(),
             HudEvent::Execute => self.execute_fullest(),
+            HudEvent::Dismiss => self.dismiss_selected(),
             // The queue gives back its last regiment, whichever is clicked.
             HudEvent::Unqueue(_) => self.untrain(),
             HudEvent::Ready => {
@@ -1996,6 +2011,7 @@ impl Running {
             Armed::Dump => return self.finish_dumping(),
             Armed::Power(power) => return self.finish_power(power),
             Armed::Cast(ability) => return self.finish_cast(ability),
+            Armed::Rumour(k) => return self.finish_rumour(usize::from(k)),
             Armed::Move => match self.ground_under_cursor() {
                 Some(p) => self.issue_march(move_order(p), false, shift),
                 None => return,

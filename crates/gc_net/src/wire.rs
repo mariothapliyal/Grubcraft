@@ -745,6 +745,26 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(hamlet);
             w.bool(buy);
         }
+        Command::Hire { hamlet, kind } => {
+            w.u8(63);
+            w.u8(hamlet);
+            w.u8(kind);
+        }
+        Command::Dismiss { regiment } => {
+            w.u8(64);
+            w.handle(regiment);
+        }
+        Command::Rumour { hamlet, at } => {
+            w.u8(65);
+            w.u8(hamlet);
+            w.vec(at);
+        }
+        Command::BuyItem { hero, hamlet, slot } => {
+            w.u8(66);
+            w.handle(hero);
+            w.u8(hamlet);
+            w.u8(slot);
+        }
         Command::Gift { hamlet, lots } => {
             w.u8(62);
             w.u8(hamlet);
@@ -1055,6 +1075,22 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
             hamlet: r.u8()?,
             lots: r.u8()?,
         },
+        63 => Command::Hire {
+            hamlet: r.u8()?,
+            kind: r.u8()?,
+        },
+        64 => Command::Dismiss {
+            regiment: r.handle()?,
+        },
+        65 => Command::Rumour {
+            hamlet: r.u8()?,
+            at: r.vec()?,
+        },
+        66 => Command::BuyItem {
+            hero: r.handle()?,
+            hamlet: r.u8()?,
+            slot: r.u8()?,
+        },
         22 => Command::UsePower {
             power: r.u8()?,
             target: match r.u8()? {
@@ -1252,6 +1288,17 @@ mod tests {
                 buy: false,
             },
             Command::Gift { hamlet: 2, lots: 9 },
+            Command::Hire { hamlet: 4, kind: 1 },
+            Command::Dismiss { regiment: h(6, 3) },
+            Command::Rumour {
+                hamlet: 0,
+                at: FxVec2::from_ints(120, -8),
+            },
+            Command::BuyItem {
+                hero: h(2, 1),
+                hamlet: 9,
+                slot: 0,
+            },
             Command::SpawnStructure {
                 building: 40,
                 tile: (-1, 4000),
@@ -1670,6 +1717,10 @@ mod tests {
             Command::Execute { .. } => "Execute",
             Command::Barter { .. } => "Barter",
             Command::Gift { .. } => "Gift",
+            Command::Hire { .. } => "Hire",
+            Command::Dismiss { .. } => "Dismiss",
+            Command::Rumour { .. } => "Rumour",
+            Command::BuyItem { .. } => "BuyItem",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
             Command::BuildWall { .. } => "BuildWall",
@@ -1685,7 +1736,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 58] = [
+    const KINDS: [&str; 62] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1732,6 +1783,10 @@ mod tests {
         "Execute",
         "Barter",
         "Gift",
+        "Hire",
+        "Dismiss",
+        "Rumour",
+        "BuyItem",
         "FocusTower",
         "SetGate",
         "BuildWall",

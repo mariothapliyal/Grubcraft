@@ -69,6 +69,18 @@ Veteran and up send their hero and a small army to clear the nearest camp it can
 - **The deeds table is a rules table** in `gc_sim::relations`, like the item and ability tables, not `data/relations.ron`. Every hamlet starts at liking +10 and trust 50 for every player (faction leanings later).
 - A garrison killed with no sack is raised again after 3 minutes with none of the hamlet's enemies near. A sacked hamlet closes to caravan trade and to Hire Militia until it rebuilds. The Concord's caravans pay at any standing hamlet whatever its stance (their trade is the economy's, unchanged in 2a); Barter at the hamlet itself needs it met and not Hostile. One held-hamlet rule (no unbroken regiment the player fights, other than a garrison, within 10 tiles) serves trade, sacking and Hire Militia. One Attack order given to many regiments is one attack on the hamlet.
 
+*As built (stage 2b, 2026-12-03):* what 2b changes or adds to the plan above (build plan in `plans/m4-stage2b-build.md`, "After the Opus check"):
+
+- **Presence.** A hire, a rumour or an item needs one of the buyer's own unbroken regiments within 8 tiles of the hamlet's middle. For an item, a hero with a free slot must be within 8 tiles. A hamlet that is Wary or Hostile to the buyer sells none of it.
+- **The Reeve** is a lone champion for 5 minutes. It is not a hero: no items, abilities or experience, and it does not count against the hero limit. It is paid once.
+- **Upkeep.** A hire pays the fee and the first minute's upkeep at once. Upkeep then falls due each minute. An unpaid minute brings an overdue warning, and the next payment owes that minute too. A minute later, if both are not paid, the regiment leaves as soon as it is out of a fight. A Friendly hamlet's 10% off holds for the whole contract. Leaving is a departure, not a death: no corpses and no Tithe. Dismiss is refused in a fight.
+- **Supply.** Hired units have no roster entry, so the hamlets' rules table gives each kind its supply (Militia 3, Slingers 4, the Reeve 2, Tamers 6) and the supply count adds it. A hire over the cap is refused.
+- **Prices.** The fee is half a reference price, and the upkeep a fifth of it a minute. The references are the tier-1 spears (110 Grub) and archers (128 Grub), and the tier-3 monsters (260 Grub and 150 Marrow) for the Tamers. So Militia costs 55 Grub and then 22 a minute (77 at once), Slingers 64 and 26 a minute (90 at once), Tamers 130 Grub and 75 Marrow and then 52 Grub and 30 Marrow a minute, and the Reeve 300 Grub and 50 Marrow, once.
+- **Pools** are emptied by a sack and do not refill while the hamlet is ruined. The Concord's Hire Militia does not draw on them.
+- **Rumours** are fog watch posts, so the dark does not hide them. Enemy buildings in the circle are marked seen.
+- **Shops.** A Town offers two items (tiers 1 and 2), the Bazaar four (tiers 1 to 3). A shop restocks every 5 minutes, and a sold slot stays empty until then. Tier 1 costs 150 Grub, tier 2 300 Grub, and tier 3 500 Grub and 100 Marrow. Friendly hamlets charge 10% less for all of it.
+- **The AI.** The Envoy hires when its army is behind an enemy's, up to four at once, taking the best of Tamers, Slingers and Militia that its market offers and it can pay for. When no enemy building is found by 4:00, it buys a rumour of the nearest start that is not its own, up to three times. A Steward hero passing a Town's or the Bazaar's shop buys the dearest item it can pay for with Grub to spare.
+
 ### The ledger (engine hook 7, first half)
 
 Nothing reads the ledger until hamlets are parties, so it comes with them.
@@ -123,7 +135,7 @@ Select a hamlet's hall or garrison and the panel opens beside the command card (
 
 ### Computer players
 
-The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trades at the nearest safe market when it lacks Marrow for what it wants to build and has Grub to spare; hires mercenaries when its army is behind and it has the Grub; gives a gift to a market it uses that has turned Wary (stage 2a; hiring is stage 2b); and raids a hamlet only if its personality's aggression or opportunism is high and no rival is near enough to punish it. Every choice is a command, and the panel shows the same answer it gets.
+The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trades at the nearest safe market when it lacks Marrow for what it wants to build and has Grub to spare; hires mercenaries when its army is behind and it has the Grub; gives a gift to a market it uses that has turned Wary (stage 2a; hiring is stage 2b, done 2026-12-03); and raids a hamlet only if its personality's aggression or opportunism is high and no rival is near enough to punish it. Every choice is a command, and the panel shows the same answer it gets.
 
 ## Stage 3 · Companies and the frontier (sim PR 3)
 

@@ -1,6 +1,7 @@
 // The world's own units: the Titan-spawn of the creep camps
 // (docs/47-the-reach-lives.md, stage 1; docs/07-world-and-maps.md, "Creep
-// camps"), then the Grubfolk hamlets' garrisons (stage 2, the last three).
+// camps"), then the Grubfolk hamlets' garrisons (stage 2) and their
+// mercenaries (stage 2b).
 // Same fields as units.ron.
 // Compiled into the asset pack by gc_bake; the game never reads this file
 // directly.
@@ -161,6 +162,62 @@
         charge_bonus: 10,
         morale: 75,
         reach: true,
+        points: 100,
+    ),
+    // The hamlets' mercenaries (docs/47 stage 2b), hired by any player;
+    // the spears are the Concord roster's Grubfolk Militia. They rout like
+    // a player's own troops (the Reeve, hired for 5 minutes, never does).
+    (
+        name: "Grubfolk Slingers",
+        faction: CarrionConcord,
+        models: 12,
+        hp_per_model: 8,
+        files: 6,
+        speed: 3.0,
+        turn_rate: 70.0,
+        file_spacing: 0.8,
+        rank_spacing: 1.0,
+        melee_attack: 18,
+        melee_defence: 22,
+        melee_damage: 2,
+        charge_bonus: 0,
+        morale: 50,
+        ranged: Some((range: 22.0, damage: 6, reload: 5.0, accuracy: 40)),
+        points: 100,
+    ),
+    (
+        name: "Grubfolk Reeve",
+        faction: CarrionConcord,
+        models: 1,
+        hp_per_model: 334,
+        files: 1,
+        speed: 3.5,
+        turn_rate: 160.0,
+        file_spacing: 1.4,
+        rank_spacing: 1.4,
+        melee_attack: 38,
+        melee_defence: 38,
+        melee_damage: 14,
+        charge_bonus: 0,
+        never_routs: true,
+        points: 100,
+    ),
+    (
+        name: "Titan-spawn Tamers",
+        faction: Brood,
+        models: 4,
+        hp_per_model: 45,
+        files: 4,
+        speed: 1.5,
+        turn_rate: 40.0,
+        file_spacing: 1.6,
+        rank_spacing: 1.6,
+        melee_attack: 34,
+        melee_defence: 46,
+        melee_damage: 4,
+        charge_bonus: 10,
+        morale: 70,
+        mass: Heavy,
         points: 100,
     ),
 ]

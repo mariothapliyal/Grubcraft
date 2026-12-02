@@ -162,7 +162,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 113;
+pub const SIM_VERSION: u32 = 114;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1006,6 +1006,28 @@ pub enum Command {
     /// its liking (see [`relations`]). Refused unless they have met it and
     /// it stands.
     Gift { hamlet: u8, lots: u8 },
+    /// Conquest: the issuer hires a mercenary of kind `kind` (a
+    /// [`hamlets::Hire`]) at hamlet `hamlet`, with one of their regiments
+    /// within [`hamlets::TRADE_TILES`] of it. Refused unless the hamlet is
+    /// known, standing, Neutral or better and not held against them, has
+    /// one left in its pool, and the issuer has the supply and can pay the
+    /// fee and the first minute's upkeep.
+    Hire { hamlet: u8, kind: u8 },
+    /// Conquest: the issuer's mercenary `regiment` leaves their service.
+    /// Refused while it fights.
+    Dismiss { regiment: RegimentHandle },
+    /// Conquest: the issuer buys a rumour at hamlet `hamlet`, with one of
+    /// their regiments there: sight round `at` for a while (see
+    /// [`hamlets`]).
+    Rumour { hamlet: u8, at: FxVec2 },
+    /// Conquest: the issuer's hero `hero`, within
+    /// [`hamlets::TRADE_TILES`] of hamlet `hamlet`, buys the item in slot
+    /// `slot` of its shop.
+    BuyItem {
+        hero: RegimentHandle,
+        hamlet: u8,
+        slot: u8,
+    },
     /// Conquest: one of the issuer's towers shoots enemy regiment `target`
     /// first whenever it is in range, until it falls; `None` lets the tower
     /// choose again (see [`towers`]). The target must be one the issuer's
@@ -1230,6 +1252,10 @@ impl Command {
             | Command::Execute { .. }
             | Command::Barter { .. }
             | Command::Gift { .. }
+            | Command::Hire { .. }
+            | Command::Dismiss { .. }
+            | Command::Rumour { .. }
+            | Command::BuyItem { .. }
             | Command::FocusTower { .. }
             | Command::SetGate { .. }
             | Command::BuildWall { .. }
@@ -1490,7 +1516,7 @@ impl World {
                 }
             }
         }
-        self.lay_out_hamlets(setup.hamlets);
+        self.lay_out_hamlets(setup.hamlets, setup.hires);
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
         // A match played for a victory is won only that way; the sandbox's
@@ -2560,6 +2586,15 @@ impl World {
                 self.tick,
             );
         }
+        if !self.hamlets.is_empty() {
+            let rumours = self
+                .hamlets
+                .services
+                .rumours
+                .iter()
+                .map(|r| (r.owner, r.at));
+            self.vision.hear(rumours);
+        }
         self.vision.update(
             &mut self.regiments,
             &self.combat,
@@ -3205,6 +3240,10 @@ impl World {
                 buy,
             } => self.barter(pc.player, trader, hamlet, buy),
             Command::Gift { hamlet, lots } => self.gift(pc.player, hamlet, lots),
+            Command::Hire { hamlet, kind } => self.hire(pc.player, hamlet, kind),
+            Command::Dismiss { regiment } => self.dismiss(pc.player, regiment),
+            Command::Rumour { hamlet, at } => self.rumour(pc.player, hamlet, at),
+            Command::BuyItem { hero, hamlet, slot } => self.buy_item(pc.player, hero, hamlet, slot),
             Command::FocusTower { structure, target } => {
                 self.focus_tower(pc.player, structure, target)
             }
@@ -3654,7 +3693,7 @@ impl World {
     /// Regiment `h` was given another order: it stops attacking any
     /// building, gathering, trading and planting stakes (see
     /// `Conquest::stop_work`).
-    fn leave_off(&mut self, h: RegimentHandle) {
+    pub(crate) fn leave_off(&mut self, h: RegimentHandle) {
         if let (Some(conquest), Some(i)) = (&mut self.conquest, self.regiments.resolve(h)) {
             conquest.stop_work(i);
         }

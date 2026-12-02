@@ -148,6 +148,8 @@ pub struct Steward {
     next_envoy: u32,
     trip: Option<envoy::Trip>,
     last_gift: u32,
+    /// Rumours it has bought.
+    rumours: u8,
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
     sent: Vec<(RegimentHandle, u32)>,
@@ -316,6 +318,7 @@ impl Steward {
         // Heroes before the army, which would spend all there is.
         self.hire_heroes(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
+        self.shop(s, clicks, &look);
         self.ransom(s, clicks);
         self.put_to_work(s, clicks, &look);
         self.rebalance(s, clicks, &look);

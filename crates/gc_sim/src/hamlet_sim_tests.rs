@@ -9,7 +9,7 @@ use gc_fixed::{Fx, FxVec2};
 
 use crate::conquest::ConquestUnit;
 use crate::events::Event;
-use crate::hamlets::{HamletKind, HamletSetup, REFORM_SECS, RUIN_SECS, Refused};
+use crate::hamlets::{HamletKind, HamletSetup, Hire, REFORM_SECS, RUIN_SECS, Refused};
 use crate::nav::CELLS_PER_TILE;
 use crate::relations::{START_LIKING, Stance};
 use crate::scenario::DRILL_UNITS;
@@ -109,6 +109,7 @@ fn world(hamlets: &[(HamletKind, (i32, i32))]) -> World {
         posts: &posts,
         start,
         hamlets: &setups,
+        hires: [Some(SOLDIERS); crate::hamlets::HIRE_KINDS],
         ..ConquestSetup::default()
     }));
     w
@@ -508,4 +509,196 @@ fn a_sacked_hamlets_trade_post_is_closed_until_it_is_raised() {
     assert_eq!(w.trade_posts().len(), 1, "the post is still listed");
     run(&mut w, RUIN_SECS + 5, &mut log);
     assert!(!w.economy().unwrap().post_closed(0), "reopened when raised");
+}
+
+/// Player 0's hall, and their soldiers at `from`, then a second for the
+/// hamlet to meet them.
+fn at_hamlet(w: &mut World, from: (i32, i32)) -> RegimentHandle {
+    // Player 0's hall, for supply.
+    let hall = Command::SpawnStructure {
+        building: 0,
+        tile: (10, 110),
+        turn: 0,
+    };
+    assert!(order(w, 0, hall));
+    let mine = spawn(w, 0, SOLDIERS, from.0, from.1);
+    let mut log = Vec::new();
+    run(w, 1, &mut log);
+    mine
+}
+
+fn hire(w: &mut World, kind: Hire) -> bool {
+    order(
+        w,
+        0,
+        Command::Hire {
+            hamlet: 0,
+            kind: kind as u8,
+        },
+    )
+}
+
+/// Player 0's regiments not in `but`.
+fn hired(w: &World, but: &[RegimentHandle]) -> Vec<RegimentHandle> {
+    (w.regiments.iter())
+        .filter(|r| r.owner == 0 && !but.contains(&r.handle))
+        .map(|r| r.handle)
+        .collect()
+}
+
+#[test]
+fn a_militia_hire_costs_its_fee_and_first_minute_then_upkeep_each_minute() {
+    let mut w = village();
+    let mine = at_hamlet(&mut w, (58, 64));
+    let q = w.hire_check(0, 0, Hire::Militia).unwrap();
+    assert_eq!((q.now.grub, q.upkeep.grub), (77, 22));
+    let before = w.bank(0).unwrap().grub;
+    assert!(hire(&mut w, Hire::Militia));
+    assert_eq!(w.bank(0).unwrap().grub, before - 77);
+    let merc = hired(&w, &[mine]);
+    assert_eq!(merc.len(), 1, "one mercenary on the green");
+    assert!(w.contract_of(merc[0]).is_some());
+    assert_eq!(w.stall(0).unwrap().0, 1, "one left in the pool");
+    let mut log = Vec::new();
+    run(&mut w, 61, &mut log);
+    assert_eq!(
+        w.bank(0).unwrap().grub,
+        before - 77 - 22,
+        "a minute's upkeep"
+    );
+    assert!(w.bank(0).unwrap().supply_used >= 3, "it takes supply");
+}
+
+#[test]
+fn unpaid_upkeep_warns_then_the_mercenary_leaves_without_a_corpse() {
+    let mut w = village();
+    let mine = at_hamlet(&mut w, (58, 64));
+    assert!(hire(&mut w, Hire::Militia));
+    let merc = hired(&w, &[mine])[0];
+    let grub = w.bank(0).unwrap().grub;
+    assert!(w.conquest.as_mut().unwrap().economy.spend(0, grub, 0));
+    let mut log = Vec::new();
+    run(&mut w, 61, &mut log);
+    assert!(
+        log.iter()
+            .any(|e| matches!(e, Event::UpkeepUnpaid { owner: 0, .. }))
+    );
+    assert!(w.regiments.get(merc).is_some(), "warned, still here");
+    run(&mut w, 60, &mut log);
+    assert!(
+        log.iter()
+            .any(|e| matches!(e, Event::MercenaryLeft { owner: 0, .. }))
+    );
+    assert!(w.regiments.get(merc).is_none(), "gone");
+    assert!(w.contract_of(merc).is_none());
+}
+
+#[test]
+fn a_missed_minute_is_owed_with_the_next() {
+    let mut w = village();
+    let mine = at_hamlet(&mut w, (58, 64));
+    assert!(hire(&mut w, Hire::Militia));
+    let merc = hired(&w, &[mine])[0];
+    let grub = w.bank(0).unwrap().grub;
+    assert!(w.conquest.as_mut().unwrap().economy.spend(0, grub, 0));
+    let mut log = Vec::new();
+    run(&mut w, 61, &mut log);
+    assert!(w.contract_of(merc).unwrap().overdue, "warned");
+    // Enough for one minute, not two: it leaves.
+    let economy = &mut w.conquest.as_mut().unwrap().economy;
+    economy.refund(0, 30, 0);
+    run(&mut w, 60, &mut log);
+    assert!(w.regiments.get(merc).is_none(), "one minute is not enough");
+}
+
+#[test]
+fn a_villages_pool_of_two_runs_dry_and_refills_one_every_three_minutes() {
+    let mut w = village();
+    at_hamlet(&mut w, (58, 64));
+    assert!(hire(&mut w, Hire::Militia));
+    assert!(hire(&mut w, Hire::Militia));
+    assert_eq!(w.hire_check(0, 0, Hire::Militia), Err(Refused::NoneLeft));
+    assert_eq!(
+        w.hire_check(0, 0, Hire::Slingers),
+        Err(Refused::NoneLeft),
+        "a Village hires out no Slingers"
+    );
+    let mut log = Vec::new();
+    run(&mut w, crate::hamlets::POOL_REFILL_SECS + 2, &mut log);
+    assert!(w.hire_check(0, 0, Hire::Militia).is_ok());
+}
+
+#[test]
+fn a_mercenary_is_dismissed_out_of_a_fight_and_a_hire_needs_a_regiment_there() {
+    let mut w = village();
+    assert_eq!(w.hire_check(0, 0, Hire::Militia), Err(Refused::Unknown));
+    let mine = at_hamlet(&mut w, (58, 64));
+    assert!(hire(&mut w, Hire::Militia));
+    let merc = hired(&w, &[mine])[0];
+    assert!(order(&mut w, 0, Command::Dismiss { regiment: merc }));
+    let mut log = Vec::new();
+    run(&mut w, 1, &mut log);
+    assert!(w.regiments.get(merc).is_none());
+    // Walk away: no regiment there, no hire.
+    let i = w.regiments.resolve(mine).unwrap();
+    w.regiments.take_damage(i, 10_000);
+    run(&mut w, 1, &mut log);
+    assert_eq!(w.hire_check(0, 0, Hire::Militia), Err(Refused::Absent));
+}
+
+#[test]
+fn a_wary_hamlet_hires_out_nothing() {
+    let mut w = world(&[(HamletKind::Village, MIDDLE), (HamletKind::Village, FAR)]);
+    at_hamlet(&mut w, (58, 64));
+    attack_garrison(&mut w, 1, 0, (92, 24));
+    assert_eq!(stance(&w, 0, 0), Stance::Wary, "its kin heard");
+    assert_eq!(w.hire_check(0, 0, Hire::Militia), Err(Refused::Wary));
+}
+
+#[test]
+fn a_rumour_costs_sixty_reaches_sixty_four_tiles_and_comes_once_in_ninety_seconds() {
+    let mut w = village();
+    at_hamlet(&mut w, (58, 64));
+    assert_eq!(
+        w.rumour_check(0, 0, at((64 + 70, 64))),
+        Err(Refused::TooFar)
+    );
+    let before = w.bank(0).unwrap().grub;
+    assert!(order(
+        &mut w,
+        0,
+        Command::Rumour {
+            hamlet: 0,
+            at: at((100, 100)),
+        }
+    ));
+    assert_eq!(w.bank(0).unwrap().grub, before - 60);
+    assert_eq!(w.rumours().len(), 1);
+    assert_eq!(w.rumour_check(0, 0, at((100, 100))), Err(Refused::Busy));
+    let mut log = Vec::new();
+    run(&mut w, crate::hamlets::RUMOUR_SECS + 1, &mut log);
+    assert!(w.rumours().is_empty(), "forgotten");
+    run(&mut w, 60, &mut log);
+    assert!(w.rumour_check(0, 0, at((100, 100))).is_ok());
+}
+
+#[test]
+fn a_town_stocks_two_items_and_a_village_none() {
+    let mut w = world(&[(HamletKind::Town, MIDDLE), (HamletKind::Village, FAR)]);
+    let mut log = Vec::new();
+    run(&mut w, 1, &mut log);
+    let stock = w.stall(0).unwrap().1;
+    assert_eq!(stock.iter().flatten().count(), 2);
+    assert_eq!(w.stall(1).unwrap().1.iter().flatten().count(), 0);
+}
+
+#[test]
+fn a_sack_empties_the_pool() {
+    let mut w = village();
+    let raider = raid(&mut w, 0, 0, (50, 64));
+    let mut log = Vec::new();
+    run(&mut w, crate::hamlets::SACK_SECS + 6, &mut log);
+    assert_eq!(sacks(&log).len(), 1);
+    assert!(w.regiments.get(raider).is_some());
+    assert_eq!(w.stall(0).unwrap().0, 0);
 }

@@ -23,9 +23,17 @@ pub const OLD_MOUTH: &str = "The Old Mouth";
 /// The hamlets' garrisons, Village, Town and Bazaar (also in
 /// `data/creeps.ron`).
 pub const GARRISONS: [&str; 3] = ["Village Guard", "Town Watch", "Bazaar Guard"];
+/// The hamlets' mercenaries, in the order of `gc_sim::hamlets::Hire`: the
+/// first is the Concord roster's, the rest are in `data/creeps.ron`.
+pub const HIRES: [&str; gc_sim::hamlets::HIRE_KINDS] = [
+    "Grubfolk Militia",
+    "Grubfolk Slingers",
+    "Grubfolk Reeve",
+    "Titan-spawn Tamers",
+];
 
 /// The faction model each creep wears until it has one of its own.
-pub const BORROWED: [(&str, &str); 8] = [
+pub const BORROWED: [(&str, &str); 11] = [
     (GUTWORMS, "Burrowers"),
     (BILE_TOADS, "Spitters"),
     (MARROW_GOLEMS, "Shellbacks"),
@@ -34,6 +42,9 @@ pub const BORROWED: [(&str, &str); 8] = [
     (GARRISONS[0], "Grubfolk Militia"),
     (GARRISONS[1], "Grubfolk Militia"),
     (GARRISONS[2], "Grubfolk Militia"),
+    (HIRES[1], "Crossbow Auditors"),
+    (HIRES[2], "The Magnate"),
+    (HIRES[3], "Shellbacks"),
 ];
 
 /// The model name a unit called `name` is drawn with: its own, or for a
@@ -122,6 +133,15 @@ fn kind_of(label: &str) -> Option<Kind_> {
 fn creep_id(data: &GameData, name: &str) -> Option<UnitId> {
     let k = data.creeps.iter().position(|c| c.name() == name)?;
     UnitId::try_from(data.conquest_units.len() + k).ok()
+}
+
+/// The unit each kind of mercenary is: a roster unit or a creep.
+pub fn hires_of(data: &GameData) -> [Option<UnitId>; gc_sim::hamlets::HIRE_KINDS] {
+    HIRES.map(|name| {
+        (data.conquest_units.iter().position(|u| u.name() == name))
+            .and_then(|k| UnitId::try_from(k).ok())
+            .or_else(|| creep_id(data, name))
+    })
 }
 
 /// The hamlets on `map`, in the order of [`crate::conquest::posts_of`]

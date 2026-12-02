@@ -209,6 +209,9 @@ pub struct ConquestSetup<'a> {
     /// `posts` (hamlet `k` trades at post `k`): only in a match with room
     /// for the world's own parties.
     pub hamlets: &'a [crate::hamlets::HamletSetup],
+    /// The unit each kind of mercenary is (see [`crate::hamlets::Hire`]),
+    /// if the match has it.
+    pub hires: [Option<crate::UnitId>; crate::hamlets::HIRE_KINDS],
 }
 
 impl ConquestSetup<'_> {
@@ -235,6 +238,7 @@ impl Default for ConquestSetup<'_> {
             meters: [Meter::NotBuilt; MAX_PARTIES],
             camps: &[],
             hamlets: &[],
+            hires: [None; crate::hamlets::HIRE_KINDS],
         }
     }
 }

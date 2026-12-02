@@ -242,12 +242,21 @@ Built with the match kit (`gc_ui::match_kit`, `gc_game/src/match_kit.rs`). Chat,
 Dealing with hamlets uses one small panel, never a pop-up that pauses the game. Mercenary companies and, later, other peoples will use it too. *As built (stage 2a):*
 
 - **The panel** opens beside the command card when you select a hamlet's hall or garrison, or click its green (within 6 tiles of its middle). It shows the hamlet's name and kind (Village, Town or Bazaar), its **stance** to you, **liking** and **trust** as bars, the top reasons from the ledger ("You traded with us", "You burned us") and the price of a Marrow in Grub.
-- **Four actions** on the Q, W, E and R keys: **Buy Marrow** and **Sell Marrow** (one lot of 100 Grub each), and **Gift 100** and **Gift 500** Grub. Trading needs a worker or caravan within 8 tiles of the hamlet. Hiring and Rumours come in stage 2b.
+- **Four actions** on the Q, W, E and R keys: **Buy Marrow** and **Sell Marrow** (one lot of 100 Grub each), and **Gift 100** and **Gift 500** Grub. Trading needs a worker or caravan within 8 tiles of the hamlet. Hiring, Rumours and items come in stage 2b, below.
 - **Every action shows its answer first**: "Buy: 100 Grub for 25 Marrow", or the reason it would fail ("They will not deal with you", "Enemy troops hold their green", "You have not met them yet"). The answer comes from the simulation's own checks, so it is a rule you can read, not a dice roll. See [18 · AI](18-ai.md#deals-and-contracts).
 - **Right-click** on the garrison of a hamlet that is not Hostile to you only moves your troops there. It never attacks.
 - **Attacking** a garrison that is not Hostile to you needs an explicit Attack order, clicked twice. The first click shows the warning "Attacking makes this hamlet Hostile and every other hamlet Wary. Attack again to confirm." The second click, within 3 seconds, gives the order.
 
 **Hamlet marks on the minimap** are coloured by stance: grey until you have met the hamlet, green when Friendly, amber when Neutral, orange when Wary, red when Hostile, and a dark brown once it is burnt.
+
+*As built (stage 2b, 2026-12-03):* what a hamlet sells besides Marrow sits below the four actions. Each button shows its answer first, as the others do.
+
+- **Hire**, on A, S, D and F: one button for each mercenary the hamlet offers, in the order Militia, Slingers, Reeve and Tamers. A button shows the cost now (the fee and the first minute), then the upkeep a minute, and how many the pool has left, for example "77 Grub now (the fee and the first minute), then 22 Grub a minute. 2 left to hire". A Village offers Militia; a Town adds Slingers and the Reeve; the Bazaar adds Tamers.
+- **Rumour**, on Z: the button shows the price (60 Grub) or the wait. Clicking it arms the ground, and the next click there buys the rumour if that point is within 64 tiles of the hamlet (anywhere, from the Bazaar). Esc or a right-click cancels.
+- **Items**, on X, C and V: the first three of a shop's items have a button, so the Bazaar's fourth has none. A hero with a free slot within 8 tiles buys the item.
+- **A mercenary's card** shows its upkeep and, once a payment is overdue, "Unpaid: leaves within a minute". Its Dismiss button sends away the selected mercenaries that are out of a fight; in a fight it is refused.
+- **News** says when you hire ("Hired Militia at Millbrook"), when upkeep goes unpaid ("Cannot pay Militia's upkeep: it leaves in a minute unless paid") and when a mercenary leaves your service ("Militia has left your service").
+- A hamlet that is Wary of you sells none of this, and its buttons say so.
 
 ## Guide
 

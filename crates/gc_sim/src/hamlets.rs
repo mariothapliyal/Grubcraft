@@ -41,6 +41,9 @@ use crate::relations::{Deed, Ledger, Stance};
 use crate::stances::{MAX_BANDS, Stances};
 use crate::{GRUBFOLK, PlayerId, StateHasher, TICKS_PER_SECOND, UnitId};
 
+mod hirelings;
+pub use hirelings::*;
+
 /// The most hamlets a map has.
 pub const MAX_HAMLETS: usize = 16;
 /// A garrison goes for the hamlet's enemies this near its home (tiles).
@@ -163,6 +166,21 @@ pub enum Refused {
     /// No worker or caravan of the player near enough.
     NoTrader,
     TooPoor,
+    /// Wary of the player: it sells them nothing but Marrow, dearer.
+    Wary,
+    /// None of the player's regiments near enough.
+    Absent,
+    /// Nothing of that kind left (its pool or shop slot is empty, or it
+    /// never had any).
+    NoneLeft,
+    /// The hire would take the player over their supply cap.
+    NoSupply,
+    /// The player's last rumour was too lately.
+    Busy,
+    /// The rumour points too far from the hamlet.
+    TooFar,
+    /// No hero of the player's with a free slot near enough.
+    NoHero,
 }
 
 /// The price of one lot: what the player pays and what they get.
@@ -226,6 +244,8 @@ impl Hamlet {
 pub struct Hamlets {
     pub(crate) list: Vec<Hamlet>,
     pub(crate) ledger: Ledger,
+    /// Their mercenaries, rumours and items.
+    pub(crate) services: Services,
 }
 
 /// The band hamlet `k`'s garrison is in.
@@ -240,7 +260,7 @@ impl Hamlets {
 
     /// Set out the hamlets `setups`, their stores full and no garrisons
     /// yet.
-    pub(crate) fn lay_out(setups: &[HamletSetup]) -> Hamlets {
+    pub(crate) fn lay_out(setups: &[HamletSetup], hires: [Option<UnitId>; HIRE_KINDS]) -> Hamlets {
         let n = setups.len().min(MAX_HAMLETS).min(MAX_BANDS - 1);
         let mut list = Vec::with_capacity(n);
         for s in setups.iter().take(n) {
@@ -256,6 +276,7 @@ impl Hamlets {
         }
         Hamlets {
             ledger: Ledger::new(list.len()),
+            services: Services::new(list.iter().map(|h| h.setup.kind), hires),
             list,
         }
     }
@@ -355,6 +376,7 @@ impl Hamlets {
             h.u8(x.provoked);
         }
         self.ledger.hash_into(h);
+        self.services.hash_into(h);
     }
 }
 
@@ -550,6 +572,7 @@ impl Hamlets {
         h.grub = 0;
         h.marrow = 0;
         h.sack = None;
+        self.services.sacked(k);
         if h.setup.kind == HamletKind::Bazaar {
             h.razed = true;
         } else {
@@ -606,11 +629,15 @@ fn raise(
 impl crate::World {
     /// Set out the hamlets `setups` with their garrisons, in a match with
     /// room for the world's parties.
-    pub(crate) fn lay_out_hamlets(&mut self, setups: &[HamletSetup]) {
+    pub(crate) fn lay_out_hamlets(
+        &mut self,
+        setups: &[HamletSetup],
+        hires: [Option<UnitId>; HIRE_KINDS],
+    ) {
         if setups.is_empty() || !self.stances.is_world(GRUBFOLK) {
             return;
         }
-        self.hamlets = Hamlets::lay_out(setups);
+        self.hamlets = Hamlets::lay_out(setups, hires);
         self.hamlet_moves = Vec::with_capacity(self.hamlets.list.len() * 3);
         for k in 0..self.hamlets.list.len() {
             self.raise_garrison(k);
@@ -636,7 +663,13 @@ impl crate::World {
     /// The hamlets' look (see the module docs), every [`LOOK_TICKS`], and
     /// once a second the ledger's fading and stances.
     pub(crate) fn tend_hamlets(&mut self) {
-        if self.hamlets.is_empty() || !self.tick.is_multiple_of(LOOK_TICKS) {
+        if self.hamlets.is_empty() {
+            return;
+        }
+        for e in self.hamlets.services.told.drain(..) {
+            self.events.hamlet(e);
+        }
+        if !self.tick.is_multiple_of(LOOK_TICKS) {
             return;
         }
         let mut moves = core::mem::take(&mut self.hamlet_moves);
@@ -656,6 +689,10 @@ impl crate::World {
         self.hamlet_moves = moves;
         if self.tick.is_multiple_of(TICKS_PER_SECOND) {
             self.settle_hamlets();
+            self.tend_services();
+            for e in self.hamlets.services.told.drain(..) {
+                self.events.hamlet(e);
+            }
         }
     }
 
@@ -951,6 +988,7 @@ mod tests {
         let mut hs = Hamlets {
             list: alloc::vec![village()],
             ledger: Ledger::new(1),
+            services: Services::default(),
         };
         let first = hs.quote(0, 0, true).unwrap().marrow;
         let mut got = 0;

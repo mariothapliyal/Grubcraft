@@ -360,6 +360,7 @@ pub fn plan(
         meters,
         camps: crate::creeps::camps_of(data, map),
         hamlets: crate::creeps::hamlets_of(data, map),
+        hires: crate::creeps::hires_of(data),
     }
 }
 
