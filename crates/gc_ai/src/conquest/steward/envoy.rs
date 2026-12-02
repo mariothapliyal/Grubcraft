@@ -11,11 +11,21 @@
 //!   sells Marrow the same way.
 //! - **Gifts.** Its market turned Wary of it, with Grub to spare, it gives
 //!   a gift, at most every [`GIFT_GAP`].
+//! - **Mercenaries** (stage 2b). Its army behind an enemy's it knows of,
+//!   with Grub to spare, it hires the strongest mercenary its market offers
+//!   and it can pay for (Tamers, then Slingers, then Militia), up to
+//!   [`HIRED_MOST`] at once, and lets the unpaid ones go.
+//! - **Rumours.** No enemy building found by [`RUMOUR_FROM`], it buys a
+//!   rumour of the nearest start that isn't its own, if its market's
+//!   rumours reach there, up to [`RUMOURS_MOST`] times.
+//! - **A visit.** Hiring and rumours need one of its regiments at the
+//!   market: with none there, it sends a worker, as for trading.
 //!
 //! A market an enemy army stands by is left alone. Every choice is a
 //! command, and the answers come from the same checks the parley panel
 //! shows a player.
 
+use gc_sim::hamlets::{HIRE_RULES, Hire, RUMOUR_GRUB, Refused};
 use gc_sim::relations::Stance;
 use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
@@ -38,10 +48,25 @@ const GRUB_SHORT: u32 = 150;
 /// A gift: with this much Grub banked, at most every this long.
 const GIFT_GRUB: u32 = 600;
 const GIFT_GAP: u32 = 90 * TICKS_PER_SECOND;
+/// A worker this near its market is there, tiles.
+const TRADE_REACH: f32 = gc_sim::hamlets::TRADE_TILES as f32 - 1.0;
 /// A worker sent to trade is given this long to get there.
 const TRIP: u32 = 60 * TICKS_PER_SECOND;
 /// An enemy army this near its market keeps it away, tiles.
 const UNSAFE: f32 = 25.0;
+/// The most mercenaries it keeps at once.
+const HIRED_MOST: usize = 4;
+/// Grub it keeps back beyond what it saves for before hiring.
+const HIRE_SPARE: u32 = 200;
+/// Its army is behind an enemy's when a fight would go this badly or
+/// worse (see [`spymaster::odds`]).
+const BEHIND: f32 = -0.15;
+/// It looks for rumours of an enemy from this tick, at most this many
+/// times.
+const RUMOUR_FROM: u32 = 240 * TICKS_PER_SECOND;
+const RUMOURS_MOST: u8 = 3;
+/// The mercenaries it would rather hire, best first.
+const HIRE_ORDER: [Hire; 3] = [Hire::Tamers, Hire::Slingers, Hire::Militia];
 
 /// A worker on its way to trade.
 #[derive(Clone, Copy, Debug)]
@@ -52,11 +77,21 @@ pub(super) struct Trip {
     ends: u32,
 }
 
+/// What the Envoy would do at its market with one of its regiments there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Errand {
+    /// Hire this mercenary, or buy a rumour of this start.
+    Hire(Hire),
+    Rumour(Vec2),
+}
+
 impl Steward {
     pub(super) fn envoy(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look) {
-        if s.now < self.next_envoy || s.kit.economy == EconomyStyle::Caravans {
+        if s.now < self.next_envoy {
             return;
         }
+        // The Concord's caravans trade for it; it still hires and asks.
+        let trades = s.kit.economy != EconomyStyle::Caravans;
         self.next_envoy = s.now + THINK;
         let Some(bank) = s.world.bank(s.party) else {
             return;
@@ -85,13 +120,47 @@ impl Steward {
             self.last_gift = s.now;
         }
         let spare = bank.grub.saturating_sub(self.ledger.saving.0);
-        let buy = self.wants_marrow(s, look) && spare >= GRUB_SPARE + 100;
-        let sell = bank.marrow >= MARROW_PILED && bank.grub < GRUB_SHORT;
+        let buy = trades && self.wants_marrow(s, look) && spare >= GRUB_SPARE + 100;
+        let sell = trades && bank.marrow >= MARROW_PILED && bank.grub < GRUB_SHORT;
+        // Hiring or a rumour, done at once with a regiment there.
+        let errand = self.errand(s, look, k, spare);
+        let mut visit = false;
+        if let Some(e) = errand {
+            let (order, answer) = match e {
+                Errand::Hire(kind) => (
+                    Command::Hire {
+                        hamlet: k as u8,
+                        kind: kind as u8,
+                    },
+                    s.world.hire_check(s.party, k, kind).map(|_| ()),
+                ),
+                Errand::Rumour(to) => (
+                    Command::Rumour {
+                        hamlet: k as u8,
+                        at: to_fx_vec(to),
+                    },
+                    s.world.rumour_check(s.party, k, to_fx_vec(to)).map(|_| ()),
+                ),
+            };
+            match answer {
+                Ok(()) => {
+                    if clicks.give(s.now, order) && matches!(e, Errand::Rumour(_)) {
+                        self.rumours += 1;
+                    }
+                }
+                Err(Refused::Absent) => visit = true,
+                Err(_) => {}
+            }
+        }
         if let Some(t) = self.trip {
             let worker = s.view.get(t.worker);
+            let there = worker.is_some_and(|w| w.pos.distance(at) <= TRADE_REACH);
             if t.hamlet != k || worker.is_none() || s.now >= t.ends || unsafe_ {
                 self.trip = None;
-            } else if s.world.barter_check(s.party, t.worker, k, t.buy).is_ok() {
+            } else if !trades && there {
+                // A visit only: what it came for was done above.
+                self.trip = None;
+            } else if trades && s.world.barter_check(s.party, t.worker, k, t.buy).is_ok() {
                 // There: trade what it wants, then back to work.
                 let mut n = 0;
                 while n < LOTS && clicks.free() {
@@ -114,7 +183,7 @@ impl Steward {
             }
             return;
         }
-        if unsafe_ || !(buy || sell) {
+        if unsafe_ || !(buy || sell || visit) {
             return;
         }
         // The free worker nearest the market (a Grub gatherer first).
@@ -142,5 +211,41 @@ impl Steward {
                 ends: s.now + TRIP,
             });
         }
+    }
+
+    /// What it would hire or ask about at hamlet `k`, its market, with
+    /// `spare` Grub beyond what it saves for: the best mercenary it can pay
+    /// for, its army behind; else a rumour, no enemy found yet.
+    fn errand(&self, s: &Sense, look: &Look, k: usize, spare: u32) -> Option<Errand> {
+        let hamlet = s.world.hamlets().nth(k)?;
+        let hired = (look.army.iter())
+            .filter(|r| s.world.contract_of(r.handle).is_some())
+            .count();
+        let behind = || {
+            spymaster::enemies(s).into_iter().any(|e| {
+                spymaster::odds(s, look.army.iter().copied(), spymaster::army_of(s, e)) <= BEHIND
+            })
+        };
+        if hired < HIRED_MOST && behind() {
+            let offered = hamlet.kind.hires();
+            let pick = HIRE_ORDER.into_iter().find(|kind| {
+                let r = HIRE_RULES[*kind as usize];
+                offered.contains(kind) && spare >= r.fee.0 + r.upkeep.0 + HIRE_SPARE
+            });
+            if let Some(kind) = pick {
+                return Some(Errand::Hire(kind));
+            }
+        }
+        if s.now >= RUMOUR_FROM
+            && self.rumours < RUMOURS_MOST
+            && s.now >= s.world.rumour_ready(s.party)
+            && spare >= RUMOUR_GRUB + GRUB_SPARE
+            && spymaster::enemy_buildings(s).is_empty()
+        {
+            let home = creeper::home(s)?;
+            let start = super::super::nearest_other_start(s, home)?;
+            return Some(Errand::Rumour(start));
+        }
+        None
     }
 }
