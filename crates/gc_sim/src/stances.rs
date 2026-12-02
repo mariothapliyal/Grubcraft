@@ -18,10 +18,10 @@
 
 use alloc::vec::Vec;
 
-use crate::{MAX_PARTIES, PlayerId, StateHasher};
+use crate::{GRUBFOLK, MAX_PARTIES, MAX_PLAYERS, PlayerId, StateHasher, TITAN_SPAWN};
 
 /// Parties' teams and commanders, and the tests that read them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stances {
     /// Team of each party, by party id. A party past the end has no team:
     /// it is hostile to everyone but itself. Empty means every party fights
@@ -30,25 +30,78 @@ pub struct Stances {
     /// Who commands each party's army, by party id; empty until the first
     /// hand-over, and a party past the end commands its own.
     commander: Vec<PlayerId>,
+    /// Worked out from the teams once, for the hottest tests: by party,
+    /// the parties it fights as a bitmask; and the world's parties.
+    foes: [u8; MAX_PARTIES],
+    world: u8,
+}
+
+impl Default for Stances {
+    fn default() -> Stances {
+        Stances::from_teams(&[])
+    }
 }
 
 impl Stances {
     /// `teams[p]` is party `p`'s team; parties with the same number are allies.
     pub fn from_teams(teams: &[u8]) -> Stances {
+        let world = if !teams.is_empty() && teams.len() <= MAX_PLAYERS {
+            (1 << TITAN_SPAWN) | (1 << GRUBFOLK)
+        } else {
+            0
+        };
+        let mut foes = [0u8; MAX_PARTIES];
+        for (a, f) in foes.iter_mut().enumerate() {
+            for b in 0..MAX_PARTIES {
+                let both_world = world >> a & 1 == 1 && world >> b & 1 == 1;
+                let enemies = match (teams.get(a), teams.get(b)) {
+                    (Some(x), Some(y)) => x != y,
+                    _ => true,
+                };
+                if a != b && !both_world && enemies {
+                    *f |= 1 << b;
+                }
+            }
+        }
         Stances {
             team: teams.to_vec(),
             commander: Vec::new(),
+            foes,
+            world,
         }
     }
 
     /// Whether `a`'s regiments fight `b`'s.
     pub fn hostile(&self, a: PlayerId, b: PlayerId) -> bool {
-        if a == b {
-            return false;
+        match self.foes.get(usize::from(a)) {
+            Some(&f) if usize::from(b) < MAX_PARTIES => f >> b & 1 == 1,
+            _ => a != b,
         }
-        match (self.team.get(a as usize), self.team.get(b as usize)) {
-            (Some(x), Some(y)) => x != y,
-            _ => true,
+    }
+
+    /// Whether `b` is a rival of `a`: hostile, and a player rather than
+    /// one of the world's parties. Towers, the camps and the computer
+    /// players' plans go by it.
+    pub fn rival(&self, a: PlayerId, b: PlayerId) -> bool {
+        self.hostile(a, b) && !self.is_world(b)
+    }
+
+    /// Whether `party` is one of the world's own (the Titan-spawn or the
+    /// Grubfolk, [`crate::TITAN_SPAWN`] and [`crate::GRUBFOLK`]): in a match
+    /// whose lobby listed at most [`crate::MAX_PLAYERS`] players, the party
+    /// slots past them. They are hostile to every player and never to each
+    /// other. Without a team table (tests, the bare sandbox) there are none.
+    pub fn is_world(&self, party: PlayerId) -> bool {
+        party < 8 && self.world >> party & 1 == 1
+    }
+
+    /// The players, as a bitmask of party ids: the lobby's (every party
+    /// below [`MAX_PARTIES`] without a team table). Victory counts only
+    /// these.
+    pub fn players_mask(&self) -> u8 {
+        match self.team.len() {
+            0 => u8::MAX,
+            n => ((1u16 << n.min(MAX_PARTIES)) - 1) as u8,
         }
     }
 
@@ -70,7 +123,12 @@ impl Stances {
     /// Refused for a party the sim has no room for, or one it fights.
     pub(crate) fn hand_over(&mut self, party: PlayerId, to: PlayerId) -> bool {
         let fits = |p: PlayerId| usize::from(p) < MAX_PARTIES;
-        if !fits(party) || !fits(to) || self.hostile(party, to) {
+        if !fits(party)
+            || !fits(to)
+            || self.hostile(party, to)
+            || self.is_world(party)
+            || self.is_world(to)
+        {
             return false;
         }
         if self.commander.is_empty() {
@@ -111,7 +169,11 @@ impl Stances {
     /// `owner % slots`, so a search for friends only visits these.
     pub(crate) fn friend_slots(&self, party: PlayerId, slots: usize) -> u32 {
         let mut mask = 1 << (party as usize % slots);
-        if let Some(&mine) = self.team.get(party as usize) {
+        if self.is_world(party) {
+            for p in (0..MAX_PARTIES).filter(|&p| self.world >> p & 1 == 1) {
+                mask |= 1 << (p % slots);
+            }
+        } else if let Some(&mine) = self.team.get(party as usize) {
             for (p, &t) in self.team.iter().enumerate() {
                 if t == mine {
                     mask |= 1 << (p % slots);
@@ -148,6 +210,24 @@ mod tests {
         assert!(s.hostile(9, 0));
         assert_eq!(s.friend_slots(0, 8), 0b0101);
         assert_eq!(s.friend_slots(9, 8), 1 << 1);
+    }
+
+    #[test]
+    fn the_world_parties_fight_every_player_and_not_each_other() {
+        let s = Stances::from_teams(&[0, 1, 0, 1]);
+        assert!(s.is_world(TITAN_SPAWN) && s.is_world(GRUBFOLK));
+        assert!(!s.is_world(3));
+        assert!(!s.hostile(TITAN_SPAWN, GRUBFOLK));
+        assert!(s.hostile(TITAN_SPAWN, 0) && s.hostile(1, GRUBFOLK));
+        assert_eq!(s.friend_slots(TITAN_SPAWN, 8), 0b1100_0000);
+        assert_eq!(s.players_mask(), 0b1111);
+        // Eight listed parties leave no room for the world; nor do none.
+        let eight = Stances::from_teams(&[0, 1, 2, 3, 4, 5, 6, 7]);
+        assert!(!eight.is_world(TITAN_SPAWN));
+        assert!(eight.hostile(TITAN_SPAWN, GRUBFOLK));
+        assert_eq!(eight.players_mask(), u8::MAX);
+        assert!(Stances::default().hostile(TITAN_SPAWN, GRUBFOLK));
+        assert_eq!(Stances::default().players_mask(), u8::MAX);
     }
 
     #[test]

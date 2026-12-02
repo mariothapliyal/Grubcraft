@@ -64,7 +64,7 @@
         (
             name: "Reliquary",
             blurb: "The Concord's Tithe shrine: each death nearby pays you Tithe, which buys contracts and refills your undead.",
-            summary: "Every model that dies within 12 tiles, on any side, pays you 1 Tithe. Tithe buys contracts: Hire Militia (30), Raise the Bound (40) and, at tier 2, Indenture (100). Hurt undead within 12 tiles are refilled from it. Undead more than 30 tiles from every Reliquary and main building crumble, losing a soldier a minute. Foreclose is not built yet.",
+            summary: "Every model that dies within 12 tiles, on any side, pays you 1 Tithe. Tithe buys contracts: Hire Militia (30), Raise the Bound (40), and at tier 2 Indenture (100) and Foreclose (60: a creep camp serves you 120 s). It refills hurt undead within 12 tiles. Undead over 30 tiles from every Reliquary and main building crumble, a soldier a minute.",
             notes: [],
             tips: [
                 (icon: Flag, text: "Build one by the field you expect a battle on: every death there pays you, on either side."),

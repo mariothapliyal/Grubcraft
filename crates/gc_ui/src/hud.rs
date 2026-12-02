@@ -14,7 +14,7 @@
 //! north (smaller z) at the top of the minimap.
 
 use crate::alerts::{self, AlertData};
-use crate::conquest::{self, Block, NodeDot, StructurePanel, TipsCard, TopBar};
+use crate::conquest::{self, Block, CampDot, NodeDot, StructurePanel, TipsCard, TopBar};
 use crate::draw::{CELL_W, Color, DrawList, Rect, fit, mix, text_height, text_width, wrap};
 use crate::hero::{self, HeroPanel};
 use crate::icons::{self, Icon};
@@ -159,6 +159,8 @@ pub struct MinimapData<'a> {
     pub nodes: &'a [NodeDot],
     /// Buildings, as their footprints, drawn under the regiments.
     pub blocks: &'a [Block],
+    /// Creep camps not yet cleared, drawn over the buildings.
+    pub camps: &'a [CampDot],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -596,8 +598,8 @@ pub struct Hud {
     tip: Option<Tip>,
     /// Where the tooltip was last drawn.
     tooltip: Option<Rect>,
-    /// The regiment in the world the mouse rests on and since when (ms),
-    /// for the hover card.
+    /// The regiment (or camp, or item) in the world the mouse rests on and
+    /// since when (ms), for the hover card.
     world_hover: Option<(u64, u64)>,
 }
 
@@ -618,6 +620,16 @@ pub struct HoverCard<'a> {
     pub state: CardState,
     /// Why it wavers, as `orders::why` bits.
     pub why: u16,
+}
+
+/// A thing in the world under the mouse that is not a regiment (a creep
+/// camp, an item on the ground), for its tooltip.
+#[derive(Clone, Copy, Debug)]
+pub struct WorldTip<'a> {
+    /// The game's name for this thing; a new one restarts the delay.
+    pub id: u64,
+    pub title: &'a str,
+    pub lines: &'a [String],
 }
 
 /// Padding and row height of a tooltip's box.
@@ -652,6 +664,31 @@ fn tip_frame(draw: &mut DrawList, r: Rect) {
     draw.border(r.inset(3), 1, theme::WELD);
 }
 
+/// Where a `w` by `h` tooltip goes beside the mouse: right of it, left of
+/// it near the screen's right edge, always wholly on the screen.
+fn tip_beside_mouse(screen: (i32, i32), mouse: (i32, i32), w: i32, h: i32) -> Rect {
+    let x = if mouse.0 + 16 + w + 4 > screen.0 {
+        mouse.0 - 12 - w
+    } else {
+        mouse.0 + 16
+    };
+    let x = x.clamp(4, (screen.0 - w - 4).max(4));
+    let y = (mouse.1 + 18).clamp(4, (screen.1 - h - 4).max(4));
+    Rect::new(x, y, w, h)
+}
+
+/// A tooltip's bold title and, under it, `body` in ink, one line each, in
+/// the frame `r`. Returns the y of the last line drawn.
+fn tip_title_and_lines(draw: &mut DrawList, r: Rect, title: &str, body: &[String]) -> i32 {
+    let mut ty = r.y + TIP_PAD - 1;
+    draw.text_bold(r.x + TIP_PAD, ty, 1, theme::MADDER, title);
+    for line in body {
+        ty += TIP_ROW;
+        draw.text(r.x + TIP_PAD, ty, 1, theme::INK, line);
+    }
+    ty
+}
+
 /// "40 of 60 soldiers".
 fn soldiers_text(models: u32, max_models: u32) -> String {
     format!("{models} of {max_models} soldiers")
@@ -665,6 +702,8 @@ const TIP_HANDOVER: u32 = 103;
 const TIP_RANSOM: u32 = 104;
 const TIP_RECRUIT: u32 = 105;
 const TIP_EXECUTE: u32 = 106;
+/// A hero's item slots' tooltips use this and the slot.
+const TIP_ITEM: u32 = 120;
 /// Army shape chips' tooltips use this and their place.
 const TIP_SHAPE: u32 = 110;
 
@@ -792,6 +831,27 @@ impl Hud {
         self.top_bar(draw, &layout, input, data, events);
         if let Some(h) = &data.hero {
             hero::draw(draw, layout.bar.y, h, &mut self.over);
+            if let Some((slot, anchor)) = hero::item_under(layout.bar.y, input.mouse) {
+                self.tip = Some(match h.items[slot] {
+                    Some(item) => Tip {
+                        id: TIP_ITEM + slot as u32,
+                        anchor,
+                        name: item.name.to_string(),
+                        key: String::new(),
+                        text: item.effect_text(),
+                        note: String::new(),
+                    },
+                    None => Tip {
+                        id: TIP_ITEM + slot as u32,
+                        anchor,
+                        name: "Empty item slot".to_string(),
+                        key: String::new(),
+                        text: "Creep camps drop items. Walk the hero over one to take it."
+                            .to_string(),
+                        note: String::new(),
+                    },
+                });
+            }
         }
         powers::draw(
             draw,
@@ -915,21 +975,16 @@ impl Hud {
         let y = y.clamp(4, (screen.1 - h - 4).max(4));
         let r = Rect::new(x, y, w, h);
         tip_frame(draw, r);
-        let mut ty = r.y + PAD - 1;
-        draw.text_bold(r.x + PAD, ty, 1, theme::MADDER, &tip.name);
+        let mut ty = tip_title_and_lines(draw, r, &tip.name, &body);
         if !tip.key.is_empty() {
             let key = format!("[{}]", tip.key);
             draw.text(
                 r.right() - PAD - text_width(&key, 1),
-                ty,
+                r.y + PAD - 1,
                 1,
                 theme::WOAD,
                 &key,
             );
-        }
-        for line in &body {
-            ty += TIP_ROW;
-            draw.text(r.x + PAD, ty, 1, theme::INK, line);
         }
         if !tip.note.is_empty() {
             ty += TIP_ROW;
@@ -984,14 +1039,7 @@ impl Hud {
         .unwrap_or(1);
         let lines = 4 + i32::from(why.is_some());
         let (w, h) = tip_size(chars, lines as usize);
-        let x = if mouse.0 + 16 + w + 4 > screen.0 {
-            mouse.0 - 12 - w
-        } else {
-            mouse.0 + 16
-        };
-        let x = x.clamp(4, (screen.0 - w - 4).max(4));
-        let y = (mouse.1 + 18).clamp(4, (screen.1 - h - 4).max(4));
-        let r = Rect::new(x, y, w, h);
+        let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
         let (tx, mut ty) = (r.x + PAD, r.y + PAD - 1);
         draw.text_bold(tx, ty, 1, theme::MADDER, &title);
@@ -1011,6 +1059,36 @@ impl Hud {
             ty += ROW;
             draw.text(tx, ty, 1, muted_ink(), &why);
         }
+        Some(r)
+    }
+
+    /// The tooltip for a camp or item in the world under the mouse, once the
+    /// mouse has rested on it for [`TOOLTIP_DELAY_MS`]. Call it after
+    /// [`Hud::frame`] in place of [`Hud::hover_card`] when the mouse is on
+    /// one. Returns where it was drawn.
+    pub fn world_tip(
+        &mut self,
+        draw: &mut DrawList,
+        screen: (i32, i32),
+        mouse: (i32, i32),
+        now_ms: u64,
+        tip: &WorldTip,
+    ) -> Option<Rect> {
+        if !rested(&mut self.world_hover, tip.id, now_ms) {
+            return None;
+        }
+        const WRAP: usize = 34;
+        let body: Vec<String> = tip.lines.iter().flat_map(|l| wrap(l, WRAP)).collect();
+        let chars = body
+            .iter()
+            .map(|l| l.chars().count())
+            .chain([tip.title.chars().count()])
+            .max()
+            .unwrap_or(1);
+        let (w, h) = tip_size(chars, 1 + body.len());
+        let r = tip_beside_mouse(screen, mouse, w, h);
+        tip_frame(draw, r);
+        tip_title_and_lines(draw, r, tip.title, &body);
         Some(r)
     }
 
@@ -1472,6 +1550,7 @@ impl Hud {
         let inside = |(x, y): (i32, i32)| r.inset(1).contains(x, y);
         conquest::draw_blocks(draw, r, to_screen, m.blocks);
         conquest::draw_nodes(draw, r, to_screen, m.nodes);
+        conquest::draw_camps(draw, r, to_screen, m.camps);
         // Selected regiments are drawn last and larger, so they stay on top.
         for pass in [false, true] {
             for d in m.dots.iter().filter(|d| d.selected == pass) {
@@ -2244,6 +2323,8 @@ mod tests {
         structure: Option<StructurePanel<'a>>,
         nodes: &'a [NodeDot],
         blocks: &'a [Block],
+        camps: &'a [CampDot],
+        hero: Option<HeroPanel<'a>>,
         powers: &'a [PowerButton<'a>],
         picker: Option<PlacePicker<'a>>,
         tips: Option<TipsCard<'a>>,
@@ -2295,6 +2376,7 @@ mod tests {
                 view: &[],
                 nodes: extras.nodes,
                 blocks: extras.blocks,
+                camps: extras.camps,
             },
             cards,
             tray_title: "Selected",
@@ -2304,7 +2386,7 @@ mod tests {
                 idle_workers: None,
             },
             kit: extras.kit,
-            hero: None,
+            hero: extras.hero,
             top: extras.top,
             structure: extras.structure,
             powers: extras.powers,
@@ -2523,6 +2605,7 @@ mod tests {
                     view: &[],
                     nodes: &[],
                     blocks: &[],
+                    camps: &[],
                 },
                 cards: &[],
                 tray_title: "",
@@ -2578,6 +2661,7 @@ mod tests {
                     view: &[],
                     nodes: &[],
                     blocks: &[],
+                    camps: &[],
                 },
                 cards: &[],
                 tray_title: "",
@@ -2667,6 +2751,7 @@ mod tests {
                 view: &[],
                 nodes: &[],
                 blocks: &[],
+                camps: &[],
             },
             cards: &[],
             tray_title: "",
@@ -3190,6 +3275,7 @@ mod tests {
                         view: &[],
                         nodes: &[],
                         blocks: &[],
+                        camps: &[],
                     },
                     cards: &[],
                     tray_title: "",
@@ -3255,6 +3341,7 @@ mod tests {
                     view: &[],
                     nodes: &[],
                     blocks: &[],
+                    camps: &[],
                 },
                 cards: &[],
                 tray_title: "",
@@ -3319,6 +3406,7 @@ mod tests {
                 view: &[],
                 nodes: &[],
                 blocks: &[],
+                camps: &[],
             },
             cards: &[],
             tray_title: "",
@@ -3384,6 +3472,7 @@ mod tests {
                 view: &[],
                 nodes: &[],
                 blocks: &[],
+                camps: &[],
             },
             cards,
             tray_title: "Selected",
@@ -3744,6 +3833,120 @@ mod tests {
         assert!(drawn([105, 101, 90]), "dry Marrow, dimmed");
         assert!(drawn([30, 120, 200]), "the block");
         assert!(!plain.quads.iter().any(|q| q.color == rgb([30, 120, 200])));
+    }
+
+    #[test]
+    fn camps_on_the_minimap_wear_their_mood_and_a_boss_is_larger() {
+        use crate::conquest::CampMood;
+        let (_, plain) = run(&mut Hud::default(), HudInput::default(), &[], &[]);
+        let camp = |x, mood, boss| CampDot {
+            pos: [x, 100.0],
+            mood,
+            boss,
+        };
+        let camps = [
+            camp(40.0, CampMood::Asleep, false),
+            camp(120.0, CampMood::Awake, false),
+            camp(200.0, CampMood::Home, true),
+        ];
+        let (_, marked) = run_with(
+            &mut Hud::default(),
+            HudInput::default(),
+            &[],
+            &[],
+            Extras {
+                camps: &camps,
+                ..Extras::default()
+            },
+        );
+        assert_eq!(marked.quads.len(), plain.quads.len() + 3 * 3);
+        let width = |mood: CampMood| {
+            let q = marked
+                .quads
+                .iter()
+                .find(|q| q.color == rgb(mood.color()))
+                .expect("a marker in this mood's colour");
+            q.size[0]
+        };
+        assert!(width(CampMood::Home) > width(CampMood::Awake));
+        assert_eq!(width(CampMood::Awake), width(CampMood::Asleep));
+        let all = [CampMood::Asleep, CampMood::Awake, CampMood::Home];
+        assert!(
+            all.iter()
+                .all(|a| all.iter().filter(|b| b.color() == a.color()).count() == 1)
+        );
+    }
+
+    #[test]
+    fn a_hero_items_tooltip_names_it_and_its_effect_after_the_delay() {
+        use crate::hero::HeroItem;
+        let hero = HeroPanel {
+            name: "The Daimyo",
+            role: "Commander",
+            color: [200, 60, 50],
+            level: 1,
+            hp: 10,
+            max_hp: 10,
+            xp: 0.0,
+            abilities: Default::default(),
+            items: [
+                Some(HeroItem {
+                    name: "Bone Whetstone",
+                    melee_percent: 15,
+                    ..HeroItem::default()
+                }),
+                None,
+                None,
+            ],
+            revive_secs: None,
+        };
+        let l = HudLayout::new(SCREEN);
+        let cell = hero::item_cell(l.bar.y, 0);
+        let mouse = (cell.x + 3, cell.y + 3);
+        let at = |now_ms| HudInput {
+            mouse,
+            now_ms,
+            ..HudInput::default()
+        };
+        let mut hud = Hud::default();
+        let go = |hud: &mut Hud, now_ms| {
+            run_with(
+                hud,
+                at(now_ms),
+                &[],
+                &[],
+                Extras {
+                    hero: Some(hero),
+                    ..Extras::default()
+                },
+            )
+            .1
+        };
+        let first = go(&mut hud, 1000);
+        assert!(!drew(&first, "+15%meleedamage"), "not at once");
+        let later = go(&mut hud, 1000 + TOOLTIP_DELAY_MS + 10);
+        assert!(drew(&later, "BoneWhetstone") && drew(&later, "+15%meleedamage"));
+    }
+
+    #[test]
+    fn a_world_tip_waits_for_the_mouse_to_rest_then_shows_its_lines() {
+        let lines = ["3 creeps, loot 40 Grub / 10 Marrow".to_string()];
+        let tip = WorldTip {
+            id: 1 << 63,
+            title: "Creep camp",
+            lines: &lines,
+        };
+        let mut hud = Hud::default();
+        let mut draw = DrawList::default();
+        assert!(
+            hud.world_tip(&mut draw, SCREEN, (300, 300), 0, &tip)
+                .is_none()
+        );
+        let r = hud
+            .world_tip(&mut draw, SCREEN, (300, 300), TOOLTIP_DELAY_MS + 1, &tip)
+            .expect("shown after the delay");
+        assert!(r.x >= 0 && r.right() <= SCREEN.0 && r.bottom() <= SCREEN.1);
+        assert!(drew(&draw, "Creepcamp") && drew(&draw, "3creeps,loot40"));
     }
 
     fn queue<'a>() -> [QueueItem<'a>; 2] {

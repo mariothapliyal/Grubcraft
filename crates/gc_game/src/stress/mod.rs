@@ -30,6 +30,7 @@ mod bridge;
 mod bridge_flood;
 mod bridge_flood_armies;
 mod brigade;
+pub(crate) mod camps;
 mod charges;
 mod column_of_march;
 mod crossing;
@@ -113,6 +114,7 @@ const SCENARIOS: &[Scenario] = &[
     dropped::SCENARIO,
     high_water::SCENARIO,
     prisoners::SCENARIO,
+    camps::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

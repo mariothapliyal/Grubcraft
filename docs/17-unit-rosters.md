@@ -423,7 +423,7 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
 
 ### Tithe contracts (meter 0 to 250)
 
-*Built (2026-11-21), except Foreclose, which waits on neutral creep camps.*
+*Built (2026-11-21); Foreclose built 2026-12-02 with the creep camps (docs/47).*
 
 | Contract | Tithe | T | Cooldown | Effect |
 |---|---|---|---|---|

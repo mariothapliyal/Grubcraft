@@ -78,7 +78,7 @@ pub fn enemy_sighted(s: &Sense) -> Vec<Sighted> {
     };
     let table = st.buildings();
     st.iter()
-        .filter(|v| s.view.hostile(s.party, v.owner) && v.seen_by(s.party))
+        .filter(|v| s.view.rival(s.party, v.owner) && v.seen_by(s.party))
         .filter_map(|v| {
             let b = table.get(usize::from(v.building))?;
             Some(Sighted {
@@ -105,7 +105,7 @@ pub fn fighters_near<'a>(
     reach: f32,
 ) -> impl Iterator<Item = &'a Seen> + 'a {
     s.view.regiments.iter().filter(move |r| {
-        s.view.hostile(s.party, r.owner)
+        s.view.rival(s.party, r.owner)
             && !r.broken()
             && !s.kit.all_workers.contains(&r.unit)
             && points.iter().any(|p| p.distance(r.pos) <= reach)
@@ -159,7 +159,7 @@ pub fn heavy_foes(s: &Sense) -> bool {
 
 /// The fighting regiments of all its enemies that it knows of.
 pub fn enemy_army<'a>(s: &'a Sense) -> impl Iterator<Item = &'a Seen> + 'a {
-    known(s).filter(|r| s.view.hostile(s.party, r.owner))
+    known(s).filter(|r| s.view.rival(s.party, r.owner))
 }
 
 /// The enemies whose army it knows any of.

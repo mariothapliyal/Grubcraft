@@ -127,6 +127,7 @@ pub fn power_of(p: &gc_data::PowerRecord) -> gc_sim::PowerStats {
                 unit: p.arg,
                 tiles: p.tiles,
             },
+            cq::POWER_FORECLOSE => PowerEffect::Foreclose { tiles: p.tiles },
             _ => PowerEffect::NotBuilt,
         },
     }
@@ -256,15 +257,14 @@ pub fn units_of(data: &GameData) -> Vec<ConquestUnit> {
         .collect()
 }
 
-/// The battle stats of every Conquest unit type, by unit type: the unit
-/// table a Conquest world is made with.
-/// The Conquest unit table's battle stats, as a Conquest world is made
-/// with them.
+/// The battle stats of every Conquest unit type, by unit type, then the
+/// creep camps' Titan-spawn (see [`crate::creeps`]): the unit table a
+/// Conquest world is made with.
 #[cfg(test)]
 pub(crate) fn unit_stats(data: &GameData) -> Vec<gc_sim::UnitStats> {
-    data.conquest_units
-        .iter()
-        .map(|u| gc_match::stats_of(&u.stats))
+    (data.conquest_units.iter().map(|u| &u.stats))
+        .chain(data.creeps)
+        .map(gc_match::stats_of)
         .collect()
 }
 
@@ -358,6 +358,7 @@ pub fn plan(
             .map(|o| tile_centre(o.at)),
         powers: data.powers.iter().map(power_of).collect(),
         meters,
+        camps: crate::creeps::camps_of(data, map),
     }
 }
 
@@ -370,7 +371,7 @@ pub fn victories(v: Victory) -> Victories {
 }
 
 /// The middle of tile `at`.
-fn tile_centre((x, y): (i32, i32)) -> FxVec2 {
+pub(crate) fn tile_centre((x, y): (i32, i32)) -> FxVec2 {
     FxVec2::from_ints(x, y) + FxVec2::new(Fx::HALF, Fx::HALF)
 }
 
@@ -964,7 +965,10 @@ mod tests {
             }
             assert_eq!(c.worker, u.worker());
         }
-        assert_eq!(unit_stats(&data).len(), data.conquest_units.len());
+        assert_eq!(
+            unit_stats(&data).len(),
+            data.conquest_units.len() + data.creeps.len()
+        );
     }
 
     /// The lobby's Conquest maps are gc_map's shipped maps, in its order,
@@ -1869,7 +1873,7 @@ mod tests {
             assert_eq!(meter_of(n as u8), meter, "{name}");
         }
         assert_eq!(Meter::from_u8(cq::METER_NAMES.len() as u8), None);
-        for effect in 0..=cq::POWER_HIRE {
+        for effect in 0..=cq::POWER_FORECLOSE {
             let p = gc_data::PowerRecord {
                 effect,
                 arg: 1,

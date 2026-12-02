@@ -171,6 +171,9 @@ mod bridge_deck;
 mod bridge_kit;
 mod buildings;
 mod camera;
+mod camp_marks;
+#[cfg(test)]
+mod camp_tests;
 mod cinema;
 mod clearance;
 mod clearing;
@@ -184,6 +187,7 @@ mod conquest_golden;
 #[cfg(test)]
 mod conquest_soak;
 mod credits;
+mod creeps;
 mod data;
 mod director;
 mod effects;
@@ -1407,6 +1411,9 @@ struct Running {
     reveal_all: bool,
     /// The fog of war on the ground, when the match has it.
     fog: fog::FogView,
+    /// The creep camps as the viewer last saw them (never the live state
+    /// under fog).
+    camp_memory: camp_marks::CampMemory,
     /// The rivers' names, and what the viewer has been told of them.
     river_watch: river_watch::RiverWatch,
     /// The rivers' water drawn as high as it stands.
@@ -1524,7 +1531,9 @@ impl UnitTable {
             factions: units.iter().map(|u| u.faction()).collect(),
             points: units.iter().map(|u| u32::from(u.points)).collect(),
             models: models.map_or_else(Vec::new, |m| {
-                units.iter().map(|u| m.by_name(u.name())).collect()
+                (units.iter())
+                    .map(|u| m.by_name(creeps::model_name(u.name())))
+                    .collect()
             }),
             roles: Vec::new(),
             breakers: Vec::new(),
@@ -1861,6 +1870,11 @@ fn sandbox_parties() -> Vec<Party> {
 
 /// A side's colour (a side past the party list borrows a team colour).
 fn color_of(parties: &[Party], owner: PlayerId) -> [u8; 3] {
+    // The creeps and the Grubfolk are nobody's side: their own colours,
+    // whatever the party list holds past the players.
+    if let Some(neutral) = camp_marks::neutral_color(owner) {
+        return neutral;
+    }
     parties
         .get(owner as usize)
         .map_or(TEAM_COLORS[owner as usize % TEAM_COLORS.len()], |p| p.color)
@@ -2145,35 +2159,39 @@ impl App {
             }
         };
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
+        // The roster's units, then the creep camps' Titan-spawn (see
+        // `creeps`), which no army buys.
         let mut other_units = UnitTable::of(
-            game_data.conquest_units.iter().map(|u| &u.stats),
+            (game_data.conquest_units.iter().map(|u| &u.stats)).chain(game_data.creeps),
             models.as_ref(),
         );
-        other_units.roles = game_data
-            .conquest_units
-            .iter()
+        let creep_count = game_data.creeps.len();
+        other_units.roles = (game_data.conquest_units.iter())
             .map(|u| army_shape::role_of(u.class()))
+            .chain(std::iter::repeat_n(
+                army_shape::role_of(gc_data::conquest::Class::Monster),
+                creep_count,
+            ))
             .collect();
-        other_units.undead = game_data
-            .conquest_units
-            .iter()
+        other_units.undead = (game_data.conquest_units.iter())
             .map(|u| u.flags & gc_data::conquest::UNIT_UNDEAD != 0)
+            .chain(std::iter::repeat_n(false, creep_count))
             .collect();
-        other_units.breakers = game_data
-            .conquest_units
-            .iter()
+        other_units.breakers = (game_data.conquest_units.iter())
             .map(|u| conquest::unit_of(u).breaker)
+            .chain(std::iter::repeat_n(
+                gc_sim::structures::Breaker::Regiment,
+                creep_count,
+            ))
             .collect();
         // A Field Battle army buys roster troops at points from their cost.
-        other_units.points = game_data
-            .conquest_units
-            .iter()
+        other_units.points = (game_data.conquest_units.iter())
             .map(roster::field_points)
+            .chain(std::iter::repeat_n(0, creep_count))
             .collect();
-        other_units.heroes = game_data
-            .conquest_units
-            .iter()
+        other_units.heroes = (game_data.conquest_units.iter())
             .map(roster::hero_type)
+            .chain(std::iter::repeat_n(gc_ai::army::HeroType::No, creep_count))
             .collect();
         let art = models.map(|models| Art {
             clips: models::Clips::new(&models),
@@ -2490,6 +2508,7 @@ impl App {
             blurb_book: guide_data::blurb_book(),
             reveal_all: false,
             fog: Default::default(),
+            camp_memory: Default::default(),
             river_watch: Default::default(),
             river_picture: Default::default(),
             land: Default::default(),
@@ -5532,6 +5551,9 @@ impl Running {
                 fx_to_f32(zone.radius),
             );
         }
+        if !viewing {
+            self.push_camp_marks();
+        }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
         let zoom = self.banner_zoom();
@@ -6223,6 +6245,7 @@ impl Running {
             self.heightmap.tiles,
             !self.reveal_all,
         );
+        self.refresh_camp_memory();
         self.river_picture.update(
             self.last_frame,
             &mut self.renderer,
@@ -7900,6 +7923,7 @@ impl Running {
         // Seeing through the woods stays in the sandbox.
         self.reveal_all &= kind.is_sandbox();
         self.fog.reset();
+        self.camp_memory.reset();
         self.river_watch.reset();
         self.river_picture.reset();
         self.cinema.reset();
@@ -8435,20 +8459,38 @@ impl Running {
         }
     }
 
+    /// Update what the viewer remembers of the camps: a camp whose post is in
+    /// sight shows its live state, the rest what was last seen.
+    fn refresh_camp_memory(&mut self) {
+        let (fog, reveal) = (&self.fog, self.reveal_all);
+        self.camp_memory.update(self.world.camps(), |c| {
+            let at = from_fx_vec(c.at);
+            reveal || fog.sees_tile((at.x as i32, at.y as i32))
+        });
+    }
+
+    /// A ring at each camp's post that is not cleared, in its mood's colour,
+    /// and a glowing marker where each item lies (those in sight).
+    fn push_camp_marks(&mut self) {
+        for c in self.camp_memory.views() {
+            if let Some(mood) = camp_marks::mood_of(c.mood) {
+                camp_marks::push_camp_ring(&mut self.instances, from_fx_vec(c.at), mood, c.boss);
+            }
+        }
+        let time = self.puppets.time();
+        for d in self.world.items_on_ground() {
+            let at = from_fx_vec(d.at);
+            if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
+                camp_marks::push_item_marker(&mut self.instances, at, time);
+            }
+        }
+    }
+
     /// Where you may deploy: a dashed amber ring on the ground.
     fn push_zone_ring(instances: &mut Vec<BoxInstance>, centre: Vec2, radius: f32) {
         let dashes = ((std::f32::consts::TAU * radius / ZONE_DASH_SPACING) as usize).max(8);
-        for k in 0..dashes {
-            let along = Vec2::from_angle(std::f32::consts::TAU * k as f32 / dashes as f32);
-            instances.push(BoxInstance {
-                pos: (centre + along * radius).to_array(),
-                // Each dash lies along the ring.
-                facing: along.to_array(),
-                size: [ZONE_DASH, PLATE_HEIGHT, 0.25],
-                color: [235, 150, 40, 255],
-                lift: 0.01,
-            });
-        }
+        let size = [ZONE_DASH, PLATE_HEIGHT, 0.25];
+        camp_marks::push_dashed_ring(instances, centre, radius, dashes, size, [235, 150, 40]);
     }
 
     /// A ragged amber outline on the ground round a regiment out of order
@@ -9084,6 +9126,11 @@ impl Running {
         if !old_news {
             news.extend(sky);
         }
+        // A camp cleared, and an item the viewer's hero took.
+        let camp_lines = self.camp_news();
+        if !old_news {
+            news.extend(camp_lines.iter().map(String::as_str));
+        }
         // Said together, so none hides another from the same tick.
         if !news.is_empty() {
             self.say(news.join(". "));
@@ -9092,6 +9139,47 @@ impl Running {
             self.puppets.struck(b);
         }
         self.person_blows();
+    }
+
+    /// The news of the last tick's creep camps cleared (the loot, when it
+    /// was the viewer's side, and an alert badge where; who did it, when the
+    /// camp is in sight) and of items the viewer's heroes took.
+    fn camp_news(&mut self) -> Vec<String> {
+        let side = self.sandbox.side;
+        let tick = self.world.tick_count();
+        let mut lines = Vec::new();
+        for &e in self.world.events() {
+            match e {
+                gc_sim::events::Event::CampCleared { camp, by, at } => {
+                    let at = from_fx_vec(at);
+                    let loot = self.world.camps().nth(usize::from(camp));
+                    let (grub, marrow) = loot.map_or((0, 0), |v| (v.grub, v.marrow));
+                    if by == Some(side) {
+                        self.hud.note(gc_ui::alerts::AlertKind::Camp, at, tick);
+                        lines.push(camp_marks::cleared_line(true, "", grub, marrow));
+                    } else if let Some(by) = by
+                        && (self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)))
+                    {
+                        let who = party_name(&self.parties, by);
+                        lines.push(camp_marks::cleared_line(false, &who, grub, marrow));
+                    }
+                }
+                gc_sim::events::Event::ItemTaken {
+                    hero, owner, item, ..
+                } if owner == side => {
+                    let name = (self.world.regiments.get(hero))
+                        .and_then(|r| self.units.names.get(usize::from(r.unit)));
+                    if let (Some(card), Some(name)) = (camp_marks::item_card(item), name) {
+                        lines.push(camp_marks::took_line(
+                            name.trim_start_matches("The "),
+                            card.name,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        lines
     }
 
     /// A storm, fog or snow coming in or clearing, and woods catching fire

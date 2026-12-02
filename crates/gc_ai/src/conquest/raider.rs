@@ -253,11 +253,7 @@ impl Raider {
     /// The tick its way to `target` is given up on, if it heads there now.
     fn trip_ends(&self, s: &Sense, target: Spot) -> u32 {
         let mid = self.middle(s).unwrap_or(target.at);
-        let pace = self
-            .members(s)
-            .map(|r| s.view.pace(r))
-            .fold(f32::MAX, f32::min)
-            .clamp(0.5, 50.0);
+        let pace = s.slowest(self.members(s));
         s.now + ((mid.distance(target.at) / pace) * 2.0 + 30.0) as u32 * TICKS_PER_SECOND
     }
 
@@ -410,7 +406,7 @@ impl Raider {
             .regiments
             .iter()
             .filter(|r| {
-                s.view.hostile(s.party, r.owner)
+                s.view.rival(s.party, r.owner)
                     && !r.broken()
                     && s.kit.all_workers.contains(&r.unit)
                     && r.pos.distance(from) <= CHASE
@@ -452,7 +448,7 @@ impl Raider {
         // Workers in sight, and those it has seen and lost sight of, unless
         // the party has been by where they were and they are not there.
         let seen = s.view.regiments.iter().filter(|r| {
-            s.view.hostile(s.party, r.owner) && !r.broken() && s.kit.all_workers.contains(&r.unit)
+            s.view.rival(s.party, r.owner) && !r.broken() && s.kit.all_workers.contains(&r.unit)
         });
         let lost = s.view.last_seen_within(MEMORY).filter(|r| {
             s.kit.all_workers.contains(&r.unit) && mine.iter().all(|m| m.distance(r.pos) > LOOKED)

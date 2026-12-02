@@ -85,9 +85,12 @@ pub fn kit(data: &GameData, table: &Table, map: &Map, faction: Faction) -> Kit {
             .iter()
             .map(|rec| (rec.faction(), conquest::unit_of(rec).supply))
             .collect(),
+        // Creeps a Foreclose hands it fight in its army too; their types
+        // come after the roster's.
         turncoats: (data.conquest_units.iter().enumerate())
             .filter(|(_, rec)| rec.faction() != faction && fighter(rec))
             .map(|(u, _)| u as u16)
+            .chain((0..data.creeps.len()).map(|k| (data.conquest_units.len() + k) as u16))
             .collect(),
         starts: map
             .starts()
@@ -220,6 +223,9 @@ pub(crate) mod tests {
         /// to go while they were near.
         pub raids: u32,
         pub raid_kills: u32,
+        /// Creep camps its creepers set out for, and cleared.
+        pub creep_trips: u32,
+        pub camps_cleared: u32,
         /// The most works it had standing at once over the match, by kind.
         pub works: Works,
         /// Its economy and army over the match (see [`Ledger`]).
@@ -529,6 +535,8 @@ pub(crate) mod tests {
                 .and_then(|r| r.marshal.scout.first_enemy_start_looked_at()),
             raids: mind.realm().map_or(0, |r| r.marshal.raider.raids()),
             raid_kills: mind.realm().map_or(0, |r| r.marshal.raider.kills()),
+            creep_trips: mind.realm().map_or(0, |r| r.marshal.creeper.trips()),
+            camps_cleared: mind.realm().map_or(0, |r| r.marshal.creeper.cleared()),
             works: Works::of(world, p),
             ledger: Ledger::default(),
             kills_by_unit: Vec::new(),
@@ -621,7 +629,8 @@ pub(crate) mod tests {
             let b = world.bank(p as PlayerId).unwrap_or_default();
             l.last = (b.grub, b.marrow);
         }
-        // A fighter's worth, by unit id (0 for workers and caravans).
+        // A fighter's worth, by unit id (0 for workers and caravans, and
+        // for creeps, which a player only borrows with Foreclose).
         let worth: Vec<u32> = data
             .conquest_units
             .iter()
@@ -634,11 +643,13 @@ pub(crate) mod tests {
                 }
             })
             .collect();
+        // Past the table (creeps) is worth nothing.
+        let worth_of = |unit: gc_sim::UnitId| worth.get(usize::from(unit)).copied().unwrap_or(0);
         let per_model: Vec<u32> = units.iter().map(|u| u32::from(u.models.max(1))).collect();
         // What `models` soldiers of `unit` are worth, pro rata.
         let value = |unit: gc_sim::UnitId, models: u16| {
             let u = usize::from(unit);
-            worth[u] * u32::from(models) / per_model[u]
+            worth_of(unit) * u32::from(models) / per_model[u]
         };
         // A fighter regiment as sampled: owner, unit, soldiers, where, in melee.
         type Alive = (PlayerId, gc_sim::UnitId, u16, gc_fixed::FxVec2, bool);
@@ -788,7 +799,7 @@ pub(crate) mod tests {
                     .iter()
                     // Players' fighters only, not neutrals.
                     .filter(|r| usize::from(r.owner) < ledgers.len())
-                    .filter(|r| worth[usize::from(r.unit)] > 0)
+                    .filter(|r| worth_of(r.unit) > 0)
                     .map(|r| (r.handle, (r.owner, r.unit, r.models, r.position, r.engaged)))
                     .collect();
                 for (h, &(owner, unit, m, at, _)) in &alive {
@@ -828,7 +839,7 @@ pub(crate) mod tests {
                     l.income[i] = (l.grub, l.marrow);
                     l.reached[i] = true;
                     for r in world.regiments.iter().filter(|r| r.owner == p as PlayerId) {
-                        if worth[usize::from(r.unit)] > 0 {
+                        if worth_of(r.unit) > 0 {
                             l.army[i] += value(r.unit, r.models);
                             l.soldiers[i] += u32::from(r.models);
                         }
@@ -886,7 +897,10 @@ pub(crate) mod tests {
                     s.kills_other = kills_other[p];
                     s.army_by_unit = vec![0; worth.len()];
                     for r in world.regiments.iter().filter(|r| r.owner == p as PlayerId) {
-                        s.army_by_unit[usize::from(r.unit)] += value(r.unit, r.models);
+                        // Borrowed creeps (Foreclose) are past the table.
+                        if let Some(a) = s.army_by_unit.get_mut(usize::from(r.unit)) {
+                            *a += value(r.unit, r.models);
+                        }
                     }
                     s
                 })
@@ -1549,6 +1563,33 @@ pub(crate) mod tests {
             assert_eq!(side.raids, 0);
             assert!(side.lens.iter().all(|l| !l.starts_with("  raid    ")));
         }
+    }
+
+    /// Veterans clear creep camps (docs/47-the-reach-lives.md, stage 1): in
+    /// a 1v1 on a grown map, some side's creepers clear a camp within 16
+    /// minutes; a Recruit sends none.
+    #[test]
+    #[ignore = "slow in debug builds: CI runs it with --release"]
+    fn ai_veterans_clear_creep_camps() {
+        let map = (gc_ui::lobby::DEFAULT_CONQUEST_MAP, 384);
+        let factions = [Faction::EmberClans, Faction::Brood];
+        let mut cleared = 0;
+        for seed in [11, 12, 13] {
+            let played = play_with(map, &factions, &[Difficulty::Veteran], seed, 16, None, &[]);
+            for (p, side) in played.sides.iter().enumerate() {
+                println!(
+                    "seed {seed} side {p}: {} creeping trips, {} camps cleared",
+                    side.creep_trips, side.camps_cleared
+                );
+                cleared += side.camps_cleared;
+            }
+            if cleared > 0 {
+                break;
+            }
+        }
+        assert!(cleared > 0, "no Veteran cleared a creep camp");
+        let played = play_with(map, &factions, &[Difficulty::Recruit], 11, 8, None, &[]);
+        assert!(played.sides.iter().all(|s| s.creep_trips == 0));
     }
 
     /// Generals bridge (docs/26-fortifications.md): where a deep river, with

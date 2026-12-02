@@ -35,6 +35,7 @@ use gc_fixed::{Fx, FxVec2};
 use crate::abilities::{HeroKit, MAX_ZONES, Pending, Zone};
 use crate::combat::Combat;
 use crate::conquest::ConquestUnit;
+use crate::items::{self, Carried, ItemId, SLOTS};
 use crate::regiments::{Regiments, hash_handle};
 use crate::stances::Stances;
 use crate::structures::Refusal;
@@ -103,6 +104,8 @@ pub struct Hero {
     pub ready_at: [u32; 2],
     /// A cast waiting for it to walk into reach.
     pub pending: Option<Pending>,
+    /// The items it carries (see [`crate::items`]), kept through a fall.
+    pub items: [Option<ItemId>; SLOTS],
 }
 
 impl Hero {
@@ -151,22 +154,29 @@ pub fn revive_price(u: &ConquestUnit, level: u8) -> (u32, u32, u32) {
     (of(u.cost_grub), of(u.cost_marrow), of(u.train_ticks).max(1))
 }
 
-/// What a hero's level adds to regiment slot `i`, set afresh: its hit
-/// points per model past the unit's, and its damage in percent past the
-/// unit's.
-fn set_level(regs: &mut Regiments, i: usize, stats: &UnitStats, g: HeroGrowth, level: u8) {
+/// What a hero's level and items add to regiment slot `i`, set afresh:
+/// its hit points per model past the unit's, and its damage in percent
+/// past the unit's.
+fn set_level(
+    regs: &mut Regiments,
+    i: usize,
+    stats: &UnitStats,
+    g: HeroGrowth,
+    level: u8,
+    c: Carried,
+) {
     let past = u32::from(level.max(1) - 1);
+    let cap = |n: u32| n.min(u32::from(u16::MAX)) as u16;
     regs.hero_level[i] = level;
-    regs.hp_bonus[i] = (u32::from(g.hp) * past).min(u32::from(u16::MAX)) as u16;
-    let percent = |growth: u16, base: u16| -> u16 {
-        if base == 0 {
-            0
-        } else {
-            (u32::from(growth) * past * 100 / u32::from(base)).min(u32::from(u16::MAX)) as u16
-        }
+    regs.hp_bonus[i] = cap(u32::from(g.hp) * past + u32::from(c.hp));
+    let percent = |growth: u16, base: u16, item: u16| -> u16 {
+        let grown = (u32::from(growth) * past * 100)
+            .checked_div(u32::from(base))
+            .unwrap_or(0);
+        cap(grown + u32::from(item))
     };
-    regs.melee_bonus[i] = percent(g.melee, stats.melee_damage);
-    regs.missile_bonus[i] = percent(g.missile, stats.missile_damage);
+    regs.melee_bonus[i] = percent(g.melee, stats.melee_damage, c.melee_percent);
+    regs.missile_bonus[i] = percent(g.missile, stats.missile_damage, c.missile_percent);
 }
 
 /// Every player's heroes, in the order they were hired.
@@ -316,6 +326,7 @@ impl Heroes {
                     kit,
                     ready_at: [0; 2],
                     pending: None,
+                    items: [None; SLOTS],
                 });
                 self.list.len() - 1
             }
@@ -324,7 +335,7 @@ impl Heroes {
         h.regiment = Some(r);
         h.pending = None;
         h.at = at;
-        set_level(regs, i, stats, growth, h.level);
+        set_level(regs, i, stats, growth, h.level, items::carried(&h.items));
         let full = full_hp(regs, stats, i);
         for k in 0..regs.models[i] {
             *regs.hp_mut(i, k as u8) = full;
@@ -426,12 +437,69 @@ impl Heroes {
         regs.led = led;
     }
 
+    /// Items on `ground` go to the nearest standing hero within
+    /// [`items::PICKUP_TILES`] with a free slot, which is stronger at once
+    /// (an item's hit points come whole).
+    pub(crate) fn pick_up(
+        &mut self,
+        ground: &mut items::Ground,
+        regs: &mut Regiments,
+        stats: &[UnitStats],
+        units: &[ConquestUnit],
+        events: &mut crate::events::Events,
+    ) {
+        let reach = u64::from(Fx::from_int(items::PICKUP_TILES).raw().unsigned_abs()).pow(2);
+        let mut d = 0;
+        while d < ground.list.len() {
+            let at = ground.list[d].at;
+            let taker = (self.list.iter().enumerate())
+                .filter(|(_, h)| h.items.contains(&None))
+                .filter_map(|(k, h)| {
+                    let i = regs.resolve(h.regiment?)?;
+                    let gap = (regs.position[i] - at).length_sq_raw();
+                    (gap <= reach).then_some((gap, k, i))
+                })
+                .min_by_key(|&(gap, k, _)| (gap, k));
+            let Some((_, k, i)) = taker else {
+                d += 1;
+                continue;
+            };
+            let item = ground.list.remove(d).item;
+            let h = &mut self.list[k];
+            if let Some(slot) = h.items.iter_mut().find(|s| s.is_none()) {
+                *slot = Some(item);
+            }
+            let more = items::ITEMS.get(usize::from(item)).map_or(0, |t| t.hp);
+            restat(regs, stats, units, h, more);
+            events.item_taken(regs.handle(i), h.owner, item, at);
+        }
+    }
+
+    /// Once a second: each standing hero's items mend its wounds.
+    pub(crate) fn mend(&self, regs: &mut Regiments, stats: &[UnitStats]) {
+        for h in &self.list {
+            let mend = items::carried(&h.items).mend;
+            let (Some(i), Some(s)) = (
+                h.regiment.and_then(|r| regs.resolve(r)),
+                stats.get(usize::from(h.unit)),
+            ) else {
+                continue;
+            };
+            if mend > 0 {
+                regs.mend(i, mend, full_hp(regs, s, i));
+            }
+        }
+    }
+
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
         h.u32(self.list.len() as u32);
         for hero in &self.list {
             h.u8(hero.owner);
             h.u16(hero.unit);
             hash_handle(h, hero.regiment);
+            for slot in hero.items {
+                h.u8(slot.map_or(0, |k| k + 1));
+            }
             h.u8(hero.level);
             h.u32(hero.xp);
             h.i32(hero.at.x.raw());
@@ -471,15 +539,27 @@ fn level_up(
     h: &Hero,
     gained: u8,
 ) {
-    let grow = grow_by(units, h.unit);
+    let more = grow_by(units, h.unit).hp.saturating_mul(u16::from(gained));
+    restat(regs, stats, units, h, more);
+}
+
+/// Hero `h`'s regiment takes the stats of its level and items, and each
+/// of its soldiers gains `more` hit points (a level's, or an item's).
+fn restat(regs: &mut Regiments, stats: &[UnitStats], units: &[ConquestUnit], h: &Hero, more: u16) {
     let (Some(i), Some(s)) = (
         h.regiment.and_then(|r| regs.resolve(r)),
         stats.get(usize::from(h.unit)),
     ) else {
         return;
     };
-    set_level(regs, i, s, grow, h.level);
-    let more = grow.hp.saturating_mul(u16::from(gained));
+    set_level(
+        regs,
+        i,
+        s,
+        grow_by(units, h.unit),
+        h.level,
+        items::carried(&h.items),
+    );
     for m in 0..regs.models[i] {
         let hp = regs.hp_mut(i, m as u8);
         *hp = hp.saturating_add(more);

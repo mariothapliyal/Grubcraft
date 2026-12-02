@@ -222,6 +222,7 @@ fn every_stats_block_bakes() {
     let dir = std::env::temp_dir().join(format!("gc_rosters_test_{}", std::process::id()));
     std::fs::create_dir_all(dir.join("rosters")).unwrap();
     std::fs::write(dir.join("units.ron"), text).unwrap();
+    std::fs::copy(data_dir().join("creeps.ron"), dir.join("creeps.ron")).unwrap();
     for &(file, _) in ROSTERS {
         std::fs::copy(
             data_dir().join("rosters").join(file),

@@ -205,6 +205,22 @@ pub enum Event {
         soldiers: u32,
         at: FxVec2,
     },
+    /// Creep camp number `camp` (in [`crate::World::camps`]), its post at
+    /// `at`, was cleared: by `by`, who was paid its loot, or by nobody
+    /// when its creeps fell serving a master (see [`crate::camps`]).
+    CampCleared {
+        camp: u16,
+        by: Option<PlayerId>,
+        at: FxVec2,
+    },
+    /// `owner`'s hero `hero` picked up `item` lying at `at` (see
+    /// [`crate::items`]).
+    ItemTaken {
+        hero: RegimentHandle,
+        owner: PlayerId,
+        item: crate::items::ItemId,
+        at: FxVec2,
+    },
 }
 
 /// The bit player `p` has in an owners mask (`DebrisStruck`,
@@ -238,7 +254,9 @@ impl Events {
             list: Vec::with_capacity(
                 2 * crate::combat::MAX_VOLLEYS
                     + 4 * capacity
-                    + crate::MAX_PARTIES * crate::heroes::MAX_HEROES,
+                    + crate::MAX_PARTIES * crate::heroes::MAX_HEROES
+                    // Each camp cleared, and its prize taken.
+                    + 2 * crate::camps::MAX_CAMPS,
             ),
             before: alloc::vec![
                 Before {
@@ -302,6 +320,27 @@ impl Events {
     /// Tell of the tile `(x, y)` cleared of `was` (burnt, if `burnt`).
     pub(crate) fn cleared(&mut self, x: i32, y: i32, was: Growth, burnt: bool) {
         self.list.push(Event::Cleared { x, y, was, burnt });
+    }
+
+    /// Tell of a creep camp cleared (see [`Event::CampCleared`]).
+    pub(crate) fn camp_cleared(&mut self, camp: u16, by: Option<PlayerId>, at: FxVec2) {
+        self.list.push(Event::CampCleared { camp, by, at });
+    }
+
+    /// Tell of an item picked up (see [`Event::ItemTaken`]).
+    pub(crate) fn item_taken(
+        &mut self,
+        hero: RegimentHandle,
+        owner: PlayerId,
+        item: crate::items::ItemId,
+        at: FxVec2,
+    ) {
+        self.list.push(Event::ItemTaken {
+            hero,
+            owner,
+            item,
+            at,
+        });
     }
 
     /// Tell of the tile `(x, y)` catching fire.

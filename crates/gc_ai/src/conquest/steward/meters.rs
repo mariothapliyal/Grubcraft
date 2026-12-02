@@ -36,6 +36,11 @@ const HOME: f32 = 30.0;
 const FIGHT_NEAR: f32 = 15.0;
 /// The fewest corpses it raises the Bound from, and indentures.
 const RAISE_FROM: u32 = 8;
+/// A sleeping camp an enemy army is this near, or its own army this near,
+/// tiles, is foreclosed (its creeps walk to its own army inside the
+/// power's two minutes).
+const FORECLOSE_NEAR: f32 = 30.0;
+const FORECLOSE_OURS: f32 = 50.0;
 const INDENTURE_FROM: u32 = 12;
 /// How near its buildings an enemy army makes it hire militia, in tiles.
 const AT_HOME: f32 = 25.0;
@@ -233,7 +238,19 @@ impl Steward {
         let raise_bound = find(|e, d| matches!(e, PowerEffect::Raise { .. }) && d > 0);
         let indenture = find(|e, d| matches!(e, PowerEffect::Raise { .. }) && d == 0);
         let hire = find(|e, _| matches!(e, PowerEffect::Hire { .. }));
-        if raise_bound.is_none() && indenture.is_none() && hire.is_none() {
+        let foreclose = find(|e, _| matches!(e, PowerEffect::Foreclose { .. }));
+        // The Foreclose power, ready or short only of Tithe.
+        let foreclose_saved = (0..powers.len()).any(|p| {
+            matches!(powers[p].effect, PowerEffect::Foreclose { .. })
+                && s.world.can_use_power(s.party, p as u8)
+                    == Err(gc_sim::structures::Refusal::Price)
+        });
+        if raise_bound.is_none()
+            && indenture.is_none()
+            && hire.is_none()
+            && foreclose.is_none()
+            && !foreclose_saved
+        {
             return;
         }
         let cast = |clicks: &mut Clicks, power: usize, at: Vec2| {
@@ -263,6 +280,26 @@ impl Steward {
                 .map(|(at, _)| at)
         };
         let foes: Vec<Vec2> = spymaster::enemy_army(s).map(|r| r.pos).collect();
+        // A sleeping camp by an enemy army, or by its own army (whose
+        // battle takes the creeps in), is worth Foreclosing; while one is
+        // and only the price stands in the way, the Tithe is saved for it.
+        let ours: Vec<Vec2> = look.army.iter().map(|r| r.pos).collect();
+        let foreclosable = (s.view.camps().iter().copied())
+            .filter(gc_sim::camps::CampView::takeable)
+            .map(|c| v2(c.at))
+            .find(|&at| {
+                foes.iter().any(|f| f.distance(at) <= FORECLOSE_NEAR)
+                    || ours.iter().any(|f| f.distance(at) <= FORECLOSE_OURS)
+            });
+        if let Some(at) = foreclosable {
+            if let Some(p) = foreclose {
+                if cast(clicks, p, at) {
+                    return;
+                }
+            } else if foreclose_saved {
+                return;
+            }
+        }
         if let Some(p) = raise_bound {
             let fighting: Vec<Vec2> = (look.army.iter())
                 .filter(|r| r.engaged)

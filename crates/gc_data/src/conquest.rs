@@ -433,7 +433,7 @@ impl ConquestUnitRecord {
 pub fn power_lasts(effect: u8) -> bool {
     matches!(
         effect,
-        POWER_HASTE | POWER_MARCH | POWER_STEADFAST | POWER_SUMMON | POWER_HIRE
+        POWER_HASTE | POWER_MARCH | POWER_STEADFAST | POWER_SUMMON | POWER_HIRE | POWER_FORECLOSE
     )
 }
 
@@ -472,6 +472,9 @@ pub const POWER_RAISE: u8 = 7;
 /// A regiment of unit type `arg` is hired from the map's hamlet within
 /// [`PowerRecord::tiles`] of the chosen point, for the duration (schema 4).
 pub const POWER_HIRE: u8 = 8;
+/// The creep camp within [`PowerRecord::tiles`] of the chosen point serves
+/// the caster for the duration, then goes home (`arg` 0).
+pub const POWER_FORECLOSE: u8 = 9;
 /// The most percent faster a haste or a march makes anything.
 pub const MAX_POWER_PERCENT: u16 = 100;
 /// The widest a steadfast power reaches, in tiles.
@@ -547,12 +550,14 @@ pub fn validate_power(
     if p.tier == 0 || p.tier > MAX_TIER {
         return Err("tier is 1 to 3");
     }
-    if p.meter > METER_TITHE || p.effect > POWER_HIRE {
+    if p.meter > METER_TITHE || p.effect > POWER_FORECLOSE {
         return Err("unknown meter or effect");
     }
-    let reaches = matches!(p.effect, POWER_RAISE | POWER_HIRE);
+    let reaches = matches!(p.effect, POWER_RAISE | POWER_HIRE | POWER_FORECLOSE);
     if reaches != (1..=MAX_POWER_TILES).contains(&u16::from(p.tiles)) {
-        return Err("a raising or a hiring reaches 1 to 64 tiles, and nothing else has a reach");
+        return Err(
+            "a raising, a hiring or a foreclosure reaches 1 to 64 tiles, and nothing else has a reach",
+        );
     }
     if p.built() && p.meter == METER_NOT_BUILT {
         return Err("a built power is paid from a built meter");
@@ -567,7 +572,7 @@ pub fn validate_power(
         );
     }
     let arg_ok = match p.effect {
-        POWER_NOT_BUILT => p.arg == 0,
+        POWER_NOT_BUILT | POWER_FORECLOSE => p.arg == 0,
         POWER_HASTE | POWER_MARCH => (1..=MAX_POWER_PERCENT).contains(&p.arg),
         POWER_SHIFT => usize::from(p.arg) < buildings,
         POWER_GRANT => p.arg > 0,

@@ -3764,7 +3764,8 @@ impl Combat {
     }
 
     /// The enemy a ranged regiment shoots: the one it was told to attack if
-    /// in range, else the nearest in range. Only enemies its side can see;
+    /// in range, else the nearest in range (a creep only once it fights).
+    /// Only enemies its side can see;
     /// and while hidden from an enemy, it holds its fire at that enemy
     /// unless ordered to shoot it (docs/20-ambushes.md).
     fn pick_target(
@@ -3797,6 +3798,12 @@ impl Combat {
                 // for cover (being out of their sight in fog of war is not
                 // hiding).
                 || vision.holds_fire(regs.owner[j], i, owner)
+                // The world's parties (creeps) are left be until they fight
+                // or are ordered on: an army passing a sleeping camp
+                // doesn't shoot it awake.
+                || (stances.is_world(regs.owner[j])
+                    && regs.engaged[j].is_none()
+                    && regs.attack_target[j].is_none())
             {
                 return;
             }

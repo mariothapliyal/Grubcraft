@@ -323,6 +323,7 @@ fn every_other_faction_meter_ability_is_not_built_yet() {
                     "Raise the Bound",
                     "Indenture",
                     "Hire Militia",
+                    "Foreclose",
                 ]
                 .contains(&p.name())
             {

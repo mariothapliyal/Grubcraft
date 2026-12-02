@@ -24,6 +24,9 @@ pub mod blueprints;
 pub mod bodies;
 pub mod bridges;
 pub mod brigades;
+#[cfg(test)]
+mod camp_sim_tests;
+pub mod camps;
 pub mod champions;
 pub mod chords;
 pub mod clearing;
@@ -50,6 +53,7 @@ mod hash;
 mod hero_tests;
 pub mod heroes;
 pub mod honor;
+pub mod items;
 pub mod larvae;
 pub mod manning;
 pub mod morale;
@@ -154,7 +158,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 111;
+pub const SIM_VERSION: u32 = 112;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -172,6 +176,16 @@ pub type PlayerId = u8;
 /// widening them is engine hook 8 (docs/18-ai.md). Regiments for a party
 /// past this are refused.
 pub const MAX_PARTIES: usize = 8;
+
+/// The world's own parties (docs/47, choice 1): a match holds at most six
+/// players, so the last two party slots belong to the Reach itself.
+/// Creep camps' Titan-spawn fight every player, and never the Grubfolk.
+pub const TITAN_SPAWN: PlayerId = 6;
+/// The Grubfolk: hamlets' garrisons and mercenary companies between
+/// contracts.
+pub const GRUBFOLK: PlayerId = 7;
+/// The most players a match with world parties may have.
+pub const MAX_PLAYERS: usize = TITAN_SPAWN as usize;
 
 /// Fixed capacities reserved when a match starts.
 #[derive(Clone, Copy, Debug)]
@@ -1291,6 +1305,10 @@ pub struct World {
     heroes: heroes::Heroes,
     /// The heroes a player has taken command of (see [`steering`]).
     steering: steering::Steering,
+    /// The creep camps (see [`camps`]; Conquest only).
+    camps: camps::Camps,
+    /// Scratch for the camps' looks, kept so a tick never allocates.
+    camp_moves: Vec<camps::Move>,
     pub regiments: Regiments,
 }
 
@@ -1345,6 +1363,8 @@ impl World {
             roster: Vec::new(),
             heroes: heroes::Heroes::new(),
             steering: steering::Steering::new(),
+            camps: camps::Camps::default(),
+            camp_moves: Vec::new(),
             regiments: Regiments::with_capacity(setup.capacities.regiments),
         }
         .with_air()
@@ -1419,6 +1439,31 @@ impl World {
         }));
         // Conquest's commanders will be its heroes.
         self.generals = None;
+        // The creep camps sleep at their posts, in a match with room for
+        // the world's own parties.
+        if !setup.camps.is_empty() && self.stances.is_world(TITAN_SPAWN) {
+            let (regs, units, nav) = (&mut self.regiments, &self.units, &self.nav);
+            self.camps = camps::Camps::lay_out(setup.camps, |unit, at, facing| {
+                let stats = units.get(usize::from(unit))?;
+                let spots = core::iter::once(at).chain(powers::rings_round(at, 0));
+                let spot = powers::spot_among(regs, nav, stats, TITAN_SPAWN, spots)?;
+                Some((regs.spawn(TITAN_SPAWN, unit, spot, facing, stats)?, spot))
+            });
+            self.camp_moves = Vec::with_capacity(self.camps.list.len() * camps::MAX_CAMP_REGIMENTS);
+            // Nothing is built near a camp laid out (see `camps`).
+            let c = self.conquest.as_mut().unwrap();
+            c.guarded.extend(self.camps.list.iter().map(|c| c.setup.at));
+            for c in &self.camps.list {
+                for h in c.members.iter().flatten() {
+                    self.vision.start(
+                        &self.regiments,
+                        &self.units,
+                        &self.terrain,
+                        h.index as usize,
+                    );
+                }
+            }
+        }
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
         // A match played for a victory is won only that way; the sandbox's
@@ -2424,6 +2469,7 @@ impl World {
                 &self.stances,
             );
             self.abilities_late();
+            self.tend_camps();
             self.raise_trained();
         } else if !self.heroes.is_empty() {
             // A Field Battle's heroes level as they fight, and cast.
@@ -3153,6 +3199,19 @@ impl World {
         let Some(c) = &mut self.conquest else {
             return false;
         };
+        // Foreclose needs a camp to take before it is paid for.
+        let foreclose = match (
+            c.powers.stats().get(usize::from(power)).map(|p| p.effect),
+            target,
+        ) {
+            (Some(PowerEffect::Foreclose { tiles }), PowerTarget::Point(at)) => {
+                match self.camps.foreclosable(&self.regiments, at, tiles) {
+                    Some(k) => Some(k),
+                    None => return false,
+                }
+            }
+            _ => None,
+        };
         let cast = c.use_power(
             &mut self.regiments,
             &self.nav,
@@ -3163,6 +3222,21 @@ impl World {
             target,
             self.tick,
         );
+        if let (Cast::Done, Some(k)) = (cast, foreclose) {
+            let lasts = (c.powers.stats().get(usize::from(power))).map_or(0, |p| p.duration_ticks);
+            let mut slots = [0; camps::MAX_CAMP_REGIMENTS];
+            let n = (self.camps).foreclose(
+                &mut self.regiments,
+                k,
+                player,
+                self.tick + lasts,
+                &mut slots,
+            );
+            for &i in &slots[..n] {
+                self.vision
+                    .start(&self.regiments, &self.units, &self.terrain, i);
+            }
+        }
         if let (Cast::Done, PowerTarget::Shift { regiment, .. }) = (cast, target)
             && let Some(r) = self.regiments.resolve(regiment)
         {
@@ -4502,6 +4576,7 @@ impl World {
                 self.stances.hash_into(h);
                 self.brigades.hash_into(&self.regiments, h);
                 self.prisoners.hash_into(h);
+                self.camps.hash_into(h);
             }
             "combat" => self.combat.hash_into(h),
             "pathfinding" => self.nav.hash_into(h),

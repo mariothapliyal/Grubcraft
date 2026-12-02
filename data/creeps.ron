@@ -1,0 +1,107 @@
+// The Titan-spawn of the creep camps (docs/47-the-reach-lives.md, stage 1;
+// docs/07-world-and-maps.md, "Creep camps"). Same fields as units.ron.
+// Compiled into the asset pack by gc_bake; the game never reads this file
+// directly.
+//
+// Creeps belong to no faction: `faction` only picks which faction's look
+// they borrow until they have their own models, and `points` is unused
+// (creeps are never bought). They never rout (a camp
+// fights to the last, or walks home at its leash).
+//
+// Numbers are first-pass, tuned so three tier-1 regiments and a hero clear
+// a small camp losing at most a fifth of their men, a medium camp needs
+// four or five regiments and a large camp or the Old Mouth a tier-2 army
+// (measured by gc_sim's camp tests).
+[
+    (
+        name: "Gutworms",
+        faction: Brood,
+        models: 16,
+        hp_per_model: 6,
+        files: 8,
+        speed: 2.5,
+        turn_rate: 90.0,
+        file_spacing: 0.8,
+        rank_spacing: 0.8,
+        melee_attack: 24,
+        melee_defence: 20,
+        melee_damage: 2,
+        charge_bonus: 20,
+        never_routs: true,
+        mass: Light,
+        points: 100,
+    ),
+    (
+        name: "Bile Toads",
+        faction: Brood,
+        models: 10,
+        hp_per_model: 12,
+        files: 5,
+        speed: 1.75,
+        turn_rate: 60.0,
+        file_spacing: 1.0,
+        rank_spacing: 1.0,
+        melee_attack: 18,
+        melee_defence: 30,
+        melee_damage: 2,
+        charge_bonus: 0,
+        never_routs: true,
+        ranged: Some((range: 14.0, damage: 3, reload: 3.0, accuracy: 40)),
+        points: 100,
+    ),
+    (
+        name: "Marrow Golems",
+        faction: Brood,
+        models: 4,
+        hp_per_model: 45,
+        files: 4,
+        speed: 1.5,
+        turn_rate: 40.0,
+        file_spacing: 1.6,
+        rank_spacing: 1.6,
+        melee_attack: 34,
+        melee_defence: 48,
+        melee_damage: 4,
+        charge_bonus: 10,
+        never_routs: true,
+        mass: Heavy,
+        points: 100,
+    ),
+    (
+        name: "Rib Harpies",
+        faction: Brood,
+        models: 12,
+        hp_per_model: 7,
+        files: 6,
+        speed: 4.0,
+        turn_rate: 120.0,
+        file_spacing: 0.9,
+        rank_spacing: 0.9,
+        melee_attack: 26,
+        melee_defence: 22,
+        melee_damage: 2,
+        charge_bonus: 25,
+        never_routs: true,
+        mass: Light,
+        ranged: Some((range: 10.0, damage: 2, reload: 2.5, accuracy: 35)),
+        points: 100,
+    ),
+    (
+        name: "The Old Mouth",
+        faction: Brood,
+        models: 1,
+        hp_per_model: 1400,
+        files: 1,
+        speed: 1.25,
+        turn_rate: 30.0,
+        file_spacing: 4.0,
+        rank_spacing: 4.0,
+        melee_attack: 55,
+        melee_defence: 40,
+        melee_damage: 24,
+        charge_bonus: 0,
+        never_routs: true,
+        mass: Heavy,
+        points: 100,
+    ),
+]

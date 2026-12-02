@@ -33,6 +33,7 @@ use std::fmt;
 use std::path::Path;
 
 use gc_fixed::FxVec2;
+use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::{
     BuildingStats, Capacities, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES, MatchSetup, Meter,
@@ -57,6 +58,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 64: the Conquest setup's creep camps (read as none), and the Foreclose power;
 /// - 62: a match without buildings' hero table and the spawn hero command
 ///   (tag 59; read as no table);
 /// - 53: the hold, skirmish and run orders (commands tagged 49 to 51) and
@@ -125,7 +127,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 63;
+pub const FORMAT: u16 = 64;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -236,6 +238,8 @@ pub struct ConquestRecord {
     pub heart: Option<FxVec2>,
     pub powers: Vec<PowerStats>,
     pub meters: [Meter; MAX_PARTIES],
+    /// The map's creep camps (format 64 on).
+    pub camps: Vec<CampSetup>,
 }
 
 impl ConquestRecord {
@@ -255,6 +259,7 @@ impl ConquestRecord {
             // more.
             powers: setup.powers.iter().take(MAX_POWERS).copied().collect(),
             meters: setup.meters,
+            camps: setup.camps.iter().take(MAX_CAMPS).copied().collect(),
         }
     }
 
@@ -272,6 +277,7 @@ impl ConquestRecord {
             heart: self.heart,
             powers: &self.powers,
             meters: self.meters,
+            camps: &self.camps,
         }
     }
 
@@ -311,6 +317,18 @@ impl ConquestRecord {
         }
         for &m in &self.meters {
             w.meter(m);
+        }
+        w.var(self.camps.len() as u64);
+        for c in &self.camps {
+            w.vec(c.at);
+            for u in c.creeps {
+                w.bool(u.is_some());
+                w.var(u64::from(u.unwrap_or(0)));
+            }
+            w.var(u64::from(c.grub));
+            w.var(u64::from(c.marrow));
+            w.var(u64::from(c.prize));
+            w.bool(c.boss);
         }
     }
 
@@ -370,6 +388,30 @@ impl ConquestRecord {
                 *m = r.meter()?;
             }
         }
+        let camps = if format >= 64 {
+            let n: usize = r.var_as().filter(|&n| n <= MAX_CAMPS)?;
+            let mut camps = Vec::with_capacity(n.min(r.remaining()));
+            for _ in 0..n {
+                let at = r.vec()?;
+                let mut creeps = [None; MAX_CAMP_REGIMENTS];
+                for c in &mut creeps {
+                    let some = r.bool()?;
+                    let unit = r.var_as()?;
+                    *c = some.then_some(unit);
+                }
+                camps.push(CampSetup {
+                    at,
+                    creeps,
+                    grub: r.var_as()?,
+                    marrow: r.var_as()?,
+                    prize: r.var_as()?,
+                    boss: r.bool()?,
+                });
+            }
+            camps
+        } else {
+            Vec::new()
+        };
         Some(ConquestRecord {
             buildings,
             units,
@@ -383,6 +425,7 @@ impl ConquestRecord {
             heart,
             powers,
             meters,
+            camps,
         })
     }
 }
@@ -1808,7 +1851,25 @@ mod tests {
                 duration_ticks: 1200,
                 effect: gc_sim::PowerEffect::Summon { unit: 1 },
             },
+            gc_sim::PowerStats {
+                tier: 2,
+                cost: 60,
+                meter: Meter::Tithe,
+                cooldown_ticks: 2400,
+                duration_ticks: 2400,
+                effect: gc_sim::PowerEffect::Foreclose { tiles: 12 },
+            },
         ];
+        // A camp of the world's (with no team table it is never laid out,
+        // but the record keeps it).
+        let camps = [gc_sim::camps::CampSetup {
+            at: FxVec2::from_ints(30, 30),
+            creeps: [Some(1), None, None, None],
+            grub: 60,
+            marrow: 60,
+            prize: 1,
+            boss: false,
+        }];
         let mut meters = [Meter::NotBuilt; MAX_PARTIES];
         meters[0] = Meter::Resonance;
         meters[1] = Meter::Honor;
@@ -1825,6 +1886,7 @@ mod tests {
             heart: Some(FxVec2::from_ints(32, 32)),
             powers: &powers,
             meters,
+            camps: &camps,
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));

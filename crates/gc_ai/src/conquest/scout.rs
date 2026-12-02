@@ -319,7 +319,7 @@ impl Scout {
             .collect();
         let friendly: Vec<Vec2> = s.world.structures().map_or(Vec::new(), |st| {
             st.iter()
-                .filter(|v| !s.view.hostile(s.party, v.owner))
+                .filter(|v| !s.view.rival(s.party, v.owner))
                 .map(|v| v2(v.centre()))
                 .collect()
         });

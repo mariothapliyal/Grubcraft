@@ -175,7 +175,10 @@ pub fn unplayable(replay: &Info, unit_types: &UnitTypes, capacity: Capacities) -
     let same = if names.is_empty() {
         replay.units == types.len()
     } else {
-        names == types || (!replay.conquest && *names == unit_types.conquest)
+        // A table that has grown at its end since (the creep camps' types
+        // came after the roster's) still names the same regiments.
+        let begins = |t: &[String]| t.starts_with(names);
+        begins(types) || (!replay.conquest && begins(&unit_types.conquest))
     };
     if !same {
         Some("Made with other unit data: this build can't show it".into())

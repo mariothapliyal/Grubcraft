@@ -215,7 +215,7 @@ impl Sovereign {
 fn rivals(s: &Sense) -> Vec<u8> {
     let parties = s.world.stances().teams().len() as u8;
     (0..parties)
-        .filter(|&p| p != s.party && s.view.hostile(s.party, p) && !s.world.is_out(p))
+        .filter(|&p| p != s.party && s.view.rival(s.party, p) && !s.world.is_out(p))
         .collect()
 }
 

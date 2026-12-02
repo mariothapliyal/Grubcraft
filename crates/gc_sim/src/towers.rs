@@ -361,7 +361,8 @@ fn foe_in_sight(
     vision: &Vision,
     j: usize,
 ) -> bool {
-    regs.alive[j] && stances.hostile(owner, regs.owner[j]) && vision.sees(owner, j, regs.owner[j])
+    // Towers leave creeps be: a camp can't reach a tower to answer it.
+    regs.alive[j] && stances.rival(owner, regs.owner[j]) && vision.sees(owner, j, regs.owner[j])
 }
 
 impl Structures {
@@ -469,6 +470,7 @@ impl Structures {
             let off = (rel - dir * along).length();
             if off > Block::of(regs, units, k).radius()
                 || !vision.sees(owner, k, regs.owner[k])
+                || stances.is_world(regs.owner[k])
                 || !terrain.in_range(vision.reach_at(attack.range, k), at, p)
             {
                 return;

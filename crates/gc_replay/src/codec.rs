@@ -202,6 +202,11 @@ impl Writer {
                 self.var(u64::from(unit));
                 self.u8(tiles);
             }
+            // Format 64.
+            PowerEffect::Foreclose { tiles } => {
+                self.u8(9);
+                self.u8(tiles);
+            }
         }
     }
 
@@ -1034,6 +1039,7 @@ impl<'a> Reader<'a> {
                     unit: self.var_as()?,
                     tiles: self.u8()?,
                 },
+                9 if format >= 64 => PowerEffect::Foreclose { tiles: self.u8()? },
                 _ => return None,
             },
         })

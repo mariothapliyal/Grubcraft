@@ -307,7 +307,7 @@ Tithe buys contracts (faction powers):
 | Hire Militia | 30 | 1 | 30 s | Hire a Grubfolk Militia regiment from a hamlet (a neutral trade post) within 8 tiles of the point. Refused if any enemy regiment stands within 10 tiles of that hamlet. Gone after 120 s. |
 | Raise the Bound | 40 | 1 | 30 s | Corpses within 8 tiles of the point become a Bound Dead regiment of up to 16 (as many as lie there, and at least 4). Gone after 90 s. |
 | Indenture | 100 | 2 | 60 s | The same raising, but permanent, using no supply. |
-| Foreclose | 60 | 2 | 120 s | Take control of a neutral creep camp. *Not built yet: there are no neutral creep camps.* |
+| Foreclose | 60 | 2 | 120 s | A sleeping creep camp within 12 tiles of the chosen point serves you for 120 s, then walks home whole. *Built (2026-12-02).* |
 
 ### Signature rule: **The dead don't rout**
 Concord undead regiments ignore morale entirely: they never rout, and Grub never refills them. Instead they have two rules of their own, both built (2026-11-21):
