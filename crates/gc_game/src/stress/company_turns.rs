@@ -94,9 +94,9 @@ fn run(real: &Real, report: &mut Report) {
 }
 
 fn hire_and_turn(real: &Real, report: &mut Report, world: &mut World, k: usize) {
-    let home = (regiments_of(world, k).first())
-        .and_then(|&h| world.regiments.position(h))
-        .unwrap_or(world.companies()[k].setup.home);
+    let Some(home) = world.company_at(k) else {
+        return;
+    };
     // Farmsteads for the supply, both players'.
     for p in [0, 1] {
         let built = farms(real, world, p, home, 2);
@@ -297,7 +297,7 @@ fn computer_players(report: &mut Report, game: &Headless) {
         .filter_map(|p| {
             (world.structures()?.iter())
                 .find(|v| v.owner == p)
-                .map(|v| gc_fixed::FxVec2::from_ints(i32::from(v.tile.0), i32::from(v.tile.1)))
+                .map(|v| gc_fixed::FxVec2::from_ints(v.tile.0, v.tile.1))
         })
         .collect();
     report.metric(

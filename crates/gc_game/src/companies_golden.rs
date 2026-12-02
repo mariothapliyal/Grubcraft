@@ -59,12 +59,9 @@ struct Script {
     clans: Option<RegimentHandle>,
 }
 
-/// Where company `k` stands: its first standing regiment.
+/// Where company `k` stands.
 fn company_at(world: &World, k: usize) -> FxVec2 {
-    let c = &world.companies()[k];
-    (c.regiments.iter().flatten())
-        .find_map(|&h| world.regiments.position(h))
-        .unwrap_or(c.setup.home)
+    world.company_at(k).expect("the company")
 }
 
 /// The regiment of `player`'s raised at the script's start.

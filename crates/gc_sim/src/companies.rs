@@ -58,8 +58,8 @@ pub const MAX_ROSTER: usize = 4;
 pub const PRESENCE_TILES: i32 = 8;
 /// A contract's term, seconds.
 pub const TERM_SECS: u32 = 300;
-/// Upkeep falls due this often, seconds.
-pub const UPKEEP_SECS: u32 = 60;
+/// Upkeep falls due this often, seconds: as a hamlet mercenary's.
+pub use crate::hamlets::UPKEEP_SECS;
 /// What a player who once cheated a company pays, percent.
 pub const CHEAT_PERCENT: u32 = 125;
 /// What a rival offers to turn a company, percent of its fee.
@@ -365,11 +365,19 @@ impl crate::World {
     /// [`PRESENCE_TILES`] of one of company `k`'s.
     fn with_company(&self, player: PlayerId, k: usize) -> bool {
         let regs = &self.regiments;
-        self.company_slots(k).any(|i| {
-            nearest_fighting(regs, regs.position[i], PRESENCE_TILES, |r| {
-                regs.owner[r] == player
-            })
-            .is_some()
+        let mut at = [None; 1 + MAX_ROSTER];
+        for (a, i) in at.iter_mut().zip(self.company_slots(k)) {
+            *a = Some(regs.position[i]);
+        }
+        (0..regs.alive.len()).any(|r| {
+            regs.alive[r]
+                && regs.owner[r] == player
+                && regs.models[r] > 0
+                && !regs.morale_state[r].broken()
+                && at
+                    .iter()
+                    .flatten()
+                    .any(|&p| near(regs.position[r], p, PRESENCE_TILES))
         })
     }
 
@@ -380,13 +388,9 @@ impl crate::World {
         let kin = &self.companies.kin;
         let cheat = kin.remembers(k, player, Deed::BrokeContract)
             || kin.remembers(k, player, Deed::KinBroke);
-        let percent = if cheat {
-            percent * CHEAT_PERCENT / 100
-        } else {
-            percent
-        };
-        let fee = scaled(rule.fee, percent);
-        let upkeep = scaled(rule.upkeep, if cheat { CHEAT_PERCENT } else { 100 });
+        let mark = if cheat { CHEAT_PERCENT } else { 100 };
+        let fee = scaled(rule.fee, percent * mark / 100);
+        let upkeep = scaled(rule.upkeep, mark);
         CompanyQuote {
             now: Quote {
                 grub: fee.grub + upkeep.grub,
@@ -520,7 +524,8 @@ impl crate::World {
         if self.outbid_check(player, k).is_err() {
             return false;
         }
-        let Some(from) = self.companies.list[k].employer() else {
+        // The check proved it serves someone.
+        let Duty::Serving { owner: from, .. } = self.companies.list[k].duty else {
             return false;
         };
         let lapses = self.tick + OFFER_SECS * TICKS_PER_SECOND;
@@ -541,10 +546,7 @@ impl crate::World {
     /// doing, leaves its fight, brigade and general, and starts to see.
     fn company_hands(&mut self, k: usize, to: PlayerId) {
         let band = if to == GRUBFOLK { band_of(k) } else { 0 };
-        for slot in 0..1 + MAX_ROSTER {
-            let Some(h) = self.companies.list[k].regiments[slot] else {
-                continue;
-            };
+        for h in self.companies.list[k].regiments.into_iter().flatten() {
             let Some(i) = self.regiments.resolve(h) else {
                 continue;
             };
@@ -563,10 +565,7 @@ impl crate::World {
 
     /// Company `k` marches to `to`.
     fn company_march(&mut self, k: usize, to: FxVec2) {
-        for slot in 0..1 + MAX_ROSTER {
-            let Some(h) = self.companies.list[k].regiments[slot] else {
-                continue;
-            };
+        for h in self.companies.list[k].regiments.into_iter().flatten() {
             if self.regiments.resolve(h).is_none() {
                 continue;
             }
@@ -666,7 +665,7 @@ impl crate::World {
             Duty::Serving { owner, .. } if self.is_out(owner) => {
                 // A player put out loses it at once.
                 self.company_hands(k, GRUBFOLK);
-                self.companies.list[k].duty = Duty::Free;
+                self.free_company(k);
                 self.count_hired();
             }
             Duty::Serving { owner, ends, .. } if now >= ends => {
@@ -685,31 +684,25 @@ impl crate::World {
                 let owed = if overdue { 2 } else { 1 };
                 let paid = (self.conquest.as_mut())
                     .is_some_and(|e| e.economy.spend(owner, owed * rule.grub, owed * rule.marrow));
-                let next = now + UPKEEP_SECS * TICKS_PER_SECOND;
-                if paid {
-                    let deed = if overdue {
-                        Deed::PaidLate
+                if paid || !overdue {
+                    // Paid (late or not), or warned once.
+                    self.companies.list[k].duty = Duty::Serving {
+                        owner,
+                        due: now + UPKEEP_SECS * TICKS_PER_SECOND,
+                        overdue: !paid,
+                        ends,
+                    };
+                    if !paid {
+                        let unpaid = Event::CompanyUnpaid {
+                            company: k as u8,
+                            owner,
+                        };
+                        self.events.hamlet(unpaid);
+                    } else if overdue {
+                        self.companies.kin.remember(k, owner, Deed::PaidLate, 1);
                     } else {
-                        Deed::PaidUpkeep
-                    };
-                    self.companies.kin.remember(k, owner, deed, 1);
-                    self.companies.list[k].duty = Duty::Serving {
-                        owner,
-                        due: next,
-                        overdue: false,
-                        ends,
-                    };
-                } else if !overdue {
-                    self.companies.list[k].duty = Duty::Serving {
-                        owner,
-                        due: next,
-                        overdue: true,
-                        ends,
-                    };
-                    self.events.hamlet(Event::CompanyUnpaid {
-                        company: k as u8,
-                        owner,
-                    });
+                        self.companies.kin.remember(k, owner, Deed::PaidUpkeep, 1);
+                    }
                 } else {
                     // Cheated: it walks, and every company hears.
                     (self.companies.kin).remember_with_kin(
@@ -738,12 +731,7 @@ impl crate::World {
                     Some((to, lapses)) => {
                         self.companies.list[k].duty = Duty::Turning { to, lapses };
                     }
-                    None => {
-                        self.companies.list[k].duty = Duty::Free;
-                        self.companies.list[k].next_wander = now + WANDER_SECS * TICKS_PER_SECOND;
-                        let home = self.company_camp(k);
-                        self.company_march(k, home);
-                    }
+                    None => self.free_company(k),
                 }
                 self.count_hired();
             }
@@ -757,6 +745,31 @@ impl crate::World {
             }
             Duty::Free => {}
         }
+    }
+
+    /// Company `k` is its own again: free, and walking back to its camp.
+    fn free_company(&mut self, k: usize) {
+        let c = &mut self.companies.list[k];
+        c.duty = Duty::Free;
+        c.next_wander = self.tick + WANDER_SECS * TICKS_PER_SECOND;
+        let camp = self.company_camp(k);
+        self.company_march(k, camp);
+    }
+
+    /// Where company `k` stands: its first standing regiment, else its
+    /// home.
+    pub fn company_at(&self, k: usize) -> Option<FxVec2> {
+        let c = self.companies.list.get(k)?;
+        let at = self
+            .company_slots(k)
+            .next()
+            .map(|i| self.regiments.position[i]);
+        Some(at.unwrap_or(c.setup.home))
+    }
+
+    /// Company `k`'s stance to `player` (Neutral for no such company).
+    pub fn company_stance(&self, k: usize, player: PlayerId) -> Stance {
+        self.companies.kin.stance(k, player)
     }
 
     /// Where company `k` camps now: its hamlet's green, else its home.
@@ -797,25 +810,18 @@ impl crate::World {
             .min_by_key(|&r| ((regs.position[r] - at).length_sq_raw(), r));
         let lapsed = now >= lapses || self.is_out(to) || rival.is_none();
         if lapsed {
-            self.companies.list[k].duty = Duty::Free;
-            self.companies.list[k].next_wander = now + WANDER_SECS * TICKS_PER_SECOND;
-            let camp = self.company_camp(k);
-            self.company_march(k, camp);
+            self.free_company(k);
             return;
         }
         let Some(r) = rival else { return };
         let meet = regs.position[r];
         let stances = &self.stances;
+        // A player's army, not creeps or Grubfolk, holds it off.
         let foe_near = self.company_slots(k).any(|i| {
-            let p = regs.position[i];
-            (0..regs.alive.len()).any(|e| {
-                // A player's army, not creeps or Grubfolk, holds it off.
-                regs.alive[e]
-                    && regs.models[e] > 0
-                    && stances.hostile(to, regs.owner[e])
-                    && !stances.is_world(regs.owner[e])
-                    && near(regs.position[e], p, HANDOVER_TILES)
+            nearest_fighting(regs, regs.position[i], HANDOVER_TILES, |e| {
+                stances.hostile(to, regs.owner[e]) && !stances.is_world(regs.owner[e])
             })
+            .is_some()
         });
         let close = near(meet, at, HANDOVER_TILES);
         let q = self.company_price(k, to, OUTBID_PERCENT);

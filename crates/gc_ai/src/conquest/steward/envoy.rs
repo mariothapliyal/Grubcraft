@@ -225,7 +225,7 @@ impl Steward {
             .filter(|r| s.world.contract_of(r.handle).is_some())
             .count();
         // A company on its way, or serving, comes first (see `companies`).
-        if hired < HIRED_MOST && self.company_trip.is_none() && behind(s, look) {
+        if hired < HIRED_MOST && !self.has_company(s) && behind(s, look) {
             let offered = hamlet.kind.hires();
             let pick = HIRE_ORDER.into_iter().find(|kind| {
                 let r = HIRE_RULES[*kind as usize];

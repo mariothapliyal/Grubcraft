@@ -274,7 +274,7 @@ pub struct Economy {
     /// The supply each player's mercenaries take (their units have no
     /// roster entry; see [`crate::hamlets`]), as the hamlets last worked
     /// it out.
-    pub(crate) hired: [u32; MAX_PARTIES],
+    hired: [u32; MAX_PARTIES],
     node_resource: Vec<Resource>,
     node_at: Vec<FxVec2>,
     node_left: Vec<u32>,
@@ -419,6 +419,11 @@ impl Economy {
             }
         }
         used
+    }
+
+    /// The supply player `p`'s mercenaries take.
+    pub fn hired(&self, p: PlayerId) -> u32 {
+        self.hired.get(usize::from(p)).copied().unwrap_or(0)
     }
 
     /// The supply each player's mercenaries take now.

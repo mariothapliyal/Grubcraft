@@ -1,17 +1,18 @@
 //! The Steward and the mercenary companies (docs/47, stage 3, "Computer
 //! players").
 //!
-//! - **Hiring.** Its army behind an enemy's it knows of, short of an army
-//!   after [`ARMING_FROM`] or [`RICH`] in Grub, none serving it
-//!   yet, it picks the nearest free company within [`REACH`] of home that
-//!   it can pay for (fee, first minute and [`SPARE`] Grub besides) and has
-//!   the supply for, with no enemy army by it. It walks a worker there and
-//!   hires it when the worker arrives; meanwhile the Envoy hires no
-//!   hamlet mercenaries. A company is worth more than a hamlet's one or
-//!   two.
-//! - **Paying.** It never cheats: with less Grub banked than the next
-//!   minute's upkeep and [`SPARE`], it dismisses the company (no cheat)
-//!   rather than leave it unpaid.
+//! - **Wanting one.** Short of an army after [`ARMING_FROM`], [`RICH`] in
+//!   Grub, or its army behind an enemy's it knows of, with none serving
+//!   it, it sets its goal on the nearest free company within [`REACH`] of
+//!   home that isn't wary of it, with no enemy army by it, and saves for
+//!   it (before the army trains, as for a hero) for up to [`GOAL`].
+//! - **Hiring.** It walks a worker to the company at once and hires it
+//!   when the worker is there and the sim's check says yes (coin and
+//!   supply); meanwhile the Envoy hires no hamlet mercenaries. A company
+//!   is worth more than a hamlet's one or two.
+//! - **Paying.** It never cheats: with less banked than the upkeep it owes
+//!   next and [`SPARE`] Grub, it dismisses the company (no cheat) rather
+//!   than leave it unpaid.
 //! - **Outbidding.** Its regiments by an enemy's company that would take
 //!   its offer (not loyal), with the price and [`SPARE`] banked, it
 //!   outbids: the company comes over once out of the fight.
@@ -20,8 +21,8 @@
 
 use gc_sim::companies::Duty;
 use gc_sim::hamlets::Refused;
-use gc_sim::{Command, TICKS_PER_SECOND};
-use glam::Vec2;
+use gc_sim::relations::Stance;
+use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 
 use super::envoy::behind;
 use super::{Clicks, Look, Steward};
@@ -36,13 +37,13 @@ const REACH: f32 = 150.0;
 const UNSAFE: f32 = 20.0;
 /// A worker sent is given this long to get there.
 const TRIP: u32 = 75 * TICKS_PER_SECOND;
-/// Grub it keeps back beyond any price or upkeep.
+/// Grub it keeps back beyond an upkeep or an outbid.
 const SPARE: u32 = 150;
-/// Short of an army from this tick, it hires too: a company is an army
-/// at once.
+/// Short of an army from this tick, it wants a company: a company is an
+/// army at once.
 const ARMING_FROM: u32 = 5 * 60 * TICKS_PER_SECOND;
-/// With this much Grub banked it hires even when not behind: idle coin
-/// buys swords.
+/// With this much Grub banked it wants one even when not behind: idle
+/// coin buys swords.
 const RICH: u32 = 900;
 /// How long it keeps saving for a company it wanted, ticks.
 const GOAL: u32 = 90 * TICKS_PER_SECOND;
@@ -52,7 +53,7 @@ const STOP_SHORT: f32 = 4.0;
 /// A worker on its way to hire a company.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Trip {
-    worker: gc_sim::RegimentHandle,
+    worker: RegimentHandle,
     company: usize,
     ends: u32,
 }
@@ -67,9 +68,8 @@ impl Steward {
             return;
         };
         let companies = s.world.companies();
-        let mine = (0..companies.len()).find(|&k| companies[k].employer() == Some(s.party));
         // Paying: dismiss rather than cheat.
-        if let Some(k) = mine {
+        if let Some(k) = (0..companies.len()).find(|&k| companies[k].employer() == Some(s.party)) {
             if let Duty::Serving { overdue, .. } = companies[k].duty {
                 let upkeep = s.world.company_quote(s.party, k).upkeep;
                 let owed = if overdue { 2 } else { 1 };
@@ -78,6 +78,7 @@ impl Steward {
                 }
             }
             self.company_trip = None;
+            self.goal = None;
             return;
         }
         // Outbidding an enemy's company its regiments stand by.
@@ -90,121 +91,92 @@ impl Steward {
             clicks.give(s.now, Command::Outbid { company: k as u8 });
             return;
         }
-        // Hiring: a worker's trip, then the hire on arrival.
-        if let Some(t) = self.company_trip {
-            match s.world.hire_company_check(s.party, t.company) {
-                Ok(_) => {
-                    clicks.give(
-                        s.now,
-                        Command::HireCompany {
-                            company: t.company as u8,
-                        },
-                    );
-                    self.company_trip = None;
-                }
-                Err(Refused::Absent | Refused::TooPoor | Refused::NoSupply)
-                    if s.view.get(t.worker).is_some() && s.now < t.ends => {}
-                Err(_) => self.company_trip = None,
-            }
-            return;
-        }
-        let Some((k, at)) = self.company_goal(s, look) else {
+        // Hiring: the goal, a worker sent, the hire once it is there.
+        self.set_goal(s, look);
+        let Some((k, _)) = self.goal else {
             return;
         };
-        // The worker goes at once; the hire waits for the coin.
-        let rule = companies[k].setup.kind.rule();
-        let q = s.world.company_quote(s.party, k).now;
-        let affordable = bank.grub >= q.grub
-            && bank.marrow >= q.marrow
-            && bank.supply_used + u32::from(rule.supply) <= bank.supply_cap;
-        if affordable && s.world.hire_company_check(s.party, k).is_ok() {
-            clicks.give(s.now, Command::HireCompany { company: k as u8 });
-            return;
-        }
-        if s.world.hire_company_check(s.party, k) != Err(Refused::Absent) {
-            return;
-        }
-        if let Some(worker) = self.send_worker(s, clicks, look, at, STOP_SHORT) {
-            self.company_trip = Some(Trip {
-                worker,
-                company: k,
-                ends: s.now + TRIP,
-            });
+        match s.world.hire_company_check(s.party, k) {
+            Ok(_) => {
+                clicks.give(s.now, Command::HireCompany { company: k as u8 });
+                self.company_trip = None;
+                self.goal = None;
+            }
+            Err(Refused::Absent) => {
+                let on_the_way = self.company_trip.is_some_and(|t| {
+                    t.company == k && s.view.get(t.worker).is_some() && s.now < t.ends
+                });
+                if on_the_way {
+                    return;
+                }
+                self.company_trip = None;
+                let Some(at) = s.world.company_at(k).map(v2) else {
+                    return;
+                };
+                if let Some(worker) = self.send_worker(s, clicks, look, at, STOP_SHORT) {
+                    self.company_trip = Some(Trip {
+                        worker,
+                        company: k,
+                        ends: s.now + TRIP,
+                    });
+                }
+            }
+            // Saving for it, or short of supply: wait.
+            Err(Refused::TooPoor | Refused::NoSupply) => {}
+            Err(_) => {
+                self.company_trip = None;
+                self.goal = None;
+            }
         }
     }
-}
 
-impl Steward {
-    /// The company it wants: its army behind, short of an army after
-    /// [`ARMING_FROM`], or [`RICH`] in Grub; none
-    /// serving it and no worker on the way, the nearest free one within
-    /// [`REACH`] of home with no enemy army by it.
-    fn company_wanted(&self, s: &Sense, look: &Look) -> Option<(usize, Vec2)> {
-        let home = self.home?;
-        let companies = s.world.companies();
-        let rich = s.world.bank(s.party).is_some_and(|b| b.grub >= RICH);
-        if self.company_trip.is_some()
-            || companies.iter().any(|c| c.employer() == Some(s.party))
-            || !(rich || behind(s, look) || (self.arming && s.now >= ARMING_FROM))
-        {
-            return None;
+    /// Sets its goal on the company it wants (see the module docs), or
+    /// keeps the last one for [`GOAL`] while it is free.
+    fn set_goal(&mut self, s: &Sense, look: &Look) {
+        if let Some((k, until)) = self.goal {
+            let free = (s.world.companies().get(k)).is_some_and(|c| c.duty == Duty::Free);
+            if free && s.now < until {
+                return;
+            }
+            self.goal = None;
+            self.company_trip = None;
         }
-        let free = |k: usize| {
-            matches!(
-                s.world.hire_company_check(s.party, k),
-                Ok(_) | Err(Refused::Absent)
-            )
+        let Some(home) = self.home else {
+            return;
         };
-        (0..companies.len())
-            .filter_map(|k| Some((k, company_at(s, k)?)))
-            .filter(|&(k, at)| {
+        let rich = s.world.bank(s.party).is_some_and(|b| b.grub >= RICH);
+        if !(rich || (self.arming && s.now >= ARMING_FROM) || behind(s, look)) {
+            return;
+        }
+        let companies = s.world.companies();
+        let free = |k: usize| {
+            companies[k].duty == Duty::Free && s.world.company_stance(k, s.party) >= Stance::Neutral
+        };
+        self.goal = (0..companies.len())
+            .filter(|&k| free(k))
+            .filter_map(|k| Some((k, v2(s.world.company_at(k)?))))
+            .filter(|&(_, at)| {
                 at.distance(home) <= REACH
-                    && free(k)
                     && spymaster::fighters_near(s, &[at], UNSAFE).next().is_none()
             })
             .min_by(|a, b| a.1.distance(home).total_cmp(&b.1.distance(home)))
-    }
-
-    /// The company it is saving for, if still free and in reach: the one
-    /// it wants now, else the one it last wanted, for [`GOAL`] after.
-    fn company_goal(&mut self, s: &Sense, look: &Look) -> Option<(usize, Vec2)> {
-        if let Some(t) = self.company_trip {
-            return Some((t.company, company_at(s, t.company)?));
-        }
-        if let Some((k, at)) = self.company_wanted(s, look) {
-            self.goal = Some((k, s.now + GOAL));
-            return Some((k, at));
-        }
-        let (k, until) = self.goal?;
-        let free = s
-            .world
-            .companies()
-            .get(k)
-            .is_some_and(|c| c.duty == Duty::Free);
-        if s.now >= until || !free {
-            self.goal = None;
-            return None;
-        }
-        Some((k, company_at(s, k)?))
+            .map(|(k, _)| (k, s.now + GOAL));
     }
 
     /// Saves for the company it is after, so training doesn't spend it all
     /// first; as for a hero, called before the army trains.
-    pub(super) fn save_for_company(&mut self, s: &Sense, look: &Look) {
-        if s.world.companies().is_empty() || self.ledger.saving != (0, 0) {
-            return;
-        }
-        if let Some((k, _)) = self.company_goal(s, look) {
+    pub(super) fn save_for_company(&mut self, s: &Sense) {
+        if let Some((k, _)) = self.goal
+            && self.ledger.saving == (0, 0)
+        {
             let q = s.world.company_quote(s.party, k).now;
             self.ledger.saving = (q.grub, q.marrow);
         }
     }
-}
 
-/// Where company `k` stands: its first standing regiment.
-fn company_at(s: &Sense, k: usize) -> Option<Vec2> {
-    let c = s.world.companies().get(k)?;
-    (c.regiments.iter().flatten())
-        .find_map(|&h| s.world.regiments.get(h))
-        .map(|r| v2(r.position))
+    /// Whether a company serves it or it is after one (the Envoy then
+    /// hires no hamlet mercenaries).
+    pub(super) fn has_company(&self, s: &Sense) -> bool {
+        self.goal.is_some() || (s.world.companies().iter()).any(|c| c.employer() == Some(s.party))
+    }
 }

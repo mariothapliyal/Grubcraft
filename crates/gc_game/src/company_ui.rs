@@ -40,6 +40,9 @@ pub fn kind_name(kind: CompanyKind) -> &'static str {
     }
 }
 
+/// The sim's answer to a hire or an outbid.
+type CompanyAnswer = Result<gc_sim::companies::CompanyQuote, gc_sim::hamlets::Refused>;
+
 /// A company's honour in words: 0 to 34 Fickle, 35 to 64 Steady, 65 and up
 /// Honourable.
 pub fn honour_word(honour: u8) -> &'static str {
@@ -134,9 +137,20 @@ pub fn news_line(
     }
 }
 
-/// The tip for a chip the company would refuse.
-fn refused_tip(what: &str, why: gc_sim::hamlets::Refused) -> String {
-    format!("{what}: {}.", refusal_words(why))
+/// Why a company would refuse, in plain words: its own where a hamlet's
+/// words would mislead, else the hamlets'.
+pub fn company_refusal(why: gc_sim::hamlets::Refused) -> String {
+    use gc_sim::hamlets::Refused;
+    match why {
+        Refused::NoHamlet => "There is no such company".to_string(),
+        Refused::Wary => "They are wary of you and will not sign".to_string(),
+        Refused::NoneLeft => "None of them is left standing".to_string(),
+        Refused::Absent => format!(
+            "Bring one of your regiments within {} tiles of them",
+            gc_sim::companies::PRESENCE_TILES
+        ),
+        why => refusal_words(why),
+    }
 }
 
 impl Running {
@@ -234,17 +248,39 @@ impl Running {
         })
     }
 
+    /// What the viewer may offer company `k`: an outbid when another
+    /// player has it, else a hire; the sim's answer, and the order.
+    fn company_offer(&self, k: usize) -> Option<(bool, CompanyAnswer, Command)> {
+        let side = self.sandbox.side;
+        let c = self.world.companies().get(k)?;
+        let company = k as u8;
+        Some(
+            if matches!(c.duty, Duty::Serving { owner, .. } if owner != side) {
+                (
+                    true,
+                    self.world.outbid_check(side, k),
+                    Command::Outbid { company },
+                )
+            } else {
+                (
+                    false,
+                    self.world.hire_company_check(side, k),
+                    Command::HireCompany { company },
+                )
+            },
+        )
+    }
+
     /// The chip for company `k`: Outbid when another player has it, else
     /// Hire (blocked, with the reason, when it is not for hire).
     fn company_answer(&self, k: usize) -> Option<Answer> {
-        let side = self.sandbox.side;
         let c = self.world.companies().get(k)?;
         let name = kind_name(c.setup.kind);
-        let outbid = matches!(c.duty, Duty::Serving { owner, .. } if owner != side);
-        let (label, icon, answer) = if outbid {
-            ("Outbid", Icon::Sword, self.world.outbid_check(side, k))
+        let (outbid, answer, _) = self.company_offer(k)?;
+        let (label, icon) = if outbid {
+            ("Outbid", Icon::Sword)
         } else {
-            ("Hire", Icon::Fight, self.world.hire_company_check(side, k))
+            ("Hire", Icon::Fight)
         };
         let what = format!("{label} the {name}");
         Some(match answer {
@@ -268,7 +304,7 @@ impl Running {
             Err(why) => Answer {
                 label,
                 detail: String::new(),
-                tip: refused_tip(&what, why),
+                tip: format!("{what}: {}.", company_refusal(why)),
                 state: SlotState::Blocked,
                 icon,
             },
@@ -284,25 +320,12 @@ impl Running {
         if slot != SLOT_BUY || self.watching.is_some() {
             return false;
         }
-        let side = self.sandbox.side;
-        let Some(c) = self.world.companies().get(k) else {
+        let Some((_, answer, command)) = self.company_offer(k) else {
             return true;
-        };
-        let company = k as u8;
-        let (answer, command) = if matches!(c.duty, Duty::Serving { owner, .. } if owner != side) {
-            (
-                self.world.outbid_check(side, k),
-                Command::Outbid { company },
-            )
-        } else {
-            (
-                self.world.hire_company_check(side, k),
-                Command::HireCompany { company },
-            )
         };
         match answer {
             Ok(_) => self.orders([command]),
-            Err(why) => self.say(refusal_words(why)),
+            Err(why) => self.say(company_refusal(why)),
         }
         true
     }

@@ -330,7 +330,7 @@ impl Steward {
         // Heroes before the army, which would spend all there is.
         self.hire_heroes(s, clicks, &look);
         // A company, like a hero, before the army spends it all.
-        self.save_for_company(s, &look);
+        self.save_for_company(s);
         self.companies(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
         self.shop(s, clicks, &look);

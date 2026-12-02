@@ -55,12 +55,14 @@ pub const BORROWED: [(&str, &str); 14] = [
 /// A ronin company's swords and bows (in `data/creeps.ron`).
 pub const RONIN: [&str; 2] = ["Ronin Blades", "Ronin Bows"];
 
-/// Each kind of mercenary company's captain and roster, in the order of
-/// [`CompanyKind`]: roster units by name, a faction's or a creep.
-const COMPANY_ROSTERS: [(&str, [&str; MAX_ROSTER]); 3] = [
-    (HIRES[2], [HIRES[0], HIRES[0], HIRES[1], HIRES[1]]),
-    (HIRES[2], [MARROW_GOLEMS, BILE_TOADS, BILE_TOADS, ""]),
-    (HIRES[2], [RONIN[0], RONIN[0], RONIN[1], ""]),
+/// Every company's captain: the Grubfolk Reeve.
+const COMPANY_CAPTAIN: &str = HIRES[2];
+/// Each kind of mercenary company's roster under its captain, in the order
+/// of [`CompanyKind`]: units by name, a faction's or a creep.
+const COMPANY_ROSTERS: [[&str; MAX_ROSTER]; 3] = [
+    [HIRES[0], HIRES[0], HIRES[1], HIRES[1]],
+    [MARROW_GOLEMS, BILE_TOADS, BILE_TOADS, ""],
+    [RONIN[0], RONIN[0], RONIN[1], ""],
 ];
 
 /// A lost caravan at a frontier site (also in `data/creeps.ron`).
@@ -178,7 +180,7 @@ pub fn companies_of(
     }
     .min(MAX_COMPANIES);
     let id = |name: &str| unit_id(data, name);
-    let Some(captain) = id(HIRES[2]) else {
+    let Some(captain) = id(COMPANY_CAPTAIN) else {
         return Vec::new();
     };
     let mut rng = gc_fixed::Pcg32::new(seed, 0xC0A7);
@@ -189,14 +191,15 @@ pub fn companies_of(
     let starts: Vec<(i32, i32)> = map.objects_of(Kind::Start).map(|o| o.at).collect();
     let standable = std::cell::OnceCell::new();
     let rank = |o: &gc_map::Placed| match o.kind {
-        Kind::CreepCamp if o.label == "The company camp" => Some((0, (0, 0))),
-        Kind::Town => Some((1, (COMPANY_GAP, 0))),
-        Kind::Bazaar => Some((2, (COMPANY_GAP, 0))),
-        Kind::Village => Some((3, (COMPANY_GAP, 0))),
+        // The rank, and how far east of it the company camps.
+        Kind::CreepCamp if o.label == "The company camp" => Some((0, 0)),
+        Kind::Town => Some((1, COMPANY_GAP)),
+        Kind::Bazaar => Some((2, COMPANY_GAP)),
+        Kind::Village => Some((3, COMPANY_GAP)),
         _ => None,
     };
     let mut places: Vec<(u8, usize, (i32, i32))> = (map.objects.iter().enumerate())
-        .filter_map(|(k, o)| rank(o).map(|(r, d)| (r, k, (o.at.0 + d.0, o.at.1 + d.1))))
+        .filter_map(|(k, o)| rank(o).map(|(r, gap)| (r, k, (o.at.0 + gap, o.at.1))))
         .collect();
     places.sort_unstable();
     let t = map.tiles as i32 - 1;
@@ -217,7 +220,7 @@ pub fn companies_of(
             continue;
         }
         let kind = kinds[companies.len() % kinds.len()];
-        let (_, names) = COMPANY_ROSTERS[kind as usize];
+        let names = COMPANY_ROSTERS[kind as usize];
         let mut roster = [None; MAX_ROSTER];
         for (slot, name) in roster.iter_mut().zip(names) {
             *slot = (!name.is_empty()).then(|| id(name)).flatten();

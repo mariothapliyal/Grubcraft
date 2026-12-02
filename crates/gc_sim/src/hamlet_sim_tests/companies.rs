@@ -67,7 +67,7 @@ fn hire_company(w: &mut World, p: PlayerId, k: u8) -> bool {
 
 /// The supply player `p`'s mercenaries take.
 fn supply_hired(w: &World, p: PlayerId) -> u32 {
-    w.conquest.as_ref().unwrap().economy.hired[usize::from(p)]
+    w.conquest.as_ref().unwrap().economy.hired(p)
 }
 
 fn kin_stance(w: &World, k: usize, p: PlayerId) -> Stance {
