@@ -61,6 +61,10 @@ const FLASH_DAY: f32 = 0.35;
 /// flashing cannot be asked to watch.
 const BIG: f32 = 2.0;
 const BIG_PER_SECOND: usize = 3;
+/// The smaller flashes (sparks, charges, casts: under `BIG`) are rationed
+/// too, more loosely: no more than `SMALL_PER_SECOND` of them start in any
+/// second, so a melee cannot strobe the ground with them either.
+const SMALL_PER_SECOND: usize = 12;
 /// The share of the lights that flashes may take (the rest are the fires
 /// and lamps, which a fight must not push out and let back in).
 const BURST_SHARE: usize = 4;
@@ -79,6 +83,8 @@ pub struct Lights {
     bursts: Vec<Burst>,
     /// How long ago each big flash of the last second began.
     big: Vec<f32>,
+    /// The same for the smaller flashes.
+    small: Vec<f32>,
 }
 
 /// Whether flashes light the ground at all: on Ultra, and not under Clarity
@@ -104,22 +110,26 @@ impl Lights {
         self.items.clear();
         self.bursts.clear();
         self.big.clear();
+        self.small.clear();
     }
 
     /// Start these flashes now (the caller has kept only those the viewer
     /// sees, and none where the player has asked for no flashing). Big ones
-    /// beyond three in a second are left out.
+    /// beyond three in a second are left out, and smaller ones beyond twelve.
     pub fn flash(&mut self, flashes: impl IntoIterator<Item = Flash>) {
         for flash in flashes {
             if self.bursts.len() >= MOST_BURSTS {
                 break;
             }
-            if flash.strength >= BIG {
-                if self.big.len() >= BIG_PER_SECOND {
-                    continue;
-                }
-                self.big.push(0.0);
+            let (recent, most) = if flash.strength >= BIG {
+                (&mut self.big, BIG_PER_SECOND)
+            } else {
+                (&mut self.small, SMALL_PER_SECOND)
+            };
+            if recent.len() >= most {
+                continue;
             }
+            recent.push(0.0);
             self.bursts.push(Burst { flash, age: 0.0 });
         }
     }
@@ -148,10 +158,11 @@ impl Lights {
             burst.age += dt.max(0.0);
         }
         self.bursts.retain(|b| b.age < b.flash.life);
-        for age in &mut self.big {
+        for age in self.big.iter_mut().chain(&mut self.small) {
             *age += dt.max(0.0);
         }
         self.big.retain(|a| *a < 1.0);
+        self.small.retain(|a| *a < 1.0);
         self.note(glows);
         let far = 1.0 - ((distance - (REACH - REACH_FADE)) / REACH_FADE).clamp(0.0, 1.0);
         if far <= 0.0 {
@@ -617,12 +628,22 @@ mod tests {
         let mut lights = Lights::default();
         lights.flash((0..8).map(|i| big_burst(5.0 + i as f32)));
         assert_eq!(lights.bursts.len(), 3);
-        // Small ones are not rationed.
+        // Small ones have a looser limit of their own.
         lights.flash((0..4).map(|i| burst(30.0 + i as f32)));
         assert_eq!(lights.bursts.len(), 7);
         // A second later there is room again.
         lights.frame(1.1, [], HERE, 40.0, 1.0, MAX_LIGHTS);
         lights.flash([big_burst(5.0)]);
+        assert_eq!(lights.bursts.len(), 1);
+    }
+
+    #[test]
+    fn no_more_than_twelve_small_flashes_start_in_a_second() {
+        let mut lights = Lights::default();
+        lights.flash((0..30).map(|i| burst(5.0 + i as f32)));
+        assert_eq!(lights.bursts.len(), SMALL_PER_SECOND);
+        lights.frame(1.1, [], HERE, 40.0, 1.0, MAX_LIGHTS);
+        lights.flash([burst(5.0)]);
         assert_eq!(lights.bursts.len(), 1);
     }
 }

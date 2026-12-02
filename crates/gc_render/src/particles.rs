@@ -700,7 +700,8 @@ impl ParticlesGpu {
     }
 
     /// Have the atlas the tier draws from: High and Ultra's RGBA one, made
-    /// at the first need (a few milliseconds), and for Ultra the finer one,
+    /// at the first need (about 50 ms in a release build on the main thread, once;
+    /// measured on one machine), and for Ultra the finer one,
     /// built on a worker thread and swapped in when it is ready
     /// ([`ParticlesGpu::flush`]), so the pictures never wait on it.
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tier: crate::Tier) {

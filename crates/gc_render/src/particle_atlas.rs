@@ -123,7 +123,12 @@ pub(crate) fn atlas(cell: usize) -> Vec<(u32, u32, Vec<u8>)> {
                 let v = (ty as f32 + 0.5) / cell as f32;
                 let (x, y) = (u * 2.0 - 1.0, v * 2.0 - 1.0);
                 let seed = index as u32 * 7 + 1;
-                let noise = tiled_fbm(u, v, 4, seed);
+                // The last two pictures are blank: no noise for them.
+                let noise = if index < 14 {
+                    tiled_fbm(u, v, 4, seed)
+                } else {
+                    0.0
+                };
                 let pixel = match index {
                     0..=7 => {
                         let shape = Shape::STANDARD[index];

@@ -464,19 +464,19 @@ The fourth stage of the graphics plan: fire drawn as hot light, smoke lit and er
 
 **What reaches the GPU, and when**
 
-- *Particles.* Fire and smoke are particles of the same ring buffer as before, so there is no new pass. Standard keeps its single-channel atlas (four columns by two rows). High and Ultra draw from an RGBA atlas of sixteen pictures in a four by four grid, made at the first need on High (128 texels a picture). Ultra's finer atlas (256 texels) is built on a worker thread and swapped in when ready, so the first Ultra frame does not wait for it. A fall back to Standard clears the fire still in flight, because Standard's atlas has no flame pictures and a tongue would draw as a flat blob.
+- *Particles.* Fire and smoke are particles of the same ring buffer as before, so there is no new pass. Standard keeps its single-channel atlas (four columns by two rows). High and Ultra draw from an RGBA atlas of sixteen pictures in a four by four grid, made on the main thread at the first need on High (128 texels a picture; one timing on one machine, a release build, 53 ms, once, so a Settings change to High can drop a few frames). Ultra's finer atlas (256 texels) is built on a worker thread and swapped in when ready, so the first Ultra frame does not wait for it. A fall back to Standard clears the fire still in flight, because Standard's atlas has no flame pictures and a tongue would draw as a flat blob.
 - *Lights.* Each frame the game sends up to 24 lights to Standard and High, and up to 40 on Ultra until the governor takes its fourth step (then 24 again). The first 24 are in `Globals.lights` as before. The rest are in `Globals.lights_extra`, which only the High and Ultra text reads; `Globals` grows by 512 bytes. Flash lights share this list.
 - *Heat haze and rings.* Each frame the game passes at most twelve sources to the renderer, at most six rings (nearest the camera's focus first) and the shimmer sources after them. The renderer projects them into the composite's grade uniform (twelve slots, +192 bytes). With the list empty nothing is computed. Shimmer fades out between 70 and 140 tiles of camera distance; rings do not fade with distance.
 
 **Which presets get what**
 
 - *Battery and Balanced:* nothing new. The Standard text of `world.wgsl`, `post.wgsl` and `particles.wgsl` is main's, and the Standard recipes make the plain fire and smoke they always made. No flash lights, no haze, and still 24 lights.
-- *High:* fire is drawn as blackbody light (a dull red edge, orange, yellow, and a pale heart), in fewer and bigger tongues, with a sooty edge. Smoke is bigger and fewer; smoke born in a fire is lit from within in its own colour. Blasts make a white-hot flash, lumpy fireballs that cool through orange and red, and a few tongues. Heat shimmers over fires, and blasts push a ring of shocked air out. Particles take up to eight lights a corner, and smoke born in a fire takes all of them. High draws no flash lights: a flash keeps only its shock ring.
+- *High:* fire is drawn as blackbody light (a dull red edge, orange, yellow, and a pale heart), in fewer and bigger tongues, with a sooty edge. Smoke is bigger and fewer; smoke born in a fire is lit from within in its own colour. Blasts make a white-hot flash, lumpy fireballs that cool through orange and red, and a few tongues. Heat shimmers over fires, and blasts push a ring of shocked air out. Smoke takes up to eight lights a corner, and smoke born in a fire takes all of them (fire, sparks and glows take none). High draws no flash lights: a flash keeps only its shock ring.
 - *Ultra:* everything High draws, plus flash lights (a burst of light at each blast, charge or clash, in up to forty light places), the finer atlas, and smoke with a second noise tap that churns its inside and one tap toward the sun for self-shadow.
 
 **The governor's shed order** (`resolution.rs`, `gc_render::SHED_ORDER`). On Ultra the governor switches off one look at a time, heaviest first: 1 bark reach, 2 ground relief, 3 smoke flow, 4 the extra sixteen lights (back to 24; this is `SHED_LIGHTS_AT`), 5 rain rings, 6 canopy dapple, 7 sky extras. Step 8 takes Ultra's tier down to High's looks, which drops the Ultra ground arrays and also turns the flash lights off, since flashes need the Ultra tier. On High there is one step, down to Balanced's looks. A step needs three windows in a row (half a second each) over 90% of the frame budget, and at least twenty windows since the last step (two when the GPU is over 1.5 times the target). A look comes back after 120 windows under 60% of the target, one at a time. A look shed again within 40 windows of coming back stays off for the session. The Settings screen and the overlay say which looks are off.
 
-**The Standard text is main's.** The three shader files are cut into two texts by `variant.rs`. Re-run at this commit: the Standard cut of each of `world.wgsl`, `post.wgsl` and `particles.wgsl` is identical to the same cut of `7fc91dc6`. The picture check in the implementer's notes (step 1c) found that Balanced and Battery renders of the sandbox and the fx gallery differ from main by 441 to 24,431 pixels, while main against itself differs by 496 to 24,431. So the picture is identical within the lavapipe repeat noise, not pixel for pixel, except the siege fire scene, which differs by 0 pixels.
+**The Standard text is main's.** The three shader files are cut into two texts by `variant.rs`. Re-run at this commit: the Standard cut of each of `world.wgsl`, `post.wgsl` and `particles.wgsl` is identical to the same cut of `7fc91dc6`. The text identity is the verified claim. The implementer also compared Balanced and Battery pictures of the sandbox and the fx gallery with main's (differences inside the lavapipe repeat noise of main against itself, and 0 pixels in the siege fire scene), but those images and logs are not kept in the repo, so that part cannot be checked from it.
 
 **Switches and flags**
 
@@ -486,8 +486,8 @@ The fourth stage of the graphics plan: fire drawn as hot light, smoke lit and er
 
 **Photosensitivity and accessibility**
 
-- *Flash lights* are Ultra only and off under Clarity and under reduced screen shake. A flash rises in a tenth of its life and then decays. A big flash (strength 2 or more) starts at most three times a second. Flashes take at most a quarter of the light places; the fires and lamps keep the rest, so a melee cannot push them out. By day a flash is 35% of its night brightness.
-- *Not rationed:* the rate limit covers point lights only. The white core of a blast and its shock rings are not counted against the three-a-second limit. A barrage of blasts gives repeated bright flashes in those, and that is a gap.
+- *Flash lights* are Ultra only and off under Clarity and under reduced screen shake. A flash rises in a tenth of its life and then decays. A big flash (strength 2 or more) starts at most three times a second, and a smaller one (sparks at 1.4, charge hits at 1.6, casts at 1.8) at most twelve times a second (the smaller limit is loose, and 'big' is a strength, not an area: a small flash can still be several tiles across). Flashes take a quarter of the light places while fires want them, and any places the fires leave empty (with no fires, all of them); the fires and lamps keep the rest, so a melee cannot push them out. By day a flash is 35% of its night brightness.
+- *Not rationed:* the rate limits cover point lights only. The white core of a blast and its shock rings are not counted against either limit. A barrage of blasts gives repeated bright flashes in those, and that is a gap. Even the point lights are not capped at three a second as a whole: up to twelve small ones a second are allowed besides the three big ones.
 - *Clarity* turns off the flash lights and the heat haze (the composite draws no distortions under Clarity). It does not change the fire or smoke recipes, because the tier comes from the Graphics preset, not from Clarity.
 - *Reduced screen shake* drops the shock rings and calms the shimmer to 35% of its strength.
 
@@ -495,20 +495,20 @@ The fourth stage of the graphics plan: fire drawn as hot light, smoke lit and er
 
 These are stills from lavapipe, looked at by me at the size the files were read at, not on a display. The side-by-side sheets are *before* (main, same demo), *after, High* and *after, Ultra*.
 
-- `side-by-side-blast-dusk.png`: the clearest change. Before, the blast is a soft yellow glow and a faint ring. High and Ultra have a white-hot core with an orange rim and a small flame tongue beside the rock on the left. It reads more as fire and less as glow. The core's edge is hard, almost sticker-like, in a still. Ultra's rim is a little redder than High's.
-- `side-by-side-gallery-close-night.png`, `side-by-side-gallery-wide-dusk.png`, `side-by-side-heat-source-dusk.png`: the black smoke columns on the left turn brown-red and lit from their foot, where a small flame tongue now stands. The blue cloud on the right is paler and wispier in High and Ultra. A flame tongue shows at the right edge in the close night. Visible, and the most readable change of the set. Ultra's smoke at the left of the wide dusk is paler and more diffuse than High's, which may read as dust rather than smoke.
-- `side-by-side-siege-gallery-night.png`: the blue smoke is more transparent in High and Ultra, the sparks are thinner, and there is a flame tongue at the left and the right edge. The red striped light on the ground is the same in all three. Ultra adds a grey smoke at the bottom left.
+- `side-by-side-blast-dusk.png`: the clearest change. Before, the blast is already a round white core with a soft orange halo and a ring. High and Ultra have an irregular, hard-edged white core with a red-orange rim, and small flame tongues beside the rock and the bush on the left. It reads more as fire and less as a round glow. The core's edge is hard, almost sticker-like, in a still. Ultra's rim is a little redder than High's.
+- `side-by-side-gallery-close-night.png`, `side-by-side-gallery-wide-dusk.png`, `side-by-side-heat-source-dusk.png`: the dense dark smoke column on the left of main's frame all but disappears in High and Ultra: what is left is a faint, translucent brownish-pink haze over a flame tongue at its foot, much shorter and fainter than before. That is the opposite of 'dark smoke stays dark', and a readability change for the worse for anyone who used the black column to find a fire (see the summary and the list for Mario). The blue cloud on the right is a little paler in High and Ultra. A flame tongue shows at the right edge in the close night. The flame tongues are the change that reads as better. Ultra's smoke at the left of the wide dusk is paler and more diffuse than High's, which may read as dust rather than smoke.
+- `side-by-side-siege-gallery-night.png`: the dark smoke column at the left is much fainter in High and Ultra, the sparks are thinner, and there is a flame tongue at the left and the right edge. The blue cloud does not look clearly more transparent than main's. The red striped light on the ground is the same in all three, and so is the grey smoke at the bottom left (it is in the High panel too).
 - `side-by-side-battle-fire-dusk.png` and the individual `before-battle-fire-dusk.png`, `after-high-battle-fire-dusk.png`, `after-ultra-battle-fire-dusk.png`: at full frame, the three look the same to me around the burning patch by the rocks. Not visibly better; not visibly worse.
 - `side-by-side-battle-night-rain.png` and the three `*-battle-night-rain.png` files: the lit fire pools and the lit rock read the same in all three. Ultra has a busier grey rain veil and more layers of streaks across the dark ground. Not clearly better.
 - `after-high-heat-source-dusk-haze-off.png` and `after-high-heat-source-dusk.png`: I cannot pick the heat shimmer out by eye between these two. The pixel test below is the only evidence that the haze changes anything, and the shimmer's look is not confirmed in these stills.
 - `before-gallery-close-night.png`, `before-gallery-wide-dusk.png`, `before-heat-source-dusk.png`, `before-siege-gallery-night.png`: the baselines for the rows above. The before frames have dark, unlit smoke and no flame tongues.
 - `after-high-siege-gallery-night.png`, `after-ultra-siege-gallery-night.png`: see the side-by-side sheet above; the flame tongues are the change I can see.
 
-Summary of what is visibly better: fire reads as fire (blasts, the tongues at smoke feet, the lit smoke). What is subtle: the smoke's colour and the transparency of the blue clouds. What is not visible or looks worse: the battle at full frame shows no change; the Ultra rain veil is busier; the blast's white core is hard-edged; the heat shimmer is not visible in these stills.
+Summary of what is visibly better: fire reads as fire (blasts, the tongues at smoke feet). What is subtle: the blue clouds' paleness. What is not visible or looks worse: the dark smoke column is much fainter and shorter on High and Ultra, so a fire's smoke no longer marks it from afar; the battle at full frame shows no change; the Ultra rain veil is busier; the blast's white core is hard-edged; the heat shimmer is not visible in these stills.
 
 **Measurements**
 
-Raw GPU ms per frame (lavapipe, `GPU X ms a frame (20 frames)` line), from `/tmp/gc/g4/gtout/`. All 24 runs present; none missing.
+Raw GPU ms per frame (lavapipe, `GPU X ms a frame (20 frames)` line of the bench output; the raw logs were kept outside the repo). All 24 runs present; none missing.
 
 | Scene x quality | base run 1 | base run 2 | base run 3 | head run 1 | head run 2 | head run 3 | ratio head/base (runs 2+3 mean) |
 |---|---|---|---|---|---|---|---|
@@ -534,15 +534,15 @@ Notes:
 - The bench log ends with `alldone` after 27 lines; the wait did not time out.
 - These are lavapipe software Vulkan numbers at 1280x720. They overstate the real GPU cost, and the real Mac cost is unmeasured. Only the battle and fire scenes were timed, not a siege.
 
-Haze test (ImageMagick `compare -metric AE`, 1280x720 PNGs, in `/tmp/gc/g4/f/`):
+Haze test (ImageMagick `compare -metric AE`, 1280x720 PNGs of the heat-source dusk frame; the files are not kept):
 - haze-off-a vs haze-off-b (noise floor): 72 differing pixels.
 - haze-on vs haze-off-a: 138,788 differing pixels, about 15% of 921,600.
 
 **Not done**
 
 - Ground-aware dust and wind plumes are not built. Nothing in the diff or the code has them (no plume code, no ground-aware dust).
-- Smoke and flash lights do not cast shadows, and the water does not take the new lights.
-- The rate limit does not cover the blast's white core or its shock rings (see photosensitivity above).
+- Smoke and flash lights do not cast shadows. The water does take the extra sixteen lights and the flash lights on Ultra (its light loop runs over the whole list).
+- The rate limits do not cover the blast's white core or its shock rings (see photosensitivity above).
 - No large burning building was framed close up. The implementer's first proof set was framed wrong; the final siege stills show small fires only.
 - The heat shimmer's look has not been confirmed by eye in any still.
 - The governor's thresholds have been tested only in unit tests and on lavapipe, not on a real GPU.
@@ -550,7 +550,7 @@ Haze test (ImageMagick `compare -metric AE`, 1280x720 PNGs, in `/tmp/gc/g4/f/`):
 **What Mario must judge on his Mac**
 
 - Fire against bloom: whether the blackbody fire on High and Ultra is too bright under the glow, since the blast's white core is now the brightest thing in a dusk frame.
-- Smoke against readability: whether lit dark smoke over units hides them in a close-up at dusk and at night.
+- Smoke against readability: the dark smoke column is now much fainter on High and Ultra (it may be too faint to mark a fire), and whether the lit smoke over units hides them in a close-up at dusk and at night.
 - Flash lights in a big night battle on Ultra: whether three big flashes a second is still too many, and whether the thirty-five percent by day is right.
 - Whether the heat haze reads as air rather than a smear over fires, and whether the shock rings are too strong.
 - Ultra cost in a siege: nothing has been timed there, and the governor's thresholds have never seen a real GPU.
