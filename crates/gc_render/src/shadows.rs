@@ -124,6 +124,11 @@ pub const NEAR_BLEND: f32 = 0.1;
 /// (a few paces); the near square is then put ahead of the eye.
 const RIDE_ZOOM: f32 = 8.0;
 
+/// The near map's size in bytes (the far map's: 16 bits a texel).
+pub fn near_map_bytes() -> u64 {
+    u64::from(SHADOW_SIZE) * u64::from(SHADOW_SIZE) * 2
+}
+
 /// The near square's side for a camera `zoom` tiles from what it looks at.
 pub fn near_side(zoom: f32) -> f32 {
     ((zoom * 0.7 / NEAR_STEP).ceil() * NEAR_STEP).clamp(NEAR_SIDE_MIN, NEAR_SIDE_MAX)
@@ -311,6 +316,17 @@ mod tests {
         };
         let d = texels(ma) - texels(mb);
         assert!((d - d.round()).abs().max_element() < 1e-2, "{d}");
+    }
+
+    #[test]
+    fn the_near_map_costs_eight_mebibytes() {
+        assert_eq!(near_map_bytes(), 8 << 20);
+        assert_eq!(
+            near_map_bytes(),
+            u64::from(SHADOW_SIZE)
+                * u64::from(SHADOW_SIZE)
+                * u64::from(SHADOW_FORMAT.block_copy_size(None).unwrap())
+        );
     }
 
     #[test]

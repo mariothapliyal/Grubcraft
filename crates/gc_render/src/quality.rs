@@ -106,6 +106,17 @@ pub const SHED_ORDER: [&str; SHED_STEPS as usize] = [
     "sky extras",
 ];
 
+/// Which of Ultra's shadow looks are drawn (`Quality::shadow_looks`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ShadowLooks {
+    /// Shadow edges that harden toward the foot of what casts them.
+    pub contact_hardening: bool,
+    /// The near shadow map is drawn and read.
+    pub near: bool,
+    /// The sun's light is marched through the air.
+    pub shafts: bool,
+}
+
 /// How many extras there are to shed.
 pub const SHED_STEPS: u8 = 12;
 
@@ -156,6 +167,21 @@ impl Quality {
         }
     }
 
+    /// Which of Ultra's shadow looks to draw: none below Ultra, none while
+    /// the renderer has not what they need (`ready`: the Ultra shader text,
+    /// the near map, shadows on, the dev switch), each gone from its step of
+    /// the ladder (shafts first), and Clarity keeps the fixed soft edge and
+    /// no light in the air (a shadow's crisp near edge is information, so
+    /// the near map stays).
+    pub(crate) fn shadow_looks(self, ready: bool) -> ShadowLooks {
+        let on = ready && self.tier == Tier::Ultra;
+        ShadowLooks {
+            contact_hardening: on && self.shed < SHED_PCSS_AT && !self.clarity,
+            near: on && self.shed < SHED_NEAR_AT,
+            shafts: on && self.shed < SHED_SHAFTS_AT && !self.clarity,
+        }
+    }
+
     /// How many extras are shed, as the shaders read it (0 below Ultra,
     /// where nothing is shed). It counts from the bark's reach: the shadows'
     /// three steps ahead of it are read from the Ultra shadows' own uniform
@@ -179,6 +205,56 @@ mod tests {
         assert_eq!(Quality::default().lanes(), [0.0; 4]);
         assert!(Tier::Standard < Tier::High && Tier::High < Tier::Ultra);
         assert_eq!(Tier::Ultra.lane(), 2.0);
+    }
+
+    #[test]
+    fn ultras_shadow_looks_are_ultra_only_and_go_in_the_ladders_order() {
+        let q = |tier, clarity, shed| Quality {
+            tier,
+            clarity,
+            shed,
+        };
+        let all = ShadowLooks {
+            contact_hardening: true,
+            near: true,
+            shafts: true,
+        };
+        // Below Ultra, or without what they need: nothing, whatever the shed.
+        for tier in [Tier::Standard, Tier::High] {
+            assert_eq!(q(tier, false, 0).shadow_looks(true), ShadowLooks::default());
+        }
+        assert_eq!(
+            q(Tier::Ultra, false, 0).shadow_looks(false),
+            ShadowLooks::default()
+        );
+        assert_eq!(q(Tier::Ultra, false, 0).shadow_looks(true), all);
+        // One step at a time: shafts, then the near map, then the edges.
+        let step = |shed| q(Tier::Ultra, false, shed).shadow_looks(true);
+        assert_eq!(
+            step(SHED_SHAFTS_AT),
+            ShadowLooks {
+                shafts: false,
+                ..all
+            }
+        );
+        assert_eq!(
+            step(SHED_NEAR_AT),
+            ShadowLooks {
+                shafts: false,
+                near: false,
+                ..all
+            }
+        );
+        assert_eq!(step(SHED_PCSS_AT), ShadowLooks::default());
+        assert_eq!(step(SHED_STEPS), ShadowLooks::default());
+        // Clarity: the fixed edge and clear air, the near map kept.
+        assert_eq!(
+            q(Tier::Ultra, true, 0).shadow_looks(true),
+            ShadowLooks {
+                near: true,
+                ..ShadowLooks::default()
+            }
+        );
     }
 
     #[test]

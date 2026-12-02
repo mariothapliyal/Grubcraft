@@ -1797,9 +1797,7 @@ impl Renderer {
                 view_formats: &[],
             });
             let view = texture.create_view(&Default::default());
-            let bytes = u64::from(SHADOW_SIZE)
-                * u64::from(SHADOW_SIZE)
-                * u64::from(SHADOW_FORMAT.block_copy_size(None).unwrap_or(2));
+            let bytes = shadows::near_map_bytes();
             self.near_shadow = Some(NearMap {
                 _texture: texture,
                 view,
@@ -3023,15 +3021,12 @@ impl Renderer {
         // Ultra's shadows: which of the three looks are on (the governor
         // sheds shafts, then the near map, then the hardening edges), and the
         // near map's fit.
-        let ultra_shadows = self.quality.tier == Tier::Ultra
-            && self.ultra.is_some()
-            && self.options.ultra_shadows
-            && shadows;
-        let shed = self.quality.shed;
+        let looks = self
+            .quality
+            .shadow_looks(self.ultra.is_some() && self.options.ultra_shadows && shadows);
         let night = sun.y < NEAR_SUN_LOW;
-        let near_fit = (ultra_shadows
+        let near_fit = (looks.near
             && !night
-            && shed < SHED_NEAR_AT
             && self.near_shadow.is_some()
             && self.air.zoom <= shadows::NEAR_REACH)
             .then(|| self.near_view(&frame, terrain, sun))
@@ -3052,16 +3047,14 @@ impl Renderer {
                 ),
             ],
             soft: [
-                // Clarity keeps the old fixed softness.
-                f32::from(u8::from(
-                    ultra_shadows && shed < SHED_PCSS_AT && !self.quality.clarity,
-                )),
+                // (Clarity keeps the old fixed softness.)
+                f32::from(u8::from(looks.contact_hardening)),
                 look.sun_size.clamp(0.0, 0.5),
                 texel,
                 0.0,
             ],
             shaft: [
-                if ultra_shadows && shed < SHED_SHAFTS_AT && !self.quality.clarity && !night {
+                if looks.shafts && !night {
                     SHAFT_SCATTER * look.shafts.clamp(0.0, 2.0)
                 } else {
                     0.0
@@ -4767,6 +4760,9 @@ mod tests {
             // The ground marks' passes (one text, no variants).
             include_str!("shaders/trample.wgsl").to_string(),
         ];
+        // Ultra's shadows and light in the air (the three Ultra entries
+        // splice them in; each must also translate to Metal).
+        sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         for high in [false, true] {
             sources.push(rock::world_source_for(high));
             sources.push(post(high));
@@ -4840,6 +4836,37 @@ mod tests {
     /// must move together. The last three vectors are the lanes added for
     /// the quality tier, the wind and later looks (docs/31-surface-detail.md,
     /// "Water, stage 1").
+    /// `NearShadow` is written to the GPU as bytes and read by
+    /// shadow_ultra.wgsl's struct of the same name.
+    #[test]
+    fn the_near_shadow_uniform_matches_its_shader_struct() {
+        assert_eq!(size_of::<NearShadow>(), 64 + 3 * 16);
+        assert_eq!(std::mem::offset_of!(NearShadow, near), 64);
+        assert_eq!(std::mem::offset_of!(NearShadow, soft), 80);
+        assert_eq!(std::mem::offset_of!(NearShadow, shaft), 96);
+        let source = rock::world_source_ultra().unwrap();
+        let at = source.find("struct NearShadow {").expect("declared");
+        let decl: String = source[at..]
+            .lines()
+            .take_while(|l| !l.starts_with("};"))
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let fields: Vec<&str> = decl.lines().skip(1).map(str::trim).collect();
+        assert_eq!(
+            fields,
+            [
+                "view_proj: mat4x4<f32>,",
+                "near: vec4<f32>,",
+                "soft: vec4<f32>,",
+                "shaft: vec4<f32>,"
+            ]
+        );
+        // The Ultra shadows' bindings are the layout's last two.
+        assert!(source.contains("@group(0) @binding(25) var shadow_near: texture_depth_2d;"));
+        assert!(source.contains("@group(0) @binding(26) var<uniform> ns: NearShadow;"));
+    }
+
     #[test]
     fn globals_layout_is_stable() {
         // 3 matrices, 14 vectors, 48 for the lights, 4 appended, then Ultra's
