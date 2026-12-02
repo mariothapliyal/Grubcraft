@@ -200,14 +200,15 @@ impl Lights {
             })
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        // The glows have their share of the places whatever the flashes do,
-        // and the flashes the rest (with any the glows leave empty), so a
-        // melee cannot push a fire out and let it back as the sparks die.
-        let room = cap - cap / BURST_SHARE;
-        let for_bursts = cap - ranked.len().min(room);
+        // The flashes may take a quarter of the places, and any the fires
+        // leave empty; the fires keep the rest, so a melee cannot push them
+        // out all at once and let them back as the sparks die (a fire at the
+        // margin fades by rank as the flashes come and go).
+        let burst_cap = (cap / BURST_SHARE).max(cap.saturating_sub(ranked.len()));
         let mut out: Vec<(f32, PointLight)> = bursts;
         out.sort_by(|a, b| b.0.total_cmp(&a.0));
-        out.truncate(for_bursts);
+        out.truncate(burst_cap);
+        let room = cap - out.len();
         let mut lights: Vec<PointLight> = out.into_iter().map(|(_, l)| l).collect();
         let glows: Vec<PointLight> = ranked
             .into_iter()

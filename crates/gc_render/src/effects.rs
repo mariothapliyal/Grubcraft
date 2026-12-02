@@ -907,7 +907,10 @@ impl Effects {
                 gravity: 9.0,
                 drag: 0.9,
                 shape: Shape::Streak,
-                flags: flags::STRETCH | flags::ADDITIVE | self.fire_flag(),
+                // Plain light, as Standard draws it: through the fire ramp a spark
+                // turned orange and its tail was torn off short, and a spark is
+                // how a player sees where the melee is.
+                flags: flags::STRETCH | flags::ADDITIVE,
                 seed: self.rng.byte(),
                 ..Particle::default()
             });
