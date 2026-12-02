@@ -192,7 +192,11 @@ fn vs_particle(p: FxIn) -> FxOut {
     let col = mix(p.color, p.color_end, u);
 //#if high
     // A fire's smoke keeps its opacity to the end and leaves by the fade.
-    var alpha = select(col.a, p.color.a, is_soot) * smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.35, 1.0, u));
+    // It also comes in slowly (over its first quarter of life, about the first
+    // tile of its rise), so the flame at the fire's foot shows and the dark
+    // column stands above it.
+    let rise = select(smoothstep(0.0, 0.1, u), smoothstep(0.04, 0.24, u), is_soot);
+    var alpha = select(col.a, p.color.a, is_soot) * rise * (1.0 - smoothstep(0.35, 1.0, u));
 //#else
     var alpha = col.a * smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.35, 1.0, u));
 //#endif
@@ -370,15 +374,19 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
     if in.cell.z < -0.5 {
         // Soot is dark, so the fire's light shows on its underside: the part
         // of the puff that faces down takes the light of the fires round it
-        // and the warmth it was born in, most at the foot of the column.
+        // and the warmth it was born in, most at the foot of the column. At
+        // night the warmth is held down so the body stays a dark shape of its
+        // own and does not turn into a pink haze.
+        let dim = 1.0 - smoothstep(0.03, 0.3, dot(in.amb, vec3<f32>(0.3333)));
         let below = smoothstep(0.35, -0.85, in.uv.w);
         let young = 1.0 - smoothstep(0.0, 0.7, u);
-        fired += (min(in.glow.rgb, vec3<f32>(3.0)) * 0.16 + vec3<f32>(1.0, 0.36, 0.07) * (in.glow.a * 0.5))
+        let warm = (min(in.glow.rgb, vec3<f32>(3.0)) * 0.16 + vec3<f32>(1.0, 0.36, 0.07) * (in.glow.a * 0.5))
             * below * (0.25 + 0.75 * young);
-        // A cool floor of sky light, a little more with height, so a column
-        // of soot stands out against a dark night ground instead of being
-        // black on black (Standard's blue-grey smoke does).
-        fired += vec3<f32>(0.008, 0.012, 0.022) * (0.5 + 0.5 * u);
+        fired += min(warm * mix(1.0, 0.4, dim), vec3<f32>(0.5, 0.2, 0.06));
+        // A cool floor of sky light, a little more with height, that grows as
+        // the light fails, so a column of soot is a blue-grey body against a
+        // dark night ground instead of black on black (Standard's smoke is).
+        fired += vec3<f32>(0.011, 0.016, 0.033) * dim * (0.6 + 0.4 * u);
     }
     let c = fired * in.air.w + in.air.rgb;
     return vec4<f32>(c * a, a);

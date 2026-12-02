@@ -453,7 +453,10 @@ pub(crate) struct ParticlesGpu {
     /// Whether the last tier asked for drew with the High and Ultra text.
     was_rich: bool,
     /// The effects clock at the last flush, and when the last fire particle
-    /// written to the ring is certainly dead.
+    /// written to the ring is certainly dead. `flags::FIRE` is also the soot
+    /// bit (`flags::SOOT`), so this covers the soot of a fire's smoke, which
+    /// Standard's text draws as plain smoke but which lives as long as the
+    /// smoke does.
     clock: f32,
     fire_dies: f32,
     ring: Ring,
@@ -714,9 +717,12 @@ impl ParticlesGpu {
         let rich = tier != crate::Tier::Standard;
         if self.was_rich && !rich && self.fire_dies > self.clock {
             // Standard's text has no flame pictures: a tongue or fireball
-            // still flying would be drawn as a flat blob. The governor
-            // brings the tier down only when frames are already slow, so
-            // the particles of the moment go with it.
+            // still flying would be drawn as a flat blob. The soot of a
+            // fire's smoke shares the FIRE bit, so it is counted here too
+            // and goes with them (Standard would draw it as an opaque
+            // charcoal puff). The governor brings the tier down only when
+            // frames are already slow, so the particles of the moment go
+            // with it.
             self.clear();
         }
         self.was_rich = rich;

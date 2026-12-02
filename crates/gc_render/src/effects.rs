@@ -756,7 +756,9 @@ impl Effects {
                 )
             };
             self.out.push(Particle {
-                pos: pos + Vec3::new(at.x, 0.0, at.y),
+                // Soot is born a flame's height up, so the tongues at the
+                // fire's foot show under the column.
+                pos: pos + Vec3::new(at.x, if sooty { size * 0.4 } else { 0.0 }, at.y),
                 vel: Vec3::new(0.0, self.rng.between(0.7, 1.4), 0.0),
                 life: self.rng.between(3.5, 6.0),
                 size: [size * 0.3 * big, size * self.rng.between(1.1, 1.9) * big],
