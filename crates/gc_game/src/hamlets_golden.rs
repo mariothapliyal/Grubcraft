@@ -79,12 +79,32 @@ impl Script {
             self.trader = (world.regiments.iter())
                 .find(|r| r.owner == 0 && r.unit == self.worker)
                 .map(|r| r.handle);
+            // The worker walks over to the market's middle.
+            if let Some(regiment) = self.trader {
+                out.push(order(
+                    0,
+                    Command::MoveTo {
+                        regiment,
+                        target: view(self.market).at,
+                        facing: None,
+                        files: 0,
+                        brigade: 0,
+                        pace: gc_fixed::Fx::ZERO,
+                    },
+                ));
+            }
         }
-        // The market: a deal every three seconds once the worker has met it.
-        let met = view(self.market).known & 1 == 1;
-        if let (Some(trader), true) = (self.trader, met)
+        // The market: a deal every three seconds.
+        // Dealt only when the market answers yes (once the worker has met
+        // it and stands within reach).
+        let ready = |trader| match self.deals {
+            0..=3 => (world.barter_check(0, trader, self.market, self.deals < 3)).is_ok(),
+            _ => world.gift_check(0, self.market, 2).is_ok(),
+        };
+        if let Some(trader) = self.trader
             && self.deals < DEALS
             && t >= self.next_deal
+            && ready(trader)
         {
             let k = self.market as u8;
             out.push(order(

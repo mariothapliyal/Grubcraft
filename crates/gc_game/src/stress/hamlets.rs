@@ -14,19 +14,34 @@
 
 use gc_fixed::FxVec2;
 use gc_sim::events::Event;
-use gc_sim::hamlets::{HamletKind, RUIN_SECS, SACK_SECS};
+use gc_sim::hamlets::{BURN_RING, HamletKind, RUIN_SECS, SACK_SECS};
 use gc_sim::relations::Stance;
 use gc_sim::{Command, PlayerCommand, TICKS_PER_SECOND, World};
 
 use super::arena;
-use super::camps::{beside, tiles, world};
+use super::camps::{SEED, beside, tiles};
 use super::{Report, Scenario, seconds};
-use crate::headless::Real;
+use crate::conquest;
+use crate::headless::{Headless, Real};
+
+/// A Medium grown Conquest map (from 448 tiles the land has Towns and a
+/// Bazaar), Ember Clans against the Brood.
+fn world(real: &Real) -> World {
+    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, 448, SEED);
+    let h = Headless::new(
+        real,
+        map,
+        &[gc_data::Faction::EmberClans, gc_data::Faction::Brood],
+        SEED,
+    );
+    let plan = h.plan(gc_ui::lobby::Tempo::Standard, gc_sim::Victories::default());
+    h.world(&plan)
+}
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "hamlets",
     about: "three regiments raid a Village and then a Town, a column and a line march through a hamlet's green",
-    budget_ms: 90_000,
+    budget_ms: 20_000,
     run,
 };
 
@@ -68,11 +83,7 @@ fn passing(real: &Real, report: &mut Report) {
         return;
     };
     let h = world.hamlets().nth(k).unwrap();
-    let (Some(g), Some(west), Some(east)) = (
-        h.garrison,
-        beside(&world, h.at, 30, 2),
-        beside(&world, h.at, 30, 0),
-    ) else {
+    let (Some(g), Some(east)) = (h.garrison, beside(&world, h.at, 30, 0)) else {
         report.check("open ground either side of the hamlet", false);
         return;
     };
@@ -119,14 +130,23 @@ fn passing(real: &Real, report: &mut Report) {
     );
 
     // The line: abreast across the road, back through the same green.
-    let abreast = [below(west, -6), west, below(west, 6)];
-    let line_spots: Vec<_> = (0..RAIDERS).map(|n| (line[n % 3], abreast[n])).collect();
+    // Each regiment's place found on open ground, 6 tiles apart.
+    let abreast: Vec<_> = [-6, 0, 6]
+        .into_iter()
+        .filter_map(|dy| beside(&world, below(h.at, dy), 30, 2))
+        .collect();
+    let line_spots: Vec<_> = (abreast.iter().enumerate())
+        .map(|(n, &p)| (line[n % 3], p))
+        .collect();
     let row = arena::spawn(&mut world, 0, &line_spots, arena::EAST);
     let row_men = arena::soldiers(&world, &row);
     let orders: Vec<_> = row
         .iter()
         .enumerate()
-        .map(|(n, &r)| arena::move_to(0, r, below(east, 6 * n as i32 - 6)))
+        .map(|(n, &r)| {
+            let to = beside(&world, below(h.at, 6 * n as i32 - 6), 30, 0).unwrap_or(east);
+            arena::move_to(0, r, to)
+        })
         .collect();
     report.tick(&mut world, &orders);
     for _ in 0..MARCH_SECS * SECOND {
@@ -158,6 +178,9 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
         .filter_map(|n| beside(world, h.at, 14 + 6 * n as i32, 2).map(|p| (line[n % 3], p)))
         .collect();
     let raiders = arena::spawn(world, 0, &spots, arena::EAST);
+    // Fire catches only where something grows on the cottage ring (counted
+    // before the sack burns it).
+    let burnable = burnable_ring(world, h.at);
     let men_before = arena::soldiers(world, &raiders);
     let grub_before = world.bank(0).map_or(0, |b| b.grub);
     let mut orders: Vec<PlayerCommand> = raiders
@@ -211,6 +234,8 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
         }
         if fell.is_none() && world.regiments.get(garrison).is_none() {
             fell = Some(t);
+            // The guard is down: the raiders stand on the green to sack it.
+            orders.extend(raiders.iter().map(|&r| arena::move_to(0, r, h.at)));
         }
         if ruined.is_none() && world.hamlets().nth(k).is_some_and(|v| v.ruined) {
             ruined = Some(t);
@@ -280,7 +305,11 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
         format!("{name}: the raiders' Grub bank grows by the loot"),
         sacked.is_some() && bank >= grub_before + loot.0,
     );
-    report.check(format!("{name}: fire is kindled round it"), burnt > 0);
+    report.metric(format!("{name}: tiles on its ring that can burn"), burnable);
+    report.check(
+        format!("{name}: fire is kindled round it where anything grows"),
+        burnt > 0 || burnable == 0,
+    );
     report.check(
         format!("{name}: it stands ruined for the ruin's length, then rebuilds"),
         ruined.is_some()
@@ -295,6 +324,21 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
         world.hamlet_opinion(k, 0).unwrap().stance == Stance::Hostile,
     );
     sacked.is_some()
+}
+
+/// The tiles of the ring round `at` that a sack burns where something
+/// grows.
+fn burnable_ring(world: &World, at: FxVec2) -> usize {
+    let (cx, cy) = (at.x.floor_int(), at.y.floor_int());
+    let (r0, r1) = BURN_RING;
+    let terrain = world.terrain();
+    (cy - r1..=cy + r1)
+        .flat_map(|y| (cx - r1..=cx + r1).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let d2 = (x - cx).pow(2) + (y - cy).pow(2);
+            (r0 * r0..=r1 * r1).contains(&d2) && gc_sim::fire::burn_ticks(terrain.growth(x, y)) > 0
+        })
+        .count()
 }
 
 fn raids(real: &Real, report: &mut Report) {

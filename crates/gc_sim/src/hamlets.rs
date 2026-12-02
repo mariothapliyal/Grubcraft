@@ -604,7 +604,7 @@ mod tests {
 
 /// The ring of a sacked hamlet's cottages, in tiles from its middle: what
 /// burns.
-const BURN_RING: (i32, i32) = (7, 9);
+pub const BURN_RING: (i32, i32) = (7, 9);
 
 /// Raise hamlet `s`'s garrison in band `band` at room near its middle.
 fn raise(
