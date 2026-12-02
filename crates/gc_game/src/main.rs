@@ -169,6 +169,7 @@ mod bridge_deck;
 mod bridge_kit;
 mod buildings;
 mod camera;
+mod camp_marks;
 #[cfg(test)]
 mod camp_tests;
 mod cinema;
@@ -1442,6 +1443,8 @@ struct Running {
     fell_at: Option<u64>,
     /// The news line's word on the weather and nearby fires.
     sky_news: sky_news::SkyNews,
+    /// The items each hero carried a tick ago, to see one taken.
+    item_watch: camp_marks::ItemWatch,
     /// The First Harvest tutorial and the contextual hints.
     coach: coach::Coach,
     /// The tick the news last told of debris striking our troops.
@@ -1853,6 +1856,11 @@ fn sandbox_parties() -> Vec<Party> {
 
 /// A side's colour (a side past the party list borrows a team colour).
 fn color_of(parties: &[Party], owner: PlayerId) -> [u8; 3] {
+    // The creeps and the Grubfolk are nobody's side: their own colours,
+    // whatever the party list holds past the players.
+    if let Some(neutral) = camp_marks::neutral_color(owner) {
+        return neutral;
+    }
     parties
         .get(owner as usize)
         .map_or(TEAM_COLORS[owner as usize % TEAM_COLORS.len()], |p| p.color)
@@ -2524,6 +2532,7 @@ impl App {
                 .map(|s| s.saturating_mul(gc_sim::TICKS_PER_SECOND)),
             hold_camera: std::env::var_os("GC_HOLD_CAMERA").is_some(),
             sky_news: sky_news::SkyNews::default(),
+            item_watch: camp_marks::ItemWatch::default(),
             coach: coach::Coach::default(),
             debris_told: None,
             jam_told: None,
@@ -5527,6 +5536,9 @@ impl Running {
                 fx_to_f32(zone.radius),
             );
         }
+        if !viewing {
+            self.push_camp_marks();
+        }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
         let zoom = self.banner_zoom();
@@ -7635,6 +7647,7 @@ impl Running {
         self.recording = None;
         // The last match's weather and fires are no news in this one.
         self.sky_news = sky_news::SkyNews::default();
+        self.item_watch.reset();
         self.debris_told = None;
         self.jam_told = None;
         // A replay played with its own unit table; what was tuned before
@@ -8393,6 +8406,23 @@ impl Running {
         }
     }
 
+    /// A ring at each camp's post that is not cleared, in its mood's colour,
+    /// and a glowing marker where each item lies (those in sight).
+    fn push_camp_marks(&mut self) {
+        for c in self.world.camps() {
+            if let Some(mood) = camp_marks::mood_of(c.mood) {
+                camp_marks::push_camp_ring(&mut self.instances, from_fx_vec(c.at), mood, c.boss);
+            }
+        }
+        let time = self.puppets.time();
+        for d in self.world.items_on_ground() {
+            let at = from_fx_vec(d.at);
+            if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
+                camp_marks::push_item_marker(&mut self.instances, at, time);
+            }
+        }
+    }
+
     /// Where you may deploy: a dashed amber ring on the ground.
     fn push_zone_ring(instances: &mut Vec<BoxInstance>, centre: Vec2, radius: f32) {
         let dashes = ((std::f32::consts::TAU * radius / ZONE_DASH_SPACING) as usize).max(8);
@@ -9042,6 +9072,11 @@ impl Running {
         if !old_news {
             news.extend(sky);
         }
+        // A camp cleared, and an item the viewer's hero took.
+        let camp_lines = self.camp_news();
+        if !old_news {
+            news.extend(camp_lines.iter().map(String::as_str));
+        }
         // Said together, so none hides another from the same tick.
         if !news.is_empty() {
             self.say(news.join(". "));
@@ -9050,6 +9085,51 @@ impl Running {
             self.puppets.struck(b);
         }
         self.person_blows();
+    }
+
+    /// The news of the last tick's creep camps cleared (the loot, when it
+    /// was the viewer's side, and an alert badge where; who did it, when the
+    /// camp is in sight) and of items the viewer's heroes took.
+    fn camp_news(&mut self) -> Vec<String> {
+        let side = self.sandbox.side;
+        let tick = self.world.tick_count();
+        let mut lines = Vec::new();
+        let cleared = self.world.camps_cleared().to_vec();
+        if !cleared.is_empty() {
+            let camps: Vec<_> = self.world.camps().collect();
+            for c in cleared {
+                let at = from_fx_vec(c.at);
+                let loot = camps.get(usize::from(c.camp));
+                let (grub, marrow) = loot.map_or((0, 0), |v| (v.grub, v.marrow));
+                if c.by == Some(side) {
+                    self.hud.note(gc_ui::alerts::AlertKind::Camp, at, tick);
+                    lines.push(camp_marks::cleared_line(true, "", grub, marrow));
+                } else if let Some(by) = c.by
+                    && (self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)))
+                {
+                    let who = party_name(&self.parties, by);
+                    lines.push(camp_marks::cleared_line(false, &who, grub, marrow));
+                }
+            }
+        }
+        let took = self
+            .item_watch
+            .look(self.world.heroes().map(|h| (h.owner, h.unit, h.items)));
+        for (owner, unit, item) in took {
+            let (Some(card), Some(name)) = (
+                camp_marks::item_card(item),
+                self.units.names.get(usize::from(unit)),
+            ) else {
+                continue;
+            };
+            if owner == side {
+                lines.push(camp_marks::took_line(
+                    name.trim_start_matches("The "),
+                    card.name,
+                ));
+            }
+        }
+        lines
     }
 
     /// A storm, fog or snow coming in or clearing, and woods catching fire

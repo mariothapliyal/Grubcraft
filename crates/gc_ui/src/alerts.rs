@@ -32,6 +32,8 @@ pub enum AlertKind {
     Rout,
     /// An ally pinged this spot (online battles).
     Ping,
+    /// A creep camp was cleared here.
+    Camp,
 }
 
 impl AlertKind {
@@ -41,6 +43,7 @@ impl AlertKind {
             AlertKind::Ambush => "A",
             AlertKind::Rout => "R",
             AlertKind::Ping => "P",
+            AlertKind::Camp => "C",
         }
     }
 
@@ -50,6 +53,7 @@ impl AlertKind {
             AlertKind::Ambush => theme::WELD,
             AlertKind::Rout => ROUT,
             AlertKind::Ping => theme::WOAD,
+            AlertKind::Camp => theme::WELD,
         }
     }
 }
