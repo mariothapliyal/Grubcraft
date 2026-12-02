@@ -25,6 +25,8 @@ pub mod bodies;
 pub mod bridges;
 pub mod brigades;
 pub mod camps;
+#[cfg(test)]
+mod camp_sim_tests;
 pub mod champions;
 pub mod chords;
 pub mod clearing;
