@@ -34,6 +34,7 @@ use std::path::Path;
 
 use gc_fixed::FxVec2;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
+use gc_sim::companies::{CompanyKind, CompanySetup, MAX_COMPANIES, MAX_ROSTER};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
@@ -60,6 +61,10 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 68: the Conquest setup's mercenary companies (read as none), and the
+///   hire-company, dismiss-company and outbid commands (tags 70 to 72);
+/// - 67: the Conquest setup's frontier sites (read as none), and the rob
+///   command (tag 69);
 /// - 66: the Conquest setup's mercenary units (read as none), and the
 ///   hire, dismiss, rumour and buy-item commands (tags 65 to 68);
 /// - 65: the Conquest setup's hamlets (read as none), and the barter and
@@ -133,7 +138,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 67;
+pub const FORMAT: u16 = 68;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -252,6 +257,8 @@ pub struct ConquestRecord {
     pub hires: [Option<gc_sim::UnitId>; HIRE_KINDS],
     /// The frontier sites (format 67 on).
     pub sites: Vec<SiteSetup>,
+    /// The mercenary companies (format 68 on).
+    pub companies: Vec<CompanySetup>,
 }
 
 impl ConquestRecord {
@@ -275,6 +282,7 @@ impl ConquestRecord {
             hamlets: setup.hamlets.iter().take(MAX_HAMLETS).copied().collect(),
             hires: setup.hires,
             sites: setup.sites.iter().take(MAX_SITES).copied().collect(),
+            companies: (setup.companies.iter().take(MAX_COMPANIES).copied()).collect(),
         }
     }
 
@@ -296,6 +304,7 @@ impl ConquestRecord {
             hamlets: &self.hamlets,
             hires: self.hires,
             sites: &self.sites,
+            companies: &self.companies,
         }
     }
 
@@ -367,6 +376,17 @@ impl ConquestRecord {
             w.var(u64::from(s.camp.unwrap_or(0)));
             w.bool(s.caravan.is_some());
             w.var(u64::from(s.caravan.unwrap_or(0)));
+        }
+        w.var(self.companies.len() as u64);
+        for c in &self.companies {
+            w.vec(c.home);
+            w.u8(c.kind as u8);
+            w.var(u64::from(c.captain));
+            for unit in c.roster {
+                w.bool(unit.is_some());
+                w.var(u64::from(unit.unwrap_or(0)));
+            }
+            w.u8(c.honour);
         }
     }
 
@@ -494,6 +514,29 @@ impl ConquestRecord {
                 });
             }
         }
+        let mut companies = Vec::new();
+        if format >= 68 {
+            let n: usize = r.var_as().filter(|&n| n <= MAX_COMPANIES)?;
+            for _ in 0..n {
+                let home = r.vec()?;
+                let kind = CompanyKind::from_u8(r.u8()?)?;
+                let captain = r.var_as()?;
+                let mut roster = [None; MAX_ROSTER];
+                for unit in &mut roster {
+                    let some = r.bool()?;
+                    let id = r.var_as()?;
+                    *unit = some.then_some(id);
+                }
+                let honour = r.u8()?.min(100);
+                companies.push(CompanySetup {
+                    kind,
+                    home,
+                    captain,
+                    roster,
+                    honour,
+                });
+            }
+        }
         Some(ConquestRecord {
             buildings,
             units,
@@ -511,6 +554,7 @@ impl ConquestRecord {
             hamlets,
             hires,
             sites,
+            companies,
         })
     }
 }
@@ -1974,6 +2018,13 @@ mod tests {
                 caravan: None,
             },
         ];
+        let companies = [CompanySetup {
+            kind: CompanyKind::Ronin,
+            home: FxVec2::from_ints(40, 40),
+            captain: 1,
+            roster: [Some(0), None, Some(1), None],
+            honour: 35,
+        }];
         let mut meters = [Meter::NotBuilt; MAX_PARTIES];
         meters[0] = Meter::Resonance;
         meters[1] = Meter::Honor;
@@ -1994,6 +2045,7 @@ mod tests {
             hamlets: &hamlets,
             hires: [Some(1), None, Some(0), None],
             sites: &sites,
+            companies: &companies,
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));

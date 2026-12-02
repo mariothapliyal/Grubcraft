@@ -279,6 +279,22 @@ pub enum Event {
     CaravanRobbed { player: PlayerId, at: FxVec2 },
     /// A lost caravan nobody saved went on its way.
     CaravanGone { at: FxVec2 },
+    /// `owner` hired mercenary company `company` (in
+    /// [`crate::World::companies`]), or it came over to them.
+    CompanyHired { company: u8, owner: PlayerId },
+    /// `owner` could not pay company `company`'s upkeep: it walks if the
+    /// next goes unpaid too.
+    CompanyUnpaid { company: u8, owner: PlayerId },
+    /// Company `company` left `from`'s service (term over, dismissed,
+    /// unpaid, outbid or put out).
+    CompanyLeft { company: u8, from: PlayerId },
+    /// Company `company` took `to`'s offer to leave `from`: it changes
+    /// sides once out of a fight.
+    CompanyTurned {
+        company: u8,
+        from: PlayerId,
+        to: PlayerId,
+    },
 }
 
 /// The bit player `p` has in an owners mask (`DebrisStruck`,

@@ -769,6 +769,18 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(67);
             w.u8(site);
         }
+        Command::HireCompany { company } => {
+            w.u8(68);
+            w.u8(company);
+        }
+        Command::DismissCompany { company } => {
+            w.u8(69);
+            w.u8(company);
+        }
+        Command::Outbid { company } => {
+            w.u8(70);
+            w.u8(company);
+        }
         Command::Gift { hamlet, lots } => {
             w.u8(62);
             w.u8(hamlet);
@@ -1096,6 +1108,9 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
             slot: r.u8()?,
         },
         67 => Command::Rob { site: r.u8()? },
+        68 => Command::HireCompany { company: r.u8()? },
+        69 => Command::DismissCompany { company: r.u8()? },
+        70 => Command::Outbid { company: r.u8()? },
         22 => Command::UsePower {
             power: r.u8()?,
             target: match r.u8()? {
@@ -1305,6 +1320,9 @@ mod tests {
                 slot: 0,
             },
             Command::Rob { site: 7 },
+            Command::HireCompany { company: 2 },
+            Command::DismissCompany { company: 0 },
+            Command::Outbid { company: 1 },
             Command::SpawnStructure {
                 building: 40,
                 tile: (-1, 4000),
@@ -1728,6 +1746,9 @@ mod tests {
             Command::Rumour { .. } => "Rumour",
             Command::BuyItem { .. } => "BuyItem",
             Command::Rob { .. } => "Rob",
+            Command::HireCompany { .. } => "HireCompany",
+            Command::DismissCompany { .. } => "DismissCompany",
+            Command::Outbid { .. } => "Outbid",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
             Command::BuildWall { .. } => "BuildWall",
@@ -1743,7 +1764,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 63] = [
+    const KINDS: [&str; 66] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1795,6 +1816,9 @@ mod tests {
         "Rumour",
         "BuyItem",
         "Rob",
+        "HireCompany",
+        "DismissCompany",
+        "Outbid",
         "FocusTower",
         "SetGate",
         "BuildWall",

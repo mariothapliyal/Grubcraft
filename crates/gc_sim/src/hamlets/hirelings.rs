@@ -709,8 +709,11 @@ impl crate::World {
     }
 
     /// Tell the economy the supply each player's mercenaries take.
-    fn count_hired(&mut self) {
-        let hired = self.hamlets.services.supply();
+    pub(crate) fn count_hired(&mut self) {
+        let mut hired = self.hamlets.services.supply();
+        for (h, c) in hired.iter_mut().zip(self.companies.supply()) {
+            *h += c;
+        }
         if let Some(c) = &mut self.conquest {
             c.economy.set_hired(hired);
         }

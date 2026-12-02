@@ -95,6 +95,9 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Rumour { .. } => "Rumour",
         Command::BuyItem { .. } => "BuyItem",
         Command::Rob { .. } => "Rob",
+        Command::HireCompany { .. } => "HireCompany",
+        Command::DismissCompany { .. } => "DismissCompany",
+        Command::Outbid { .. } => "Outbid",
         Command::FocusTower { .. } => "FocusTower",
         Command::SetGate { .. } => "SetGate",
         Command::BuildWall { .. } => "BuildWall",
@@ -114,7 +117,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Strike { .. } => "Strike",
         Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 60] = [
+    const KINDS: [&str; 63] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -172,6 +175,9 @@ fn the_goldens_cover_every_kind_of_command() {
         "Rumour",
         "BuyItem",
         "Rob",
+        "HireCompany",
+        "DismissCompany",
+        "Outbid",
         "Steer",
         "Strike",
         "Guard",

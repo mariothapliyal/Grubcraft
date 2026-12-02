@@ -1,6 +1,9 @@
 //! Hamlets (see [`crate::hamlets`]) in small Conquest worlds: first
 //! contact and passing through, the garrison's fight, the sack and its
 //! ruin, the market, gifts, and a garrison reformed after a fight.
+//! Mercenary companies are in [`companies`].
+
+mod companies;
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -40,6 +43,16 @@ fn world_with(
     hamlets: &[(HamletKind, (i32, i32))],
     camps: &[crate::camps::CampSetup],
     sites: &[crate::sites::SiteSetup],
+) -> World {
+    world_full(hamlets, camps, sites, &[])
+}
+
+/// As [`world_with`], with mercenary companies.
+fn world_full(
+    hamlets: &[(HamletKind, (i32, i32))],
+    camps: &[crate::camps::CampSetup],
+    sites: &[crate::sites::SiteSetup],
+    companies: &[crate::companies::CompanySetup],
 ) -> World {
     let side = (MAP as i32 * CELLS_PER_TILE) as usize;
     let nav = vec![1u8; side * side];
@@ -121,6 +134,7 @@ fn world_with(
         hires: [Some(SOLDIERS); crate::hamlets::HIRE_KINDS],
         camps,
         sites,
+        companies,
         ..ConquestSetup::default()
     }));
     w

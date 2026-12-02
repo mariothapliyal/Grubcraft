@@ -99,6 +99,10 @@ pub fn deed_sentence(deed: Deed) -> &'static str {
         Deed::Raided => "You burned us",
         Deed::Rescued => "You saved one of our caravans",
         Deed::Robbed => "You robbed one of our caravans",
+        Deed::PaidUpkeep => "You paid us on time",
+        Deed::PaidLate => "You paid us late",
+        Deed::BrokeContract => "You left us unpaid",
+        Deed::KinBroke => "Word came you cheated a kin company",
     }
 }
 
@@ -130,6 +134,8 @@ pub fn refusal_words(why: Refused) -> String {
         Refused::NoHero => {
             return format!("Bring a hero with a free slot within {TRADE_TILES} tiles");
         }
+        Refused::Loyal => "They trust their employer too well to be bought",
+        Refused::Taken => "They are not free to take your coin",
     }
     .to_string()
 }

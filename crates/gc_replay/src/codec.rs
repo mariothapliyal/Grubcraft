@@ -787,6 +787,18 @@ impl Writer {
                 self.u8(69);
                 self.u8(site);
             }
+            Command::HireCompany { company } => {
+                self.u8(70);
+                self.u8(company);
+            }
+            Command::DismissCompany { company } => {
+                self.u8(71);
+                self.u8(company);
+            }
+            Command::Outbid { company } => {
+                self.u8(72);
+                self.u8(company);
+            }
             Command::UsePower { power, target } => {
                 self.u8(22);
                 self.u8(power);
@@ -1485,6 +1497,15 @@ impl<'a> Reader<'a> {
                 slot: self.u8()?,
             },
             69 => Command::Rob { site: self.u8()? },
+            70 => Command::HireCompany {
+                company: self.u8()?,
+            },
+            71 => Command::DismissCompany {
+                company: self.u8()?,
+            },
+            72 => Command::Outbid {
+                company: self.u8()?,
+            },
             22 => Command::UsePower {
                 power: self.u8()?,
                 target: match self.u8()? {
@@ -1681,6 +1702,9 @@ mod tests {
                 slot: 3,
             },
             Command::Rob { site: 2 },
+            Command::HireCompany { company: 0 },
+            Command::DismissCompany { company: 1 },
+            Command::Outbid { company: 2 },
             Command::SpawnStructure {
                 building: 3,
                 tile: (-2, 140),
