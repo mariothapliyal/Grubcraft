@@ -34,8 +34,20 @@ use crate::perception::{Class, Seen, to_fx, to_fx_vec, v2};
 
 /// Ticks between looks.
 const THINK_TICKS: u32 = TICKS_PER_SECOND / 2;
+/// The posts of the creep camps not yet cleared: nothing is built near
+/// them.
+fn guarded_posts(s: &Sense) -> Vec<Vec2> {
+    (s.world.camps())
+        .filter(|c| c.mood != gc_sim::camps::Mood::Cleared)
+        .map(|c| v2(c.at))
+        .collect()
+}
+
 /// A node is served by a drop-off within this many tiles of it.
 const SERVE: f32 = 22.0;
+/// A seep this near a creep camp not yet cleared (tiles) is not built by:
+/// the camp guards its leash and a little more.
+const GUARDED: f32 = gc_sim::camps::LEASH_TILES as f32 + 4.0;
 /// Ticks a lay may take to show on the field before it is tried again.
 const LAY_TICKS: u32 = 3 * TICKS_PER_SECOND;
 /// Ticks a worker sent somewhere is left alone before it counts as idle.
@@ -1165,9 +1177,11 @@ impl Steward {
     fn tune_site(&self, s: &Sense, look: &Look, r: Resource) -> Option<Vec2> {
         let home = self.home?;
         let economy = s.world.economy()?;
+        let guarded = guarded_posts(s);
         let free: Vec<Vec2> = economy
             .nodes()
             .filter(|n| n.resource == r && n.left > LOW / 2)
+            .filter(|n| guarded.iter().all(|g| g.distance(v2(n.at)) > GUARDED))
             .filter(|n| !self.untunable.contains(&n.index) && n.tuner.is_none())
             .map(|n| v2(n.at))
             .collect();
@@ -1323,9 +1337,10 @@ impl Steward {
             .view
             .regiments
             .iter()
-            .filter(|r| s.view.hostile(s.party, r.owner))
+            .filter(|r| s.view.rival(s.party, r.owner))
             .map(|r| r.pos)
             .collect();
+        let guarded = guarded_posts(s);
         let free: Vec<Vec2> = economy
             .nodes()
             .filter(|n| n.resource == Resource::Grub && n.left > LOW)
@@ -1334,6 +1349,8 @@ impl Steward {
             .filter(|&p| look.mine.iter().all(|m| m.at().distance(p) > SERVE))
             .filter(|&p| theirs.iter().all(|t| t.distance(p) > SERVE + 6.0))
             .filter(|&p| foes.iter().all(|f| f.distance(p) > 20.0))
+            // Nothing is built by a camp not yet cleared.
+            .filter(|&p| guarded.iter().all(|g| g.distance(p) > GUARDED))
             .collect();
         free.iter()
             .map(|&p| {

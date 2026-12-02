@@ -9,6 +9,7 @@
 //! side sees (fog of war), and acts only through the commands a player's
 //! clicks would send, with its level's reaction time and attention.
 
+pub mod creeper;
 pub mod kit;
 pub mod marshal;
 pub mod opening;
@@ -363,6 +364,9 @@ impl Realm {
                 .raider
                 .note(now, |o| enemy_name(&self.marshal.belief, o));
             lines.push(line("raid", note));
+        }
+        if self.plan.creeps {
+            lines.push(line("creeps", self.marshal.creeper.note()));
         }
         lines
     }

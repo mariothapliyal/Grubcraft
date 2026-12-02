@@ -164,16 +164,29 @@ pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
     }
     // Camps too near each other would wake together: the first of them
     // (a site's camp before a vein's) guards that ground alone.
+    // Nor does any guard ground a start builds on.
+    let far_from_starts = |c: &CampSetup| {
+        starts.iter().all(|&s| {
+            let gap = (c.at - tile_centre(s)).length_sq_raw();
+            gap >= sq(START_CLEAR)
+        })
+    };
     let mut kept: Vec<CampSetup> = Vec::with_capacity(camps.len());
     for c in camps {
-        if kept
-            .iter()
-            .all(|k| (k.at - c.at).length_sq_raw() >= apart())
-        {
+        if far_from_starts(&c) && kept.iter().all(|k| (k.at - c.at).length_sq_raw() >= apart()) {
             kept.push(c);
         }
     }
     kept
+}
+
+/// No camp stands nearer a start than this, in tiles: its leash, where
+/// nothing is built, stays clear of the base a start grows (about 20
+/// tiles round its hall).
+pub const START_CLEAR: i32 = gc_sim::camps::LEASH_TILES + 20;
+
+fn sq(tiles: i32) -> u64 {
+    u64::from(Fx::from_int(tiles).raw().unsigned_abs()).pow(2)
 }
 
 /// Camps stand at least this far apart, in tiles: a leash and a little,
@@ -181,7 +194,7 @@ pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
 pub const CAMPS_APART: i32 = gc_sim::camps::LEASH_TILES + 8;
 
 fn apart() -> u64 {
-    u64::from(Fx::from_int(CAMPS_APART).raw().unsigned_abs()).pow(2)
+    sq(CAMPS_APART)
 }
 
 #[cfg(test)]
@@ -214,7 +227,11 @@ mod tests {
         let map = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, 384, 5);
         let camps = camps_of(&data, &map);
         assert!(camps.len() >= 2, "{} camps", camps.len());
+        let starts: Vec<_> = map.objects_of(Kind::Start).map(|o| tile_centre(o.at)).collect();
         for (i, c) in camps.iter().enumerate() {
+            for &s in &starts {
+                assert!((c.at - s).length_sq_raw() >= sq(START_CLEAR), "a camp by a start");
+            }
             assert!(c.creeps.iter().flatten().count() > 0);
             for d in &camps[i + 1..] {
                 assert!((c.at - d.at).length_sq_raw() >= apart(), "camps too close");

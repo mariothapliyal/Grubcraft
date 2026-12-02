@@ -461,6 +461,19 @@ impl Perception {
     pub fn hostile(&self, a: PlayerId, b: PlayerId) -> bool {
         self.stances.hostile(a, b)
     }
+
+    /// Whether `b` is a rival of `a`: hostile, and a player, not one of
+    /// the world's parties (creeps, the Grubfolk). A Conquest mind plans
+    /// against its rivals and deals with creeps on purpose (see
+    /// [`crate::conquest::creeper`]).
+    pub fn rival(&self, a: PlayerId, b: PlayerId) -> bool {
+        self.hostile(a, b) && !self.stances.is_world(b)
+    }
+
+    /// Whether `party` is one of the world's (see [`Perception::rival`]).
+    pub fn is_world(&self, party: PlayerId) -> bool {
+        self.stances.is_world(party)
+    }
 }
 
 /// Tiles from a fixed-point value.

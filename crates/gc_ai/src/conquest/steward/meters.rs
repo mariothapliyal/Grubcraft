@@ -17,6 +17,7 @@
 //!   Militia from the hamlet nearest home while an enemy army is at its
 //!   buildings.
 
+use gc_sim::camps::Mood;
 use gc_sim::tithe::{KEEP_TILES, MIN_RAISED};
 use gc_sim::{Command, Meter, PowerEffect, PowerTarget, UnitId};
 use glam::Vec2;
@@ -36,6 +37,8 @@ const HOME: f32 = 30.0;
 const FIGHT_NEAR: f32 = 15.0;
 /// The fewest corpses it raises the Bound from, and indentures.
 const RAISE_FROM: u32 = 8;
+/// A sleeping camp an enemy fighter is this near (tiles) is foreclosed.
+const FORECLOSE_NEAR: f32 = 30.0;
 const INDENTURE_FROM: u32 = 12;
 /// How near its buildings an enemy army makes it hire militia, in tiles.
 const AT_HOME: f32 = 25.0;
@@ -233,7 +236,8 @@ impl Steward {
         let raise_bound = find(|e, d| matches!(e, PowerEffect::Raise { .. }) && d > 0);
         let indenture = find(|e, d| matches!(e, PowerEffect::Raise { .. }) && d == 0);
         let hire = find(|e, _| matches!(e, PowerEffect::Hire { .. }));
-        if raise_bound.is_none() && indenture.is_none() && hire.is_none() {
+        let foreclose = find(|e, _| matches!(e, PowerEffect::Foreclose { .. }));
+        if raise_bound.is_none() && indenture.is_none() && hire.is_none() && foreclose.is_none() {
             return;
         }
         let cast = |clicks: &mut Clicks, power: usize, at: Vec2| {
@@ -281,6 +285,20 @@ impl Steward {
                     && foes.iter().all(|f| f.distance(at) > SAFE)
             };
             if let Some(at) = fullest(p, &kept, INDENTURE_FROM)
+                && cast(clicks, p, at)
+            {
+                return;
+            }
+        }
+        // A sleeping camp an enemy army walks by is set on it: its creeps
+        // fight in the army a while (their types are turncoats to it), and
+        // the Marshal's battle takes them in.
+        if let Some(p) = foreclose {
+            let camp = (s.world.camps())
+                .filter(|c| matches!(c.mood, Mood::Asleep | Mood::Home) && c.master.is_none())
+                .map(|c| v2(c.at))
+                .find(|&at| foes.iter().any(|f| f.distance(at) <= FORECLOSE_NEAR));
+            if let Some(at) = camp
                 && cast(clicks, p, at)
             {
                 return;

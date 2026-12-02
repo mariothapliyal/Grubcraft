@@ -47,6 +47,9 @@ pub struct Strategy {
     /// Sends a small fast raiding party at the enemy's workers once its
     /// army is big enough to spare one.
     pub raids: bool,
+    /// Clears creep camps its army can beat, for their loot and items
+    /// (docs/47-the-reach-lives.md, stage 1).
+    pub creeps: bool,
     /// What works it puts up (docs/26-fortifications.md, stage 8).
     pub fortifies: Fortify,
     /// What its opening changes while it lasts (docs/18-ai.md, "Steward"):
@@ -194,6 +197,7 @@ impl Strategy {
                 gangs_up: false,
                 pushes: false,
                 raids: false,
+                creeps: false,
                 fortifies: Fortify::None,
                 early: Early::USUAL,
             },
@@ -210,6 +214,7 @@ impl Strategy {
                 gangs_up: false,
                 pushes: false,
                 raids: false,
+                creeps: true,
                 fortifies: Fortify::Field,
                 early: Early::USUAL,
             },
@@ -226,6 +231,7 @@ impl Strategy {
                 gangs_up: true,
                 pushes: false,
                 raids: false,
+                creeps: true,
                 fortifies: Fortify::Full,
                 early: Early::USUAL,
             },
@@ -242,6 +248,7 @@ impl Strategy {
                 gangs_up: true,
                 pushes: true,
                 raids: true,
+                creeps: true,
                 fortifies: Fortify::Full,
                 early: Early::USUAL,
             },

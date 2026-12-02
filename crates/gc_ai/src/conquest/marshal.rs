@@ -15,6 +15,7 @@ use gc_sim::{MoraleState, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 use std::cell::OnceCell;
 
+use super::creeper::Creeper;
 use super::raider::Raider;
 use super::scout::Scout;
 use super::sovereign::{self, PushPhase};
@@ -237,6 +238,8 @@ pub struct Marshal {
     /// The small fast party it lends to raid enemy workers: not part of
     /// the army either.
     pub raider: Raider,
+    /// The party it lends to clear creep camps: not part of the army.
+    pub creeper: Creeper,
     /// What it believes of each enemy's army, as of its last think. Only
     /// for the AI lens to show.
     pub belief: Vec<spymaster::Belief>,
@@ -277,6 +280,7 @@ impl Marshal {
             battle_wants: Vec::new(),
             scout: Scout::default(),
             raider: Raider::default(),
+            creeper: Creeper::default(),
             belief: Vec::new(),
             odds: Vec::new(),
             wave: None,
@@ -342,6 +346,13 @@ impl Marshal {
             {
                 c.journal.note(s.now, note);
             }
+            let waiting: Vec<&Seen> = waiting
+                .into_iter()
+                .filter(|r| !self.raider.regiments().contains(&r.handle))
+                .collect();
+            for note in self.creeper.update(s, &waiting, self.rally, recall) {
+                c.journal.note(s.now, note);
+            }
         }
         // Neither the scout nor the raiders are part of the army: no wave,
         // battle or attack counts them or sends them anywhere.
@@ -368,15 +379,21 @@ impl Marshal {
             }
             self.scout.steer(s, self.rally, &mut self.wants);
             self.raider.steer(s, &mut self.wants);
+            self.creeper.steer(s, &mut self.wants);
             self.orders.decide(view, &mut self.wants);
         }
         self.orders.release(s.now, out);
     }
 
-    /// The regiments it has lent out of the army: its scout and raiders.
+    /// The regiments it has lent out of the army: its scout, raiders and
+    /// creepers.
     fn lent(&self) -> Vec<RegimentHandle> {
         let raiders = self.raider.regiments().iter().copied();
-        self.scout.regiment().into_iter().chain(raiders).collect()
+        let creepers = self.creeper.regiments().iter().copied();
+        (self.scout.regiment().into_iter())
+            .chain(raiders)
+            .chain(creepers)
+            .collect()
     }
 
     /// The fighters standing at the rally point with nothing to do: not
@@ -396,6 +413,7 @@ impl Marshal {
                 !self.out.contains(&r.handle)
                     && !self.holders.contains(&r.handle)
                     && !self.raider.regiments().contains(&r.handle)
+                    && !self.creeper.regiments().contains(&r.handle)
                     && !r.engaged
                     && r.pos.distance(rally) <= WAITING
             })
@@ -926,7 +944,7 @@ impl Marshal {
         // Its own and its friends' starts have their buildings on them.
         let friendly: Vec<Vec2> = s.world.structures().map_or(Vec::new(), |st| {
             st.iter()
-                .filter(|v| !s.view.hostile(s.party, v.owner))
+                .filter(|v| !s.view.rival(s.party, v.owner))
                 .map(|v| v2(v.centre()))
                 .collect()
         });
@@ -1452,7 +1470,7 @@ fn heart_held_by_enemy(s: &Sense) -> Option<bool> {
 /// Whether an enemy holds the Heart, and the tick it took it.
 fn heart_holder(s: &Sense) -> Option<(bool, u32)> {
     let (p, since) = s.world.heart()?.held?;
-    Some((s.view.hostile(s.party, p), since))
+    Some((s.view.rival(s.party, p), since))
 }
 
 /// Whether fighters of two enemy sides hostile to each other stand near
@@ -1471,7 +1489,7 @@ fn brawl_at_heart(s: &Sense) -> bool {
     // Allies there together are taking it, not fighting for it.
     sides
         .next()
-        .is_some_and(|first| sides.any(|o| s.view.hostile(first, o)))
+        .is_some_and(|first| sides.any(|o| s.view.rival(first, o)))
 }
 
 /// Whether an enemy has held the Heart (held as `holder` says, from
@@ -1496,14 +1514,17 @@ fn enemy_walls_held(s: &Sense) -> Vec<(Vec2, StructureHandle)> {
     s.view
         .regiments
         .iter()
-        .filter(|r| s.view.hostile(s.party, r.owner) && s.world.on_wall(r.handle))
+        .filter(|r| s.view.rival(s.party, r.owner) && s.world.on_wall(r.handle))
         .filter_map(|r| Some((r.pos, *s.world.wall_tiles(r.handle).first()?)))
         .collect()
 }
 
 /// An enemy regiment worth fighting: not a worker.
+/// A creep counts only once it is at grips with the army: sleeping camps
+/// are left to the creeper (see [`super::creeper`]).
 fn is_foe(s: &Sense, r: &Seen) -> bool {
-    s.view.hostile(s.party, r.owner) && !s.kit.all_workers.contains(&r.unit)
+    let creep_in_fight = s.view.is_world(r.owner) && r.engaged && s.view.hostile(s.party, r.owner);
+    (s.view.rival(s.party, r.owner) || creep_in_fight) && !s.kit.all_workers.contains(&r.unit)
 }
 
 /// The rally point: in front of home, towards the nearest other start.

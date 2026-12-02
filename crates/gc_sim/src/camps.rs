@@ -113,6 +113,8 @@ pub(crate) struct Camp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CampView {
     pub at: FxVec2,
+    /// Its creeps' unit types, as it was laid out.
+    pub creeps: [Option<UnitId>; MAX_CAMP_REGIMENTS],
     pub mood: Mood,
     /// Its creeps still standing.
     pub regiments: u8,
@@ -155,6 +157,7 @@ impl Camps {
             let (regiments, hp) = c.standing(regs);
             CampView {
                 at: c.setup.at,
+                creeps: c.setup.creeps,
                 mood: c.mood,
                 regiments,
                 hp,
@@ -304,7 +307,8 @@ impl Camps {
         }
     }
 
-    /// One look at every camp (see the module docs), `dark` at night.
+    /// One look at every camp (see the module docs) at tick `now`, `dark`
+    /// at night.
     /// Returns what its creeps are to do; the camps cleared go in
     /// [`Camps::cleared`].
     pub(crate) fn look(
@@ -313,10 +317,11 @@ impl Camps {
         stances: &Stances,
         hp_per_model: impl Fn(UnitId) -> u16,
         dark: bool,
-        heal: bool,
         now: u32,
         moves: &mut Vec<Move>,
     ) {
+        // Those at home heal once a second.
+        let heal = now.is_multiple_of(TICKS_PER_SECOND);
         let aggro = if dark { AGGRO_NIGHT_TILES } else { AGGRO_TILES };
         for (n, camp) in self.list.iter_mut().enumerate() {
             if camp.mood == Mood::Cleared {
@@ -510,7 +515,6 @@ impl crate::World {
             &self.stances,
             |unit| units.get(usize::from(unit)).map_or(1, |s| s.hp_per_model),
             dark,
-            heal,
             self.tick,
             &mut moves,
         );

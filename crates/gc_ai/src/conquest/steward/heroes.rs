@@ -108,7 +108,7 @@ impl Steward {
         self.cast
             .retain(|&(_, t)| s.now < t + reaction + CAST_AGAIN_TICKS);
         let foes: Vec<&Seen> = (s.view.regiments.iter())
-            .filter(|r| s.view.hostile(s.party, r.owner) && !r.broken())
+            .filter(|r| s.view.rival(s.party, r.owner) && !r.broken())
             .collect();
         for me in look.army.iter().filter(|r| !r.broken()) {
             if self.cast.iter().any(|&(h, _)| h == me.handle) {

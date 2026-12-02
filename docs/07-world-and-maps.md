@@ -67,6 +67,8 @@ Destroy the palisade (or the town hall for villages) and you loot its store: rou
 
 ## Creep camps (Titan-spawn)
 
+*Built (2026-12-02, docs/47 stage 1):* Gutworms, Bile Toads, Marrow Golems, Rib Harpies and the Old Mouth (data/creeps.ron, wearing borrowed Brood models for now) sleep at the grown maps' camp sites and beside contested Marrow veins; rules and numbers are in [the quick reference](quick-reference.md#8-built-vs-not-yet-built).
+
 | Creep | Habitat | Notes |
 |---|---|---|
 | Gutworms | Seeps, bogs | Burrow and ambush, weak alone |

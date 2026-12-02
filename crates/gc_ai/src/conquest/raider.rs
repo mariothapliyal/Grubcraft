@@ -410,7 +410,7 @@ impl Raider {
             .regiments
             .iter()
             .filter(|r| {
-                s.view.hostile(s.party, r.owner)
+                s.view.rival(s.party, r.owner)
                     && !r.broken()
                     && s.kit.all_workers.contains(&r.unit)
                     && r.pos.distance(from) <= CHASE
@@ -452,7 +452,7 @@ impl Raider {
         // Workers in sight, and those it has seen and lost sight of, unless
         // the party has been by where they were and they are not there.
         let seen = s.view.regiments.iter().filter(|r| {
-            s.view.hostile(s.party, r.owner) && !r.broken() && s.kit.all_workers.contains(&r.unit)
+            s.view.rival(s.party, r.owner) && !r.broken() && s.kit.all_workers.contains(&r.unit)
         });
         let lost = s.view.last_seen_within(MEMORY).filter(|r| {
             s.kit.all_workers.contains(&r.unit) && mine.iter().all(|m| m.distance(r.pos) > LOOKED)
