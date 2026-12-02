@@ -82,7 +82,8 @@ impl Air {
 /// [`Quality::shed`], the heaviest first: the bark kits' reach, the ground's
 /// relief, the smoke's flow and self-shadow (a second and a third tap on the
 /// most overdrawn thing in the game), the extra sixteen of Ultra's forty
-/// lights, the rain's rings on pools, the dapple under the trees, and the
+/// lights, the leaves' flutter in the wind, the ground's marks (stamps, decay
+/// and the reads that show them), the rain's rings on pools, the dapple under the trees, and the
 /// sky's extras (lens ghosts, the ground's bounce light, the deepest rain).
 /// Past the last the game lowers the tier itself.
 pub const SHED_ORDER: [&str; SHED_STEPS as usize] = [
@@ -90,17 +91,25 @@ pub const SHED_ORDER: [&str; SHED_STEPS as usize] = [
     "ground relief",
     "smoke flow",
     "extra lights",
+    "leaf flutter",
+    "ground marks",
     "rain rings",
     "canopy dapple",
     "sky extras",
 ];
 
 /// How many extras there are to shed.
-pub const SHED_STEPS: u8 = 7;
+pub const SHED_STEPS: u8 = 9;
 
 /// The step at which the extra lights go (counting from one, as
 /// [`SHED_ORDER`] does): the frame's list is back to [`crate::BASE_LIGHTS`].
 pub const SHED_LIGHTS_AT: u8 = 4;
+
+/// The step at which the leaves stop fluttering (the vertex shader's high
+/// frequency sway) and the one at which the ground's marks stop being
+/// stamped, decayed and drawn.
+pub const SHED_FLUTTER_AT: u8 = 5;
+pub const SHED_MARKS_AT: u8 = 6;
 
 impl Quality {
     /// The four lanes of `Globals.quality`: x the tier, y 1 under Clarity,

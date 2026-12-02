@@ -68,7 +68,7 @@ struct Globals {
     // (both world_ultra.wgsl's relief).
     ext: vec4<f32>,
 //#if high
-    // x: how many of Ultra's extras the governor has shed (0 to 7, in the
+    // x: how many of Ultra's extras the governor has shed (0 to 9, in the
     // order of quality.rs's SHED_ORDER), y: the ceiling on a world colour (HDR
     // scale; 0 for none), z: how thick the mist on the water is (0 to 1),
     // w: how many lights there are in all (`lights_extra`).
@@ -76,6 +76,10 @@ struct Globals {
     // The lights past the first 24, for Ultra (the same pairs as `lights`);
     // `fx.w` counts them all.
     lights_extra: array<vec4<f32>, 32>,
+    // The ground marks (trample.rs): xy the window's corner in tiles, z the
+    // share of them drawn (0 off, 1 on, a half under Clarity), w 1 with Full
+    // blood (blood is red) and 0 without (a dark stain in the soil).
+    marks: vec4<f32>,
 //#endif
 };
 
@@ -176,6 +180,14 @@ fn ghost_shade(clip: vec4<f32>, n: vec3<f32>, world: vec3<f32>, tint: vec3<f32>)
 // open, 2 texels a tile, 1 for all of it (contact.rs).
 @group(0) @binding(23) var contact_field: texture_2d<f32>;
 
+//#if high
+// The ground's memory of fights (trample.rs): r how deep the earth is trodden
+// and rutted, g blood, b scorch, a how fresh. A toroidal map of 128 tiles that
+// follows the camera: a tile is at `xz / 128` wrapped, read with the repeating
+// rock sampler, and nothing is drawn outside the window `g.marks.xy`.
+@group(0) @binding(24) var trample_map: texture_2d<f32>;
+
+//#endif
 fn river_texel(p: vec2<i32>) -> vec2<f32> {
     let size = vec2<i32>(textureDimensions(river_map));
     return textureLoad(river_map, clamp(p, vec2<i32>(0, 0), size - vec2<i32>(1, 1)), 0).rg;
@@ -396,7 +408,7 @@ fn hemisphere_floor(n: vec3<f32>) -> vec3<f32> {
 // stands in the land's colour (a meadow's green, the waste's red) at the
 // ground's brightness: only the hue of the ambient light moves.
 fn ground_bounce(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    if g.quality.x < 1.5 || g.fx.x > 6.5 || textureDimensions(ground_tint).x <= 1u {
+    if g.quality.x < 1.5 || g.fx.x > 8.5 || textureDimensions(ground_tint).x <= 1u {
         return vec3<f32>(0.0);
     }
     let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
@@ -2744,6 +2756,128 @@ fn dapple(xz: vec2<f32>, canopy: f32, lit: f32, pixel: f32) -> f32 {
     return holes * far * canopy * (1.0 - lit);
 }
 
+//#if high
+// ------------------------------------------------------------ ground marks
+//
+// What fights leave on the ground (`trample_map`): the earth trodden into
+// ruts that catch the light and hold the rain, snow trodden back to soil,
+// blood stained into the soil, char under fires.
+
+const MARKS_WINDOW: f32 = 128.0;
+// How far the window's edge fades out the marks, in tiles (trample.rs EDGE).
+const MARKS_EDGE: f32 = 12.0;
+// How deep a full rut is, in tiles: the normal tilts by the map's slope times it.
+const RUT_DEPTH: f32 = 0.2;
+// Trodden soil's and char's colour (sRGB, made linear where used).
+const TROD_SOIL = vec3<f32>(0.31, 0.23, 0.15);
+const BLOOD_FRESH = vec3<f32>(0.30, 0.012, 0.008);
+const BLOOD_DRIED = vec3<f32>(0.075, 0.02, 0.014);
+
+// The marks at `xz`, faded out toward the window's edge and by the share
+// drawn: x trodden, y blood, z scorch, w fresh. All zero outside.
+fn marks_fade(xz: vec2<f32>) -> f32 {
+    let o = g.marks.xy;
+    let inside = min(min(xz.x - o.x, o.x + MARKS_WINDOW - xz.x), min(xz.y - o.y, o.y + MARKS_WINDOW - xz.y));
+    return smoothstep(0.0, MARKS_EDGE, inside) * g.marks.z;
+}
+
+// What the marks do to the ground's light (`light_ground`, after the kept
+// ground is read, so the kept ground does not know of them): `albedo`,
+// the normal, how wet it is, its roughness and the share of grass left.
+struct Marked {
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    wet: f32,
+    rough: f32,
+    grass: f32,
+};
+
+fn marked_ground(
+    xz: vec2<f32>,
+    pixel: f32,
+    albedo_in: vec3<f32>,
+    n_in: vec3<f32>,
+    wet_in: f32,
+    rough_in: f32,
+    grass_in: f32,
+    depth: f32,
+) -> Marked {
+    var r: Marked;
+    r.albedo = albedo_in;
+    r.n = n_in;
+    r.wet = wet_in;
+    r.rough = rough_in;
+    r.grass = grass_in;
+    // Flat, dry ground only: not on cliffs, not under the water.
+    let flat_ground = smoothstep(0.72, 0.9, n_in.y) * (1.0 - smoothstep(-0.02, 0.1, depth));
+    let fade = marks_fade(xz);
+    if fade <= 0.0 || flat_ground <= 0.0 {
+        return r;
+    }
+    let uv = xz / MARKS_WINDOW;
+    let raw = textureSampleLevel(trample_map, rock_sampler, uv, 0.0);
+    let mk = raw * fade;
+    if mk.x + mk.y + mk.z <= 0.01 {
+        return r;
+    }
+    var albedo = albedo_in;
+    // The marks' own grain: a ragged edge, and grit in what is turned up.
+    let ragged = (nz(xz * 2.7) - 0.5) * 0.3;
+    let grit = 0.75 + 0.5 * nz(xz * 5.3 + vec2<f32>(3.0, 9.0));
+    // Rut depth tilts the normal: the slope of the map across a texel (a
+    // finer map only helps close to the eye, so it fades as a pixel grows).
+    let texel = 1.0 / f32(textureDimensions(trample_map).x);
+    let per = 1.0 / (MARKS_WINDOW * texel);
+    let fine = 1.0 - smoothstep(0.5 * texel * MARKS_WINDOW, 2.0 * texel * MARKS_WINDOW, pixel);
+    var tilt = vec2<f32>(0.0);
+    if fine > 0.0 && mk.x > 0.02 {
+        let cx = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(texel, 0.0), 0.0).x;
+        let cz = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(0.0, texel), 0.0).x;
+        tilt = -vec2<f32>(cx - raw.x, cz - raw.x) * per * RUT_DEPTH * fine * fade;
+    }
+    let comp = smoothstep(0.04, 0.55, mk.x + ragged * smoothstep(0.0, 0.1, mk.x)) * flat_ground;
+    r.n = normalize(n_in + vec3<f32>(tilt.x, 0.0, tilt.y) * flat_ground);
+    // Trodden earth: bare soil in place of grass, a little darker, turned
+    // soil lying in grit; wetter while fresh.
+    let soil = srgb_to_linear(TROD_SOIL) * grit;
+    // Where snow lies, the tracks show the soil under it.
+    let snowy = smoothstep(0.35, 0.62, albedo.b) * smoothstep(0.0, 0.05, snow_lying(look_byte(vec2<i32>(xz))));
+    let reveal = smoothstep(0.03, 0.3, mk.x) * flat_ground;
+    albedo = mix(albedo, soil * 0.8, reveal * snowy * 0.92);
+    albedo = mix(albedo, soil, comp * 0.8 * (1.0 - snowy));
+    albedo = albedo * (1.0 - 0.3 * comp * mk.w);
+    r.grass = grass_in * (1.0 - smoothstep(0.02, 0.35, mk.x * 1.5));
+    // Blood: a dark stain soaked into the soil; red and wet while fresh with
+    // Full blood, drying brown.
+    let stain = smoothstep(0.08, 0.5, mk.y + ragged * smoothstep(0.0, 0.1, mk.y)) * flat_ground;
+    if stain > 0.0 {
+        if g.marks.w > 0.5 {
+            let red = mix(BLOOD_DRIED, BLOOD_FRESH, mk.w);
+            albedo = mix(albedo, red * grit, stain * 0.85);
+            r.wet = max(r.wet, stain * mk.w * 0.7);
+        } else {
+            albedo = mix(albedo, albedo * vec3<f32>(0.42, 0.36, 0.34), stain * 0.7);
+        }
+        r.grass = r.grass * (1.0 - stain * 0.6);
+    }
+    // Char under fires and fallen walls, with a little grey ash over it.
+    let char_k = smoothstep(0.1, 0.55, mk.z + ragged * smoothstep(0.0, 0.1, mk.z)) * flat_ground;
+    if char_k > 0.0 {
+        let ash = smoothstep(0.55, 0.8, fbm(xz * 0.9 + vec2<f32>(21.0, 8.0))) * (1.0 - mk.z * 0.5);
+        let burnt = mix(srgb_to_linear(vec3<f32>(0.1, 0.095, 0.09)), srgb_to_linear(vec3<f32>(0.34, 0.32, 0.29)), ash) * grit;
+        albedo = mix(albedo, burnt, char_k * 0.9);
+        r.grass = r.grass * (1.0 - char_k);
+        r.wet = r.wet * (1.0 - char_k);
+    }
+    r.albedo = albedo;
+    // Ruts hold the rain and shine while fresh.
+    let rained = smoothstep(0.1, 0.5, g.misc.w);
+    r.wet = max(r.wet, max(comp * rained * 0.9, mk.w * comp * 0.3));
+    r.rough = min(r.rough, mix(PLAIN_GROUND, 0.5, mk.w * stain));
+    return r;
+}
+
+//#endif
 // The ground's pixel lit, under its water, through the fog of war. `pixel`
 // is the tiles one pixel covers there.
 fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
@@ -2774,16 +2908,31 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 rough = min(rough, mix(PLAIN_GROUND, 0.42, wb));
                 wetness = max(wetness, wb * 0.6);
             }
+//#if high
+            var grass = m.grass;
+            if g.marks.z > 0.0 && g.fx.x < 5.5 {
+                let marked = marked_ground(xz, pixel, albedo, n, wetness, rough, grass, depth);
+                albedo = marked.albedo;
+                n = marked.n;
+                wetness = marked.wet;
+                rough = marked.rough;
+                grass = marked.grass;
+            }
+            var shadow = -1.0;
+            if grass > 0.0 {
+                let meadow = meadow_wind_look(albedo, grass, n, world, pixel, shadow);
+//#else
             var shadow = -1.0;
             if m.grass > 0.0 {
                 let meadow = meadow_wind_look(albedo, m.grass, n, world, pixel, shadow);
+//#endif
                 albedo = meadow.albedo;
                 emit = emit + meadow.glow;
                 shadow = meadow.shadow;
             }
             if wetness > 0.0 {
 //#if high
-                if tier > 1.5 && g.fx.x < 4.5 && g.misc.w > 0.4 && wetness > 0.7 {
+                if tier > 1.5 && g.fx.x < 6.5 && g.misc.w > 0.4 && wetness > 0.7 {
 //#else
                 if tier > 1.5 && g.misc.w > 0.4 && wetness > 0.7 {
 //#endif
@@ -2805,7 +2954,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
             }
 //#if high
-            if tier > 1.5 && g.fx.x < 5.5 {
+            if tier > 1.5 && g.fx.x < 7.5 {
 //#else
             if tier > 1.5 {
 //#endif
