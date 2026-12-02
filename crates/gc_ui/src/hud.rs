@@ -302,6 +302,34 @@ pub struct Selection<'a> {
     /// A hero alone: its hit points left and at full. The health bar shows
     /// those, and there is no morale bar (a hero never routs).
     pub hero_hp: Option<(u32, u32)>,
+    /// A regiment alone that is hired from a hamlet: what its contract is.
+    pub mercenary: Option<Mercenary>,
+}
+
+/// A hired regiment's contract, for its card.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mercenary {
+    /// What it costs each minute, in Grub and Marrow (none for a hero hired
+    /// for a while).
+    pub upkeep: (u32, u32),
+    /// Its last upkeep went unpaid: it leaves within a minute unless paid.
+    pub unpaid: bool,
+}
+
+/// The card's lines for a mercenary: its upkeep, then, when it is overdue, the
+/// warning.
+pub fn mercenary_lines(m: Mercenary) -> (String, Option<&'static str>) {
+    let (grub, marrow) = m.upkeep;
+    let cost = match (grub, marrow) {
+        (0, 0) => "no upkeep".to_string(),
+        (g, 0) => format!("upkeep {g} Grub a minute"),
+        (0, m) => format!("upkeep {m} Marrow a minute"),
+        (g, m) => format!("upkeep {g} Grub, {m} Marrow a minute"),
+    };
+    (
+        format!("Mercenary: {cost}"),
+        m.unpaid.then_some("Unpaid: leaves within a minute"),
+    )
 }
 
 /// One army shape to choose from: a preset, or a shape you saved.
@@ -460,6 +488,9 @@ pub struct HudData<'a> {
     /// The Execute button (Conquest, while you hold prisoners): put those
     /// at your fullest stockade to death. Always lit.
     pub execute: Option<HandOverButton<'a>>,
+    /// The Dismiss button (Conquest, while one of your mercenaries is
+    /// selected): send it away. `lit` when it may go now (not in a fight).
+    pub dismiss: Option<HandOverButton<'a>>,
     /// The online match kit: chat, pings, the surrender vote and the pause
     /// banner. Default draws nothing.
     pub kit: KitData<'a>,
@@ -504,6 +535,7 @@ const WIDGET_HANDOVER: u32 = 15 << 24;
 const WIDGET_RANSOM: u32 = 17 << 24;
 const WIDGET_RECRUIT: u32 = 18 << 24;
 const WIDGET_EXECUTE: u32 = 19 << 24;
+const WIDGET_DISMISS: u32 = 20 << 24;
 /// The match kit's buttons (the surrender vote's Yes and No).
 pub(crate) const WIDGET_KIT: u32 = 16 << 24;
 
@@ -578,6 +610,8 @@ pub enum HudEvent {
     Recruit,
     /// Put to death the prisoners at your fullest stockade.
     Execute,
+    /// Dismiss the selected mercenaries.
+    Dismiss,
     /// The surrender vote banner's Yes (`true`) or No was clicked.
     SurrenderVote(bool),
 }
@@ -705,6 +739,7 @@ const TIP_HANDOVER: u32 = 103;
 const TIP_RANSOM: u32 = 104;
 const TIP_RECRUIT: u32 = 105;
 const TIP_EXECUTE: u32 = 106;
+const TIP_DISMISS: u32 = 107;
 /// A hero's item slots' tooltips use this and the slot.
 const TIP_ITEM: u32 = 120;
 /// Army shape chips' tooltips use this and their place.
@@ -1304,6 +1339,14 @@ impl Hud {
                 "Execute",
                 HudEvent::Execute,
                 Icon::Sword,
+            ),
+            (
+                data.dismiss,
+                WIDGET_DISMISS,
+                TIP_DISMISS,
+                "Dismiss",
+                HudEvent::Dismiss,
+                Icon::Flag,
             ),
         ];
         for (chip, widget, tip, name, event, icon) in chips {
@@ -1924,6 +1967,15 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         );
         y += 16;
     }
+    if let Some(m) = s.mercenary {
+        let (cost, warning) = mercenary_lines(m);
+        draw.text(x, y, 1, theme::INK, &fit(&cost, chars));
+        y += 16;
+        if let Some(w) = warning {
+            draw.text_bold(x, y, 1, theme::MADDER, &fit(w, chars));
+            y += 16;
+        }
+    }
     // What the ground does to them, under it, where the tray has room.
     if !s.ground.is_empty() && y + 14 <= r.bottom() {
         draw.text(x, y, 1, muted_ink(), &fit(s.ground, chars));
@@ -2339,6 +2391,7 @@ mod tests {
         ransom: Option<HandOverButton<'a>>,
         recruit: Option<HandOverButton<'a>>,
         execute: Option<HandOverButton<'a>>,
+        dismiss: Option<HandOverButton<'a>>,
         selection: Option<Selection<'a>>,
         kit: KitData<'a>,
         alerts: &'a [Alert],
@@ -2403,6 +2456,7 @@ mod tests {
             ransom: extras.ransom,
             recruit: extras.recruit,
             execute: extras.execute,
+            dismiss: extras.dismiss,
         };
         let mut draw = DrawList::default();
         let mut events = Vec::new();
@@ -2632,6 +2686,7 @@ mod tests {
                 ransom: None,
                 recruit: None,
                 execute: None,
+                dismiss: None,
             };
             let (mut draw, mut events) = (DrawList::default(), Vec::new());
             Hud::default().frame(&mut draw, SCREEN, input, &data, &mut events);
@@ -2688,6 +2743,7 @@ mod tests {
                 ransom: None,
                 recruit: None,
                 execute: None,
+                dismiss: None,
             };
             let (mut draw, mut events) = (DrawList::default(), Vec::new());
             hud.frame(&mut draw, SCREEN, input, &data, &mut events);
@@ -2774,6 +2830,7 @@ mod tests {
             ransom: None,
             recruit: None,
             execute: None,
+            dismiss: None,
         };
         let l = HudLayout::new(SCREEN);
         let over_panel = (30, l.bar.y - 40);
@@ -3298,6 +3355,7 @@ mod tests {
                     ransom: None,
                     recruit: None,
                     execute: None,
+                    dismiss: None,
                 };
                 let input = HudInput {
                     // The last button, in the bar's bottom-right corner.
@@ -3364,6 +3422,7 @@ mod tests {
                 ransom: None,
                 recruit: None,
                 execute: None,
+                dismiss: None,
             };
             let (mut draw, mut events) = (DrawList::default(), Vec::new());
             hud.frame(&mut draw, SCREEN, HudInput::default(), &data, &mut events);
@@ -3429,6 +3488,7 @@ mod tests {
             ransom: None,
             recruit: None,
             execute: None,
+            dismiss: None,
         };
         let screen = (1280, 720);
         let (mut draw, mut events) = (DrawList::default(), Vec::new());
@@ -3441,6 +3501,35 @@ mod tests {
             .find(|r| r.w > 400 && r.y >= l.top.bottom());
         let scroll = scroll.expect("the scroll");
         assert!(scroll.bottom() <= l.bar.y && scroll.right() <= screen.0 && scroll.x >= 0);
+    }
+
+    #[test]
+    fn a_mercenary_card_says_its_upkeep_and_warns_when_unpaid() {
+        let paid = Mercenary {
+            upkeep: (22, 0),
+            unpaid: false,
+        };
+        let (cost, warning) = mercenary_lines(paid);
+        assert_eq!(cost, "Mercenary: upkeep 22 Grub a minute");
+        assert_eq!(warning, None);
+        let late = Mercenary {
+            upkeep: (52, 30),
+            unpaid: true,
+        };
+        let (cost, warning) = mercenary_lines(late);
+        assert_eq!(cost, "Mercenary: upkeep 52 Grub, 30 Marrow a minute");
+        assert_eq!(warning, Some("Unpaid: leaves within a minute"));
+        assert_eq!(
+            mercenary_lines(Mercenary::default()).0,
+            "Mercenary: no upkeep"
+        );
+        let sel = Selection {
+            mercenary: Some(late),
+            ..selection()
+        };
+        let plain = with_selection(Some(selection()), &[]);
+        let hired = with_selection(Some(sel), &[]);
+        assert!(hired.quads.len() > plain.quads.len());
     }
 
     fn selection<'a>() -> Selection<'a> {
@@ -3495,6 +3584,7 @@ mod tests {
             ransom: None,
             recruit: None,
             execute: None,
+            dismiss: None,
         };
         let (mut draw, mut events) = (DrawList::default(), Vec::new());
         Hud::default().frame(&mut draw, SCREEN, HudInput::default(), &data, &mut events);

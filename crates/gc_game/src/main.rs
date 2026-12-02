@@ -236,6 +236,8 @@ mod hud;
 mod lens;
 mod map_preview;
 mod match_kit;
+#[cfg(test)]
+mod mercenaries_golden;
 mod models;
 mod moves;
 mod online;
@@ -1348,6 +1350,9 @@ struct Running {
     parley: Option<parley::Parley>,
     /// The parley panel and buttons as last built.
     parley_cache: Option<parley::ParleyCache>,
+    /// The names of mercenaries the viewer hired, by regiment, so the news
+    /// can name one after it has left.
+    hired_names: Vec<(RegimentHandle, String)>,
     /// The hamlets as the viewer last saw them (never the live state under
     /// fog).
     hamlet_memory: hamlet_marks::HamletMemory,
@@ -2479,6 +2484,7 @@ impl App {
             attack_warn: None,
             parley: None,
             parley_cache: None,
+            hired_names: Vec::new(),
             hamlet_memory: Default::default(),
             order_marks: Vec::new(),
             sim_clock: Duration::ZERO,
@@ -3539,7 +3545,7 @@ impl Running {
                 // wall being aimed takes the right button: no road then.
                 let aiming = matches!(
                     self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..))
+                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
                 );
                 self.road_on = self.input.command && !aiming && !self.world.deploying();
             }
@@ -3548,7 +3554,7 @@ impl Running {
                 // nothing; any other armed order it takes the place of.
                 if matches!(
                     self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..))
+                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
                 ) {
                     self.hud.armed = None;
                     self.input.right_down = None;
@@ -5531,6 +5537,7 @@ impl Running {
             self.push_plan_ghosts();
             self.push_clearing_marks();
             self.push_power_aim();
+            self.push_rumour_aim();
             let hm = &self.heightmap;
             self.siege.set_density(self.preset().effects_density());
             // Behind the menu its time stands still, as the particles' do.
@@ -7978,6 +7985,7 @@ impl Running {
         self.hamlet_memory.reset();
         self.parley = None;
         self.parley_cache = None;
+        self.hired_names.clear();
         self.attack_warn = None;
         self.river_watch.reset();
         self.river_picture.reset();
@@ -9290,6 +9298,41 @@ impl Running {
         let mut lines = Vec::new();
         for &e in self.world.events() {
             use gc_sim::events::Event;
+            // The viewer's own mercenaries: hired, unpaid or gone.
+            match e {
+                Event::Hired {
+                    hamlet,
+                    owner,
+                    regiment,
+                    kind,
+                } if owner == side => {
+                    let k = usize::from(hamlet);
+                    if let Some(view) = self.world.hamlets().nth(k) {
+                        let name = hamlet_marks::hamlet_name(k, view.kind);
+                        lines.push(hamlet_marks::hired_line(kind, name));
+                    }
+                    if let Some(unit) = self.hired_unit_name(regiment) {
+                        self.hired_names.push((regiment, unit));
+                    }
+                    continue;
+                }
+                Event::UpkeepUnpaid { owner, regiment } if owner == side => {
+                    let unit = self.hired_unit_name(regiment);
+                    lines.push(hamlet_marks::unpaid_line(
+                        unit.as_deref().unwrap_or("A mercenary"),
+                    ));
+                    continue;
+                }
+                Event::MercenaryLeft { owner, regiment } if owner == side => {
+                    let at = self.hired_names.iter().position(|(h, _)| *h == regiment);
+                    let unit = at.map(|i| self.hired_names.swap_remove(i).1);
+                    lines.push(hamlet_marks::left_line(
+                        unit.as_deref().unwrap_or("A mercenary"),
+                    ));
+                    continue;
+                }
+                _ => {}
+            }
             let (k, view) = match e {
                 Event::HamletMet { hamlet, .. }
                 | Event::HamletStance { hamlet, .. }

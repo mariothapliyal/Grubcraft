@@ -45,6 +45,7 @@ pub(crate) mod hamlets;
 mod heroes;
 mod high_water;
 mod make_way;
+mod mercenaries;
 mod mountain;
 mod new_orders;
 mod orders;
@@ -117,6 +118,7 @@ const SCENARIOS: &[Scenario] = &[
     prisoners::SCENARIO,
     camps::SCENARIO,
     hamlets::SCENARIO,
+    mercenaries::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

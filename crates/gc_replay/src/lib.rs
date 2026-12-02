@@ -1945,6 +1945,7 @@ mod tests {
             meters,
             camps: &camps,
             hamlets: &hamlets,
+            hires: [Some(1), None, Some(0), None],
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));

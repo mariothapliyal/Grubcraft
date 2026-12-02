@@ -5,7 +5,10 @@
 //! saw them. All of it is read from the world; none of it changes play.
 
 use gc_render::BoxInstance;
-use gc_sim::hamlets::{HamletKind, HamletView, Quote, Refused, SACK_SECS, SACK_TILES, TRADE_TILES};
+use gc_sim::hamlets::{
+    HamletKind, HamletView, Hire, Quote, REEVE_SECS, Refused, SACK_SECS, SACK_TILES, TRADE_TILES,
+};
+use gc_sim::hamlets::{RUMOUR_REACH, RUMOUR_SECS, RUMOUR_TILES};
 use gc_sim::relations::{Deed, Stance};
 use gc_sim::{PlayerId, TICKS_PER_SECOND};
 use glam::Vec2;
@@ -137,6 +140,123 @@ pub fn quote_text(q: Quote, buy: bool) -> String {
     } else {
         format!("{} Marrow sells for {} Grub", q.marrow, q.grub)
     }
+}
+
+/// A mercenary's plain name: "Militia", "Slingers", "Reeve" or "Tamers".
+pub fn hire_name(kind: Hire) -> &'static str {
+    match kind {
+        Hire::Militia => "Militia",
+        Hire::Slingers => "Slingers",
+        Hire::Reeve => "Reeve",
+        Hire::Tamers => "Tamers",
+    }
+}
+
+/// `(grub, marrow)` as words: "77 Grub", or "300 Grub, 50 Marrow".
+pub fn cost_text(grub: u32, marrow: u32) -> String {
+    if marrow == 0 {
+        format!("{grub} Grub")
+    } else {
+        format!("{grub} Grub, {marrow} Marrow")
+    }
+}
+
+/// `(grub, marrow)` short enough for a button's second line: "77 Grub", or
+/// "500G 100M".
+pub fn cost_short(grub: u32, marrow: u32) -> String {
+    if marrow == 0 {
+        format!("{grub} Grub")
+    } else {
+        format!("{grub}G {marrow}M")
+    }
+}
+
+/// What a hire costs and how long it lasts: "77 Grub now (the fee and the
+/// first minute), then 22 Grub a minute. 2 left to hire", or for a Reeve
+/// "350 Grub now, for 5 minutes, no upkeep".
+pub fn hire_text(kind: Hire, now: Quote, upkeep: (u32, u32), pool: u8) -> String {
+    let left = if pool == 0 {
+        "none left to hire".to_string()
+    } else {
+        format!("{pool} left to hire")
+    };
+    let now = cost_text(now.grub, now.marrow);
+    if kind == Hire::Reeve {
+        format!("{now}, for {} minutes, no upkeep. {left}", REEVE_SECS / 60)
+    } else {
+        let more = cost_text(upkeep.0, upkeep.1);
+        format!("{now} now (the fee and the first minute), then {more} a minute. {left}")
+    }
+}
+
+/// A button label from an item's name: as many whole words as fit nine
+/// characters, else its first nine ("Gutworm Charm" is "Gutworm").
+pub fn item_label(name: &'static str) -> &'static str {
+    const FIT: usize = 9;
+    let mut end = 0;
+    for (at, c) in name.char_indices().chain([(name.len(), ' ')]) {
+        if c == ' ' && at > 0 {
+            if at > FIT {
+                break;
+            }
+            end = at;
+        }
+    }
+    if end == 0 {
+        // One long word: its first nine characters.
+        let cut = name.char_indices().nth(FIT).map_or(name.len(), |(i, _)| i);
+        &name[..cut]
+    } else {
+        &name[..end]
+    }
+}
+
+/// The seconds until a rumour may be bought again, given the tick it is
+/// ready from and the tick now (0 when it may be bought now).
+pub fn rumour_wait_secs(ready: u32, tick: u32) -> u32 {
+    ready.saturating_sub(tick).div_ceil(TICKS_PER_SECOND)
+}
+
+/// What a rumour from hamlet `name` is, for its button: "60 Grub to see 24
+/// tiles round a place within 64 tiles of Ashby for 30 seconds".
+pub fn rumour_text(name: &str, q: Quote, anywhere: bool) -> String {
+    let near = if anywhere {
+        "anywhere on the map".to_string()
+    } else {
+        format!("a place within {RUMOUR_REACH} tiles of {name}")
+    };
+    format!(
+        "{} to see {RUMOUR_TILES} tiles round {near} for {RUMOUR_SECS} seconds",
+        cost_text(q.grub, q.marrow)
+    )
+}
+
+/// The line over the screen while a rumour is being aimed: what a click
+/// would do or why not.
+pub fn rumour_hint(name: &str, answer: Result<Quote, Refused>) -> String {
+    let said = match answer {
+        Ok(q) => format!(
+            "Click the ground for a rumour ({})",
+            cost_text(q.grub, q.marrow)
+        ),
+        Err(why) => refusal_words(why),
+    };
+    format!("{name}: {said} - Esc or right-click to cancel")
+}
+
+/// The news line for the viewer's own hire.
+pub fn hired_line(kind: Hire, name: &str) -> String {
+    format!("Hired {} at {name}", hire_name(kind))
+}
+
+/// The news line for upkeep the viewer could not pay.
+pub fn unpaid_line(unit: &str) -> String {
+    format!("Cannot pay {unit}'s upkeep: it leaves in a minute unless paid")
+}
+
+/// The news line for a mercenary leaving the viewer's service.
+pub fn left_line(unit: &str) -> String {
+    format!("{unit} has left your service")
 }
 
 /// The warning shown before attacking a hamlet that is not Hostile to you.
@@ -405,6 +525,77 @@ mod tests {
             "Brood sacked Ashby"
         );
         assert_eq!(met_line("Ashby", HamletKind::Town), "You met Ashby, a Town");
+    }
+
+    #[test]
+    fn a_hire_says_what_it_costs_now_and_each_minute() {
+        let now = Quote {
+            grub: 77,
+            marrow: 0,
+        };
+        assert_eq!(
+            hire_text(Hire::Militia, now, (22, 0), 2),
+            "77 Grub now (the fee and the first minute), then 22 Grub a minute. 2 left to hire"
+        );
+        let reeve = Quote {
+            grub: 300,
+            marrow: 50,
+        };
+        assert_eq!(
+            hire_text(Hire::Reeve, reeve, (0, 0), 0),
+            "300 Grub, 50 Marrow, for 5 minutes, no upkeep. none left to hire"
+        );
+        assert_eq!(cost_short(500, 100), "500G 100M");
+        assert_eq!(cost_short(150, 0), "150 Grub");
+        assert_eq!(hire_name(Hire::Tamers), "Tamers");
+    }
+
+    #[test]
+    fn item_labels_fit_a_button() {
+        for item in gc_sim::items::ITEMS {
+            let label = item_label(item.name);
+            assert!(item.name.starts_with(label));
+            assert!(!label.is_empty() && label.chars().count() <= 9, "{label}");
+        }
+        assert_eq!(item_label("Gutworm Charm"), "Gutworm");
+        assert_eq!(item_label("Toad-Hide Wraps"), "Toad-Hide");
+        assert_eq!(item_label("Heartstone"), "Heartstone"[..9].to_string());
+    }
+
+    #[test]
+    fn a_rumour_counts_down_its_wait_and_says_its_reach() {
+        assert_eq!(rumour_wait_secs(100, 100), 0);
+        assert_eq!(rumour_wait_secs(100 + TICKS_PER_SECOND * 3, 101), 3);
+        assert_eq!(rumour_wait_secs(5, 90), 0);
+        let q = Quote {
+            grub: 60,
+            marrow: 0,
+        };
+        assert_eq!(
+            rumour_text("Ashby", q, false),
+            "60 Grub to see 24 tiles round a place within 64 tiles of Ashby for 30 seconds"
+        );
+        assert!(rumour_text("Bazaar", q, true).contains("anywhere on the map"));
+        assert_eq!(
+            rumour_hint("Ashby", Err(Refused::TooFar)),
+            "Ashby: Their rumours do not reach so far - Esc or right-click to cancel"
+        );
+    }
+
+    #[test]
+    fn the_news_of_mercenaries_reads_plainly() {
+        assert_eq!(
+            hired_line(Hire::Slingers, "Ashby"),
+            "Hired Slingers at Ashby"
+        );
+        assert_eq!(
+            unpaid_line("Grubfolk Militia"),
+            "Cannot pay Grubfolk Militia's upkeep: it leaves in a minute unless paid"
+        );
+        assert_eq!(
+            left_line("Grubfolk Militia"),
+            "Grubfolk Militia has left your service"
+        );
     }
 
     #[test]

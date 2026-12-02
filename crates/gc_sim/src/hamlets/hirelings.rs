@@ -219,6 +219,9 @@ pub(crate) struct Services {
     pub(crate) rumours: alloc::vec::Vec<Rumour>,
     /// The tick each player may buy a rumour again from.
     rumour_ready: [u32; MAX_PARTIES],
+    /// What orders did this tick, told with the tick's events (orders
+    /// come before the events are cleared).
+    pub(crate) told: alloc::vec::Vec<crate::events::Event>,
 }
 
 /// The item a shop numbered `k` offers in slot `slot` when it restocks at
@@ -249,6 +252,7 @@ impl Services {
             contracts: alloc::vec::Vec::with_capacity(MAX_CONTRACTS),
             rumours: alloc::vec::Vec::with_capacity(MAX_PARTIES),
             rumour_ready: [0; MAX_PARTIES],
+            told: alloc::vec::Vec::with_capacity(2 * MAX_CONTRACTS),
         }
     }
 
@@ -456,12 +460,15 @@ impl crate::World {
         });
         self.hamlets.ledger.remember(k, player, Deed::Traded, 1);
         self.count_hired();
-        self.events.hamlet(crate::events::Event::Hired {
-            hamlet: k as u16,
-            owner: player,
-            regiment: h,
-            kind,
-        });
+        self.hamlets
+            .services
+            .told
+            .push(crate::events::Event::Hired {
+                hamlet: k as u16,
+                owner: player,
+                regiment: h,
+                kind,
+            });
         true
     }
 

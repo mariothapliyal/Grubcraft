@@ -663,7 +663,13 @@ impl crate::World {
     /// The hamlets' look (see the module docs), every [`LOOK_TICKS`], and
     /// once a second the ledger's fading and stances.
     pub(crate) fn tend_hamlets(&mut self) {
-        if self.hamlets.is_empty() || !self.tick.is_multiple_of(LOOK_TICKS) {
+        if self.hamlets.is_empty() {
+            return;
+        }
+        for e in self.hamlets.services.told.drain(..) {
+            self.events.hamlet(e);
+        }
+        if !self.tick.is_multiple_of(LOOK_TICKS) {
             return;
         }
         let mut moves = core::mem::take(&mut self.hamlet_moves);
@@ -684,6 +690,9 @@ impl crate::World {
         if self.tick.is_multiple_of(TICKS_PER_SECOND) {
             self.settle_hamlets();
             self.tend_services();
+            for e in self.hamlets.services.told.drain(..) {
+                self.events.hamlet(e);
+            }
         }
     }
 
