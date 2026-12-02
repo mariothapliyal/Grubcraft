@@ -175,7 +175,10 @@ mod tests {
         let sent = haze.frame(0.0, &heats, Vec2::ZERO, 40.0, false);
         assert_eq!(sent.len(), MAX_DISTORTIONS);
         assert_eq!(sent.iter().filter(|d| d.ring).count(), RING_SLOTS);
-        assert_eq!(sent.iter().filter(|d| !d.ring).count(), MAX_DISTORTIONS - RING_SLOTS);
+        assert_eq!(
+            sent.iter().filter(|d| !d.ring).count(),
+            MAX_DISTORTIONS - RING_SLOTS
+        );
     }
 
     #[test]

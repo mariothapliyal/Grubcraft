@@ -81,6 +81,13 @@ pub struct Lights {
     big: Vec<f32>,
 }
 
+/// Whether flashes light the ground at all: on Ultra, and not under Clarity
+/// or Reduced screen shake (a burst of light is a flash in the eye, and
+/// these are the settings that ask for a calmer picture).
+pub fn flashes_lit(ultra: bool, clarity: bool, reduced_shake: bool) -> bool {
+    ultra && !clarity && !reduced_shake
+}
+
 /// How many lights may be drawn: Ultra's 40 until the governor sheds that
 /// step, else 24.
 pub fn light_cap(ultra: bool, shed: u8) -> usize {
@@ -574,18 +581,35 @@ mod tests {
         assert_eq!(sent.len(), BASE_LIGHTS);
         // A quarter of the places at most are the flashes' while fires
         // want them; the glow at a given rank does not move with them.
-        assert_eq!(sent.iter().filter(|l| l.radius == 5.0).count(), BASE_LIGHTS / BURST_SHARE);
+        assert_eq!(
+            sent.iter().filter(|l| l.radius == 5.0).count(),
+            BASE_LIGHTS / BURST_SHARE
+        );
         let mut quiet = Lights::default();
         let none = quiet.frame(0.04, glows, HERE, 40.0, 1.0, BASE_LIGHTS);
         let (a, b) = (
             sent.iter().find(|l| l.radius == 3.0).unwrap(),
             none.iter().find(|l| l.radius == 3.0).unwrap(),
         );
-        assert_eq!(a.color, b.color, "the best fire is the same lit with or without a melee");
+        assert_eq!(
+            a.color, b.color,
+            "the best fire is the same lit with or without a melee"
+        );
         // With no fires the flashes have all the places.
         let mut alone = Lights::default();
         alone.flash((0..10).map(|i| burst(5.0 + i as f32)));
-        assert_eq!(alone.frame(0.04, [], HERE, 40.0, 1.0, BASE_LIGHTS).len(), 10);
+        assert_eq!(
+            alone.frame(0.04, [], HERE, 40.0, 1.0, BASE_LIGHTS).len(),
+            10
+        );
+    }
+
+    #[test]
+    fn flashes_light_only_on_ultra_and_never_under_clarity_or_reduced_shake() {
+        assert!(flashes_lit(true, false, false));
+        assert!(!flashes_lit(false, false, false));
+        assert!(!flashes_lit(true, true, false));
+        assert!(!flashes_lit(true, false, true));
     }
 
     #[test]

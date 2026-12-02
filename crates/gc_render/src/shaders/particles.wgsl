@@ -347,8 +347,8 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
     // A puff born in a fire is lit from within in its own colour (dark smoke
     // stays dark, only warmer), not by a glow of its own that would turn it
     // into haze.
-    let lit = in.color.rgb * (direct + in.amb * 1.6 + in.glow.rgb * 0.28
-        + vec3<f32>(1.0, 0.4, 0.1) * (in.glow.a * 2.2));
+    let lit = in.color.rgb * (direct + in.amb * 1.6 + min(in.glow.rgb * 0.05, vec3<f32>(0.25))
+        + vec3<f32>(1.0, 0.4, 0.1) * (in.glow.a * 0.6));
     let c = lit * in.air.w + in.air.rgb;
     return vec4<f32>(c * a, a);
 }

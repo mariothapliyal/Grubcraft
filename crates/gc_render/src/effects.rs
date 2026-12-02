@@ -1877,7 +1877,10 @@ mod tests {
             let std = covered(Tier::Standard, secs, recipe);
             for tier in [Tier::High, Tier::Ultra] {
                 let rich = covered(tier, secs, recipe);
-                eprintln!("{name} {tier:?}: {rich:.2} against {std:.2} = {:.2}", rich / std);
+                eprintln!(
+                    "{name} {tier:?}: {rich:.2} against {std:.2} = {:.2}",
+                    rich / std
+                );
                 if rich > std * 1.25 || rich < std * 0.4 {
                     bad.push(format!("{name} {tier:?}: {rich} against {std}"));
                 }

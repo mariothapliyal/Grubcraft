@@ -6796,8 +6796,11 @@ impl Running {
             // A burst of light is a flash in the eye: none under Clarity or
             // reduced shake, and the big ones are rationed (`Lights::flash`).
             let settings = self.menu.settings();
-            if tier_now == gc_render::Tier::Ultra && !settings.clarity && !settings.reduced_shake
-            {
+            if lights::flashes_lit(
+                tier_now == gc_render::Tier::Ultra,
+                settings.clarity,
+                settings.reduced_shake,
+            ) {
                 self.lights.flash(flashes);
             }
         } else {
