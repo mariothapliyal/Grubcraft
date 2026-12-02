@@ -1047,8 +1047,12 @@ impl Siege {
                 let at = up(centre, look.base + look.top * 0.7);
                 self.fx.fire_light(at, reach, 1.15 + 0.35 * burning);
                 // A burning building chars the ground under and round it.
-                if self.fx.chance(dt * 1.5) {
-                    let off = Vec2::new(self.roll(), self.roll()) * look.size() * 0.45;
+                if self.fx.mark_chance(dt * 1.5) {
+                    let off = Vec2::new(
+                        self.fx.mark_between(-1.0, 1.0),
+                        self.fx.mark_between(-1.0, 1.0),
+                    ) * look.size()
+                        * 0.45;
                     self.fx.stamp_with(
                         StampKind::Scorch,
                         up(centre + off, look.base),

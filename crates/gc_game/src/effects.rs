@@ -146,7 +146,7 @@ impl Field {
         if speed > 0.5
             && self
                 .fx
-                .chance(dt * (FOOTPRINT_RATE + FOOTPRINT_RATE_PER_SPEED * speed))
+                .mark_chance(dt * (FOOTPRINT_RATE + FOOTPRINT_RATE_PER_SPEED * speed))
         {
             self.fx.stamp(
                 StampKind::Foot,
@@ -235,7 +235,7 @@ impl Field {
                 Vec2::X
             };
             match hit {
-                Hit::Wounded if self.fx.chance(0.45) => {
+                Hit::Wounded if self.fx.mark_chance(0.45) => {
                     self.fx.stamp(
                         StampKind::Blood,
                         feet + Vec3::new(dir3.x, 0.0, dir3.y) * 0.25,
