@@ -201,4 +201,39 @@ mod tests {
             assert_eq!(q(Tier::High, false, shed).trample_gate(), 0.0);
         }
     }
+
+    #[test]
+    fn the_shaders_shed_at_the_steps_of_the_order() {
+        // Each shader tests `g.fx.x` (the shed count) against half a step
+        // below the step it goes at; a look inserted into `SHED_ORDER` moves
+        // the ones after it, and this finds a threshold left behind.
+        let step = |name: &str| {
+            SHED_ORDER
+                .iter()
+                .position(|n| *n == name)
+                .unwrap_or_else(|| panic!("{name} is not on the ladder")) as f32
+                + 1.0
+        };
+        let world = include_str!("shaders/world.wgsl");
+        let scenery = include_str!("shaders/scenery.wgsl");
+        let particles = include_str!("shaders/particles.wgsl");
+        let post = include_str!("post.rs");
+        let checks: [(&str, String, &str); 7] = [
+            (scenery, "g.fx.x > {}", "leaf flutter"),
+            (particles, "g.quality.x > 1.5 && g.fx.x < {}", "smoke flow"),
+            (world, "g.marks.z > 0.0 && g.fx.x < {}", "ground marks"),
+            (world, "g.fx.x < {} && g.misc.w", "rain rings"),
+            (world, "tier > 1.5 && g.fx.x < {}", "canopy dapple"),
+            (world, "g.fx.x > {} ||", "sky extras"),
+            (post, "shed_lane() < {}", "sky extras"),
+        ]
+        .map(|(src, pat, name)| (src, pat.to_string(), name));
+        for (src, pat, name) in checks {
+            let want = pat.replace("{}", &format!("{:.1}", step(name) - 0.5));
+            assert!(src.contains(&want), "{name}: expected `{want}`");
+        }
+        assert_eq!(step("leaf flutter"), f32::from(SHED_FLUTTER_AT));
+        assert_eq!(step("ground marks"), f32::from(SHED_MARKS_AT));
+        assert_eq!(step("extra lights"), f32::from(SHED_LIGHTS_AT));
+    }
 }
