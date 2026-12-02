@@ -4125,8 +4125,8 @@ fn hem_wear(albedo: vec3<f32>, rough: f32, world: vec3<f32>, shielded: f32) -> v
     let soft = clamp(g.misc.w * 0.9 + scar.a, 0.0, 1.0);
     let dry = 1.0 - soft;
     let ragged = 0.75 + 0.5 * vnoise(vec2<f32>(xz.x * 7.0 + world.y * 5.0, xz.y * 7.0));
-    let dust = dry * (0.18 + 0.8 * churn) * (1.0 - snow) * near * ragged * own * 0.75;
-    let mud = soft * (0.3 + 0.7 * churn) * (1.0 - snow) * near * ragged * own * 0.85;
+    let dust = dry * (0.4 + 0.6 * churn) * (1.0 - snow) * near * ragged * own * 0.9;
+    let mud = soft * (0.5 + 0.5 * churn) * (1.0 - snow) * near * ragged * own * 1.0;
     let snowy = snow * smoothstep(0.55, 0.0, up / 0.5) * near * ragged * own * 0.75;
     a = mix(a, srgb_to_linear(HEM_DUST) * (0.5 + 0.5 * luma(a) * 3.0), clamp(dust, 0.0, 0.8));
     a = mix(a, srgb_to_linear(HEM_MUD), clamp(mud, 0.0, 0.85));
