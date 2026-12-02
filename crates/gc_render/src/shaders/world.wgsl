@@ -3192,6 +3192,10 @@ struct SoldierIn {
     @location(5) team_color: vec4<f32>,
     // The normal's z byte, then the detail classes (four bits each).
     @location(6) detail_classes: vec2<u32>,
+//#if high
+    // The instance's lift above the ground (the hem is for those on it).
+    @location(7) lift: f32,
+//#endif
 };
 
 struct SoldierOut {
@@ -3218,6 +3222,11 @@ struct TexturedOut {
     // The surface detail: two classes (bits 0 to 3 and 4 to 7), the share of
     // the second (8 to 11) and how finely it repeats (12 to 15).
     @location(8) @interpolate(flat) detail: u32,
+//#if high
+    // The hem's two numbers at the vertex (`hem_at`): the height over his
+    // feet and the water's depth there.
+    @location(9) @interpolate(perspective, centroid) hem: vec2<f32>,
+//#endif
 };
 
 // The soldier's tone byte (128 neutral) as -1 to 1.
@@ -3970,6 +3979,9 @@ fn vs_soldier_textured(v: SoldierIn) -> TexturedOut {
     out.tone = tone_of(v.team_color.a);
     out.detail = v.detail_classes.y | (u32(round(v.vcolor.a * 255.0)) << 8u);
     out.highlight = v.flags.y;
+//#if high
+    out.hem = hem_at(p.world, v.lift);
+//#endif
     return out;
 }
 
@@ -4058,7 +4070,7 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     // darkens by half as much so sides stay apart.
 //#if high
     // The hem: dust, mud, snow and the river's wet on the lowest part.
-    let hem = hem_wear(albedo, rough, in.world, max(a.a * 0.5, e.a));
+    let hem = hem_wear(albedo, rough, in.world, in.hem, a.a, e.a);
     albedo = hem.rgb;
     rough = hem.a;
 //#endif
@@ -4083,12 +4095,16 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
 // ------------------------------------------------------------- soldier hem
 //
 // The lowest part of a soldier takes the ground he stands on (High and
-// Ultra, no data beyond what the ground shaders already read): dust where
-// the ground is dry and trodden, mud where rain or the scar map's soak has
-// made it soft, snow where it lies, and in a river the water's wet up to as
-// high as the ford is deep, darker and glossy. The height above his feet is
-// the fragment's own height over the ground the skinning pass stood him on
-// (`ground_at`), so a soldier lifted onto a bridge or a wall has none.
+// Ultra): dust where the ground is dry and trodden, mud where rain or the
+// scar map's soak has made it soft, snow where it lies, and in a river the
+// water's wet up to as high as the ford is deep, darker and glossy.
+//
+// The vertex stage finds where each vertex is over his feet (`hem_at`: the
+// terrain's height or just under the water line, as `ground_at` stands him,
+// and the water's depth), so the fragment stage reads no height or river
+// texel to find that most of him is out of reach. A soldier lifted off the
+// ground (onto a bridge deck or a wall) has none: the ground under him is
+// not the ground he stands on.
 
 // How far up the hem reaches, in tiles (a soldier is 0.95 tall).
 const HEM_TOP: f32 = 0.28;
@@ -4096,24 +4112,35 @@ const HEM_DUST = vec3<f32>(0.58, 0.48, 0.34);
 const HEM_MUD = vec3<f32>(0.2, 0.14, 0.09);
 // The most of a ford's depth the wet climbs, in tiles (the thigh).
 const HEM_WET_MAX: f32 = 0.6;
+// The `up` that has no hem (far above any).
+const HEM_NONE: f32 = 99.0;
 
-// `shielded` (0 to 1) is how much of the surface is metal or team colour,
-// which keep more of what they were. Returns the albedo and the roughness.
-fn hem_wear(albedo: vec3<f32>, rough: f32, world: vec3<f32>, shielded: f32) -> vec4<f32> {
-    let xz = world.xz;
-    let surface = g.misc.x + river_at(xz).x;
-    let terrain = height_at(xz);
-    let depth = max(surface - terrain, 0.0);
-    let feet = max(terrain, surface - 0.05);
-    let up = world.y - feet;
+// The hem's numbers for a vertex at `world` of a soldier lifted `lift` off
+// the ground: x the height over his feet (`HEM_NONE` when he is lifted), y
+// the depth of the water at the vertex.
+fn hem_at(world: vec3<f32>, lift: f32) -> vec2<f32> {
+    let terrain = height_at(world.xz);
+    let surface = water_surface(world.xz);
+    let up = world.y - max(terrain, surface - 0.05);
+    return vec2<f32>(select(up, HEM_NONE, lift > 0.001), max(surface - terrain, 0.0));
+}
+
+// `metal` (0 to 1) is how much of the surface is metal, which keeps more of
+// what it was; `team` is how much of it takes the team colour, which keeps
+// nearly all of it, so sides stay apart under mud and dust. `hem` is
+// `hem_at`'s. Returns the albedo and the roughness.
+fn hem_wear(albedo: vec3<f32>, rough: f32, world: vec3<f32>, hem: vec2<f32>, team: f32, metal: f32) -> vec4<f32> {
+    let up = hem.x;
+    let depth = hem.y;
     // The wet line: as high as the water is deep, with a little splash.
     let ford = select(0.0, min(depth * 0.9 + 0.05, HEM_WET_MAX), depth > 0.02);
     if up > max(HEM_TOP, ford + 0.08) {
         return vec4<f32>(albedo, rough);
     }
+    let xz = world.xz;
     var a = albedo;
     var r = rough;
-    let own = 1.0 - 0.6 * shielded;
+    let own = (1.0 - 0.6 * metal) * (1.0 - 0.8 * team);
     let near = smoothstep(HEM_TOP, 0.0, up);
     let tile = vec2<i32>(xz);
     let scar = textureSampleLevel(scar_map, soft_sampler, xz / f32(textureDimensions(scar_map).x), 0.0);

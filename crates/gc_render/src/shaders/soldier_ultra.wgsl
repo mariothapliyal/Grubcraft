@@ -248,7 +248,7 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     // Derivatives here, in uniform control flow (nothing above returns).
     let kernel = normal_kernel(dpdx(n), dpdy(n));
     // The hem: dust, mud, snow and the river's wet on the lowest part.
-    let hem = hem_wear(albedo, rough, in.world, max(a.a * 0.5, e.a));
+    let hem = hem_wear(albedo, rough, in.world, in.hem, a.a, e.a);
     albedo = hem.rgb;
     rough = hem.a;
     let dry = albedo;

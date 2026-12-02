@@ -94,8 +94,9 @@ pub(crate) const MODEL_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
 ];
 
 /// The instance attributes the world pass reads: the flags (the highlight
-/// is the second byte) and the team colour.
-pub(crate) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
+/// is the second byte), the team colour and, for the High and Ultra hem, the
+/// lift (the Standard text declares only what it uses).
+pub(crate) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Unorm8x4,
         offset: offset_of!(SoldierInstance, flags) as u64,
@@ -105,6 +106,11 @@ pub(crate) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
         format: wgpu::VertexFormat::Unorm8x4,
         offset: offset_of!(SoldierInstance, color) as u64,
         shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: offset_of!(SoldierInstance, lift) as u64,
+        shader_location: 7,
     },
 ];
 
