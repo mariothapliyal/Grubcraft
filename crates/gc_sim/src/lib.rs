@@ -51,6 +51,7 @@ mod hash;
 mod hero_tests;
 pub mod heroes;
 pub mod honor;
+pub mod items;
 pub mod larvae;
 pub mod manning;
 pub mod morale;
@@ -3193,6 +3194,16 @@ impl World {
         let Some(c) = &mut self.conquest else {
             return false;
         };
+        // Foreclose needs a camp to take before it is paid for.
+        let foreclose = match (c.powers.stats().get(usize::from(power)).map(|p| p.effect), target) {
+            (Some(PowerEffect::Foreclose { tiles }), PowerTarget::Point(at)) => {
+                match self.camps.foreclosable(&self.regiments, at, tiles) {
+                    Some(k) => Some(k),
+                    None => return false,
+                }
+            }
+            _ => None,
+        };
         let cast = c.use_power(
             &mut self.regiments,
             &self.nav,
@@ -3203,6 +3214,15 @@ impl World {
             target,
             self.tick,
         );
+        if let (Cast::Done, Some(k)) = (cast, foreclose) {
+            let lasts = (c.powers.stats().get(usize::from(power))).map_or(0, |p| p.duration_ticks);
+            let mut slots = [0; camps::MAX_CAMP_REGIMENTS];
+            let n = (self.camps).foreclose(&mut self.regiments, k, player, self.tick + lasts, &mut slots);
+            for &i in &slots[..n] {
+                self.vision
+                    .start(&self.regiments, &self.units, &self.terrain, i);
+            }
+        }
         if let (Cast::Done, PowerTarget::Shift { regiment, .. }) = (cast, target)
             && let Some(r) = self.regiments.resolve(regiment)
         {

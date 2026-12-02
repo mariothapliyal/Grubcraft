@@ -252,3 +252,89 @@ fn nothing_is_built_inside_a_camps_leash() {
         Err(gc_sim::structures::Refusal::Guarded)
     );
 }
+
+#[test]
+fn a_medium_camp_feeds_a_hero_and_drops_an_item_it_picks_up() {
+    let real = Real::load();
+    let (h, mut world) = match_on(&real);
+    let mid = Fx::from_int(MAP_TILES as i32 / 2);
+    let mid = FxVec2::new(mid, mid);
+    let (k, camp) = (world.camps().enumerate())
+        .filter(|(_, c)| c.prize == 1)
+        .min_by_key(|(_, c)| (c.at - mid).length_sq_raw())
+        .expect("a medium camp");
+    let line = h.real.ember_line();
+    let daimyo = real.unit("The Daimyo");
+    let mut orders = Vec::new();
+    for n in 0..5 {
+        let u = line[n % line.len()];
+        let at = beside(&world, camp.at, AGGRO_TILES + 6, n as i32);
+        orders.push(spawn(0, u, at));
+    }
+    orders.push(hero(0, daimyo, beside(&world, camp.at, AGGRO_TILES + 8, 1)));
+    run(&mut world, 1, &mut orders);
+    let mine: Vec<_> = (world.regiments.iter())
+        .filter(|r| r.owner == 0)
+        .map(|r| r.handle)
+        .collect();
+    let attack = |orders: &mut Vec<PlayerCommand>, target: FxVec2| {
+        for &r in &mine {
+            orders.push(PlayerCommand {
+                player: 0,
+                command: Command::AttackMove {
+                    regiment: r,
+                    target,
+                    facing: None,
+                    files: 0,
+                    pace: Fx::ZERO,
+                    brigade: 0,
+                },
+            });
+        }
+    };
+    attack(&mut orders, camp.at);
+    let mut cleared = false;
+    for _ in 0..240 {
+        run(&mut world, 1, &mut orders);
+        if world.camps().nth(k).unwrap().mood == Mood::Cleared {
+            cleared = true;
+            break;
+        }
+    }
+    assert!(cleared, "the medium camp was never cleared");
+    let mine: Vec<_> = mine
+        .into_iter()
+        .filter(|&r| world.regiments.get(r).is_some())
+        .collect();
+    let hero_now = world.heroes().find(|x| x.owner == 0).expect("a hero");
+    assert!(hero_now.xp > 0, "the creeps fed the hero nothing");
+    // The prize lies at the post until a hero walks over it.
+    let got = |w: &World| w.heroes().any(|x| x.owner == 0 && x.items.iter().any(Option::is_some));
+    if !got(&world) {
+        assert_eq!(world.items_on_ground().count(), 1);
+        let prize = world.items_on_ground().next().unwrap().at;
+        for &r in &mine {
+            if world.hero_of(r).is_some() {
+                orders.push(PlayerCommand {
+                    player: 0,
+                    command: Command::MoveTo {
+                        regiment: r,
+                        target: prize,
+                        facing: None,
+                        files: 0,
+                        pace: Fx::ZERO,
+                        brigade: 0,
+                    },
+                });
+            }
+        }
+        for _ in 0..40 {
+            run(&mut world, 1, &mut orders);
+            if got(&world) {
+                break;
+            }
+        }
+    }
+    assert!(got(&world), "the hero never picked up the prize");
+    assert_eq!(world.items_on_ground().count(), 0);
+}

@@ -127,6 +127,7 @@ pub fn power_of(p: &gc_data::PowerRecord) -> gc_sim::PowerStats {
                 unit: p.arg,
                 tiles: p.tiles,
             },
+            cq::POWER_FORECLOSE => PowerEffect::Foreclose { tiles: p.tiles },
             _ => PowerEffect::NotBuilt,
         },
     }
@@ -1869,7 +1870,7 @@ mod tests {
             assert_eq!(meter_of(n as u8), meter, "{name}");
         }
         assert_eq!(Meter::from_u8(cq::METER_NAMES.len() as u8), None);
-        for effect in 0..=cq::POWER_HIRE {
+        for effect in 0..=cq::POWER_FORECLOSE {
             let p = gc_data::PowerRecord {
                 effect,
                 arg: 1,

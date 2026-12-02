@@ -79,8 +79,11 @@
                 cost: 60,
                 tier: 2,
                 cooldown: 120.0,
-                effect: "Take control of a neutral creep camp.",
+                radius: 12.0,
+                duration: 120.0,
+                effect: "The creep camp within 12 tiles of the chosen point serves you for 120 s, then walks home to its post at full health.",
                 primitives: [Control],
+                built: Some(Foreclose),
             ),
             (
                 name: "Indenture",

@@ -58,7 +58,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
-/// - 64: the Conquest setup's creep camps (read as none);
+/// - 64: the Conquest setup's creep camps (read as none), and the Foreclose power;
 /// - 62: a match without buildings' hero table and the spawn hero command
 ///   (tag 59; read as no table);
 /// - 53: the hold, skirmish and run orders (commands tagged 49 to 51) and

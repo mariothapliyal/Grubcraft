@@ -335,6 +335,9 @@ pub enum Built {
     /// hamlet within the ability's radius of the chosen point, for the
     /// duration.
     Hire(String),
+    /// The creep camp within the ability's radius of the chosen point
+    /// serves the caster for the duration, then goes home.
+    Foreclose,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]

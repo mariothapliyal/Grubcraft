@@ -218,9 +218,10 @@ fn power_record(
         Some(Built::Summon(n)) => (cq::POWER_SUMMON, summoned(n)?),
         Some(Built::Raise(n)) => (cq::POWER_RAISE, summoned(n)?),
         Some(Built::Hire(n)) => (cq::POWER_HIRE, summoned(n)?),
+        Some(Built::Foreclose) => (cq::POWER_FORECLOSE, 0),
     };
     let tiles = match effect {
-        cq::POWER_RAISE | cq::POWER_HIRE => u8::try_from(whole_tiles(a.radius).map_err(bad)?)
+        cq::POWER_RAISE | cq::POWER_HIRE | cq::POWER_FORECLOSE => u8::try_from(whole_tiles(a.radius).map_err(bad)?)
             .map_err(|_| bad("reaches more than 255 tiles"))?,
         _ => 0,
     };

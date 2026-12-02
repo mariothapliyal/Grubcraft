@@ -130,6 +130,9 @@ pub enum PowerEffect {
     /// A regiment of this unit type is hired from the map's hamlet within
     /// this many tiles of the chosen point (see [`crate::tithe`]).
     Hire { unit: UnitId, tiles: u8 },
+    /// The creep camp within this many tiles of the chosen point serves
+    /// the caster for the power's duration (see [`crate::camps`]).
+    Foreclose { tiles: u8 },
 }
 
 impl PowerEffect {
@@ -137,7 +140,9 @@ impl PowerEffect {
     /// at the ground by reach (a raising, a hiring).
     pub fn reach(self) -> Option<u8> {
         match self {
-            PowerEffect::Raise { tiles, .. } | PowerEffect::Hire { tiles, .. } => Some(tiles),
+            PowerEffect::Raise { tiles, .. }
+            | PowerEffect::Hire { tiles, .. }
+            | PowerEffect::Foreclose { tiles } => Some(tiles),
             _ => None,
         }
     }
@@ -151,6 +156,7 @@ impl PowerEffect {
                 | PowerEffect::Steadfast { .. }
                 | PowerEffect::Summon { .. }
                 | PowerEffect::Hire { .. }
+                | PowerEffect::Foreclose { .. }
         )
     }
 }
@@ -244,6 +250,10 @@ impl PowerStats {
             PowerEffect::Hire { unit, tiles } => {
                 h.u8(8);
                 h.u16(unit);
+                h.u8(tiles);
+            }
+            PowerEffect::Foreclose { tiles } => {
+                h.u8(9);
                 h.u8(tiles);
             }
         }
@@ -544,6 +554,9 @@ impl Conquest {
                     (self.hire(regs, nav, units, stances, player, unit, tiles, at, lasts)).ok();
                 raised.is_some()
             }
+            // The world found the camp before it came here, and hands it
+            // over once paid for (see `World::use_power`).
+            (PowerEffect::Foreclose { .. }, PowerTarget::Point(_)) => true,
             _ => false,
         };
         if !done {
