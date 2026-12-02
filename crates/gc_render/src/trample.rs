@@ -402,6 +402,13 @@ impl Pace {
         self.frames >= DECAY_EVERY
     }
 
+    /// A frame that is not drawn: its seconds wait for the next pass.
+    fn idle(&mut self, dt: f32, live: bool) {
+        if live {
+            self.dt += dt;
+        }
+    }
+
     /// The seconds the due pass covers; the count starts again.
     fn take(&mut self) -> f32 {
         let dt = self.dt;
@@ -667,6 +674,26 @@ impl Trample {
         self.pace = Pace::default();
         self.quiet = 0.0;
         self.live = false;
+    }
+
+    /// A frame of `dt` seconds with the map not drawn (the governor has shed
+    /// it): the time still counts towards the next decay pass.
+    pub fn idle(&mut self, dt: f32) {
+        self.pace.idle(dt, self.live);
+        if self.live {
+            self.quiet += dt;
+        }
+    }
+
+    /// Everything the map holds, for a map that is being replaced: the tiles
+    /// resolved so far and every tile of the ledger that holds enough.
+    pub fn drain(&mut self) -> Vec<Resolved> {
+        let mut out = std::mem::take(&mut self.resolved);
+        if let Some(o) = self.origin {
+            out.extend(self.ledger.scroll(o, [o[0] + 2 * WINDOW as i32, o[1]]));
+        }
+        self.queued.clear();
+        out
     }
 
     /// Hand over the tiles resolved since the last call.
@@ -1097,6 +1124,14 @@ mod tests {
         let t = p.take();
         assert!((t - dt * DECAY_EVERY as f32).abs() < 1e-6, "{t}");
         assert_eq!(p, Pace::default());
+        // A frame not drawn (the marks shed) still ages what is there.
+        let mut q = Pace::default();
+        q.idle(5.0, true);
+        q.idle(5.0, false);
+        for _ in 0..DECAY_EVERY {
+            q.tick(dt, true);
+        }
+        assert!((q.take() - (5.0 + dt * DECAY_EVERY as f32)).abs() < 1e-4);
         // Going quiet again (the map settled) starts over.
         p.tick(dt, true);
         assert!(!p.tick(dt, false));

@@ -628,9 +628,12 @@ pub struct Renderer {
     /// The ground's memory of fights: trample, blood, scorch, snow tracks
     /// (trample.rs), made when the tier first is High.
     trample: Option<trample::Trample>,
+    /// What the map held when it was replaced or dropped, resolved for the
+    /// game's scars at the next `take_resolved_marks`.
+    trample_carry: Vec<ResolvedMark>,
     /// What stands in for it in the bind group until then (and on Standard).
     trample_blank: wgpu::TextureView,
-    /// 0 off, 1 on, a half under Clarity: the shader's `marks.w`.
+    /// 0 off, 1 on, a half under Clarity: the shader's `marks.z` (`marks.w` is Full blood).
     trample_gate: f32,
     /// Full blood: the marks' blood is drawn red, not as a dark stain.
     full_blood: bool,
@@ -1426,6 +1429,7 @@ impl Renderer {
             peak_white: 1.0,
             contact,
             trample: None,
+            trample_carry: Vec::new(),
             trample_blank,
             trample_gate: 0.0,
             full_blood: false,
@@ -2357,14 +2361,18 @@ impl Renderer {
     /// call, with what they held, for the game to carry into its per-tile
     /// scars (the window follows the camera; the ground does not forget).
     pub fn take_resolved_marks(&mut self) -> Vec<ResolvedMark> {
-        self.trample
-            .as_mut()
-            .map_or_else(Vec::new, trample::Trample::take_resolved)
+        let mut out = std::mem::take(&mut self.trample_carry);
+        if let Some(t) = &mut self.trample {
+            out.extend(t.take_resolved());
+        }
+        out
     }
 
     /// Make, grow or drop the ground marks map for the tier: 8 texels a tile
     /// on High, 16 on Ultra, none on Standard. It never shrinks while High
-    /// or Ultra (the governor steps between them; the map stays).
+    /// or Ultra (the governor steps between them; the map stays, at 16 MB
+    /// after Ultra). A new map starts empty; what the old held goes to the
+    /// scars.
     fn refresh_trample(&mut self) {
         let want = match self.quality.tier {
             Tier::Standard => 0,
@@ -2374,6 +2382,10 @@ impl Renderer {
         let have = self.trample.as_ref().map_or(0, |t| t.per);
         if want == have || (want > 0 && have > want) {
             return;
+        }
+        // What the old map held is not lost with it: it goes to the scars.
+        if let Some(old) = &mut self.trample {
+            self.trample_carry.extend(old.drain());
         }
         self.trample = (want > 0).then(|| trample::Trample::new(&self.device, want));
         if let Some(t) = &mut self.terrain {
@@ -3192,10 +3204,14 @@ impl Renderer {
             self.contact.draw(&mut encoder, timer.as_mut());
             // The ground's marks: its stamps, its decay and the clears that
             // follow the camera, only on a frame that has any.
-            if self.trample_gate > 0.0
-                && let Some(marks) = &mut self.trample
-            {
-                marks.draw(&mut encoder, &self.queue, dt, timer.as_mut());
+            if let Some(marks) = &mut self.trample {
+                if self.trample_gate > 0.0 {
+                    marks.draw(&mut encoder, &self.queue, dt, timer.as_mut());
+                } else {
+                    // Shed: the map is not drawn, but it ages (so what it
+                    // held does not come back at full strength).
+                    marks.idle(dt);
+                }
             }
         }
         if shadows && !bare && !use_still {
