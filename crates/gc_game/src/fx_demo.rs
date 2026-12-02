@@ -97,6 +97,18 @@ fn running(fx: &mut Effects, at: impl Fn(usize) -> Vec3, dt: f32) {
     fx.embers(at(3), 0.7, 14.0 * dt);
     fx.smoke(at(7), 1.6, 0.3, dt);
     fx.motes(at(10), 0.8, [150, 235, 235], 8.0 * dt);
+    // Past the first twelve: a pool of burning ground, a field of torches,
+    // a fire-pot's trail and a big blaze, then (in `one_shots`) a blast.
+    fx.ground_fire(at(12), 1.0, 1.0, dt);
+    for k in 0..4 {
+        let mut p = at(13);
+        p.x += k as f32 * 0.22 - 0.33;
+        fx.torch(p, dt);
+    }
+    fx.trail(at(15), dt);
+    fx.flames(at(16), 0.9, dt);
+    fx.smoke(at(16), 0.9, 0.9, dt);
+    fx.embers(at(16), 0.6, 10.0 * dt);
 }
 
 /// The effects that go off once, at stations 0 and 1 and 4 to 9.
@@ -115,4 +127,5 @@ fn one_shots(fx: &mut Effects, at: impl Fn(usize, f32) -> Vec3) {
     fx.hit(at(7, chest), dir, HitStyle::Ghost, false, 1.0);
     fx.hit(at(8, chest), dir, HitStyle::Ember, true, 1.0);
     fx.debris(at(9, 0.2), [110, 104, 96], 14.0, 1.0);
+    fx.blast(at(14, 0.0), 2.0);
 }

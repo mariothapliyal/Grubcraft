@@ -672,9 +672,46 @@ impl PostGpu {
 mod tests {
     use super::*;
 
-    /// The shader's `Grade` is ten vec4s; the buffer must match it.
+    /// The shader's `Grade` is ten vec4s and the distortions; the buffer
+    /// must match it.
     #[test]
     fn the_grade_uniform_matches_the_shaders() {
-        assert_eq!(size_of::<Grade>(), 160);
+        assert_eq!(size_of::<Grade>(), (10 + MAX_DISTORTIONS) * 16);
+        let shader = include_str!("shaders/post.wgsl");
+        assert!(shader.contains(&format!("distort: array<vec4<f32>, {MAX_DISTORTIONS}>")));
+    }
+
+    #[test]
+    fn a_source_on_the_screen_is_projected_and_one_behind_the_camera_is_not() {
+        use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
+        let view = perspective(0.6, 16.0 / 9.0, 0.5, 200.0)
+            * look_at_mat4(glam::Vec3::new(0.0, 10.0, 10.0), glam::Vec3::ZERO, glam::Vec3::Y);
+        let list = [
+            Distortion {
+                pos: glam::Vec3::ZERO,
+                radius: 2.0,
+                amount: 1.0,
+                ring: false,
+            },
+            Distortion {
+                pos: glam::Vec3::new(0.0, 10.0, 30.0),
+                radius: 2.0,
+                amount: 1.0,
+                ring: false,
+            },
+            Distortion {
+                pos: glam::Vec3::ZERO,
+                radius: 2.0,
+                amount: 1.0,
+                ring: true,
+            },
+        ];
+        let (out, n) = project_distortions(&list, view, 16.0 / 9.0);
+        assert_eq!(n, 2);
+        // The middle of the screen, a positive radius, shimmer then ring (the
+        // ring's strength is negative).
+        assert!((out[0][0] - 0.5).abs() < 0.05 && (out[0][1] - 0.5).abs() < 0.05);
+        assert!(out[0][2] > 0.01 && out[0][3] > 0.0 && out[0][3] < 0.005);
+        assert!(out[1][3] < 0.0 && out[1][3] > -0.005);
     }
 }

@@ -31,7 +31,6 @@ pub(crate) const MIPS: usize = 5;
 pub(crate) const HIGH_CELL: usize = 128;
 pub(crate) const ULTRA_CELL: usize = 256;
 
-
 /// Value noise that repeats every `period` cells, so a picture's second noise
 /// can scroll round inside its cell.
 fn tiled(x: f32, y: f32, period: i32, seed: u32) -> f32 {
@@ -194,12 +193,7 @@ mod tests {
             let mut edge = 0;
             let mut most = 0;
             for i in 0..HIGH_CELL {
-                for (x, y) in [
-                    (i, 0),
-                    (i, HIGH_CELL - 1),
-                    (0, i),
-                    (HIGH_CELL - 1, i),
-                ] {
+                for (x, y) in [(i, 0), (i, HIGH_CELL - 1), (0, i), (HIGH_CELL - 1, i)] {
                     edge = edge.max(texels[((oy + y) * w + ox + x) * 4]);
                 }
             }

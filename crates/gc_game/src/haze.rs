@@ -135,7 +135,10 @@ mod tests {
     #[test]
     fn a_flash_without_a_shock_makes_no_ring() {
         let mut haze = Haze::default();
-        haze.add([Flash { shock: 0.0, ..blast() }]);
+        haze.add([Flash {
+            shock: 0.0,
+            ..blast()
+        }]);
         assert!(haze.frame(0.0, &[], Vec2::ZERO, 40.0, false).is_empty());
     }
 
@@ -155,6 +158,9 @@ mod tests {
         let full = haze.frame(0.0, &[heat(1.0)], Vec2::ZERO, 40.0, false)[0].amount;
         let calm = haze.frame(0.0, &[heat(1.0)], Vec2::ZERO, 40.0, true)[0].amount;
         assert!(calm < full * 0.5);
-        assert!(haze.frame(0.0, &[heat(1.0)], Vec2::ZERO, 200.0, false).is_empty());
+        assert!(
+            haze.frame(0.0, &[heat(1.0)], Vec2::ZERO, 200.0, false)
+                .is_empty()
+        );
     }
 }

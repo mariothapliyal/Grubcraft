@@ -515,8 +515,14 @@ impl Field {
     /// for a camera `distance` from its focus as [`Effects::strike`]'s.
     pub fn strike_at(&mut self, ground: Vec3, distance: f32) {
         let (top, width) = bolt_size(distance);
-        self.fx
-            .flash(ground + Vec3::Y * 1.5, [200, 220, 255], 14.0, 3.0, 0.25, 0.0);
+        self.fx.flash(
+            ground + Vec3::Y * 1.5,
+            [200, 220, 255],
+            14.0,
+            3.0,
+            0.25,
+            0.0,
+        );
         self.fx.bolt(ground, top, width);
     }
 

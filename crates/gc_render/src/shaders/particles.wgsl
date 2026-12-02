@@ -58,8 +58,8 @@ struct FxOut {
     @location(9) glow: vec4<f32>,
 //#endif
 };
-
 //#if high
+
 // The light the lamps and fires of the frame give a particle at `world`: from
 // every side, as a puff lit through is, so without `local_lights`' facing.
 fn particle_lights(world: vec3<f32>) -> vec3<f32> {
@@ -257,10 +257,10 @@ fn vs_particle(p: FxIn) -> FxOut {
 // dull red, orange, yellow, and a pale yellow-white at the heart.
 fn fire_ramp(h: f32) -> vec3<f32> {
     let x = clamp(h, 0.0, 1.0);
-    var c = mix(vec3<f32>(0.0), vec3<f32>(1.4, 0.1, 0.01), smoothstep(0.0, 0.22, x));
-    c = mix(c, vec3<f32>(5.2, 1.0, 0.09), smoothstep(0.22, 0.5, x));
-    c = mix(c, vec3<f32>(8.6, 3.9, 0.6), smoothstep(0.5, 0.78, x));
-    return mix(c, vec3<f32>(10.0, 7.8, 3.6), smoothstep(0.78, 1.0, x));
+    var c = mix(vec3<f32>(0.0), vec3<f32>(1.3, 0.07, 0.005), smoothstep(0.0, 0.22, x));
+    c = mix(c, vec3<f32>(4.6, 0.75, 0.04), smoothstep(0.22, 0.5, x));
+    c = mix(c, vec3<f32>(7.4, 2.7, 0.3), smoothstep(0.5, 0.8, x));
+    return mix(c, vec3<f32>(10.0, 6.6, 2.6), smoothstep(0.8, 1.0, x));
 }
 
 @fragment
@@ -311,7 +311,7 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
         } else if row > 2.5 {
             spatial = mix(0.35, 1.0, tex.g);
         }
-        let heat = clamp(in.color.r * (0.3 + 0.85 * spatial), 0.0, 1.0);
+        let heat = clamp(in.color.r * (0.2 + 0.72 * spatial), 0.0, 1.0);
         let soot = a * 0.6 * (1.0 - smoothstep(0.12, 0.7, heat));
         return vec4<f32>(fire_ramp(heat) * (a * in.air.w), soot);
     }
@@ -339,8 +339,8 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
     }
     let direct = in.sun * (smoothstep(-0.35, 1.0, ndl) * (1.0 - 0.6 * behind) + in.sun_local.w + tex.a * 0.12);
     // The sky fills a puff more than it would a flat surface.
-    let lit = in.color.rgb * (direct + in.amb * 1.6 + in.glow.rgb * 0.4)
-        + vec3<f32>(1.0, 0.34, 0.08) * (in.glow.a * 0.5);
+    let lit = in.color.rgb * (direct + in.amb * 1.6 + in.glow.rgb * 0.28)
+        + vec3<f32>(1.0, 0.27, 0.04) * (in.glow.a * 0.32);
     let c = lit * in.air.w + in.air.rgb;
     return vec4<f32>(c * a, a);
 }

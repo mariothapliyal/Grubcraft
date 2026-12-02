@@ -193,10 +193,10 @@ mod field_balance;
 mod fog;
 mod footprints;
 mod fx_demo;
-mod haze;
 #[cfg(test)]
 mod goldens;
 mod ground_look;
+mod haze;
 #[cfg(test)]
 mod headless;
 mod land;
@@ -6778,7 +6778,8 @@ impl Running {
         let (tier_now, shed_now) = resolution::drawn(self.preset(), self.governor.level());
         let mut flashes = self.effects.take_flashes();
         let mut heats = self.effects.take_heats();
-        let sees = |p: glam::Vec3| reveal || fog.sees_tile((p.x.floor() as i32, p.z.floor() as i32));
+        let sees =
+            |p: glam::Vec3| reveal || fog.sees_tile((p.x.floor() as i32, p.z.floor() as i32));
         if showing {
             flashes.retain(|f| sees(f.pos));
             heats.retain(|h| sees(h.pos));

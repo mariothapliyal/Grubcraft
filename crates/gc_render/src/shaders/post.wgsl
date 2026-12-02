@@ -495,7 +495,6 @@ fn air_bend(at: vec2<f32>) -> vec2<f32> {
     return bend;
 }
 //#endif
-
 @fragment
 fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     // The picture, shaken: zoomed in about the middle and moved.

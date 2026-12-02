@@ -2565,7 +2565,8 @@ impl Renderer {
             .map_or(0.0, |t| (frame.time_seconds - t).clamp(0.0, 0.25));
         self.last_frame_time = Some(frame.time_seconds);
         self.fx_time += dt * self.fx_speed;
-        self.particles.flush(&self.device, &self.queue, self.fx_time);
+        self.particles
+            .flush(&self.device, &self.queue, self.fx_time);
 
         let Some(terrain) = self.terrain.as_ref().filter(|_| !self.hidden) else {
             return self.skip();

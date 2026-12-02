@@ -85,7 +85,12 @@ pub enum Shape {
 
 impl Shape {
     pub const PUFFS: [Shape; 4] = [Shape::PuffA, Shape::PuffB, Shape::PuffC, Shape::PuffD];
-    pub const TONGUES: [Shape; 4] = [Shape::Tongue0, Shape::Tongue1, Shape::Tongue2, Shape::Tongue3];
+    pub const TONGUES: [Shape; 4] = [
+        Shape::Tongue0,
+        Shape::Tongue1,
+        Shape::Tongue2,
+        Shape::Tongue3,
+    ];
     pub const FIREBALLS: [Shape; 2] = [Shape::Fireball0, Shape::Fireball1];
     /// The pictures of the Standard atlas, in order.
     pub(crate) const STANDARD: [Shape; 8] = [
@@ -681,7 +686,11 @@ impl ParticlesGpu {
             return;
         }
         if self.rich.is_none() {
-            self.upload_rich(device, queue, &particle_atlas::atlas(particle_atlas::HIGH_CELL));
+            self.upload_rich(
+                device,
+                queue,
+                &particle_atlas::atlas(particle_atlas::HIGH_CELL),
+            );
         }
         if tier == crate::Tier::Ultra && !self.ultra_made && self.ultra_job.is_none() {
             let (tx, rx) = mpsc::channel();

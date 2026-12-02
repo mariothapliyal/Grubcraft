@@ -137,7 +137,8 @@ impl Lights {
                     return None;
                 }
                 let at = Vec2::new(f.pos.x, f.pos.z);
-                let score = FLASH_RANK * level * f.radius * f.radius / (25.0 + at.distance_squared(focus));
+                let score =
+                    FLASH_RANK * level * f.radius * f.radius / (25.0 + at.distance_squared(focus));
                 let [r, g, bl] = f.color.map(|c| (f32::from(c) / 255.0).powf(2.2));
                 let k = level * BRIGHTNESS * 0.8;
                 Some((
@@ -468,5 +469,74 @@ mod tests {
         lit(&mut lights, 0.0, &[glow(5.0, 5.0)], 1.0);
         lights.clear();
         assert!(lit(&mut lights, 0.0, &[], 1.0).is_empty());
+    }
+
+    fn burst(x: f32) -> Flash {
+        Flash {
+            pos: glam::Vec3::new(x, 1.0, 5.0),
+            color: [255, 200, 120],
+            radius: 5.0,
+            strength: 2.0,
+            life: 0.4,
+            shock: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_flash_rises_then_dies_away_and_is_gone_at_the_end_of_its_life() {
+        let mut lights = Lights::default();
+        lights.flash([burst(5.0)]);
+        let level = |lights: &mut Lights, dt| {
+            lights
+                .frame(dt, [], HERE, 40.0, 1.0, MAX_LIGHTS)
+                .first()
+                .map_or(0.0, |l| l.color[0])
+        };
+        let rising = level(&mut lights, 0.02);
+        let top = level(&mut lights, 0.04);
+        let later = level(&mut lights, 0.15);
+        assert!(rising > 0.0 && top > rising, "{rising} {top}");
+        assert!(later < top);
+        assert_eq!(level(&mut lights, 0.5), 0.0);
+        assert!(lights.bursts.is_empty());
+    }
+
+    #[test]
+    fn a_flash_shows_by_day_but_dimmer_than_at_night() {
+        let at = |darkness: f32| {
+            let mut lights = Lights::default();
+            lights.flash([burst(5.0)]);
+            lights.frame(0.04, [], HERE, 40.0, darkness, MAX_LIGHTS)[0].color[0]
+        };
+        assert!(at(0.0) > 0.0);
+        assert!(at(0.0) < at(1.0) * 0.5);
+    }
+
+    #[test]
+    fn ultra_has_forty_lights_until_the_governor_sheds_the_extra_sixteen() {
+        assert_eq!(light_cap(true, 0), MAX_LIGHTS);
+        assert_eq!(MAX_LIGHTS, 40);
+        assert_eq!(light_cap(true, gc_render::SHED_LIGHTS_AT - 1), MAX_LIGHTS);
+        assert_eq!(light_cap(true, gc_render::SHED_LIGHTS_AT), BASE_LIGHTS);
+        assert_eq!(light_cap(false, 0), BASE_LIGHTS);
+        // Forty glows fill forty lights on Ultra and 24 otherwise.
+        let glows: Vec<Glow> = (0..60).map(|i| glow(5.0 + i as f32 * 4.0, 5.0)).collect();
+        let sent = |cap| {
+            Lights::default()
+                .frame(0.0, glows.clone(), HERE, 40.0, 1.0, cap)
+                .len()
+        };
+        assert_eq!(sent(light_cap(true, 0)), MAX_LIGHTS);
+        assert_eq!(sent(light_cap(false, 0)), BASE_LIGHTS);
+    }
+
+    #[test]
+    fn flashes_take_their_places_before_the_glows() {
+        let glows: Vec<Glow> = (0..60).map(|i| glow(5.0 + i as f32 * 4.0, 5.0)).collect();
+        let mut lights = Lights::default();
+        lights.flash((0..10).map(|i| burst(5.0 + i as f32)));
+        let sent = lights.frame(0.04, glows, HERE, 40.0, 1.0, BASE_LIGHTS);
+        assert_eq!(sent.len(), BASE_LIGHTS);
+        assert_eq!(sent.iter().filter(|l| l.radius == 5.0).count(), 10);
     }
 }

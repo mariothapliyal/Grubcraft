@@ -219,9 +219,20 @@ impl Effects {
     /// A burst of light at `pos` (Ultra only), `radius` tiles round, at
     /// `strength` (0 to about 3), lasting `life` seconds, and a ring of
     /// shocked air running `shock` tiles out if that is above zero.
-    pub fn flash(&mut self, pos: Vec3, color: [u8; 3], radius: f32, strength: f32, life: f32, shock: f32) {
+    pub fn flash(
+        &mut self,
+        pos: Vec3,
+        color: [u8; 3],
+        radius: f32,
+        strength: f32,
+        life: f32,
+        shock: f32,
+    ) {
         // High keeps the flash only for its shock ring; Ultra lights with it.
-        if !self.rich() || (self.tier != Tier::Ultra && shock <= 0.0) || self.flashes.len() >= MAX_FLASHES {
+        if !self.rich()
+            || (self.tier != Tier::Ultra && shock <= 0.0)
+            || self.flashes.len() >= MAX_FLASHES
+        {
             return;
         }
         // Two within half a tile of each other are the one.
@@ -430,7 +441,11 @@ impl Effects {
         if self.rich() {
             self.tongues(pos, half, 0.22..0.4, area * 0.9 * strength * dt, 0.06);
         }
-        let flames = if self.rich() { 0.0 } else { area * 2.2 * strength * dt };
+        let flames = if self.rich() {
+            0.0
+        } else {
+            area * 2.2 * strength * dt
+        };
         for _ in 0..self.count(flames) {
             let at = Vec2::new(self.rng.between(-half, half), self.rng.between(-half, half));
             let size = self.rng.between(0.25, 0.45);
@@ -520,7 +535,14 @@ impl Effects {
     pub fn blast(&mut self, pos: Vec3, reach: f32) {
         self.dust_burst(pos, reach * 0.6, 8.0, [120, 100, 80]);
         self.ring(pos + Vec3::Y * 0.1, [255, 160, 70], reach);
-        self.flash(pos + Vec3::Y * 0.6, [255, 170, 80], reach * 2.6 + 1.5, 3.0, 0.55, reach * 1.6);
+        self.flash(
+            pos + Vec3::Y * 0.6,
+            [255, 170, 80],
+            reach * 2.6 + 1.5,
+            3.0,
+            0.55,
+            reach * 1.6,
+        );
         self.heat(pos + Vec3::Y * 0.6, reach * 0.9, 1.0);
         if self.rich() {
             self.fireballs(pos, reach);
@@ -610,7 +632,10 @@ impl Effects {
         lift_off: f32,
     ) {
         for _ in 0..self.count(amount) {
-            let at = Vec2::new(self.rng.between(-spread, spread), self.rng.between(-spread, spread));
+            let at = Vec2::new(
+                self.rng.between(-spread, spread),
+                self.rng.between(-spread, spread),
+            );
             let r = self.rng.between(radius.start, radius.end);
             let shape = Shape::TONGUES[(self.rng.next() % 4) as usize];
             let seed = self.rng.byte();
@@ -682,7 +707,7 @@ impl Effects {
         // erodes them into wisps), lit orange from within while they are
         // young.
         let (rate, big, born) = if self.rich() {
-            (7.0, 1.35, flags::EMBER)
+            (7.0, 1.35, flags::EMBER | flags::SOFT)
         } else {
             (14.0, 1.0, 0)
         };
@@ -721,9 +746,19 @@ impl Effects {
             seed: None,
             placed: false,
         });
-        self.heat(pos + Vec3::Y * (0.5 + size), size * 1.3 + 0.4, (size * 1.6).min(1.0));
+        self.heat(
+            pos + Vec3::Y * (0.5 + size),
+            size * 1.3 + 0.4,
+            (size * 1.6).min(1.0),
+        );
         if self.rich() {
-            self.tongues(pos, size * 0.5, size * 0.8..size * 1.2, 14.0 * size * dt, 0.05);
+            self.tongues(
+                pos,
+                size * 0.5,
+                size * 0.8..size * 1.2,
+                14.0 * size * dt,
+                0.05,
+            );
             // A low glow at the foot, to hold the tongues together.
             for _ in 0..self.count(4.0 * size * dt) {
                 let at = self.rng.disc() * (size * 0.4);
@@ -732,9 +767,9 @@ impl Effects {
                     pos: pos + Vec3::new(at.x, 0.1 * size + 0.04, at.y),
                     vel: Vec3::new(0.0, self.rng.between(0.2, 0.6), 0.0),
                     life: self.rng.between(0.4, 0.8),
-                    size: [size * 0.7, size * 0.3],
-                    color: [255, 200, 90, 150],
-                    color_end: [255, 70, 0, 0],
+                    size: [size * 0.55, size * 0.25],
+                    color: [255, 235, 110, 110],
+                    color_end: [255, 90, 0, 0],
                     drag: 1.0,
                     lift: 0.9,
                     shape: Shape::Glow,
@@ -976,7 +1011,11 @@ impl Effects {
                 pos,
                 vel: Vec3::new(0.0, self.rng.between(0.0, 0.3), 0.0),
                 life: self.rng.between(0.2, 0.4),
-                size: if self.rich() { [0.2, 0.07] } else { [0.12, 0.04] },
+                size: if self.rich() {
+                    [0.2, 0.07]
+                } else {
+                    [0.12, 0.04]
+                },
                 color: [255, 170, 60, 220],
                 color_end: [255, 60, 10, 0],
                 shape: Shape::Glow,
@@ -1392,6 +1431,9 @@ mod tests {
         fx.debris(p, [120, 110, 100], 10.0, 1.0);
         fx.chips(p, Vec2::X, [120, 110, 100], 10.0, 0.1);
         fx.trail(p, 0.5);
+        fx.torch(p, 0.5);
+        fx.ground_fire(p, 1.0, 1.0, 0.5);
+        fx.blast(p, 2.0);
         fx.spray(p, Vec3::X, [150, 20, 20], 10.0);
         fx.shards(p, Vec3::X, 10.0);
         fx.motes(p, 1.0, [150, 230, 230], 10.0);
@@ -1409,18 +1451,21 @@ mod tests {
 
     #[test]
     fn every_recipe_makes_sane_particles() {
-        let mut fx = Effects::new(7);
-        all_recipes(&mut fx);
-        let particles = fx.take();
-        assert!(particles.len() > 100);
-        assert!(fx.take().is_empty());
-        for p in &particles {
-            assert!(p.pos.is_finite() && p.vel.is_finite(), "{p:?}");
-            assert!(p.life > 0.05 && p.life < 10.0, "{p:?}");
-            assert!(p.size[0] > 0.0 && p.size[1] > 0.0, "{p:?}");
-            assert!(p.drag >= 0.0 && p.gravity >= 0.0, "{p:?}");
-            // Everything fades out by its end.
-            assert_eq!(p.color_end[3], 0, "{p:?}");
+        for tier in [Tier::Standard, Tier::High, Tier::Ultra] {
+            let mut fx = Effects::new(7);
+            fx.set_tier(tier);
+            all_recipes(&mut fx);
+            let particles = fx.take();
+            assert!(particles.len() > 100);
+            assert!(fx.take().is_empty());
+            for p in &particles {
+                assert!(p.pos.is_finite() && p.vel.is_finite(), "{p:?}");
+                assert!(p.life > 0.05 && p.life < 10.0, "{p:?}");
+                assert!(p.size[0] > 0.0 && p.size[1] > 0.0, "{p:?}");
+                assert!(p.drag >= 0.0 && p.gravity >= 0.0, "{p:?}");
+                // Everything fades out by its end.
+                assert_eq!(p.color_end[3], 0, "{p:?}");
+            }
         }
     }
 
@@ -1747,5 +1792,101 @@ mod tests {
         assert_eq!(glows.len(), 2);
         assert_eq!(glows[0].strength, 1.0, "the stronger flame stayed");
         assert!(!glows[1].needs_dark);
+    }
+
+    fn made(tier: Tier, recipe: impl Fn(&mut Effects)) -> Vec<Particle> {
+        let mut fx = Effects::new(11);
+        fx.set_tier(tier);
+        recipe(&mut fx);
+        fx.take()
+    }
+
+    #[test]
+    fn standard_makes_the_plain_fire_and_nothing_new() {
+        let p = Vec3::new(10.0, 2.0, 10.0);
+        let all = |fx: &mut Effects| {
+            for _ in 0..40 {
+                all_recipes(fx);
+            }
+        };
+        let mut fx = Effects::new(5);
+        all(&mut fx);
+        for p in fx.take() {
+            assert_eq!(p.flags & (flags::FIRE | flags::EMBER), 0, "{p:?}");
+            assert!((p.shape as u8) < 8, "{p:?}");
+        }
+        assert!(fx.take_flashes().is_empty() && fx.take_heats().is_empty());
+        let _ = p;
+    }
+
+    #[test]
+    fn high_and_ultra_make_fewer_bigger_fire_that_the_shader_ramps() {
+        let p = Vec3::new(10.0, 2.0, 10.0);
+        let flames = |fx: &mut Effects| {
+            for _ in 0..30 {
+                fx.flames(p, 1.0, 1.0 / 30.0);
+            }
+        };
+        let std = made(Tier::Standard, flames);
+        let high = made(Tier::High, flames);
+        assert!(high.len() < std.len(), "{} {}", high.len(), std.len());
+        assert!(
+            high.iter()
+                .all(|q| q.flags & flags::FIRE != 0 && q.flags & flags::ADDITIVE != 0)
+        );
+        assert!(high.iter().any(|q| Shape::TONGUES.contains(&q.shape)));
+        let mean = |v: &[Particle]| v.iter().map(|q| q.size[0]).sum::<f32>() / v.len() as f32;
+        assert!(mean(&high) > mean(&std));
+        // A fire particle's colour is its heat: green starts high and cools.
+        assert!(high.iter().all(|q| q.color[1] > q.color_end[1]));
+    }
+
+    #[test]
+    fn the_smoke_of_high_is_fewer_bigger_and_born_in_the_fire() {
+        let smoke = |fx: &mut Effects| {
+            for _ in 0..30 {
+                fx.smoke(Vec3::ZERO, 1.0, 0.8, 1.0 / 30.0);
+            }
+        };
+        let (std, high) = (made(Tier::Standard, smoke), made(Tier::High, smoke));
+        assert!(high.len() < std.len());
+        assert!(high.iter().all(|q| q.flags & flags::EMBER != 0));
+        assert!(std.iter().all(|q| q.flags & flags::EMBER == 0));
+    }
+
+    #[test]
+    fn flashes_are_ultras_and_a_shock_ring_is_highs_too() {
+        let at = Vec3::new(4.0, 1.0, 4.0);
+        let blast = |tier| {
+            let mut fx = Effects::new(2);
+            fx.set_tier(tier);
+            fx.blast(at, 2.0);
+            fx.take_flashes()
+        };
+        assert!(blast(Tier::Standard).is_empty());
+        let high = blast(Tier::High);
+        assert_eq!(high.len(), 1);
+        assert!(high[0].shock > 0.0);
+        // High keeps a flash only for its ring; a spark's flash is Ultra's.
+        let sparks = |tier| {
+            let mut fx = Effects::new(2);
+            fx.set_tier(tier);
+            fx.sparks(at, Vec3::X, 6.0);
+            fx.take_flashes().len()
+        };
+        assert_eq!(sparks(Tier::High), 0);
+        assert_eq!(sparks(Tier::Ultra), 1);
+    }
+
+    #[test]
+    fn fires_report_their_heat_and_close_ones_are_one_source() {
+        let mut fx = Effects::new(2);
+        fx.set_tier(Tier::High);
+        fx.flames(Vec3::new(3.0, 0.0, 3.0), 1.0, 0.1);
+        fx.flames(Vec3::new(3.2, 0.0, 3.0), 0.5, 0.1);
+        fx.flames(Vec3::new(9.0, 0.0, 3.0), 0.8, 0.1);
+        let heats = fx.take_heats();
+        assert_eq!(heats.len(), 2);
+        assert!(heats.iter().all(|h| h.strength > 0.0 && h.radius > 0.0));
     }
 }
