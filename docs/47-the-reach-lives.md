@@ -160,7 +160,7 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 - **Ruined waystation.** The first regiment within 4 tiles takes the cache: 150 Grub and 40 Marrow. Any regiment counts, a worker too. Once only.
 - **Lost caravan.** A Grubfolk Caravan regiment that never routs, beset by a creep camp of 2 regiments 5 tiles away. Killing the camp's creeps rescues it: 120 Grub to the rescuer, and every hamlet likes them more (ledger deed "Rescued", +15 liking). Robbing it is the order `Command::Rob { site }` (replay tag 69, net tag 67). It needs a standing regiment of yours within 8 tiles of the caravan, and it pays 300 Grub and 60 Marrow. Every hamlet likes you less (deed "Robbed", -20 liking, slow to fade). The caravan leaves 2 minutes after anyone first sees it if nobody rescued or robbed it.
 - **Titan scar.** The first regiment within 4 tiles claims it for its side for the whole match. That side then sees round it (a vision post, radius 20), even after the regiment leaves.
-- **Relic barrow.** A strong creep camp (the lair camp's creeps) sits next to it. The prize is always a tier-3 item.
+- **Relic barrow.** A strong creep camp (the lair camp's creeps) stands on it. The prize is always a tier-3 item.
 - **Feedback.** `Event::FirstSight` fires when a player's regiment first comes within the hamlets' meeting distance (MEET_TILES) of a site. The UI shows a green "S" alert and a news line, and the site stays on the ground and the minimap from then on.
 
 ### Real use

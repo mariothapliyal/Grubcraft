@@ -402,8 +402,9 @@ impl Scout {
     }
 
     /// The next place to go to from `from`: every start an enemy might hold
-    /// first, nearest first; then, for a level that scouts all game, the
-    /// place it knows least about.
+    /// first, nearest first; then every frontier site it hasn't found,
+    /// nearest first; then, for a level that scouts all game, the place it
+    /// knows least about.
     fn next(&self, s: &Sense, from: Vec2) -> Option<usize> {
         let free = |p: &Place| !p.own && s.now >= p.avoid_until;
         let unseen_start = |p: &Place| p.start && p.seen.is_none();
@@ -465,7 +466,11 @@ impl Scout {
                     Leg::Returning { .. } => format!("coming home, {tally}"),
                     Leg::Travelling { target, .. } => {
                         let p = &self.places[target];
-                        let what = if p.start { "start" } else { "seeps" };
+                        let what = match (p.start, p.site) {
+                            (true, _) => "start",
+                            (false, Some(_)) => "frontier site",
+                            (false, None) => "seeps",
+                        };
                         match self.home.map(|h| compass(h, p.at)) {
                             Some(Some(dir)) => {
                                 format!("looking at the {what} in the {dir}, {tally}")

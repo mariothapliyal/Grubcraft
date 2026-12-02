@@ -3527,10 +3527,19 @@ impl Running {
                         .then(|| self.building_under_cursor(|o| o == side))
                         .flatten();
                     let reach = if building.is_some() { 1.5 } else { 6.0 };
-                    match self.own_regiment_at_cursor(reach) {
+                    // A click on a lost caravan's own block offers to rob
+                    // it, though the regiment come to rob it stands close.
+                    let caravan = self.caravan_at_cursor();
+                    let own = match caravan {
+                        Some(_) => None,
+                        None => self.own_regiment_at_cursor(reach),
+                    };
+                    match own {
                         Some(h) => self.selected.toggle(h),
                         None => {
-                            if let Some(b) = building {
+                            if let Some(k) = caravan {
+                                self.open_rob(k);
+                            } else if let Some(b) = building {
                                 self.selected.select_structure(b);
                             } else if let Some(k) = self.hamlet_under_cursor() {
                                 // Nothing of yours there: the hamlet's

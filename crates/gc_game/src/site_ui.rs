@@ -1,8 +1,8 @@
 //! Frontier sites in play (docs/47 stage 3): their marks on the ground and
 //! the minimap, their tooltips, the news and the edge alert for what happens
-//! at one, and the Rob button. Clicking a lost caravan (with nothing of yours
-//! under the mouse) opens the Rob button on the grid's first slot, as a click
-//! on a hamlet opens its parley buttons. The button shows its answer first,
+//! at one, and the Rob button. Clicking a lost caravan (its block, or the
+//! ground by it with nothing of yours there) opens the Rob button on the
+//! grid's first slot, as a click on a hamlet opens its parley buttons. The button shows its answer first,
 //! from the simulation's own check (`World::rob_check`); the order is
 //! `Command::Rob`. The words are in `site_marks.rs`.
 
@@ -47,6 +47,13 @@ impl Running {
         self.site_at(self.ground_under_cursor()?)
     }
 
+    /// The shown site whose waiting caravan's block the mouse is on.
+    pub fn caravan_at_cursor(&self) -> Option<usize> {
+        let h = self.regiment_containing_cursor()?;
+        let (k, _) = self.shown_sites().find(|(_, s)| s.caravan == Some(h))?;
+        Some(k)
+    }
+
     /// The shown site at ground point `p`, if any.
     pub fn site_at(&self, p: Vec2) -> Option<usize> {
         let spots = self.shown_sites().map(|(k, s)| (k, self.site_spot(s)));
@@ -65,10 +72,14 @@ impl Running {
         if s.setup.kind == SiteKind::Barrow {
             return None;
         }
+        let kind = s.setup.kind;
+        if kind == SiteKind::Caravan && s.caravan.is_none() && s.taken.is_none() {
+            let title = site_marks::kind_name(kind).to_string();
+            return Some((title, vec!["Gone on its way".to_string()]));
+        }
         let secs = site_marks::leaves_in_secs(s.leaves, self.world.tick_count());
-        let secs = secs.filter(|_| s.caravan.is_some());
-        let (title, mut lines) = site_marks::site_tip(s.setup.kind, s.taken.is_some(), secs);
-        if s.setup.kind == SiteKind::Caravan && s.caravan.is_some() {
+        let (title, mut lines) = site_marks::site_tip(kind, site_marks::settled(s), secs);
+        if kind == SiteKind::Caravan && s.caravan.is_some() {
             lines.push("Click it to rob it".to_string());
         }
         Some((title, lines))
@@ -79,7 +90,12 @@ impl Running {
         let (side, all) = (self.sandbox.side, self.reveal_all);
         for s in (self.world.sites().iter()).filter(|s| site_marks::shown(s, side, all)) {
             let at = from_fx_vec(s.setup.at);
-            site_marks::push_mark(&mut self.instances, at, s.setup.kind, s.taken.is_some());
+            site_marks::push_mark(
+                &mut self.instances,
+                at,
+                s.setup.kind,
+                site_marks::settled(s),
+            );
         }
     }
 
@@ -87,7 +103,7 @@ impl Running {
     pub fn site_dots(&self) -> Vec<(Vec2, [u8; 3])> {
         (self.shown_sites())
             .map(|(_, s)| {
-                let color = site_marks::mark_color(s.setup.kind, s.taken.is_some());
+                let color = site_marks::mark_color(s.setup.kind, site_marks::settled(s));
                 (self.site_spot(s), color)
             })
             .collect()

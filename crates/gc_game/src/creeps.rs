@@ -187,25 +187,48 @@ pub fn sites_of(
         kinds.swap(k, rng.below(k as u32 + 1) as usize);
     }
     let caravan = creep_id(data, CARAVAN);
+    let starts: Vec<(i32, i32)> = map.objects_of(Kind::Start).map(|o| o.at).collect();
+    let standable = std::cell::OnceCell::new();
+    let t = map.tiles as i32 - 1;
     let slots = map.objects_of(Kind::FrontierSlot).take(MAX_SITES);
     let mut sites = Vec::new();
     for (n, o) in slots.enumerate() {
         let at = tile_centre(o.at);
         let kind = kinds[n % kinds.len()];
-        // The caravan's attackers stand off its side; the barrow's guard on
-        // it. A guarded site with no room left for its camp is left out.
-        let guard = match kind {
-            SiteKind::Caravan => Some((CARAVAN_CAMP, at + FxVec2::from_ints(CARAVAN_GAP, 0))),
-            SiteKind::Barrow => Some((BARROW_CAMP, at)),
-            _ => None,
+        // The caravan's attackers stand off one of its sides; the barrow's
+        // guard on it. Each post must be clear of the starts, as every
+        // camp's is (see `camps_of`), and [`SITE_CAMPS_APART`] from the
+        // other camps; a guarded site with no such post, or no room left
+        // for its camp, is left out.
+        let (guard, offsets): (_, &[(i32, i32)]) = match kind {
+            SiteKind::Caravan => (
+                CARAVAN_CAMP,
+                &[
+                    (CARAVAN_GAP, 0),
+                    (-CARAVAN_GAP, 0),
+                    (0, CARAVAN_GAP),
+                    (0, -CARAVAN_GAP),
+                ],
+            ),
+            SiteKind::Barrow => (BARROW_CAMP, &[(0, 0)]),
+            _ => (CARAVAN_CAMP, &[]),
         };
-        let camp = match guard {
-            Some(_) if camps.len() >= MAX_CAMPS => continue,
-            Some((k, post)) => {
-                camps.push(camp_setup(data, post, k));
+        let post = (offsets.iter())
+            .map(|&(dx, dy)| ((o.at.0 + dx).clamp(0, t), (o.at.1 + dy).clamp(0, t)))
+            .filter_map(|p| clear_of_starts(map, &starts, &standable, p))
+            .map(tile_centre)
+            .find(|&p| {
+                camps
+                    .iter()
+                    .all(|c| (c.at - p).length_sq_raw() >= sq(SITE_CAMPS_APART))
+            });
+        let camp = match post {
+            _ if offsets.is_empty() => None,
+            Some(post) if camps.len() < MAX_CAMPS => {
+                camps.push(camp_setup(data, post, guard));
                 Some((camps.len() - 1) as u16)
             }
-            None => None,
+            _ => continue,
         };
         sites.push(SiteSetup {
             at,
@@ -217,6 +240,10 @@ pub fn sites_of(
     sites
 }
 
+/// A site's camp stands at least this far from any other camp, in tiles:
+/// clear of its creeps' homes, if not of their leash (a frontier slot may
+/// lie by a vein's camp, and the site still stands).
+const SITE_CAMPS_APART: i32 = 12;
 /// How far a lost caravan's attackers stand from it, in tiles.
 const CARAVAN_GAP: i32 = 5;
 /// A lost caravan's attackers: they pay nothing themselves (the caravan
@@ -450,6 +477,43 @@ mod tests {
             assert!(c.creeps.iter().flatten().count() > 0);
             for d in &camps[i + 1..] {
                 assert!((c.at - d.at).length_sq_raw() >= apart(), "camps too close");
+            }
+        }
+    }
+
+    #[test]
+    fn every_frontier_slot_is_filled_and_guarded_sites_keep_their_camps_clear() {
+        let data = crate::data::load();
+        for (tiles, seed) in [(448, 0xf207), (448, 1), (640, 2), (640, 3)] {
+            let map = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, seed);
+            let mut camps = camps_of(&data, &map);
+            let before = camps.len();
+            let sites = sites_of(&data, &map, seed, &mut camps);
+            let slots = map.objects_of(Kind::FrontierSlot).count();
+            assert_eq!(
+                sites.len(),
+                slots.min(MAX_SITES),
+                "{tiles} tiles, seed {seed}"
+            );
+            let starts: Vec<_> = map
+                .objects_of(Kind::Start)
+                .map(|o| tile_centre(o.at))
+                .collect();
+            for s in &sites {
+                let guarded = matches!(s.kind, SiteKind::Caravan | SiteKind::Barrow);
+                assert_eq!(s.camp.is_some(), guarded, "{:?}", s.kind);
+                let Some(c) = s.camp else { continue };
+                let c = camps[usize::from(c)];
+                assert!(usize::from(s.camp.unwrap()) >= before);
+                for &st in &starts {
+                    assert!(
+                        (c.at - st).length_sq_raw() >= sq(START_CLEAR - 1),
+                        "camp by a start"
+                    );
+                }
+                for d in camps.iter().filter(|d| d.at != c.at) {
+                    assert!((c.at - d.at).length_sq_raw() >= sq(SITE_CAMPS_APART));
+                }
             }
         }
     }

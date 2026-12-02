@@ -57,6 +57,12 @@ pub fn shown(s: &Site, side: PlayerId, reveal_all: bool) -> bool {
     reveal_all || s.seen_by(side)
 }
 
+/// Whether site `s` is done with: taken, or a caravan gone (rescued,
+/// robbed, left or killed), so its mark is dark.
+pub fn settled(s: &Site) -> bool {
+    s.taken.is_some() || (s.setup.kind == SiteKind::Caravan && s.caravan.is_none())
+}
+
 /// The seconds a seen caravan has left at `tick`, given the tick it leaves
 /// (none before anyone has seen it, so no countdown).
 pub fn leaves_in_secs(leaves: Option<u32>, tick: u32) -> Option<u32> {

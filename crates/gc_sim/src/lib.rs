@@ -1526,7 +1526,7 @@ impl World {
             }
         }
         self.lay_out_hamlets(setup.hamlets, setup.hires);
-        self.lay_out_sites(setup.sites);
+        self.lay_out_sites(setup.sites, setup.camps);
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
         // A match played for a victory is won only that way; the sandbox's

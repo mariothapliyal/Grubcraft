@@ -25,6 +25,7 @@
 use alloc::vec::Vec;
 use gc_fixed::FxVec2;
 
+use crate::camps::CampSetup;
 use crate::events::Event;
 use crate::generals::near;
 use crate::hamlets::{MEET_TILES, Refused, TRADE_TILES};
@@ -76,7 +77,9 @@ pub struct SiteSetup {
     pub at: FxVec2,
     pub kind: SiteKind,
     /// The creep camp at it (a caravan's attackers, a barrow's guard), by
-    /// number in [`crate::conquest::ConquestSetup::camps`].
+    /// number in [`crate::conquest::ConquestSetup::camps`]; in play (in
+    /// [`crate::World::sites`]), by number in [`crate::World::camps`], none
+    /// if that camp found no room.
     pub camp: Option<u16>,
     /// A caravan's unit.
     pub caravan: Option<UnitId>,
@@ -147,13 +150,22 @@ fn nearest_player(regs: &Regiments, at: FxVec2, tiles: i32, players: u8) -> Opti
 
 impl World {
     /// Set the map's frontier sites out, a lost caravan on its spot.
-    pub(crate) fn lay_out_sites(&mut self, setups: &[SiteSetup]) {
+    /// `camps` are the match's camp setups, which the sites' camps number.
+    pub(crate) fn lay_out_sites(&mut self, setups: &[SiteSetup], camps: &[CampSetup]) {
         if setups.is_empty() || !self.stances.is_world(GRUBFOLK) {
             return;
         }
         self.sites.list = (setups.iter().take(MAX_SITES))
             .map(|&setup| Site {
-                setup,
+                setup: SiteSetup {
+                    // A camp left out for want of room moves those after it
+                    // down: find it among those laid out.
+                    camp: (setup.camp)
+                        .and_then(|c| camps.get(usize::from(c)))
+                        .and_then(|c| self.camps.list.iter().position(|l| l.setup == *c))
+                        .map(|i| i as u16),
+                    ..setup
+                },
                 seen: 0,
                 taken: None,
                 caravan: None,

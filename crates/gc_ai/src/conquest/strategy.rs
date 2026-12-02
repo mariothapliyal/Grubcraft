@@ -91,7 +91,8 @@ pub enum Scouting {
     /// Never sends a scout: it learns what its army runs into.
     #[default]
     Never,
-    /// Sends one early look at the enemy starts, then stops.
+    /// Sends one early look at the enemy starts and the frontier sites,
+    /// then stops.
     Early,
     /// Keeps a scout out all game, looking where it knows least.
     Always,
