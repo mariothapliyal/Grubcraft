@@ -528,7 +528,10 @@ mod capability_tests {
         );
         assert_eq!(gc_render::SHED_ORDER[3], "bark reach");
         assert_eq!(gc_render::SHED_ORDER[4], "ground relief");
-        assert!(held_line(GraphicsPreset::Ultra, Held::Extras(3), false).contains("soft shadows"));
+        assert!(
+            held_line(GraphicsPreset::Ultra, Held::Extras(3), false).contains("and 1 more"),
+            "the third step is counted, not named"
+        );
         assert_eq!(gc_render::SHED_ORDER[5], "smoke flow");
         assert_eq!(
             gc_render::SHED_ORDER[usize::from(gc_render::SHED_LIGHTS_AT) - 1],
@@ -672,17 +675,17 @@ mod governor_tests {
     #[test]
     fn it_stops_at_the_first_step_that_brings_the_frame_in() {
         // Each look is 1.5 ms over a base of 8, so the frame comes in at 14 ms
-        // against a target of 15 once six of the looks are off (the ladder
-        // is ten long: nine looks and the drop to the High tier).
+        // against a target of 15 once nine of the looks are off (the ladder
+        // is thirteen long: twelve looks and the drop to the High tier).
         let mut g = Governor::default();
         let top = ladder_len(GraphicsPreset::Ultra);
-        assert_eq!(top, 10);
+        assert_eq!(top, 13);
         for _ in 0..600 {
             let ms = gpu(8.0, 1.5, g.level(), top);
             g.update(ms, BUDGET, GraphicsPreset::Ultra);
         }
-        assert_eq!(g.level(), 6);
-        assert_eq!(g.held(GraphicsPreset::Ultra), Some(Held::Extras(6)));
+        assert_eq!(g.level(), 9);
+        assert_eq!(g.held(GraphicsPreset::Ultra), Some(Held::Extras(9)));
     }
 
     #[test]
