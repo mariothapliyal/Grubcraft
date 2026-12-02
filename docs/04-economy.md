@@ -30,6 +30,8 @@ That is the entire economic HUD. Everything else is visible in the world (seep p
 ### Faction meter
 One per faction (Honor, Larvae, Resonance, Tithe). See each faction.
 
+*Built (2026-11-21): the Concord's Tithe. Every death within 12 tiles of a Reliquary pays its owner 1 Tithe, up to 250. Its contracts and the crumbling of the dead are in [03 · Factions](03-factions.md#faction-meter-tithe-0-to-250).*
+
 *Built (2026-10-17, faction depth stage 1): Brood larvae are simulated. Each Hive and Hatchery Pit holds up to 3 larvae and grows one every 12 s while it has room, at the match's tempo. The opening Hive starts full, and a Hive or Pit built from a foundation starts empty, while a tier upgrade keeps its larvae. Every Brood unit, workers included, takes a larva when it is queued, and training is refused while none is ready; calling it off gives the larva back, to whichever Hive or Pit with room holds the most. Brood regiments in one queue hatch together, in queue order: one waiting for supply holds back those behind it, and a Brood building is grown by a Gnawer that is used up at the foundation.*
 
 ## Harvest rates (first-pass targets)
