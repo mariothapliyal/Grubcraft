@@ -1862,7 +1862,8 @@ mod tests {
     #[test]
     fn high_fire_covers_no_more_screen_than_standards() {
         let p = Vec3::new(10.0, 2.0, 10.0);
-        let recipes: [(&str, &dyn Fn(&mut Effects, f32)); 6] = [
+        type Recipe<'a> = (&'a str, &'a dyn Fn(&mut Effects, f32));
+        let recipes: [Recipe; 6] = [
             ("flames 1", &|fx, dt| fx.flames(p, 1.0, dt)),
             ("flames 0.5", &|fx, dt| fx.flames(p, 0.5, dt)),
             ("ground fire", &|fx, dt| fx.ground_fire(p, 1.0, 1.0, dt)),

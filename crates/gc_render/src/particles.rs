@@ -440,7 +440,7 @@ pub(crate) struct ParticlesGpu {
     /// texel one when Ultra's is built (on a worker thread).
     rich: Option<RichAtlas>,
     /// Ultra's atlas on its way from the worker thread.
-    ultra_job: Option<mpsc::Receiver<Vec<(u32, u32, Vec<u8>)>>>,
+    ultra_job: Option<mpsc::Receiver<Vec<AtlasLevel>>>,
     ultra_made: bool,
     /// Whether the last tier asked for was Ultra (a finer atlas that arrives
     /// after the tier has fallen is not used).
@@ -455,6 +455,9 @@ pub(crate) struct ParticlesGpu {
     /// Particles spawned since the last frame, waiting to be written.
     pending: Vec<ParticleInstance>,
 }
+
+/// One mip of an atlas: width, height and texels.
+type AtlasLevel = (u32, u32, Vec<u8>);
 
 /// The atlas of High and Ultra as the GPU has it.
 struct RichAtlas {

@@ -159,7 +159,10 @@ pub(crate) fn project_distortions(
         }
         let at = view_proj * d.pos.extend(1.0);
         let edge = view_proj * (d.pos + right * d.radius).extend(1.0);
-        if at.w <= 0.1 || edge.w <= 0.1 || !(d.amount > 0.0) {
+        if at.w <= 0.1
+            || edge.w <= 0.1
+            || d.amount.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+        {
             continue;
         }
         let (a, e) = (at.truncate() / at.w, edge.truncate() / edge.w);
