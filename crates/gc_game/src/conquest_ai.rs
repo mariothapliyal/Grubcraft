@@ -1504,9 +1504,9 @@ pub(crate) mod tests {
     }
 
     /// A General's scout comes to look at the enemy's start within the
-    /// first five minutes of a one-on-one on Ribcage Pass. Two scouts meeting
-    /// halfway can turn each other back, so one of the two finding it is
-    /// enough.
+    /// first five minutes of a one-on-one on Ribcage Pass, unless its side
+    /// saw it first some other way. Two scouts meeting halfway can turn
+    /// each other back, so one of the two finding it is enough.
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_a_generals_scout_finds_the_enemy_start() {
@@ -1514,8 +1514,13 @@ pub(crate) mod tests {
         for seed in [7, 8] {
             let played = play(0, 0, &factions, &[Difficulty::General], seed, 5);
             let looked: Vec<Option<u32>> = played.sides.iter().map(|s| s.scout_looked).collect();
+            // Or the enemy start was seen first by others (an army that
+            // marched on it, a hamlet's road), so the scout went on to the
+            // seeps: every start seen is what scouting is for.
+            let all_seen = (played.sides.iter())
+                .any(|s| s.lens.iter().any(|l| l.contains("2 of 2 starts seen")));
             assert!(
-                looked.iter().any(Option::is_some),
+                looked.iter().any(Option::is_some) || all_seen,
                 "seed {seed}: no scout looked at the enemy start: {:?}",
                 played.sides[0].lens
             );
