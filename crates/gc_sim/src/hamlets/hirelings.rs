@@ -188,9 +188,12 @@ pub struct Contract {
     pub regiment: RegimentHandle,
     pub hamlet: u8,
     pub kind: Hire,
+    /// Its upkeep a minute, as priced at the hire.
+    pub upkeep: Quote,
     /// The tick its next upkeep falls due.
     pub due: u32,
-    /// Its last upkeep went unpaid: it leaves if the next goes unpaid too.
+    /// Its last upkeep went unpaid: the next payment owes that minute too,
+    /// and it leaves if that goes unpaid.
     pub overdue: bool,
 }
 
@@ -320,6 +323,8 @@ impl Services {
             hash_handle(h, Some(c.regiment));
             h.u8(c.hamlet);
             h.u8(c.kind as u8);
+            h.u32(c.upkeep.grub);
+            h.u32(c.upkeep.marrow);
             h.u32(c.due);
             h.u8(u8::from(c.overdue));
         }
@@ -464,6 +469,7 @@ impl crate::World {
             regiment: h,
             hamlet: k as u8,
             kind,
+            upkeep: q.upkeep,
             due: self.tick + UPKEEP_SECS * TICKS_PER_SECOND,
             overdue: false,
         });
@@ -675,7 +681,9 @@ impl crate::World {
             if now < c.due {
                 continue;
             }
-            let (grub, marrow) = c.kind.rule().upkeep;
+            // Overdue, it owes the missed minute as well.
+            let owed = if c.overdue { 2 } else { 1 };
+            let (grub, marrow) = (owed * c.upkeep.grub, owed * c.upkeep.marrow);
             let paid =
                 (self.conquest.as_mut()).is_some_and(|e| e.economy.spend(c.owner, grub, marrow));
             let fighting = (self.regiments.resolve(c.regiment))

@@ -594,6 +594,24 @@ fn unpaid_upkeep_warns_then_the_mercenary_leaves_without_a_corpse() {
 }
 
 #[test]
+fn a_missed_minute_is_owed_with_the_next() {
+    let mut w = village();
+    let mine = at_hamlet(&mut w, (58, 64));
+    assert!(hire(&mut w, Hire::Militia));
+    let merc = hired(&w, &[mine])[0];
+    let grub = w.bank(0).unwrap().grub;
+    assert!(w.conquest.as_mut().unwrap().economy.spend(0, grub, 0));
+    let mut log = Vec::new();
+    run(&mut w, 61, &mut log);
+    assert!(w.contract_of(merc).unwrap().overdue, "warned");
+    // Enough for one minute, not two: it leaves.
+    let economy = &mut w.conquest.as_mut().unwrap().economy;
+    economy.refund(0, 30, 0);
+    run(&mut w, 60, &mut log);
+    assert!(w.regiments.get(merc).is_none(), "one minute is not enough");
+}
+
+#[test]
 fn a_villages_pool_of_two_runs_dry_and_refills_one_every_three_minutes() {
     let mut w = village();
     at_hamlet(&mut w, (58, 64));

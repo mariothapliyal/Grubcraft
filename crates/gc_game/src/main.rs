@@ -9312,6 +9312,8 @@ impl Running {
                         lines.push(hamlet_marks::hired_line(kind, name));
                     }
                     if let Some(unit) = self.hired_unit_name(regiment) {
+                        let regs = &self.world.regiments;
+                        (self.hired_names).retain(|&(h, _)| regs.get(h).is_some());
                         self.hired_names.push((regiment, unit));
                     }
                     continue;

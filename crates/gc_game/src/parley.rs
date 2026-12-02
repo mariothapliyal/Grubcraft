@@ -460,7 +460,7 @@ impl Running {
                 detail: hamlet_marks::cost_short(q.now.grub, q.now.marrow),
                 tip: format!(
                     "{what} at {name}: {}.",
-                    hamlet_marks::hire_text(hire, q.now, hire.rule().upkeep, pool)
+                    hamlet_marks::hire_text(hire, q.now, (q.upkeep.grub, q.upkeep.marrow), pool)
                 ),
                 state: SlotState::Ready,
                 icon,
@@ -718,8 +718,8 @@ impl Running {
     /// The mercenary contract regiment `h` of yours is under, for its card.
     pub fn mercenary_of(&self, h: RegimentHandle) -> Option<Mercenary> {
         let c = self.world.contract_of(h)?;
-        (c.owner == self.sandbox.side).then(|| Mercenary {
-            upkeep: c.kind.rule().upkeep,
+        (c.owner == self.sandbox.side).then_some(Mercenary {
+            upkeep: (c.upkeep.grub, c.upkeep.marrow),
             unpaid: c.overdue,
         })
     }
