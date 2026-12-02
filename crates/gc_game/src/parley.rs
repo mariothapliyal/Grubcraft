@@ -1,0 +1,396 @@
+//! Parley with a hamlet (docs/08-ui-ux.md, "Parley"): clicking a hamlet's
+//! garrison or its green opens a panel beside the command card that says how
+//! the hamlet counts you and offers up to four actions on the grid keys: Buy
+//! Marrow and Sell Marrow (one lot of 100 Grub), and a gift of 100 or 500
+//! Grub. Each button shows its likely answer before you click, from the
+//! simulation's own checks (`World::barter_check`, `World::gift_check`), so
+//! the answer is a rule you can read, not a dice roll. Nothing pauses and
+//! nothing pops up. The orders are `Command::Barter` and `Command::Gift`.
+//!
+//! It also keeps the peace on the battlefield: a right-click on the garrison
+//! of a hamlet that is not Hostile to you only moves your troops there, and
+//! an explicit attack on one asks to be clicked twice, with the cost said
+//! first.
+
+use std::time::Instant;
+
+use gc_sim::hamlets::{LOT_GRUB, Quote, Refused, TRADE_TILES};
+use gc_sim::relations::Stance;
+use gc_sim::{Command, PlayerCommand, RegimentHandle};
+use gc_ui::hud::{GRID_SLOTS, SlotState};
+use gc_ui::icons::Icon;
+use gc_ui::parley::ParleyPanel;
+
+use crate::hamlet_marks::{self, ATTACK_WARNING, CONFIRM_SECS};
+use crate::{Running, from_fx_vec, fx_to_f32};
+
+/// The grid slots the actions take: Q, W, E and R.
+pub const SLOT_BUY: usize = 0;
+pub const SLOT_SELL: usize = 1;
+pub const SLOT_GIFT: usize = 2;
+pub const SLOT_GIFT_BIG: usize = 3;
+
+/// The lots in the big gift.
+const BIG_GIFT_LOTS: u8 = 5;
+
+/// The selected hamlet, and the selection that stood when it was opened (a
+/// change of selection closes the panel).
+#[derive(Clone, Debug)]
+pub struct Parley {
+    pub hamlet: usize,
+    selection: Vec<RegimentHandle>,
+}
+
+/// What one of the four buttons shows, as owned text the grid borrows.
+#[derive(Clone, Debug, Default)]
+pub struct Answer {
+    pub label: &'static str,
+    pub detail: String,
+    pub tip: String,
+    pub state: SlotState,
+    pub icon: Icon,
+}
+
+/// The tip for a button the hamlet would refuse.
+fn refused_tip(what: &str, why: Refused) -> String {
+    format!("{what}: {}.", hamlet_marks::refusal_words(why))
+}
+
+impl Running {
+    /// The hamlet whose garrison is under the mouse, or whose green the
+    /// mouse is on.
+    pub fn hamlet_under_cursor(&self) -> Option<usize> {
+        if let Some(h) = self.regiment_containing_cursor()
+            && let Some(k) = self.world.hamlet_of(h)
+        {
+            return Some(k);
+        }
+        let p = self.ground_under_cursor()?;
+        hamlet_marks::hamlet_at(self.hamlet_memory.marks(), p)
+    }
+
+    /// Open the panel for hamlet `k`.
+    pub fn open_parley(&mut self, k: usize) {
+        self.parley = Some(Parley {
+            hamlet: k,
+            selection: self.selected.regiments().to_vec(),
+        });
+    }
+
+    /// Close the panel when the selection has changed since it opened, or
+    /// when there is nothing left to talk to.
+    pub fn tend_parley(&mut self) {
+        let Some(p) = &self.parley else {
+            return;
+        };
+        let gone = p.hamlet >= self.hamlet_memory.marks().len();
+        if gone || p.selection != self.selected.regiments() || self.watching.is_some() {
+            self.parley = None;
+        }
+    }
+
+    /// The name and kind of hamlet `k`.
+    fn hamlet_called(&self, k: usize) -> Option<(&'static str, gc_sim::hamlets::HamletKind)> {
+        let kind = self.world.hamlets().nth(k)?.kind;
+        Some((hamlet_marks::hamlet_name(k, kind), kind))
+    }
+
+    /// How hamlet `k` counts your side.
+    fn stance_to_me(&self, k: usize) -> Stance {
+        (self.world.hamlet_opinion(k, self.sandbox.side)).map_or(Stance::Neutral, |o| o.stance)
+    }
+
+    /// Whether `h` is the garrison of a hamlet that is not Hostile to you:
+    /// a regiment that smart orders must never attack.
+    pub fn peaceful_garrison(&self, h: RegimentHandle) -> bool {
+        self.world
+            .hamlet_of(h)
+            .is_some_and(|k| self.stance_to_me(k) != Stance::Hostile)
+    }
+
+    /// An explicit attack on `target`. A garrison of a hamlet that is not
+    /// Hostile asks for a second click within [`CONFIRM_SECS`] first, and
+    /// says what it costs; anything else goes straight ahead. Whether the
+    /// attack may be sent now.
+    pub fn confirm_attack(&mut self, target: RegimentHandle) -> bool {
+        if !self.peaceful_garrison(target) {
+            return true;
+        }
+        let now = Instant::now();
+        let again = (self.attack_warn).is_some_and(|(t, at)| {
+            t == target && now.duration_since(at).as_secs_f32() <= CONFIRM_SECS
+        });
+        if again {
+            self.attack_warn = None;
+            return true;
+        }
+        self.attack_warn = Some((target, now));
+        self.say(ATTACK_WARNING.into());
+        false
+    }
+
+    /// The warning to show in the panel for hamlet `k`: while an attack on
+    /// its garrison waits for its second click.
+    fn warning_for(&self, k: usize) -> Option<&'static str> {
+        let (target, at) = self.attack_warn?;
+        (at.elapsed().as_secs_f32() <= CONFIRM_SECS && self.world.hamlet_of(target) == Some(k))
+            .then_some(ATTACK_WARNING)
+    }
+
+    /// Who would carry out a trade at hamlet `k`: the nearest selected
+    /// trader within [`TRADE_TILES`] of its middle, else the nearest of
+    /// your own, with what the simulation says of the trade. With nobody
+    /// near, the answer is the hamlet's own (it has not met you, it is
+    /// burnt) or that a trader must come.
+    pub fn trader_for(
+        &self,
+        k: usize,
+        buy: bool,
+    ) -> (Option<RegimentHandle>, Result<Quote, Refused>) {
+        let side = self.sandbox.side;
+        let Some(at) = self.world.hamlets().nth(k).map(|v| from_fx_vec(v.at)) else {
+            return (None, Err(Refused::NoHamlet));
+        };
+        let reach = TRADE_TILES as f32;
+        let mut best: Option<(f32, RegimentHandle, Result<Quote, Refused>)> = None;
+        // Soldiers are not traders: they are not candidates.
+        let probe = |h: RegimentHandle, p: glam::Vec2, best: &mut Option<(f32, _, _)>| {
+            let d = p.distance(at);
+            if d > reach || best.as_ref().is_some_and(|b| b.0 <= d) {
+                return;
+            }
+            let answer = self.world.barter_check(side, h, k, buy);
+            if answer != Err(Refused::NoTrader) {
+                *best = Some((d, h, answer));
+            }
+        };
+        for &h in self.selected.regiments() {
+            if let Some(r) = self.world.regiments.get(h)
+                && r.owner == side
+            {
+                probe(h, from_fx_vec(r.position), &mut best);
+            }
+        }
+        if best.is_none() {
+            for r in self.world.regiments.iter().filter(|r| r.owner == side) {
+                probe(r.handle, from_fx_vec(r.position), &mut best);
+            }
+        }
+        if let Some((_, h, answer)) = best {
+            return (Some(h), answer);
+        }
+        // Nobody near enough: ask with any regiment of yours, which gets
+        // the hamlet's own refusal if it has one.
+        let any = self.world.regiments.iter().find(|r| r.owner == side);
+        match any.map(|r| self.world.barter_check(side, r.handle, k, buy)) {
+            Some(Err(why)) => (None, Err(why)),
+            _ => (None, Err(Refused::NoTrader)),
+        }
+    }
+
+    /// The four buttons for hamlet `k`, each with its likely answer.
+    pub fn parley_answers(&self, k: usize) -> [Answer; 4] {
+        let Some((name, _)) = self.hamlet_called(k) else {
+            return Default::default();
+        };
+        let trade = |buy: bool| {
+            let (label, what) = if buy {
+                ("Buy", "Buy Marrow")
+            } else {
+                ("Sell", "Sell Marrow")
+            };
+            let (_, answer) = self.trader_for(k, buy);
+            match answer {
+                Ok(q) => Answer {
+                    label,
+                    detail: if buy {
+                        format!("{} Marrow", q.marrow)
+                    } else {
+                        format!("{} Grub", q.grub)
+                    },
+                    tip: format!("{what} at {name}: {}.", hamlet_marks::quote_text(q, buy)),
+                    state: SlotState::Ready,
+                    icon: if buy { Icon::Marrow } else { Icon::Grub },
+                },
+                Err(why) => Answer {
+                    label,
+                    detail: String::new(),
+                    tip: refused_tip(what, why),
+                    state: SlotState::Blocked,
+                    icon: if buy { Icon::Marrow } else { Icon::Grub },
+                },
+            }
+        };
+        let side = self.sandbox.side;
+        let gift = |lots: u8, label: &'static str| {
+            let grub = u32::from(lots) * LOT_GRUB;
+            let what = format!("Gift {grub} Grub");
+            match self.world.gift_check(side, k, lots) {
+                Ok(()) => Answer {
+                    label,
+                    detail: "Grub".into(),
+                    tip: format!(
+                        "{what} to {name}: they will like you about {} better.",
+                        grub / 20
+                    ),
+                    state: SlotState::Ready,
+                    icon: Icon::Heart,
+                },
+                Err(why) => Answer {
+                    label,
+                    detail: String::new(),
+                    tip: refused_tip(&what, why),
+                    state: SlotState::Blocked,
+                    icon: Icon::Heart,
+                },
+            }
+        };
+        [
+            trade(true),
+            trade(false),
+            gift(1, "Gift 100"),
+            gift(BIG_GIFT_LOTS, "Gift 500"),
+        ]
+    }
+
+    /// Put the four buttons over the command grid's first row.
+    pub fn parley_grid<'a>(
+        answers: &'a [Answer; 4],
+        grid: &mut [gc_ui::hud::GridSlot<'a>; GRID_SLOTS],
+    ) {
+        for (i, a) in answers.iter().enumerate() {
+            grid[i] = gc_ui::hud::GridSlot {
+                label: a.label,
+                detail: &a.detail,
+                state: a.state,
+                icon: a.icon,
+                tip: &a.tip,
+            };
+        }
+    }
+
+    /// A grid key or click while the panel is open: carry out the action,
+    /// or say why not. Whether the slot was one of the panel's.
+    pub fn parley_press(&mut self, slot: usize) -> bool {
+        let Some(k) = self.parley.as_ref().map(|p| p.hamlet) else {
+            return false;
+        };
+        if slot > SLOT_GIFT_BIG || self.watching.is_some() {
+            return false;
+        }
+        let side = self.sandbox.side;
+        let command = match slot {
+            SLOT_BUY | SLOT_SELL => {
+                let buy = slot == SLOT_BUY;
+                match self.trader_for(k, buy) {
+                    (Some(trader), Ok(_)) => Command::Barter {
+                        trader,
+                        hamlet: k as u8,
+                        buy,
+                    },
+                    (_, Err(why)) => {
+                        self.say(hamlet_marks::refusal_words(why).into());
+                        return true;
+                    }
+                    (None, Ok(_)) => return true,
+                }
+            }
+            _ => {
+                let lots = if slot == SLOT_GIFT { 1 } else { BIG_GIFT_LOTS };
+                if let Err(why) = self.world.gift_check(side, k, lots) {
+                    self.say(hamlet_marks::refusal_words(why).into());
+                    return true;
+                }
+                Command::Gift {
+                    hamlet: k as u8,
+                    lots,
+                }
+            }
+        };
+        self.human_orders.push(PlayerCommand {
+            player: side,
+            command,
+        });
+        self.ui_sound(crate::sounds::UiSound::Select);
+        true
+    }
+
+    /// The panel's words and numbers for the open hamlet.
+    pub fn parley_panel(&self) -> Option<ParleyPanel> {
+        let k = self.parley.as_ref()?.hamlet;
+        let mark = *self.hamlet_memory.marks().get(k)?;
+        let (name, kind) = self.hamlet_called(k)?;
+        let mut panel = ParleyPanel {
+            title: name.to_string(),
+            kind: hamlet_marks::kind_word(kind).to_string(),
+            met: mark.met,
+            warning: self.warning_for(k).map(str::to_string),
+            ..ParleyPanel::default()
+        };
+        if !mark.met {
+            return Some(panel);
+        }
+        let opinion = self.world.hamlet_opinion(k, self.sandbox.side)?;
+        panel.stance = hamlet_marks::stance_word(opinion.stance).to_string();
+        panel.stance_color = hamlet_marks::mark_color(true, false, opinion.stance);
+        panel.liking = opinion.liking;
+        panel.trust = opinion.trust;
+        panel.reasons = opinion
+            .reasons
+            .iter()
+            .flatten()
+            .map(|&(deed, points)| hamlet_marks::reason_line(deed, points))
+            .collect();
+        if panel.reasons.is_empty() {
+            panel.reasons.push("They know nothing of you yet".into());
+        }
+        if mark.ruined() {
+            panel.quotes.push(if mark.view.razed {
+                "Razed for good: nothing left to trade".into()
+            } else {
+                "Burnt out: it will rebuild in time".into()
+            });
+            return Some(panel);
+        }
+        let price = fx_to_f32(mark.view.price);
+        let buy = hamlet_marks::lot_marrow(price, opinion.stance, true);
+        let sell = hamlet_marks::lot_marrow(price, opinion.stance, false);
+        panel
+            .quotes
+            .push(format!("Buy: {LOT_GRUB} Grub for {buy} Marrow"));
+        panel
+            .quotes
+            .push(format!("Sell: {sell} Marrow for {LOT_GRUB} Grub"));
+        panel
+            .quotes
+            .push("A trader must stand within 8 tiles".into());
+        Some(panel)
+    }
+
+    /// The tooltip for the mouse resting on a hamlet's green (no regiment
+    /// there): its name and what a click does.
+    pub fn hamlet_tip(&self, k: usize) -> Option<(String, Vec<String>)> {
+        let mark = *self.hamlet_memory.marks().get(k)?;
+        let (name, kind) = self.hamlet_called(k)?;
+        let mut lines = Vec::new();
+        if mark.met {
+            lines.push(format!(
+                "{}, counts you {}",
+                hamlet_marks::kind_word(kind),
+                hamlet_marks::stance_word(mark.stance)
+            ));
+            if let Some(s) = mark.view.sack {
+                let done = hamlet_marks::sack_progress(s.1, self.world.tick_count());
+                lines.push(format!("Being sacked: {}%", (done * 100.0) as u32));
+            } else if mark.view.razed {
+                lines.push("Razed for good".into());
+            } else if mark.view.ruined {
+                lines.push("Burnt out".into());
+            }
+            lines.push("Click to parley".into());
+        } else {
+            lines.push(format!("{}, not yet met", hamlet_marks::kind_word(kind)));
+        }
+        Some((name.to_string(), lines))
+    }
+}

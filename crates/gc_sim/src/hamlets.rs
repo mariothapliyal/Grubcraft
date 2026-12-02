@@ -749,8 +749,9 @@ impl crate::World {
         for y in cy - r1..=cy + r1 {
             for x in cx - r1..=cx + r1 {
                 let d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
-                if (r0 * r0..=r1 * r1).contains(&d2) && self.fires.kindle(&self.terrain, x, y) {
-                    self.events.kindled(x, y);
+                // Told as woods catching are, when the fires next burn.
+                if (r0 * r0..=r1 * r1).contains(&d2) {
+                    self.fires.kindle(&self.terrain, x, y);
                 }
             }
         }

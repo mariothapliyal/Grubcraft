@@ -48,6 +48,8 @@ pub mod fork;
 pub mod formation;
 pub mod gates;
 pub mod generals;
+#[cfg(test)]
+mod hamlet_sim_tests;
 pub mod hamlets;
 mod hash;
 #[cfg(test)]

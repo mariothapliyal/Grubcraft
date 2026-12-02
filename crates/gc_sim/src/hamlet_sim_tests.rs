@@ -1,0 +1,506 @@
+//! Hamlets (see [`crate::hamlets`]) in small Conquest worlds: first
+//! contact and passing through, the garrison's fight, the sack and its
+//! ruin, the market, gifts, and a garrison reformed after a fight.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use gc_fixed::{Fx, FxVec2};
+
+use crate::conquest::ConquestUnit;
+use crate::events::Event;
+use crate::hamlets::{HamletKind, HamletSetup, REFORM_SECS, RUIN_SECS, Refused};
+use crate::nav::CELLS_PER_TILE;
+use crate::relations::{START_LIKING, Stance};
+use crate::scenario::DRILL_UNITS;
+use crate::structures::{Armour, Role, Trap, WallTwist};
+use crate::test_util::{order, spawn};
+use crate::{
+    BuildingStats, Capacities, Command, ConquestSetup, MAX_PARTIES, MatchSetup, PlayerId,
+    RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
+};
+
+const MAP: u32 = 128;
+const SOLDIERS: u16 = 0;
+const GARRISON: u16 = 1;
+const WORKER: u16 = 2;
+const MIDDLE: (i32, i32) = (64, 64);
+/// A second hamlet, far from the first.
+const FAR: (i32, i32) = (100, 24);
+
+/// A Conquest world on flat ground, players 0 and 1 at war, with `hamlets`
+/// (kind, middle), each with a garrison; both players have 1000 Grub and
+/// Marrow.
+fn world(hamlets: &[(HamletKind, (i32, i32))]) -> World {
+    let side = (MAP as i32 * CELLS_PER_TILE) as usize;
+    let nav = vec![1u8; side * side];
+    let base = DRILL_UNITS[0];
+    let units = [
+        base,
+        UnitStats {
+            models: 8,
+            files: 4,
+            hp_per_model: 20,
+            morale: 0,
+            ..base
+        },
+        UnitStats {
+            models: 4,
+            files: 2,
+            ..base
+        },
+    ];
+    let mut w = World::new(&MatchSetup {
+        seed: 7,
+        capacities: Capacities { regiments: 32 },
+        units: &units,
+        map_tiles: MAP,
+        nav: &nav,
+        teams: &[0, 1],
+        ground: crate::Ground::FLAT,
+        champions: false,
+        sky: crate::Sky::STILL,
+        generals: false,
+    });
+    let setups: Vec<HamletSetup> = hamlets
+        .iter()
+        .map(|&(kind, (x, y))| HamletSetup {
+            at: FxVec2::from_ints(x, y),
+            kind,
+            garrison: Some(GARRISON),
+        })
+        .collect();
+    let posts: Vec<FxVec2> = setups.iter().map(|s| s.at).collect();
+    let mut start = [(0, 0); MAX_PARTIES];
+    start[0] = (1000, 1000);
+    start[1] = (1000, 1000);
+    let conquest_units = [
+        ConquestUnit::default(),
+        ConquestUnit::default(),
+        ConquestUnit {
+            worker: true,
+            ..ConquestUnit::default()
+        },
+    ];
+    let hall = BuildingStats {
+        role: Role::Main,
+        tier: 1,
+        upgrades_from: None,
+        cost_grub: 100,
+        cost_marrow: 0,
+        build_ticks: 40,
+        hp: 3000,
+        armour: Armour::Fortified,
+        width: 4,
+        depth: 4,
+        supply: 20,
+        flags: 0,
+        attack: None,
+        field: 0,
+        tunes: None,
+        links: 0,
+        twist: WallTwist::None,
+        trap: Trap::None,
+    };
+    assert!(w.conquest(&ConquestSetup {
+        buildings: &[hall],
+        units: &conquest_units,
+        structures: 16,
+        posts: &posts,
+        start,
+        hamlets: &setups,
+        ..ConquestSetup::default()
+    }));
+    w
+}
+
+fn village() -> World {
+    world(&[(HamletKind::Village, MIDDLE)])
+}
+
+fn at(p: (i32, i32)) -> FxVec2 {
+    FxVec2::from_ints(p.0, p.1)
+}
+
+/// Tick `s` seconds with no orders, logging what happens.
+fn run(w: &mut World, s: u32, log: &mut Vec<Event>) {
+    for _ in 0..s * TICKS_PER_SECOND {
+        w.tick(&[]);
+        log.extend_from_slice(w.events());
+    }
+}
+
+fn men(w: &World, h: RegimentHandle) -> u32 {
+    w.regiments.get(h).map_or(0, |v| u32::from(v.models))
+}
+
+fn hp(w: &World, h: RegimentHandle) -> u32 {
+    (w.regiments.model_hp(h)).map_or(0, |hp| hp.iter().map(|&x| u32::from(x)).sum())
+}
+
+fn garrison(w: &World, k: usize) -> RegimentHandle {
+    w.hamlets().nth(k).unwrap().garrison.unwrap()
+}
+
+fn stance(w: &World, k: usize, p: PlayerId) -> Stance {
+    w.hamlet_opinion(k, p).unwrap().stance
+}
+
+fn liking(w: &World, k: usize, p: PlayerId) -> i32 {
+    w.hamlet_opinion(k, p).unwrap().liking
+}
+
+/// Player `p`'s soldiers, put down at `from`, attack the garrison of
+/// hamlet `k`; the hamlet turns Hostile to them within two seconds.
+fn attack_garrison(w: &mut World, k: usize, p: PlayerId, from: (i32, i32)) -> RegimentHandle {
+    let g = garrison(w, k);
+    let mine = spawn(w, p, SOLDIERS, from.0, from.1);
+    assert!(order(
+        w,
+        p,
+        Command::Attack {
+            regiment: mine,
+            target: g,
+        }
+    ));
+    let mut log = Vec::new();
+    run(w, 2, &mut log);
+    assert_eq!(stance(w, k, p), Stance::Hostile, "Hostile within 2 s");
+    mine
+}
+
+/// Kill hamlet `k`'s garrison outright.
+fn kill_garrison(w: &mut World, k: usize) {
+    let g = garrison(w, k);
+    let i = w.regiments.resolve(g).unwrap();
+    w.regiments.take_damage(i, 10_000);
+}
+
+/// Player `p`'s soldiers attack the garrison of hamlet `k` from `from`,
+/// the garrison is killed, and the attacker is marched to the middle of
+/// the green to hold it.
+fn raid(w: &mut World, k: usize, p: PlayerId, from: (i32, i32)) -> RegimentHandle {
+    let raider = attack_garrison(w, k, p, from);
+    kill_garrison(w, k);
+    let mid = at(MIDDLE);
+    assert!(order(
+        w,
+        p,
+        Command::MoveTo {
+            regiment: raider,
+            target: mid + FxVec2::from_ints(0, -2),
+            facing: None,
+            files: 0,
+            brigade: 0,
+            pace: Fx::ZERO,
+        }
+    ));
+    raider
+}
+
+fn sacks(log: &[Event]) -> Vec<(PlayerId, u32, u32)> {
+    log.iter()
+        .filter_map(|e| match *e {
+            Event::HamletSacked {
+                hamlet: 0,
+                by,
+                grub,
+                marrow,
+                ..
+            } => Some((by, grub, marrow)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_regiment_marching_through_a_neutral_green_never_engages_the_garrison() {
+    let mut w = village();
+    let g = garrison(&w, 0);
+    let (g_men, base_liking) = (men(&w, g), liking(&w, 0, 0));
+    let mine = spawn(&mut w, 0, SOLDIERS, 34, 64);
+    let mine_men = men(&w, mine);
+    assert!(order(
+        &mut w,
+        0,
+        Command::MoveTo {
+            regiment: mine,
+            target: FxVec2::from_ints(94, 64),
+            facing: None,
+            files: 0,
+            brigade: 0,
+            pace: Fx::ZERO,
+        }
+    ));
+    let mut log = Vec::new();
+    run(&mut w, 60, &mut log);
+    let v = w.regiments.get(mine).unwrap();
+    assert!(v.position.x.floor_int() >= 90, "through to the far side");
+    assert_eq!(men(&w, mine), mine_men, "the marcher keeps every man");
+    assert_eq!(men(&w, g), g_men, "the garrison keeps every man");
+    assert_eq!(stance(&w, 0, 0), Stance::Neutral);
+    assert_eq!(liking(&w, 0, 0), base_liking, "nothing done to it");
+    assert!(
+        log.iter().any(|e| matches!(
+            e,
+            Event::HamletMet { hamlet: 0, players, .. } if players & 1 == 1
+        )),
+        "the hamlet is met by the marcher"
+    );
+}
+
+#[test]
+fn an_attack_on_the_garrison_turns_the_hamlet_hostile_and_its_kin_wary() {
+    let mut w = world(&[(HamletKind::Village, MIDDLE), (HamletKind::Village, FAR)]);
+    let g = garrison(&w, 0);
+    let g_hp = hp(&w, g);
+    let soldiers = spawn(&mut w, 0, SOLDIERS, 50, 64);
+    let mut log = Vec::new();
+    assert!(order(
+        &mut w,
+        0,
+        Command::Attack {
+            regiment: soldiers,
+            target: g,
+        }
+    ));
+    run(&mut w, 2, &mut log);
+    assert_eq!(stance(&w, 0, 0), Stance::Hostile, "Hostile within 2 s");
+    assert_eq!(stance(&w, 1, 0), Stance::Wary, "the kin hamlet is Wary");
+    assert_eq!(
+        stance(&w, 0, 1),
+        Stance::Neutral,
+        "the other player untouched"
+    );
+    assert_eq!(
+        stance(&w, 1, 1),
+        Stance::Neutral,
+        "the other player untouched"
+    );
+    run(&mut w, 30, &mut log);
+    assert!(hp(&w, g) < g_hp, "the garrison fights back");
+    assert!(
+        log.iter().any(|e| matches!(
+            e,
+            Event::HamletStance {
+                hamlet: 0,
+                player: 0,
+                stance: Stance::Hostile
+            }
+        )),
+        "the change of stance is reported"
+    );
+}
+
+#[test]
+fn a_garrison_killed_and_the_green_held_is_sacked_and_the_store_goes_to_the_raider() {
+    let mut w = village();
+    let before = w.bank(0).unwrap();
+    raid(&mut w, 0, 0, (50, 64));
+    let mut log = Vec::new();
+    run(&mut w, 60, &mut log);
+    assert_eq!(sacks(&log), vec![(0, 400, 100)]);
+    let after = w.bank(0).unwrap();
+    assert_eq!(after.grub, before.grub + 400);
+    assert_eq!(after.marrow, before.marrow + 100);
+    assert!(w.hamlets().next().unwrap().ruined);
+}
+
+#[test]
+fn a_worker_holding_the_green_does_not_sack_it() {
+    let mut w = village();
+    let attacker = attack_garrison(&mut w, 0, 0, (50, 64));
+    kill_garrison(&mut w, 0);
+    // The attacker stands back, so only the worker is on the green.
+    assert!(order(
+        &mut w,
+        0,
+        Command::MoveTo {
+            regiment: attacker,
+            target: FxVec2::from_ints(20, 64),
+            facing: None,
+            files: 0,
+            brigade: 0,
+            pace: Fx::ZERO,
+        }
+    ));
+    let worker = spawn(&mut w, 0, WORKER, 64, 62);
+    let mut log = Vec::new();
+    run(&mut w, 40, &mut log);
+    assert!(sacks(&log).is_empty(), "a worker does not sack");
+    assert!(w.regiments.get(worker).is_some());
+    assert_eq!(w.bank(0).unwrap().grub, 1000, "no loot");
+}
+
+#[test]
+fn an_enemy_regiment_near_the_sacker_stops_the_sack_timer() {
+    let mut w = village();
+    raid(&mut w, 0, 0, (50, 64));
+    spawn(&mut w, 1, SOLDIERS, 72, 64);
+    let mut log = Vec::new();
+    run(&mut w, 40, &mut log);
+    assert!(
+        sacks(&log).is_empty(),
+        "held by the other side near the green"
+    );
+    assert_eq!(w.bank(0).unwrap().grub, 1000, "no loot");
+}
+
+#[test]
+fn a_sacked_village_ruins_then_rebuilds_still_hostile_to_its_raider() {
+    let mut w = village();
+    let raider = raid(&mut w, 0, 0, (50, 64));
+    let mut log = Vec::new();
+    run(&mut w, 60, &mut log);
+    assert_eq!(sacks(&log).len(), 1);
+    assert!(w.hamlets().next().unwrap().ruined, "ruined after the sack");
+    // The raider marches off, so the green is free to rebuild on.
+    assert!(order(
+        &mut w,
+        0,
+        Command::MoveTo {
+            regiment: raider,
+            target: FxVec2::from_ints(20, 20),
+            facing: None,
+            files: 0,
+            brigade: 0,
+            pace: Fx::ZERO,
+        }
+    ));
+    run(&mut w, RUIN_SECS + 5, &mut log);
+    let v = w.hamlets().next().unwrap();
+    assert!(!v.ruined, "rebuilt");
+    assert!(v.garrison.is_some(), "with a new garrison");
+    assert!(
+        log.iter()
+            .any(|e| matches!(e, Event::HamletRaised { hamlet: 0, .. }))
+    );
+    assert_eq!(
+        stance(&w, 0, 0),
+        Stance::Hostile,
+        "still Hostile to the raider"
+    );
+}
+
+#[test]
+fn a_sacked_bazaar_is_razed_and_never_rebuilds() {
+    let mut w = world(&[(HamletKind::Bazaar, MIDDLE)]);
+    raid(&mut w, 0, 0, (50, 64));
+    let mut log = Vec::new();
+    run(&mut w, 60, &mut log);
+    assert_eq!(sacks(&log).len(), 1, "sacked");
+    run(&mut w, RUIN_SECS + 5, &mut log);
+    let v = w.hamlets().next().unwrap();
+    assert!(v.razed);
+    assert!(!v.ruined);
+    assert!(
+        !log.iter().any(|e| matches!(e, Event::HamletRaised { .. })),
+        "a razed Bazaar is not raised"
+    );
+}
+
+#[test]
+fn a_worker_trades_marrow_at_a_village_and_the_price_rises() {
+    let mut w = village();
+    let worker = spawn(&mut w, 0, WORKER, 58, 64);
+    let quote = w.barter_check(0, worker, 0, true).unwrap();
+    assert_eq!((quote.grub, quote.marrow), (100, 25));
+    assert!(order(
+        &mut w,
+        0,
+        Command::Barter {
+            trader: worker,
+            hamlet: 0,
+            buy: true,
+        }
+    ));
+    let bank = w.bank(0).unwrap();
+    assert_eq!(bank.grub, 900);
+    assert_eq!(bank.marrow, 1025);
+    let price = w.hamlets().next().unwrap().price.raw() as f64 / Fx::ONE.raw() as f64;
+    assert!((price - 4.2).abs() < 0.01, "price {price}");
+    assert!(liking(&w, 0, 0) > START_LIKING, "trade wins liking");
+}
+
+#[test]
+fn a_hostile_hamlet_refuses_to_trade_and_an_unknown_one_refuses_too() {
+    let mut w = world(&[(HamletKind::Village, MIDDLE), (HamletKind::Village, FAR)]);
+    let worker = spawn(&mut w, 0, WORKER, 58, 64);
+    let far_worker = spawn(&mut w, 1, WORKER, 10, 10);
+    assert_eq!(
+        w.barter_check(1, far_worker, 0, true),
+        Err(Refused::Unknown),
+        "player 1 has never come near"
+    );
+    attack_garrison(&mut w, 0, 0, (50, 64));
+    assert_eq!(w.barter_check(0, worker, 0, true), Err(Refused::Hostile));
+}
+
+#[test]
+fn ten_lots_of_marrow_cost_a_fifth_to_a_third_more_than_the_first() {
+    let mut w = village();
+    let worker = spawn(&mut w, 0, WORKER, 58, 64);
+    let first = w.barter_check(0, worker, 0, true).unwrap().marrow;
+    let mut got = 0;
+    for _ in 0..10 {
+        got += w.barter_check(0, worker, 0, true).unwrap().marrow;
+        assert!(order(
+            &mut w,
+            0,
+            Command::Barter {
+                trader: worker,
+                hamlet: 0,
+                buy: true,
+            }
+        ));
+    }
+    assert_eq!(got, 197, "the price rises 5% a lot");
+    let dearer = (first * 10 * 100 / got) as i32 - 100;
+    assert!((20..=35).contains(&dearer), "{dearer}% dearer per Marrow");
+}
+
+#[test]
+fn a_gift_of_one_lot_raises_liking_by_five_and_twenty_five_is_the_cap() {
+    let mut w = village();
+    let _worker = spawn(&mut w, 0, WORKER, 58, 64);
+    let base = liking(&w, 0, 0);
+    assert!(order(&mut w, 0, Command::Gift { hamlet: 0, lots: 1 }));
+    assert_eq!(liking(&w, 0, 0), base + 5);
+    for _ in 0..4 {
+        assert!(order(&mut w, 0, Command::Gift { hamlet: 0, lots: 1 }));
+    }
+    assert_eq!(liking(&w, 0, 0), base + 25);
+    assert!(order(&mut w, 0, Command::Gift { hamlet: 0, lots: 1 }));
+    assert_eq!(liking(&w, 0, 0), base + 25, "capped");
+}
+
+#[test]
+fn a_garrison_killed_without_a_sack_is_raised_again_after_reform_secs() {
+    let mut w = village();
+    kill_garrison(&mut w, 0);
+    let mut log = Vec::new();
+    run(&mut w, REFORM_SECS - 5, &mut log);
+    assert!(w.hamlets().next().unwrap().garrison.is_none());
+    run(&mut w, 10, &mut log);
+    assert!(w.hamlets().next().unwrap().garrison.is_some());
+    assert!(
+        log.iter()
+            .any(|e| matches!(e, Event::HamletRaised { hamlet: 0, .. }))
+    );
+}
+
+#[test]
+fn a_sacked_hamlets_trade_post_is_closed_until_it_is_raised() {
+    let mut w = village();
+    raid(&mut w, 0, 0, (50, 64));
+    let mut log = Vec::new();
+    run(&mut w, 60, &mut log);
+    assert_eq!(sacks(&log).len(), 1, "sacked");
+    assert!(
+        w.economy().unwrap().post_closed(0),
+        "the ruined post is closed"
+    );
+    assert_eq!(w.trade_posts().len(), 1, "the post is still listed");
+    run(&mut w, RUIN_SECS + 5, &mut log);
+    assert!(!w.economy().unwrap().post_closed(0), "reopened when raised");
+}

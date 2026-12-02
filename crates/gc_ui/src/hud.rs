@@ -601,6 +601,9 @@ pub struct Hud {
     /// The regiment (or camp, or item) in the world the mouse rests on and
     /// since when (ms), for the hover card.
     world_hover: Option<(u64, u64)>,
+    /// A selected hamlet's parley panel, which takes the army tray's place
+    /// while it is set. The game sets and clears it each frame.
+    pub parley: Option<crate::parley::ParleyPanel>,
 }
 
 /// A regiment in the world under the mouse, for the hover card.
@@ -1658,6 +1661,10 @@ impl Hud {
             return;
         }
         draw.boxed(r, linen_light(), 2);
+        if let Some(p) = &self.parley {
+            crate::parley::draw(draw, r, p);
+            return;
+        }
         if data.structure.is_none()
             && let Some(sel) = data
                 .selection
