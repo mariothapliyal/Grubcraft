@@ -488,15 +488,48 @@ mod capability_tests {
     }
 
     #[test]
+    fn ultras_shadows_are_shed_one_step_each_and_come_back_in_reverse() {
+        use gc_render::{Quality, SHED_NEAR_AT, SHED_PCSS_AT, SHED_SHAFTS_AT, Tier};
+        // The renderer reads a look as on while its step is above the shed
+        // count: step n is off from a shed of n.
+        let on = |shed: u8, at: u8| shed < at;
+        for level in 0..=gc_render::SHED_STEPS + 1 {
+            let (tier, shed) = drawn(GraphicsPreset::Ultra, level);
+            let q = Quality {
+                tier,
+                clarity: false,
+                shed,
+            };
+            // Held at High's looks, every step is shed (and the tier is not
+            // Ultra, so the shadows are not drawn at all).
+            assert_eq!(q.tier == Tier::Ultra, level <= gc_render::SHED_STEPS);
+            assert_eq!(on(q.shed, SHED_SHAFTS_AT), level < SHED_SHAFTS_AT);
+            assert_eq!(on(q.shed, SHED_NEAR_AT), level < SHED_NEAR_AT);
+            assert_eq!(on(q.shed, SHED_PCSS_AT), level < SHED_PCSS_AT);
+        }
+        // The governor's first three steps take these, one a step.
+        assert_eq!(drawn(GraphicsPreset::Ultra, 1), (Tier::Ultra, 1));
+        assert!(held_line(GraphicsPreset::Ultra, Held::Extras(1), false).contains("sun shafts"));
+    }
+
+    #[test]
     fn the_line_for_the_player_names_what_is_off() {
         let line = held_line(GraphicsPreset::Ultra, Held::Extras(2), false);
         assert!(
-            line.contains("bark reach") && line.contains("ground relief"),
+            line.contains("sun shafts") && line.contains("near shadow"),
             "{line}"
         );
-        assert!(!line.contains("rain rings"), "{line}");
-        // The new looks are on the ladder, in the order the plan states.
-        assert_eq!(gc_render::SHED_ORDER[2], "smoke flow");
+        assert!(!line.contains("soft shadows"), "{line}");
+        // Stage 6's shadows are the heaviest looks: they go first, in the
+        // plan's order (shafts, the near map, the hardening edges).
+        assert_eq!(
+            gc_render::SHED_ORDER[..3],
+            ["sun shafts", "near shadow", "soft shadows"]
+        );
+        assert_eq!(gc_render::SHED_ORDER[3], "bark reach");
+        assert_eq!(gc_render::SHED_ORDER[4], "ground relief");
+        assert!(held_line(GraphicsPreset::Ultra, Held::Extras(3), false).contains("soft shadows"));
+        assert_eq!(gc_render::SHED_ORDER[5], "smoke flow");
         assert_eq!(
             gc_render::SHED_ORDER[usize::from(gc_render::SHED_LIGHTS_AT) - 1],
             "extra lights"
