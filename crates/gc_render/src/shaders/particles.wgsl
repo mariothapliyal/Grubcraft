@@ -120,6 +120,12 @@ fn vs_particle(p: FxIn) -> FxOut {
     }
     let u = age / p.life;
     let flags = p.bits.y;
+//#if high
+    // The FIRE bit means fire on a particle that adds light, and the soot of
+    // a fire's smoke on one that does not.
+    let is_fire = (flags & FX_FIRE) != 0u && (flags & FX_ADDITIVE) != 0u;
+    let is_soot = (flags & FX_FIRE) != 0u && (flags & FX_ADDITIVE) == 0u;
+//#endif
     let seed = f32(p.bits.w);
 
     var world = p.pos + fx_displacement(p, age);
@@ -164,7 +170,7 @@ fn vs_particle(p: FxIn) -> FxOut {
         let spin = f32(i32(p.bits.z) - select(0, 256, p.bits.z > 127u)) * 0.25;
 //#if high
         var angle = seed * (6.2832 / 256.0) + spin * age;
-        if (flags & FX_FIRE) != 0u && p.bits.x >= 8u && p.bits.x < 12u {
+        if is_fire && p.bits.x >= 8u && p.bits.x < 12u {
             // A flame tongue stands up, and only leans and wavers.
             angle = (seed * (1.0 / 256.0) - 0.5) * 0.5 + 0.12 * sin(age * 6.0 + seed);
         }
@@ -184,7 +190,12 @@ fn vs_particle(p: FxIn) -> FxOut {
 
     // Colour and opacity along its life: in fast, out slowly.
     let col = mix(p.color, p.color_end, u);
+//#if high
+    // A fire's smoke keeps its opacity to the end and leaves by the fade.
+    var alpha = select(col.a, p.color.a, is_soot) * smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.35, 1.0, u));
+//#else
     var alpha = col.a * smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.35, 1.0, u));
+//#endif
     if (flags & FX_FLICKER) != 0u {
         alpha *= 0.8 + 0.2 * sin(g.misc.z * (11.0 + seed * 0.05) + seed * 1.7);
     }
@@ -196,7 +207,7 @@ fn vs_particle(p: FxIn) -> FxOut {
     let rgb = select(
         srgb_to_linear(col.rgb) * (0.1 + 0.9 * seen),
         vec3<f32>(col.g, 0.0, 0.0),
-        (flags & FX_FIRE) != 0u,
+        is_fire,
     );
 //#else
     let rgb = srgb_to_linear(col.rgb) * (0.1 + 0.9 * seen);
@@ -244,7 +255,7 @@ fn vs_particle(p: FxIn) -> FxOut {
     out.cell = vec3<f32>(
         f32(p.bits.x % FX_COLUMNS) / FX_CELLS.x,
         f32(p.bits.x / FX_COLUMNS) / FX_CELLS.y,
-        select(select(0.0, 1.0, (flags & FX_ADDITIVE) != 0u), 2.0, (flags & FX_FIRE) != 0u),
+        select(select(0.0, 1.0, (flags & FX_ADDITIVE) != 0u), 2.0, is_fire) - select(0.0, 1.0, is_soot),
     );
 //#else
     out.cell = vec3<f32>(
@@ -296,8 +307,14 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
             noise = mix(noise, n2, 0.6);
             churn = 0.62 + 0.76 * n2;
         }
-        let e = u * u * 1.1 * (0.2 + 0.8 * noise);
+        // A fire's smoke (cell.z is -1) keeps its body whole for most of its
+        // life and is eaten at the top of the column only.
+        let soot = in.cell.z < -0.5;
+        let e = select(u * u, u * u * u, soot) * 1.1 * (0.2 + 0.8 * noise);
         shade = clamp((tex.r * churn - e) / max(1.0 - e, 0.2), 0.0, 1.0);
+        if soot {
+            shade = max(shade, tex.r * 0.6 * (1.0 - u));
+        }
     }
     a *= shade;
     if in.height.z > 0.0 {
@@ -349,7 +366,21 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
     // into haze.
     let lit = in.color.rgb * (direct + in.amb * 1.6 + min(in.glow.rgb * 0.05, vec3<f32>(0.25))
         + vec3<f32>(1.0, 0.4, 0.1) * (in.glow.a * 0.6));
-    let c = lit * in.air.w + in.air.rgb;
+    var fired = lit;
+    if in.cell.z < -0.5 {
+        // Soot is dark, so the fire's light shows on its underside: the part
+        // of the puff that faces down takes the light of the fires round it
+        // and the warmth it was born in, most at the foot of the column.
+        let below = smoothstep(0.35, -0.85, in.uv.w);
+        let young = 1.0 - smoothstep(0.0, 0.7, u);
+        fired += (min(in.glow.rgb, vec3<f32>(3.0)) * 0.16 + vec3<f32>(1.0, 0.36, 0.07) * (in.glow.a * 0.5))
+            * below * (0.25 + 0.75 * young);
+        // A cool floor of sky light, a little more with height, so a column
+        // of soot stands out against a dark night ground instead of being
+        // black on black (Standard's blue-grey smoke does).
+        fired += vec3<f32>(0.008, 0.012, 0.022) * (0.5 + 0.5 * u);
+    }
+    let c = fired * in.air.w + in.air.rgb;
     return vec4<f32>(c * a, a);
 }
 //#else

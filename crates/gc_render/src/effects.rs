@@ -129,6 +129,8 @@ pub struct Heat {
     pub strength: f32,
 }
 
+/// The `dark` of [`Effects::smoke`] from which the smoke counts as a fire's.
+const SOOTY: f32 = 0.5;
 /// The most flashes and heats kept between two takes.
 const MAX_FLASHES: usize = 48;
 const MAX_HEATS: usize = 64;
@@ -711,28 +713,55 @@ impl Effects {
         // High and Ultra: half the puffs, each bigger (the billow shader
         // erodes them into wisps), lit orange from within while they are
         // young.
-        let (rate, big, born) = if self.rich() {
+        //
+        // Smoke that comes of a fire (`dark` from `SOOTY` up: burning
+        // buildings, trees and ground fire) keeps the dense column Standard
+        // draws: near-black soot at its foot that greys and thins into wisps
+        // with height, opaque while the shader's erosion (gentler for it,
+        // `particles.wgsl`) leaves the body whole. Its puffs cover about the
+        // area Standard's do (7.5 of 1.35 times the radius against 14).
+        let sooty = self.rich() && dark >= SOOTY;
+        let (rate, big, born) = if sooty {
+            (7.5, 1.35, flags::EMBER | flags::SOFT | flags::SOOT)
+        } else if self.rich() {
             (7.0, 1.35, flags::EMBER | flags::SOFT)
         } else {
             (14.0, 1.0, 0)
         };
         for _ in 0..self.count(rate * size * dt) {
             let at = self.rng.disc() * (size * 0.5);
-            let shade = (self.rng.between(0.8, 1.15) * mix(205.0, 95.0, dark)).min(255.0) as u8;
+            let k = self.rng.between(0.8, 1.15);
+            let shade = (k * mix(205.0, 95.0, dark)).min(255.0) as u8;
+            // Soot: charcoal at the foot, ash-grey at the top.
+            let (foot, top) = (
+                (k * mix(78.0, 38.0, dark)).min(255.0) as u8,
+                (k * mix(175.0, 108.0, dark)).min(255.0) as u8,
+            );
             let shape = self.puff();
             let (seed, spin) = (self.rng.byte(), self.spin(3));
+            let (color, color_end) = if sooty {
+                (
+                    [foot, foot.saturating_sub(1), foot.saturating_sub(3), 255],
+                    [top, top, top, 0],
+                )
+            } else {
+                (
+                    [
+                        shade,
+                        shade.saturating_sub(2),
+                        shade.saturating_sub(5),
+                        if big > 1.0 { 215 } else { 170 },
+                    ],
+                    [shade, shade, shade, 0],
+                )
+            };
             self.out.push(Particle {
                 pos: pos + Vec3::new(at.x, 0.0, at.y),
                 vel: Vec3::new(0.0, self.rng.between(0.7, 1.4), 0.0),
                 life: self.rng.between(3.5, 6.0),
                 size: [size * 0.3 * big, size * self.rng.between(1.1, 1.9) * big],
-                color: [
-                    shade,
-                    shade.saturating_sub(2),
-                    shade.saturating_sub(5),
-                    if big > 1.0 { 215 } else { 170 },
-                ],
-                color_end: [shade, shade, shade, 0],
+                color,
+                color_end,
                 drag: 0.7,
                 lift: 0.35,
                 shape,
@@ -1901,6 +1930,42 @@ mod tests {
         assert!(high.len() < std.len());
         assert!(high.iter().all(|q| q.flags & flags::EMBER != 0));
         assert!(std.iter().all(|q| q.flags & flags::EMBER == 0));
+    }
+
+    #[test]
+    fn a_fires_smoke_is_dark_and_dense_and_ordinary_smoke_is_not() {
+        let smoke = |dark: f32| {
+            made(Tier::High, |fx: &mut Effects| {
+                for _ in 0..60 {
+                    fx.smoke(Vec3::ZERO, 1.0, dark, 1.0 / 30.0);
+                }
+            })
+        };
+        let (fire, hearth) = (smoke(0.85), smoke(0.05));
+        assert!(!fire.is_empty() && !hearth.is_empty());
+        for p in &fire {
+            assert_ne!(p.flags & flags::SOOT, 0, "{p:?}");
+            assert_eq!(p.flags & flags::ADDITIVE, 0);
+            // Charcoal at the foot, lighter and thinner with height, and
+            // opaque where it is born.
+            assert!(p.color[0] < 90 && p.color_end[0] > p.color[0] + 30, "{p:?}");
+            assert_eq!(p.color[3], 255);
+        }
+        assert!(hearth.iter().all(|p| p.flags & flags::SOOT == 0));
+        // No more cover than Standard's column: count times radius squared.
+        let cover =
+            |v: &[Particle]| -> f32 { v.iter().map(|p| p.size[1] * p.size[1]).sum::<f32>() };
+        let std = made(Tier::Standard, |fx: &mut Effects| {
+            for _ in 0..60 {
+                fx.smoke(Vec3::ZERO, 1.0, 0.85, 1.0 / 30.0);
+            }
+        });
+        assert!(
+            cover(&fire) <= cover(&std) * 1.25,
+            "{} {}",
+            cover(&fire),
+            cover(&std)
+        );
     }
 
     #[test]

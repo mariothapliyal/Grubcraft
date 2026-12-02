@@ -53,6 +53,11 @@ pub mod flags {
     /// Smoke born in a fire (High and Ultra): lit orange from within while
     /// it is young.
     pub const EMBER: u8 = 128;
+    /// Fire smoke (High and Ultra), set with `EMBER` on a particle that is
+    /// not `ADDITIVE`: the same bit as `FIRE`, which only means fire where
+    /// the particle adds light. The shader keeps its body dense and dark and
+    /// erodes it later, into wisps at the top of the column.
+    pub const SOOT: u8 = FIRE;
 }
 
 /// Which picture of the atlas a particle uses.
