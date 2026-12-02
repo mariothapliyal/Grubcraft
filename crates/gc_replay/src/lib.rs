@@ -34,7 +34,7 @@ use std::path::Path;
 
 use gc_fixed::FxVec2;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
-use gc_sim::hamlets::{HamletKind, HamletSetup, MAX_HAMLETS};
+use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::{
     BuildingStats, Capacities, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES, MatchSetup, Meter,
@@ -59,6 +59,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 66: the Conquest setup's mercenary units (read as none), and the
+///   hire, dismiss, rumour and buy-item commands (tags 65 to 68);
 /// - 65: the Conquest setup's hamlets (read as none), and the barter and
 ///   gift commands (tags 63 and 64);
 /// - 64: the Conquest setup's creep camps (read as none), and the Foreclose power;
@@ -130,7 +132,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 65;
+pub const FORMAT: u16 = 66;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -245,6 +247,8 @@ pub struct ConquestRecord {
     pub camps: Vec<CampSetup>,
     /// The map's hamlets (format 65 on).
     pub hamlets: Vec<HamletSetup>,
+    /// The unit each kind of mercenary is (format 66 on; read as none).
+    pub hires: [Option<gc_sim::UnitId>; HIRE_KINDS],
 }
 
 impl ConquestRecord {
@@ -266,6 +270,7 @@ impl ConquestRecord {
             meters: setup.meters,
             camps: setup.camps.iter().take(MAX_CAMPS).copied().collect(),
             hamlets: setup.hamlets.iter().take(MAX_HAMLETS).copied().collect(),
+            hires: setup.hires,
         }
     }
 
@@ -285,6 +290,7 @@ impl ConquestRecord {
             meters: self.meters,
             camps: &self.camps,
             hamlets: &self.hamlets,
+            hires: self.hires,
         }
     }
 
@@ -343,6 +349,10 @@ impl ConquestRecord {
             w.u8(h.kind as u8);
             w.bool(h.garrison.is_some());
             w.var(u64::from(h.garrison.unwrap_or(0)));
+        }
+        for unit in self.hires {
+            w.bool(unit.is_some());
+            w.var(u64::from(unit.unwrap_or(0)));
         }
     }
 
@@ -444,6 +454,14 @@ impl ConquestRecord {
         } else {
             Vec::new()
         };
+        let mut hires = [None; HIRE_KINDS];
+        if format >= 66 {
+            for unit in &mut hires {
+                let some = r.bool()?;
+                let id = r.var_as()?;
+                *unit = some.then_some(id);
+            }
+        }
         Some(ConquestRecord {
             buildings,
             units,
@@ -459,6 +477,7 @@ impl ConquestRecord {
             meters,
             camps,
             hamlets,
+            hires,
         })
     }
 }

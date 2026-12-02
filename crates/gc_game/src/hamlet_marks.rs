@@ -114,6 +114,17 @@ pub fn refusal_words(why: Refused) -> String {
             return format!("Bring a worker or caravan within {TRADE_TILES} tiles");
         }
         Refused::TooPoor => "You cannot afford it",
+        Refused::Wary => "They are wary of you and sell you nothing but Marrow",
+        Refused::Absent => {
+            return format!("Bring one of your regiments within {TRADE_TILES} tiles");
+        }
+        Refused::NoneLeft => "They have none left",
+        Refused::NoSupply => "You have no supply to spare",
+        Refused::Busy => "You heard a rumour too lately",
+        Refused::TooFar => "Their rumours do not reach so far",
+        Refused::NoHero => {
+            return format!("Bring a hero with a free slot within {TRADE_TILES} tiles");
+        }
     }
     .to_string()
 }

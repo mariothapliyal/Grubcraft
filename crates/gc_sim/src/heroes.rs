@@ -475,6 +475,32 @@ impl Heroes {
         }
     }
 
+    /// Hero `hero` takes `item` (bought at `at`, see [`crate::hamlets`])
+    /// into a free slot, stronger at once as by [`Heroes::pick_up`].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn give(
+        &mut self,
+        hero: RegimentHandle,
+        item: items::ItemId,
+        at: FxVec2,
+        regs: &mut Regiments,
+        stats: &[UnitStats],
+        units: &[ConquestUnit],
+        events: &mut crate::events::Events,
+    ) {
+        let Some(k) = self.index_of(hero) else {
+            return;
+        };
+        let h = &mut self.list[k];
+        let Some(slot) = h.items.iter_mut().find(|s| s.is_none()) else {
+            return;
+        };
+        *slot = Some(item);
+        let more = items::ITEMS.get(usize::from(item)).map_or(0, |t| t.hp);
+        restat(regs, stats, units, h, more);
+        events.item_taken(hero, h.owner, item, at);
+    }
+
     /// Once a second: each standing hero's items mend its wounds.
     pub(crate) fn mend(&self, regs: &mut Regiments, stats: &[UnitStats]) {
         for h in &self.list {

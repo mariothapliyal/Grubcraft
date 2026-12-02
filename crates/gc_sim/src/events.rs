@@ -244,6 +244,25 @@ pub enum Event {
     },
     /// Hamlet `hamlet` rebuilt, or raised a new garrison.
     HamletRaised { hamlet: u16, at: FxVec2 },
+    /// `owner` hired mercenary `regiment`, of `kind`, at hamlet `hamlet`
+    /// (see [`crate::hamlets`]).
+    Hired {
+        hamlet: u16,
+        owner: PlayerId,
+        regiment: RegimentHandle,
+        kind: crate::hamlets::Hire,
+    },
+    /// `owner` could not pay mercenary `regiment`'s upkeep: it leaves if
+    /// the next goes unpaid too.
+    UpkeepUnpaid {
+        owner: PlayerId,
+        regiment: RegimentHandle,
+    },
+    /// Mercenary `regiment` left `owner`'s service (dismissed or unpaid).
+    MercenaryLeft {
+        owner: PlayerId,
+        regiment: RegimentHandle,
+    },
 }
 
 /// The bit player `p` has in an owners mask (`DebrisStruck`,
