@@ -18,6 +18,7 @@ mod ambient;
 use crate::Tier;
 use crate::look::Weather;
 use crate::particles::{Particle, Shape, flags};
+use crate::trample::{Stamp, StampKind};
 
 /// A small, fast pseudo-random generator for effects (xorshift32).
 #[derive(Clone, Debug)]
@@ -92,10 +93,16 @@ pub struct Effects {
     flashes: Vec<Flash>,
     /// Places giving off heat this frame, for the haze over them.
     heats: Vec<Heat>,
+    /// Marks on the ground this frame (trample, blood, char), for the tiers
+    /// that keep them.
+    stamps: Vec<Stamp>,
     rng: Rng,
     density: f32,
     /// Which looks the recipes make (see [`Effects::set_tier`]).
     tier: Tier,
+    /// Which tier's share of ground marks to keep (`tier`'s by default; a
+    /// caller whose recipes stay plain can set this alone).
+    marks: Tier,
 }
 
 /// A burst of light that rises and dies away in a fraction of a second: a
@@ -134,6 +141,8 @@ const SOOTY: f32 = 0.5;
 /// The most flashes and heats kept between two takes.
 const MAX_FLASHES: usize = 48;
 const MAX_HEATS: usize = 64;
+/// The most ground stamps kept between two takes.
+const MAX_STAMPS: usize = 1536;
 
 /// A place that shines: a lit window, a fire. Recorded by [`Effects::lamp`]
 /// and [`Effects::flames`] whenever they are called (a frame at a time), so
@@ -184,9 +193,11 @@ impl Effects {
             glows: Vec::new(),
             flashes: Vec::new(),
             heats: Vec::new(),
+            stamps: Vec::new(),
             rng: Rng::new(seed),
             density: 1.0,
             tier: Tier::Standard,
+            marks: Tier::Standard,
         }
     }
 
@@ -202,6 +213,7 @@ impl Effects {
     /// smoke bigger and fewer; Ultra adds flashes of light.
     pub fn set_tier(&mut self, tier: Tier) {
         self.tier = tier;
+        self.marks = tier;
     }
 
     fn rich(&self) -> bool {
@@ -212,6 +224,49 @@ impl Effects {
     /// on High only those with a shock ring).
     pub fn take_flashes(&mut self) -> Vec<Flash> {
         std::mem::take(&mut self.flashes)
+    }
+
+    /// Keep ground marks for `tier` without changing the recipes of the
+    /// particles (the siege's effects stay as they are).
+    pub fn set_marks_tier(&mut self, tier: Tier) {
+        self.marks = tier;
+    }
+
+    /// Hand over the ground marks recorded since the last call (none on
+    /// Standard). The caller keeps only those the viewer sees.
+    pub fn take_stamps(&mut self) -> Vec<Stamp> {
+        std::mem::take(&mut self.stamps)
+    }
+
+    /// Mark the ground at `pos` (its tile on the map), heading `dir`, `size`
+    /// tiles across, at a strength that varies a little by chance. Kept on
+    /// High and Ultra only, and High keeps half of them (its map has half the
+    /// texels a tile, and a march is thick with feet).
+    pub fn stamp(&mut self, kind: StampKind, pos: Vec3, dir: Vec2, size: f32) {
+        let strength = self.rng.between(0.65, 1.0);
+        self.stamp_with(kind, pos, dir, size, strength);
+    }
+
+    /// [`Effects::stamp`] at a given strength (0 to 1).
+    pub fn stamp_with(&mut self, kind: StampKind, pos: Vec3, dir: Vec2, size: f32, strength: f32) {
+        let keep = match self.marks {
+            Tier::Standard => return,
+            Tier::High => 0.5,
+            Tier::Ultra => 1.0,
+        };
+        // Blood and char are rarer and read at a glance; only the many small
+        // marks of a march and a melee are thinned.
+        let thin = matches!(kind, StampKind::Foot | StampKind::Churn);
+        if self.stamps.len() >= MAX_STAMPS || (thin && self.rng.unit() >= keep) {
+            return;
+        }
+        self.stamps.push(Stamp {
+            kind,
+            pos: [pos.x, pos.z],
+            dir: dir.to_array(),
+            size,
+            strength,
+        });
     }
 
     /// Hand over the heat recorded since the last call (none on Standard).
@@ -430,6 +485,17 @@ impl Effects {
     pub fn ground_fire(&mut self, pos: Vec3, half: f32, strength: f32, dt: f32) {
         if strength <= 0.0 {
             return;
+        }
+        // A burning pool chars the ground it covers, a patch at a time.
+        if self.marks != Tier::Standard && self.chance(dt * 2.5 * strength) {
+            let d = self.rng.disc() * half * 0.6;
+            self.stamp_with(
+                StampKind::Scorch,
+                pos + Vec3::new(d.x, 0.0, d.y),
+                Vec2::X,
+                half * 0.55,
+                0.45 * strength.min(1.0),
+            );
         }
         self.glow(Glow {
             pos: pos + Vec3::Y * 0.5,

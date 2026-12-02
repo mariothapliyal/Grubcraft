@@ -89,7 +89,9 @@ pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
-pub use quality::{Air, Quality, SHED_LIGHTS_AT, SHED_ORDER, SHED_STEPS, Tier};
+pub use quality::{
+    Air, Quality, SHED_FLUTTER_AT, SHED_LIGHTS_AT, SHED_MARKS_AT, SHED_ORDER, SHED_STEPS, Tier,
+};
 pub use timing::GpuTimes;
 pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
 pub use water_data::flow_vector;

@@ -4056,6 +4056,12 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     // Metal is left alone (a rough metal given a tight highlight would glint
     // past the bloom threshold when the sun comes back), and a team colour
     // darkens by half as much so sides stay apart.
+//#if high
+    // The hem: dust, mud, snow and the river's wet on the lowest part.
+    let hem = hem_wear(albedo, rough, in.world, max(a.a * 0.5, e.a));
+    albedo = hem.rgb;
+    rough = hem.a;
+//#endif
     let dry = albedo;
     let soaked = drench(n) * (1.0 - e.a);
     albedo = albedo * (1.0 - WET_DARK * soaked * (1.0 - 0.5 * a.a));
@@ -4073,6 +4079,73 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }
 
+//#if high
+// ------------------------------------------------------------- soldier hem
+//
+// The lowest part of a soldier takes the ground he stands on (High and
+// Ultra, no data beyond what the ground shaders already read): dust where
+// the ground is dry and trodden, mud where rain or the scar map's soak has
+// made it soft, snow where it lies, and in a river the water's wet up to as
+// high as the ford is deep, darker and glossy. The height above his feet is
+// the fragment's own height over the ground the skinning pass stood him on
+// (`ground_at`), so a soldier lifted onto a bridge or a wall has none.
+
+// How far up the hem reaches, in tiles (a soldier is 0.95 tall).
+const HEM_TOP: f32 = 0.28;
+const HEM_DUST = vec3<f32>(0.58, 0.48, 0.34);
+const HEM_MUD = vec3<f32>(0.2, 0.14, 0.09);
+// The most of a ford's depth the wet climbs, in tiles (the thigh).
+const HEM_WET_MAX: f32 = 0.6;
+
+// `shielded` (0 to 1) is how much of the surface is metal or team colour,
+// which keep more of what they were. Returns the albedo and the roughness.
+fn hem_wear(albedo: vec3<f32>, rough: f32, world: vec3<f32>, shielded: f32) -> vec4<f32> {
+    let xz = world.xz;
+    let surface = g.misc.x + river_at(xz).x;
+    let terrain = height_at(xz);
+    let depth = max(surface - terrain, 0.0);
+    let feet = max(terrain, surface - 0.05);
+    let up = world.y - feet;
+    // The wet line: as high as the water is deep, with a little splash.
+    let ford = select(0.0, min(depth * 0.9 + 0.05, HEM_WET_MAX), depth > 0.02);
+    if up > max(HEM_TOP, ford + 0.08) {
+        return vec4<f32>(albedo, rough);
+    }
+    var a = albedo;
+    var r = rough;
+    let own = 1.0 - 0.6 * shielded;
+    let near = smoothstep(HEM_TOP, 0.0, up);
+    let tile = vec2<i32>(xz);
+    let scar = textureSampleLevel(scar_map, soft_sampler, xz / f32(textureDimensions(scar_map).x), 0.0);
+    var churn = scar.b;
+    if g.marks.z > 0.0 {
+        churn = max(churn, textureSampleLevel(trample_map, rock_sampler, xz / MARKS_WINDOW, 0.0).x * marks_fade(xz));
+    }
+    let snow = snow_lying(look_byte(tile)) * (1.0 - smoothstep(0.0, 0.05, depth));
+    let soft = clamp(g.misc.w * 0.9 + scar.a, 0.0, 1.0);
+    let dry = 1.0 - soft;
+    let ragged = 0.75 + 0.5 * vnoise(vec2<f32>(xz.x * 7.0 + world.y * 5.0, xz.y * 7.0));
+    let dust = dry * (0.18 + 0.8 * churn) * (1.0 - snow) * near * ragged * own * 0.75;
+    let mud = soft * (0.3 + 0.7 * churn) * (1.0 - snow) * near * ragged * own * 0.85;
+    let snowy = snow * smoothstep(0.55, 0.0, up / 0.5) * near * ragged * own * 0.75;
+    a = mix(a, srgb_to_linear(HEM_DUST) * (0.5 + 0.5 * luma(a) * 3.0), clamp(dust, 0.0, 0.8));
+    a = mix(a, srgb_to_linear(HEM_MUD), clamp(mud, 0.0, 0.85));
+    a = mix(a, SNOW_ALBEDO, clamp(snowy, 0.0, 0.7));
+    r = mix(r, max(r, 0.85), clamp(dust + snowy, 0.0, 1.0));
+    // Standing in the river: wet to the water's height, darker and glossy,
+    // with a ring of silt at the line.
+    if ford > 0.0 {
+        let wobble = (vnoise(vec2<f32>(world.x * 9.0 + g.misc.y * 0.6, world.z * 9.0)) - 0.5) * 0.04;
+        let wet = smoothstep(ford + 0.03, ford - 0.03, up + wobble) * own;
+        let line = smoothstep(ford - 0.05, ford, up + wobble) * smoothstep(ford + 0.07, ford, up + wobble) * own;
+        a = a * mix(1.0, 0.55, wet);
+        a = mix(a, srgb_to_linear(HEM_MUD) * 1.2, line * 0.4);
+        r = mix(r, min(r, 0.22), wet * 0.8);
+    }
+    return vec4<f32>(a, r);
+}
+
+//#endif
 // ---------------------------------------------------------------- contact shadows
 //
 // Under every soldier a soft dark patch on the ground, so feet sit in the

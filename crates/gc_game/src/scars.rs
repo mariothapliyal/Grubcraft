@@ -242,6 +242,33 @@ impl ScarView {
         }
     }
 
+    /// Carry what the ground marks map (High and Ultra) holds of the tiles
+    /// that have left its window into the per-tile scars: the compression
+    /// as wear, the scorch as char at the strength it had. A tile outside the
+    /// map is ignored.
+    pub fn resolve(&mut self, marks: &[gc_render::ResolvedMark]) {
+        for m in marks {
+            let [x, y] = m.tile;
+            let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
+                continue;
+            };
+            if x >= self.tiles || y >= self.tiles {
+                continue;
+            }
+            let i = y * self.tiles + x;
+            if m.worn > 0.02 {
+                self.wear[i] = (self.wear[i] + m.worn * 0.8).min(1.0);
+                self.grid[i * 4 + 2] = (self.wear[i] * 255.0).round() as u8;
+                self.dirty = true;
+            }
+            if m.scorch > 0.15 {
+                let char = (m.scorch.min(1.0) * f32::from(SCORCH)).round() as u8;
+                self.grid[i * 4 + 1] = self.grid[i * 4 + 1].max(char);
+                self.dirty = true;
+            }
+        }
+    }
+
     /// Let every worn tile heal by `by`.
     fn heal(&mut self, by: f32) {
         for (i, w) in self.wear.iter_mut().enumerate().filter(|(_, w)| **w > 0.0) {

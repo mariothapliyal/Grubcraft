@@ -247,6 +247,10 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     let n = normalize(t * nt.x + bt * nt.y + n0 * nt.z);
     // Derivatives here, in uniform control flow (nothing above returns).
     let kernel = normal_kernel(dpdx(n), dpdy(n));
+    // The hem: dust, mud, snow and the river's wet on the lowest part.
+    let hem = hem_wear(albedo, rough, in.world, max(a.a * 0.5, e.a));
+    albedo = hem.rgb;
+    rough = hem.a;
     let dry = albedo;
     let soaked = drench(n) * (1.0 - e.a);
     albedo = albedo * (1.0 - WET_DARK * soaked * (1.0 - 0.5 * a.a));

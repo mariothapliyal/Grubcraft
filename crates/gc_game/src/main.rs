@@ -6357,6 +6357,7 @@ impl Running {
         });
         // The recipes make High's fire and Ultra's flashes by the same tier.
         self.effects.set_tier(tier);
+        self.siege.set_marks_tier(tier);
 
         // The water rises in a flood (docs/32-changing-land.md) and drops
         // in a dry summer (docs/38-living-waterways.md).
@@ -6844,6 +6845,23 @@ impl Running {
         } else {
             heats.clear();
         }
+        // The ground's memory (High and Ultra): the marks of the feet, blows,
+        // blood and fires the viewer sees now. A stamp, like a light, would
+        // show an army in the fog, so only those on a tile the viewer sees are
+        // kept; the unit viewer and a rejoining player's catch-up make none.
+        // The map follows the camera's focus; what it leaves behind is carried
+        // into the per-tile scars.
+        let mut stamps = self.effects.take_stamps();
+        stamps.extend(self.siege.take_stamps());
+        if showing && !(tier_now == gc_render::Tier::Ultra && shed_now >= gc_render::SHED_MARKS_AT)
+        {
+            stamps.retain(|s| sees(glam::Vec3::new(s.pos[0], 0.0, s.pos[1])));
+        } else {
+            stamps.clear();
+        }
+        self.renderer
+            .stamp_ground([view_focus.x, view_focus.y], &stamps);
+        self.scars.resolve(&self.renderer.take_resolved_marks());
         let lights = self.lights.frame(
             dt.as_secs_f32() * fx_speed,
             glows,
