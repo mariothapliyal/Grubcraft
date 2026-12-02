@@ -177,11 +177,11 @@ fn the_goldens_cover_every_kind_of_command() {
 /// rewritten by `cargo run --release -p gc_replay -- pin` (or by
 /// `scripts/rules-bump.py`, which also takes the next free version).
 const PINNED: (u32, &[(&str, u64)]) = (
-    111,
+    112,
     &[
         ("conquest-evolve-tithe-1v1", 0x9114030d86f53481),
-        ("conquest-heroes-1v1", 0xd3626392cd1a55a6),
-        ("conquest-heroes-possessed", 0xe71c5d14433ef9cd),
+        ("conquest-heroes-1v1", 0x63b6ff6624b5da91),
+        ("conquest-heroes-possessed", 0x7712ff33e2a94f1c),
         ("conquest-prisoners-1v1", 0x3951d38c321b56aa),
         ("conquest-ribcage-1v1", 0xc21a39fdfcd9222d),
         ("conquest-river-1v1", 0x7b5a7262763c6539),
@@ -195,7 +195,7 @@ const PINNED: (u32, &[(&str, u64)]) = (
         ("field-fire-1v1", 0x56cb150f0ada6a9b),
         ("field-flood-1v1", 0x3f52d08dc967f3ba),
         ("field-handover-2v2", 0xc57f7119d2b33a64),
-        ("field-heroes-1v1", 0x44798bd4b1b27534),
+        ("field-heroes-1v1", 0x04e7877b91ac8f5b),
         ("field-new-orders-1v1", 0x644ecd0d45520ac7),
         ("field-night-rain-1v1", 0x60631d6c939e52d9),
         ("field-orders-1v1", 0x371d700b6bc797d2),
