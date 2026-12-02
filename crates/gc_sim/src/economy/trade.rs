@@ -110,6 +110,22 @@ impl Economy {
         &self.posts
     }
 
+    /// Whether neutral post `i` is closed to trade (its hamlet sacked).
+    pub fn post_closed(&self, i: usize) -> bool {
+        i < 32 && self.closed >> i & 1 == 1
+    }
+
+    /// Close neutral post `i` to trade, or open it again.
+    pub(crate) fn close_post(&mut self, i: usize, closed: bool) {
+        if i < 32 {
+            if closed {
+                self.closed |= 1 << i;
+            } else {
+                self.closed &= !(1 << i);
+            }
+        }
+    }
+
     /// How `post` would pay a caravan of `player`'s, or `None` if it is
     /// no trade post for them: a neutral post that isn't there, a building
     /// that is gone or unfinished, an enemy's, or one of their own that
@@ -122,7 +138,9 @@ impl Economy {
         post: TradePost,
     ) -> Option<Rate> {
         match post {
-            TradePost::Hamlet(i) => (usize::from(i) < self.posts.len()).then_some(Rate::Full(None)),
+            TradePost::Hamlet(i) => (usize::from(i) < self.posts.len()
+                && !self.post_closed(usize::from(i)))
+            .then_some(Rate::Full(None)),
             TradePost::Structure(h) => {
                 let i = structures.resolve(h).filter(|&i| structures.finished(i))?;
                 let owner = structures.owner_of(i);

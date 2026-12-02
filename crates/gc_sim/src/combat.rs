@@ -1229,7 +1229,12 @@ impl Combat {
 
     /// Whether regiment `i` is a worker or a caravan.
     pub(crate) fn civil(&self, regs: &Regiments, i: usize) -> bool {
-        (self.civil.get(usize::from(regs.unit[i]))).is_some_and(|&c| c)
+        self.civil_unit(regs.unit[i])
+    }
+
+    /// Whether unit type `unit` is a worker or a caravan.
+    pub(crate) fn civil_unit(&self, unit: crate::UnitId) -> bool {
+        (self.civil.get(usize::from(unit))).is_some_and(|&c| c)
     }
 
     /// The enemy regiment, not a worker or caravan, not broken and not of
@@ -1782,10 +1787,7 @@ impl Combat {
                 let radius = &self.radius;
                 self.near_enemies(me.centre, radius[i], regs.owner[i], |j| {
                     // Melee can't reach up a wall, nor down from one.
-                    if !regs.fights(stances, i, j)
-                        || !regs.alive[j]
-                        || !regs.meet(i, j)
-                    {
+                    if !regs.fights(stances, i, j) || !regs.alive[j] || !regs.meet(i, j) {
                         return;
                     }
                     let them = &blocks[j];

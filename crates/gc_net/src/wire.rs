@@ -735,6 +735,21 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.handle(regiment);
             w.u8(u8::from(up));
         }
+        Command::Barter {
+            trader,
+            hamlet,
+            buy,
+        } => {
+            w.u8(61);
+            w.handle(trader);
+            w.u8(hamlet);
+            w.u8(u8::from(buy));
+        }
+        Command::Gift { hamlet, lots } => {
+            w.u8(62);
+            w.u8(hamlet);
+            w.u8(lots);
+        }
         Command::UsePower { power, target } => {
             w.u8(22);
             w.u8(power);
@@ -1031,6 +1046,19 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
                 _ => return None,
             },
         },
+        61 => Command::Barter {
+            trader: r.handle()?,
+            hamlet: r.u8()?,
+            buy: match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            },
+        },
+        62 => Command::Gift {
+            hamlet: r.u8()?,
+            lots: r.u8()?,
+        },
         22 => Command::UsePower {
             power: r.u8()?,
             target: match r.u8()? {
@@ -1222,6 +1250,12 @@ mod tests {
                     generation: 1,
                 },
             },
+            Command::Barter {
+                trader: h(4, 2),
+                hamlet: 7,
+                buy: false,
+            },
+            Command::Gift { hamlet: 2, lots: 9 },
             Command::SpawnStructure {
                 building: 40,
                 tile: (-1, 4000),
@@ -1638,6 +1672,8 @@ mod tests {
             Command::Strike { .. } => "Strike",
             Command::Guard { .. } => "Guard",
             Command::Execute { .. } => "Execute",
+            Command::Barter { .. } => "Barter",
+            Command::Gift { .. } => "Gift",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
             Command::BuildWall { .. } => "BuildWall",
@@ -1653,7 +1689,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 56] = [
+    const KINDS: [&str; 58] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1698,6 +1734,8 @@ mod tests {
         "Strike",
         "Guard",
         "Execute",
+        "Barter",
+        "Gift",
         "FocusTower",
         "SetGate",
         "BuildWall",

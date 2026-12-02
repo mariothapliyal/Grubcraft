@@ -205,6 +205,10 @@ pub struct ConquestSetup<'a> {
     /// room for the world's own parties (at most
     /// [`crate::MAX_PLAYERS`] players).
     pub camps: &'a [crate::camps::CampSetup],
+    /// The map's hamlets (see [`crate::hamlets`]), in the order of
+    /// `posts` (hamlet `k` trades at post `k`): only in a match with room
+    /// for the world's own parties.
+    pub hamlets: &'a [crate::hamlets::HamletSetup],
 }
 
 impl ConquestSetup<'_> {
@@ -230,6 +234,7 @@ impl Default for ConquestSetup<'_> {
             powers: &[],
             meters: [Meter::NotBuilt; MAX_PARTIES],
             camps: &[],
+            hamlets: &[],
         }
     }
 }

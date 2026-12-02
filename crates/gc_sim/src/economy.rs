@@ -268,6 +268,9 @@ pub struct Economy {
     real: usize,
     /// The map's neutral trade posts, in tiles.
     posts: Vec<FxVec2>,
+    /// The posts closed to trade (a sacked hamlet, see
+    /// [`crate::hamlets`]), as a bitmask by index.
+    closed: u32,
     node_resource: Vec<Resource>,
     node_at: Vec<FxVec2>,
     node_left: Vec<u32>,
@@ -344,6 +347,7 @@ impl Economy {
             season_percent: 100,
             real,
             posts: setup.posts.to_vec(),
+            closed: 0,
             node_resource: (setup.nodes.iter().map(|n| n.resource))
                 .chain(core::iter::repeat_n(Resource::Grub, MAX_PILES))
                 .collect(),
@@ -1099,6 +1103,7 @@ impl Economy {
             h.i32(at.x.raw());
             h.i32(at.y.raw());
         }
+        h.u32(self.closed);
         for p in 0..MAX_PARTIES {
             h.u32(self.grub[p]);
             h.u32(self.marrow[p]);

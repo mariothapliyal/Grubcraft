@@ -221,6 +221,29 @@ pub enum Event {
         item: crate::items::ItemId,
         at: FxVec2,
     },
+    /// Hamlet number `hamlet` (in [`crate::World::hamlets`]) was met by
+    /// the players in the bitmask `players` (see [`crate::hamlets`]).
+    HamletMet {
+        hamlet: u16,
+        players: u8,
+        at: FxVec2,
+    },
+    /// Hamlet `hamlet` turned to `stance` toward `player`.
+    HamletStance {
+        hamlet: u16,
+        player: PlayerId,
+        stance: crate::relations::Stance,
+    },
+    /// `by` sacked hamlet `hamlet` and took `grub` and `marrow`.
+    HamletSacked {
+        hamlet: u16,
+        by: PlayerId,
+        grub: u32,
+        marrow: u32,
+        at: FxVec2,
+    },
+    /// Hamlet `hamlet` rebuilt, or raised a new garrison.
+    HamletRaised { hamlet: u16, at: FxVec2 },
 }
 
 /// The bit player `p` has in an owners mask (`DebrisStruck`,
@@ -341,6 +364,11 @@ impl Events {
             item,
             at,
         });
+    }
+
+    /// Tell of something that befell a hamlet (see [`crate::hamlets`]).
+    pub(crate) fn hamlet(&mut self, e: Event) {
+        self.list.push(e);
     }
 
     /// Tell of the tile `(x, y)` catching fire.

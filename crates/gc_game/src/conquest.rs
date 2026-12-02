@@ -359,6 +359,7 @@ pub fn plan(
         powers: data.powers.iter().map(power_of).collect(),
         meters,
         camps: crate::creeps::camps_of(data, map),
+        hamlets: crate::creeps::hamlets_of(data, map),
     }
 }
 

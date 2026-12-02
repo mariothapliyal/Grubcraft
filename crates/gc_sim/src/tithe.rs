@@ -381,8 +381,11 @@ impl Conquest {
                     && (regs.position[r] - post).length_sq_raw() <= clear
             })
         };
-        (self.economy.posts().iter().copied())
-            .filter(|&post| (post - at).length_sq_raw() <= reach && !held(post))
+        (self.economy.posts().iter().copied().enumerate())
+            .filter(|&(i, post)| {
+                (post - at).length_sq_raw() <= reach && !held(post) && !self.economy.post_closed(i)
+            })
+            .map(|(_, post)| post)
             .min_by_key(|&post| (post - at).length_sq_raw())
     }
 

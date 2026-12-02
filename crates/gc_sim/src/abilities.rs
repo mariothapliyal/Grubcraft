@@ -664,6 +664,9 @@ impl World {
             target,
             toward: None,
         });
+        if let CastTarget::Regiment(t) = target {
+            self.provoke(player, t);
+        }
         if walking && let Some(i) = self.regiments.resolve(hero) {
             self.regiments.target[i] = None;
         }

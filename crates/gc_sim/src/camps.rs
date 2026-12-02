@@ -574,6 +574,9 @@ impl crate::World {
             }
             c.guarded.retain(|&at| at != s.at);
         }
+        if let Some(p) = by {
+            self.creeps_cleared_near(p, s.at);
+        }
     }
 
     /// The creep camps (Conquest only; none on a map without them).

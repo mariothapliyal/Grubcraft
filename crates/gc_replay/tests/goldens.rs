@@ -88,6 +88,8 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Recruit { .. } => "Recruit",
         Command::SpawnHero { .. } => "SpawnHero",
         Command::Execute { .. } => "Execute",
+        Command::Barter { .. } => "Barter",
+        Command::Gift { .. } => "Gift",
         Command::FocusTower { .. } => "FocusTower",
         Command::SetGate { .. } => "SetGate",
         Command::BuildWall { .. } => "BuildWall",
@@ -107,7 +109,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Strike { .. } => "Strike",
         Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 53] = [
+    const KINDS: [&str; 55] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -158,6 +160,8 @@ fn the_goldens_cover_every_kind_of_command() {
         "Recruit",
         "SpawnHero",
         "Execute",
+        "Barter",
+        "Gift",
         "Steer",
         "Strike",
         "Guard",

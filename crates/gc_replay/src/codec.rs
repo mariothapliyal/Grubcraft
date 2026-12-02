@@ -746,6 +746,22 @@ impl Writer {
                 self.handle(regiment);
                 self.u8(u8::from(up));
             }
+            // Format 65.
+            Command::Barter {
+                trader,
+                hamlet,
+                buy,
+            } => {
+                self.u8(63);
+                self.handle(trader);
+                self.u8(hamlet);
+                self.u8(u8::from(buy));
+            }
+            Command::Gift { hamlet, lots } => {
+                self.u8(64);
+                self.u8(hamlet);
+                self.u8(lots);
+            }
             Command::UsePower { power, target } => {
                 self.u8(22);
                 self.u8(power);
@@ -1418,6 +1434,19 @@ impl<'a> Reader<'a> {
                     _ => return None,
                 },
             },
+            63 => Command::Barter {
+                trader: self.handle()?,
+                hamlet: self.u8()?,
+                buy: match self.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                },
+            },
+            64 => Command::Gift {
+                hamlet: self.u8()?,
+                lots: self.u8()?,
+            },
             22 => Command::UsePower {
                 power: self.u8()?,
                 target: match self.u8()? {
@@ -1592,6 +1621,15 @@ mod tests {
                     index: 3,
                     generation: 2,
                 },
+            },
+            Command::Barter {
+                trader: h,
+                hamlet: 3,
+                buy: true,
+            },
+            Command::Gift {
+                hamlet: 15,
+                lots: 4,
             },
             Command::SpawnStructure {
                 building: 3,

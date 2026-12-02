@@ -137,6 +137,10 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 | Event::Sprung(_)
                 | Event::Cleared { .. }
                 | Event::CampCleared { .. }
+                | Event::HamletMet { .. }
+                | Event::HamletStance { .. }
+                | Event::HamletSacked { .. }
+                | Event::HamletRaised { .. }
                 | Event::ItemTaken { .. } => {
                     unreachable!("no buildings, workers or camps in a battle")
                 }
