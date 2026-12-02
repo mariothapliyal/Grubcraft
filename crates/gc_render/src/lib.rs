@@ -1326,7 +1326,7 @@ impl Renderer {
             + box_instances.size()
             + soldiers.instances.size()
             + scenery.instance_bytes()
-            + particles.gpu_bytes()
+            + particles.fixed_bytes()
             + chunk_instances.size();
 
         Ok(Renderer {
@@ -1758,6 +1758,7 @@ impl Renderer {
     /// allocation wrapper), so a figure to read, not to enforce.
     pub fn gpu_bytes(&self) -> u64 {
         self.static_gpu_bytes
+            + self.particles.rich_bytes()
             + self.terrain_gpu_bytes
             + self.world_targets.bytes
             + self
@@ -2602,6 +2603,8 @@ impl Renderer {
         let (sun_view_proj, texel) = self
             .sun_view(self.seen(frame.view_proj), terrain)
             .unwrap_or((Mat4::IDENTITY, 0.0));
+        let (lights_base, lights_extra) =
+            lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]);
         let mut globals = Globals {
             view_proj: frame.view_proj.to_cols_array_2d(),
             camera_pos: frame.camera_pos.extend(1.0).to_array(),
@@ -2648,7 +2651,7 @@ impl Renderer {
                 look.stars.clamp(0.0, 1.0),
                 look.cloud.clamp(0.0, 1.0),
             ],
-            lights: lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]).0,
+            lights: lights_base,
             quality: {
                 // z, w: where the contact field's square is (it is made for the
                 // Standard tier too, but read only above it).
@@ -2703,7 +2706,7 @@ impl Renderer {
                 // room for Ultra's forty.
                 self.lights.len().min(self.light_cap()) as f32,
             ],
-            lights_extra: lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]).1,
+            lights_extra,
         };
         self.post.write_grade(
             &self.queue,
@@ -3121,7 +3124,10 @@ impl Renderer {
             draw_calls += self.particles.draw(
                 &mut pass,
                 other.map(|o| &o.particles),
-                self.quality.tier != Tier::Standard,
+                // The text the bound pipeline is made from: the other one
+                // when it is there, and the other one is High's exactly
+                // when the first was not.
+                other.is_some() != self.first_high,
             );
             split(&mut pass, "world/particles");
             drop(pass);

@@ -442,6 +442,15 @@ pub(crate) struct ParticlesGpu {
     /// Ultra's atlas on its way from the worker thread.
     ultra_job: Option<mpsc::Receiver<Vec<(u32, u32, Vec<u8>)>>>,
     ultra_made: bool,
+    /// Whether the last tier asked for was Ultra (a finer atlas that arrives
+    /// after the tier has fallen is not used).
+    ultra_wanted: bool,
+    /// Whether the last tier asked for drew with the High and Ultra text.
+    was_rich: bool,
+    /// The effects clock at the last flush, and when the last fire particle
+    /// written to the ring is certainly dead.
+    clock: f32,
+    fire_dies: f32,
     ring: Ring,
     /// Particles spawned since the last frame, waiting to be written.
     pending: Vec<ParticleInstance>,
@@ -656,6 +665,10 @@ pub(crate) fn make(
         rich: None,
         ultra_job: None,
         ultra_made: false,
+        ultra_wanted: false,
+        was_rich: false,
+        clock: 0.0,
+        fire_dies: 0.0,
         ring: Ring::default(),
         pending: Vec::new(),
     };
@@ -673,8 +686,14 @@ fn keep_newest(pending: &mut Vec<ParticleInstance>) {
 
 impl ParticlesGpu {
     /// The fixed ring buffer plus the atlases, for the static GPU memory total.
-    pub fn gpu_bytes(&self) -> u64 {
-        self.instances.size() + self.atlas_bytes + self.rich.as_ref().map_or(0, |r| r.bytes)
+    pub fn fixed_bytes(&self) -> u64 {
+        self.instances.size() + self.atlas_bytes
+    }
+
+    /// The RGBA atlas of High and Ultra as it is now (0 until it is made; it
+    /// is made, and swapped for Ultra's finer one, after the renderer is).
+    pub fn rich_bytes(&self) -> u64 {
+        self.rich.as_ref().map_or(0, |r| r.bytes)
     }
 
     /// Have the atlas the tier draws from: High and Ultra's RGBA one, made
@@ -682,7 +701,17 @@ impl ParticlesGpu {
     /// built on a worker thread and swapped in when it is ready
     /// ([`ParticlesGpu::flush`]), so the pictures never wait on it.
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tier: crate::Tier) {
-        if tier == crate::Tier::Standard {
+        self.ultra_wanted = tier == crate::Tier::Ultra;
+        let rich = tier != crate::Tier::Standard;
+        if self.was_rich && !rich && self.fire_dies > self.clock {
+            // Standard's text has no flame pictures: a tongue or fireball
+            // still flying would be drawn as a flat blob. The governor
+            // brings the tier down only when frames are already slow, so
+            // the particles of the moment go with it.
+            self.clear();
+        }
+        self.was_rich = rich;
+        if !rich {
             return;
         }
         if self.rich.is_none() {
@@ -730,9 +759,13 @@ impl ParticlesGpu {
         let Some(rx) = &self.ultra_job else { return };
         match rx.try_recv() {
             Ok(levels) => {
-                self.upload_rich(device, queue, &levels);
                 self.ultra_job = None;
-                self.ultra_made = true;
+                // Built for a tier that has fallen since: made again when
+                // Ultra is next asked for.
+                self.ultra_made = self.ultra_wanted;
+                if self.ultra_wanted {
+                    self.upload_rich(device, queue, &levels);
+                }
             }
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -760,6 +793,7 @@ impl ParticlesGpu {
     /// (less the age they came with).
     pub fn flush(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, now: f32) {
         self.poll_ultra(device, queue);
+        self.clock = now;
         self.ring.expire(now);
         if self.pending.is_empty() {
             return;
@@ -773,6 +807,9 @@ impl ParticlesGpu {
                 .fold(0.0, f32::max);
         for p in &mut self.pending {
             p.start += now;
+            if p.meta[1] & flags::FIRE != 0 {
+                self.fire_dies = self.fire_dies.max(p.start + p.life);
+            }
         }
         let mut done = 0;
         for (first, count) in self.ring.push(self.pending.len(), dies) {
