@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use gc_assets::{Kind, PackWriter, table_bytes};
 use gc_data::conquest::{BUILDING_SCHEMA, CONQUEST_UNIT_SCHEMA, POWER_SCHEMA};
 use gc_data::{
-    ANGLE_STEPS_PER_TURN, BUILDINGS_PATH, CONQUEST_UNITS_PATH, Faction, MANIFEST_PATH, NAME_BYTES,
-    POWERS_PATH, UNIT_SCHEMA, UNITS_PATH, UnitRecord, WEAPON_DISCIPLINE, WEAPON_REACH,
+    ANGLE_STEPS_PER_TURN, BUILDINGS_PATH, CONQUEST_UNITS_PATH, CREEPS_PATH, Faction, MANIFEST_PATH,
+    NAME_BYTES, POWERS_PATH, UNIT_SCHEMA, UNITS_PATH, UnitRecord, WEAPON_DISCIPLINE, WEAPON_REACH,
     WEAPON_SHIELD, WEAPON_SWING_ROOM,
 };
 use gc_fixed::Fx;
@@ -25,6 +25,7 @@ pub mod viewer;
 /// scripts use this list to know when to re-bake.
 pub const DATA_FILES: &[&str] = &[
     "units.ron",
+    "creeps.ron",
     "rosters/ember_clans.ron",
     "rosters/brood.ron",
     "rosters/choir.ron",
@@ -85,6 +86,7 @@ pub struct Baked {
     pub buildings: usize,
     pub conquest_units: usize,
     pub powers: usize,
+    pub creeps: usize,
 }
 
 /// Bake everything under `data_dir` into a pack.
@@ -92,7 +94,9 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
     let units_file = data_dir.join("units.ron");
     let units = bake_units(&units_file)?;
     let tables = conquest::bake_rosters(data_dir, &units)?;
+    let creeps = bake_units(&data_dir.join("creeps.ron"))?;
     let units_table = table_bytes(UNIT_SCHEMA, &units);
+    let creeps_table = table_bytes(UNIT_SCHEMA, &creeps);
     let buildings_table = table_bytes(BUILDING_SCHEMA, &tables.buildings);
     let conquest_table = table_bytes(CONQUEST_UNIT_SCHEMA, &tables.units);
     let powers_table = table_bytes(POWER_SCHEMA, &tables.powers);
@@ -102,6 +106,7 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
         (BUILDINGS_PATH, &buildings_table),
         (CONQUEST_UNITS_PATH, &conquest_table),
         (POWERS_PATH, &powers_table),
+        (CREEPS_PATH, &creeps_table),
     ]);
 
     let mut pack = PackWriter::new();
@@ -109,6 +114,7 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
     pack.add(BUILDINGS_PATH, Kind::Table, &buildings_table);
     pack.add(CONQUEST_UNITS_PATH, Kind::Table, &conquest_table);
     pack.add(POWERS_PATH, Kind::Table, &powers_table);
+    pack.add(CREEPS_PATH, Kind::Table, &creeps_table);
     pack.add(MANIFEST_PATH, Kind::Blob, &data_hash);
     Ok(Baked {
         pack: pack.finish(),
@@ -117,6 +123,7 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
         buildings: tables.buildings.len(),
         conquest_units: tables.units.len(),
         powers: tables.powers.len(),
+        creeps: creeps.len(),
     })
 }
 

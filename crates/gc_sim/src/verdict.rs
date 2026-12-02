@@ -245,7 +245,7 @@ impl Throne {
             self.out |= put_out;
         }
         if self.heart.is_some() {
-            let at_heart = self.at_heart(regs, battle) & !self.out;
+            let at_heart = self.at_heart(regs, battle) & !self.out & stances.players_mask();
             self.held = match (self.held, one_side(at_heart, stances)) {
                 // Allies share a hold, even when the first of them is out.
                 (Some((p, since)), Some(h)) if !stances.hostile(p, h) => {
@@ -274,7 +274,8 @@ impl Throne {
         }
         let armies = (0..regs.alive.len())
             .filter(|&i| regs.alive[i] && regs.models[i] > 0)
-            .fold(0u8, |m, i| m | 1 << regs.owner[i]);
+            .fold(0u8, |m, i| m | 1 << regs.owner[i])
+            & stances.players_mask();
         let left = (self.had_main | armies) & !self.out;
         let verdict = match one_side(left, stances) {
             Some(holder) => Some(Verdict {
@@ -447,7 +448,8 @@ impl Judge {
         }
         let armies = (0..regs.alive.len())
             .filter(|&i| regs.alive[i] && regs.models[i] > 0)
-            .fold(0u8, |m, i| m | 1 << regs.owner[i]);
+            .fold(0u8, |m, i| m | 1 << regs.owner[i])
+            & stances.players_mask();
         let (mains, out) = self.throne.as_ref().map_or((0, 0), |t| (t.had_main, t.out));
         let present = (armies | mains) & !out;
         let left = present & !self.conceded;
@@ -511,8 +513,10 @@ pub(crate) fn holding_the_field(
 ) -> Option<PlayerId> {
     // Parties with regiments fighting, and those with one in the open.
     let (mut standing, mut shown) = (0u8, 0u8);
+    // The world's own parties hold nothing (docs/47).
+    let players = stances.players_mask();
     for i in (0..regs.alive.len()).filter(|&i| fighting(regs, i)) {
-        let bit = 1u8 << regs.owner[i];
+        let bit = (1u8 << regs.owner[i]) & players;
         standing |= bit;
         if !vision.hidden(i, regs.owner[i]) {
             shown |= bit;

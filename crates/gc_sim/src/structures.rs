@@ -300,6 +300,9 @@ pub enum Refusal {
     Unseen,
     /// A Foreclosure on a regiment not below half strength.
     Sturdy,
+    /// Within a creep camp's leash: clear the camp first (see
+    /// [`crate::camps`]).
+    Guarded,
 }
 
 /// Bits of [`BuildingStats::flags`].

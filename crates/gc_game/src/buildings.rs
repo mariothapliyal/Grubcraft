@@ -3171,6 +3171,7 @@ pub fn why(refusal: Refusal) -> &'static str {
         Refusal::Stunned => "The hero can't cast while stunned or in a cocoon.",
         Refusal::Unseen => "Aim it at an enemy regiment you can see.",
         Refusal::Sturdy => "Only a regiment below half strength can be foreclosed on.",
+        Refusal::Guarded => "Titan-spawn guard this ground: clear their camp first.",
     }
 }
 

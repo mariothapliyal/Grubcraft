@@ -126,6 +126,10 @@ impl World {
             roster: Vec::new(),
             heroes: crate::heroes::Heroes::new(),
             steering: crate::steering::Steering::new(),
+            // Creeps copied in are plain regiments here: no camp wakes
+            // them in a rehearsal.
+            camps: crate::camps::Camps::default(),
+            camp_moves: Vec::new(),
             regiments: Regiments::with_capacity(n),
         }
         .with_air()

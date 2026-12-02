@@ -1,0 +1,445 @@
+//! Creep camps (docs/47-the-reach-lives.md, stage 1; docs/07, "Creep
+//! camps"): Titan-spawn sleeping at their posts round the map, rules and
+//! no mind.
+//!
+//! - **The party.** Creeps are regiments of the [`TITAN_SPAWN`] party,
+//!   which fights every player and never the Grubfolk (see
+//!   [`Stances::is_world`]). They never rout.
+//! - **Asleep.** A camp sleeps at its post until a player's regiment comes
+//!   within [`AGGRO_TILES`] of it ([`AGGRO_NIGHT_TILES`] in the dark), or
+//!   one of its creeps is hurt while any player's regiment is within
+//!   [`LEASH_TILES`]. Then the whole camp wakes.
+//! - **Awake.** Each creep goes for the nearest player's regiment within
+//!   the leash of the post. A creep that strays past the leash, or a camp
+//!   with no foe left inside it, walks home.
+//! - **Walking home.** Hurt on the way by a foe inside the leash, or with
+//!   one coming within aggro reach, the camp turns and fights again. At
+//!   home with no foe inside the leash its creeps heal
+//!   [`HEAL_PERCENT`] of their full hit points a second.
+//! - **Cleared.** When its last creep falls, the camp's loot goes to the
+//!   player whose regiment stood nearest its post when it fell (a camp has
+//!   no other way to know who fought it), and it never comes back.
+//! - **No building near a camp.** Nothing is laid within [`LEASH_TILES`]
+//!   of a camp that isn't cleared, so no tower shoots one from a place its
+//!   creeps can't reach.
+//!
+//! The camps are looked at every [`LOOK_TICKS`]. Everything is reserved
+//! when the Conquest starts; the camps are in the state hash.
+
+use alloc::vec::Vec;
+
+use gc_fixed::{Angle, Fx, FxVec2};
+
+use crate::regiments::{Regiments, hash_handle};
+use crate::stances::Stances;
+use crate::{PlayerId, RegimentHandle, StateHasher, TICKS_PER_SECOND, TITAN_SPAWN, UnitId};
+
+/// The most regiments one camp has.
+pub const MAX_CAMP_REGIMENTS: usize = 4;
+/// The most camps a map has.
+pub const MAX_CAMPS: usize = 48;
+/// A player's regiment this near a camp's post (centre to centre, tiles)
+/// wakes it.
+pub const AGGRO_TILES: i32 = 12;
+/// The same in the dark: creeps sleep sounder at night.
+pub const AGGRO_NIGHT_TILES: i32 = 6;
+/// How far from its post a camp chases, in tiles: past the reach of any
+/// bow, so a camp can always get at what shoots it from its post.
+pub const LEASH_TILES: i32 = 32;
+/// What a creep at home with no foe near heals each second, in percent of
+/// its full hit points (all of them in 20 seconds).
+pub const HEAL_PERCENT: u32 = 5;
+/// How often the camps are looked at: twice a second.
+pub const LOOK_TICKS: u32 = TICKS_PER_SECOND / 2;
+
+/// A camp as the map lays it out (see [`crate::ConquestSetup::camps`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CampSetup {
+    /// Its post, in tiles.
+    pub at: FxVec2,
+    /// Its creeps, by unit type in the world's unit table; `None` past the
+    /// last.
+    pub creeps: [Option<UnitId>; MAX_CAMP_REGIMENTS],
+    /// What clearing it pays.
+    pub grub: u16,
+    pub marrow: u16,
+    /// The tier of item it drops (1 to 3), 0 for none.
+    pub prize: u8,
+    /// The Old Mouth's lair: clearing it shows the whole map to the side
+    /// that did for [`crate::camps::REVEAL_TICKS`].
+    pub boss: bool,
+}
+
+/// How long the Old Mouth's fall shows the map to its killer's side.
+pub const REVEAL_TICKS: u32 = 20 * TICKS_PER_SECOND;
+
+/// What a camp is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mood {
+    #[default]
+    Asleep,
+    Awake,
+    /// Walking home, or at home after a fight, healing.
+    Home,
+    /// Its last creep has fallen.
+    Cleared,
+}
+
+/// One camp in play.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Camp {
+    pub(crate) setup: CampSetup,
+    pub(crate) members: [Option<RegimentHandle>; MAX_CAMP_REGIMENTS],
+    /// Where each creep stands at home.
+    homes: [FxVec2; MAX_CAMP_REGIMENTS],
+    pub(crate) mood: Mood,
+    /// The hit points its creeps had at the last look, to see them hurt.
+    hp: u32,
+    /// The player whose regiment stood nearest its post at the last look
+    /// that found one inside the leash.
+    nearest: Option<PlayerId>,
+    /// Who cleared it.
+    pub(crate) cleared_by: Option<PlayerId>,
+}
+
+/// A camp as the screen and the computer players see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CampView {
+    pub at: FxVec2,
+    pub mood: Mood,
+    /// Its creeps still standing.
+    pub regiments: u8,
+    /// The hit points of every creep still standing.
+    pub hp: u32,
+    pub grub: u16,
+    pub marrow: u16,
+    pub prize: u8,
+    pub boss: bool,
+    pub cleared_by: Option<PlayerId>,
+}
+
+/// A camp cleared this tick: by whom, and what it paid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cleared {
+    pub camp: u16,
+    pub by: Option<PlayerId>,
+    pub at: FxVec2,
+}
+
+/// Every camp of the match.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Camps {
+    pub(crate) list: Vec<Camp>,
+    /// Camps cleared since the last tick was told (see [`crate::events`]).
+    pub(crate) cleared: Vec<Cleared>,
+}
+
+impl Camps {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub(crate) fn views<'a>(&'a self, regs: &'a Regiments) -> impl Iterator<Item = CampView> + 'a {
+        self.list.iter().map(move |c| {
+            let (regiments, hp) = c.standing(regs);
+            CampView {
+                at: c.setup.at,
+                mood: c.mood,
+                regiments,
+                hp,
+                grub: c.setup.grub,
+                marrow: c.setup.marrow,
+                prize: c.setup.prize,
+                boss: c.setup.boss,
+                cleared_by: c.cleared_by,
+            }
+        })
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut StateHasher) {
+        if self.list.is_empty() {
+            return;
+        }
+        h.u32(self.list.len() as u32);
+        for c in &self.list {
+            h.u8(c.mood as u8);
+            h.u32(c.hp);
+            h.u8(c.nearest.unwrap_or(u8::MAX));
+            h.u8(c.cleared_by.unwrap_or(u8::MAX));
+            for m in c.members {
+                hash_handle(h, m);
+            }
+        }
+    }
+}
+
+impl Camp {
+    /// Its creeps still standing, and their hit points.
+    fn standing(&self, regs: &Regiments) -> (u8, u32) {
+        let mut n = 0;
+        let mut hp = 0;
+        for i in self.creeps(regs) {
+            n += 1;
+            hp += regs.hp_left(i);
+        }
+        (n, hp)
+    }
+
+    /// The slots of its creeps still standing and still its own (not
+    /// serving someone, see Foreclose).
+    pub(crate) fn creeps<'a>(&'a self, regs: &'a Regiments) -> impl Iterator<Item = usize> + 'a {
+        self.members
+            .iter()
+            .flatten()
+            .filter_map(|&h| regs.resolve(h))
+            .filter(|&i| regs.owner[i] == TITAN_SPAWN && regs.models[i] > 0)
+    }
+
+    /// Whether any of its creeps is out serving someone (Foreclose).
+    pub(crate) fn serving(&self, regs: &Regiments) -> bool {
+        (self.members.iter().flatten())
+            .filter_map(|&h| regs.resolve(h))
+            .any(|i| regs.owner[i] != TITAN_SPAWN && regs.models[i] > 0)
+    }
+}
+
+/// Whether `a` and `b` are within `tiles` of each other (centre to centre).
+pub(crate) fn within(a: FxVec2, b: FxVec2, tiles: i32) -> bool {
+    let r = u64::from(Fx::from_int(tiles).raw().unsigned_abs());
+    (a - b).length_sq_raw() <= r * r
+}
+
+/// Where creep `k` of a camp at `at` stands at home: the first in the
+/// middle, the rest round it.
+pub(crate) fn home_of(at: FxVec2, k: usize) -> FxVec2 {
+    const RING: [(i32, i32); MAX_CAMP_REGIMENTS] = [(0, 0), (6, 2), (-6, 2), (0, -6)];
+    let (dx, dy) = RING[k];
+    at + FxVec2::new(Fx::from_int(dx), Fx::from_int(dy))
+}
+
+/// What a camp's look decided for one of its creeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Move {
+    Attack(RegimentHandle, RegimentHandle),
+    Home(RegimentHandle, FxVec2),
+}
+
+impl Camps {
+    /// Set out the camps `setups` on the field: each creep at its home
+    /// spot (where `spawn` finds room near it, which becomes its home),
+    /// facing south. Those with no room are left out.
+    pub(crate) fn lay_out(
+        setups: &[CampSetup],
+        mut spawn: impl FnMut(UnitId, FxVec2, Angle) -> Option<(RegimentHandle, FxVec2)>,
+    ) -> Camps {
+        let mut list = Vec::with_capacity(setups.len().min(MAX_CAMPS));
+        for s in setups.iter().take(MAX_CAMPS) {
+            let mut camp = Camp {
+                setup: *s,
+                ..Camp::default()
+            };
+            for (k, unit) in s.creeps.iter().enumerate() {
+                let Some(unit) = *unit else { continue };
+                if let Some((h, home)) = spawn(unit, home_of(s.at, k), Angle::ZERO) {
+                    camp.members[k] = Some(h);
+                    camp.homes[k] = home;
+                }
+            }
+            list.push(camp);
+        }
+        Camps {
+            list,
+            cleared: Vec::with_capacity(setups.len().min(MAX_CAMPS)),
+        }
+    }
+
+    /// One look at every camp (see the module docs), `dark` at night.
+    /// Returns what its creeps are to do; the camps cleared go in
+    /// [`Camps::cleared`].
+    pub(crate) fn look(
+        &mut self,
+        regs: &mut Regiments,
+        stances: &Stances,
+        hp_per_model: impl Fn(UnitId) -> u16,
+        dark: bool,
+        heal: bool,
+        moves: &mut Vec<Move>,
+    ) {
+        let aggro = if dark { AGGRO_NIGHT_TILES } else { AGGRO_TILES };
+        for (n, camp) in self.list.iter_mut().enumerate() {
+            if camp.mood == Mood::Cleared {
+                continue;
+            }
+            let post = camp.setup.at;
+            let (standing, hp) = camp.standing(regs);
+            if standing == 0 {
+                if camp.serving(regs) {
+                    continue;
+                }
+                camp.mood = Mood::Cleared;
+                camp.cleared_by = camp.nearest;
+                self.cleared.push(Cleared {
+                    camp: n as u16,
+                    by: camp.nearest,
+                    at: post,
+                });
+                continue;
+            }
+            let hurt = hp < camp.hp;
+            camp.hp = hp;
+            // The nearest player's regiment to the post, inside the leash.
+            let foe = nearest_foe(regs, stances, post, LEASH_TILES);
+            if let Some(f) = foe {
+                camp.nearest = Some(regs.owner[f]);
+            }
+            let close = foe.is_some_and(|f| within(regs.position[f], post, aggro));
+            match camp.mood {
+                Mood::Asleep | Mood::Home => {
+                    if close || (hurt && foe.is_some()) {
+                        camp.mood = Mood::Awake;
+                    } else if camp.mood == Mood::Home && foe.is_none() && heal {
+                        let mut slots = [usize::MAX; MAX_CAMP_REGIMENTS];
+                        for (slot, i) in slots.iter_mut().zip(camp.creeps(regs)) {
+                            *slot = i;
+                        }
+                        for i in slots.into_iter().filter(|&i| i != usize::MAX) {
+                            let full = hp_per_model(regs.unit[i]);
+                            let amount = (u32::from(full) * HEAL_PERCENT / 100).max(1) as u16;
+                            regs.mend(i, amount, full);
+                        }
+                    }
+                }
+                Mood::Awake | Mood::Cleared => {}
+            }
+            if camp.mood != Mood::Awake {
+                continue;
+            }
+            // Awake: home if any strayed past the leash or no foe is left.
+            let strayed = camp
+                .creeps(regs)
+                .any(|i| !within(regs.position[i], post, LEASH_TILES));
+            if strayed || foe.is_none() {
+                camp.mood = Mood::Home;
+                for (k, m) in camp.members.iter().enumerate() {
+                    if let Some(h) = *m
+                        && regs
+                            .resolve(h)
+                            .is_some_and(|i| regs.owner[i] == TITAN_SPAWN)
+                    {
+                        moves.push(Move::Home(h, camp.homes[k]));
+                    }
+                }
+                continue;
+            }
+            for &h in camp.members.iter().flatten() {
+                let Some(i) = regs.resolve(h) else { continue };
+                if regs.owner[i] != TITAN_SPAWN {
+                    continue;
+                }
+                let keeps = regs.attack_target[i]
+                    .and_then(|t| regs.resolve(t))
+                    .is_some_and(|t| {
+                        regs.models[t] > 0
+                            && !regs.morale_state[t].broken()
+                            && within(regs.position[t], post, LEASH_TILES)
+                    });
+                if keeps {
+                    continue;
+                }
+                if let Some(t) = nearest_foe(regs, stances, regs.position[i], LEASH_TILES * 2)
+                    .filter(|&t| within(regs.position[t], post, LEASH_TILES))
+                    .or(foe)
+                {
+                    moves.push(Move::Attack(h, regs.handle(t)));
+                }
+            }
+        }
+    }
+}
+
+/// The player's fighting regiment nearest `at` within `tiles` (centre to
+/// centre), lowest slot first among equals.
+fn nearest_foe(regs: &Regiments, stances: &Stances, at: FxVec2, tiles: i32) -> Option<usize> {
+    let r = u64::from(Fx::from_int(tiles).raw().unsigned_abs());
+    (0..regs.alive.len())
+        .filter(|&j| {
+            regs.alive[j]
+                && regs.models[j] > 0
+                && !stances.is_world(regs.owner[j])
+                && stances.hostile(TITAN_SPAWN, regs.owner[j])
+                && !regs.morale_state[j].broken()
+        })
+        .map(|j| ((regs.position[j] - at).length_sq_raw(), j))
+        .filter(|&(d, _)| d <= r * r)
+        .min()
+        .map(|(_, j)| j)
+}
+
+impl crate::World {
+    /// The camps' look (see the module docs), every [`LOOK_TICKS`], and
+    /// what clearing one pays.
+    pub(crate) fn tend_camps(&mut self) {
+        self.camps.cleared.clear();
+        if self.camps.is_empty() || !self.tick.is_multiple_of(LOOK_TICKS) {
+            return;
+        }
+        let dark = self.daylight().dark();
+        let heal = self.tick.is_multiple_of(TICKS_PER_SECOND);
+        let mut moves = core::mem::take(&mut self.camp_moves);
+        moves.clear();
+        let units = &self.units;
+        self.camps.look(
+            &mut self.regiments,
+            &self.stances,
+            |unit| units.get(usize::from(unit)).map_or(1, |s| s.hp_per_model),
+            dark,
+            heal,
+            &mut moves,
+        );
+        for &m in &moves {
+            match m {
+                Move::Attack(h, target) => {
+                    self.regiments.attack(h, target);
+                }
+                Move::Home(h, home) => {
+                    self.march(
+                        h,
+                        crate::orders::Step::Move {
+                            target: home,
+                            facing: Some(Angle::ZERO),
+                            files: 0,
+                            pace: Fx::ZERO,
+                            hunt: false,
+                            brigade: 0,
+                        },
+                    );
+                }
+            }
+        }
+        self.camp_moves = moves;
+        for k in 0..self.camps.cleared.len() {
+            let Cleared { camp, by, .. } = self.camps.cleared[k];
+            let Some(c) = &mut self.conquest else {
+                continue;
+            };
+            let Some(p) = by else {
+                let at = self.camps.list[usize::from(camp)].setup.at;
+                c.guarded.retain(|&g| g != at);
+                continue;
+            };
+            let s = self.camps.list[usize::from(camp)].setup;
+            c.economy.refund(p, u32::from(s.grub), u32::from(s.marrow));
+            c.guarded.retain(|&at| at != s.at);
+        }
+    }
+
+    /// The creep camps (Conquest only; none on a map without them).
+    pub fn camps(&self) -> impl Iterator<Item = CampView> + '_ {
+        self.camps.views(&self.regiments)
+    }
+
+    /// The camps cleared in the last tick.
+    pub fn camps_cleared(&self) -> &[Cleared] {
+        &self.camps.cleared
+    }
+}

@@ -169,6 +169,8 @@ mod bridge_deck;
 mod bridge_kit;
 mod buildings;
 mod camera;
+#[cfg(test)]
+mod camp_tests;
 mod cinema;
 mod clearance;
 mod clearing;
@@ -182,6 +184,7 @@ mod conquest_golden;
 #[cfg(test)]
 mod conquest_soak;
 mod credits;
+mod creeps;
 mod data;
 mod director;
 mod effects;
@@ -1511,7 +1514,9 @@ impl UnitTable {
             factions: units.iter().map(|u| u.faction()).collect(),
             points: units.iter().map(|u| u32::from(u.points)).collect(),
             models: models.map_or_else(Vec::new, |m| {
-                units.iter().map(|u| m.by_name(u.name())).collect()
+                (units.iter())
+                    .map(|u| m.by_name(creeps::model_name(u.name())))
+                    .collect()
             }),
             roles: Vec::new(),
             breakers: Vec::new(),
@@ -2132,35 +2137,39 @@ impl App {
             }
         };
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
+        // The roster's units, then the creep camps' Titan-spawn (see
+        // `creeps`), which no army buys.
         let mut other_units = UnitTable::of(
-            game_data.conquest_units.iter().map(|u| &u.stats),
+            (game_data.conquest_units.iter().map(|u| &u.stats)).chain(game_data.creeps),
             models.as_ref(),
         );
-        other_units.roles = game_data
-            .conquest_units
-            .iter()
+        let creep_count = game_data.creeps.len();
+        other_units.roles = (game_data.conquest_units.iter())
             .map(|u| army_shape::role_of(u.class()))
+            .chain(std::iter::repeat_n(
+                army_shape::role_of(gc_data::conquest::Class::Monster),
+                creep_count,
+            ))
             .collect();
-        other_units.undead = game_data
-            .conquest_units
-            .iter()
+        other_units.undead = (game_data.conquest_units.iter())
             .map(|u| u.flags & gc_data::conquest::UNIT_UNDEAD != 0)
+            .chain(std::iter::repeat_n(false, creep_count))
             .collect();
-        other_units.breakers = game_data
-            .conquest_units
-            .iter()
+        other_units.breakers = (game_data.conquest_units.iter())
             .map(|u| conquest::unit_of(u).breaker)
+            .chain(std::iter::repeat_n(
+                gc_sim::structures::Breaker::Regiment,
+                creep_count,
+            ))
             .collect();
         // A Field Battle army buys roster troops at points from their cost.
-        other_units.points = game_data
-            .conquest_units
-            .iter()
+        other_units.points = (game_data.conquest_units.iter())
             .map(roster::field_points)
+            .chain(std::iter::repeat_n(0, creep_count))
             .collect();
-        other_units.heroes = game_data
-            .conquest_units
-            .iter()
+        other_units.heroes = (game_data.conquest_units.iter())
             .map(roster::hero_type)
+            .chain(std::iter::repeat_n(gc_ai::army::HeroType::No, creep_count))
             .collect();
         let art = models.map(|models| Art {
             clips: models::Clips::new(&models),

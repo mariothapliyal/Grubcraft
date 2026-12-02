@@ -201,6 +201,10 @@ pub struct ConquestSetup<'a> {
     /// Each player's faction meter: what they earn, and the only meter
     /// whose powers they may use.
     pub meters: [Meter; MAX_PARTIES],
+    /// The map's creep camps (see [`crate::camps`]): only in a match with
+    /// room for the world's own parties (at most
+    /// [`crate::MAX_PLAYERS`] players).
+    pub camps: &'a [crate::camps::CampSetup],
 }
 
 impl ConquestSetup<'_> {
@@ -225,6 +229,7 @@ impl Default for ConquestSetup<'_> {
             heart: None,
             powers: &[],
             meters: [Meter::NotBuilt; MAX_PARTIES],
+            camps: &[],
         }
     }
 }
@@ -260,6 +265,9 @@ pub(crate) struct Conquest {
     /// standing and their reach, room for every slot kept so a tick never
     /// allocates.
     pub(crate) points: Vec<(u32, i32)>,
+    /// The posts of the creep camps not yet cleared (see
+    /// [`crate::camps`]): nothing is built within their leash.
+    pub(crate) guarded: Vec<FxVec2>,
 }
 
 /// Whether the footprints `a` and `b` (`[x, y, w, d]`) share a tile.
@@ -297,6 +305,7 @@ impl Conquest {
             manning: crate::manning::Manning::new(setup.structures as usize),
             planting: Vec::new(),
             left: Vec::with_capacity(regiments),
+            guarded: setup.camps.iter().map(|c| c.at).collect(),
         }
     }
 
@@ -458,6 +467,19 @@ impl Conquest {
         regs: Option<&Regiments>,
         terrain: &Terrain,
     ) -> Result<(), Refusal> {
+        // Nothing goes up within a creep camp's leash (see `camps`).
+        if let Some(b) = self.structures.buildings().get(usize::from(building)) {
+            let [x, y, w, d] = b.footprint(tile, turn);
+            let middle = FxVec2::new(
+                gc_fixed::Fx::from_ratio(2 * x + w, 2),
+                gc_fixed::Fx::from_ratio(2 * y + d, 2),
+            );
+            if (self.guarded.iter())
+                .any(|&at| crate::camps::within(at, middle, crate::camps::LEASH_TILES))
+            {
+                return Err(Refusal::Guarded);
+            }
+        }
         if (self.structures.buildings().get(usize::from(building)))
             .is_some_and(BuildingStats::is_bridge)
         {

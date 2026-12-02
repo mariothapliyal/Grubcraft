@@ -256,15 +256,14 @@ pub fn units_of(data: &GameData) -> Vec<ConquestUnit> {
         .collect()
 }
 
-/// The battle stats of every Conquest unit type, by unit type: the unit
-/// table a Conquest world is made with.
-/// The Conquest unit table's battle stats, as a Conquest world is made
-/// with them.
+/// The battle stats of every Conquest unit type, by unit type, then the
+/// creep camps' Titan-spawn (see [`crate::creeps`]): the unit table a
+/// Conquest world is made with.
 #[cfg(test)]
 pub(crate) fn unit_stats(data: &GameData) -> Vec<gc_sim::UnitStats> {
-    data.conquest_units
-        .iter()
-        .map(|u| gc_match::stats_of(&u.stats))
+    (data.conquest_units.iter().map(|u| &u.stats))
+        .chain(data.creeps)
+        .map(gc_match::stats_of)
         .collect()
 }
 
@@ -358,6 +357,7 @@ pub fn plan(
             .map(|o| tile_centre(o.at)),
         powers: data.powers.iter().map(power_of).collect(),
         meters,
+        camps: crate::creeps::camps_of(data, map),
     }
 }
 
