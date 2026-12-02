@@ -115,12 +115,13 @@ impl Kit {
         self.unit(id).is_some_and(|u| u.unit.worker)
     }
 
-    /// Whether `id` is one of this faction's fighting regiment types, or
-    /// one of its heroes, who march and fight with the army.
+    /// Whether `id` is one of this faction's fighting regiment types (an
+    /// evolved form too, though no building trains it), or one of its
+    /// heroes, who march and fight with the army.
     pub fn is_fighter(&self, id: UnitId) -> bool {
-        self.unit(id)
-            .is_some_and(|u| u.fighter || u.unit.hero.is_some())
-            || self.turncoats.contains(&id)
+        self.unit(id).is_some_and(|u| {
+            u.fighter || u.unit.hero.is_some() || (u.unit.evolves_from.is_some() && !u.unit.worker)
+        }) || self.turncoats.contains(&id)
     }
 
     /// The unit type that trades: the Concord's Caravan.
