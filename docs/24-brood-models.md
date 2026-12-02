@@ -92,7 +92,7 @@ The build tools need Blender's Python module, installed with `pip install bpy` i
 
 ## Known limits
 
-- **Only the Skitterlings of the fifteen is drawn in the game today.** The game draws models only for units listed in `data/units.ron`, and the Skitterlings are the only Brood unit listed there. The other fourteen appear in the `--showroom all` view, which shows every model.
+- **Every one is drawn in the game.** Conquest, the Field Battle army builder and the sandbox's All factions tab use each faction's whole roster, and the game finds each unit's model by its name (`UnitTable::of` in `crates/gc_game/src/main.rs`). The `--showroom all` view still shows every model side by side.
 - **Surface relief comes from baked normal maps.** The ridges, grooves and plate edges look raised because the normal maps fake bumps for light to catch. They are not real geometry, so they do not change the outline of a model.
 - **The models have had one polish pass.** The Chitin Guard's horn, the Devourer's jaws, the Broodmother Bulk's dorsal plates, the Whisperer's shroud and the Colossus Maw's legs were reworked after the first merge. A further pass may come once the Brood has been seen in play.
 - **Drone-Moths hover only because every clip lifts them.** The rest pose stands on the ground. The game has no flying layer yet, so the clips alone make them hover.

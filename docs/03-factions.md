@@ -30,6 +30,8 @@ All four factions share:
 - One **faction meter** shown next to the resources. It is the only extra thing on the HUD.
 - Six to eight regiment types plus workers, siege and one tier-3 monster.
 
+*Built (2026-11-22 and 2026-11-29, [43](43-heroes.md)): heroes are in Conquest, hired at each faction's hero building for 200 Grub and 50 Marrow, and in Field Battles, bought at a level. Each hero has two abilities ([44](44-hero-abilities.md)).*
+
 What differs is *how you get Grub*, *what the meter does*, and *the signature rule* each faction bends.
 
 Regiment sizes and costs below are first-pass numbers for balance to start from. Full rosters with every stat, ability, summon and hero, plus a few regiments added to fill gaps, are in [17 · Unit Rosters](17-unit-rosters.md); the canonical values live in `data/rosters/*.ron`, not in these docs.
@@ -69,7 +71,7 @@ Spent on **Edicts**, global abilities cast from the Ancestor Shrine:
 
 *Built (2026-10-17, faction depth stage 5a): the Honor meter, the points above and the three Edicts that are built ([17 · Unit rosters](17-unit-rosters.md#honor-edicts-meter-0-to-100)). Honor is earned after morale each tick, and only by a player whose meter is Honor. The outnumbered bonus applies when the soldiers of yours engaged with the routed regiment were fewer than its own. A finished Ancestor Shrine earns a point every 30 seconds. Rice Tax grants 300 Grub at once; Forced March makes the chosen regiments 30% faster for 30 s (regiments picked within a second of each other share one payment); Banner of the Ancestors (tier 2) stops regiments within 12 tiles of the chosen point from routing for 20 s. An Edict needs a finished Ancestor Shrine to cast it from, a Banner planted where it steadies none of yours is refused (and costs nothing), and a marched regiment that routs loses its march. Ancestral Return and formation discipline are stage 5b, below.*
 
-*Built (2026-10-17, faction depth stage 5b): **Ancestral Return** (80 Honor, tier 3, 180 s cooldown): aimed at one of your own finished Ancestor Shrines, it puts a full Spectral Samurai regiment down beside it, on the nearest spot round the Shrine where its whole block stands on open ground (a spot too near blocked ground is moved to ground that has room, as a rallied regiment is, or skipped; clear of other regiments if there is room), facing away from it. With no such spot, or a full regiment pool, it is refused too, and the game says so ("No room round that Shrine.") before the order goes. It takes no supply, never routs (its morale is held at the edge of breaking for as long as it lasts, even if the unit is retuned to have morale), and vanishes after 60 s, out of any fight, so the regiment fighting it lets go. Anything else as a target (an enemy or unfinished Shrine, another building, a regiment, a point) is refused and costs nothing. The Clans have no heroes in Conquest yet (stage 9), so a Shrine is the only place to cast it; casting it at a hero comes then.*
+*Built (2026-10-17, faction depth stage 5b): **Ancestral Return** (80 Honor, tier 3, 180 s cooldown): aimed at one of your own finished Ancestor Shrines, it puts a full Spectral Samurai regiment down beside it, on the nearest spot round the Shrine where its whole block stands on open ground (a spot too near blocked ground is moved to ground that has room, as a rallied regiment is, or skipped; clear of other regiments if there is room), facing away from it. With no such spot, or a full regiment pool, it is refused too, and the game says so ("No room round that Shrine.") before the order goes. It takes no supply, never routs (its morale is held at the edge of breaking for as long as it lasts, even if the unit is retuned to have morale), and vanishes after 60 s, out of any fight, so the regiment fighting it lets go. Anything else as a target (an enemy or unfinished Shrine, another building, a regiment, a point) is refused and costs nothing. The Clans have no heroes in Conquest yet (stage 9), so a Shrine is the only place to cast it; casting it at a hero comes then.* *Updated 2026-12-02: the Clans have had heroes in Conquest since 2026-11-22, but Ancestral Return is still cast from a Shrine only; casting it at a hero is not built.*
 
 Honor makes the Clans *want* to take fair fights and win them, which is exactly Shogun's spirit.
 
@@ -112,6 +114,7 @@ Cost, hit points, build time and size for each: [21 · Buildings](21-buildings.m
 - **The Daimyo** (commander): *Rally* (restores morale in an area), *Command Aura* (+armour), *Challenge* (forces an enemy hero to duel), ultimate *Shogun's Banner* (army-wide morale and speed).
 - **The Ronin** (duelist): *Iaijutsu Dash* (blink strike), *Wind Cut* (cone damage), *Wanderer* (passive regen when alone), ultimate *Thousand Cuts*.
 - **The Onmyōji** (mystic): *Fire Spirit* (summon), *Ward Talisman* (zone that blocks ranged fire), *Divination* (reveal area), ultimate *Kitsune Storm*.
+- *Built: each hero has two abilities, as [44](44-hero-abilities.md) sets them. The Daimyo has Rally and Shogun's Banner; the Ronin has Iaijutsu Dash and Thousand Cuts; the Onmyōji has Fire Spirit and Kitsune Storm. The other abilities above were dropped.*
 
 **Strengths:** defensive lines, morale, approachable. **Weaknesses:** slow, worker-raidable, punished by flanks they can't turn to face.
 
@@ -178,6 +181,8 @@ The stress scenario `evolve_tithe` ([40](40-real-play-checks.md#2-stress-scenari
 
 Cost, hit points, build time and size for each: [21 · Buildings](21-buildings.md#brood).
 
+*Built (2026-11-27, #434): the Hatchery Pit is the Brood's barracks. Skitterlings, Chitin Guard and Reclaimers hatch there, taking a larva from any Hive or Pit. The Hive hatches only Gnawers.*
+
 ### Regiments
 | Unit | Tier | Models | Cost (Grub/Marrow) | Role and signature |
 |---|---|---|---|---|
@@ -193,6 +198,7 @@ Cost, hit points, build time and size for each: [21 · Buildings](21-buildings.m
 - **The Queen-in-Waiting** (mother): *Spawn Brood* (free temporary swarm), *Royal Jelly* (heal), *Pheromone Trail* (speed for allies), ultimate *Swarm Tide*.
 - **The Devourer** (bruiser): *Gorge* (eats a model to heal), *Grow* (gets permanently larger as it kills, capped), *Burrow Charge*, ultimate *Maw of the Titan*.
 - **The Whisperer** (controller): *Mind-Spore* (take control of a creep or small enemy regiment), *Confusion Cloud*, *Hive Sight*, ultimate *Puppet Army*.
+- *Built: the Queen-in-Waiting has Spawn Brood and Swarm Tide; the Devourer has Burrow Charge and Maw of the Titan; the Whisperer has Confusion Cloud and Puppet Army, both cut down (they stun and disorder, but do not turn enemies; see [44](44-hero-abilities.md#the-24-abilities)).*
 
 **Strengths:** safe workers, flexible army, feeds on war. **Weaknesses:** fragile network, larva bottleneck, buildings cost workers.
 
@@ -261,6 +267,7 @@ Cost, hit points, build time and size for each: [21 · Buildings](21-buildings.m
 - **The Maestro** (economy/support): *Crescendo* (allied attack speed), *Retune* (move a Resonator instantly), *Harmony* (passive chord bonus), ultimate *Symphony* (all chords +100% for 30 s).
 - **The Refractor** (damage): *Split Beam*, *Mirror Shield* (reflect projectiles), *Lens* (makes any allied unit refract), ultimate *Prismatic Lance*.
 - **The Hollow Bell** (control): *Toll* (stun), *Silence*, *Echo Step* (blink), ultimate *Deafening Peal* (area rout check).
+- *Built: the Maestro has Crescendo and Symphony; the Refractor has Split Beam (cut down) and Prismatic Lance; the Hollow Bell has Toll and Deafening Peal. Symphony works only in Conquest.*
 
 **Strengths:** no workers to kill, mobility, high skill ceiling. **Weaknesses:** brittle chords, low model counts, expensive losses.
 
@@ -350,6 +357,7 @@ Cost, hit points, build time and size for each: [21 · Buildings](21-buildings.m
 - **The Magnate** (economy): *Hostile Takeover* (convert a hamlet to your exclusive trade post), *Bribe* (pacify a creep camp), *Compound Interest* (passive income), ultimate *Market Crash* (enemy income −50% for 30 s).
 - **The Undertaker** (necromancy): *Raise Dead*, *Corpse Explosion*, *Last Rites* (heal undead), ultimate *Mass Grave*.
 - **The Usurer** (duelist/debuff): *Leech Debt* (life drain), *Lien* (marked target takes extra damage), *Collateral* (steal a buff), ultimate *Foreclosure* (instantly kill a damaged regiment's weakest third).
+- *Built: the Magnate has Compound Interest (passive) and Market Crash; the Undertaker has Raise Dead and Mass Grave (cut down); the Usurer has Leech Debt and Foreclosure.*
 
 **Strengths:** grows richer the longer and bloodier the game, undead never break. **Weaknesses:** slow start, exposed caravans, depends on the map and on others fighting.
 

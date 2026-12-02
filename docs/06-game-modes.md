@@ -14,6 +14,8 @@ Two modes at launch, and a third, the **Campaign**, planned to follow. All of th
 
 *Built (2026-10-16, Conquest step 4a): Conquest starts from the lobby, on Ribcage Pass (2 players) or The Four Teeth (4 players). The lobby offers only those two maps for Conquest and won't start with more players than the map holds. A Tempo setting sets how fast gathering and building go: Standard (gather 100%, build and train times 100%), Swift (gather 150%, times 75%) and Epic (gather 80%, times 120%). At the start every side gets its faction's starting buildings (its main building on its map start), its starting units (workers, and for the Concord also a Caravan) and its starting stores (300 Grub, or 400 for the Concord). Since 2026-10-17 every AI slot is a computer player that plays the whole game ([18 · AI](18-ai.md#built-so-far)). Since step 4b the top bar shows your Grub, Marrow, supply and the clock, you can select your buildings to see their training queues, and `F1` finds idle workers ([08 · UI and UX](08-ui-ux.md#screen-layout-1080p-reference)); since step 4c workers lay buildings from a build menu, buildings train regiments, upgrade and rally from the command grid, and a right-click sends workers to a seep, a vein or a building to build. The `--conquest ribcage_pass|four_teeth` command-line flag starts Conquest straight away, with every other start held by an idle side.*
 
+*Built (2026-10-30, faction rebalance): the starting Grub is 250 for the Clans, 300 for the Brood and the Choir, and 350 for the Concord, not the 300 or 400 above ([04 · Economy](04-economy.md#starting-state-conquest)).*
+
 *Built (2026-10-17, Conquest step 6b): six-player Conquest on big maps. After the two shipped maps the lobby's Conquest list offers **Land: Random**, **Land: Plains**, **Land: Mixed** and **Land: Wild**: six-player Wilds Conquest maps 768 tiles a side, made from the map seed ([07 · Big Conquest maps](07-world-and-maps.md#field-battle-maps-and-recipes)), so **New map** and the map code work as they do for Field Battles (the shipped maps ignore the seed). Land: Random takes its land from the seed. With fewer than six players the starts are spread round the map: two players start across the map from each other, three in a triangle (every other start) and four in the corners. A soak test plays an hour of six scripted sides on one of these maps and holds it to the 6 GB budget ([12 · Performance](12-performance.md)).*
 
 *Built (2026-10-30, map sizes): the lobby's **Size** setting (Small, Medium or Large) now sizes Conquest's made maps too, Classic: Random, Plains, Mixed and Wild, which were all 768 tiles a side before. Small is 320 tiles with four starts, the corners (two players, or a compact four). Medium is 448 (the default), also four starts with more room. Large is 640 with six starts. Two players start across the map, about 1:15 apart on foot on Small, 1:45 on Medium and 3:20 on Large (the old 768 was about 4:00; foot marches about 3 tiles a second). Ribcage Pass (128 tiles) and The Four Teeth (256 tiles) keep their own size, and the Size stepper is hidden for them. The lobby won't start with more players than the size takes, and says so ("A Small map is for at most 4 players"). Replays from before keep the 768 map they were recorded on. Details: [07 · Conquest maps and recipes](07-world-and-maps.md#conquest-maps-and-recipes).*
@@ -35,17 +37,17 @@ Two modes at launch, and a third, the **Campaign**, planned to follow. All of th
 *Built (2026-10-17, Conquest step 5b): **fog of war.** A Conquest match played for a victory is played in fog. Each regiment sees 32 tiles round it (an archer's reach and a little more) and each building as far as its role allows (main building 32, outpost 28, tower 36, wall 8, the rest 20), edge to edge, and allies share what they see. An enemy regiment out of every friendly regiment's and building's sight isn't drawn and can't be targeted; woods and tall grass still hide regiments within sight, as in a Field Battle, and buildings spot into them as regiments do. Coming into sight is no surprise: only cover springs an ambush. An enemy building appears, on the field and the minimap, once your side has seen it, and stays known after that; your regiments can only be sent to attack a building your side has seen. The ground you can't see now is drawn darker, and ground you have never seen darker still. Not yet: remembering a building as it was last seen (for now it shows as it stands), ridges and slopes that block sight, scouts that see further, and a fog setting for Field Battles.*
 
 Optional:
-- **Regicide:** each player's first hero is their "lord". Lose your lord permanently (no revive) and you lose. Short, brutal, very Shogun. *Not built yet (needs heroes).*
+- **Regicide:** each player's first hero is their "lord". Lose your lord permanently (no revive) and you lose. Short, brutal, very Shogun. *Not built yet. Heroes exist now (since 2026-11-22), so it can be built.*
 - **Score limit:** first to N points from kills, structures and Shrines held. For a fixed 30-minute evening game.
 
 ### Teams
 - Allies share vision and can trade resources (with a 10% tax; not built yet), and the Concord can run caravans to allied main buildings (built).
 - Allied victory: a team wins together.
-- Any slot can be an **AI player**, as an opponent or a teammate, with a difficulty and a personality. AI allies answer pings and ping back (pings are not built yet). See [18 · AI](18-ai.md).
+- Any slot can be an **AI player**, as an opponent or a teammate, with a difficulty and a personality. AI allies answer pings and ping back. Pings are built (2026-11-19, #405), see [08 · UI and UX](08-ui-ux.md#network-battles-chat-pings-surrender-pause). See [18 · AI](18-ai.md).
 
 ### Surrender and leaving
-- Surrender is a vote in team games, instant in FFA (not built yet). A surrendered player's structures crumble over 30 s (the Concord can still collect tithes from the collapse, of course).
-- A disconnected player's side is played by the host's computer (General level) until they rejoin and catch up; before that, while the match waits for them, their units hold position and defend themselves. A player can also hand their army to an ally with **Hand over**. See [11 · Networking](11-networking.md#disconnects-and-rejoining) for rejoining.
+- Surrender is a vote in team games, and instant for a player alone on their team, as in FFA. A surrendered player's structures crumble over 30 s (the Concord can still collect tithes from the collapse, of course). *Built (2026-11-19, #405): the Esc menu's Surrender, with the team vote in network battles, as described in [08 · UI and UX](08-ui-ux.md#network-battles-chat-pings-surrender-pause).*
+- A disconnected player's side is played by the host's computer (General level) until they rejoin and catch up; before that, while the match waits for them, their units hold position and defend themselves. A player can also hand their army to an ally with **Hand over**. See [11 · Networking](11-networking.md#disconnects-and-rejoining) for rejoining. *Built (2026-11-21 and 2026-11-22, #418 and #420): the computer takes over a player who drops out for good, and hands the side back once they catch up. A rejoiner sees a catch-up banner, and the Play screen has a Rejoin button.*
 
 ## Field Battle
 
@@ -90,6 +92,12 @@ A world map of the whole Reach, played over several game nights by 1 to 6 player
 - **Faction primers** (≈ 3 min each): one short scenario per faction that teaches its signature mechanic (Brood: cut and regrow a vein, evolve mid-fight; Choir: build a chord and refract a beam; Concord: run and defend a caravan, raise the dead).
 - **Sandbox** (above).
 - **Replays** of every match, with free camera, speed control and a timeline of battles.
+
+**Built so far (Learn menu, 2026-11-28, #451):** the main menu's **Learn** button opens:
+- **First Harvest**, a coached tutorial (about 10 minutes, solo) on Ribcage Pass as the Ember Clans against a Recruit computer player. A coach card gives six steps, from gathering through raising a Dojo, hiring, marching and breaking an enemy building. Each step completes when the game sees the player do it. `F7` skips a step and `Shift+F7` ends the tutorial.
+- **Four faction primers**, one per faction, each with six lesson cards and a practice match.
+
+Hints also arrived with it: six rules shown one line at a time, in a player's first three Conquest matches only.
 
 ## Later modes (not in first release)
 

@@ -1,6 +1,6 @@
 # 43 · Heroes
 
-Faction depth stage 9 ([03](03-factions.md), [17](17-unit-rosters.md#heroes), [05 · Heroes](05-combat.md#heroes)), Mario's go on 2026-11-22 ("Do number 2"). Stages 7 (Tithe) and 8 (Brood evolutions) merged in #415; heroes are what is left of the faction depth plan. Every soldier as a body in the simulation (option C) is the same work item but is built after the movement overhaul's stage 4 ([42](42-armies-that-march.md)), as agreed with that thread, so both don't rewrite movement at once.
+Faction depth stage 9 ([03](03-factions.md), [17](17-unit-rosters.md#heroes), [05 · Heroes](05-combat.md#heroes)), Mario's go on 2026-11-22 ("Do number 2"). Stages 7 (Tithe) and 8 (Brood evolutions) merged in #415; heroes are what is left of the faction depth plan. Every soldier as a body in the simulation (option C) is the same work item but is built after the movement overhaul's stage 4 ([42](42-armies-that-march.md)), as agreed with that thread, so both don't rewrite movement at once. (Option C was built afterwards, 2026-11-29 to 2026-11-30, [28](28-soldier-combat.md).)
 
 ## What a hero is
 

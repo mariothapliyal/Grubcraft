@@ -1,8 +1,74 @@
 # 29 · Restart plan
 
-*Plan, 2026-10-23, with a second restart added on 2026-10-30; progress updated 2026-10-31 23:40 UTC. Mario asked for an in-depth plan to restart development after the pause, at high quality and token efficient. Wave 1 started at 01:00 NZDT on Saturday 24 October (2026-10-23 12:00 UTC). About 120 pull requests (#184 to #304) were built in the two days after; see [Progress](#progress). Work paused for the week from 2026-10-25 and restarted on 2026-10-30 with the items Mario added that day (dynamic bridges, holding until bloodied, eight changes to how battles play, the faction rebalance and the water engine); about 60 more pull requests (#318 to #383) merged by 2026-11-01.* The illustrated version is the "Grubcraft Restart Plan" artifact (https://claude.ai/artifact/Qw4kBb6YPYZeq6ckdjJytB).
+*Plan, 2026-10-23, with a second restart added on 2026-10-30; progress updated 2026-12-02. Mario asked for an in-depth plan to restart development after the pause, at high quality and token efficient. Wave 1 started at 01:00 NZDT on Saturday 24 October (2026-10-23 12:00 UTC). About 120 pull requests (#184 to #304) were built in the two days after; see [Progress](#progress). Work paused for the week from 2026-10-25 and restarted on 2026-10-30 with the items Mario added that day (dynamic bridges, holding until bloodied, eight changes to how battles play, the faction rebalance and the water engine); about 60 more pull requests (#318 to #383) merged by 2026-11-01.* The illustrated version is the "Grubcraft Restart Plan" artifact (https://claude.ai/artifact/Qw4kBb6YPYZeq6ckdjJytB).
 
 ## Progress
+
+### Since 2026-11-01 (to 2026-12-02)
+
+*From the merged pull requests on main, #398 to #470. Each line gives the day the pull request merged, in New Zealand time.*
+
+**Heroes** ([43](43-heroes.md), [44](44-hero-abilities.md))
+- Heroes in Conquest: hire, levels, leadership, the fall and revive (H1), 2026-11-22, #419. Toned down so three regiments pull one down in about 30 s, 2026-11-22, #424.
+- Two castable abilities per hero (H2), 2026-11-28, #439.
+- Heroes in Field Battles: bought at a level, as general and as champion (H3), 2026-11-29, #449. Priced by strength, 2026-11-29, #452.
+- Computer players reach tier 2 by about 10 minutes, hire heroes and finish games sooner, 2026-12-01, #466.
+
+**Prisoners** ([45](45-prisoners.md))
+- After battles: surrender, holding, work and ransom (stage 1), 2026-11-28, #444. Recruit and mass execution (stage 1b), 2026-11-29, #447.
+
+**First-person hero** ([46](46-first-person-hero.md))
+- Plan, 2026-11-29, #446. Stage A, take command of a hero's eye (F6), 2026-11-29, #448. Wheel out to third person, 2026-11-29, #450.
+- Stones, ground grit and finer leaves, 2026-11-29, #454. Stage B, steer, strike and guard by hand, 2026-11-29, #456.
+- Stage C1, command the army from your hero, 2026-12-01, #464. Stage C2, voice and polish, 2026-12-01, #465.
+
+**Every soldier a body** (option C, [28](28-soldier-combat.md))
+- Stage 0, measuring the cost, 2026-11-29, #453. Stage 1, men push apart in a fight, 2026-11-29, #455.
+- Stage 2, enemies collide, gaps and wrapping, 2026-11-29, #457. Stage 3, charges by momentum, 2026-11-29, #458.
+- Stage 4, routs scatter and volleys fall on the men under them, 2026-11-30, #460. Archers aim ahead, 2026-11-30, #461.
+
+**Movement** ([42](42-armies-that-march.md))
+- Brigades, 2026-11-21, #413. Woods slow the whole block, 2026-11-22, #417. Drill, with real footprints for the big units, 2026-11-22, #423.
+- Advance in line, 2026-11-22, #427. Standing armies, 2026-11-22, #430.
+- Draw the road (Ctrl and right-drag), 2026-11-28, #441. Column of march (Alt and right-click), 2026-11-28, #445.
+
+**Orders, reinforcements and online play**
+- New orders Hold, Skirmish, Run, Column and Wedge, 2026-11-20, #411. Reinforcements, 2026-11-21, #412.
+- Brood evolutions, and the Concord's Tithe and contracts, 2026-11-22, #415. Charges by weight and speed, 2026-11-22, #416.
+- A dropped player's side is played by the computer until they rejoin, 2026-11-22, #418. Catch-up banner and Rejoin button, 2026-11-22, #420.
+- Online match kit (team and all chat, ping wheel, surrender votes, pause limit), 2026-11-20, #405. Paste and copy join codes, 2026-11-20, #404.
+- Cut online order lag, 2026-11-22, #425.
+- Workers never rout, 2026-11-03, #398. Walls laid by the AI as rings, 2026-11-10, #399. Regiments stop standing in each other at rally points, bases and gates, 2026-11-11, #400.
+
+**Battle balance**
+- Balance tournament with its report and gate, 2026-11-22, #429 (the gate is report-only; see the table above). The Brood start with 6 Gnawers, 2026-11-22, #429.
+
+**Living Land, water and the land**
+- Stage 5, water that runs downhill, 2026-11-22, #421. Lakes keep to their banks and logs slide down falls, 2026-11-22, #426. Extras (even room round starts, team fairness, 3 and 5 player rings), 2026-11-22, #428.
+- Water engine stages 4d (computer players keep their bridges standing) and 4e (the bridge stress scenarios), 2026-11-01.
+- Burning buildings light the ground, and the Highland's peaks keep lying snow, 2026-11-20, #406.
+- Computer players draw curved walls along the land and bend bridges round what blocks them, 2026-11-28, #442.
+- Sim memory and six-player speed, 2026-11-20, #410. Memory of a hidden window, 2026-11-19, #403.
+
+**Life and fauna**
+- The twelve level-2 towers get their own models, 2026-11-20, #407. Town life: forge sparks, walled-town lanterns, store and supply carts, 2026-11-20, #408.
+- More fauna: goats on the Highland, hares on open grass, 2026-11-20, #409. Herons, boar and bone jackals, 2026-11-22, #422.
+- Crows on the bodies of the dead, and ruined hamlets with crow roosts, 2026-11-22, #432.
+- Brood fighters hatch at a Hatchery Pit, and recruiting is spaced out, 2026-11-27, #434.
+
+**Fight library** ([33](33-animation-engine.md))
+- Ember Clans filled out (katana, yari, kanabo, hits and deaths), 2026-11-22, #431. Concord sword and shield, and the Bone Pikes' pike, 2026-11-28, #440.
+- Kills of men by the Walkers, Debt Collectors, Maw and Bulk, 2026-11-28, #443.
+
+**Graphics** (render only)
+- Lighter on the GPU: frame cap, nothing drawn under the bar, auto resolution for integrated graphics, 2026-11-27, #433. More GPU savings, 2026-11-27, #435. Ground material kept while the camera holds still, 2026-11-27, #436.
+- Water and shorelines, plus a new Ultra preset (stage 1), 2026-11-29, #459.
+- Ultra textures: stage 1 ground sets, 2026-11-30, #462; stage 2 relief, 2026-11-30, #463; stage 3 rocks, bark and trees, 2026-12-01, #467; stage 4 buildings and soldiers, 2026-12-02, #470.
+- Graphics stage 2, living ground and grounded things, 2026-12-02, #468. Stage 3, air, light, colour and the Ultra governor, 2026-12-02, #469.
+
+**Upkeep and learning**
+- Hidden state machines made explicit, 2026-11-28, #437. Battle and AI bugs from that sweep fixed (sim version 100), 2026-11-28, #438.
+- Learn menu: First Harvest tutorial, hints and faction primers, 2026-11-29, #451.
 
 ### Second restart (2026-10-30 to 2026-10-31)
 
@@ -10,21 +76,21 @@
 
 | Item | Built (pull requests) | Left |
 |---|---|---|
-| Dynamic bridges and curved walls | Two-tile bridges #319; drawn curves, widths 3 to 5, braced and reinforced piers, curved walls #334; the timber kit and its generator #362; Palisade and Bone Fence kits #370; braces facing out, Stone Wall walkways, sharp corners on click #375; debris strikes and jams on piers #381; workers clear jams #382; burning jams #383 | Computer players clearing jams and repairing bridges (water engine stage 4d); bone, glass and chitin bridge kits. *Computer players bend bridges round what blocks them, and draw their walls as curves along ridges and rivers: built 2026-11-22 (see [18](18-ai.md), the Engineer).* |
+| Dynamic bridges and curved walls | Two-tile bridges #319; drawn curves, widths 3 to 5, braced and reinforced piers, curved walls #334; the timber kit and its generator #362; Palisade and Bone Fence kits #370; braces facing out, Stone Wall walkways, sharp corners on click #375; debris strikes and jams on piers #381; workers clear jams #382; burning jams #383 | Bone, glass and chitin bridge kits. *Computer players clearing jams and repairing bridges: built 2026-11-01 (water engine stage 4d). Computer players bend bridges round what blocks them and draw their walls as curves along ridges and rivers: built 2026-11-28 (#442, see [18](18-ai.md), the Engineer).* |
 | Holding until bloodied | Breaking points by grade, wavering near them, the stress test #332; veteran ranks with chevrons #354 | Nothing |
 | The world remembers | Drawn bridges and walls keep their line, width, levels and damage in the sim, with a remembered-state test (`drawn_lines.rs`); debris and jams are sim state in the hash | Dams and water-engine flood damage, when they are built |
-| 1. Unit spacing | Routes priced by pace, blocks keep their spacing #333; wheeling #330; marching stress scenarios #366; 1.1 MB of walking-grid heap freed #363; regiments never placed off the map or on blocked ground #358 | Real footprints for big units, gap flow for big armies, faster route search |
+| 1. Unit spacing | Routes priced by pace, blocks keep their spacing #333; wheeling #330; marching stress scenarios #366; 1.1 MB of walking-grid heap freed #363; regiments never placed off the map or on blocked ground #358 | Real footprints for the Brood's line troops (the big bodies were done in #423, 2026-11-22); gap flow for big armies; faster route search |
 | 2. Frontage | Only the touching soldiers strike, and a side's room is shared by every attacker #335 | Nothing |
-| 3. Balance tournament | `conquest_balance` #337; `roster_field_table` on the lobby's full rosters #378; the full tournament with its report (timings, first attacks, income, deciding units) and gate, 2026-11-22 ([17](17-unit-rosters.md#balance-tournament)): batch, balance PRs and the pre-PR check | Report-only until main is inside the band (Mario, 2026-11-22): after the Brood start fix it still fails 5 pairs (grown Medium Clans v Choir, Brood v Concord, Choir v Concord; Field Battle Clans v Brood and v Concord), which the rebalance in the same thread takes on |
-| 4. Even early game | Clans start with 250 Grub, Concord 350 #340; the Brood start with 6 Gnawers (was 4), 2026-11-22: first armies 4:01 to 4:32 (the Brood's was 5:44, and never came in 17 of 192 games) | Nothing; the tournament notes when first armies drift more than 30 s apart |
-| 5. Charges by weight and speed | Built 2026-11-22 ([05](05-combat.md#charges-by-weight)): momentum sets the charge bonus and plough, braced points stop head-on charges, flank and rear plough deeper, cycle charging, ground cuts the charge; the AI braces and charges again; `charges` stress scenario | Nothing |
-| 6. Responsive orders | Wheeling #330; Shift-queued orders and attack-move #339; Alt-drag deep lines and about-face #341 | LAN timing in the batched playtest |
+| 3. Balance tournament | `conquest_balance` #337; `roster_field_table` on the lobby's full rosters #378; the full tournament with its report (timings, first attacks, income, deciding units) and gate (#429, 2026-11-22; [17](17-unit-rosters.md#balance-tournament)): batch, balance PRs and the pre-PR check | Still report-only on main at 2026-12-02 (the workflows' `GATE` switch is still 0). Report-only until main is inside the band (Mario, 2026-11-22): after the Brood start fix it still fails 5 pairs (grown Medium Clans v Choir, Brood v Concord, Choir v Concord; Field Battle Clans v Brood and v Concord), which the rebalance in the same thread takes on |
+| 4. Even early game | Clans start with 250 Grub, Concord 350 #340; the Brood start with 6 Gnawers (was 4, #429, 2026-11-22): first armies 4:01 to 4:32 (the Brood's was 5:44, and never came in 17 of 192 games) | Nothing; the tournament notes when first armies drift more than 30 s apart |
+| 5. Charges by weight and speed | Built 2026-11-21 (#416; [05](05-combat.md#charges-by-weight)): momentum sets the charge bonus and plough, braced points stop head-on charges, flank and rear plough deeper, cycle charging, ground cuts the charge; the AI braces and charges again; `charges` stress scenario | Nothing |
+| 6. Responsive orders | Wheeling #330; Shift-queued orders and attack-move #339; Alt-drag deep lines and about-face #341; new orders #411 (2026-11-20); online order lag cut #425 (2026-11-22) | LAN timing in the batched playtest |
 | 7. Clear orders and feedback | Order line, held-up notes, why a regiment wavers, hover cards #344 | Nothing |
-| 8. Smarter computer generals | Not started: held by Mario (2026-10-30) like charges | All of it; inputs gathered so far are in [Faction rebalance](#faction-rebalance-in-brief), PR 3 |
-| Faction rebalance | Fair economies #337; even early game #340; Brood swarm #359; even Conquest #374; re-evened after frontage #378; Field Battle prices per faction #380 (PRs 1 to 6 below) | The Brood against the Choir in Field Battles (25% to 35%); Clans Hands ended at `gather_percent: 125` after the later passes (Mario first asked for about 20% faster gathering; PRs 4 and 5 below say why it moved) |
+| 8. Smarter computer generals | Started. Built with the AI pieces that merged: the new orders (#411), charges and braces (#416), walls and bridges (#442), tier 2 and heroes (#466) | Using debris and bridges on purpose (the river use is water engine stage 5). Not checked item by item: scouting before battle, choosing ground, pulling back bloodied regiments. Inputs are in [Faction rebalance](#faction-rebalance-in-brief), PR 3 |
+| Faction rebalance | Fair economies #337; even early game #340; Brood swarm #359; even Conquest #374; re-evened after frontage #378; Field Battle prices per faction #380; Brood start with 6 Gnawers #429 (PRs 1 to 6 below) | The Brood against the Choir in Field Battles (25% to 35%); Clans Hands ended at `gather_percent: 125` after the later passes (Mario first asked for about 20% faster gathering; PRs 4 and 5 below say why it moved) |
 | Living Land finished, then the weather ([41](41-finish-living-land.md)) | Conquest on grown land #346; fair starts measured on the finished land, Measured the Field Battle default #356; gravel, reeds, beaches and trails #365; weather on by default with news #350; seasons you can see #367; lightning #369; computer players and fire #376 | Nothing |
-| Water engine ([39](39-water-engine.md)) | Rivers with water #331; reading the rivers #338; floods over the banks #351; debris #373; felling and rafts #379; bridges in the water #381 #382 #383 | Stage 4d (computer players clearing jams and repairing bridges) and the stress scenarios (4e), computer players using the river (stage 5), dams (stage 6) |
-| Fortifications left from the first restart | Bolt and Blast towers #361; tower levels #368; Walled Town #377; gates with doorways and swinging leaves #336 | Town life (the drawing-only touches) and models for the level-2 towers |
+| Water engine ([39](39-water-engine.md)) | Rivers with water #331; reading the rivers #338; floods over the banks #351; debris #373; felling and rafts #379; bridges in the water #381 #382 #383 | Computer players using the river (stage 5) and dams (stage 6). Stage 4d (computer players keep their bridges standing) and 4e (bridge stress scenarios) were built 2026-11-01 |
+| Fortifications left from the first restart | Bolt and Blast towers #361; tower levels #368; Walled Town #377; gates with doorways and swinging leaves #336 | Nothing. Town life (#408) and the twelve level-2 tower models (#407) were built 2026-11-20 |
 | Real-play checks ([40](40-real-play-checks.md)) | Clearance check and stress-scenario suite #328; stress map from the real map maker #345 | Each new feature adds its scenario |
 | Also | Small, Medium and Large Conquest maps #327; see-through placement ghost #329; each building's own tooltip #343; soldiers drawn on their feet #349; joiners' camera on their deployment #355; shared headless match setup #357; Windows smoke-run fix #364 | |
 
@@ -35,16 +101,16 @@
 | # | Thread | Built (pull requests) | Left |
 |---|---|---|---|
 | T1 | Pathfinding overhaul | Overhaul #193; attacks on buildings you can see #200 | Nothing. Nav doors (#203) and the reopen hook (#199) were built by T6 and T9 |
-| T2 | Living Land maps | Stage 1 grown land #189; stage 2 ways through (passes, fords, walkable mountains) #292; stage 3 Measured maps #293; stage 4 sites by reason and five habitat scenery models #295 (habitat ground by T8, #221) | Stage 5, water that runs downhill, is a later call for Mario |
+| T2 | Living Land maps | Stage 1 grown land #189; stage 2 ways through (passes, fords, walkable mountains) #292; stage 3 Measured maps #293; stage 4 sites by reason and five habitat scenery models #295 (habitat ground by T8, #221) | Built 2026-11-22: stage 5, water that runs downhill (#421; follow-ups #426) |
 | T3 | Cinematic lighting | Stage 1 #188; particles #201; clean edges and motes #209; looks per land and F10 panel #217; camera craft #222 #228 (director camera, replay films) #233; weather and night look #235 #239 #245 #247 #250 #254 #255 #257 #261 #262 #265; F10 knobs #268 | Tuning on Mario's Mac with F10 |
-| T4 | Every soldier fights | Scrum #187; duels #191 #192 #195; charges that plough (idea 11) #212; commander on the field (idea 12) #226; matched kills #243 #263; tumbling #266; finishers #270 #280; motion warping and champion kills #272; head turns #275; general as hero #277 | Soldiers drawn on their feet with duel spacing kept (2026-10-30); option C is a later call |
-| T5 | Materials, animation engine, fight library | Surface detail #198; engine stages 1 to 4 #213 #224 #229; fight library #238 #241 #260 #267 #274 #279; kills and finishers allow for where models are drawn #282; tipping models #285; blows, reels and kills for the Brood, riders and other rigs #291 #299 #301 | The rest of the fight library ([33](33-animation-engine.md) stage 5): more blows and kills per weapon, kanabo and sword-and-shield moves, kills for the other factions' weapons |
-| T6 | Fortifications and bases | Towers #190; turning #196; gates #203; drawn walls #215 #230 #236; ring tool and blueprints #244; wall levels #251; manning #264; ladders #273; faction wall twists #278; gatehouses #290; bridges #302; stakes and barricades #303; hidden traps #304; computer players fortify, assault walls and cross ice (stage 8, AI side) | Stage 5, the eight new towers (Bolt and Blast for each faction) and tower levels; stage 8's walled-town bonus and town life |
-| T7 | Battle effects and aftermath | Sieges on particles #207; sparks and wounds #211; standards, crows and grime #219; Blood setting #286; toppling walls and towers #294; rubble as slow ground #296; trophies #298 | Prisoners: built 2026-11-28 ([45](45-prisoners.md)); drawn stockades are its stage 2 |
+| T4 | Every soldier fights | Scrum #187; duels #191 #192 #195; charges that plough (idea 11) #212; commander on the field (idea 12) #226; matched kills #243 #263; tumbling #266; finishers #270 #280; motion warping and champion kills #272; head turns #275; general as hero #277 | Soldiers drawn on their feet with duel spacing kept (2026-10-30). Option C, every soldier a body, built 2026-11-29 to 2026-11-30 (#453 to #461) |
+| T5 | Materials, animation engine, fight library | Surface detail #198; engine stages 1 to 4 #213 #224 #229; fight library #238 #241 #260 #267 #274 #279; kills and finishers allow for where models are drawn #282; tipping models #285; blows, reels and kills for the Brood, riders and other rigs #291 #299 #301 | Partly built: Ember katana, yari and kanabo (#431), Concord sword and shield (#440), kills by the big men (#443). Still open ([33](33-animation-engine.md) stage 5): more blows and kills per weapon, and the other factions' weapons |
+| T6 | Fortifications and bases | Towers #190; turning #196; gates #203; drawn walls #215 #230 #236; ring tool and blueprints #244; wall levels #251; manning #264; ladders #273; faction wall twists #278; gatehouses #290; bridges #302; stakes and barricades #303; hidden traps #304; computer players fortify, assault walls and cross ice (stage 8, AI side) | Built: stage 5 towers and levels (#361, #368, 2026-10-31); walled-town bonus (#377, 2026-10-31); town life (#408, 2026-11-20) |
+| T7 | Battle effects and aftermath | Sieges on particles #207; sparks and wounds #211; standards, crows and grime #219; Blood setting #286; toppling walls and towers #294; rubble as slow ground #296; trophies #298 | Prisoners built 2026-11-28 (#444 and #447, [45](45-prisoners.md)); drawn stockades are its stage 2 |
 | T8 | Living ground | Ground textures #194; scenery detail #197 #202; Brood veins (19) #205; faction lands (15) #208; ground marks (2) #216; habitat ground #221; stumps #225; scorched ground #232; mud #237; scenery re-bake and Conquest map marks #289 | Nothing |
-| T9 | Weather and changing land | Clearing land (22) #199 #206 #210; reading the ground (13) #227; weather, mud and night rules #242 #249 #252 #258; woods that burn #271; fords that flood (6) #283; seasons in Conquest (7) #288 | Small later stages in [32](32-changing-land.md): lightning as a game event that can set woods alight, burning buildings lighting the ground, Highland snow |
+| T9 | Weather and changing land | Clearing land (22) #199 #206 #210; reading the ground (13) #227; weather, mud and night rules #242 #249 #252 #258; woods that burn #271; fords that flood (6) #283; seasons in Conquest (7) #288 | Built: lightning as a game event (#369, 2026-10-31); burning buildings lighting the ground and Highland snow (#406, 2026-11-20); lightning that lights dry woods ([41](41-finish-living-land.md), step 5) |
 | T10 | Battle soundscape | Positional sound and beds #184; blows, weather and habitat sounds #287 (thunder came with T3, #262) | Tuning by ear on Mario's Mac |
-| T11 | Ambient life and busy bases | Clearing on screen #214 #234; living touches #218; busy bases #220; walkers #231; log piles #240; deer #246; doves #248; houses in Grubfolk villages #253; villagers #256; crow model #259; caravans #269; insects #276; fish rises #281; crows on standards, wheel dust, carts on slopes #300; mountain goats and hares (stage 10); herons, boar and bone jackals (stage 11); crows on the bodies and ruined hamlets (stage 12) | Polish from [34](34-ambient-life.md)'s "not yet" lists: supply carts in bases, forge sparks, other lands' fauna |
+| T11 | Ambient life and busy bases | Clearing on screen #214 #234; living touches #218; busy bases #220; walkers #231; log piles #240; deer #246; doves #248; houses in Grubfolk villages #253; villagers #256; crow model #259; caravans #269; insects #276; fish rises #281; crows on standards, wheel dust, carts on slopes #300; mountain goats and hares (stage 10); herons, boar and bone jackals (stage 11); crows on the bodies and ruined hamlets (stage 12) | Built 2026-11-20 to 2026-11-22: supply carts and forge sparks (#408), goats and hares (#409), herons, boar and bone jackals (#422). [34](34-ambient-life.md)'s "not yet" lists otherwise unchecked |
 
 **Ideas 1 to 22:** all are built: 1 weather and time of day, 2 a world that remembers, 3 wildlife and villagers, 4 sound, 5 director camera and replays, 6 usable rivers (floods and bridges), 7 seasons, 8 wear, trophies and torn banners, 9 night battles, 10 busy bases, 11 physical formations, 12 commander on the field, 13 terrain tactics, 14 aftermath (prisoners are a later call), 15 faction lands, 16 smarter formations, 17 pathfinding, 18 better guides, 19 Brood veins, 20 option B, 21 less-flat textures and 22 clearing land.
 
@@ -57,7 +123,7 @@ Outside the eleven threads: the Hand over button to give your army to an ally (#
 4. Soldiers drawn where they stand, with the duel spacing kept (done by T4, 2026-10-30, at draw time rather than in the bake); the rest of the fight library (more kills per weapon, kanabo, sword and shield, the other factions' weapons).
 5. Smaller extras: ~~lightning as a game event~~ (done 2026-10-31, #369), ~~burning buildings lighting the ground, Highland snow~~ (done 2026-11-20, drawing only, [32](32-changing-land.md#later-stages)), and ambient polish (supply carts, forge sparks, more fauna).
 6. Tuning on Mario's Mac: lighting with F10, and sound by ear.
-7. Mario's later calls: option C (every soldier a body in the simulation), Living Land stage 5, prisoners after battles, faction depth stages 7 to 9.
+7. Mario's later calls, now built: option C (every soldier a body, #453 to #461, 2026-11-28 to 2026-11-30), Living Land stage 5 (#421, 2026-11-22), prisoners after battles (#444, #447, 2026-11-28). Faction depth stage 9 (heroes) started: H1 #419, abilities #439, Field Battles #449. No merged work in this update mentions faction depth stages 7 or 8.
 8. *Built 2026-10-30 to 2026-10-31, apart from computer players repairing bridges (see the table above).* Dynamic bridges, first wave at the restart: drawn curved paths, a choice of width, upgrades to braced and reinforced piers, and models generated from a timber kit; walls, fences and palisades drawn on the same curves; once the water engine (idea 25) is built, debris and floods strike, jam and break bridges ([in brief](#dynamic-bridges-in-brief)).
 9. *Built 2026-10-31 (#332, #354).* Holding until bloodied, first wave at the restart: regiments can't rout or waver until they are down to a breaking point below half strength (about 35 to 45%, lower for veterans, varied a little per regiment); shock works by killing men ([in brief](#holding-until-bloodied-in-brief)).
 10. *Built for bridges and walls; dams and flood damage wait on those features.* The world remembers the new features, first wave at the restart: every bridge, curved wall, dam, jam and flood scar the restart adds stays on the land for the rest of a Conquest match, so later battles are fought on ground the earlier ones shaped ([in brief](#the-world-remembers-the-new-features)).
