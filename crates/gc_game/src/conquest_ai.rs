@@ -629,8 +629,9 @@ pub(crate) mod tests {
             let b = world.bank(p as PlayerId).unwrap_or_default();
             l.last = (b.grub, b.marrow);
         }
-        // A fighter's worth, by unit id (0 for workers and caravans).
-        let worth: Vec<u32> = data
+        // A fighter's worth, by unit id (0 for workers and caravans, and
+        // for creeps, which a player only borrows with Foreclose).
+        let mut worth: Vec<u32> = data
             .conquest_units
             .iter()
             .map(|rec| {
@@ -642,6 +643,7 @@ pub(crate) mod tests {
                 }
             })
             .collect();
+        worth.resize(units.len(), 0);
         let per_model: Vec<u32> = units.iter().map(|u| u32::from(u.models.max(1))).collect();
         // What `models` soldiers of `unit` are worth, pro rata.
         let value = |unit: gc_sim::UnitId, models: u16| {
