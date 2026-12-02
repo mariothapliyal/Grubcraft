@@ -61,7 +61,7 @@ Veteran and up send their hero and a small army to clear the nearest camp it can
 
 ## Stage 2 · Playable hamlets (sim PRs 2 and 3)
 
-*As built (stage 2a, 2026-12-03):* stage 2 is two PRs. **2a** has the ledger, hamlets as places with garrisons and stores, the market, gifts, sacking, ruin and rebuilding, the parley panel, the Envoy's trading and gifts and the raiding party, Towns and a Bazaar on Medium and Large grown maps, and the bands (choice 1's per-hamlet hostility, which stage 1 did not need). **2b** has mercenaries, rumours and the Town and Bazaar item shops. Choices made in 2a, checked on Opus (build plan in the project files, `plans/m4-stage2-build.md`):
+*As built (stage 2a, 2026-12-02):* stage 2 is two PRs. **2a** has the ledger, hamlets as places with garrisons and stores, the market, gifts, sacking, ruin and rebuilding, the parley panel, the Envoy's trading and gifts and the raiding party, Towns and a Bazaar on Medium and Large grown maps, and the bands (choice 1's per-hamlet hostility, which stage 1 did not need). **2b** has mercenaries, rumours and the Town and Bazaar item shops. Choices made in 2a, checked on Opus (build plan in the project files, `plans/m4-stage2-build.md`):
 
 - **No hall building and no palisade.** A raid is a **sack**: with no unbroken garrison within its leash, a fighting regiment of a player the hamlet is Hostile to holds the green (within 6 tiles of its middle, none of that player's enemies within 10) for 20 seconds. A hall would have been the first building outside every faction, with new art, and its footprint would have blocked the hamlet's own green. Palisades are left for later; a Town's and the Bazaar's heavier garrison does their job.
 - **Three relations between regiments:** they *fight* (party hostility, then the band's foes for a garrison), they are *allied* (teammates; a garrison is no player's ally, so heals and morale never count it), or neither: a Neutral garrison and a player's army make way for each other like friends and never fight.
@@ -111,7 +111,7 @@ Pay 60 Grub at a hamlet that is Neutral or better to reveal a circle of 24 tiles
 
 ### The parley panel
 
-Select a hamlet's hall or garrison and the panel opens beside the command card ([08 · Parley](08-ui-ux.md#parley-planned-m4)): stance, liking and trust as bars with the top two reasons from the ledger ("You traded with us", "You burned Millbrook"), the current price, and at most four actions on the grid keys (Trade, Hire, Rumours, Gift). Each action shows its likely answer before you commit. No pop-up and no pause.
+Select a hamlet's hall or garrison and the panel opens beside the command card ([08 · Parley](08-ui-ux.md#parley-m4)): stance, liking and trust as bars with the top two reasons from the ledger ("You traded with us", "You burned Millbrook"), the current price, and at most four actions on the grid keys (Trade, Hire, Rumours, Gift). Each action shows its likely answer before you commit. No pop-up and no pause.
 
 ### Real use
 
@@ -123,7 +123,7 @@ Select a hamlet's hall or garrison and the panel opens beside the command card (
 
 ### Computer players
 
-The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trades at the nearest safe market when it lacks Marrow for what it wants to build and has Grub to spare; hires mercenaries when its army is behind and it has the Grub; keeps a useful hamlet Friendly; and raids a hamlet only if its personality's aggression or opportunism is high and no rival is near enough to punish it. Every choice is a command, and the panel shows the same answer it gets.
+The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trades at the nearest safe market when it lacks Marrow for what it wants to build and has Grub to spare; hires mercenaries when its army is behind and it has the Grub; gives a gift to a market it uses that has turned Wary (stage 2a; hiring is stage 2b); and raids a hamlet only if its personality's aggression or opportunism is high and no rival is near enough to punish it. Every choice is a command, and the panel shows the same answer it gets.
 
 ## Stage 3 · Companies and the frontier (sim PR 3)
 
