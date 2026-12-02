@@ -121,6 +121,8 @@ impl Field {
     pub fn clear(&mut self) {
         self.fx.take();
         self.fx.take_glows();
+        self.fx.take_flashes();
+        self.fx.take_heats();
     }
 
     /// A soldier at `pos` moved along `dir` at `speed` tiles a second for
@@ -165,11 +167,15 @@ impl Field {
     /// A hero's ability went off at `pos`: a burst of dust, a little less
     /// than a charge's.
     pub fn cast(&mut self, pos: Vec3) {
+        self.fx
+            .flash(pos + Vec3::Y * 0.8, [200, 170, 255], 4.5, 1.8, 0.4, 0.0);
         self.impact(pos, 1.6, 10.0, 6.0, 0.9);
     }
 
     /// Two regiments met at `pos` with a charge.
     pub fn charge_hit(&mut self, pos: Vec3) {
+        self.fx
+            .flash(pos + Vec3::Y * 0.7, [255, 220, 170], 5.0, 1.6, 0.3, 2.2);
         self.impact(pos, 2.2, 16.0, 8.0, 1.0);
     }
 
@@ -509,7 +515,30 @@ impl Field {
     /// for a camera `distance` from its focus as [`Effects::strike`]'s.
     pub fn strike_at(&mut self, ground: Vec3, distance: f32) {
         let (top, width) = bolt_size(distance);
+        self.fx.flash(
+            ground + Vec3::Y * 1.5,
+            [200, 220, 255],
+            14.0,
+            3.0,
+            0.25,
+            0.0,
+        );
         self.fx.bolt(ground, top, width);
+    }
+
+    /// Which looks the recipes make (the renderer's tier).
+    pub fn set_tier(&mut self, tier: gc_render::Tier) {
+        self.fx.set_tier(tier);
+    }
+
+    /// The bursts of light since this was last called (Ultra only).
+    pub fn take_flashes(&mut self) -> Vec<gc_render::Flash> {
+        self.fx.take_flashes()
+    }
+
+    /// The hot places since this was last called (High and Ultra).
+    pub fn take_heats(&mut self) -> Vec<gc_render::Heat> {
+        self.fx.take_heats()
     }
 
     /// The lamps and fires that shone since this was last called.

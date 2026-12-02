@@ -131,10 +131,12 @@
 //! the sound card; `--no-shadows`, `--no-glow` and `--no-aa` turn off the sun's
 //! shadows, the glow around bright light and the anti-aliasing, and
 //! `--no-kept-ground` works the ground out afresh every frame even while the
-//! camera holds still (to measure what keeping it saves); `--ultra-relief on|off` (and `--ultra-detail on|off`, Ultra's 512 px detail over buildings and units)
+//! camera holds still (to measure what keeping it saves); `--ultra-relief on|off`
 //! turns Ultra's relief from the textures' heights (parallax near the eye,
 //! cavity occlusion, rock relief) off to compare it in a screenshot (on by
-//! default, no effect below Ultra); `--filmic on|off` the same for High and Ultra's
+//! default, no effect below Ultra); `--ultra-detail on|off` the same for
+//! Ultra's 512 px detail over buildings and units; `--haze on|off` the same
+//! for High and Ultra's heat haze and shock rings; `--filmic on|off` the same for High and Ultra's
 //! hue-keeping film curve and grade table (the plain curve when off; the tuning
 //! panel, F10, has the same switch); `GC_MIST_HOUR=H` (a dev knob) lays the
 //! mist that hour of the day would (6 is the dawn's thickest); `GC_EYE_NUDGE=DX,DZ` (tiles, a dev knob)
@@ -197,6 +199,7 @@ mod fx_demo;
 #[cfg(test)]
 mod goldens;
 mod ground_look;
+mod haze;
 #[cfg(test)]
 mod headless;
 mod land;
@@ -925,6 +928,14 @@ fn parse_args() -> Options {
             }
             continue;
         }
+        if flag == "--haze" {
+            match args.next().as_deref() {
+                Some("on") => opts.render.haze = true,
+                Some("off") => opts.render.haze = false,
+                _ => usage(),
+            }
+            continue;
+        }
         if flag == "--ultra-detail" {
             match args.next().as_deref() {
                 Some("on") => opts.render.ultra_detail = true,
@@ -1131,7 +1142,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--ultra-detail on|off] [--filmic on|off] [--latency 1|2|3] \
+        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--ultra-detail on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
          [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still]"
     );
     std::process::exit(2);
@@ -1218,6 +1229,8 @@ struct Running {
     effects: effects::Field,
     /// The lamps and fires that light the ground at night.
     lights: lights::Lights,
+    /// The shimmer over fires and the rings from blasts (High and Ultra).
+    haze: haze::Haze,
     /// The living world: trees coming down as land is cleared.
     ambient: ambient::Ambient,
     /// Spent arrows stuck in the ground and the fallen.
@@ -2382,6 +2395,7 @@ impl App {
             puppets: Puppets::new(capacities.regiments as usize, MAX_CORPSES),
             effects: effects::Field::new(opts.fx),
             lights: lights::Lights::default(),
+            haze: haze::Haze::default(),
             ambient: ambient::Ambient::new(opts.fell_demo, opts.hamlet_demo),
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
@@ -6318,6 +6332,8 @@ impl Running {
             clarity: self.menu.settings().clarity,
             shed,
         });
+        // The recipes make High's fire and Ultra's flashes by the same tier.
+        self.effects.set_tier(tier);
 
         // The water rises in a flood (docs/32-changing-land.md) and drops
         // in a dry summer (docs/38-living-waterways.md).
@@ -6782,14 +6798,48 @@ impl Running {
         } else {
             glows.clear();
         }
+        // Bursts of light (Ultra) the viewer sees, with the same sight filter.
+        let (tier_now, shed_now) = resolution::drawn(self.preset(), self.governor.level());
+        let mut flashes = self.effects.take_flashes();
+        let mut heats = self.effects.take_heats();
+        let sees =
+            |p: glam::Vec3| reveal || fog.sees_tile((p.x.floor() as i32, p.z.floor() as i32));
+        if showing {
+            flashes.retain(|f| sees(f.pos));
+            heats.retain(|h| sees(h.pos));
+            self.haze.add(flashes.iter().copied());
+            // A burst of light is a flash in the eye: none under Clarity or
+            // reduced shake, and the big ones are rationed (`Lights::flash`).
+            let settings = self.menu.settings();
+            if lights::flashes_lit(
+                tier_now == gc_render::Tier::Ultra,
+                settings.clarity,
+                settings.reduced_shake,
+            ) {
+                self.lights.flash(flashes);
+            }
+        } else {
+            heats.clear();
+        }
         let lights = self.lights.frame(
             dt.as_secs_f32() * fx_speed,
             glows,
             view_focus,
             view_distance,
             ambient::touches::dusk_of(look.sun_dir().y),
+            lights::light_cap(tier_now == gc_render::Tier::Ultra, shed_now),
         );
         self.renderer.set_lights(&lights);
+        // The air over fires and blasts, bent in the composite (High and
+        // Ultra; the renderer draws none under Clarity).
+        let bent = self.haze.frame(
+            dt.as_secs_f32() * fx_speed,
+            &heats,
+            view_focus,
+            view_distance,
+            self.menu.settings().reduced_shake,
+        );
+        self.renderer.set_distortions(&bent);
         let frame = FrameParams {
             view_proj,
             camera_pos: eye,
@@ -7893,6 +7943,7 @@ impl Running {
         self.fresh_puppets();
         self.effects.clear();
         self.lights.clear();
+        self.haze.clear();
         self.renderer.clear_particles();
         self.arrows = field::Arrows::new(field::MAX_STUCK);
         self.siege.clear();

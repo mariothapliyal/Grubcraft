@@ -68,11 +68,14 @@ struct Globals {
     // (both world_ultra.wgsl's relief).
     ext: vec4<f32>,
 //#if high
-    // x: how many of Ultra's extras the governor has shed (0 to 5, in the
+    // x: how many of Ultra's extras the governor has shed (0 to 7, in the
     // order of quality.rs's SHED_ORDER), y: the ceiling on a world colour (HDR
     // scale; 0 for none), z: how thick the mist on the water is (0 to 1),
-    // w: spare.
+    // w: how many lights there are in all (`lights_extra`).
     fx: vec4<f32>,
+    // The lights past the first 24, for Ultra (the same pairs as `lights`);
+    // `fx.w` counts them all.
+    lights_extra: array<vec4<f32>, 32>,
 //#endif
 };
 
@@ -393,7 +396,7 @@ fn hemisphere_floor(n: vec3<f32>) -> vec3<f32> {
 // stands in the land's colour (a meadow's green, the waste's red) at the
 // ground's brightness: only the hue of the ambient light moves.
 fn ground_bounce(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    if g.quality.x < 1.5 || g.fx.x > 4.5 || textureDimensions(ground_tint).x <= 1u {
+    if g.quality.x < 1.5 || g.fx.x > 6.5 || textureDimensions(ground_tint).x <= 1u {
         return vec3<f32>(0.0);
     }
     let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
@@ -591,10 +594,24 @@ fn sun_ndl(n: vec3<f32>, world: vec3<f32>) -> f32 {
 // light's radius, and a small flicker. Not shadowed.
 fn local_lights(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
+//#if high
+    let count = u32(g.fx.w);
+    for (var i = 0u; i < count; i++) {
+        var at: vec4<f32>;
+        var tint: vec4<f32>;
+        if i < 24u {
+            at = g.lights[2u * i];
+            tint = g.lights[2u * i + 1u];
+        } else {
+            at = g.lights_extra[2u * (i - 24u)];
+            tint = g.lights_extra[2u * (i - 24u) + 1u];
+        }
+//#else
     let count = u32(g.light_meta.x);
     for (var i = 0u; i < count; i++) {
         let at = g.lights[2u * i];
         let tint = g.lights[2u * i + 1u];
+//#endif
         let d = at.xyz - world;
         let dist2 = dot(d, d);
         if dist2 >= at.w * at.w {
@@ -2364,10 +2381,24 @@ fn water_lights(wp: vec3<f32>, wn: vec3<f32>, r: vec3<f32>) -> WaterLights {
     var out: WaterLights;
     out.body = vec3<f32>(0.0);
     out.streak = vec3<f32>(0.0);
+//#if high
+    let count = u32(g.fx.w);
+    for (var i = 0u; i < count; i++) {
+        var at: vec4<f32>;
+        var tint: vec4<f32>;
+        if i < 24u {
+            at = g.lights[2u * i];
+            tint = g.lights[2u * i + 1u];
+        } else {
+            at = g.lights_extra[2u * (i - 24u)];
+            tint = g.lights_extra[2u * (i - 24u) + 1u];
+        }
+//#else
     let count = u32(g.light_meta.x);
     for (var i = 0u; i < count; i++) {
         let at = g.lights[2u * i];
         let tint = g.lights[2u * i + 1u];
+//#endif
         let d = at.xyz - wp;
         let dist2 = dot(d, d);
         if dist2 >= at.w * at.w {
@@ -2752,7 +2783,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
             }
             if wetness > 0.0 {
 //#if high
-                if tier > 1.5 && g.fx.x < 2.5 && g.misc.w > 0.4 && wetness > 0.7 {
+                if tier > 1.5 && g.fx.x < 4.5 && g.misc.w > 0.4 && wetness > 0.7 {
 //#else
                 if tier > 1.5 && g.misc.w > 0.4 && wetness > 0.7 {
 //#endif
@@ -2774,7 +2805,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
             }
 //#if high
-            if tier > 1.5 && g.fx.x < 3.5 {
+            if tier > 1.5 && g.fx.x < 5.5 {
 //#else
             if tier > 1.5 {
 //#endif

@@ -80,19 +80,27 @@ impl Air {
 
 /// The Ultra extras the governor sheds, one more with each step of
 /// [`Quality::shed`], the heaviest first: the bark kits' reach, the ground's
-/// relief, the rain's rings on pools, the dapple under the trees, and the
+/// relief, the smoke's flow and self-shadow (a second and a third tap on the
+/// most overdrawn thing in the game), the extra sixteen of Ultra's forty
+/// lights, the rain's rings on pools, the dapple under the trees, and the
 /// sky's extras (lens ghosts, the ground's bounce light, the deepest rain).
 /// Past the last the game lowers the tier itself.
 pub const SHED_ORDER: [&str; SHED_STEPS as usize] = [
     "bark reach",
     "ground relief",
+    "smoke flow",
+    "extra lights",
     "rain rings",
     "canopy dapple",
     "sky extras",
 ];
 
 /// How many extras there are to shed.
-pub const SHED_STEPS: u8 = 5;
+pub const SHED_STEPS: u8 = 7;
+
+/// The step at which the extra lights go (counting from one, as
+/// [`SHED_ORDER`] does): the frame's list is back to [`crate::BASE_LIGHTS`].
+pub const SHED_LIGHTS_AT: u8 = 4;
 
 impl Quality {
     /// The four lanes of `Globals.quality`: x the tier, y 1 under Clarity,
