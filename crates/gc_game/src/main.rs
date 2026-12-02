@@ -7910,6 +7910,7 @@ impl Running {
                 &conquest::factions(start),
                 start.settings.tempo,
                 conquest::victories(start.settings.victory),
+                self.seed,
             )),
             _ => None,
         };

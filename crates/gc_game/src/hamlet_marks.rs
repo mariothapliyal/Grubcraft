@@ -97,6 +97,8 @@ pub fn deed_sentence(deed: Deed) -> &'static str {
         Deed::Attacked => "You attacked our guard",
         Deed::KinAttacked => "Word came you attacked a kin hamlet",
         Deed::Raided => "You burned us",
+        Deed::Rescued => "You saved one of our caravans",
+        Deed::Robbed => "You robbed one of our caravans",
     }
 }
 

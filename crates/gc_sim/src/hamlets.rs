@@ -382,7 +382,7 @@ impl Hamlets {
 
 /// The nearest live, unbroken regiment within `tiles` of `at` that `keep`
 /// takes (the lowest slot among equals).
-fn nearest_fighting(
+pub(crate) fn nearest_fighting(
     regs: &Regiments,
     at: FxVec2,
     tiles: i32,

@@ -9,8 +9,9 @@ use gc_data::GameData;
 use gc_fixed::{Fx, FxVec2};
 use gc_map::{Kind, Map};
 use gc_sim::UnitId;
-use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS};
+use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
 use gc_sim::hamlets::{HamletKind, HamletSetup};
+use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
 
 use crate::conquest::tile_centre;
 
@@ -33,7 +34,7 @@ pub const HIRES: [&str; gc_sim::hamlets::HIRE_KINDS] = [
 ];
 
 /// The faction model each creep wears until it has one of its own.
-pub const BORROWED: [(&str, &str); 11] = [
+pub const BORROWED: [(&str, &str); 12] = [
     (GUTWORMS, "Burrowers"),
     (BILE_TOADS, "Spitters"),
     (MARROW_GOLEMS, "Shellbacks"),
@@ -45,7 +46,11 @@ pub const BORROWED: [(&str, &str); 11] = [
     (HIRES[1], "Crossbow Auditors"),
     (HIRES[2], "The Magnate"),
     (HIRES[3], "Shellbacks"),
+    (CARAVAN, "Caravan"),
 ];
+
+/// A lost caravan at a frontier site (also in `data/creeps.ron`).
+pub const CARAVAN: &str = "Grubfolk Caravan";
 
 /// The model name a unit called `name` is drawn with: its own, or for a
 /// creep without one the faction model it borrows.
@@ -165,26 +170,100 @@ pub fn hamlets_of(data: &GameData, map: &Map) -> Vec<HamletSetup> {
         .collect()
 }
 
+/// The frontier sites on `map` (docs/47 stage 3): what the match `seed`
+/// puts in each of its frontier slots, in map order, a kind of each in
+/// turn (shuffled) so a map of four slots has one of every kind. A lost
+/// caravan's attackers and a relic barrow's guard are camps added to
+/// `camps` (none past [`MAX_CAMPS`]).
+pub fn sites_of(
+    data: &GameData,
+    map: &Map,
+    seed: u64,
+    camps: &mut Vec<CampSetup>,
+) -> Vec<SiteSetup> {
+    let mut kinds = SiteKind::ALL;
+    let mut rng = gc_fixed::Pcg32::new(seed, 0x5173);
+    for k in (1..kinds.len()).rev() {
+        kinds.swap(k, rng.below(k as u32 + 1) as usize);
+    }
+    let caravan = creep_id(data, CARAVAN);
+    let slots = map.objects_of(Kind::FrontierSlot).take(MAX_SITES);
+    let mut sites = Vec::new();
+    for (n, o) in slots.enumerate() {
+        let at = tile_centre(o.at);
+        let kind = kinds[n % kinds.len()];
+        let guard = match kind {
+            SiteKind::Caravan => Some(CARAVAN_CAMP),
+            SiteKind::Barrow => Some(BARROW_CAMP),
+            _ => None,
+        };
+        let guarded = guard.is_some();
+        let camp = guard.filter(|_| camps.len() < MAX_CAMPS).map(|k| {
+            // The caravan's attackers stand off its side; the barrow's
+            // guard on it.
+            let post = if kind == SiteKind::Caravan {
+                at + FxVec2::from_ints(CARAVAN_GAP, 0)
+            } else {
+                at
+            };
+            camps.push(camp_setup(data, post, k));
+            (camps.len() - 1) as u16
+        });
+        if guarded && camp.is_none() {
+            continue;
+        }
+        sites.push(SiteSetup {
+            at,
+            kind,
+            camp,
+            caravan: caravan.filter(|_| kind == SiteKind::Caravan),
+        });
+    }
+    sites
+}
+
+/// How far a lost caravan's attackers stand from it, in tiles.
+const CARAVAN_GAP: i32 = 5;
+/// A lost caravan's attackers: they pay nothing themselves (the caravan
+/// pays its rescuer).
+const CARAVAN_CAMP: Kind_ = Kind_ {
+    creeps: &[GUTWORMS, GUTWORMS],
+    grub: 0,
+    marrow: 0,
+    prize: 0,
+    boss: false,
+};
+/// A relic barrow's guard: a lair's strength, its prize always tier 3.
+const BARROW_CAMP: Kind_ = Kind_ {
+    grub: 100,
+    marrow: 60,
+    prize: 3,
+    ..LAIR_CAMP
+};
+
+/// A camp of kind `k` at `at`.
+fn camp_setup(data: &GameData, at: FxVec2, k: Kind_) -> CampSetup {
+    let mut creeps = [None; MAX_CAMP_REGIMENTS];
+    for (slot, name) in creeps.iter_mut().zip(k.creeps) {
+        *slot = creep_id(data, name);
+    }
+    CampSetup {
+        at,
+        creeps,
+        grub: k.grub,
+        marrow: k.marrow,
+        prize: k.prize,
+        boss: k.boss,
+    }
+}
+
 /// The creep camps on `map`, in its order: a camp at each creep camp site
 /// (not the company camp), the Old Mouth's lair, and a small camp beside
 /// each contested Marrow vein (one no start owns), on its side away from
 /// the nearest start. Of camps too near each other the site's, Old Mouth's
 /// or boss's is kept over a vein's, so the camps are not all in map order.
 pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
-    let setup = |at: FxVec2, k: Kind_| {
-        let mut creeps = [None; MAX_CAMP_REGIMENTS];
-        for (slot, name) in creeps.iter_mut().zip(k.creeps) {
-            *slot = creep_id(data, name);
-        }
-        CampSetup {
-            at,
-            creeps,
-            grub: k.grub,
-            marrow: k.marrow,
-            prize: k.prize,
-            boss: k.boss,
-        }
-    };
+    let setup = |at: FxVec2, k: Kind_| camp_setup(data, at, k);
     let starts: Vec<(i32, i32)> = map.objects_of(Kind::Start).map(|o| o.at).collect();
     // A large map with no Old Mouth of its own wakes it in the lair
     // nearest its middle.

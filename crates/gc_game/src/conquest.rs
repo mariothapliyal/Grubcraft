@@ -335,6 +335,7 @@ pub fn plan(
     factions: &[Faction],
     tempo: Tempo,
     victories: Victories,
+    seed: u64,
 ) -> ConquestRecord {
     let mut start = [(0, 0); MAX_PARTIES];
     let mut meters = [Meter::NotBuilt; MAX_PARTIES];
@@ -342,6 +343,8 @@ pub fn plan(
         *s = start_stores(f);
         *m = faction_meter(data, f);
     }
+    let mut camps = crate::creeps::camps_of(data, map);
+    let sites = crate::creeps::sites_of(data, map, seed, &mut camps);
     ConquestRecord {
         buildings: table.stats.clone(),
         units: units_of(data),
@@ -358,9 +361,10 @@ pub fn plan(
             .map(|o| tile_centre(o.at)),
         powers: data.powers.iter().map(power_of).collect(),
         meters,
-        camps: crate::creeps::camps_of(data, map),
+        camps,
         hamlets: crate::creeps::hamlets_of(data, map),
         hires: crate::creeps::hires_of(data),
+        sites,
     }
 }
 
@@ -908,7 +912,7 @@ mod tests {
             sky: gc_sim::Sky::STILL,
             generals: true,
         });
-        let plan = plan(&table, &data, map, factions, tempo, victories);
+        let plan = plan(&table, &data, map, factions, tempo, victories, 1);
         assert!(world.conquest(&plan.setup()));
         (world, plan, table)
     }
@@ -1287,7 +1291,7 @@ mod tests {
             let map = make_map(choice, MEDIUM, 3);
             let both = Victories::BOTH;
             let data = data();
-            let plan = plan(&Table::new(&data), &data, &map, &[], Tempo::Epic, both);
+            let plan = plan(&Table::new(&data), &data, &map, &[], Tempo::Epic, both, 1);
             let at = plan.heart.expect("a Heart");
             let middle = map.tiles as i32 / 2;
             assert!((at.x.floor_int() - middle).abs() <= 2, "{at:?}");

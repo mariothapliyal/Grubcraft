@@ -73,6 +73,7 @@ pub mod reinforce;
 pub mod relations;
 pub mod rivers;
 pub mod scenario;
+pub mod sites;
 pub mod sky;
 pub mod stances;
 mod state;
@@ -162,7 +163,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 114;
+pub const SIM_VERSION: u32 = 115;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1028,6 +1029,10 @@ pub enum Command {
         hamlet: u8,
         slot: u8,
     },
+    /// Conquest: the issuer robs the lost caravan at frontier site `site`,
+    /// with one of their regiments within [`hamlets::TRADE_TILES`] of it
+    /// (see [`sites`]).
+    Rob { site: u8 },
     /// Conquest: one of the issuer's towers shoots enemy regiment `target`
     /// first whenever it is in range, until it falls; `None` lets the tower
     /// choose again (see [`towers`]). The target must be one the issuer's
@@ -1256,6 +1261,7 @@ impl Command {
             | Command::Dismiss { .. }
             | Command::Rumour { .. }
             | Command::BuyItem { .. }
+            | Command::Rob { .. }
             | Command::FocusTower { .. }
             | Command::SetGate { .. }
             | Command::BuildWall { .. }
@@ -1357,6 +1363,8 @@ pub struct World {
     camp_moves: Vec<camps::Move>,
     /// The hamlets and the ledger (see [`hamlets`]; Conquest only).
     hamlets: hamlets::Hamlets,
+    /// The frontier sites (see [`sites`]; Conquest only).
+    sites: sites::Sites,
     /// Scratch for the hamlets' looks.
     hamlet_moves: Vec<hamlets::Move>,
     pub regiments: Regiments,
@@ -1415,6 +1423,7 @@ impl World {
             steering: steering::Steering::new(),
             camps: camps::Camps::default(),
             hamlets: hamlets::Hamlets::default(),
+            sites: sites::Sites::default(),
             hamlet_moves: Vec::new(),
             camp_moves: Vec::new(),
             regiments: Regiments::with_capacity(setup.capacities.regiments),
@@ -1517,6 +1526,7 @@ impl World {
             }
         }
         self.lay_out_hamlets(setup.hamlets, setup.hires);
+        self.lay_out_sites(setup.sites);
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
         // A match played for a victory is won only that way; the sandbox's
@@ -2524,6 +2534,7 @@ impl World {
             self.abilities_late();
             self.tend_camps();
             self.tend_hamlets();
+            self.tend_sites();
             self.raise_trained();
         } else if !self.heroes.is_empty() {
             // A Field Battle's heroes level as they fight, and cast.
@@ -2586,14 +2597,9 @@ impl World {
                 self.tick,
             );
         }
-        if !self.hamlets.is_empty() {
-            let rumours = self
-                .hamlets
-                .services
-                .rumours
-                .iter()
-                .map(|r| (r.owner, r.at));
-            self.vision.hear(rumours);
+        if !self.hamlets.is_empty() || !self.sites.is_empty() {
+            let rumours = (self.hamlets.services.rumours.iter()).map(|r| (r.owner, r.at));
+            self.vision.hear(rumours.chain(self.sites.watches()));
         }
         self.vision.update(
             &mut self.regiments,
@@ -3244,6 +3250,7 @@ impl World {
             Command::Dismiss { regiment } => self.dismiss(pc.player, regiment),
             Command::Rumour { hamlet, at } => self.rumour(pc.player, hamlet, at),
             Command::BuyItem { hero, hamlet, slot } => self.buy_item(pc.player, hero, hamlet, slot),
+            Command::Rob { site } => self.rob(pc.player, site),
             Command::FocusTower { structure, target } => {
                 self.focus_tower(pc.player, structure, target)
             }
@@ -4652,6 +4659,7 @@ impl World {
                 self.prisoners.hash_into(h);
                 self.camps.hash_into(h);
                 self.hamlets.hash_into(h);
+                self.sites.hash_into(h);
             }
             "combat" => self.combat.hash_into(h),
             "pathfinding" => self.nav.hash_into(h),

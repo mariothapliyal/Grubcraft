@@ -72,6 +72,10 @@ use crate::structures::Structures;
 use crate::terrain::{Cover, Terrain};
 use crate::{PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats};
 
+/// The most watch posts that aren't buildings: a rumour a player and the
+/// map's Titan scars.
+const WATCHES: usize = crate::MAX_PARTIES + crate::sites::MAX_SITES;
+
 /// Parties whose sight is tracked.
 pub const PARTIES: usize = crate::MAX_PARTIES;
 // Ally masks are a byte per party: widen them before raising the limit.
@@ -315,10 +319,10 @@ impl Vision {
         self.in_sight = vec![0; capacity];
         self.sight_linger = vec![0; capacity * PARTIES];
         self.unlooked = vec![false; capacity];
-        let posts = buildings + crate::MAX_PARTIES;
+        let posts = buildings + WATCHES;
         self.posts = Vec::with_capacity(posts);
         self.by_cell = Vec::with_capacity(posts);
-        self.rumours = Vec::with_capacity(crate::MAX_PARTIES);
+        self.rumours = Vec::with_capacity(WATCHES);
         self.cells = (map_tiles as usize).div_ceil(POST_CELL as usize).max(1);
         self.cell_start = vec![0; self.cells * self.cells + 1];
     }
@@ -327,13 +331,13 @@ impl Vision {
         self.fog
     }
 
-    /// The live rumours, for the next update's watch: each lets its owner's
-    /// side see [`crate::hamlets::RUMOUR_TILES`] round its point, dark or
-    /// not. Only in fog of war.
+    /// The live rumours and claimed Titan scars, for the next update's
+    /// watch: each lets its owner's side see [`crate::hamlets::RUMOUR_TILES`]
+    /// round its point, dark or not. Only in fog of war.
     pub(crate) fn hear(&mut self, rumours: impl Iterator<Item = (PlayerId, FxVec2)>) {
         if self.fog {
             self.rumours.clear();
-            self.rumours.extend(rumours.take(crate::MAX_PARTIES));
+            self.rumours.extend(rumours.take(WATCHES));
         }
     }
 

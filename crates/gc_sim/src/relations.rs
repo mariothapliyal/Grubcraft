@@ -55,10 +55,15 @@ pub enum Deed {
     KinAttacked,
     /// Sacked it.
     Raided,
+    /// Rescued a Grubfolk caravan beset by creeps (word reaches every
+    /// hamlet, see [`crate::sites`]).
+    Rescued,
+    /// Robbed a Grubfolk caravan.
+    Robbed,
 }
 
 impl Deed {
-    pub const ALL: [Deed; 7] = [
+    pub const ALL: [Deed; 9] = [
         Deed::Traded,
         Deed::Gift,
         Deed::Creeps,
@@ -66,6 +71,8 @@ impl Deed {
         Deed::Attacked,
         Deed::KinAttacked,
         Deed::Raided,
+        Deed::Rescued,
+        Deed::Robbed,
     ];
 }
 
@@ -100,6 +107,8 @@ pub const fn rule(deed: Deed) -> Rule {
         Deed::Attacked => r(-50, -10, 100, 30, 600),
         Deed::KinAttacked => r(-25, 0, 25, 0, 240),
         Deed::Raided => r(-80, -40, 100, 60, 1800),
+        Deed::Rescued => r(15, 5, 30, 15, 600),
+        Deed::Robbed => r(-20, -10, 40, 30, 900),
     }
 }
 

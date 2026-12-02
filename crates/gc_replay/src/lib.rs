@@ -36,6 +36,7 @@ use gc_fixed::FxVec2;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
+use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
 use gc_sim::{
     BuildingStats, Capacities, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES, MatchSetup, Meter,
     NodeSetup, PlayerCommand, PowerStats, Sky, Spell, TICKS_PER_SECOND, TickStats, UnitStats,
@@ -132,7 +133,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 66;
+pub const FORMAT: u16 = 67;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -249,6 +250,8 @@ pub struct ConquestRecord {
     pub hamlets: Vec<HamletSetup>,
     /// The unit each kind of mercenary is (format 66 on; read as none).
     pub hires: [Option<gc_sim::UnitId>; HIRE_KINDS],
+    /// The frontier sites (format 67 on).
+    pub sites: Vec<SiteSetup>,
 }
 
 impl ConquestRecord {
@@ -271,6 +274,7 @@ impl ConquestRecord {
             camps: setup.camps.iter().take(MAX_CAMPS).copied().collect(),
             hamlets: setup.hamlets.iter().take(MAX_HAMLETS).copied().collect(),
             hires: setup.hires,
+            sites: setup.sites.iter().take(MAX_SITES).copied().collect(),
         }
     }
 
@@ -291,6 +295,7 @@ impl ConquestRecord {
             camps: &self.camps,
             hamlets: &self.hamlets,
             hires: self.hires,
+            sites: &self.sites,
         }
     }
 
@@ -353,6 +358,15 @@ impl ConquestRecord {
         for unit in self.hires {
             w.bool(unit.is_some());
             w.var(u64::from(unit.unwrap_or(0)));
+        }
+        w.var(self.sites.len() as u64);
+        for s in &self.sites {
+            w.vec(s.at);
+            w.u8(s.kind as u8);
+            w.bool(s.camp.is_some());
+            w.var(u64::from(s.camp.unwrap_or(0)));
+            w.bool(s.caravan.is_some());
+            w.var(u64::from(s.caravan.unwrap_or(0)));
         }
     }
 
@@ -462,6 +476,24 @@ impl ConquestRecord {
                 *unit = some.then_some(id);
             }
         }
+        let mut sites = Vec::new();
+        if format >= 67 {
+            let n: usize = r.var_as().filter(|&n| n <= MAX_SITES)?;
+            for _ in 0..n {
+                let at = r.vec()?;
+                let kind = *SiteKind::ALL.get(usize::from(r.u8()?))?;
+                let has_camp = r.bool()?;
+                let camp: u16 = r.var_as()?;
+                let caravan = r.bool()?;
+                let unit = r.var_as()?;
+                sites.push(SiteSetup {
+                    at,
+                    kind,
+                    camp: has_camp.then_some(camp),
+                    caravan: caravan.then_some(unit),
+                });
+            }
+        }
         Some(ConquestRecord {
             buildings,
             units,
@@ -478,6 +510,7 @@ impl ConquestRecord {
             camps,
             hamlets,
             hires,
+            sites,
         })
     }
 }
@@ -1927,6 +1960,20 @@ mod tests {
             kind: gc_sim::hamlets::HamletKind::Town,
             garrison: Some(1),
         }];
+        let sites = [
+            SiteSetup {
+                at: FxVec2::from_ints(20, 50),
+                kind: SiteKind::Caravan,
+                camp: Some(0),
+                caravan: Some(1),
+            },
+            SiteSetup {
+                at: FxVec2::from_ints(50, 20),
+                kind: SiteKind::Scar,
+                camp: None,
+                caravan: None,
+            },
+        ];
         let mut meters = [Meter::NotBuilt; MAX_PARTIES];
         meters[0] = Meter::Resonance;
         meters[1] = Meter::Honor;
@@ -1946,6 +1993,7 @@ mod tests {
             camps: &camps,
             hamlets: &hamlets,
             hires: [Some(1), None, Some(0), None],
+            sites: &sites,
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));

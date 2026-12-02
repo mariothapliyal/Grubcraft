@@ -765,6 +765,10 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(hamlet);
             w.u8(slot);
         }
+        Command::Rob { site } => {
+            w.u8(67);
+            w.u8(site);
+        }
         Command::Gift { hamlet, lots } => {
             w.u8(62);
             w.u8(hamlet);
@@ -1091,6 +1095,7 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
             hamlet: r.u8()?,
             slot: r.u8()?,
         },
+        67 => Command::Rob { site: r.u8()? },
         22 => Command::UsePower {
             power: r.u8()?,
             target: match r.u8()? {
@@ -1299,6 +1304,7 @@ mod tests {
                 hamlet: 9,
                 slot: 0,
             },
+            Command::Rob { site: 7 },
             Command::SpawnStructure {
                 building: 40,
                 tile: (-1, 4000),
@@ -1721,6 +1727,7 @@ mod tests {
             Command::Dismiss { .. } => "Dismiss",
             Command::Rumour { .. } => "Rumour",
             Command::BuyItem { .. } => "BuyItem",
+            Command::Rob { .. } => "Rob",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
             Command::BuildWall { .. } => "BuildWall",
@@ -1736,7 +1743,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 62] = [
+    const KINDS: [&str; 63] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1787,6 +1794,7 @@ mod tests {
         "Dismiss",
         "Rumour",
         "BuyItem",
+        "Rob",
         "FocusTower",
         "SetGate",
         "BuildWall",

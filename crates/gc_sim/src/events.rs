@@ -263,6 +263,22 @@ pub enum Event {
         owner: PlayerId,
         regiment: RegimentHandle,
     },
+    /// `player` found frontier site `site` (in [`crate::World::sites`]).
+    FirstSight {
+        player: PlayerId,
+        site: u16,
+        at: FxVec2,
+    },
+    /// `player` took a ruined waystation's cache (see [`crate::sites`]).
+    CacheTaken { player: PlayerId, at: FxVec2 },
+    /// `player` claimed a Titan scar: their side sees round it.
+    ScarClaimed { player: PlayerId, at: FxVec2 },
+    /// `player` rescued a lost caravan.
+    CaravanRescued { player: PlayerId, at: FxVec2 },
+    /// `player` robbed a lost caravan.
+    CaravanRobbed { player: PlayerId, at: FxVec2 },
+    /// A lost caravan nobody saved went on its way.
+    CaravanGone { at: FxVec2 },
 }
 
 /// The bit player `p` has in an owners mask (`DebrisStruck`,
