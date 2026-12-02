@@ -1398,6 +1398,9 @@ struct Running {
     reveal_all: bool,
     /// The fog of war on the ground, when the match has it.
     fog: fog::FogView,
+    /// The creep camps as the viewer last saw them (never the live state
+    /// under fog).
+    camp_memory: camp_marks::CampMemory,
     /// The rivers' names, and what the viewer has been told of them.
     river_watch: river_watch::RiverWatch,
     /// The rivers' water drawn as high as it stands.
@@ -1443,7 +1446,6 @@ struct Running {
     fell_at: Option<u64>,
     /// The news line's word on the weather and nearby fires.
     sky_news: sky_news::SkyNews,
-    /// The items each hero carried a tick ago, to see one taken.
     /// The First Harvest tutorial and the contextual hints.
     coach: coach::Coach,
     /// The tick the news last told of debris striking our troops.
@@ -2492,6 +2494,7 @@ impl App {
             blurb_book: guide_data::blurb_book(),
             reveal_all: false,
             fog: Default::default(),
+            camp_memory: Default::default(),
             river_watch: Default::default(),
             river_picture: Default::default(),
             land: Default::default(),
@@ -6228,6 +6231,7 @@ impl Running {
             self.heightmap.tiles,
             !self.reveal_all,
         );
+        self.refresh_camp_memory();
         self.river_picture.update(
             self.last_frame,
             &mut self.renderer,
@@ -7869,6 +7873,7 @@ impl Running {
         // Seeing through the woods stays in the sandbox.
         self.reveal_all &= kind.is_sandbox();
         self.fog.reset();
+        self.camp_memory.reset();
         self.river_watch.reset();
         self.river_picture.reset();
         self.cinema.reset();
@@ -8403,10 +8408,20 @@ impl Running {
         }
     }
 
+    /// Update what the viewer remembers of the camps: a camp whose post is in
+    /// sight shows its live state, the rest what was last seen.
+    fn refresh_camp_memory(&mut self) {
+        let (fog, reveal) = (&self.fog, self.reveal_all);
+        self.camp_memory.update(self.world.camps(), |c| {
+            let at = from_fx_vec(c.at);
+            reveal || fog.sees_tile((at.x as i32, at.y as i32))
+        });
+    }
+
     /// A ring at each camp's post that is not cleared, in its mood's colour,
     /// and a glowing marker where each item lies (those in sight).
     fn push_camp_marks(&mut self) {
-        for c in self.world.camps() {
+        for c in self.camp_memory.views() {
             if let Some(mood) = camp_marks::mood_of(c.mood) {
                 camp_marks::push_camp_ring(&mut self.instances, from_fx_vec(c.at), mood, c.boss);
             }

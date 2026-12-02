@@ -27,7 +27,7 @@ use crate::StateHasher;
 pub const SLOTS: usize = 3;
 /// A standing hero this close to an item on the ground (centre to centre,
 /// tiles) picks it up.
-pub const PICKUP_TILES: i32 = 5;
+pub const PICKUP_TILES: i32 = 10;
 /// The most items lying on the ground at once (one for each camp).
 pub const MAX_GROUND: usize = crate::camps::MAX_CAMPS;
 
@@ -146,7 +146,7 @@ impl Ground {
         self.list.is_empty()
     }
 
-    /// Lay `item` at `at`: false with [`MAX_GROUND`] lying already.
+    /// Lay `item` at `at` (there is room for every camp's one prize).
     pub(crate) fn drop_at(&mut self, item: ItemId, at: FxVec2) {
         if self.list.len() < MAX_GROUND {
             self.list.push(Dropped { item, at });

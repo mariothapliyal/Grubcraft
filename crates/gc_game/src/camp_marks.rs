@@ -123,6 +123,56 @@ pub fn camp_at(camps: &[CampView], p: Vec2) -> Option<usize> {
     )
 }
 
+/// The camps as the viewer last saw them. The world's live camps give away
+/// an army under fog (a camp going red, or losing creeps), so the minimap,
+/// the rings and the tooltip read this instead: a camp in sight copies the
+/// live view, one out of sight keeps what was last seen, and one never seen
+/// shows as it was laid out.
+#[derive(Default)]
+pub struct CampMemory {
+    views: Vec<CampView>,
+}
+
+impl CampMemory {
+    /// Forget everything (a new match).
+    pub fn reset(&mut self) {
+        self.views.clear();
+    }
+
+    /// Take in the live camps, `seen` saying whether a camp's post is in
+    /// sight.
+    pub fn update(
+        &mut self,
+        live: impl Iterator<Item = CampView>,
+        seen: impl Fn(&CampView) -> bool,
+    ) {
+        for (k, c) in live.enumerate() {
+            let now = if seen(&c) {
+                c
+            } else if let Some(&last) = self.views.get(k) {
+                last
+            } else {
+                CampView {
+                    mood: Mood::Asleep,
+                    regiments: c.creeps.iter().flatten().count() as u8,
+                    master: None,
+                    cleared_by: None,
+                    ..c
+                }
+            };
+            match self.views.get_mut(k) {
+                Some(v) => *v = now,
+                None => self.views.push(now),
+            }
+        }
+    }
+
+    /// The camps as last seen, in the world's order.
+    pub fn views(&self) -> &[CampView] {
+        &self.views
+    }
+}
+
 /// A dashed ring on the ground, `dashes` dashes of `size` (length, height,
 /// width) round `centre` at `radius`, each lying along the ring.
 pub fn push_dashed_ring(
@@ -304,5 +354,36 @@ mod tests {
         assert_eq!(camp_at(&camps, Vec2::new(10.0, 10.0)), None, "cleared");
         assert_eq!(camp_at(&camps, Vec2::new(30.8, 10.0)), Some(2));
         assert_eq!(camp_at(&camps, Vec2::new(40.0, 10.0)), None);
+    }
+
+    #[test]
+    fn a_camp_out_of_sight_keeps_what_was_last_seen() {
+        let at = |x: i32| FxVec2::new(Fx::from_int(x), Fx::from_int(10));
+        let live = |mood, regiments, master| CampView {
+            at: at(5),
+            creeps: [Some(1), Some(1), None, None],
+            mood,
+            regiments,
+            master,
+            ..camp()
+        };
+        let mut memory = CampMemory::default();
+        // Never seen: as laid out, whatever the live camp is doing.
+        memory.update([live(Mood::Awake, 1, Some(2))].into_iter(), |_| false);
+        let v = memory.views()[0];
+        assert_eq!(
+            (v.mood, v.regiments, v.master, v.cleared_by),
+            (Mood::Asleep, 2, None, None)
+        );
+        // In sight: the live view.
+        memory.update([live(Mood::Awake, 1, Some(2))].into_iter(), |_| true);
+        let v = memory.views()[0];
+        assert_eq!((v.mood, v.regiments, v.master), (Mood::Awake, 1, Some(2)));
+        // Out of sight again: the last seen, not the live change.
+        memory.update([live(Mood::Cleared, 0, None)].into_iter(), |_| false);
+        let v = memory.views()[0];
+        assert_eq!((v.mood, v.regiments, v.master), (Mood::Awake, 1, Some(2)));
+        memory.reset();
+        assert!(memory.views().is_empty());
     }
 }

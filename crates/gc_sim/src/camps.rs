@@ -22,7 +22,7 @@
 //! - **Foreclose.** The Concord's power hands a camp that isn't awake to
 //!   the caster for the power's duration: its creeps are the caster's
 //!   regiments, to command as their own. Then they are the camp's again,
-//!   whole, and walk home; the camp is still there to clear. Should they
+//!   their wounds healed (the fallen stay fallen), and walk home; the camp is still there to clear. Should they
 //!   all fall in its service, the camp is gone and pays nobody.
 //! - **No building near a camp.** Nothing is laid within [`GUARD_TILES`]
 //!   of a camp that isn't cleared, and towers never shoot creeps (they
@@ -221,7 +221,7 @@ impl Camp {
             .any(|i| regs.owner[i] != TITAN_SPAWN && regs.models[i] > 0)
     }
 
-    /// Its creeps serving `master` are its own again, whole, and walk
+    /// Its creeps serving `master` are its own again, healed, and walk
     /// home.
     fn come_home(
         &self,
@@ -276,7 +276,7 @@ pub(crate) enum Move {
 impl Camps {
     /// Set out the camps `setups` on the field: each creep at its home
     /// spot (where `spawn` finds room near it, which becomes its home),
-    /// facing south. Those with no room are left out.
+    /// facing south. Creeps with no room are left out, and a camp with none.
     pub(crate) fn lay_out(
         setups: &[CampSetup],
         mut spawn: impl FnMut(UnitId, FxVec2, Angle) -> Option<(RegimentHandle, FxVec2)>,
@@ -294,7 +294,10 @@ impl Camps {
                     camp.homes[k] = home;
                 }
             }
-            list.push(camp);
+            // A camp none of whose creeps found room is no camp at all.
+            if camp.members.iter().any(Option::is_some) {
+                list.push(camp);
+            }
         }
         Camps {
             list,
@@ -555,7 +558,8 @@ impl crate::World {
         let c = &self.camps.list[usize::from(camp)];
         let (s, by) = (c.setup, c.cleared_by);
         self.events.camp_cleared(camp, by, s.at);
-        if let Some(item) = crate::items::drop_of(s.prize, camp, self.tick) {
+        // A camp spent serving a master is gone, prize and all.
+        if let Some(item) = by.and_then(|_| crate::items::drop_of(s.prize, camp, self.tick)) {
             // At its first creep's home: open ground, where the post itself
             // may not be.
             let spot = (c.members.iter().zip(c.homes))

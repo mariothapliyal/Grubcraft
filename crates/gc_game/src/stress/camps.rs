@@ -243,7 +243,7 @@ fn pulled(real: &Real, report: &mut Report) {
 
 fn cleared(real: &Real, report: &mut Report) {
     let mut world = world(real);
-    let Some((k, c)) = camp(&world, |c| c.regiments == 1) else {
+    let Some((k, c)) = camp(&world, |c| c.regiments == 2) else {
         report.check("the map has a small camp", false);
         return;
     };

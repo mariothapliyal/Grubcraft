@@ -714,8 +714,8 @@ impl Running {
                 lines,
             ));
         }
-        let camps: Vec<_> = self.world.camps().collect();
-        let i = crate::camp_marks::camp_at(&camps, p)?;
+        let camps = self.camp_memory.views();
+        let i = crate::camp_marks::camp_at(camps, p)?;
         let c = camps[i];
         let master = c
             .master
@@ -1086,13 +1086,14 @@ impl Running {
             }));
         }
         hud.camps.clear();
-        hud.camps.extend(self.world.camps().filter_map(|c| {
-            Some(CampDot {
-                pos: from_fx_vec(c.at).to_array(),
-                mood: crate::camp_marks::mood_of(c.mood)?,
-                boss: c.boss,
-            })
-        }));
+        hud.camps
+            .extend(self.camp_memory.views().iter().filter_map(|c| {
+                Some(CampDot {
+                    pos: from_fx_vec(c.at).to_array(),
+                    mood: crate::camp_marks::mood_of(c.mood)?,
+                    boss: c.boss,
+                })
+            }));
         hud.blocks.clear();
         if let Some(structures) = self.world.structures() {
             let shown = crate::buildings::shown_to(&self.buildings, side, self.reveal_all);

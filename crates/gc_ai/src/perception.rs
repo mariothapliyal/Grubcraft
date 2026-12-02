@@ -9,6 +9,7 @@
 //! out, and its own regiments say whether they are hidden.
 
 use gc_fixed::{Angle, Fx, FxVec2};
+use gc_sim::camps::{CampView, Mood};
 use gc_sim::champions::Outcome;
 use gc_sim::{
     Air, Formation, MoraleState, PlayerId, RegimentHandle, Stances, TICKS_PER_SECOND, UnitId,
@@ -240,6 +241,10 @@ pub struct Perception {
     /// By pool index: an enemy hidden only by the dark ([`World::in_dark`]),
     /// as and when last heard ([`Perception::capture_for`] only).
     heard: Vec<Option<(Seen, u32)>>,
+    /// The creep camps as the side last saw them ([`Perception::camps`]).
+    camps: Vec<CampView>,
+    /// Where the side sees, a scratch list for the camps.
+    sight: Vec<(gc_fixed::FxVec2, gc_fixed::Fx)>,
 }
 
 /// How often a mind hears again where an enemy hidden in the dark is.
@@ -353,6 +358,47 @@ impl Perception {
         match party {
             Some(p) => self.remember(world, p),
             None => self.memory.clear(),
+        }
+        self.see_camps(world, party);
+    }
+
+    /// The creep camps as the side last saw them: a camp out of sight is
+    /// as it was when last in sight, or, never seen, as it was laid out
+    /// (asleep, every creep standing, serving nobody).
+    pub fn camps(&self) -> &[CampView] {
+        &self.camps
+    }
+
+    fn see_camps(&mut self, world: &World, party: Option<PlayerId>) {
+        let watched = party.filter(|_| world.fog());
+        if let Some(p) = watched {
+            world.sight(p, &mut self.sight);
+        }
+        let sight = &self.sight;
+        let in_sight = |at: gc_fixed::FxVec2| {
+            watched.is_none()
+                || sight
+                    .iter()
+                    .any(|&(c, r)| (at - c).length_sq_raw() <= (r.raw() as u64).pow(2))
+        };
+        for (k, live) in world.camps().enumerate() {
+            let seen = if in_sight(live.at) {
+                live
+            } else if let Some(&old) = self.camps.get(k) {
+                old
+            } else {
+                CampView {
+                    mood: Mood::Asleep,
+                    regiments: live.creeps.iter().flatten().count() as u8,
+                    cleared_by: None,
+                    master: None,
+                    ..live
+                }
+            };
+            match self.camps.get_mut(k) {
+                Some(c) => *c = seen,
+                None => self.camps.push(seen),
+            }
         }
     }
 

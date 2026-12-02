@@ -132,7 +132,7 @@ impl Creeper {
                 ends,
                 started_with,
             } => {
-                let Some(view) = s.world.camps().nth(camp) else {
+                let Some(view) = s.view.camps().get(camp).copied() else {
                     self.end(s.now);
                     return notes;
                 };
@@ -271,7 +271,7 @@ impl Creeper {
 /// cheaply: its number and post.
 fn choose(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> {
     let ours = Force::of(s.view, party.iter().copied());
-    let mut near: Vec<(usize, CampView, Vec2)> = (s.world.camps().enumerate())
+    let mut near: Vec<(usize, CampView, Vec2)> = (s.view.camps().iter().copied().enumerate())
         .filter(|(_, c)| c.takeable())
         .map(|(k, c)| (k, c, v2(c.at)))
         .filter(|&(_, _, at)| at.distance(from) <= REACH)

@@ -40,7 +40,7 @@ The world-party plumbing of choice 1 (bands, ownership moves, players-only victo
 ### Hero items
 
 - *Built (stage 1):* 12 passive items in three tiers of four, a fixed rules table in `gc_sim::items` (like abilities, they are rules, not data): hit points, melee damage, missile damage, or hit points mended a second. A medium camp drops a tier-1 item, a large camp tier 2, the Old Mouth tier 3. Single-use items and auras are left for the stage 2 markets.
-- **Three slots a hero;** auras of the same item don't stack. An item dropped by a camp lies on the ground at the camp's first creep's home; the nearest standing hero within 5 tiles with a free slot takes it, whoever's it is, so a prize can be raced for. A full hero leaves it. A fallen hero keeps its items and has them again when revived. Items of a hero whose player is put out, or of a hired hero who leaves, drop on the ground. Hired heroes and Foreclosed creeps count in the experience split but not against a player's hero limit.
+- **Three slots a hero;** auras of the same item don't stack. An item dropped by a camp lies on the ground at the camp's first creep's home; the nearest standing hero within 10 tiles with a free slot takes it (wide enough to reach it past its own army standing on the post), whoever's it is, so a prize can be raced for. A full hero leaves it. A fallen hero keeps its items and has them again when revived. Items of a hero whose player is put out, or of a hired hero who leaves, drop on the ground. Hired heroes and Foreclosed creeps count in the experience split but not against a player's hero limit.
 - Items come from camps in this stage and from Town and Bazaar markets in stage 2.
 
 ### Foreclose (Concord, M5)

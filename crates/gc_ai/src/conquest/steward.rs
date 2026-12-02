@@ -37,7 +37,7 @@ const THINK_TICKS: u32 = TICKS_PER_SECOND / 2;
 /// The posts of the creep camps not yet cleared: nothing is built near
 /// them.
 fn guarded_posts(s: &Sense) -> Vec<Vec2> {
-    (s.world.camps())
+    (s.view.camps().iter())
         .filter(|c| c.mood != gc_sim::camps::Mood::Cleared)
         .map(|c| v2(c.at))
         .collect()

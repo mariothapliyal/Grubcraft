@@ -38,7 +38,7 @@ fn run(world: &mut World, seconds: u32, orders: &mut Vec<PlayerCommand>) {
 fn a_camp_sleeps_until_a_player_comes_near() {
     let real = Real::load();
     let mut world = match_on(&real);
-    let (k, camp) = camp_with(&world, 1);
+    let (k, camp) = camp_with(&world, 2);
     assert_eq!(camp.mood, Mood::Asleep);
     let yari = real.unit("Yari Ashigaru");
     let far = beside(&world, camp.at, AGGRO_TILES + 8, 0);
@@ -117,7 +117,7 @@ fn creeps_chase_no_further_than_the_leash_and_go_home_to_heal() {
 fn a_tier_one_force_clears_a_small_camp_cheaply_and_is_paid() {
     let real = Real::load();
     let mut world = match_on(&real);
-    let (k, camp) = camp_with(&world, 1);
+    let (k, camp) = camp_with(&world, 2);
     let line = real.ember_line();
     let daimyo = real.unit("The Daimyo");
     let mut orders = Vec::new();
@@ -162,7 +162,7 @@ fn a_tier_one_force_clears_a_small_camp_cheaply_and_is_paid() {
 fn nothing_is_built_inside_a_camps_leash() {
     let real = Real::load();
     let world = match_on(&real);
-    let (_, camp) = camp_with(&world, 1);
+    let (_, camp) = camp_with(&world, 2);
     let house = real.building("Farmstead");
     let at = beside(&world, camp.at, 10, 0);
     let tile = (at.x.floor_int(), at.y.floor_int());
@@ -176,7 +176,7 @@ fn nothing_is_built_inside_a_camps_leash() {
 fn a_medium_camp_feeds_a_hero_and_drops_an_item_it_picks_up() {
     let real = Real::load();
     let mut world = match_on(&real);
-    let (k, camp) = camp(&world, |c| c.prize == 1).expect("a medium camp");
+    let (k, camp) = camp(&world, |c| c.prize == 1 && c.regiments == 3).expect("a medium camp");
     let line = real.ember_line();
     let daimyo = real.unit("The Daimyo");
     let mut orders = Vec::new();

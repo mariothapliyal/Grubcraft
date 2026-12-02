@@ -1450,6 +1450,9 @@ impl World {
                 Some((regs.spawn(TITAN_SPAWN, unit, spot, facing, stats)?, spot))
             });
             self.camp_moves = Vec::with_capacity(self.camps.list.len() * camps::MAX_CAMP_REGIMENTS);
+            // Nothing is built near a camp laid out (see `camps`).
+            let c = self.conquest.as_mut().unwrap();
+            c.guarded.extend(self.camps.list.iter().map(|c| c.setup.at));
             for c in &self.camps.list {
                 for h in c.members.iter().flatten() {
                     self.vision.start(

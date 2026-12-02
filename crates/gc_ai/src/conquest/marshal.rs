@@ -1520,10 +1520,15 @@ fn enemy_walls_held(s: &Sense) -> Vec<(Vec2, StructureHandle)> {
 }
 
 /// An enemy regiment worth fighting: not a worker.
-/// A creep counts only once it is at grips with the army: sleeping camps
-/// are left to the creeper (see [`super::creeper`]).
+/// A creep counts only once it is fighting one of this side's regiments:
+/// camps are left to the creeper (see [`super::creeper`]), and a camp
+/// fighting someone else is their business.
 fn is_foe(s: &Sense, r: &Seen) -> bool {
-    let creep_in_fight = s.view.is_world(r.owner) && r.engaged && s.view.hostile(s.party, r.owner);
+    let creep_in_fight = s.view.is_world(r.owner)
+        && s.view.hostile(s.party, r.owner)
+        && (s.world.regiments.foe_of(r.handle))
+            .and_then(|f| s.world.regiments.get(f))
+            .is_some_and(|f| f.owner == s.party);
     (s.view.rival(s.party, r.owner) || creep_in_fight) && !s.kit.all_workers.contains(&r.unit)
 }
 

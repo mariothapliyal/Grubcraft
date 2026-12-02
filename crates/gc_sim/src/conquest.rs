@@ -305,7 +305,7 @@ impl Conquest {
             manning: crate::manning::Manning::new(setup.structures as usize),
             planting: Vec::new(),
             left: Vec::with_capacity(regiments),
-            guarded: setup.camps.iter().map(|c| c.at).collect(),
+            guarded: Vec::with_capacity(setup.camps.len().min(crate::camps::MAX_CAMPS)),
         }
     }
 

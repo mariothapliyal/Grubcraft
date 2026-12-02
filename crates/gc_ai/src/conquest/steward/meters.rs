@@ -293,7 +293,7 @@ impl Steward {
         // fight in the army a while (their types are turncoats to it), and
         // the Marshal's battle takes them in.
         if let Some(p) = foreclose {
-            let camp = (s.world.camps())
+            let camp = (s.view.camps().iter().copied())
                 .filter(gc_sim::camps::CampView::takeable)
                 .map(|c| v2(c.at))
                 .find(|&at| foes.iter().any(|f| f.distance(at) <= FORECLOSE_NEAR));

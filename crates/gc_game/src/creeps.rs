@@ -120,7 +120,8 @@ fn creep_id(data: &GameData, name: &str) -> Option<UnitId> {
 /// The creep camps on `map`, in its order: a camp at each creep camp site
 /// (not the company camp), the Old Mouth's lair, and a small camp beside
 /// each contested Marrow vein (one no start owns), on its side away from
-/// the nearest start.
+/// the nearest start. Of camps too near each other the site's, Old Mouth's
+/// or boss's is kept over a vein's, so the camps are not all in map order.
 pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
     let setup = |at: FxVec2, k: Kind_| {
         let mut creeps = [None; MAX_CAMP_REGIMENTS];
@@ -149,18 +150,21 @@ pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
             .map(|(k, _)| k)
     })
     .flatten();
-    let mut camps = Vec::new();
+    // Each candidate with its rank: the Old Mouth and boss camps (0), then
+    // sites' (1, richer prizes first, a golem site before a toad site of
+    // the same prize: it stands over the start's second vein), then veins' (2).
+    let mut camps: Vec<(u8, bool, CampSetup)> = Vec::new();
     for (n, o) in map.objects.iter().enumerate() {
         match o.kind {
             Kind::CreepCamp if boss_lair == Some(n) => {
-                camps.push(setup(tile_centre(o.at), BOSS_CAMP));
+                camps.push((0, false, setup(tile_centre(o.at), BOSS_CAMP)));
             }
             Kind::CreepCamp => {
                 if let Some(k) = kind_of(&o.label) {
-                    camps.push(setup(tile_centre(o.at), k));
+                    camps.push((1, o.label != MARROW_GOLEMS, setup(tile_centre(o.at), k)));
                 }
             }
-            Kind::OldMouth => camps.push(setup(tile_centre(o.at), BOSS_CAMP)),
+            Kind::OldMouth => camps.push((0, false, setup(tile_centre(o.at), BOSS_CAMP))),
             Kind::MarrowVein if o.owner.is_none() => {
                 let (x, y) = o.at;
                 let away = starts
@@ -169,18 +173,24 @@ pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
                     .map_or((0, 1), |s| ((x - s.0).signum(), (y - s.1).signum()));
                 let post = (x + away.0 * VEIN_OFFSET, y + away.1 * VEIN_OFFSET);
                 let t = map.tiles as i32 - 1;
-                camps.push(setup(
-                    tile_centre((post.0.clamp(0, t), post.1.clamp(0, t))),
-                    VEIN_CAMP,
+                camps.push((
+                    2,
+                    false,
+                    setup(
+                        tile_centre((post.0.clamp(0, t), post.1.clamp(0, t))),
+                        VEIN_CAMP,
+                    ),
                 ));
             }
             _ => {}
         }
     }
     // Camps too near each other would wake together: the first of them
-    // (a site's camp before a vein's) guards that ground alone.
+    // (boss, then site by prize, then vein, else the map's order) guards that
+    // ground alone. The sort is stable, so the result is deterministic.
+    camps.sort_by_key(|(rank, not_golems, c)| (*rank, std::cmp::Reverse(c.prize), *not_golems));
     let mut kept: Vec<CampSetup> = Vec::with_capacity(camps.len());
-    for c in camps {
+    for (_, _, c) in camps {
         if kept
             .iter()
             .all(|k| (k.at - c.at).length_sq_raw() >= apart())
@@ -245,6 +255,30 @@ mod tests {
             for d in &camps[i + 1..] {
                 assert!((c.at - d.at).length_sq_raw() >= apart(), "camps too close");
             }
+        }
+    }
+
+    #[test]
+    fn each_starts_golem_site_camp_beats_a_vein_camp() {
+        let data = crate::data::load();
+        let map = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, 384, 5);
+        let camps = camps_of(&data, &map);
+        let golem = creep_id(&data, MARROW_GOLEMS).unwrap();
+        let starts: Vec<_> = map.objects_of(Kind::Start).collect();
+        assert!(!starts.is_empty());
+        let sites: Vec<_> = (map.objects.iter())
+            .filter(|o| o.kind == Kind::CreepCamp && o.label == "Marrow Golems")
+            .collect();
+        assert!(!sites.is_empty(), "no golem sites on the map");
+        for o in sites {
+            let at = tile_centre(o.at);
+            assert!(
+                camps.iter().any(|c| c.at == at
+                    && c.creeps.iter().flatten().count() == 2
+                    && c.creeps[0] == Some(golem)),
+                "the golem site camp at {:?} was dropped",
+                o.at
+            );
         }
     }
 }
