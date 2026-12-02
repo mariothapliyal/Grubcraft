@@ -645,3 +645,99 @@ Haze test (ImageMagick `compare -metric AE`, 1280x720 PNGs of the heat-source du
 - Flash lights in a big night battle on Ultra: whether three big flashes a second is still too many, and whether the thirty-five percent by day is right.
 - Whether the heat haze reads as air rather than a smear over fires, and whether the shock rings are too strong.
 - Ultra cost in a siege: nothing has been timed there, and the governor's thresholds have never seen a real GPU.
+
+## Graphics stage 5: the battlefield remembers (2026-12-02)
+
+The fifth stage of the graphics plan: the ground keeps what was done to it. Feet leave ruts, heavier churning leaves a wetter rut, wounds leave blood and fires leave scorch. A soldier's hem takes on dust, mud or snow from the ground under it, and foliage is lit as foliage and moves with the weather. Render and game presentation only: the diff touches `gc_render` and `gc_game` and no `gc_sim` file. The ground's memory is on High and Ultra only. Battery and Balanced get nothing new (the Standard text is main's; see below).
+
+**What reaches the GPU, and when**
+
+- *Ground marks.* One RGBA8 map holds the marks: red is rut depth (compression), green is blood, blue is scorch, alpha is freshness. It covers a window of 128 tiles that follows the camera's focus in steps of 8 tiles, and moves only once the focus is more than 26 tiles from the window's middle. The map has 8 texels a tile on High (1024 by 1024, 4 MB) and 16 on Ultra (2048 by 2048, 16 MB). It is made when the tier goes up, and it is kept while the game is on High or Ultra, so a governor step between them does not reallocate it. It is dropped on Standard. A blank texel stands in for it until it exists.
+- *Stamps.* The game records a stamp (kind, place, direction, size, strength) for each footprint, each wound, each siege fire and collapse, and other effect events. The kinds are Foot (a light rut), Churn (heavier, a little wet), Blood and Scorch. Before a stamp reaches the renderer the game keeps only those on tiles the viewer sees (the fog test, or the reveal toggle). The unit viewer and a rejoining player's catch-up make none, and none are made when marks are off or when the governor has shed them. `Renderer::stamp_ground` takes at most 2048 stamps a frame. One instanced pass draws them, at most 8192 quads (a stamp on a window seam is drawn up to four times), and only on a frame that has stamps.
+- *Decay.* Every fourth frame, while the map is not empty, it fades. The rates per second are 1/360 for ruts (about six minutes), 1/900 for blood, 1/1500 for scorch and 1/40 for freshness. In 8 bits each texel loses a step at random, with the probability that gives the right average rate. After 1650 seconds with no stamp the map is cleared instead of faded.
+- *Leaving the window.* A CPU ledger keeps the same sums at one texel a tile. A tile that scrolls out of the window with at least 0.12 compression or scorch is handed back (`take_resolved_marks`), and the game folds it into the per-tile scar map (`scars.resolve`), so the damage outlasts the window.
+- *The ground read.* In the High-only block of `world.wgsl` that holds `marks_fade` and `trample_map`, the ground reads the map as it is lit. Ruts act as a shallow tilt (0.2 of a tile deep, with taps for the slope). Blood and char mix into the albedo; blood is a dark soil stain unless Full blood is on. Where snow lies, a track shows the soil under the snow. The marks fade over the last 12 tiles at the window's edge. The kept-ground cache stores the ground material and lights it again every frame, so it needs no invalidation when the map changes.
+- *Soldier hem.* In the High and Ultra text of `world.wgsl` (`hem_wear`, called from the soldier fragment stage), the lowest 0.28 of a tile above the feet takes the ground under the soldier: dust on dry ground, mud on soft ground (rain or a wet scar), and snow where snow lies. In a river the hem darkens and goes glossy up to the water's depth, capped at 0.6 of a tile (about thigh height). Metal and team colour are held back by a shield term, so they do not turn to mud. There is no new data: the hem reads what the ground already holds.
+- *Foliage.* In the High and Ultra text of `scenery.wgsl` (split by `//#if high`, so the Standard text is unchanged): crown normals bend toward the crown's centre (0.6), diffuse light wraps round the edge (0.45), a small leaf sheen (0.2), and a backlit glow scaled by thickness. The sway comes from the weather's wind (`wind_strength`, read from the shared uniform), so a storm shakes the crowns. On Ultra only, a high-frequency leaf flutter (0.05, weighted by the baked leaf factor) is added, and the normal tilts with the sway (0.5).
+
+**Which presets get what**
+
+- *Battery and Balanced:* nothing new. No map is made and nothing extra is bound; the Standard text is main's.
+- *High:* the ground marks at 8 texels a tile, the hem, foliage lighting and wind. The game stamps at the same rate on High and Ultra: the footprint chance has no tier term, so High has the same number of stamps on a coarser map. The plan's half density on High is not in the code.
+- *Ultra:* 16 texels a tile, everything High has, plus the leaf flutter.
+- *Clarity:* the marks are halved (the gate is 0.5). Nothing else in this stage changes under Clarity.
+
+**The governor's shed order** (`resolution.rs`, `gc_render::SHED_ORDER`, now nine steps). On Ultra the governor switches off one look at a time: 1 bark reach, 2 ground relief, 3 smoke flow, 4 the extra lights (back to 24; `SHED_LIGHTS_AT`), 5 leaf flutter (`SHED_FLUTTER_AT`), 6 ground marks (`SHED_MARKS_AT`; from here the marks are not stamped, decayed or drawn), 7 rain rings, 8 canopy dapple, 9 sky extras. Step 10 takes Ultra's tier down to High's looks, as step 8 did in stage 4. The windows, dwell and restore rules are the stage 4 ones. On High the one step still goes down to Balanced, which also drops the marks.
+
+**Memory.** The marks map is 4 MB on High and 16 MB on Ultra, on top of the CPU ledger and the per-tile scar map. Other memory changes in this stage were not measured.
+
+**Switches, flags and dev knobs**
+
+- `--marks-demo`: a scripted set of ruts, scorch and a wound patch at the focus, for stills. It takes the same path as `--fx-demo` and `--fx-still`, and the base binary rejects it.
+- The Settings screen's Full blood option now also makes the marks' blood red (`renderer.set_full_blood`). It is off by default.
+- `--no-governor` and `--gpu-times` work as before. The still scripts used the existing `GC_WATCH_FROM` and `GC_SHOWROOM_VIEW` knobs.
+
+**Accessibility and readability limits**
+
+- The marks are ground only. They never draw over units or fog, they fade over the last 12 tiles of the window, and they are gone on Standard.
+- Under Clarity they are halved.
+- Blood is a dark stain by default, and red only with Full blood.
+- Stamps come only from what the viewer can see, so an enemy's footprints cannot show through the fog.
+- Limits: a long fight fills the ground with ruts, and they take minutes to fade. Stamps are capped at 2048 a frame. The leaf flutter is Ultra only and is not turned off by Clarity; the governor can shed it.
+
+**The Standard text is main's.** Re-run at this commit: the Standard cut of each of `world.wgsl`, `post.wgsl`, `particles.wgsl`, `scenery.wgsl`, `contact.wgsl` and `overlay.wgsl` is identical to the same cut at `79b92d29` (main with PR #474). Battery stills show 0 pixels of difference from main's. Balanced matches a rebuilt final exactly, and sits at the lavapipe noise level against main (2098 pixels).
+
+**Tests.** As reported by the implementer on the final tree (not re-run for this section): `cargo fmt --all -- --check` clean; `cargo clippy` with `-D warnings` clean for `gc_render`, `gc_game`, and `gc_game --features profile`; `gc_render` 175 tests pass; `gc_game` 843 pass, 26 ignored. They cover the stamp falloff and weights, the window's follow steps, texel-per-tile invariance and clear rects, the 8-bit decay averages, the ledger and the scrolled-out tile handed on once, the no-hidden-unit rule (`in_sight_stamps`), the Full blood effect, and the governor's step names, order and ladder. Not run: the Mac and Windows test jobs, the Windows/FXC compile check, and a separate naga validation (the shaders compile in the stills runs).
+
+**What it looks like**
+
+These are stills from lavapipe, looked at by me at the size the files were read at, not on a display. The side-by-side sheets are *before* (main, same demo), then *after, High* and *after, Ultra*, unless noted.
+
+- `side-by-side-marks.png`: High shows faint parallel rut lines and soft dark patches. Ultra shows sharper, more numerous ruts and a larger dark stain in the right-hand group. The before frame is clean grass. The blood is dark, not red, because Full blood is off.
+- `side-by-side-snow.png` (before is High, after is Ultra; there is no after-High snow still): Ultra shows dark rut lines cutting through the snow and dark scorch under it. The before and after frames are not the same patch of snow, so the snow sits in different places. The comparison shows the tracks, not a change in the snow itself.
+- `side-by-side-foliage-noon.png`: the crowns read as rounder masses with more shading variation in High and Ultra. The backlit rim is not clearly visible at noon. The framing shifts slightly between the two.
+- `side-by-side-foliage-dusk.png`: more shading contrast in the crowns and a subtle warm edge on the sun side. High and Ultra look very close. Sway and flutter cannot be judged from a still.
+- `side-by-side-hem-dust.png`: at this size the boot and gaiter show little dust. Ultra's ground is more mottled.
+- `side-by-side-hem-mud.png` (rain): Ultra shows darker wet patches on the ground and a greyer, damper lower gaiter. High changes less.
+- `side-by-side-hem-snow.png`: Ultra shows a speckled grey snow texture on the lower gaiter and boot, and darker mud-coloured ground near the boot. High changes less.
+- In the three hem sheets, the Ultra ground in the near field has a rippled, wavy pattern that reads more like a surface distortion than grass. It is not in the other sheets. I would not call it an improvement until it is checked on a display.
+- `side-by-side-storm.png` (before is High, after is Ultra): the Ultra crowns have rounder, more shaded forms than the before frame. The later Ultra frame, 12 seconds on, shows a different crown pose. A still cannot show the sway. Because the tiers differ, this pair mixes the tier change with the stage's change.
+
+Summary: visibly better are the ruts and the scorch on the ground (on Ultra, and faintly on High), the crown shading, and the mud and snow on the lower gaiter on Ultra. Subtle are the High marks, the foliage at noon and dusk, the storm's crowns, and the hem dust. Absent in these stills are the flutter, the sway and the backlit rim at noon. Worse or open are the rippled Ultra ground in the hem sheets and the snow sheet, which compares two different patches.
+
+Not captured: the ford (a wet-to-the-thigh soldier in a river) and a churned real fight. Both failed in earlier runs and were not retried. The stills that were taken are in the folder below, named `before-*`, `after-high-*`, `after-ultra-*`, `after-balanced-*` (the identity check) and `side-by-side-*`. The before-marks and before-snow frames are base High views without the marks flag. The first try passed the flag to the base binary and produced a black frame, so they were redone.
+
+Folder: `/mnt/project-files/screenshots/graphics-stage5/`.
+
+**Measurements**
+
+Whole-pass GPU times from lavapipe, `--gpu-times` with `--no-governor` and 40 frames. Scene "battle" is field-heroes-1v1 from `WATCH_FROM` 200 at distance 40, noon. Scene "churn" is the same view with `--marks-demo`, final only (the base binary rejects that flag). The total is the "GPU X ms a frame (20 frames)" line.
+
+| Config | Run 1 | Run 2 | Run 3 | Ratio vs base (runs 2+3 mean) |
+|---|---|---|---|---|
+| battle base High | 698.13 | 706.73 | 728.50 | base 717.6 |
+| battle final High | 691.64 | 713.31 | 745.57 | final 729.4, ratio 1.017 |
+| battle base Ultra | 687.18 | 766.89 | 738.24 | base 752.6 |
+| battle final Ultra | 745.65 | 860.32 | 856.43 | final 858.4, ratio 1.140 |
+| churn final High | 713.99 | 752.68 | 745.71 | final 749.2, ratio 1.045 vs base battle High |
+| churn final Ultra | 790.39 | 842.42 | 840.70 | final 841.6, ratio 1.118 vs base battle Ultra |
+
+Passes (ms, run 2 of the Ultra battle): world/scenery base 357.6, final 416.2 (+58.6); world/soldiers 253.3 to 271.6 (+18.3); shadow 117.9 to 131.0 (+13.1); glow and screen are flat (about 12.5 to 13 and 10.8 to 11.4). The final Ultra battle also shows a marks pass of about 2.5 to 2.6 ms, because the replay has real stamps. Per-pass lines for High and the churn runs are in `/tmp/gc/g5/gt/*.txt`. Lavapipe is a CPU rasteriser, so these ratios are not GPU-hardware numbers. Run 1 of each config is the slow first run and was excluded from the ratios.
+
+Lavapipe overstates the real GPU cost, and the real Mac cost is unmeasured. Ultra's extra cost is about 14% on the battle scene, mostly scenery and soldiers. Churn has no base of its own; it is compared with the base battle.
+
+**Not done**
+
+- Item 5 of the plan (the grass and bush root band, and the no-pop scenery work: High LOD bias, dithered cross-fade, grass sinking at reach) was cut from this stage.
+- Stamp density on High is not halved (see Which presets get what).
+- The ford and the churned real fight were not captured (see above). The showroom has no river, and a `GC_WATCH_FROM` jump leaves the replay paused with no marks.
+- The Mac GPU cost of the 16 MB map, its decay pass and the extra taps in `light_ground` is unmeasured. The heavy Ultra looks are in the governor's shed order, but their real cost has not been seen on a real GPU.
+- The Windows/WARP/FXC compile check was not run. The Standard text is proven identical, so the only risk is in the High and Ultra text.
+
+**What Mario must judge on his Mac**
+
+- Whether the rippled Ultra ground in the hem frames is a real artefact or a lavapipe effect.
+- Whether the marks read at the normal camera distance, and whether the High marks are too faint to see.
+- Whether the Ultra cost (about 14% on lavapipe) is acceptable, and whether the governor sheds the marks early enough on a real GPU.
+- Whether the dark blood default reads as blood at all.
+- Whether the foliage shading and the storm's crown shape look better or only different.

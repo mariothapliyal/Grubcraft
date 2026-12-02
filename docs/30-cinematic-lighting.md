@@ -166,6 +166,8 @@ The lands blend with the camera, not one look per map, because a grown map is a 
 
 The next-generation graphics plan's third stage adds to this document's air and light, for High and Ultra only (Battery and Balanced are pixel for pixel as they were): a hue-keeping film curve with the colour grade as a 32 x 32 x 32 table, a retuned glow and Ultra's lens ghosts, **valley fog banks that thicken at dawn and dusk along the water** (this closes the "river fog banks at dawn" item: an analytic exponential layer over the water line, masked by the ecology bake's moisture, driven by `Atmosphere::mist`), a directional sky ambient, GGX metal, screen-space rain, snow and dust, and a living fog of war. Each is described, with its numbers and an honest reading of its stills, in [31 · Air, light and colour, stage 3](31-surface-detail.md#air-light-and-colour-stage-3-2026-12-01). The `Look` is unchanged; the grade table is built from its contrast and tints, and saturation stays in the shader.
 
+Built: next-generation stage 5, the battlefield remembers (2026-12-02): the ground's marks light the ground where they lie, the soldier's hem takes the colour of the ground under it, and the foliage's crowns are lit as foliage and move with the wind, all on High and Ultra only (Battery and Balanced keep the Standard text); see [31 · Graphics stage 5](31-surface-detail.md#graphics-stage-5-the-battlefield-remembers-2026-12-02).
+
 ## Overlaps with other plans
 
 - **Living Land** ([27](27-living-land.md)): each land brings its own air (built, see above); the occlusion bake should run right after the generator, and grown valleys and erosion are what occlusion and height fog flatter.
