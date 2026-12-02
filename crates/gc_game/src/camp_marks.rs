@@ -214,6 +214,7 @@ mod tests {
     fn camp() -> CampView {
         CampView {
             at: FxVec2::default(),
+            creeps: [None; 4],
             mood: Mood::Asleep,
             regiments: 3,
             hp: 100,

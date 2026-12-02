@@ -1851,7 +1851,25 @@ mod tests {
                 duration_ticks: 1200,
                 effect: gc_sim::PowerEffect::Summon { unit: 1 },
             },
+            gc_sim::PowerStats {
+                tier: 2,
+                cost: 60,
+                meter: Meter::Tithe,
+                cooldown_ticks: 2400,
+                duration_ticks: 2400,
+                effect: gc_sim::PowerEffect::Foreclose { tiles: 12 },
+            },
         ];
+        // A camp of the world's (with no team table it is never laid out,
+        // but the record keeps it).
+        let camps = [gc_sim::camps::CampSetup {
+            at: FxVec2::from_ints(50, 50),
+            creeps: [Some(1), None, None, None],
+            grub: 60,
+            marrow: 60,
+            prize: 1,
+            boss: false,
+        }];
         let mut meters = [Meter::NotBuilt; MAX_PARTIES];
         meters[0] = Meter::Resonance;
         meters[1] = Meter::Honor;
@@ -1868,6 +1886,7 @@ mod tests {
             heart: Some(FxVec2::from_ints(32, 32)),
             powers: &powers,
             meters,
+            camps: &camps,
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));
