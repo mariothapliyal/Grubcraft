@@ -285,6 +285,7 @@ mod tests {
         ));
         std::fs::create_dir_all(dir.join("rosters")).unwrap();
         std::fs::write(dir.join("units.ron"), units).unwrap();
+        std::fs::write(dir.join("creeps.ron"), units).unwrap();
         for (path, faction) in conquest::ROSTER_FILES {
             std::fs::write(dir.join(path), small_roster(&format!("{faction:?}"))).unwrap();
         }
@@ -348,7 +349,7 @@ mod tests {
         let hex: String = baked.data_hash.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(
             hex,
-            "da9d6166ae9f5572b3c49696704f156cd5072e85b4e5a0bd31c74f1aa4128634"
+            "dc9b87ca78e13828192be79f5cbc8d5359e1fec65439ef7831c41bb208d7bdd9"
         );
     }
 
