@@ -417,8 +417,13 @@ fn a_worker_trades_marrow_at_a_village_and_the_price_rises() {
     let bank = w.bank(0).unwrap();
     assert_eq!(bank.grub, 900);
     assert_eq!(bank.marrow, 1025);
-    let price = w.hamlets().next().unwrap().price.raw() as f64 / Fx::ONE.raw() as f64;
-    assert!((price - 4.2).abs() < 0.01, "price {price}");
+    // 4 Grub a Marrow, 5% dearer after one lot bought: 4.2.
+    let price = w.hamlets().next().unwrap().price;
+    let want = Fx::from_ratio(42, 10);
+    assert!(
+        (price - want).abs() < Fx::from_ratio(1, 100),
+        "price {price:?}"
+    );
     assert!(liking(&w, 0, 0) > START_LIKING, "trade wins liking");
 }
 

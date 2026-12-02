@@ -1087,7 +1087,6 @@ impl Regiments {
         self.on_wall[i] == self.on_wall[j]
     }
 
-    /// The live regiment `i` is locked in melee with, if any.
     /// Whether regiments `i` and `j` fight (see [`Stances::fights`]).
     pub(crate) fn fights(&self, stances: &Stances, i: usize, j: usize) -> bool {
         stances.fights(self.owner[i], self.band[i], self.owner[j], self.band[j])
@@ -1098,6 +1097,7 @@ impl Regiments {
         stances.fights(owner, 0, self.owner[j], self.band[j])
     }
 
+    /// The live regiment `i` is locked in melee with, if any.
     pub(crate) fn foe(&self, i: usize) -> Option<usize> {
         self.engaged[i].and_then(|h| self.resolve(h))
     }

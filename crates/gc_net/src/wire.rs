@@ -743,7 +743,7 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(61);
             w.handle(trader);
             w.u8(hamlet);
-            w.u8(u8::from(buy));
+            w.bool(buy);
         }
         Command::Gift { hamlet, lots } => {
             w.u8(62);
@@ -1049,11 +1049,7 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
         61 => Command::Barter {
             trader: r.handle()?,
             hamlet: r.u8()?,
-            buy: match r.u8()? {
-                0 => false,
-                1 => true,
-                _ => return None,
-            },
+            buy: r.bool()?,
         },
         62 => Command::Gift {
             hamlet: r.u8()?,

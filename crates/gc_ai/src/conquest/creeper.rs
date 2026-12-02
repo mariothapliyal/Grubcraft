@@ -383,21 +383,18 @@ const LEASH: f32 = gc_sim::hamlets::LEASH_TILES as f32;
 /// The market `s.party` trades at: the nearest hamlet to its home it has
 /// met, standing and not Hostile (see [`super::steward`]'s Envoy).
 pub fn market(s: &Sense, home: Vec2) -> Option<usize> {
+    met_hamlets(s)
+        .filter(|&(_, _, stance)| stance != Stance::Hostile)
+        .min_by(|a, b| a.1.distance(home).total_cmp(&b.1.distance(home)))
+        .map(|(k, _, _)| k)
+}
+
+/// The standing hamlets `s.party` has met: number, middle and how it counts
+/// them.
+fn met_hamlets<'a>(s: &'a Sense) -> impl Iterator<Item = (usize, Vec2, Stance)> + 'a {
     (s.world.hamlets().enumerate())
-        .filter(|(k, h)| {
-            h.known >> s.party & 1 == 1
-                && !h.ruined
-                && !h.razed
-                && s.world
-                    .hamlet_opinion(*k, s.party)
-                    .is_some_and(|o| o.stance != Stance::Hostile)
-        })
-        .min_by(|a, b| {
-            v2(a.1.at)
-                .distance(home)
-                .total_cmp(&v2(b.1.at).distance(home))
-        })
-        .map(|(k, _)| k)
+        .filter(|(_, h)| h.known >> s.party & 1 == 1 && !h.ruined && !h.razed)
+        .map(|(k, h)| (k, v2(h.at), s.world.hamlet_stance(k, s.party)))
 }
 
 /// The hamlet nearest `from`, within [`REACH`], that `party` would sack
@@ -408,34 +405,33 @@ fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> 
     }
     let ours = Force::of(s.view, party.iter().copied());
     let spared = market(s, from);
+    // A rival army (seen now or last seen) near enough to punish a raid.
     let rival_near = |at: Vec2| {
-        (s.view.regiments.iter().chain(s.view.last_seen()))
-            .any(|r| s.view.rival(s.party, r.owner) && r.pos.distance(at) <= RAID_CLEAR)
-    };
-    let mut near: Vec<(usize, Vec2)> = (s.world.hamlets().enumerate())
-        .filter(|(k, h)| {
-            h.known >> s.party & 1 == 1
-                && !h.ruined
-                && !h.razed
-                && Some(*k) != spared
-                && s.world
-                    .hamlet_opinion(*k, s.party)
-                    .is_some_and(|o| o.stance != Stance::Friendly)
+        (s.view.regiments.iter().chain(s.view.last_seen())).any(|r| {
+            s.view.rival(s.party, r.owner)
+                && !r.broken()
+                && !s.kit.all_workers.contains(&r.unit)
+                && r.pos.distance(at) <= RAID_CLEAR
         })
-        .map(|(k, h)| (k, v2(h.at)))
-        .filter(|&(_, at)| at.distance(from) <= REACH && !rival_near(at))
-        .collect();
-    near.sort_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from)));
-    near.into_iter().find(|&(k, at)| {
-        let guard: Vec<Seen> = (s.world.hamlets().nth(k))
+    };
+    let beaten = |k: usize, at: Vec2| {
+        let guard = (s.world.hamlets().nth(k))
             .and_then(|h| h.garrison)
             .and_then(|g| s.world.regiments.get(g))
-            .and_then(|g| synth(s, g.unit, at, party[0], gc_sim::GRUBFOLK, Some(g.models)))
-            .into_iter()
-            .collect();
+            .and_then(|g| synth(s, g.unit, at, party[0], gc_sim::GRUBFOLK, Some(g.models)));
         let e = estimate(&ours, &Force::of(s.view, guard.iter()), Approach::CONTACT);
         e.margin >= WIN_MARGIN && e.ours_lost <= MOST_LOST
-    })
+    };
+    met_hamlets(s)
+        .filter(|&(k, at, stance)| {
+            stance != Stance::Friendly
+                && Some(k) != spared
+                && at.distance(from) <= REACH
+                && !rival_near(at)
+                && beaten(k, at)
+        })
+        .min_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from)))
+        .map(|(k, at, _)| (k, at))
 }
 
 /// A regiment of `unit` at `at` as it reckons one it can't see, at full

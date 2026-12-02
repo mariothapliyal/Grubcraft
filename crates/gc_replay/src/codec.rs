@@ -755,7 +755,7 @@ impl Writer {
                 self.u8(63);
                 self.handle(trader);
                 self.u8(hamlet);
-                self.u8(u8::from(buy));
+                self.bool(buy);
             }
             Command::Gift { hamlet, lots } => {
                 self.u8(64);
@@ -1437,11 +1437,7 @@ impl<'a> Reader<'a> {
             63 => Command::Barter {
                 trader: self.handle()?,
                 hamlet: self.u8()?,
-                buy: match self.u8()? {
-                    0 => false,
-                    1 => true,
-                    _ => return None,
-                },
+                buy: self.bool()?,
             },
             64 => Command::Gift {
                 hamlet: self.u8()?,

@@ -235,29 +235,21 @@ impl Hamlets {
         self.list.is_empty()
     }
 
-    /// Set out the hamlets `setups`: each garrison at its home spot (where
-    /// `spawn` finds room near the middle).
-    pub(crate) fn lay_out(
-        setups: &[HamletSetup],
-        mut spawn: impl FnMut(&HamletSetup, u8) -> Option<(RegimentHandle, FxVec2)>,
-    ) -> Hamlets {
+    /// Set out the hamlets `setups`, their stores full and no garrisons
+    /// yet.
+    pub(crate) fn lay_out(setups: &[HamletSetup]) -> Hamlets {
         let n = setups.len().min(MAX_HAMLETS).min(MAX_BANDS - 1);
         let mut list = Vec::with_capacity(n);
-        for (k, s) in setups.iter().take(n).enumerate() {
+        for s in setups.iter().take(n) {
             let (grub, marrow) = s.kind.store();
-            let mut h = Hamlet {
+            list.push(Hamlet {
                 setup: *s,
                 home: s.at,
                 grub,
                 marrow,
                 price: s.kind.base_price(),
                 ..Hamlet::default()
-            };
-            if let Some((g, home)) = spawn(s, band_of(k)) {
-                h.garrison = Some(g);
-                h.home = home;
-            }
-            list.push(h);
+            });
         }
         Hamlets {
             ledger: Ledger::new(list.len()),
@@ -301,13 +293,7 @@ impl Hamlets {
         k: usize,
         player: PlayerId,
     ) -> Result<(), Refused> {
-        let h = self.list.get(k).ok_or(Refused::NoHamlet)?;
-        if h.known >> player & 1 == 0 {
-            return Err(Refused::Unknown);
-        }
-        if !h.standing() {
-            return Err(Refused::Ruined);
-        }
+        let h = self.met_standing(k, player)?;
         if self.ledger.stance(k, player) == Stance::Hostile {
             return Err(Refused::Hostile);
         }
@@ -315,6 +301,18 @@ impl Hamlets {
             return Err(Refused::Held);
         }
         Ok(())
+    }
+
+    /// Hamlet `k`, if `player` has met it and it stands.
+    fn met_standing(&self, k: usize, player: PlayerId) -> Result<&Hamlet, Refused> {
+        let h = self.list.get(k).ok_or(Refused::NoHamlet)?;
+        if h.known >> player & 1 == 0 {
+            return Err(Refused::Unknown);
+        }
+        if !h.standing() {
+            return Err(Refused::Ruined);
+        }
+        Ok(h)
     }
 
     /// A lot is traded at hamlet `k`: the price moves against the trade.
@@ -356,17 +354,39 @@ impl Hamlets {
     }
 }
 
-/// Whether a regiment `player`'s regiments fight, not broken, stands within
-/// [`CLEAR_TILES`] of `at`.
-fn held_against(regs: &Regiments, stances: &Stances, at: FxVec2, player: PlayerId) -> bool {
-    (0..regs.alive.len()).any(|r| {
-        regs.alive[r]
-            && regs.models[r] > 0
-            && !regs.morale_state[r].broken()
-            && !stances.is_world(regs.owner[r])
-            && regs.fights_party(stances, player, r)
-            && near(regs.position[r], at, CLEAR_TILES)
+/// The nearest live, unbroken regiment within `tiles` of `at` that `keep`
+/// takes (the lowest slot among equals).
+fn nearest_fighting(
+    regs: &Regiments,
+    at: FxVec2,
+    tiles: i32,
+    keep: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    (0..regs.alive.len())
+        .filter(|&r| {
+            regs.alive[r]
+                && near(regs.position[r], at, tiles)
+                && regs.models[r] > 0
+                && !regs.morale_state[r].broken()
+                && keep(r)
+        })
+        .min_by_key(|&r| ((regs.position[r] - at).length_sq_raw(), r))
+}
+
+/// Whether a regiment `player` fights, not broken and not a hamlet's
+/// garrison, stands within [`CLEAR_TILES`] of `at`: the hamlet there is
+/// held against them (for trade, sacking, and the Concord's Hire Militia
+/// and caravans).
+pub(crate) fn held_against(
+    regs: &Regiments,
+    stances: &Stances,
+    at: FxVec2,
+    player: PlayerId,
+) -> bool {
+    nearest_fighting(regs, at, CLEAR_TILES, |r| {
+        regs.owner[r] != GRUBFOLK && regs.fights_party(stances, player, r)
     })
+    .is_some()
 }
 
 /// What a look decided for a hamlet.
@@ -394,17 +414,21 @@ impl Hamlets {
         now: u32,
         moves: &mut Vec<Move>,
     ) {
+        // The players (never the world's parties), who can meet a hamlet.
+        let players = (0..8)
+            .filter(|&o| stances.players_mask() >> o & 1 == 1 && !stances.is_world(o))
+            .fold(0u8, |m, o| m | 1 << o);
         let second = now.is_multiple_of(TICKS_PER_SECOND);
         let drift = now.is_multiple_of(DRIFT_SECS * TICKS_PER_SECOND);
         for (k, h) in self.list.iter_mut().enumerate() {
             let at = h.setup.at;
-            // First contact.
+            // First contact (until every player has met it).
             let mut met = 0u8;
-            for r in 0..regs.alive.len() {
+            let unmet = (0..regs.alive.len()).filter(|_| h.known & players != players);
+            for r in unmet {
                 let o = regs.owner[r];
                 if regs.alive[r]
-                    && !stances.is_world(o)
-                    && usize::from(o) < 8
+                    && players >> o & 1 == 1
                     && (h.known | met) >> o & 1 == 0
                     && near(regs.position[r], at, MEET_TILES)
                 {
@@ -444,15 +468,7 @@ impl Hamlets {
             let foes = stances.band_foes(band);
             // The hamlet's enemies' nearest fighting regiment within reach.
             let enemy = |regs: &Regiments, from: FxVec2, tiles: i32| {
-                (0..regs.alive.len())
-                    .filter(|&r| {
-                        regs.alive[r]
-                            && regs.models[r] > 0
-                            && foes >> regs.owner[r] & 1 == 1
-                            && !regs.morale_state[r].broken()
-                            && near(regs.position[r], from, tiles)
-                    })
-                    .min_by_key(|&r| ((regs.position[r] - from).length_sq_raw(), r))
+                nearest_fighting(regs, from, tiles, |r| foes >> regs.owner[r] & 1 == 1)
             };
             let garrison = h.garrison.and_then(|g| regs.resolve(g));
             match garrison {
@@ -501,16 +517,9 @@ impl Hamlets {
             });
             let holder = (!guarded)
                 .then(|| {
-                    (0..regs.alive.len())
-                        .filter(|&r| {
-                            regs.alive[r]
-                                && regs.models[r] > 0
-                                && foes >> regs.owner[r] & 1 == 1
-                                && !regs.morale_state[r].broken()
-                                && !civil(regs.unit[r])
-                                && near(regs.position[r], at, SACK_TILES)
-                        })
-                        .min_by_key(|&r| ((regs.position[r] - at).length_sq_raw(), r))
+                    nearest_fighting(regs, at, SACK_TILES, |r| {
+                        foes >> regs.owner[r] & 1 == 1 && !civil(regs.unit[r])
+                    })
                 })
                 .flatten()
                 .map(|r| regs.owner[r])
@@ -551,60 +560,27 @@ impl Hamlets {
     pub(crate) fn fighting(&self, regs: &Regiments, k: usize, p: PlayerId) -> bool {
         (self.list[k].garrison)
             .and_then(|g| regs.resolve(g))
-            .and_then(|i| regs.engaged[i].and_then(|e| regs.resolve(e)))
+            .and_then(|i| regs.foe(i))
             .is_some_and(|e| regs.owner[e] == p)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn village() -> Hamlet {
-        let s = HamletSetup {
-            kind: HamletKind::Village,
-            ..HamletSetup::default()
-        };
-        Hamlet {
-            setup: s,
-            price: s.kind.base_price(),
-            ..Hamlet::default()
-        }
-    }
-
-    #[test]
-    fn a_lot_of_marrow_costs_more_wary_and_less_friendly_and_sells_for_less() {
-        let h = village();
-        assert_eq!(h.quote(Stance::Neutral, true).marrow, 25);
-        assert_eq!(h.quote(Stance::Wary, true).marrow, 20);
-        assert_eq!(h.quote(Stance::Friendly, true).marrow, 27);
-        // Selling: 100 Grub for Marrow at 70% of 4 a Marrow.
-        assert_eq!(h.quote(Stance::Friendly, false).marrow, 35);
-    }
-
-    #[test]
-    fn buying_a_thousand_grub_of_marrow_costs_about_thirty_percent_more_than_the_first_lot() {
-        let mut hs = Hamlets {
-            list: alloc::vec![village()],
-            ledger: Ledger::new(1),
-        };
-        let first = hs.quote(0, 0, true).unwrap().marrow;
-        let mut got = 0;
-        for _ in 0..10 {
-            got += hs.quote(0, 0, true).unwrap().marrow;
-            hs.traded(0, 0, true);
-        }
-        // Ten lots at the first lot's rate would have given ten times as
-        // much; the rising price makes it cost about 30% more a Marrow.
-        let dearer = (first * 10 * 100 / got) as i32 - 100;
-        assert!((20..=35).contains(&dearer), "{dearer}% dearer");
-        assert!(hs.ledger.liking(0, 0) > crate::relations::START_LIKING);
     }
 }
 
 /// The ring of a sacked hamlet's cottages, in tiles from its middle: what
 /// burns.
-pub const BURN_RING: (i32, i32) = (7, 9);
+const BURN_RING: (i32, i32) = (7, 9);
+
+/// The tiles of the cottage ring round a hamlet whose middle is `at`, row
+/// by row: what a sack sets alight.
+pub fn burn_ring(at: FxVec2) -> impl Iterator<Item = (i32, i32)> {
+    let (cx, cy) = (at.x.floor_int(), at.y.floor_int());
+    let (r0, r1) = BURN_RING;
+    (cy - r1..=cy + r1)
+        .flat_map(move |y| (cx - r1..=cx + r1).map(move |x| (x, y)))
+        .filter(move |&(x, y)| {
+            let d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+            (r0 * r0..=r1 * r1).contains(&d2)
+        })
+}
 
 /// Raise hamlet `s`'s garrison in band `band` at room near its middle.
 fn raise(
@@ -630,21 +606,26 @@ impl crate::World {
         if setups.is_empty() || !self.stances.is_world(GRUBFOLK) {
             return;
         }
-        let (regs, units, nav) = (&mut self.regiments, &self.units, &self.nav);
-        self.hamlets = Hamlets::lay_out(setups, |s, band| raise(regs, units, nav, s, band));
+        self.hamlets = Hamlets::lay_out(setups);
         self.hamlet_moves = Vec::with_capacity(self.hamlets.list.len() * 3);
         for k in 0..self.hamlets.list.len() {
-            self.start_garrison_sight(k);
+            self.raise_garrison(k);
         }
     }
 
-    fn start_garrison_sight(&mut self, k: usize) {
-        if let Some(i) = self.hamlets.list[k]
-            .garrison
-            .and_then(|g| self.regiments.resolve(g))
-        {
-            self.vision
-                .start(&self.regiments, &self.units, &self.terrain, i);
+    /// Hamlet `k` raises a fresh garrison at room near its middle, which
+    /// becomes its home, and it starts to see.
+    fn raise_garrison(&mut self, k: usize) {
+        let (regs, units, nav) = (&mut self.regiments, &self.units, &self.nav);
+        let raised = raise(regs, units, nav, &self.hamlets.list[k].setup, band_of(k));
+        let h = &mut self.hamlets.list[k];
+        h.garrison = raised.map(|(g, _)| g);
+        if let Some((g, home)) = raised {
+            h.home = home;
+            if let Some(i) = self.regiments.resolve(g) {
+                self.vision
+                    .start(&self.regiments, &self.units, &self.terrain, i);
+            }
         }
     }
 
@@ -721,14 +702,7 @@ impl crate::World {
                 let k = usize::from(k);
                 let h = self.hamlets.list[k];
                 if h.garrison.and_then(|g| self.regiments.resolve(g)).is_none() {
-                    let (regs, units, nav) = (&mut self.regiments, &self.units, &self.nav);
-                    let raised = raise(regs, units, nav, &h.setup, band_of(k));
-                    let x = &mut self.hamlets.list[k];
-                    x.garrison = raised.map(|(g, _)| g);
-                    if let Some((_, home)) = raised {
-                        x.home = home;
-                    }
-                    self.start_garrison_sight(k);
+                    self.raise_garrison(k);
                 }
                 if let Some(c) = &mut self.conquest {
                     c.economy.close_post(k, false);
@@ -744,16 +718,9 @@ impl crate::World {
     /// The dry ground of a sacked hamlet's cottage ring catches fire,
     /// whatever the weather: the hamlet is burned.
     fn burn_hamlet(&mut self, at: FxVec2) {
-        let (cx, cy) = (at.x.floor_int(), at.y.floor_int());
-        let (r0, r1) = BURN_RING;
-        for y in cy - r1..=cy + r1 {
-            for x in cx - r1..=cx + r1 {
-                let d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
-                // Told as woods catching are, when the fires next burn.
-                if (r0 * r0..=r1 * r1).contains(&d2) {
-                    self.fires.kindle(&self.terrain, x, y);
-                }
-            }
+        // Told as woods catching are, when the fires next burn.
+        for (x, y) in burn_ring(at) {
+            self.fires.kindle(&self.terrain, x, y);
         }
     }
 
@@ -798,6 +765,29 @@ impl crate::World {
         (k < self.hamlets.list.len()).then(|| self.hamlets.ledger.opinion(k, player))
     }
 
+    /// Hamlet `k`'s stance to `player` (Neutral for no such hamlet).
+    pub fn hamlet_stance(&self, k: usize, player: PlayerId) -> crate::relations::Stance {
+        self.hamlets.ledger.stance(k, player)
+    }
+
+    /// Whether hamlet `k` will deal with `player` at all, whoever trades,
+    /// and what one lot costs and gives there (buying Marrow if `buy`):
+    /// the hamlet's half of [`World::barter_check`].
+    pub fn deal_quote(&self, player: PlayerId, k: usize, buy: bool) -> Result<Quote, Refused> {
+        (self.hamlets).may_deal(&self.regiments, &self.stances, k, player)?;
+        self.hamlets.quote(k, player, buy).ok_or(Refused::NoHamlet)
+    }
+
+    /// Whether `player` spares regiment `h`: a hamlet's garrison that
+    /// their side would fight as a party but whose hamlet is not Hostile
+    /// to them (orders on it are a move; attacking it is an act).
+    pub fn spares(&self, player: PlayerId, h: RegimentHandle) -> bool {
+        self.regiments.resolve(h).is_some_and(|i| {
+            self.stances.hostile(player, self.regiments.owner[i])
+                && !self.regiments.fights_party(&self.stances, player, i)
+        })
+    }
+
     /// The hamlet whose garrison regiment `h` is, if it is one.
     pub fn hamlet_of(&self, h: RegimentHandle) -> Option<usize> {
         let i = self.regiments.resolve(h)?;
@@ -815,19 +805,13 @@ impl crate::World {
         k: usize,
         buy: bool,
     ) -> Result<Quote, Refused> {
-        self.hamlets
-            .may_deal(&self.regiments, &self.stances, k, player)?;
-        let i = (self.regiments.standing(trader, player))
-            .filter(|&i| self.combat.civil(&self.regiments, i))
-            .ok_or(Refused::NoTrader)?;
+        // The hamlet's own answer, then the trader's.
+        let q = self.deal_quote(player, k, buy)?;
         let at = self.hamlets.list[k].setup.at;
-        if !near(self.regiments.position[i], at, TRADE_TILES) {
-            return Err(Refused::NoTrader);
-        }
-        let q = self
-            .hamlets
-            .quote(k, player, buy)
-            .ok_or(Refused::NoHamlet)?;
+        (self.regiments.standing(trader, player))
+            .filter(|&i| self.combat.civil(&self.regiments, i))
+            .filter(|&i| near(self.regiments.position[i], at, TRADE_TILES))
+            .ok_or(Refused::NoTrader)?;
         let (grub, marrow) = if buy { (q.grub, 0) } else { (0, q.marrow) };
         let rich =
             (self.conquest.as_ref()).is_some_and(|c| c.economy.can_afford(player, grub, marrow));
@@ -871,13 +855,7 @@ impl crate::World {
 
     /// Whether `player` may give hamlet `k` `lots` of 100 Grub, or why not.
     pub fn gift_check(&self, player: PlayerId, k: usize, lots: u8) -> Result<(), Refused> {
-        let h = self.hamlets.list.get(k).ok_or(Refused::NoHamlet)?;
-        if h.known >> player & 1 == 0 {
-            return Err(Refused::Unknown);
-        }
-        if !h.standing() {
-            return Err(Refused::Ruined);
-        }
+        self.hamlets.met_standing(k, player)?;
         let grub = u32::from(lots) * LOT_GRUB;
         let rich = (self.conquest.as_ref()).is_some_and(|c| c.economy.can_afford(player, grub, 0));
         if lots == 0 || !rich {
@@ -906,14 +884,10 @@ impl crate::World {
     /// not yet Hostile to them, that is an attack on the hamlet (its kin
     /// hear of it), and it turns at the ledger's next second.
     pub(crate) fn provoke(&mut self, player: PlayerId, target: RegimentHandle) {
-        let Some(i) = self.regiments.resolve(target) else {
-            return;
-        };
-        let band = self.regiments.band[i];
-        if self.regiments.owner[i] != GRUBFOLK || self.stances.band_foes(band) >> player & 1 == 1 {
+        if !self.spares(player, target) {
             return;
         }
-        if let Some(k) = self.hamlets.of_band(band) {
+        if let Some(k) = self.hamlet_of(target) {
             (self.hamlets.ledger).remember_with_kin(k, player, Deed::Attacked, Deed::KinAttacked);
         }
     }
@@ -923,10 +897,7 @@ impl crate::World {
     pub(crate) fn creeps_cleared_near(&mut self, by: PlayerId, at: FxVec2) {
         for k in 0..self.hamlets.list.len() {
             if near(self.hamlets.list[k].setup.at, at, CREEPS_NEAR_TILES) {
-                self.hamlets.ledger.remember(k, by, Deed::Creeps, 1);
-                for kin in (0..self.hamlets.list.len()).filter(|&j| j != k) {
-                    self.hamlets.ledger.remember(kin, by, Deed::KinCreeps, 1);
-                }
+                (self.hamlets.ledger).remember_with_kin(k, by, Deed::Creeps, Deed::KinCreeps);
             }
         }
     }
@@ -934,3 +905,49 @@ impl crate::World {
 
 /// Clearing a creep camp this near a hamlet (tiles) is a kindness to it.
 pub const CREEPS_NEAR_TILES: i32 = 30;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn village() -> Hamlet {
+        let s = HamletSetup {
+            kind: HamletKind::Village,
+            ..HamletSetup::default()
+        };
+        Hamlet {
+            setup: s,
+            price: s.kind.base_price(),
+            ..Hamlet::default()
+        }
+    }
+
+    #[test]
+    fn a_lot_of_marrow_costs_more_wary_and_less_friendly_and_sells_for_less() {
+        let h = village();
+        assert_eq!(h.quote(Stance::Neutral, true).marrow, 25);
+        assert_eq!(h.quote(Stance::Wary, true).marrow, 20);
+        assert_eq!(h.quote(Stance::Friendly, true).marrow, 27);
+        // Selling: 100 Grub for Marrow at 70% of 4 a Marrow.
+        assert_eq!(h.quote(Stance::Friendly, false).marrow, 35);
+    }
+
+    #[test]
+    fn buying_a_thousand_grub_of_marrow_costs_about_thirty_percent_more_than_the_first_lot() {
+        let mut hs = Hamlets {
+            list: alloc::vec![village()],
+            ledger: Ledger::new(1),
+        };
+        let first = hs.quote(0, 0, true).unwrap().marrow;
+        let mut got = 0;
+        for _ in 0..10 {
+            got += hs.quote(0, 0, true).unwrap().marrow;
+            hs.traded(0, 0, true);
+        }
+        // Ten lots at the first lot's rate would have given ten times as
+        // much; the rising price makes it cost about 30% more a Marrow.
+        let dearer = (first * 10 * 100 / got) as i32 - 100;
+        assert!((20..=35).contains(&dearer), "{dearer}% dearer");
+        assert!(hs.ledger.liking(0, 0) > crate::relations::START_LIKING);
+    }
+}

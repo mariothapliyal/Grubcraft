@@ -221,17 +221,17 @@ impl Stances {
     }
 
     /// Bit `s` is set when a party whose id is `s` modulo `slots` may hold
-    /// regiments `party`'s don't fight: itself, its allies and the world's
-    /// parties (a Neutral garrison is made way for like a friend), and for a
-    /// world party every slot. The combat grid files regiments by
+    /// regiments `party`'s don't fight: itself, its allies and the
+    /// Grubfolk (a Neutral garrison is made way for like a friend), and for
+    /// the Grubfolk every slot. The combat grid files regiments by
     /// `owner % slots`, so a search for friends only visits these.
     pub(crate) fn friend_slots(&self, party: PlayerId, slots: usize) -> u32 {
         let mut mask = 1 << (party as usize % slots);
-        if self.is_world(party) {
-            return u32::MAX >> (32 - slots.min(32));
-        }
-        for p in (0..MAX_PARTIES).filter(|&p| self.world >> p & 1 == 1) {
-            mask |= 1 << (p % slots);
+        if self.is_world(GRUBFOLK) {
+            if party == GRUBFOLK {
+                return u32::MAX >> (32 - slots.min(32));
+            }
+            mask |= 1 << (GRUBFOLK as usize % slots);
         }
         if let Some(&mine) = self.team.get(party as usize) {
             for (p, &t) in self.team.iter().enumerate() {
@@ -268,8 +268,8 @@ mod tests {
         // A party the lobby didn't list is on its own.
         assert!(s.hostile(0, 9));
         assert!(s.hostile(9, 0));
-        assert_eq!(s.friend_slots(0, 8), 0b1100_0101);
-        assert_eq!(s.friend_slots(9, 8), 0b1100_0010);
+        assert_eq!(s.friend_slots(0, 8), 0b1000_0101);
+        assert_eq!(s.friend_slots(9, 8), 0b1000_0010);
     }
 
     #[test]
@@ -279,8 +279,9 @@ mod tests {
         assert!(!s.is_world(3));
         assert!(!s.hostile(TITAN_SPAWN, GRUBFOLK));
         assert!(s.hostile(TITAN_SPAWN, 0) && s.hostile(1, GRUBFOLK));
-        assert_eq!(s.friend_slots(TITAN_SPAWN, 8), 0xFF);
-        assert_eq!(s.friend_slots(0, 8), 0b1100_0101);
+        assert_eq!(s.friend_slots(TITAN_SPAWN, 8), 0b1100_0000);
+        assert_eq!(s.friend_slots(GRUBFOLK, 8), 0xFF);
+        assert_eq!(s.friend_slots(0, 8), 0b1000_0101);
         assert_eq!(s.players_mask(), 0b1111);
         // Eight listed parties leave no room for the world; nor do none.
         let eight = Stances::from_teams(&[0, 1, 2, 3, 4, 5, 6, 7]);

@@ -22,7 +22,7 @@ use glam::Vec2;
 
 use super::{Clicks, Look, MARROW_ENOUGH, Steward};
 use crate::conquest::kit::EconomyStyle;
-use crate::conquest::{Sense, creeper};
+use crate::conquest::{Sense, creeper, spymaster};
 use crate::perception::{to_fx, to_fx_vec, v2};
 
 /// How often the Envoy thinks.
@@ -69,10 +69,8 @@ impl Steward {
             return;
         };
         let at = v2(hamlet.at);
-        let unsafe_ = (s.view.regiments.iter())
-            .any(|r| s.view.rival(s.party, r.owner) && r.pos.distance(at) <= UNSAFE);
-        let stance = s.world.hamlet_opinion(k, s.party).map(|o| o.stance);
-        if stance == Some(Stance::Wary)
+        let unsafe_ = spymaster::fighters_near(s, &[at], UNSAFE).next().is_some();
+        if s.world.hamlet_stance(k, s.party) == Stance::Wary
             && bank.grub >= GIFT_GRUB
             && s.now >= self.last_gift + GIFT_GAP
             && s.world.gift_check(s.party, k, 1).is_ok()
@@ -119,11 +117,13 @@ impl Steward {
         if unsafe_ || !(buy || sell) {
             return;
         }
-        // The worker nearest the market that isn't building.
-        let worker = (look.workers.iter())
-            .filter(|w| !self.recently_sent(w.handle) && !s.world.builds_only(w.handle))
-            .min_by(|a, b| a.pos.distance(at).total_cmp(&b.pos.distance(at)));
-        let Some(w) = worker else { return };
+        // The free worker nearest the market (a Grub gatherer first).
+        let worker = self
+            .builder(s, look, at)
+            .filter(|&h| !s.world.builds_only(h));
+        let Some(w) = worker.and_then(|h| s.view.get(h)) else {
+            return;
+        };
         let to: Vec2 = at + (w.pos - at).normalize_or_zero() * 4.0;
         let order = Command::MoveTo {
             regiment: w.handle,

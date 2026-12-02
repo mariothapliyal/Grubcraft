@@ -67,10 +67,6 @@ impl Deed {
         Deed::KinAttacked,
         Deed::Raided,
     ];
-
-    fn from_u8(v: u8) -> Deed {
-        Deed::ALL[usize::from(v).min(Deed::ALL.len() - 1)]
-    }
 }
 
 /// What one deed does: to liking and trust each time, the most its memory
@@ -85,14 +81,16 @@ pub struct Rule {
 }
 
 /// The table of deeds (docs/18's first-pass values).
-pub fn rule(deed: Deed) -> Rule {
-    let r = |liking, trust, liking_cap, trust_cap, half_secs| Rule {
-        liking,
-        trust,
-        liking_cap,
-        trust_cap,
-        half_secs,
-    };
+pub const fn rule(deed: Deed) -> Rule {
+    const fn r(liking: i32, trust: i32, liking_cap: i32, trust_cap: i32, half_secs: u32) -> Rule {
+        Rule {
+            liking,
+            trust,
+            liking_cap,
+            trust_cap,
+            half_secs,
+        }
+    }
     match deed {
         Deed::Traded => r(2, 1, 30, 15, 300),
         // Per 20 Grub given.
@@ -141,23 +139,33 @@ impl Stance {
         };
         if past { fresh } else { was }
     }
-
-    fn from_u8(v: u8) -> Stance {
-        match v {
-            0 => Stance::Hostile,
-            1 => Stance::Wary,
-            3 => Stance::Friendly,
-            _ => Stance::Neutral,
-        }
-    }
 }
 
+/// A liking from its memories' sum (in 256ths), -100 to 100.
+fn liking_of(sum: i32) -> i32 {
+    (START_LIKING + sum / ONE).clamp(-100, 100)
+}
+
+/// Each deed's fading a second, in 65536ths: half over its half-life,
+/// times 1 - ln 2 / half a second (ln 2 = 45426 / 65536).
+const KEEP: [i64; Deed::ALL.len()] = {
+    let mut keep = [0; Deed::ALL.len()];
+    let mut k = 0;
+    while k < Deed::ALL.len() {
+        let half = rule(Deed::ALL[k]).half_secs;
+        let half = if half == 0 { 1 } else { half };
+        keep[k] = 65536 - (45426 / half) as i64;
+        k += 1;
+    }
+    keep
+};
+
 /// One memory: hamlet `of` remembers `deed` by player `about`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Memory {
     of: u8,
     about: PlayerId,
-    deed: u8,
+    deed: Deed,
     /// In 256ths of a point.
     liking: i32,
     trust: i32,
@@ -179,7 +187,7 @@ pub struct Opinion {
 pub struct Ledger {
     memories: Vec<Memory>,
     /// Stance of hamlet `h` to player `p`, at `h * MAX_PARTIES + p`.
-    stances: Vec<u8>,
+    stances: Vec<Stance>,
     hamlets: usize,
 }
 
@@ -188,7 +196,7 @@ impl Ledger {
     pub(crate) fn new(hamlets: usize) -> Ledger {
         Ledger {
             memories: Vec::with_capacity(MAX_MEMORIES),
-            stances: alloc::vec![Stance::Neutral as u8; hamlets * MAX_PARTIES],
+            stances: alloc::vec![Stance::Neutral; hamlets * MAX_PARTIES],
             hamlets,
         }
     }
@@ -200,13 +208,13 @@ impl Ledger {
     /// Hamlet `h`'s stance to player `p`.
     pub fn stance(&self, h: usize, p: PlayerId) -> Stance {
         (self.stances.get(h * MAX_PARTIES + usize::from(p)))
-            .map_or(Stance::Neutral, |&s| Stance::from_u8(s))
+            .copied()
+            .unwrap_or(Stance::Neutral)
     }
 
     /// Hamlet `h`'s liking of player `p`, -100 to 100.
     pub fn liking(&self, h: usize, p: PlayerId) -> i32 {
-        let sum: i32 = self.of(h, p).map(|m| m.liking).sum();
-        (START_LIKING + sum / ONE).clamp(-100, 100)
+        liking_of(self.of(h, p).map(|m| m.liking).sum())
     }
 
     /// Hamlet `h`'s trust in player `p`, 0 to 100.
@@ -219,7 +227,7 @@ impl Ledger {
     pub fn opinion(&self, h: usize, p: PlayerId) -> Opinion {
         let mut reasons: [Option<(Deed, i32)>; 2] = [None; 2];
         for m in self.of(h, p) {
-            let r = (Deed::from_u8(m.deed), m.liking / ONE);
+            let r = (m.deed, m.liking / ONE);
             if r.1 == 0 {
                 continue;
             }
@@ -252,7 +260,7 @@ impl Ledger {
         let add =
             |v: i32, step: i32, cap: i32| (v + step * times * ONE).clamp(-cap * ONE, cap * ONE);
         let found = (self.memories.iter_mut())
-            .find(|m| usize::from(m.of) == h && m.about == p && m.deed == deed as u8);
+            .find(|m| usize::from(m.of) == h && m.about == p && m.deed == deed);
         if let Some(m) = found {
             m.liking = add(m.liking, r.liking, r.liking_cap);
             m.trust = add(m.trust, r.trust, r.trust_cap);
@@ -270,7 +278,7 @@ impl Ledger {
         self.memories.push(Memory {
             of: h as u8,
             about: p,
-            deed: deed as u8,
+            deed,
             liking: add(0, r.liking, r.liking_cap),
             trust: add(0, r.trust, r.trust_cap),
         });
@@ -289,10 +297,7 @@ impl Ledger {
     /// point of each is forgotten.
     pub(crate) fn fade(&mut self) {
         for m in &mut self.memories {
-            // Half over `half` seconds: times 1 - ln 2 / half a second, in
-            // 65536ths (ln 2 = 45426 / 65536).
-            let half = rule(Deed::from_u8(m.deed)).half_secs.max(1);
-            let keep = 65536 - i64::from(45426 / half);
+            let keep = KEEP[m.deed as usize];
             let fade = |v: i32| (i64::from(v) * keep / 65536) as i32;
             m.liking = fade(m.liking);
             m.trust = fade(m.trust);
@@ -310,15 +315,27 @@ impl Ledger {
         holds: impl Fn(usize, PlayerId) -> bool,
         mut set: impl FnMut(usize, PlayerId, Stance),
     ) {
+        // Every (hamlet, player)'s liking summed in one pass over the
+        // memories, on the stack.
+        let mut sums = [0i32; crate::hamlets::MAX_HAMLETS * MAX_PARTIES];
+        for m in &self.memories {
+            if let Some(s) = sums.get_mut(usize::from(m.of) * MAX_PARTIES + usize::from(m.about)) {
+                *s += m.liking;
+            }
+        }
         for h in 0..self.hamlets {
             for p in (0..MAX_PARTIES as PlayerId).filter(|p| players >> p & 1 == 1) {
                 let was = self.stance(h, p);
-                let mut now = Stance::from_liking(self.liking(h, p), was);
+                let sum = sums
+                    .get(h * MAX_PARTIES + usize::from(p))
+                    .copied()
+                    .unwrap_or(0);
+                let mut now = Stance::from_liking(liking_of(sum), was);
                 if was == Stance::Hostile && now != Stance::Hostile && holds(h, p) {
                     now = Stance::Hostile;
                 }
                 if now != was {
-                    self.stances[h * MAX_PARTIES + usize::from(p)] = now as u8;
+                    self.stances[h * MAX_PARTIES + usize::from(p)] = now;
                     set(h, p, now);
                 }
             }
@@ -330,12 +347,12 @@ impl Ledger {
         for m in &self.memories {
             h.u8(m.of);
             h.u8(m.about);
-            h.u8(m.deed);
+            h.u8(m.deed as u8);
             h.i32(m.liking);
             h.i32(m.trust);
         }
         for &s in &self.stances {
-            h.u8(s);
+            h.u8(s as u8);
         }
     }
 }
@@ -422,6 +439,6 @@ mod tests {
             }
         }
         assert_eq!(l.memories.len(), MAX_MEMORIES);
-        assert!(l.memories.capacity() == MAX_MEMORIES);
+        assert_eq!(l.memories.capacity(), MAX_MEMORIES);
     }
 }
