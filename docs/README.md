@@ -52,6 +52,7 @@ Read in order the first time; afterwards each document stands alone.
 | 44 | [Hero abilities](44-hero-abilities.md) | Heroes stage H2, built 2026-11-28: two abilities a hero (a basic one with three ranks and an ultimate from level 6), 24 in all, no skill points, cast from the command grid |
 | 45 | [Prisoners after battles](45-prisoners.md) | Built 2026-11-28: a broken regiment caught alone surrenders; prisoners are held at the captor's base, work, can be ransomed back, escape when the stockade falls, and can be recruited or executed; drawn stockades are stage 2, not built |
 | 46 | [First-person hero (Take command)](46-first-person-hero.md) | Built 2026-11-28 to 2026-12-01 (stages A, B, C1 and C2): step into a hero with F6, walk, strike and guard by hand, aim its abilities, pull out to third person, and command the army from the field with the Q wheel; what is still open is listed at the end |
+| 47 | [The Reach Lives](47-the-reach-lives.md) | Plan to finish M4 (2026-12-02): creep camps, the relations ledger and hero items; playable hamlets; mercenary companies and frontier sites; Titan Events and Shrines; post-game screen and Restage; Codex and sound; Hollow Lung and Marrowfen; the water engine's last stages |
 | — | [Glossary](glossary.md) | Terms used across the docs |
 | — | [ADR 0001: Engine and language](adr/0001-engine-and-language.md) | Why a custom Rust engine |
 | — | [Dependencies](dependencies.md) | Every third-party crate, why it's there and what it costs |
