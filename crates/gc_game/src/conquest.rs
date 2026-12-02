@@ -965,7 +965,10 @@ mod tests {
             }
             assert_eq!(c.worker, u.worker());
         }
-        assert_eq!(unit_stats(&data).len(), data.conquest_units.len());
+        assert_eq!(
+            unit_stats(&data).len(),
+            data.conquest_units.len() + data.creeps.len()
+        );
     }
 
     /// The lobby's Conquest maps are gc_map's shipped maps, in its order,

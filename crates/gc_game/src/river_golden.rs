@@ -63,7 +63,7 @@ fn script(
     if t == FELL_AT
         && let Some(&regiment) = crew.first()
         && let Some((x, y)) = nearest(world, start, |x, y| {
-            world.fells_into(x, y) && world.overgrown([x, y, 1, 1])
+            world.fells_into(x, y) && world.overgrown([x, y, 1, 1]) && clear_of_camps(world, x, y)
         })
     {
         let half = FELL_SIDE / 2;
@@ -75,13 +75,24 @@ fn script(
     }
     if t == DUMP_AT
         && let Some(&regiment) = crew.get(1)
-        && let Some((x, y)) = nearest(world, start, |x, y| world.takes_raft(p, x, y))
+        && let Some((x, y)) = nearest(world, start, |x, y| {
+            world.takes_raft(p, x, y) && clear_of_camps(world, x, y)
+        })
     {
         out.push(order(Command::Dump {
             regiment,
             tile: (x as i16, y as i16),
         }));
     }
+}
+
+/// Whether the tile `(x, y)` is out of every creep camp's leash, so the
+/// worker sent there isn't set on by its creeps.
+fn clear_of_camps(world: &World, x: i32, y: i32) -> bool {
+    let leash = gc_fixed::Fx::from_int(gc_sim::camps::LEASH_TILES);
+    world
+        .camps()
+        .all(|c| (c.at - gc_fixed::FxVec2::from_ints(x, y)).length() > leash)
 }
 
 /// Play the script through a recorder.
@@ -92,7 +103,8 @@ pub fn record() -> Replay {
     let mut world = game.world(&plan);
     let mut rec = Recorder::new(&game.setup(), &world, String::new()).conquest(plan);
     game.open(&mut world, |w, orders| rec.tick(w, orders));
-    let starts = game.map.starts();
+    // Each side's own start (the map lists more starts than are played).
+    let starts = conquest::player_starts(&game.map, FACTIONS.len());
     let worker = Kit::of(&real.data, &real.table, FACTIONS[0]).worker;
     let mut out = Vec::new();
     while world.tick_count() < MINUTES * 60 * TICKS_PER_SECOND {

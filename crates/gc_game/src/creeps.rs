@@ -154,17 +154,25 @@ pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
     // sites' (1, richer prizes first, a golem site before a toad site of
     // the same prize: it stands over the start's second vein), then veins' (2).
     let mut camps: Vec<(u8, bool, CampSetup)> = Vec::new();
+    let standable = std::cell::OnceCell::new();
+    let clear = |post: (i32, i32)| clear_of_starts(map, &starts, &standable, post);
     for (n, o) in map.objects.iter().enumerate() {
         match o.kind {
             Kind::CreepCamp if boss_lair == Some(n) => {
-                camps.push((0, false, setup(tile_centre(o.at), BOSS_CAMP)));
-            }
-            Kind::CreepCamp => {
-                if let Some(k) = kind_of(&o.label) {
-                    camps.push((1, o.label != MARROW_GOLEMS, setup(tile_centre(o.at), k)));
+                if let Some(at) = clear(o.at) {
+                    camps.push((0, false, setup(tile_centre(at), BOSS_CAMP)));
                 }
             }
-            Kind::OldMouth => camps.push((0, false, setup(tile_centre(o.at), BOSS_CAMP))),
+            Kind::CreepCamp => {
+                if let (Some(k), Some(at)) = (kind_of(&o.label), clear(o.at)) {
+                    camps.push((1, o.label != MARROW_GOLEMS, setup(tile_centre(at), k)));
+                }
+            }
+            Kind::OldMouth => {
+                if let Some(at) = clear(o.at) {
+                    camps.push((0, false, setup(tile_centre(at), BOSS_CAMP)));
+                }
+            }
             Kind::MarrowVein if o.owner.is_none() => {
                 let (x, y) = o.at;
                 let away = starts
@@ -173,14 +181,9 @@ pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
                     .map_or((0, 1), |s| ((x - s.0).signum(), (y - s.1).signum()));
                 let post = (x + away.0 * VEIN_OFFSET, y + away.1 * VEIN_OFFSET);
                 let t = map.tiles as i32 - 1;
-                camps.push((
-                    2,
-                    false,
-                    setup(
-                        tile_centre((post.0.clamp(0, t), post.1.clamp(0, t))),
-                        VEIN_CAMP,
-                    ),
-                ));
+                if let Some(at) = clear((post.0.clamp(0, t), post.1.clamp(0, t))) {
+                    camps.push((2, false, setup(tile_centre(at), VEIN_CAMP)));
+                }
             }
             _ => {}
         }
@@ -200,6 +203,77 @@ pub fn camps_of(data: &GameData, map: &Map) -> Vec<CampSetup> {
     }
     kept
 }
+
+/// Camp posts stand at least this far from every start, in tiles. Creeps
+/// chase up to their leash from the post, so a camp nearer a start would
+/// raid the base (and kill the starting workers).
+pub const START_CLEAR: i32 = gc_sim::camps::LEASH_TILES + 8;
+
+/// Where a camp meant for tile `post` stands: `post` if it is `START_CLEAR`
+/// tiles from every start, else moved straight away from the nearest start
+/// (along start to post; east if they coincide) until it is, clamped to the
+/// map and nudged to the nearest standable tile that is still clear. None if
+/// no such tile is near, or another start is also too close.
+fn clear_of_starts(
+    map: &Map,
+    starts: &[(i32, i32)],
+    standable: &std::cell::OnceCell<Vec<bool>>,
+    post: (i32, i32),
+) -> Option<(i32, i32)> {
+    let d2 =
+        |a: (i32, i32), b: (i32, i32)| i64::from(a.0 - b.0).pow(2) + i64::from(a.1 - b.1).pow(2);
+    let need = i64::from(START_CLEAR).pow(2);
+    let near = *starts.iter().min_by_key(|&&s| d2(s, post))?;
+    if d2(near, post) >= need {
+        return Some(post);
+    }
+    let (dx, dy) = match (post.0 - near.0, post.1 - near.1) {
+        (0, 0) => (1, 0),
+        d => d,
+    };
+    // Integer length, rounded up, then a tile's margin for rounding.
+    let len = i64::from(dx).pow(2) + i64::from(dy).pow(2);
+    let mut l = (len as f64).sqrt() as i64;
+    while l * l < len {
+        l += 1;
+    }
+    let reach = i64::from(START_CLEAR) + 1;
+    let t = map.tiles as i32 - 1;
+    let along = |from: i32, d: i32| {
+        ((i64::from(from) * l + i64::from(d) * reach).div_euclid(l) as i32).clamp(0, t)
+    };
+    let moved = (along(near.0, dx), along(near.1, dy));
+    let clear = |p: (i32, i32)| starts.iter().all(|&s| d2(s, p) >= need);
+    let side = map.tiles as usize;
+    let standable = standable.get_or_init(|| {
+        let ground = map.tile_ground(&map.sim_nav_costs());
+        map.standable(&ground)
+    });
+    // The nearest standable, clear tile to the moved post (ties by row,
+    // then column), searched in growing squares.
+    let mut best: Option<(i64, (i32, i32))> = None;
+    for r in 0..=NUDGE_TILES {
+        for y in (moved.1 - r).max(0)..=(moved.1 + r).min(t) {
+            for x in (moved.0 - r).max(0)..=(moved.0 + r).min(t) {
+                let p = (x, y);
+                if standable.get(y as usize * side + x as usize) == Some(&true) && clear(p) {
+                    let d = d2(p, moved);
+                    if best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, p));
+                    }
+                }
+            }
+        }
+        // Everything outside this square is at least `r` away.
+        if best.is_some_and(|(bd, _)| bd <= i64::from(r).pow(2)) {
+            break;
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// How far, in tiles, a moved camp post is nudged to open ground.
+const NUDGE_TILES: i32 = 12;
 
 fn sq(tiles: i32) -> u64 {
     u64::from(Fx::from_int(tiles).raw().unsigned_abs()).pow(2)
@@ -271,7 +345,11 @@ mod tests {
             .collect();
         assert!(!sites.is_empty(), "no golem sites on the map");
         for o in sites {
-            let at = tile_centre(o.at);
+            // Moved clear of the starts, as `camps_of` places it.
+            let starts: Vec<_> = starts.iter().map(|s| s.at).collect();
+            let moved = clear_of_starts(&map, &starts, &Default::default(), o.at)
+                .expect("a golem site has room clear of the starts");
+            let at = tile_centre(moved);
             assert!(
                 camps.iter().any(|c| c.at == at
                     && c.creeps.iter().flatten().count() == 2
@@ -279,6 +357,36 @@ mod tests {
                 "the golem site camp at {:?} was dropped",
                 o.at
             );
+        }
+    }
+
+    #[test]
+    fn no_camp_stands_within_a_leash_of_a_start() {
+        let data = crate::data::load();
+        let grown = gc_map::SHIPPED.len() + 1 + gc_map::wilds::Wildness::ALL.len();
+        let clear = sq(START_CLEAR);
+        for (choice, tiles) in [(gc_ui::lobby::DEFAULT_CONQUEST_MAP, 384), (grown, 0)] {
+            for seed in 1..=6 {
+                let map = crate::conquest::make_map(choice, tiles, seed);
+                let starts: Vec<_> = map.objects_of(Kind::Start).collect();
+                assert!(!starts.is_empty());
+                let camps = camps_of(&data, &map);
+                println!(
+                    "choice {choice} tiles {tiles} seed {seed}: {} camps",
+                    camps.len()
+                );
+                assert!(camps.len() >= 4, "{} camps (seed {seed})", camps.len());
+                for c in &camps {
+                    for s in &starts {
+                        assert!(
+                            (c.at - tile_centre(s.at)).length_sq_raw() >= clear,
+                            "camp at {:?} too near the start at {:?} (seed {seed})",
+                            c.at,
+                            s.at
+                        );
+                    }
+                }
+            }
         }
     }
 }
