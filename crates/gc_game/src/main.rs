@@ -203,11 +203,13 @@ mod fx_demo;
 #[cfg(test)]
 mod goldens;
 mod ground_look;
+mod hamlet_marks;
 mod haze;
 #[cfg(test)]
 mod headless;
 mod land;
 mod lights;
+mod parley;
 mod person_cast;
 mod person_feel;
 mod person_hud;
@@ -225,6 +227,8 @@ mod drawn_tool;
 #[cfg(test)]
 mod field_heroes_golden;
 mod guide_data;
+#[cfg(test)]
+mod hamlets_golden;
 mod hero_casts;
 #[cfg(test)]
 mod hero_golden;
@@ -1337,6 +1341,16 @@ struct Running {
     last_right: Option<(Instant, Vec<RegimentHandle>)>,
     /// The enemy regiment last ordered attacked, marked on the ground briefly.
     attack_mark: Option<(RegimentHandle, Instant)>,
+    /// An attack on a hamlet's garrison that is not Hostile to you, waiting
+    /// for its second click: the garrison and when the first click was.
+    attack_warn: Option<(RegimentHandle, Instant)>,
+    /// The hamlet whose parley panel is open.
+    parley: Option<parley::Parley>,
+    /// The parley panel and buttons as last built.
+    parley_cache: Option<parley::ParleyCache>,
+    /// The hamlets as the viewer last saw them (never the live state under
+    /// fog).
+    hamlet_memory: hamlet_marks::HamletMemory,
     /// Orders just given, drawn as fading ghost plates from the click on.
     order_marks: Vec<OrderMark>,
     sim_clock: Duration,
@@ -2462,6 +2476,10 @@ impl App {
             last_group_key: None,
             last_right: None,
             attack_mark: None,
+            attack_warn: None,
+            parley: None,
+            parley_cache: None,
+            hamlet_memory: Default::default(),
             order_marks: Vec::new(),
             sim_clock: Duration::ZERO,
             speed: NORMAL_SPEED,
@@ -3083,6 +3101,7 @@ impl ApplicationHandler for App {
                         KeyCode::Escape if down && r.hud.armed.is_some() => {
                             r.hud.armed = None;
                         }
+                        KeyCode::Escape if down && r.parley.is_some() => r.parley = None,
                         KeyCode::Escape if down && r.hud.help_open() => r.toggle_help(),
                         KeyCode::Escape if down && r.hud.build_menu => r.set_build_menu(false),
                         // Esc first gets you out of a ride.
@@ -3473,6 +3492,7 @@ impl Running {
                 } else {
                     self.selected.clear();
                 }
+                self.parley = None;
                 if let Some(rect) = self.selection_box() {
                     self.regiments_in_box(rect);
                     for i in 0..self.boxed.len() {
@@ -3498,6 +3518,10 @@ impl Running {
                         None => {
                             if let Some(b) = building {
                                 self.selected.select_structure(b);
+                            } else if let Some(k) = self.hamlet_under_cursor() {
+                                // Nothing of yours there: the hamlet's
+                                // garrison or green opens its parley panel.
+                                self.open_parley(k);
                             }
                         }
                     }
@@ -3546,10 +3570,13 @@ impl Running {
                 let plain = drag.is_none().then(|| self.ground_under_cursor()).flatten();
                 // Riding, the ground point lies far behind a soldier clicked
                 // on, so a body the ray passes through comes first.
+                // A hamlet's garrison that is not Hostile to you is never
+                // attacked by a right-click: the order is a move there.
                 let body = drag
                     .is_none()
                     .then(|| self.body_under_cursor(false))
-                    .flatten();
+                    .flatten()
+                    .filter(|&h| !self.world.spares(self.sandbox.side, h));
                 // A tower picks its target; it has nothing to rally.
                 if drag.is_none() && self.tower_right_click(body, plain) {
                     self.input.right_down = None;
@@ -3579,7 +3606,9 @@ impl Running {
                     self.input.right_down = None;
                     return;
                 }
-                let target = body.or_else(|| plain.and_then(|p| self.enemy_at(p)));
+                let target = body
+                    .or_else(|| plain.and_then(|p| self.enemy_at(p)))
+                    .filter(|&h| !self.world.spares(self.sandbox.side, h));
                 // Shift queues a move or an attack after the current orders.
                 let queue = self.input.shift;
                 let mut ordered = false;
@@ -5553,6 +5582,7 @@ impl Running {
         }
         if !viewing {
             self.push_camp_marks();
+            self.push_hamlet_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
@@ -6246,6 +6276,7 @@ impl Running {
             !self.reveal_all,
         );
         self.refresh_camp_memory();
+        self.refresh_hamlet_memory();
         self.river_picture.update(
             self.last_frame,
             &mut self.renderer,
@@ -7944,6 +7975,10 @@ impl Running {
         self.reveal_all &= kind.is_sandbox();
         self.fog.reset();
         self.camp_memory.reset();
+        self.hamlet_memory.reset();
+        self.parley = None;
+        self.parley_cache = None;
+        self.attack_warn = None;
         self.river_watch.reset();
         self.river_picture.reset();
         self.cinema.reset();
@@ -8487,6 +8522,43 @@ impl Running {
             let at = from_fx_vec(c.at);
             reveal || fog.sees_tile((at.x as i32, at.y as i32))
         });
+    }
+
+    /// Update what the viewer remembers of the hamlets: one whose middle is
+    /// in sight shows its live state, the rest what was last seen.
+    fn refresh_hamlet_memory(&mut self) {
+        let (fog, reveal, side) = (&self.fog, self.reveal_all, self.sandbox.side);
+        let world = &self.world;
+        self.hamlet_memory.update(
+            side,
+            world.hamlets(),
+            |v| {
+                let at = from_fx_vec(v.at);
+                reveal || fog.sees_tile((at.x as i32, at.y as i32))
+            },
+            |k| world.hamlet_stance(k, side),
+        );
+    }
+
+    /// A ring at each hamlet's middle in the colour of how it counts you
+    /// (the green's ring too for the one whose panel is open), and an arc
+    /// of red dashes round one being sacked.
+    fn push_hamlet_marks(&mut self) {
+        let open = self.parley.as_ref().map(|p| p.hamlet);
+        let tick = self.world.tick_count();
+        for (k, m) in self.hamlet_memory.marks().iter().enumerate() {
+            let sack = m
+                .view
+                .sack
+                .map(|(_, since)| hamlet_marks::sack_progress(since, tick));
+            hamlet_marks::push_marks(
+                &mut self.instances,
+                from_fx_vec(m.view.at),
+                m.color(),
+                open == Some(k),
+                sack,
+            );
+        }
     }
 
     /// A ring at each camp's post that is not cleared, in its mood's colour,
@@ -9151,6 +9223,13 @@ impl Running {
         if !old_news {
             news.extend(camp_lines.iter().map(String::as_str));
         }
+        // Hamlets met, turning on the viewer, sacked or raising a guard.
+        let hamlet_lines = if old_news {
+            Vec::new()
+        } else {
+            self.hamlet_news()
+        };
+        news.extend(hamlet_lines.iter().map(String::as_str));
         // Said together, so none hides another from the same tick.
         if !news.is_empty() {
             self.say(news.join(". "));
@@ -9194,6 +9273,64 @@ impl Running {
                             name.trim_start_matches("The "),
                             card.name,
                         ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        lines
+    }
+
+    /// The news of the last tick's hamlet events, only those the viewer can
+    /// know: a hamlet they met, one that now counts them differently (one
+    /// they have met), a sack they did or can see, and a hamlet they know
+    /// raising a guard again.
+    fn hamlet_news(&mut self) -> Vec<String> {
+        let side = self.sandbox.side;
+        let mut lines = Vec::new();
+        for &e in self.world.events() {
+            use gc_sim::events::Event;
+            let (k, view) = match e {
+                Event::HamletMet { hamlet, .. }
+                | Event::HamletStance { hamlet, .. }
+                | Event::HamletSacked { hamlet, .. }
+                | Event::HamletRaised { hamlet, .. } => (
+                    usize::from(hamlet),
+                    self.world.hamlets().nth(usize::from(hamlet)),
+                ),
+                _ => continue,
+            };
+            let Some(view) = view else {
+                continue;
+            };
+            let name = hamlet_marks::hamlet_name(k, view.kind);
+            let met = view.known >> side & 1 != 0;
+            match e {
+                Event::HamletMet { players, .. } if players >> side & 1 != 0 => {
+                    lines.push(hamlet_marks::met_line(name, view.kind));
+                }
+                Event::HamletStance { player, stance, .. } if player == side && met => {
+                    lines.push(hamlet_marks::stance_line(name, stance));
+                }
+                Event::HamletSacked {
+                    by,
+                    grub,
+                    marrow,
+                    at,
+                    ..
+                } => {
+                    let at = from_fx_vec(at);
+                    if by == side {
+                        lines.push(hamlet_marks::sacked_line(true, "", name, grub, marrow));
+                    } else if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
+                        let who = party_name(&self.parties, by);
+                        lines.push(hamlet_marks::sacked_line(false, &who, name, grub, marrow));
+                    }
+                }
+                Event::HamletRaised { at, .. } if met => {
+                    let at = from_fx_vec(at);
+                    if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
+                        lines.push(hamlet_marks::raised_line(name));
                     }
                 }
                 _ => {}
@@ -10683,6 +10820,35 @@ impl Running {
         }
     }
 
+    /// Burn the scenery of each hamlet the viewer last saw sacked or razed,
+    /// and rebuild it once the viewer has seen it standing again, so a sacked
+    /// hamlet looks burnt for its five minutes and a razed Bazaar stays so.
+    /// Read from what the viewer remembers, never the live state under fog.
+    /// The roofs of a newly burnt hamlet take crows, as any ruin does.
+    fn follow_hamlet_sim(&mut self) {
+        let marks: Vec<(usize, bool)> = (self.hamlet_memory.marks().iter())
+            .filter_map(|m| {
+                let site = self.ambient.hamlets.site_at(from_fx_vec(m.view.at))?;
+                Some((site, m.ruined()))
+            })
+            .collect();
+        let (map, scenery) = (&self.heightmap, &self.scenery);
+        for (i, burnt) in marks {
+            if !self.ambient.hamlets.follow_sim(i, burnt) {
+                continue;
+            }
+            let hamlets = &self.ambient.hamlets;
+            let roofs = hamlets.roofs(
+                i,
+                |m| scenery.height_of(m),
+                |p| ground_of(map, p),
+                |t| scenery.occupied_at(t),
+            );
+            let (centre, reach) = (hamlets.centre(i), hamlets.reach(i));
+            self.aftermath.roost(centre, reach, roofs.into_iter());
+        }
+    }
+
     /// What the dead leave in the land, `dt` seconds of effects time on:
     /// once a second, a hamlet with enough of the fallen the viewer has seen
     /// among its houses is ruined and crows come to roost on it, and a crow
@@ -10704,6 +10870,9 @@ impl Running {
             let scenery = &self.scenery;
             (self.aftermath)
                 .unroof(|p| scenery.occupied_at((p.x.floor() as i32, p.y.floor() as i32)));
+        }
+        if due {
+            self.follow_hamlet_sim();
         }
         if ruins || bodies {
             let lying: Vec<Vec2> = lying_bodies(&self.puppets).collect();

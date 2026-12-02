@@ -55,15 +55,21 @@ Grubfolk are small, round, hard-working neutral farmers who live by seeps and ha
 | Town | Grub↔Marrow, items | Militia, Slingers, a hired hero-for-a-while | Medium, palisade |
 | Bazaar (1 per map, centre-ish) | Best prices, rare items | Exotic mercenaries (titan-spawn tamers) | Heavy, walls |
 
+*As built in stage 2a:* the markets trade Grub and Marrow only, and the garrisons are the Village Guard, Town Watch and Bazaar Guard (`data/creeps.ron`). Items, mercenaries and rumours come in stage 2b. There is no hall and no palisade yet, so the table's palisade and walls are not in play.
+
 ### Reputation
-Each hamlet tracks a reputation per player: **Friendly**, **Neutral**, **Wary** or **Hostile** (Neutral is where every hamlet starts). Reputation is the hamlet's entry in the relations ledger that every party shares, built from fading memories of what you did ([18 · AI](18-ai.md#relations)), so the hamlet's banner tooltip can always say why it feels the way it does.
-- Trading regularly nudges a hamlet towards Friendly (better prices).
-- Attacking a hamlet's units, raiding it, or razing it makes it Hostile to you and every other hamlet Wary of you for 10 minutes.
-- Hostile hamlets shoot at your units in range and will not trade.
-- The Concord's Magnate can buy a hamlet outright (*Hostile Takeover*), making it an exclusive trade post.
+Each hamlet keeps a stance to each player: **Friendly**, **Neutral**, **Wary** or **Hostile**. The stance follows the hamlet's liking: Friendly from +30, Neutral from 0, Wary below 0 and Hostile from -30, with a 5-point gap so it doesn't flicker. Every hamlet starts at liking +10 (Neutral) for every player. Liking is built from fading memories of what you did, kept in the relations ledger (the rules table is in `gc_sim::relations`; see [18 · AI](18-ai.md#memories-and-time)), so the parley panel can always say why. The full stage 2a rules are in [47 · stage 2](47-the-reach-lives.md#stage-2--playable-hamlets-sim-prs-2-and-3).
+- Trading nudges a hamlet towards Friendly: +2 liking a trade, up to +30, fading by half every 5 minutes. Friendly hamlets charge 10% less for the Marrow you buy from them.
+- Gifts of Grub give +1 liking per 20 Grub, up to +25, fading by half every 3 minutes.
+- Attacking a hamlet's garrison makes it Hostile to you: liking -50, fading by half every 10 minutes. Every other hamlet takes -25, fading by half every 4 minutes, so they turn Wary of you for a while.
+- Hostile hamlets fight your units within 12 tiles of their home and will not trade. Gifts are still taken.
+- A hamlet is unknown until one of your regiments comes within 20 tiles of it. Until then it neither trades nor takes gifts.
+- The Concord's Magnate can buy a hamlet outright (*Hostile Takeover*). That is not built yet.
 
 ### Raiding
-Destroy the palisade (or the town hall for villages) and you loot its store: roughly 400 Grub and 100 Marrow for a village, more for towns. The hamlet becomes a ruin for 5 minutes, then rebuilds hostile to the raider. A razed Bazaar never rebuilds. Raiding is a strong tempo play that costs you every future deal.
+A raid is a **sack**. With no unbroken garrison within 16 tiles of home, a fighting regiment of a player the hamlet is Hostile to can hold the green: within 6 tiles of its middle, with none of that player's enemies within 10 tiles, for 20 seconds. The attacker takes the store: roughly 400 Grub and 100 Marrow for a village, 700 and 180 for a Town, 1,200 and 300 for the Bazaar. The hamlet burns, stands ruined for 5 minutes, then rebuilds hostile to the raider with an empty store that refills over 10 minutes. A ruined hamlet closes its trade post to Concord caravans and refuses Hire Militia. A razed Bazaar never rebuilds. The hamlet remembers a sack: liking -80 and trust -40, fading by half over 30 minutes.
+
+A garrison killed without a sack is raised again after 3 minutes, once none of the hamlet's enemies are near. Raiding is a strong tempo play that costs you every future deal.
 
 ## Creep camps (Titan-spawn)
 

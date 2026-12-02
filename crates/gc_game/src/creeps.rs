@@ -10,6 +10,7 @@ use gc_fixed::{Fx, FxVec2};
 use gc_map::{Kind, Map};
 use gc_sim::UnitId;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS};
+use gc_sim::hamlets::{HamletKind, HamletSetup};
 
 use crate::conquest::tile_centre;
 
@@ -19,14 +20,20 @@ pub const BILE_TOADS: &str = "Bile Toads";
 pub const MARROW_GOLEMS: &str = "Marrow Golems";
 pub const RIB_HARPIES: &str = "Rib Harpies";
 pub const OLD_MOUTH: &str = "The Old Mouth";
+/// The hamlets' garrisons, Village, Town and Bazaar (also in
+/// `data/creeps.ron`).
+pub const GARRISONS: [&str; 3] = ["Village Guard", "Town Watch", "Bazaar Guard"];
 
 /// The faction model each creep wears until it has one of its own.
-pub const BORROWED: [(&str, &str); 5] = [
+pub const BORROWED: [(&str, &str); 8] = [
     (GUTWORMS, "Burrowers"),
     (BILE_TOADS, "Spitters"),
     (MARROW_GOLEMS, "Shellbacks"),
     (RIB_HARPIES, "Drone-Moths"),
     (OLD_MOUTH, "Colossus Maw"),
+    (GARRISONS[0], "Grubfolk Militia"),
+    (GARRISONS[1], "Grubfolk Militia"),
+    (GARRISONS[2], "Grubfolk Militia"),
 ];
 
 /// The model name a unit called `name` is drawn with: its own, or for a
@@ -115,6 +122,27 @@ fn kind_of(label: &str) -> Option<Kind_> {
 fn creep_id(data: &GameData, name: &str) -> Option<UnitId> {
     let k = data.creeps.iter().position(|c| c.name() == name)?;
     UnitId::try_from(data.conquest_units.len() + k).ok()
+}
+
+/// The hamlets on `map`, in the order of [`crate::conquest::posts_of`]
+/// (hamlet `k` trades at post `k`), each with its kind's garrison.
+pub fn hamlets_of(data: &GameData, map: &Map) -> Vec<HamletSetup> {
+    map.objects
+        .iter()
+        .filter_map(|o| {
+            let kind = match o.kind {
+                Kind::Village => HamletKind::Village,
+                Kind::Town => HamletKind::Town,
+                Kind::Bazaar => HamletKind::Bazaar,
+                _ => return None,
+            };
+            Some(HamletSetup {
+                at: tile_centre(o.at),
+                kind,
+                garrison: creep_id(data, GARRISONS[kind as usize]),
+            })
+        })
+        .collect()
 }
 
 /// The creep camps on `map`, in its order: a camp at each creep camp site

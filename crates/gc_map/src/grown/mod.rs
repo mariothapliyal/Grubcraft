@@ -923,6 +923,10 @@ pub fn describe_conquest(tiles: i32, seed: u64, wildness: Wildness) -> Option<Ma
         .or_else(|| crate::conquest::describe_wilds(tiles, seed, wildness))
 }
 
+/// The side of the Medium Conquest map the lobby offers: from here up
+/// the grown land has Towns and a Bazaar (Small, 320, has Villages only).
+const MEDIUM_TILES: i32 = 448;
+
 /// How many seeds in a row [`describe_conquest`] tries.
 const CONQUEST_TRIES: u64 = 16;
 
@@ -1100,6 +1104,14 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         (k * tiles * tiles + 256 * 256) / (512 * 512)
     };
     let lairs = per_area(&mut rng, 1, 2);
+    // Medium Conquest maps and up (docs/47 stage 2) have Towns too, one
+    // turned pair for each four starts (at least one), and a Bazaar. They
+    // come last so the other sites stand where they always stood.
+    let towns = if conquest && tiles >= MEDIUM_TILES {
+        (starts.len() as i32 / 4).max(1)
+    } else {
+        0
+    };
     let sites = [
         (Kind::Village, "Grubfolk village", per_area(&mut rng, 1, 2)),
         (
@@ -1110,6 +1122,7 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         (Kind::CreepCamp, "The old fort", per_area(&mut rng, 1, 1)),
         (Kind::CreepCamp, "The lair", lairs),
         (Kind::Shrine, "The standing stones", 1),
+        (Kind::Town, "Grubfolk town", towns),
     ];
     // How much a site of each kind likes a spot: villages water (a lake
     // shore, where rivers meet), the old fort the ground standing over its
@@ -1155,6 +1168,13 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
             woods + gc_fixed::isqrt_u64(far as u64) as i32 / 2
         }
         "The standing stones" => height(p),
+        // A town stands where the starts are as near equally far as the
+        // land allows.
+        "Grubfolk town" => {
+            let d = starts.iter().map(|&s| dist2(s, p));
+            let (lo, hi) = (d.clone().min().unwrap_or(0), d.max().unwrap_or(0));
+            -(gc_fixed::isqrt_u64(hi as u64) as i32 - gc_fixed::isqrt_u64(lo as u64) as i32)
+        }
         _ => 0,
     };
     'kinds: for (kind, label, count) in sites {
@@ -1227,6 +1247,31 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
                     }
                 }
             }
+        }
+    }
+    // The Bazaar: one, nearest the middle with room and clear of the
+    // starts as the sites are (and a little clear of the Heart).
+    if towns > 0 {
+        let middle = heart_tile(n);
+        let clear = |q: Pos| {
+            room(q, 3)
+                && taken.iter().all(|&(p, r)| {
+                    let r = if p == middle { 12 } else { r };
+                    dist2(p, q) >= (r + reach) * (r + reach)
+                })
+        };
+        if let Some(at) = nearest(middle, tiles / 5, &clear) {
+            def.objects.push(Object {
+                kind: Kind::Bazaar,
+                at,
+                owner: None,
+                label: "The Bazaar".into(),
+                once: true,
+            });
+            def.cover.push(CoverOp {
+                shape: Shape::Disc { at, r: reach / 2 },
+                kind: CoverKind::Open,
+            });
         }
     }
     // The sites' open ground and the knolls change the land a little: the
@@ -1907,5 +1952,60 @@ mod fairness_probe {
                 println!("{tiles} {w:?}: {v:?}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod hamlets {
+    use super::*;
+
+    fn count(def: &MapDef, kind: Kind) -> usize {
+        def.objects.iter().filter(|o| o.kind == kind).count()
+    }
+
+    /// Small grown Conquest maps have Villages only; Medium and Large have
+    /// Towns and exactly one Bazaar, all clear of the starts as the other
+    /// sites are, and the Bazaar near the middle.
+    #[test]
+    fn towns_and_a_bazaar_from_medium_up() {
+        let mut built = 0;
+        for (tiles, big) in [(320, false), (448, true), (640, true)] {
+            for w in Wildness::ALL {
+                for seed in 1..=3 {
+                    let what = format!("{w:?} {tiles} seed {seed}");
+                    let Some(def) = describe_conquest(tiles, seed, w) else {
+                        continue;
+                    };
+                    built += 1;
+                    let (towns, bazaars) = (count(&def, Kind::Town), count(&def, Kind::Bazaar));
+                    if !big {
+                        assert_eq!((towns, bazaars), (0, 0), "{what}");
+                        continue;
+                    }
+                    assert!(towns >= 1, "{what}: {towns} towns");
+                    assert_eq!(bazaars, 1, "{what}");
+                    let n = tiles as usize;
+                    let clear = open_reach(n) + 2 * scaled(n, 12).max(6);
+                    let starts: Vec<Pos> = def
+                        .objects
+                        .iter()
+                        .filter(|o| o.kind == Kind::Start)
+                        .map(|o| o.at)
+                        .collect();
+                    for o in &def.objects {
+                        if matches!(o.kind, Kind::Town | Kind::Bazaar) {
+                            for &s in &starts {
+                                assert!(dist2(o.at, s) >= clear * clear, "{what}: {:?}", o.kind);
+                            }
+                        }
+                        if o.kind == Kind::Bazaar {
+                            let to_middle = dist2(o.at, heart_tile(n));
+                            assert!(to_middle <= (tiles / 5).pow(2), "{what}: far from middle");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(built >= 12, "only {built} maps built");
     }
 }

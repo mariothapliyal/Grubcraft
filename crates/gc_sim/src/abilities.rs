@@ -664,6 +664,9 @@ impl World {
             target,
             toward: None,
         });
+        if let CastTarget::Regiment(t) = target {
+            self.provoke(player, t);
+        }
         if walking && let Some(i) = self.regiments.resolve(hero) {
             self.regiments.target[i] = None;
         }
@@ -1056,7 +1059,7 @@ impl World {
         Ok(())
     }
 
-    /// The living regiments hostile to `owner` (or friendly, if
+    /// The living regiments `owner`'s fight (or its side's, if
     /// `friends`) whose blocks reach within `tiles` of `at`, in slot order.
     fn round(&self, owner: PlayerId, friends: bool, at: FxVec2, tiles: i32) -> Vec<usize> {
         let (regs, tiles) = (&self.regiments, Fx::from_int(tiles));
@@ -1064,7 +1067,11 @@ impl World {
             .filter(|&j| {
                 regs.alive[j]
                     && regs.models[j] > 0
-                    && self.stances.hostile(owner, regs.owner[j]) != friends
+                    && if friends {
+                        self.stances.allied(owner, regs.owner[j])
+                    } else {
+                        regs.fights_party(&self.stances, owner, j)
+                    }
                     && within(regs, &self.units, j, at, tiles)
             })
             .collect()
@@ -1078,7 +1085,7 @@ impl World {
             .filter(|&j| {
                 regs.alive[j]
                     && regs.models[j] > 0
-                    && self.stances.hostile(owner, regs.owner[j])
+                    && regs.fights_party(&self.stances, owner, j)
                     && off_line(regs.position[j], from, to)
                         <= half + Block::of(regs, &self.units, j).radius()
             })

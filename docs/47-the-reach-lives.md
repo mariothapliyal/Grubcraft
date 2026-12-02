@@ -8,7 +8,7 @@ Not in this plan: the movement overhaul's stage 5 and the Brood line footprints 
 
 ## Ground rules for every stage
 
-- **One sim thread for M4.** Sim changes are bundled into five PRs (stages 1 to 4 and 8), each taking one rules-version turn (`sim-next`, `scripts/rules-bump.py`) and re-blessing the golden replays once.
+- **One sim thread for M4.** Sim changes are bundled into six PRs (stages 1, 2a, 2b, 3, 4 and 8; stage 2 was split in two, see below), each taking one rules-version turn (`sim-next`, `scripts/rules-bump.py`) and re-blessing the golden replays once.
 - **No faction stat changes.** Existing units, buildings and powers keep their numbers. New systems get their own numbers, measured with headless tests and the balance tournament. If a new system moves a faction pair's Conquest result by more than 5 points, the new system's numbers change, not the faction's.
 - **Every PR:** `scripts/pre-pr-check.sh`, `/simplify` and `/code-review` on Opus, guides and docs updated in the same PR, its stress scenario added and run, and computer players using the feature before it counts as done.
 - **Conquest only,** unless a stage says otherwise. Field Battles keep their clean field.
@@ -59,7 +59,15 @@ The Tithe contract already listed in [03](03-factions.md) (60 Tithe, tier 2, 120
 
 Veteran and up send their hero and a small army to clear the nearest camp it can beat (by the same estimator the Marshal uses for fights) once its base is safe and before tier 2; General and Warlord take the Old Mouth with a tier-2 army. Every level picks up items. The Concord casts Foreclose on a camp near an enemy army or base.
 
-## Stage 2 · Playable hamlets (sim PR 2)
+## Stage 2 · Playable hamlets (sim PRs 2 and 3)
+
+*As built (stage 2a, 2026-12-02):* stage 2 is two PRs. **2a** has the ledger, hamlets as places with garrisons and stores, the market, gifts, sacking, ruin and rebuilding, the parley panel, the Envoy's trading and gifts and the raiding party, Towns and a Bazaar on Medium and Large grown maps, and the bands (choice 1's per-hamlet hostility, which stage 1 did not need). **2b** has mercenaries, rumours and the Town and Bazaar item shops. Choices made in 2a, checked on Opus (build plan in the project files, `plans/m4-stage2-build.md`):
+
+- **No hall building and no palisade.** A raid is a **sack**: with no unbroken garrison within its leash, a fighting regiment of a player the hamlet is Hostile to holds the green (within 6 tiles of its middle, none of that player's enemies within 10) for 20 seconds. A hall would have been the first building outside every faction, with new art, and its footprint would have blocked the hamlet's own green. Palisades are left for later; a Town's and the Bazaar's heavier garrison does their job.
+- **Three relations between regiments:** they *fight* (party hostility, then the band's foes for a garrison), they are *allied* (teammates; a garrison is no player's ally, so heals and morale never count it), or neither: a Neutral garrison and a player's army make way for each other like friends and never fight.
+- **No stray-arrow rule.** The sim has no friendly fire, so a fight beside a Neutral hamlet never touches it. An Attack order, a charge or a targeted ability on a garrison is what makes its hamlet Hostile.
+- **The deeds table is a rules table** in `gc_sim::relations`, like the item and ability tables, not `data/relations.ron`. Every hamlet starts at liking +10 and trust 50 for every player (faction leanings later).
+- A garrison killed with no sack is raised again after 3 minutes with none of the hamlet's enemies near. A sacked hamlet closes to caravan trade and to Hire Militia until it rebuilds. The Concord's caravans pay at any standing hamlet whatever its stance (their trade is the economy's, unchanged in 2a); Barter at the hamlet itself needs it met and not Hostile. One held-hamlet rule (no unbroken regiment the player fights, other than a garrison, within 10 tiles) serves trade, sacking and Hire Militia. One Attack order given to many regiments is one attack on the hamlet.
 
 ### The ledger (engine hook 7, first half)
 
@@ -103,19 +111,19 @@ Pay 60 Grub at a hamlet that is Neutral or better to reveal a circle of 24 tiles
 
 ### The parley panel
 
-Select a hamlet's hall or garrison and the panel opens beside the command card ([08 · Parley](08-ui-ux.md#parley-planned-m4)): stance, liking and trust as bars with the top two reasons from the ledger ("You traded with us", "You burned Millbrook"), the current price, and at most four actions on the grid keys (Trade, Hire, Rumours, Gift). Each action shows its likely answer before you commit. No pop-up and no pause.
+Select a hamlet's hall or garrison and the panel opens beside the command card ([08 · Parley](08-ui-ux.md#parley-m4)): stance, liking and trust as bars with the top two reasons from the ledger ("You traded with us", "You burned Millbrook"), the current price, and at most four actions on the grid keys (Trade, Hire, Rumours, Gift). Each action shows its likely answer before you commit. No pop-up and no pause.
 
 ### Real use
 
 - **Hamlets in the way of armies.** A hamlet's green, cottages and palisade are footprints on the walking grid. The palisade has two gates at least 8 tiles wide (a regiment in column passes; the clearance check covers them), open to everyone (the walking grid can't keep a gate shut to some sides and open to others), so an army can march through a Town in column; a Hostile Town's garrison fights whoever comes in. Villages have no palisade.
 - **Caravans and workers at the market.** Traders stand at the hall's door ring; up to six at once, others queue on the green as at a Counting House.
 - **Raids of each size.** One regiment can kill a Village garrison but not a Town's; a Town needs about three regiments and a gap in the palisade; the Bazaar needs a tier-2 army. Stress scenario `hamlet-raid`: three regiments raid a Village and a Town, checking the loot, the fire, the ruin timer and the rebuild.
-- **Fighting near a hamlet.** A fight between two players beside a Neutral hamlet doesn't wake its garrison; stray arrows that hit the garrison count as an attack by the shooter's side.
+- **Fighting near a hamlet.** A fight between two players beside a Neutral hamlet doesn't wake its garrison, and nothing in it can hurt the garrison (no friendly fire). *(2a: no palisade, so no gates; an army of any size marches through the green in line or column, making way round the garrison as round a friendly regiment.)*
 - **With fire.** A burning hamlet lights dry woods next to it, as burning buildings do now.
 
 ### Computer players
 
-The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trades at the nearest safe market when it lacks Marrow for what it wants to build and has Grub to spare; hires mercenaries when its army is behind and it has the Grub; keeps a useful hamlet Friendly; and raids a hamlet only if its personality's aggression or opportunism is high and no rival is near enough to punish it. Every choice is a command, and the panel shows the same answer it gets.
+The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trades at the nearest safe market when it lacks Marrow for what it wants to build and has Grub to spare; hires mercenaries when its army is behind and it has the Grub; gives a gift to a market it uses that has turned Wary (stage 2a; hiring is stage 2b); and raids a hamlet only if its personality's aggression or opportunism is high and no rival is near enough to punish it. Every choice is a command, and the panel shows the same answer it gets.
 
 ## Stage 3 · Companies and the frontier (sim PR 3)
 

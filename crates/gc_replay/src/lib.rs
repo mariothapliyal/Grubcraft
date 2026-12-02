@@ -34,6 +34,7 @@ use std::path::Path;
 
 use gc_fixed::FxVec2;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
+use gc_sim::hamlets::{HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::{
     BuildingStats, Capacities, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES, MatchSetup, Meter,
@@ -58,6 +59,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 65: the Conquest setup's hamlets (read as none), and the barter and
+///   gift commands (tags 63 and 64);
 /// - 64: the Conquest setup's creep camps (read as none), and the Foreclose power;
 /// - 62: a match without buildings' hero table and the spawn hero command
 ///   (tag 59; read as no table);
@@ -127,7 +130,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 64;
+pub const FORMAT: u16 = 65;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -240,6 +243,8 @@ pub struct ConquestRecord {
     pub meters: [Meter; MAX_PARTIES],
     /// The map's creep camps (format 64 on).
     pub camps: Vec<CampSetup>,
+    /// The map's hamlets (format 65 on).
+    pub hamlets: Vec<HamletSetup>,
 }
 
 impl ConquestRecord {
@@ -260,6 +265,7 @@ impl ConquestRecord {
             powers: setup.powers.iter().take(MAX_POWERS).copied().collect(),
             meters: setup.meters,
             camps: setup.camps.iter().take(MAX_CAMPS).copied().collect(),
+            hamlets: setup.hamlets.iter().take(MAX_HAMLETS).copied().collect(),
         }
     }
 
@@ -278,6 +284,7 @@ impl ConquestRecord {
             powers: &self.powers,
             meters: self.meters,
             camps: &self.camps,
+            hamlets: &self.hamlets,
         }
     }
 
@@ -329,6 +336,13 @@ impl ConquestRecord {
             w.var(u64::from(c.marrow));
             w.var(u64::from(c.prize));
             w.bool(c.boss);
+        }
+        w.var(self.hamlets.len() as u64);
+        for h in &self.hamlets {
+            w.vec(h.at);
+            w.u8(h.kind as u8);
+            w.bool(h.garrison.is_some());
+            w.var(u64::from(h.garrison.unwrap_or(0)));
         }
     }
 
@@ -412,6 +426,24 @@ impl ConquestRecord {
         } else {
             Vec::new()
         };
+        let hamlets = if format >= 65 {
+            let n: usize = r.var_as().filter(|&n| n <= MAX_HAMLETS)?;
+            let mut hamlets = Vec::with_capacity(n.min(r.remaining()));
+            for _ in 0..n {
+                let at = r.vec()?;
+                let kind = HamletKind::from_u8(r.u8()?)?;
+                let some = r.bool()?;
+                let unit = r.var_as()?;
+                hamlets.push(HamletSetup {
+                    at,
+                    kind,
+                    garrison: some.then_some(unit),
+                });
+            }
+            hamlets
+        } else {
+            Vec::new()
+        };
         Some(ConquestRecord {
             buildings,
             units,
@@ -426,6 +458,7 @@ impl ConquestRecord {
             powers,
             meters,
             camps,
+            hamlets,
         })
     }
 }
@@ -1870,6 +1903,11 @@ mod tests {
             prize: 1,
             boss: false,
         }];
+        let hamlets = [gc_sim::hamlets::HamletSetup {
+            at: FxVec2::from_ints(40, 12),
+            kind: gc_sim::hamlets::HamletKind::Town,
+            garrison: Some(1),
+        }];
         let mut meters = [Meter::NotBuilt; MAX_PARTIES];
         meters[0] = Meter::Resonance;
         meters[1] = Meter::Honor;
@@ -1887,6 +1925,7 @@ mod tests {
             powers: &powers,
             meters,
             camps: &camps,
+            hamlets: &hamlets,
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));

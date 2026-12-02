@@ -41,8 +41,8 @@ pub(crate) fn tiles(v: FxVec2) -> f32 {
 
 /// A fresh Conquest match on the real grown map: Ember Clans against the
 /// Brood.
-pub(crate) fn world(real: &Real) -> World {
-    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, TILES, SEED);
+pub(crate) fn world(real: &Real, tiles: u32) -> World {
+    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED);
     let h = Headless::new(real, map, &[Faction::EmberClans, Faction::Brood], SEED);
     let plan = h.plan(Tempo::Standard, Victories::default());
     h.world(&plan)
@@ -123,7 +123,7 @@ fn run(real: &Real, report: &mut Report) {
 }
 
 fn passing_by(real: &Real, report: &mut Report) {
-    let mut world = world(real);
+    let mut world = world(real, TILES);
     let Some((k, c)) = camp(&world, |_| true) else {
         report.check("the map has a creep camp", false);
         return;
@@ -164,7 +164,7 @@ fn passing_by(real: &Real, report: &mut Report) {
 }
 
 fn pulled(real: &Real, report: &mut Report) {
-    let mut world = world(real);
+    let mut world = world(real, TILES);
     let Some((k, c)) = camp(&world, |c| c.regiments >= 3) else {
         report.check("the map has a medium camp", false);
         return;
@@ -242,7 +242,7 @@ fn pulled(real: &Real, report: &mut Report) {
 }
 
 fn cleared(real: &Real, report: &mut Report) {
-    let mut world = world(real);
+    let mut world = world(real, TILES);
     let Some((k, c)) = camp(&world, |c| c.regiments == 2) else {
         report.check("the map has a small camp", false);
         return;

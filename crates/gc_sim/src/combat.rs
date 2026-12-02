@@ -670,6 +670,7 @@ pub enum Outcome {
 pub(crate) struct Placement<'a> {
     pub alive: &'a [bool],
     pub owner: &'a [PlayerId],
+    pub band: &'a [u8],
     pub position: &'a [FxVec2],
     pub stances: &'a Stances,
 }
@@ -680,6 +681,7 @@ macro_rules! placement {
         $crate::combat::Placement {
             alive: &$regs.alive,
             owner: &$regs.owner,
+            band: &$regs.band,
             position: &$regs.position,
             stances: $stances,
         }
@@ -690,7 +692,11 @@ pub(crate) use placement;
 /// Whose regiments a search around a point visits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Whose {
+    /// Every regiment of a party hostile to this one (what sight asks).
     Enemies(PlayerId),
+    /// The regiments a regiment of this party in this band fights (see
+    /// [`Stances::fights`]): what blows, morale and missiles ask.
+    Foes(PlayerId, u8),
     Friends(PlayerId),
 }
 
@@ -1030,13 +1036,13 @@ impl Combat {
         (h >> 21) as usize & (FINE_BUCKETS - 1)
     }
 
-    /// Call `f(j, squared distance)` for every live regiment friendly to
-    /// `owner` whose centre is within `range` of `p` now, from the finer
+    /// Call `f(j, squared distance)` for every live regiment a regiment of
+    /// `owner`'s in `band` doesn't fight whose centre is within `range` of `p` now, from the finer
     /// hash (filed at the start of the tick, so it allows for `max_step`).
     fn each_friend_near(
         &self,
         regs: &Placement,
-        owner: PlayerId,
+        (owner, band): (PlayerId, u8),
         p: FxVec2,
         range: Fx,
         mut f: impl FnMut(usize, u64),
@@ -1055,7 +1061,7 @@ impl Combat {
                     // Another cell hashed to the same bucket.
                     if self.fine_cell[j] != key
                         || !regs.alive[j]
-                        || regs.stances.hostile(owner, regs.owner[j])
+                        || (regs.stances).fights(owner, band, regs.owner[j], regs.band[j])
                     {
                         continue;
                     }
@@ -1185,9 +1191,10 @@ impl Combat {
         whose: Whose,
         mut f: impl FnMut(usize, u64),
     ) {
-        let (owner, friends) = match whose {
-            Whose::Enemies(owner) => (owner, false),
-            Whose::Friends(owner) => (owner, true),
+        let (owner, band, friends) = match whose {
+            Whose::Enemies(owner) => (owner, None, false),
+            Whose::Foes(owner, band) => (owner, Some(band), false),
+            Whose::Friends(owner) => (owner, None, true),
         };
         // Enemies can be in any slot but the party's own; friends only in
         // the slots of the party and its allies.
@@ -1198,7 +1205,12 @@ impl Combat {
         };
         let range_sq = i64::from(range.raw()) * i64::from(range.raw());
         self.each_filed_once(p, cells, slots, regs.alive, |j| {
-            if regs.stances.hostile(owner, regs.owner[j]) == friends {
+            let (o, b) = (regs.owner[j], regs.band[j]);
+            let wanted = match band {
+                Some(band) => regs.stances.fights(owner, band, o, b),
+                None => regs.stances.hostile(owner, o) != friends,
+            };
+            if !wanted {
                 return;
             }
             let d = (regs.position[j] - p).length_sq_raw();
@@ -1217,7 +1229,12 @@ impl Combat {
 
     /// Whether regiment `i` is a worker or a caravan.
     pub(crate) fn civil(&self, regs: &Regiments, i: usize) -> bool {
-        (self.civil.get(usize::from(regs.unit[i]))).is_some_and(|&c| c)
+        self.civil_unit(regs.unit[i])
+    }
+
+    /// Whether unit type `unit` is a worker or a caravan.
+    pub(crate) fn civil_unit(&self, unit: crate::UnitId) -> bool {
+        (self.civil.get(usize::from(unit))).is_some_and(|&c| c)
     }
 
     /// The enemy regiment, not a worker or caravan, not broken and not of
@@ -1239,7 +1256,7 @@ impl Combat {
             at,
             at.position[i],
             range,
-            Whose::Enemies(at.owner[i]),
+            Whose::Foes(at.owner[i], at.band[i]),
             |j| {
                 if best.is_some_and(|b| b < j)
                     || self.civil(regs, j)
@@ -1293,7 +1310,7 @@ impl Combat {
         let owner = regs.owner[i];
         let slots = stances.friend_slots(owner, OWNER_SLOTS);
         self.each_touching(regs, i, regs.position[i], slots, |j| {
-            if !stances.hostile(owner, regs.owner[j]) {
+            if !regs.fights(stances, i, j) {
                 f(j);
             }
         });
@@ -1596,7 +1613,7 @@ impl Combat {
         let mut alone = true;
         self.each_friend_near(
             &placement!(regs, stances),
-            regs.owner[i],
+            (regs.owner[i], regs.band[i]),
             centre,
             reach,
             |j, d| {
@@ -1758,7 +1775,7 @@ impl Combat {
             // Locked in: a regiment keeps fighting the foe it is touching,
             // unless one of them is backing away from the other.
             let foe = regs.foe(i).filter(|&j| {
-                stances.hostile(regs.owner[i], regs.owner[j])
+                regs.fights(stances, i, j)
                     && !regs.morale_state[j].broken()
                     && !parted(regs, &self.blocks, i, j)
                     && regs.meet(i, j)
@@ -1770,10 +1787,7 @@ impl Combat {
                 let radius = &self.radius;
                 self.near_enemies(me.centre, radius[i], regs.owner[i], |j| {
                     // Melee can't reach up a wall, nor down from one.
-                    if !stances.hostile(regs.owner[i], regs.owner[j])
-                        || !regs.alive[j]
-                        || !regs.meet(i, j)
-                    {
+                    if !regs.fights(stances, i, j) || !regs.alive[j] || !regs.meet(i, j) {
                         return;
                     }
                     let them = &blocks[j];
@@ -2061,7 +2075,7 @@ impl Combat {
             let radius = &self.radius;
             self.near_enemies(me, radius[i] + SKIRMISH_GAP, owner, |j| {
                 if !regs.alive[j]
-                    || !stances.hostile(owner, regs.owner[j])
+                    || !regs.fights(stances, i, j)
                     || units[regs.unit[j] as usize].range.raw() > 0
                     || regs.engaged[j].is_some()
                     || regs.falling_back[j] > 0
@@ -2416,7 +2430,7 @@ impl Combat {
                 &placement!(regs, stances),
                 from,
                 WAY_FOE,
-                Whose::Enemies(owner),
+                Whose::Foes(owner, regs.band[i]),
                 |_| near = true,
             );
             near
@@ -2467,7 +2481,7 @@ impl Combat {
             let mut lost = false;
             self.each_touching(regs, i, home, slots, |j| {
                 lost = lost
-                    || !stances.hostile(owner, regs.owner[j])
+                    || !regs.fights(stances, i, j)
                         && !regs.marching(j)
                         && regs.home[j].is_none()
                         && at_home.overlap_over(&self.blocks[j], CROWDING).is_some();
@@ -2573,7 +2587,7 @@ impl Combat {
                     || regs.morale_state[j].broken()
                     || regs.on_wall[j]
                     || self.civil(regs, j)
-                    || stances.hostile(owner, regs.owner[j])
+                    || regs.fights(stances, i, j)
                 {
                     return;
                 }
@@ -2647,7 +2661,7 @@ impl Combat {
         let mut clear = true;
         let slots = stances.friend_slots(owner, OWNER_SLOTS);
         self.each_touching(regs, i, then.centre, slots, |j| {
-            if !clear || stances.hostile(owner, regs.owner[j]) {
+            if !clear || regs.fights(stances, i, j) {
                 return;
             }
             let Some(limit) = limit(j) else {
@@ -2957,14 +2971,13 @@ impl Combat {
             centre: next,
             ..now
         };
-        let owner = regs.owner[i];
         let mut pinned = false;
         self.each_touching(regs, i, next, ALL_SLOTS, |k| {
             if pinned || regs.morale_state[k].broken() {
                 return;
             }
             let them = &self.blocks[k];
-            let room = if stances.hostile(owner, regs.owner[k]) {
+            let room = if regs.fights(stances, i, k) {
                 Fx::ZERO
             } else {
                 PUSHING
@@ -3351,7 +3364,8 @@ impl Combat {
             let mut beside = [(u64::MAX, 0usize, block); MAX_SPLASHED];
             let mut n = 0;
             let place = placement!(regs, stances);
-            self.each_near(&place, block.centre, reach, Whose::Enemies(owner), |k| {
+            // (Volleys are a party's: garrisons, the only bands, carry no bows.)
+            self.each_near(&place, block.centre, reach, Whose::Foes(owner, 0), |k| {
                 if k == j || regs.models[k] == 0 {
                     return;
                 }
@@ -3412,7 +3426,7 @@ impl Combat {
             j != i
                 && regs.alive[j]
                 && regs.models[j] > 0
-                && stances.hostile(regs.owner[i], regs.owner[j])
+                && regs.fights(stances, i, j)
                 && regs.meet(i, j)
                 && me.touches(&Block::of(regs, units, j), REACH)
         })
@@ -3514,7 +3528,7 @@ impl Combat {
             if j == i
                 || !regs.alive[j]
                 || regs.models[j] == 0
-                || !stances.hostile(regs.owner[i], regs.owner[j])
+                || !regs.fights(stances, i, j)
                 || !regs.meet(i, j)
             {
                 continue;
@@ -3715,7 +3729,7 @@ impl Combat {
             if j == i
                 || !regs.alive[j]
                 || regs.models[j] == 0
-                || !stances.hostile(owner, regs.owner[j])
+                || !regs.fights(stances, i, j)
                 || !vision.sees(owner, j, regs.owner[j])
                 || vision.holds_fire(regs.owner[j], i, owner)
                 || !terrain.in_range(vision.reach_at(stats.range, j), me, regs.position[j])
@@ -3792,7 +3806,7 @@ impl Combat {
         let reach = terrain.reach(vision.reach_any(range));
         self.near_enemies(me, reach, owner, |j| {
             if !regs.alive[j]
-                || !stances.hostile(owner, regs.owner[j])
+                || !regs.fights(stances, i, j)
                 || !vision.sees(owner, j, regs.owner[j])
                 // A hidden archer holds its fire at enemies who can't see it
                 // for cover (being out of their sight in fog of war is not

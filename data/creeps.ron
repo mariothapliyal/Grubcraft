@@ -1,5 +1,7 @@
-// The Titan-spawn of the creep camps (docs/47-the-reach-lives.md, stage 1;
-// docs/07-world-and-maps.md, "Creep camps"). Same fields as units.ron.
+// The world's own units: the Titan-spawn of the creep camps
+// (docs/47-the-reach-lives.md, stage 1; docs/07-world-and-maps.md, "Creep
+// camps"), then the Grubfolk hamlets' garrisons (stage 2, the last three).
+// Same fields as units.ron.
 // Compiled into the asset pack by gc_bake; the game never reads this file
 // directly.
 //
@@ -102,6 +104,63 @@
         charge_bonus: 0,
         never_routs: true,
         mass: Heavy,
+        points: 100,
+    ),
+    // The hamlets' garrisons (docs/47 stage 2): a Village's can be beaten
+    // by one tier-1 regiment, a Town's needs about three, the Bazaar's a
+    // tier-2 army. They borrow the Concord's Grubfolk Militia's look.
+    (
+        name: "Village Guard",
+        faction: CarrionConcord,
+        models: 16,
+        hp_per_model: 8,
+        files: 8,
+        speed: 3.0,
+        turn_rate: 70.0,
+        file_spacing: 0.75,
+        rank_spacing: 0.9,
+        melee_attack: 25,
+        melee_defence: 35,
+        melee_damage: 3,
+        charge_bonus: 10,
+        morale: 45,
+        reach: true,
+        points: 100,
+    ),
+    (
+        name: "Town Watch",
+        faction: CarrionConcord,
+        models: 24,
+        hp_per_model: 11,
+        files: 8,
+        speed: 3.0,
+        turn_rate: 70.0,
+        file_spacing: 0.75,
+        rank_spacing: 0.9,
+        melee_attack: 30,
+        melee_defence: 42,
+        melee_damage: 4,
+        charge_bonus: 10,
+        morale: 60,
+        reach: true,
+        points: 100,
+    ),
+    (
+        name: "Bazaar Guard",
+        faction: CarrionConcord,
+        models: 32,
+        hp_per_model: 14,
+        files: 8,
+        speed: 3.0,
+        turn_rate: 70.0,
+        file_spacing: 0.75,
+        rank_spacing: 0.9,
+        melee_attack: 36,
+        melee_defence: 50,
+        melee_damage: 5,
+        charge_bonus: 10,
+        morale: 75,
+        reach: true,
         points: 100,
     ),
 ]

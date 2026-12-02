@@ -19,7 +19,7 @@
 //!   Indentured one stays, takes no supply, and crumbles like any undead.
 //! - Hiring (Hire Militia): a regiment of the power's unit comes out of the
 //!   map's hamlet nearest the chosen point, if one is within the power's
-//!   reach of it and no enemy regiment stands within [`HAMLET_CLEAR`] of
+//!   reach of it and no unbroken enemy regiment stands within [`crate::hamlets::CLEAR_TILES`] of
 //!   it, for the power's duration.
 //! - Refilling: an undead regiment short of soldiers, standing quiet within
 //!   [`TITHE_TILES`] of one of its owner's finished Reliquaries, takes a
@@ -64,8 +64,6 @@ pub const GRAVE_TILES: i32 = 3;
 pub const ROT_TICKS: u32 = 3 * 60 * TICKS_PER_SECOND;
 /// The fewest corpses a raising raises.
 pub const MIN_RAISED: u16 = 4;
-/// How near a hamlet an enemy regiment keeps it from hiring out, in tiles.
-pub const HAMLET_CLEAR: i32 = 10;
 
 /// What a new soldier of an undead regiment costs in Tithe: one, and one
 /// more for every 8 hit points past the first 8 a soldier of it has.
@@ -363,7 +361,7 @@ impl Conquest {
     }
 
     /// The map's hamlet nearest `at`, within `tiles` of it, that no enemy
-    /// of `player`'s holds: no hostile regiment within [`HAMLET_CLEAR`].
+    /// of `player`'s holds: no unbroken enemy regiment within [`crate::hamlets::CLEAR_TILES`].
     pub(crate) fn hamlet_near(
         &self,
         regs: &Regiments,
@@ -373,16 +371,12 @@ impl Conquest {
         tiles: u8,
     ) -> Option<FxVec2> {
         let reach = reach_sq(i32::from(tiles));
-        let clear = reach_sq(HAMLET_CLEAR);
-        let held = |post: FxVec2| {
-            (0..regs.alive.len()).any(|r| {
-                regs.alive[r]
-                    && stances.hostile(player, regs.owner[r])
-                    && (regs.position[r] - post).length_sq_raw() <= clear
+        let held = |post| crate::hamlets::held_against(regs, stances, post, player);
+        (self.economy.posts().iter().copied().enumerate())
+            .filter(|&(i, post)| {
+                (post - at).length_sq_raw() <= reach && !held(post) && !self.economy.post_closed(i)
             })
-        };
-        (self.economy.posts().iter().copied())
-            .filter(|&post| (post - at).length_sq_raw() <= reach && !held(post))
+            .map(|(_, post)| post)
             .min_by_key(|&post| (post - at).length_sq_raw())
     }
 
@@ -415,7 +409,7 @@ impl Conquest {
 /// nearest enemy regiment, or north with none.
 fn facing_foe(regs: &Regiments, stances: &Stances, player: PlayerId, at: FxVec2) -> Angle {
     let foe = (0..regs.alive.len())
-        .filter(|&r| regs.alive[r] && stances.hostile(player, regs.owner[r]))
+        .filter(|&r| regs.alive[r] && regs.fights_party(stances, player, r))
         .min_by_key(|&r| ((regs.position[r] - at).length_sq_raw(), r));
     foe.map_or(Angle::ZERO, |r| Angle::of_vec(regs.position[r] - at))
 }

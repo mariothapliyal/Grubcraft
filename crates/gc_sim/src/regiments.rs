@@ -478,6 +478,9 @@ macro_rules! regiment_fields {
 
 regiment_fields! {
     owner: PlayerId = 0,
+    /// Its band (a hamlet's garrison, see [`crate::stances::Stances::fights`]),
+    /// or 0 for none: a world regiment without one fights every player.
+    band: u8 = 0,
     unit: UnitId = 0,
     /// Centre of the block.
     position: FxVec2 = FxVec2::ZERO,
@@ -1082,6 +1085,16 @@ impl Regiments {
     /// both on the ground, or both up on walls (see [`crate::manning`]).
     pub(crate) fn meet(&self, i: usize, j: usize) -> bool {
         self.on_wall[i] == self.on_wall[j]
+    }
+
+    /// Whether regiments `i` and `j` fight (see [`Stances::fights`]).
+    pub(crate) fn fights(&self, stances: &Stances, i: usize, j: usize) -> bool {
+        stances.fights(self.owner[i], self.band[i], self.owner[j], self.band[j])
+    }
+
+    /// Whether a regiment of `owner`'s (in no band) and regiment `j` fight.
+    pub(crate) fn fights_party(&self, stances: &Stances, owner: PlayerId, j: usize) -> bool {
+        stances.fights(owner, 0, self.owner[j], self.band[j])
     }
 
     /// The live regiment `i` is locked in melee with, if any.
@@ -2124,6 +2137,7 @@ impl Regiments {
                 generation: self.generation[i],
             },
             owner: self.owner[i],
+            band: self.band[i],
             unit: self.unit[i],
             position: self.position[i],
             facing: self.facing[i],
@@ -2813,6 +2827,9 @@ pub(crate) fn hash_handle(h: &mut StateHasher, handle: Option<RegimentHandle>) {
 pub struct RegimentView {
     pub handle: RegimentHandle,
     pub owner: PlayerId,
+    /// Its band (a hamlet's garrison), or 0 (see
+    /// [`crate::stances::Stances::fights`]).
+    pub band: u8,
     pub unit: UnitId,
     /// Centre of the block.
     pub position: FxVec2,

@@ -21,6 +21,7 @@ pub mod lobby;
 pub mod match_kit;
 pub mod menu;
 pub mod orders;
+pub mod parley;
 pub mod placer;
 pub mod powers;
 pub mod primers;

@@ -256,8 +256,10 @@ mod tests {
         };
         let mut ends = 0;
         for o in &map.objects {
-            let end = matches!(o.kind, Kind::Start | Kind::Village | Kind::Shrine)
-                || (o.kind == Kind::CreepCamp && o.label != "The lair");
+            let end = matches!(
+                o.kind,
+                Kind::Start | Kind::Village | Kind::Town | Kind::Bazaar | Kind::Shrine
+            ) || (o.kind == Kind::CreepCamp && o.label != "The lair");
             if end {
                 ends += 1;
                 assert!(

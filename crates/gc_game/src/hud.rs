@@ -685,6 +685,7 @@ impl Running {
     fn camp_or_item_under_cursor(&self) -> Option<(u64, String, Vec<String>)> {
         const CAMP: u64 = 1 << 63;
         const ITEM: u64 = 1 << 62;
+        const HAMLET: u64 = 1 << 61;
         if !self.can_hover_world() {
             return None;
         }
@@ -703,6 +704,7 @@ impl Running {
                 .map(|(i, d)| (i, crate::from_fx_vec(d.at)))
                 .filter(|&(_, at)| seen(at)),
             p,
+            crate::camp_marks::HOVER_TILES,
         );
         if let Some(i) = item {
             let d = items[i];
@@ -713,6 +715,10 @@ impl Running {
                 title,
                 lines,
             ));
+        }
+        if let Some(k) = crate::hamlet_marks::hamlet_at(self.hamlet_memory.marks(), p) {
+            let (title, lines) = self.hamlet_tip(k)?;
+            return Some((HAMLET | k as u64, title, lines));
         }
         let camps = self.camp_memory.views();
         let i = crate::camp_marks::camp_at(camps, p)?;
@@ -825,6 +831,8 @@ impl Running {
             });
         }
 
+        // The hamlet panel closes when the selection changes under it.
+        self.tend_parley();
         let now_ms = self.now_ms();
         let hover = self.world_hover();
         // Not a regiment, then maybe a creep camp or an item.
@@ -853,6 +861,9 @@ impl Running {
                 self.hud.armed = None;
             }
         }
+        // The parley panel, and its four buttons' answers.
+        self.refresh_parley();
+        let parley_open = self.parley.as_ref().map(|p| p.hamlet);
         let mut card_labels = std::mem::take(&mut self.hud.card_labels);
         let mut card_details = std::mem::take(&mut self.hud.card_details);
         let mut card_tips = std::mem::take(&mut self.hud.card_tips);
@@ -1095,6 +1106,23 @@ impl Running {
                 })
             }));
         hud.blocks.clear();
+        // The hamlets as last seen, by how they count you; a sack in
+        // progress is a red rim, the open one has a white rim.
+        for (k, m) in self.hamlet_memory.marks().iter().enumerate() {
+            let at = from_fx_vec(m.view.at);
+            if m.view.sack.is_some() {
+                hud.blocks.push(Block {
+                    rect: [at.x - 3.5, at.y - 3.5, 7.0, 7.0],
+                    color: [225, 60, 40],
+                    selected: false,
+                });
+            }
+            hud.blocks.push(Block {
+                rect: [at.x - 2.0, at.y - 2.0, 4.0, 4.0],
+                color: m.color(),
+                selected: parley_open == Some(k),
+            });
+        }
         if let Some(structures) = self.world.structures() {
             let shown = crate::buildings::shown_to(&self.buildings, side, self.reveal_all);
             hud.blocks
@@ -1446,6 +1474,15 @@ impl Running {
                 why: f.why,
             })
         });
+        // A hamlet's parley buttons go over the grid's first row.
+        let parley = self.parley_cache.as_ref();
+        if let Some(c) = parley {
+            Running::parley_grid(&c.answers, &mut grid);
+        }
+        let panel = parley.and_then(|c| c.panel.as_ref());
+        if hud.hud.parley.as_ref() != panel {
+            hud.hud.parley = panel.cloned();
+        }
         hud.events.clear();
         let data = HudData {
             grid: &grid,
@@ -1969,7 +2006,14 @@ impl Running {
             },
             // An enemy there is attacked; open ground is advanced on.
             Armed::Attack => match (self.enemy_under_cursor(), self.ground_under_cursor()) {
-                (Some(target), _) => self.issue_attack(target, shift),
+                (Some(target), _) => {
+                    // A hamlet's guard that is not Hostile to you asks to be
+                    // clicked twice, the cost said first.
+                    if !self.confirm_attack(target) {
+                        return;
+                    }
+                    self.issue_attack(target, shift);
+                }
                 (None, Some(p)) => self.issue_march(move_order(p), true, shift),
                 (None, None) => return,
             },

@@ -13,6 +13,7 @@
 
 mod bridgework;
 mod engineer;
+mod envoy;
 mod heroes;
 mod meters;
 mod ransom;
@@ -142,6 +143,11 @@ pub struct Ledger {
 #[derive(Clone, Debug, Default)]
 pub struct Steward {
     next_think: u32,
+    /// The Envoy's next think, its worker out trading, and its last gift
+    /// (see `envoy`).
+    next_envoy: u32,
+    trip: Option<envoy::Trip>,
+    last_gift: u32,
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
     sent: Vec<(RegimentHandle, u32)>,
@@ -338,6 +344,7 @@ impl Steward {
         self.build(s, clicks, &look, rally, front);
         self.evolve(s, clicks, &look, rally);
         self.contracts(s, clicks, &look);
+        self.envoy(s, clicks, &look);
         self.tier_up(s, clicks, &look);
         self.raise_towers(s, clicks, &look);
         if !soldiers_first {

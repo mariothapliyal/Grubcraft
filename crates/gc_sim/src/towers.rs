@@ -459,7 +459,7 @@ impl Structures {
         let mut behind: [(Fx, usize); MAX_PIERCED] = [(Fx::ZERO, usize::MAX); MAX_PIERCED];
         let mut n = 0;
         let place = placement!(regs, stances);
-        combat.each_near(&place, at, reach, Whose::Enemies(owner), |k| {
+        combat.each_near(&place, at, reach, Whose::Foes(owner, 0), |k| {
             let p = regs.position[k];
             let rel = p - at;
             let along = rel.dot(dir);
@@ -553,7 +553,7 @@ impl Structures {
             let close = |p: &&Pool| {
                 (p.at.x - at.x).abs() <= near
                     && (p.at.y - at.y).abs() <= near
-                    && stances.hostile(p.owner, regs.owner[j])
+                    && regs.fights_party(stances, p.owner, j)
             };
             if !self.pools.iter().any(|p| close(&p)) {
                 continue;

@@ -41,6 +41,7 @@ mod forest;
 mod forest_pass;
 mod gate;
 mod gated_towns;
+pub(crate) mod hamlets;
 mod heroes;
 mod high_water;
 mod make_way;
@@ -115,6 +116,7 @@ const SCENARIOS: &[Scenario] = &[
     high_water::SCENARIO,
     prisoners::SCENARIO,
     camps::SCENARIO,
+    hamlets::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

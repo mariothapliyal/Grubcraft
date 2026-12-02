@@ -100,12 +100,12 @@ pub fn took_line(hero: &str, item: &str) -> String {
     format!("Your hero {hero} took {item}")
 }
 
-/// The nearest of `spots` (an index and a place) to `p`, within
-/// [`HOVER_TILES`].
-pub fn nearest(spots: impl Iterator<Item = (usize, Vec2)>, p: Vec2) -> Option<usize> {
+/// The nearest of `spots` (an index and a place) to `p`, within `radius`
+/// tiles.
+pub fn nearest(spots: impl Iterator<Item = (usize, Vec2)>, p: Vec2, radius: f32) -> Option<usize> {
     spots
         .map(|(i, at)| (i, at.distance_squared(p)))
-        .filter(|&(_, d)| d <= HOVER_TILES * HOVER_TILES)
+        .filter(|&(_, d)| d <= radius * radius)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
 }
@@ -120,6 +120,7 @@ pub fn camp_at(camps: &[CampView], p: Vec2) -> Option<usize> {
             .filter(|(_, c)| c.mood != Mood::Cleared)
             .map(|(i, c)| (i, crate::from_fx_vec(c.at))),
         p,
+        HOVER_TILES,
     )
 }
 

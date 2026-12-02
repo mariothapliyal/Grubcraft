@@ -48,6 +48,9 @@ pub mod fork;
 pub mod formation;
 pub mod gates;
 pub mod generals;
+#[cfg(test)]
+mod hamlet_sim_tests;
+pub mod hamlets;
 mod hash;
 #[cfg(test)]
 mod hero_tests;
@@ -67,6 +70,7 @@ pub mod prisoners;
 pub mod production;
 mod regiments;
 pub mod reinforce;
+pub mod relations;
 pub mod rivers;
 pub mod scenario;
 pub mod sky;
@@ -158,7 +162,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 112;
+pub const SIM_VERSION: u32 = 113;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -988,6 +992,20 @@ pub enum Command {
     /// the issuer (see [`prisoners`]). Refused unless the issuer holds
     /// some there.
     Execute { stockade: StructureHandle },
+    /// Conquest: the issuer's worker or caravan `trader`, within
+    /// [`hamlets::TRADE_TILES`] of hamlet `hamlet`, trades one lot there:
+    /// 100 Grub for Marrow (`buy`), or Marrow for 100 Grub (see
+    /// [`hamlets`]). Refused unless the hamlet is known, standing, not
+    /// Hostile and not held against the issuer, and they can pay.
+    Barter {
+        trader: RegimentHandle,
+        hamlet: u8,
+        buy: bool,
+    },
+    /// Conquest: the issuer gives hamlet `hamlet` `lots` of 100 Grub, for
+    /// its liking (see [`relations`]). Refused unless they have met it and
+    /// it stands.
+    Gift { hamlet: u8, lots: u8 },
     /// Conquest: one of the issuer's towers shoots enemy regiment `target`
     /// first whenever it is in range, until it falls; `None` lets the tower
     /// choose again (see [`towers`]). The target must be one the issuer's
@@ -1210,6 +1228,8 @@ impl Command {
             | Command::Strike { .. }
             | Command::Guard { .. }
             | Command::Execute { .. }
+            | Command::Barter { .. }
+            | Command::Gift { .. }
             | Command::FocusTower { .. }
             | Command::SetGate { .. }
             | Command::BuildWall { .. }
@@ -1309,6 +1329,10 @@ pub struct World {
     camps: camps::Camps,
     /// Scratch for the camps' looks, kept so a tick never allocates.
     camp_moves: Vec<camps::Move>,
+    /// The hamlets and the ledger (see [`hamlets`]; Conquest only).
+    hamlets: hamlets::Hamlets,
+    /// Scratch for the hamlets' looks.
+    hamlet_moves: Vec<hamlets::Move>,
     pub regiments: Regiments,
 }
 
@@ -1364,6 +1388,8 @@ impl World {
             heroes: heroes::Heroes::new(),
             steering: steering::Steering::new(),
             camps: camps::Camps::default(),
+            hamlets: hamlets::Hamlets::default(),
+            hamlet_moves: Vec::new(),
             camp_moves: Vec::new(),
             regiments: Regiments::with_capacity(setup.capacities.regiments),
         }
@@ -1464,6 +1490,7 @@ impl World {
                 }
             }
         }
+        self.lay_out_hamlets(setup.hamlets);
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
         // A match played for a victory is won only that way; the sandbox's
@@ -2470,6 +2497,7 @@ impl World {
             );
             self.abilities_late();
             self.tend_camps();
+            self.tend_hamlets();
             self.raise_trained();
         } else if !self.heroes.is_empty() {
             // A Field Battle's heroes level as they fight, and cast.
@@ -3171,6 +3199,12 @@ impl World {
             } => self.strike(pc.player, regiment, aim, power),
             Command::Guard { regiment, up } => self.guard(pc.player, regiment, up),
             Command::Execute { stockade } => self.execute(pc.player, stockade),
+            Command::Barter {
+                trader,
+                hamlet,
+                buy,
+            } => self.barter(pc.player, trader, hamlet, buy),
+            Command::Gift { hamlet, lots } => self.gift(pc.player, hamlet, lots),
             Command::FocusTower { structure, target } => {
                 self.focus_tower(pc.player, structure, target)
             }
@@ -3701,6 +3735,7 @@ impl World {
         let done = self.regiments.attack(h, target);
         if done {
             self.leave_off(h);
+            self.provoke(owner, target);
         }
         done
     }
@@ -3822,7 +3857,7 @@ impl World {
                 if !regs.alive[j]
                     || regs.on_wall[j]
                     || regs.morale_state[j].broken()
-                    || !self.stances.hostile(owner, regs.owner[j])
+                    || !regs.fights(&self.stances, i, j)
                 {
                     return;
                 }
@@ -4577,6 +4612,7 @@ impl World {
                 self.brigades.hash_into(&self.regiments, h);
                 self.prisoners.hash_into(h);
                 self.camps.hash_into(h);
+                self.hamlets.hash_into(h);
             }
             "combat" => self.combat.hash_into(h),
             "pathfinding" => self.nav.hash_into(h),

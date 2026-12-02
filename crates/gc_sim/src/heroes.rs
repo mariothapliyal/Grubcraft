@@ -606,9 +606,9 @@ fn fall(regs: &mut Regiments, stats: &[UnitStats], units: &[ConquestUnit], h: &H
 /// hero regiment `i`'s middle.
 fn clear_of_foes(regs: &Regiments, stats: &[UnitStats], stances: &Stances, i: usize) -> bool {
     let near = Fx::from_int(CLEAR_TILES);
-    let (at, owner) = (regs.position[i], regs.owner[i]);
+    let at = regs.position[i];
     !(0..regs.alive.len()).any(|j| {
-        if !regs.alive[j] || !stances.hostile(owner, regs.owner[j]) {
+        if !regs.alive[j] || !regs.fights(stances, i, j) {
             return false;
         }
         let half = stats.get(usize::from(regs.unit[j])).map_or(Fx::ZERO, |u| {

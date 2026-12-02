@@ -520,6 +520,10 @@ impl Running {
     /// Carry out the card's slot `slot`; false if the card has nothing there
     /// and the battle grid should have it.
     pub fn card_press(&mut self, slot: usize) -> bool {
+        // A hamlet's parley panel takes the first row of the grid.
+        if self.parley_press(slot) {
+            return true;
+        }
         let Some(card) = self.conquest_card() else {
             return false;
         };

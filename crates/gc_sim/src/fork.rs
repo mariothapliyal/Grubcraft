@@ -130,6 +130,9 @@ impl World {
             // them in a rehearsal.
             camps: crate::camps::Camps::default(),
             camp_moves: Vec::new(),
+            // Garrisons likewise: their bands' foes come with the stances.
+            hamlets: crate::hamlets::Hamlets::default(),
+            hamlet_moves: Vec::new(),
             regiments: Regiments::with_capacity(n),
         }
         .with_air()

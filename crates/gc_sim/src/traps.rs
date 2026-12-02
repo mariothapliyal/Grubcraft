@@ -82,7 +82,7 @@ pub(crate) fn spring(
             &placement!(regs, stances),
             block.centre,
             reach,
-            Whose::Enemies(owner),
+            Whose::Foes(owner, 0),
             |j| {
                 if !regs.on_wall[j]
                     && onto.is_none_or(|k| j < k)
