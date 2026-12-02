@@ -16,7 +16,7 @@ The camera tilt and backlit foliage came with stage 1. A look per land, the lobb
 
 ## Built: stage 1
 
-The light is one `Look` (`gc_render/src/look.rs`): plain numbers for the sun's direction and colour, the sky and ground ambient light, the air (colour, haze toward the sun, density, how fast it thins with height), rim light, how much leaves glow, cloud shadows, ground occlusion, and the grade (exposure, contrast, saturation, vignette, film grain, a cool tint for the dark end and a warm one for the bright end), and the colours of the sky. `Renderer::set_look` takes one; nothing is read from files.
+The light is one `Look` (`gc_render/src/look.rs`): plain numbers for the sun's direction and colour, the sky and ground ambient light, the air (colour, haze toward the sun, density, how fast it thins with height), rim light, how much leaves glow, cloud shadows, ground occlusion, and the grade (exposure, contrast, saturation, vignette, film grain, a cool tint for the dark end and a warm one for the bright end), and the colours of the sky. `Renderer::set_look` takes one; nothing is read from files. Graphics stage 6 adds two fields: `sun_size` (how wide the sun looks to a shadow, which sets the softness of Ultra's shadow edges) and `shafts` (how strongly Ultra's air shows the sun's light through gaps); see [31](31-surface-detail.md#graphics-stage-6-ultra-shadows-and-light-shafts-2026-12-02).
 
 **Five prepared looks** (`LookPreset`), the game's default being Golden hour:
 

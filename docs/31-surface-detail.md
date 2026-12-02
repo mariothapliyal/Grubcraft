@@ -741,3 +741,82 @@ The run-to-run spread (the range as a share of the mean, 8 to 10% for most confi
 - Whether the dark blood default reads as blood at all.
 - Whether the foliage shading and the storm's crown shape look better or only different, and, on a moving clip, whether the leaf flutter and the sway read as leaves moving or as crowns boiling (no clip was made).
 - Whether the hem takes too much of a team's colour at gameplay zoom, and whether it reads at all there.
+
+## Graphics stage 6: Ultra shadows and light shafts (2026-12-02)
+
+The sixth stage of the graphics plan: Ultra's sun shadows get three looks, and Ultra's air shows the sun's light through gaps. Render and game presentation only: the diff touches `gc_render` and `gc_game` and no `gc_sim` file. Nothing here changes the simulation, the format or the protocol. Battery, Balanced and High keep the fixed 8-tap sun shadow and the existing 2048 map, and their shader text is main's.
+
+**What reaches the GPU, and when**
+
+- *Far map, unchanged in size.* The sun's shadow map stays 2048 by 2048 (`SHADOW_SIZE`). Its lookup on Ultra is now PCSS-lite (below). The shader text is spliced in `shadow_ultra.wgsl` by `shadow_ultra.rs` behind the Ultra entries of `world.wgsl`, so no shared shader file changed. Standard and High get neither the splice nor the new bindings.
+- *Near map.* A second 2048 by 2048 `Depth16` map (8 MiB, `near_map_bytes`) is bound at binding 25, with a 112-byte `NearShadow` uniform at binding 26. It covers a square of 24 to 40 tiles (`near_side`: the zoom times 0.7, rounded up to a multiple of 4 and clamped), centred on the view ray at 220 tiles, or on the eye at close zoom. The centre snaps to whole texels, so the square does not swim as the camera moves. It has the same light orientation and depth range as the far map. It is redrawn every frame, and only when Ultra is drawn, the look is not shed and the sun is up. The pass is timed as `shadow near`; the timing table grew from 32 to 36 queries (`MAX_QUERIES`).
+- *Light shafts.* No new map. The world's `finish` marches eight steps along the view ray through the air, spaced as t squared and jittered by interleaved gradient noise of the ray direction. The phase is Henyey-Greenstein with g 0.5 (`SHAFT_ANISOTROPY`). Lit air keeps its colour (`SHAFT_BASE` 0.85). Only shadowed air takes less light, between 0.45 (`SHAFT_LEAST`) and 0.7 (`SHAFT_MOST`) of it. The reach is 120 tiles (`SHAFT_REACH`), and the strength is scaled by the look's shafts knob. On Ultra the marched shafts replace the ride's screen-space shafts, which are zeroed in the composite (`lib.rs`, where the near uniform's shaft strength is read).
+
+**Ultra only, and what each look needs**
+
+Shadow looks are gated by one rule, `Quality::shadow_looks(ready)`. It is true only on Ultra, only where the renderer has the Ultra shader text, the near map and shadows on, and only while the governor has not shed the look. `ready` is `ultra.is_some() && options.ultra_shadows && shadows`.
+
+- *Soft edges that harden toward contact* (PCSS-lite). `sunlight_taps` takes 8 taps over the widest edge and returns early if they agree. Otherwise it runs a 6-load `textureLoad` blocker search (reach 24 texels, coordinates clamped), then a fixed 12-tap spiral at radius `clamp(sun_size * distance / texel, 0.8, 8)` texels. The spiral's pattern is fixed, so the edges do not crawl. The tap bias comes from the light-space receiver-plane depth gradient. A lane with one tap, PCSS off, or quality under 1.5 uses `sunlight_taps_fixed`, which is the old fixed edge. Each look has a `sun_size` value (the tangent of the sun's apparent radius; the real sun is about 0.0047). The Look's *Sun softness* knob sets it: golden hour 0.012, noon 0.010, overcast 0.06, storm 0.05, dusk 0.015, night 0.015. Weather and cloud lift it toward 0.07.
+- *Near map.* The cascade pick blends from the near map to the far map over the outer 10% of the near square's half-width (`NEAR_BLEND`). The depth bias and normal offset are set per cascade. The square's fit is a Rust mirror in `shadows.rs`, which the shader's constants are tested against.
+- *Shafts.* On while `shafts` is on and the sun is up; zero at night (`night` in `lib.rs`).
+
+**Clarity.** Clarity keeps the fixed soft edge (no contact hardening) and no shafts, because a shadow's crisp near edge is information the player reads. The near map stays on under Clarity.
+
+**Standard, High and Balanced text unchanged.** Standard and High get none of this: the splice is applied only by `ground_ultra.rs` and by the Ultra source in `rock.rs`. Their shader sources declare neither the near map nor `NearShadow`, and `Quality::shadow_looks` returns nothing below Ultra. The unit tests `standard_and_high_know_nothing_of_it` and `ultras_shadow_looks_are_ultra_only_and_go_in_the_ladders_order` check this. The implementer also compared the cut text of each shader against `32a436ad` and found no difference; that check was not rerun for this section.
+
+**Limitations.** The particles, vertex-colour soldiers and `fs_block` use the High shader text on Ultra, so they keep the fixed 8-tap shadow and get no shafts. Kept ground stores material only and lights it each frame, so it has no interaction with the shadows. Hashed-alpha tree and foliage shadows (the cut-out leaves) were scoped and cut from this stage: leaves still cast their current opaque shadows.
+
+**The governor's shed order** (`resolution.rs`, `gc_render::SHED_ORDER`, now twelve steps). On Ultra the governor switches off one look at a time, heaviest first: 1 sun shafts, 2 near shadow, 3 soft shadows (the contact hardening), 4 bark reach, 5 ground relief, 6 smoke flow, 7 extra lights (`SHED_LIGHTS_AT`), 8 leaf flutter (`SHED_FLUTTER_AT`), 9 ground marks (`SHED_MARKS_AT`), 10 rain rings, 11 canopy dapple, 12 sky extras. Step 13 takes Ultra's tier down to High's looks. The shaders' own thresholds still count from the bark's reach: `shed_lane` subtracts `SHED_LEAD` (3), so the Standard and High texts and the existing Ultra thresholds are unchanged. The test `ultras_shadows_are_shed_one_step_each_and_come_back_in_reverse` holds the one-step-at-a-time rule, and the tests for the step names and the threshold match cover the rest. The windows, dwell and restore rules are the stage 4 ones.
+
+**Memory.** The near map adds 8 MiB to `Renderer::gpu_bytes` while it exists (`near_shadow.bytes`). It is made and dropped with Ultra's ground: `refresh_near` brings it in line with the tier, the ground and the shadow switches whenever those change. The first switch to Ultra makes it and compiles the Ultra pipelines, so expect a one-time hitch on that switch. Each world shader gains one texture binding, the near depth map, and Metal's per-stage texture budget is not checked yet on a real Mac.
+
+**Switches, flags and dev knobs**
+
+- `--ultra-shadows on|off` (`RendererOptions::ultra_shadows`, default on): turns the near map, the soft edges and the shafts off on Ultra, for comparison in a screenshot. Battery, Balanced and High do not read it.
+- The Look gains two knobs in the tuning panel: *Sun softness* (`sun_size`) and *Sun shafts* (`shafts`). Golden hour's shafts are 1.0, noon 0.5, overcast 0.2, storm 0.35, dusk 1.2 and night 0.0; weather scales them by 0.6 and cloud by 0.4.
+- `GC_SHADOW_NEAR_MARK=1` (a dev knob, used for the seam check) darkens the near square by 20% with a ramp over its outer tenth, so the square's edge can be seen in a still. It is not a look.
+- The constants `SHAFT_SCATTER` (1.0), `SHAFT_REACH` (120), and `SHAFT_BASE`, `SHAFT_MOST`, `SHAFT_LEAST` in the shader are the dials if the shafts should be stronger.
+
+**Accessibility and fog of war**
+
+- Clarity keeps the fixed soft edge and no shafts (see above). The near map stays, so a crisp near edge is still shown.
+- Fog of war is safe. The world fragment shader adds the shafts inside `finish`, and the fog and the rest of `veil` are applied after it, at the end of the shader (`world.wgsl`, `return vec4(veil(c, xz), 1.0)`). A shaft cannot show through the fog. The fog before and after stills agree (see below).
+- The shafts are in lit air, so they show at a zoom where the air is visible. At RTS pitch they are subtle by design, to avoid a haze over the whole map.
+
+**Tests.** These are the implementer's reported counts, not rerun here: `cargo test -p gc_render --lib` 197 passed; `cargo test -p gc_game --bin grubcraft` 860 passed, 27 ignored; `cargo fmt --all --check` clean; `cargo clippy -D warnings --all-targets` clean for `gc_render`, `gc_game` and `gc_game --features profile`. The stage's tests cover the Ultra-only gating and the shed order of the shadow looks, the shed ladder and its one-step rule, the governor's thirteen-step ladder, the near map's bytes (8 MiB) and layout (`NearShadow` against its shader struct), the near square's fit and whole-texel snap, the cascade blend, the penumbra clamp, the renames in the splice, and naga validation with the Metal translation of the Ultra world source (`shaders_validate`). The Mac and Windows test jobs have not run, and the Windows FXC compile check has not been run.
+
+**What it looks like**
+
+These are stills from lavapipe. The *before* column is the base binary `g6-base`, built from `32a436ad` (main with stage 5, before this stage); it is the true baseline, not `g5-final`, which has different game data. The folder is `/mnt/project-files/screenshots/graphics-stage6/`. Each side-by-side sheet is 1280 by 1188, read at that size.
+
+- `side-by-side-sold-z1.png`, `-sold-z4.png`, `-sold-z8.png` (`field-1v1` at 60 seconds, Ultra, golden hour, zoom 1, 4 and 8): before is `g6-base` Ultra, after is `g6-final` Ultra. At zoom 1 the soldiers' shadows look almost the same in both rows at this size. At zoom 4 the shadows under the front rank look a little darker and better defined in the after row. At zoom 8 the spear and banner shadows differ little. The sharper contact and softer far ends the stage aims for are hard to see at this reduction; these sheets do not show it clearly.
+- `side-by-side-tree-d14.png`: both rows are almost black (the view sits inside a dark crown), with no difference to judge.
+- `side-by-side-tree-d60.png` (noon, distance 60): the after row's trees and ground shadows have similar outlines to the before row. The change is subtle, and not clearly better at this size. The before row's pine line reads the same.
+- `side-by-side-shafts-gold.png` and `-shafts-rain.png` (a shafts view, golden hour and rain): no light beams are visible in either after row. The after row is darker across the open grass in the middle distance. The shader darkens shadowed air (floor 0.45), so some darkening is expected; the still cannot separate that from the grade's change. Honest reading: the shafts are not visible here.
+- `side-by-side-wall.png` (siege wall, Ultra, distance 30): the after row's shadows at the foot of the buildings and the wall are softer, and the shadow edge on the siege ground is blurrier. Subtle to visible at this size; nothing is sharper.
+- `side-by-side-fog.png` (fog of war, distance 90): the before and after rows show the same dark fog patches and the same revealed area. No reveal and no shaft leak through the fog.
+- `side-by-side-fp.png` (first person, Ultra): the after row's tall grass has more shading variation in the lower blades, and the sun glare in the arch is the same. The stage's first-person effect is subtle at this size. The eye's own shadow was not separately checked here.
+- `side-by-side-seam.png`: the top row is `g6-final` Ultra with no mark (its before is the same binary), the bottom row has `GC_SHADOW_NEAR_MARK=1` (a debug overlay, darkened 20% inside the near square). The square's footprint shows in the bottom row only. The plain row shows no seam at the blend band at this size.
+- `side-by-side-high-id.png` (High, identity check, `field-1v1`): the before row is `g6-base` High and the after row is `g6-final` High. The two look the same, which matches the identity claim (0 differing pixels reported; the pixel count itself was not recomputed here).
+- The Balanced identity sheets (`side-by-side-balanced-id.png`, `-balanced-idw.png`, `-high-idw.png`) were not viewed for this section; the identity result for them is the implementer's.
+
+Summary: visibly better is the wall's softer shadow edges and, subtly, the front-rank shadows at zoom 4. Subtle or not visible in these stills: the soldiers' contact and far-end softness at zoom 1 and 8, the trees at distance 60, the first-person view, and the shafts. Absent: any visible light beam in the shafts sheets, and any fog reveal (none is wanted). Worse: nothing is worse than before in these stills, though the after rows are darker in the open grass of the shafts sheets.
+
+**Measurements**
+
+The timing table is not recorded yet. The timing driver (`g6-timings.sh`) is still running: 5 of its 36 runs had been logged when this section was written, and no results have been parsed. `battle-ultra-base-1` was killed during the run and is queued to rerun once the driver writes its done marker. Until then no figure for the cost of this stage is given here. The earlier lavapipe numbers for stage 5 are in its section above; they are not comparable to these runs. Lavapipe is a CPU rasteriser and overstates real GPU cost, and the real Mac cost is unmeasured.
+
+**Not done**
+
+- Hashed-alpha tree and foliage shadows (scope item 4): cut.
+- The particles, vertex-colour soldiers and `fs_block` on Ultra use the High shader text: fixed 8-tap shadow, no shafts.
+- No timing table yet (see above). The near pass redraws every caster each frame with no per-instance culling; that is the main cost risk, and it sheds second, after the shafts.
+- The Metal and Windows test runs, and any real-GPU timing, have not been done.
+
+**What Mario must judge on his Mac**
+
+- Whether the shafts are visible at the default RTS zoom at all, and whether they should be stronger (`SHAFT_SCATTER` and the golden-hour shafts value are the dials).
+- Whether the soft shadows read well against unit readability: a wider Sun softness could blur the units' contact shadows.
+- Whether the near map's cascade seams show when the camera moves (the blend is over the outer 10% of the square).
+- Whether Ultra feels like a tier above High, or only like High with more soft shadows.
+- The near pass's cost on a real GPU, and whether the governor sheds the shadows early enough on a real Mac.
