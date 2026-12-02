@@ -134,7 +134,8 @@
 //! camera holds still (to measure what keeping it saves); `--ultra-relief on|off`
 //! turns Ultra's relief from the textures' heights (parallax near the eye,
 //! cavity occlusion, rock relief) off to compare it in a screenshot (on by
-//! default, no effect below Ultra); `--filmic on|off` the same for High and Ultra's
+//! default, no effect below Ultra); `--haze on|off` the same for High and
+//! Ultra's heat haze and shock rings; `--filmic on|off` the same for High and Ultra's
 //! hue-keeping film curve and grade table (the plain curve when off; the tuning
 //! panel, F10, has the same switch); `GC_MIST_HOUR=H` (a dev knob) lays the
 //! mist that hour of the day would (6 is the dawn's thickest); `GC_EYE_NUDGE=DX,DZ` (tiles, a dev knob)
@@ -925,6 +926,14 @@ fn parse_args() -> Options {
             }
             continue;
         }
+        if flag == "--haze" {
+            match args.next().as_deref() {
+                Some("on") => opts.render.haze = true,
+                Some("off") => opts.render.haze = false,
+                _ => usage(),
+            }
+            continue;
+        }
         if flag == "--filmic" {
             match args.next().as_deref() {
                 Some("on") => opts.render.filmic = true,
@@ -1123,7 +1132,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--filmic on|off] [--latency 1|2|3] \
+        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
          [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still]"
     );
     std::process::exit(2);

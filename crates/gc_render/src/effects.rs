@@ -665,8 +665,8 @@ impl Effects {
                 pos: pos + Vec3::Y * (reach * 0.2),
                 life: self.rng.between(0.14, 0.22),
                 size: [reach * 0.5, reach * 0.9],
-                color: [255, 255, 200, 255],
-                color_end: [255, 200, 0, 0],
+                color: [255, 215, 140, 200],
+                color_end: [255, 170, 0, 0],
                 drag: 1.0,
                 shape: Shape::Glow,
                 flags: flags::ADDITIVE | flags::FIRE,
@@ -721,7 +721,12 @@ impl Effects {
                 vel: Vec3::new(0.0, self.rng.between(0.7, 1.4), 0.0),
                 life: self.rng.between(3.5, 6.0),
                 size: [size * 0.3 * big, size * self.rng.between(1.1, 1.9) * big],
-                color: [shade, shade.saturating_sub(2), shade.saturating_sub(5), 170],
+                color: [
+                    shade,
+                    shade.saturating_sub(2),
+                    shade.saturating_sub(5),
+                    if big > 1.0 { 215 } else { 170 },
+                ],
                 color_end: [shade, shade, shade, 0],
                 drag: 0.7,
                 lift: 0.35,
@@ -755,29 +760,10 @@ impl Effects {
             self.tongues(
                 pos,
                 size * 0.5,
-                size * 0.8..size * 1.2,
-                14.0 * size * dt,
+                size * 1.0..size * 1.5,
+                12.0 * size * dt,
                 0.05,
             );
-            // A low glow at the foot, to hold the tongues together.
-            for _ in 0..self.count(4.0 * size * dt) {
-                let at = self.rng.disc() * (size * 0.4);
-                let seed = self.rng.byte();
-                self.out.push(Particle {
-                    pos: pos + Vec3::new(at.x, 0.1 * size + 0.04, at.y),
-                    vel: Vec3::new(0.0, self.rng.between(0.2, 0.6), 0.0),
-                    life: self.rng.between(0.4, 0.8),
-                    size: [size * 0.55, size * 0.25],
-                    color: [255, 235, 110, 110],
-                    color_end: [255, 90, 0, 0],
-                    drag: 1.0,
-                    lift: 0.9,
-                    shape: Shape::Glow,
-                    flags: flags::ADDITIVE | flags::FIRE | flags::FLICKER,
-                    seed,
-                    ..Particle::default()
-                });
-            }
             return;
         }
         for _ in 0..self.count(40.0 * size * dt) {

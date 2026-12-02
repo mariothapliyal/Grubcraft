@@ -311,8 +311,8 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
         } else if row > 2.5 {
             spatial = mix(0.35, 1.0, tex.g);
         }
-        let heat = clamp(in.color.r * (0.2 + 0.72 * spatial), 0.0, 1.0);
-        let soot = a * 0.6 * (1.0 - smoothstep(0.12, 0.7, heat));
+        let heat = clamp(in.color.r * (0.2 + 0.62 * spatial), 0.0, 1.0);
+        let soot = a * 0.38 * (1.0 - smoothstep(0.12, 0.7, heat));
         return vec4<f32>(fire_ramp(heat) * (a * in.air.w), soot);
     }
     if in.cell.z > 0.5 {
@@ -340,7 +340,7 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
     let direct = in.sun * (smoothstep(-0.35, 1.0, ndl) * (1.0 - 0.6 * behind) + in.sun_local.w + tex.a * 0.12);
     // The sky fills a puff more than it would a flat surface.
     let lit = in.color.rgb * (direct + in.amb * 1.6 + in.glow.rgb * 0.28)
-        + vec3<f32>(1.0, 0.27, 0.04) * (in.glow.a * 0.32);
+        + vec3<f32>(1.0, 0.27, 0.04) * (in.glow.a * 0.18);
     let c = lit * in.air.w + in.air.rgb;
     return vec4<f32>(c * a, a);
 }

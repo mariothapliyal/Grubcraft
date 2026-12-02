@@ -685,7 +685,11 @@ mod tests {
     fn a_source_on_the_screen_is_projected_and_one_behind_the_camera_is_not() {
         use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
         let view = perspective(0.6, 16.0 / 9.0, 0.5, 200.0)
-            * look_at_mat4(glam::Vec3::new(0.0, 10.0, 10.0), glam::Vec3::ZERO, glam::Vec3::Y);
+            * look_at_mat4(
+                glam::Vec3::new(0.0, 10.0, 10.0),
+                glam::Vec3::ZERO,
+                glam::Vec3::Y,
+            );
         let list = [
             Distortion {
                 pos: glam::Vec3::ZERO,

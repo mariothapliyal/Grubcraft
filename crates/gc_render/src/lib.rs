@@ -259,6 +259,10 @@ pub struct RendererOptions {
     /// screenshots: it is one lane of the globals (`ext.z`), not a pipeline,
     /// and does nothing below Ultra.
     pub ultra_relief: bool,
+    /// High and Ultra's heat haze and shock rings (docs/31-surface-detail.md,
+    /// "Graphics stage 4"). A dev switch to compare in screenshots; the
+    /// sources are simply left out of the grade when it is off.
+    pub haze: bool,
     /// High and Ultra's hue-keeping film curve and grade table, in place of
     /// the plain curve (docs/30-cinematic-lighting.md, "Air, light and
     /// colour"). A dev switch for A/B screenshots, and the tuning panel's
@@ -284,6 +288,7 @@ impl Default for RendererOptions {
             msaa: 4,
             keep_ground: true,
             ultra_relief: true,
+            haze: true,
             filmic: true,
             first_tier: Tier::Standard,
         }
@@ -2719,7 +2724,11 @@ impl Renderer {
                 right.dot(glam::Vec2::from(self.wind)) * 0.12
             },
             &post::project_distortions(
-                &self.distortions,
+                if self.options.haze {
+                    &self.distortions
+                } else {
+                    &[]
+                },
                 frame.view_proj,
                 self.world_size().0 as f32 / self.world_size().1.max(1) as f32,
             ),
