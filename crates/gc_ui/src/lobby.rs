@@ -389,8 +389,11 @@ pub const DEFAULT_MAP: usize = 14;
 /// starts): the Classic Wilds, then grown land (Living Land, docs/41),
 /// each as wild as the seed picks or as plains, mixed or wild land, at the
 /// lobby's size ([`MapSize::conquest_tiles`]), which caps the players
-/// ([`LobbySettings::max_players`]).
-pub const CONQUEST_MAPS: [&str; 10] = [
+/// ([`LobbySettings::max_players`]). Last come the launch maps, presets of
+/// grown land (docs/47, stage 7): Hollow Lung, a great bowl with the Heart
+/// in it and four Shrines on its rim, and Marrowfen, low wet ground rich in
+/// Marrow. (Always appended: a replay stores its map's index.)
+pub const CONQUEST_MAPS: [&str; 12] = [
     "Ribcage Pass",
     "The Four Teeth",
     "Classic: Random",
@@ -401,8 +404,24 @@ pub const CONQUEST_MAPS: [&str; 10] = [
     "Land: Plains",
     "Land: Mixed",
     "Land: Wild",
+    "Hollow Lung",
+    "Marrowfen",
 ];
-pub const CONQUEST_MAP_PLAYERS: [usize; 10] = [2, 4, 6, 6, 6, 6, 6, 6, 6, 6];
+pub const CONQUEST_MAP_PLAYERS: [usize; 12] = [2, 4, 6, 6, 6, 6, 6, 6, 6, 6, 4, 4];
+
+/// What the lobby says of each of the launch maps (the last of
+/// [`CONQUEST_MAPS`]), under the map's name.
+pub const LAUNCH_MAP_BLURBS: [&str; 2] = [
+    "Two to four players. A great bowl in the middle with the Titan's Heart in it, four Shrines on its rim and the starts on the slope outside.",
+    "Two to four players. Low, wet ground: few Grub seeps, many Marrow veins, bogs, fords and more Bile Toad camps. Made for the Choir and the Concord.",
+];
+
+/// The blurb under Conquest map `choice`'s name, if it has one.
+pub fn conquest_map_blurb(choice: usize) -> Option<&'static str> {
+    choice
+        .checked_sub(CONQUEST_MAPS.len() - LAUNCH_MAP_BLURBS.len())
+        .and_then(|k| LAUNCH_MAP_BLURBS.get(k).copied())
+}
 /// The Conquest map a new lobby starts on: grown land, as wild as the seed
 /// picks (after the shipped maps and the four Classic ones).
 pub const DEFAULT_CONQUEST_MAP: usize = SHIPPED_CONQUEST_MAPS + 4;
@@ -1161,6 +1180,30 @@ mod tests {
         s.map = 1;
         s.map_size = MapSize::Small;
         assert_eq!((s.max_players(), s.conquest_tiles()), (4, 0));
+    }
+
+    /// The launch maps (docs/47, stage 7) come last in the Conquest list, are
+    /// for two to four players at every size, and say what they are.
+    #[test]
+    fn the_launch_maps_come_last_for_up_to_four_players_and_have_blurbs() {
+        let first = CONQUEST_MAPS.len() - LAUNCH_MAP_BLURBS.len();
+        assert_eq!(&CONQUEST_MAPS[first..], ["Hollow Lung", "Marrowfen"]);
+        assert_eq!(CONQUEST_MAP_PLAYERS.len(), CONQUEST_MAPS.len());
+        let mut s = LobbySettings::default();
+        s.set_mode(GameMode::Conquest);
+        for (k, blurb) in LAUNCH_MAP_BLURBS.iter().enumerate() {
+            s.map = first + k;
+            assert!(s.made_conquest_map());
+            for z in MapSize::ALL {
+                s.map_size = z;
+                assert_eq!(s.max_players(), 4, "{} at {z:?}", s.map_name());
+            }
+            assert_eq!(conquest_map_blurb(first + k), Some(*blurb));
+        }
+        assert_eq!(conquest_map_blurb(first - 1), None);
+        assert_eq!(conquest_map_blurb(CONQUEST_MAPS.len()), None);
+        // A replay stores the map's index in a byte.
+        assert!(CONQUEST_MAPS.len() <= usize::from(u8::MAX));
     }
 
     #[test]

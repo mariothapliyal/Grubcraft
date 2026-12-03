@@ -274,7 +274,7 @@ fn biomes(h: &Grid, dist_w: &Grid, seeds: &mut Seeds, dials: &Dials, sym: Sym) -
             if m > forest_line {
                 b = FOREST;
             }
-            if m > pct(72) && hh < pct(140) {
+            if m > dials.fen_moist && hh < dials.fen_height {
                 b = FEN;
             }
             if m < pct(28) {
@@ -707,7 +707,7 @@ pub(super) fn dress(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Grown, grow, open_reach};
+    use super::super::{Grown, Preset, grow, open_reach};
     use super::*;
     use crate::wilds::Wildness;
     use std::time::Instant;
@@ -723,6 +723,7 @@ mod tests {
                 fairness: super::super::Fairness::Mirrored,
                 heart: false,
                 ring: 0,
+                preset: Preset::Standard,
             },
         )
         .height

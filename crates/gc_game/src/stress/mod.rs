@@ -47,6 +47,7 @@ mod gated_towns;
 pub(crate) mod hamlets;
 mod heroes;
 mod high_water;
+mod launch_maps;
 mod make_way;
 mod mercenaries;
 mod mountain;
@@ -127,6 +128,7 @@ const SCENARIOS: &[Scenario] = &[
     company_turns::SCENARIO,
     titan::SCENARIO,
     after_battle::SCENARIO,
+    launch_maps::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

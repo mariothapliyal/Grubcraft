@@ -35,6 +35,7 @@ mod biome;
 mod erode;
 pub(crate) mod field;
 mod levels;
+pub mod preset;
 mod room;
 mod shape;
 mod starts;
@@ -160,6 +161,21 @@ impl Habitat {
     }
 }
 
+/// The launch maps' presets of grown Conquest land (docs/47, stage 7):
+/// the same generator, steered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Preset {
+    /// Grown land as the seed and wildness make it.
+    #[default]
+    Standard,
+    /// Hollow Lung: a great bowl in the middle with the Heart in it and
+    /// four Shrines on its rim, the starts on the outer slope.
+    HollowLung,
+    /// Marrowfen: low, wet ground, few Grub seeps and many Marrow veins,
+    /// bogs, fords and more Bile Toad camps.
+    Marrowfen,
+}
+
 /// How wild a grown map is, as numbers for the layers.
 pub(crate) struct Dials {
     /// Thousandths of the map that are mountain country.
@@ -177,6 +193,13 @@ pub(crate) struct Dials {
     /// How readily water gathers into rivers: thousandths of the map that
     /// must drain through a tile for a river to start there.
     pub(crate) river_per_mille: i32,
+    /// How far the broad land is sunk toward the water line, fixed-point
+    /// tiles (0 for most maps: a fen's low ground).
+    pub(crate) sink: i32,
+    /// The moisture (0 to [`ONE`]) over which low ground is fen, and the
+    /// height over the water line (fixed-point tiles) under which it is.
+    pub(crate) fen_moist: i32,
+    pub(crate) fen_height: i32,
 }
 
 impl Dials {
@@ -190,6 +213,9 @@ impl Dials {
                 crags: ONE * 16 / 10,
                 forest: ONE * 4 / 10,
                 river_per_mille: 9,
+                sink: 0,
+                fen_moist: ONE * 72 / 100,
+                fen_height: ONE * 140 / 100,
             },
             Wildness::Mixed => Dials {
                 mountains: 300,
@@ -199,6 +225,9 @@ impl Dials {
                 crags: ONE * 28 / 10,
                 forest: ONE / 2,
                 river_per_mille: 11,
+                sink: 0,
+                fen_moist: ONE * 72 / 100,
+                fen_height: ONE * 140 / 100,
             },
             Wildness::Wild => Dials {
                 mountains: 440,
@@ -208,6 +237,9 @@ impl Dials {
                 crags: ONE * 32 / 10,
                 forest: ONE * 6 / 10,
                 river_per_mille: 11,
+                sink: 0,
+                fen_moist: ONE * 72 / 100,
+                fen_height: ONE * 140 / 100,
             },
         }
     }
@@ -254,6 +286,10 @@ pub struct Grown {
     /// six slots.
     #[serde(default)]
     pub ring: u8,
+    /// A launch map's preset (docs/47, stage 7); (descriptions from before
+    /// it have none: plain grown land).
+    #[serde(default)]
+    pub preset: Preset,
 }
 
 /// The [`Grown::ring`] for land of `fairness` made for `players`: three
@@ -474,18 +510,30 @@ fn near_starts(n: usize, starts: &[Pos]) -> Grid {
 }
 
 fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
-    let dials = Dials::of(what.wildness);
+    let dials = preset::dials(what.preset, what.wildness);
     let mut seeds = Seeds::new(what.seed);
     let mirrored = what.fairness == Fairness::Mirrored;
     let slots = what.slots(n);
     let near_slot = near_starts(n, &slots);
     let calm = near_slot.map(|d| smoothstep(scaled(n, 95) * ONE, scaled(n, 55) * ONE, d));
     let (raw, parts) = shape::raw_land(n, &mut seeds, &dials, &calm);
+    // (A fen's broad land sinks toward the water.)
+    let raw = if dials.sink == 0 {
+        raw
+    } else {
+        raw.map(|v| v - dials.sink)
+    };
     let benched = shape::terrace(&raw, &mut seeds, &dials);
     let mut h = shape::massifs(&benched, &parts, &mut seeds, &dials).map(soft_top);
     let droplets = 70_000 * n * n / (512 * 512);
     erode::erode(&mut h, seeds.next(), droplets);
     erode::thermal(&mut h, ONE * 18 / 10, 4);
+    // Hollow Lung's bowl, once the land has weathered: no rain falls in it,
+    // so it holds no lake.
+    let dry = match what.preset {
+        Preset::HollowLung => preset::bowl(&mut h),
+        _ => vec![false; n * n],
+    };
     let (starts, near_start, shape) = if mirrored {
         for &s in &slots {
             let shape = clearing_shape(&mut seeds);
@@ -527,7 +575,7 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
         // the water finds the same land on both sides.
         let seam = Seam::new(n, &mut seeds);
         seam.blend(&mut h);
-        let mut wet = water::water(&mut h, &mut seeds, &dials, &keep);
+        let mut wet = water::water(&mut h, &mut seeds, &dials, &keep, &dry);
         seam.select(&mut h.v);
         // The seam is smoothed, but not the banks of high water, which
         // would let it out.
@@ -562,7 +610,7 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
         seam.select(&mut d.habitat);
         (d, wet.flow, wet.body, wet.bodies)
     } else {
-        let wet = water::water(&mut h, &mut seeds, &dials, &keep);
+        let wet = water::water(&mut h, &mut seeds, &dials, &keep, &dry);
         for v in &mut h.v {
             *v = soft_top(*v).max(0);
         }
@@ -886,6 +934,7 @@ pub fn describe(
         fairness,
         heart: false,
         ring: ring_for(players, fairness),
+        preset: Preset::Standard,
     };
     lay(tiles, what).expect("a Field Battle map always has room for its starts")
 }
@@ -903,6 +952,17 @@ pub fn describe(
 /// land instead, and after [`CONQUEST_TRIES`] the Classic map of the seed
 /// is made; `None` only for a size the Conquest maps don't come in.
 pub fn describe_conquest(tiles: i32, seed: u64, wildness: Wildness) -> Option<MapDef> {
+    describe_conquest_preset(tiles, seed, wildness, Preset::Standard)
+}
+
+/// [`describe_conquest`] for a launch map's `preset` (docs/47, stage 7):
+/// Hollow Lung and Marrowfen make their own land whatever `wildness` is.
+pub fn describe_conquest_preset(
+    tiles: i32,
+    seed: u64,
+    wildness: Wildness,
+    preset: Preset,
+) -> Option<MapDef> {
     if !crate::conquest::WILDS_TILES.contains(&tiles) {
         return None;
     }
@@ -916,6 +976,7 @@ pub fn describe_conquest(tiles: i32, seed: u64, wildness: Wildness) -> Option<Ma
                 fairness: Fairness::Mirrored,
                 heart: true,
                 ring: 0,
+                preset,
             };
             lay(tiles, what)
         })
@@ -1014,7 +1075,7 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         if !counter_routes(n, &cost, &starts, &north, &walks) {
             return None;
         }
-        def.objects = shares(n, &north, &walks, &fits)?;
+        def.objects = shares(n, &north, &walks, &fits, what.preset)?;
         def.objects.push(Object {
             kind: Kind::Heart,
             at: heart_tile(n),
@@ -1022,6 +1083,23 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
             label: String::new(),
             once: true,
         });
+        // Hollow Lung's rim Shrines (two in the north, the south's their
+        // turned copies).
+        if what.preset == Preset::HollowLung {
+            for at in preset::rim_shrines(n, &fits)? {
+                def.objects.push(Object {
+                    kind: Kind::Shrine,
+                    at,
+                    owner: None,
+                    label: "The rim stones".into(),
+                    once: false,
+                });
+                def.cover.push(CoverOp {
+                    shape: Shape::Disc { at, r: 3 },
+                    kind: CoverKind::Open,
+                });
+            }
+        }
     }
     def.set_pieces = set_pieces(&map, &ground, &standable, &starts, measured);
     let mut rng = gc_fixed::Pcg32::new(seed, 0x0073_6974);
@@ -1121,7 +1199,12 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         ),
         (Kind::CreepCamp, "The old fort", per_area(&mut rng, 1, 1)),
         (Kind::CreepCamp, "The lair", lairs),
-        (Kind::Shrine, "The standing stones", 1),
+        // (Hollow Lung's Shrines stand on its rim.)
+        (
+            Kind::Shrine,
+            "The standing stones",
+            i32::from(what.preset != Preset::HollowLung),
+        ),
         (Kind::Town, "Grubfolk town", towns),
     ];
     // How much a site of each kind likes a spot: villages water (a lake
@@ -1276,7 +1359,11 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
     }
     // The sites' open ground and the knolls change the land a little: the
     // shares must still be fair on the land as it ships.
-    if conquest && !still_fair(&def, &starts, &north) {
+    if conquest && !still_fair(&def, &starts, &north, what.preset) {
+        return None;
+    }
+    // A launch map must also be playable on the land as it ships.
+    if what.preset != Preset::Standard && !preset::playable(&def) {
         return None;
     }
     Some(def)
@@ -1301,7 +1388,7 @@ fn walks_from(map: &crate::Map, from: &[Pos]) -> (Vec<u8>, Vec<Vec<u32>>) {
 /// description makes (sites and knolls included): every start's walk to
 /// each piece of its share within two of [`shares`]' slacks of every
 /// other's, and every start still with a counter-route.
-fn still_fair(def: &MapDef, starts: &[Pos], north: &[Pos]) -> bool {
+fn still_fair(def: &MapDef, starts: &[Pos], north: &[Pos], preset: Preset) -> bool {
     let map = crate::Map::from_def_untrodden(def);
     let n = map.tiles as usize;
     let (cost, walks) = walks_from(&map, north);
@@ -1310,7 +1397,7 @@ fn still_fair(def: &MapDef, starts: &[Pos], north: &[Pos]) -> bool {
     }
     // The shares come first, piece by piece, one per north start.
     let k = north.len();
-    def.objects[k..k * (1 + crate::conquest::SHARE.len())]
+    def.objects[k..k * (1 + preset::share_of(preset).len())]
         .chunks(k)
         .filter(|piece| piece[0].kind != Kind::CreepCamp)
         .all(|piece| {
@@ -1353,8 +1440,8 @@ fn shares(
     north: &[Pos],
     walks: &[Vec<u32>],
     fits: &dyn Fn(Pos) -> bool,
+    preset: Preset,
 ) -> Option<Vec<Object>> {
-    use crate::conquest::SHARE;
     use crate::def::{BASE_AREA, EXPANSION_AREA};
     let tiles = n as i32;
     // The share's reach, as the Classic maps' clearing.
@@ -1381,7 +1468,7 @@ fn shares(
     // Where each start's last piece went, and where it would have on open
     // ground.
     let mut last: Vec<(Pos, Pos)> = north.iter().map(|&s| (s, (0, 0))).collect();
-    for piece in SHARE {
+    for piece in preset::share_of(preset) {
         let off = if piece.owned {
             piece.at
         } else {
@@ -1683,6 +1770,7 @@ mod tests {
                 fairness: Fairness::Mirrored,
                 heart: false,
                 ring: 0,
+                preset: Preset::Standard,
             },
         );
         let n = 256;
@@ -1722,6 +1810,7 @@ mod high_water {
                     fairness,
                     heart: false,
                     ring: 0,
+                    preset: Preset::Standard,
                 },
             );
             let (h, level) = (&r.height.v, &r.level);
@@ -1779,6 +1868,7 @@ mod high_water {
 
 #[cfg(test)]
 mod load_time {
+    use super::Preset;
     /// The loader's samples are the land's bilinear heights, as
     /// `Grid::sample` gives them.
     #[test]
@@ -1793,6 +1883,7 @@ mod load_time {
                 fairness: crate::grown::Fairness::Measured,
                 heart: false,
                 ring: 0,
+                preset: Preset::Standard,
             },
         );
         let side = 64 * crate::SAMPLES_PER_TILE as usize + 1;
@@ -1874,6 +1965,7 @@ mod fairness_probe {
                     fairness: Fairness::Measured,
                     heart: false,
                     ring,
+                    preset: Preset::Standard,
                 };
                 let r = grow(tiles, what);
                 assert_eq!(r.starts.len(), usize::from(ring));
@@ -1903,6 +1995,7 @@ mod fairness_probe {
                         fairness: Fairness::Measured,
                         heart: false,
                         ring: 0,
+                        preset: Preset::Standard,
                     };
                     let r = grow(tiles, what);
                     let spread = true_unfairness(&r, &standable(&r));
@@ -1945,6 +2038,7 @@ mod fairness_probe {
                             fairness: Fairness::Measured,
                             heart: false,
                             ring,
+                            preset: Preset::Standard,
                         },
                     );
                     v.push((true_unfairness(&r, &standable(&r)), t.elapsed().as_millis()));

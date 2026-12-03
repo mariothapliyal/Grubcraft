@@ -12,7 +12,7 @@
 //! writes a campaign battle map (FORT is `fort` or `open`).
 
 use gc_map::conquest::{CONQUEST_SIZES, ConquestRecipe};
-use gc_map::grown::Fairness;
+use gc_map::grown::{Fairness, Preset};
 use gc_map::wilds::Wildness;
 use gc_mapcheck::{Map, MapDef, check, generate, preview};
 use std::path::{Path, PathBuf};
@@ -89,6 +89,13 @@ fn gen_cmd(recipe: &str, size: &str, seed: &str, out: &str) -> Result<(), String
                 gc_map::conquest::WILDS_TILES.end()
             )
         })?
+    } else if let Some(preset) = [Preset::HollowLung, Preset::Marrowfen]
+        .into_iter()
+        .find(|p| is(&format!("{p:?}")))
+    {
+        // A launch map (docs/47, stage 7), as the lobby makes it.
+        gc_map::grown::describe_conquest_preset(tiles()?, seed, Wildness::Plains, preset)
+            .ok_or_else(|| format!("{} isn't a size the Conquest maps come in", size))?
     } else if let Some(conquest) = ConquestRecipe::ALL.into_iter().find(|r| is(r.name())) {
         let size = named(&CONQUEST_SIZES, size)?;
         let (used, def) = generate(conquest, size, seed).map_err(|e| e.join("\n"))?;

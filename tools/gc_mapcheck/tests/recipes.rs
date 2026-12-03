@@ -448,3 +448,51 @@ fn every_grown_conquest_map_passes_the_checker() {
         failed.join("\n")
     );
 }
+
+/// The launch maps (docs/47, stage 7), Hollow Lung and Marrowfen, pass the
+/// checker's Conquest checks at the lobby's three sizes (320 and 448 with
+/// four starts, 640 with six), made from their own land (no fall back on
+/// Classic land) with a big formation able to march between every start,
+/// the Heart and every Shrine (the checker holds a preset map to that).
+/// `SWEEP=N` checks N seeds of each.
+#[test]
+fn every_launch_map_passes_the_checker() {
+    use gc_map::grown::Preset;
+    let seeds: u64 = std::env::var("SWEEP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
+    let jobs: Vec<(Preset, i32, u64)> = [Preset::HollowLung, Preset::Marrowfen]
+        .into_iter()
+        .flat_map(|p| [320, 448, 640].map(move |t| (p, t)))
+        .flat_map(|(p, t)| (0..seeds).map(move |k| (p, t, 21 + k)))
+        .collect();
+    let failed = failures(&jobs, |&(preset, tiles, seed)| {
+        let def =
+            gc_map::grown::describe_conquest_preset(tiles, seed, Wildness::Plains, preset).unwrap();
+        let Some(grown) = def.grown else {
+            return Some(format!(
+                "{preset:?} {tiles} seed {seed}: fell back to Classic land"
+            ));
+        };
+        if grown.preset != preset {
+            return Some(format!("{preset:?} {tiles} seed {seed}: lost its preset"));
+        }
+        let tried = u64::from(grown.seed != seed);
+        let report = check(&def);
+        let formation = report.notes.iter().any(|n| n.starts_with("formation"));
+        let e = report
+            .errors
+            .first()
+            .cloned()
+            .or_else(|| (!formation).then(|| "wasn't checked as a Conquest map".to_string()))
+            .or_else(|| short_of_sites(&def).filter(|_| preset != Preset::HollowLung))?;
+        Some(format!("{preset:?} {tiles} seed {seed} (+{tried}): {e}"))
+    });
+    assert!(
+        failed.is_empty(),
+        "{} launch maps failed the checker:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}

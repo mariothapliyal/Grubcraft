@@ -513,7 +513,7 @@ fn break_ground(r: &mut Raster, broken: &[bool], rough: &Grid) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Fairness, Grown, grow};
+    use super::super::{Fairness, Grown, Preset, grow};
     use super::*;
     use crate::wilds::Wildness;
 
@@ -536,6 +536,7 @@ mod tests {
                         fairness,
                         heart: false,
                         ring: 0,
+                        preset: Preset::Standard,
                     },
                 );
                 let standable = super::super::standable(&r);

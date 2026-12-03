@@ -22,6 +22,8 @@ Two modes at launch, and a third, the **Campaign**, planned to follow. All of th
 
 *Built (2026-10-30, grown land): Conquest's made maps also come on grown land (Living Land), **Land: Random, Plains, Mixed and Wild**, at the same sizes, and a new Conquest lobby starts on Land: Random. Rivers, fords, currents, flash floods and the water engine now reach Conquest. The Classic maps stay in the list. Details: [41 · Step 1 as built](41-finish-living-land.md#step-1-as-built).*
 
+*Built (2026-12-03, launch maps, docs/47 stage 7): the Conquest list ends with **Hollow Lung** (a great bowl in the middle with the Heart in it, four Shrines on its rim, the starts on the slope outside) and **Marrowfen** (low wet ground: few Grub seeps, many Marrow veins, bogs, fords, more Bile Toad camps), presets of grown land for two to four players at every size. Details: [47 · Stage 7](47-the-reach-lives.md#stage-7--launch-maps-map-generator-no-sim-change).*
+
 ### Flow of a match
 1. **Lobby:** map, teams, factions, colours, Tempo, victory conditions, Titan Events on/off, and Gut Fog (Off, Light or Heavy).
 2. **Opening (0 to 5 min):** workers out, first structures, scout, first regiments. Creep a camp with your hero.
