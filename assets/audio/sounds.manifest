@@ -5,8 +5,8 @@
 # assets-src/voices (sources and licences: assets-src/MANIFEST.md).
 # Hashes are XXH3-128.
 manifest = 1
-baker = gc_sfx 1
+baker = gc_sfx 2
 clips = 90
 sources = synthesised; battle cries from assets-src/voices
-bank = 7254b665b80787c22b085542620bbcfc
+bank = 5fbfb817ae85ea0e4f76fc23be3c8266
 bank_bytes = 2735146

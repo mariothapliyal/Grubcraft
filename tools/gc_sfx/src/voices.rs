@@ -8,6 +8,7 @@
 //! `.ogg`, `.flac` and `.mp3` downloads are converted once to mono 16-bit WAV
 //! with ffmpeg and committed beside the originals.
 
+use crate::det::Det;
 use crate::synth::{Rng, SFX_RATE};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -209,7 +210,7 @@ impl Layer {
                 break;
             };
             let x = k as f32 / n as f32;
-            *v += amp * rng.noise() * (PI * x).sin().powi(2);
+            *v += amp * rng.noise() * (PI * x).dsin().powi(2);
         }
         self
     }
@@ -242,7 +243,7 @@ impl Layer {
         for (i, v) in self.s.iter_mut().enumerate() {
             let t = i as f32 / SFX_RATE as f32;
             // A squared sine: pulses with soft edges.
-            let pulse = (0.5 + 0.5 * (TAU * hz * t).sin()).powi(2);
+            let pulse = (0.5 + 0.5 * (TAU * hz * t).dsin()).powi(2);
             *v *= 1.0 - depth + depth * pulse;
         }
         self
@@ -285,7 +286,7 @@ impl Layer {
     /// Soft-clip to even out the loudest shouts (they stack).
     pub fn squash(mut self, drive: f32) -> Layer {
         for v in &mut self.s {
-            *v = (*v * drive).tanh() / drive.tanh();
+            *v = (*v * drive).dtanh() / drive.dtanh();
         }
         self
     }
@@ -363,7 +364,7 @@ fn sustain(src: Vec<f32>, len: usize) -> Vec<f32> {
         let at = out.len() - fade;
         for i in 0..fade {
             let k = i as f32 / fade as f32 * std::f32::consts::FRAC_PI_2;
-            out[at + i] = out[at + i] * k.cos() + src[i] * k.sin();
+            out[at + i] = out[at + i] * k.dcos() + src[i] * k.dsin();
         }
         out.extend_from_slice(&src[fade..]);
     }
@@ -438,9 +439,9 @@ pub fn knock(layer: &mut Layer, at: f32, freq: f32, amp: f32, seed: u32) {
         let t = k as f32 / rate;
         // A noise tick, then a short wooden ring at two partials.
         lp += 0.5 * (rng.noise() - lp);
-        let tick = lp * (-t / 0.003).exp();
+        let tick = lp * (-t / 0.003).dexp();
         let ring =
-            ((TAU * freq * t).sin() + 0.6 * (TAU * freq * 2.3 * t).sin()) * (-t / 0.018).exp();
+            ((TAU * freq * t).dsin() + 0.6 * (TAU * freq * 2.3 * t).dsin()) * (-t / 0.018).dexp();
         *v += amp * (0.7 * tick + 0.5 * ring);
     }
 }
@@ -468,7 +469,7 @@ pub fn glass(layer: &mut Layer, at: f32, freq: f32, amp: f32, ring: f32) {
         for (ratio, a, d) in PARTIALS {
             let f = freq * ratio;
             if f < rate * 0.45 {
-                sum += a * (TAU * f * t + ratio).sin() * (-t / (ring * d)).exp();
+                sum += a * (TAU * f * t + ratio).dsin() * (-t / (ring * d)).dexp();
             }
         }
         *v += amp * attack * sum;
@@ -477,7 +478,7 @@ pub fn glass(layer: &mut Layer, at: f32, freq: f32, amp: f32, ring: f32) {
 
 /// `semitones` as a frequency ratio.
 pub fn ratio(semitones: f32) -> f32 {
-    2f32.powf(semitones / 12.0)
+    2f32.dpowf(semitones / 12.0)
 }
 
 #[cfg(test)]
@@ -528,7 +529,7 @@ mod tests {
         let tone = Wav {
             rate: 44_100,
             s: (0..44_100)
-                .map(|i| (TAU * 220.0 * i as f32 / 44_100.0).sin())
+                .map(|i| (TAU * 220.0 * i as f32 / 44_100.0).dsin())
                 .collect(),
         };
         let plain = render(&tone, &Take::new("tone", 0.0, 0.0, 1.0));
@@ -551,7 +552,7 @@ mod tests {
         let tone = Wav {
             rate: 22_050,
             s: (0..11_025)
-                .map(|i| (TAU * 441.0 * i as f32 / 22_050.0).sin())
+                .map(|i| (TAU * 441.0 * i as f32 / 22_050.0).dsin())
                 .collect(),
         };
         let held = render(&tone, &Take::new("t", 0.0, 0.0, 1.0).hold(2.0));

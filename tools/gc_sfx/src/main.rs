@@ -29,6 +29,7 @@
 //! and pitches takes).
 
 mod cries;
+mod det;
 mod lines;
 mod synth;
 mod voices;
@@ -37,7 +38,7 @@ use gc_assets::manifest::{Manifest, hash_hex};
 use gc_audio::{ClipSource, SoundId, write_bank};
 use std::path::{Path, PathBuf};
 
-const BAKER_VERSION: u32 = 1;
+const BAKER_VERSION: u32 = 2;
 
 fn main() {
     let mut out = PathBuf::from("assets/audio/sounds.gcsnd");

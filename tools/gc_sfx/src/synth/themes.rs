@@ -6,6 +6,7 @@
 //! length, so they play in step and crossfade with battle intensity.
 
 use super::*;
+use crate::det::Det;
 use crate::voices::ratio;
 
 /// `semitones` from A4 (440 Hz), in Hz.
@@ -31,7 +32,7 @@ fn buzz(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32, pulse
         |t, _| {
             p1 += TAU * freq / rate;
             p2 += TAU * freq * 1.006 / rate;
-            let wings = 0.65 + 0.35 * (TAU * pulse * t).sin();
+            let wings = 0.65 + 0.35 * (TAU * pulse * t).dsin();
             (harmonics(p1, 12, 0.9) + harmonics(p2, 12, 0.9))
                 * 0.5
                 * wings
@@ -65,9 +66,9 @@ fn moan(b: &mut Buf, c: Clock, m: Moan) {
         |t, rng| {
             let x = (t / dur).min(1.0);
             let f = m.from + (m.to - m.from) * x * x * (3.0 - 2.0 * x);
-            let vib = 1.0 + 0.012 * (TAU * 4.6 * t).sin() * (t * 2.0).min(1.0);
+            let vib = 1.0 + 0.012 * (TAU * 4.6 * t).dsin() * (t * 2.0).min(1.0);
             phase += TAU * f * vib / rate;
-            let tone = phase.sin() + m.harsh * harmonics(phase * 2.0, 4, 1.3);
+            let tone = phase.dsin() + m.harsh * harmonics(phase * 2.0, 4, 1.3);
             let breath = lp.low(rng.noise(), f * 4.0, rate) * 0.25;
             m.amp * (tone + breath) * adsr(t, dur * 0.3, dur * 0.4, dur)
         },
@@ -84,8 +85,8 @@ fn choir_note(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32)
     let weights: Vec<f32> = (1..=14)
         .map(|k| {
             let f = freq * k as f32;
-            let formant = |centre: f32, width: f32| (-((f - centre) / width).powi(2)).exp();
-            (formant(800.0, 350.0) + 0.6 * formant(1200.0, 400.0) + 0.04) / (k as f32).powf(0.6)
+            let formant = |centre: f32, width: f32| (-((f - centre) / width).powi(2)).dexp();
+            (formant(800.0, 350.0) + 0.6 * formant(1200.0, 400.0) + 0.04) / (k as f32).dpowf(0.6)
         })
         .collect();
     let mut phases = [0.0f32; 3];
@@ -95,12 +96,12 @@ fn choir_note(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32)
             let mut sum = 0.0;
             for (v, phase) in phases.iter_mut().enumerate() {
                 let detune = 1.0 + [0.0, 0.004, -0.005][v];
-                let vib = 1.0 + 0.004 * (TAU * (4.8 + v as f32 * 0.3) * t).sin();
+                let vib = 1.0 + 0.004 * (TAU * (4.8 + v as f32 * 0.3) * t).dsin();
                 *phase += TAU * freq * detune * vib / rate;
                 sum += weights
                     .iter()
                     .enumerate()
-                    .map(|(k, w)| (*phase * (k + 1) as f32).sin() * w)
+                    .map(|(k, w)| (*phase * (k + 1) as f32).dsin() * w)
                     .sum::<f32>();
             }
             sum * amp * 0.33 * adsr(t, dur * 0.35, dur * 0.35, dur)
@@ -129,7 +130,7 @@ fn bell(b: &mut Buf, at: f32, freq: f32, amp: f32, ring: f32) {
                     if f > 7500.0 {
                         0.0
                     } else {
-                        (TAU * f * t).sin() * a * decay(t, ring * d)
+                        (TAU * f * t).dsin() * a * decay(t, ring * d)
                     }
                 })
                 .sum::<f32>()
