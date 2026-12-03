@@ -10,6 +10,7 @@ use gc_data::conquest::{
 };
 use gc_data::{Faction, GameData};
 use gc_fixed::{Angle, Fx, FxVec2};
+use gc_map::grown::Preset;
 use gc_map::{Kind, Map};
 use gc_replay::ConquestRecord;
 use gc_sim::Growth::{Thicket, Woods};
@@ -35,20 +36,46 @@ use crate::buildings::{self, Table};
 /// the order the lobby lists them (`gc_ui::lobby::CONQUEST_MAPS`), and
 /// keep their own size; then the Classic Wilds maps, then grown land
 /// (docs/41): each as wild as the seed picks, then plains, mixed and wild
-/// land. A choice past the end (from another build's lobby or replay) gets
-/// the last, and a size the made maps don't come in the nearest they do; a
+/// land; last the launch maps (docs/47, stage 7), Hollow Lung and
+/// Marrowfen, presets of grown land. A choice past the end (from another
+/// build's lobby or replay) gets the last, and a size the made maps don't come in the nearest they do; a
 /// replay still plays on the map it stored. (Replays from before the sizes
 /// were made at 768.)
+#[cfg(test)]
 pub fn make_map(choice: usize, tiles: u32, seed: u64) -> Map {
+    make_map_noted(choice, tiles, seed).0
+}
+
+/// [`make_map`], and a line to tell the player if a launch map had no
+/// grown land with room for this seed and is the Classic map instead
+/// (the map, and so a replay of it, is the same either way).
+pub fn make_map_noted(choice: usize, tiles: u32, seed: u64) -> (Map, Option<String>) {
     let shipped = gc_map::SHIPPED.len();
     let lands = gc_map::wilds::Wildness::ALL;
     let per = 1 + lands.len();
-    let choice = choice.min(shipped + 2 * per - 1);
+    // The launch maps (docs/47, stage 7) come last, one preset of grown
+    // land each.
+    let launch = Preset::LAUNCH;
+    let first_launch = shipped + 2 * per;
+    let choice = choice.min(first_launch + launch.len() - 1);
+    if let Some(k) = choice.checked_sub(first_launch) {
+        let range = gc_map::conquest::WILDS_TILES;
+        let tiles = (tiles as i32).clamp(*range.start(), *range.end());
+        let def = gc_map::grown::describe_conquest_preset(tiles, seed, lands[0], launch[k])
+            .expect("the size is one the made maps come in");
+        let note = gc_map::grown::fell_back(&def, launch[k]).then(|| {
+            format!(
+                "{} had no fitting land for this seed: Classic land instead",
+                launch[k].name()
+            )
+        });
+        return (Map::from_def(&def), note);
+    }
     let Some(made) = choice.checked_sub(shipped) else {
         let def = gc_map::shipped(gc_map::SHIPPED[choice].0)
             // The shipped maps parse: gc_map's tests check every one.
             .unwrap_or_else(|| panic!("no shipped Conquest map {choice}"));
-        return Map::from_def(&def);
+        return (Map::from_def(&def), None);
     };
     let wildness = match (made % per).checked_sub(1) {
         None => lands[(seed % lands.len() as u64) as usize],
@@ -61,7 +88,8 @@ pub fn make_map(choice: usize, tiles: u32, seed: u64) -> Map {
     } else {
         gc_map::grown::describe_conquest(tiles, seed, wildness)
     };
-    Map::from_def(&def.expect("the size is one the made maps come in"))
+    let def = def.expect("the size is one the made maps come in");
+    (Map::from_def(&def), None)
 }
 
 /// Each of `players` players' start on `map`, in player order. With every
@@ -1098,7 +1126,10 @@ mod tests {
             let name = format!("Land: {}", land.name());
             assert_eq!(CONQUEST_MAPS[grown + 1 + k], name);
         }
-        assert_eq!(CONQUEST_MAPS.len(), grown + 1 + lands.len());
+        // Then the launch maps, always appended (a replay stores the index).
+        assert_eq!(CONQUEST_MAPS[grown + 1 + lands.len()], "Hollow Lung");
+        assert_eq!(CONQUEST_MAPS[grown + 2 + lands.len()], "Marrowfen");
+        assert_eq!(CONQUEST_MAPS.len(), grown + 3 + lands.len());
         assert_eq!(gc_ui::lobby::DEFAULT_CONQUEST_MAP, grown);
         // Classic choices make Classic land, the rest grown land.
         assert!(make_map(SHIPPED_CONQUEST + 1, MEDIUM, 5).habitat.is_empty());
@@ -1107,9 +1138,14 @@ mod tests {
         // A Wilds map has six starts at every size, made at the size
         // asked; a choice past the end gets the last, and a size the
         // Wilds don't come in the nearest they do.
+        // (The grown land "Land: Wild": the last of that name in the lobby.)
+        let land_wild = CONQUEST_MAPS
+            .iter()
+            .rposition(|name| *name == "Land: Wild")
+            .unwrap();
         for size in gc_ui::lobby::MapSize::ALL {
             let tiles = size.conquest_tiles();
-            let wild = make_map(CONQUEST_MAPS.len() - 1, tiles, 5);
+            let wild = make_map(land_wild, tiles, 5);
             let starts = if size == gc_ui::lobby::MapSize::Large {
                 6
             } else {
@@ -1125,6 +1161,40 @@ mod tests {
         assert_eq!(make_map(SHIPPED_CONQUEST, 768, 5).tiles, 768);
         // A shipped map keeps its size.
         assert_eq!(make_map(1, MEDIUM, 0).tiles, 256);
+    }
+
+    /// A replay stores a launch map's index (a byte), the size and the seed,
+    /// and is drawn on the map they make again: the same map each time, a
+    /// preset of grown land with its own Heart and Shrines, whatever the
+    /// map's number in the lobby's list.
+    #[test]
+    fn a_replay_redraws_a_launch_map_from_its_stored_choice() {
+        // The lobby's names and blurbs are the presets'.
+        let first = gc_ui::lobby::CONQUEST_MAPS.len() - Preset::LAUNCH.len();
+        for (k, preset) in Preset::LAUNCH.into_iter().enumerate() {
+            assert_eq!(gc_ui::lobby::CONQUEST_MAPS[first + k], preset.name());
+            assert_eq!(
+                gc_ui::lobby::conquest_map_blurb(first + k),
+                Some(preset.blurb())
+            );
+            let choice = choice_of(&preset.name().replace(' ', "-")).unwrap();
+            assert_eq!(choice, first + k);
+            let map = make_map(choice, MEDIUM, 0xabc);
+            // What a recording keeps: the choice as a byte, the tiles and
+            // the seed (`conquest_map_tiles`, `conquest_map_seed`).
+            let again = make_map(
+                usize::from(u8::try_from(choice).unwrap()),
+                gc_ui::lobby::conquest_map_tiles(choice, MEDIUM),
+                gc_ui::lobby::conquest_map_seed(choice, 0xabc),
+            );
+            assert_eq!(map.hash(), again.hash(), "{}", preset.name());
+            assert!(map.is_conquest() && !map.habitat.is_empty());
+            assert_eq!(map.tiles, MEDIUM);
+            let shrines = map.objects_of(Kind::Shrine).count();
+            if preset.rim_shrines() {
+                assert_eq!(shrines, 4, "{}", preset.name());
+            }
+        }
     }
 
     /// Fewer players than a Wilds map's six starts are spread round it;

@@ -475,7 +475,8 @@ impl Wilds<'_> {
         };
         let z = self.clearing();
         // One jitter for every share's own pieces, so they stay alike.
-        let (own, around): (Vec<_>, Vec<_>) = conquest::SHARE.iter().partition(|p| p.owned);
+        let (own, around): (Vec<&conquest::SharePiece>, Vec<&conquest::SharePiece>) =
+            conquest::SHARE.iter().partition(|p| p.owned);
         let own: Vec<(Kind, i32, i32)> = own
             .into_iter()
             .map(|p| {

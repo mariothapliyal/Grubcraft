@@ -434,6 +434,9 @@ pub(crate) mod tests {
         /// When each side's main building first stood at the second and
         /// third tiers, and when it first had a hero, checked each second.
         pub tiered: Vec<[Option<u32>; 3]>,
+        /// The Shrines (by their number in the match) each side took over
+        /// the match, in the order it first took them.
+        pub shrines: Vec<Vec<u8>>,
     }
 
     /// How near two sides' regiments in melee count as having met.
@@ -623,6 +626,7 @@ pub(crate) mod tests {
         let mut first_contact = None;
         let mut brigaded = vec![0; factions.len()];
         let mut tiered = vec![[None; 3]; factions.len()];
+        let mut shrines: Vec<Vec<u8>> = vec![Vec::new(); factions.len()];
         let mut ledgers = vec![Ledger::default(); factions.len()];
         // The starting store isn't income.
         for (p, l) in ledgers.iter_mut().enumerate() {
@@ -706,6 +710,12 @@ pub(crate) mod tests {
             }
             world.tick(&cmds);
             for e in world.events() {
+                if let gc_sim::events::Event::ShrineTaken { shrine, by, .. } = *e
+                    && let Some(taken) = shrines.get_mut(usize::from(by))
+                    && !taken.contains(&shrine)
+                {
+                    taken.push(shrine);
+                }
                 if let gc_sim::events::Event::Cast { hero, .. } = *e
                     && let Some(w) =
                         (world.regiments.owner(hero)).and_then(|o| works.get_mut(usize::from(o)))
@@ -886,6 +896,7 @@ pub(crate) mod tests {
             first_contact,
             brigaded,
             tiered,
+            shrines,
             sides: factions
                 .iter()
                 .enumerate()
@@ -2025,5 +2036,50 @@ pub(crate) mod tests {
             let played = play(land, medium, factions, &[Difficulty::Veteran], seed, 60);
             assert!(played.winner().is_some(), "{}", played.report());
         }
+    }
+
+    /// Computer players play Hollow Lung (docs/47, stage 7), a bowl with
+    /// the Heart in it and four Shrines on its rim, to a win at General,
+    /// and the Pilgrim (the regiment the Marshal lends out) takes the
+    /// rim's Shrines.
+    #[test]
+    #[ignore = "slow in debug builds: CI runs it with --release"]
+    fn ai_only_hollow_lung_1v1_ends_in_a_win() {
+        let map = conquest::choice_of("hollow-lung").unwrap();
+        let medium = gc_ui::lobby::MapSize::Medium.conquest_tiles();
+        let factions = [Faction::EmberClans, Faction::Brood];
+        let played = play(map, medium, &factions, &[Difficulty::General], 3, 60);
+        println!("{}\nshrines taken: {:?}", played.report(), played.shrines);
+        assert!(played.winner().is_some(), "{}", played.report());
+        // The Pilgrim sets out for the nearest Shrine within reach of its
+        // rally point: each side takes one of the rim's four.
+        assert!(
+            played.shrines.iter().all(|taken| !taken.is_empty()),
+            "each side takes a rim Shrine, took {:?}\n{}",
+            played.shrines,
+            played.report()
+        );
+    }
+
+    /// Computer players play Marrowfen (docs/47, stage 7), low wet ground
+    /// rich in Marrow, to a win at General, Choir against Concord (the
+    /// factions it is built for), and both gather Marrow (the Concord
+    /// annihilates the Choir at about 12 minutes, after 810 and 315 Marrow
+    /// were gathered).
+    #[test]
+    #[ignore = "slow in debug builds: CI runs it with --release"]
+    fn ai_only_marrowfen_1v1_ends_in_a_win() {
+        let map = conquest::choice_of("marrowfen").unwrap();
+        let medium = gc_ui::lobby::MapSize::Medium.conquest_tiles();
+        let factions = [Faction::Choir, Faction::CarrionConcord];
+        let played = play(map, medium, &factions, &[Difficulty::General], 3, 60);
+        let marrow: Vec<u32> = played.sides.iter().map(|s| s.ledger.marrow).collect();
+        println!("{}\nMarrow gathered: {marrow:?}", played.report());
+        assert!(played.winner().is_some(), "{}", played.report());
+        assert!(
+            marrow.iter().all(|&m| m >= 250),
+            "Marrow gathered {marrow:?}\n{}",
+            played.report()
+        );
     }
 }

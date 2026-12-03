@@ -12369,7 +12369,13 @@ impl MapKey {
                 choice,
                 tiles,
                 seed,
-            } => conquest::make_map(choice, tiles, seed),
+            } => {
+                let (map, note) = conquest::make_map_noted(choice, tiles, seed);
+                if let Some(note) = note {
+                    eprintln!("{note}");
+                }
+                map
+            }
         }
     }
 

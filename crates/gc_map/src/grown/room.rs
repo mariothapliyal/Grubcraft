@@ -193,7 +193,7 @@ const MEADOW: [u8; 2] = [Habitat::Grassland as u8, Habitat::FlowerMeadow as u8];
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Fairness, Grown, grow, standable, starts_in_play};
+    use super::super::{Fairness, Grown, Preset, grow, standable, starts_in_play};
     use super::*;
     use crate::wilds::Wildness;
 
@@ -236,6 +236,7 @@ mod tests {
                         fairness,
                         heart,
                         ring: 0,
+                        preset: Preset::Standard,
                     };
                     let room = rooms(tiles, what);
                     assert!(
@@ -265,6 +266,7 @@ mod tests {
                         fairness,
                         heart,
                         ring: 0,
+                        preset: Preset::Standard,
                     };
                     let room = rooms(tiles, what);
                     println!(

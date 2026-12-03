@@ -1208,6 +1208,19 @@ impl<N: Network> Menu<N> {
             if preview_side >= sp(88) {
                 let hint = "Orange dots are the start positions.";
                 ui.label(x, strip.y + 38, 1, theme::INK_MUTED, hint);
+                // A launch map says what it is, in the rows above the map
+                // code that have room for it.
+                let blurb = (settings.mode == GameMode::Conquest)
+                    .then(|| crate::lobby::conquest_map_blurb(settings.map))
+                    .flatten();
+                if let Some(blurb) = blurb {
+                    let top = strip.y + 58;
+                    let rows = ((strip.bottom() - sp(36) - top) / 16).max(0) as usize;
+                    let chars = ((w - sky - 16).max(0) / 8) as usize;
+                    for (k, line) in wrap(blurb, chars.max(8)).iter().take(rows).enumerate() {
+                        ui.label(x, top + 16 * k as i32, 1, theme::INK_MUTED, line);
+                    }
+                }
             }
         }
         // The light the match is played in: the host picks, everyone sees.

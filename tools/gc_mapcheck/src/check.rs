@@ -83,6 +83,7 @@ pub fn check(def: &MapDef) -> Report {
         set_pieces(&map, &walk, &mut r);
         return r;
     }
+    wide_ways(def, &map, &walk, &mut r);
     areas(&map, &from, &mut r);
     fairness(&map, &from, &alike_starts(def, &map), &mut r);
     routes(&map, &walk, &from, &mut r);
@@ -377,6 +378,35 @@ fn connectivity(map: &Map, walk: &[bool], from: &[Search], r: &mut Report) {
     }
 }
 
+/// How wide a formation can march between the starts, the Heart and the
+/// Shrines ([`gc_map::grown::preset::formation_width`]): noted for every
+/// Conquest map, and an error under
+/// [`gc_map::grown::preset::BIG_FORMATION_TILES`] on a launch map (a grown
+/// map with a preset: Hollow Lung's bowl and rim, Marrowfen's fords and
+/// bogs), whose land is meant for big armies to move on.
+fn wide_ways(def: &MapDef, map: &Map, walk: &[bool], r: &mut Report) {
+    use gc_map::grown::preset::{MAX_FORMATION_RADIUS, formation_targets, map_formations};
+    let Some(formations) = map_formations(map, walk) else {
+        return;
+    };
+    let width = formations.width_to(&formation_targets(&map.objects, None));
+    r.notes.push(format!(
+        "formation: every start, the Heart and every Shrine joined at {width} tiles across{}",
+        if width > 2 * MAX_FORMATION_RADIUS {
+            " or more"
+        } else {
+            ""
+        }
+    ));
+    if let Some(least) = def.grown.and_then(|g| g.preset.min_formation_width())
+        && width < least
+    {
+        r.err(format!(
+            "a big formation ({least} tiles across) can't march between every start, the Heart and the Shrines (the widest that can is {width})"
+        ));
+    }
+}
+
 /// Each start has its base seeps and vein close, a natural expansion a
 /// little further, and a hamlet within reach.
 fn areas(map: &Map, from: &[Search], r: &mut Report) {
@@ -523,7 +553,16 @@ fn fairness(map: &Map, from: &[Search], alike: &[usize], r: &mut Report) {
             2,
             false,
         ),
-        ("nearest Shrine", &[Kind::Shrine], false, 1, false),
+        // (Shrines shared round a middle, as Hollow Lung's four on its rim,
+        // are where a start stands, like the Heart: compared between the
+        // alike starts only.)
+        (
+            "nearest Shrine",
+            &[Kind::Shrine],
+            false,
+            1,
+            count(map, Kind::Shrine) < usize::from(map.players),
+        ),
     ];
     for (name, kinds, unowned_only, k, positional) in metrics {
         let v: Vec<u32> = from

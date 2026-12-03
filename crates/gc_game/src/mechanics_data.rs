@@ -1077,7 +1077,8 @@ fn shrines_entry() -> GuideEntry {
         "M4",
         "Standing stones that any regiment, workers too, can take by standing at them. One regiment \
          is as good as ten. A held Shrine shows the land round it, steadies your regiments nearby \
-         and pays the Clans Honor as an Ancestor Shrine does. Rivals can retake it the same way.",
+         and pays the Clans Honor as an Ancestor Shrine does. Rivals can retake it the same way. \
+         On Hollow Lung four of them stand on the rim of the great bowl.",
         f,
         "Morale, Fog of war",
     )

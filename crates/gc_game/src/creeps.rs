@@ -151,7 +151,7 @@ fn kind_of(label: &str) -> Option<Kind_> {
 }
 
 /// The world unit id of the creep called `name`: after every roster unit.
-fn creep_id(data: &GameData, name: &str) -> Option<UnitId> {
+pub(crate) fn creep_id(data: &GameData, name: &str) -> Option<UnitId> {
     let k = data.creeps.iter().position(|c| c.name() == name)?;
     UnitId::try_from(data.conquest_units.len() + k).ok()
 }

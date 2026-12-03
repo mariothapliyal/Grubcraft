@@ -246,6 +246,23 @@ fn short_of_sites(def: &gc_map::MapDef) -> Option<String> {
     (!stones).then(|| "had no room for all its sites".to_string())
 }
 
+/// Why a launch map is short of sites, if it is: `lay` gives a launch map
+/// every site or tries another seed's land, so each kind it must have
+/// stands on the map (the stones or the rim Shrines, and from the Medium
+/// size the Towns and the Bazaar placed after them).
+fn short_of_launch_sites(def: &gc_map::MapDef, tiles: i32) -> Option<String> {
+    let has = |kind: Kind, label: &str| {
+        def.objects
+            .iter()
+            .any(|o| o.kind == kind && (label.is_empty() || o.label == label))
+    };
+    let rim = has(Kind::Shrine, "The rim stones");
+    let stones = has(Kind::Shrine, "The standing stones");
+    let medium = tiles >= 448;
+    (!(rim || stones) || (medium && !(has(Kind::Town, "") && has(Kind::Bazaar, ""))))
+        .then(|| "had no room for all its sites".to_string())
+}
+
 /// `fail` for every job, on every core, each taking the next job until
 /// none are left: the failures it reports.
 fn failures<J: Sync, F: Fn(&J) -> Option<T> + Sync, T: Send>(jobs: &[J], fail: F) -> Vec<T> {
@@ -444,6 +461,53 @@ fn every_grown_conquest_map_passes_the_checker() {
     assert!(
         failed.is_empty(),
         "{} grown Conquest maps failed the checker:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// The launch maps (docs/47, stage 7), Hollow Lung and Marrowfen, pass the
+/// checker's Conquest checks at the lobby's three sizes (320 and 448 with
+/// four starts, 640 with six), made from their own land (no fall back on
+/// Classic land) with a big formation able to march between every start,
+/// the Heart and every Shrine (the checker holds a preset map to that).
+/// A pull request checks 3 seeds of each, `SWEEP=1` (the batched checks)
+/// 16.
+#[test]
+fn every_launch_map_passes_the_checker() {
+    use gc_map::grown::Preset;
+    // (A pull request checks a few seeds; the batched `SWEEP=1` run more.)
+    let seeds: u64 = if sweep() { 16 } else { 3 };
+    let jobs: Vec<(Preset, i32, u64)> = Preset::LAUNCH
+        .into_iter()
+        .flat_map(|p| [320, 448, 640].map(move |t| (p, t)))
+        .flat_map(|(p, t)| (0..seeds).map(move |k| (p, t, 21 + k)))
+        .collect();
+    let failed = failures(&jobs, |&(preset, tiles, seed)| {
+        let def =
+            gc_map::grown::describe_conquest_preset(tiles, seed, Wildness::Plains, preset).unwrap();
+        let Some(grown) = def.grown else {
+            return Some(format!(
+                "{preset:?} {tiles} seed {seed}: fell back to Classic land"
+            ));
+        };
+        if grown.preset != preset {
+            return Some(format!("{preset:?} {tiles} seed {seed}: lost its preset"));
+        }
+        let tried = u64::from(grown.seed != seed);
+        let report = check(&def);
+        let formation = report.notes.iter().any(|n| n.starts_with("formation"));
+        let e = report
+            .errors
+            .first()
+            .cloned()
+            .or_else(|| (!formation).then(|| "wasn't checked as a Conquest map".to_string()))
+            .or_else(|| short_of_launch_sites(&def, tiles))?;
+        Some(format!("{preset:?} {tiles} seed {seed} (+{tried}): {e}"))
+    });
+    assert!(
+        failed.is_empty(),
+        "{} launch maps failed the checker:\n{}",
         failed.len(),
         failed.join("\n")
     );
