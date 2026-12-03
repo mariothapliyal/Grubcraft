@@ -523,6 +523,15 @@ impl Vision {
                     sight,
                     lit_sight: sight,
                 }));
+            // A post in a fog bank sees half as far out of it.
+            if !self.banks.is_empty() {
+                for k in 0..self.posts.len() {
+                    if self.in_bank(self.posts[k].block.centre) {
+                        let p = &mut self.posts[k];
+                        (p.sight, p.lit_sight) = (p.sight / 2, p.lit_sight / 2);
+                    }
+                }
+            }
             self.sort_posts();
         }
         // Timers, and regiments new to their slots.
@@ -674,6 +683,7 @@ impl Vision {
             return;
         }
         self.tracked[i] = Some(regs.generation[i]);
+        self.in_fog[i] = !self.banks.is_empty() && self.in_bank(regs.position[i]);
         if self.fog {
             self.in_sight[i] = (self.allies.get(regs.owner[i] as usize))
                 .copied()
@@ -1082,7 +1092,14 @@ impl Vision {
                 continue;
             }
             let block = post.block;
-            let sight = self.sight();
+            // Fog round the building, or round the one looking, halves how
+            // far it is seen from.
+            let fogged = !self.banks.is_empty() && self.in_bank(block.centre);
+            let sight = if fogged {
+                self.sight() / 2
+            } else {
+                self.sight()
+            };
             let mut seen = self.allies[o] | structures.seen(slot);
             combat.each_near(
                 &at,
@@ -1091,6 +1108,11 @@ impl Vision {
                 Whose::Enemies(post.owner),
                 |j| {
                     let party = regs.owner[j] as usize;
+                    let sight = if !fogged && self.in_fog[j] {
+                        sight / 2
+                    } else {
+                        sight
+                    };
                     if party < PARTIES
                         && seen & (1 << party) == 0
                         && block.touches(&Block::of(regs, units, j), sight)

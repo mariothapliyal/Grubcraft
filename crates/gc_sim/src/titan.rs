@@ -152,7 +152,13 @@ impl Titan {
         heart: Option<FxVec2>,
         build_percent: u32,
     ) {
-        let scale = |t: u32| crate::conquest::at_tempo(t, build_percent);
+        // Clamped as production clamps it, and on whole seconds, as the
+        // events are looked at once a second.
+        let build_percent = build_percent.clamp(10, 1000);
+        let scale = |t: u32| {
+            let t = crate::conquest::at_tempo(t, build_percent);
+            (t - t % TICKS_PER_SECOND).max(TICKS_PER_SECOND)
+        };
         let mut rng = self.rng.clone();
         let seeps: Vec<FxVec2> = setup
             .bloodseeps
@@ -321,13 +327,11 @@ impl crate::World {
         let out = Fx::from_int(SEEP_TILES + 2);
         for i in 0..self.regiments.alive.len() {
             let regs = &self.regiments;
-            if !regs.alive[i] || regs.models[i] == 0 || !near(regs.position[i], at, SEEP_TILES) {
+            // Only those standing idle: one on the march goes on its way.
+            if !regs.fit(i) || !near(regs.position[i], at, SEEP_TILES) {
                 continue;
             }
-            if regs.engaged[i].is_some() || regs.morale_state[i].broken() {
-                continue;
-            }
-            if (self.conquest.as_ref()).is_some_and(|c| c.economy.work_of(regs, i).is_some()) {
+            if regs.engaged[i].is_some() || !self.free(i) {
                 continue;
             }
             let away = regs.position[i] - at;

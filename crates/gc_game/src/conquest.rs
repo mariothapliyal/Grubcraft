@@ -362,13 +362,24 @@ pub struct LandOptions {
     pub gut_fog: GutFogLevel,
 }
 
+/// None of it (the lobby's defaults are [`LandOptions::of`] its
+/// settings): what scripted tests and old recordings play with.
 impl Default for LandOptions {
     fn default() -> LandOptions {
         LandOptions {
-            titan: true,
+            titan: false,
             gut_fog: GutFogLevel::Off,
         }
     }
+}
+
+#[cfg(test)]
+impl LandOptions {
+    /// Titan Events on, no Gut Fog: the lobby's defaults.
+    pub const TITAN: LandOptions = LandOptions {
+        titan: true,
+        gut_fog: GutFogLevel::Off,
+    };
 }
 
 impl LandOptions {

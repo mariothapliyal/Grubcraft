@@ -182,5 +182,6 @@ fn wants_word(s: &Sense) -> bool {
     titan.on()
         && !titan.told(s.party)
         && titan.seeps().any(|v| v.opens.is_some())
+        && s.world.beacon_at(s.now).is_none()
         && s.world.bank(s.party).is_some_and(|b| b.grub >= HERMIT_GRUB)
 }

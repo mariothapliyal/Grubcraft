@@ -74,16 +74,7 @@ pub fn record() -> Replay {
     let tiles = MapSize::Medium.conquest_tiles();
     let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED);
     let game = Headless::new(&real, map, &FACTIONS, SEED);
-    let plan = game.plan_with(
-        Tempo::Standard,
-        Victories::BOTH,
-        // Without Titan Events there is no hermit, so one of each of the
-        // other four kinds.
-        conquest::LandOptions {
-            titan: false,
-            ..Default::default()
-        },
-    );
+    let plan = game.plan(Tempo::Standard, Victories::BOTH);
     let mut world = game.world(&plan);
     let mut rec = Recorder::new(&game.setup(), &world, String::new()).conquest(plan);
     game.open(&mut world, |w, orders| rec.tick(w, orders));

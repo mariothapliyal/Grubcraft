@@ -277,7 +277,9 @@ impl World {
     /// pays and is told where the next Tremor opens.
     fn tend_hermit(&mut self, at: FxVec2, players: u8) {
         let untold = players & !self.titan.foretold;
-        if untold == 0 || self.titan.next_tremor().is_none() {
+        // Nothing to sell once the beacon shows the place to everyone.
+        if untold == 0 || self.titan.next_tremor().is_none() || self.beacon_at(self.tick).is_some()
+        {
             return;
         }
         let regs = &self.regiments;

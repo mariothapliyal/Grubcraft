@@ -61,7 +61,7 @@ fn fresh(game: &Headless, land: LandOptions) -> World {
 
 fn run(real: &Real, report: &mut Report) {
     let game = game(real);
-    let mut world = fresh(&game, LandOptions::default());
+    let mut world = fresh(&game, LandOptions::TITAN);
     report.metric("shrines", world.shrines().len());
     report.metric("bloodseep sites", world.titan().seeps().count());
     report.check("the map has Shrines", !world.shrines().is_empty());
@@ -335,7 +335,7 @@ fn computer_players(report: &mut Report, real: &Real) {
 }
 
 fn play_match(report: &mut Report, game: &Headless, seed: u64) -> Played {
-    let mut world = fresh(game, LandOptions::default());
+    let mut world = fresh(game, LandOptions::TITAN);
     let mut minds = game.minds();
     minds.add(game.mind(0, gc_ai::Difficulty::General, 3, None));
     minds.add(game.mind(1, gc_ai::Difficulty::General, 9, None));

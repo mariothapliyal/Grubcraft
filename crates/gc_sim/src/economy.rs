@@ -652,7 +652,9 @@ impl Economy {
         if self.step[r] == Step::Filling {
             let n = usize::from(self.node[r]);
             if self.is_live(n) {
-                self.node_left[n] += u32::from(self.taking[r]);
+                // Never past full: a Bloom may have refilled it meanwhile.
+                let left = self.node_left[n] + u32::from(self.taking[r]);
+                self.node_left[n] = left.min(self.node_full[n]);
             }
             self.taking[r] = 0;
             self.step[r] = Step::ToNode;

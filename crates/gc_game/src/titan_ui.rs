@@ -6,7 +6,7 @@
 
 use gc_render::BoxInstance;
 use gc_sim::events::Event;
-use gc_sim::shrines::{AURA_TILES, CAPTURE_SECS, CAPTURE_TILES};
+use gc_sim::shrines::{AURA_TILES, CAPTURE_SECS, CAPTURE_TILES, Shrine};
 use gc_sim::titan::{BLOODSEEP_GRUB, SEEP_TILES};
 use gc_sim::{PlayerId, TICKS_PER_SECOND};
 use glam::Vec2;
@@ -41,6 +41,8 @@ pub enum Holder {
     Ally,
     Enemy,
     Nobody,
+    /// The viewer can't see it now.
+    Unseen,
 }
 
 /// A Shrine's mark colour: its holder's, or grey when nobody holds it.
@@ -67,6 +69,7 @@ pub fn holder_words(h: Holder) -> &'static str {
         Holder::Ally => "Held by an ally",
         Holder::Enemy => "Held by an enemy",
         Holder::Nobody => "Held by no one",
+        Holder::Unseen => "Out of sight",
     }
 }
 
@@ -155,6 +158,13 @@ pub fn spot_at(spots: impl Iterator<Item = (usize, Vec2)>, p: Vec2) -> Option<us
 }
 
 impl Running {
+    /// Whether the viewer sees the ground at `at` now (who holds a Shrine,
+    /// and who is taking it, shows only then).
+    fn sees(&self, at: gc_fixed::FxVec2) -> bool {
+        let p = from_fx_vec(at);
+        self.reveal_all || self.fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32))
+    }
+
     fn holder_of(&self, holder: Option<PlayerId>) -> Holder {
         let side = self.sandbox.side;
         match holder {
@@ -177,6 +187,9 @@ impl Running {
     pub fn push_titan_marks(&mut self) {
         let tick = self.world.tick_count();
         let beacon = self.coming_seep(tick);
+        let seen: Vec<bool> = (self.world.shrines().iter())
+            .map(|s| self.sees(s.at))
+            .collect();
         let out = &mut self.instances;
         if self.world.titan().on() {
             for s in self.world.titan().seeps() {
@@ -205,8 +218,18 @@ impl Running {
                 push_dashed_ring(out, from_fx_vec(heart.at), r, 32, [0.6, 0.06, 0.2], PULSE);
             }
         }
-        for sh in self.world.shrines() {
+        for (sh, seen) in self.world.shrines().iter().zip(seen) {
             let at = from_fx_vec(sh.at);
+            // Out of sight, only where it stands.
+            let sh = if seen {
+                *sh
+            } else {
+                Shrine {
+                    holder: None,
+                    taking: None,
+                    ..*sh
+                }
+            };
             let color = shrine_color(sh.holder.map(|p| color_of(&self.parties, p)));
             push_dashed_ring(out, at, 1.8, RING_DASHES, [0.55, 0.06, 0.2], color);
             out.push(BoxInstance {
@@ -250,7 +273,8 @@ impl Running {
             }
         }
         for sh in self.world.shrines() {
-            let color = shrine_color(sh.holder.map(|p| color_of(&self.parties, p)));
+            let holder = sh.holder.filter(|_| self.sees(sh.at));
+            let color = shrine_color(holder.map(|p| color_of(&self.parties, p)));
             dots.push((from_fx_vec(sh.at), color));
         }
         dots
@@ -267,8 +291,11 @@ impl Running {
             .map(|(k, s)| (k, from_fx_vec(s.at)));
         if let Some(k) = spot_at(spots, p) {
             let s = shrines.get(k)?;
-            let (title, lines) =
-                shrine_tip(self.holder_of(s.holder), s.taking.map(|(_, secs)| secs));
+            let (title, lines) = if self.sees(s.at) {
+                shrine_tip(self.holder_of(s.holder), s.taking.map(|(_, secs)| secs))
+            } else {
+                shrine_tip(Holder::Unseen, None)
+            };
             return Some((k as u64, title, lines));
         }
         if !self.world.titan().on() {
