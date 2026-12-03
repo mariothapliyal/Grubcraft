@@ -29,6 +29,13 @@ pub(crate) fn world_body(high: bool) -> String {
     crate::variant::select(WORLD, high)
 }
 
+/// The world shader for the Ultra entries: the High and Ultra text with
+/// Ultra's shadows and light in the air in it (shadow_ultra.rs), and the
+/// constants in front.
+pub(crate) fn world_source_ultra() -> Result<String, String> {
+    Ok(world_head() + &crate::shadow_ultra::apply(&world_body(true))?)
+}
+
 /// The relief's, the lands' and the ground patterns' constants, which go in
 /// front of the world shader.
 pub(crate) fn world_head() -> String {

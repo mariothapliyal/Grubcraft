@@ -76,7 +76,7 @@ pub(crate) fn shader_source(params: &[ClassParams]) -> Result<String, String> {
     }
     Ok(format!(
         "{}\n{}{}",
-        rock::world_source_for(true),
+        rock::world_source_ultra()?,
         class_table(params),
         ultra()
     ))

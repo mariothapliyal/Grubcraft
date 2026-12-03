@@ -167,7 +167,7 @@ pub(crate) fn material_table(materials: &[GroundMaterial]) -> String {
 /// it and the pack's material table written in front.
 pub(crate) fn world_source(materials: &[GroundMaterial]) -> Result<String, String> {
     let head = rock::world_head();
-    let body = rock::world_body(true);
+    let body = crate::shadow_ultra::apply(&rock::world_body(true))?;
     Ok(format!(
         "{head}{}{}{}",
         material_table(materials),

@@ -105,7 +105,7 @@ fn splice(scenery: &str) -> Result<String, String> {
 pub(crate) fn shader_source(materials: &[GroundMaterial]) -> Result<String, String> {
     Ok(format!(
         "{}\nconst SWAY_MAX: f32 = {:?};\nconst POSITION_SCALE: f32 = {:?};\n{}{}{}{}",
-        crate::rock::world_source_for(true),
+        crate::rock::world_source_ultra()?,
         SWAY_MAX,
         POSITION_SCALE,
         crate::ground_ultra::material_table(materials),
