@@ -74,7 +74,8 @@ fn run(real: &Real, report: &mut Report) {
                 .collect::<Vec<_>>()
         ),
     );
-    for kind in SiteKind::ALL {
+    // The hermit's hollow comes only with Titan Events, which this map leaves off.
+    for kind in SiteKind::ALL.into_iter().filter(|&k| k != SiteKind::Hermit) {
         report.check(
             format!("the map has a {kind:?}"),
             site_of(&world, kind).is_some(),
