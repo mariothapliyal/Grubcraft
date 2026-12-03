@@ -23,6 +23,7 @@ pub mod menu;
 pub mod orders;
 pub mod parley;
 pub mod placer;
+pub mod post_game;
 pub mod powers;
 pub mod primers;
 pub mod quick_start;
