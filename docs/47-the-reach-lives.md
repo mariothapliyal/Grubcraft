@@ -200,7 +200,7 @@ The Pilgrim, not the Envoy, buys the hermit's secret when Tremors are on (stage 
 - **Times** are scaled by the tempo's build percent. Swift gives 9:00, 18:00 and 27:00 for the Tremors, Epic 14:24, 28:48 and 43:12. The Marrow Bloom starts at minute 15 (scaled) and then comes every 4 to 7 minutes (drawn). The Heartbeat comes every 10 minutes (scaled) and lasts 30 s, healing creeps as well as regiments.
 - **Gut Fog** is Off (default), Light (2 banks) or Heavy (4 banks), each bank reaching 16 tiles from its middle. Banks start on low ground and drift to another point every 180 to 300 s (drawn) at half a tile a second. Sight into, out of or within a bank is half as far, and only where fog of war or cover is on. Fog never changes movement. There are no detector units yet.
 - **Heavy fog and the Marshal:** in heavy Gut Fog, with fog of war on, the Marshal doesn't start an attack on a target inside a bank unless its personality's ambush liking is 50 or more of 100, the attack is a timing push, or its army is at its fullest. The rest wait for the bank to drift off.
-- **Shrines** are taken by standing regiments within 5 tiles in 20 s. Any regiment counts, workers too, so one regiment is as good as ten. A hostile regiment within 5 tiles contests the taking, which stands still. A held Shrine is seen round, as from a watch post. Its holder's regiments within 12 tiles regain morale 15 a second faster, and it pays Clans Honor as an Ancestor Shrine does.
+- **Shrines** are taken by standing regiments within 5 tiles in 20 s. Any regiment counts, workers too, so one regiment is as good as ten. A hostile regiment within 5 tiles contests the taking, which stands still. A held Shrine is seen round for 24 tiles, as from a watch post. Its holder's regiments within 12 tiles regain morale 15 a second faster, and it pays Clans Honor as an Ancestor Shrine does.
 - **The hermit's hollow** is a frontier site, drawn among the kinds only with Titan Events on. A standing regiment within 4 tiles of it, while a Tremor is still to come, pays 50 Grub (if the player has it) and learns where that Tremor opens. The site shows 60 s before that Tremor's beacon, once per Tremor per player.
 
 ### Titan Events ([04](04-economy.md#titan-events-the-living-world))
@@ -213,7 +213,7 @@ The Pilgrim, not the Envoy, buys the hermit's secret when Tremors are on (stage 
 
 ### Neutral Shrines
 
-- A map's Shrines ("The standing stones" on grown maps; the Hollow Lung's rim) are captured by standing regiments within 5 tiles of one for 20 seconds. A hostile regiment within 5 tiles contests the taking, which stands still. A captured Shrine's holder sees round it as from a watch post, its regiments within 12 tiles regain morale 15 a second faster, and it pays the Clans Honor as an Ancestor Shrine does.
+- A map's Shrines ("The standing stones" on grown maps; the Hollow Lung's rim) are captured by standing regiments within 5 tiles of one for 20 seconds. A hostile regiment within 5 tiles contests the taking, which stands still. A captured Shrine's holder sees 24 tiles round it as from a watch post, its regiments within 12 tiles regain morale 15 a second faster, and it pays the Clans Honor as an Ancestor Shrine does.
 - Shrines can be retaken the same way, from the holder.
 
 ### Real use
