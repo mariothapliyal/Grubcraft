@@ -223,6 +223,7 @@ mod steer_predict;
 #[cfg(test)]
 mod stress;
 mod take_command;
+mod titan_plan;
 #[cfg(test)]
 mod wall_survey;
 // The Guide's data (docs/08-ui-ux.md#guide).
@@ -7939,7 +7940,7 @@ impl Running {
         // A lobby Conquest match: what every machine makes its world with,
         // from the lobby's settings and the game data.
         let plan = match &kind {
-            MatchKind::Battle(start) if conquest => Some(conquest::plan(
+            MatchKind::Battle(start) if conquest => Some(conquest::plan_with(
                 &self.buildings,
                 &self.data,
                 &self.heightmap,
@@ -7947,6 +7948,7 @@ impl Running {
                 start.settings.tempo,
                 conquest::victories(start.settings.victory),
                 self.seed,
+                conquest::LandOptions::of(&start.settings),
             )),
             _ => None,
         };

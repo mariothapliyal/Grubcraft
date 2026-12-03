@@ -48,12 +48,10 @@ pub mod flood;
 pub mod fork;
 pub mod formation;
 pub mod gates;
-pub mod gut_fog;
 pub mod generals;
+pub mod gut_fog;
 #[cfg(test)]
 mod hamlet_sim_tests;
-#[cfg(test)]
-mod titan_sim_tests;
 pub mod hamlets;
 mod hash;
 #[cfg(test)]
@@ -90,6 +88,8 @@ pub mod terrain;
 #[cfg(test)]
 mod test_util;
 pub mod titan;
+#[cfg(test)]
+mod titan_sim_tests;
 pub mod tithe;
 pub mod towers;
 pub mod towns;
@@ -2630,7 +2630,13 @@ impl World {
         if let Some(c) = &mut self.conquest {
             c.see_off_shattered(&mut self.regiments);
             let shrines = self.shrines.held();
-            (c.honor).earn(&c.meters, &c.structures, shrines, &self.regiments, self.tick);
+            (c.honor).earn(
+                &c.meters,
+                &c.structures,
+                shrines,
+                &self.regiments,
+                self.tick,
+            );
         }
         if let Some(champions) = &mut self.champions {
             champions.update(

@@ -30,6 +30,8 @@ use crate::{StateHasher, TICKS_PER_SECOND};
 
 /// The most Bloodseep sites a match keeps.
 pub const MAX_BLOODSEEPS: usize = 8;
+/// The most blooming veins a match keeps.
+pub const MAX_BLOOMS: usize = 64;
 /// What a Bloodseep holds before it runs to dregs.
 pub const BLOODSEEP_GRUB: u32 = 5000;
 /// A Bloodseep's gathering rate, percent of a seep's.
@@ -145,14 +147,19 @@ impl Titan {
     ) {
         let scale = |t: u32| crate::conquest::at_tempo(t, build_percent);
         let mut rng = self.rng.clone();
-        let seeps: Vec<FxVec2> = setup.bloodseeps.iter().take(MAX_BLOODSEEPS).copied().collect();
+        let seeps: Vec<FxVec2> = setup
+            .bloodseeps
+            .iter()
+            .take(MAX_BLOODSEEPS)
+            .copied()
+            .collect();
         let next_bloom = scale(BLOOM_FROM_MINUTES * MINUTE) + bloom_gap(&mut rng, build_percent);
         *self = Titan {
             seeps,
             first: first as u16,
             opened: 0,
             tremors: TREMOR_MINUTES.map(|m| scale(m * MINUTE)),
-            blooms: setup.blooms.to_vec(),
+            blooms: setup.blooms.iter().take(MAX_BLOOMS).copied().collect(),
             next_bloom,
             heart,
             beat_every: scale(HEARTBEAT_MINUTES * MINUTE),
@@ -250,7 +257,8 @@ impl crate::World {
         let beacon = BEACON_SECS * TICKS_PER_SECOND;
         let clear = CLEAR_SECS * TICKS_PER_SECOND;
         if now + beacon == at_tick {
-            self.events.hamlet(Event::TremorBeacon { seep: k as u8, at });
+            self.events
+                .hamlet(Event::TremorBeacon { seep: k as u8, at });
         }
         if now + clear == at_tick {
             self.clear_seep_ground(at);
@@ -338,7 +346,9 @@ impl crate::World {
         }
         for i in 0..self.regiments.alive.len() {
             let regs = &self.regiments;
-            if !regs.alive[i] || regs.models[i] == 0 || !near(regs.position[i], heart, HEARTBEAT_TILES)
+            if !regs.alive[i]
+                || regs.models[i] == 0
+                || !near(regs.position[i], heart, HEARTBEAT_TILES)
             {
                 continue;
             }

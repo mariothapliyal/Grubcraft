@@ -7,8 +7,8 @@
 
 use gc_sim::PlayerCommand;
 use gc_ui::lobby::{
-    Budget, Faction, GameMode, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop, Slot,
-    SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting, maps_for,
+    Budget, Faction, FogSetting, GameMode, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop,
+    Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting, maps_for,
 };
 
 use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
@@ -16,7 +16,7 @@ use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
 /// Bumped whenever any message changes shape. Machines on different
 /// protocols cannot talk; the joiner is told which build the host runs.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const PROTOCOL: u8 = 58;
+pub const PROTOCOL: u8 = 59;
 
 const MAGIC: [u8; 2] = *b"GC";
 
@@ -283,6 +283,11 @@ fn write_settings(w: &mut Writer, s: &LobbySettings) {
         .iter()
         .position(|&y| y == s.seasons)
         .unwrap_or(0) as u8);
+    w.bool(s.titan_events);
+    w.u8(FogSetting::ALL
+        .iter()
+        .position(|&f| f == s.gut_fog)
+        .unwrap_or(0) as u8);
 }
 
 fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
@@ -299,6 +304,8 @@ fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
         time_of_day: *TimeOfDay::ALL.get(r.u8()? as usize)?,
         weather: *WeatherSetting::ALL.get(r.u8()? as usize)?,
         seasons: *YearSetting::ALL.get(r.u8()? as usize)?,
+        titan_events: r.bool()?,
+        gut_fog: *FogSetting::ALL.get(r.u8()? as usize)?,
     })
 }
 

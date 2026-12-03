@@ -14,11 +14,12 @@ use crate::nav::CELLS_PER_TILE;
 use crate::powers::Meter;
 use crate::scenario::DRILL_UNITS;
 use crate::shrines::CAPTURE_SECS;
+use crate::structures::{Armour, Role, Trap, WallTwist};
 use crate::test_util::spawn;
 use crate::titan::{BEACON_SECS, BLOODSEEP_GRUB, HEARTBEAT_TILES, TitanSetup};
-use crate::structures::{Armour, Role, Trap, WallTwist};
 use crate::{
-    BuildingStats, Capacities, ConquestSetup, MAX_PARTIES, MatchSetup, TICKS_PER_SECOND, UnitStats, World,
+    BuildingStats, Capacities, ConquestSetup, MAX_PARTIES, MatchSetup, TICKS_PER_SECOND, UnitStats,
+    World,
 };
 
 const MAP: u32 = 128;
@@ -107,7 +108,10 @@ fn world(titan: bool, shrine: Option<(i32, i32)>, fog: GutFogLevel) -> World {
             blooms: &blooms,
         }),
         shrines: &shrines,
-        gut_fog: GutFogSetup { level: fog, low: &low },
+        gut_fog: GutFogSetup {
+            level: fog,
+            low: &low
+        },
         ..ConquestSetup::default()
     }));
     w
@@ -141,12 +145,20 @@ fn a_tremor_raises_a_beacon_then_opens_a_sealed_bloodseep() {
     run(&mut w, open - BEACON_SECS - 1, &mut log);
     assert!(w.beacon_at(w.tick_count()).is_none());
     run(&mut w, 2, &mut log);
-    assert!(log.iter().any(|e| matches!(e, Event::TremorBeacon { seep: 0, .. })));
+    assert!(
+        log.iter()
+            .any(|e| matches!(e, Event::TremorBeacon { seep: 0, .. }))
+    );
     assert!(w.beacon_at(w.tick_count()).is_some());
     assert!(!listed(&w, seep.node));
     run(&mut w, BEACON_SECS, &mut log);
-    assert!(log.iter().any(|e| matches!(e, Event::BloodseepOpened { node: 2, .. })));
-    let v = (w.economy().unwrap().nodes()).find(|v| v.index == 2).unwrap();
+    assert!(
+        log.iter()
+            .any(|e| matches!(e, Event::BloodseepOpened { node: 2, .. }))
+    );
+    let v = (w.economy().unwrap().nodes())
+        .find(|v| v.index == 2)
+        .unwrap();
     assert_eq!((v.resource, v.left), (Resource::Grub, BLOODSEEP_GRUB));
     assert!(w.titan().seeps().next().unwrap().open);
     assert!(w.beacon_at(w.tick_count()).is_none());
@@ -180,8 +192,13 @@ fn a_marrow_bloom_fills_a_guarded_vein_again() {
     let mut log = Vec::new();
     // Blooms come from minute 15 plus 4 to 7 minutes, at the quick tempo.
     run(&mut w, 23 * 60 / 10 + 2, &mut log);
-    assert!(log.iter().any(|e| matches!(e, Event::MarrowBloom { node: 1, .. })));
-    let v = (w.economy().unwrap().nodes()).find(|v| v.index == 1).unwrap();
+    assert!(
+        log.iter()
+            .any(|e| matches!(e, Event::MarrowBloom { node: 1, .. }))
+    );
+    let v = (w.economy().unwrap().nodes())
+        .find(|v| v.index == 1)
+        .unwrap();
     assert_eq!(v.left, v.full);
 }
 
@@ -193,9 +210,17 @@ fn the_heartbeat_heals_and_steadies_only_those_near_the_heart() {
     for h in [near, far] {
         let i = w.regiments.resolve(h).unwrap();
         // Half a soldier's hit points: one wounded, none killed.
-        w.regiments.take_damage(i, u32::from(DRILL_UNITS[0].hp_per_model / 2));
+        w.regiments
+            .take_damage(i, u32::from(DRILL_UNITS[0].hp_per_model / 2));
     }
-    let hurt = |w: &World, h| w.regiments.model_hp(h).unwrap().iter().map(|&x| u32::from(x)).sum::<u32>();
+    let hurt = |w: &World, h| {
+        w.regiments
+            .model_hp(h)
+            .unwrap()
+            .iter()
+            .map(|&x| u32::from(x))
+            .sum::<u32>()
+    };
     let (near0, far0) = (hurt(&w, near), hurt(&w, far));
     let mut log = Vec::new();
     // The Heart beats from 60 s at the quick tempo, for 30 s.
@@ -232,17 +257,26 @@ fn a_shrine_is_taken_in_twenty_seconds_unless_contested_and_earns_honor() {
     let foe = spawn(&mut w, 1, SOLDIERS, shrine.0 - 2, shrine.1 + 3);
     run(&mut w, 10, &mut log);
     assert_eq!(w.shrines()[0].holder, None, "contested");
-    w.regiments.take_damage(w.regiments.resolve(foe).unwrap(), 100_000);
+    w.regiments
+        .take_damage(w.regiments.resolve(foe).unwrap(), 100_000);
     run(&mut w, 6, &mut log);
     assert_eq!(w.shrines()[0].holder, Some(0));
-    assert!(log.iter().any(|e| matches!(e, Event::ShrineTaken { shrine: 0, by: 0, from: None })));
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::ShrineTaken {
+            shrine: 0,
+            by: 0,
+            from: None
+        }
+    )));
     // Its holder, a Clans player, earns Honor from it.
     let honor = |w: &World| w.conquest.as_ref().unwrap().honor.points(0);
     let before = honor(&w);
     run(&mut w, 31, &mut log);
     assert!(honor(&w) > before, "Honor from a held Shrine");
     // Another side retakes it once the holder is gone.
-    w.regiments.take_damage(w.regiments.resolve(mine).unwrap(), 100_000);
+    w.regiments
+        .take_damage(w.regiments.resolve(mine).unwrap(), 100_000);
     spawn(&mut w, 1, SOLDIERS, shrine.0, shrine.1 + 2);
     run(&mut w, u32::from(CAPTURE_SECS) + 2, &mut log);
     assert_eq!(w.shrines()[0].holder, Some(1));
@@ -253,13 +287,19 @@ fn fog_banks_start_on_low_ground_and_drift() {
     let mut w = world(false, None, GutFogLevel::Heavy);
     let banks = w.gut_fog.banks().to_vec();
     assert_eq!(banks.len(), 4);
-    assert!(banks.iter().all(|b| b.at == at((40, 40)) || b.at == at((80, 80))));
+    assert!(
+        banks
+            .iter()
+            .all(|b| b.at == at((40, 40)) || b.at == at((80, 80)))
+    );
     assert!(w.gut_fog.covers(banks[0].at));
     let edge = banks[0].at + FxVec2::from_ints(BANK_TILES + 2, 0);
     assert!(!w.gut_fog.covers(edge) || banks.iter().any(|b| b.at != banks[0].at));
     let mut log = Vec::new();
     run(&mut w, 400, &mut log);
-    let moved = (w.gut_fog.banks().iter()).zip(&banks).any(|(a, b)| a.to != b.to || a.at != b.at);
+    let moved = (w.gut_fog.banks().iter())
+        .zip(&banks)
+        .any(|(a, b)| a.to != b.to || a.at != b.at);
     assert!(moved, "a bank set off within its longest wait");
     let none = world(false, None, GutFogLevel::Off);
     assert!(none.gut_fog.banks().is_empty());

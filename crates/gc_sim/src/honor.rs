@@ -81,8 +81,8 @@ impl Honor {
         }
         if tick.is_multiple_of(TICKS_PER_SECOND) {
             for p in (0..MAX_PARTIES as PlayerId).filter(|&p| honored(p)) {
-                let shrines = structures.finished_with(p, HONOR).count() as u32
-                    + shrines[usize::from(p)];
+                let shrines =
+                    structures.finished_with(p, HONOR).count() as u32 + shrines[usize::from(p)];
                 let clock = &mut self.clock[usize::from(p)];
                 *clock += shrines * TICKS_PER_SECOND;
                 let earned = *clock / SHRINE_TICKS;

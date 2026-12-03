@@ -514,8 +514,7 @@ impl Economy {
 
     /// Whether node `n` is a Bloodseep not yet opened.
     fn is_sealed(&self, n: usize) -> bool {
-        (n.checked_sub(self.seeps_from))
-            .is_some_and(|k| k < 16 && self.sealed >> k & 1 == 1)
+        (n.checked_sub(self.seeps_from)).is_some_and(|k| k < 16 && self.sealed >> k & 1 == 1)
     }
 
     /// Node `n`'s gathering rate, percent: a Bloodseep's is higher.
@@ -978,7 +977,10 @@ impl Economy {
                 &self.node_resource[..real],
                 &self.node_at[..real],
                 |n| left[n] == 0,
-                |n| n.checked_sub(from).is_some_and(|k| k < 16 && sealed >> k & 1 == 1),
+                |n| {
+                    n.checked_sub(from)
+                        .is_some_and(|k| k < 16 && sealed >> k & 1 == 1)
+                },
                 &mut scratch,
             );
             for (n, &tuner) in scratch.of.iter().enumerate() {

@@ -74,8 +74,7 @@ use crate::{PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats};
 
 /// The most watch posts that aren't buildings: a rumour a player, the
 /// map's Titan scars and its held Shrines.
-const WATCHES: usize =
-    crate::MAX_PARTIES + crate::sites::MAX_SITES + crate::shrines::MAX_SHRINES;
+const WATCHES: usize = crate::MAX_PARTIES + crate::sites::MAX_SITES + crate::shrines::MAX_SHRINES;
 
 /// Parties whose sight is tracked.
 pub const PARTIES: usize = crate::MAX_PARTIES;
@@ -939,7 +938,8 @@ impl Vision {
         let me = Block::of(regs, units, i);
         // Fog between them halves how far either sees.
         let fogged = !self.banks.is_empty() && self.in_bank(regs.position[i]);
-        let in_fog = |j: usize| fogged || (!self.banks.is_empty() && self.in_bank(regs.position[j]));
+        let in_fog =
+            |j: usize| fogged || (!self.banks.is_empty() && self.in_bank(regs.position[j]));
         let half = |d: Option<Fx>, fog: bool| if fog { d.map(|d| d / 2) } else { d };
         let looks = |seen: u8, party: usize, them: &Block, d: Option<Fx>| {
             seen & (1 << party) == 0 && d.is_some_and(|d| me.touches(them, d))

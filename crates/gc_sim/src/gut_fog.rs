@@ -97,7 +97,11 @@ impl GutFog {
     /// The fog starts as `setup` gives it.
     pub(crate) fn start(&mut self, setup: &GutFogSetup) {
         self.low = setup.low.iter().take(MAX_LOW).copied().collect();
-        let n = if self.low.is_empty() { 0 } else { setup.level.banks() };
+        let n = if self.low.is_empty() {
+            0
+        } else {
+            setup.level.banks()
+        };
         self.banks = Vec::with_capacity(usize::from(n));
         for _ in 0..n {
             let at = self.draw_low();

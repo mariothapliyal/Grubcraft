@@ -35,9 +35,12 @@ use std::path::Path;
 use gc_fixed::FxVec2;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
 use gc_sim::companies::{CompanyKind, CompanySetup, MAX_COMPANIES, MAX_ROSTER};
+use gc_sim::gut_fog::{GutFogLevel, GutFogSetup, MAX_LOW};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
+use gc_sim::shrines::MAX_SHRINES;
 use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
+use gc_sim::titan::{MAX_BLOODSEEPS, MAX_BLOOMS, TitanSetup};
 use gc_sim::{
     BuildingStats, Capacities, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES, MatchSetup, Meter,
     NodeSetup, PlayerCommand, PowerStats, Sky, Spell, TICKS_PER_SECOND, TickStats, UnitStats,
@@ -61,6 +64,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 69: the Conquest setup's Titan Events (Bloodseep sites and blooming
+///   veins), neutral Shrines and Gut Fog (read as none);
 /// - 68: the Conquest setup's mercenary companies (read as none), and the
 ///   hire-company, dismiss-company and outbid commands (tags 70 to 72);
 /// - 67: the Conquest setup's frontier sites (read as none), and the rob
@@ -138,7 +143,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 68;
+pub const FORMAT: u16 = 69;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -259,6 +264,16 @@ pub struct ConquestRecord {
     pub sites: Vec<SiteSetup>,
     /// The mercenary companies (format 68 on).
     pub companies: Vec<CompanySetup>,
+    /// Whether the match has Titan Events, its Bloodseep sites in Tremor
+    /// order and the veins that bloom (format 69 on).
+    pub titan: bool,
+    pub bloodseeps: Vec<FxVec2>,
+    pub blooms: Vec<u16>,
+    /// The neutral Shrines (format 69 on).
+    pub shrines: Vec<FxVec2>,
+    /// The Gut Fog and the low ground its banks drift over (format 69 on).
+    pub gut_fog: GutFogLevel,
+    pub low: Vec<FxVec2>,
 }
 
 impl ConquestRecord {
@@ -283,6 +298,18 @@ impl ConquestRecord {
             hires: setup.hires,
             sites: setup.sites.iter().take(MAX_SITES).copied().collect(),
             companies: (setup.companies.iter().take(MAX_COMPANIES).copied()).collect(),
+            titan: setup.titan.is_some(),
+            bloodseeps: (setup.titan.map_or(&[][..], |t| t.bloodseeps).iter())
+                .take(MAX_BLOODSEEPS)
+                .copied()
+                .collect(),
+            blooms: (setup.titan.map_or(&[][..], |t| t.blooms).iter())
+                .take(MAX_BLOOMS)
+                .copied()
+                .collect(),
+            shrines: setup.shrines.iter().take(MAX_SHRINES).copied().collect(),
+            gut_fog: setup.gut_fog.level,
+            low: setup.gut_fog.low.iter().take(MAX_LOW).copied().collect(),
         }
     }
 
@@ -305,6 +332,15 @@ impl ConquestRecord {
             hires: self.hires,
             sites: &self.sites,
             companies: &self.companies,
+            titan: self.titan.then_some(TitanSetup {
+                bloodseeps: &self.bloodseeps,
+                blooms: &self.blooms,
+            }),
+            shrines: &self.shrines,
+            gut_fog: GutFogSetup {
+                level: self.gut_fog,
+                low: &self.low,
+            },
         }
     }
 
@@ -387,6 +423,24 @@ impl ConquestRecord {
                 w.var(u64::from(unit.unwrap_or(0)));
             }
             w.u8(c.honour);
+        }
+        w.bool(self.titan);
+        w.var(self.bloodseeps.len() as u64);
+        for &at in &self.bloodseeps {
+            w.vec(at);
+        }
+        w.var(self.blooms.len() as u64);
+        for &n in &self.blooms {
+            w.var(u64::from(n));
+        }
+        w.var(self.shrines.len() as u64);
+        for &at in &self.shrines {
+            w.vec(at);
+        }
+        w.u8(self.gut_fog as u8);
+        w.var(self.low.len() as u64);
+        for &at in &self.low {
+            w.vec(at);
         }
     }
 
@@ -537,6 +591,21 @@ impl ConquestRecord {
                 });
             }
         }
+        let (mut titan, mut bloodseeps, mut blooms) = (false, Vec::new(), Vec::new());
+        let (mut shrines, mut gut_fog, mut low) = (Vec::new(), GutFogLevel::Off, Vec::new());
+        if format >= 69 {
+            titan = r.bool()?;
+            let points = |r: &mut Reader, most: usize| -> Option<Vec<FxVec2>> {
+                let n: usize = r.var_as().filter(|&n| n <= most)?;
+                (0..n).map(|_| r.vec()).collect()
+            };
+            bloodseeps = points(r, MAX_BLOODSEEPS)?;
+            let n: usize = r.var_as().filter(|&n| n <= MAX_BLOOMS)?;
+            blooms = (0..n).map(|_| r.var_as()).collect::<Option<_>>()?;
+            shrines = points(r, MAX_SHRINES)?;
+            gut_fog = GutFogLevel::from_u8(r.u8()?)?;
+            low = points(r, MAX_LOW)?;
+        }
         Some(ConquestRecord {
             buildings,
             units,
@@ -555,6 +624,12 @@ impl ConquestRecord {
             hires,
             sites,
             companies,
+            titan,
+            bloodseeps,
+            blooms,
+            shrines,
+            gut_fog,
+            low,
         })
     }
 }
@@ -2046,6 +2121,15 @@ mod tests {
             hires: [Some(1), None, Some(0), None],
             sites: &sites,
             companies: &companies,
+            titan: Some(TitanSetup {
+                bloodseeps: &[FxVec2::from_ints(48, 48), FxVec2::from_ints(16, 48)],
+                blooms: &[1],
+            }),
+            shrines: &[FxVec2::from_ints(10, 40)],
+            gut_fog: GutFogSetup {
+                level: GutFogLevel::Light,
+                low: &[FxVec2::from_ints(20, 20), FxVec2::from_ints(44, 44)],
+            },
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));
