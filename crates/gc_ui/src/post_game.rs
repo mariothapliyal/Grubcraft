@@ -251,7 +251,14 @@ impl PostGameScreen {
         ui.draw
             .rect(Rect::new(0, 0, ui.screen.0, ui.screen.1), theme::SCRIM);
         ui.panel(l.panel);
-        ui.banner(l.panel.x + 24, l.panel.y - 10, 2, &self.data.headline);
+        // Room for the banner: the panel less the length text on the right.
+        let room = ((l.panel.w - 48 - 160 - 40) / 16).max(4) as usize;
+        ui.banner(
+            l.panel.x + 24,
+            l.panel.y - 10,
+            2,
+            &fit(&self.data.headline, room),
+        );
         let length = format!("Match length {}", clock(self.data.length_secs));
         let room = ((l.panel.w - 48) / 3) as usize;
         ui.label_right(
