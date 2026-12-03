@@ -35,6 +35,7 @@ pub(crate) mod camps;
 mod charges;
 mod column_of_march;
 mod company_turns;
+mod crest_crossing;
 mod crossing;
 mod draw_the_road;
 mod dropped;
@@ -57,6 +58,7 @@ mod possessed;
 mod prisoners;
 mod rally;
 mod reinforce;
+mod river_raid;
 mod titan;
 mod town;
 mod wall_line;
@@ -87,6 +89,7 @@ pub(crate) struct Scenario {
 const SCENARIOS: &[Scenario] = &[
     gate::SCENARIO,
     bridge::SCENARIO,
+    crest_crossing::SCENARIO,
     orders::SCENARIO,
     forest::SCENARIO,
     walls::SCENARIO,
@@ -104,6 +107,7 @@ const SCENARIOS: &[Scenario] = &[
     gated_towns::SCENARIO,
     new_orders::SCENARIO,
     reinforce::SCENARIO,
+    river_raid::SCENARIO,
     brigade::FORD,
     brigade::CORNER,
     brigade::GATE,

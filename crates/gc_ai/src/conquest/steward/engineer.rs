@@ -327,7 +327,7 @@ impl Steward {
         let breached = self.engineer.closed && !walled;
         // A bridge enemy debris threatens is braced first of all.
         let order = self
-            .brace_bridge(s, look, spare)
+            .brace_bridge(s, look)
             .or_else(|| {
                 (full && breached)
                     .then(|| self.wall(s, look, home, spare))

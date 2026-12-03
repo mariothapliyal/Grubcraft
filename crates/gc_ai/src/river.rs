@@ -10,7 +10,7 @@
 //! or a building near the stretch it started in ([`SEEN_FROM`]).
 
 use crate::difficulty::Difficulty;
-use gc_sim::rivers::{Band, FALL_SECONDS, HIGH_SECONDS};
+use gc_sim::rivers::{Band, FALL_SECONDS, Front, HIGH_SECONDS};
 use gc_sim::{TICKS_PER_SECOND, World};
 use glam::Vec2;
 
@@ -46,6 +46,13 @@ impl RiverUse {
     }
 }
 
+/// Whether everyone knows of front `f`: the river's own warning has been
+/// given, or it is a Major or catastrophic flood, which is told map-wide
+/// as soon as it is rolled ([`Band::lead_seconds`] ahead).
+pub fn told(f: &Front) -> bool {
+    f.warned() || f.band() >= Band::Major
+}
+
 /// How near the stretch a flood set off in (its middle) a mind needs
 /// troops or a building to see it go before the river's warning, tiles.
 pub const SEEN_FROM: f32 = 20.0;
@@ -70,7 +77,7 @@ pub struct Crest {
     pub arrives: u32,
     pub clears: u32,
     pub band: Band,
-    /// Whether the river's warning of it has been given.
+    /// Whether everyone has been told of it (see [`told`]).
     pub warned: bool,
     /// The middle of the stretch it set off in.
     pub from: Vec2,
@@ -109,7 +116,8 @@ impl Crest {
 /// front runs, so it costs nothing on a dry day).
 pub fn crests(world: &World) -> Vec<Crest> {
     let rivers = world.flood().rivers();
-    if !rivers.running() || world.is_scratch() {
+    // (A front over, the water may still stand over a ford a while.)
+    if !(rivers.running() || rivers.shut()) || world.is_scratch() {
         return Vec::new();
     }
     let now = world.tick_count();
@@ -144,7 +152,7 @@ pub fn crests(world: &World) -> Vec<Crest> {
                 arrives,
                 HIGH_SECONDS + FALL_SECONDS,
                 Band::of(c.crest),
-                f.warned(),
+                told(f),
                 from,
             ));
         }
@@ -201,8 +209,7 @@ pub fn plain_flood(world: &World, p: Vec2, level: RiverUse, eyes: &[Vec2]) -> Op
         .filter(|f| {
             let (fx, fy) = rivers.reading(f.start(), 0).at;
             let from = Vec2::new(fx as f32 + 0.5, fy as f32 + 0.5);
-            f.warned()
-                || level >= RiverUse::Uses && eyes.iter().any(|e| e.distance(from) <= SEEN_FROM)
+            told(f) || level >= RiverUse::Uses && eyes.iter().any(|e| e.distance(from) <= SEEN_FROM)
         })
         .filter_map(|f| rivers.arriving(s, f))
         .filter(|c| c.seconds <= OFF_THE_PLAIN && Band::of(c.crest) >= Band::Major)

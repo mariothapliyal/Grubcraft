@@ -47,7 +47,7 @@ const ARMY_REGIMENTS: usize = 4;
 const SPEND_PERCENT: u32 = 10;
 const EARNED_OVER: u32 = 120 * TICKS_PER_SECOND;
 /// Grub kept back whatever the rafts.
-const KEPT: u32 = 120;
+const KEPT: u32 = 40;
 /// How near a crest's arrival its raft must arrive, seconds: a General
 /// roughly, a Warlord closely.
 const TIMING_GENERAL: u32 = 10;
@@ -55,8 +55,9 @@ const TIMING_WARLORD: u32 = 4;
 /// How long debris jamming against one of its bridges marks it as
 /// threatened, ticks.
 const JAMMED_LATELY: u32 = 180 * TICKS_PER_SECOND;
-/// Grub to spare beyond the price of bracing a threatened bridge.
-const BRACE_SPARE: u32 = 100;
+/// Grub it keeps beyond the price of bracing a threatened bridge (the
+/// works' usual reserve is set aside: a bridge about to go comes first).
+const BRACE_SPARE: u32 = 40;
 /// A felled patch of bank woods, tiles each way.
 const FELL_SIDE: u8 = 3;
 
@@ -339,18 +340,18 @@ impl Steward {
     }
 
     /// A threatened bridge of its own raised a level, ahead of other
-    /// works, as soon as it can pay with [`BRACE_SPARE`] over: one an
+    /// works, as soon as it can pay with [`BRACE_SPARE`] left over: one an
     /// enemy's debris is drifting down on, or debris has jammed against
     /// lately. The order and the worker sent.
     pub(super) fn brace_bridge(
         &self,
         s: &Sense,
         look: &Look,
-        spare: u32,
     ) -> Option<(Command, Option<gc_sim::RegimentHandle>)> {
         if s.river < RiverUse::Times {
             return None;
         }
+        let spare = s.world.bank(s.party)?.grub;
         let rivers = s.world.flood().rivers();
         if !rivers.any() {
             return None;
@@ -406,7 +407,7 @@ fn crest_at(s: &Sense, spot: &Spot) -> Option<u32> {
         .filter(|f| {
             let (fx, fy) = rivers.reading(f.start(), 0).at;
             let from = tile_mid((fx, fy));
-            f.warned() || eyes.iter().any(|e| e.distance(from) <= SEEN_FROM)
+            crate::river::told(f) || eyes.iter().any(|e| e.distance(from) <= SEEN_FROM)
         })
         .filter_map(|f| rivers.arriving(st, f))
         .filter(|c| Band::of(c.crest) >= Band::Flood)

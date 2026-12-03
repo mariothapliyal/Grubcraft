@@ -264,7 +264,9 @@ impl Captain {
                 if theirs < UNWATCHED || theirs + LEAD < f.exit.distance(our_c) {
                     return None;
                 }
-                if t.ford_shut_near(f.exit, reach) || self.crest_on(ctx, ours, f.exit).is_some() {
+                if t.ford_shut_near(f.exit, reach)
+                    || self.crest_on(ctx, ours, f.exit, reach).is_some()
+                {
                     return None;
                 }
                 let beyond = f.exit + self.forward * (self.line_depth * 0.5 + 3.0);
@@ -287,6 +289,7 @@ impl Captain {
         ctx: &Ctx<'c>,
         ours: &[&Seen],
         p: Vec2,
+        reach: f32,
     ) -> Option<&'c crate::river::Crest> {
         use crate::river::{RiverUse, crossing_seconds, cutting};
         if ctx.knobs.river < RiverUse::Times || ctx.crests.is_empty() {
@@ -295,7 +298,7 @@ impl Captain {
         let need = crossing_seconds(ours.len(), FORD_WIDTH) + CREST_MARGIN;
         let eyes: Vec<Vec2> = ours.iter().map(|r| r.pos).collect();
         let (now, level) = (ctx.view.tick, ctx.knobs.river);
-        cutting(ctx.crests, p, self.shut_reach(), now, need, level, &eyes)
+        cutting(ctx.crests, p, reach, now, need, level, &eyes)
     }
 
     /// Behind the water, every look: a flood coming down on the fords in
@@ -312,13 +315,23 @@ impl Captain {
             return false;
         };
         // The ford the line would wade: straight ahead over the water.
-        let from = if own_crossing {
+        // Straight over, it wades wherever the way over leads: any ford
+        // near the line.
+        let line = if own_crossing {
             line_centre(&self.members, ours, centroid(ours))
         } else {
             self.anchor
         };
-        let ahead = from + self.forward * (river.near + river.far) * 0.5;
-        if let Some(c) = self.crest_on(ctx, ours, ahead) {
+        let reach = (river.far + LINE_FORDS).max(self.line_width * 0.5 + LINE_FORDS);
+        // The water still over a ford there holds it too, as a crest
+        // does: an order into a shut ford goes nowhere.
+        if ctx.knobs.river >= crate::river::RiverUse::Times
+            && self.awaiting_crest.is_some()
+            && ctx.terrain.ford_shut_near(line, reach)
+        {
+            return true;
+        }
+        if let Some(c) = self.crest_on(ctx, ours, line, reach) {
             if own_crossing {
                 self.crossing = false;
                 self.standoff_since = now;
@@ -405,7 +418,7 @@ impl Captain {
         // it to pass, and cross on the falling water.
         if !wading
             && across == 0
-            && let Some(c) = self.crest_on(ctx, ours, exit)
+            && let Some(c) = self.crest_on(ctx, ours, exit, self.shut_reach())
         {
             let (clears, note) = (c.clears, crest_note(c, ctx.view.tick));
             self.call_off_crossing(ctx, ours, &note);
@@ -459,6 +472,9 @@ fn begun(t: &Terrain, ours: &[&Seen], b: Vec2) -> (bool, usize) {
     (wading, across)
 }
 
+/// How far beyond the water, or either end of its line, it watches the
+/// fords for a flood when it crosses straight over, tiles.
+const LINE_FORDS: f32 = 24.0;
 /// The width of ford it reckons its crossing times on, tiles.
 const FORD_WIDTH: u32 = 4;
 /// Seconds to spare between the last regiment out of the water and a
