@@ -419,7 +419,7 @@ pub(crate) fn shift(regs: &mut Regiments, i: usize, points: i16) {
         &mut regs.morale[i],
         &mut regs.morale_state[i],
         &mut regs.why[i],
-        points,
+        points * SCALE,
         0,
     );
 }
@@ -428,14 +428,13 @@ pub(crate) fn shift(regs: &mut Regiments, i: usize, points: i16) {
 /// Heartbeat): finer than [`shift`]'s whole points; the morale check caps
 /// it as it caps every gain.
 pub(crate) fn lift(regs: &mut Regiments, i: usize, tenths: i16) {
-    let (morale, state) = (&mut regs.morale[i], &mut regs.morale_state[i]);
-    if state.broken() || *morale <= 0 {
-        return;
-    }
-    *morale = morale.saturating_add(tenths);
-    if *morale >= WAVER_BELOW * SCALE {
-        *state = MoraleState::Steady;
-    }
+    adjust(
+        &mut regs.morale[i],
+        &mut regs.morale_state[i],
+        &mut regs.why[i],
+        tenths,
+        0,
+    );
 }
 
 /// Routing regiment `i` rallies at once (a hero's Rally), wavering with a
@@ -460,17 +459,19 @@ pub(crate) fn shake(regs: &mut Regiments, i: usize, points: i16, why: u16) {
         &mut regs.morale[i],
         &mut regs.morale_state[i],
         &mut regs.why[i],
-        -points,
+        -points * SCALE,
         why,
     );
 }
 
-fn adjust(morale: &mut i16, state: &mut MoraleState, reasons: &mut u16, points: i16, why: u16) {
+/// Morale moved by `tenths` of a point, down to 1: every gain and knock
+/// that lands at once goes through here.
+fn adjust(morale: &mut i16, state: &mut MoraleState, reasons: &mut u16, tenths: i16, why: u16) {
     if state.broken() || *morale <= 0 {
         return;
     }
-    *morale = morale.saturating_add(points * SCALE).max(1);
-    if points < 0 {
+    *morale = morale.saturating_add(tenths).max(1);
+    if tenths < 0 {
         *reasons |= why;
     }
     // Heartened past wavering, it steadies at once; whether a knock sets it
@@ -498,7 +499,7 @@ pub(crate) fn shake_friends(
     let reasons = &mut regs.why;
     combat.each_near(&at, p, Fx::from_int(tiles), Whose::Friends(owner), |j| {
         if j != i {
-            adjust(&mut morale[j], &mut state[j], &mut reasons[j], -points, why);
+            adjust(&mut morale[j], &mut state[j], &mut reasons[j], -points * SCALE, why);
         }
     });
 }
@@ -575,7 +576,7 @@ fn rout(
                 &mut morale[j],
                 &mut state[j],
                 &mut reasons[j],
-                VICTORY_BOOST,
+                VICTORY_BOOST * SCALE,
                 0,
             );
         }

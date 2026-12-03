@@ -396,9 +396,7 @@ impl crate::World {
             }
             let full = crate::heroes::full_hp(regs, &self.units[usize::from(regs.unit[i])], i);
             self.regiments.mend(i, HEARTBEAT_HP, full);
-            if !self.regiments.morale_state[i].broken() {
-                crate::morale::lift(&mut self.regiments, i, HEARTBEAT_MORALE);
-            }
+            crate::morale::lift(&mut self.regiments, i, HEARTBEAT_MORALE);
         }
     }
 }
