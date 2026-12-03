@@ -311,3 +311,42 @@ fn abilities_that_need_conquest_are_refused_in_a_field_battle() {
     assert_eq!(w.can_cast(0, hero, 0), Ok(()));
     assert_eq!(w.can_cast(0, hero, 1), Err(Refusal::NoBuildings));
 }
+
+#[test]
+fn a_copied_regiment_takes_the_field_worn_and_a_copied_hero_with_its_items() {
+    let mut w = field(1, false);
+    let copy = |unit, (x, y), models, rank, level, items| Command::SpawnCopy {
+        unit,
+        position: FxVec2::from_ints(x, y),
+        facing: NORTH,
+        files: 4,
+        models,
+        rank,
+        level,
+        items,
+    };
+    assert!(order(&mut w, 0, copy(LINE, (40, 40), 9, 2, 0, [None; 3])));
+    let r = w.regiments.iter().next().unwrap();
+    assert_eq!((r.models, r.rank, r.files), (9, 2, 4));
+    let i = w.regiments.resolve(r.handle).unwrap();
+    let m = MAX_MODELS as usize;
+    assert!(w.regiments.hp[i * m..][..9].iter().all(|&hp| hp == 10));
+    assert!(w.regiments.hp[i * m..][9..m].iter().all(|&hp| hp == 0));
+    // More soldiers than the unit has are its full strength; none, one.
+    assert!(order(&mut w, 1, copy(LINE, (60, 40), 500, 9, 0, [None; 3])));
+    assert!(order(&mut w, 1, copy(LINE, (80, 40), 0, 0, 0, [None; 3])));
+    let mut models: Vec<(u16, u8)> = (w.regiments.iter())
+        .filter(|r| r.owner == 1)
+        .map(|r| (r.models, r.rank))
+        .collect();
+    models.sort();
+    assert_eq!(models, [(1, 0), (24, 3)]);
+    // A hero at its level, with its items (an unknown item is dropped).
+    let items = [Some(0), Some(200), Some(1)];
+    assert!(order(&mut w, 0, copy(HERO, (40, 60), 1, 0, 4, items)));
+    let h = *w.heroes().next().unwrap();
+    assert_eq!(h.level, 4);
+    assert_eq!(h.items, [Some(0), Some(1), None]);
+    // Off the map is refused, as for any regiment.
+    assert!(!order(&mut w, 0, copy(LINE, (-5, 40), 9, 0, 0, [None; 3])));
+}

@@ -781,6 +781,28 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(70);
             w.u8(company);
         }
+        Command::SpawnCopy {
+            unit,
+            position,
+            facing,
+            files,
+            models,
+            rank,
+            level,
+            items,
+        } => {
+            w.u8(71);
+            w.var(u64::from(unit));
+            w.vec(position);
+            w.var(u64::from(facing.0));
+            w.var(u64::from(files));
+            w.var(u64::from(models));
+            w.u8(rank);
+            w.u8(level);
+            for item in items {
+                w.u8(item.unwrap_or(u8::MAX));
+            }
+        }
         Command::Gift { hamlet, lots } => {
             w.u8(62);
             w.u8(hamlet);
@@ -1111,6 +1133,22 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
         68 => Command::HireCompany { company: r.u8()? },
         69 => Command::DismissCompany { company: r.u8()? },
         70 => Command::Outbid { company: r.u8()? },
+        71 => Command::SpawnCopy {
+            unit: r.var_as()?,
+            position: r.vec()?,
+            facing: Angle(r.var_as()?),
+            files: r.var_as()?,
+            models: r.var_as()?,
+            rank: r.u8()?,
+            level: r.u8()?,
+            items: {
+                let mut items = [None; gc_sim::items::SLOTS];
+                for item in &mut items {
+                    *item = Some(r.u8()?).filter(|&i| i != u8::MAX);
+                }
+                items
+            },
+        },
         22 => Command::UsePower {
             power: r.u8()?,
             target: match r.u8()? {
@@ -1323,6 +1361,26 @@ mod tests {
             Command::HireCompany { company: 2 },
             Command::DismissCompany { company: 0 },
             Command::Outbid { company: 1 },
+            Command::SpawnCopy {
+                unit: 11,
+                position: FxVec2::from_ints(30, 41),
+                facing: Angle(2048),
+                files: 8,
+                models: 23,
+                rank: 2,
+                level: 0,
+                items: [None; gc_sim::items::SLOTS],
+            },
+            Command::SpawnCopy {
+                unit: 9,
+                position: FxVec2::from_ints(-5, 6),
+                facing: Angle(0),
+                files: 1,
+                models: 1,
+                rank: 0,
+                level: 6,
+                items: [Some(3), None, Some(0)],
+            },
             Command::SpawnStructure {
                 building: 40,
                 tile: (-1, 4000),
@@ -1749,6 +1807,7 @@ mod tests {
             Command::HireCompany { .. } => "HireCompany",
             Command::DismissCompany { .. } => "DismissCompany",
             Command::Outbid { .. } => "Outbid",
+            Command::SpawnCopy { .. } => "SpawnCopy",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
             Command::BuildWall { .. } => "BuildWall",
@@ -1764,7 +1823,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 66] = [
+    const KINDS: [&str; 67] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1819,6 +1878,7 @@ mod tests {
         "HireCompany",
         "DismissCompany",
         "Outbid",
+        "SpawnCopy",
         "FocusTower",
         "SetGate",
         "BuildWall",

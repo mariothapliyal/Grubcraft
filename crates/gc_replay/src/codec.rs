@@ -799,6 +799,29 @@ impl Writer {
                 self.u8(72);
                 self.u8(company);
             }
+            // Format 70.
+            Command::SpawnCopy {
+                unit,
+                position,
+                facing,
+                files,
+                models,
+                rank,
+                level,
+                items,
+            } => {
+                self.u8(73);
+                self.var(u64::from(unit));
+                self.vec(position);
+                self.var(u64::from(facing.0));
+                self.var(u64::from(files));
+                self.var(u64::from(models));
+                self.u8(rank);
+                self.u8(level);
+                for item in items {
+                    self.u8(item.unwrap_or(u8::MAX));
+                }
+            }
             Command::UsePower { power, target } => {
                 self.u8(22);
                 self.u8(power);
@@ -1506,6 +1529,22 @@ impl<'a> Reader<'a> {
             72 => Command::Outbid {
                 company: self.u8()?,
             },
+            73 => Command::SpawnCopy {
+                unit: self.var_as()?,
+                position: self.vec()?,
+                facing: Angle(self.var_as()?),
+                files: self.var_as()?,
+                models: self.var_as()?,
+                rank: self.u8()?,
+                level: self.u8()?,
+                items: {
+                    let mut items = [None; gc_sim::items::SLOTS];
+                    for item in &mut items {
+                        *item = Some(self.u8()?).filter(|&i| i != u8::MAX);
+                    }
+                    items
+                },
+            },
             22 => Command::UsePower {
                 power: self.u8()?,
                 target: match self.u8()? {
@@ -1705,6 +1744,26 @@ mod tests {
             Command::HireCompany { company: 0 },
             Command::DismissCompany { company: 1 },
             Command::Outbid { company: 2 },
+            Command::SpawnCopy {
+                unit: 11,
+                position: FxVec2::from_ints(30, 41),
+                facing: Angle(2048),
+                files: 8,
+                models: 23,
+                rank: 2,
+                level: 0,
+                items: [None; gc_sim::items::SLOTS],
+            },
+            Command::SpawnCopy {
+                unit: 9,
+                position: FxVec2::from_ints(-5, 6),
+                facing: Angle(0),
+                files: 1,
+                models: 1,
+                rank: 0,
+                level: 6,
+                items: [Some(3), None, Some(0)],
+            },
             Command::SpawnStructure {
                 building: 3,
                 tile: (-2, 140),

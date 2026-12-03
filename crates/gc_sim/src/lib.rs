@@ -719,6 +719,23 @@ pub enum Command {
         facing: Angle,
         level: u8,
     },
+    /// Put a regiment on the field as it stood in an earlier battle
+    /// ("Restage this battle", docs/47-the-reach-lives.md, stage 5): like
+    /// [`Command::SpawnRegiment`], but with only `models` soldiers (each at
+    /// full hit points, at most full strength), `files` to a rank and at
+    /// veteran `rank` (0 to 3). With `level` above 0 it is a hero raised as
+    /// by [`Command::SpawnHero`] instead, carrying `items` (the hero item
+    /// ids, see [`items`]). Setup, not a player's order.
+    SpawnCopy {
+        unit: UnitId,
+        position: FxVec2,
+        facing: Angle,
+        files: u16,
+        models: u16,
+        rank: u8,
+        level: u8,
+        items: [Option<items::ItemId>; items::SLOTS],
+    },
     /// March the block's centre to `target`. Group orders are expanded into
     /// one of these per regiment by [`formation::group_move`]. While the
     /// armies deploy, the regiment is put straight down there instead, if
@@ -1296,6 +1313,7 @@ impl Command {
             | Command::HandOver { .. } => true,
             Command::SpawnRegiment { .. }
             | Command::SpawnHero { .. }
+            | Command::SpawnCopy { .. }
             | Command::RemoveRegiment { .. }
             | Command::TuneUnit { .. }
             | Command::DeployZone { .. }
@@ -2720,6 +2738,7 @@ impl World {
                 Command::DeployZone { .. }
                     | Command::SpawnRegiment { .. }
                     | Command::SpawnHero { .. }
+                    | Command::SpawnCopy { .. }
                     | Command::SpawnStructure { .. }
                     | Command::MoveTo { .. }
                     | Command::AttackMove { .. }
@@ -2739,46 +2758,32 @@ impl World {
                 unit,
                 position,
                 facing,
-            } => {
-                let Some(stats) = self.units.get(unit as usize) else {
-                    return false;
-                };
-                // On the map and on ground a soldier can stand on: a
-                // regiment set down off the edge, in deep water or inside
-                // a cliff would fall or be stuck from its first tick.
-                if !self.nav.standable(pc.player, position) {
-                    return false;
-                }
-                // Inside your zone while deploying, if you have one.
-                if self.deploying()
-                    && self
-                        .deploy
-                        .zone(pc.player)
-                        .is_some_and(|z| !z.contains(position))
-                {
-                    return false;
-                }
-                let Some(h) = self
-                    .regiments
-                    .spawn(pc.player, unit, position, facing, stats)
-                else {
-                    return false;
-                };
-                // Hidden or seen from the moment it is placed.
-                self.vision.start(
-                    &self.regiments,
-                    &self.units,
-                    &self.terrain,
-                    h.index as usize,
-                );
-                true
-            }
+            } => self
+                .spawn_regiment(pc.player, unit, position, facing)
+                .is_some(),
             Command::SpawnHero {
                 unit,
                 position,
                 facing,
                 level,
             } => self.spawn_hero(pc.player, unit, position, facing, level),
+            Command::SpawnCopy {
+                unit,
+                position,
+                facing,
+                files,
+                models,
+                rank,
+                level,
+                items,
+            } => self.spawn_copy(
+                pc.player,
+                unit,
+                (position, facing),
+                (files, models, rank),
+                level,
+                items,
+            ),
             Command::MoveTo {
                 regiment,
                 target,
@@ -3701,6 +3706,77 @@ impl World {
             &self.units,
             &self.terrain,
             h.index as usize,
+        );
+        true
+    }
+
+    /// [`Command::SpawnRegiment`]: a full-strength regiment of `unit` for
+    /// `player`, on ground a soldier can stand on (a regiment set down off
+    /// the edge, in deep water or inside a cliff would fall or be stuck
+    /// from its first tick) and inside their zone while deploying, if they
+    /// have one.
+    fn spawn_regiment(
+        &mut self,
+        player: PlayerId,
+        unit: UnitId,
+        position: FxVec2,
+        facing: Angle,
+    ) -> Option<RegimentHandle> {
+        let stats = self.units.get(usize::from(unit))?;
+        if !self.nav.standable(player, position)
+            || (self.deploying()
+                && (self.deploy.zone(player)).is_some_and(|z| !z.contains(position)))
+        {
+            return None;
+        }
+        let h = (self.regiments).spawn(player, unit, position, facing, stats)?;
+        // Hidden or seen from the moment it is placed.
+        (self.vision).start(
+            &self.regiments,
+            &self.units,
+            &self.terrain,
+            h.index as usize,
+        );
+        Some(h)
+    }
+
+    /// [`Command::SpawnCopy`]: a hero raised at `level` with its `items`,
+    /// or a regiment of `worn.1` soldiers, `worn.0` to a rank, at veteran
+    /// rank `worn.2`.
+    fn spawn_copy(
+        &mut self,
+        player: PlayerId,
+        unit: UnitId,
+        (position, facing): (FxVec2, Angle),
+        (files, models, rank): (u16, u16, u8),
+        level: u8,
+        items: [Option<items::ItemId>; items::SLOTS],
+    ) -> bool {
+        if level > 0 {
+            if !self.spawn_hero(player, unit, position, facing, level) {
+                return false;
+            }
+            let Some(h) = self.heroes.find(player, unit).and_then(|h| h.regiment) else {
+                return true;
+            };
+            for item in items.into_iter().flatten() {
+                if usize::from(item) < items::ITEMS.len() {
+                    (self.heroes).give(h, item, &mut self.regiments, &self.units, &self.roster);
+                }
+            }
+            return true;
+        }
+        let Some(h) = self.spawn_regiment(player, unit, position, facing) else {
+            return false;
+        };
+        let stats = self.units[usize::from(unit)];
+        fork::wear(
+            &mut self.regiments,
+            h.index as usize,
+            &stats,
+            models,
+            files,
+            rank,
         );
         true
     }
