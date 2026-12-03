@@ -194,6 +194,8 @@ pub(crate) struct Vision {
     /// [`crate::gut_fog`]): sight into, out of or within one reaches half
     /// as far.
     banks: Vec<FxVec2>,
+    /// Per slot, as of the last update: standing in a fog bank.
+    in_fog: Vec<bool>,
     /// The same posts by where they stand, in square cells
     /// [`POST_CELL`] tiles across, row by row: cell `k`'s posts are
     /// `by_cell[cell_start[k]..cell_start[k + 1]]`.
@@ -277,6 +279,7 @@ impl Vision {
             posts: Vec::new(),
             rumours: Vec::new(),
             banks: Vec::new(),
+            in_fog: Vec::new(),
             by_cell: Vec::new(),
             cell_start: Vec::new(),
             cells: 0,
@@ -309,6 +312,7 @@ impl Vision {
         self.from_dark = vec![false; capacity];
         self.in_fire = vec![false; capacity];
         self.fire_lit = vec![false; capacity];
+        self.in_fog = vec![false; capacity];
         self.ambushes = Vec::with_capacity(MAX_AMBUSHES);
     }
 
@@ -336,9 +340,6 @@ impl Vision {
         self.fog
     }
 
-    /// The live rumours and claimed Titan scars, for the next update's
-    /// watch: each lets its owner's side see [`crate::hamlets::RUMOUR_TILES`]
-    /// round its point, dark or not. Only in fog of war.
     /// Room for `n` fog banks, made when the match starts.
     pub(crate) fn reserve_banks(&mut self, n: usize) {
         self.banks = Vec::with_capacity(n);
@@ -356,6 +357,10 @@ impl Vision {
         (self.banks.iter()).any(|&b| crate::generals::near(b, p, reach))
     }
 
+    /// The live rumours, claimed Titan scars and held Shrines, for the next
+    /// update's watch: each lets its owner's side see
+    /// [`crate::hamlets::RUMOUR_TILES`] round its point, dark or not. Only
+    /// in fog of war.
     pub(crate) fn hear(&mut self, rumours: impl Iterator<Item = (PlayerId, FxVec2)>) {
         if self.fog {
             self.rumours.clear();
@@ -531,6 +536,7 @@ impl Vision {
             }
             self.revealed[i] = self.revealed[i].saturating_sub(1);
             self.off_guard[i] = self.off_guard[i].saturating_sub(1);
+            self.in_fog[i] = !self.banks.is_empty() && self.in_bank(regs.position[i]);
         }
 
         self.light(regs, combat, units, stances);
@@ -931,16 +937,15 @@ impl Vision {
         far: Option<Fx>,
     ) -> (u8, u8) {
         let (mut seen_near, mut seen_far) = (0u8, 0u8);
-        let Some(reach) = near.max(far) else {
+        // Fog between them halves how far either sees.
+        let fogged = self.in_fog[i];
+        let in_fog = |j: usize| fogged || self.in_fog[j];
+        let half = |d: Option<Fx>, fog: bool| if fog { d.map(|d| d / 2) } else { d };
+        let Some(reach) = half(near.max(far), fogged) else {
             return (0, 0);
         };
         let at = placement!(regs, stances);
         let me = Block::of(regs, units, i);
-        // Fog between them halves how far either sees.
-        let fogged = !self.banks.is_empty() && self.in_bank(regs.position[i]);
-        let in_fog =
-            |j: usize| fogged || (!self.banks.is_empty() && self.in_bank(regs.position[j]));
-        let half = |d: Option<Fx>, fog: bool| if fog { d.map(|d| d / 2) } else { d };
         let looks = |seen: u8, party: usize, them: &Block, d: Option<Fx>| {
             seen & (1 << party) == 0 && d.is_some_and(|d| me.touches(them, d))
         };

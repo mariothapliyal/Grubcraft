@@ -394,13 +394,7 @@ pub(crate) fn nearest_fighting(
     keep: impl Fn(usize) -> bool,
 ) -> Option<usize> {
     (0..regs.alive.len())
-        .filter(|&r| {
-            regs.alive[r]
-                && near(regs.position[r], at, tiles)
-                && regs.models[r] > 0
-                && !regs.morale_state[r].broken()
-                && keep(r)
-        })
+        .filter(|&r| regs.fit(r) && near(regs.position[r], at, tiles) && keep(r))
         .min_by_key(|&r| ((regs.position[r] - at).length_sq_raw(), r))
 }
 

@@ -247,10 +247,7 @@ impl World {
                 }
             }
             let s = self.sites.list[k];
-            if s.setup.kind == SiteKind::Hermit {
-                self.tend_hermit(at, players);
-                continue;
-            }
+            // (A hermit is never taken: it tells each side once a Tremor.)
             if s.taken.is_some() {
                 continue;
             }
@@ -270,7 +267,8 @@ impl World {
                     self.events.hamlet(Event::ScarClaimed { player: p, at });
                 }
                 SiteKind::Caravan => self.tend_caravan(k),
-                SiteKind::Barrow | SiteKind::Hermit => {}
+                SiteKind::Hermit => self.tend_hermit(at, players),
+                SiteKind::Barrow => {}
             }
         }
     }
@@ -278,19 +276,19 @@ impl World {
     /// A hermit's second: each of `players` standing by and not yet told
     /// pays and is told where the next Tremor opens.
     fn tend_hermit(&mut self, at: FxVec2, players: u8) {
-        if !self.titan.on() || self.titan.next_tremor().is_none() {
+        let untold = players & !self.titan.foretold;
+        if untold == 0 || self.titan.next_tremor().is_none() {
             return;
         }
         let regs = &self.regiments;
-        let untold = players & !self.titan.foretold;
         let by = (0..regs.alive.len())
-            .filter(|&r| regs.alive[r] && regs.models[r] > 0 && !regs.morale_state[r].broken())
+            .filter(|&r| regs.fit(r))
             .filter(|&r| untold >> regs.owner[r] & 1 == 1 && near(regs.position[r], at, TAKE_TILES))
             .fold(0u8, |m, r| m | 1 << regs.owner[r]);
         for p in (0..MAX_PARTIES as PlayerId).filter(|&p| by >> p & 1 == 1) {
             let paid = (self.conquest.as_mut()).is_some_and(|c| c.economy.spend(p, HERMIT_GRUB, 0));
             if paid {
-                self.titan.foretold |= 1 << p;
+                self.titan.tell(p);
                 self.events.hamlet(Event::HermitTold { player: p, at });
             }
         }

@@ -118,9 +118,7 @@ impl crate::World {
         let mut present = 0u8;
         for i in 0..regs.alive.len() {
             let p = regs.owner[i];
-            if regs.alive[i]
-                && regs.models[i] > 0
-                && !regs.morale_state[i].broken()
+            if regs.fit(i)
                 && !stances.is_world(p)
                 && usize::from(p) < MAX_PARTIES
                 && near(regs.position[i], s.at, CAPTURE_TILES)
@@ -129,10 +127,7 @@ impl crate::World {
             }
         }
         // The first side there, unless a side hostile to it is there too.
-        let first = (0..MAX_PARTIES as PlayerId).find(|&p| present >> p & 1 == 1);
-        let taker = first.filter(|&p| {
-            (0..MAX_PARTIES as PlayerId).all(|q| present >> q & 1 == 0 || !stances.hostile(p, q))
-        });
+        let taker = crate::verdict::one_side(present, stances);
         let held_by_them = |p: PlayerId| s.holder.is_some_and(|h| !stances.hostile(h, p));
         let shrine = &mut self.shrines.list[k];
         match taker {
@@ -155,7 +150,7 @@ impl crate::World {
                 }
             }
             // Contested, it waits.
-            None if first.is_some() => {}
+            None if present != 0 => {}
             _ => shrine.taking = None,
         }
     }
@@ -168,12 +163,7 @@ impl crate::World {
         }
         for i in 0..self.regiments.alive.len() {
             let regs = &self.regiments;
-            if !regs.alive[i]
-                || regs.models[i] == 0
-                || regs.engaged[i].is_some()
-                || regs.bled[i] > 0
-                || regs.morale_state[i].broken()
-            {
+            if !regs.fit(i) || regs.engaged[i].is_some() || regs.bled[i] > 0 {
                 continue;
             }
             let (owner, at) = (regs.owner[i], regs.position[i]);

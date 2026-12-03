@@ -147,8 +147,7 @@ const SEEP_HOLD: u32 = 90 * TICKS_PER_SECOND;
 /// before that), or the last to open, while
 /// it has been open less than [`SEEP_HOLD`].
 fn seep_to_take(s: &Sense) -> Option<Vec2> {
-    let known = s.world.beacon_at(s.now);
-    if let Some(b) = known.or_else(|| s.world.foretold(s.party, s.now)) {
+    if let Some(b) = s.world.coming_seep(s.party, s.now) {
         return Some(v2(b.at));
     }
     (s.world.titan().seeps())

@@ -77,8 +77,10 @@ pub fn low_ground_of(map: &Map, seed: u64) -> Vec<FxVec2> {
     while y + margin < n {
         let mut x = margin;
         while x + margin < n {
-            let h = map.heights[(y * n + x) as usize];
-            if h > map.water {
+            let i = (y * n + x) as usize;
+            let h = map.heights[i];
+            // Above its own water: a lake or river above the sea counts wet.
+            if h > map.level_of(i) {
                 dry.push(((x, y), h));
             }
             x += LOW_STEP;

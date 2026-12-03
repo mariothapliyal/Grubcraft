@@ -314,7 +314,7 @@ impl Throne {
 
 /// The lowest of the parties in `mask`, if there are any and none of them
 /// is another's enemy.
-fn one_side(mask: u8, stances: &Stances) -> Option<PlayerId> {
+pub(crate) fn one_side(mask: u8, stances: &Stances) -> Option<PlayerId> {
     let first = parties(mask).next()?;
     parties(mask)
         .all(|p| parties(mask).all(|q| !stances.hostile(p, q)))
@@ -328,7 +328,7 @@ fn parties(mask: u8) -> impl Iterator<Item = PlayerId> + Clone {
 
 /// Whether regiment `i` is still fighting: not broken, not wiped out.
 fn fighting(regs: &Regiments, i: usize) -> bool {
-    regs.alive[i] && regs.models[i] > 0 && !regs.morale_state[i].broken()
+    regs.fit(i)
 }
 
 #[derive(Clone, Debug, Default)]

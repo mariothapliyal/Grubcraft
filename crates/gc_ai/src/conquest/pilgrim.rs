@@ -17,7 +17,7 @@ use gc_sim::sites::{HERMIT_GRUB, SiteKind};
 use gc_sim::{RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 
-use super::Sense;
+use super::{Sense, spymaster};
 use crate::orders::{ROUTINE, Want};
 use crate::perception::{Seen, v2};
 
@@ -70,19 +70,12 @@ impl Default for Phase {
 pub struct Pilgrim {
     regiment: Option<RegimentHandle>,
     phase: Phase,
-    /// Shrines it has taken (for the tests and the lens).
-    taken: u32,
 }
 
 impl Pilgrim {
     /// The regiment it has taken: the army leaves it alone.
     pub fn regiments(&self) -> &[RegimentHandle] {
         self.regiment.as_slice()
-    }
-
-    /// Shrines it has taken.
-    pub fn taken(&self) -> u32 {
-        self.taken
     }
 
     /// Keep the trip up to date; what is new, for the journal. `waiting`
@@ -106,7 +99,6 @@ impl Pilgrim {
                         let holder = s.world.shrines().get(k).and_then(|v| v.holder);
                         let ours = holder.is_some_and(|h| !s.view.rival(s.party, h));
                         if ours {
-                            self.taken += 1;
                             notes.push(format!("Took the Shrine at ({:.0}, {:.0})", at.x, at.y));
                         }
                         ours
@@ -131,10 +123,6 @@ impl Pilgrim {
                 let Some(rally) = rally else {
                     return notes;
                 };
-                let rivals: Vec<Vec2> = (s.view.regiments.iter())
-                    .filter(|r| s.view.rival(s.party, r.owner))
-                    .map(|r| r.pos)
-                    .collect();
                 let shrines = (s.world.shrines().iter().enumerate())
                     .filter(|(_, v)| v.holder.is_none_or(|h| s.view.rival(s.party, h)))
                     .map(|(k, v)| (Errand::Shrine(k), v2(v.at)));
@@ -144,7 +132,7 @@ impl Pilgrim {
                     .map(|v| (Errand::Hermit, v2(v.setup.at)));
                 let wanted = (shrines.chain(hermits))
                     .filter(|&(_, at)| at.distance(rally) <= REACH)
-                    .filter(|&(_, at)| rivals.iter().all(|r| r.distance(at) > CLEAR))
+                    .filter(|&(_, at)| spymaster::fighters_near(s, &[at], CLEAR).next().is_none())
                     .min_by(|a, b| a.1.distance(rally).total_cmp(&b.1.distance(rally)));
                 let Some((errand, at)) = wanted else {
                     self.phase = Phase::Idle {

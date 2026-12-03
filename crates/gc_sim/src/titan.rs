@@ -103,9 +103,8 @@ pub struct Titan {
     blooms: Vec<u16>,
     next_bloom: u32,
     heart: Option<FxVec2>,
-    /// The Heart's beats: every `beat_every` ticks, for `beat_for`.
+    /// The Heart beats every `beat_every` ticks, for [`HEARTBEAT_SECS`].
     beat_every: u32,
-    beat_for: u32,
     rng: Pcg32,
     /// The match's tempo (see [`crate::ConquestSetup::build_percent`]).
     tempo: u32,
@@ -126,7 +125,6 @@ impl Default for Titan {
             next_bloom: 0,
             heart: None,
             beat_every: 0,
-            beat_for: 0,
             rng: Pcg32::new(0, crate::streams::TITAN),
             tempo: 100,
             on: false,
@@ -172,12 +170,16 @@ impl Titan {
             next_bloom,
             heart,
             beat_every: scale(HEARTBEAT_MINUTES * MINUTE),
-            beat_for: HEARTBEAT_SECS * TICKS_PER_SECOND,
             rng,
             tempo: build_percent,
             on: true,
             foretold: 0,
         };
+    }
+
+    /// A hermit tells player `p` where the next Tremor opens.
+    pub(crate) fn tell(&mut self, p: PlayerId) {
+        self.foretold |= 1 << p;
     }
 
     /// Whether a hermit has told player `p` where the next Tremor opens.
@@ -196,7 +198,7 @@ impl Titan {
             && self.heart.is_some()
             && self.beat_every > 0
             && now >= self.beat_every
-            && now % self.beat_every < self.beat_for
+            && now % self.beat_every < HEARTBEAT_SECS * TICKS_PER_SECOND
     }
 
     /// When the next Tremor opens a site, if one is to come.
@@ -256,6 +258,12 @@ impl crate::World {
         }
         let early = (BEACON_SECS + FORETELL_SECS) * TICKS_PER_SECOND;
         (self.titan.seeps()).find(|s| s.opens.is_some_and(|t| now + early >= t && now < t))
+    }
+
+    /// The next Bloodseep site player `p` knows of at tick `now`: the one
+    /// with a beacon, or the one a hermit told them of before that.
+    pub fn coming_seep(&self, p: PlayerId, now: u32) -> Option<SeepView> {
+        self.beacon_at(now).or_else(|| self.foretold(p, now))
     }
 
     /// The match's Titan Events.
@@ -382,9 +390,7 @@ impl crate::World {
             {
                 continue;
             }
-            let full = self.units[usize::from(regs.unit[i])]
-                .hp_per_model
-                .saturating_add(regs.hp_bonus[i]);
+            let full = crate::heroes::full_hp(regs, &self.units[usize::from(regs.unit[i])], i);
             self.regiments.mend(i, HEARTBEAT_HP, full);
             if !self.regiments.morale_state[i].broken() {
                 crate::morale::shift(&mut self.regiments, i, HEARTBEAT_MORALE);

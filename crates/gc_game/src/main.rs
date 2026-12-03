@@ -6792,19 +6792,23 @@ impl Running {
                 );
                 // Gut Fog: a bank is a patch of the same mist, on any ground,
                 // pale and sickly, that follows the bank as it drifts.
-                let banks = self.fog_banks();
-                let reach = gc_sim::gut_fog::BANK_TILES as f32;
-                for bank in banks {
+                let banks = self.world.gut_fog().banks();
+                if !banks.is_empty() {
+                    let reach = gc_sim::gut_fog::BANK_TILES as f32;
+                    let in_bank = |p: Vec2| {
+                        (banks.iter())
+                            .any(|b| p.distance_squared(from_fx_vec(b.at)) <= reach * reach)
+                    };
                     self.effects.mist(
                         dt.as_secs_f32() * fx_speed,
                         density,
-                        (1.0, titan_ui::FOG_TINT, Vec2::ZERO),
+                        (banks.len() as f32, titan_ui::FOG_TINT, Vec2::ZERO),
                         (view_focus, view_distance, Vec2::new(eye.x, eye.z)),
                         |p| heightmap.surface_at(p.x, p.y),
                         |p| {
                             p.cmpge(Vec2::splat(MIST_EDGE)).all()
                                 && p.cmplt(Vec2::splat(side - MIST_EDGE)).all()
-                                && p.distance(bank) <= reach
+                                && in_bank(p)
                                 && (reveal
                                     || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)))
                         },

@@ -1378,7 +1378,7 @@ impl Steward {
         // Arming puts off growing, but not replacing seeps that run dry, nor
         // taking an open Bloodseep nobody holds.
         !rising
-            && (running_out || early || free_bloodseep(s, look) || (time && full && !self.arming))
+            && (running_out || early || (time && full && !self.arming) || free_bloodseep(s, look))
     }
 
     /// The middle of the nearest cluster of Grub seeps no hall of its own
@@ -1776,9 +1776,5 @@ fn free_bloodseep(s: &Sense, look: &Look) -> bool {
         .filter(|v| economy.nodes().any(|n| n.index == v.node && n.left > LOW))
         .map(|v| v2(v.at))
         .filter(|&p| look.mine.iter().all(|m| m.at().distance(p) > SERVE))
-        .any(|p| {
-            (s.view.regiments.iter())
-                .filter(|r| s.view.rival(s.party, r.owner))
-                .all(|r| r.pos.distance(p) > 20.0)
-        })
+        .any(|p| spymaster::fighters_near(s, &[p], 20.0).next().is_none())
 }

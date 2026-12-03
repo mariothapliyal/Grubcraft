@@ -168,9 +168,7 @@ impl Running {
     /// The next Bloodseep the viewer knows of at `tick`: the one with a
     /// beacon, or the one a hermit told them of before it.
     fn coming_seep(&self, tick: u32) -> Option<u16> {
-        let seen = self.world.beacon_at(tick);
-        seen.or_else(|| self.world.foretold(self.sandbox.side, tick))
-            .map(|s| s.node)
+        (self.world.coming_seep(self.sandbox.side, tick)).map(|s| s.node)
     }
 
     /// Marks on the ground: the beacon over the next Bloodseep, the open
@@ -288,14 +286,6 @@ impl Running {
         let (_, s) = seeps.into_iter().find(|&(i, _)| i == k)?;
         let (title, lines) = seep_tip(s.open, s.opens.map(|t| secs_until(t, tick)));
         Some((SEEP | k as u64, title, lines))
-    }
-
-    /// The Gut Fog's banks that are in view, as (middle, radius) pairs in
-    /// tiles, for the fog to lie on.
-    pub fn fog_banks(&self) -> Vec<Vec2> {
-        (self.world.gut_fog().banks().iter())
-            .map(|b| from_fx_vec(b.at))
-            .collect()
     }
 
     /// The news of the last tick's Titan Events, with an edge alert where
