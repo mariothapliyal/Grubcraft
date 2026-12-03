@@ -6,7 +6,10 @@
 //! Land-Mixed or Land-Wild, or with measured fairness as Measured-Plains
 //! and so on, `Measured-Wild:3` for three players round a ring, or 5) takes a size in tiles, as
 //! do the big Conquest Wilds (Conquest-Plains, Conquest-Mixed or
-//! Conquest-Wild, 512 tiles and up); a Conquest recipe (Teeth, Bowl or
+//! Conquest-Wild, 512 tiles and up); the launch maps (docs/47, stage 7)
+//! as the lobby makes them, `HollowLung` or `Marrowfen` (the lobby's
+//! spelling, `hollow-lung` or `Hollow Lung`, does too), at 320, 448 or
+//! 640 tiles; a Conquest recipe (Teeth, Bowl or
 //! Fen) takes Duel, Skirmish or Warfield and rerolls the seed until the
 //! checker passes the map; `gc_mapcheck battle AREA ROUTE FEATURE FORT SEED OUT.ron`
 //! writes a campaign battle map (FORT is `fort` or `open`).
@@ -40,6 +43,13 @@ fn gen_cmd(recipe: &str, size: &str, seed: &str, out: &str) -> Result<(), String
         ));
     }
     let is = |name: &str| name.eq_ignore_ascii_case(recipe);
+    // (A launch map by its lobby name too: `Hollow Lung`, `hollow-lung`.)
+    let plain = |name: &str| -> String {
+        (name.chars())
+            .filter(|c| c.is_alphanumeric())
+            .map(|c| c.to_ascii_lowercase())
+            .collect()
+    };
     let tiles = || {
         size.parse()
             .map_err(|_| format!("{size} isn't a size in tiles"))
@@ -89,7 +99,10 @@ fn gen_cmd(recipe: &str, size: &str, seed: &str, out: &str) -> Result<(), String
                 gc_map::conquest::WILDS_TILES.end()
             )
         })?
-    } else if let Some(preset) = Preset::LAUNCH.into_iter().find(|p| is(&format!("{p:?}"))) {
+    } else if let Some(preset) = Preset::LAUNCH
+        .into_iter()
+        .find(|p| plain(p.name()) == plain(recipe))
+    {
         // A launch map (docs/47, stage 7), as the lobby makes it.
         gc_map::grown::describe_conquest_preset(tiles()?, seed, Wildness::Plains, preset)
             .ok_or_else(|| format!("{} isn't a size the Conquest maps come in", size))?
@@ -221,7 +234,7 @@ fn main() -> ExitCode {
         Some("battle") => exit(battle_cmd(&args[1..])),
         _ => {
             eprintln!(
-                "usage: gc_mapcheck check [FILE|DIR]...\n       gc_mapcheck png FILE OUT.png\n       gc_mapcheck gen RECIPE SIZE SEED OUT.ron\n       gc_mapcheck battle AREA ROUTE FEATURE fort|open SEED OUT.ron"
+                "usage: gc_mapcheck check [FILE|DIR]...\n       gc_mapcheck png FILE OUT.png\n       gc_mapcheck gen RECIPE SIZE SEED OUT.ron\n         (RECIPE: Pass Ford Hill Open, Plains Mixed Wild, Land-* Measured-*, Conquest-*, Teeth Bowl Fen, HollowLung Marrowfen)\n       gc_mapcheck battle AREA ROUTE FEATURE fort|open SEED OUT.ron"
             );
             ExitCode::FAILURE
         }

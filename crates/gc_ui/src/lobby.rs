@@ -784,7 +784,15 @@ impl LobbyState {
         }
         let most = self.settings.max_players();
         if players > most {
-            let map = if self.settings.made_conquest_map() {
+            // (The size is the limit unless the map's own count of starts is
+            // as low, as a launch map's four on a Large map.)
+            let own = CONQUEST_MAP_PLAYERS
+                .get(self.settings.map)
+                .copied()
+                .unwrap_or(0);
+            let by_size = self.settings.made_conquest_map()
+                && self.settings.map_size.conquest_players() < own;
+            let map = if by_size {
                 format!("A {} map", self.settings.map_size.name())
             } else {
                 self.settings.map_name().to_string()
@@ -1298,6 +1306,28 @@ mod tests {
         settings.map = 1;
         n.edit_settings(settings);
         assert_eq!(n.lobby().unwrap().start_blocker(), None);
+    }
+
+    #[test]
+    fn the_blocker_names_the_limit_that_holds() {
+        let mut n = hosted();
+        for slot in 1..5 {
+            n.edit_slot(slot, SlotEdit::Kind(SlotKind::Ai));
+        }
+        let mut settings = LobbySettings::default();
+        settings.set_mode(GameMode::Conquest);
+        // A made map's size is the limit (four starts on Medium)...
+        settings.map = DEFAULT_CONQUEST_MAP;
+        settings.map_size = MapSize::Medium;
+        n.edit_settings(settings.clone());
+        let why = n.lobby().unwrap().start_blocker().unwrap();
+        assert_eq!(why, "A Medium map is for at most 4 players");
+        // ...unless the map itself is for fewer, as a launch map is.
+        settings.map = CONQUEST_MAPS.len() - LAUNCH_MAP_BLURBS.len();
+        settings.map_size = MapSize::Large;
+        n.edit_settings(settings);
+        let why = n.lobby().unwrap().start_blocker().unwrap();
+        assert_eq!(why, "Hollow Lung is for at most 4 players");
     }
 
     #[test]

@@ -246,6 +246,23 @@ fn short_of_sites(def: &gc_map::MapDef) -> Option<String> {
     (!stones).then(|| "had no room for all its sites".to_string())
 }
 
+/// Why a launch map is short of sites, if it is: `lay` gives a launch map
+/// every site or tries another seed's land, so each kind it must have
+/// stands on the map (the stones or the rim Shrines, and from the Medium
+/// size the Towns and the Bazaar placed after them).
+fn short_of_launch_sites(def: &gc_map::MapDef, tiles: i32) -> Option<String> {
+    let has = |kind: Kind, label: &str| {
+        def.objects
+            .iter()
+            .any(|o| o.kind == kind && (label.is_empty() || o.label == label))
+    };
+    let rim = has(Kind::Shrine, "The rim stones");
+    let stones = has(Kind::Shrine, "The standing stones");
+    let medium = tiles >= 448;
+    (!(rim || stones) || (medium && !(has(Kind::Town, "") && has(Kind::Bazaar, ""))))
+        .then(|| "had no room for all its sites".to_string())
+}
+
 /// `fail` for every job, on every core, each taking the next job until
 /// none are left: the failures it reports.
 fn failures<J: Sync, F: Fn(&J) -> Option<T> + Sync, T: Send>(jobs: &[J], fail: F) -> Vec<T> {
@@ -454,14 +471,13 @@ fn every_grown_conquest_map_passes_the_checker() {
 /// four starts, 640 with six), made from their own land (no fall back on
 /// Classic land) with a big formation able to march between every start,
 /// the Heart and every Shrine (the checker holds a preset map to that).
-/// `SWEEP=N` checks N seeds of each.
+/// A pull request checks 3 seeds of each, `SWEEP=1` (the batched checks)
+/// 16.
 #[test]
 fn every_launch_map_passes_the_checker() {
     use gc_map::grown::Preset;
-    let seeds: u64 = std::env::var("SWEEP")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(3);
+    // (A pull request checks a few seeds; the batched `SWEEP=1` run more.)
+    let seeds: u64 = if sweep() { 16 } else { 3 };
     let jobs: Vec<(Preset, i32, u64)> = Preset::LAUNCH
         .into_iter()
         .flat_map(|p| [320, 448, 640].map(move |t| (p, t)))
@@ -486,7 +502,7 @@ fn every_launch_map_passes_the_checker() {
             .first()
             .cloned()
             .or_else(|| (!formation).then(|| "wasn't checked as a Conquest map".to_string()))
-            .or_else(|| short_of_sites(&def).filter(|_| preset != Preset::HollowLung))?;
+            .or_else(|| short_of_launch_sites(&def, tiles))?;
         Some(format!("{preset:?} {tiles} seed {seed} (+{tried}): {e}"))
     });
     assert!(

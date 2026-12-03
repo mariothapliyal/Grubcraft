@@ -41,7 +41,15 @@ use crate::buildings::{self, Table};
 /// build's lobby or replay) gets the last, and a size the made maps don't come in the nearest they do; a
 /// replay still plays on the map it stored. (Replays from before the sizes
 /// were made at 768.)
+#[cfg(test)]
 pub fn make_map(choice: usize, tiles: u32, seed: u64) -> Map {
+    make_map_noted(choice, tiles, seed).0
+}
+
+/// [`make_map`], and a line to tell the player if a launch map had no
+/// grown land with room for this seed and is the Classic map instead
+/// (the map, and so a replay of it, is the same either way).
+pub fn make_map_noted(choice: usize, tiles: u32, seed: u64) -> (Map, Option<String>) {
     let shipped = gc_map::SHIPPED.len();
     let lands = gc_map::wilds::Wildness::ALL;
     let per = 1 + lands.len();
@@ -53,14 +61,21 @@ pub fn make_map(choice: usize, tiles: u32, seed: u64) -> Map {
     if let Some(k) = choice.checked_sub(first_launch) {
         let range = gc_map::conquest::WILDS_TILES;
         let tiles = (tiles as i32).clamp(*range.start(), *range.end());
-        let def = gc_map::grown::describe_conquest_preset(tiles, seed, lands[0], launch[k]);
-        return Map::from_def(&def.expect("the size is one the made maps come in"));
+        let def = gc_map::grown::describe_conquest_preset(tiles, seed, lands[0], launch[k])
+            .expect("the size is one the made maps come in");
+        let note = gc_map::grown::fell_back(&def, launch[k]).then(|| {
+            format!(
+                "{} had no fitting land for this seed: Classic land instead",
+                launch[k].name()
+            )
+        });
+        return (Map::from_def(&def), note);
     }
     let Some(made) = choice.checked_sub(shipped) else {
         let def = gc_map::shipped(gc_map::SHIPPED[choice].0)
             // The shipped maps parse: gc_map's tests check every one.
             .unwrap_or_else(|| panic!("no shipped Conquest map {choice}"));
-        return Map::from_def(&def);
+        return (Map::from_def(&def), None);
     };
     let wildness = match (made % per).checked_sub(1) {
         None => lands[(seed % lands.len() as u64) as usize],
@@ -73,7 +88,8 @@ pub fn make_map(choice: usize, tiles: u32, seed: u64) -> Map {
     } else {
         gc_map::grown::describe_conquest(tiles, seed, wildness)
     };
-    Map::from_def(&def.expect("the size is one the made maps come in"))
+    let def = def.expect("the size is one the made maps come in");
+    (Map::from_def(&def), None)
 }
 
 /// Each of `players` players' start on `map`, in player order. With every
@@ -1122,9 +1138,14 @@ mod tests {
         // A Wilds map has six starts at every size, made at the size
         // asked; a choice past the end gets the last, and a size the
         // Wilds don't come in the nearest they do.
+        // (The grown land "Land: Wild": the last of that name in the lobby.)
+        let land_wild = CONQUEST_MAPS
+            .iter()
+            .rposition(|name| *name == "Land: Wild")
+            .unwrap();
         for size in gc_ui::lobby::MapSize::ALL {
             let tiles = size.conquest_tiles();
-            let wild = make_map(CONQUEST_MAPS.len() - 1, tiles, 5);
+            let wild = make_map(land_wild, tiles, 5);
             let starts = if size == gc_ui::lobby::MapSize::Large {
                 6
             } else {

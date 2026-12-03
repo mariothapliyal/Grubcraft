@@ -190,6 +190,11 @@ pub(super) fn water(
             river[i] = false;
             lake[i] = false;
         }
+        // (A preset's dry ground holds no lake: its bowl is no basin, however
+        // the flood sees it.)
+        if dry.is_some_and(|d| d[i]) {
+            lake[i] = false;
+        }
     }
     // The bodies of high water: the rivers' reaches from their lines, the
     // lakes from their basins (docs/27 stage 5).
