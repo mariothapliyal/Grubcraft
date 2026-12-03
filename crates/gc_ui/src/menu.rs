@@ -2763,11 +2763,16 @@ mod tests {
         h.click("Victory: Annihilation");
         assert_eq!(victory(&h), Victory::Heart);
         assert!(h.has("Victory: Titan's Heart"));
-        // It sits in the footer, right of Leave, below the settings row.
+        // It sits in the footer, right of Leave, below the settings row (on
+        // the top half of the footer, Titan Events and Gut Fog under it).
         let (vx, vy) = h.text_pos("Victory: Titan's Heart");
         let (lx, ly) = h.text_pos("Leave");
         let (_, my) = h.text_pos("Mode: Conquest");
-        assert!(lx < vx && vy > my && vy.abs_diff(ly) < 12);
+        let (_, ty) = h.text_pos("Titan Events: On");
+        assert!(
+            lx < vx && vy > my && vy.abs_diff(ly) < 24 && ty > vy,
+            "{vy} {ly} {ty}"
+        );
         // A new Conquest lobby is on grown land, made at the lobby's size.
         assert!(h.has("Size:"));
     }
