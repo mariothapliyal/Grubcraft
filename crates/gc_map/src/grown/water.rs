@@ -127,7 +127,7 @@ pub(super) fn water(
     seeds: &mut Seeds,
     dials: &Dials,
     keep: &[bool],
-    dry: &[bool],
+    dry: Option<&[bool]>,
 ) -> Water {
     let n = h.n;
     let nn = n * n;
@@ -144,7 +144,9 @@ pub(super) fn water(
     // No rain falls on the clearings, or all of it would gather in a
     // moat round each.
     // (Nor on the ground a preset keeps dry.)
-    let dry_land: Vec<bool> = (avoid.iter().zip(dry)).map(|(&a, &d)| !a && !d).collect();
+    let dry_land: Vec<bool> = (avoid.iter().enumerate())
+        .map(|(i, &a)| !a && !dry.is_some_and(|d| d[i]))
+        .collect();
     let filled = priority_flood(&mounded, n);
     let (acc, rec) = flow(&filled.height, &filled.order, n, &dry_land);
     let thresh = ((nn as i64 * i64::from(dials.river_per_mille)) / 1000).max(4) as u32;
@@ -1208,10 +1210,10 @@ mod tests {
             let n = 320;
             let (h0, keep, mut s1, dials) = land(n, seed, wild);
             let mut a = h0.clone();
-            let wa = water(&mut a, &mut s1, &dials, &keep, &vec![false; n * n]);
+            let wa = water(&mut a, &mut s1, &dials, &keep, None);
             let (_, _, mut s2, _) = land(n, seed, wild);
             let mut b = h0.clone();
-            let wb = water(&mut b, &mut s2, &dials, &keep, &vec![false; n * n]);
+            let wb = water(&mut b, &mut s2, &dials, &keep, None);
             assert_eq!(a, b);
             assert_eq!(wa.river, wb.river);
             assert_eq!(wa.lake, wb.lake);
@@ -1263,8 +1265,7 @@ mod tests {
             (11, Wildness::Wild),
         ] {
             let (mut h, keep, mut seeds, dials) = land(512, seed, wild);
-            let dry = vec![false; h.n * h.n];
-            let w = water(&mut h, &mut seeds, &dials, &keep, &dry);
+            let w = water(&mut h, &mut seeds, &dials, &keep, None);
             let (r, l) = (share(&w.river), share(&w.lake));
             println!(
                 "{wild:?} seed {seed}: river {r}/1000 lake {l}/1000 fords {}",
@@ -1278,8 +1279,7 @@ mod tests {
     fn timing_at_768() {
         let (mut h, keep, mut seeds, dials) = land(768, 3, Wildness::Wild);
         let t = std::time::Instant::now();
-        let dry = vec![false; h.n * h.n];
-        let w = water(&mut h, &mut seeds, &dials, &keep, &dry);
+        let w = water(&mut h, &mut seeds, &dials, &keep, None);
         println!(
             "water at 768: {:?}, river {}/1000, lake {}/1000, fords {}",
             t.elapsed(),

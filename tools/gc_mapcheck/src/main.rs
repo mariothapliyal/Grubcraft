@@ -89,10 +89,7 @@ fn gen_cmd(recipe: &str, size: &str, seed: &str, out: &str) -> Result<(), String
                 gc_map::conquest::WILDS_TILES.end()
             )
         })?
-    } else if let Some(preset) = [Preset::HollowLung, Preset::Marrowfen]
-        .into_iter()
-        .find(|p| is(&format!("{p:?}")))
-    {
+    } else if let Some(preset) = Preset::LAUNCH.into_iter().find(|p| is(&format!("{p:?}"))) {
         // A launch map (docs/47, stage 7), as the lobby makes it.
         gc_map::grown::describe_conquest_preset(tiles()?, seed, Wildness::Plains, preset)
             .ok_or_else(|| format!("{} isn't a size the Conquest maps come in", size))?

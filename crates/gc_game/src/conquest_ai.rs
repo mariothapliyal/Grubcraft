@@ -2045,10 +2045,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_hollow_lung_1v1_ends_in_a_win() {
-        let map = gc_ui::lobby::CONQUEST_MAPS
-            .iter()
-            .position(|&m| m == "Hollow Lung")
-            .unwrap();
+        let map = conquest::choice_of("hollow-lung").unwrap();
         let medium = gc_ui::lobby::MapSize::Medium.conquest_tiles();
         let factions = [Faction::EmberClans, Faction::Brood];
         let played = play(map, medium, &factions, &[Difficulty::General], 3, 60);
@@ -2072,10 +2069,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_marrowfen_1v1_ends_in_a_win() {
-        let map = gc_ui::lobby::CONQUEST_MAPS
-            .iter()
-            .position(|&m| m == "Marrowfen")
-            .unwrap();
+        let map = conquest::choice_of("marrowfen").unwrap();
         let medium = gc_ui::lobby::MapSize::Medium.conquest_tiles();
         let factions = [Faction::Choir, Faction::CarrionConcord];
         let played = play(map, medium, &factions, &[Difficulty::General], 3, 60);

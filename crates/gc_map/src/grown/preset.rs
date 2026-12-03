@@ -11,12 +11,76 @@
 //! and boggy, cut by fords; its share trades Grub for Marrow (see
 //! [`share_of`]).
 
+use serde::{Deserialize, Serialize};
+
 use super::field::{Grid, ONE, hypot, lerp, mul, smoothstep};
-use super::{Dials, Preset, WATER_LINE};
-use crate::conquest::{GOLEMS, SHARE, SharePiece, TOADS};
+use super::{Dials, WATER_LINE};
+use crate::conquest::{SHARE, SharePiece, TOADS};
 use crate::def::{Kind, Pos};
+use crate::map::Placed;
 use crate::stamp::dist2;
 use crate::wilds::Wildness;
+
+/// The launch maps' presets of grown Conquest land (docs/47, stage 7):
+/// the same generator, steered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Preset {
+    /// Grown land as the seed and wildness make it.
+    #[default]
+    Standard,
+    /// Hollow Lung: a great bowl in the middle with the Heart in it and
+    /// four Shrines on its rim, the starts on the outer slope.
+    HollowLung,
+    /// Marrowfen: low, wet ground, few Grub seeps and many Marrow veins,
+    /// bogs, fords and more Bile Toad camps.
+    Marrowfen,
+}
+
+impl Preset {
+    /// The launch maps, in the order the lobby lists them last.
+    pub const LAUNCH: [Preset; 2] = [Preset::HollowLung, Preset::Marrowfen];
+
+    /// The lobby's name for the map.
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::Standard => "Grown land",
+            Preset::HollowLung => "Hollow Lung",
+            Preset::Marrowfen => "Marrowfen",
+        }
+    }
+
+    /// What the lobby says of the map under its name.
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Preset::Standard => "",
+            Preset::HollowLung => {
+                "Two to four players. A great bowl in the middle with the Titan's Heart in it, four Shrines on its rim and the starts on the slope outside."
+            }
+            Preset::Marrowfen => {
+                "Two to four players. Low, wet ground: few Grub seeps, many Marrow veins, bogs, fords and more Bile Toad camps. Made for the Choir and the Concord."
+            }
+        }
+    }
+
+    /// Whether four Shrines stand on a rim (and the land has no standing
+    /// stones of its own).
+    pub fn rim_shrines(self) -> bool {
+        self == Preset::HollowLung
+    }
+
+    /// Whether the land has its standing stones (a lone Shrine on high
+    /// ground).
+    pub fn wild_stones(self) -> bool {
+        !self.rim_shrines()
+    }
+
+    /// The narrowest formation, tiles across, that must be able to march
+    /// between every start, the Heart and every Shrine (none for plain
+    /// grown land).
+    pub fn min_formation_width(self) -> Option<i32> {
+        (self != Preset::Standard).then_some(BIG_FORMATION_TILES)
+    }
+}
 
 /// The rim's radius from the map's middle, in tiles on an `n`-tile map.
 pub fn rim_radius(n: usize) -> i32 {
@@ -35,29 +99,37 @@ const RISE: i32 = ONE * 42 / 10;
 /// A gap's floor over the bowl's floor, so water leaves by it.
 const GAP: i32 = ONE / 10;
 
-/// The dials of grown land for a preset: the wildness's own for the
-/// standard land, gentler ground for Hollow Lung (the bowl is the
-/// feature, not crags) and wet low ground for Marrowfen.
-pub(super) fn dials(preset: Preset, wildness: Wildness) -> Dials {
-    match preset {
-        Preset::Standard => Dials::of(wildness),
-        Preset::HollowLung => Dials {
-            mountains: 60,
-            peaks: 3 * ONE,
-            crags: ONE * 12 / 10,
-            ..Dials::of(Wildness::Plains)
-        },
-        Preset::Marrowfen => Dials {
-            mountains: 0,
-            peaks: 2 * ONE,
-            crags: ONE,
-            forest: ONE * 3 / 10,
-            river_per_mille: 6,
-            sink: ONE * 7 / 10,
-            fen_moist: ONE * 38 / 100,
-            fen_height: ONE * 3,
-            ..Dials::of(Wildness::Plains)
-        },
+impl Preset {
+    /// The dials of grown land: the wildness's own for the standard land,
+    /// gentler ground for Hollow Lung (the bowl is the feature, not crags)
+    /// and wet low ground for Marrowfen.
+    pub(super) fn dials(self, wildness: Wildness) -> Dials {
+        match self {
+            Preset::Standard => Dials::of(wildness),
+            Preset::HollowLung => Dials {
+                mountains: 60,
+                peaks: 3 * ONE,
+                crags: ONE * 12 / 10,
+                ..Dials::of(Wildness::Plains)
+            },
+            Preset::Marrowfen => Dials {
+                mountains: 0,
+                peaks: 2 * ONE,
+                crags: ONE,
+                forest: ONE * 3 / 10,
+                river_per_mille: 6,
+                sink: ONE * 7 / 10,
+                fen_moist: ONE * 38 / 100,
+                fen_height: ONE * 3,
+                ..Dials::of(Wildness::Plains)
+            },
+        }
+    }
+
+    /// The tiles that stay dry, where no rain falls: Hollow Lung's bowl is
+    /// cut into `h` (see [`bowl`]); other land has none.
+    pub(super) fn bowl(self, h: &mut Grid) -> Option<Vec<bool>> {
+        self.rim_shrines().then(|| bowl(h))
     }
 }
 
@@ -67,7 +139,7 @@ pub(super) fn dials(preset: Preset, wildness: Wildness) -> Dials {
 /// The bowl is round the middle of the map's turned copy (so the south
 /// half stays the north's turned copy): a flat floor, a rim a smooth rise
 /// away, and a slope outside the rim down to the land.
-pub(super) fn bowl(h: &mut Grid) -> Vec<bool> {
+fn bowl(h: &mut Grid) -> Vec<bool> {
     let n = h.n;
     let rim = i64::from(rim_radius(n));
     let floor = rim * FLOOR_PERCENT / 100;
@@ -117,49 +189,62 @@ pub(super) fn bowl(h: &mut Grid) -> Vec<bool> {
     dry
 }
 
-/// The shares' pieces for a preset, in order: the standard
-/// [`SHARE`](crate::conquest::SHARE), less its Shrine for Hollow Lung
-/// (the Shrines stand on the rim), and for Marrowfen with its contested
-/// seeps traded for Marrow veins and a camp of Bile Toads at each.
-pub(crate) fn share_of(preset: Preset) -> Vec<SharePiece> {
-    let mut out: Vec<SharePiece> = Vec::new();
-    let copy = |p: &SharePiece| SharePiece {
-        kind: p.kind,
-        at: p.at,
-        owned: p.owned,
-        label: p.label,
-    };
-    match preset {
-        Preset::Standard => out.extend(SHARE.iter().map(copy)),
-        Preset::HollowLung => out.extend(SHARE.iter().filter(|p| p.kind != Kind::Shrine).map(copy)),
-        Preset::Marrowfen => {
-            // The base, the natural expansion, a hamlet, a Shrine, a
-            // Bloodseep site and a frontier slot as always.
-            out.extend(SHARE.iter().take(9).map(copy));
-            let piece = |kind, at, label| SharePiece {
-                kind,
-                at,
-                owned: false,
-                label,
-            };
-            let _ = GOLEMS;
-            out.extend([
-                // One contested seep, five veins in three groups, and a
-                // camp of Bile Toads at each group.
-                piece(Kind::GrubSeep, (45, 55), ""),
-                piece(Kind::CreepCamp, (50, 60), TOADS),
-                piece(Kind::MarrowVein, (-30, 70), ""),
-                piece(Kind::MarrowVein, (-20, 74), ""),
-                piece(Kind::CreepCamp, (-25, 80), TOADS),
-                piece(Kind::MarrowVein, (-65, 50), ""),
-                piece(Kind::MarrowVein, (-72, 40), ""),
-                piece(Kind::CreepCamp, (-70, 58), TOADS),
-                piece(Kind::MarrowVein, (65, 5), ""),
-                piece(Kind::CreepCamp, (70, 10), TOADS),
-            ]);
+/// The pieces every share starts with: a start's base, natural
+/// expansion, hamlet, Shrine, Bloodseep site and frontier slot, the first
+/// of [`SHARE`].
+const CORE_PIECES: usize = 9;
+
+const fn contested(kind: Kind, at: Pos, label: &'static str) -> SharePiece {
+    SharePiece {
+        kind,
+        at,
+        owned: false,
+        label,
+    }
+}
+
+/// Marrowfen's contested ground: one seep, five veins in three groups, a
+/// camp of Bile Toads at each group.
+const MARROWFEN_FIELDS: [SharePiece; 10] = [
+    contested(Kind::GrubSeep, (45, 55), ""),
+    contested(Kind::CreepCamp, (50, 60), TOADS),
+    contested(Kind::MarrowVein, (-30, 70), ""),
+    contested(Kind::MarrowVein, (-20, 74), ""),
+    contested(Kind::CreepCamp, (-25, 80), TOADS),
+    contested(Kind::MarrowVein, (-65, 50), ""),
+    contested(Kind::MarrowVein, (-72, 40), ""),
+    contested(Kind::CreepCamp, (-70, 58), TOADS),
+    contested(Kind::MarrowVein, (65, 5), ""),
+    contested(Kind::CreepCamp, (70, 10), TOADS),
+];
+
+impl Preset {
+    /// How many pieces a share has.
+    pub(crate) fn share_len(self) -> usize {
+        match self {
+            Preset::Standard => SHARE.len(),
+            Preset::HollowLung => SHARE.len() - 1,
+            Preset::Marrowfen => CORE_PIECES + MARROWFEN_FIELDS.len(),
         }
     }
-    out
+
+    /// The shares' pieces, in order: the standard [`SHARE`], less its
+    /// Shrine for Hollow Lung (the Shrines stand on the rim), and for
+    /// Marrowfen its contested seeps and vein traded for
+    /// [`MARROWFEN_FIELDS`].
+    pub(crate) fn share(self) -> Vec<SharePiece> {
+        match self {
+            Preset::Standard => SHARE.to_vec(),
+            Preset::HollowLung => (SHARE.iter())
+                .filter(|p| p.kind != Kind::Shrine)
+                .copied()
+                .collect(),
+            Preset::Marrowfen => (SHARE[..CORE_PIECES].iter())
+                .chain(&MARROWFEN_FIELDS)
+                .copied()
+                .collect(),
+        }
+    }
 }
 
 /// Hollow Lung's rim Shrines in the north half: on the rim's crest at its
@@ -182,7 +267,7 @@ pub(crate) fn rim_shrines(n: usize, fits: &dyn Fn(Pos) -> bool) -> Option<Vec<Po
         .collect()
 }
 
-/// The widest formation [`formation_width`] tries: a radius of eight
+/// The widest formation [`Formations`] tells of: a radius of eight
 /// tiles, seventeen across.
 pub const MAX_FORMATION_RADIUS: i32 = 8;
 
@@ -190,84 +275,161 @@ pub const MAX_FORMATION_RADIUS: i32 = 8;
 /// one march between every start, the Heart and every Shrine.
 pub const BIG_FORMATION_TILES: i32 = 9;
 
-/// How wide a formation can march from `first` to every one of `targets`
-/// on an `n`-tile map whose walkable ground is `walk` (row by row): the
-/// most tiles across (odd: a tile and `r` more each side, up to
-/// [`MAX_FORMATION_RADIUS`]) for which a flood from `first` over the ground
-/// that wide (a tile counts if the square of `r` tiles round it is
-/// walkable) comes within `r + 4` tiles of every target (a target stands
-/// against cliffs or water, so the formation need only come near it).
-/// 0 if not even a single file can.
-pub fn formation_width(n: i32, walk: &[bool], first: Pos, targets: &[Pos]) -> i32 {
-    let at = |p: Pos| (p.1 * n + p.0) as usize;
-    let inside = |p: Pos| (0..n).contains(&p.0) && (0..n).contains(&p.1);
-    let mut widest = 0;
-    let mut open = walk.to_vec();
-    for rad in 0..=MAX_FORMATION_RADIUS {
-        if rad > 0 {
-            // One more tile each way: erode by a 3 by 3 square.
-            let src = open.clone();
-            for y in 0..n {
-                for x in 0..n {
-                    open[at((x, y))] = src[at((x, y))]
-                        && (-1..=1).all(|dy| {
-                            (-1..=1).all(|dx| {
-                                let p = (x + dx, y + dy);
-                                inside(p) && src[at(p)]
-                            })
-                        });
-                }
-            }
-        }
-        // Flood from the nearest eroded tile to the first start.
-        let Some(from) = (0..=10i32)
-            .flat_map(|d| {
-                (-d..=d).flat_map(move |dy| {
-                    (-d..=d)
-                        .filter(move |&dx: &i32| dx.abs().max(dy.abs()) == d)
-                        .map(move |dx| (first.0 + dx, first.1 + dy))
-                })
-            })
-            .find(|&q| inside(q) && open[at(q)])
-        else {
-            break;
-        };
-        let mut seen = vec![false; open.len()];
-        let mut todo = std::collections::VecDeque::from([from]);
-        seen[at(from)] = true;
-        while let Some((x, y)) = todo.pop_front() {
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let p = (x + dx, y + dy);
-                if inside(p) && open[at(p)] && !seen[at(p)] {
-                    seen[at(p)] = true;
-                    todo.push_back(p);
-                }
-            }
-        }
-        let reach = rad + 4;
-        let all = targets.iter().all(|&t| {
-            (-reach..=reach).any(|dy| {
-                (-reach..=reach).any(|dx| {
-                    let p = (t.0 + dx, t.1 + dy);
-                    inside(p) && seen[at(p)]
-                })
-            })
-        });
-        if !all {
-            break;
-        }
-        widest = 2 * rad + 1;
-    }
-    widest
+/// How near a target a formation must come, tiles beyond its radius (a
+/// target stands against cliffs or water).
+const NEAR_TARGET: i32 = 4;
+
+/// The tiles a formation must be able to reach: `starts` (every start
+/// object's, if `None`), the Heart and every Shrine.
+pub fn formation_targets(objects: &[Placed], starts: Option<&[Pos]>) -> Vec<Pos> {
+    let mut out: Vec<Pos> = match starts {
+        Some(s) => s.to_vec(),
+        None => objects
+            .iter()
+            .filter(|o| o.kind == Kind::Start)
+            .map(|o| o.at)
+            .collect(),
+    };
+    out.extend(
+        (objects.iter())
+            .filter(|o| matches!(o.kind, Kind::Heart | Kind::Shrine))
+            .map(|o| o.at),
+    );
+    out
 }
 
-/// Whether a launch map's finished land (trails and all) is fit to play:
-/// no site stands on a ford or cliff (a camp, a frontier slot or a
-/// Bloodseep may be wet), and a big formation can march between every
-/// start, the Heart and every Shrine. A map that isn't is made again
-/// from the next seed.
-pub(super) fn playable(def: &crate::def::MapDef) -> bool {
-    let map = crate::Map::from_def(def);
+/// How wide a formation can march from one start over a map's walkable
+/// ground: for each tile, the widest formation (as a radius, 0 for a single
+/// file, up to [`MAX_FORMATION_RADIUS`]) that can come to it from the start,
+/// the narrowest place on its best way. Worked out once (a distance
+/// transform and a widest-path flood), then asked of any targets.
+pub struct Formations {
+    n: i32,
+    /// One more than the radius that reaches the tile, 0 where none can.
+    reach: Vec<u8>,
+}
+
+impl Formations {
+    /// The formations that can march from `first` on an `n`-tile map whose
+    /// walkable ground is `walk` (row by row).
+    pub fn new(n: i32, walk: &[bool], first: Pos) -> Formations {
+        let side = n as usize;
+        let cap = (MAX_FORMATION_RADIUS + 1) as u8;
+        // Clearance: the most tiles (up to the cap) in any direction a
+        // square round the tile stays walkable, counting the tile; the map's
+        // edge is not walkable (a chessboard distance transform).
+        let at = |c: &[u8], x: i32, y: i32| -> u8 {
+            if x < 0 || y < 0 || x >= n || y >= n {
+                0
+            } else {
+                c[(y * n + x) as usize]
+            }
+        };
+        let mut clear = vec![0u8; side * side];
+        for y in 0..n {
+            for x in 0..n {
+                let i = (y * n + x) as usize;
+                if walk[i] {
+                    let d = at(&clear, x - 1, y)
+                        .min(at(&clear, x - 1, y - 1))
+                        .min(at(&clear, x, y - 1))
+                        .min(at(&clear, x + 1, y - 1));
+                    clear[i] = (d + 1).min(cap);
+                }
+            }
+        }
+        for y in (0..n).rev() {
+            for x in (0..n).rev() {
+                let i = (y * n + x) as usize;
+                if clear[i] != 0 {
+                    let d = at(&clear, x + 1, y)
+                        .min(at(&clear, x + 1, y + 1))
+                        .min(at(&clear, x, y + 1))
+                        .min(at(&clear, x - 1, y + 1));
+                    clear[i] = clear[i].min((d + 1).min(cap));
+                }
+            }
+        }
+        // The widest way from the start: a flood that always takes the
+        // widest open tile next (levels are few, so one list a level).
+        let mut reach = vec![0u8; side * side];
+        let inside = |p: Pos| (0..n).contains(&p.0) && (0..n).contains(&p.1);
+        if inside(first) && clear[(first.1 * n + first.0) as usize] != 0 {
+            let mut levels: Vec<Vec<Pos>> = vec![Vec::new(); usize::from(cap) + 1];
+            let start = clear[(first.1 * n + first.0) as usize];
+            reach[(first.1 * n + first.0) as usize] = start;
+            levels[usize::from(start)].push(first);
+            for level in (1..=usize::from(cap)).rev() {
+                while let Some((x, y)) = levels[level].pop() {
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let p = (x + dx, y + dy);
+                        if !inside(p) {
+                            continue;
+                        }
+                        let j = (p.1 * n + p.0) as usize;
+                        let w = clear[j].min(level as u8);
+                        if w > reach[j] {
+                            reach[j] = w;
+                            levels[usize::from(w)].push(p);
+                        }
+                    }
+                }
+            }
+        }
+        Formations { n, reach }
+    }
+
+    /// The widest formation, tiles across (odd), that comes within
+    /// `NEAR_TARGET` tiles beyond its own radius of every one of `targets`;
+    /// 0 if not even a single file does.
+    pub fn width_to(&self, targets: &[Pos]) -> i32 {
+        let n = self.n;
+        let window = MAX_FORMATION_RADIUS + NEAR_TARGET;
+        let radius = |t: Pos| -> Option<i32> {
+            (-window..=window)
+                .flat_map(|dy| (-window..=window).map(move |dx| (dx, dy)))
+                .filter_map(|(dx, dy)| {
+                    let p = (t.0 + dx, t.1 + dy);
+                    if !(0..n).contains(&p.0) || !(0..n).contains(&p.1) {
+                        return None;
+                    }
+                    let rad = i32::from(self.reach[(p.1 * n + p.0) as usize]) - 1;
+                    // Reached at rad, within rad + NEAR_TARGET of it.
+                    (rad >= 0 && dx.abs().max(dy.abs()) <= rad + NEAR_TARGET).then_some(rad)
+                })
+                .max()
+        };
+        let mut widest = MAX_FORMATION_RADIUS;
+        for &t in targets {
+            match radius(t) {
+                Some(r) => widest = widest.min(r),
+                None => return 0,
+            }
+        }
+        2 * widest + 1
+    }
+}
+
+/// How wide a formation can march from `first` to every one of `targets`
+/// (see [`Formations`]).
+pub fn formation_width(n: i32, walk: &[bool], first: Pos, targets: &[Pos]) -> i32 {
+    Formations::new(n, walk, first).width_to(targets)
+}
+
+/// The formations that can march from a map's first start over its walkable
+/// ground ([`crate::Map::standable`]); `walk` and `ground` are as the map's
+/// checks have them.
+pub fn map_formations(map: &crate::Map, walk: &[bool]) -> Option<Formations> {
+    let first = map.objects_of(Kind::Start).next()?.at;
+    Some(Formations::new(map.tiles as i32, walk, first))
+}
+
+/// Whether a launch map's land is fit to play: no site stands on a ford or
+/// cliff (a camp, a frontier slot or a Bloodseep may be wet), and a big
+/// formation can march between every start, the Heart and every Shrine.
+/// (Trails don't change what can be walked, so the land before they are
+/// worn will do.) A map that isn't is made again from the next seed.
+pub(super) fn playable(map: &crate::Map, min_width: i32) -> bool {
     let n = map.tiles as i32;
     let ground = map.tile_ground(&map.nav_costs());
     let walk = map.standable(&ground);
@@ -279,12 +441,7 @@ pub(super) fn playable(def: &crate::def::MapDef) -> bool {
         );
         g != crate::Ground::Blocked && (g != crate::Ground::Ford || wet_ok)
     });
-    let targets: Vec<Pos> = (map.objects.iter())
-        .filter(|o| matches!(o.kind, Kind::Start | Kind::Heart | Kind::Shrine))
-        .map(|o| o.at)
-        .collect();
-    let Some(first) = map.objects_of(Kind::Start).next().map(|o| o.at) else {
-        return false;
-    };
-    spots && formation_width(n, &walk, first, &targets) >= BIG_FORMATION_TILES
+    spots
+        && map_formations(map, &walk)
+            .is_some_and(|f| f.width_to(&formation_targets(&map.objects, None)) >= min_width)
 }

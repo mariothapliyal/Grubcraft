@@ -69,6 +69,7 @@ pub(crate) const BASE_NODES: [(Kind, i32, i32); 3] = [
 ];
 /// One piece of a Conquest share (the Classic Wilds' and grown land's,
 /// round each north start).
+#[derive(Clone, Copy)]
 pub(crate) struct SharePiece {
     pub(crate) kind: Kind,
     /// Where it stands from its start on open ground: tiles for a start's

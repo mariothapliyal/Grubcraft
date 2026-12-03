@@ -385,15 +385,11 @@ fn connectivity(map: &Map, walk: &[bool], from: &[Search], r: &mut Report) {
 /// map with a preset: Hollow Lung's bowl and rim, Marrowfen's fords and
 /// bogs), whose land is meant for big armies to move on.
 fn wide_ways(def: &MapDef, map: &Map, walk: &[bool], r: &mut Report) {
-    use gc_map::grown::preset::{BIG_FORMATION_TILES, MAX_FORMATION_RADIUS, formation_width};
-    let Some(first) = map.start_of(0) else { return };
-    let targets: Vec<Pos> = map
-        .objects
-        .iter()
-        .filter(|o| matches!(o.kind, Kind::Start | Kind::Heart | Kind::Shrine))
-        .map(|o| o.at)
-        .collect();
-    let width = formation_width(map.n, walk, first, &targets);
+    use gc_map::grown::preset::{MAX_FORMATION_RADIUS, formation_targets, map_formations};
+    let Some(formations) = map_formations(map, walk) else {
+        return;
+    };
+    let width = formations.width_to(&formation_targets(&map.objects, None));
     r.notes.push(format!(
         "formation: every start, the Heart and every Shrine joined at {width} tiles across{}",
         if width > 2 * MAX_FORMATION_RADIUS {
@@ -402,12 +398,11 @@ fn wide_ways(def: &MapDef, map: &Map, walk: &[bool], r: &mut Report) {
             ""
         }
     ));
-    let preset = def
-        .grown
-        .is_some_and(|g| g.preset != gc_map::grown::Preset::Standard);
-    if preset && width < BIG_FORMATION_TILES {
+    if let Some(least) = def.grown.and_then(|g| g.preset.min_formation_width())
+        && width < least
+    {
         r.err(format!(
-            "a big formation ({BIG_FORMATION_TILES} tiles across) can't march between every start, the Heart and the Shrines (the widest that can is {width})"
+            "a big formation ({least} tiles across) can't march between every start, the Heart and the Shrines (the widest that can is {width})"
         ));
     }
 }

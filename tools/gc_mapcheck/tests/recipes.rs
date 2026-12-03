@@ -462,7 +462,7 @@ fn every_launch_map_passes_the_checker() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3);
-    let jobs: Vec<(Preset, i32, u64)> = [Preset::HollowLung, Preset::Marrowfen]
+    let jobs: Vec<(Preset, i32, u64)> = Preset::LAUNCH
         .into_iter()
         .flat_map(|p| [320, 448, 640].map(move |t| (p, t)))
         .flat_map(|(p, t)| (0..seeds).map(move |k| (p, t, 21 + k)))

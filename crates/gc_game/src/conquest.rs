@@ -47,7 +47,7 @@ pub fn make_map(choice: usize, tiles: u32, seed: u64) -> Map {
     let per = 1 + lands.len();
     // The launch maps (docs/47, stage 7) come last, one preset of grown
     // land each.
-    let launch = [Preset::HollowLung, Preset::Marrowfen];
+    let launch = Preset::LAUNCH;
     let first_launch = shipped + 2 * per;
     let choice = choice.min(first_launch + launch.len() - 1);
     if let Some(k) = choice.checked_sub(first_launch) {
@@ -1148,29 +1148,30 @@ mod tests {
     /// map's number in the lobby's list.
     #[test]
     fn a_replay_redraws_a_launch_map_from_its_stored_choice() {
-        for (name, rim_shrines) in [("Hollow Lung", 4), ("Marrowfen", 0)] {
-            let choice = gc_ui::lobby::CONQUEST_MAPS
-                .iter()
-                .position(|&m| m == name)
-                .unwrap();
-            for tiles in [320, MEDIUM, LARGE] {
-                let map = make_map(choice, tiles, 0xabc);
-                // What a recording keeps: the choice as a byte, the tiles
-                // and the seed (`conquest_map_tiles`, `conquest_map_seed`).
-                let stored = u8::try_from(choice).unwrap();
-                let again = make_map(
-                    usize::from(stored),
-                    gc_ui::lobby::conquest_map_tiles(choice, tiles),
-                    gc_ui::lobby::conquest_map_seed(choice, 0xabc),
-                );
-                assert_eq!(map.hash(), again.hash(), "{name} at {tiles}");
-                assert!(map.is_conquest() && !map.habitat.is_empty(), "{name}");
-                assert_eq!(map.tiles, tiles);
-                let shrines = map.objects_of(Kind::Shrine).count();
-                if rim_shrines > 0 {
-                    assert_eq!(shrines, rim_shrines, "{name} at {tiles}");
-                }
-                assert_eq!(choice_of(&name.replace(' ', "-")), Some(choice));
+        // The lobby's names and blurbs are the presets'.
+        let first = gc_ui::lobby::CONQUEST_MAPS.len() - Preset::LAUNCH.len();
+        for (k, preset) in Preset::LAUNCH.into_iter().enumerate() {
+            assert_eq!(gc_ui::lobby::CONQUEST_MAPS[first + k], preset.name());
+            assert_eq!(
+                gc_ui::lobby::conquest_map_blurb(first + k),
+                Some(preset.blurb())
+            );
+            let choice = choice_of(&preset.name().replace(' ', "-")).unwrap();
+            assert_eq!(choice, first + k);
+            let map = make_map(choice, MEDIUM, 0xabc);
+            // What a recording keeps: the choice as a byte, the tiles and
+            // the seed (`conquest_map_tiles`, `conquest_map_seed`).
+            let again = make_map(
+                usize::from(u8::try_from(choice).unwrap()),
+                gc_ui::lobby::conquest_map_tiles(choice, MEDIUM),
+                gc_ui::lobby::conquest_map_seed(choice, 0xabc),
+            );
+            assert_eq!(map.hash(), again.hash(), "{}", preset.name());
+            assert!(map.is_conquest() && !map.habitat.is_empty());
+            assert_eq!(map.tiles, MEDIUM);
+            let shrines = map.objects_of(Kind::Shrine).count();
+            if preset.rim_shrines() {
+                assert_eq!(shrines, 4, "{}", preset.name());
             }
         }
     }

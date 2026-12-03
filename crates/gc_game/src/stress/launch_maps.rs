@@ -13,8 +13,11 @@
 //!   across) can march over, and the bowl's rim can be walked right round.
 
 use gc_map::def::Land;
-use gc_map::grown::Habitat;
-use gc_map::grown::preset::{BIG_FORMATION_TILES, formation_width, rim_radius};
+use gc_map::grown::conquest_rerolls;
+use gc_map::grown::preset::{
+    BIG_FORMATION_TILES, Formations, formation_targets, map_formations, rim_radius,
+};
+use gc_map::grown::{Habitat, Preset};
 use gc_map::{Ground, Kind, Map};
 use gc_ui::lobby::MapSize;
 
@@ -31,10 +34,60 @@ pub(super) const SCENARIO: Scenario = Scenario {
 
 const SEED: u64 = 0x1a4c;
 
-fn choice_of(name: &str) -> usize {
-    (gc_ui::lobby::CONQUEST_MAPS.iter())
-        .position(|&m| m == name)
-        .unwrap_or_else(|| panic!("no lobby map called {name}"))
+/// A map with its ground worked out once for every question put to it.
+struct Made {
+    map: Map,
+    ground: Vec<Ground>,
+    walk: Vec<bool>,
+    formations: Formations,
+}
+
+impl Made {
+    fn new(map: Map) -> Made {
+        let ground = map.tile_ground(&map.nav_costs());
+        let walk = map.standable(&ground);
+        let formations = map_formations(&map, &walk).expect("a Conquest map has starts");
+        Made {
+            map,
+            ground,
+            walk,
+            formations,
+        }
+    }
+
+    /// Tiles of ford on the map's rivers.
+    fn fords(&self) -> usize {
+        self.ground.iter().filter(|&&g| g == Ground::Ford).count()
+    }
+
+    /// How wide a formation can march between the starts `players` take,
+    /// the Heart and every Shrine (tiles across, up to 17); every player
+    /// count starts from the first start, so one flood answers them all.
+    fn width(&self, players: usize) -> i32 {
+        let starts = conquest::player_starts(&self.map, players);
+        let targets = formation_targets(&self.map.objects, Some(&starts));
+        self.formations.width_to(&targets)
+    }
+
+    /// The share of points round the rim, at its radius from the middle,
+    /// that a regiment can stand on.
+    fn rim_walked(&self) -> f32 {
+        let n = self.map.tiles as i32;
+        let r = f64::from(rim_radius(n as usize));
+        let c = f64::from(n - 1) / 2.0;
+        let samples = 360;
+        let on = (0..samples)
+            .filter(|&k| {
+                let a = f64::from(k) * std::f64::consts::TAU / f64::from(samples);
+                let p = (
+                    (c + r * a.cos()).round() as i32,
+                    (c + r * a.sin()).round() as i32,
+                );
+                self.walk[(p.1 * n + p.0) as usize]
+            })
+            .count();
+        on as f32 / samples as f32
+    }
 }
 
 /// A tile's height over the water, in tiles.
@@ -62,67 +115,47 @@ fn bog(map: &Map) -> f32 {
     share(map, |i| wet.contains(&map.habitat[i]))
 }
 
-/// Tiles of ford on the map's rivers.
-fn fords(map: &Map) -> usize {
-    let ground = map.tile_ground(&map.nav_costs());
-    ground.iter().filter(|&&g| g == Ground::Ford).count()
-}
-
-/// How wide a formation can march between the starts `players` take, the
-/// Heart and every Shrine (tiles across, up to 17).
-fn width(map: &Map, players: usize) -> i32 {
-    let ground = map.tile_ground(&map.nav_costs());
-    let walk = map.standable(&ground);
-    let starts = conquest::player_starts(map, players);
-    let mut targets = starts.clone();
-    targets.extend(
-        map.objects_of(Kind::Heart)
-            .chain(map.objects_of(Kind::Shrine))
-            .map(|o| o.at),
-    );
-    formation_width(map.tiles as i32, &walk, starts[0], &targets)
-}
-
-/// The share of `samples` points round the rim, at its radius from the
-/// middle, that a regiment can stand on.
-fn rim_walked(map: &Map) -> f32 {
-    let ground = map.tile_ground(&map.nav_costs());
-    let walk = map.standable(&ground);
-    let n = map.tiles as i32;
-    let r = f64::from(rim_radius(n as usize));
-    let c = f64::from(n - 1) / 2.0;
-    let samples = 360;
-    let on = (0..samples)
-        .filter(|&k| {
-            let a = f64::from(k) * std::f64::consts::TAU / f64::from(samples);
-            let p = (
-                (c + r * a.cos()).round() as i32,
-                (c + r * a.sin()).round() as i32,
-            );
-            walk[(p.1 * n + p.0) as usize]
-        })
-        .count();
-    on as f32 / samples as f32
-}
-
 fn distance(a: (i32, i32), b: (i32, i32)) -> f32 {
     (((a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)) as f32).sqrt()
 }
 
 fn run(real: &Real, report: &mut Report) {
-    let hollow = choice_of("Hollow Lung");
-    let fen_choice = choice_of("Marrowfen");
     for size in [MapSize::Medium, MapSize::Large] {
         let tiles = size.conquest_tiles();
         let tag = format!("{size:?}");
-        let lung = conquest::make_map(hollow, tiles, SEED);
-        let marrow = conquest::make_map(fen_choice, tiles, SEED);
-        let normal = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED);
-        hollow_lung(report, &tag, &lung);
-        marrowfen(report, real, &tag, &marrow, &normal);
-        for (name, map) in [("Hollow Lung", &lung), ("Marrowfen", &marrow)] {
+        let normal = Made::new(conquest::make_map(
+            gc_ui::lobby::DEFAULT_CONQUEST_MAP,
+            tiles,
+            SEED,
+        ));
+        for preset in Preset::LAUNCH {
+            let name = preset.name();
+            // How many seeds the map's making passed over (none falling
+            // back on Classic land).
+            let def = gc_map::grown::describe_conquest_preset(
+                tiles as i32,
+                SEED,
+                gc_map::wilds::Wildness::ALL[0],
+                preset,
+            )
+            .expect("a size the map comes in");
+            // (What `conquest::make_map` makes for the lobby's choice.)
+            let made = Made::new(Map::from_def(&def));
+            let rerolls = conquest_rerolls(&def, SEED);
+            report.metric(
+                format!("{name} {tag}: seeds passed over before its land was fit to play"),
+                rerolls.map_or("fell back on Classic land".into(), |k| k.to_string()),
+            );
+            report.check(
+                format!("{name} {tag}: made from its own grown land"),
+                rerolls.is_some(),
+            );
+            match preset {
+                Preset::HollowLung => hollow_lung(report, &tag, &made),
+                _ => marrowfen(report, real, &tag, &made, &normal),
+            }
             for players in 2..=4 {
-                let w = width(map, players);
+                let w = made.width(players);
                 report.metric(
                     format!("{name} {tag}, {players} players: widest formation joining the starts, Heart and Shrines, tiles"),
                     w,
@@ -136,7 +169,8 @@ fn run(real: &Real, report: &mut Report) {
     }
 }
 
-fn hollow_lung(report: &mut Report, tag: &str, map: &Map) {
+fn hollow_lung(report: &mut Report, tag: &str, made: &Made) {
+    let map = &made.map;
     let n = map.tiles as i32;
     let mid = (n / 2, n / 2);
     let rim = rim_radius(n as usize) as f32;
@@ -180,7 +214,7 @@ fn hollow_lung(report: &mut Report, tag: &str, map: &Map) {
         format!("Hollow Lung {tag}: the starts are on the slope, below the rim"),
         outer < top,
     );
-    let walked = rim_walked(map);
+    let walked = made.rim_walked();
     report.check(
         format!("Hollow Lung {tag}: the rim is walkable almost all the way round"),
         walked >= 0.9,
@@ -199,7 +233,8 @@ fn hollow_lung(report: &mut Report, tag: &str, map: &Map) {
     );
 }
 
-fn marrowfen(report: &mut Report, real: &Real, tag: &str, map: &Map, normal: &Map) {
+fn marrowfen(report: &mut Report, real: &Real, tag: &str, made: &Made, normals: &Made) {
+    let (map, normal) = (&made.map, &normals.map);
     let (seeps, veins) = (count(map, Kind::GrubSeep), count(map, Kind::MarrowVein));
     let (n_seeps, n_veins) = (
         count(normal, Kind::GrubSeep),
@@ -219,11 +254,7 @@ fn marrowfen(report: &mut Report, real: &Real, tag: &str, map: &Map, normal: &Ma
     );
     let toads = |m: &Map| {
         let data = &real.data;
-        let id = data
-            .creeps
-            .iter()
-            .position(|c| c.name() == crate::creeps::BILE_TOADS)
-            .and_then(|k| u16::try_from(data.conquest_units.len() + k).ok());
+        let id = crate::creeps::creep_id(data, crate::creeps::BILE_TOADS);
         let camps = crate::creeps::camps_of(data, m);
         let with = camps
             .iter()
@@ -255,10 +286,11 @@ fn marrowfen(report: &mut Report, real: &Real, tag: &str, map: &Map, normal: &Ma
         format!("Marrowfen {tag}: wetter than a normal grown map (more fen and more bog)"),
         f > nf && b > nb,
     );
-    let ford = fords(map);
+    let normal_fords = normals.fords();
+    let ford = made.fords();
     report.metric(
         format!("Marrowfen {tag}: ford tiles (a normal grown map's)"),
-        format!("{ford} ({})", fords(normal)),
+        format!("{ford} ({})", normal_fords),
     );
     report.check(format!("Marrowfen {tag}: it has fords"), ford >= 20);
     let low = |m: &Map| {
