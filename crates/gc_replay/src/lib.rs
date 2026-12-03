@@ -64,6 +64,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 70: a restaged battle (the spawn copy command, tag 73, and the
+///   header's restaged flag, read as not restaged; docs/47 stage 5);
 /// - 69: the Conquest setup's Titan Events (Bloodseep sites and blooming
 ///   veins), neutral Shrines and Gut Fog (read as none);
 /// - 68: the Conquest setup's mercenary companies (read as none), and the
@@ -216,6 +218,11 @@ pub struct Header {
     /// would be made differently now, so it is drawn from the stored
     /// ground instead.
     pub map_maker: Option<u16>,
+    /// A battle restaged from a Conquest match ("Restage this battle",
+    /// docs/47-the-reach-lives.md, stage 5): played without Conquest's
+    /// economy but on its map, so `map` names one of the lobby's Conquest
+    /// maps. False for files from before format 70.
+    pub restaged: bool,
 }
 
 /// What the replay list needs of a file, which format 10 keeps in a block
@@ -1064,6 +1071,7 @@ impl Replay {
             w.bytes(name.as_bytes());
         }
         w.var(h.map_maker.map_or(0, |v| u64::from(v) + 1));
+        w.u8(u8::from(h.restaged));
         w.u64(self.seed);
         w.var(u64::from(self.regiments));
         w.var(u64::from(self.map_tiles));
@@ -1569,6 +1577,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
     } else {
         None
     };
+    let restaged = format >= 70 && r.u8()? != 0;
     Some(Header {
         build,
         data_hash,
@@ -1580,6 +1589,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
         map,
         unit_names,
         map_maker,
+        restaged,
     })
 }
 
@@ -1789,6 +1799,7 @@ mod tests {
             map: None,
             unit_names: vec!["Spears".into(), "Bows".into()],
             map_maker: None,
+            restaged: true,
         };
         let mut drill = Drill::new(7);
         drill.regiments_per_player = 6;
