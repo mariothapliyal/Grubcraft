@@ -2977,6 +2977,7 @@ impl World {
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
                     self.stances.can_command(pc.player, self.regiments.owner[r])
+                        && !self.leaving_company(regiment)
                         && self.may_assault(self.regiments.owner[r], structure)
                         && !self.regiments.morale_state[r].broken()
                 });
@@ -3148,6 +3149,7 @@ impl World {
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
                     self.stances.can_command(pc.player, self.regiments.owner[r])
+                        && !self.leaving_company(regiment)
                         && self.may_assault(self.regiments.owner[r], structure)
                 });
                 let (Some(r), Some(conquest)) = (r, &mut self.conquest) else {
@@ -3732,6 +3734,7 @@ impl World {
         self.regiments
             .owner(h)
             .is_some_and(|owner| self.stances.can_command(player, owner))
+            && !self.leaving_company(h)
     }
 
     /// Whether slot `i` has nothing to carry out: no march, no enemy to

@@ -341,8 +341,9 @@ fn computer_players(report: &mut Report, game: &Headless) {
         "the computer players never cheat a company",
         (0..2).all(|p| {
             (0..world.companies().len()).all(|k| {
-                world.company_quote(p, k).upkeep.grub
-                    <= world.companies()[k].setup.kind.rule().upkeep.0
+                world.company_quote(p, k).is_some_and(|q| {
+                    q.upkeep.grub <= world.companies()[k].setup.kind.rule().upkeep.0
+                })
             })
         }),
     );

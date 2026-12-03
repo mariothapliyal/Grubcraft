@@ -238,8 +238,9 @@ pub fn companies_of(
 
 /// Maps this many tiles a side or more (Medium) have mercenary companies.
 const COMPANY_TILES: u32 = 384;
-/// How far beside a hamlet's green a company camps, in tiles.
-const COMPANY_GAP: i32 = 8;
+/// How far beside a hamlet's green a company camps, in tiles: as far as
+/// it camps when it wanders, clear of the hamlet's fights.
+const COMPANY_GAP: i32 = gc_sim::companies::CAMP_TILES;
 
 /// The world unit id of the unit called `name`: a roster unit's, else a
 /// creep's.

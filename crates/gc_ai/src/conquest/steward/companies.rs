@@ -10,9 +10,10 @@
 //!   when the worker is there and the sim's check says yes (coin and
 //!   supply); meanwhile the Envoy hires no hamlet mercenaries. A company
 //!   is worth more than a hamlet's one or two.
-//! - **Paying.** It never cheats: with less banked than the upkeep it owes
-//!   next and [`SPARE`] Grub, it dismisses the company (no cheat) rather
-//!   than leave it unpaid.
+//! - **Paying.** It never cheats: it saves for each upkeep from
+//!   [`UPKEEP_SOON`] before it falls due, and if, as it falls due, less is
+//!   banked than it owes and [`SPARE`] Grub, it dismisses the company (no
+//!   cheat) rather than leave it unpaid.
 //! - **Outbidding.** Its regiments by an enemy's company that would take
 //!   its offer (not loyal), with the price and [`SPARE`] banked, it
 //!   outbids: the company comes over once out of the fight.
@@ -47,6 +48,8 @@ const ARMING_FROM: u32 = 5 * 60 * TICKS_PER_SECOND;
 const RICH: u32 = 900;
 /// How long it keeps saving for a company it wanted, ticks.
 const GOAL: u32 = 90 * TICKS_PER_SECOND;
+/// It saves for the upkeep this long before it falls due, ticks.
+const UPKEEP_SOON: u32 = 20 * TICKS_PER_SECOND;
 /// A worker sent stops this short of the company, tiles.
 const STOP_SHORT: f32 = 4.0;
 
@@ -68,12 +71,15 @@ impl Steward {
             return;
         };
         let companies = s.world.companies();
-        // Paying: dismiss rather than cheat.
+        // Paying: dismiss rather than cheat, as the upkeep falls due.
         if let Some(k) = (0..companies.len()).find(|&k| companies[k].employer() == Some(s.party)) {
-            if let Duty::Serving { overdue, .. } = companies[k].duty {
-                let upkeep = s.world.company_quote(s.party, k).upkeep;
+            if let (Duty::Serving { due, overdue, .. }, Some(q)) =
+                (companies[k].duty, s.world.company_quote(s.party, k))
+            {
                 let owed = if overdue { 2 } else { 1 };
-                if bank.grub < owed * upkeep.grub + SPARE || bank.marrow < owed * upkeep.marrow {
+                let short = bank.grub < owed * q.upkeep.grub + SPARE
+                    || bank.marrow < owed * q.upkeep.marrow;
+                if short && (overdue || due <= s.now + THINK) {
                     clicks.give(s.now, Command::DismissCompany { company: k as u8 });
                 }
             }
@@ -163,14 +169,27 @@ impl Steward {
             .map(|(k, _)| (k, s.now + GOAL));
     }
 
-    /// Saves for the company it is after, so training doesn't spend it all
-    /// first; as for a hero, called before the army trains.
+    /// Saves for the company it is after, or for its next upkeep within
+    /// [`UPKEEP_SOON`], so training doesn't spend it all first; as for a
+    /// hero, called before the army trains.
     pub(super) fn save_for_company(&mut self, s: &Sense) {
-        if let Some((k, _)) = self.goal
-            && self.ledger.saving == (0, 0)
-        {
-            let q = s.world.company_quote(s.party, k).now;
-            self.ledger.saving = (q.grub, q.marrow);
+        if self.ledger.saving != (0, 0) {
+            return;
+        }
+        let companies = s.world.companies();
+        let serving = (0..companies.len()).find_map(|k| match companies[k].duty {
+            Duty::Serving { owner, due, .. } if owner == s.party => Some((k, due)),
+            _ => None,
+        });
+        let need = match (serving, self.goal) {
+            (Some((k, due)), _) if due <= s.now + UPKEEP_SOON => {
+                s.world.company_quote(s.party, k).map(|q| q.upkeep)
+            }
+            (None, Some((k, _))) => s.world.company_quote(s.party, k).map(|q| q.now),
+            _ => None,
+        };
+        if let Some(q) = need {
+            self.ledger.saving = (q.grub + SPARE, q.marrow);
         }
     }
 

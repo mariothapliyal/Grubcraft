@@ -145,6 +145,7 @@ pub fn company_refusal(why: gc_sim::hamlets::Refused) -> String {
         Refused::NoHamlet => "There is no such company".to_string(),
         Refused::Wary => "They are wary of you and will not sign".to_string(),
         Refused::NoneLeft => "None of them is left standing".to_string(),
+        Refused::Busy => "They are fighting: wait till it is over".to_string(),
         Refused::Absent => format!(
             "Bring one of your regiments within {} tiles of them",
             gc_sim::companies::PRESENCE_TILES
@@ -216,7 +217,7 @@ impl Running {
         let side = self.sandbox.side;
         let c = self.world.companies().get(k)?;
         let s = &c.setup;
-        let q = self.world.company_quote(side, k);
+        let q = self.world.company_quote(side, k)?;
         let roster: Vec<&str> = s
             .roster
             .iter()
@@ -349,7 +350,7 @@ impl Running {
         let Duty::Serving { owner, overdue, .. } = self.world.companies().get(k)?.duty else {
             return None;
         };
-        let q = self.world.company_quote(side, k).upkeep;
+        let q = self.world.company_quote(side, k)?.upkeep;
         (owner == side).then_some(gc_ui::hud::Mercenary {
             upkeep: (q.grub, q.marrow),
             unpaid: overdue,

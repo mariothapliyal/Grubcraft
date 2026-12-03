@@ -184,6 +184,15 @@ fn a_company_serving_in_a_fight_stays_until_the_fight_is_over() {
     let i = w.regiments.resolve(merc).unwrap();
     assert!(w.regiments.foe(i).is_some(), "engaged");
     assert!(order(&mut w, 0, Command::DismissCompany { company: 0 }));
+    let stay = Command::MoveTo {
+        regiment: merc,
+        target: at(HOME),
+        facing: None,
+        files: 0,
+        pace: Fx::ZERO,
+        brigade: 0,
+    };
+    assert!(!order(&mut w, 0, stay), "leaving, it takes no orders");
     run(&mut w, 3, &mut log);
     assert_eq!(owner_of(&w, 0), 0, "never mid-fight");
     assert!(matches!(
@@ -288,4 +297,50 @@ fn an_attack_on_a_free_company_turns_it_hostile_and_its_kin_wary() {
     assert_eq!(kin_stance(&w, 0, 0), Stance::Hostile);
     assert_eq!(kin_stance(&w, 1, 0), Stance::Wary);
     assert_eq!(w.hire_company_check(0, 0), Err(Refused::Hostile));
+}
+
+#[test]
+fn a_company_dismissed_while_overdue_is_paid_its_minute_or_cheated() {
+    for coin in [true, false] {
+        let (mut w, _) = company_world(50);
+        assert!(hire_company(&mut w, 0, 0));
+        let grub = bank(&w, 0).0;
+        assert!(w.conquest.as_mut().unwrap().economy.spend(0, grub, 0));
+        let mut log = Vec::new();
+        run(&mut w, 61, &mut log);
+        assert!(matches!(
+            w.companies()[0].duty,
+            Duty::Serving { overdue: true, .. }
+        ));
+        if coin {
+            w.conquest.as_mut().unwrap().economy.refund(0, 500, 0);
+        }
+        assert!(order(&mut w, 0, Command::DismissCompany { company: 0 }));
+        run(&mut w, 2, &mut log);
+        assert_eq!(w.companies()[0].duty, Duty::Free);
+        if coin {
+            assert_eq!(bank(&w, 0).0, 500 - 92, "the owed minute, paid late");
+            assert_eq!(kin_stance(&w, 0, 0), Stance::Neutral);
+        } else {
+            assert_eq!(kin_stance(&w, 0, 0), Stance::Hostile, "a cheat");
+        }
+    }
+}
+
+#[test]
+fn a_company_in_a_fight_cannot_be_hired() {
+    let (mut w, _) = company_world(50);
+    let merc = regiments_of(&w, 0)[0];
+    let foe = spawn(&mut w, 1, SOLDIERS, HOME.0 + 3, HOME.1 + 3);
+    assert!(order(
+        &mut w,
+        1,
+        Command::Attack {
+            regiment: foe,
+            target: merc,
+        }
+    ));
+    let mut log = Vec::new();
+    run(&mut w, 4, &mut log);
+    assert_eq!(w.hire_company_check(0, 0), Err(Refused::Busy));
 }

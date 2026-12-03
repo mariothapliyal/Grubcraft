@@ -10,7 +10,10 @@
 //!   band ([`band_of`]), which fights only the players it is Hostile to.
 //! - **Changing hands is never mid-fight.** A company goes back to the
 //!   Grubfolk only once none of its regiments is fighting, asked again each
-//!   second; a player put out of the match loses it at once.
+//!   second; a player put out of the match loses it at once. A company
+//!   leaving takes no more orders from its employer and drops those queued,
+//!   so its fight ends; one fighting can't be hired, and a free one doesn't
+//!   wander off mid-fight.
 //! - **Hiring** ([`crate::World::hire_company_check`]) wants one of the
 //!   player's unbroken regiments within [`PRESENCE_TILES`] of a regiment of
 //!   the company, the company free (not serving, leaving or turning) and
@@ -21,17 +24,19 @@
 //! - **Unpaid**, the contract is overdue (the player is told) and the next
 //!   payment owes both minutes; unpaid again, the company leaves: a cheat,
 //!   which the company remembers and its kin hear of. Dismissing it is not
-//!   a cheat, nor a term run out.
+//!   a cheat, nor a term run out, but an overdue minute is paid then, or
+//!   it is one.
 //! - **Outbidding** ([`crate::World::outbid_check`]): a rival, present as
 //!   for a hire, offers [`OUTBID_PERCENT`] of the fee. A company takes it
-//!   when its trust in its employer is below its honour plus
-//!   [`HONOUR_MARGIN`]; else it is loyal. Taking it is two steps: out of a
+//!   when its trust in its employer plus its honour is below
+//!   [`LOYAL_SUM`]; else it is loyal. Taking it is two steps: out of a
 //!   fight it goes back to the Grubfolk, then walks to the rival's nearest
 //!   regiment and is theirs once no enemy of theirs stands within
 //!   [`HANDOVER_TILES`] of it and they can still pay, when they pay. The
 //!   offer lapses after [`OFFER_SECS`].
 //! - **Wandering.** A free company walks to the next standing hamlet (in
-//!   hamlet order) every [`WANDER_SECS`].
+//!   hamlet order) every [`WANDER_SECS`], and camps [`CAMP_TILES`] off its
+//!   green, clear of its trade and its fights.
 //! - **Kin.** The companies keep their own ledger ([`crate::relations`]):
 //!   paid upkeep earns trust, late upkeep and broken contracts cost it,
 //!   and an attack on a free company makes it Hostile to the attacker and
@@ -74,6 +79,9 @@ pub const HANDOVER_TILES: i32 = 10;
 pub const OFFER_SECS: u32 = 60;
 /// A free company moves on this often, seconds.
 pub const WANDER_SECS: u32 = 240;
+/// A company camps this far from a hamlet's middle, tiles: past
+/// [`crate::hamlets::CLEAR_TILES`], so a raid there is not its fight.
+pub const CAMP_TILES: i32 = crate::hamlets::CLEAR_TILES + 6;
 
 /// The kinds of company.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -401,9 +409,10 @@ impl crate::World {
     }
 
     /// What company `k` would ask of `player` to hire it now, and a minute
-    /// after: the price the card shows, wherever they stand.
-    pub fn company_quote(&self, player: PlayerId, k: usize) -> CompanyQuote {
-        self.company_price(k, player, 100)
+    /// after: the price the card shows, wherever they stand (none for no
+    /// such company).
+    pub fn company_quote(&self, player: PlayerId, k: usize) -> Option<CompanyQuote> {
+        (k < self.companies.list.len()).then(|| self.company_price(k, player, 100))
     }
 
     /// Whether `player` has the supply for company `k` and can pay `q`.
@@ -433,6 +442,9 @@ impl crate::World {
             Stance::Hostile => return Err(Refused::Hostile),
             Stance::Wary => return Err(Refused::Wary),
             _ => {}
+        }
+        if self.company_fighting(k) {
+            return Err(Refused::Busy);
         }
         if !self.with_company(player, k) {
             return Err(Refused::Absent);
@@ -485,10 +497,8 @@ impl crate::World {
         if !self.dismiss_company_check(player, k) {
             return false;
         }
-        self.companies.list[k].duty = Duty::Leaving {
-            from: player,
-            to: None,
-        };
+        self.settle_debt(k);
+        self.leave(k, player, None);
         true
     }
 
@@ -529,10 +539,7 @@ impl crate::World {
             return false;
         };
         let lapses = self.tick + OFFER_SECS * TICKS_PER_SECOND;
-        self.companies.list[k].duty = Duty::Leaving {
-            from,
-            to: Some((player, lapses)),
-        };
+        self.leave(k, from, Some((player, lapses)));
         (self.companies.told).push(Event::CompanyTurned {
             company: k as u8,
             from,
@@ -555,6 +562,7 @@ impl crate::World {
             let regs = &mut self.regiments;
             regs.vanish_from_fight(i);
             regs.halt(i);
+            regs.fresh(h, None);
             regs.owner[i] = to;
             regs.band[i] = band;
             regs.general[i] = None;
@@ -669,10 +677,8 @@ impl crate::World {
                 self.count_hired();
             }
             Duty::Serving { owner, ends, .. } if now >= ends => {
-                self.companies.list[k].duty = Duty::Leaving {
-                    from: owner,
-                    to: None,
-                };
+                self.settle_debt(k);
+                self.leave(k, owner, None);
             }
             Duty::Serving {
                 owner,
@@ -711,10 +717,7 @@ impl crate::World {
                         Deed::BrokeContract,
                         Deed::KinBroke,
                     );
-                    self.companies.list[k].duty = Duty::Leaving {
-                        from: owner,
-                        to: None,
-                    };
+                    self.leave(k, owner, None);
                 }
             }
             Duty::Serving { .. } => {}
@@ -736,7 +739,7 @@ impl crate::World {
                 self.count_hired();
             }
             Duty::Turning { to, lapses } => self.tend_turning(k, to, lapses),
-            Duty::Free if now >= c.next_wander => {
+            Duty::Free if now >= c.next_wander && !self.company_fighting(k) => {
                 self.companies.list[k].next_wander = now + WANDER_SECS * TICKS_PER_SECOND;
                 let next = self.next_hamlet(c.at);
                 self.companies.list[k].at = next;
@@ -745,6 +748,45 @@ impl crate::World {
             }
             Duty::Free => {}
         }
+    }
+
+    /// A contract ending (its term run out, or dismissed) while overdue:
+    /// the owed minute is paid now, late, or it is a cheat.
+    fn settle_debt(&mut self, k: usize) {
+        let Duty::Serving {
+            owner,
+            overdue: true,
+            ..
+        } = self.companies.list[k].duty
+        else {
+            return;
+        };
+        let rule = self.company_price(k, owner, 100).upkeep;
+        let paid = (self.conquest.as_mut())
+            .is_some_and(|e| e.economy.spend(owner, rule.grub, rule.marrow));
+        if paid {
+            self.companies.kin.remember(k, owner, Deed::PaidLate, 1);
+        } else {
+            let kin = &mut self.companies.kin;
+            kin.remember_with_kin(k, owner, Deed::BrokeContract, Deed::KinBroke);
+        }
+    }
+
+    /// Company `k` is done with `from` (and, if outbid, bound for `to`):
+    /// its queued orders are dropped and it takes no more, so it goes once
+    /// out of its fight.
+    fn leave(&mut self, k: usize, from: PlayerId, to: Option<(PlayerId, u32)>) {
+        self.companies.list[k].duty = Duty::Leaving { from, to };
+        for h in self.companies.list[k].regiments.into_iter().flatten() {
+            self.regiments.fresh(h, None);
+        }
+    }
+
+    /// Whether regiment `h` is in a company leaving its employer: it takes
+    /// no orders, so its fight ends and it can go.
+    pub(crate) fn leaving_company(&self, h: RegimentHandle) -> bool {
+        (self.companies.of(h))
+            .is_some_and(|k| matches!(self.companies.list[k].duty, Duty::Leaving { .. }))
     }
 
     /// Company `k` is its own again: free, and walking back to its camp.
@@ -772,12 +814,22 @@ impl crate::World {
         self.companies.kin.stance(k, player)
     }
 
-    /// Where company `k` camps now: its hamlet's green, else its home.
+    /// Where company `k` camps now: by its hamlet, [`CAMP_TILES`] off the
+    /// green towards its home (so out of the hamlet's fights and trade),
+    /// else at its home.
     fn company_camp(&self, k: usize) -> FxVec2 {
         let c = &self.companies.list[k];
-        (c.at)
-            .and_then(|h| self.hamlets.list.get(usize::from(h)))
-            .map_or(c.setup.home, |h| h.setup.at)
+        let Some(green) = (c.at).and_then(|h| self.hamlets.list.get(usize::from(h))) else {
+            return c.setup.home;
+        };
+        let green = green.setup.at;
+        let way = c.setup.home - green;
+        let way = if way.length() > Fx::ONE {
+            way.normalized()
+        } else {
+            FxVec2::from_ints(1, 0)
+        };
+        green + way * Fx::from_int(CAMP_TILES)
     }
 
     /// The next standing hamlet after `at` (in hamlet order), none on a
@@ -825,7 +877,8 @@ impl crate::World {
         });
         let close = near(meet, at, HANDOVER_TILES);
         let q = self.company_price(k, to, OUTBID_PERCENT);
-        if close && !foe_near && self.can_take(to, k, q.now).is_ok() {
+        let fighting = self.company_fighting(k);
+        if close && !foe_near && !fighting && self.can_take(to, k, q.now).is_ok() {
             self.serve(k, to, q.now);
             return;
         }
