@@ -118,7 +118,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Strike { .. } => "Strike",
         Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 63] = [
+    const KINDS: [&str; 64] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -199,7 +199,7 @@ fn the_goldens_cover_every_kind_of_command() {
 /// rewritten by `cargo run --release -p gc_replay -- pin` (or by
 /// `scripts/rules-bump.py`, which also takes the next free version).
 const PINNED: (u32, &[(&str, u64)]) = (
-    117,
+    118,
     &[
         ("conquest-companies-1v1", 0x551d7a9309019bcf),
         ("conquest-evolve-tithe-1v1", 0x57c7dac8a4f91a95),
