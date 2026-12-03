@@ -32,6 +32,7 @@ mod bridge_flood_armies;
 mod brigade;
 pub(crate) mod camps;
 mod charges;
+mod chronicle;
 mod column_of_march;
 mod company_turns;
 mod crossing;
@@ -125,6 +126,7 @@ const SCENARIOS: &[Scenario] = &[
     frontier::SCENARIO,
     company_turns::SCENARIO,
     titan::SCENARIO,
+    chronicle::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

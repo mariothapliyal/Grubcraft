@@ -3,6 +3,7 @@
 //! computer players' ladders and the benchmarks all set out, play and judge
 //! battles the same way. The map itself comes from `gc_map`.
 //!
+//! - [`chronicle`]: what a match was like, for the post-game screen.
 //! - [`battle`]: raising and placing each side's army from the lobby,
 //!   deployment zones, and judging who holds the field.
 //! - [`terrain_view`]: the float views of a map that deployment and the
@@ -15,6 +16,7 @@
 pub mod battle;
 #[cfg(test)]
 mod battle_tables;
+pub mod chronicle;
 pub mod cover;
 #[cfg(test)]
 mod frontage_tests;
