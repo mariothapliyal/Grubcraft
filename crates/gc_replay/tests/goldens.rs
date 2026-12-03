@@ -87,6 +87,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Ransom { .. } => "Ransom",
         Command::Recruit { .. } => "Recruit",
         Command::SpawnHero { .. } => "SpawnHero",
+        Command::SpawnCopy { .. } => "SpawnCopy",
         Command::Execute { .. } => "Execute",
         Command::Barter { .. } => "Barter",
         Command::Gift { .. } => "Gift",
@@ -117,7 +118,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Strike { .. } => "Strike",
         Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 63] = [
+    const KINDS: [&str; 64] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -178,6 +179,7 @@ fn the_goldens_cover_every_kind_of_command() {
         "HireCompany",
         "DismissCompany",
         "Outbid",
+        "SpawnCopy",
         "Steer",
         "Strike",
         "Guard",
@@ -197,7 +199,7 @@ fn the_goldens_cover_every_kind_of_command() {
 /// rewritten by `cargo run --release -p gc_replay -- pin` (or by
 /// `scripts/rules-bump.py`, which also takes the next free version).
 const PINNED: (u32, &[(&str, u64)]) = (
-    117,
+    118,
     &[
         ("conquest-companies-1v1", 0x551d7a9309019bcf),
         ("conquest-evolve-tithe-1v1", 0x57c7dac8a4f91a95),
@@ -226,6 +228,7 @@ const PINNED: (u32, &[(&str, u64)]) = (
         ("field-orders-1v1", 0x4615a52042ea2dfa),
         ("field-river-storm-1v1", 0x34ffa7ebd6d51ff1),
         ("field-woods-1v1", 0xfee57b05d640f102),
+        ("restaged-1v1", 0xd223efd9fee61fe6),
         ("sandbox-tuning", 0x33ed9d688579cf56),
     ],
 );

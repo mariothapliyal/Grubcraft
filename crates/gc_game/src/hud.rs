@@ -796,6 +796,7 @@ impl Running {
     /// menu or nothing).
     pub fn hud_drawn(&self) -> bool {
         self.guide.is_none()
+            && self.post_game.is_none()
             && !self.menu_open
             && self.match_started
             && self.showroom.is_none()

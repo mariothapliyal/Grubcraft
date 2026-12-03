@@ -12,6 +12,8 @@ Up to six players on the same Wi-Fi network, any mix of Macs and Windows PCs, on
 
 *Built (stage 3b, mercenary companies):* protocol 58. The three company orders, `HireCompany`, `DismissCompany` and `Outbid`, travel as net tags 68 to 70. A machine on protocol 57 would refuse them.
 
+*Built (stage 5, Restage):* protocol 60. `SpawnCopy`, the setup command that sets a copied regiment down in a restaged battle, travels as net tag 71. A machine on an older protocol would refuse it.
+
 ## Model: host-sequenced deterministic lockstep
 
 Every machine runs the **same deterministic simulation** ([10 · Architecture](10-architecture.md#the-deterministic-simulation)). The only thing sent over the network is **player commands**. Because the simulation is identical everywhere, the same commands in the same order produce the same game on every machine, bit for bit, across Mac ARM and Windows x86 alike.

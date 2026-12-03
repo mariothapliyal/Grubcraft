@@ -52,6 +52,25 @@ pub struct Standing {
     pub torches: bool,
 }
 
+/// Regiment slot `i`, just spawned at full strength, keeps only `models`
+/// soldiers (at least one, at most full strength; the rest are gone), stands
+/// `files` to a rank and has the experience of veteran `rank`.
+pub(crate) fn wear(
+    r: &mut Regiments,
+    i: usize,
+    stats: &crate::UnitStats,
+    models: u16,
+    files: u16,
+    rank: u8,
+) {
+    let models = models.clamp(1, stats.models);
+    r.models[i] = models;
+    r.set_frontage(i, files);
+    let m = MAX_MODELS as usize;
+    r.hp[i * m..][models as usize..m].fill(0);
+    r.xp[i] = crate::veterancy::xp_for(rank.min(3));
+}
+
 impl Standing {
     /// How the regiment `view` shows stands, `hidden` or not.
     pub fn of(view: &RegimentView, hidden: bool) -> Standing {
@@ -174,20 +193,15 @@ impl World {
             .spawn(s.owner, s.unit, s.position, s.facing, &stats)?;
         let r = &mut self.regiments;
         let i = h.index as usize;
-        let models = s.models.min(stats.models);
-        r.models[i] = models;
-        r.set_frontage(i, s.files);
+        wear(r, i, &stats, s.models, s.files, s.rank);
         if stats.can_form(s.formation) {
             r.formation[i] = s.formation;
         }
-        let m = MAX_MODELS as usize;
-        r.hp[i * m..][models as usize..m].fill(0);
         if stats.morale > 0 {
             let points = i16::from(s.morale_points).min(i16::from(stats.morale));
             r.morale[i] = points * morale::SCALE;
         }
         r.morale_state[i] = s.morale;
-        r.xp[i] = crate::veterancy::xp_for(s.rank);
         r.light(h, s.torches);
         if s.morale.broken() {
             r.last_rout[i] = self.tick + 1;

@@ -64,6 +64,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 70: a restaged battle (the spawn copy command, tag 73, and the
+///   header's restaged flag, read as not restaged; docs/47 stage 5);
 /// - 69: the Conquest setup's Titan Events (Bloodseep sites and blooming
 ///   veins), neutral Shrines and Gut Fog (read as none);
 /// - 68: the Conquest setup's mercenary companies (read as none), and the
@@ -143,7 +145,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 69;
+pub const FORMAT: u16 = 70;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -216,6 +218,11 @@ pub struct Header {
     /// would be made differently now, so it is drawn from the stored
     /// ground instead.
     pub map_maker: Option<u16>,
+    /// A battle restaged from a Conquest match ("Restage this battle",
+    /// docs/47-the-reach-lives.md, stage 5): played without Conquest's
+    /// economy but on its map, so `map` names one of the lobby's Conquest
+    /// maps. False for files from before format 70.
+    pub restaged: bool,
 }
 
 /// What the replay list needs of a file, which format 10 keeps in a block
@@ -1064,6 +1071,7 @@ impl Replay {
             w.bytes(name.as_bytes());
         }
         w.var(h.map_maker.map_or(0, |v| u64::from(v) + 1));
+        w.u8(u8::from(h.restaged));
         w.u64(self.seed);
         w.var(u64::from(self.regiments));
         w.var(u64::from(self.map_tiles));
@@ -1569,6 +1577,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
     } else {
         None
     };
+    let restaged = format >= 70 && r.u8()? != 0;
     Some(Header {
         build,
         data_hash,
@@ -1580,6 +1589,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
         map,
         unit_names,
         map_maker,
+        restaged,
     })
 }
 
@@ -1789,6 +1799,7 @@ mod tests {
             map: None,
             unit_names: vec!["Spears".into(), "Bows".into()],
             map_maker: None,
+            restaged: false,
         };
         let mut drill = Drill::new(7);
         drill.regiments_per_player = 6;
@@ -2362,8 +2373,9 @@ mod tests {
         replay.header = Header::default();
         let empty = replay.legacy_body();
         // The empty header: no build, data hash 0, no players, nobody, no
-        // desync, no sim version, no result, no map choice, no unit names, no map maker.
-        let header_len = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1;
+        // desync, no sim version, no result, no map choice, no unit names, no
+        // map maker, not restaged.
+        let header_len = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1;
         body.extend_from_slice(&empty[body.len() + header_len..]);
         // Nor, from format 8 down, the system trail's count.
         assert_eq!(body.pop(), Some(0));
@@ -2385,8 +2397,10 @@ mod tests {
         let mut w = Writer::default();
         w.bytes(replay.note.as_bytes());
         let at = w.buf.len() + 1 + 8 + 1 + 1 + 1;
-        // Every format older than 58 has no map maker, older than 15 no unit names, and older than 11
-        // no map choice (after the sim version and result).
+        // Every format older than 70 has no restaged flag, older than 58 no
+        // map maker, older than 15 no unit names, and older than 11 no map
+        // choice (after the sim version and result).
+        assert_eq!(body.remove(at + 5), 0);
         assert_eq!(body.remove(at + 4), 0);
         assert_eq!(body.remove(at + 3), 0);
         assert_eq!(body.remove(at + 2), 0);
@@ -2489,8 +2503,9 @@ mod tests {
             .position(|w| w == tail.buf)
             .unwrap()
             - 1;
-        assert_eq!(info.remove(at), 0, "map maker");
-        assert_eq!(info.remove(at - 1), 0, "unit names");
+        assert_eq!(info.remove(at), 0, "restaged");
+        assert_eq!(info.remove(at - 1), 0, "map maker");
+        assert_eq!(info.remove(at - 2), 0, "unit names");
         info
     }
 
@@ -2662,6 +2677,16 @@ mod tests {
     }
 
     #[test]
+    fn the_restaged_flag_round_trips() {
+        let mut replay = record();
+        replay.header.restaged = true;
+        assert_eq!(Replay::decode(&replay.encode()).unwrap(), replay);
+        let path = temp("restaged", &replay.encode());
+        assert!(Replay::read_header(&path).unwrap().header.restaged);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn the_map_maker_round_trips() {
         let mut replay = record();
         replay.header.map_maker = Some(7);
@@ -2681,8 +2706,8 @@ mod tests {
         let new = replay.encode();
         let len = u32::from_le_bytes(new[6..10].try_into().unwrap()) as usize;
         let mut info = new[10..10 + len].to_vec();
-        // Format 58 adds one byte (0 for none) after the unit names, just
-        // before the seed.
+        // Format 58 adds one byte (0 for none) after the unit names, and
+        // format 70 one more (not restaged) just before the seed.
         let mut tail = Writer::default();
         tail.u64(replay.seed);
         tail.var(u64::from(replay.regiments));
@@ -2693,6 +2718,7 @@ mod tests {
             .unwrap()
             - 1;
         assert_eq!(info.remove(at), 0);
+        assert_eq!(info.remove(at - 1), 0);
         let mut old = MAGIC.to_vec();
         old.extend_from_slice(&57u16.to_le_bytes());
         old.extend_from_slice(&(info.len() as u32).to_le_bytes());

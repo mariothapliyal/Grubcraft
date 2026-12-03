@@ -599,7 +599,9 @@ impl Battle {
         } else {
             format!(". Prisoners taken: {}", taken.join(", "))
         };
-        self.outcome = Some(format!("{said} after {time}{prisoners}. Esc: menu"));
+        self.outcome = Some(format!(
+            "{said} after {time}{prisoners}. J: report, Esc: menu"
+        ));
         true
     }
 }

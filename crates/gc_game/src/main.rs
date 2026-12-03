@@ -220,6 +220,7 @@ mod person_cast;
 mod person_feel;
 mod person_hud;
 mod person_ranged;
+mod post_game;
 mod steer_input;
 mod steer_predict;
 #[cfg(test)]
@@ -257,6 +258,8 @@ mod profile;
 mod puppets;
 mod replays;
 mod resolution;
+#[cfg(test)]
+mod restage_golden;
 mod ring_tool;
 #[cfg(test)]
 mod river_ai;
@@ -1446,6 +1449,18 @@ struct Running {
     guide: Option<gc_ui::guide::Guide>,
     /// Wheel movement over the Guide not yet worth a whole row.
     guide_scroll: f32,
+    /// What this match was like, watched tick by tick (stage 5 of
+    /// docs/47-the-reach-lives.md); the post-game screen reads it.
+    chronicle: gc_match::chronicle::Chronicle,
+    /// The post-game screen, over the battle, while it is open.
+    post_game: Option<gc_ui::post_game::PostGameScreen>,
+    /// Where each battle row's Watch goes, as of when the screen opened.
+    post_game_targets: Vec<gc_match::chronicle::Battle>,
+    /// When the screen is to open by itself (a decided match, a replay's
+    /// end).
+    post_game_due: Option<Instant>,
+    /// The screen has opened by itself for this match.
+    post_game_auto: bool,
     /// Wheel fractions not yet a whole quarter turn of a building.
     turn_scroll: f32,
     /// Each building's tips, for the HUD's tips card.
@@ -1958,11 +1973,33 @@ enum MatchKind {
     Battle(MatchStart),
     /// Watching a saved replay.
     Replay(Box<gc_replay::Replay>),
+    /// A battle of a Conquest match fought again on its own ("Restage this
+    /// battle", docs/47-the-reach-lives.md, stage 5).
+    Restage(Box<Restaging>),
+}
+
+/// A battle to restage: the Conquest match's recording, the orders that
+/// set its armies out as they stood, the side this machine takes and where
+/// the battle was fought (in tiles).
+struct Restaging {
+    replay: gc_replay::Replay,
+    orders: Vec<gc_sim::PlayerCommand>,
+    me: PlayerId,
+    centre: Vec2,
 }
 
 impl MatchKind {
     fn is_sandbox(&self) -> bool {
         matches!(self, MatchKind::Sandbox { .. })
+    }
+
+    /// The recording a replay plays, or a restaged battle came from.
+    fn recording(&self) -> Option<&gc_replay::Replay> {
+        match self {
+            MatchKind::Replay(r) => Some(r),
+            MatchKind::Restage(r) => Some(&r.replay),
+            MatchKind::Sandbox { .. } | MatchKind::Battle(_) => None,
+        }
     }
 }
 
@@ -2554,6 +2591,11 @@ impl App {
             viewer: None,
             viewer_scroll: 0.0,
             guide: None,
+            chronicle: gc_match::chronicle::Chronicle::default(),
+            post_game: None,
+            post_game_targets: Vec::new(),
+            post_game_due: None,
+            post_game_auto: false,
             guide_scroll: 0.0,
             turn_scroll: 0.0,
             tip_book: guide_data::tip_book(),
@@ -2738,6 +2780,10 @@ impl ApplicationHandler for App {
             return;
         }
         if r.guide.is_some() && r.guide_event(&event) {
+            r.person_release_eaten(&event);
+            return;
+        }
+        if r.post_game.is_some() && r.post_game_event(&event) {
             r.person_release_eaten(&event);
             return;
         }
@@ -3103,6 +3149,8 @@ impl ApplicationHandler for App {
                                 r.open_guide();
                             }
                         }
+                        // The match report (the post-game screen).
+                        KeyCode::KeyJ if grid_key => r.post_game_key(),
                         KeyCode::KeyG if down && !event.repeat => {
                             r.show_blocked = !r.show_blocked;
                         }
@@ -5489,6 +5537,7 @@ impl Running {
                 self.sim_clock = Duration::ZERO;
                 self.paused = true;
                 self.sandbox.dirty = true;
+                self.post_game_soon();
                 break;
             }
             ticks_this_frame += 1;
@@ -5536,6 +5585,7 @@ impl Running {
             }
         }
         self.look_at_own_zone();
+        self.update_post_game();
         let alpha = match &self.online {
             // Turns arrive on the host's clock: move smoothly towards the
             // latest one.
@@ -6311,6 +6361,9 @@ impl Running {
         if self.guide.is_some() {
             self.hud.forget_hover();
             self.run_guide();
+        } else if self.post_game.is_some() && !self.menu_open {
+            self.hud.forget_hover();
+            self.run_post_game();
         } else if self.menu_open {
             self.hud.forget_hover();
             // A network battle goes on behind the menu.
@@ -7084,6 +7137,10 @@ impl Running {
             Some(rec) => rec.recorder.tick(&mut self.world, &self.pending),
             None => self.world.tick(&self.pending),
         });
+        // Every tick once, in a match, a replay and online alike.
+        if self.battle.is_some() {
+            self.chronicle.observe(&self.world);
+        }
         // A rejoining player replays the match: the sounds still note what
         // happened but stay quiet, and old ambushes raise no alert.
         let catching_up = self.online.is_some() && self.menu.net().catching_up();
@@ -7431,6 +7488,8 @@ impl Running {
             return;
         }
         self.menu_open = true;
+        // The menu takes the screen; the report can be opened again after.
+        self.post_game = None;
         if !self.in_person() {
             self.leave_ride();
         }
@@ -7630,8 +7689,14 @@ impl Running {
             self.guide = Some(guide);
         }
         self.guide_scroll = 0.0;
+        self.take_over_input();
+    }
+
+    /// A full-screen panel (the Guide, the post-game screen) is opening:
+    /// forget any click or drag half-made on the field or the bar.
+    fn take_over_input(&mut self) {
         self.reset_ui_input();
-        // The Guide takes the mouse's releases, so a press half-made on the
+        // The panel takes the mouse's releases, so a press half-made on the
         // bar or the field would be left held down when it closes.
         self.input.left_down = None;
         self.input.right_down = None;
@@ -7847,14 +7912,14 @@ impl Running {
         let conquest = match &kind {
             MatchKind::Battle(setup) => setup.settings.mode == GameMode::Conquest,
             MatchKind::Replay(r) => r.conquest.is_some(),
-            MatchKind::Sandbox { .. } => false,
+            MatchKind::Sandbox { .. } | MatchKind::Restage(_) => false,
         };
         // The sandbox may run on the roster table, though it is no Conquest;
         // a Field Battle always does, and so does a replay of one recorded
         // since.
         let roster = match &kind {
             MatchKind::Sandbox { roster } => *roster,
-            MatchKind::Battle(_) => true,
+            MatchKind::Battle(_) | MatchKind::Restage(_) => true,
             MatchKind::Replay(r) => r.header.unit_names == self.unit_names(true),
         };
         self.use_play(if conquest {
@@ -7892,9 +7957,13 @@ impl Running {
                 battle_map(&setup.settings, setup.players.len()),
                 setup.settings.map_seed,
             )),
-            MatchKind::Replay(r) => {
+            MatchKind::Replay(_) | MatchKind::Restage(_) => {
+                let r = kind
+                    .recording()
+                    .expect("a replay or a restaged battle has one");
                 let choice = r.header.map.map_or(0, usize::from);
-                let key = if conquest {
+                // A restaged battle plays on its Conquest match's map.
+                let key = if r.conquest.is_some() || r.header.restaged {
                     MapKey::Conquest {
                         choice,
                         tiles: gc_ui::lobby::conquest_map_tiles(choice, r.map_tiles),
@@ -7925,7 +7994,8 @@ impl Running {
             _ => None,
         };
         let mut nav = tagged_alloc::scope(Tag::Map, || self.heightmap.sim_nav_costs());
-        if let MatchKind::Replay(r) = &kind {
+        // A restaged battle too plays on its recording's ground.
+        if let Some(r) = kind.recording() {
             let (shown, stored) = (self.heightmap.ground(), r.setup().ground);
             // A replay whose map this build makes differently (another map
             // maker's, most often) is drawn from the ground it stored, so
@@ -7956,6 +8026,7 @@ impl Running {
                 setup.players.iter().map(|s| s.team).collect(),
                 battle::champions_allowed(setup),
             ),
+            MatchKind::Restage(r) => (r.replay.teams.clone(), false),
             MatchKind::Sandbox { .. } | MatchKind::Replay(_) => (Vec::new(), false),
         };
         // The sky: the lobby's, or the replay's own; the sandbox's stands
@@ -7963,6 +8034,7 @@ impl Running {
         let sky = match &kind {
             MatchKind::Battle(start) => battle::sky_of(&start.settings, self.seed),
             MatchKind::Replay(r) => r.sky.clone(),
+            MatchKind::Restage(r) => r.replay.sky.clone(),
             MatchKind::Sandbox { .. } => gc_replay::SkyRecord::default(),
         };
         let setup = MatchSetup {
@@ -7992,8 +8064,13 @@ impl Running {
             )),
             _ => None,
         };
+        // A restaged battle is set up from its recording (ground, unit and
+        // hero tables), as the headless restage is.
         self.world = tagged_alloc::scope(Tag::Sim, || match &kind {
             MatchKind::Replay(r) => r.new_world(),
+            MatchKind::Restage(r) => {
+                gc_match::restage::new_world(&r.replay).unwrap_or_else(|| World::new(&setup))
+            }
             _ => World::new(&setup),
         });
         // A new match on the same map has all its trees again.
@@ -8003,9 +8080,10 @@ impl Running {
         if let Some(plan) = &plan {
             let done = self.world.conquest(&plan.setup());
             debug_assert!(done, "conquest() on a world that has already begun");
-        } else if roster && !matches!(kind, MatchKind::Replay(_)) {
+        } else if roster && !matches!(kind, MatchKind::Replay(_) | MatchKind::Restage(_)) {
             // A Field Battle on the roster table has its heroes, and so
-            // does the sandbox on it (a replay brings its own).
+            // does the sandbox on it (a replay or a restaged battle brings
+            // its own).
             let done = self.world.field_roster(&conquest::units_of(&self.data));
             debug_assert!(done, "field_roster() on a world that has already begun");
         }
@@ -8013,6 +8091,21 @@ impl Running {
         // `Battle` below makes a recorder).
         if kind.is_sandbox() {
             self.buildings.conquer(&mut self.world);
+        }
+        // A restaged battle is recorded as any battle is.
+        if let MatchKind::Restage(r) = &kind {
+            let dir = replays::folder();
+            replays::prune(&dir, replays::KEEP - 1);
+            let recorder = gc_replay::Recorder::new(
+                &r.replay.setup(),
+                &self.world,
+                "A battle restaged from a Conquest match, played on this machine",
+            );
+            self.recording = Some(Recording {
+                recorder,
+                path: replays::new_path(&dir, replays::now(), "Restaged"),
+                saved_at: None,
+            });
         }
         // Every battle is recorded from its first tick.
         if let MatchKind::Battle(start) = &kind {
@@ -8077,7 +8170,9 @@ impl Running {
         // The lobby's time of day lights the match, unless `--look` says.
         let time_of_day = match &kind {
             MatchKind::Battle(start) => start.settings.time_of_day,
-            MatchKind::Sandbox { .. } | MatchKind::Replay(_) => Default::default(),
+            MatchKind::Sandbox { .. } | MatchKind::Replay(_) | MatchKind::Restage(_) => {
+                Default::default()
+            }
         };
         self.atmosphere.start(preset_of(time_of_day));
         self.scars.reset();
@@ -8128,8 +8223,10 @@ impl Running {
             MatchKind::Battle(setup) if conquest => self.set_out_conquest(&setup),
             MatchKind::Battle(setup) => self.set_out_battle(&setup),
             MatchKind::Replay(r) => self.watch(*r, stats_before),
+            MatchKind::Restage(r) => self.set_out_restage(*r),
             MatchKind::Sandbox { .. } => self.start_zoom(camera::DEFAULT_DISTANCE),
         }
+        self.new_chronicle();
         if let Some(note) = map_note {
             self.say(note.into());
         }
@@ -8421,6 +8518,53 @@ impl Running {
         self.start_zoom(80.0);
     }
 
+    /// Seat the sides of a restaged battle as they were named in its
+    /// Conquest match, this machine taking `me` and computer players the
+    /// rest, and set its armies out as they stood (the first turn's
+    /// `SpawnCopy` orders).
+    fn set_out_restage(&mut self, r: Restaging) {
+        let parties = replays::parties(&r.replay.header);
+        self.parties = if parties.is_empty() {
+            sandbox_parties()
+        } else {
+            parties
+        };
+        self.sandbox.side = r.me;
+        self.battle = Some(Battle::new(Some(r.me)));
+        let unit_names = self.units.names.clone();
+        if let Some(rec) = &mut self.recording {
+            let header = rec.recorder.header_mut();
+            header.build = online::version();
+            header.data_hash = self.data_hash;
+            header.players = replays::players(&self.parties);
+            header.recorded_by = Some(r.me);
+            header.map = r.replay.header.map;
+            header.map_maker = Some(gc_map::MAP_MAKER);
+            header.unit_names = unit_names;
+            header.restaged = true;
+        }
+        let roll = self.seed ^ self.matches.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        for side in gc_match::restage::sides(&r.orders) {
+            if side == r.me {
+                continue;
+            }
+            let faction = (self.parties.get(usize::from(side)))
+                .and_then(|p| p.faction)
+                .unwrap_or(gc_data::Faction::EmberClans);
+            let mind = battle::field_mind(side, faction, gc_ai::Difficulty::General, roll);
+            logln!(
+                "grubcraft: {} plays {} in the restaged battle",
+                mind.summary(),
+                party_name(&self.parties, side)
+            );
+            self.minds.add(mind);
+        }
+        self.human_orders.extend_from_slice(&r.orders);
+        self.camera.focus = r.centre;
+        self.camera.focus_height = self.heightmap.height_at(r.centre.x, r.centre.y);
+        self.start_zoom(90.0);
+    }
+
     /// Set up watching `replay`: everyone's regiments in view, the sides
     /// named as they were, the camera over the armies.
     fn watch(&mut self, replay: gc_replay::Replay, stats_before: Vec<UnitStats>) {
@@ -8439,7 +8583,10 @@ impl Running {
             .iter()
             .flat_map(|(_, c)| c)
             .filter_map(|c| match c.command {
-                gc_sim::Command::SpawnRegiment { position, .. } if c.player == side => {
+                gc_sim::Command::SpawnRegiment { position, .. }
+                | gc_sim::Command::SpawnCopy { position, .. }
+                    if c.player == side =>
+                {
                     Some(from_fx_vec(position))
                 }
                 _ => None,
@@ -8600,6 +8747,10 @@ impl Running {
         }
         if decided {
             self.save_recording();
+            // A replay opens the screen at its end instead.
+            if self.watching.is_none() {
+                self.post_game_soon();
+            }
         }
     }
 
@@ -11923,7 +12074,7 @@ impl Running {
             let tick = self.world.tick_count();
             lines.push(if w.over(tick) {
                 format!(
-                    "REPLAY  {}   over at {}   Esc: menu",
+                    "REPLAY  {}   over at {}   J: report   Esc: menu",
                     w.title,
                     gc_ai::lens::clock(tick)
                 )

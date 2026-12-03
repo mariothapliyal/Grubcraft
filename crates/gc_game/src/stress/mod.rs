@@ -23,6 +23,7 @@
 
 mod abilities;
 mod advance_in_line;
+mod after_battle;
 mod ai_ring;
 pub(crate) mod arena;
 mod big_army;
@@ -125,6 +126,7 @@ const SCENARIOS: &[Scenario] = &[
     frontier::SCENARIO,
     company_turns::SCENARIO,
     titan::SCENARIO,
+    after_battle::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.
@@ -139,8 +141,13 @@ pub(crate) struct Report {
 impl Report {
     /// Tick `world` with `commands`, timing it.
     pub fn tick(&mut self, world: &mut World, commands: &[PlayerCommand]) -> TickStats {
+        self.tick_with(|| world.tick(commands))
+    }
+
+    /// Tick a world through `tick` (a recorder's, say), timing it.
+    pub fn tick_with(&mut self, tick: impl FnOnce() -> TickStats) -> TickStats {
         let began = Instant::now();
-        let stats = world.tick(commands);
+        let stats = tick();
         self.times.push(began.elapsed().as_secs_f64() * 1000.0);
         stats
     }

@@ -3,10 +3,12 @@
 //! computer players' ladders and the benchmarks all set out, play and judge
 //! battles the same way. The map itself comes from `gc_map`.
 //!
+//! - [`chronicle`]: what a match was like, for the post-game screen.
 //! - [`battle`]: raising and placing each side's army from the lobby,
 //!   deployment zones, and judging who holds the field.
 //! - [`terrain_view`]: the float views of a map that deployment and the
 //!   computer players use.
+//! - [`restage`]: a battle of a Conquest match set out again on its own.
 //! - [`play`]: a whole battle driven headless, tick by tick.
 //! - [`cover`]: the computer playing for people who dropped out of a
 //!   network match, until they are back.
@@ -15,12 +17,14 @@
 pub mod battle;
 #[cfg(test)]
 mod battle_tables;
+pub mod chronicle;
 pub mod cover;
 #[cfg(test)]
 mod frontage_tests;
 #[cfg(test)]
 mod online_tests;
 pub mod play;
+pub mod restage;
 pub mod terrain_view;
 
 use gc_ai::Faction;
