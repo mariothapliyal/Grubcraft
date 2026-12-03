@@ -488,15 +488,51 @@ mod capability_tests {
     }
 
     #[test]
+    fn ultras_shadows_are_shed_one_step_each_and_come_back_in_reverse() {
+        use gc_render::{Quality, SHED_NEAR_AT, SHED_PCSS_AT, SHED_SHAFTS_AT, Tier};
+        // The renderer reads a look as on while its step is above the shed
+        // count: step n is off from a shed of n.
+        let on = |shed: u8, at: u8| shed < at;
+        for level in 0..=gc_render::SHED_STEPS + 1 {
+            let (tier, shed) = drawn(GraphicsPreset::Ultra, level);
+            let q = Quality {
+                tier,
+                clarity: false,
+                shed,
+            };
+            // Held at High's looks, every step is shed (and the tier is not
+            // Ultra, so the shadows are not drawn at all).
+            assert_eq!(q.tier == Tier::Ultra, level <= gc_render::SHED_STEPS);
+            assert_eq!(on(q.shed, SHED_SHAFTS_AT), level < SHED_SHAFTS_AT);
+            assert_eq!(on(q.shed, SHED_NEAR_AT), level < SHED_NEAR_AT);
+            assert_eq!(on(q.shed, SHED_PCSS_AT), level < SHED_PCSS_AT);
+        }
+        // The governor's first three steps take these, one a step.
+        assert_eq!(drawn(GraphicsPreset::Ultra, 1), (Tier::Ultra, 1));
+        assert!(held_line(GraphicsPreset::Ultra, Held::Extras(1), false).contains("sun shafts"));
+    }
+
+    #[test]
     fn the_line_for_the_player_names_what_is_off() {
         let line = held_line(GraphicsPreset::Ultra, Held::Extras(2), false);
         assert!(
-            line.contains("bark reach") && line.contains("ground relief"),
+            line.contains("sun shafts") && line.contains("near shadow"),
             "{line}"
         );
-        assert!(!line.contains("rain rings"), "{line}");
-        // The new looks are on the ladder, in the order the plan states.
-        assert_eq!(gc_render::SHED_ORDER[2], "smoke flow");
+        assert!(!line.contains("soft shadows"), "{line}");
+        // Stage 6's shadows are the heaviest looks: they go first, in the
+        // plan's order (shafts, the near map, the hardening edges).
+        assert_eq!(
+            gc_render::SHED_ORDER[..3],
+            ["sun shafts", "near shadow", "soft shadows"]
+        );
+        assert_eq!(gc_render::SHED_ORDER[3], "bark reach");
+        assert_eq!(gc_render::SHED_ORDER[4], "ground relief");
+        assert!(
+            held_line(GraphicsPreset::Ultra, Held::Extras(3), false).contains("and 1 more"),
+            "the third step is counted, not named"
+        );
+        assert_eq!(gc_render::SHED_ORDER[5], "smoke flow");
         assert_eq!(
             gc_render::SHED_ORDER[usize::from(gc_render::SHED_LIGHTS_AT) - 1],
             "extra lights"
@@ -639,17 +675,17 @@ mod governor_tests {
     #[test]
     fn it_stops_at_the_first_step_that_brings_the_frame_in() {
         // Each look is 1.5 ms over a base of 8, so the frame comes in at 14 ms
-        // against a target of 15 once six of the looks are off (the ladder
-        // is ten long: nine looks and the drop to the High tier).
+        // against a target of 15 once nine of the looks are off (the ladder
+        // is thirteen long: twelve looks and the drop to the High tier).
         let mut g = Governor::default();
         let top = ladder_len(GraphicsPreset::Ultra);
-        assert_eq!(top, 10);
+        assert_eq!(top, 13);
         for _ in 0..600 {
             let ms = gpu(8.0, 1.5, g.level(), top);
             g.update(ms, BUDGET, GraphicsPreset::Ultra);
         }
-        assert_eq!(g.level(), 6);
-        assert_eq!(g.held(GraphicsPreset::Ultra), Some(Held::Extras(6)));
+        assert_eq!(g.level(), 9);
+        assert_eq!(g.held(GraphicsPreset::Ultra), Some(Held::Extras(9)));
     }
 
     #[test]

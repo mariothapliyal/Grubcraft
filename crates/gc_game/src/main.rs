@@ -135,7 +135,9 @@
 //! turns Ultra's relief from the textures' heights (parallax near the eye,
 //! cavity occlusion, rock relief) off to compare it in a screenshot (on by
 //! default, no effect below Ultra); `--ultra-detail on|off` the same for
-//! Ultra's 512 px detail over buildings and units; `--haze on|off` the same
+//! Ultra's 512 px detail over buildings and units; `--ultra-shadows on|off` the
+//! same for Ultra's near shadow map, contact-hardening edges and the sun's light
+//! in the air (High's shadows when off); `--haze on|off` the same
 //! for High and Ultra's heat haze and shock rings; `--filmic on|off` the same for High and Ultra's
 //! hue-keeping film curve and grade table (the plain curve when off; the tuning
 //! panel, F10, has the same switch); `GC_MIST_HOUR=H` (a dev knob) lays the
@@ -952,6 +954,15 @@ fn parse_args() -> Options {
             }
             continue;
         }
+        if flag == "--ultra-shadows" {
+            // `on` or `off`; a value that is neither is a usage error.
+            match args.next().as_deref() {
+                Some("on") => opts.render.ultra_shadows = true,
+                Some("off") => opts.render.ultra_shadows = false,
+                _ => usage(),
+            }
+            continue;
+        }
         if flag == "--haze" {
             match args.next().as_deref() {
                 Some("on") => opts.render.haze = true,
@@ -1166,7 +1177,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--ultra-detail on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
+        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--ultra-detail on|off] [--ultra-shadows on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
          [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo]"
     );
     std::process::exit(2);
@@ -6478,6 +6489,7 @@ impl Running {
             // How far the view is from what it looks at, in tiles: the rain
             // the particles draw thins out with it, the veils take over.
             zoom: view_distance,
+            ride: self.ride.is_some(),
         });
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).

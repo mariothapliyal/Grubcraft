@@ -100,7 +100,7 @@ Sprint widens the field of view by 6 degrees over 0.2 s. Footfalls bob the eye b
 
 ### 4.6 Shadows and the near view
 
-First person gets its own shadow range of about 35 tiles (the ride's 100 with one 2048 map gives texels of about 0.1 tile, too blocky for your own arm and weapon), and the shadow fit is extended toward the sun so casters near and behind the eye (your body) are kept. A screenshot looking down at your own shadow is part of F1. Non-embodied friendly soldiers within 0.6 tile of the eye are not drawn.
+First person gets its own shadow range of about 35 tiles (the ride's 100 with one 2048 map gives texels of about 0.1 tile, too blocky for your own arm and weapon), and the shadow fit is extended toward the sun so casters near and behind the eye (your body) are kept. A screenshot looking down at your own shadow is part of F1. Non-embodied friendly soldiers within 0.6 tile of the eye are not drawn. Graphics stage 6 (see [31](31-surface-detail.md#graphics-stage-6-ultra-shadows-and-light-shafts-2026-12-02)) adds a near shadow map on Ultra, a square of 24 tiles centred 7 tiles ahead of the eye (0.3 of its side; the game tells the renderer it is a ride, because the ride's camera distance is the strategy camera's nearest, 14 tiles), which gives the nearby shadows (your own, the soldiers beside you) texels of about 0.012 tile instead of the far map's; first person keeps its screen-space sun shafts and has no marched ones, and the cost of the near map on a real GPU is unmeasured.
 
 ## 5. Latency and prediction
 

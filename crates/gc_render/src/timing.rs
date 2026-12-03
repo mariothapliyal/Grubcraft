@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Timestamps a frame may write: two a pass, and the world pass's splits.
-const MAX_QUERIES: u32 = 32;
+const MAX_QUERIES: u32 = 36;
 /// Frames in flight whose timestamps can wait to be read.
 const RING: usize = 4;
 
