@@ -75,6 +75,8 @@ pub(super) struct Riverwork {
     earned: Vec<(u32, u32)>,
     /// When debris last jammed against each of its bridge tiles.
     jammed: Vec<(StructureHandle, u32)>,
+    /// When it last braced each bridge tile: once a threat.
+    braced: Vec<(StructureHandle, u32)>,
 }
 
 /// Where to tip debris in, and at what.
@@ -344,7 +346,7 @@ impl Steward {
     /// enemy's debris is drifting down on, or debris has jammed against
     /// lately. The order and the worker sent.
     pub(super) fn brace_bridge(
-        &self,
+        &mut self,
         s: &Sense,
         look: &Look,
     ) -> Option<(Command, Option<gc_sim::RegimentHandle>)> {
@@ -354,6 +356,23 @@ impl Steward {
         let spare = s.world.bank(s.party)?.grub;
         let rivers = s.world.flood().rivers();
         if !rivers.any() {
+            return None;
+        }
+        // Each tile once a threat: braced in the last while, it waits.
+        self.riverwork
+            .braced
+            .retain(|&(_, t)| t + JAMMED_LATELY > s.now);
+        let braced = &self.riverwork.braced;
+        // Its bridge tiles it could raise now, before the drift is read.
+        let raisable: Vec<_> = (look.mine.iter())
+            .filter(|m| m.finished() && m.stats.role == Role::Bridge)
+            .filter(|m| !braced.iter().any(|b| b.0 == m.view.handle))
+            .filter_map(|m| {
+                let r = s.world.wall_level(s.party, m.view.handle).ok()?;
+                (r.afford && spare >= r.grub + BRACE_SPARE).then_some((m, r))
+            })
+            .collect();
+        if raisable.is_empty() {
             return None;
         }
         let hostile = |o: u8| o != s.party && s.view.hostile(s.party, o);
@@ -368,18 +387,12 @@ impl Steward {
             .map(|d| d.deck)
             .collect();
         threatened.extend(self.riverwork.jammed.iter().map(|e| e.0));
-        if threatened.is_empty() {
-            return None;
-        }
-        let (m, raise) = (look.mine.iter())
-            .filter(|m| m.finished() && m.stats.role == Role::Bridge)
-            .filter(|m| threatened.contains(&m.view.handle))
-            .find_map(|m| {
-                let r = s.world.wall_level(s.party, m.view.handle).ok()?;
-                (r.afford && spare >= r.grub + BRACE_SPARE).then_some((m, r))
-            })?;
+        let (m, raise) = raisable
+            .into_iter()
+            .find(|(m, _)| threatened.contains(&m.view.handle))?;
         let grown = (s.kit.building(raise.to)).is_some_and(|b| b.stats.flags & GROWN != 0);
         let worker = self.hands(s, look, grown, m.view.tile)?;
+        self.riverwork.braced.push((m.view.handle, s.now));
         Some((
             Command::RaiseWall {
                 structure: m.view.handle,

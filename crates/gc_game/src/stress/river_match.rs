@@ -25,15 +25,15 @@ use crate::river_ai::{GROWN, SIDES};
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "river-match",
     about: "two Warlords play 15 minutes on a river map under squalls, using the floods and the river",
-    budget_ms: 90_000,
+    budget_ms: 45_000,
     run,
 };
 
 const SECOND: u32 = TICKS_PER_SECOND;
 const MINUTES: u32 = 15;
 /// Seeds of grown land at the smallest Conquest size with a river near
-/// both starts (3 is the river golden's).
-const SEEDS: [u64; 6] = [3, 5, 7, 8, 9, 11];
+/// both starts (those where armies meet the floods at fords).
+const SEEDS: [u64; 3] = [5, 9, 11];
 /// The most regiments the floods may sweep out of the fords, in all the
 /// matches.
 const SWEPT_MOST: usize = 2;

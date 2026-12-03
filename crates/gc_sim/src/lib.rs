@@ -4554,6 +4554,21 @@ impl World {
         (self.flood.rivers).drifts_onto(&self.terrain, x, y, lift, most, hits)
     }
 
+    /// The tile a Burn order to regiment `h` would set alight now: the
+    /// nearest of the woods and grass its block touches and the unlit jams
+    /// against bridges in its reach (as [`Command::Burn`] picks). Read
+    /// only; none for a regiment that isn't there.
+    pub fn burn_target(&self, h: RegimentHandle) -> Option<(i32, i32)> {
+        let i = self.regiments.resolve(h)?;
+        (self.fires).tinder(
+            &self.terrain,
+            &self.regiments,
+            &self.units,
+            i,
+            self.flood.rivers.unlit_jams(),
+        )
+    }
+
     /// How far the water stands above the land's lowest, for the
     /// debris' drift: the terrain's rise over its low.
     fn water_lift(&self) -> i32 {

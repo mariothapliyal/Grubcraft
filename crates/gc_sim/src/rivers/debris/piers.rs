@@ -197,7 +197,8 @@ impl Rivers {
 
     /// Follow a piece from river tile `(x, y)` down the river, at the
     /// water's pace now, to the first tile `stop` picks within `most`
-    /// tiles: that tile, the tiles to it and the seconds.
+    /// tiles: that tile, the tiles to it and the seconds. None if it
+    /// grounds before it gets there.
     fn drift_till(
         &self,
         terrain: &crate::terrain::Terrain,
@@ -209,6 +210,11 @@ impl Rivers {
     ) -> Option<(u32, u16, u32)> {
         let (flow, n) = (terrain.flow_layer(), self.side);
         let mut i = index_in(n, x, y).filter(|&i| self.runs(terrain, i))? as u32;
+        // A piece that grounds on the way (a ford too shallow to float it
+        // now) gets no further, as in the debris' own drift.
+        if self.grounds(terrain, lift, i) {
+            return None;
+        }
         let mut millis = 0u32;
         for tiles in 1..=most {
             millis += self.millis_over(flow, lift, i);
@@ -218,6 +224,9 @@ impl Rivers {
             }
             if stop(i) {
                 return Some((i, tiles, millis.div_ceil(1000)));
+            }
+            if self.grounds(terrain, lift, i) {
+                return None;
             }
         }
         None

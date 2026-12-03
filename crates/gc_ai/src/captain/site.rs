@@ -413,8 +413,10 @@ impl Captain {
             .any(|f| f.pos.distance(exit) < UNWATCHED * 0.7);
         // A flood will reach the ford before the army is over: wait for
         // it to pass, and cross on the falling water.
+        // (Sent to attack, it presses on: the shut ford below says so.)
         if !wading
             && across == 0
+            && !self.pressing
             && let Some(c) = self.crest_on(ctx, ours, exit, self.shut_reach())
         {
             let note = crest_note(c, ctx.view.tick);

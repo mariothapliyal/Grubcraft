@@ -1,6 +1,6 @@
 //! A General raids a river (docs/39-water-engine.md, section 5, stage 5):
 //! on grown land with a river near its start, the computer player tips
-//! rafts into the river above a bridge of an enemy's it can see, for six
+//! rafts into the river above a bridge of an enemy's it can see, for five
 //! minutes, as the rafts' budget allows. Its workers must come through
 //! and its Grub must not go on rafts.
 
@@ -17,7 +17,7 @@ use crate::river_ai::{
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "river-raid",
-    about: "a General tips rafts into the river above an enemy bridge it sees, for six minutes",
+    about: "a General tips rafts into the river above an enemy bridge it sees, for five minutes",
     budget_ms: 30_000,
     run,
 };

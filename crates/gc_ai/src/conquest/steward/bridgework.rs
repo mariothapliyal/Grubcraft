@@ -167,8 +167,11 @@ impl Steward {
                 foes(at) || !worker_in_time(at)
             })?;
         let at = super::engineer::tile_mid(jam.at);
+        // One whose Burn would light the jam itself, not the grass or the
+        // bank woods it stands by.
         let r = (look.army.iter())
             .filter(|r| !r.engaged && !r.broken() && r.pos.distance(at) <= BURN_REACH)
+            .filter(|r| s.world.burn_target(r.handle) == Some(jam.at))
             .min_by(|a, b| a.pos.distance(at).total_cmp(&b.pos.distance(at)))?;
         if !clicks.give(s.now, Command::Burn { regiment: r.handle }) {
             return None;
