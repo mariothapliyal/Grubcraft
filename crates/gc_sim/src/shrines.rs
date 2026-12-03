@@ -170,7 +170,7 @@ impl crate::World {
             let heartened = (self.shrines.list.iter())
                 .any(|s| s.holder == Some(owner) && near(s.at, at, AURA_TILES));
             if heartened {
-                crate::morale::shift(&mut self.regiments, i, AURA_MORALE);
+                crate::morale::lift(&mut self.regiments, i, AURA_MORALE);
             }
         }
     }

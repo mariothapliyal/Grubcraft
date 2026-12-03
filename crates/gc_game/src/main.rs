@@ -245,6 +245,7 @@ mod hud;
 mod lens;
 mod map_preview;
 mod match_kit;
+mod mechanics_data;
 #[cfg(test)]
 mod mercenaries_golden;
 mod models;

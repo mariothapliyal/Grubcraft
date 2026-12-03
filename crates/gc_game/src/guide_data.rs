@@ -68,6 +68,19 @@ struct Roster {
     heroes: Vec<RHero>,
 }
 
+impl Roster {
+    /// What raising the main building to `tier` costs, as text.
+    fn tier_price(&self, tier: u8) -> String {
+        self.buildings
+            .iter()
+            .find(|b| b.role == Role::Main && b.tier == tier)
+            .map_or_else(
+                || "none".to_string(),
+                |b| format!("{}, {}", cost_text(b.cost), secs(b.build_time)),
+            )
+    }
+}
+
 #[derive(Deserialize)]
 struct RBuilding {
     name: String,
@@ -441,6 +454,16 @@ pub const EMBEDDED: Sources<'static> = Sources {
     classes: include_str!("../../../data/guide/classes.ron"),
 };
 
+/// A faction's name in one word, for narrow labels.
+fn short_label(f: Faction) -> &'static str {
+    match f {
+        Faction::EmberClans => "Clans",
+        Faction::Brood => "Brood",
+        Faction::Choir => "Choir",
+        Faction::CarrionConcord => "Concord",
+    }
+}
+
 /// The names on the faction buttons (the Choir is the Shard Choir in the
 /// fiction; `Faction::name` says "Choir").
 pub fn faction_label(f: Faction) -> &'static str {
@@ -463,6 +486,7 @@ pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
     let classes: ClassFile =
         ron::from_str(src.classes).map_err(|e| format!("data/guide/classes.ron: {e}"))?;
     let mut factions = Vec::new();
+    let mut tiers = crate::mechanics_data::TierPrices::new();
     for (i, f) in Faction::ALL.into_iter().enumerate() {
         let roster: Roster = ron::from_str(src.rosters[i])
             .map_err(|e| format!("data/rosters/{}: {e}", faction_label(f)))?;
@@ -474,9 +498,17 @@ pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
                 text.faction
             ));
         }
+        tiers.push((
+            short_label(f).to_string(),
+            roster.tier_price(2),
+            roster.tier_price(3),
+        ));
         factions.push(faction_guide(f, &roster, &text, &classes));
     }
-    Ok(GuideData { factions })
+    Ok(GuideData {
+        factions,
+        mechanics: crate::mechanics_data::entries(&tiers),
+    })
 }
 
 // ---- formatting -----------------------------------------------------------
@@ -1425,6 +1457,132 @@ mod tests {
             assert_eq!(h.abilities.len(), 2);
         }
         assert_eq!(seen, Kit::ALL.len());
+    }
+
+    /// Every troop's good-against and weak-against rows come from the class
+    /// table (`data/guide/classes.ron`): worked out again here, apart from
+    /// the Guide's own code, for every regiment of every faction.
+    #[test]
+    fn every_troops_strong_and_weak_rows_come_from_the_class_table() {
+        let table: ClassFile = ron::from_str(EMBEDDED.classes).expect("classes parse");
+        let mult = |a: &str, t: &str| {
+            table
+                .multipliers
+                .iter()
+                .find(|(x, y, _)| x == a && y == t)
+                .map_or(1.0, |m| m.2)
+        };
+        let names: Vec<&str> = table.classes.iter().map(|c| c.name.as_str()).collect();
+        let d = load();
+        let mut checked = 0;
+        for (f, r) in d.factions.iter().zip(rosters()) {
+            for u in &r.units {
+                let e = f
+                    .troops
+                    .iter()
+                    .find(|e| e.name == u.stats.name)
+                    .unwrap_or_else(|| panic!("{} has no card", u.stats.name));
+                let class = class_name(u.class);
+                let strong: std::collections::BTreeSet<String> = names
+                    .iter()
+                    .filter(|t| mult(class, t) > 1.0)
+                    .map(|t| format!("{t} (x{})", num(f64::from(mult(class, t)))))
+                    .collect();
+                let weak: std::collections::BTreeSet<String> = names
+                    .iter()
+                    .filter(|t| mult(class, t) < 1.0 || mult(t, class) > 1.0)
+                    .map(ToString::to_string)
+                    .collect();
+                let split = |label: &str, none: &str| -> std::collections::BTreeSet<String> {
+                    let v = fact_of(&e.links, label);
+                    if v == none {
+                        return Default::default();
+                    }
+                    v.split(", ").map(str::to_string).collect()
+                };
+                let who = format!("{} ({class})", e.name);
+                assert_eq!(
+                    split("Strong against", "no class in particular"),
+                    strong,
+                    "{who}: Strong against"
+                );
+                assert_eq!(
+                    split("Weak against", "no class in particular"),
+                    weak,
+                    "{who}: Weak against"
+                );
+                checked += 1;
+            }
+            // Heroes are in no class, and say so.
+            for h in &r.heroes {
+                let e = f.troops.iter().find(|e| e.name == h.stats.name).unwrap();
+                assert!(
+                    fact_of(&e.links, "Against classes").contains("x1.0"),
+                    "{}",
+                    e.name
+                );
+                checked += 1;
+            }
+        }
+        let troops: usize = d.factions.iter().map(|f| f.troops.len()).sum();
+        assert_eq!(checked, troops, "every troop card was checked");
+    }
+
+    /// Every Mechanics entry draws inside the real Guide at the smallest
+    /// window and at a big one, and scrolling to the end of its card
+    /// reaches its last line.
+    #[test]
+    fn every_mechanics_entry_fits_the_guide_and_scrolls_to_its_end() {
+        use gc_ui::draw::SOLID;
+        use gc_ui::guide::{Guide, GuideTab};
+        use gc_ui::{Ui, UiInput};
+
+        let data = load();
+        let n = data.mechanics.len();
+        assert!(n >= 21, "{n} Mechanics entries");
+        let mut g = Guide::new(data.clone());
+        g.select_tab(GuideTab::Mechanics);
+        let mut ui = Ui::new();
+        for screen in [(1280, 720), (800, 500)] {
+            for i in 0..n {
+                g.select(i);
+                let mut text = String::new();
+                for _ in 0..40 {
+                    ui.begin_frame(UiInput::default(), screen);
+                    g.frame(&mut ui);
+                    ui.end_frame();
+                    for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
+                        assert!(
+                            i32::from(q.pos[0]) + 8 <= screen.0
+                                && i32::from(q.pos[1]) + 16 <= screen.1,
+                            "{}: a glyph runs off the {screen:?} screen",
+                            data.mechanics[i].name
+                        );
+                    }
+                    let mut glyphs: Vec<_> =
+                        ui.draw.quads.iter().filter(|q| q.glyph != SOLID).collect();
+                    glyphs.sort_by_key(|q| (q.pos[1], q.pos[0]));
+                    text = glyphs
+                        .iter()
+                        .map(|q| char::from(b' ' + q.glyph as u8))
+                        .collect();
+                    let before = g.scroll();
+                    // The wheel over the middle of the card.
+                    g.wheel(screen, (screen.0 * 3 / 4, screen.1 / 2), 5);
+                    if g.scroll() == before {
+                        break;
+                    }
+                }
+                let e = &data.mechanics[i];
+                let last = e.links.last().unwrap().1.split(' ').next_back().unwrap();
+                assert!(
+                    text.contains(last),
+                    "{}: the end of its card ({last:?}) is out of reach at {screen:?}",
+                    e.name
+                );
+                g.wheel(screen, (screen.0 * 3 / 4, screen.1 / 2), -1000);
+            }
+        }
     }
 
     fn rosters() -> Vec<Roster> {

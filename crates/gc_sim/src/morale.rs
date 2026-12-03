@@ -424,6 +424,20 @@ pub(crate) fn shift(regs: &mut Regiments, i: usize, points: i16) {
     );
 }
 
+/// Regiment `i` regains `tenths` of a point of morale (a Shrine's aura, a
+/// Heartbeat): finer than [`shift`]'s whole points; the morale check caps
+/// it as it caps every gain.
+pub(crate) fn lift(regs: &mut Regiments, i: usize, tenths: i16) {
+    let (morale, state) = (&mut regs.morale[i], &mut regs.morale_state[i]);
+    if state.broken() || *morale <= 0 {
+        return;
+    }
+    *morale = morale.saturating_add(tenths);
+    if *morale >= WAVER_BELOW * SCALE {
+        *state = MoraleState::Steady;
+    }
+}
+
 /// Routing regiment `i` rallies at once (a hero's Rally), wavering with a
 /// little heart back, as one does that has run clear. A shattered one
 /// stays shattered.

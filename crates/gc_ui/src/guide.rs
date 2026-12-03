@@ -7,11 +7,16 @@
 //! prose in `data/guide/*.ron`), hands it to [`Guide::new`], and calls
 //! [`Guide::frame`] each frame while the Guide is open. Layout:
 //!
-//! - Top row: the Buildings and Troops tabs, then the four faction buttons.
+//! - Top row: the Quick Start, Buildings, Troops and Mechanics tabs, then the
+//!   four faction buttons.
 //! - Left: a scrollable list of that faction's entries.
 //! - Right: the entry's card, with an Overview tab (summary, numbers, links to
 //!   other entries) and an Upgrades tab (a button for each upgrade, evolution,
 //!   unit trained or ability, and the selected one's benefit and numbers).
+//! - The Mechanics tab is the rules every faction plays by (morale, the
+//!   market, Titan Events and so on): the same list and card, but one list
+//!   for everybody, so the faction buttons rest and the card has no
+//!   Upgrades tab.
 //!
 //! Keys: Up and Down walk the list, Left and Right change faction, Escape
 //! closes. The wheel scrolls the list or the card under the mouse
@@ -26,6 +31,8 @@ use crate::ui::{ButtonStyle, Press, Ui, theme};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuideData {
     pub factions: Vec<FactionGuide>,
+    /// The Mechanics tab's entries, the same for every faction.
+    pub mechanics: Vec<GuideEntry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,16 +87,24 @@ pub enum GuideTab {
     Troops,
     /// A short illustrated page on getting going; it has no list or card.
     QuickStart,
+    /// The rules every faction shares: one list for all.
+    Mechanics,
 }
 
 impl GuideTab {
-    pub const ALL: [GuideTab; 3] = [GuideTab::QuickStart, GuideTab::Buildings, GuideTab::Troops];
+    pub const ALL: [GuideTab; TABS] = [
+        GuideTab::QuickStart,
+        GuideTab::Buildings,
+        GuideTab::Troops,
+        GuideTab::Mechanics,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             GuideTab::Buildings => "Buildings",
             GuideTab::Troops => "Troops",
             GuideTab::QuickStart => "Quick Start",
+            GuideTab::Mechanics => "Mechanics",
         }
     }
 
@@ -125,6 +140,7 @@ pub enum GuideEvent {
 }
 
 const MAX_FACTIONS: usize = 4;
+const TABS: usize = 4;
 const LIST_W: i32 = 290;
 const ROW_H: i32 = 30;
 const LINE_H: i32 = 16;
@@ -138,7 +154,7 @@ const SCROLLBAR_W: i32 = 8;
 struct Layout {
     panel: Rect,
     close: Rect,
-    tabs: [Rect; 3],
+    tabs: [Rect; TABS],
     factions: [Rect; MAX_FACTIONS],
     list: Rect,
     card: Rect,
@@ -157,7 +173,7 @@ fn layout(screen: (i32, i32)) -> Layout {
     let row_y = panel.y + 50;
     let tab_w = 112;
     let tabs = std::array::from_fn(|i| Rect::new(x0 + i as i32 * (tab_w + 6), row_y, tab_w, 34));
-    let fx = x0 + 3 * tab_w + 2 * 6 + 24;
+    let fx = x0 + TABS as i32 * tab_w + (TABS as i32 - 1) * 6 + 24;
     let fw = ((right - fx - 3 * 6) / MAX_FACTIONS as i32).clamp(60, 170);
     let factions = std::array::from_fn(|i| Rect::new(fx + i as i32 * (fw + 6), row_y, fw, 34));
     let top = row_y + 34 + 12;
@@ -203,8 +219,8 @@ pub struct Guide {
     tab: GuideTab,
     faction: usize,
     /// Selected entry and first visible list row, for each tab and faction.
-    selected: [[usize; MAX_FACTIONS]; 3],
-    top: [[usize; MAX_FACTIONS]; 3],
+    selected: [[usize; MAX_FACTIONS]; TABS],
+    top: [[usize; MAX_FACTIONS]; TABS],
     card: CardTab,
     upgrade: usize,
     /// First visible line of the card's text.
@@ -223,8 +239,8 @@ impl Guide {
             data,
             tab: GuideTab::Buildings,
             faction: 0,
-            selected: [[0; MAX_FACTIONS]; 3],
-            top: [[0; MAX_FACTIONS]; 3],
+            selected: [[0; MAX_FACTIONS]; TABS],
+            top: [[0; MAX_FACTIONS]; TABS],
             card: CardTab::Overview,
             upgrade: 0,
             scroll: 0,
@@ -263,22 +279,28 @@ impl Guide {
 
     /// First visible row of the list.
     pub fn list_top(&self) -> usize {
-        self.top[self.tab.index()][self.faction]
+        let (t, f) = self.slot();
+        self.top[t][f]
     }
 
     pub fn selected_index(&self) -> usize {
-        self.selected[self.tab.index()][self.faction]
+        let (t, f) = self.slot();
+        self.selected[t][f]
+    }
+
+    /// Where this tab and faction keep their selected row and scroll: the
+    /// Mechanics list is one for every faction.
+    fn slot(&self) -> (usize, usize) {
+        let f = if self.tab == GuideTab::Mechanics {
+            0
+        } else {
+            self.faction
+        };
+        (self.tab.index(), f)
     }
 
     fn entries(&self) -> &[GuideEntry] {
-        match self.data.factions.get(self.faction) {
-            Some(f) => match self.tab {
-                GuideTab::Buildings => &f.buildings,
-                GuideTab::Troops => &f.troops,
-                GuideTab::QuickStart => &[],
-            },
-            None => &[],
-        }
+        entries_of(&self.data, self.tab, self.faction)
     }
 
     /// The entry shown on the card, if the list has any.
@@ -325,7 +347,7 @@ impl Guide {
             return;
         }
         let i = i.min(n - 1);
-        let (t, f) = (self.tab.index(), self.faction);
+        let (t, f) = self.slot();
         if self.selected[t][f] != i {
             self.selected[t][f] = i;
             self.follow = true;
@@ -337,20 +359,23 @@ impl Guide {
     /// Guide button on the selected building or regiment in the battle would
     /// use this). False, and nothing changes, when there is no such entry.
     pub fn show(&mut self, tab: GuideTab, faction: usize, name: &str) -> bool {
-        let Some(f) = self.data.factions.get(faction) else {
+        if tab == GuideTab::QuickStart {
             return false;
-        };
-        let list = match tab {
-            GuideTab::Buildings => &f.buildings,
-            GuideTab::Troops => &f.troops,
-            GuideTab::QuickStart => return false,
-        };
+        }
+        // The Mechanics list is the same for every faction, so any will do.
+        if tab != GuideTab::Mechanics && self.data.factions.get(faction).is_none() {
+            return false;
+        }
+        let list = entries_of(&self.data, tab, faction);
         let Some(at) = list.iter().position(|e| e.name == name) else {
             return false;
         };
         self.tab = tab;
-        self.faction = faction;
-        self.selected[tab.index()][faction] = at;
+        if tab != GuideTab::Mechanics {
+            self.faction = faction;
+        }
+        let (t, f) = self.slot();
+        self.selected[t][f] = at;
         self.follow = true;
         self.reset_card();
         true
@@ -382,7 +407,7 @@ impl Guide {
     pub fn wheel(&mut self, screen: (i32, i32), mouse: (i32, i32), lines: i32) -> bool {
         let l = layout(screen);
         if l.list.contains(mouse.0, mouse.1) {
-            let (t, f) = (self.tab.index(), self.faction);
+            let (t, f) = self.slot();
             let rows = rows_visible(l.list);
             let max = self.entries().len().saturating_sub(rows);
             self.top[t][f] = (self.top[t][f] as i32 + lines).clamp(0, max as i32) as usize;
@@ -405,14 +430,15 @@ impl Guide {
 
         // Keys: Up and Down walk the list, Left and Right the factions.
         let quick = self.tab == GuideTab::QuickStart;
+        let mechanics = self.tab == GuideTab::Mechanics;
         if !quick {
             if ui.input.up {
                 self.step(-1);
             } else if ui.input.down {
                 self.step(1);
-            } else if ui.input.left {
+            } else if !mechanics && ui.input.left {
                 self.step_faction(-1);
-            } else if ui.input.right {
+            } else if !mechanics && ui.input.right {
                 self.step_faction(1);
             }
         }
@@ -438,6 +464,21 @@ impl Guide {
             ui.reserve_ids(MAX_FACTIONS);
             let area = Rect::new(l.list.x, l.list.y, l.card.right() - l.list.x, l.list.h);
             crate::quick_start::draw(&mut ui.draw, area);
+        } else if mechanics {
+            // One list for every faction: the buttons rest, with a note.
+            ui.reserve_ids(MAX_FACTIONS);
+            let first = l.factions[0];
+            let last = l.factions[MAX_FACTIONS - 1];
+            let note = "The rules every faction plays by";
+            ui.label(
+                first.x,
+                first.y + (first.h - 16) / 2,
+                1,
+                theme::INK_MUTED,
+                &fit(note, ((last.right() - first.x) / CELL_W).max(1) as usize),
+            );
+            self.list(ui, l.list);
+            self.card_panel(ui, &l);
         } else {
             for (i, r) in l.factions.iter().enumerate().take(names.len()) {
                 if ui.button(*r, &names[i], style_for(self.faction == i), true) {
@@ -449,15 +490,17 @@ impl Guide {
             self.card_panel(ui, &l);
         }
 
+        let keys = if mechanics {
+            "Up/Down pick an entry   Wheel scrolls   Esc closes"
+        } else {
+            "Up/Down pick an entry   Left/Right change faction   Wheel scrolls   Esc closes"
+        };
         ui.label(
             l.panel.x + 24,
             l.panel.bottom() - 30,
             1,
             theme::INK_MUTED,
-            &fit(
-                "Up/Down pick an entry   Left/Right change faction   Wheel scrolls   Esc closes",
-                ((l.panel.w - 48) / CELL_W) as usize,
-            ),
+            &fit(keys, ((l.panel.w - 48) / CELL_W) as usize),
         );
         self.press.end_frame(ui.input.released);
         event
@@ -467,7 +510,7 @@ impl Guide {
     fn list(&mut self, ui: &mut Ui, area: Rect) {
         ui.draw.boxed(area, theme::FIELD_CLOTH, 2);
         let rows = rows_visible(area);
-        let (t, f) = (self.tab.index(), self.faction);
+        let (t, f) = self.slot();
         let (mouse, pressed, released) = (ui.input.mouse, ui.input.pressed, ui.input.released);
         let len = self.entries().len();
         let max_top = len.saturating_sub(rows);
@@ -502,12 +545,7 @@ impl Guide {
             if click {
                 clicked = Some(i);
             }
-            let e = &self.data.factions[self.faction];
-            let e = match self.tab {
-                GuideTab::Buildings => &e.buildings[i],
-                GuideTab::Troops => &e.troops[i],
-                GuideTab::QuickStart => return,
-            };
+            let e = &entries_of(&self.data, self.tab, self.faction)[i];
             let hot = row.contains(mouse.0, mouse.1);
             let is_sel = i == selected;
             let (fill, ink, dim) = if is_sel {
@@ -586,19 +624,30 @@ impl Guide {
             theme::INK_MUTED,
             &fit(&e.kind, chars),
         );
-        for (tab, r) in CardTab::ALL.into_iter().zip(l.sub) {
-            let label = match tab {
-                CardTab::Upgrades if !e.upgrades.is_empty() => {
-                    format!("Upgrades {}", e.upgrades.len())
+        // A rule has no upgrades: no sub-tabs, and its text starts higher.
+        let rule = self.tab == GuideTab::Mechanics;
+        if rule {
+            self.card = CardTab::Overview;
+            ui.reserve_ids(CardTab::ALL.len());
+        } else {
+            for (tab, r) in CardTab::ALL.into_iter().zip(l.sub) {
+                let label = match tab {
+                    CardTab::Upgrades if !e.upgrades.is_empty() => {
+                        format!("Upgrades {}", e.upgrades.len())
+                    }
+                    _ => tab.name().to_string(),
+                };
+                if ui.button(r, &label, style_for(self.card == tab), true) {
+                    self.select_card_tab(tab);
                 }
-                _ => tab.name().to_string(),
-            };
-            if ui.button(r, &label, style_for(self.card == tab), true) {
-                self.select_card_tab(tab);
             }
         }
 
         let mut body = l.body;
+        if rule {
+            body.h += body.y - l.sub[0].y;
+            body.y = l.sub[0].y;
+        }
         let mut lines;
         match self.card {
             CardTab::Overview => {
@@ -646,6 +695,16 @@ impl Guide {
             visible,
             lines.len(),
         );
+    }
+}
+
+/// The entries `tab` lists for `faction`.
+fn entries_of(data: &GuideData, tab: GuideTab, faction: usize) -> &[GuideEntry] {
+    match tab {
+        GuideTab::Buildings => data.factions.get(faction).map_or(&[], |f| &f.buildings),
+        GuideTab::Troops => data.factions.get(faction).map_or(&[], |f| &f.troops),
+        GuideTab::Mechanics => &data.mechanics,
+        GuideTab::QuickStart => &[],
     }
 }
 
@@ -835,6 +894,21 @@ mod tests {
         }
     }
 
+    /// A rule for the Mechanics tab: no upgrades, a long text.
+    fn rule(i: usize) -> GuideEntry {
+        GuideEntry {
+            name: format!("Rule {i}"),
+            kind: "World, milestone 4".into(),
+            tag: "M4".into(),
+            summary: "It works the same for every faction, and it is worth knowing. ".repeat(6),
+            facts: (0..4)
+                .map(|k| (format!("Number {k}"), format!("{k} tiles")))
+                .collect(),
+            links: vec![("See also".into(), "Another rule".into())],
+            ..GuideEntry::default()
+        }
+    }
+
     fn data() -> GuideData {
         GuideData {
             factions: (0..4)
@@ -847,6 +921,7 @@ mod tests {
                     troops: (0..6).map(|i| entry(f, 100 + i, 2)).collect(),
                 })
                 .collect(),
+            mechanics: (0..30).map(|i| rule(200 + i)).collect(),
         }
     }
 
@@ -1103,6 +1178,92 @@ mod tests {
     }
 
     #[test]
+    fn the_mechanics_tab_lists_one_set_of_rules_for_every_faction() {
+        let mut g = Guide::new(data());
+        let mut ui = Ui::new();
+        idle(&mut g, &mut ui);
+        let l = layout(SCREEN);
+        click(&mut g, &mut ui, centre(l.tabs[3]));
+        assert_eq!(g.tab(), GuideTab::Mechanics);
+        assert_eq!(g.selected().map(|e| e.name.as_str()), Some("Rule 200"));
+        assert!(text_of(&ui).contains("Rule 200"));
+        // The faction keys do nothing here, and Down walks the one list.
+        key(&mut g, &mut ui, |i| i.right = true);
+        assert_eq!(g.faction(), 0);
+        key(&mut g, &mut ui, |i| i.down = true);
+        assert_eq!(g.selected().map(|e| e.name.as_str()), Some("Rule 201"));
+        // A rule has no Upgrades sub-tab, and shows its numbers and links.
+        let text = text_of(&ui);
+        assert!(!text.contains("Upgrades"), "{text}");
+        assert!(
+            text.contains("Number 0") && text.contains("See also"),
+            "{text}"
+        );
+        // Another faction's lists are untouched, and the tab keeps its row.
+        click(&mut g, &mut ui, centre(l.tabs[1]));
+        assert_eq!(g.selected_index(), 0);
+        click(&mut g, &mut ui, centre(l.tabs[3]));
+        assert_eq!(g.selected_index(), 1);
+        // Picking another faction elsewhere does not move it.
+        g.select_tab(GuideTab::Troops);
+        g.select_faction(2);
+        g.select_tab(GuideTab::Mechanics);
+        assert_eq!(g.selected_index(), 1);
+    }
+
+    #[test]
+    fn mechanics_text_never_leaves_the_card_and_scrolls() {
+        let mut g = Guide::new(data());
+        let mut ui = Ui::new();
+        g.select_tab(GuideTab::Mechanics);
+        for screen in [SCREEN, (1024, 600), (640, 400)] {
+            ui.begin_frame(UiInput::default(), screen);
+            g.frame(&mut ui);
+            ui.end_frame();
+            let l = layout(screen);
+            for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
+                let (x, y) = (i32::from(q.pos[0]), i32::from(q.pos[1]));
+                if l.card.contains(x, y) {
+                    assert!(y + 16 <= l.card.bottom(), "text below the card at {y}");
+                    assert!(x + 8 <= l.card.right(), "text past the card at {x}");
+                }
+            }
+        }
+        // A long rule scrolls with the wheel over the card.
+        let l = layout(SCREEN);
+        ui.begin_frame(UiInput::default(), SCREEN);
+        g.frame(&mut ui);
+        ui.end_frame();
+        let mut long = rule(0);
+        long.facts = (0..40).map(|k| (format!("Row {k}"), "x".into())).collect();
+        let mut d = data();
+        d.mechanics = vec![long];
+        let mut g = Guide::new(d);
+        g.select_tab(GuideTab::Mechanics);
+        idle(&mut g, &mut ui);
+        assert!(g.wheel(SCREEN, centre(l.card), 3));
+        assert_eq!(g.scroll(), 3);
+    }
+
+    #[test]
+    fn show_opens_a_rule_on_the_mechanics_tab() {
+        let mut g = Guide::new(data());
+        let mut ui = Ui::new();
+        assert!(g.show(GuideTab::Mechanics, 0, "Rule 229"));
+        idle(&mut g, &mut ui);
+        assert_eq!((g.tab(), g.selected_index()), (GuideTab::Mechanics, 29));
+        let rows = rows_visible(layout(SCREEN).list);
+        assert!(g.list_top() + rows > 29 && g.list_top() <= 29);
+        assert!(!g.show(GuideTab::Mechanics, 0, "No such rule"));
+        // No faction needed, and an empty list is no trouble.
+        let mut g = Guide::new(GuideData::default());
+        assert!(!g.show(GuideTab::Mechanics, 0, "Rule 200"));
+        g.select_tab(GuideTab::Mechanics);
+        idle(&mut g, &mut ui);
+        assert!(g.selected().is_none());
+    }
+
+    #[test]
     fn escape_and_the_close_button_close_it() {
         let mut g = Guide::new(data());
         let mut ui = Ui::new();
@@ -1226,5 +1387,8 @@ mod tests {
         g.select_card_tab(CardTab::Upgrades);
         idle(&mut g, &mut ui);
         std::fs::write(format!("{dir}/guide-upgrades.ppm"), render_ppm(&ui)).unwrap();
+        g.select_tab(GuideTab::Mechanics);
+        idle(&mut g, &mut ui);
+        std::fs::write(format!("{dir}/guide-mechanics.ppm"), render_ppm(&ui)).unwrap();
     }
 }
