@@ -16,6 +16,7 @@ use glam::Vec2;
 use std::cell::OnceCell;
 
 use super::creeper::Creeper;
+use super::pilgrim::Pilgrim;
 use super::raider::Raider;
 use super::scout::Scout;
 use super::sovereign::{self, PushPhase};
@@ -138,6 +139,26 @@ const ROW_MOST: usize = 6;
 const ROW_BEHIND: f32 = 6.0;
 /// A regiment at home below this share of its soldiers goes to reinforce.
 const MEND_BELOW: f32 = 0.85;
+/// An army holds a Bloodseep it went for until it has been open this long,
+/// so its workers can come.
+const SEEP_HOLD: u32 = 90 * TICKS_PER_SECOND;
+
+/// The Bloodseep a Tremor's beacon stands over (or a hermit told it of
+/// before that), or the last to open, while
+/// it has been open less than [`SEEP_HOLD`].
+fn seep_to_take(s: &Sense) -> Option<Vec2> {
+    if let Some(b) = s.world.coming_seep(s.party, s.now) {
+        return Some(v2(b.at));
+    }
+    (s.world.titan().seeps())
+        .filter(|v| v.opened_at.is_some_and(|t| s.now < t + SEEP_HOLD))
+        .last()
+        .map(|v| v2(v.at))
+}
+
+/// A personality that likes ambushes this much (0 to 100) attacks into
+/// heavy Gut Fog; the rest wait for it to drift off.
+const FOG_AMBUSHER: u8 = 50;
 /// One out on an attack goes back to reinforce below this share.
 const MEND_OUT_BELOW: f32 = 0.5;
 /// An attack falls back once the army is down to this share of the
@@ -163,6 +184,9 @@ pub enum Goal {
     Attack(Vec2),
     /// Taking and holding the Titan's Heart.
     Heart(Vec2),
+    /// Contesting a Bloodseep a Tremor marks or has just opened (see
+    /// [`seep_to_take`]).
+    Seep(Vec2),
 }
 
 impl Goal {
@@ -172,6 +196,7 @@ impl Goal {
             Goal::Defend(_) => "defending",
             Goal::Attack(_) => "attacking",
             Goal::Heart(_) => "holding the Heart",
+            Goal::Seep(_) => "contesting a Bloodseep",
         }
     }
 }
@@ -240,6 +265,8 @@ pub struct Marshal {
     pub raider: Raider,
     /// The party it lends to clear creep camps: not part of the army.
     pub creeper: Creeper,
+    /// The regiment it lends out to take Shrines.
+    pub pilgrim: Pilgrim,
     /// What it believes of each enemy's army, as of its last think. Only
     /// for the AI lens to show.
     pub belief: Vec<spymaster::Belief>,
@@ -281,6 +308,7 @@ impl Marshal {
             scout: Scout::default(),
             raider: Raider::default(),
             creeper: Creeper::default(),
+            pilgrim: Pilgrim::default(),
             belief: Vec::new(),
             odds: Vec::new(),
             wave: None,
@@ -353,6 +381,13 @@ impl Marshal {
             for note in self.creeper.update(s, &waiting, self.rally, recall) {
                 c.journal.note(s.now, note);
             }
+            let waiting: Vec<&Seen> = waiting
+                .into_iter()
+                .filter(|r| !self.creeper.regiments().contains(&r.handle))
+                .collect();
+            for note in self.pilgrim.update(s, &waiting, self.rally, recall) {
+                c.journal.note(s.now, note);
+            }
         }
         // Neither the scout nor the raiders are part of the army: no wave,
         // battle or attack counts them or sends them anywhere.
@@ -380,6 +415,7 @@ impl Marshal {
             self.scout.steer(s, self.rally, &mut self.wants);
             self.raider.steer(s, &mut self.wants);
             self.creeper.steer(s, &mut self.wants);
+            self.pilgrim.steer(s, &mut self.wants);
             self.orders.decide(view, &mut self.wants);
         }
         self.orders.release(s.now, out);
@@ -390,9 +426,11 @@ impl Marshal {
     fn lent(&self) -> Vec<RegimentHandle> {
         let raiders = self.raider.regiments().iter().copied();
         let creepers = self.creeper.regiments().iter().copied();
+        let pilgrim = self.pilgrim.regiments().iter().copied();
         (self.scout.regiment().into_iter())
             .chain(raiders)
             .chain(creepers)
+            .chain(pilgrim)
             .collect()
     }
 
@@ -414,6 +452,7 @@ impl Marshal {
                     && !self.holders.contains(&r.handle)
                     && !self.raider.regiments().contains(&r.handle)
                     && !self.creeper.regiments().contains(&r.handle)
+                    && !self.pilgrim.regiments().contains(&r.handle)
                     && !r.engaged
                     && r.pos.distance(rally) <= WAITING
             })
@@ -643,18 +682,26 @@ impl Marshal {
                         }
                 });
                 let ready = ready && regrouped;
-                let set_out = match heart {
-                    Some(h) => Some((
+                let seep = seep_to_take(s).filter(|_| regrouped && (ready || enough));
+                let set_out = match (heart, seep) {
+                    (Some(h), _) => Some((
                         Goal::Heart(h),
                         format!(
                             "Going to take the Titan's Heart with {} regiments",
                             army.len()
                         ),
                     )),
-                    None if regrouped => self
+                    (None, Some(at)) => Some((
+                        Goal::Seep(at),
+                        format!(
+                            "The ground shakes: going to hold the Bloodseep with {} regiments",
+                            army.len()
+                        ),
+                    )),
+                    (None, None) if regrouped => self
                         .attack_plan(s, c.persona, army, ready, enough)
                         .map(|(t, note)| (Goal::Attack(t), note)),
-                    None => None,
+                    (None, None) => None,
                 };
                 if let Some((goal, note)) = set_out {
                     self.out = army.iter().map(|r| r.handle).collect();
@@ -665,6 +712,19 @@ impl Marshal {
                     self.attacked = true;
                     self.goal = goal;
                     c.journal.note(s.now, note);
+                }
+            }
+            Goal::Seep(at) => {
+                if cost_too_much(&self.out, soldiers(&self.out), self.set_out_with) {
+                    c.journal
+                        .note(s.now, "Beaten at the Bloodseep: falling back".to_string());
+                    self.goal = Goal::Gather;
+                    self.out.clear();
+                    self.regroup_until = s.now + REGROUP_TICKS;
+                } else if seep_to_take(s) != Some(at) {
+                    // Held long enough for the workers to come: home.
+                    self.goal = Goal::Gather;
+                    self.out.clear();
                 }
             }
             Goal::Attack(_) | Goal::Heart(_) => {
@@ -722,9 +782,21 @@ impl Marshal {
                             .flatten()
                             .or_else(|| self.target(s, mid)),
                     };
-                    match t {
-                        Some(t) => self.goal = Goal::Attack(t),
-                        None => {
+                    // A Tremor nearer than what it marches on turns it to
+                    // hold the Bloodseep.
+                    let seep = seep_to_take(s)
+                        .filter(|&at| t.is_none_or(|t| at.distance(mid) < t.distance(mid)));
+                    match (seep, t) {
+                        (Some(at), _) => {
+                            c.journal.note(
+                                s.now,
+                                "The ground shakes nearer than our target: going to hold the Bloodseep"
+                                    .to_string(),
+                            );
+                            self.goal = Goal::Seep(at);
+                        }
+                        (None, Some(t)) => self.goal = Goal::Attack(t),
+                        (None, None) => {
                             c.journal
                                 .note(s.now, "Nothing left to find: coming home".to_string());
                             self.goal = Goal::Gather;
@@ -746,7 +818,7 @@ impl Marshal {
             .copied()
             .filter(|r| !self.out.contains(&r.handle) && !self.mending.contains(&r.handle))
             .collect();
-        if matches!(self.goal, Goal::Attack(_) | Goal::Heart(_))
+        if matches!(self.goal, Goal::Attack(_) | Goal::Heart(_) | Goal::Seep(_))
             && waiting.len() >= REINFORCE
             && waiting.iter().all(|r| r.pos.distance(rally) <= WAITING)
         {
@@ -786,6 +858,12 @@ impl Marshal {
                 );
             }
             Goal::Heart(at) => self.hold_heart(s, &going, at),
+            // An attack-move: it fights whoever contests the seep.
+            Goal::Seep(at) => {
+                let mid = centroid(&going);
+                let face = (at - mid).normalize_or(face);
+                march(s, &going, at, face, &mut self.wants, 2, true);
+            }
             Goal::Attack(at) => {
                 let mid = centroid(&going);
                 // There once its middle is, or its van: a big army crowds
@@ -984,14 +1062,27 @@ impl Marshal {
         };
         let pushing = s.push_phase() == PushPhase::Due;
         let what = if pushing { "Timing push" } else { "Attacking" };
+        // Into heavy Gut Fog only an ambusher goes, a timing push, or an
+        // army at its fullest: the rest wait for it to drift off.
+        let fog = s.world.gut_fog();
+        let shy = s.world.fog()
+            && fog.banks().len() >= usize::from(gc_sim::gut_fog::HEAVY_BANKS)
+            && persona.doctrines.ambush < FOG_AMBUSHER
+            && !pushing
+            && !full;
+        let clear = |t: &Vec2| !shy || !fog.covers(crate::perception::to_fx_vec(*t));
         let Some((t, margin)) = odds else {
             // It doesn't weigh odds, or knows nothing of theirs to weigh:
             // the nearest building it knows of, or look for them.
             return ready
                 .then(|| self.target(s, from))
                 .flatten()
+                .filter(clear)
                 .map(|t| (t, format!("{what} with {} regiments", army.len())));
         };
+        if !clear(&t) {
+            return None;
+        }
         let needed = ODDS_NEEDED + ODDS_CAUTION * persona.caution();
         // A push goes unless the odds are hopeless.
         let go = ready && (margin >= needed || full || pushing && margin >= PUSH_ODDS)

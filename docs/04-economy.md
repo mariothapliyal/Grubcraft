@@ -135,16 +135,16 @@ Each faction expands differently, consistent with its economy:
 
 ## Titan Events (the living world)
 
-*Not built yet (checked 2026-10-31): no Tremor, Marrow Bloom, Heartbeat or Gut Fog in the simulation, and no lobby switch. Bloodseeps exist as map sites.*
+*Built (2026-12-03, sim PR 4):* the events are in the simulation, with the lobby's **Titan Events** switch. The hermit's hollow that sells the next Tremor's place is a frontier site ([19 · Frontier sites](19-campaign.md#frontier-sites)); Shrines are [47 · stage 4](47-the-reach-lives.md#stage-4--titan-events-and-shrines-sim-pr-4).
 
-The Titan is still slightly alive. Events push players together and break stalemates. They are on by default and can be turned off in the lobby.
+The Titan is still slightly alive. Events push players together and break stalemates. They are on by default. Titan Events Off in the lobby means none of them happen, and no hermit appears. Gut Fog is its own lobby setting.
 
 | Event | When | What happens |
 |---|---|---|
-| **Tremor** | Minute 12, 24, 36 | A **Bloodseep** (double rate, 5,000 Grub) erupts at a contested location. A beacon marks the spot 60 s before. |
-| **Marrow Bloom** | Random, after minute 15 | A creep-guarded vein refills to full. |
-| **Heartbeat** | Once per 10 minutes | The Titan's Heart (map centre) pulses; for 30 s units near it heal and gain morale. |
-| **Gut Fog** | Map setting | Periodic fog banks that shrink vision ranges in lowlands. |
+| **Tremor** | Minute 12, 24, 36 (Swift 9:00, 18:00, 27:00; Epic 14:24, 28:48, 43:12) | The next **Bloodseep** site opens: a Grub node holding 5,000 Grub, gathered at double speed, which workers can gather from at once. The site is the one furthest, on average, from every start (ties drawn from the seed; at most 8 sites). A beacon marks it 60 s before, and idle regiments standing on it are walked off 5 s before. Sites are unbuildable all match. |
+| **Marrow Bloom** | From minute 15 (tempo-scaled), every 4 to 7 minutes (drawn) | A Marrow vein guarded by a creep camp refills to full. Players who can see it get a news line. |
+| **Heartbeat** | Every 10 minutes (tempo-scaled), for 30 s | Regiments within 16 tiles of the Titan's Heart heal 1 hit point a soldier a second and gain morale (creeps too). A ring pulses out from the Heart. |
+| **Gut Fog** | Lobby setting: Off (default), Light (2 banks) or Heavy (4 banks) | Each bank reaches 16 tiles from its middle and starts on low ground. Every 180 to 300 s (drawn) it drifts to another point at half a tile a second. Sight into, out of or within a bank is half as far, only where fog of war or cover is on. Fog never changes movement, and there are no detector units yet. |
 
 Events are deterministic (seeded by the match seed) so they work with lockstep networking and replays.
 

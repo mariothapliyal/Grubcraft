@@ -107,7 +107,12 @@ impl Soak {
             annihilation: true,
             heart: false,
         };
-        let plan = game.plan(Tempo::Swift, victories);
+        // Every living-land system on, so their memory counts too.
+        let land = crate::conquest::LandOptions {
+            titan: true,
+            gut_fog: gc_sim::gut_fog::GutFogLevel::Heavy,
+        };
+        let plan = game.plan_with(Tempo::Swift, victories, land);
         let mut world = tagged_alloc::scope(Tag::Sim, || game.world(&plan));
         game.open(&mut world, |w, orders| {
             tagged_alloc::scope(Tag::Sim, || w.tick(orders))

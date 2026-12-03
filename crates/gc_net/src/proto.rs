@@ -7,8 +7,8 @@
 
 use gc_sim::PlayerCommand;
 use gc_ui::lobby::{
-    Budget, Faction, GameMode, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop, Slot,
-    SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting, maps_for,
+    Budget, Faction, FogSetting, GameMode, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop,
+    Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting, maps_for,
 };
 
 use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
@@ -16,7 +16,7 @@ use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
 /// Bumped whenever any message changes shape. Machines on different
 /// protocols cannot talk; the joiner is told which build the host runs.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const PROTOCOL: u8 = 58;
+pub const PROTOCOL: u8 = 59;
 
 const MAGIC: [u8; 2] = *b"GC";
 
@@ -283,6 +283,11 @@ fn write_settings(w: &mut Writer, s: &LobbySettings) {
         .iter()
         .position(|&y| y == s.seasons)
         .unwrap_or(0) as u8);
+    w.bool(s.titan_events);
+    w.u8(FogSetting::ALL
+        .iter()
+        .position(|&f| f == s.gut_fog)
+        .unwrap_or(0) as u8);
 }
 
 fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
@@ -299,6 +304,8 @@ fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
         time_of_day: *TimeOfDay::ALL.get(r.u8()? as usize)?,
         weather: *WeatherSetting::ALL.get(r.u8()? as usize)?,
         seasons: *YearSetting::ALL.get(r.u8()? as usize)?,
+        titan_events: r.bool()?,
+        gut_fog: *FogSetting::ALL.get(r.u8()? as usize)?,
     })
 }
 
@@ -886,7 +893,7 @@ mod tests {
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
             let mut bad = w.buf.clone();
-            let at = bad.len() - 5;
+            let at = bad.len() - 7;
             bad[at] = Victory::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -907,7 +914,7 @@ mod tests {
             // The light is the third byte from the end; a stranger's is
             // refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 3;
+            let at = bad.len() - 5;
             bad[at] = TimeOfDay::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -925,9 +932,9 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The weather is the next to last byte; a stranger's is refused.
+            // The weather is fourth from the end; a stranger's is refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 2;
+            let at = bad.len() - 4;
             bad[at] = WeatherSetting::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -946,10 +953,34 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The seasons are the last byte; a stranger's is refused.
+            // The seasons are third from the end; a stranger's is refused.
             let mut bad = w.buf.clone();
-            *bad.last_mut().unwrap() = YearSetting::ALL.len() as u8;
+            let at = bad.len() - 3;
+            bad[at] = YearSetting::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
+        }
+    }
+
+    #[test]
+    fn the_settings_carry_titan_events_and_gut_fog() {
+        for titan_events in [true, false] {
+            for gut_fog in FogSetting::ALL {
+                let settings = LobbySettings {
+                    mode: GameMode::Conquest,
+                    titan_events,
+                    gut_fog,
+                    ..LobbySettings::default()
+                };
+                let mut w = Writer::new();
+                write_settings(&mut w, &settings);
+                let mut r = Reader::new(&w.buf);
+                assert_eq!(read_settings(&mut r), Some(settings));
+                assert!(r.is_empty());
+                // The fog is the last byte; a stranger's is refused.
+                let mut bad = w.buf.clone();
+                *bad.last_mut().unwrap() = FogSetting::ALL.len() as u8;
+                assert_eq!(read_settings(&mut Reader::new(&bad)), None);
+            }
         }
     }
 

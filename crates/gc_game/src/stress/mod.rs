@@ -55,6 +55,7 @@ mod possessed;
 mod prisoners;
 mod rally;
 mod reinforce;
+mod titan;
 mod town;
 mod wall_line;
 mod walls;
@@ -123,6 +124,7 @@ const SCENARIOS: &[Scenario] = &[
     mercenaries::SCENARIO,
     frontier::SCENARIO,
     company_turns::SCENARIO,
+    titan::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

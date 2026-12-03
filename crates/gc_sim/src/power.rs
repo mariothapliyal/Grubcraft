@@ -114,7 +114,7 @@ impl Structures {
     /// slot of the tuning building that works it, if any, into
     /// `scratch.of`. Of this tick's tuners still standing, each works one
     /// node of its kind within its reach and each node has one tuner: as
-    /// many nodes are worked as can be, each tuner taking the nearest it
+    /// many nodes are worked as can be (none `sealed`), each tuner taking the nearest it
     /// can (a node with Grub left before one run to dregs; then centre to
     /// centre; lower slot, then lower node, on a tie). `scratch` keeps its
     /// room between calls, so this seldom allocates.
@@ -123,6 +123,7 @@ impl Structures {
         kinds: &[Resource],
         at: &[FxVec2],
         dry: impl Fn(usize) -> bool,
+        sealed: impl Fn(usize) -> bool,
         scratch: &mut TuneScratch,
     ) {
         let TuneScratch {
@@ -138,7 +139,7 @@ impl Structures {
             };
             let (foot, centre) = (self.footprint(v), self.centre(v));
             for (n, (&kind, &at)) in kinds.iter().zip(at).enumerate() {
-                if kind == r && within(foot, at, i32::from(tiles)) {
+                if kind == r && !sealed(n) && within(foot, at, i32::from(tiles)) {
                     pairs.push((dry(n), (centre - at).length_sq_raw(), v, n));
                 }
             }

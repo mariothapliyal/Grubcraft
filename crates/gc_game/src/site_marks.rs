@@ -6,7 +6,7 @@
 
 use gc_render::BoxInstance;
 use gc_sim::hamlets::Refused;
-use gc_sim::sites::{CACHE, CARAVAN_SECS, RESCUE_GRUB, ROB, Site, SiteKind};
+use gc_sim::sites::{CACHE, CARAVAN_SECS, HERMIT_GRUB, RESCUE_GRUB, ROB, Site, SiteKind};
 use gc_sim::{PlayerId, TICKS_PER_SECOND};
 use glam::Vec2;
 
@@ -24,6 +24,7 @@ pub fn kind_name(kind: SiteKind) -> &'static str {
         SiteKind::Caravan => "Lost caravan",
         SiteKind::Scar => "Titan scar",
         SiteKind::Barrow => "Relic barrow",
+        SiteKind::Hermit => "Hermit's hollow",
     }
 }
 
@@ -34,11 +35,13 @@ fn kind_phrase(kind: SiteKind) -> &'static str {
         SiteKind::Caravan => "a lost caravan",
         SiteKind::Scar => "a Titan scar",
         SiteKind::Barrow => "a relic barrow",
+        SiteKind::Hermit => "a hermit's hollow",
     }
 }
 
 /// The colour of a site's mark: amber for a waystation, green for a
-/// caravan, blue for a scar, red for a barrow; one taken is dark.
+/// caravan, blue for a scar, red for a barrow, violet for a hermit; one
+/// taken is dark.
 pub fn mark_color(kind: SiteKind, taken: bool) -> [u8; 3] {
     if taken {
         return [70, 62, 54];
@@ -48,6 +51,7 @@ pub fn mark_color(kind: SiteKind, taken: bool) -> [u8; 3] {
         SiteKind::Caravan => [110, 205, 120],
         SiteKind::Scar => [90, 170, 235],
         SiteKind::Barrow => [215, 70, 60],
+        SiteKind::Hermit => [180, 120, 220],
     }
 }
 
@@ -70,13 +74,14 @@ pub fn leaves_in_secs(leaves: Option<u32>, tick: u32) -> Option<u32> {
 }
 
 /// A mark's dash count by kind, so the marks differ for the colour-blind:
-/// four, six, eight or twelve dashes. One taken has half as many.
+/// four, six, eight, twelve or ten dashes. One taken has half as many.
 fn dashes(kind: SiteKind, taken: bool) -> usize {
     let all = match kind {
         SiteKind::Waystation => 4,
         SiteKind::Caravan => 6,
         SiteKind::Scar => 8,
         SiteKind::Barrow => 12,
+        SiteKind::Hermit => 10,
     };
     if taken { all / 2 } else { all }
 }
@@ -116,6 +121,9 @@ pub fn site_tip(kind: SiteKind, taken: bool, secs: Option<u32>) -> (String, Vec<
             ));
         }
         SiteKind::Barrow => lines.push(barrow_line().to_string()),
+        SiteKind::Hermit => lines.push(format!(
+            "Stand a regiment by it and pay {HERMIT_GRUB} Grub to learn where the next Tremor opens, a minute before its beacon"
+        )),
     }
     if taken {
         lines.push("Taken".to_string());

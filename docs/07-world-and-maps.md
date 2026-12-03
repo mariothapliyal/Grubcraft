@@ -99,7 +99,7 @@ Besides the militia hamlets hire out, a few **mercenary companies** roam each ma
 
 Places hidden in the fog that only reward whoever goes looking: a ruined waystation's cache, a lost caravan to rescue or rob, a hermit who sells the next Tremor's location, a Titan scar that reveals the land around it, a company camp, a relic barrow. The map marks slots; the match seed picks what appears in each, so a map the group knows still surprises. The first sighting of a site, hamlet or company is a ledger event (*first contact*). Full list and rules in [19 · Campaign and Exploration](19-campaign.md#frontier-sites).
 
-*How slots are filled (built 2026-12-03).* Grown Conquest maps place one slot per start: 4 on Medium, 6 on Large, and one per start on a Small two-player map. The match seed shuffles the four kinds and fills each slot in turn, so a Medium map has one of each kind. At most 8 sites. The hermit's hollow is not built yet.
+*How slots are filled (built 2026-12-03).* Grown Conquest maps place one slot per start: 4 on Medium, 6 on Large, and one per start on a Small two-player map. The match seed shuffles the kinds and fills each slot in turn. The hermit's hollow joins the kinds only with Titan Events on (it came with stage 4), so on a Medium map one of the others may be missing. At most 8 sites.
 
 ## Map format and tooling
 

@@ -133,7 +133,7 @@
             notes: [],
             tips: [
                 (icon: Heart, text: "Build it early and revive fallen heroes here, since heroes lead your army."),
-                (icon: Flag, text: "Each finished Shrine earns Honor every 30 seconds, so a second Shrine adds to your Honor."),
+                (icon: Flag, text: "Each Shrine you build or hold on the map earns Honor every 30 seconds."),
                 (icon: Sword, text: "Save Honor for a decisive fight, since Spectral Samurai fade after 60 seconds."),
             ],
         ),

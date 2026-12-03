@@ -354,6 +354,12 @@ macro_rules! regiment_fields {
         }
 
         impl Regiments {
+    /// Whether slot `i` holds a regiment that can stand its ground: alive,
+    /// with soldiers, not broken.
+    pub(crate) fn fit(&self, i: usize) -> bool {
+        self.alive[i] && self.models[i] > 0 && !self.morale_state[i].broken()
+    }
+
             pub(crate) fn with_capacity(capacity: u32) -> Regiments {
                 let n = capacity as usize;
                 Regiments {

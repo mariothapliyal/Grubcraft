@@ -8,8 +8,8 @@ use gc_data::army;
 use crate::draw::{CELL_H, CELL_W, Rect, fit, text_width, wrap};
 use crate::hud::{MinimapTerrain, draw_terrain};
 use crate::lobby::{
-    AI_LEVELS, Budget, COLORS, Faction, GameMode, LobbySettings, LocalNetwork, MAX_ARMY,
-    MAX_PLAYERS, MapSize, MatchStart, NetEvent, Network, OnDrop, PLAYER_COLORS, Profile,
+    AI_LEVELS, Budget, COLORS, Faction, FogSetting, GameMode, LobbySettings, LocalNetwork,
+    MAX_ARMY, MAX_PLAYERS, MapSize, MatchStart, NetEvent, Network, OnDrop, PLAYER_COLORS, Profile,
     RosterUnit, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting,
     army_points, field_map_tiles, fresh_map_seed, map_code, maps_for, parse_map_code, thousands,
 };
@@ -1021,11 +1021,23 @@ impl<N: Network> Menu<N> {
         // Conquest match has no Army, and which victories count and how
         // fast its seasons turn take the room.
         let footer = |x: i32, w: i32| Rect::new(panel.x + x, panel.bottom() - 52, w, 44);
+        // A Conquest match has four settings there, in two rows of two
+        // half-height steppers: Victory and Seasons over Titan Events and
+        // Gut Fog.
+        let half = |col: i32, row: i32| {
+            Rect::new(
+                panel.x + 172 + col * (234 + 8),
+                panel.bottom() - 52 + row * 23,
+                234,
+                21,
+            )
+        };
         let (victory_r, champions_r) = if settings.mode == GameMode::Conquest {
-            (footer(172, 256), footer(436, 208))
+            (half(0, 0), half(1, 0))
         } else {
             (footer(172, 0), footer(24 + 148 + 140 + 12, 320))
         };
+        let (titan_r, fog_r) = (half(0, 1), half(1, 1));
         const CHAMPIONS: &str = "Champions before AI battles";
         let mut changed = false;
         if lobby.is_host {
@@ -1109,6 +1121,20 @@ impl<N: Network> Menu<N> {
                     settings.seasons = YearSetting::ALL[at];
                     changed = true;
                 }
+                let mut on = usize::from(!settings.titan_events);
+                if ui.stepper(titan_r, "Titan Events", &mut on, &["On", "Off"]) {
+                    settings.titan_events = on == 0;
+                    changed = true;
+                }
+                let names = FogSetting::ALL.map(FogSetting::name);
+                let mut at = FogSetting::ALL
+                    .iter()
+                    .position(|&f| f == settings.gut_fog)
+                    .unwrap_or(0);
+                if ui.stepper(fog_r, "Gut Fog", &mut at, &names) {
+                    settings.gut_fog = FogSetting::ALL[at];
+                    changed = true;
+                }
             } else {
                 changed |= ui.toggle(champions_r, CHAMPIONS, &mut settings.champions);
             }
@@ -1143,6 +1169,13 @@ impl<N: Network> Menu<N> {
                 format!("{CHAMPIONS}: {on}")
             };
             ui.label_centered(champions_r, 1, theme::INK_MUTED, &text);
+            if settings.mode == GameMode::Conquest {
+                let on = if settings.titan_events { "On" } else { "Off" };
+                let text = format!("Titan Events: {on}");
+                ui.label_centered(titan_r, 1, theme::INK_MUTED, &text);
+                let text = format!("Gut Fog: {}", settings.gut_fog.name());
+                ui.label_centered(fog_r, 1, theme::INK_MUTED, &text);
+            }
         }
 
         // The map: its picture (when there is room), its name and its code.
@@ -1826,6 +1859,7 @@ impl<N: Network> Menu<N> {
         settings.time_of_day = TimeOfDay::Noon;
         settings.weather = WeatherSetting::Fair;
         settings.seasons = YearSetting::Off;
+        settings.titan_events = false;
         let mut me = Slot::open(0);
         me.kind = SlotKind::Human;
         me.name.clone_from(&self.settings.player_name);
@@ -2729,11 +2763,16 @@ mod tests {
         h.click("Victory: Annihilation");
         assert_eq!(victory(&h), Victory::Heart);
         assert!(h.has("Victory: Titan's Heart"));
-        // It sits in the footer, right of Leave, below the settings row.
+        // It sits in the footer, right of Leave, below the settings row (on
+        // the top half of the footer, Titan Events and Gut Fog under it).
         let (vx, vy) = h.text_pos("Victory: Titan's Heart");
         let (lx, ly) = h.text_pos("Leave");
         let (_, my) = h.text_pos("Mode: Conquest");
-        assert!(lx < vx && vy > my && vy.abs_diff(ly) < 12);
+        let (_, ty) = h.text_pos("Titan Events: On");
+        assert!(
+            lx < vx && vy > my && vy.abs_diff(ly) < 24 && ty > vy,
+            "{vy} {ly} {ty}"
+        );
         // A new Conquest lobby is on grown land, made at the lobby's size.
         assert!(h.has("Size:"));
     }

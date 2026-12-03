@@ -272,6 +272,28 @@ impl WeatherSetting {
     }
 }
 
+/// How much Gut Fog drifts over a Conquest map's low ground (docs/47,
+/// stage 4), chosen by the host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FogSetting {
+    #[default]
+    Off,
+    Light,
+    Heavy,
+}
+
+impl FogSetting {
+    pub const ALL: [FogSetting; 3] = [FogSetting::Off, FogSetting::Light, FogSetting::Heavy];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FogSetting::Off => "Off",
+            FogSetting::Light => "Light",
+            FogSetting::Heavy => "Heavy",
+        }
+    }
+}
+
 /// How the year turns in a Conquest match (docs/32-changing-land.md,
 /// "Seasons"), chosen by the host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -557,6 +579,11 @@ pub struct LobbySettings {
     pub weather: WeatherSetting,
     /// Conquest only: how fast the seasons turn.
     pub seasons: YearSetting,
+    /// Conquest only: whether the Titan Events happen (Tremors and
+    /// Bloodseeps, Marrow Blooms, the Heartbeat).
+    pub titan_events: bool,
+    /// Conquest only: the Gut Fog over the low ground.
+    pub gut_fog: FogSetting,
 }
 
 impl Default for LobbySettings {
@@ -574,6 +601,8 @@ impl Default for LobbySettings {
             time_of_day: TimeOfDay::GoldenHour,
             weather: WeatherSetting::Changing,
             seasons: YearSetting::Short,
+            titan_events: true,
+            gut_fog: FogSetting::Off,
         }
     }
 }

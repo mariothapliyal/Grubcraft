@@ -223,6 +223,7 @@ mod steer_predict;
 #[cfg(test)]
 mod stress;
 mod take_command;
+mod titan_plan;
 #[cfg(test)]
 mod wall_survey;
 // The Guide's data (docs/08-ui-ux.md#guide).
@@ -273,6 +274,9 @@ mod site_marks;
 mod site_ui;
 mod sky_news;
 mod sounds;
+#[cfg(test)]
+mod titan_golden;
+mod titan_ui;
 mod viewer;
 mod wall_kit;
 mod wall_lines;
@@ -5626,6 +5630,7 @@ impl Running {
             self.push_camp_marks();
             self.push_hamlet_marks();
             self.push_site_marks();
+            self.push_titan_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
@@ -6785,6 +6790,30 @@ impl Running {
                             && (reveal || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)))
                     },
                 );
+                // Gut Fog: a bank is a patch of the same mist, on any ground,
+                // pale and sickly, that follows the bank as it drifts.
+                let banks = self.world.gut_fog().banks();
+                if !banks.is_empty() {
+                    let reach = gc_sim::gut_fog::BANK_TILES as f32;
+                    let in_bank = |p: Vec2| {
+                        (banks.iter())
+                            .any(|b| p.distance_squared(from_fx_vec(b.at)) <= reach * reach)
+                    };
+                    self.effects.mist(
+                        dt.as_secs_f32() * fx_speed,
+                        density,
+                        (banks.len() as f32, titan_ui::FOG_TINT, Vec2::ZERO),
+                        (view_focus, view_distance, Vec2::new(eye.x, eye.z)),
+                        |p| heightmap.surface_at(p.x, p.y),
+                        |p| {
+                            p.cmpge(Vec2::splat(MIST_EDGE)).all()
+                                && p.cmplt(Vec2::splat(side - MIST_EDGE)).all()
+                                && in_bank(p)
+                                && (reveal
+                                    || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)))
+                        },
+                    );
+                }
             }
             for (weather, amount) in [self.atmosphere.leaving(), self.atmosphere.weather()] {
                 self.effects.weather(
@@ -7939,7 +7968,7 @@ impl Running {
         // A lobby Conquest match: what every machine makes its world with,
         // from the lobby's settings and the game data.
         let plan = match &kind {
-            MatchKind::Battle(start) if conquest => Some(conquest::plan(
+            MatchKind::Battle(start) if conquest => Some(conquest::plan_with(
                 &self.buildings,
                 &self.data,
                 &self.heightmap,
@@ -7947,6 +7976,7 @@ impl Running {
                 start.settings.tempo,
                 conquest::victories(start.settings.victory),
                 self.seed,
+                conquest::LandOptions::of(&start.settings),
             )),
             _ => None,
         };
@@ -9284,6 +9314,14 @@ impl Running {
             self.site_news()
         };
         news.extend(site_lines.iter().map(String::as_str));
+        // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom, the
+        // Heart's beat, Shrines taken or lost.
+        let titan_lines = if old_news {
+            Vec::new()
+        } else {
+            self.titan_news()
+        };
+        news.extend(titan_lines.iter().map(String::as_str));
         // Mercenary companies hired, unpaid, gone or turned.
         let company_lines = if old_news {
             Vec::new()
