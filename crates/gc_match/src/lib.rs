@@ -8,6 +8,7 @@
 //!   deployment zones, and judging who holds the field.
 //! - [`terrain_view`]: the float views of a map that deployment and the
 //!   computer players use.
+//! - [`restage`]: a battle of a Conquest match set out again on its own.
 //! - [`play`]: a whole battle driven headless, tick by tick.
 //! - [`cover`]: the computer playing for people who dropped out of a
 //!   network match, until they are back.
@@ -23,6 +24,7 @@ mod frontage_tests;
 #[cfg(test)]
 mod online_tests;
 pub mod play;
+pub mod restage;
 pub mod terrain_view;
 
 use gc_ai::Faction;

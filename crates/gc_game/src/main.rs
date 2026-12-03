@@ -255,6 +255,8 @@ mod profile;
 mod puppets;
 mod replays;
 mod resolution;
+#[cfg(test)]
+mod restage_golden;
 mod ring_tool;
 #[cfg(test)]
 mod river_ai;
