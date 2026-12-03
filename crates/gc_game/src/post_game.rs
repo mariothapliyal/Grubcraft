@@ -190,7 +190,7 @@ impl Running {
         if Instant::now() < due {
             return;
         }
-        if self.menu_open || self.guide.is_some() || self.viewer.is_some() {
+        if self.menu_open || self.guide.is_some() || self.viewer.is_some() || self.chat_is_open() {
             return;
         }
         self.post_game_due = None;
@@ -259,6 +259,13 @@ impl Running {
                 self.close_post_game();
                 self.open_menu();
             }
+            PostGameEvent::Watch(_) | PostGameEvent::Restage(_) if self.match_still_on() => {
+                // Back to the battle, where the line can be read.
+                self.close_post_game();
+                self.say(
+                    "The match is still on: Watch and Restage open once it is decided.".into(),
+                );
+            }
             PostGameEvent::Watch(i) => {
                 self.close_post_game();
                 self.watch_battle(i);
@@ -268,6 +275,13 @@ impl Running {
                 self.restage_battle(i);
             }
         }
+    }
+
+    /// Whether a match is being played here and not decided: leaving it
+    /// for a replay or a restaged battle would throw it away (and leave a
+    /// network match).
+    fn match_still_on(&self) -> bool {
+        self.watching.is_none() && self.world.verdict().is_none()
     }
 
     /// Mouse and keys while the screen is open. True when the event is

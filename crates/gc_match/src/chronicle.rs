@@ -120,9 +120,10 @@ pub struct Chronicle {
     deeds: Vec<Deeds>,
     /// Each regiment slot's place in `deeds`, for the handle it held.
     deeds_at: Vec<Option<(RegimentHandle, usize)>>,
-    /// Each player's Grub and Marrow after the last tick, and what they
-    /// banked since the last sample.
-    banked: [(u32, u32); MAX_PARTIES],
+    /// Each player's Grub and Marrow after the last tick (none before the
+    /// first, so the starting stores are no income), and what they banked
+    /// since the last sample.
+    banked: [Option<(u32, u32)>; MAX_PARTIES],
     gained: [u32; MAX_PARTIES],
     /// Who loosed each volley still in the air, oldest first.
     volleys: VecDeque<(VolleyId, RegimentHandle)>,
@@ -188,9 +189,10 @@ impl Chronicle {
         };
         for p in 0..self.players {
             let (grub, marrow) = economy.store(p as PlayerId);
-            let (was_grub, was_marrow) = self.banked[p];
-            self.gained[p] += grub.saturating_sub(was_grub) + marrow.saturating_sub(was_marrow);
-            self.banked[p] = (grub, marrow);
+            if let Some((was_grub, was_marrow)) = self.banked[p] {
+                self.gained[p] += grub.saturating_sub(was_grub) + marrow.saturating_sub(was_marrow);
+            }
+            self.banked[p] = Some((grub, marrow));
         }
     }
 
@@ -214,14 +216,14 @@ impl Chronicle {
                     lost,
                     ..
                 } => {
-                    let Some(k) = self.volleys.iter().position(|v| v.0 == volley) else {
-                        continue;
-                    };
-                    let Some((_, shooter)) = self.volleys.remove(k) else {
-                        continue;
-                    };
+                    let k = self.volleys.iter().position(|v| v.0 == volley);
+                    let shooter = k.and_then(|k| self.volleys.remove(k)).map(|v| v.1);
                     if lost > 0 {
-                        self.credit(shooter, u32::from(lost));
+                        // A tower's volley (or one long forgotten) kills
+                        // too: nobody's kill, and not the melee foe's.
+                        if let Some(shooter) = shooter {
+                            self.credit(shooter, u32::from(lost));
+                        }
                         self.shot.push((target, u32::from(lost)));
                     }
                 }

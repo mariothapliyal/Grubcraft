@@ -7982,7 +7982,8 @@ impl Running {
             _ => None,
         };
         let mut nav = tagged_alloc::scope(Tag::Map, || self.heightmap.sim_nav_costs());
-        if let MatchKind::Replay(r) = &kind {
+        // A restaged battle too plays on its recording's ground.
+        if let Some(r) = kind.recording() {
             let (shown, stored) = (self.heightmap.ground(), r.setup().ground);
             // A replay whose map this build makes differently (another map
             // maker's, most often) is drawn from the ground it stored, so
@@ -8051,8 +8052,13 @@ impl Running {
             )),
             _ => None,
         };
+        // A restaged battle is set up from its recording (ground, unit and
+        // hero tables), as the headless restage is.
         self.world = tagged_alloc::scope(Tag::Sim, || match &kind {
             MatchKind::Replay(r) => r.new_world(),
+            MatchKind::Restage(r) => {
+                gc_match::restage::new_world(&r.replay).unwrap_or_else(|| World::new(&setup))
+            }
             _ => World::new(&setup),
         });
         // A new match on the same map has all its trees again.
@@ -8062,9 +8068,10 @@ impl Running {
         if let Some(plan) = &plan {
             let done = self.world.conquest(&plan.setup());
             debug_assert!(done, "conquest() on a world that has already begun");
-        } else if roster && !matches!(kind, MatchKind::Replay(_)) {
+        } else if roster && !matches!(kind, MatchKind::Replay(_) | MatchKind::Restage(_)) {
             // A Field Battle on the roster table has its heroes, and so
-            // does the sandbox on it (a replay brings its own).
+            // does the sandbox on it (a replay or a restaged battle brings
+            // its own).
             let done = self.world.field_roster(&conquest::units_of(&self.data));
             debug_assert!(done, "field_roster() on a world that has already begun");
         }
@@ -8074,11 +8081,11 @@ impl Running {
             self.buildings.conquer(&mut self.world);
         }
         // A restaged battle is recorded as any battle is.
-        if let MatchKind::Restage(_) = &kind {
+        if let MatchKind::Restage(r) = &kind {
             let dir = replays::folder();
             replays::prune(&dir, replays::KEEP - 1);
             let recorder = gc_replay::Recorder::new(
-                &setup,
+                &r.replay.setup(),
                 &self.world,
                 "A battle restaged from a Conquest match, played on this machine",
             );
@@ -8564,7 +8571,10 @@ impl Running {
             .iter()
             .flat_map(|(_, c)| c)
             .filter_map(|c| match c.command {
-                gc_sim::Command::SpawnRegiment { position, .. } if c.player == side => {
+                gc_sim::Command::SpawnRegiment { position, .. }
+                | gc_sim::Command::SpawnCopy { position, .. }
+                    if c.player == side =>
+                {
                     Some(from_fx_vec(position))
                 }
                 _ => None,
