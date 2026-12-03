@@ -21,7 +21,7 @@ use serde::Deserialize;
 /// The most characters in a guide summary, so it fits the card without
 /// scrolling a long way, and in a tagline.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const MAX_SUMMARY: usize = 350;
+pub(crate) const MAX_SUMMARY: usize = 350;
 #[cfg_attr(not(test), allow(dead_code))]
 pub const MAX_TAGLINE: usize = 80;
 /// The most characters in one building tip, so the tips card stays short.
@@ -454,16 +454,6 @@ pub const EMBEDDED: Sources<'static> = Sources {
     classes: include_str!("../../../data/guide/classes.ron"),
 };
 
-/// A faction's name in one word, for narrow labels.
-fn short_label(f: Faction) -> &'static str {
-    match f {
-        Faction::EmberClans => "Clans",
-        Faction::Brood => "Brood",
-        Faction::Choir => "Choir",
-        Faction::CarrionConcord => "Concord",
-    }
-}
-
 /// The names on the faction buttons (the Choir is the Shard Choir in the
 /// fiction; `Faction::name` says "Choir").
 pub fn faction_label(f: Faction) -> &'static str {
@@ -499,7 +489,7 @@ pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
             ));
         }
         tiers.push((
-            short_label(f).to_string(),
+            f.short_name().to_string(),
             roster.tier_price(2),
             roster.tier_price(3),
         ));
@@ -527,7 +517,7 @@ fn ascii(s: &str) -> String {
         .collect()
 }
 
-fn num(v: f64) -> String {
+pub(crate) fn num(v: f64) -> String {
     if (v - v.round()).abs() < 1e-9 {
         format!("{}", v.round() as i64)
     } else {
@@ -554,12 +544,19 @@ fn cost_text(c: Cost) -> String {
     crate::buildings::price_text(u32::from(c.grub), u32::from(c.marrow))
 }
 
-fn tiles(v: f64) -> String {
-    format!("{} tiles", num(v))
+pub(crate) fn tiles(v: impl Into<f64>) -> String {
+    format!("{} tiles", num(v.into()))
 }
 
-fn secs(v: f64) -> String {
-    format!("{} s", num(v))
+/// Seconds as text: "20 s", or "5 min" when it is whole minutes (two or
+/// more).
+pub(crate) fn secs(v: impl Into<f64>) -> String {
+    let v = v.into();
+    if v >= 120.0 && v % 60.0 == 0.0 {
+        format!("{} min", num(v / 60.0))
+    } else {
+        format!("{} s", num(v))
+    }
 }
 
 fn join(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
@@ -682,7 +679,7 @@ fn kind_name(k: Kind) -> &'static str {
 
 type Facts = Vec<(String, String)>;
 
-fn fact(facts: &mut Facts, label: &str, value: impl Into<String>) {
+pub(crate) fn fact(facts: &mut Facts, label: &str, value: impl Into<String>) {
     facts.push((label.to_string(), value.into()));
 }
 

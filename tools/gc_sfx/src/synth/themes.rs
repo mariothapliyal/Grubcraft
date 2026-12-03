@@ -6,46 +6,17 @@
 //! length, so they play in step and crossfade with battle intensity.
 
 use super::*;
+use crate::voices::ratio;
 
-/// A theme's tempo: its beat in seconds and how many beats loop.
-#[derive(Clone, Copy)]
-pub struct Clock {
-    beat: f32,
-    beats: f32,
-}
-
-impl Clock {
-    const fn new(bpm: f32, beats: f32) -> Clock {
-        Clock {
-            beat: 60.0 / bpm,
-            beats,
-        }
-    }
-
-    /// How long the loop is.
-    pub fn seconds(self) -> f32 {
-        self.beat * self.beats
-    }
-
-    fn buf(self) -> Buf {
-        Buf::looping(self.seconds(), MUSIC_RATE)
-    }
-
-    /// Seconds at `beat` beats from the start.
-    fn at(self, beat: f32) -> f32 {
-        beat * self.beat
-    }
+/// `semitones` from A4 (440 Hz), in Hz.
+fn hz(semitones: f32) -> f32 {
+    440.0 * ratio(semitones)
 }
 
 pub const BROOD: Clock = Clock::new(132.0, 32.0);
 pub const CHOIR: Clock = Clock::new(72.0, 16.0);
 pub const CONCORD: Clock = Clock::new(66.0, 16.0);
 pub const MENU: Clock = Clock::new(84.0, 16.0);
-
-/// `semitones` from A4 (440 Hz), in Hz.
-fn hz(semitones: f32) -> f32 {
-    440.0 * 2f32.powf(semitones / 12.0)
-}
 
 // ---------------------------------------------------------------- voices
 
@@ -170,42 +141,6 @@ fn bell(b: &mut Buf, at: f32, freq: f32, amp: f32, ring: f32) {
     );
 }
 
-/// A sustained low pad (as the Clans' `pad`, on this theme's clock).
-fn pad(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32) {
-    let rate = b.rate;
-    let dur = beats * c.beat;
-    let mut phase = 0.0f32;
-    b.at(
-        c.at(beat),
-        |t, _| {
-            phase += TAU * freq / rate;
-            harmonics(phase, 5, 1.4) * amp * adsr(t, dur * 0.4, dur * 0.4, dur)
-        },
-        dur,
-        0,
-    );
-}
-
-/// A breathy flute note (as the Clans' `flute`, on this theme's clock).
-fn flute(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32, seed: u32) {
-    let rate = b.rate;
-    let dur = beats * c.beat;
-    let mut phase = 0.0f32;
-    let mut lp = OnePole::default();
-    b.at(
-        c.at(beat),
-        |t, rng| {
-            let vib = 1.0 + 0.005 * (TAU * 5.0 * t).sin() * ((t - 0.25) * 3.0).clamp(0.0, 1.0);
-            phase += TAU * freq * vib / rate;
-            let tone = phase.sin() + 0.18 * (phase * 2.0).sin() + 0.06 * (phase * 3.0).sin();
-            let breath = lp.low(rng.noise(), freq * 3.0, rate) * 0.35;
-            amp * (tone + breath) * adsr(t, 0.14, 0.35, dur)
-        },
-        dur,
-        seed,
-    );
-}
-
 /// A whisper: a swell of band-limited noise, like wind through a ribcage.
 fn whisper(b: &mut Buf, c: Clock, beat: f32, beats: f32, centre: f32, amp: f32, seed: u32) {
     let rate = b.rate;
@@ -244,32 +179,6 @@ fn arpeggio(
                 seed + step as u32,
             );
         }
-    }
-}
-
-/// Drums on every beat, hard on the bar, and a fill leading into each
-/// `phrase` beats. `base` is the drums' pitch.
-fn drums(b: &mut Buf, c: Clock, phrase: f32, base: f32, amp: f32, seed: u32) {
-    let beats = c.beats as u32;
-    for beat in 0..beats {
-        let accent = if beat % 4 == 0 { 1.0 } else { 0.55 };
-        drum(b, c.at(beat as f32), accent * amp, base, seed + beat);
-    }
-    let mut start = phrase - 2.0;
-    let mut k = 0;
-    while start < c.beats {
-        for i in 0..4 {
-            drum(
-                b,
-                c.at(start + 0.5 * i as f32),
-                (0.6 + 0.1 * i as f32) * amp,
-                base * 1.3,
-                seed + 100 + k * 4 + i,
-            );
-        }
-        drum(b, c.at(start + 1.5), 0.9 * amp, base * 1.1, seed + 200 + k);
-        start += phrase;
-        k += 1;
     }
 }
 

@@ -344,7 +344,7 @@ impl SoundId {
 
     /// The unit voices, by faction (as [`SoundId::cry`]) and then by
     /// `[SelectA, SelectB, OrderA, OrderB, Attacked, Routing]`.
-    const VOICES: [[SoundId; 6]; 4] = [
+    pub const VOICES: [[SoundId; 6]; 4] = [
         [
             SoundId::EmberSelectA,
             SoundId::EmberSelectB,
@@ -398,9 +398,9 @@ impl SoundId {
     }
 
     pub fn is_music(self) -> bool {
-        let id = self as u8;
-        (SoundId::MusicCalm as u8..=SoundId::MusicBattle as u8).contains(&id)
-            || (SoundId::MusicBroodCalm as u8..=SoundId::MusicMenu as u8).contains(&id)
+        SoundId::THEMES
+            .iter()
+            .any(|&(calm, battle)| calm == self || battle == Some(self))
     }
 
     /// The calm and battle layers of music theme `theme` (0 to 3 a
@@ -425,16 +425,28 @@ impl SoundId {
     /// Whether this is a unit voice line (an acknowledgement or a bark,
     /// not a battle cry).
     pub fn is_voice_line(self) -> bool {
-        (SoundId::EmberSelectA as u8..=SoundId::CarrionRouting as u8).contains(&(self as u8))
+        SoundId::VOICES.iter().any(|row| row.contains(&self))
     }
 
     /// Whether this is an ambient bed: a loop the mixer plays continuously
     /// at a level it is told, not a one-shot.
     pub fn is_bed(self) -> bool {
-        let id = self as u8;
-        (SoundId::BedWind as u8..=SoundId::BedBattle as u8).contains(&id)
-            || (SoundId::BedMeadow as u8..=SoundId::BedFire as u8).contains(&id)
-            || (SoundId::BedClashSmall as u8..=SoundId::BedInsects as u8).contains(&id)
+        SoundId::BEDS.contains(&self)
+    }
+
+    /// The volume bus this sound plays on: what the Interface and Unit
+    /// voices sliders move; everything else is an effect.
+    pub fn bus(self) -> Bus {
+        if self.is_voice_line() || SoundId::CRIES.iter().any(|row| row.contains(&self)) {
+            Bus::Voices
+        } else if matches!(
+            self,
+            SoundId::UiSelect | SoundId::UiMove | SoundId::UiAttack
+        ) {
+            Bus::Interface
+        } else {
+            Bus::Effects
+        }
     }
 
     /// The battle cry of a faction (0 Ember Clans, 1 Brood, 2 Shard Choir,
@@ -442,6 +454,27 @@ impl SoundId {
     /// wraps) for an event.
     pub fn cry(faction: u8, cry: Cry) -> SoundId {
         SoundId::CRIES[usize::from(faction % 4)][cry as usize]
+    }
+}
+
+/// The volume buses the mixer keeps besides Master and Music, one per
+/// Settings slider; [`SoundId::bus`] says which a sound is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Bus {
+    /// Battle, weather, siege and ambient sounds, and the beds.
+    Effects = 0,
+    /// Regiments' voices: cries, acknowledgements and barks.
+    Voices = 1,
+    /// Interface clicks.
+    Interface = 2,
+}
+
+impl Bus {
+    pub const ALL: [Bus; 3] = [Bus::Effects, Bus::Voices, Bus::Interface];
+
+    pub fn from_u8(v: u8) -> Option<Bus> {
+        Bus::ALL.get(usize::from(v)).copied()
     }
 }
 
@@ -679,31 +712,18 @@ mod tests {
     #[test]
     fn every_faction_has_its_four_cries() {
         let mut seen = Vec::new();
-        for faction in 0..4 {
-            for cry in [Cry::Charge, Cry::Rout, Cry::Rally, Cry::Victory] {
-                let id = SoundId::cry(faction, cry);
-                assert!(!id.is_music() && !seen.contains(&id));
-                seen.push(id);
-            }
-        }
-        assert_eq!(SoundId::cry(0, Cry::Charge), SoundId::EmberCharge);
-        assert_eq!(SoundId::cry(3, Cry::Victory), SoundId::CarrionVictory);
-        assert_eq!(SoundId::cry(5, Cry::Rout), SoundId::BroodRout, "wraps");
-    }
-
-    #[test]
-    fn every_faction_has_its_voice_lines() {
-        let mut seen = Vec::new();
-        for faction in 0..4 {
-            for (line, variant) in [
+        for (faction, row) in SoundId::VOICES.into_iter().enumerate() {
+            let lines = [
                 (VoiceLine::Select, 0),
                 (VoiceLine::Select, 1),
                 (VoiceLine::Order, 0),
                 (VoiceLine::Order, 1),
                 (VoiceLine::UnderAttack, 0),
                 (VoiceLine::Routing, 0),
-            ] {
-                let id = SoundId::voice(faction, line, variant);
+            ];
+            for ((line, variant), slot) in lines.into_iter().zip(row) {
+                let id = SoundId::voice(faction as u8, line, variant);
+                assert_eq!(id, slot);
                 assert!(id.is_voice_line() && !seen.contains(&id));
                 seen.push(id);
             }

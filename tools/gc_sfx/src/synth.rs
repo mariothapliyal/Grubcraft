@@ -291,6 +291,50 @@ fn scatter_ticks(buf: &mut Buf, count: u32, band: (f32, f32), amp: f32, tau: f32
     }
 }
 
+/// Scattered trills: `count` runs of a high tone chopped fast. Each draws
+/// its start, pitch, chop rate and length at random from `(low, spread)`.
+struct Trills {
+    count: u32,
+    /// The random stream's seed, and the first trill's own noise seed.
+    seed: (u32, u32),
+    pitch: (f32, f32),
+    rate: (f32, f32),
+    dur: (f32, f32),
+    /// Chop with a squared (sharper) gate.
+    squared: bool,
+    /// Draw the length before the chop rate (the order the stream is read).
+    dur_first: bool,
+    attack: f32,
+    amp: f32,
+}
+
+fn trills(buf: &mut Buf, p: &Trills) {
+    let mut rng = Rng(p.seed.0);
+    let mut unit = move || rng.noise() * 0.5 + 0.5;
+    let power = if p.squared { 2 } else { 1 };
+    for k in 0..p.count {
+        let at = unit() * BED_SECONDS;
+        let f = p.pitch.0 + p.pitch.1 * unit();
+        let (chop, dur);
+        if p.dur_first {
+            dur = p.dur.0 + p.dur.1 * unit();
+            chop = p.rate.0 + p.rate.1 * unit();
+        } else {
+            chop = p.rate.0 + p.rate.1 * unit();
+            dur = p.dur.0 + p.dur.1 * unit();
+        }
+        buf.at(
+            at,
+            |t, _| {
+                let gate = (TAU * chop * t).sin().max(0.0).powi(power);
+                (TAU * f * t).sin() * gate * adsr(t, p.attack, 0.08, dur) * p.amp
+            },
+            dur,
+            p.seed.1 + k,
+        );
+    }
+}
+
 /// A meadow: soft moving air and the trills of insects in the grass.
 fn bed_meadow() -> Buf {
     let rate = BED_RATE as f32;
@@ -303,22 +347,18 @@ fn bed_meadow() -> Buf {
     });
     let mut buf = bed_buf(samples);
     // Trills: a high tone chopped fast, for a moment, now and then.
-    let mut rng = Rng(63);
-    for k in 0..22u32 {
-        let at = (rng.noise() * 0.5 + 0.5) * BED_SECONDS;
-        let f = 3200.0 + 1500.0 * (rng.noise() * 0.5 + 0.5);
-        let chop = 38.0 + 30.0 * (rng.noise() * 0.5 + 0.5);
-        let len = 0.25 + 0.5 * (rng.noise() * 0.5 + 0.5);
-        buf.at(
-            at,
-            |t, _| {
-                let gate = (TAU * chop * t).sin().max(0.0);
-                (TAU * f * t).sin() * gate * adsr(t, 0.03, 0.08, len) * 0.07
-            },
-            len,
-            64 + k,
-        );
-    }
+    let trill = Trills {
+        count: 22,
+        seed: (63, 64),
+        pitch: (3200.0, 1500.0),
+        rate: (38.0, 30.0),
+        dur: (0.25, 0.5),
+        squared: false,
+        dur_first: false,
+        attack: 0.03,
+        amp: 0.07,
+    };
+    trills(&mut buf, &trill);
     buf
 }
 
@@ -573,22 +613,18 @@ fn bed_insects() -> Buf {
         );
     }
     // Trills: short runs of pulses, a few at once, at different pitches.
-    let mut rng = Rng(133);
-    for k in 0..16u32 {
-        let at = (rng.noise() * 0.5 + 0.5) * BED_SECONDS;
-        let f = 3600.0 + 1500.0 * (rng.noise() * 0.5 + 0.5);
-        let dur = 0.25 + 0.35 * (rng.noise() * 0.5 + 0.5);
-        let pulse = 34.0 + 14.0 * (rng.noise() * 0.5 + 0.5);
-        buf.at(
-            at,
-            |t, _| {
-                let gate = (TAU * pulse * t).sin().max(0.0).powi(2);
-                (TAU * f * t).sin() * gate * adsr(t, 0.04, 0.08, dur) * 0.16
-            },
-            dur,
-            140 + k,
-        );
-    }
+    let trill = Trills {
+        count: 16,
+        seed: (133, 140),
+        pitch: (3600.0, 1500.0),
+        rate: (34.0, 14.0),
+        dur: (0.25, 0.35),
+        squared: true,
+        dur_first: true,
+        attack: 0.04,
+        amp: 0.16,
+    };
+    trills(&mut buf, &trill);
     buf
 }
 
@@ -1539,10 +1575,38 @@ fn ui_attack() -> Buf {
 
 // ------------------------------------------------------------------ music
 
-const BPM: f32 = 100.0;
-const BEAT: f32 = 60.0 / BPM;
-const BEATS: f32 = 32.0; // eight bars of four
-const LOOP_SECONDS: f32 = BEAT * BEATS;
+/// A theme's tempo: its beat in seconds and how many beats loop.
+#[derive(Clone, Copy)]
+pub struct Clock {
+    beat: f32,
+    beats: f32,
+}
+
+impl Clock {
+    const fn new(bpm: f32, beats: f32) -> Clock {
+        Clock {
+            beat: 60.0 / bpm,
+            beats,
+        }
+    }
+
+    /// How long the loop is.
+    pub fn seconds(self) -> f32 {
+        self.beat * self.beats
+    }
+
+    fn buf(self) -> Buf {
+        Buf::looping(self.seconds(), MUSIC_RATE)
+    }
+
+    /// Seconds at `beat` beats from the start.
+    fn at(self, beat: f32) -> f32 {
+        beat * self.beat
+    }
+}
+
+/// The Clans' tempo: 100 beats a minute, eight bars of four.
+const CLANS: Clock = Clock::new(100.0, 32.0);
 
 /// Hirajoshi in D, the Clans' scale (Hz).
 mod note {
@@ -1559,13 +1623,13 @@ mod note {
 }
 
 /// A breathy flute note, shakuhachi-style.
-fn flute(b: &mut Buf, beat: f32, beats: f32, freq: f32, amp: f32, seed: u32) {
+fn flute(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32, seed: u32) {
     let rate = b.rate;
-    let dur = beats * BEAT;
+    let dur = beats * c.beat;
     let mut phase = 0.0f32;
     let mut lp = OnePole::default();
     b.at(
-        beat * BEAT,
+        c.at(beat),
         |t, rng| {
             let vib = 1.0 + 0.005 * (TAU * 5.0 * t).sin() * ((t - 0.25) * 3.0).clamp(0.0, 1.0);
             phase += TAU * freq * vib / rate;
@@ -1579,12 +1643,12 @@ fn flute(b: &mut Buf, beat: f32, beats: f32, freq: f32, amp: f32, seed: u32) {
 }
 
 /// A sustained low pad: a few harmonics with a slow swell.
-fn pad(b: &mut Buf, beat: f32, beats: f32, freq: f32, amp: f32) {
+fn pad(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32) {
     let rate = b.rate;
-    let dur = beats * BEAT;
+    let dur = beats * c.beat;
     let mut phase = 0.0f32;
     b.at(
-        beat * BEAT,
+        c.at(beat),
         |t, _| {
             phase += TAU * freq / rate;
             harmonics(phase, 5, 1.4) * amp * adsr(t, dur * 0.4, dur * 0.4, dur)
@@ -1594,13 +1658,41 @@ fn pad(b: &mut Buf, beat: f32, beats: f32, freq: f32, amp: f32) {
     );
 }
 
+/// Drums on every beat, hard on the bar, and a fill leading into each
+/// `phrase` beats (the other themes'; the Clans' battle loop keeps its own
+/// fills so its bytes do not change). `base` is the drums' pitch.
+fn drums(b: &mut Buf, c: Clock, phrase: f32, base: f32, amp: f32, seed: u32) {
+    let beats = c.beats as u32;
+    for beat in 0..beats {
+        let accent = if beat % 4 == 0 { 1.0 } else { 0.55 };
+        drum(b, c.at(beat as f32), accent * amp, base, seed + beat);
+    }
+    let mut start = phrase - 2.0;
+    let mut k = 0;
+    while start < c.beats {
+        for i in 0..4 {
+            drum(
+                b,
+                c.at(start + 0.5 * i as f32),
+                (0.6 + 0.1 * i as f32) * amp,
+                base * 1.3,
+                seed + 100 + k * 4 + i,
+            );
+        }
+        drum(b, c.at(start + 1.5), 0.9 * amp, base * 1.1, seed + 200 + k);
+        start += phrase;
+        k += 1;
+    }
+}
+
 fn music_calm() -> Buf {
-    let mut b = Buf::looping(LOOP_SECONDS, MUSIC_RATE);
+    let c = CLANS;
+    let mut b = c.buf();
     // Drone: root and fifth under everything, swelling over four bars.
     for bar in [0.0, 16.0] {
-        pad(&mut b, bar, 16.0, note::D2, 0.45);
-        pad(&mut b, bar, 16.0, note::A2, 0.30);
-        pad(&mut b, bar, 16.0, note::D3, 0.12);
+        pad(&mut b, c, bar, 16.0, note::D2, 0.45);
+        pad(&mut b, c, bar, 16.0, note::A2, 0.30);
+        pad(&mut b, c, bar, 16.0, note::D3, 0.12);
     }
     // The melody, in beats from the start of the loop.
     let melody = [
@@ -1617,38 +1709,39 @@ fn music_calm() -> Buf {
         (24.0, 6.0, note::D4),
     ];
     for (i, (beat, len, f)) in melody.into_iter().enumerate() {
-        flute(&mut b, beat, len, f, 0.55, 100 + i as u32);
+        flute(&mut b, c, beat, len, f, 0.55, 100 + i as u32);
     }
     // A string answering at the end of each phrase.
     for (i, beat) in [3.5, 11.5, 19.5, 27.0].into_iter().enumerate() {
-        pluck(&mut b, beat * BEAT, note::D3, 0.35, 0.997, 200 + i as u32);
+        pluck(&mut b, c.at(beat), note::D3, 0.35, 0.997, 200 + i as u32);
     }
     // Sparse drum: the downbeat of every second bar.
     for (i, beat) in [0.0, 8.0, 16.0, 24.0].into_iter().enumerate() {
-        drum(&mut b, beat * BEAT, 0.5, 65.0, 300 + i as u32);
+        drum(&mut b, c.at(beat), 0.5, 65.0, 300 + i as u32);
     }
     b
 }
 
 fn music_battle() -> Buf {
-    let mut b = Buf::looping(LOOP_SECONDS, MUSIC_RATE);
+    let c = CLANS;
+    let mut b = c.buf();
     // Drums: a pulse on every beat, hard on the bar, with fills at the end
     // of each four-bar phrase.
     for beat in 0..32 {
         let accent = if beat % 4 == 0 { 1.0 } else { 0.55 };
-        drum(&mut b, beat as f32 * BEAT, accent * 0.9, 72.0, 400 + beat);
+        drum(&mut b, c.at(beat as f32), accent * 0.9, 72.0, 400 + beat);
     }
     for (i, start) in [14.0f32, 30.0].into_iter().enumerate() {
         for k in 0..4 {
             drum(
                 &mut b,
-                (start + 0.25 * k as f32 * 2.0) * BEAT,
+                c.at(start + 0.5 * k as f32),
                 0.6 + 0.1 * k as f32,
                 95.0,
                 500 + (i * 4 + k) as u32,
             );
         }
-        drum(&mut b, (start + 1.5) * BEAT, 0.9, 80.0, 520 + i as u32);
+        drum(&mut b, c.at(start + 1.5), 0.9, 80.0, 520 + i as u32);
     }
     // A driving plucked ostinato, in eighth notes.
     let pattern = [
@@ -1666,7 +1759,7 @@ fn music_battle() -> Buf {
         if f > 0.0 {
             pluck(
                 &mut b,
-                step as f32 * 0.5 * BEAT,
+                c.at(step as f32 * 0.5),
                 f,
                 0.5,
                 0.995,
@@ -1676,10 +1769,17 @@ fn music_battle() -> Buf {
     }
     // Brass pad holding the root and fifth, swelling every four bars.
     for bar in [0.0, 16.0] {
-        pad(&mut b, bar, 16.0, note::D3, 0.5);
-        pad(&mut b, bar, 16.0, note::A3, 0.3);
+        pad(&mut b, c, bar, 16.0, note::D3, 0.5);
+        pad(&mut b, c, bar, 16.0, note::A3, 0.3);
     }
     b
+}
+
+/// The whole bank, synthesised once and shared by the tests.
+#[cfg(test)]
+pub(crate) fn bank() -> &'static [Rendered] {
+    static BANK: std::sync::OnceLock<Vec<Rendered>> = std::sync::OnceLock::new();
+    BANK.get_or_init(all)
 }
 
 #[cfg(test)]
@@ -1688,7 +1788,7 @@ mod tests {
 
     #[test]
     fn every_sound_is_present_in_order() {
-        let clips = all();
+        let clips = bank();
         assert_eq!(clips.len(), SoundId::COUNT);
         for (clip, id) in clips.iter().zip(SoundId::ALL) {
             assert_eq!(clip.id, id);
@@ -1697,7 +1797,7 @@ mod tests {
 
     #[test]
     fn sounds_are_audible_not_clipped_and_sized_sensibly() {
-        for c in all() {
+        for c in bank() {
             let peak = c.pcm.iter().map(|s| s.unsigned_abs()).max().unwrap();
             assert!(peak > 8000, "{:?} is too quiet", c.id);
             assert!(peak < 32767, "{:?} clips", c.id);
@@ -1705,7 +1805,7 @@ mod tests {
             if c.id.is_music() {
                 assert!(c.looped);
                 let want = match c.id {
-                    SoundId::MusicCalm | SoundId::MusicBattle => LOOP_SECONDS,
+                    SoundId::MusicCalm | SoundId::MusicBattle => CLANS.seconds(),
                     SoundId::MusicBroodCalm | SoundId::MusicBroodBattle => themes::BROOD.seconds(),
                     SoundId::MusicChoirCalm | SoundId::MusicChoirBattle => themes::CHOIR.seconds(),
                     SoundId::MusicConcordCalm | SoundId::MusicConcordBattle => {
@@ -1726,7 +1826,7 @@ mod tests {
 
     #[test]
     fn music_layers_are_the_same_length() {
-        let clips = all();
+        let clips = bank();
         for theme in 0..SoundId::MENU_THEME {
             let (calm, battle) = SoundId::theme(theme);
             assert_eq!(
@@ -1742,7 +1842,7 @@ mod tests {
 
     #[test]
     fn the_new_voices_beds_and_themes_are_in_the_bank() {
-        let clips = all();
+        let clips = bank();
         for id in [
             SoundId::EmberSelectA,
             SoundId::BroodOrderB,
@@ -1769,7 +1869,7 @@ mod tests {
 
     #[test]
     fn loops_join_without_a_click() {
-        for c in all().into_iter().filter(|c| c.looped) {
+        for c in bank().iter().filter(|c| c.looped) {
             let last = i32::from(*c.pcm.last().unwrap());
             let first = i32::from(c.pcm[0]);
             // Neighbouring samples in the middle of the music differ by this much.

@@ -108,6 +108,12 @@ impl GuideTab {
         }
     }
 
+    /// Whether the tab lists a faction's own entries (the Mechanics rules
+    /// are the same for all, and the Quick Start has no list).
+    pub fn per_faction(self) -> bool {
+        matches!(self, GuideTab::Buildings | GuideTab::Troops)
+    }
+
     fn index(self) -> usize {
         self as usize
     }
@@ -291,10 +297,10 @@ impl Guide {
     /// Where this tab and faction keep their selected row and scroll: the
     /// Mechanics list is one for every faction.
     fn slot(&self) -> (usize, usize) {
-        let f = if self.tab == GuideTab::Mechanics {
-            0
-        } else {
+        let f = if self.tab.per_faction() {
             self.faction
+        } else {
+            0
         };
         (self.tab.index(), f)
     }
@@ -359,19 +365,14 @@ impl Guide {
     /// Guide button on the selected building or regiment in the battle would
     /// use this). False, and nothing changes, when there is no such entry.
     pub fn show(&mut self, tab: GuideTab, faction: usize, name: &str) -> bool {
-        if tab == GuideTab::QuickStart {
-            return false;
-        }
-        // The Mechanics list is the same for every faction, so any will do.
-        if tab != GuideTab::Mechanics && self.data.factions.get(faction).is_none() {
-            return false;
-        }
+        // No list at all (the Quick Start, or a faction there isn't) finds
+        // nothing; the Mechanics list is the same for every faction.
         let list = entries_of(&self.data, tab, faction);
         let Some(at) = list.iter().position(|e| e.name == name) else {
             return false;
         };
         self.tab = tab;
-        if tab != GuideTab::Mechanics {
+        if tab.per_faction() {
             self.faction = faction;
         }
         let (t, f) = self.slot();
@@ -430,15 +431,15 @@ impl Guide {
 
         // Keys: Up and Down walk the list, Left and Right the factions.
         let quick = self.tab == GuideTab::QuickStart;
-        let mechanics = self.tab == GuideTab::Mechanics;
+        let per_faction = self.tab.per_faction();
         if !quick {
             if ui.input.up {
                 self.step(-1);
             } else if ui.input.down {
                 self.step(1);
-            } else if !mechanics && ui.input.left {
+            } else if per_faction && ui.input.left {
                 self.step_faction(-1);
-            } else if !mechanics && ui.input.right {
+            } else if per_faction && ui.input.right {
                 self.step_faction(1);
             }
         }
@@ -464,7 +465,7 @@ impl Guide {
             ui.reserve_ids(MAX_FACTIONS);
             let area = Rect::new(l.list.x, l.list.y, l.card.right() - l.list.x, l.list.h);
             crate::quick_start::draw(&mut ui.draw, area);
-        } else if mechanics {
+        } else if !per_faction {
             // One list for every faction: the buttons rest, with a note.
             ui.reserve_ids(MAX_FACTIONS);
             let first = l.factions[0];
@@ -490,10 +491,10 @@ impl Guide {
             self.card_panel(ui, &l);
         }
 
-        let keys = if mechanics {
-            "Up/Down pick an entry   Wheel scrolls   Esc closes"
-        } else {
+        let keys = if per_faction {
             "Up/Down pick an entry   Left/Right change faction   Wheel scrolls   Esc closes"
+        } else {
+            "Up/Down pick an entry   Wheel scrolls   Esc closes"
         };
         ui.label(
             l.panel.x + 24,
@@ -625,7 +626,7 @@ impl Guide {
             &fit(&e.kind, chars),
         );
         // A rule has no upgrades: no sub-tabs, and its text starts higher.
-        let rule = self.tab == GuideTab::Mechanics;
+        let rule = !self.tab.per_faction();
         if rule {
             self.card = CardTab::Overview;
             ui.reserve_ids(CardTab::ALL.len());

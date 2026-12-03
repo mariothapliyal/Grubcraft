@@ -1498,6 +1498,9 @@ struct Running {
     menu_open: bool,
     /// Whether a match has started (the sim is frozen until then).
     match_started: bool,
+    /// The music theme of the side being played, and whose it is: worked out
+    /// once per match and side ([`App::match_theme`]), not every frame.
+    theme_of_side: Option<(PlayerId, u8)>,
     /// A match over the network, whose turns come from the host.
     online: Option<online::Online>,
     /// The battle being recorded, or the replay being watched.
@@ -2629,6 +2632,7 @@ impl App {
             hud: hud_state,
             menu_open: show_menu,
             match_started: !show_menu,
+            theme_of_side: None,
             online: None,
             recording: None,
             watching: None,
@@ -8227,6 +8231,7 @@ impl Running {
         // the last match would match the new match's regiments.
         self.formation_pick = None;
         self.shown_formation = None;
+        self.theme_of_side = None;
         if let Some(sounds) = &mut self.sounds {
             sounds.new_match(self.heightmap.clone());
         }
@@ -8671,6 +8676,24 @@ impl Running {
         ));
     }
 
+    /// The music theme to play: the played side's faction's in a match, the
+    /// menus' otherwise. The faction is worked out when a match starts or
+    /// the side changes, since finding it may scan every regiment.
+    fn music_theme(&mut self) -> u8 {
+        if !self.match_started {
+            return gc_audio::SoundId::MENU_THEME;
+        }
+        let side = self.sandbox.side;
+        match self.theme_of_side {
+            Some((of, theme)) if of == side => theme,
+            _ => {
+                let theme = self.faction_of(side).index() as u8;
+                self.theme_of_side = Some((side, theme));
+                theme
+            }
+        }
+    }
+
     /// Once a frame: reopen a lost sound output, log what the GPU driver
     /// reported, and if the GPU is gone (nothing can be drawn any more) save
     /// the battle and leave.
@@ -8678,19 +8701,13 @@ impl Running {
         for message in self.renderer.take_gpu_messages() {
             logln!("grubcraft: {message}");
         }
+        // The music: the faction's theme in a match (the pause menu keeps
+        // it), the neutral one in the main menu.
+        let theme = self.music_theme();
         if let Some(sounds) = &mut self.sounds {
             sounds.reopen_if_lost();
             // The menu hushes the wind and the fighting.
             sounds.set_live(self.match_started && !self.menu_open);
-        }
-        // The music: the faction's theme in a match (the pause menu keeps
-        // it), the neutral one in the main menu.
-        let theme = if self.match_started {
-            self.faction_of(self.sandbox.side).index() as u8
-        } else {
-            gc_audio::SoundId::MENU_THEME
-        };
-        if let Some(sounds) = &mut self.sounds {
             sounds.set_theme(theme);
         }
         if self.renderer.device_lost() {

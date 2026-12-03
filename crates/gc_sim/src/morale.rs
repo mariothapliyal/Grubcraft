@@ -499,7 +499,13 @@ pub(crate) fn shake_friends(
     let reasons = &mut regs.why;
     combat.each_near(&at, p, Fx::from_int(tiles), Whose::Friends(owner), |j| {
         if j != i {
-            adjust(&mut morale[j], &mut state[j], &mut reasons[j], -points * SCALE, why);
+            adjust(
+                &mut morale[j],
+                &mut state[j],
+                &mut reasons[j],
+                -points * SCALE,
+                why,
+            );
         }
     });
 }

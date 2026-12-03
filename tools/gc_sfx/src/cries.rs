@@ -677,7 +677,17 @@ mod tests {
 
     #[test]
     fn every_faction_has_four_cries_of_a_sensible_length_and_loudness() {
-        let cries = all();
+        let cries: Vec<&Rendered> = (0..4u8)
+            .flat_map(|f| {
+                [Cry::Charge, Cry::Rout, Cry::Rally, Cry::Victory].map(|c| SoundId::cry(f, c))
+            })
+            .map(|id| {
+                crate::synth::bank()
+                    .iter()
+                    .find(|c| c.id == id)
+                    .expect("every cry is in the bank")
+            })
+            .collect();
         assert_eq!(cries.len(), 16);
         for c in &cries {
             let seconds = c.pcm.len() as f32 / c.rate as f32;

@@ -8,17 +8,14 @@
 //! its number private, the text says no number. Each entry is a plain
 //! [`GuideEntry`]: a summary, a "Numbers" table and a "See also" row.
 
+use crate::buildings::price_text;
+use crate::guide_data::{fact, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, morale,
     prisoners, relations, shrines, sites, terrain, titan, vision,
 };
 use gc_ui::guide::GuideEntry;
-
-/// The most characters in a Mechanics summary: the card is short, and a
-/// rule that needs more is two rules.
-#[cfg_attr(not(test), allow(dead_code))]
-pub const MAX_SUMMARY: usize = 350;
 
 /// The longest label a "Numbers" row can show (the card's label column).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -30,19 +27,6 @@ pub type TierPrices = Vec<(String, String, String)>;
 
 type Rows = Vec<(String, String)>;
 
-fn row(rows: &mut Rows, label: &str, value: impl Into<String>) {
-    rows.push((label.to_string(), value.into()));
-}
-
-/// Whole seconds as text: "20 s", or "5 min" when it is whole minutes.
-fn secs(s: u32) -> String {
-    if s >= 120 && s.is_multiple_of(60) {
-        format!("{} min", s / 60)
-    } else {
-        format!("{s} s")
-    }
-}
-
 fn ticks(t: u32) -> String {
     secs(t / TICKS_PER_SECOND)
 }
@@ -53,36 +37,22 @@ fn minutes(m: u32) -> String {
 
 /// Tiles in a fixed-point constant (the whole ones).
 fn fx_tiles(v: Fx) -> String {
-    format!("{} tiles", v.floor_int())
-}
-
-fn tiles(v: i32) -> String {
-    format!("{v} tiles")
+    tiles(v.floor_int())
 }
 
 /// Morale kept in tenths, as points: "1.5", "2".
 fn morale_points(tenths: i16) -> String {
-    let scale = gc_sim::morale::SCALE;
-    match tenths % scale {
-        0 => format!("{}", tenths / scale),
-        r => format!("{}.{}", tenths / scale, r.abs()),
-    }
+    num(f64::from(tenths) / f64::from(gc_sim::morale::SCALE))
 }
 
-/// Grub and Marrow as a price: "150 Grub", "500 Grub and 100 Marrow".
+/// Grub and Marrow as a price: "150 Grub", "500 Grub, 100 Marrow".
 fn price((grub, marrow): (u32, u32)) -> String {
-    match (grub, marrow) {
-        (g, 0) => format!("{g} Grub"),
-        (0, m) => format!("{m} Marrow"),
-        (g, m) => format!("{g} Grub and {m} Marrow"),
-    }
+    price_text(grub, marrow)
 }
 
 /// A price at a hamlet: Marrow worth a lot of Grub, as a one-place figure.
 fn grub_per_marrow(p: Fx) -> String {
-    let v = f64::from(p.raw()) / 65536.0;
-    let s = format!("{v:.1}");
-    s.trim_end_matches(".0").to_string()
+    num(f64::from(p.raw()) / 65536.0)
 }
 
 fn entry(
@@ -141,9 +111,9 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
 fn tiers_entry(tiers: &TierPrices) -> GuideEntry {
     let mut f = Rows::new();
     for (faction, two, three) in tiers {
-        row(&mut f, faction, format!("Tier 2: {two}. Tier 3: {three}"));
+        fact(&mut f, faction, format!("Tier 2: {two}. Tier 3: {three}"));
     }
-    row(
+    fact(
         &mut f,
         "Heroes",
         format!(
@@ -165,21 +135,21 @@ fn tiers_entry(tiers: &TierPrices) -> GuideEntry {
 
 fn upkeep_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Supply cap",
         format!("Housing raises it, to at most {}", economy::SUPPLY_LIMIT),
     );
     let mut from = 0;
     for (up_to, keep) in economy::UPKEEP {
-        row(
+        fact(
             &mut f,
             "Grub kept",
             format!("{keep}% with {from} to {up_to} supply used"),
         );
         from = up_to + 1;
     }
-    row(
+    fact(
         &mut f,
         "Hired troops",
         "Mercenaries take supply like your own",
@@ -198,12 +168,12 @@ fn upkeep_entry() -> GuideEntry {
 
 fn fog_of_war_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Sight",
         format!("{} edge to edge", fx_tiles(vision::SIGHT)),
     );
-    row(
+    fact(
         &mut f,
         "In a wood",
         format!(
@@ -212,7 +182,7 @@ fn fog_of_war_entry() -> GuideEntry {
             fx_tiles(vision::WOOD_MOVING)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Tall grass",
         format!(
@@ -220,7 +190,7 @@ fn fog_of_war_entry() -> GuideEntry {
             fx_tiles(vision::GRASS_STILL)
         ),
     );
-    row(
+    fact(
         &mut f,
         "At night",
         format!(
@@ -229,7 +199,7 @@ fn fog_of_war_entry() -> GuideEntry {
             fx_tiles(vision::DARK_MOVING)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Torches",
         format!(
@@ -237,7 +207,7 @@ fn fog_of_war_entry() -> GuideEntry {
             fx_tiles(vision::TORCH_LIGHT)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Ambush",
         format!(
@@ -247,7 +217,7 @@ fn fog_of_war_entry() -> GuideEntry {
             ticks(u32::from(vision::OFF_GUARD_TICKS))
         ),
     );
-    row(
+    fact(
         &mut f,
         "Volleys",
         format!(
@@ -269,12 +239,12 @@ fn fog_of_war_entry() -> GuideEntry {
 
 fn formations_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Tight, shields",
         format!("+{} melee defence", gc_sim::TIGHT_DEFENCE),
     );
-    row(
+    fact(
         &mut f,
         "Column",
         format!(
@@ -284,7 +254,7 @@ fn formations_entry() -> GuideEntry {
             gc_sim::COLUMN_DEFENCE
         ),
     );
-    row(
+    fact(
         &mut f,
         "Wedge",
         format!(
@@ -294,7 +264,7 @@ fn formations_entry() -> GuideEntry {
             gc_sim::WEDGE_DEFENCE
         ),
     );
-    row(&mut f, "Keys", "R or F cycles the formation");
+    fact(&mut f, "Keys", "R or F cycles the formation");
     entry(
         "Formations and frontage",
         "Rule, battle",
@@ -310,7 +280,7 @@ fn formations_entry() -> GuideEntry {
 
 fn charges_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Run-up",
         format!(
@@ -318,7 +288,7 @@ fn charges_entry() -> GuideEntry {
             ticks(u32::from(combat::RUN_UP_TICKS))
         ),
     );
-    row(
+    fact(
         &mut f,
         "Lasts",
         format!(
@@ -326,22 +296,22 @@ fn charges_entry() -> GuideEntry {
             ticks(u32::from(combat::CHARGE_TICKS))
         ),
     );
-    row(
+    fact(
         &mut f,
         "Downhill",
         format!("{}% of the bonus", terrain::CHARGE_DOWNHILL_PERCENT),
     );
-    row(
+    fact(
         &mut f,
         "Uphill",
         format!("{}% of the bonus", terrain::CHARGE_UPHILL_PERCENT),
     );
-    row(
+    fact(
         &mut f,
         "Wedge",
         format!("{}% of the bonus", gc_sim::WEDGE_CHARGE_PERCENT),
     );
-    row(
+    fact(
         &mut f,
         "Fall back",
         format!(
@@ -365,7 +335,7 @@ fn charges_entry() -> GuideEntry {
 
 fn morale_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Breaking point",
         format!(
@@ -376,7 +346,7 @@ fn morale_entry() -> GuideEntry {
             morale::ELITE_BREAK
         ),
     );
-    row(
+    fact(
         &mut f,
         "Rolled",
         format!(
@@ -385,12 +355,12 @@ fn morale_entry() -> GuideEntry {
             morale::LED_BREAK
         ),
     );
-    row(
+    fact(
         &mut f,
         "Never above",
         format!("{}% of hit points", morale::BREAK_CAP),
     );
-    row(
+    fact(
         &mut f,
         "Wavering",
         format!(
@@ -399,7 +369,7 @@ fn morale_entry() -> GuideEntry {
             morale::WAVERING_DAMAGE_PERCENT
         ),
     );
-    row(
+    fact(
         &mut f,
         "Hits to nerve",
         format!(
@@ -409,7 +379,7 @@ fn morale_entry() -> GuideEntry {
             morale::OUTNUMBERED_3
         ),
     );
-    row(
+    fact(
         &mut f,
         "Rally",
         format!(
@@ -417,7 +387,7 @@ fn morale_entry() -> GuideEntry {
             secs(morale::RALLY_SECONDS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Shattered",
         format!(
@@ -440,7 +410,7 @@ fn morale_entry() -> GuideEntry {
 
 fn prisoners_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Surrender",
         format!(
@@ -449,7 +419,7 @@ fn prisoners_entry() -> GuideEntry {
             tiles(prisoners::ALONE_TILES)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Stockade",
         format!(
@@ -458,7 +428,7 @@ fn prisoners_entry() -> GuideEntry {
             prisoners::OUTPOST_HOLDS
         ),
     );
-    row(
+    fact(
         &mut f,
         "Work",
         format!(
@@ -466,7 +436,7 @@ fn prisoners_entry() -> GuideEntry {
             prisoners::WORK_GRUB
         ),
     );
-    row(
+    fact(
         &mut f,
         "Recruit",
         format!("{}% of the ransom price", prisoners::RECRUIT_PERCENT),
@@ -488,7 +458,7 @@ fn prisoners_entry() -> GuideEntry {
 
 fn creeps_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Wakes",
         format!(
@@ -497,7 +467,7 @@ fn creeps_entry() -> GuideEntry {
             tiles(camps::AGGRO_NIGHT_TILES)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Chases",
         format!(
@@ -505,17 +475,17 @@ fn creeps_entry() -> GuideEntry {
             tiles(camps::LEASH_TILES)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Heals at home",
         format!("{}% of its hit points a second", camps::HEAL_PERCENT),
     );
-    row(
+    fact(
         &mut f,
         "No building",
         format!("Within {} of an uncleared camp", tiles(camps::GUARD_TILES)),
     );
-    row(
+    fact(
         &mut f,
         "Size",
         format!("Up to {} regiments a camp", camps::MAX_CAMP_REGIMENTS),
@@ -535,12 +505,12 @@ fn creeps_entry() -> GuideEntry {
 
 fn items_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Slots",
         format!("{} a hero, kept when it falls", items::SLOTS),
     );
-    row(
+    fact(
         &mut f,
         "Pick up",
         format!(
@@ -569,7 +539,7 @@ fn items_entry() -> GuideEntry {
                 format!("{} ({})", i.name, gives.join(", "))
             })
             .collect();
-        row(
+        fact(
             &mut f,
             &format!("Tier {tier}"),
             format!(
@@ -607,7 +577,7 @@ fn hamlets_entry() -> GuideEntry {
         } else {
             format!("{stalls} items up to tier {top}")
         };
-        row(
+        fact(
             &mut f,
             name,
             format!(
@@ -616,7 +586,7 @@ fn hamlets_entry() -> GuideEntry {
             ),
         );
     }
-    row(
+    fact(
         &mut f,
         "Meet",
         format!(
@@ -624,7 +594,7 @@ fn hamlets_entry() -> GuideEntry {
             tiles(hamlets::MEET_TILES)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Guard",
         format!(
@@ -632,7 +602,7 @@ fn hamlets_entry() -> GuideEntry {
             tiles(hamlets::GUARD_TILES)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Raised again",
         format!(
@@ -640,7 +610,7 @@ fn hamlets_entry() -> GuideEntry {
             secs(hamlets::REFORM_SECS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Held",
         format!(
@@ -668,13 +638,13 @@ fn market_entry() -> GuideEntry {
         ("Bazaar", hamlets::HamletKind::Bazaar),
     ];
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Lot",
         format!("{} Grub for Marrow, or Marrow for Grub", hamlets::LOT_GRUB),
     );
     for (name, kind) in kinds {
-        row(
+        fact(
             &mut f,
             name,
             format!(
@@ -683,7 +653,7 @@ fn market_entry() -> GuideEntry {
             ),
         );
     }
-    row(
+    fact(
         &mut f,
         "Each trade",
         format!(
@@ -691,12 +661,12 @@ fn market_entry() -> GuideEntry {
             hamlets::PRICE_STEP_PERCENT
         ),
     );
-    row(
+    fact(
         &mut f,
         "Drifts back",
         format!("1% every {}", secs(hamlets::DRIFT_SECS)),
     );
-    row(
+    fact(
         &mut f,
         "Where",
         format!(
@@ -727,13 +697,13 @@ fn mercenaries_entry() -> GuideEntry {
         } else {
             format!("then {} a minute", price(rule.upkeep))
         };
-        row(
+        fact(
             &mut f,
             name,
             format!("{}, {upkeep}, supply {}", price(rule.fee), rule.supply),
         );
     }
-    row(
+    fact(
         &mut f,
         "Upkeep",
         format!(
@@ -741,7 +711,7 @@ fn mercenaries_entry() -> GuideEntry {
             secs(hamlets::UPKEEP_SECS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Pools",
         format!(
@@ -749,7 +719,7 @@ fn mercenaries_entry() -> GuideEntry {
             secs(hamlets::POOL_REFILL_SECS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Need",
         format!(
@@ -780,7 +750,7 @@ fn companies_entry() -> GuideEntry {
     let mut f = Rows::new();
     for ((name, look), kind) in names.iter().zip(looks).zip(companies::CompanyKind::ALL) {
         let rule = kind.rule();
-        row(
+        fact(
             &mut f,
             name,
             format!(
@@ -791,12 +761,12 @@ fn companies_entry() -> GuideEntry {
             ),
         );
     }
-    row(
+    fact(
         &mut f,
         "On the map",
         format!("Up to {} a match", companies::MAX_COMPANIES),
     );
-    row(
+    fact(
         &mut f,
         "Term",
         format!(
@@ -805,7 +775,7 @@ fn companies_entry() -> GuideEntry {
             secs(companies::UPKEEP_SECS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Outbid",
         format!(
@@ -814,7 +784,7 @@ fn companies_entry() -> GuideEntry {
             companies::LOYAL_SUM
         ),
     );
-    row(
+    fact(
         &mut f,
         "Cheated",
         format!(
@@ -822,7 +792,7 @@ fn companies_entry() -> GuideEntry {
             companies::CHEAT_PERCENT
         ),
     );
-    row(
+    fact(
         &mut f,
         "Wander",
         format!(
@@ -845,7 +815,7 @@ fn companies_entry() -> GuideEntry {
 
 fn raiding_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "To sack",
         format!(
@@ -854,7 +824,7 @@ fn raiding_entry() -> GuideEntry {
             secs(hamlets::SACK_SECS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Loot",
         format!(
@@ -864,12 +834,12 @@ fn raiding_entry() -> GuideEntry {
             price(hamlets::HamletKind::Bazaar.store())
         ),
     );
-    row(
+    fact(
         &mut f,
         "Ruined",
         format!("Burns and stands ruined for {}", secs(hamlets::RUIN_SECS)),
     );
-    row(
+    fact(
         &mut f,
         "Rebuilt",
         format!(
@@ -877,7 +847,7 @@ fn raiding_entry() -> GuideEntry {
             secs(hamlets::REFILL_SECS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Cost",
         format!(
@@ -906,7 +876,7 @@ fn reputation_entry() -> GuideEntry {
         format!("{:+} liking, trust {:+}", r.liking, r.trust)
     };
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Start",
         format!(
@@ -915,15 +885,15 @@ fn reputation_entry() -> GuideEntry {
             relations::START_TRUST
         ),
     );
-    row(&mut f, "Traded", deed(Deed::Traded));
-    row(&mut f, "Cleared creeps", deed(Deed::Creeps));
-    row(&mut f, "Rescued", deed(Deed::Rescued));
-    row(&mut f, "Attacked", deed(Deed::Attacked));
-    row(&mut f, "Robbed", deed(Deed::Robbed));
-    row(&mut f, "Raided", deed(Deed::Raided));
-    row(&mut f, "Upkeep late", deed(Deed::PaidLate));
-    row(&mut f, "Broke a deal", deed(Deed::BrokeContract));
-    row(
+    fact(&mut f, "Traded", deed(Deed::Traded));
+    fact(&mut f, "Cleared creeps", deed(Deed::Creeps));
+    fact(&mut f, "Rescued", deed(Deed::Rescued));
+    fact(&mut f, "Attacked", deed(Deed::Attacked));
+    fact(&mut f, "Robbed", deed(Deed::Robbed));
+    fact(&mut f, "Raided", deed(Deed::Raided));
+    fact(&mut f, "Upkeep late", deed(Deed::PaidLate));
+    fact(&mut f, "Broke a deal", deed(Deed::BrokeContract));
+    fact(
         &mut f,
         "Fades",
         format!(
@@ -932,7 +902,7 @@ fn reputation_entry() -> GuideEntry {
             secs(relations::rule(Deed::Raided).half_secs)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Stance gap",
         format!("Liking must pass a line by {} to change it", relations::GAP),
@@ -952,7 +922,7 @@ fn reputation_entry() -> GuideEntry {
 
 fn sites_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Waystation",
         format!(
@@ -961,7 +931,7 @@ fn sites_entry() -> GuideEntry {
             price(sites::CACHE)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Lost caravan",
         format!(
@@ -971,7 +941,7 @@ fn sites_entry() -> GuideEntry {
             secs(sites::CARAVAN_SECS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Titan scar",
         format!(
@@ -979,7 +949,7 @@ fn sites_entry() -> GuideEntry {
             tiles(sites::TAKE_TILES)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Hermit",
         format!(
@@ -988,8 +958,8 @@ fn sites_entry() -> GuideEntry {
             secs(titan::FORETELL_SECS)
         ),
     );
-    row(&mut f, "Relic barrow", "A strong camp guards a tier 3 item");
-    row(
+    fact(&mut f, "Relic barrow", "A strong camp guards a tier 3 item");
+    fact(
         &mut f,
         "Most",
         format!("{} sites on a map", sites::MAX_SITES),
@@ -1011,12 +981,12 @@ fn titan_events_entry() -> GuideEntry {
     let [t1, t2, t3] = titan::TREMOR_MINUTES;
     let (b_lo, b_hi) = titan::BLOOM_EVERY_MINUTES;
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Tremors",
         format!("At minutes {t1}, {t2} and {t3} on Standard tempo"),
     );
-    row(
+    fact(
         &mut f,
         "Beacon",
         format!(
@@ -1025,7 +995,7 @@ fn titan_events_entry() -> GuideEntry {
             secs(titan::CLEAR_SECS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Bloodseep",
         format!(
@@ -1034,7 +1004,7 @@ fn titan_events_entry() -> GuideEntry {
             titan::BLOODSEEP_PERCENT
         ),
     );
-    row(
+    fact(
         &mut f,
         "Marrow Bloom",
         format!(
@@ -1042,7 +1012,7 @@ fn titan_events_entry() -> GuideEntry {
             titan::BLOOM_FROM_MINUTES
         ),
     );
-    row(
+    fact(
         &mut f,
         "Heartbeat",
         format!(
@@ -1054,7 +1024,7 @@ fn titan_events_entry() -> GuideEntry {
             morale_points(titan::HEARTBEAT_MORALE)
         ),
     );
-    row(&mut f, "Tempo", "Faster tempos bring every time forward");
+    fact(&mut f, "Tempo", "Faster tempos bring every time forward");
     entry(
         "Titan Events",
         "World, Conquest",
@@ -1070,7 +1040,7 @@ fn titan_events_entry() -> GuideEntry {
 
 fn shrines_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Take",
         format!(
@@ -1079,7 +1049,7 @@ fn shrines_entry() -> GuideEntry {
             secs(u32::from(shrines::CAPTURE_SECS))
         ),
     );
-    row(
+    fact(
         &mut f,
         "Aura",
         format!(
@@ -1088,12 +1058,12 @@ fn shrines_entry() -> GuideEntry {
             morale_points(shrines::AURA_MORALE)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Sight",
         "A held Shrine is seen round, like a watch post",
     );
-    row(
+    fact(
         &mut f,
         "Most",
         format!("{} Shrines on a map", shrines::MAX_SHRINES),
@@ -1113,9 +1083,9 @@ fn shrines_entry() -> GuideEntry {
 fn gut_fog_entry() -> GuideEntry {
     let (lo, hi) = gut_fog::DRIFT_SECS;
     let mut f = Rows::new();
-    row(&mut f, "Light", format!("{} banks", gut_fog::LIGHT_BANKS));
-    row(&mut f, "Heavy", format!("{} banks", gut_fog::HEAVY_BANKS));
-    row(
+    fact(&mut f, "Light", format!("{} banks", gut_fog::LIGHT_BANKS));
+    fact(&mut f, "Heavy", format!("{} banks", gut_fog::HEAVY_BANKS));
+    fact(
         &mut f,
         "Reach",
         format!(
@@ -1123,12 +1093,12 @@ fn gut_fog_entry() -> GuideEntry {
             tiles(gut_fog::BANK_TILES)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Drifts",
         format!("To a new place every {lo} to {hi} s, over low ground"),
     );
-    row(&mut f, "Sight", "Half as far into, out of or within a bank");
+    fact(&mut f, "Sight", "Half as far into, out of or within a bank");
     entry(
         "Gut Fog",
         "World, lobby setting",
@@ -1144,12 +1114,12 @@ fn gut_fog_entry() -> GuideEntry {
 
 fn post_game_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Opens",
         "Two seconds after the match is decided, at the end of a replay, or any time with J",
     );
-    row(
+    fact(
         &mut f,
         "Graphs",
         format!(
@@ -1157,7 +1127,7 @@ fn post_game_entry() -> GuideEntry {
             secs(gc_match::chronicle::SAMPLE_SECS)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Battles",
         format!(
@@ -1168,7 +1138,7 @@ fn post_game_entry() -> GuideEntry {
             gc_match::chronicle::MIN_LOST
         ),
     );
-    row(
+    fact(
         &mut f,
         "Watch",
         format!(
@@ -1190,7 +1160,7 @@ fn post_game_entry() -> GuideEntry {
 
 fn restage_entry() -> GuideEntry {
     let mut f = Rows::new();
-    row(
+    fact(
         &mut f,
         "Copies",
         format!(
@@ -1198,12 +1168,12 @@ fn restage_entry() -> GuideEntry {
             tiles(gc_match::restage::STANDING_BY_TILES as i32)
         ),
     );
-    row(
+    fact(
         &mut f,
         "Left out",
         "Workers, creeps, hamlet garrisons, buildings and the economy",
     );
-    row(&mut f, "Where", "Conquest matches only, on this machine");
+    fact(&mut f, "Where", "Conquest matches only, on this machine");
     entry(
         "Restage",
         "Screen",
@@ -1219,6 +1189,7 @@ fn restage_entry() -> GuideEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::guide_data::MAX_SUMMARY;
 
     fn tiers() -> TierPrices {
         vec![(
@@ -1371,7 +1342,7 @@ mod tests {
         assert_eq!(secs(90), "90 s");
         assert_eq!(ticks(60), "3 s");
         assert_eq!(price((150, 0)), "150 Grub");
-        assert_eq!(price((500, 100)), "500 Grub and 100 Marrow");
+        assert_eq!(price((500, 100)), "500 Grub, 100 Marrow");
         assert_eq!(grub_per_marrow(Fx::from_int(4)), "4");
         assert_eq!(grub_per_marrow(Fx::from_ratio(18, 5)), "3.6");
     }

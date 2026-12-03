@@ -21,7 +21,7 @@
 use crate::camera::Listener;
 use crate::from_fx_vec;
 use crate::puppets::Hit;
-use gc_audio::{Audio, Bank, Cry, SoundId, VOICE_SECONDS, VoiceLine};
+use gc_audio::{Audio, Bank, Bus, Cry, SoundId, VOICE_SECONDS, VoiceLine};
 use gc_platform::logln;
 use gc_render::HitStyle;
 use gc_sim::champions::Outcome;
@@ -220,65 +220,54 @@ impl CryCap {
 struct VoiceGate {
     /// When the line now sounding ends.
     free_at: f32,
-    /// Before when no acknowledgement of that kind (selected, ordered) may
+    /// Before when no line of that kind (a [`VoiceLine`] as an index) may
     /// sound.
-    ack_quiet: [f32; 2],
-    /// Before when no bark of that kind (under attack, routing) may sound.
-    bark_quiet: [f32; 2],
+    quiet: [f32; 4],
     /// Which take of each acknowledgement sounds next: they take turns.
     turn: [u8; 2],
 }
 
 impl VoiceGate {
+    /// Seconds before `line` may sound again once it has (`far`: the regiment
+    /// a bark is about is out of view).
+    fn gap(line: VoiceLine, far: bool) -> f32 {
+        match line {
+            VoiceLine::Select | VoiceLine::Order => ACK_COOLDOWN[line as usize],
+            VoiceLine::UnderAttack if far => ATTACKED_GAP_FAR,
+            VoiceLine::UnderAttack => ATTACKED_GAP_NEAR,
+            VoiceLine::Routing => ROUTING_GAP,
+        }
+    }
+
+    /// Whether no line may sound at `now`: one is sounding, or `line` was
+    /// said not long ago.
+    fn closed(&self, line: VoiceLine, now: f32) -> bool {
+        now < self.free_at || now < self.quiet[line as usize]
+    }
+
     /// Whether `line` may sound at `now` (`far`: the regiment it is about is
     /// out of view). If so, it is counted as sounding and, for an
     /// acknowledgement, the take to play is returned.
     fn admit(&mut self, line: VoiceLine, now: f32, far: bool) -> Option<u8> {
-        if now < self.free_at {
+        if self.closed(line, now) {
             return None;
         }
-        let slot = match line {
-            VoiceLine::Select | VoiceLine::Order => {
-                let kind = line as usize;
-                if now < self.ack_quiet[kind] {
-                    return None;
-                }
-                self.ack_quiet[kind] = now + ACK_COOLDOWN[kind];
-                let take = self.turn[kind];
-                self.turn[kind] = 1 - take;
-                self.free_at = now + VOICE_SLOT;
-                return Some(take);
-            }
-            VoiceLine::UnderAttack => 0,
-            VoiceLine::Routing => 1,
-        };
-        if now < self.bark_quiet[slot] {
-            return None;
-        }
-        self.bark_quiet[slot] = now
-            + match line {
-                VoiceLine::UnderAttack if far => ATTACKED_GAP_FAR,
-                VoiceLine::UnderAttack => ATTACKED_GAP_NEAR,
-                _ => ROUTING_GAP,
-            };
+        self.quiet[line as usize] = now + VoiceGate::gap(line, far);
         self.free_at = now + VOICE_SLOT;
-        Some(0)
+        Some(match line {
+            VoiceLine::Select | VoiceLine::Order => {
+                let turn = &mut self.turn[line as usize];
+                let take = *turn;
+                *turn = 1 - take;
+                take
+            }
+            VoiceLine::UnderAttack | VoiceLine::Routing => 0,
+        })
     }
 
     fn forget(&mut self) {
         *self = VoiceGate::default();
     }
-}
-
-/// Which of the Settings volume sliders a sound answers to (besides Master).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Channel {
-    /// Battle, weather, siege and ambient sounds (the Effects slider).
-    Effects,
-    /// Regiments' voices: cries, acknowledgements and barks (Unit voices).
-    Voices,
-    /// Interface clicks (Interface).
-    Interface,
 }
 
 /// The Settings sliders, each 0..=100.
@@ -303,12 +292,12 @@ impl Volumes {
         }
     }
 
-    /// What the slider of `channel` does to a sound's gain, 0.0..=1.0.
-    fn of(self, channel: Channel) -> f32 {
-        slider_gain(match channel {
-            Channel::Effects => self.effects,
-            Channel::Voices => self.voices,
-            Channel::Interface => self.interface,
+    /// What the slider of `bus` does to the sounds on it, 0.0..=1.0.
+    fn of(self, bus: Bus) -> f32 {
+        slider_gain(match bus {
+            Bus::Effects => self.effects,
+            Bus::Voices => self.voices,
+            Bus::Interface => self.interface,
         })
     }
 }
@@ -598,6 +587,21 @@ impl Seen {
     fn cried(&mut self, kind: Cry, tick: u32) {
         self.cry_quiet[kind as usize] = tick + CRY_COOLDOWN[kind as usize];
     }
+
+    /// [`BARK_COOLDOWN`]'s kind of a bark: under attack or routing.
+    fn bark_kind(line: VoiceLine) -> usize {
+        usize::from(line == VoiceLine::Routing)
+    }
+
+    /// Whether this regiment may be heard to bark `line` at `tick`.
+    fn may_bark(&self, line: VoiceLine, tick: u32) -> bool {
+        tick >= self.bark_quiet[Seen::bark_kind(line)]
+    }
+
+    fn barked(&mut self, line: VoiceLine, tick: u32) {
+        let kind = Seen::bark_kind(line);
+        self.bark_quiet[kind] = tick + BARK_COOLDOWN[kind];
+    }
 }
 
 /// How many arrows a volley in the air carries (`Landed` doesn't say), so
@@ -862,6 +866,9 @@ impl Sounds {
             self.music_on,
         );
         self.audio.set_master_volume(master);
+        for bus in Bus::ALL {
+            self.audio.set_bus_volume(bus, self.volumes.of(bus));
+        }
         self.audio.set_music_theme(self.theme);
         self.audio.set_music_volume(music);
         self.audio
@@ -931,7 +938,8 @@ impl Sounds {
         let tick = world.tick_count();
 
         self.volleys(world, heard, &shown, &known);
-        self.regiments_told(world, heard, viewer, &shown, &voice);
+        let now = self.epoch.elapsed().as_secs_f32();
+        self.regiments_told(world, heard, (viewer, now), &shown, &voice);
         self.charges(world, heard, &shown, &voice);
         self.duel(world, heard, &shown, &voice);
 
@@ -1028,11 +1036,9 @@ impl Sounds {
         {
             beds[bed] = layer;
         }
-        // Every bed is an effect: the Effects slider sets how loud.
-        let effects = self.volumes.of(Channel::Effects);
         for (bed, mix) in beds.into_iter().enumerate() {
             let mix = BedMix {
-                level: mix.level.min(1.0) * effects,
+                level: mix.level.min(1.0),
                 dull: (mix.dull + self.muffle).min(1.0),
                 ..mix
             };
@@ -1074,7 +1080,13 @@ impl Sounds {
     /// The slot noting `handle`'s cool-down: a new one when a regiment has
     /// taken the slot of another.
     fn seen_mut(&mut self, handle: RegimentHandle) -> &mut Seen {
-        let slot = &mut self.seen[handle.index as usize];
+        Sounds::seen_slot(&mut self.seen, handle)
+    }
+
+    /// [`seen_mut`](Sounds::seen_mut) on the slots alone, for when the rest
+    /// of `self` is in use.
+    fn seen_slot(seen: &mut [Option<Seen>], handle: RegimentHandle) -> &mut Seen {
+        let slot = &mut seen[handle.index as usize];
         if slot.is_none_or(|s| s.handle != handle) {
             *slot = Some(Seen {
                 handle,
@@ -1094,7 +1106,7 @@ impl Sounds {
         &mut self,
         world: &World,
         heard: bool,
-        viewer: PlayerId,
+        (viewer, now): (PlayerId, f32),
         shown: &impl Fn(RegimentHandle) -> bool,
         voice: &impl Fn(UnitId) -> Option<Voice>,
     ) {
@@ -1103,15 +1115,10 @@ impl Sounds {
             match *e {
                 Event::Contact { regiment, foe } => {
                     // The one met was attacked (a charge, or a flank).
-                    if heard
-                        && world
-                            .regiments
-                            .get(regiment)
-                            .is_some_and(|r| r.owner != viewer)
-                    {
-                        self.bark(world, foe, VoiceLine::UnderAttack, viewer, voice);
-                    }
                     if let Some(r) = world.regiments.get(regiment) {
+                        if heard && r.owner != viewer {
+                            self.bark(world, foe, VoiceLine::UnderAttack, (viewer, now), voice);
+                        }
                         self.hushed = !heard || !shown(regiment);
                         let at = from_fx_vec(r.position);
                         self.play_at(SoundId::Charge, at, 1.0, 1.4, PRI_CHARGE);
@@ -1147,7 +1154,7 @@ impl Sounds {
                                             world,
                                             regiment,
                                             VoiceLine::Routing,
-                                            viewer,
+                                            (viewer, now),
                                             voice,
                                         );
                                     }
@@ -1162,7 +1169,13 @@ impl Sounds {
                 }
                 Event::Losses { regiment, lost } => {
                     if heard && lost > 0 {
-                        self.bark(world, regiment, VoiceLine::UnderAttack, viewer, voice);
+                        self.bark(
+                            world,
+                            regiment,
+                            VoiceLine::UnderAttack,
+                            (viewer, now),
+                            voice,
+                        );
                     }
                     let Some(r) = world.regiments.get(regiment).filter(|r| r.engaged) else {
                         continue;
@@ -1201,15 +1214,7 @@ impl Sounds {
                 // is a softer, slower sound.
                 Event::Flooded { closed } if heard => {
                     let (gain, speed) = if closed { (0.8, 1.0) } else { (0.4, 0.8) };
-                    self.emit(
-                        Channel::Effects,
-                        SoundId::FloodRush,
-                        gain,
-                        0.0,
-                        PRI_MORALE,
-                        0.2,
-                        speed,
-                    );
+                    self.emit(SoundId::FloodRush, gain, 0.0, PRI_MORALE, 0.2, speed);
                 }
                 _ => {}
             }
@@ -1250,11 +1255,11 @@ impl Sounds {
             Cry::Rout | Cry::Rally => 0.8,
             Cry::Victory => 1.0,
         };
-        self.play_at_on(
-            Channel::Voices,
+        self.play_at_speed(
             SoundId::cry(voice.faction.index() as u8, kind),
             at,
-            (gain, CRY_REACH),
+            gain,
+            CRY_REACH,
             PRI_CRY,
             1.0,
         );
@@ -1487,20 +1492,6 @@ impl Sounds {
         priority: u8,
         speed: f32,
     ) {
-        self.play_at_on(Channel::Effects, sound, at, (gain, reach), priority, speed);
-    }
-
-    /// [`play_at_speed`](Sounds::play_at_speed) on a volume `channel`; `gain`
-    /// and `reach` are as for [`play_at`](Sounds::play_at).
-    fn play_at_on(
-        &self,
-        channel: Channel,
-        sound: SoundId,
-        at: Vec2,
-        (gain, reach): (f32, f32),
-        priority: u8,
-        speed: f32,
-    ) {
         if self.hushed {
             return;
         }
@@ -1514,7 +1505,6 @@ impl Sounds {
         let pan = offset.dot(self.right) / (radius * 0.5);
         // The highs go first with distance.
         self.emit(
-            channel,
             sound,
             gain * near * near,
             pan,
@@ -1524,27 +1514,12 @@ impl Sounds {
         );
     }
 
-    /// Every sound the game plays goes out here: the gain is scaled by the
-    /// slider of its `channel` (Master is the mixer's, and mute with it).
-    #[allow(clippy::too_many_arguments)]
-    fn emit(
-        &self,
-        channel: Channel,
-        sound: SoundId,
-        gain: f32,
-        pan: f32,
-        priority: u8,
-        dull: f32,
-        speed: f32,
-    ) {
-        self.audio.play_muffled(
-            sound,
-            gain * self.volumes.of(channel),
-            pan,
-            priority,
-            dull,
-            speed,
-        );
+    /// Every sound the game plays goes out here. The volume sliders (Master
+    /// included, and mute with it) are the mixer's: it puts each sound on its
+    /// bus ([`SoundId::bus`]).
+    fn emit(&self, sound: SoundId, gain: f32, pan: f32, priority: u8, dull: f32, speed: f32) {
+        self.audio
+            .play_muffled(sound, gain, pan, priority, dull, speed);
     }
 
     /// A siege's sound, where it happened (see [`crate::siege`]): blows
@@ -1635,7 +1610,7 @@ impl Sounds {
             P::HitConfirm => (SoundId::HitArmour, 0.4, 1.15, PRI_CRY),
             P::Dodge => (SoundId::ArrowRelease, 0.3, 0.6, PRI_BLOWS),
         };
-        self.emit(Channel::Effects, id, gain, 0.0, priority, 0.0, speed);
+        self.emit(id, gain, 0.0, priority, 0.0, speed);
     }
 
     /// Thunder, heard everywhere: `loud` (0 to 1) is how near the stroke
@@ -1645,7 +1620,6 @@ impl Sounds {
     pub fn thunder(&self, loud: f32, volume: f32) {
         let loud = loud.clamp(0.0, 1.0);
         self.emit(
-            Channel::Effects,
             SoundId::Thunder,
             loud * THUNDER_GAIN * volume,
             0.0,
@@ -1659,24 +1633,8 @@ impl Sounds {
     /// a horn, loud wherever the camera is, panned towards it.
     pub fn ambush(&self, at: Vec2) {
         let pan = ((at - self.focus).dot(self.right) / self.hearing.max(1.0)).clamp(-1.0, 1.0);
-        self.emit(
-            Channel::Effects,
-            SoundId::Charge,
-            1.0,
-            pan,
-            PRI_MORALE,
-            0.0,
-            1.0,
-        );
-        self.emit(
-            Channel::Effects,
-            SoundId::RoutHorn,
-            0.6,
-            pan,
-            PRI_MORALE,
-            0.0,
-            1.0,
-        );
+        self.emit(SoundId::Charge, 1.0, pan, PRI_MORALE, 0.0, 1.0);
+        self.emit(SoundId::RoutHorn, 0.6, pan, PRI_MORALE, 0.0, 1.0);
     }
 
     /// Interface click: full volume, centred.
@@ -1686,7 +1644,7 @@ impl Sounds {
             UiSound::Move => SoundId::UiMove,
             UiSound::Attack => SoundId::UiAttack,
         };
-        self.emit(Channel::Interface, id, 0.8, 0.0, PRI_UI, 0.0, 1.0);
+        self.emit(id, 0.8, 0.0, PRI_UI, 0.0, 1.0);
     }
 
     /// A unit voice line, in `faction`'s voice, for the regiment the player
@@ -1697,7 +1655,7 @@ impl Sounds {
         let now = self.epoch.elapsed().as_secs_f32();
         if let Some(take) = self.voice.admit(line, now, false) {
             let id = SoundId::voice(faction.index() as u8, line, take);
-            self.emit(Channel::Voices, id, ACK_GAIN, 0.0, PRI_VOICE, 0.0, 1.0);
+            self.emit(id, ACK_GAIN, 0.0, PRI_VOICE, 0.0, 1.0);
         }
     }
 
@@ -1712,31 +1670,31 @@ impl Sounds {
         world: &World,
         regiment: RegimentHandle,
         line: VoiceLine,
-        viewer: PlayerId,
+        (viewer, now): (PlayerId, f32),
         voice: &impl Fn(UnitId) -> Option<Voice>,
     ) {
+        // Most barks are refused: look at the cheap reasons first.
+        if self.voice.closed(line, now) {
+            return;
+        }
         let Some(r) = world.regiments.get(regiment).filter(|r| r.owner == viewer) else {
             return;
         };
         let Some(v) = voice(r.unit) else {
             return;
         };
-        let kind = usize::from(line == VoiceLine::Routing);
-        let tick = world.tick_count();
-        if tick < self.seen_mut(regiment).bark_quiet[kind] {
-            return;
-        }
         let at = from_fx_vec(r.position);
         let far = !self.in_earshot(at, 1.0);
-        let now = self.epoch.elapsed().as_secs_f32();
-        if self.voice.admit(line, now, far).is_none() {
+        let tick = world.tick_count();
+        let seen = Sounds::seen_slot(&mut self.seen, regiment);
+        if !seen.may_bark(line, tick) || self.voice.admit(line, now, far).is_none() {
             return;
         }
-        self.seen_mut(regiment).bark_quiet[kind] = tick + BARK_COOLDOWN[kind];
+        seen.barked(line, tick);
         let side = (at - self.focus).dot(self.right) / self.hearing.max(1.0);
         let id = SoundId::voice(v.faction.index() as u8, line, 0);
         let pan = (side * 0.6).clamp(-0.8, 0.8);
-        self.emit(Channel::Voices, id, BARK_GAIN, pan, PRI_VOICE, 0.0, 1.0);
+        self.emit(id, BARK_GAIN, pan, PRI_VOICE, 0.0, 1.0);
     }
 
     /// The Settings sliders moved: applies at once.
@@ -1746,8 +1704,6 @@ impl Sounds {
             return;
         }
         self.volumes = volumes;
-        // The beds' levels carry the Effects slider: send them again.
-        self.beds.forget();
         self.apply_state();
     }
 
@@ -2226,6 +2182,16 @@ mod tests {
             bark_quiet: [0; 2],
         };
         assert_eq!(seen.bark_quiet, [0, 0], "a fresh regiment may bark at once");
+        let mut seen = seen;
+        assert!(seen.may_bark(VoiceLine::UnderAttack, 0));
+        seen.barked(VoiceLine::UnderAttack, 100);
+        let wait = 100 + BARK_COOLDOWN[0];
+        assert!(!seen.may_bark(VoiceLine::UnderAttack, wait - 1));
+        assert!(seen.may_bark(VoiceLine::UnderAttack, wait));
+        assert!(
+            seen.may_bark(VoiceLine::Routing, 100),
+            "each kind has its own"
+        );
         // Longer for being attacked (it is attacked all fight) than for
         // breaking (which it does once).
         assert!(BARK_COOLDOWN[0] > BARK_COOLDOWN[1]);
@@ -2241,20 +2207,20 @@ mod tests {
             voices: 25,
             interface: 100,
         };
-        assert_eq!(v.of(Channel::Effects), 0.5);
-        assert_eq!(v.of(Channel::Voices), 0.25);
-        assert_eq!(v.of(Channel::Interface), 1.0);
+        assert_eq!(v.of(Bus::Effects), 0.5);
+        assert_eq!(v.of(Bus::Voices), 0.25);
+        assert_eq!(v.of(Bus::Interface), 1.0);
         let silent = Volumes {
             effects: 0,
             voices: 0,
             interface: 0,
             ..v
         };
-        for channel in [Channel::Effects, Channel::Voices, Channel::Interface] {
-            assert_eq!(silent.of(channel), 0.0);
+        for bus in Bus::ALL {
+            assert_eq!(silent.of(bus), 0.0);
         }
         // A hand-edited slider past the end doesn't boost.
-        assert_eq!(Volumes { voices: 250, ..v }.of(Channel::Voices), 1.0);
+        assert_eq!(Volumes { voices: 250, ..v }.of(Bus::Voices), 1.0);
     }
 
     fn roar(level: f32) -> BedMix {

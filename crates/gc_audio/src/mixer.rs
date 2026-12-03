@@ -4,7 +4,7 @@
 //! talks to it only through the command queue.
 
 use crate::adpcm::Decoder;
-use crate::bank::{Bank, Clip, SoundId};
+use crate::bank::{Bank, Bus, Clip, SoundId};
 use crate::queue::{Command, Consumer};
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -125,6 +125,8 @@ struct Voice {
     /// Start order, to find the oldest.
     age: u32,
     active: bool,
+    /// Its volume bus (a [`Bus`] as an index).
+    bus: usize,
     /// Low-pass coefficient (1.0 = off) and its state: distance takes the
     /// highs off a sound.
     alpha: f32,
@@ -214,6 +216,9 @@ pub struct Mixer {
     intensity: f32,
     intensity_target: f32,
     master: f32,
+    /// The gain of each bus ([`Bus`] as an index), applied to every sound on
+    /// it as it is mixed.
+    buses: [f32; Bus::ALL.len()],
     age: u32,
     commands: Consumer,
     meter: Arc<Meter>,
@@ -239,6 +244,7 @@ impl Mixer {
             score: 0,
             age: 0,
             active: false,
+            bus: 0,
             alpha: 1.0,
             lp: 0.0,
         };
@@ -256,6 +262,7 @@ impl Mixer {
             intensity: 0.0,
             intensity_target: 0.0,
             master: 1.0,
+            buses: [1.0; Bus::ALL.len()],
             age: 0,
             commands,
             meter,
@@ -289,6 +296,7 @@ impl Mixer {
             Command::MusicIntensity(v) => self.intensity_target = f32::from(v) / 255.0,
             Command::MusicVolume(v) => self.set_music_volume(f32::from(v) / 255.0),
             Command::MasterVolume(v) => self.master = f32::from(v) / 255.0,
+            Command::BusVolume(bus, v) => self.buses[bus as usize] = f32::from(v) / 255.0,
             Command::MusicTheme(v) => self.set_music_theme(v.min(SoundId::MENU_THEME)),
             Command::StopEffects => {
                 for v in &mut self.voices {
@@ -393,6 +401,7 @@ impl Mixer {
             score,
             age: self.age,
             active: true,
+            bus: sound.bus() as usize,
             alpha: dull_alpha(f32::from(dull) / 255.0, self.rate),
             lp: 0.0,
         };
@@ -406,10 +415,12 @@ impl Mixer {
         out.fill(0.0);
         let frames = out.len() / 2;
 
+        let buses = self.buses;
         for v in &mut self.voices {
             if !v.active {
                 continue;
             }
+            let (left, right) = (v.left * buses[v.bus], v.right * buses[v.bus]);
             let Some(clip) = self.bank.clip(v.sound) else {
                 v.active = false;
                 continue;
@@ -423,8 +434,8 @@ impl Mixer {
                         } else {
                             s
                         };
-                        frame[0] += s * v.left;
-                        frame[1] += s * v.right;
+                        frame[0] += s * left;
+                        frame[1] += s * right;
                     }
                     None => {
                         v.active = false;
@@ -459,7 +470,8 @@ impl Mixer {
                 // Looping clips never end.
                 let s = bed.cursor.sample(&bed.clip, bed.step).unwrap_or(0.0);
                 bed.lp += alpha * (s - bed.lp);
-                let s = bed.lp * (from + slope * i as f32) * BED_LEVEL;
+                let s =
+                    bed.lp * (from + slope * i as f32) * BED_LEVEL * buses[Bus::Effects as usize];
                 frame[0] += s * left;
                 frame[1] += s * right;
             }
@@ -932,5 +944,73 @@ mod tests {
         assert!(soft_clip(1.5) <= 1.0001);
         assert!(soft_clip(10.0) <= 1.0001);
         assert!(soft_clip(-10.0) >= -1.0001);
+    }
+
+    #[test]
+    fn each_bus_scales_its_own_sounds_even_while_they_play() {
+        let pcm = tone(4000, 1.0, 0.2);
+        let ids = [
+            SoundId::Clash,
+            SoundId::EmberSelectA,
+            SoundId::EmberCharge,
+            SoundId::UiSelect,
+            SoundId::BedWind,
+        ];
+        let sources: Vec<ClipSource> = ids
+            .into_iter()
+            .map(|id| ClipSource {
+                id,
+                rate: RATE,
+                looped: id == SoundId::BedWind,
+                pcm: &pcm,
+            })
+            .collect();
+        let blob: &'static [u8] = Box::leak(write_bank(&sources).into_boxed_slice());
+        let loudness = |sound: SoundId, quiet: Option<Bus>| {
+            let (tx, rx) = channel(64);
+            let mut mixer = Mixer::new(
+                Bank::parse(blob).unwrap(),
+                RATE,
+                rx,
+                Arc::new(Meter::default()),
+            );
+            if sound.is_bed() {
+                tx.push(bed(0, 255, 0, 0));
+                // Let it fade in.
+                for _ in 0..10 {
+                    render(&mut mixer, 2000);
+                }
+            } else {
+                tx.push(play(sound, 255, 0, 100));
+                render(&mut mixer, 64);
+            }
+            // The bus moves after the sound has started.
+            if let Some(bus) = quiet {
+                tx.push(Command::BusVolume(bus, 0));
+            }
+            peak(&render(&mut mixer, 256))
+        };
+        for (sound, bus) in [
+            (SoundId::Clash, Bus::Effects),
+            (SoundId::EmberSelectA, Bus::Voices),
+            (SoundId::EmberCharge, Bus::Voices),
+            (SoundId::UiSelect, Bus::Interface),
+            (SoundId::BedWind, Bus::Effects),
+        ] {
+            assert_eq!(sound.bus(), bus);
+            assert!(loudness(sound, None) > 0.01, "{sound:?} is silent");
+            for other in Bus::ALL {
+                let want = if other == bus { 0.0 } else { 0.01 };
+                let got = loudness(sound, Some(other));
+                assert!(
+                    if other == bus {
+                        got == want
+                    } else {
+                        got > want
+                    },
+                    "{sound:?} with {other:?} at 0: {got}"
+                );
+            }
+        }
     }
 }

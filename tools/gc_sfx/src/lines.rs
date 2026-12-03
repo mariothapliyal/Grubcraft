@@ -20,30 +20,24 @@ use crate::cries::{
 };
 use crate::synth::{Buf, Rendered, SFX_RATE};
 use crate::voices::{Layer, Take, crowd};
-use gc_audio::{SoundId, VoiceLine};
+use gc_audio::SoundId;
 
-/// The lines, in [`SoundId`] order: for each faction its two selection
-/// takes, two order takes, its under-attack bark and its routing bark.
+/// How loud each line is made, as a fraction of full scale.
+const PEAK: f32 = 0.85;
+
+/// The lines, in [`SoundId`] order: each faction's row of
+/// [`SoundId::VOICES`] (its selection takes, order takes, under-attack bark
+/// and routing bark).
 pub fn all() -> Vec<Rendered> {
+    let recipes: [fn(SoundId) -> Layer; 4] = [ember, brood, choir, carrion];
     let mut out = Vec::new();
-    for (faction, voice) in [ember, brood, choir, carrion].into_iter().enumerate() {
-        for (slot, (line, variant)) in [
-            (VoiceLine::Select, 0),
-            (VoiceLine::Select, 1),
-            (VoiceLine::Order, 0),
-            (VoiceLine::Order, 1),
-            (VoiceLine::UnderAttack, 0),
-            (VoiceLine::Routing, 0),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (layer, peak) = voice(slot);
+    for (row, recipe) in SoundId::VOICES.into_iter().zip(recipes) {
+        for id in row {
             out.push(Rendered {
-                id: SoundId::voice(faction as u8, line, variant),
+                id,
                 rate: SFX_RATE,
                 looped: false,
-                pcm: Buf::from_samples(layer.s, SFX_RATE).finish(peak, true),
+                pcm: Buf::from_samples(recipe(id).s, SFX_RATE).finish(PEAK, true),
             });
         }
     }
@@ -52,10 +46,10 @@ pub fn all() -> Vec<Rendered> {
 
 // ------------------------------------------------------------ Ember Clans
 
-fn ember(slot: usize) -> (Layer, f32) {
-    let layer = match slot {
+fn ember(id: SoundId) -> Layer {
+    match id {
         // "Aye?": one man's answer, with a second a breath behind.
-        0 => Layer::new(0.8)
+        SoundId::EmberSelectA => Layer::new(0.8)
             .lay(&[
                 Take::new(adv!("yes0"), 0.0, 0.0, 0.9),
                 Take::new(adv!("yes0"), 0.035, -0.4, 0.4),
@@ -64,7 +58,7 @@ fn ember(slot: usize) -> (Layer, f32) {
             .bloom(0.3)
             .shape(0.008, 0.2)
             .squash(1.4),
-        1 => Layer::new(0.65)
+        SoundId::EmberSelectB => Layer::new(0.65)
             .lay(&[
                 Take::new(adv!("yes1"), 0.0, -1.0, 0.9),
                 Take::new(adv!("yes1"), 0.03, 0.4, 0.4),
@@ -74,7 +68,7 @@ fn ember(slot: usize) -> (Layer, f32) {
             .shape(0.008, 0.15)
             .squash(1.4),
         // "Forward!" and "At them!": short shouts of the attack pack.
-        2 => Layer::new(0.8)
+        SoundId::EmberOrderA => Layer::new(0.8)
             .lay(&[
                 Take::new(adv!("attack1"), 0.0, 1.0, 0.9),
                 Take::new(adv!("attack1"), 0.03, 1.4, 0.35),
@@ -83,7 +77,7 @@ fn ember(slot: usize) -> (Layer, f32) {
             .bloom(0.35)
             .shape(0.008, 0.2)
             .squash(1.5),
-        3 => Layer::new(0.95)
+        SoundId::EmberOrderB => Layer::new(0.95)
             .lay(&[
                 Take::new(adv!("attack3"), 0.0, -1.0, 0.9),
                 Take::new(adv!("yes1"), 0.45, 2.0, 0.5),
@@ -93,7 +87,7 @@ fn ember(slot: usize) -> (Layer, f32) {
             .shape(0.008, 0.25)
             .squash(1.5),
         // "We're under attack!": a loud alarm and cries of the hurt.
-        4 => Layer::new(0.95)
+        SoundId::EmberAttacked => Layer::new(0.95)
             .lay(&all_of(vec![
                 crowd(
                     Take::new(adv!("attackbig3"), 0.0, 2.0, 0.9),
@@ -112,7 +106,7 @@ fn ember(slot: usize) -> (Layer, f32) {
             .shape(0.006, 0.25)
             .squash(1.6),
         // "Run!": men crying out as they turn and run.
-        _ => Layer::new(0.95)
+        SoundId::EmberRouting => Layer::new(0.95)
             .lay(&all_of(vec![
                 crowd(
                     Take::new(adv!("hurt2"), 0.0, 2.0, 0.6)
@@ -133,16 +127,16 @@ fn ember(slot: usize) -> (Layer, f32) {
             .bloom(0.4)
             .shape(0.006, 0.25)
             .squash(1.4),
-    };
-    (layer, 0.85)
+        _ => unreachable!("Ember has no line {id:?}"),
+    }
 }
 
 // ----------------------------------------------------------------- Brood
 
-fn brood(slot: usize) -> (Layer, f32) {
-    let layer = match slot {
+fn brood(id: SoundId) -> Layer {
+    match id {
         // A few clicks and a chirp, chopped like mandibles.
-        0 => Layer::new(0.6)
+        SoundId::BroodSelectA => Layer::new(0.6)
             .lay(&[
                 Take::new(crea!("bug_03"), 0.0, 2.0, 0.9),
                 Take::new(crea!("alien_06"), 0.2, 4.0, 0.9),
@@ -152,7 +146,7 @@ fn brood(slot: usize) -> (Layer, f32) {
             .plus(&hiss(0.6, 0.0, 0.5, 0.06, 3110))
             .shape(0.006, 0.15)
             .squash(1.4),
-        1 => Layer::new(0.7)
+        SoundId::BroodSelectB => Layer::new(0.7)
             .lay(&[
                 Take::new(crea!("bug_04"), 0.0, 1.0, 0.9),
                 Take::new(crea!("alien_05"), 0.22, 3.0, 1.0),
@@ -163,7 +157,7 @@ fn brood(slot: usize) -> (Layer, f32) {
             .shape(0.006, 0.15)
             .squash(1.4),
         // A longer chitter that climbs: told what to do.
-        2 => Layer::new(0.9)
+        SoundId::BroodOrderA => Layer::new(0.9)
             .lay(&all_of(vec![
                 crowd(
                     Take::new(crea!("bug_01"), 0.0, 3.0, 0.9),
@@ -183,7 +177,7 @@ fn brood(slot: usize) -> (Layer, f32) {
             .plus(&hiss(0.9, 0.0, 0.8, 0.06, 3113))
             .shape(0.006, 0.2)
             .squash(1.4),
-        3 => Layer::new(0.9)
+        SoundId::BroodOrderB => Layer::new(0.9)
             .lay(&all_of(vec![
                 crowd(
                     Take::new(crea!("bug_02"), 0.0, 2.0, 0.9),
@@ -204,7 +198,7 @@ fn brood(slot: usize) -> (Layer, f32) {
             .shape(0.006, 0.2)
             .squash(1.4),
         // A scream: the swarm is hurt.
-        4 => Layer::new(0.95)
+        SoundId::BroodAttacked => Layer::new(0.95)
             .lay(&all_of(vec![
                 vec![Take::new(crea!("scream_01"), 0.0, 5.0, 0.8).cut(0.0, 0.9)],
                 vec![Take::new(crea!("alien_03"), 0.05, 3.0, 0.7).cut(0.0, 0.85)],
@@ -216,7 +210,7 @@ fn brood(slot: usize) -> (Layer, f32) {
             .shape(0.006, 0.25)
             .squash(1.5),
         // A falling shriek: the swarm scatters.
-        _ => Layer::new(0.95)
+        SoundId::BroodRouting => Layer::new(0.95)
             .lay(&all_of(vec![
                 vec![
                     Take::new(crea!("scream_02"), 0.0, 7.0, 0.7)
@@ -243,86 +237,135 @@ fn brood(slot: usize) -> (Layer, f32) {
             .bloom(0.3)
             .shape(0.006, 0.25)
             .squash(1.4),
-    };
-    (layer, 0.85)
+        _ => unreachable!("Brood has no line {id:?}"),
+    }
 }
 
 // ------------------------------------------------------------ Shard Choir
 
-fn choir(slot: usize) -> (Layer, f32) {
-    let layer = match slot {
-        // Two sung notes, a glass ringing on the first: "yes?".
-        0 => chime(
-            chord(0.8, CHANT_B, 0.0, &[12.0, 19.0], 0.0, 0.9, 3130)
-                .band(250.0, 10_000.0)
-                .shape(0.03, 0.45),
-            &[(0.0, 12.0, 0.12)],
+/// One of the Choir's lines: a sung chord, a glass struck over it, and for
+/// the alarms a crack of glass.
+struct Sung {
+    seconds: f32,
+    chant: &'static str,
+    notes: &'static [f32],
+    bend: f32,
+    seed: u32,
+    /// The high end of the band, and the shape's attack and release.
+    band_hi: f32,
+    shape: (f32, f32),
+    cracks: bool,
+    /// The struck glass: (at, semitones from A4, amp).
+    strikes: &'static [(f32, f32, f32)],
+}
+
+fn choir(id: SoundId) -> Layer {
+    let sung = |line: &Sung| {
+        let mut voices = chord(
+            line.seconds,
+            line.chant,
+            0.0,
+            line.notes,
+            line.bend,
+            0.9,
+            line.seed,
         )
-        .bloom(0.4)
-        .squash(1.3),
-        1 => chime(
-            chord(0.8, CHANT_B, 0.0, &[16.0, 19.0], 0.0, 0.9, 3140)
-                .band(250.0, 10_000.0)
-                .shape(0.03, 0.45),
-            &[(0.0, 16.0, 0.12)],
-        )
-        .bloom(0.4)
-        .squash(1.3),
-        // A rising pair: "so".
-        2 => chime(
-            chord(0.9, CHANT_A, 0.0, &[12.0, 16.0], 2.0, 0.9, 3150)
-                .band(250.0, 10_000.0)
-                .shape(0.03, 0.45),
-            &[(0.05, 12.0, 0.1), (0.3, 19.0, 0.1)],
-        )
-        .bloom(0.4)
-        .squash(1.3),
-        3 => chime(
-            chord(0.9, CHANT_A, 0.0, &[14.0, 19.0], 3.0, 0.9, 3160)
-                .band(250.0, 10_000.0)
-                .shape(0.03, 0.45),
-            &[(0.0, 19.0, 0.12)],
-        )
-        .bloom(0.4)
-        .squash(1.3),
-        // A chord with a semitone in it, struck hard, glass cracking.
-        4 => {
+        .band(250.0, line.band_hi)
+        .shape(line.shape.0, line.shape.1);
+        if line.cracks {
             let cracks = Layer::new(0.95).lay(&[Take::new(bell!("4"), 0.0, 6.0, 0.6)]);
-            chime(
-                chord(0.95, CHANT_A, 0.0, &[12.0, 13.0, 18.0], 0.0, 0.9, 3170)
-                    .band(250.0, 10_000.0)
-                    .shape(0.01, 0.4)
-                    .plus(&cracks),
-                &[(0.0, 13.0, 0.14), (0.15, 7.0, 0.1)],
-            )
-            .bloom(0.4)
-            .squash(1.3)
+            voices = voices.plus(&cracks);
         }
-        // The same chord sinking away.
-        _ => chime(
-            chord(0.95, CHANT_A, 0.0, &[12.0, 13.0, 18.0], -6.0, 0.9, 3180)
-                .band(250.0, 9000.0)
-                .shape(0.015, 0.4),
-            &[(0.0, 13.0, 0.12), (0.12, 7.0, 0.1)],
-        )
-        .bloom(0.4)
-        .squash(1.3),
+        chime(voices, line.strikes)
     };
-    (layer, 0.85)
+    let line = match id {
+        // Two sung notes, a glass ringing on the first: "yes?".
+        SoundId::ChoirSelectA => Sung {
+            seconds: 0.8,
+            chant: CHANT_B,
+            notes: &[12.0, 19.0],
+            bend: 0.0,
+            seed: 3130,
+            band_hi: 10_000.0,
+            shape: (0.03, 0.45),
+            cracks: false,
+            strikes: &[(0.0, 12.0, 0.12)],
+        },
+        SoundId::ChoirSelectB => Sung {
+            seconds: 0.8,
+            chant: CHANT_B,
+            notes: &[16.0, 19.0],
+            bend: 0.0,
+            seed: 3140,
+            band_hi: 10_000.0,
+            shape: (0.03, 0.45),
+            cracks: false,
+            strikes: &[(0.0, 16.0, 0.12)],
+        },
+        // A rising pair: "so".
+        SoundId::ChoirOrderA => Sung {
+            seconds: 0.9,
+            chant: CHANT_A,
+            notes: &[12.0, 16.0],
+            bend: 2.0,
+            seed: 3150,
+            band_hi: 10_000.0,
+            shape: (0.03, 0.45),
+            cracks: false,
+            strikes: &[(0.05, 12.0, 0.1), (0.3, 19.0, 0.1)],
+        },
+        SoundId::ChoirOrderB => Sung {
+            seconds: 0.9,
+            chant: CHANT_A,
+            notes: &[14.0, 19.0],
+            bend: 3.0,
+            seed: 3160,
+            band_hi: 10_000.0,
+            shape: (0.03, 0.45),
+            cracks: false,
+            strikes: &[(0.0, 19.0, 0.12)],
+        },
+        // A chord with a semitone in it, struck hard, glass cracking.
+        SoundId::ChoirAttacked => Sung {
+            seconds: 0.95,
+            chant: CHANT_A,
+            notes: &[12.0, 13.0, 18.0],
+            bend: 0.0,
+            seed: 3170,
+            band_hi: 10_000.0,
+            shape: (0.01, 0.4),
+            cracks: true,
+            strikes: &[(0.0, 13.0, 0.14), (0.15, 7.0, 0.1)],
+        },
+        // The same chord sinking away.
+        SoundId::ChoirRouting => Sung {
+            seconds: 0.95,
+            chant: CHANT_A,
+            notes: &[12.0, 13.0, 18.0],
+            bend: -6.0,
+            seed: 3180,
+            band_hi: 9000.0,
+            shape: (0.015, 0.4),
+            cracks: false,
+            strikes: &[(0.0, 13.0, 0.12), (0.12, 7.0, 0.1)],
+        },
+        _ => unreachable!("Choir has no line {id:?}"),
+    };
+    sung(&line).bloom(0.4).squash(1.3)
 }
 
 // ------------------------------------------------------- Carrion Concord
 
-fn carrion(slot: usize) -> (Layer, f32) {
-    let layer = match slot {
+fn carrion(id: SoundId) -> Layer {
+    match id {
         // A moan from the ground: "...yes".
-        0 => Layer::new(0.9)
+        SoundId::CarrionSelectA => Layer::new(0.9)
             .lay(&[Take::new(undead!("1"), 0.0, -2.0, 1.0).cut(0.0, 0.9)])
             .band(70.0, 6500.0)
             .bloom(0.5)
             .shape(0.04, 0.3)
             .squash(1.4),
-        1 => Layer::new(0.7)
+        SoundId::CarrionSelectB => Layer::new(0.7)
             .lay(&[
                 Take::new(snab!("zombieYell7"), 0.0, -3.0, 2.0),
                 Take::new(undead!("2"), 0.0, -4.0, 0.5).cut(0.0, 0.7),
@@ -332,7 +375,7 @@ fn carrion(slot: usize) -> (Layer, f32) {
             .shape(0.02, 0.25)
             .squash(1.4),
         // Short zombie shouts: "forward", "kill".
-        2 => Layer::new(0.8)
+        SoundId::CarrionOrderA => Layer::new(0.8)
             .lay(&[
                 Take::new(snab!("zombieYell2"), 0.0, -3.0, 2.0),
                 Take::new(snab!("zombieYell6"), 0.35, -5.0, 1.0),
@@ -341,7 +384,7 @@ fn carrion(slot: usize) -> (Layer, f32) {
             .bloom(0.5)
             .shape(0.02, 0.25)
             .squash(1.4),
-        3 => Layer::new(0.9)
+        SoundId::CarrionOrderB => Layer::new(0.9)
             .lay(&[
                 Take::new(snab!("zombieYell3"), 0.0, -3.0, 2.5),
                 Take::new(ghost!("qubodup-GhostMoan05"), 0.1, 2.0, 0.4).cut(0.0, 0.8),
@@ -351,7 +394,7 @@ fn carrion(slot: usize) -> (Layer, f32) {
             .shape(0.02, 0.3)
             .squash(1.4),
         // A rasping yell and a clatter of bone.
-        4 => {
+        SoundId::CarrionAttacked => {
             let mut bones = Layer::new(0.95);
             rattle(&mut bones, &[0.1, 0.2, 0.3, 0.45, 0.55, 0.7], 0.45, 5);
             Layer::new(0.95)
@@ -372,7 +415,7 @@ fn carrion(slot: usize) -> (Layer, f32) {
                 .squash(1.4)
         }
         // A dying wail, bones falling.
-        _ => {
+        SoundId::CarrionRouting => {
             let mut bones = Layer::new(0.95);
             rattle(&mut bones, &[0.15, 0.25, 0.4, 0.5, 0.65, 0.8], 0.45, 6);
             Layer::new(0.95)
@@ -389,8 +432,8 @@ fn carrion(slot: usize) -> (Layer, f32) {
                 .shape(0.02, 0.35)
                 .squash(1.4)
         }
-    };
-    (layer, 0.85)
+        _ => unreachable!("Carrion has no line {id:?}"),
+    }
 }
 
 #[cfg(test)]
@@ -400,14 +443,13 @@ mod tests {
 
     #[test]
     fn every_faction_has_six_short_audible_lines_that_differ() {
-        let lines = all();
-        assert_eq!(lines.len(), 24);
-        for (line, id) in lines
+        let lines: Vec<&Rendered> = crate::synth::bank()
             .iter()
-            .zip(SoundId::ALL.iter().skip(SoundId::EmberSelectA as usize))
-        {
-            assert_eq!(line.id, *id);
-            assert!(id.is_voice_line());
+            .filter(|c| c.id.is_voice_line())
+            .collect();
+        assert_eq!(lines.len(), 24);
+        for (line, id) in lines.iter().zip(SoundId::VOICES.into_iter().flatten()) {
+            assert_eq!(line.id, id);
             let seconds = line.pcm.len() as f32 / line.rate as f32;
             assert!(
                 (0.5..=VOICE_SECONDS).contains(&seconds),

@@ -1931,8 +1931,7 @@ impl<N: Network> Menu<N> {
         let bw = (w - 3 * gap) / 4;
         for (i, f) in Faction::ALL.iter().enumerate() {
             let r = Rect::new(x + i as i32 * (bw + gap), y, bw, 52);
-            let short = ["Clans", "Brood", "Choir", "Concord"][f.index()];
-            if ui.button(r, short, ButtonStyle::Normal, true) {
+            if ui.button(r, f.short_name(), ButtonStyle::Normal, true) {
                 self.primer_faction = *f;
                 self.go(ui, Screen::Primer);
             }
