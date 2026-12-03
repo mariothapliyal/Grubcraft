@@ -2167,7 +2167,7 @@ impl<N: Network> Menu<N> {
             theme::INK_MUTED,
             self.settings.graphics.describe(),
         );
-        let unfinished = "Not working yet: Effects, Unit voices, Interface, palette, banners.";
+        let unfinished = "Not working yet: palette, banners.";
         if let Some(held) = &status.held {
             // The honest line: what the governor has switched off, in the
             // ink of a warning so it is not read as a description.
