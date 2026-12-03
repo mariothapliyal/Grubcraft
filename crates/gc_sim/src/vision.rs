@@ -72,9 +72,10 @@ use crate::structures::Structures;
 use crate::terrain::{Cover, Terrain};
 use crate::{PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats};
 
-/// The most watch posts that aren't buildings: a rumour a player and the
-/// map's Titan scars.
-const WATCHES: usize = crate::MAX_PARTIES + crate::sites::MAX_SITES;
+/// The most watch posts that aren't buildings: a rumour a player, the
+/// map's Titan scars and its held Shrines.
+const WATCHES: usize =
+    crate::MAX_PARTIES + crate::sites::MAX_SITES + crate::shrines::MAX_SHRINES;
 
 /// Parties whose sight is tracked.
 pub const PARTIES: usize = crate::MAX_PARTIES;
@@ -190,6 +191,10 @@ pub(crate) struct Vision {
     posts: Vec<Post>,
     /// The live rumours, by whose and where (see [`Vision::hear`]).
     rumours: Vec<(PlayerId, FxVec2)>,
+    /// The middles of the Gut Fog's banks this tick (see
+    /// [`crate::gut_fog`]): sight into, out of or within one reaches half
+    /// as far.
+    banks: Vec<FxVec2>,
     /// The same posts by where they stand, in square cells
     /// [`POST_CELL`] tiles across, row by row: cell `k`'s posts are
     /// `by_cell[cell_start[k]..cell_start[k + 1]]`.
@@ -272,6 +277,7 @@ impl Vision {
             unlooked: Vec::new(),
             posts: Vec::new(),
             rumours: Vec::new(),
+            banks: Vec::new(),
             by_cell: Vec::new(),
             cell_start: Vec::new(),
             cells: 0,
@@ -334,6 +340,23 @@ impl Vision {
     /// The live rumours and claimed Titan scars, for the next update's
     /// watch: each lets its owner's side see [`crate::hamlets::RUMOUR_TILES`]
     /// round its point, dark or not. Only in fog of war.
+    /// Room for `n` fog banks, made when the match starts.
+    pub(crate) fn reserve_banks(&mut self, n: usize) {
+        self.banks = Vec::with_capacity(n);
+    }
+
+    /// The fog banks stand at `banks` this tick.
+    pub(crate) fn drift(&mut self, banks: impl Iterator<Item = FxVec2>) {
+        self.banks.clear();
+        self.banks.extend(banks.take(self.banks.capacity()));
+    }
+
+    /// Whether `p` lies in a fog bank.
+    fn in_bank(&self, p: FxVec2) -> bool {
+        let reach = crate::gut_fog::BANK_TILES;
+        (self.banks.iter()).any(|&b| crate::generals::near(b, p, reach))
+    }
+
     pub(crate) fn hear(&mut self, rumours: impl Iterator<Item = (PlayerId, FxVec2)>) {
         if self.fog {
             self.rumours.clear();
@@ -914,6 +937,10 @@ impl Vision {
         };
         let at = placement!(regs, stances);
         let me = Block::of(regs, units, i);
+        // Fog between them halves how far either sees.
+        let fogged = !self.banks.is_empty() && self.in_bank(regs.position[i]);
+        let in_fog = |j: usize| fogged || (!self.banks.is_empty() && self.in_bank(regs.position[j]));
+        let half = |d: Option<Fx>, fog: bool| if fog { d.map(|d| d / 2) } else { d };
         let looks = |seen: u8, party: usize, them: &Block, d: Option<Fx>| {
             seen & (1 << party) == 0 && d.is_some_and(|d| me.touches(them, d))
         };
@@ -928,16 +955,19 @@ impl Vision {
                     return;
                 }
                 let them = Block::of(regs, units, j);
-                if looks(seen_near, party, &them, near) {
+                let fog = in_fog(j);
+                if looks(seen_near, party, &them, half(near, fog)) {
                     seen_near |= self.allies[party];
                 }
-                if looks(seen_far, party, &them, far) {
+                if looks(seen_far, party, &them, half(far, fog)) {
                     seen_far |= self.allies[party];
                 }
             },
         );
         let lit = self.lit(i);
-        let posts = |d: Option<Fx>| d.map_or(0, |d| self.posts_near(&me, regs.owner[i], d, lit));
+        let posts = |d: Option<Fx>| {
+            half(d, fogged).map_or(0, |d| self.posts_near(&me, regs.owner[i], d, lit))
+        };
         (seen_near | posts(near), seen_far | posts(far))
     }
 

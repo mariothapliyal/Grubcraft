@@ -48,9 +48,12 @@ pub mod flood;
 pub mod fork;
 pub mod formation;
 pub mod gates;
+pub mod gut_fog;
 pub mod generals;
 #[cfg(test)]
 mod hamlet_sim_tests;
+#[cfg(test)]
+mod titan_sim_tests;
 pub mod hamlets;
 mod hash;
 #[cfg(test)]
@@ -74,6 +77,7 @@ pub mod reinforce;
 pub mod relations;
 pub mod rivers;
 pub mod scenario;
+pub mod shrines;
 pub mod sites;
 pub mod sky;
 pub mod stances;
@@ -85,6 +89,7 @@ pub mod structures;
 pub mod terrain;
 #[cfg(test)]
 mod test_util;
+pub mod titan;
 pub mod tithe;
 pub mod towers;
 pub mod towns;
@@ -1380,6 +1385,12 @@ pub struct World {
     sites: sites::Sites,
     /// The mercenary companies (see [`companies`]; Conquest only).
     companies: companies::Companies,
+    /// The Titan Events (see [`titan`]; Conquest only).
+    titan: titan::Titan,
+    /// The neutral Shrines (see [`shrines`]; Conquest only).
+    shrines: shrines::Shrines,
+    /// The Gut Fog's banks (see [`gut_fog`]; Conquest only).
+    gut_fog: gut_fog::GutFog,
     /// Scratch for the hamlets' looks.
     hamlet_moves: Vec<hamlets::Move>,
     pub regiments: Regiments,
@@ -1406,6 +1417,9 @@ impl World {
             tick: 0,
             rng: Pcg32::new(setup.seed, streams::WORLD),
             combat_rng: Pcg32::new(setup.seed, streams::COMBAT),
+            titan: titan::Titan::seeded(setup.seed),
+            shrines: shrines::Shrines::default(),
+            gut_fog: gut_fog::GutFog::seeded(setup.seed),
             combat: Combat::new(setup.capacities.regiments as usize),
             body_scratch: bodies::Scratch::new(),
             units: setup.units.iter().map(|u| u.sanitized()).collect(),
@@ -1544,6 +1558,13 @@ impl World {
         self.lay_out_hamlets(setup.hamlets, setup.hires);
         self.lay_out_sites(setup.sites, setup.camps);
         self.lay_out_companies(setup.companies);
+        self.shrines = shrines::Shrines::lay_out(setup.shrines);
+        self.gut_fog.start(&setup.gut_fog);
+        self.vision.reserve_banks(self.gut_fog.banks.len());
+        if let Some(t) = &setup.titan {
+            let first = setup.nodes.len();
+            (self.titan).start(t, first, setup.heart, setup.build_percent);
+        }
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
         // A match played for a victory is won only that way; the sandbox's
@@ -2553,6 +2574,12 @@ impl World {
             self.tend_hamlets();
             self.tend_sites();
             self.tend_companies();
+            self.tend_titan();
+            self.tend_shrines();
+            if !self.gut_fog.banks.is_empty() && self.tick.is_multiple_of(TICKS_PER_SECOND) {
+                self.gut_fog.tend(self.tick);
+                self.vision.drift(self.gut_fog.banks.iter().map(|b| b.at));
+            }
             self.raise_trained();
         } else if !self.heroes.is_empty() {
             // A Field Battle's heroes level as they fight, and cast.
@@ -2602,8 +2629,8 @@ impl World {
         self.tend_prisoners();
         if let Some(c) = &mut self.conquest {
             c.see_off_shattered(&mut self.regiments);
-            c.honor
-                .earn(&c.meters, &c.structures, &self.regiments, self.tick);
+            let shrines = self.shrines.held();
+            (c.honor).earn(&c.meters, &c.structures, shrines, &self.regiments, self.tick);
         }
         if let Some(champions) = &mut self.champions {
             champions.update(
@@ -2615,9 +2642,10 @@ impl World {
                 self.tick,
             );
         }
-        if !self.hamlets.is_empty() || !self.sites.is_empty() {
+        if !self.hamlets.is_empty() || !self.sites.is_empty() || !self.shrines.list.is_empty() {
             let rumours = (self.hamlets.services.rumours.iter()).map(|r| (r.owner, r.at));
-            self.vision.hear(rumours.chain(self.sites.watches()));
+            let watches = self.sites.watches().chain(self.shrines.watches());
+            self.vision.hear(rumours.chain(watches));
         }
         self.vision.update(
             &mut self.regiments,
@@ -4685,6 +4713,9 @@ impl World {
                 self.hamlets.hash_into(h);
                 self.sites.hash_into(h);
                 self.companies.hash_into(h);
+                self.titan.hash_into(h);
+                self.shrines.hash_into(h);
+                self.gut_fog.hash_into(h);
             }
             "combat" => self.combat.hash_into(h),
             "pathfinding" => self.nav.hash_into(h),
@@ -4813,6 +4844,10 @@ pub mod streams {
     pub const EVENTS: u64 = 3;
     /// Only for drawing a match's changing weather (see [`crate::sky::changing`]).
     pub const SKY: u64 = 4;
+    /// Only for the Titan Events' draws (see [`crate::titan`]).
+    pub const TITAN: u64 = 5;
+    /// Only for the Gut Fog's draws (see [`crate::gut_fog`]).
+    pub const GUT_FOG: u64 = 6;
 }
 
 /// Slot `i` was just sent somewhere: if its block would hang over the

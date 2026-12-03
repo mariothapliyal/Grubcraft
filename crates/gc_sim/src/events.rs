@@ -295,6 +295,22 @@ pub enum Event {
         from: PlayerId,
         to: PlayerId,
     },
+    /// The ground shakes: Bloodseep `seep` (see [`crate::titan`]) opens at
+    /// `at` in [`crate::titan::BEACON_SECS`].
+    TremorBeacon { seep: u8, at: FxVec2 },
+    /// Bloodseep `seep` opened at `at`: node `node` can be gathered.
+    BloodseepOpened { seep: u8, node: u16, at: FxVec2 },
+    /// The guarded Marrow vein `node` at `at` filled again.
+    MarrowBloom { node: u16, at: FxVec2 },
+    /// The Titan's Heart at `at` began to beat.
+    Heartbeat { at: FxVec2 },
+    /// `by` took neutral Shrine `shrine` (see [`crate::shrines`]), from
+    /// `from` if it was held.
+    ShrineTaken {
+        shrine: u8,
+        by: PlayerId,
+        from: Option<PlayerId>,
+    },
 }
 
 /// The bit player `p` has in an owners mask (`DebrisStruck`,
