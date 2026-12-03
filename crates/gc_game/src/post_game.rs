@@ -6,12 +6,14 @@
 //! replay reaches its end), once per match, and J opens it again at any
 //! time. Back to the field closes it and leaves the match as it was; Main
 //! menu closes it and opens the Esc menu; Watch opens a replay of the match
-//! at that battle.
+//! at that battle; Restage (a Conquest match's battles) fights it again on
+//! its own.
 
 use std::time::{Duration, Instant};
 
 use gc_match::battle::{Party, party_name};
 use gc_match::chronicle::{Battle, Chronicle, Deeds};
+use gc_match::restage;
 use gc_sim::{GRUBFOLK, PlayerId, TICKS_PER_SECOND, TITAN_SPAWN, Verdict, Win};
 use gc_ui::post_game::{
     BattleRow, MAX_BATTLES, PostGame, PostGameEvent, PostGameScreen, PostPlayer, clock,
@@ -20,17 +22,18 @@ use glam::Vec2;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use crate::{MatchKind, Running, color_of, hud, replays};
+use crate::{MatchKind, Restaging, Running, color_of, hud, replays};
 
 /// How long after a match is decided the screen opens by itself.
 pub const OPEN_AFTER: Duration = Duration::from_secs(2);
 
 /// Where Watch takes the viewer: the tick to open the replay at, and the
-/// battle's middle in tiles.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// battle's middle in tiles; and the battle itself, for Restage.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub tick: u32,
     pub centre: Vec2,
+    pub battle: Battle,
 }
 
 /// A side's name: a player's, or the world parties' own.
@@ -113,14 +116,14 @@ pub fn headline(verdict: Option<Verdict>, won: Option<bool>, holder: &str) -> St
 }
 
 /// What the screen shows for `chronicle`, and where Watch goes for each
-/// battle row.
+/// battle row; the rows offer Restage when `restage` (a Conquest match).
 pub fn build(
     chronicle: &Chronicle,
     parties: &[Party],
     colors: impl Fn(PlayerId) -> [u8; 3],
     units: &[String],
-    headline: String,
-    length_ticks: u32,
+    (headline, length_ticks): (String, u32),
+    restage: bool,
 ) -> (PostGame, Vec<Target>) {
     let n = chronicle.players();
     let players = (0..n as PlayerId)
@@ -146,6 +149,7 @@ pub fn build(
                 .sides()
                 .map(|p| (side_name(parties, p), b.lost[usize::from(p)]))
                 .collect(),
+            restage,
         })
         .collect();
     let targets = shown
@@ -153,6 +157,7 @@ pub fn build(
         .map(|b| Target {
             tick: b.watch_from(),
             centre: b.centre,
+            battle: (*b).clone(),
         })
         .collect();
     let data = PostGame {
@@ -237,8 +242,8 @@ impl Running {
             parties,
             |p| color_of(parties, p),
             &self.units.names,
-            headline,
-            length,
+            (headline, length),
+            self.can_restage(),
         );
         self.post_game = Some(PostGameScreen::new(data));
         self.post_game_targets = targets;
@@ -273,6 +278,10 @@ impl Running {
             PostGameEvent::Watch(i) => {
                 self.close_post_game();
                 self.watch_battle(i);
+            }
+            PostGameEvent::Restage(i) => {
+                self.close_post_game();
+                self.restage_battle(i);
             }
         }
     }
@@ -320,7 +329,7 @@ impl Running {
     /// replay already, jump within it, starting it over first if the
     /// battle is behind us.
     fn watch_battle(&mut self, i: usize) {
-        let Some(&Target { tick, centre }) = self.post_game_targets.get(i) else {
+        let Some(&Target { tick, centre, .. }) = self.post_game_targets.get(i) else {
             return;
         };
         if let Some(w) = &mut self.watching {
@@ -333,26 +342,9 @@ impl Running {
                 self.jump_replay_to(target);
             }
         } else {
-            // Save what has been played so far and open the file as the
-            // menu's Watch does.
-            self.save_recording();
-            let Some(path) = self.recording.as_ref().map(|r| r.path.clone()) else {
-                self.say("This match was not recorded, so it cannot be watched.".into());
+            let Some(replay) = self.saved_recording() else {
                 return;
             };
-            let replay = match gc_replay::Replay::load(&path) {
-                Ok(r) => r,
-                Err(e) => {
-                    self.say(format!("Could not open the recording: {e}"));
-                    return;
-                }
-            };
-            if let Some(why) =
-                replays::unplayable(&replay.info(), &self.unit_types(), self.capacities)
-            {
-                self.say(why);
-                return;
-            }
             let target = tick.min(replay.ticks);
             self.start_match(MatchKind::Replay(Box::new(replay)));
             self.jump_replay_to(target);
@@ -361,6 +353,89 @@ impl Running {
         // The director would frame the armies and undo the look.
         self.director.stop();
         self.look_at(centre);
+    }
+
+    /// What has been played of this match so far, saved and opened as the
+    /// menu's Watch does; `None` (having said why) if it can't be.
+    fn saved_recording(&mut self) -> Option<gc_replay::Replay> {
+        self.save_recording();
+        let Some(path) = self.recording.as_ref().map(|r| r.path.clone()) else {
+            self.say("This match was not recorded, so it cannot be watched.".into());
+            return None;
+        };
+        let replay = match gc_replay::Replay::load(&path) {
+            Ok(r) => r,
+            Err(e) => {
+                self.say(format!("Could not open the recording: {e}"));
+                return None;
+            }
+        };
+        if let Some(why) = replays::unplayable(&replay.info(), &self.unit_types(), self.capacities)
+        {
+            self.say(why);
+            return None;
+        }
+        Some(replay)
+    }
+
+    /// Whether this match's battles can be restaged: a Conquest match,
+    /// played here or watched.
+    fn can_restage(&self) -> bool {
+        match &self.watching {
+            Some(w) => w.replay.conquest.is_some(),
+            None => self.conquest_match() && self.recording.is_some(),
+        }
+    }
+
+    /// Fight battle `i` of the list shown again on its own: the match
+    /// played back to the second the battle had most soldiers in it, the
+    /// players' regiments that fought it or stood by copied as they stood,
+    /// and a fresh battle on the same map with only those armies. This
+    /// machine takes its own side if it was there (or the first side), and
+    /// computer players the rest.
+    fn restage_battle(&mut self, i: usize) {
+        let Some(battle) = self.post_game_targets.get(i).map(|t| t.battle.clone()) else {
+            return;
+        };
+        let replay = match &self.watching {
+            Some(w) => w.replay.clone(),
+            None => match self.saved_recording() {
+                Some(r) => r,
+                None => return,
+            },
+        };
+        if replay.conquest.is_none() {
+            self.say("Only a Conquest match's battles can be restaged.".into());
+            return;
+        }
+        let at = restage::fullest(&replay, &battle);
+        let then = restage::world_at(&replay, at);
+        let orders = restage::copy_battle(&then, replay.teams.len(), &battle);
+        let sides = restage::sides(&orders);
+        if sides.len() < 2 {
+            self.say(
+                "Only one side's regiments were in that battle: there is nothing to restage."
+                    .into(),
+            );
+            return;
+        }
+        let mine = self.sandbox.side;
+        let me = if sides.contains(&mine) {
+            mine
+        } else {
+            sides[0]
+        };
+        self.start_match(MatchKind::Restage(Box::new(Restaging {
+            replay,
+            orders,
+            me,
+            centre: battle.centre,
+        })));
+        self.say(format!(
+            "The battle of {} restaged: every regiment as it stood at {}.",
+            clock(battle.first / TICKS_PER_SECOND),
+            clock(at / TICKS_PER_SECOND)
+        ));
     }
 
     fn jump_replay_to(&mut self, tick: u32) {
@@ -495,7 +570,14 @@ mod tests {
     fn an_empty_chronicle_builds_an_empty_screen_of_its_players() {
         let c = Chronicle::new(2);
         let p = parties();
-        let (data, targets) = build(&c, &p, |i| [i, 0, 0], &units(), "Victory".into(), 1234);
+        let (data, targets) = build(
+            &c,
+            &p,
+            |i| [i, 0, 0],
+            &units(),
+            ("Victory".into(), 1234),
+            true,
+        );
         assert_eq!(data.players.len(), 2);
         assert_eq!(data.players[1].name, "Blue (Luigi)");
         assert_eq!(data.length_secs, 61);
@@ -517,7 +599,14 @@ mod tests {
             s.supply[1] = i;
             c.samples.push(s);
         }
-        let (data, _) = build(&c, &parties(), |_| [1, 2, 3], &units(), String::new(), 700);
+        let (data, _) = build(
+            &c,
+            &parties(),
+            |_| [1, 2, 3],
+            &units(),
+            (String::new(), 700),
+            false,
+        );
         assert_eq!(data.sample_secs, vec![10, 20, 30]);
         assert_eq!(data.graphs[0][0], vec![10, 20, 30]);
         assert_eq!(data.graphs[1][1], vec![7, 14, 21]);

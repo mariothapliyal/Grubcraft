@@ -44,6 +44,9 @@ pub struct BattleRow {
     /// Each side's name and the soldiers it lost. World parties are named
     /// by the game ("Titan-spawn", "Grubfolk").
     pub losses: Vec<(String, u32)>,
+    /// Whether it can be restaged (a battle of a Conquest match whose
+    /// recording is at hand).
+    pub restage: bool,
 }
 
 impl BattleRow {
@@ -99,6 +102,9 @@ pub enum PostGameEvent {
     None,
     /// Watch this battle (its place in [`PostGame::battles`]).
     Watch(usize),
+    /// Fight this battle again on its own (its place in
+    /// [`PostGame::battles`]).
+    Restage(usize),
     /// Close the screen; the match stays as it is.
     Back,
     /// Leave for the main menu.
@@ -119,7 +125,7 @@ pub struct RowRects {
     /// The two or three lines of text.
     pub text: Rect,
     pub watch: Rect,
-    /// Room for a second button under Watch (Restage, later).
+    /// The Restage button, under Watch.
     pub extra: Rect,
 }
 
@@ -480,8 +486,15 @@ impl PostGameScreen {
             if ui.button(r.watch, "Watch", ButtonStyle::Normal, true) {
                 event = Some(PostGameEvent::Watch(i));
             }
+            if b.restage {
+                if ui.button(r.extra, "Restage", ButtonStyle::Normal, true) {
+                    event = Some(PostGameEvent::Restage(i));
+                }
+            } else {
+                ui.reserve_ids(1);
+            }
         }
-        ui.reserve_ids(MAX_BATTLES - before);
+        ui.reserve_ids(2 * (MAX_BATTLES - before));
         event
     }
 
@@ -555,6 +568,7 @@ mod tests {
                         ("Titan-spawn".into(), 7),
                         ("Grubfolk".into(), 11),
                     ],
+                    restage: i == 0,
                 })
                 .collect(),
             deadliest: Some("Ashigaru of Mario: 51 kills".into()),
@@ -803,9 +817,13 @@ mod tests {
                 PostGameEvent::Watch(i)
             );
         }
-        // The reserved second button's room is not a button yet.
+        // Restage under Watch, where the battle can be restaged.
         assert_eq!(
             click(&mut s, &mut ui, screen, l.rows[0].extra),
+            PostGameEvent::Restage(0)
+        );
+        assert_eq!(
+            click(&mut s, &mut ui, screen, l.rows[1].extra),
             PostGameEvent::None
         );
         assert_eq!(
