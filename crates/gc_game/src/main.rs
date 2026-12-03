@@ -218,6 +218,7 @@ mod person_cast;
 mod person_feel;
 mod person_hud;
 mod person_ranged;
+mod post_game;
 mod steer_input;
 mod steer_predict;
 #[cfg(test)]
@@ -1437,6 +1438,18 @@ struct Running {
     guide: Option<gc_ui::guide::Guide>,
     /// Wheel movement over the Guide not yet worth a whole row.
     guide_scroll: f32,
+    /// What this match was like, watched tick by tick (stage 5 of
+    /// docs/47-the-reach-lives.md); the post-game screen reads it.
+    chronicle: gc_match::chronicle::Chronicle,
+    /// The post-game screen, over the battle, while it is open.
+    post_game: Option<gc_ui::post_game::PostGameScreen>,
+    /// Where each battle row's Watch goes, as of when the screen opened.
+    post_game_targets: Vec<post_game::Target>,
+    /// When the screen is to open by itself (a decided match, a replay's
+    /// end).
+    post_game_due: Option<Instant>,
+    /// The screen has opened by itself for this match.
+    post_game_auto: bool,
     /// Wheel fractions not yet a whole quarter turn of a building.
     turn_scroll: f32,
     /// Each building's tips, for the HUD's tips card.
@@ -2545,6 +2558,11 @@ impl App {
             viewer: None,
             viewer_scroll: 0.0,
             guide: None,
+            chronicle: gc_match::chronicle::Chronicle::default(),
+            post_game: None,
+            post_game_targets: Vec::new(),
+            post_game_due: None,
+            post_game_auto: false,
             guide_scroll: 0.0,
             turn_scroll: 0.0,
             tip_book: guide_data::tip_book(),
@@ -2729,6 +2747,10 @@ impl ApplicationHandler for App {
             return;
         }
         if r.guide.is_some() && r.guide_event(&event) {
+            r.person_release_eaten(&event);
+            return;
+        }
+        if r.post_game.is_some() && r.post_game_event(&event) {
             r.person_release_eaten(&event);
             return;
         }
@@ -3094,6 +3116,8 @@ impl ApplicationHandler for App {
                                 r.open_guide();
                             }
                         }
+                        // The match report (the post-game screen).
+                        KeyCode::KeyJ if grid_key => r.post_game_key(),
                         KeyCode::KeyG if down && !event.repeat => {
                             r.show_blocked = !r.show_blocked;
                         }
@@ -5480,6 +5504,7 @@ impl Running {
                 self.sim_clock = Duration::ZERO;
                 self.paused = true;
                 self.sandbox.dirty = true;
+                self.post_game_soon();
                 break;
             }
             ticks_this_frame += 1;
@@ -5527,6 +5552,7 @@ impl Running {
             }
         }
         self.look_at_own_zone();
+        self.update_post_game();
         let alpha = match &self.online {
             // Turns arrive on the host's clock: move smoothly towards the
             // latest one.
@@ -6302,6 +6328,9 @@ impl Running {
         if self.guide.is_some() {
             self.hud.forget_hover();
             self.run_guide();
+        } else if self.post_game.is_some() && !self.menu_open {
+            self.hud.forget_hover();
+            self.run_post_game();
         } else if self.menu_open {
             self.hud.forget_hover();
             // A network battle goes on behind the menu.
@@ -7074,6 +7103,10 @@ impl Running {
             Some(rec) => rec.recorder.tick(&mut self.world, &self.pending),
             None => self.world.tick(&self.pending),
         });
+        // Every tick once, in a match, a replay and online alike.
+        if self.battle.is_some() {
+            self.chronicle.observe(&self.world);
+        }
         // A rejoining player replays the match: the sounds still note what
         // happened but stay quiet, and old ambushes raise no alert.
         let catching_up = self.online.is_some() && self.menu.net().catching_up();
@@ -7421,6 +7454,8 @@ impl Running {
             return;
         }
         self.menu_open = true;
+        // The menu takes the screen; the report can be opened again after.
+        self.post_game = None;
         if !self.in_person() {
             self.leave_ride();
         }
@@ -7620,8 +7655,14 @@ impl Running {
             self.guide = Some(guide);
         }
         self.guide_scroll = 0.0;
+        self.take_over_input();
+    }
+
+    /// A full-screen panel (the Guide, the post-game screen) is opening:
+    /// forget any click or drag half-made on the field or the bar.
+    fn take_over_input(&mut self) {
         self.reset_ui_input();
-        // The Guide takes the mouse's releases, so a press half-made on the
+        // The panel takes the mouse's releases, so a press half-made on the
         // bar or the field would be left held down when it closes.
         self.input.left_down = None;
         self.input.right_down = None;
@@ -8120,6 +8161,7 @@ impl Running {
             MatchKind::Replay(r) => self.watch(*r, stats_before),
             MatchKind::Sandbox { .. } => self.start_zoom(camera::DEFAULT_DISTANCE),
         }
+        self.new_chronicle();
         if let Some(note) = map_note {
             self.say(note.into());
         }
@@ -8590,6 +8632,10 @@ impl Running {
         }
         if decided {
             self.save_recording();
+            // A replay opens the screen at its end instead.
+            if self.watching.is_none() {
+                self.post_game_soon();
+            }
         }
     }
 
@@ -11913,7 +11959,7 @@ impl Running {
             let tick = self.world.tick_count();
             lines.push(if w.over(tick) {
                 format!(
-                    "REPLAY  {}   over at {}   Esc: menu",
+                    "REPLAY  {}   over at {}   J: report   Esc: menu",
                     w.title,
                     gc_ai::lens::clock(tick)
                 )

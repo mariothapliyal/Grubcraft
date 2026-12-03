@@ -1,0 +1,527 @@
+//! The post-game screen in the game (docs/47-the-reach-lives.md, stage 5):
+//! turning the match's chronicle into what `gc_ui::post_game` shows, when
+//! the screen opens and closes, and what Watch does.
+//!
+//! It opens by itself two seconds after a match is decided (and when a
+//! replay reaches its end), once per match, and J opens it again at any
+//! time. Back to the field closes it and leaves the match as it was; Main
+//! menu closes it and opens the Esc menu; Watch opens a replay of the match
+//! at that battle.
+
+use std::time::{Duration, Instant};
+
+use gc_match::battle::{Party, party_name};
+use gc_match::chronicle::{Battle, Chronicle, Deeds};
+use gc_sim::{GRUBFOLK, PlayerId, TICKS_PER_SECOND, TITAN_SPAWN, Verdict, Win};
+use gc_ui::post_game::{
+    BattleRow, MAX_BATTLES, PostGame, PostGameEvent, PostGameScreen, PostPlayer, clock,
+};
+use glam::Vec2;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::keyboard::{KeyCode, PhysicalKey};
+
+use crate::{MatchKind, Running, color_of, hud, replays};
+
+/// How long after a match is decided the screen opens by itself.
+pub const OPEN_AFTER: Duration = Duration::from_secs(2);
+
+/// Where Watch takes the viewer: the tick to open the replay at, and the
+/// battle's middle in tiles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Target {
+    pub tick: u32,
+    pub centre: Vec2,
+}
+
+/// A side's name: a player's, or the world parties' own.
+pub fn side_name(parties: &[Party], side: PlayerId) -> String {
+    match side {
+        TITAN_SPAWN => "Titan-spawn".into(),
+        GRUBFOLK => "Grubfolk".into(),
+        _ => party_name(parties, side),
+    }
+}
+
+fn kills(n: u32) -> String {
+    format!("{n} kill{}", if n == 1 { "" } else { "s" })
+}
+
+fn unit_name(units: &[String], d: &Deeds) -> String {
+    (units.get(usize::from(d.unit))).map_or_else(|| "A regiment".into(), Clone::clone)
+}
+
+/// "Ashigaru of Mario: 51 kills".
+pub fn deadliest_line(d: &Deeds, parties: &[Party], units: &[String]) -> String {
+    format!(
+        "{} of {}: {}",
+        unit_name(units, d),
+        side_name(parties, d.owner),
+        kills(d.kills)
+    )
+}
+
+/// The funny stat: the regiment that broke and ran most, else the biggest
+/// brawl by regiments drawn in, else the shortest of the big battles.
+pub fn funny_line(
+    most_routed: Option<&Deeds>,
+    battles: &[&Battle],
+    parties: &[Party],
+    units: &[String],
+) -> Option<String> {
+    if let Some(d) = most_routed {
+        return Some(format!(
+            "The {} regiment of {} broke and ran {} times and {}.",
+            unit_name(units, d),
+            side_name(parties, d.owner),
+            d.routs,
+            if d.alive { "lived" } else { "fell" },
+        ));
+    }
+    let secs = |b: &Battle| b.last.saturating_sub(b.first) / TICKS_PER_SECOND;
+    // The first of equals, so the order of the list (biggest first) decides.
+    let crowded = battles
+        .iter()
+        .copied()
+        .rev()
+        .max_by_key(|b| b.regiments.len())
+        .filter(|b| b.regiments.len() >= 3);
+    if let Some(b) = crowded {
+        return Some(format!(
+            "The biggest brawl drew in {} regiments, at {}.",
+            b.regiments.len(),
+            clock(b.first / TICKS_PER_SECOND)
+        ));
+    }
+    let quick = battles.iter().copied().rev().min_by_key(|b| secs(b))?;
+    Some(format!(
+        "The shortest big battle lasted {} seconds and cost {} soldiers.",
+        secs(quick).max(1),
+        quick.killed()
+    ))
+}
+
+/// "Victory", "Defeat" or "<Side> wins" for a decided match. `won` is the
+/// local side's result, if there is a local side.
+pub fn headline(verdict: Option<Verdict>, won: Option<bool>, holder: &str) -> String {
+    match (verdict, won) {
+        (None, _) => "The match so far".into(),
+        (Some(v), _) if v.by == Win::Draw => "A draw".into(),
+        (Some(_), Some(true)) => "Victory".into(),
+        (Some(_), Some(false)) => "Defeat".into(),
+        (Some(_), None) => format!("{holder} wins"),
+    }
+}
+
+/// What the screen shows for `chronicle`, and where Watch goes for each
+/// battle row.
+pub fn build(
+    chronicle: &Chronicle,
+    parties: &[Party],
+    colors: impl Fn(PlayerId) -> [u8; 3],
+    units: &[String],
+    headline: String,
+    length_ticks: u32,
+) -> (PostGame, Vec<Target>) {
+    let n = chronicle.players();
+    let players = (0..n as PlayerId)
+        .map(|p| PostPlayer {
+            name: side_name(parties, p),
+            color: colors(p),
+        })
+        .collect();
+    let samples = &chronicle.samples;
+    let graph = |pick: fn(&gc_match::chronicle::Sample) -> &[u32]| -> Vec<Vec<u32>> {
+        (0..n)
+            .map(|p| samples.iter().map(|s| pick(s)[p]).collect())
+            .collect()
+    };
+    let all = chronicle.biggest_battles();
+    let shown = &all[..all.len().min(MAX_BATTLES)];
+    let battles = shown
+        .iter()
+        .map(|b| BattleRow {
+            start_secs: b.first / TICKS_PER_SECOND,
+            killed: b.killed(),
+            losses: b
+                .sides()
+                .map(|p| (side_name(parties, p), b.lost[usize::from(p)]))
+                .collect(),
+        })
+        .collect();
+    let targets = shown
+        .iter()
+        .map(|b| Target {
+            tick: b.watch_from(),
+            centre: b.centre,
+        })
+        .collect();
+    let data = PostGame {
+        headline,
+        length_secs: length_ticks / TICKS_PER_SECOND,
+        players,
+        sample_secs: samples.iter().map(|s| s.tick / TICKS_PER_SECOND).collect(),
+        graphs: [
+            graph(|s| &s.income),
+            graph(|s| &s.army),
+            graph(|s| &s.supply),
+        ],
+        battles,
+        deadliest: chronicle
+            .deadliest()
+            .map(|d| deadliest_line(d, parties, units)),
+        funny: funny_line(chronicle.most_routed(), &all, parties, units),
+    };
+    (data, targets)
+}
+
+impl Running {
+    /// A fresh chronicle for a world that has just begun, and the screen
+    /// put away.
+    pub(crate) fn new_chronicle(&mut self) {
+        self.chronicle = Chronicle::new(self.parties.len());
+        self.post_game = None;
+        self.post_game_targets.clear();
+        self.post_game_due = None;
+        self.post_game_auto = false;
+    }
+
+    /// Queue the screen to open by itself, once per match.
+    pub(crate) fn post_game_soon(&mut self) {
+        if !self.post_game_auto && self.post_game_due.is_none() && self.post_game.is_none() {
+            self.post_game_due = Some(Instant::now() + OPEN_AFTER);
+        }
+    }
+
+    /// Once a frame: open the screen when its time has come and nothing
+    /// else is over the battle.
+    pub(crate) fn update_post_game(&mut self) {
+        let Some(due) = self.post_game_due else {
+            return;
+        };
+        if Instant::now() < due {
+            return;
+        }
+        if self.menu_open || self.guide.is_some() || self.viewer.is_some() {
+            return;
+        }
+        self.post_game_due = None;
+        self.post_game_auto = true;
+        self.open_post_game();
+    }
+
+    /// J: open the screen (or put it away, when it is open).
+    pub(crate) fn post_game_key(&mut self) {
+        if self.post_game.is_some() {
+            self.close_post_game();
+        } else if !self.menu_open && self.guide.is_none() {
+            self.open_post_game();
+        }
+    }
+
+    /// Open the screen over the battle, from what the chronicle has so far.
+    pub(crate) fn open_post_game(&mut self) {
+        if self.post_game.is_some() {
+            return;
+        }
+        let Some(battle) = &self.battle else {
+            self.say("There is no match to report on here.".into());
+            return;
+        };
+        let verdict = self.world.verdict();
+        let holder = verdict.map_or_else(String::new, |v| side_name(&self.parties, v.holder));
+        let headline = headline(verdict, battle.won, &holder);
+        let length = verdict.map_or(self.world.tick_count(), |v| v.tick);
+        let parties = &self.parties;
+        let (data, targets) = build(
+            &self.chronicle,
+            parties,
+            |p| color_of(parties, p),
+            &self.units.names,
+            headline,
+            length,
+        );
+        self.post_game = Some(PostGameScreen::new(data));
+        self.post_game_targets = targets;
+        self.post_game_due = None;
+        self.take_over_input();
+    }
+
+    pub(crate) fn close_post_game(&mut self) {
+        self.post_game = None;
+        self.reset_ui_input();
+    }
+
+    /// Draw this frame's screen and carry out what was clicked.
+    pub(crate) fn run_post_game(&mut self) {
+        let (screen, scale) = self.ui_screen();
+        let mut input = std::mem::take(&mut self.ui_input);
+        input.mouse = self.ui_cursor();
+        self.ui.begin_frame(input, screen);
+        let event = match &mut self.post_game {
+            Some(p) => p.frame(&mut self.ui),
+            None => PostGameEvent::None,
+        };
+        self.ui.end_frame();
+        hud::upload_ui(&mut self.renderer, &mut self.ui_quads, &self.ui.draw, scale);
+        match event {
+            PostGameEvent::None => {}
+            PostGameEvent::Back => self.close_post_game(),
+            PostGameEvent::MainMenu => {
+                self.close_post_game();
+                self.open_menu();
+            }
+            PostGameEvent::Watch(i) => {
+                self.close_post_game();
+                self.watch_battle(i);
+            }
+        }
+    }
+
+    /// Mouse and keys while the screen is open. True when the event is
+    /// dealt with: neither the menu nor the battle sees it.
+    pub(crate) fn post_game_event(&mut self, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.input.cursor = Some(*position);
+                true
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if *button == MouseButton::Left {
+                    match state {
+                        ElementState::Pressed => self.ui_input.pressed = true,
+                        ElementState::Released => self.ui_input.released = true,
+                    }
+                }
+                true
+            }
+            WindowEvent::MouseWheel { .. } => true,
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                // Key releases carry on to the battle, so a key held while
+                // the screen opened is not left stuck down.
+                if key.state != ElementState::Pressed {
+                    return false;
+                }
+                match key.physical_key {
+                    PhysicalKey::Code(KeyCode::ArrowLeft) => self.ui_input.left = true,
+                    PhysicalKey::Code(KeyCode::ArrowRight) => self.ui_input.right = true,
+                    PhysicalKey::Code(KeyCode::Escape | KeyCode::KeyJ) if !key.repeat => {
+                        self.ui_input.escape = true;
+                    }
+                    _ => {}
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Open a replay of this match at battle `i` of the list shown (ten
+    /// seconds before its first death), with the camera on it. Watching a
+    /// replay already, jump within it, starting it over first if the
+    /// battle is behind us.
+    fn watch_battle(&mut self, i: usize) {
+        let Some(&Target { tick, centre }) = self.post_game_targets.get(i) else {
+            return;
+        };
+        if let Some(w) = &mut self.watching {
+            let target = tick.min(w.replay.ticks);
+            if target >= self.world.tick_count() {
+                w.jump_to = Some(target);
+            } else {
+                let replay = w.replay.clone();
+                self.start_match(MatchKind::Replay(Box::new(replay)));
+                self.jump_replay_to(target);
+            }
+        } else {
+            // Save what has been played so far and open the file as the
+            // menu's Watch does.
+            self.save_recording();
+            let Some(path) = self.recording.as_ref().map(|r| r.path.clone()) else {
+                self.say("This match was not recorded, so it cannot be watched.".into());
+                return;
+            };
+            let replay = match gc_replay::Replay::load(&path) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.say(format!("Could not open the recording: {e}"));
+                    return;
+                }
+            };
+            if let Some(why) =
+                replays::unplayable(&replay.info(), &self.unit_types(), self.capacities)
+            {
+                self.say(why);
+                return;
+            }
+            let target = tick.min(replay.ticks);
+            self.start_match(MatchKind::Replay(Box::new(replay)));
+            self.jump_replay_to(target);
+        }
+        self.paused = false;
+        // The director would frame the armies and undo the look.
+        self.director.stop();
+        self.look_at(centre);
+    }
+
+    fn jump_replay_to(&mut self, tick: u32) {
+        if let Some(w) = &mut self.watching {
+            w.jump_to = Some(tick);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_sim::{MAX_PARTIES, RegimentHandle};
+
+    fn parties() -> Vec<Party> {
+        ["Red (Mario)", "Blue (Luigi)"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Party {
+                name: (*n).into(),
+                color: [i as u8 * 100, 0, 0],
+                faction: None,
+            })
+            .collect()
+    }
+
+    fn units() -> Vec<String> {
+        vec!["Ashigaru".into(), "Skitterling".into()]
+    }
+
+    fn deeds(unit: u16, owner: PlayerId, kills: u32, routs: u32, alive: bool) -> Deeds {
+        Deeds {
+            regiment: RegimentHandle {
+                index: 0,
+                generation: 0,
+            },
+            owner,
+            unit,
+            kills,
+            routs,
+            alive,
+        }
+    }
+
+    fn battle(first: u32, last: u32, lost: [u32; 3], regiments: usize) -> Battle {
+        let mut l = [0; MAX_PARTIES];
+        l[..3].copy_from_slice(&lost);
+        Battle {
+            first,
+            last,
+            centre: Vec2::new(40.0, 50.0),
+            reach: 5.0,
+            lost: l,
+            regiments: (0..regiments as u32)
+                .map(|index| RegimentHandle {
+                    index,
+                    generation: 0,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn world_parties_are_named_and_players_use_their_party() {
+        let p = parties();
+        assert_eq!(side_name(&p, 0), "Red (Mario)");
+        assert_eq!(side_name(&p, TITAN_SPAWN), "Titan-spawn");
+        assert_eq!(side_name(&p, GRUBFOLK), "Grubfolk");
+        assert_eq!(side_name(&p, 3), "player 4");
+    }
+
+    #[test]
+    fn the_deadliest_line_names_unit_owner_and_kills() {
+        let d = deeds(0, 0, 51, 0, true);
+        assert_eq!(
+            deadliest_line(&d, &parties(), &units()),
+            "Ashigaru of Red (Mario): 51 kills"
+        );
+        let one = deeds(1, 1, 1, 0, true);
+        assert_eq!(
+            deadliest_line(&one, &parties(), &units()),
+            "Skitterling of Blue (Luigi): 1 kill"
+        );
+    }
+
+    #[test]
+    fn the_funny_line_prefers_the_runaways_then_the_brawl_then_the_quick_fight() {
+        let ran = deeds(1, 1, 3, 4, true);
+        let fell = deeds(1, 1, 3, 4, false);
+        let a = battle(100, 700, [10, 10, 5], 2);
+        let b = battle(2000, 2100, [10, 12, 0], 5);
+        let list = [&a, &b];
+        let p = parties();
+        assert_eq!(
+            funny_line(Some(&ran), &list, &p, &units()).unwrap(),
+            "The Skitterling regiment of Blue (Luigi) broke and ran 4 times and lived."
+        );
+        assert!(
+            funny_line(Some(&fell), &list, &p, &units())
+                .unwrap()
+                .ends_with("and fell.")
+        );
+        assert_eq!(
+            funny_line(None, &list, &p, &units()).unwrap(),
+            "The biggest brawl drew in 5 regiments, at 1:40."
+        );
+        let small = [&a];
+        assert_eq!(
+            funny_line(None, &small, &p, &units()).unwrap(),
+            "The shortest big battle lasted 30 seconds and cost 25 soldiers."
+        );
+        assert_eq!(funny_line(None, &[], &p, &units()), None);
+    }
+
+    #[test]
+    fn the_headline_follows_the_verdict_and_the_local_side() {
+        let v = |by| {
+            Some(Verdict {
+                holder: 1,
+                tick: 100,
+                by,
+            })
+        };
+        assert_eq!(headline(None, None, ""), "The match so far");
+        assert_eq!(headline(v(Win::Field), Some(true), "x"), "Victory");
+        assert_eq!(headline(v(Win::Heart), Some(false), "x"), "Defeat");
+        assert_eq!(headline(v(Win::Field), None, "Blue"), "Blue wins");
+        assert_eq!(headline(v(Win::Draw), Some(false), "x"), "A draw");
+    }
+
+    #[test]
+    fn an_empty_chronicle_builds_an_empty_screen_of_its_players() {
+        let c = Chronicle::new(2);
+        let p = parties();
+        let (data, targets) = build(&c, &p, |i| [i, 0, 0], &units(), "Victory".into(), 1234);
+        assert_eq!(data.players.len(), 2);
+        assert_eq!(data.players[1].name, "Blue (Luigi)");
+        assert_eq!(data.length_secs, 61);
+        assert!(data.battles.is_empty() && targets.is_empty());
+        assert!(data.deadliest.is_none() && data.funny.is_none());
+        assert!(data.graphs.iter().all(|g| g.len() == 2 && g[0].is_empty()));
+    }
+
+    #[test]
+    fn samples_become_one_line_per_player_in_seconds() {
+        let mut c = Chronicle::new(2);
+        for i in 1..=3u32 {
+            let mut s = gc_match::chronicle::Sample {
+                tick: i * 200,
+                ..Default::default()
+            };
+            s.income[0] = 10 * i;
+            s.army[1] = 7 * i;
+            s.supply[1] = i;
+            c.samples.push(s);
+        }
+        let (data, _) = build(&c, &parties(), |_| [1, 2, 3], &units(), String::new(), 700);
+        assert_eq!(data.sample_secs, vec![10, 20, 30]);
+        assert_eq!(data.graphs[0][0], vec![10, 20, 30]);
+        assert_eq!(data.graphs[1][1], vec![7, 14, 21]);
+        assert_eq!(data.graphs[2][1], vec![1, 2, 3]);
+        assert_eq!(data.graphs[0][1], vec![0, 0, 0]);
+    }
+}

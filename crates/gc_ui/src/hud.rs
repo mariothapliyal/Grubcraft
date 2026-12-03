@@ -413,7 +413,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ("C  M  N", "Credits; mute; music"),
             ("F11", "Dev overlay"),
             ("H or F1", "This scroll"),
-            ("U", "Guide"),
+            ("U, J", "Guide; match report"),
             ("F1", "Idle worker"),
             ("Enter", "Chat to team; Shift: all"),
             ("Alt+L-drag", "Ping, wheel; click: look"),
