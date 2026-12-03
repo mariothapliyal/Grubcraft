@@ -173,6 +173,14 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 Event::DebrisStruck { .. } | Event::BridgeJammed { .. } => {
                     unreachable!("no rivers here")
                 }
+                Event::TremorBeacon { .. }
+                | Event::BloodseepOpened { .. }
+                | Event::MarrowBloom { .. }
+                | Event::Heartbeat { .. }
+                | Event::HermitTold { .. }
+                | Event::ShrineTaken { .. } => {
+                    unreachable!("no Titan or Shrines in a field battle")
+                }
             }
         }
         // Soldiers shot down are among the losses told.

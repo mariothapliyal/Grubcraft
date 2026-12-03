@@ -20,7 +20,11 @@
 //! - **Relic barrow.** A strong creep camp whose prize is always a tier-3
 //!   item: the camp's own rules, so the site adds only its first sight.
 //!
-//! The hermit's hollow waits for Tremors (stage 4).
+//! - **Hermit's hollow** (only with Titan Events, stage 4). A player whose
+//!   standing regiment is within [`TAKE_TILES`] of it, while a Tremor is to
+//!   come, pays [`HERMIT_GRUB`] (if they have it) and is told where the
+//!   next one opens, [`crate::titan::FORETELL_SECS`] before anyone's
+//!   beacon ([`crate::World::foretold`]): once a Tremor, again after it.
 
 use alloc::vec::Vec;
 use gc_fixed::FxVec2;
@@ -49,6 +53,8 @@ pub const CARAVAN_SECS: u32 = 120;
 /// hamlets' bands, 1 to [`crate::hamlets::MAX_HAMLETS`]; companies take
 /// those after it).
 pub const CARAVAN_BAND: u8 = crate::hamlets::MAX_HAMLETS as u8 + 1;
+/// What a hermit asks for the next Tremor's place, in Grub.
+pub const HERMIT_GRUB: u32 = 50;
 /// The most sites a map holds (its frontier slots).
 pub const MAX_SITES: usize = 8;
 
@@ -60,14 +66,16 @@ pub enum SiteKind {
     Caravan,
     Scar,
     Barrow,
+    Hermit,
 }
 
 impl SiteKind {
-    pub const ALL: [SiteKind; 4] = [
+    pub const ALL: [SiteKind; 5] = [
         SiteKind::Waystation,
         SiteKind::Caravan,
         SiteKind::Scar,
         SiteKind::Barrow,
+        SiteKind::Hermit,
     ];
 }
 
@@ -239,6 +247,10 @@ impl World {
                 }
             }
             let s = self.sites.list[k];
+            if s.setup.kind == SiteKind::Hermit {
+                self.tend_hermit(at, players);
+                continue;
+            }
             if s.taken.is_some() {
                 continue;
             }
@@ -258,7 +270,28 @@ impl World {
                     self.events.hamlet(Event::ScarClaimed { player: p, at });
                 }
                 SiteKind::Caravan => self.tend_caravan(k),
-                SiteKind::Barrow => {}
+                SiteKind::Barrow | SiteKind::Hermit => {}
+            }
+        }
+    }
+
+    /// A hermit's second: each of `players` standing by and not yet told
+    /// pays and is told where the next Tremor opens.
+    fn tend_hermit(&mut self, at: FxVec2, players: u8) {
+        if !self.titan.on() || self.titan.next_tremor().is_none() {
+            return;
+        }
+        let regs = &self.regiments;
+        let untold = players & !self.titan.foretold;
+        let by = (0..regs.alive.len())
+            .filter(|&r| regs.alive[r] && regs.models[r] > 0 && !regs.morale_state[r].broken())
+            .filter(|&r| untold >> regs.owner[r] & 1 == 1 && near(regs.position[r], at, TAKE_TILES))
+            .fold(0u8, |m, r| m | 1 << regs.owner[r]);
+        for p in (0..MAX_PARTIES as PlayerId).filter(|&p| by >> p & 1 == 1) {
+            let paid = (self.conquest.as_mut()).is_some_and(|c| c.economy.spend(p, HERMIT_GRUB, 0));
+            if paid {
+                self.titan.foretold |= 1 << p;
+                self.events.hamlet(Event::HermitTold { player: p, at });
             }
         }
     }

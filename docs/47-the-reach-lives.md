@@ -163,10 +163,10 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 
 ### Frontier sites and first contact (campaign C-0)
 
-- Grown Conquest maps have **4 to 8 frontier slots** and **3 or more Bloodseep sites** from stage 1's map change, equally far from every start (checked by `gc_mapcheck`). The match seed fills each slot from [19 · Frontier sites](19-campaign.md#frontier-sites): ruined waystation (cache of 150 Grub and 40 Marrow), lost caravan (rescue it or rob it; gone in 2 minutes), hermit's hollow (50 Grub: next Tremor's place a minute early), Titan scar (reveals the land round it for the match), company camp, relic barrow (a good item, behind a strong camp).
+- Grown Conquest maps have **4 to 8 frontier slots** and **3 or more Bloodseep sites** from stage 1's map change, equally far from every start (checked by `gc_mapcheck`). The match seed fills each slot from [19 · Frontier sites](19-campaign.md#frontier-sites): ruined waystation (cache of 150 Grub and 40 Marrow), lost caravan (rescue it or rob it; gone in 2 minutes), hermit's hollow (50 Grub: next Tremor's place, shown a minute before its beacon), Titan scar (reveals the land round it for the match), company camp, relic barrow (a good item, behind a strong camp).
 - **First sight** of any site, hamlet or company pings the minimap, raises an edge alert and is a ledger event.
 
-*As built (2026-12-03, sim PR A):* the ruined waystation, the lost caravan, the Titan scar and the relic barrow are in the sim. The company camp came with stage 3b, as the first company's camp. Hermit's hollow is not built yet: the hermit waits for stage 4's Tremors.
+*As built (2026-12-03, sim PR A):* the ruined waystation, the lost caravan, the Titan scar and the relic barrow are in the sim. The company camp came with stage 3b, as the first company's camp. Hermit's hollow came with stage 4 and waits for its Tremors, as described below.
 
 - **Slots.** Grown Conquest maps already place one slot per start (4 on Medium, 6 on Large; a Small two-player map has one per start). The match seed shuffles the four kinds and fills each slot in turn, so a Medium map has one of each kind. There are at most 8 sites.
 - **Ruined waystation.** The first regiment within 4 tiles takes the cache: 150 Grub and 40 Marrow. Any regiment counts, a worker too. Once only.
@@ -190,9 +190,18 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 
 *As built (companies, stage 3b):* the Steward hires the nearest free company within 150 tiles of home that isn't wary of it and has no enemy army by it, when its army is behind an enemy's, when it is still short of an army after 5 minutes, or with 900 Grub banked, and no company serves it; it saves for the hire before its army trains. It sends one worker at a time to hire it, and meanwhile the Envoy hires no hamlet mercenaries. It saves for each upkeep 20 seconds before it falls due and, if still short as it falls due, dismisses the company rather than let it go unpaid, and it outbids an enemy's company that its regiments stand by when it can pay the offer.
 
-Still to come: the Envoy buys the hermit's secret when Tremors are on (stage 4). It never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
+The Pilgrim, not the Envoy, buys the hermit's secret when Tremors are on (stage 4). The Envoy never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
 
 ## Stage 4 · Titan Events and Shrines (sim PR 4)
+
+*As built (2026-12-03, sim PR 4):* Titan Events, Shrines, Gut Fog and the hermit's hollow are in the simulation. The lobby's Titan Events switch is on by default, and off means no Tremor, Bloodseep, Marrow Bloom, Heartbeat or hermit. Where it differs from the plan below:
+
+- **Tremors** open the Bloodseep sites in Tremor order: the site furthest, on average, from every start first, ties drawn from the match seed, at most 8 sites. The ground is cleared by walking idle regiments off the site 5 s before it opens (within 3 tiles; regiments fighting, routing or working are left alone). Sites are unbuildable all match.
+- **Times** are scaled by the tempo's build percent. Swift gives 9:00, 18:00 and 27:00 for the Tremors, Epic 14:24, 28:48 and 43:12. The Marrow Bloom starts at minute 15 (scaled) and then comes every 4 to 7 minutes (drawn). The Heartbeat comes every 10 minutes (scaled) and lasts 30 s, healing creeps as well as regiments.
+- **Gut Fog** is Off (default), Light (2 banks) or Heavy (4 banks), each bank reaching 16 tiles from its middle. Banks start on low ground and drift to another point every 180 to 300 s (drawn) at half a tile a second. Sight into, out of or within a bank is half as far, and only where fog of war or cover is on. Fog never changes movement. There are no detector units yet.
+- **Heavy fog and the Marshal:** in heavy Gut Fog, with fog of war on, the Marshal doesn't start an attack on a target inside a bank unless its personality's ambush liking is 50 or more of 100, the attack is a timing push, or its army is at its fullest. The rest wait for the bank to drift off.
+- **Shrines** are taken by standing regiments within 5 tiles in 20 s. Any regiment counts, workers too, so one regiment is as good as ten. A hostile regiment within 5 tiles contests the taking, which stands still. A held Shrine is seen round, as from a watch post. Its holder's regiments within 12 tiles regain morale 15 a second faster, and it pays Clans Honor as an Ancestor Shrine does.
+- **The hermit's hollow** is a frontier site, drawn among the kinds only with Titan Events on. A standing regiment within 4 tiles of it, while a Tremor is still to come, pays 50 Grub (if the player has it) and learns where that Tremor opens. The site shows 60 s before that Tremor's beacon, once per Tremor per player.
 
 ### Titan Events ([04](04-economy.md#titan-events-the-living-world))
 
@@ -204,18 +213,20 @@ Still to come: the Envoy buys the hermit's secret when Tremors are on (stage 4).
 
 ### Neutral Shrines
 
-- A map's Shrines ("The standing stones" on grown maps; the Hollow Lung's rim) are captured by standing regiments within 5 tiles of one with no enemy within 5 tiles, for 20 seconds. A captured Shrine gives sight of 24 tiles round it and a small aura (regiments of its holder within 12 tiles regain morale faster), and pays the Clans Honor as an Ancestor Shrine does.
-- Shrines can be retaken the same way.
+- A map's Shrines ("The standing stones" on grown maps; the Hollow Lung's rim) are captured by standing regiments within 5 tiles of one for 20 seconds. A hostile regiment within 5 tiles contests the taking, which stands still. A captured Shrine's holder sees round it as from a watch post, its regiments within 12 tiles regain morale 15 a second faster, and it pays the Clans Honor as an Ancestor Shrine does.
+- Shrines can be retaken the same way, from the holder.
 
 ### Real use
 
-- **A Bloodseep opening under an army:** the seep's footprint is pushed clear before it opens (regiments standing on it step aside, as for a new building), and workers can gather from it at once. Stress scenario `tremor`: two armies converge on a Bloodseep; checks the push-off and that both sides' workers can reach it.
-- **Fog in battle:** Gut Fog only changes sight, never movement; ambush rules read the shrunken sight, so fog makes the lowland ambushes of [20](20-ambushes.md) stronger, which is the point.
+- **A Bloodseep opening under an army:** idle regiments within 3 tiles of the site are walked just off it 5 s before it opens (regiments fighting, routing or working are left alone), and workers can gather from it at once. Stress scenario `titan` (a grown Medium map at Swift tempo): a Shrine is taken, held against a rival and retaken; the hermit is paid; the first Tremor's beacon shows a minute before it and an idle regiment on the site steps off; heavy Gut Fog's 4 banks drift; Titan Events off gives none of it; then two General computer players play 13 minutes, taking Shrines, buying the hermit's word and gathering from the open Bloodseep.
+- **Fog in battle:** Gut Fog only changes sight, and only where fog of war or cover is on; it never changes movement; ambush rules read the shrunken sight, so fog makes the lowland ambushes of [20](20-ambushes.md) stronger, which is the point.
 - **Shrine capture by a big army:** capture counts regiments, not soldiers, so a single regiment is as good as ten, and a contested Shrine doesn't flip.
 
 ### Computer players
 
-The Marshal treats a Tremor beacon as an objective worth contesting when its army is near even; the Steward sends workers to a held Bloodseep. Veteran and up capture Shrines on their side of the map and retake lost ones. Armies avoid fighting in heavy fog without detectors, or seek it as an ambusher by personality.
+*As built (2026-12-03, sim PR 4):* the Marshal takes a Tremor beacon, or the site a hermit told it of, as an objective: it goes to hold the Bloodseep once its army is gathered and ready (or strong enough), and an army already attacking turns to it when the Bloodseep is nearer than its target. The Steward expands at once to an open Bloodseep with Grub left, with no hall of its own by it and no enemy within 20 tiles, and weighs a Bloodseep as five seeps for expansion sites. The Pilgrim (Veteran and up) lends one waiting regiment to take the nearest unheld or rival-held Shrine within 90 tiles of the rally point, when no rival is seen within 20 tiles of it, retakes Shrines it loses, and buys the hermit's word when it can pay. In heavy Gut Fog the Marshal waits as described above. There are no detector units yet.
+
+The plan's other fog idea, that a mind seeks fog out as an ambusher, is only part-built: the ambush liking above lets a personality attack into a bank, and nothing else about fog is done yet.
 
 ## Stage 5 · After the battle (no sim change)
 

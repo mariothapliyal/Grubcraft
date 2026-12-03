@@ -273,19 +273,28 @@ pub fn hamlets_of(data: &GameData, map: &Map) -> Vec<HamletSetup> {
 
 /// The frontier sites on `map` (docs/47 stage 3): what the match `seed`
 /// puts in each of its frontier slots, in map order, a kind of each in
-/// turn (shuffled) so a map of four slots has one of every kind. A lost
-/// caravan's attackers and a relic barrow's guard are camps added to
-/// `camps` (none past [`MAX_CAMPS`]).
+/// turn (shuffled) so a map of four slots has one of every kind. The
+/// hermit's hollow is only there with Titan Events (`hermit`): it takes a
+/// drawn place in the turn, so a map of four slots then lacks one other
+/// kind. A lost caravan's attackers and a relic barrow's guard are camps
+/// added to `camps` (none past [`MAX_CAMPS`]).
 pub fn sites_of(
     data: &GameData,
     map: &Map,
     seed: u64,
+    hermit: bool,
     camps: &mut Vec<CampSetup>,
 ) -> Vec<SiteSetup> {
-    let mut kinds = SiteKind::ALL;
+    let mut kinds: Vec<SiteKind> = (SiteKind::ALL.into_iter())
+        .filter(|&k| k != SiteKind::Hermit)
+        .collect();
     let mut rng = gc_fixed::Pcg32::new(seed, 0x5173);
     for k in (1..kinds.len()).rev() {
         kinds.swap(k, rng.below(k as u32 + 1) as usize);
+    }
+    if hermit {
+        let at = rng.below(kinds.len() as u32 + 1) as usize;
+        kinds.insert(at, SiteKind::Hermit);
     }
     let caravan = creep_id(data, CARAVAN);
     let starts: Vec<(i32, i32)> = map.objects_of(Kind::Start).map(|o| o.at).collect();
@@ -615,7 +624,7 @@ mod tests {
             let map = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, seed);
             let mut camps = camps_of(&data, &map);
             let before = camps.len();
-            let sites = sites_of(&data, &map, seed, &mut camps);
+            let sites = sites_of(&data, &map, seed, false, &mut camps);
             let slots = map.objects_of(Kind::FrontierSlot).count();
             assert_eq!(
                 sites.len(),
@@ -701,5 +710,28 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod hermit_tests {
+    use super::*;
+
+    #[test]
+    fn the_hermit_comes_only_with_titan_events() {
+        let data = crate::data::load();
+        let tiles = gc_ui::lobby::MapSize::Medium.conquest_tiles();
+        let mut with = 0;
+        for seed in [0x7174u64, 0x7175, 0x7176] {
+            let map = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, seed);
+            let hermit = |on| {
+                let mut camps = camps_of(&data, &map);
+                let sites = sites_of(&data, &map, seed, on, &mut camps);
+                sites.iter().any(|s| s.kind == SiteKind::Hermit)
+            };
+            assert!(!hermit(false), "no hermit without Titan Events");
+            with += usize::from(hermit(true));
+        }
+        assert!(with >= 2, "the hermit on {with} of 3 maps");
     }
 }

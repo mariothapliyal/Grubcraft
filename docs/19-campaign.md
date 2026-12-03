@@ -47,12 +47,12 @@ Each Conquest map has 4 to 8 **site slots**. The match seed picks what appears i
 |---|---|---|
 | **Ruined waystation** | Off the roads, behind creeps | The first party to bring a unit to it takes the cache (about 150 Grub and 40 Marrow). *Built 2026-12-03:* the first regiment within 4 tiles takes it, once only |
 | **Lost caravan** | On a road between hamlets | A Grubfolk caravan beset by Titan-spawn. Rescue it (kill the creeps) and every hamlet remembers it kindly, and the caravan pays a reward; rob it for more loot and every hamlet remembers that instead; ignore it and it is gone in two minutes. *Built 2026-12-03:* rescue pays 120 Grub to the rescuer and +15 liking at every hamlet; the order `Command::Rob` needs a standing regiment of yours within 8 tiles and pays 300 Grub and 60 Marrow, with -20 liking at every hamlet; the caravan leaves 2 minutes after anyone first sees it |
-| **Hermit's hollow** | Remote corners | Pay 50 Grub to learn where the next Tremor will open its Bloodseep, a minute before anyone else's beacon. *Not built yet* (stage 4, with Tremors) |
+| **Hermit's hollow** | Remote corners (with Titan Events on) | Pay 50 Grub to learn where the next Tremor will open its Bloodseep, a minute before its beacon. *Built 2026-12-03 (stage 4):* a standing regiment within 4 tiles pays automatically (if the player can) while a Tremor is still to come; once per Tremor per player |
 | **Titan scar** | Near Bloodseep sites | A glowing wound; standing a unit on it reveals the land around it for the rest of the match. *Built 2026-12-03:* the first regiment within 4 tiles claims it for its side for the match; that side sees round it (radius 20) even after the regiment leaves |
 | **Company camp** | Near a hamlet or a crossing | A mercenary company, met here for the first time (from M4, [18](18-ai.md#deals-and-contracts)). *Built (stage 3b):* the first company camps at the map's company camp, and the rest beside hamlets |
 | **Relic barrow** | Guarded by a strong creep camp | A hero item, like the creep drops in [07](07-world-and-maps.md#creep-camps-titan-spawn), but always a good one. *Built 2026-12-03:* a tier-3 item, behind the lair camp's creeps |
 
-*Built 2026-12-03 (first half, sim PR A):* the waystation, caravan, scar and barrow above are in the simulation with the numbers shown. The hermit's hollow is not built yet. The company camp came with stage 3b ([07](07-world-and-maps.md#mercenary-companies-m4)).
+*Built 2026-12-03 (first half, sim PR A):* the waystation, caravan, scar and barrow above are in the simulation with the numbers shown. The hermit's hollow came with stage 4, with the Tremors it sells. The company camp came with stage 3b ([07](07-world-and-maps.md#mercenary-companies-m4)).
 
 ### Discovery and first contact
 

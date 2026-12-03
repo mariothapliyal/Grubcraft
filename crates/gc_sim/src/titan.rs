@@ -26,7 +26,7 @@ use gc_fixed::{Fx, FxVec2, Pcg32};
 
 use crate::events::Event;
 use crate::generals::near;
-use crate::{StateHasher, TICKS_PER_SECOND};
+use crate::{PlayerId, StateHasher, TICKS_PER_SECOND};
 
 /// The most Bloodseep sites a match keeps.
 pub const MAX_BLOODSEEPS: usize = 8;
@@ -43,6 +43,9 @@ pub const BEACON_SECS: u32 = 60;
 /// Regiments on a Bloodseep's ground are sent off this long before it
 /// opens, seconds.
 pub const CLEAR_SECS: u32 = 5;
+/// How long before a Tremor's beacon a hermit's word shows its site,
+/// seconds (see [`crate::sites`]).
+pub const FORETELL_SECS: u32 = 60;
 /// The ground a Bloodseep opens on, tiles from its middle.
 pub const SEEP_TILES: i32 = 3;
 /// Marrow Blooms come from this minute, at Standard tempo.
@@ -82,6 +85,8 @@ pub struct SeepView {
     /// [`BEACON_SECS`] before).
     pub opens: Option<u32>,
     pub open: bool,
+    /// When it opened, if it has.
+    pub opened_at: Option<u32>,
 }
 
 /// The Titan Events of a match (empty, and off, when it has none).
@@ -105,6 +110,9 @@ pub struct Titan {
     /// The match's tempo (see [`crate::ConquestSetup::build_percent`]).
     tempo: u32,
     on: bool,
+    /// The players a hermit has told where the next Tremor opens, a bit
+    /// each (see [`crate::sites`]); cleared when it opens.
+    pub(crate) foretold: u8,
 }
 
 impl Default for Titan {
@@ -122,6 +130,7 @@ impl Default for Titan {
             rng: Pcg32::new(0, crate::streams::TITAN),
             tempo: 100,
             on: false,
+            foretold: 0,
         }
     }
 }
@@ -167,7 +176,13 @@ impl Titan {
             rng,
             tempo: build_percent,
             on: true,
+            foretold: 0,
         };
+    }
+
+    /// Whether a hermit has told player `p` where the next Tremor opens.
+    pub fn told(&self, p: PlayerId) -> bool {
+        self.foretold >> p & 1 == 1
     }
 
     /// Whether the match has Titan Events.
@@ -185,7 +200,7 @@ impl Titan {
     }
 
     /// When the next Tremor opens a site, if one is to come.
-    fn next_tremor(&self) -> Option<u32> {
+    pub(crate) fn next_tremor(&self) -> Option<u32> {
         let k = usize::from(self.opened);
         (k < self.seeps.len()).then(|| self.tremors.get(k).copied())?
     }
@@ -198,6 +213,9 @@ impl Titan {
             node: self.first + k as u16,
             opens: next.filter(|_| k == usize::from(self.opened)),
             open: k < usize::from(self.opened),
+            opened_at: (k < usize::from(self.opened))
+                .then(|| self.tremors.get(k).copied())
+                .flatten(),
         })
     }
 
@@ -208,6 +226,7 @@ impl Titan {
         h.u32(self.seeps.len() as u32);
         h.u16(self.first);
         h.u8(self.opened);
+        h.u8(self.foretold);
         h.u32(self.next_bloom);
         let (state, inc) = self.rng.raw_state();
         h.u64(state);
@@ -227,6 +246,16 @@ impl crate::World {
     pub fn beacon_at(&self, now: u32) -> Option<SeepView> {
         let beacon = BEACON_SECS * TICKS_PER_SECOND;
         (self.titan.seeps()).find(|s| s.opens.is_some_and(|t| now + beacon >= t && now < t))
+    }
+
+    /// The Bloodseep site a hermit has told player `p` of, at tick `now`:
+    /// the next Tremor's, from [`FORETELL_SECS`] before its beacon.
+    pub fn foretold(&self, p: PlayerId, now: u32) -> Option<SeepView> {
+        if !self.titan.told(p) {
+            return None;
+        }
+        let early = (BEACON_SECS + FORETELL_SECS) * TICKS_PER_SECOND;
+        (self.titan.seeps()).find(|s| s.opens.is_some_and(|t| now + early >= t && now < t))
     }
 
     /// The match's Titan Events.
@@ -266,6 +295,7 @@ impl crate::World {
         if now >= at_tick {
             let node = self.titan.first + k as u16;
             self.titan.opened += 1;
+            self.titan.foretold = 0;
             if let Some(c) = &mut self.conquest {
                 c.economy.unseal(usize::from(node));
             }
@@ -341,7 +371,7 @@ impl crate::World {
         let Some(heart) = self.titan.heart else {
             return;
         };
-        if now % self.titan.beat_every == 0 {
+        if now.is_multiple_of(self.titan.beat_every) {
             self.events.hamlet(Event::Heartbeat { at: heart });
         }
         for i in 0..self.regiments.alive.len() {

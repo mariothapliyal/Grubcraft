@@ -13,6 +13,7 @@ pub mod creeper;
 pub mod kit;
 pub mod marshal;
 pub mod opening;
+mod pilgrim;
 pub mod placing;
 pub mod raider;
 pub mod scout;
@@ -274,7 +275,10 @@ impl Realm {
             None => String::new(),
         };
         let at = match self.marshal.goal {
-            marshal::Goal::Attack(p) | marshal::Goal::Defend(p) | marshal::Goal::Heart(p) => {
+            marshal::Goal::Attack(p)
+            | marshal::Goal::Defend(p)
+            | marshal::Goal::Heart(p)
+            | marshal::Goal::Seep(p) => {
                 format!(" at ({:.0}, {:.0})", p.x, p.y)
             }
             marshal::Goal::Gather => String::new(),

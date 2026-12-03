@@ -42,7 +42,16 @@ fn game(real: &Real) -> Headless<'_> {
 }
 
 fn fresh(game: &Headless) -> World {
-    let mut world = game.world(&game.plan(Tempo::Standard, Victories::BOTH));
+    let mut world = game.world(&game.plan_with(
+        Tempo::Standard,
+        Victories::BOTH,
+        // Without Titan Events there is no hermit, so one of each of the
+        // other four kinds.
+        conquest::LandOptions {
+            titan: false,
+            ..Default::default()
+        },
+    ));
     game.open(&mut world, World::tick);
     world
 }

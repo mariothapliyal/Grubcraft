@@ -1146,6 +1146,8 @@ impl Steward {
                 .map(|b| (b, self.inner_spot(look)))
         };
         let wanted: Option<(&KitBuilding, Vec2)> = housing()
+            // An open Bloodseep nobody holds comes before the rest.
+            .or_else(|| free_bloodseep(s, look).then(expand).flatten())
             .or_else(tune)
             .or_else(|| self.waystation(s, look))
             .or_else(first)
@@ -1373,8 +1375,10 @@ impl Steward {
             .mine
             .iter()
             .any(|m| !m.finished() && m.hub(s.kit.economy));
-        // Arming puts off growing, but not replacing seeps that run dry.
-        !rising && (running_out || early || (time && full && !self.arming))
+        // Arming puts off growing, but not replacing seeps that run dry, nor
+        // taking an open Bloodseep nobody holds.
+        !rising
+            && (running_out || early || free_bloodseep(s, look) || (time && full && !self.arming))
     }
 
     /// The middle of the nearest cluster of Grub seeps no hall of its own
@@ -1396,6 +1400,10 @@ impl Steward {
             .map(|r| r.pos)
             .collect();
         let guarded = guarded_posts(s);
+        let bloodseeps: Vec<Vec2> = (s.world.titan().seeps())
+            .filter(|v| v.open)
+            .map(|v| v2(v.at))
+            .collect();
         let free: Vec<Vec2> = economy
             .nodes()
             .filter(|n| n.resource == Resource::Grub && n.left > LOW)
@@ -1415,7 +1423,11 @@ impl Steward {
                     .filter(|q| q.distance(p) <= 12.0)
                     .collect();
                 let mid = cluster.iter().copied().sum::<Vec2>() / cluster.len() as f32;
-                (p, mid, home.distance(mid) - 25.0 * cluster.len() as f32)
+                // A Bloodseep, gathered twice as fast and full, is worth
+                // five seeps.
+                let rich = cluster.iter().filter(|q| bloodseeps.contains(q)).count();
+                let worth = (cluster.len() + 4 * rich) as f32;
+                (p, mid, home.distance(mid) - 25.0 * worth)
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))
             // A tuner goes by a seep, to tune it; a hall in the middle.
@@ -1751,4 +1763,22 @@ pub(super) fn class_slot(c: Class) -> usize {
         Class::Shock => 1,
         Class::Ranged => 2,
     }
+}
+
+/// Whether an open Bloodseep with Grub left is served by no hall of its
+/// own and has no enemy seen within 20 tiles: worth a hall at once.
+fn free_bloodseep(s: &Sense, look: &Look) -> bool {
+    let Some(economy) = s.world.economy() else {
+        return false;
+    };
+    (s.world.titan().seeps())
+        .filter(|v| v.open)
+        .filter(|v| economy.nodes().any(|n| n.index == v.node && n.left > LOW))
+        .map(|v| v2(v.at))
+        .filter(|&p| look.mine.iter().all(|m| m.at().distance(p) > SERVE))
+        .any(|p| {
+            (s.view.regiments.iter())
+                .filter(|r| s.view.rival(s.party, r.owner))
+                .all(|r| r.pos.distance(p) > 20.0)
+        })
 }

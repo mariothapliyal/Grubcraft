@@ -121,6 +121,26 @@ impl<'a> Headless<'a> {
         )
     }
 
+    /// [`Headless::plan`] with the living-land settings `land`.
+    pub fn plan_with(
+        &self,
+        tempo: Tempo,
+        victories: Victories,
+        land: conquest::LandOptions,
+    ) -> ConquestRecord {
+        let real = self.real;
+        conquest::plan_with(
+            &real.table,
+            &real.data,
+            &self.map,
+            &self.factions,
+            tempo,
+            victories,
+            self.seed,
+            land,
+        )
+    }
+
     /// A fresh Conquest world played to `plan`.
     pub fn world(&self, plan: &ConquestRecord) -> World {
         let mut world = World::new(&self.setup());

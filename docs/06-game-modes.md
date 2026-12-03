@@ -23,9 +23,9 @@ Two modes at launch, and a third, the **Campaign**, planned to follow. All of th
 *Built (2026-10-30, grown land): Conquest's made maps also come on grown land (Living Land), **Land: Random, Plains, Mixed and Wild**, at the same sizes, and a new Conquest lobby starts on Land: Random. Rivers, fords, currents, flash floods and the water engine now reach Conquest. The Classic maps stay in the list. Details: [41 · Step 1 as built](41-finish-living-land.md#step-1-as-built).*
 
 ### Flow of a match
-1. **Lobby:** map, teams, factions, colours, Tempo, victory conditions, Titan Events on/off (not built yet).
+1. **Lobby:** map, teams, factions, colours, Tempo, victory conditions, Titan Events on/off, and Gut Fog (Off, Light or Heavy).
 2. **Opening (0 to 5 min):** workers out, first structures, scout, first regiments. Creep a camp with your hero.
-3. **Mid game (5 to 20 min):** tier 2, expand to the natural, contest Marrow and Shrines, trade or raid hamlets, first big clash. Titan's first Tremor opens a Bloodseep (Titan Events are not built yet).
+3. **Mid game (5 to 20 min):** tier 2, expand to the natural, contest Marrow and Shrines, trade or raid hamlets, first big clash. Titan's first Tremor opens a Bloodseep (with Titan Events on).
 4. **Late game (20 min +):** tier 3 monsters and ultimates, upkeep pressure, the Titan's Heart becomes the decisive objective.
 
 ### Victory conditions (lobby options, both on by default)

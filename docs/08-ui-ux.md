@@ -172,7 +172,7 @@ What a regiment is doing, and why it is shaken, shows in four places (`gc_ui::or
 
 - Main menu: **Play** (Host / Join), **Learn** (tutorial, primers, sandbox), **Replays**, **Unit viewer**, **Settings**, **Quit**.
 - **Host:** choose mode and map, then you're in the lobby. Friends on the same network see the lobby in their Join list automatically; others join by IP or join code.
-- **Lobby:** player rows (name, faction, colour, team, ready). Host sets map, mode, Tempo, what happens when a player drops (Wait or Play on), victory conditions. A version check shows clearly if someone's build doesn't match ("Alex is on 0.4.1, host is on 0.4.2").
+- **Lobby:** player rows (name, faction, colour, team, ready). Host sets map, mode, Tempo, what happens when a player drops (Wait or Play on), victory conditions, Titan Events and Gut Fog. A version check shows clearly if someone's build doesn't match ("Alex is on 0.4.1, host is on 0.4.2").
 - From double-clicking the app to being in a friend's lobby should take **under 15 seconds**.
 
 **Built so far (Learn and Rejoin):** the main menu has a **Learn** button (2026-11-28, see [Onboarding](#onboarding)), next to **Guide**. On Play, **Join** has a **Rejoin** button beside it (2026-11-22, #420). It goes straight back to the last game you joined, by its address or code, and never keeps the password.
@@ -265,6 +265,7 @@ Dealing with hamlets uses one small panel, never a pop-up that pauses the game. 
 - **First sight** of a site raises a green **S** on the edge alert and a news line. After that the site shows as a ground mark and a minimap dot. Its tooltip gives the site's name; a lost caravan's says how long it has left ("leaves in N s").
 - **Rob:** click the lost caravan (its own block, or the ground by it with nothing of yours there). A **Rob** button appears on the first grid slot (Q), showing "300G 60M". It is greyed, with the reason, when the order is refused.
 - **News** says when a cache is taken, a scar is claimed, a caravan is rescued or robbed, and when a caravan is gone.
+- **Titan marks** (built 2026-12-03, with Titan Events on): a Tremor's beacon is an amber pillar on the map, with an edge alert "T" and the news "The ground shakes: a Bloodseep opens here in a minute". A Shrine is a post and ring in its holder's colour, grey when unheld, with an inner ring that fills in the taker's colour. The hermit's hollow is marked violet, with the tooltip "Stand a regiment by it and pay 50 Grub to learn where the next Tremor opens, a minute before its beacon".
 
 ## Mercenary companies (M4)
 

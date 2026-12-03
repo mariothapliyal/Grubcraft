@@ -165,3 +165,10 @@ impl GutFog {
         h.u64(inc);
     }
 }
+
+impl crate::World {
+    /// The match's Gut Fog.
+    pub fn gut_fog(&self) -> &GutFog {
+        &self.gut_fog
+    }
+}

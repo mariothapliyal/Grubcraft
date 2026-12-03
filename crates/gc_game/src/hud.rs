@@ -691,6 +691,7 @@ impl Running {
         const ITEM: u64 = 1 << 62;
         const HAMLET: u64 = 1 << 61;
         const SITE: u64 = 1 << 60;
+        const TITAN: u64 = 1 << 59;
         if !self.can_hover_world() {
             return None;
         }
@@ -730,6 +731,9 @@ impl Running {
             && let Some((title, lines)) = self.site_tip(k)
         {
             return Some((SITE | k as u64, title, lines));
+        }
+        if let Some((id, title, lines)) = self.titan_tip_at(p) {
+            return Some((TITAN | id, title, lines));
         }
         let camps = self.camp_memory.views();
         let i = crate::camp_marks::camp_at(camps, p)?;
@@ -1069,7 +1073,8 @@ impl Running {
             }
         }
         let ability_tips = self.hero_selected().map(|h| self.ability_tips(h));
-        let site_dots = self.site_dots();
+        let mut site_dots = self.site_dots();
+        site_dots.extend(self.titan_dots());
         let rob = self.rob_answer();
         let company = self.company_card();
         let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));

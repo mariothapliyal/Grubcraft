@@ -404,7 +404,7 @@ pub fn plan_with(
         *m = faction_meter(data, f);
     }
     let mut camps = crate::creeps::camps_of(data, map);
-    let sites = crate::creeps::sites_of(data, map, seed, &mut camps);
+    let sites = crate::creeps::sites_of(data, map, seed, land.titan, &mut camps);
     let companies = crate::creeps::companies_of(data, map, seed, &camps);
     let blooms = if land.titan {
         crate::titan_plan::blooms_of(map, &camps)

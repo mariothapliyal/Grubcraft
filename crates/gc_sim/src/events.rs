@@ -302,6 +302,9 @@ pub enum Event {
     BloodseepOpened { seep: u8, node: u16, at: FxVec2 },
     /// The guarded Marrow vein `node` at `at` filled again.
     MarrowBloom { node: u16, at: FxVec2 },
+    /// A hermit at `at` told `player` where the next Tremor opens (see
+    /// [`crate::World::foretold`]), for [`crate::sites::HERMIT_GRUB`].
+    HermitTold { player: PlayerId, at: FxVec2 },
     /// The Titan's Heart at `at` began to beat.
     Heartbeat { at: FxVec2 },
     /// `by` took neutral Shrine `shrine` (see [`crate::shrines`]), from
