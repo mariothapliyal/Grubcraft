@@ -7,6 +7,7 @@
 //! big decisions in a scratch copy of the battle (see [`crate::rehearsal`]).
 
 use crate::captain::Doctrine;
+use crate::river::RiverUse;
 use gc_sim::TICKS_PER_SECOND;
 
 use crate::perception::TICKS;
@@ -65,6 +66,7 @@ impl Difficulty {
                 slip_gap_ticks: 10 * TICKS_PER_SECOND,
                 rehearse: false,
                 stances: false,
+                river: RiverUse::Reads,
             },
             Difficulty::Veteran => Knobs {
                 reaction_ticks: 16,
@@ -90,6 +92,7 @@ impl Difficulty {
                 slip_gap_ticks: 30 * TICKS_PER_SECOND,
                 rehearse: false,
                 stances: true,
+                river: RiverUse::Times,
             },
             Difficulty::General => Knobs {
                 reaction_ticks: 12,
@@ -120,6 +123,7 @@ impl Difficulty {
                 slip_gap_ticks: 90 * TICKS_PER_SECOND,
                 rehearse: false,
                 stances: true,
+                river: RiverUse::Uses,
             },
             Difficulty::Warlord => Knobs {
                 reaction_ticks: 5,
@@ -140,6 +144,7 @@ impl Difficulty {
                 slip_gap_ticks: 90 * TICKS_PER_SECOND,
                 rehearse: true,
                 stances: true,
+                river: RiverUse::Masters,
             },
         }
     }
@@ -202,6 +207,8 @@ pub struct Knobs {
     /// hammer and hunters run in, its cavalry charges in a wedge, and it
     /// marches far from the enemy in column (see [`crate::stances`]).
     pub stances: bool,
+    /// What it does with the rivers' floods (see [`crate::river`]).
+    pub river: RiverUse,
 }
 
 impl Knobs {

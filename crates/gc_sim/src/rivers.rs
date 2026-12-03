@@ -297,6 +297,19 @@ impl Front {
         self.band
     }
 
+    /// Whether the river's warning of it has been given (a front of
+    /// [`Band::Flood`] or more, [`WARNING_SECONDS`] or its band's lead
+    /// before its first ford).
+    pub fn warned(&self) -> bool {
+        self.warned
+    }
+
+    /// The stretch it set off in (see [`Rivers::reading`] for where that
+    /// stretch is).
+    pub fn start(&self) -> usize {
+        usize::from(self.start)
+    }
+
     /// Ticks since it set off (0 while it waits).
     fn running(&self) -> u32 {
         self.ticks.saturating_sub(self.delay)
@@ -839,14 +852,7 @@ impl Rivers {
         );
         // The worst front still to reach it (the soonest of equals).
         let coming = (self.fronts())
-            .filter(|f| st.holds(&self.stretches[usize::from(f.start)]) && st.top <= f.top)
-            .filter_map(|f| {
-                let ticks = (front_ticks(f.top, st.top) + f.delay).checked_sub(f.ticks)?;
-                (ticks > 0).then(|| Coming {
-                    seconds: ticks.div_ceil(TICKS_PER_SECOND),
-                    crest: faded(f.crest, f.top - st.top),
-                })
-            })
+            .filter_map(|f| self.arriving(s, f))
             .min_by_key(|c| (core::cmp::Reverse(Band::of(c.crest)), c.seconds));
         Reading {
             river: st.river,
@@ -854,6 +860,40 @@ impl Rivers {
             rise: lift.saturating_add(rise),
             coming,
         }
+    }
+
+    /// A tile of stretch `s` about halfway along it, as `(x, y)`: its
+    /// [`Reading::at`], without working out the rest.
+    ///
+    /// # Panics
+    ///
+    /// If `s` is not under [`Rivers::stretches`].
+    pub fn middle(&self, s: usize) -> (i32, i32) {
+        self.stretches[s].at
+    }
+
+    /// When front `f` reaches the top of stretch `s`, and how high, if it
+    /// is still to come down on it (see [`Reading::coming`]).
+    ///
+    /// # Panics
+    ///
+    /// If `s` is not under [`Rivers::stretches`].
+    pub fn arriving(&self, s: usize, f: &Front) -> Option<Coming> {
+        let st = &self.stretches[s];
+        if !st.holds(&self.stretches[usize::from(f.start)]) || st.top > f.top {
+            return None;
+        }
+        let ticks = (front_ticks(f.top, st.top) + f.delay).checked_sub(f.ticks)?;
+        (ticks > 0).then(|| Coming {
+            seconds: ticks.div_ceil(TICKS_PER_SECOND),
+            crest: faded(f.crest, f.top - st.top),
+        })
+    }
+
+    /// The fords, one group a stretch: the stretch, and its ford tiles
+    /// (with any summer fords on it) as `(row, column)`, sorted.
+    pub fn ford_groups(&self) -> impl Iterator<Item = (usize, &[(i32, i32)])> + '_ {
+        (self.groups.iter()).map(|g| (usize::from(g.stretch), g.fords.as_slice()))
     }
 
     /// The water the rivers raise, for the terrain (`None` with no

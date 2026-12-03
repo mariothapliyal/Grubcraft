@@ -40,6 +40,7 @@ pub mod perception;
 pub mod personality;
 pub mod reading;
 pub mod rehearsal;
+pub mod river;
 pub mod scripted;
 pub mod stances;
 pub mod terrain;
@@ -349,6 +350,13 @@ impl Mind {
         world: &World,
         out: &mut Vec<PlayerCommand>,
     ) {
+        // A Recruit only keeps off fords the river has shut: it reads no
+        // crests.
+        let crests = if self.knobs.river >= river::RiverUse::Times {
+            river::crests(world)
+        } else {
+            Vec::new()
+        };
         if let Some(realm) = &mut self.realm {
             let ctx = captain::Ctx {
                 view,
@@ -359,6 +367,7 @@ impl Mind {
                 rng: &mut self.rng,
                 journal: &mut self.journal,
                 next_slip: &mut self.next_slip,
+                crests: &crests,
             };
             realm.tick(world, ctx, out);
             // No fires of its own in Conquest: its realm doesn't march its
@@ -383,6 +392,7 @@ impl Mind {
                 rng: &mut self.rng,
                 journal: &mut self.journal,
                 next_slip: &mut self.next_slip,
+                crests: &crests,
             };
             self.captain.think(&mut ctx, &mut self.wants);
             self.smoke_out(view, world);

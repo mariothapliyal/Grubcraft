@@ -412,6 +412,8 @@ pub struct Ctx<'a> {
     pub journal: &'a mut Journal,
     /// The earliest tick the next deliberate slip may happen.
     pub next_slip: &'a mut u32,
+    /// The floods coming down on fords now (see [`crate::river::crests`]).
+    pub crests: &'a [crate::river::Crest],
 }
 
 impl Captain {
@@ -476,6 +478,9 @@ pub struct Captain {
     withdrawn_at: Option<u32>,
     withdrawals: u32,
     standoff_since: u32,
+    /// Waiting behind the water for a flood's crest to pass (see
+    /// [`crate::river`]).
+    awaiting_crest: bool,
     /// Tick it began watching its side's champion fight, while it does.
     watching_since: Option<u32>,
     /// Since when it has been waiting, expecting to lose or holding, or
@@ -593,6 +598,7 @@ impl Captain {
             withdrawn_at: None,
             withdrawals: 0,
             standoff_since: 0,
+            awaiting_crest: false,
             watching_since: None,
             waiting_since: None,
             search: None,

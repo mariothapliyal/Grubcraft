@@ -264,7 +264,9 @@ impl Captain {
                 if theirs < UNWATCHED || theirs + LEAD < f.exit.distance(our_c) {
                     return None;
                 }
-                if t.ford_shut_near(f.exit, reach) {
+                if t.ford_shut_near(f.exit, reach)
+                    || self.crest_on(ctx, ours, f.exit, reach).is_some()
+                {
                     return None;
                 }
                 let beyond = f.exit + self.forward * (self.line_depth * 0.5 + 3.0);
@@ -275,6 +277,78 @@ impl Captain {
             .filter(|(_, (at, _))| !t.wet(*at))
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, b)| b)
+    }
+
+    /// A flood its line would be caught by crossing at a ford near `p`:
+    /// one it sees (see [`crate::river::Crest::seen`]) whose crest reaches
+    /// a ford within [`Captain::shut_reach`] of `p` before `ours` could be
+    /// over it, with [`crate::river::CREST_MARGIN`] to spare. Never for a Recruit, which
+    /// only keeps off the fords the river has shut or is about to.
+    pub(super) fn crest_on<'c>(
+        &self,
+        ctx: &Ctx<'c>,
+        ours: &[&Seen],
+        p: Vec2,
+        reach: f32,
+    ) -> Option<&'c crate::river::Crest> {
+        use crate::river::{RiverUse, crossing_need, cutting};
+        if ctx.knobs.river < RiverUse::Times || ctx.crests.is_empty() {
+            return None;
+        }
+        let need = crossing_need(ours.len());
+        let eyes = ours.iter().map(|r| r.pos);
+        let (now, level) = (ctx.view.tick, ctx.knobs.river);
+        cutting(ctx.crests, p, reach, now, need, level, eyes)
+    }
+
+    /// Behind the water, every look: a flood coming down on the fords in
+    /// front of the line holds it back till the crest has passed, then it
+    /// goes over on the falling water.
+    pub(super) fn wait_for_crest(&mut self, ctx: &mut Ctx, ours: &[&Seen]) -> CrestWait {
+        let now = ctx.view.tick;
+        // A crossing of its own choosing, straight over and nobody in the
+        // water yet, is called off for a flood as for a bridgehead's.
+        let wading = ours.iter().any(|r| ctx.terrain.water(r.pos));
+        let own_crossing = self.crossing && !self.pressing && self.bridgehead.is_none() && !wading;
+        let Some(river) = self.river.filter(|_| !self.crossing || own_crossing) else {
+            self.awaiting_crest = false;
+            return CrestWait::Clear;
+        };
+        // The ford the line would wade: straight ahead over the water.
+        // Straight over, it wades wherever the way over leads: any ford
+        // near the line.
+        let line = if own_crossing {
+            line_centre(&self.members, ours, centroid(ours))
+        } else {
+            self.anchor
+        };
+        let reach = (river.far + LINE_FORDS).max(self.line_width * 0.5 + LINE_FORDS);
+        // The water still over a ford there holds it too, as a crest
+        // does: an order into a shut ford goes nowhere.
+        if ctx.knobs.river >= crate::river::RiverUse::Times
+            && self.awaiting_crest
+            && ctx.terrain.ford_shut_near(line, reach)
+        {
+            return CrestWait::Hold;
+        }
+        if let Some(c) = self.crest_on(ctx, ours, line, reach) {
+            let note = crest_note(c, now);
+            if own_crossing {
+                self.call_off_crossing(ctx, ours, &note);
+            } else if !self.awaiting_crest {
+                ctx.journal.note(now, note);
+            }
+            self.awaiting_crest = true;
+            return CrestWait::Hold;
+        }
+        if std::mem::take(&mut self.awaiting_crest) {
+            ctx.journal.note(
+                now,
+                "The crest has passed the ford: crossing on the falling water".to_string(),
+            );
+            return CrestWait::Passed;
+        }
+        CrestWait::Clear
     }
 
     /// How near a bridgehead's exit a shut ford tile calls the crossing off
@@ -337,6 +411,19 @@ impl Captain {
         let watched = fighting
             .iter()
             .any(|f| f.pos.distance(exit) < UNWATCHED * 0.7);
+        // A flood will reach the ford before the army is over: wait for
+        // it to pass, and cross on the falling water.
+        // (Sent to attack, it presses on: the shut ford below says so.)
+        if !wading
+            && across == 0
+            && !self.pressing
+            && let Some(c) = self.crest_on(ctx, ours, exit, self.shut_reach())
+        {
+            let note = crest_note(c, ctx.view.tick);
+            self.call_off_crossing(ctx, ours, &note);
+            self.awaiting_crest = true;
+            return;
+        }
         // The water is shutting the ford before anyone is in it: not across
         // a river that is about to cut them off.
         let shutting = t.ford_shut_near(exit, self.shut_reach());
@@ -382,6 +469,32 @@ fn begun(t: &Terrain, ours: &[&Seen], b: Vec2) -> (bool, usize) {
         .filter(|r| !t.water(r.pos) && ground::crossing(t, r.pos, b).is_none())
         .count();
     (wading, across)
+}
+
+/// How far beyond the water, or either end of its line, it watches the
+/// fords for a flood when it crosses straight over, tiles.
+const LINE_FORDS: f32 = 24.0;
+/// What a look behind the water for a crest comes to (see
+/// [`Captain::wait_for_crest`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CrestWait {
+    /// No crest in the way.
+    Clear,
+    /// A crest is coming down on the fords, or the water is still over
+    /// them: it holds.
+    Hold,
+    /// The crest it waited for has passed: it crosses on the falling
+    /// water, without waiting out its patience again.
+    Passed,
+}
+
+/// The journal's line for waiting for crest `c` at tick `now`.
+fn crest_note(c: &crate::river::Crest, now: u32) -> String {
+    let flood = crate::river::flood_name(c.band, true);
+    match c.seconds_to(now) {
+        0 => format!("{flood} is over the ford: waiting for the water to fall"),
+        s => format!("{flood} reaches the ford in {s} s: waiting for the crest to pass"),
+    }
 }
 
 /// The least distance from where a crossing comes out that a shut ford

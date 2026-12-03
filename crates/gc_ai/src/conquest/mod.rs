@@ -10,6 +10,7 @@
 //! clicks would send, with its level's reaction time and attention.
 
 pub mod creeper;
+pub mod fordwatch;
 pub mod kit;
 pub mod marshal;
 pub mod opening;
@@ -65,9 +66,24 @@ pub struct Sense<'a> {
     /// Its personality's caution, 0 to 1: how early and how much it
     /// fortifies.
     pub caution: f32,
+    /// What it does with the rivers (see [`crate::river`]).
+    pub river: crate::river::RiverUse,
 }
 
 impl Sense<'_> {
+    /// Where its side has eyes on the land: its regiments, and the middles
+    /// of its buildings (who sees a flood set off, `crate::river`).
+    pub fn eyes(&self) -> impl Iterator<Item = glam::Vec2> + '_ {
+        let regiments = (self.view.regiments.iter())
+            .filter(|r| r.owner == self.party)
+            .map(|r| r.pos);
+        let buildings = (self.world.structures().into_iter())
+            .flat_map(gc_sim::Structures::iter)
+            .filter(|v| v.owner == self.party)
+            .map(|v| crate::perception::v2(v.centre()));
+        regiments.chain(buildings)
+    }
+
     /// Where its Sovereign's timing push stands now.
     pub fn push_phase(&self) -> sovereign::PushPhase {
         sovereign::push_phase(self.push, self.now)
@@ -215,6 +231,7 @@ impl Realm {
             focus: None,
             push: None,
             caution: captain.persona.caution(),
+            river: captain.knobs.river,
         };
         // A level that adapts reads its enemies' early builds and answers
         // the most pressing.

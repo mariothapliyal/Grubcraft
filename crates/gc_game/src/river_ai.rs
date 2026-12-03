@@ -3,10 +3,16 @@
 //! into the river above a bridge of theirs until a heavy jam builds, then
 //! an enemy soldier hacks at a deck tile; they send workers to clear the
 //! jam and to mend the tile.
+//!
+//! The other half of the river use (stage 5): a General tips rafts above
+//! an enemy bridge it has seen, and a Veteran braces its own bridge when
+//! debris threatens it.
 
-use gc_ai::Difficulty;
+use std::collections::BTreeSet;
+
+use gc_ai::{Difficulty, Minds};
 use gc_data::Faction;
-use gc_sim::{Command, PlayerCommand, TICKS_PER_SECOND, World};
+use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, Victories, World};
 use gc_ui::lobby::Tempo;
 
 use crate::conquest;
@@ -15,13 +21,113 @@ use crate::headless::{Headless, Real};
 
 /// A grown map with a river near the first start (as `river_golden`).
 const SEED: u64 = 3;
-const GROWN: usize = gc_map::SHIPPED.len() + 1 + gc_map::wilds::Wildness::ALL.len();
-const SIDES: [Faction; 2] = [Faction::EmberClans, Faction::EmberClans];
+pub(crate) const GROWN: usize = gc_map::SHIPPED.len() + 1 + gc_map::wilds::Wildness::ALL.len();
+pub(crate) const SIDES: [Faction; 2] = [Faction::EmberClans, Faction::EmberClans];
 /// The bridge, across the river near the first start, and where the
 /// rafts go in upstream of it.
-const BRIDGE_Y: i32 = 62;
-const BRIDGE_X: std::ops::RangeInclusive<i32> = 47..=53;
+pub(crate) const BRIDGE_Y: i32 = 62;
+pub(crate) const BRIDGE_X: std::ops::RangeInclusive<i32> = 47..=53;
 const RAFT_AT: (i16, i16) = (52, 66);
+/// Where player 0's fighter stands on the west bank beside the bridge's
+/// end, so the bridge is in its sight (a structure is seen only from near).
+const WATCH_AT: (i32, i32) = (44, 61);
+/// Grub the mind's side starts with: the Clans' start (`conquest::start_stores`).
+pub(crate) const START_GRUB: u32 = 250;
+/// How long the river raids run, in seconds of game time.
+pub(crate) const RAID_SECONDS: u32 = 5 * 60;
+
+/// The set-up the river tests and the river-raid stress scenario share: the
+/// grown map at [`SEED`], a Conquest world opened for two Ember Clans
+/// sides, and player 0's computer player at `level`.
+pub(crate) struct Raid<'a> {
+    pub game: Headless<'a>,
+    pub world: World,
+    pub minds: Minds,
+}
+
+pub(crate) fn raid_set_up(real: &Real, level: Difficulty, grub: u32) -> Raid<'_> {
+    let game = Headless::new(real, conquest::make_map(GROWN, 0, SEED), &SIDES, SEED);
+    let mut plan = game.plan(Tempo::Swift, Victories::BOTH);
+    plan.start[0].0 = grub;
+    let mut world = game.world(&plan);
+    let mut minds = game.minds();
+    minds.add(game.mind(0, level, 0, None));
+    game.open(&mut world, World::tick);
+    Raid { game, world, minds }
+}
+
+impl Raid<'_> {
+    /// Put a Timber Bridge of `owner`'s across the river at [`BRIDGE_X`],
+    /// [`BRIDGE_Y`].
+    pub fn bridge(&mut self, owner: PlayerId) {
+        let bridge = self.game.real.building("Timber Bridge");
+        let decks: Vec<_> = BRIDGE_X
+            .map(|x| PlayerCommand {
+                player: owner,
+                command: Command::SpawnStructure {
+                    building: bridge,
+                    tile: (x as i16, BRIDGE_Y as i16),
+                    turn: 0,
+                },
+            })
+            .collect();
+        assert_eq!(
+            self.world.tick(&decks).commands_applied as usize,
+            decks.len()
+        );
+    }
+
+    /// Put one of player 0's fighters down beside the bridge, so its mind
+    /// sees the bridge (and so may send rafts at it).
+    pub fn watcher(&mut self) {
+        let fighter = Kit::of(&self.game.real.data, &self.game.real.table, SIDES[0]).fighter;
+        let spawn = PlayerCommand {
+            player: 0,
+            command: Command::SpawnRegiment {
+                unit: fighter,
+                position: gc_fixed::FxVec2::from_ints(WATCH_AT.0, WATCH_AT.1),
+                facing: gc_sim::scenario::NORTH,
+            },
+        };
+        assert_eq!(
+            self.world.tick(&[spawn]).commands_applied,
+            1,
+            "the watcher is put down"
+        );
+    }
+
+    /// Player 0's mind's orders for this tick.
+    pub fn orders(&mut self) -> Vec<PlayerCommand> {
+        let mut cmds = Vec::new();
+        self.minds.tick(&self.world, &mut cmds);
+        cmds
+    }
+}
+
+/// Player 0's journal, read as the game goes on: the journal keeps only
+/// its last few entries, so read it often and keep what it said.
+#[derive(Default)]
+pub(crate) struct Notes(BTreeSet<(u32, String)>);
+
+impl Notes {
+    pub fn read(&mut self, minds: &Minds) {
+        if let Some(mind) = minds.get(0) {
+            for e in mind.journal().entries() {
+                self.0.insert((e.tick, e.text.clone()));
+            }
+        }
+    }
+
+    /// The lines said so far, oldest first.
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|(_, text)| text.as_str())
+    }
+
+    /// How many lines say `what`.
+    pub fn count(&self, what: &str) -> usize {
+        self.lines().filter(|t| t.contains(what)).count()
+    }
+}
 
 #[test]
 fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
@@ -64,10 +170,13 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
     let tipper = (regiments_of(&world, 1, worker).into_iter())
         .find(|h| !before.contains(h))
         .unwrap();
+    // In thousandths of each tile's whole: the mind braces the bridge
+    // once the jam threatens it (stage 5), and a braced tile has more.
     let hp = |w: &World| -> Vec<u32> {
         let s = w.structures().unwrap();
         (BRIDGE_X)
-            .filter_map(|x| s.iter().find(|v| v.tile == (x, BRIDGE_Y)).map(|v| v.hp))
+            .filter_map(|x| s.iter().find(|v| v.tile == (x, BRIDGE_Y)))
+            .map(|v| v.hp * 1000 / v.max_hp.max(1))
             .collect()
     };
     let full: u32 = hp(&world).iter().sum();
@@ -178,5 +287,111 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
     assert!(
         hp(&world).iter().sum::<u32>() > lowest,
         "and the bridge mended"
+    );
+}
+
+/// Five minutes of player 0's mind at `level` with a bridge of player 1's
+/// across the river in its sight, and nothing else done: what it said, and
+/// the most debris of its own afloat at once.
+fn tip_rafts(real: &Real, level: Difficulty) -> (Notes, usize) {
+    let mut raid = raid_set_up(real, level, START_GRUB);
+    raid.bridge(1);
+    raid.watcher();
+    let (mut notes, mut most) = (Notes::default(), 0);
+    while raid.world.tick_count() < RAID_SECONDS * TICKS_PER_SECOND {
+        let cmds = raid.orders();
+        if raid.world.tick_count().is_multiple_of(TICKS_PER_SECOND) {
+            notes.read(&raid.minds);
+        }
+        most = most.max(raid.world.flood().rivers().debris().owned(0));
+        raid.world.tick(&cmds);
+    }
+    notes.read(&raid.minds);
+    (notes, most)
+}
+
+#[test]
+fn computer_players_tip_rafts_at_enemy_bridges() {
+    let real = Real::load();
+    let (general, most) = tip_rafts(&real, Difficulty::General);
+    let said: Vec<_> = general.lines().collect();
+    assert!(
+        general.count("into the river") > 0,
+        "it tipped debris into the river above their bridge: {said:?}"
+    );
+    assert!(most > 0, "its debris was afloat at some point: {most}");
+    let (veteran, most) = tip_rafts(&real, Difficulty::Veteran);
+    let said: Vec<_> = veteran.lines().collect();
+    assert_eq!(
+        veteran.count("into the river"),
+        0,
+        "a Veteran never does: {said:?}"
+    );
+    assert_eq!(most, 0, "a Veteran's debris never went afloat");
+}
+
+#[test]
+fn computer_players_brace_bridges_rafts_threaten() {
+    let real = Real::load();
+    let mut raid = raid_set_up(&real, Difficulty::Veteran, START_GRUB);
+    raid.bridge(0);
+    // The second side has no mind: one of its workers tips the rafts.
+    let worker = Kit::of(&real.data, &real.table, SIDES[0]).worker;
+    let before = regiments_of(&raid.world, 1, worker);
+    let spawn = PlayerCommand {
+        player: 1,
+        command: Command::SpawnRegiment {
+            unit: worker,
+            position: gc_fixed::FxVec2::from_ints(54, 67),
+            facing: gc_sim::scenario::NORTH,
+        },
+    };
+    assert_eq!(
+        raid.world.tick(&[spawn]).commands_applied,
+        1,
+        "the tipper is put down"
+    );
+    let tipper = (regiments_of(&raid.world, 1, worker).into_iter())
+        .find(|h| !before.contains(h))
+        .unwrap();
+    let braced = real.building("Braced Timber Bridge");
+    let mut braced_at = None;
+    let end = 4 * 60 * TICKS_PER_SECOND;
+    while raid.world.tick_count() < end {
+        let mut cmds = raid.orders();
+        let t = raid.world.tick_count();
+        // A raft every 8 seconds for the first two minutes.
+        if t.is_multiple_of(8 * TICKS_PER_SECOND)
+            && t < 120 * TICKS_PER_SECOND
+            && raid
+                .world
+                .takes_raft(1, i32::from(RAFT_AT.0), i32::from(RAFT_AT.1))
+        {
+            cmds.push(PlayerCommand {
+                player: 1,
+                command: Command::Dump {
+                    regiment: tipper,
+                    tile: RAFT_AT,
+                },
+            });
+        }
+        raid.world.tick(&cmds);
+        if braced_at.is_none() {
+            let s = raid.world.structures().unwrap();
+            let up = s.iter().any(|v| {
+                v.owner == 0
+                    && v.building == braced
+                    && v.tile.1 == BRIDGE_Y
+                    && BRIDGE_X.contains(&v.tile.0)
+            });
+            if up {
+                braced_at = Some(t);
+            }
+        }
+    }
+    assert!(
+        braced_at.is_some(),
+        "its bridge was braced against the rafts (none raised by {} s)",
+        end / TICKS_PER_SECOND
     );
 }

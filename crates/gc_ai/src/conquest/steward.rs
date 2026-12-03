@@ -20,6 +20,7 @@ mod heroes;
 mod meters;
 mod ransom;
 mod ringwork;
+mod riverwork;
 
 use gc_sim::economy::{GRUB_SLOTS, MARROW_SLOTS, SUPPLY_LIMIT};
 use gc_sim::structures::{
@@ -199,6 +200,8 @@ pub struct Steward {
     engineer: engineer::Engineer,
     /// Keeping its bridges standing.
     bridgework: bridgework::Bridgework,
+    /// Using the river against its enemies, and bracing its bridges.
+    riverwork: riverwork::Riverwork,
     /// Heroes it had cast an ability lately, and when.
     cast: Vec<(RegimentHandle, u32)>,
     /// The tick it may next pay a ransom (see [`ransom`]).
@@ -338,7 +341,9 @@ impl Steward {
         self.put_to_work(s, clicks, &look);
         self.rebalance(s, clicks, &look);
         self.finish_buildings(s, clicks, &look);
-        let note = self.tend_bridges(s, clicks, &look);
+        self.count_earnings(s);
+        let note =
+            (self.tend_bridges(s, clicks, &look)).or_else(|| self.work_the_river(s, clicks, &look));
         // Short of an army, soldiers come before more workers, and the
         // money it has goes on them first; but an opening's building still
         // due comes first, or arming would spend what it saves for it.

@@ -160,6 +160,8 @@ pub struct Seen {
     /// The way it is going: towards the tile it goes to next.
     pub way: FxVec2,
     pub grounded: bool,
+    /// The player who dumped or felled it in, if one did.
+    pub owner: Option<u8>,
 }
 
 /// The pool of debris on a map's rivers.
@@ -275,6 +277,7 @@ impl Debris {
             at: p.point(side),
             way: p.way(side),
             grounded: p.grounded || p.jammed,
+            owner: (p.owner != NOBODY).then_some(p.owner),
         })
     }
 

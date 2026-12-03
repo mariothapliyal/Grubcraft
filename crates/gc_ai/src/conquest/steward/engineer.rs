@@ -325,9 +325,14 @@ impl Steward {
         let walled = s.world.walled_town(s.party);
         self.engineer.closed |= walled;
         let breached = self.engineer.closed && !walled;
-        let order = (full && breached)
-            .then(|| self.wall(s, look, home, spare))
-            .flatten()
+        // A bridge enemy debris threatens is braced first of all.
+        let order = self
+            .brace_bridge(s, look)
+            .or_else(|| {
+                (full && breached)
+                    .then(|| self.wall(s, look, home, spare))
+                    .flatten()
+            })
             .or_else(|| full.then(|| self.bridge(s, look, home, spare)).flatten())
             .or_else(|| self.clear_way(s, look, home))
             .or_else(|| {
@@ -363,7 +368,7 @@ impl Steward {
 
     /// Who builds a work at `at`: nobody for one that grows on its own,
     /// else a spare worker; `None` when it needs one and none is spare.
-    fn hands(
+    pub(super) fn hands(
         &self,
         s: &Sense,
         look: &Look,
@@ -922,12 +927,12 @@ fn across(mid: Vec2, upright: bool, half: i32) -> Line {
 }
 
 /// The tile `p` is on.
-fn tile_of(p: Vec2) -> (i32, i32) {
+pub(super) fn tile_of(p: Vec2) -> (i32, i32) {
     (p.x.floor() as i32, p.y.floor() as i32)
 }
 
 /// The middle of tile `t`.
-fn tile_mid(t: (i32, i32)) -> Vec2 {
+pub(super) fn tile_mid(t: (i32, i32)) -> Vec2 {
     Vec2::new(t.0 as f32 + 0.5, t.1 as f32 + 0.5)
 }
 

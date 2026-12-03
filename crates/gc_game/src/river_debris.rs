@@ -94,6 +94,7 @@ mod tests {
             at,
             way,
             grounded,
+            owner: None,
         }
     }
 
