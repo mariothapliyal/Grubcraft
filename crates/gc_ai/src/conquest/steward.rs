@@ -12,6 +12,7 @@
 //! build.
 
 mod bridgework;
+mod companies;
 mod engineer;
 mod envoy;
 mod frontier;
@@ -155,6 +156,12 @@ pub struct Steward {
     /// (see `frontier`).
     next_frontier: u32,
     frontier_trip: Option<frontier::Trip>,
+    /// Its next think about mercenary companies, and the company it is
+    /// walking a worker to, to hire (see `companies`).
+    next_company: u32,
+    company_trip: Option<companies::Trip>,
+    /// The company it is saving for, and until when (see `companies`).
+    goal: Option<(usize, u32)>,
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
     sent: Vec<(RegimentHandle, u32)>,
@@ -322,6 +329,9 @@ impl Steward {
         self.arming = self.must_arm(s, &look);
         // Heroes before the army, which would spend all there is.
         self.hire_heroes(s, clicks, &look);
+        // A company, like a hero, before the army spends it all.
+        self.save_for_company(s);
+        self.companies(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
         self.shop(s, clicks, &look);
         self.ransom(s, clicks);

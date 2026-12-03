@@ -421,6 +421,11 @@ impl Economy {
         used
     }
 
+    /// The supply player `p`'s mercenaries take.
+    pub fn hired(&self, p: PlayerId) -> u32 {
+        self.hired.get(usize::from(p)).copied().unwrap_or(0)
+    }
+
     /// The supply each player's mercenaries take now.
     pub(crate) fn set_hired(&mut self, hired: [u32; MAX_PARTIES]) {
         self.hired = hired;

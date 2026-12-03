@@ -150,6 +150,10 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 | Event::CaravanRescued { .. }
                 | Event::CaravanRobbed { .. }
                 | Event::CaravanGone { .. }
+                | Event::CompanyHired { .. }
+                | Event::CompanyUnpaid { .. }
+                | Event::CompanyLeft { .. }
+                | Event::CompanyTurned { .. }
                 | Event::ItemTaken { .. } => {
                     unreachable!("no buildings, workers or camps in a battle")
                 }

@@ -215,6 +215,9 @@ pub struct ConquestSetup<'a> {
     /// The frontier sites, what the match seed put in the map's slots (see
     /// [`crate::sites`]).
     pub sites: &'a [crate::sites::SiteSetup],
+    /// The mercenary companies (see [`crate::companies`]): only in a match
+    /// with room for the world's own parties.
+    pub companies: &'a [crate::companies::CompanySetup],
 }
 
 impl ConquestSetup<'_> {
@@ -243,6 +246,7 @@ impl Default for ConquestSetup<'_> {
             hamlets: &[],
             hires: [None; crate::hamlets::HIRE_KINDS],
             sites: &[],
+            companies: &[],
         }
     }
 }

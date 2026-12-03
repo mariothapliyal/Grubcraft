@@ -724,7 +724,9 @@ impl Running {
 
     /// The mercenary contract regiment `h` of yours is under, for its card.
     pub fn mercenary_of(&self, h: RegimentHandle) -> Option<Mercenary> {
-        let c = self.world.contract_of(h)?;
+        let Some(c) = self.world.contract_of(h) else {
+            return self.company_contract(h);
+        };
         (c.owner == self.sandbox.side).then_some(Mercenary {
             upkeep: (c.upkeep.grub, c.upkeep.marrow),
             unpaid: c.overdue,
@@ -758,12 +760,14 @@ impl Running {
             return None;
         }
         let hired = self.selected_mercenaries(side);
-        if hired.is_empty() {
+        let companies = self.selected_companies(side);
+        let total = hired.len() + companies.len();
+        if total == 0 {
             return None;
         }
-        let may = hired.iter().any(|&h| self.world.dismiss_check(side, h));
-        let label = if hired.len() > 1 {
-            format!("Dismiss {}", hired.len())
+        let may = !companies.is_empty() || hired.iter().any(|&h| self.world.dismiss_check(side, h));
+        let label = if total > 1 {
+            format!("Dismiss {total}")
         } else {
             "Dismiss".to_string()
         };
@@ -779,9 +783,15 @@ impl Running {
     /// a fight.
     pub fn dismiss_selected(&mut self) {
         let side = self.sandbox.side;
+        let companies = self.selected_companies(side);
         let go: Vec<Command> = (self.selected_mercenaries(side).into_iter())
             .filter(|&h| self.world.dismiss_check(side, h))
             .map(|regiment| Command::Dismiss { regiment })
+            .chain(
+                companies
+                    .into_iter()
+                    .map(|k| Command::DismissCompany { company: k as u8 }),
+            )
             .collect();
         if go.is_empty() {
             self.say("A mercenary in a fight cannot be dismissed.".into());

@@ -345,6 +345,7 @@ pub fn plan(
     }
     let mut camps = crate::creeps::camps_of(data, map);
     let sites = crate::creeps::sites_of(data, map, seed, &mut camps);
+    let companies = crate::creeps::companies_of(data, map, seed, &camps);
     ConquestRecord {
         buildings: table.stats.clone(),
         units: units_of(data),
@@ -365,6 +366,7 @@ pub fn plan(
         hamlets: crate::creeps::hamlets_of(data, map),
         hires: crate::creeps::hires_of(data),
         sites,
+        companies,
     }
 }
 

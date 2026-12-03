@@ -31,6 +31,7 @@ pub mod champions;
 pub mod chords;
 pub mod clearing;
 pub mod combat;
+pub mod companies;
 pub mod conquest;
 pub mod deploy;
 pub mod drawn;
@@ -163,7 +164,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 115;
+pub const SIM_VERSION: u32 = 116;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1033,6 +1034,15 @@ pub enum Command {
     /// with one of their regiments within [`hamlets::TRADE_TILES`] of it
     /// (see [`sites`]).
     Rob { site: u8 },
+    /// Conquest: the issuer hires mercenary company `company`, with one of
+    /// their regiments near it (see [`companies`]).
+    HireCompany { company: u8 },
+    /// Conquest: the issuer lets company `company`, which serves them, go
+    /// once it is out of a fight.
+    DismissCompany { company: u8 },
+    /// Conquest: the issuer offers company `company` more than its employer
+    /// pays, with one of their regiments near it (see [`companies`]).
+    Outbid { company: u8 },
     /// Conquest: one of the issuer's towers shoots enemy regiment `target`
     /// first whenever it is in range, until it falls; `None` lets the tower
     /// choose again (see [`towers`]). The target must be one the issuer's
@@ -1262,6 +1272,9 @@ impl Command {
             | Command::Rumour { .. }
             | Command::BuyItem { .. }
             | Command::Rob { .. }
+            | Command::HireCompany { .. }
+            | Command::DismissCompany { .. }
+            | Command::Outbid { .. }
             | Command::FocusTower { .. }
             | Command::SetGate { .. }
             | Command::BuildWall { .. }
@@ -1365,6 +1378,8 @@ pub struct World {
     hamlets: hamlets::Hamlets,
     /// The frontier sites (see [`sites`]; Conquest only).
     sites: sites::Sites,
+    /// The mercenary companies (see [`companies`]; Conquest only).
+    companies: companies::Companies,
     /// Scratch for the hamlets' looks.
     hamlet_moves: Vec<hamlets::Move>,
     pub regiments: Regiments,
@@ -1424,6 +1439,7 @@ impl World {
             camps: camps::Camps::default(),
             hamlets: hamlets::Hamlets::default(),
             sites: sites::Sites::default(),
+            companies: companies::Companies::default(),
             hamlet_moves: Vec::new(),
             camp_moves: Vec::new(),
             regiments: Regiments::with_capacity(setup.capacities.regiments),
@@ -1527,6 +1543,7 @@ impl World {
         }
         self.lay_out_hamlets(setup.hamlets, setup.hires);
         self.lay_out_sites(setup.sites, setup.camps);
+        self.lay_out_companies(setup.companies);
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
         // A match played for a victory is won only that way; the sandbox's
@@ -2535,6 +2552,7 @@ impl World {
             self.tend_camps();
             self.tend_hamlets();
             self.tend_sites();
+            self.tend_companies();
             self.raise_trained();
         } else if !self.heroes.is_empty() {
             // A Field Battle's heroes level as they fight, and cast.
@@ -2959,6 +2977,7 @@ impl World {
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
                     self.stances.can_command(pc.player, self.regiments.owner[r])
+                        && !self.leaving_company(regiment)
                         && self.may_assault(self.regiments.owner[r], structure)
                         && !self.regiments.morale_state[r].broken()
                 });
@@ -3130,6 +3149,7 @@ impl World {
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
                     self.stances.can_command(pc.player, self.regiments.owner[r])
+                        && !self.leaving_company(regiment)
                         && self.may_assault(self.regiments.owner[r], structure)
                 });
                 let (Some(r), Some(conquest)) = (r, &mut self.conquest) else {
@@ -3251,6 +3271,9 @@ impl World {
             Command::Rumour { hamlet, at } => self.rumour(pc.player, hamlet, at),
             Command::BuyItem { hero, hamlet, slot } => self.buy_item(pc.player, hero, hamlet, slot),
             Command::Rob { site } => self.rob(pc.player, site),
+            Command::HireCompany { company } => self.hire_company(pc.player, company),
+            Command::DismissCompany { company } => self.dismiss_company(pc.player, company),
+            Command::Outbid { company } => self.outbid(pc.player, company),
             Command::FocusTower { structure, target } => {
                 self.focus_tower(pc.player, structure, target)
             }
@@ -3711,6 +3734,7 @@ impl World {
         self.regiments
             .owner(h)
             .is_some_and(|owner| self.stances.can_command(player, owner))
+            && !self.leaving_company(h)
     }
 
     /// Whether slot `i` has nothing to carry out: no march, no enemy to
@@ -4660,6 +4684,7 @@ impl World {
                 self.camps.hash_into(h);
                 self.hamlets.hash_into(h);
                 self.sites.hash_into(h);
+                self.companies.hash_into(h);
             }
             "combat" => self.combat.hash_into(h),
             "pathfinding" => self.nav.hash_into(h),

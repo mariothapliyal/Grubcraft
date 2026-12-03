@@ -181,6 +181,11 @@ pub enum Refused {
     TooFar,
     /// No hero of the player's with a free slot near enough.
     NoHero,
+    /// The company trusts its employer too well to be bought.
+    Loyal,
+    /// The company is not free: it serves someone (or, for an outbid, is
+    /// not serving), or is changing hands.
+    Taken,
 }
 
 /// The price of one lot: what the player pays and what they get.
@@ -209,7 +214,7 @@ pub struct HamletView {
 }
 
 impl Hamlet {
-    fn standing(&self) -> bool {
+    pub(crate) fn standing(&self) -> bool {
         self.ruined_until == 0 && !self.razed
     }
 
@@ -939,6 +944,7 @@ impl crate::World {
         if !self.spares(player, target) {
             return;
         }
+        self.provoke_company(player, target);
         if let Some(k) = self.hamlet_of(target)
             && self.hamlets.list[k].provoked >> player & 1 == 0
         {

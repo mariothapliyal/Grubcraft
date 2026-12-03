@@ -10,6 +10,8 @@ Up to six players on the same Wi-Fi network, any mix of Macs and Windows PCs, on
 
 *Built (faction depth stage 5b, 2026-10-17):* protocol 18. A unit's weapon byte (on the wire in a `TuneUnit` order) gains the discipline bit (8), which a machine on protocol 17 would refuse; Ancestral Return needs no new message (it is a `UsePower` on a `Structure` target, as Overclock on a building already is), and the summoned regiment appears on every machine by the simulation's own rules.
 
+*Built (stage 3b, mercenary companies):* protocol 58. The three company orders, `HireCompany`, `DismissCompany` and `Outbid`, travel as net tags 68 to 70. A machine on protocol 57 would refuse them.
+
 ## Model: host-sequenced deterministic lockstep
 
 Every machine runs the **same deterministic simulation** ([10 · Architecture](10-architecture.md#the-deterministic-simulation)). The only thing sent over the network is **player commands**. Because the simulation is identical everywhere, the same commands in the same order produce the same game on every machine, bit for bit, across Mac ARM and Windows x86 alike.

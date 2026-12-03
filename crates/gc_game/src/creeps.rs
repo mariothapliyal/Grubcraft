@@ -10,6 +10,7 @@ use gc_fixed::{Fx, FxVec2};
 use gc_map::{Kind, Map};
 use gc_sim::UnitId;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
+use gc_sim::companies::{CompanyKind, CompanySetup, MAX_COMPANIES, MAX_ROSTER};
 use gc_sim::hamlets::{HamletKind, HamletSetup};
 use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
 
@@ -34,7 +35,7 @@ pub const HIRES: [&str; gc_sim::hamlets::HIRE_KINDS] = [
 ];
 
 /// The faction model each creep wears until it has one of its own.
-pub const BORROWED: [(&str, &str); 12] = [
+pub const BORROWED: [(&str, &str); 14] = [
     (GUTWORMS, "Burrowers"),
     (BILE_TOADS, "Spitters"),
     (MARROW_GOLEMS, "Shellbacks"),
@@ -47,6 +48,21 @@ pub const BORROWED: [(&str, &str); 12] = [
     (HIRES[2], "The Magnate"),
     (HIRES[3], "Shellbacks"),
     (CARAVAN, "Caravan"),
+    (RONIN[0], "Katana Samurai"),
+    (RONIN[1], "Yumi Ashigaru"),
+];
+
+/// A ronin company's swords and bows (in `data/creeps.ron`).
+pub const RONIN: [&str; 2] = ["Ronin Blades", "Ronin Bows"];
+
+/// Every company's captain: the Grubfolk Reeve.
+const COMPANY_CAPTAIN: &str = HIRES[2];
+/// Each kind of mercenary company's roster under its captain, in the order
+/// of [`CompanyKind`]: units by name, a faction's or a creep.
+const COMPANY_ROSTERS: [[&str; MAX_ROSTER]; 3] = [
+    [HIRES[0], HIRES[0], HIRES[1], HIRES[1]],
+    [MARROW_GOLEMS, BILE_TOADS, BILE_TOADS, ""],
+    [RONIN[0], RONIN[0], RONIN[1], ""],
 ];
 
 /// A lost caravan at a frontier site (also in `data/creeps.ron`).
@@ -142,11 +158,96 @@ fn creep_id(data: &GameData, name: &str) -> Option<UnitId> {
 
 /// The unit each kind of mercenary is: a roster unit or a creep.
 pub fn hires_of(data: &GameData) -> [Option<UnitId>; gc_sim::hamlets::HIRE_KINDS] {
-    HIRES.map(|name| {
-        (data.conquest_units.iter().position(|u| u.name() == name))
-            .and_then(|k| UnitId::try_from(k).ok())
-            .or_else(|| creep_id(data, name))
-    })
+    HIRES.map(|name| unit_id(data, name))
+}
+
+/// The mercenary companies on `map` (docs/47 stage 3): none on a Small
+/// map, two on a Medium and three on a Large. The first camps at the map's
+/// company camp, the rest beside its hamlets (towns first, then bazaars,
+/// then villages), each clear of the starts and of the camps. Their kinds
+/// (one of each, shuffled) and honour (20 to 80) come from the match
+/// `seed`.
+pub fn companies_of(
+    data: &GameData,
+    map: &Map,
+    seed: u64,
+    camps: &[CampSetup],
+) -> Vec<CompanySetup> {
+    let n = match map.tiles {
+        t if t >= OLD_MOUTH_TILES => 3,
+        t if t >= COMPANY_TILES => 2,
+        _ => 0,
+    }
+    .min(MAX_COMPANIES);
+    let id = |name: &str| unit_id(data, name);
+    let Some(captain) = id(COMPANY_CAPTAIN) else {
+        return Vec::new();
+    };
+    let mut rng = gc_fixed::Pcg32::new(seed, 0xC0A7);
+    let mut kinds = CompanyKind::ALL;
+    for k in (1..kinds.len()).rev() {
+        kinds.swap(k, rng.below(k as u32 + 1) as usize);
+    }
+    let starts: Vec<(i32, i32)> = map.objects_of(Kind::Start).map(|o| o.at).collect();
+    let standable = std::cell::OnceCell::new();
+    let rank = |o: &gc_map::Placed| match o.kind {
+        // The rank, and how far east of it the company camps.
+        Kind::CreepCamp if o.label == "The company camp" => Some((0, 0)),
+        Kind::Town => Some((1, COMPANY_GAP)),
+        Kind::Bazaar => Some((2, COMPANY_GAP)),
+        Kind::Village => Some((3, COMPANY_GAP)),
+        _ => None,
+    };
+    let mut places: Vec<(u8, usize, (i32, i32))> = (map.objects.iter().enumerate())
+        .filter_map(|(k, o)| rank(o).map(|(r, gap)| (r, k, (o.at.0 + gap, o.at.1))))
+        .collect();
+    places.sort_unstable();
+    let t = map.tiles as i32 - 1;
+    let mut companies: Vec<CompanySetup> = Vec::new();
+    for (_, _, (x, y)) in places {
+        if companies.len() == n {
+            break;
+        }
+        let Some(post) = clear_of_starts(map, &starts, &standable, (x.clamp(0, t), y.clamp(0, t)))
+        else {
+            continue;
+        };
+        let home = tile_centre(post);
+        let crowded = (camps.iter().map(|c| c.at))
+            .chain(companies.iter().map(|c| c.home))
+            .any(|p| (p - home).length_sq_raw() < sq(SITE_CAMPS_APART));
+        if crowded {
+            continue;
+        }
+        let kind = kinds[companies.len() % kinds.len()];
+        let names = COMPANY_ROSTERS[kind as usize];
+        let mut roster = [None; MAX_ROSTER];
+        for (slot, name) in roster.iter_mut().zip(names) {
+            *slot = (!name.is_empty()).then(|| id(name)).flatten();
+        }
+        companies.push(CompanySetup {
+            kind,
+            home,
+            captain,
+            roster,
+            honour: 20 + rng.below(61) as u8,
+        });
+    }
+    companies
+}
+
+/// Maps this many tiles a side or more (Medium) have mercenary companies.
+const COMPANY_TILES: u32 = 384;
+/// How far beside a hamlet's green a company camps, in tiles: as far as
+/// it camps when it wanders, clear of the hamlet's fights.
+const COMPANY_GAP: i32 = gc_sim::companies::CAMP_TILES;
+
+/// The world unit id of the unit called `name`: a roster unit's, else a
+/// creep's.
+fn unit_id(data: &GameData, name: &str) -> Option<UnitId> {
+    (data.conquest_units.iter().position(|u| u.name() == name))
+        .and_then(|k| UnitId::try_from(k).ok())
+        .or_else(|| creep_id(data, name))
 }
 
 /// The hamlets on `map`, in the order of [`crate::conquest::posts_of`]
@@ -457,6 +558,32 @@ mod tests {
                 data.conquest_units.iter().any(|u| u.name() == borrowed),
                 "no {borrowed} to borrow"
             );
+        }
+    }
+
+    #[test]
+    fn medium_maps_have_two_companies_large_three_and_small_none() {
+        let data = crate::data::load();
+        for (size, want) in [
+            (gc_ui::lobby::MapSize::Small, 0),
+            (gc_ui::lobby::MapSize::Medium, 2),
+            (gc_ui::lobby::MapSize::Large, 3),
+        ] {
+            let tiles = size.conquest_tiles();
+            let map = crate::conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, 5);
+            let camps = camps_of(&data, &map);
+            let companies = companies_of(&data, &map, 9, &camps);
+            assert_eq!(companies.len(), want, "{size:?}");
+            let mut kinds: Vec<_> = companies.iter().map(|c| c.kind as u8).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            assert_eq!(kinds.len(), want, "one of each kind");
+            for c in &companies {
+                assert!((20..=80).contains(&c.honour));
+                assert!(c.roster.iter().flatten().count() >= 3, "{:?}", c.kind);
+                let clear = (camps.iter()).all(|camp| (camp.at - c.home).length_sq_raw() >= sq(12));
+                assert!(clear, "{:?} camps clear of the creeps", c.kind);
+            }
         }
     }
 

@@ -185,6 +185,7 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
     let (mut hostile, mut fell, mut sacked, mut raised, mut ruined) =
         (None, None, None, None, None);
     let mut others_wary = None;
+    let mut on_green = None;
     let (mut burnt, mut loot) = (0u32, (0, 0));
     for t in 0..RAID_SECS * SECOND {
         report.tick(world, &orders);
@@ -216,10 +217,21 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
                 _ => {}
             }
         }
-        if fell.is_none() && world.regiments.get(garrison).is_none() {
+        let down = (world.regiments.get(garrison)).is_none_or(|g| g.morale.broken());
+        if fell.is_none() && down {
             fell = Some(t);
-            // The guard is down: the raiders stand on the green to sack it.
+            // The guard is down or running: the raiders stand on the green
+            // to sack it (rather than chase it off).
             orders.extend(raiders.iter().map(|&r| arena::move_to(0, r, h.at)));
+        }
+        let sack_reach = gc_fixed::Fx::from_int(gc_sim::hamlets::SACK_TILES);
+        if fell.is_some() && on_green.is_none() {
+            let back = (raiders.iter())
+                .filter_map(|&r| world.regiments.position(r))
+                .any(|p| (p - h.at).length() <= sack_reach);
+            if back {
+                on_green = Some(t);
+            }
         }
         if ruined.is_none() && world.hamlets().nth(k).is_some_and(|v| v.ruined) {
             ruined = Some(t);
@@ -242,7 +254,9 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
     }
 
     let hostile_ok = hostile.is_some_and(|t| t <= 2 * SECOND + 2);
-    let sacked_ok = sacked.is_some_and(|t| fell.is_some_and(|f| t <= f + (SACK_SECS + 5) * SECOND));
+    // From the first raider back on the green after the guard is down.
+    let sacked_ok =
+        sacked.is_some_and(|t| on_green.is_some_and(|f| t <= f + (SACK_SECS + 5) * SECOND));
     let (grub, marrow) = h.kind.store();
     let bank = world.bank(0).map_or(0, |b| b.grub);
     let rebuilt_after = sacked.zip(raised).map(|(s, r)| r - s);
@@ -250,7 +264,10 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
         format!("{name}: Hostile to the raiders after"),
         seconds(hostile),
     );
-    report.metric(format!("{name}: garrison fell after"), seconds(fell));
+    report.metric(
+        format!("{name}: garrison fell or broke after"),
+        seconds(fell),
+    );
     report.metric(format!("{name}: sacked after"), seconds(sacked));
     report.metric(
         format!("{name}: loot, Grub and Marrow"),
@@ -276,9 +293,12 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
         format!("{name}: Hostile to the raiders within two seconds"),
         hostile_ok,
     );
-    report.check(format!("{name}: the garrison falls"), fell.is_some());
     report.check(
-        format!("{name}: sacked soon after the garrison falls"),
+        format!("{name}: the garrison falls or breaks"),
+        fell.is_some(),
+    );
+    report.check(
+        format!("{name}: sacked soon after the garrison falls or breaks"),
         sacked_ok,
     );
     report.check(

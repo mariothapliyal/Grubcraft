@@ -89,15 +89,17 @@ Creeps sleep at night on maps with a night lighting preset (purely as a scouting
 
 Creep behaviour is a handful of simulation rules, not an AI: a camp wakes when an enemy comes within its aggro radius, chases up to a leash distance, then walks home and heals. Titan-spawn are hostile to everyone but territorial, so they never go hunting ([18 · AI](18-ai.md#the-living-world-encounters)).
 
-## Mercenary companies (planned, M4)
+## Mercenary companies (M4)
 
 Besides the militia hamlets hire out, a few **mercenary companies** roam each map: a Grubfolk free company, a band of Titan-spawn tamers, a crew of disgraced ronin. Each has a captain, a personality, a small roster and a price. They camp at a hamlet or wander between them; you meet them, see their price and their opinion of you, and hire them for a fee plus upkeep. They fight for you while paid, may sell out to a higher bidder if their honour is low, and tell other companies who pays and who cheats. Their minds and contracts are described in [18 · AI](18-ai.md#deals-and-contracts).
+
+*As built (stage 3b):* none on a Small map, two on a Medium map and three on a Large one. The first company camps at the map's company camp, and the rest stand beside hamlets: towns first, then bazaars, then villages. The match seed gives each company one of the three kinds, shuffled. Rules, prices and the company card are in [47 · stage 3](47-the-reach-lives.md#stage-3--companies-and-the-frontier-sim-pr-3) and [08 · Mercenary companies](08-ui-ux.md#mercenary-companies-m4).
 
 ## Frontier sites (planned, M4)
 
 Places hidden in the fog that only reward whoever goes looking: a ruined waystation's cache, a lost caravan to rescue or rob, a hermit who sells the next Tremor's location, a Titan scar that reveals the land around it, a company camp, a relic barrow. The map marks slots; the match seed picks what appears in each, so a map the group knows still surprises. The first sighting of a site, hamlet or company is a ledger event (*first contact*). Full list and rules in [19 · Campaign and Exploration](19-campaign.md#frontier-sites).
 
-*How slots are filled (built 2026-12-03).* Grown Conquest maps place one slot per start: 4 on Medium, 6 on Large, and one per start on a Small two-player map. The match seed shuffles the four kinds and fills each slot in turn, so a Medium map has one of each kind. At most 8 sites. The hermit's hollow and the company camp are not built yet.
+*How slots are filled (built 2026-12-03).* Grown Conquest maps place one slot per start: 4 on Medium, 6 on Large, and one per start on a Small two-player map. The match seed shuffles the four kinds and fills each slot in turn, so a Medium map has one of each kind. At most 8 sites. The hermit's hollow is not built yet.
 
 ## Map format and tooling
 

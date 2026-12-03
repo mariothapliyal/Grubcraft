@@ -179,6 +179,8 @@ mod clearance;
 mod clearing;
 mod coach;
 mod cocoon;
+#[cfg(test)]
+mod companies_golden;
 mod conquest;
 mod conquest_ai;
 mod conquest_card;
@@ -225,6 +227,7 @@ mod take_command;
 mod wall_survey;
 // The Guide's data (docs/08-ui-ux.md#guide).
 mod column;
+mod company_ui;
 mod drawn_tool;
 #[cfg(test)]
 mod field_heroes_golden;
@@ -1356,6 +1359,8 @@ struct Running {
     parley_cache: Option<parley::ParleyCache>,
     /// The lost caravan whose Rob button is open.
     rob: Option<site_ui::RobOpen>,
+    /// The mercenary company whose card is open.
+    company: Option<company_ui::CompanyOpen>,
     /// The names of mercenaries the viewer hired, by regiment, so the news
     /// can name one after it has left.
     hired_names: Vec<(RegimentHandle, String)>,
@@ -2491,6 +2496,7 @@ impl App {
             parley: None,
             parley_cache: None,
             rob: None,
+            company: None,
             hired_names: Vec::new(),
             hamlet_memory: Default::default(),
             order_marks: Vec::new(),
@@ -3507,6 +3513,7 @@ impl Running {
                 }
                 self.parley = None;
                 self.rob = None;
+                self.company = None;
                 if let Some(rect) = self.selection_box() {
                     self.regiments_in_box(rect);
                     for i in 0..self.boxed.len() {
@@ -3530,7 +3537,13 @@ impl Running {
                     // A click on a lost caravan's own block offers to rob
                     // it, though the regiment come to rob it stands close.
                     let caravan = self.caravan_at_cursor();
-                    let own = match caravan {
+                    // A click on a company's block that is not yours opens
+                    // its card.
+                    let company = caravan
+                        .is_none()
+                        .then(|| self.company_at_cursor())
+                        .flatten();
+                    let own = match caravan.or(company) {
                         Some(_) => None,
                         None => self.own_regiment_at_cursor(reach),
                     };
@@ -3539,6 +3552,8 @@ impl Running {
                         None => {
                             if let Some(k) = caravan {
                                 self.open_rob(k);
+                            } else if let Some(k) = company {
+                                self.open_company(k);
                             } else if let Some(b) = building {
                                 self.selected.select_structure(b);
                             } else if let Some(k) = self.hamlet_under_cursor() {
@@ -8008,6 +8023,7 @@ impl Running {
         self.parley = None;
         self.parley_cache = None;
         self.rob = None;
+        self.company = None;
         self.hired_names.clear();
         self.attack_warn = None;
         self.river_watch.reset();
@@ -9268,6 +9284,13 @@ impl Running {
             self.site_news()
         };
         news.extend(site_lines.iter().map(String::as_str));
+        // Mercenary companies hired, unpaid, gone or turned.
+        let company_lines = if old_news {
+            Vec::new()
+        } else {
+            self.company_news()
+        };
+        news.extend(company_lines.iter().map(String::as_str));
         // Said together, so none hides another from the same tick.
         if !news.is_empty() {
             self.say(news.join(". "));

@@ -141,7 +141,7 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 
 ### Mercenary companies
 
-*Not built yet: this is the plan, and companies come in the next PR.*
+*Built in stage 3b. The plan is below; what was built, and where it differs, comes after it.*
 
 - Two or three **companies** on each Medium or Large Conquest map, each with a captain (a hero-like regiment), a personality (honour, greed, vengefulness from [18](18-ai.md#personalities-and-faction-doctrine)), a roster of two to four regiments and a price: a **Grubfolk free company** (spears and slings), **Titan-spawn tamers** (a Golem and Toads) and **disgraced ronin** (swords and bows). They camp at a "company camp" site or at a hamlet, and wander between hamlets every few minutes.
 - **Hiring** is a Hire contract: a fee, then upkeep each minute, for 5 minutes or until cancelled. While it runs the company is **Serving**: the employer commands its regiments (the command test becomes "you own it, or you hold a contract over it", engine hook 2).
@@ -149,12 +149,24 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 - **Breaking and desertion:** stop paying and the company stops obeying, then walks away. A company with low honour and low trust in you may switch sides to a rival who offers enough more; that is a decision by its small mind, so it always arrives as a visible command and a news line. A cheated company tells every other company (kin), and they all want more from you.
 - **Small minds:** a Sovereign (stay paid, stay alive) and an Envoy (whom to offer itself to, when to raise the price, when to leave); while Serving, its regiments take the employer's orders.
 
+*As built (stage 3b):*
+
+- **Where they stand.** None on a Small map, two on a Medium map and three on a Large one. The first camps at the map's company camp, and the rest stand 16 tiles off a hamlet's middle (clear of its trade and its fights): towns first, then bazaars, then villages. The match seed gives each company one kind, shuffled, and an honour from 20 to 80.
+- **Kinds and prices.** Grubfolk Free Company: a Reeve captain, two Militia and two Slingers; 230 Grub fee, then 92 Grub a minute; supply 12. Titan-spawn Tamers: a Reeve, a Marrow Golem and two Bile Toads; 240 Grub and 75 Marrow fee, then 96 Grub and 30 Marrow a minute; supply 11. Ronin Company: a Reeve, two Ronin Blades and Ronin Bows, who look like the Clans' Katana Samurai and Yumi Ashigaru; 240 Grub fee, then 96 Grub a minute; supply 13. The hire pays the fee and the first minute.
+- **Hiring.** One of your unbroken regiments must stand within 8 tiles of one of the company's regiments, and the company must be free, not fighting, and at least Neutral to you. Supply and coin are checked too, and each refusal gives its reason.
+- **Term and upkeep.** A term is 5 minutes, and upkeep falls due each minute. Unpaid once, the contract is overdue and you are told; the next payment then owes both minutes. Unpaid twice, the company walks away, which is a cheat. It turns Hostile to you, and its kin hear of it and charge you 25% more for a long while. Dismissing a company, or a term running out, is no cheat, but a minute still owed is paid then, and if it can't be, that is a cheat too.
+- **Outbidding.** A rival present, as for a hire, can offer 150% of the fee plus the first minute. The company takes the offer when its trust in its employer plus its honour is under 100; otherwise it refuses as loyal. It changes sides only out of a fight. First it goes back to the Grubfolk, once none of its regiments is fighting. Then it walks to the rival's nearest regiment and is theirs once no enemy of theirs is within 10 tiles and they can still pay. The offer lapses after 60 seconds.
+- **Trust.** Each company keeps its own ledger, starting at 50. Each upkeep paid on time adds 3, and late payment costs trust. A broken contract costs more. Attacking a free company makes it Hostile to the attacker and the other companies Wary.
+- **Wandering.** A free company walks to the next standing hamlet, in hamlet order, every 4 minutes (not while it is fighting), and camps 16 tiles off its middle.
+- **Never mid-fight.** A company goes back to the Grubfolk, or changes employer, only when none of its regiments is fighting. A company leaving its employer takes no more orders from them and drops the ones queued, so its fight ends and it can go. A player put out of the match loses its companies at once.
+- **Minds.** These choices are plain rules of the simulation, made once a second. They are simpler than the Sovereign and Envoy minds planned above.
+
 ### Frontier sites and first contact (campaign C-0)
 
 - Grown Conquest maps have **4 to 8 frontier slots** and **3 or more Bloodseep sites** from stage 1's map change, equally far from every start (checked by `gc_mapcheck`). The match seed fills each slot from [19 · Frontier sites](19-campaign.md#frontier-sites): ruined waystation (cache of 150 Grub and 40 Marrow), lost caravan (rescue it or rob it; gone in 2 minutes), hermit's hollow (50 Grub: next Tremor's place a minute early), Titan scar (reveals the land round it for the match), company camp, relic barrow (a good item, behind a strong camp).
 - **First sight** of any site, hamlet or company pings the minimap, raises an edge alert and is a ledger event.
 
-*As built (2026-12-03, sim PR A):* the ruined waystation, the lost caravan, the Titan scar and the relic barrow are in the sim. Hermit's hollow and the company camp are not built yet: the hermit waits for stage 4's Tremors, and companies come in the next PR.
+*As built (2026-12-03, sim PR A):* the ruined waystation, the lost caravan, the Titan scar and the relic barrow are in the sim. The company camp came with stage 3b, as the first company's camp. Hermit's hollow is not built yet: the hermit waits for stage 4's Tremors.
 
 - **Slots.** Grown Conquest maps already place one slot per start (4 on Medium, 6 on Large; a Small two-player map has one per start). The match seed shuffles the four kinds and fills each slot in turn, so a Medium map has one of each kind. There are at most 8 sites.
 - **Ruined waystation.** The first regiment within 4 tiles takes the cache: 150 Grub and 40 Marrow. Any regiment counts, a worker too. Once only.
@@ -167,6 +179,8 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 
 - Wandering companies keep to trails at a walk, in column, and step aside for armies on the trail like any friendly-to-all column; a company's camp is not on a trail.
 - A hired company in a player's army moves and fights through the same orders as the player's own regiments, including group orders and brigades ([42](42-armies-that-march.md)).
+- A turned company never changes sides in the middle of a fight. It waits until none of its regiments is fighting.
+- Armies that pass a free company leave it be, unless they attack it.
 - Stress scenario `company-turns`: a low-honour company Serving player 1 is outbid by player 2 in mid-battle and changes sides without leaving a regiment in two armies.
 - Stress scenario `frontier`: each site kind on a grown Medium map, and two General computer players who find sites and take a cache or scar.
 
@@ -174,7 +188,9 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 
 *As built (2026-12-03):* the scouts visit unseen frontier sites once they have seen the enemy starts. The Steward sends one free worker at a time to a seen, untaken waystation or Titan scar within 80 tiles of home, when no enemy army is within 20 tiles of it. The Steward robs a caravan that one of its regiments stands by when most hamlets it has met are Wary of it or worse (or it has met none). Otherwise its army clears the caravan's creeps like any camp, which rescues it.
 
-Still to come: the Envoy buys the hermit's secret when Tremors are on (stage 4), and hires a company when it is behind and can pay (the next PR). It never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
+*As built (companies, stage 3b):* the Steward hires the nearest free company within 150 tiles of home that isn't wary of it and has no enemy army by it, when its army is behind an enemy's, when it is still short of an army after 5 minutes, or with 900 Grub banked, and no company serves it; it saves for the hire before its army trains. It sends one worker at a time to hire it, and meanwhile the Envoy hires no hamlet mercenaries. It saves for each upkeep 20 seconds before it falls due and, if still short as it falls due, dismisses the company rather than let it go unpaid, and it outbids an enemy's company that its regiments stand by when it can pay the offer.
+
+Still to come: the Envoy buys the hermit's secret when Tremors are on (stage 4). It never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
 
 ## Stage 4 · Titan Events and Shrines (sim PR 4)
 
