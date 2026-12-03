@@ -13,7 +13,9 @@
 //! 800 by 600 UI pixels or larger; smaller ones cut text rather than
 //! overlap it. Escape is "Back to the field".
 
-use crate::draw::{CELL_H, CELL_W, Color, Rect, fit, mix, text_width, wrap};
+pub use crate::conquest::clock;
+use crate::draw::{CELL_H, CELL_W, Rect, fit, mix, text_width, wrap};
+use crate::hud::rgb;
 use crate::ui::{ButtonStyle, Press, Ui, theme};
 
 /// Battles listed at most.
@@ -89,11 +91,6 @@ pub struct PostGame {
     pub deadliest: Option<String>,
     /// One plain sentence.
     pub funny: Option<String>,
-}
-
-/// Minutes and seconds as `m:ss`.
-pub fn clock(secs: u32) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 /// What the screen asks the game to do.
@@ -205,10 +202,6 @@ pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
         back,
         menu,
     }
-}
-
-fn rgb(c: [u8; 3]) -> Color {
-    [c[0], c[1], c[2], 255]
 }
 
 /// The post-game screen's state: which graph is showing.
@@ -669,7 +662,7 @@ mod tests {
     fn the_clock_is_minutes_and_seconds() {
         assert_eq!(clock(0), "0:00");
         assert_eq!(clock(65), "1:05");
-        assert_eq!(clock(3600 + 9), "60:09");
+        assert_eq!(clock(3600 + 9), "1:00:09");
     }
 
     #[test]

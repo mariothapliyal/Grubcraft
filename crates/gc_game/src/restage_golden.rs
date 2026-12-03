@@ -65,13 +65,12 @@ pub fn source(
     (replay, chronicle)
 }
 
-/// The orders that set battle `battle` of the match `replay` recorded out
-/// again, and the world they go into.
-pub fn restaged(replay: &Replay, battle: &Battle) -> (World, Vec<PlayerCommand>) {
-    let then = restage::world_at(replay, restage::fullest(replay, battle));
-    let orders = restage::copy_battle(&then, replay.teams.len(), battle);
+/// The moment to restage battle `battle` of the match `replay` recorded,
+/// the orders that set it out again, and the world they go into.
+pub fn restaged(replay: &Replay, battle: &Battle) -> (u32, World, Vec<PlayerCommand>) {
+    let (at, orders) = restage::fullest(replay, battle);
     let world = restage::new_world(replay).expect("a Conquest match");
-    (world, orders)
+    (at, world, orders)
 }
 
 /// Computer players for the restaged battle's `sides`.
@@ -96,7 +95,7 @@ pub fn record() -> Replay {
     let real = Real::load();
     let (source, chronicle) = source(&real, |t| t());
     let battle = chronicle.biggest_battles()[0].clone();
-    let (mut world, orders) = restaged(&source, &battle);
+    let (_, mut world, orders) = restaged(&source, &battle);
     let sides = restage::sides(&orders);
     let mut minds = minds(&source, &sides);
     let mut rec = Recorder::new(&source.setup(), &world, String::new());

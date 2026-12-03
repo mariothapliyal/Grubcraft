@@ -152,10 +152,9 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
         report.check("a battle to restage", false);
         return;
     };
-    let at = restage::fullest(source, &battle);
+    let (at, mut world, orders) = restage_golden::restaged(source, &battle);
     report.metric("restaged from", super::clock(Some(at)));
     let then = restage::world_at(source, at);
-    let (mut world, orders) = restage_golden::restaged(source, &battle);
     let sides = restage::sides(&orders);
     report.metric("regiments copied", orders.len());
     report.check("both sides' regiments are copied", sides == [0, 1]);
@@ -167,9 +166,9 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
     report.check("every copy is set down", stats.commands_rejected == 0);
     // Each regiment stands as it stood: the same unit, soldiers, frontage
     // and rank at the same spot; each hero at its level with its items.
-    let key = |r: &gc_sim::RegimentView| {
+    let key = |r: &gc_sim::RegimentView| -> Kept {
         let at = (r.position.x.raw(), r.position.y.raw());
-        (r.owner, r.unit, r.models, r.files, r.rank, at)
+        ((r.owner, r.unit, r.models, r.files, r.rank), at)
     };
     let mut copied: Vec<_> = world.regiments.iter().map(|r| key(&r)).collect();
     let mut stood: Vec<_> = (then.regiments.iter())
@@ -181,18 +180,14 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
         })
         .map(|r| key(&r))
         .collect();
-    copied.sort();
-    stood.sort();
+    copied.sort_unstable();
+    stood.sort_unstable();
     // Set down where it stood; a tick of jostling may shift a regiment
     // standing on another's toes a little.
     let half = gc_fixed::Fx::ONE.raw() / 2;
     let alike = |(a, b): (&Kept, &Kept)| {
         a.0 == b.0 && (a.1.0 - b.1.0).abs() <= half && (a.1.1 - b.1.1).abs() <= half
     };
-    let split = |v: &[(u8, u16, u16, u16, u8, (i32, i32))]| -> Vec<Kept> {
-        v.iter().map(|k| ((k.0, k.1, k.2, k.3, k.4), k.5)).collect()
-    };
-    let (copied, stood) = (split(&copied), split(&stood));
     report.check(
         "each regiment stands as it stood, soldiers, frontage and rank",
         copied.len() == stood.len() && copied.iter().zip(&stood).all(alike),

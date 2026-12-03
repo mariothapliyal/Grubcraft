@@ -339,7 +339,7 @@ fn a_copied_regiment_takes_the_field_worn_and_a_copied_hero_with_its_items() {
         .filter(|r| r.owner == 1)
         .map(|r| (r.models, r.rank))
         .collect();
-    models.sort();
+    models.sort_unstable();
     assert_eq!(models, [(1, 0), (24, 3)]);
     // A hero at its level, with its items (an unknown item is dropped).
     let items = [Some(0), Some(200), Some(1)];

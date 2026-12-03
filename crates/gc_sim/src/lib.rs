@@ -3741,8 +3741,8 @@ impl World {
     }
 
     /// [`Command::SpawnCopy`]: a hero raised at `level` with its `items`,
-    /// or a regiment of `worn.1` soldiers, `worn.0` to a rank, at veteran
-    /// rank `worn.2`.
+    /// or a regiment of `models` soldiers, `files` to a rank, at veteran
+    /// rank `rank`.
     fn spawn_copy(
         &mut self,
         player: PlayerId,
@@ -3756,12 +3756,11 @@ impl World {
             if !self.spawn_hero(player, unit, position, facing, level) {
                 return false;
             }
-            let Some(h) = self.heroes.find(player, unit).and_then(|h| h.regiment) else {
-                return true;
-            };
-            for item in items.into_iter().flatten() {
-                if usize::from(item) < items::ITEMS.len() {
-                    (self.heroes).give(h, item, &mut self.regiments, &self.units, &self.roster);
+            if let Some(h) = self.heroes.find(player, unit).and_then(|h| h.regiment) {
+                for item in items.into_iter().flatten() {
+                    if usize::from(item) < items::ITEMS.len() {
+                        (self.heroes).give(h, item, &mut self.regiments, &self.units, &self.roster);
+                    }
                 }
             }
             return true;

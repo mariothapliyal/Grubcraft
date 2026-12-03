@@ -1444,7 +1444,7 @@ struct Running {
     /// The post-game screen, over the battle, while it is open.
     post_game: Option<gc_ui::post_game::PostGameScreen>,
     /// Where each battle row's Watch goes, as of when the screen opened.
-    post_game_targets: Vec<post_game::Target>,
+    post_game_targets: Vec<gc_match::chronicle::Battle>,
     /// When the screen is to open by itself (a decided match, a replay's
     /// end).
     post_game_due: Option<Instant>,

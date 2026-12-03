@@ -402,7 +402,7 @@ impl Economy {
     }
 
     /// Player `p`'s Grub and Marrow.
-    pub(crate) fn store(&self, p: PlayerId) -> (u32, u32) {
+    pub fn store(&self, p: PlayerId) -> (u32, u32) {
         let i = usize::from(p);
         if i >= MAX_PARTIES {
             return (0, 0);

@@ -225,7 +225,7 @@ pub const TITHE_FULL: u32 = 250;
 const UNPOWERED: &str = "Unpowered: stopped until a field of power reaches it";
 
 /// Match time as "14:32", or "1:02:05" from the first hour.
-pub(crate) fn clock(secs: u32) -> String {
+pub fn clock(secs: u32) -> String {
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")

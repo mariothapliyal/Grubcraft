@@ -141,10 +141,7 @@ pub(crate) struct Report {
 impl Report {
     /// Tick `world` with `commands`, timing it.
     pub fn tick(&mut self, world: &mut World, commands: &[PlayerCommand]) -> TickStats {
-        let began = Instant::now();
-        let stats = world.tick(commands);
-        self.times.push(began.elapsed().as_secs_f64() * 1000.0);
-        stats
+        self.tick_with(|| world.tick(commands))
     }
 
     /// Tick a world through `tick` (a recorder's, say), timing it.

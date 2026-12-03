@@ -18,7 +18,6 @@ use gc_sim::{GRUBFOLK, PlayerId, TICKS_PER_SECOND, TITAN_SPAWN, Verdict, Win};
 use gc_ui::post_game::{
     BattleRow, MAX_BATTLES, PostGame, PostGameEvent, PostGameScreen, PostPlayer, clock,
 };
-use glam::Vec2;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
@@ -26,15 +25,6 @@ use crate::{MatchKind, Restaging, Running, color_of, hud, replays};
 
 /// How long after a match is decided the screen opens by itself.
 pub const OPEN_AFTER: Duration = Duration::from_secs(2);
-
-/// Where Watch takes the viewer: the tick to open the replay at, and the
-/// battle's middle in tiles; and the battle itself, for Restage.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Target {
-    pub tick: u32,
-    pub centre: Vec2,
-    pub battle: Battle,
-}
 
 /// A side's name: a player's, or the world parties' own.
 pub fn side_name(parties: &[Party], side: PlayerId) -> String {
@@ -115,8 +105,9 @@ pub fn headline(verdict: Option<Verdict>, won: Option<bool>, holder: &str) -> St
     }
 }
 
-/// What the screen shows for `chronicle`, and where Watch goes for each
-/// battle row; the rows offer Restage when `restage` (a Conquest match).
+/// What the screen shows for `chronicle`, and the battle behind each
+/// battle row (for Watch and Restage); the rows offer Restage when
+/// `restage` (a Conquest match).
 pub fn build(
     chronicle: &Chronicle,
     parties: &[Party],
@@ -124,7 +115,7 @@ pub fn build(
     units: &[String],
     (headline, length_ticks): (String, u32),
     restage: bool,
-) -> (PostGame, Vec<Target>) {
+) -> (PostGame, Vec<Battle>) {
     let n = chronicle.players();
     let players = (0..n as PlayerId)
         .map(|p| PostPlayer {
@@ -152,14 +143,7 @@ pub fn build(
             restage,
         })
         .collect();
-    let targets = shown
-        .iter()
-        .map(|b| Target {
-            tick: b.watch_from(),
-            centre: b.centre,
-            battle: (*b).clone(),
-        })
-        .collect();
+    let targets = shown.iter().map(|&b| b.clone()).collect();
     let data = PostGame {
         headline,
         length_secs: length_ticks / TICKS_PER_SECOND,
@@ -329,22 +313,23 @@ impl Running {
     /// replay already, jump within it, starting it over first if the
     /// battle is behind us.
     fn watch_battle(&mut self, i: usize) {
-        let Some(&Target { tick, centre, .. }) = self.post_game_targets.get(i) else {
+        let Some((tick, centre)) =
+            (self.post_game_targets.get(i)).map(|b| (b.watch_from(), b.centre))
+        else {
             return;
         };
-        if let Some(w) = &mut self.watching {
-            let target = tick.min(w.replay.ticks);
-            if target >= self.world.tick_count() {
-                w.jump_to = Some(target);
-            } else {
-                let replay = w.replay.clone();
-                self.start_match(MatchKind::Replay(Box::new(replay)));
-                self.jump_replay_to(target);
+        let replay = match &mut self.watching {
+            Some(w) if tick.min(w.replay.ticks) >= self.world.tick_count() => {
+                w.jump_to = Some(tick.min(w.replay.ticks));
+                None
             }
-        } else {
-            let Some(replay) = self.saved_recording() else {
-                return;
-            };
+            Some(w) => Some(w.replay.clone()),
+            None => match self.saved_recording() {
+                Some(r) => Some(r),
+                None => return,
+            },
+        };
+        if let Some(replay) = replay {
             let target = tick.min(replay.ticks);
             self.start_match(MatchKind::Replay(Box::new(replay)));
             self.jump_replay_to(target);
@@ -355,20 +340,14 @@ impl Running {
         self.look_at(centre);
     }
 
-    /// What has been played of this match so far, saved and opened as the
-    /// menu's Watch does; `None` (having said why) if it can't be.
+    /// What has been played of this match so far (saved to disk too, as
+    /// the menu's Watch would find it); `None` (having said why) if it
+    /// can't be watched.
     fn saved_recording(&mut self) -> Option<gc_replay::Replay> {
         self.save_recording();
-        let Some(path) = self.recording.as_ref().map(|r| r.path.clone()) else {
+        let Some(replay) = self.recording.as_ref().map(|r| r.recorder.replay().clone()) else {
             self.say("This match was not recorded, so it cannot be watched.".into());
             return None;
-        };
-        let replay = match gc_replay::Replay::load(&path) {
-            Ok(r) => r,
-            Err(e) => {
-                self.say(format!("Could not open the recording: {e}"));
-                return None;
-            }
         };
         if let Some(why) = replays::unplayable(&replay.info(), &self.unit_types(), self.capacities)
         {
@@ -394,7 +373,7 @@ impl Running {
     /// machine takes its own side if it was there (or the first side), and
     /// computer players the rest.
     fn restage_battle(&mut self, i: usize) {
-        let Some(battle) = self.post_game_targets.get(i).map(|t| t.battle.clone()) else {
+        let Some(battle) = self.post_game_targets.get(i).cloned() else {
             return;
         };
         let replay = match &self.watching {
@@ -408,9 +387,7 @@ impl Running {
             self.say("Only a Conquest match's battles can be restaged.".into());
             return;
         }
-        let at = restage::fullest(&replay, &battle);
-        let then = restage::world_at(&replay, at);
-        let orders = restage::copy_battle(&then, replay.teams.len(), &battle);
+        let (at, orders) = restage::fullest(&replay, &battle);
         let sides = restage::sides(&orders);
         if sides.len() < 2 {
             self.say(
@@ -486,7 +463,7 @@ mod tests {
         Battle {
             first,
             last,
-            centre: Vec2::new(40.0, 50.0),
+            centre: glam::Vec2::new(40.0, 50.0),
             reach: 5.0,
             lost: l,
             regiments: (0..regiments as u32)

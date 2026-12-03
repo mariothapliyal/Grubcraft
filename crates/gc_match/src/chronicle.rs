@@ -9,7 +9,9 @@
 //! replay. Its lists grow with the match (a sample every ten seconds, a
 //! battle now and then), never with each tick.
 
-use gc_fixed::{Fx, FxVec2};
+use std::collections::VecDeque;
+
+use gc_ai::perception::v2;
 use gc_sim::events::{Event, VolleyId};
 use gc_sim::{MAX_PARTIES, PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitId, World};
 use glam::Vec2;
@@ -111,28 +113,36 @@ pub struct Chronicle {
     /// graphs).
     players: usize,
     pub samples: Vec<Sample>,
-    /// Battles over and kept, in the order they ended, then any still
-    /// under way.
+    /// Battles over and kept, in the order they ended.
     battles: Vec<Battle>,
-    /// Indexes into `battles` of the ones still under way.
-    open: Vec<usize>,
+    /// Battles still under way.
+    open: Vec<Battle>,
     deeds: Vec<Deeds>,
+    /// Each regiment slot's place in `deeds`, for the handle it held.
+    deeds_at: Vec<Option<(RegimentHandle, usize)>>,
     /// Each player's Grub and Marrow after the last tick, and what they
     /// banked since the last sample.
     banked: [(u32, u32); MAX_PARTIES],
     gained: [u32; MAX_PARTIES],
-    /// Who loosed each volley still in the air.
-    volleys: Vec<(VolleyId, RegimentHandle)>,
-    /// Every regiment after the last tick, and the one being filled now.
-    last: Vec<Last>,
-    now: Vec<Last>,
+    /// Who loosed each volley still in the air, oldest first.
+    volleys: VecDeque<(VolleyId, RegimentHandle)>,
+    /// Every regiment after the last tick, and after this one, by slot.
+    last: Vec<Option<Last>>,
+    now: Vec<Option<Last>>,
     /// Soldiers each regiment lost this tick to volleys, by handle.
     shot: Vec<(RegimentHandle, u32)>,
 }
 
-fn tiles(p: FxVec2) -> Vec2 {
-    let one = Fx::ONE.raw() as f32;
-    Vec2::new(p.x.raw() as f32 / one, p.y.raw() as f32 / one)
+/// The regiment `h` in a list kept by slot, if that slot still holds it.
+fn by_slot<T: Copy>(
+    list: &[Option<T>],
+    h: RegimentHandle,
+    handle: impl Fn(&T) -> RegimentHandle,
+) -> Option<T> {
+    list.get(h.index as usize)
+        .copied()
+        .flatten()
+        .filter(|t| handle(t) == h)
 }
 
 impl Chronicle {
@@ -152,12 +162,13 @@ impl Chronicle {
         let tick = world.tick_count();
         self.bank(world);
         self.now.clear();
+        self.now.resize(world.regiments.capacity(), None);
         for r in world.regiments.iter() {
-            self.now.push(Last {
+            self.now[r.handle.index as usize] = Some(Last {
                 handle: r.handle,
                 owner: r.owner,
                 unit: r.unit,
-                at: tiles(r.position),
+                at: v2(r.position),
                 foe: world.regiments.foe_of(r.handle),
             });
         }
@@ -172,13 +183,14 @@ impl Chronicle {
     /// Count what each player banked this tick: any rise in their Grub and
     /// Marrow (spending only ever lowers them).
     fn bank(&mut self, world: &World) {
+        let Some(economy) = world.economy() else {
+            return;
+        };
         for p in 0..self.players {
-            let Some(b) = world.bank(p as PlayerId) else {
-                continue;
-            };
-            let (grub, marrow) = self.banked[p];
-            self.gained[p] += b.grub.saturating_sub(grub) + b.marrow.saturating_sub(marrow);
-            self.banked[p] = (b.grub, b.marrow);
+            let (grub, marrow) = economy.store(p as PlayerId);
+            let (was_grub, was_marrow) = self.banked[p];
+            self.gained[p] += grub.saturating_sub(was_grub) + marrow.saturating_sub(was_marrow);
+            self.banked[p] = (grub, marrow);
         }
     }
 
@@ -191,9 +203,9 @@ impl Chronicle {
                 } => {
                     if let Some(r) = shooter.regiment() {
                         if self.volleys.len() == VOLLEYS {
-                            self.volleys.remove(0);
+                            self.volleys.pop_front();
                         }
-                        self.volleys.push((volley, r));
+                        self.volleys.push_back((volley, r));
                     }
                 }
                 Event::Landed {
@@ -205,7 +217,9 @@ impl Chronicle {
                     let Some(k) = self.volleys.iter().position(|v| v.0 == volley) else {
                         continue;
                     };
-                    let (_, shooter) = self.volleys.swap_remove(k);
+                    let Some((_, shooter)) = self.volleys.remove(k) else {
+                        continue;
+                    };
                     if lost > 0 {
                         self.credit(shooter, u32::from(lost));
                         self.shot.push((target, u32::from(lost)));
@@ -230,13 +244,18 @@ impl Chronicle {
 
     /// The deeds of `h`, started the first time it is named.
     fn deeds_of(&mut self, h: RegimentHandle) -> Option<&mut Deeds> {
-        if let Some(k) = self.deeds.iter().position(|d| d.regiment == h) {
+        if let Some((_, k)) = by_slot(&self.deeds_at, h, |d| d.0) {
             return Some(&mut self.deeds[k]);
         }
         let r = self.find(h)?;
         if usize::from(r.owner) >= self.players {
             return None;
         }
+        let slot = h.index as usize;
+        if self.deeds_at.len() <= slot {
+            self.deeds_at.resize(slot + 1, None);
+        }
+        self.deeds_at[slot] = Some((h, self.deeds.len()));
         self.deeds.push(Deeds {
             regiment: h,
             owner: r.owner,
@@ -250,9 +269,7 @@ impl Chronicle {
 
     /// Where `h` stands now, or stood after the last tick if it is gone.
     fn find(&self, h: RegimentHandle) -> Option<Last> {
-        (self.now.iter().chain(&self.last))
-            .find(|r| r.handle == h)
-            .copied()
+        by_slot(&self.now, h, |r| r.handle).or_else(|| by_slot(&self.last, h, |r| r.handle))
     }
 
     fn credit(&mut self, killer: RegimentHandle, n: u32) {
@@ -275,7 +292,7 @@ impl Chronicle {
         let melee = lost.saturating_sub(shot);
         // The foe it fought after the last tick (a regiment wiped out this
         // tick has no foe now).
-        let foe = (self.last.iter().find(|r| r.handle == h))
+        let foe = by_slot(&self.last, h, |r| r.handle)
             .and_then(|r| r.foe)
             .or(victim.foe);
         if let Some(f) = foe
@@ -283,10 +300,10 @@ impl Chronicle {
         {
             self.credit(f, melee);
         }
-        if !self.now.iter().any(|r| r.handle == h)
-            && let Some(d) = self.deeds.iter_mut().find(|d| d.regiment == h)
+        if by_slot(&self.now, h, |r| r.handle).is_none()
+            && let Some((_, k)) = by_slot(&self.deeds_at, h, |d| d.0)
         {
-            d.alive = false;
+            self.deeds[k].alive = false;
         }
         let players = self.players;
         let owner = usize::from(victim.owner);
@@ -308,13 +325,13 @@ impl Chronicle {
     /// battle under way nearest them, or start one.
     fn join(&mut self, victim: Last, foe: Option<RegimentHandle>, lost: u32, tick: u32) {
         let at = victim.at;
-        let near = (self.open.iter().copied())
-            .map(|k| (k, self.battles[k].centre.distance(at)))
+        let near = (self.open.iter().enumerate())
+            .map(|(k, b)| (k, b.centre.distance(at)))
             .filter(|&(_, d)| d <= JOIN_TILES)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(k, _)| k);
         let k = near.unwrap_or_else(|| {
-            self.battles.push(Battle {
+            self.open.push(Battle {
                 first: tick,
                 last: tick,
                 centre: at,
@@ -322,11 +339,10 @@ impl Chronicle {
                 lost: [0; MAX_PARTIES],
                 regiments: Vec::new(),
             });
-            self.open.push(self.battles.len() - 1);
-            self.battles.len() - 1
+            self.open.len() - 1
         });
         let players = self.players;
-        let b = &mut self.battles[k];
+        let b = &mut self.open[k];
         let before = b.killed() as f32;
         b.centre = (b.centre * before + at * lost as f32) / (before + lost as f32);
         b.reach = b.reach.max(b.centre.distance(at));
@@ -340,25 +356,19 @@ impl Chronicle {
         }
     }
 
-    /// End the battles with no deaths for [`QUIET_SECS`], dropping the
-    /// small ones.
+    /// End the battles with no deaths for [`QUIET_SECS`], keeping only the
+    /// big ones.
     fn close_quiet(&mut self, tick: u32) {
         let quiet = QUIET_SECS * TICKS_PER_SECOND;
         let mut i = 0;
         while i < self.open.len() {
-            let k = self.open[i];
-            if tick.saturating_sub(self.battles[k].last) < quiet {
+            if tick.saturating_sub(self.open[i].last) < quiet {
                 i += 1;
                 continue;
             }
-            self.open.swap_remove(i);
-            if self.battles[k].killed() < MIN_LOST {
-                self.battles.remove(k);
-                for o in &mut self.open {
-                    if *o > k {
-                        *o -= 1;
-                    }
-                }
+            let b = self.open.swap_remove(i);
+            if b.killed() >= MIN_LOST {
+                self.battles.push(b);
             }
         }
     }
@@ -395,7 +405,7 @@ impl Chronicle {
     /// Every battle kept, the biggest (most soldiers killed) first. One
     /// still under way counts if it is big enough already.
     pub fn biggest_battles(&self) -> Vec<&Battle> {
-        let mut list: Vec<&Battle> = (self.battles.iter())
+        let mut list: Vec<&Battle> = (self.battles.iter().chain(&self.open))
             .filter(|b| b.killed() >= MIN_LOST)
             .collect();
         list.sort_by_key(|b| (std::cmp::Reverse(b.killed()), b.first));
@@ -446,11 +456,11 @@ mod tests {
         c.join(last(0, 0, 10.0), None, 15, t);
         c.join(last(1, 1, 20.0), None, 15, 2 * t);
         c.join(last(2, 1, 100.0), None, 25, 3 * t);
-        assert_eq!(c.battles.len(), 2);
-        assert_eq!(c.battles[0].killed(), 30);
-        assert_eq!(c.battles[0].lost[..2], [15, 15]);
-        assert!((c.battles[0].centre.x - 15.0).abs() < 0.01);
-        assert_eq!(c.battles[0].regiments.len(), 2);
+        assert_eq!(c.open.len(), 2);
+        assert_eq!(c.open[0].killed(), 30);
+        assert_eq!(c.open[0].lost[..2], [15, 15]);
+        assert!((c.open[0].centre.x - 15.0).abs() < 0.01);
+        assert_eq!(c.open[0].regiments.len(), 2);
         let big = c.biggest_battles();
         assert_eq!(big[0].killed(), 30);
         assert_eq!(big[1].killed(), 25);
@@ -469,14 +479,18 @@ mod tests {
         assert_eq!(c.battles.len(), 1, "the five-soldier skirmish is dropped");
         // Deaths at the same spot after it ended start a new battle.
         c.join(last(0, 0, 10.0), None, 30, 100 * t);
-        assert_eq!(c.battles.len(), 2);
-        assert_eq!(c.battles[1].watch_from(), 100 * t - LEAD_IN_SECS * t);
+        assert_eq!((c.battles.len(), c.open.len()), (1, 1));
+        assert_eq!(c.open[0].watch_from(), 100 * t - LEAD_IN_SECS * t);
     }
 
     #[test]
     fn the_deadliest_and_the_most_routed_are_found() {
         let mut c = Chronicle::new(2);
-        c.last = vec![last(0, 0, 0.0), last(1, 1, 0.0), last(2, 1, 0.0)];
+        c.last = vec![
+            Some(last(0, 0, 0.0)),
+            Some(last(1, 1, 0.0)),
+            Some(last(2, 1, 0.0)),
+        ];
         let h = |i| RegimentHandle {
             index: i,
             generation: 0,

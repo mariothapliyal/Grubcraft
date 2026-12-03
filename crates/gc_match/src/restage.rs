@@ -11,9 +11,9 @@
 //! [`Command::SpawnCopy`] orders, so it records and plays back like any
 //! other match.
 
+use gc_ai::perception::v2;
 use gc_replay::Replay;
 use gc_sim::{Command, MAX_PARTIES, PlayerCommand, PlayerId, RegimentHandle, World};
-use glam::Vec2;
 
 use crate::chronicle::Battle;
 
@@ -32,39 +32,41 @@ pub fn world_at(replay: &Replay, tick: u32) -> World {
     world
 }
 
-/// The moment to restage `battle` of the match `replay` recorded from: of
+/// The moment to restage `battle` of the match `replay` recorded, and the
+/// orders that set its armies out as they stood then ([`copy_battle`]): of
 /// each second from when Watch opens it to its last death, the one when
 /// the players' regiments that fought it had the most soldiers on the
 /// field near it (an army that came late is in the fight then). Ties go to
-/// the earliest.
-pub fn fullest(replay: &Replay, battle: &Battle) -> u32 {
+/// the earliest. One pass over the recording.
+pub fn fullest(replay: &Replay, battle: &Battle) -> (u32, Vec<PlayerCommand>) {
     let from = battle.watch_from();
     let mut world = world_at(replay, from);
     let near = battle.reach + STANDING_BY_TILES;
-    let (mut best, mut most) = (from, 0u32);
+    let players = replay.teams.len();
+    let (mut best, mut most, mut orders) = (from, 0u32, Vec::new());
     let second = gc_sim::TICKS_PER_SECOND;
     loop {
         let now = world.tick_count();
         if (now - from).is_multiple_of(second) {
             let soldiers = (world.regiments.iter())
                 .filter(|r| battle.regiments.contains(&r.handle))
-                .filter(|r| tiles(r.position).distance(battle.centre) <= near)
+                .filter(|r| v2(r.position).distance(battle.centre) <= near)
                 .map(|r| u32::from(r.models))
                 .sum::<u32>();
             if soldiers > most {
                 (best, most) = (now, soldiers);
+                orders = copy_battle(&world, players, battle);
             }
         }
         if now >= battle.last.min(replay.ticks) {
-            return best;
+            return (best, orders);
         }
         world.tick(replay.commands_at(now));
     }
 }
 
 /// The orders that put the armies of battle `battle` of the match `world`
-/// shows (played to the moment to restage it from, [`fullest`]) on a fresh
-/// field: each of
+/// shows on a fresh field: each of
 /// the `players`' regiments that fought in it, or stood within
 /// [`STANDING_BY_TILES`] of where it was fought, as it stands now. Workers
 /// are left out, and so is every world party (creeps, Grubfolk).
@@ -77,7 +79,7 @@ pub fn copy_battle(world: &World, players: usize, battle: &Battle) -> Vec<Player
         if usize::from(r.owner) >= players || world.is_worker(r.handle) || r.models == 0 {
             continue;
         }
-        let at = tiles(r.position);
+        let at = v2(r.position);
         if !fought(r.handle) && at.distance(battle.centre) > near {
             continue;
         }
@@ -116,9 +118,4 @@ pub fn new_world(replay: &Replay) -> Option<World> {
     let mut world = World::new(&replay.setup());
     world.field_roster(&conquest.units);
     Some(world)
-}
-
-fn tiles(p: gc_fixed::FxVec2) -> Vec2 {
-    let one = gc_fixed::Fx::ONE.raw() as f32;
-    Vec2::new(p.x.raw() as f32 / one, p.y.raw() as f32 / one)
 }
