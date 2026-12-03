@@ -9,6 +9,7 @@ use crate::conquest::Sense;
 use crate::orders::Hands as Clicks;
 use gc_sim::structures::{Role, StructureHandle};
 use gc_sim::{Command, TICKS_PER_SECOND};
+use glam::Vec2;
 
 /// How often it looks at its bridges.
 const LOOK_EVERY: u32 = 5 * TICKS_PER_SECOND;
@@ -53,6 +54,9 @@ impl Steward {
             .collect();
         if bridges.is_empty() {
             return None;
+        }
+        if let Some(note) = self.burn_lost_jam(s, clicks, look, &bridges) {
+            return Some(note);
         }
         let sent = |deck: StructureHandle| self.bridgework.sent.iter().any(|b| b.0 == deck);
         let left = |deck| {
@@ -120,4 +124,72 @@ impl Steward {
         self.bridgework.sent.push((deck, s.now));
         Some(note)
     }
+
+    /// A jam that has worn its tile below [`BURN_BELOW`], with no worker
+    /// able to get there within [`WORKER_WITHIN`] (or enemy fighters on the
+    /// bank), is burnt free by a regiment of its own standing at it: the
+    /// tile goes with it, but the rest of the bridge is spared the jam's
+    /// pushing and the flood it holds back (docs/39, section 4, "Burning
+    /// it"). Veteran and up.
+    fn burn_lost_jam(
+        &mut self,
+        s: &Sense,
+        clicks: &mut Clicks,
+        look: &Look,
+        bridges: &[&super::Mine],
+    ) -> Option<String> {
+        if s.river < crate::river::RiverUse::Times {
+            return None;
+        }
+        let left = |deck| {
+            (bridges.iter())
+                .find(|m| m.view.handle == deck)
+                .map(|m| m.hp_percent())
+        };
+        let foes = |p: Vec2| {
+            (s.view.regiments.iter()).any(|r| {
+                r.owner != s.party
+                    && s.view.hostile(s.party, r.owner)
+                    && !r.broken()
+                    && r.pos.distance(p) < FOES_NEAR
+            })
+        };
+        let worker_in_time = |p: Vec2| {
+            (look.workers.iter())
+                .any(|w| w.pos.distance(p) / s.view.pace(w).max(0.5) <= WORKER_WITHIN)
+        };
+        let jam = (s.world.flood().rivers().jams())
+            .filter(|j| j.owner == s.party && !j.burning)
+            .filter(|j| left(j.deck).is_some_and(|l| l < BURN_BELOW))
+            .filter(|j| !self.bridgework.sent.iter().any(|b| b.0 == j.deck))
+            .find(|j| {
+                let at = mid(j.at);
+                foes(at) || !worker_in_time(at)
+            })?;
+        let at = mid(jam.at);
+        let r = (look.army.iter())
+            .filter(|r| !r.engaged && !r.broken() && r.pos.distance(at) <= BURN_REACH)
+            .min_by(|a, b| a.pos.distance(at).total_cmp(&b.pos.distance(at)))?;
+        if !clicks.give(s.now, Command::Burn { regiment: r.handle }) {
+            return None;
+        }
+        self.bridgework.sent.push((jam.deck, s.now));
+        Some("Our bridge is lost to the jam: burning it free".to_string())
+    }
+}
+
+/// A jam on a tile with less than this of its hit points left, percent,
+/// that no worker can reach in time is burnt free.
+pub const BURN_BELOW: u32 = 25;
+/// Seconds within which a worker must be able to reach a jam, or it is
+/// burnt.
+const WORKER_WITHIN: f32 = 20.0;
+/// Enemy fighters this near a jam keep workers off it, tiles.
+const FOES_NEAR: f32 = 15.0;
+/// How near the jam a regiment must stand to set it alight, tiles.
+const BURN_REACH: f32 = 3.0;
+
+/// The middle of tile `(x, y)`.
+fn mid((x, y): (i32, i32)) -> Vec2 {
+    Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
 }

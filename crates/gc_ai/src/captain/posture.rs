@@ -131,10 +131,13 @@ impl Captain {
             // Water between the armies: whoever crosses comes out of it a
             // regiment at a time, so wait for them, unless clearly the
             // stronger and tired of waiting.
+            let crest = self.wait_for_crest(ctx, ours);
+            let after_crest = std::mem::take(&mut self.after_crest);
             if self.river.is_some()
                 && !self.crossing
+                && !crest
                 && margin > CROSS_MARGIN
-                && waited > 2.0 * patience.max(5.0)
+                && (waited > 2.0 * patience.max(5.0) || after_crest)
             {
                 self.crossing = true;
                 self.baiting = false;
@@ -153,8 +156,9 @@ impl Captain {
             if ctx.knobs.read_ground
                 && self.river.is_some()
                 && !self.crossing
+                && !crest
                 && quiet
-                && waited > site::RIVER_WAIT
+                && (waited > site::RIVER_WAIT || after_crest)
                 && margin > BAIT_MARGIN
                 && now >= self.next_ford_look
             {

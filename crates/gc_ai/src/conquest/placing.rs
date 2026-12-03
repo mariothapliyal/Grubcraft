@@ -101,6 +101,7 @@ pub fn spot_for(
                 let foot = [t.0, t.1, w, d];
                 !taken.iter().any(|&(f, gap)| overlaps(f, foot, gap))
                     && !lanes.iter().any(|&(a, b)| crosses(foot, a, b))
+                    && !on_floodplain(world, foot)
             })
             .map(|t| (t, mid(t).distance(near)))
             .collect();
@@ -118,6 +119,14 @@ pub fn spot_for(
         }
     }
     overgrown.map(|(t, _)| t)
+}
+
+/// Whether any tile of footprint `foot` is a river's floodplain, which a
+/// big flood puts under and drowns what stands on it (docs/39, stage 2).
+fn on_floodplain(world: &World, [x, y, w, d]: Foot) -> bool {
+    let rivers = world.flood().rivers();
+    rivers.floodplain().1 > 0
+        && (y..y + d).any(|ty| (x..x + w).any(|tx| rivers.on_floodplain(tx, ty)))
 }
 
 /// Tiles on the square ring `r` steps out from `(x, y)`.

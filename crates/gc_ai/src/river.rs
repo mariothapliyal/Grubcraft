@@ -1,0 +1,324 @@
+//! How the computer players read a river's floods (docs/39-water-engine.md,
+//! section 5, "What the computer players do"; stage 5): when a flood's
+//! crest reaches a ford, against how long their army takes to get over
+//! it, so they cross before it, wait for it to pass and go over on the
+//! falling water, or hold a wave short of the ford.
+//!
+//! A mind reads a front from the river's warning (8 s ahead, 15 s for a
+//! Major, 30 s for a catastrophic flood). A General or Warlord also reads
+//! it as soon as it sets off where its side has eyes on the river: troops
+//! or a building near the stretch it started in ([`SEEN_FROM`]).
+
+use crate::difficulty::Difficulty;
+use gc_sim::rivers::{Band, FALL_SECONDS, HIGH_SECONDS};
+use gc_sim::{TICKS_PER_SECOND, World};
+use glam::Vec2;
+
+/// How much a level does with the rivers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RiverUse {
+    /// Keeps off fords the river has shut or a told flood is coming down
+    /// on (stage 4), nothing more: the Recruit.
+    #[default]
+    Reads,
+    /// Also times its crossings against told floods, keeps its army off a
+    /// floodplain a Major flood is coming down on, and braces a bridge
+    /// rafts threaten: the Veteran.
+    Times,
+    /// Also sees a flood set off upstream where it has eyes, waits for a
+    /// crest to pass and crosses on the falling water, and tips rafts and
+    /// fells bank woods into the river above enemy bridges: the General.
+    Uses,
+    /// Also splits a wave to get what fits over between crests, times its
+    /// rafts tightly to ride a crest, and tips rafts at armies in a ford
+    /// below: the Warlord.
+    Masters,
+}
+
+impl RiverUse {
+    pub fn of(level: Difficulty) -> RiverUse {
+        match level {
+            Difficulty::Recruit => RiverUse::Reads,
+            Difficulty::Veteran => RiverUse::Times,
+            Difficulty::General => RiverUse::Uses,
+            Difficulty::Warlord => RiverUse::Masters,
+        }
+    }
+}
+
+/// How near the stretch a flood set off in (its middle) a mind needs
+/// troops or a building to see it go before the river's warning, tiles.
+pub const SEEN_FROM: f32 = 20.0;
+
+/// The seconds an army of `regiments` takes to get over a ford `width`
+/// tiles wide (docs/39, section 6: a raid of 2 to 4 regiments 10 to 16 s
+/// on a 4-wide ford, an army of 20 about a minute).
+pub fn crossing_seconds(regiments: usize, width: u32) -> u32 {
+    4 + 3 * regiments as u32 * 4 / width.max(2)
+}
+
+/// A flood coming down on a ford, read off the rivers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crest {
+    /// The ford's tiles, as `(column, row)` (with any summer fords on its
+    /// stretch).
+    pub ford: Vec<(i32, i32)>,
+    /// The ford's middle, in tiles.
+    pub at: Vec2,
+    /// The tick its crest reaches the ford, and the tick the water has
+    /// fallen off it again.
+    pub arrives: u32,
+    pub clears: u32,
+    pub band: Band,
+    /// Whether the river's warning of it has been given.
+    pub warned: bool,
+    /// The middle of the stretch it set off in.
+    pub from: Vec2,
+}
+
+impl Crest {
+    /// How near `p` its ford comes, tiles.
+    pub fn distance(&self, p: Vec2) -> f32 {
+        (self.ford.iter())
+            .map(|&(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(p))
+            .fold(f32::MAX, f32::min)
+    }
+
+    /// Whether, at tick `now`, it reaches its ford within `seconds` (or
+    /// has reached it and the water is still up).
+    pub fn cuts(&self, now: u32, seconds: u32) -> bool {
+        self.arrives <= now + seconds * TICKS_PER_SECOND && now < self.clears
+    }
+
+    /// Whole seconds from `now` till its crest reaches the ford (0 once
+    /// it has).
+    pub fn seconds_to(&self, now: u32) -> u32 {
+        self.arrives.saturating_sub(now).div_ceil(TICKS_PER_SECOND)
+    }
+
+    /// Whether a mind of `level` whose side has eyes at `eyes` sees it.
+    pub fn seen(&self, level: RiverUse, eyes: impl IntoIterator<Item = Vec2>) -> bool {
+        self.warned
+            || level >= RiverUse::Uses
+                && eyes.into_iter().any(|e| e.distance(self.from) <= SEEN_FROM)
+    }
+}
+
+/// The floods of Flood band or more on their way to a ford, or over one
+/// now, at the world's tick: one for each ford and front (none while no
+/// front runs, so it costs nothing on a dry day).
+pub fn crests(world: &World) -> Vec<Crest> {
+    let rivers = world.flood().rivers();
+    if !rivers.running() || world.is_scratch() {
+        return Vec::new();
+    }
+    let now = world.tick_count();
+    let mut out = Vec::new();
+    for (s, fords) in rivers.ford_groups() {
+        let ford: Vec<(i32, i32)> = fords.iter().map(|&(y, x)| (x, y)).collect();
+        let n = ford.len().max(1) as f32;
+        let at = (ford.iter()).fold(Vec2::ZERO, |a, &(x, y)| {
+            a + Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
+        }) / n;
+        let crest = |arrives: u32, high: u32, band: Band, warned: bool, from: Vec2| Crest {
+            ford: ford.clone(),
+            at,
+            arrives,
+            clears: arrives + high * TICKS_PER_SECOND,
+            band,
+            warned,
+            from,
+        };
+        let before = out.len();
+        for f in rivers.fronts() {
+            let Some(c) = rivers
+                .arriving(s, f)
+                .filter(|c| Band::of(c.crest) >= Band::Flood)
+            else {
+                continue;
+            };
+            let (fx, fy) = rivers.reading(f.start(), 0).at;
+            let from = Vec2::new(fx as f32 + 0.5, fy as f32 + 0.5);
+            let arrives = now + c.seconds * TICKS_PER_SECOND;
+            out.push(crest(
+                arrives,
+                HIGH_SECONDS + FALL_SECONDS,
+                Band::of(c.crest),
+                f.warned(),
+                from,
+            ));
+        }
+        // A crest gone by with the water still high over the ford: plain to
+        // see, and it falls within the time a crest takes to.
+        let rise = rivers.reading(s, 0).rise;
+        if out.len() == before && rise >= Band::Flood.crest() {
+            out.push(crest(now, FALL_SECONDS, Band::of(rise), true, at));
+        }
+    }
+    out
+}
+
+/// The soonest crest in `crests` a mind of `level` with eyes at `eyes`
+/// sees, whose ford lies within `reach` of `p` and which cuts it within
+/// `seconds` of `now`.
+pub fn cutting<'a>(
+    crests: &'a [Crest],
+    p: Vec2,
+    reach: f32,
+    now: u32,
+    seconds: u32,
+    level: RiverUse,
+    eyes: &[Vec2],
+) -> Option<&'a Crest> {
+    (crests.iter())
+        .filter(|c| c.cuts(now, seconds) && c.distance(p) <= reach)
+        .filter(|c| c.seen(level, eyes.iter().copied()))
+        .min_by_key(|c| c.arrives)
+}
+
+/// How soon before a Major flood reaches a floodplain the minds clear
+/// off it, seconds.
+pub const OFF_THE_PLAIN: u32 = 60;
+
+/// The Major (or greater) flood that will put the floodplain at `p` under,
+/// if `p` is floodplain and a mind of `level` with eyes at `eyes` sees one
+/// coming within [`OFF_THE_PLAIN`], or over it now. Never for a Recruit.
+pub fn plain_flood(world: &World, p: Vec2, level: RiverUse, eyes: &[Vec2]) -> Option<Band> {
+    let rivers = world.flood().rivers();
+    if level < RiverUse::Times || !rivers.running() || world.is_scratch() {
+        return None;
+    }
+    let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
+    if !rivers.on_floodplain(x, y) {
+        return None;
+    }
+    let s = rivers.stretch_at(x, y)?;
+    let over = rivers.reading(s, 0).rise;
+    if Band::of(over) >= Band::Major && over >= Band::Major.crest() {
+        return Some(Band::of(over));
+    }
+    (rivers.fronts())
+        .filter(|f| {
+            let (fx, fy) = rivers.reading(f.start(), 0).at;
+            let from = Vec2::new(fx as f32 + 0.5, fy as f32 + 0.5);
+            f.warned()
+                || level >= RiverUse::Uses && eyes.iter().any(|e| e.distance(from) <= SEEN_FROM)
+        })
+        .filter_map(|f| rivers.arriving(s, f))
+        .filter(|c| c.seconds <= OFF_THE_PLAIN && Band::of(c.crest) >= Band::Major)
+        .map(|c| Band::of(c.crest))
+        .max()
+}
+
+/// The nearest ground to `p` within `reach` tiles that a mind can stand
+/// on and that is no floodplain.
+pub fn off_the_plain(
+    world: &World,
+    terrain: &crate::terrain::Terrain,
+    p: Vec2,
+    reach: i32,
+) -> Option<Vec2> {
+    let rivers = world.flood().rivers();
+    let (cx, cy) = (p.x.floor() as i32, p.y.floor() as i32);
+    for r in 1..=reach {
+        let best = (-r..=r)
+            .flat_map(|d| [(d, -r), (d, r), (-r, d), (r, d)])
+            .map(|(dx, dy)| (cx + dx, cy + dy))
+            .filter(|&(x, y)| !rivers.on_floodplain(x, y) && rivers.stretch_at(x, y).is_none())
+            .map(|(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5))
+            .filter(|&q| terrain.walkable(q) && !terrain.water(q))
+            .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
+        if best.is_some() {
+            return best;
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crossing_times_follow_the_design() {
+        // A raid on a 4-wide ford, and an army of 20 about a minute.
+        assert_eq!(crossing_seconds(2, 4), 10);
+        assert_eq!(crossing_seconds(4, 4), 16);
+        assert_eq!(crossing_seconds(20, 4), 64);
+        // A narrow ford is counted 2 wide at least.
+        assert_eq!(crossing_seconds(4, 1), crossing_seconds(4, 2));
+    }
+
+    fn crest(arrives: u32, warned: bool) -> Crest {
+        Crest {
+            ford: vec![(10, 10), (11, 10)],
+            at: Vec2::new(11.0, 10.5),
+            arrives,
+            clears: arrives + (HIGH_SECONDS + FALL_SECONDS) * TICKS_PER_SECOND,
+            band: Band::Major,
+            warned,
+            from: Vec2::new(40.0, 40.0),
+        }
+    }
+
+    #[test]
+    fn a_crest_cuts_a_crossing_it_reaches_before_the_army_is_over() {
+        let c = crest(30 * TICKS_PER_SECOND, true);
+        // 30 s off: a 16 s crossing gets over, a 40 s one doesn't.
+        assert!(!c.cuts(0, 16));
+        assert!(c.cuts(0, 40));
+        // Over the ford now, and till the water falls.
+        assert!(c.cuts(40 * TICKS_PER_SECOND, 1));
+        assert!(!c.cuts(c.clears, 1));
+        assert_eq!(c.seconds_to(0), 30);
+    }
+
+    #[test]
+    fn only_the_harder_minds_see_a_flood_set_off_before_its_warning() {
+        let c = crest(60 * TICKS_PER_SECOND, false);
+        let near = [Vec2::new(45.0, 40.0)];
+        let far = [Vec2::new(200.0, 40.0)];
+        assert!(!c.seen(RiverUse::Times, near));
+        assert!(c.seen(RiverUse::Uses, near));
+        assert!(!c.seen(RiverUse::Masters, far));
+        // Warned, everyone sees it.
+        assert!(crest(0, true).seen(RiverUse::Reads, far));
+        let all = [c];
+        assert!(
+            cutting(
+                &all,
+                Vec2::new(10.0, 10.0),
+                5.0,
+                0,
+                70,
+                RiverUse::Uses,
+                &near
+            )
+            .is_some()
+        );
+        assert!(
+            cutting(
+                &all,
+                Vec2::new(10.0, 10.0),
+                5.0,
+                0,
+                70,
+                RiverUse::Times,
+                &near
+            )
+            .is_none()
+        );
+        assert!(
+            cutting(
+                &all,
+                Vec2::new(90.0, 10.0),
+                5.0,
+                0,
+                70,
+                RiverUse::Uses,
+                &near
+            )
+            .is_none()
+        );
+    }
+}

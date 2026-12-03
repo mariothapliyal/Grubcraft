@@ -36,6 +36,8 @@ const ENGAGE: f32 = 36.0;
 const BATTLE_REACH: f32 = 60.0;
 /// A battle ends after this many ticks with no enemy standing near.
 const QUIET_TICKS: u32 = 8 * TICKS_PER_SECOND;
+/// How far from a flooding rally point it looks for dry ground, tiles.
+const RALLY_DRY_REACH: i32 = 24;
 /// Ticks between looks for enemies near the army.
 const LOOK_TICKS: u32 = 4;
 /// How long it gathers after falling back before setting out again.
@@ -267,6 +269,8 @@ pub struct Marshal {
     pub creeper: Creeper,
     /// The regiment it lends out to take Shrines.
     pub pilgrim: Pilgrim,
+    /// Holds regiments short of a ford a flood's crest will cut.
+    pub fordwatch: super::fordwatch::Fordwatch,
     /// What it believes of each enemy's army, as of its last think. Only
     /// for the AI lens to show.
     pub belief: Vec<spymaster::Belief>,
@@ -309,6 +313,7 @@ impl Marshal {
             raider: Raider::default(),
             creeper: Creeper::default(),
             pilgrim: Pilgrim::default(),
+            fordwatch: Default::default(),
             belief: Vec::new(),
             odds: Vec::new(),
             wave: None,
@@ -354,6 +359,7 @@ impl Marshal {
             .filter(|r| r.owner == party && s.kit.is_fighter(r.unit) && !r.broken())
             .collect();
         if s.now >= self.next_think {
+            self.rally_off_the_plain(c, s, &fighters);
             let waiting = self.waiting(&fighters);
             self.scout.update(s, &fighters, &waiting, self.rally, home);
             // The raiders are called back to defend home, and for a timing
@@ -416,9 +422,36 @@ impl Marshal {
             self.raider.steer(s, &mut self.wants);
             self.creeper.steer(s, &mut self.wants);
             self.pilgrim.steer(s, &mut self.wants);
+            for note in self.fordwatch.watch(s, c.crests, &mut self.wants) {
+                c.journal.note(s.now, note);
+            }
             self.orders.decide(view, &mut self.wants);
         }
         self.orders.release(s.now, out);
+    }
+
+    /// A rally point on a floodplain a Major flood is coming down on moves
+    /// to the nearest dry ground beside it (docs/39, section 5), and the
+    /// army waiting there with it.
+    fn rally_off_the_plain(&mut self, c: &mut Ctx, s: &Sense, fighters: &[&Seen]) {
+        let Some(rally) = self.rally else { return };
+        let eyes: Vec<Vec2> = fighters.iter().map(|r| r.pos).collect();
+        let Some(band) = crate::river::plain_flood(s.world, rally, s.river, &eyes) else {
+            return;
+        };
+        let Some(dry) = crate::river::off_the_plain(s.world, s.terrain, rally, RALLY_DRY_REACH)
+        else {
+            return;
+        };
+        self.rally = Some(dry);
+        let flood = match band {
+            gc_sim::rivers::Band::Catastrophic => "a great",
+            _ => "a major",
+        };
+        c.journal.note(
+            s.now,
+            format!("Off the floodplain: {flood} flood is coming down the river"),
+        );
     }
 
     /// The regiments it has lent out of the army: its scout, raiders and
@@ -577,6 +610,7 @@ impl Marshal {
             rng: &mut *c.rng,
             journal: &mut *c.journal,
             next_slip: &mut *c.next_slip,
+            crests: c.crests,
         };
         b.captain.think(&mut ctx, &mut self.battle_wants);
         self.orders.decide(&b.view, &mut self.battle_wants);

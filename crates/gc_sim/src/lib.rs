@@ -4532,6 +4532,28 @@ impl World {
         &self.flood
     }
 
+    /// Where a raft tipped into river tile `(x, y)` would drift now: the
+    /// first bridge pier within `most` tiles down the river, and how long
+    /// it would take (see [`rivers::Rivers::drifts_to`]). Read only.
+    pub fn raft_drift(&self, x: i32, y: i32, most: u16) -> Option<rivers::debris::piers::Drift> {
+        let lift = i32::from(self.terrain.rise()) - i32::from(self.terrain.low());
+        (self.flood.rivers).drifts_to(&self.terrain, x, y, lift, most)
+    }
+
+    /// Whether a raft tipped into river tile `(x, y)` would drift onto a
+    /// tile `hits` picks within `most` tiles: the tiles and seconds to it
+    /// (see [`rivers::Rivers::drifts_onto`]). Read only.
+    pub fn raft_drifts_onto(
+        &self,
+        x: i32,
+        y: i32,
+        most: u16,
+        hits: impl Fn(i32, i32) -> bool,
+    ) -> Option<(u16, u32)> {
+        let lift = i32::from(self.terrain.rise()) - i32::from(self.terrain.low());
+        (self.flood.rivers).drifts_onto(&self.terrain, x, y, lift, most, hits)
+    }
+
     /// Whether regiment `h` is caught in a ford the flood has shut.
     pub fn swept(&self, h: RegimentHandle) -> bool {
         (self.regiments.resolve(h))

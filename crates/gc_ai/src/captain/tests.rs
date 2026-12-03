@@ -68,6 +68,7 @@ impl Mind {
             rng: &mut self.rng,
             journal: &mut self.journal,
             next_slip: &mut self.next_slip,
+            crests: &[],
         }
     }
 }

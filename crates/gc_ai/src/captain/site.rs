@@ -264,7 +264,7 @@ impl Captain {
                 if theirs < UNWATCHED || theirs + LEAD < f.exit.distance(our_c) {
                     return None;
                 }
-                if t.ford_shut_near(f.exit, reach) {
+                if t.ford_shut_near(f.exit, reach) || self.crest_on(ctx, ours, f.exit).is_some() {
                     return None;
                 }
                 let beyond = f.exit + self.forward * (self.line_depth * 0.5 + 3.0);
@@ -275,6 +275,70 @@ impl Captain {
             .filter(|(_, (at, _))| !t.wet(*at))
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, b)| b)
+    }
+
+    /// A flood its line would be caught by crossing at a ford near `p`:
+    /// one it sees (see [`crate::river::Crest::seen`]) whose crest reaches
+    /// a ford within [`Captain::shut_reach`] of `p` before `ours` could be
+    /// over it, with [`CREST_MARGIN`] to spare. Never for a Recruit, which
+    /// only keeps off the fords the river has shut or is about to.
+    pub(super) fn crest_on<'c>(
+        &self,
+        ctx: &Ctx<'c>,
+        ours: &[&Seen],
+        p: Vec2,
+    ) -> Option<&'c crate::river::Crest> {
+        use crate::river::{RiverUse, crossing_seconds, cutting};
+        if ctx.knobs.river < RiverUse::Times || ctx.crests.is_empty() {
+            return None;
+        }
+        let need = crossing_seconds(ours.len(), FORD_WIDTH) + CREST_MARGIN;
+        let eyes: Vec<Vec2> = ours.iter().map(|r| r.pos).collect();
+        let (now, level) = (ctx.view.tick, ctx.knobs.river);
+        cutting(ctx.crests, p, self.shut_reach(), now, need, level, &eyes)
+    }
+
+    /// Behind the water, every look: a flood coming down on the fords in
+    /// front of the line holds it back (`true`) till the crest has passed,
+    /// then it goes over on the falling water ([`Captain::after_crest`]).
+    pub(super) fn wait_for_crest(&mut self, ctx: &mut Ctx, ours: &[&Seen]) -> bool {
+        let now = ctx.view.tick;
+        // A crossing of its own choosing, straight over and nobody in the
+        // water yet, is called off for a flood as for a bridgehead's.
+        let wading = ours.iter().any(|r| ctx.terrain.water(r.pos));
+        let own_crossing = self.crossing && !self.pressing && self.bridgehead.is_none() && !wading;
+        let Some(river) = self.river.filter(|_| !self.crossing || own_crossing) else {
+            self.awaiting_crest = None;
+            return false;
+        };
+        // The ford the line would wade: straight ahead over the water.
+        let from = if own_crossing {
+            line_centre(&self.members, ours, centroid(ours))
+        } else {
+            self.anchor
+        };
+        let ahead = from + self.forward * (river.near + river.far) * 0.5;
+        if let Some(c) = self.crest_on(ctx, ours, ahead) {
+            if own_crossing {
+                self.crossing = false;
+                self.standoff_since = now;
+                self.anchor =
+                    (ctx.terrain).clamp(line_centre(&self.members, ours, centroid(ours)), 4.0);
+            }
+            if self.awaiting_crest.is_none() {
+                ctx.journal.note(now, crest_note(c, now));
+            }
+            self.awaiting_crest = Some(c.clears);
+            return true;
+        }
+        if self.awaiting_crest.take().is_some() {
+            self.after_crest = true;
+            ctx.journal.note(
+                now,
+                "The crest has passed the ford: crossing on the falling water".to_string(),
+            );
+        }
+        false
     }
 
     /// How near a bridgehead's exit a shut ford tile calls the crossing off
@@ -337,6 +401,17 @@ impl Captain {
         let watched = fighting
             .iter()
             .any(|f| f.pos.distance(exit) < UNWATCHED * 0.7);
+        // A flood will reach the ford before the army is over: wait for
+        // it to pass, and cross on the falling water.
+        if !wading
+            && across == 0
+            && let Some(c) = self.crest_on(ctx, ours, exit)
+        {
+            let (clears, note) = (c.clears, crest_note(c, ctx.view.tick));
+            self.call_off_crossing(ctx, ours, &note);
+            self.awaiting_crest = Some(clears);
+            return;
+        }
         // The water is shutting the ford before anyone is in it: not across
         // a river that is about to cut them off.
         let shutting = t.ford_shut_near(exit, self.shut_reach());
@@ -382,6 +457,25 @@ fn begun(t: &Terrain, ours: &[&Seen], b: Vec2) -> (bool, usize) {
         .filter(|r| !t.water(r.pos) && ground::crossing(t, r.pos, b).is_none())
         .count();
     (wading, across)
+}
+
+/// The width of ford it reckons its crossing times on, tiles.
+const FORD_WIDTH: u32 = 4;
+/// Seconds to spare between the last regiment out of the water and a
+/// flood's crest reaching the ford.
+const CREST_MARGIN: u32 = 5;
+
+/// The journal's line for waiting for crest `c` at tick `now`.
+fn crest_note(c: &crate::river::Crest, now: u32) -> String {
+    let flood = match c.band {
+        gc_sim::rivers::Band::Catastrophic => "A great flood",
+        gc_sim::rivers::Band::Major => "A major flood",
+        _ => "A flood",
+    };
+    match c.seconds_to(now) {
+        0 => format!("{flood} is over the ford: waiting for the water to fall"),
+        s => format!("{flood} reaches the ford in {s} s: waiting for the crest to pass"),
+    }
 }
 
 /// The least distance from where a crossing comes out that a shut ford

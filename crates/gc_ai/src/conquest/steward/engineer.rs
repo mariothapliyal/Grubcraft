@@ -325,9 +325,14 @@ impl Steward {
         let walled = s.world.walled_town(s.party);
         self.engineer.closed |= walled;
         let breached = self.engineer.closed && !walled;
-        let order = (full && breached)
-            .then(|| self.wall(s, look, home, spare))
-            .flatten()
+        // A bridge enemy debris threatens is braced first of all.
+        let order = self
+            .brace_bridge(s, look, spare)
+            .or_else(|| {
+                (full && breached)
+                    .then(|| self.wall(s, look, home, spare))
+                    .flatten()
+            })
             .or_else(|| full.then(|| self.bridge(s, look, home, spare)).flatten())
             .or_else(|| self.clear_way(s, look, home))
             .or_else(|| {
@@ -363,7 +368,7 @@ impl Steward {
 
     /// Who builds a work at `at`: nobody for one that grows on its own,
     /// else a spare worker; `None` when it needs one and none is spare.
-    fn hands(
+    pub(super) fn hands(
         &self,
         s: &Sense,
         look: &Look,

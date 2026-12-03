@@ -77,6 +77,20 @@ pub struct Jam {
     pub burning: bool,
 }
 
+/// Where a piece tipped in would fetch up (see [`Rivers::drifts_to`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Drift {
+    /// The bridge tile over the pier it meets, its owner and pier level.
+    pub deck: StructureHandle,
+    pub owner: PlayerId,
+    pub level: u8,
+    /// The pier's river tile.
+    pub at: (i32, i32),
+    /// Tiles down the river to it, and seconds at the water's pace now.
+    pub tiles: u16,
+    pub seconds: u32,
+}
+
 /// A pier in the water: the river tile under a finished bridge tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Pier {
@@ -132,6 +146,94 @@ impl Rivers {
             piers.sort_unstable_by_key(|p| p.tile);
         }
         self.debris.piers = piers;
+    }
+
+    /// Where a piece tipped into river tile `(x, y)` would drift on the
+    /// water as it stands now (the map's water `lift`): the first pier it
+    /// would meet within `most` tiles down the river, and how long it
+    /// would take to get there. Read only, for the computer players
+    /// (docs/39-water-engine.md, section 5); `None` if it meets none, or
+    /// `(x, y)` is not running river.
+    pub fn drifts_to(
+        &self,
+        terrain: &crate::terrain::Terrain,
+        x: i32,
+        y: i32,
+        lift: i32,
+        most: u16,
+    ) -> Option<Drift> {
+        let (i, tiles, seconds) =
+            self.drift_till(terrain, x, y, lift, most, |i| self.pier_on(i).is_some())?;
+        let pier = self.pier_on(i)?;
+        Some(Drift {
+            deck: pier.slot,
+            owner: pier.owner,
+            level: pier.level,
+            at: self.xy(i),
+            tiles,
+            seconds,
+        })
+    }
+
+    /// Whether a piece tipped into river tile `(x, y)` would drift onto a
+    /// tile `hits` picks (by `(x, y)`) within `most` tiles down the river,
+    /// on the water as it stands now: if so, the tiles and seconds to it.
+    /// Read only, as [`Rivers::drifts_to`].
+    pub fn drifts_onto(
+        &self,
+        terrain: &crate::terrain::Terrain,
+        x: i32,
+        y: i32,
+        lift: i32,
+        most: u16,
+        hits: impl Fn(i32, i32) -> bool,
+    ) -> Option<(u16, u32)> {
+        let (_, tiles, seconds) = self.drift_till(terrain, x, y, lift, most, |i| {
+            let (x, y) = self.xy(i);
+            hits(x, y)
+        })?;
+        Some((tiles, seconds))
+    }
+
+    /// Follow a piece from river tile `(x, y)` down the river, at the
+    /// water's pace now, to the first tile `stop` picks within `most`
+    /// tiles: that tile, the tiles to it and the seconds.
+    fn drift_till(
+        &self,
+        terrain: &crate::terrain::Terrain,
+        x: i32,
+        y: i32,
+        lift: i32,
+        most: u16,
+        stop: impl Fn(u32) -> bool,
+    ) -> Option<(u32, u16, u32)> {
+        let (flow, n) = (terrain.flow_layer(), self.side);
+        let mut i = index_in(n, x, y).filter(|&i| self.runs(terrain, i))? as u32;
+        let mut millis = 0u32;
+        for tiles in 1..=most {
+            millis += self.millis_over(flow, lift, i);
+            i = super::downstream(flow, &self.reach, n, i);
+            if i == super::NO_TILE {
+                return None;
+            }
+            if stop(i) {
+                return Some((i, tiles, millis.div_ceil(1000)));
+            }
+        }
+        None
+    }
+
+    /// Milliseconds a floating piece takes to cross river tile `i` (the
+    /// whole-tile form of [`Rivers::pace`]).
+    fn millis_over(&self, flow: &[u8], lift: i32, i: u32) -> u32 {
+        let speed = super::speed(flow, i).unwrap_or(1);
+        let up = self
+            .water_on(lift, i as usize)
+            .clamp(0, i32::from(FLOOD_RISE)) as u32;
+        let rise = u32::from(FLOOD_RISE).max(1);
+        // Half a tile, one, or two a second, up to twice that in a flood.
+        let half_tiles = 1u32 << speed.saturating_sub(1);
+        2000 * rise / (half_tiles * (rise + up))
     }
 
     /// The pier on river tile `i`, if one stands there.
