@@ -132,6 +132,11 @@ impl World {
             camp_moves: Vec::new(),
             // Garrisons likewise: their bands' foes come with the stances.
             hamlets: crate::hamlets::Hamlets::default(),
+            sites: crate::sites::Sites::default(),
+            companies: crate::companies::Companies::default(),
+            titan: crate::titan::Titan::default(),
+            shrines: crate::shrines::Shrines::default(),
+            gut_fog: crate::gut_fog::GutFog::seeded(0),
             hamlet_moves: Vec::new(),
             regiments: Regiments::with_capacity(n),
         }

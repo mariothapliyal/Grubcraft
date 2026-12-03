@@ -73,6 +73,9 @@ pub enum Armed {
     /// Conquest: the point or enemy regiment the selected hero casts its
     /// ability at (0 basic, 1 ultimate; docs/44).
     Cast(u8),
+    /// Conquest: the ground a rumour from this hamlet (its number) is
+    /// bought for, chosen by a left-click.
+    Rumour(u8),
 }
 
 /// Slots of the command grid, row by row (docs/08-ui-ux.md#screen-layout-1080p-reference).
@@ -644,6 +647,7 @@ impl Running {
             },
             ground,
             general,
+            mercenary: first.filter(|_| n == 1).and_then(|h| self.mercenary_of(h)),
             orders,
             // A queue is shown for one regiment only.
             queued: if n == 1 { queued } else { 0 },
@@ -686,6 +690,8 @@ impl Running {
         const CAMP: u64 = 1 << 63;
         const ITEM: u64 = 1 << 62;
         const HAMLET: u64 = 1 << 61;
+        const SITE: u64 = 1 << 60;
+        const TITAN: u64 = 1 << 59;
         if !self.can_hover_world() {
             return None;
         }
@@ -720,6 +726,15 @@ impl Running {
             let (title, lines) = self.hamlet_tip(k)?;
             return Some((HAMLET | k as u64, title, lines));
         }
+        let site = self.site_at(p);
+        if let Some(k) = site
+            && let Some((title, lines)) = self.site_tip(k)
+        {
+            return Some((SITE | k as u64, title, lines));
+        }
+        if let Some((id, title, lines)) = self.titan_tip_at(p) {
+            return Some((TITAN | id, title, lines));
+        }
         let camps = self.camp_memory.views();
         let i = crate::camp_marks::camp_at(camps, p)?;
         let c = camps[i];
@@ -727,7 +742,13 @@ impl Running {
             .master
             .and_then(|m| self.parties.get(usize::from(m)))
             .map(|party| party.name.as_str());
-        let (title, lines) = crate::camp_marks::camp_tip(&c, master);
+        let (title, mut lines) = crate::camp_marks::camp_tip(&c, master);
+        // A relic barrow's site has no tooltip of its own: its camp's says
+        // what it is.
+        let barrow = site.and_then(|k| self.world.sites().get(k));
+        if barrow.is_some_and(|s| s.setup.kind == gc_sim::sites::SiteKind::Barrow) {
+            lines.push(crate::site_marks::barrow_line().to_string());
+        }
         Some((CAMP | i as u64, title, lines))
     }
 
@@ -833,6 +854,8 @@ impl Running {
 
         // The hamlet panel closes when the selection changes under it.
         self.tend_parley();
+        self.tend_rob();
+        self.tend_company();
         let now_ms = self.now_ms();
         let hover = self.world_hover();
         // Not a regiment, then maybe a creep camp or an item.
@@ -915,6 +938,7 @@ impl Running {
         let handover = self.handover_text(side);
         let ransom = self.ransom_text(side);
         let (recruit, execute) = self.captor_texts(side);
+        let dismiss = self.dismiss_text(side);
         // The online match kit: the pause and the team's surrender vote as
         // the host tells them, the live pings and where they are on screen.
         let in_net_match = self.online.as_ref().is_some_and(|o| o.ended.is_none());
@@ -1049,10 +1073,17 @@ impl Running {
             }
         }
         let ability_tips = self.hero_selected().map(|h| self.ability_tips(h));
+        let mut site_dots = self.site_dots();
+        site_dots.extend(self.titan_dots());
+        let rob = self.rob_answer();
+        let company = self.company_card();
+        let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
-        if self.selected.regiments().is_empty() && !matches!(hud.armed, Some(Armed::Power(_))) {
+        if self.selected.regiments().is_empty()
+            && !matches!(hud.armed, Some(Armed::Power(_) | Armed::Rumour(_)))
+        {
             hud.armed = None;
         }
         hud.dots.clear();
@@ -1121,6 +1152,14 @@ impl Running {
                 rect: [at.x - 2.0, at.y - 2.0, 4.0, 4.0],
                 color: m.color(),
                 selected: parley_open == Some(k),
+            });
+        }
+        // The frontier sites the viewer's side has found.
+        for &(at, color) in &site_dots {
+            hud.blocks.push(Block {
+                rect: [at.x - 1.5, at.y - 1.5, 3.0, 3.0],
+                color,
+                selected: false,
             });
         }
         if let Some(structures) = self.world.structures() {
@@ -1272,7 +1311,8 @@ impl Running {
                 | Armed::Clear
                 | Armed::Fell
                 | Armed::Dump
-                | Armed::Power(_),
+                | Armed::Power(_)
+                | Armed::Rumour(_),
             )
             | None => {}
         }
@@ -1463,7 +1503,9 @@ impl Running {
             let stats = &self.units.stats[r.unit as usize];
             Some(HoverCard {
                 id: u64::from(h.index) << 32 | u64::from(h.generation),
-                name: &self.units.names[r.unit as usize],
+                name: company_title
+                    .as_deref()
+                    .unwrap_or(&self.units.names[r.unit as usize]),
                 enemy,
                 models: r.models,
                 max_models: stats.models,
@@ -1479,7 +1521,15 @@ impl Running {
         if let Some(c) = parley {
             Running::parley_grid(&c.answers, &mut grid);
         }
-        let panel = parley.and_then(|c| c.panel.as_ref());
+        // A lost caravan's Rob button takes the first slot.
+        if let Some(a) = &rob {
+            Running::rob_grid(a, &mut grid);
+        }
+        // A company's Hire or Outbid chip takes it too, with its card.
+        if let Some((_, a)) = &company {
+            Running::rob_grid(a, &mut grid);
+        }
+        let panel = (parley.and_then(|c| c.panel.as_ref())).or(company.as_ref().map(|c| &c.0));
         if hud.hud.parley.as_ref() != panel {
             hud.hud.parley = panel.cloned();
         }
@@ -1510,6 +1560,11 @@ impl Running {
                 lit: *lit,
             }),
             execute: execute.as_ref().map(|(label, tip, lit)| HandOverButton {
+                label,
+                tip,
+                lit: *lit,
+            }),
+            dismiss: dismiss.as_ref().map(|(label, tip, lit)| HandOverButton {
                 label,
                 tip,
                 lit: *lit,
@@ -1584,6 +1639,7 @@ impl Running {
         self.hud.power_details = power_details;
         // What to click for a power being aimed, else the ride's way out.
         if let Some(text) = (self.power_hint())
+            .or_else(|| self.rumour_hint())
             .or_else(|| self.ride_hint())
             .or_else(|| self.place_hint())
             .or_else(|| self.clearing_hint())
@@ -1664,6 +1720,7 @@ impl Running {
             HudEvent::Ransom => self.ransom_next(),
             HudEvent::Recruit => self.recruit_next(),
             HudEvent::Execute => self.execute_fullest(),
+            HudEvent::Dismiss => self.dismiss_selected(),
             // The queue gives back its last regiment, whichever is clicked.
             HudEvent::Unqueue(_) => self.untrain(),
             HudEvent::Ready => {
@@ -1996,6 +2053,7 @@ impl Running {
             Armed::Dump => return self.finish_dumping(),
             Armed::Power(power) => return self.finish_power(power),
             Armed::Cast(ability) => return self.finish_cast(ability),
+            Armed::Rumour(k) => return self.finish_rumour(usize::from(k)),
             Armed::Move => match self.ground_under_cursor() {
                 Some(p) => self.issue_march(move_order(p), false, shift),
                 None => return,

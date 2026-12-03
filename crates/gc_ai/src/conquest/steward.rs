@@ -12,8 +12,10 @@
 //! build.
 
 mod bridgework;
+mod companies;
 mod engineer;
 mod envoy;
+mod frontier;
 mod heroes;
 mod meters;
 mod ransom;
@@ -148,6 +150,18 @@ pub struct Steward {
     next_envoy: u32,
     trip: Option<envoy::Trip>,
     last_gift: u32,
+    /// Rumours it has bought.
+    rumours: u8,
+    /// Its next think about frontier sites, and its worker sent to one
+    /// (see `frontier`).
+    next_frontier: u32,
+    frontier_trip: Option<frontier::Trip>,
+    /// Its next think about mercenary companies, and the company it is
+    /// walking a worker to, to hire (see `companies`).
+    next_company: u32,
+    company_trip: Option<companies::Trip>,
+    /// The company it is saving for, and until when (see `companies`).
+    goal: Option<(usize, u32)>,
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
     sent: Vec<(RegimentHandle, u32)>,
@@ -315,7 +329,11 @@ impl Steward {
         self.arming = self.must_arm(s, &look);
         // Heroes before the army, which would spend all there is.
         self.hire_heroes(s, clicks, &look);
+        // A company, like a hero, before the army spends it all.
+        self.save_for_company(s);
+        self.companies(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
+        self.shop(s, clicks, &look);
         self.ransom(s, clicks);
         self.put_to_work(s, clicks, &look);
         self.rebalance(s, clicks, &look);
@@ -345,6 +363,7 @@ impl Steward {
         self.evolve(s, clicks, &look, rally);
         self.contracts(s, clicks, &look);
         self.envoy(s, clicks, &look);
+        self.frontier(s, clicks, &look);
         self.tier_up(s, clicks, &look);
         self.raise_towers(s, clicks, &look);
         if !soldiers_first {
@@ -865,6 +884,35 @@ impl Steward {
             .map(|w| w.handle)
     }
 
+    /// Walk the free worker nearest `at` (see [`Steward::builder`]) to
+    /// `stop_short` tiles from it, on its own side: the worker sent, if
+    /// the order was given.
+    fn send_worker(
+        &mut self,
+        s: &Sense,
+        clicks: &mut Clicks,
+        look: &Look,
+        at: Vec2,
+        stop_short: f32,
+    ) -> Option<RegimentHandle> {
+        let w = (self.builder(s, look, at))
+            .filter(|&h| !s.world.builds_only(h))
+            .and_then(|h| s.view.get(h))?;
+        let to = at + (w.pos - at).normalize_or_zero() * stop_short;
+        let order = Command::MoveTo {
+            regiment: w.handle,
+            target: to_fx_vec(to),
+            facing: None,
+            files: 0,
+            pace: to_fx(0.0),
+            brigade: 0,
+        };
+        clicks.give(s.now, order).then(|| {
+            self.sent.push((w.handle, s.now));
+            w.handle
+        })
+    }
+
     /// Workers in training or ordered, across its buildings.
     fn workers_queued(&self, s: &Sense, look: &Look) -> usize {
         let Some(p) = s.world.production() else {
@@ -1098,6 +1146,8 @@ impl Steward {
                 .map(|b| (b, self.inner_spot(look)))
         };
         let wanted: Option<(&KitBuilding, Vec2)> = housing()
+            // An open Bloodseep nobody holds comes before the rest.
+            .or_else(|| free_bloodseep(s, look).then(expand).flatten())
             .or_else(tune)
             .or_else(|| self.waystation(s, look))
             .or_else(first)
@@ -1325,8 +1375,10 @@ impl Steward {
             .mine
             .iter()
             .any(|m| !m.finished() && m.hub(s.kit.economy));
-        // Arming puts off growing, but not replacing seeps that run dry.
-        !rising && (running_out || early || (time && full && !self.arming))
+        // Arming puts off growing, but not replacing seeps that run dry, nor
+        // taking an open Bloodseep nobody holds.
+        !rising
+            && (running_out || early || (time && full && !self.arming) || free_bloodseep(s, look))
     }
 
     /// The middle of the nearest cluster of Grub seeps no hall of its own
@@ -1348,6 +1400,10 @@ impl Steward {
             .map(|r| r.pos)
             .collect();
         let guarded = guarded_posts(s);
+        let bloodseeps: Vec<Vec2> = (s.world.titan().seeps())
+            .filter(|v| v.open)
+            .map(|v| v2(v.at))
+            .collect();
         let free: Vec<Vec2> = economy
             .nodes()
             .filter(|n| n.resource == Resource::Grub && n.left > LOW)
@@ -1367,7 +1423,11 @@ impl Steward {
                     .filter(|q| q.distance(p) <= 12.0)
                     .collect();
                 let mid = cluster.iter().copied().sum::<Vec2>() / cluster.len() as f32;
-                (p, mid, home.distance(mid) - 25.0 * cluster.len() as f32)
+                // A Bloodseep, gathered twice as fast and full, is worth
+                // five seeps.
+                let rich = cluster.iter().filter(|q| bloodseeps.contains(q)).count();
+                let worth = (cluster.len() + 4 * rich) as f32;
+                (p, mid, home.distance(mid) - 25.0 * worth)
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))
             // A tuner goes by a seep, to tune it; a hall in the middle.
@@ -1703,4 +1763,18 @@ pub(super) fn class_slot(c: Class) -> usize {
         Class::Shock => 1,
         Class::Ranged => 2,
     }
+}
+
+/// Whether an open Bloodseep with Grub left is served by no hall of its
+/// own and has no enemy seen within 20 tiles: worth a hall at once.
+fn free_bloodseep(s: &Sense, look: &Look) -> bool {
+    let Some(economy) = s.world.economy() else {
+        return false;
+    };
+    (s.world.titan().seeps())
+        .filter(|v| v.open)
+        .filter(|v| economy.nodes().any(|n| n.index == v.node && n.left > LOW))
+        .map(|v| v2(v.at))
+        .filter(|&p| look.mine.iter().all(|m| m.at().distance(p) > SERVE))
+        .any(|p| spymaster::fighters_near(s, &[p], 20.0).next().is_none())
 }

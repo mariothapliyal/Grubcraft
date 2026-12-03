@@ -244,6 +244,76 @@ pub enum Event {
     },
     /// Hamlet `hamlet` rebuilt, or raised a new garrison.
     HamletRaised { hamlet: u16, at: FxVec2 },
+    /// `owner` hired mercenary `regiment`, of `kind`, at hamlet `hamlet`
+    /// (see [`crate::hamlets`]).
+    Hired {
+        hamlet: u16,
+        owner: PlayerId,
+        regiment: RegimentHandle,
+        kind: crate::hamlets::Hire,
+    },
+    /// `owner` could not pay mercenary `regiment`'s upkeep: it leaves if
+    /// the next goes unpaid too.
+    UpkeepUnpaid {
+        owner: PlayerId,
+        regiment: RegimentHandle,
+    },
+    /// Mercenary `regiment` left `owner`'s service (dismissed or unpaid).
+    MercenaryLeft {
+        owner: PlayerId,
+        regiment: RegimentHandle,
+    },
+    /// `player` found frontier site `site` (in [`crate::World::sites`]).
+    FirstSight {
+        player: PlayerId,
+        site: u16,
+        at: FxVec2,
+    },
+    /// `player` took a ruined waystation's cache (see [`crate::sites`]).
+    CacheTaken { player: PlayerId, at: FxVec2 },
+    /// `player` claimed a Titan scar: their side sees round it.
+    ScarClaimed { player: PlayerId, at: FxVec2 },
+    /// `player` rescued a lost caravan.
+    CaravanRescued { player: PlayerId, at: FxVec2 },
+    /// `player` robbed a lost caravan.
+    CaravanRobbed { player: PlayerId, at: FxVec2 },
+    /// A lost caravan nobody saved went on its way.
+    CaravanGone { at: FxVec2 },
+    /// `owner` hired mercenary company `company` (in
+    /// [`crate::World::companies`]), or it came over to them.
+    CompanyHired { company: u8, owner: PlayerId },
+    /// `owner` could not pay company `company`'s upkeep: it walks if the
+    /// next goes unpaid too.
+    CompanyUnpaid { company: u8, owner: PlayerId },
+    /// Company `company` left `from`'s service (term over, dismissed,
+    /// unpaid, outbid or put out).
+    CompanyLeft { company: u8, from: PlayerId },
+    /// Company `company` took `to`'s offer to leave `from`: it changes
+    /// sides once out of a fight.
+    CompanyTurned {
+        company: u8,
+        from: PlayerId,
+        to: PlayerId,
+    },
+    /// The ground shakes: Bloodseep `seep` (see [`crate::titan`]) opens at
+    /// `at` in [`crate::titan::BEACON_SECS`].
+    TremorBeacon { seep: u8, at: FxVec2 },
+    /// Bloodseep `seep` opened at `at`: node `node` can be gathered.
+    BloodseepOpened { seep: u8, node: u16, at: FxVec2 },
+    /// The guarded Marrow vein `node` at `at` filled again.
+    MarrowBloom { node: u16, at: FxVec2 },
+    /// A hermit at `at` told `player` where the next Tremor opens (see
+    /// [`crate::World::foretold`]), for [`crate::sites::HERMIT_GRUB`].
+    HermitTold { player: PlayerId, at: FxVec2 },
+    /// The Titan's Heart at `at` began to beat.
+    Heartbeat { at: FxVec2 },
+    /// `by` took neutral Shrine `shrine` (see [`crate::shrines`]), from
+    /// `from` if it was held.
+    ShrineTaken {
+        shrine: u8,
+        by: PlayerId,
+        from: Option<PlayerId>,
+    },
 }
 
 /// The bit player `p` has in an owners mask (`DebrisStruck`,

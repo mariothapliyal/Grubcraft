@@ -7,7 +7,9 @@
 //! still comes first).
 //! Heroes march with the army like any regiment, and cast their two
 //! abilities (docs/44-hero-abilities.md) by the simple rules of
-//! [`casting`].
+//! [`casting`]. A hero passing a Town's or the Bazaar's shop with a free
+//! slot buys the dearest item there the Steward can pay for with Grub to
+//! spare (docs/47, stage 2b).
 
 use gc_sim::Command;
 use gc_sim::structures::Refusal;
@@ -122,4 +124,45 @@ impl Steward {
             }
         }
     }
+
+    /// A hero of its own within reach of a hamlet's shop buys the dearest
+    /// item there it can pay for, keeping [`SHOP_SPARE`] Grub beyond what
+    /// it saves for.
+    pub(super) fn shop(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look) {
+        let Some(bank) = s.world.bank(s.party) else {
+            return;
+        };
+        let spare = bank.grub.saturating_sub(self.ledger.saving.0);
+        // The cheapest item, at a Friendly hamlet.
+        if spare < gc_sim::hamlets::item_price(1).0 * 9 / 10 + SHOP_SPARE {
+            return;
+        }
+        for me in (look.army.iter()).filter(|r| s.world.hero_of(r.handle).is_some()) {
+            for k in 0..s.world.hamlets().count() {
+                let Some((_, stock)) = s.world.stall(k) else {
+                    continue;
+                };
+                let best = (0..stock.len())
+                    .filter_map(|slot| {
+                        Some((slot, s.world.buy_check(s.party, me.handle, k, slot).ok()?))
+                    })
+                    .filter(|(_, (_, q))| spare >= q.grub + SHOP_SPARE)
+                    .max_by_key(|&(slot, (_, q))| (q.grub, q.marrow, core::cmp::Reverse(slot)));
+                if let Some((slot, _)) = best {
+                    clicks.give(
+                        s.now,
+                        Command::BuyItem {
+                            hero: me.handle,
+                            hamlet: k as u8,
+                            slot: slot as u8,
+                        },
+                    );
+                    return;
+                }
+            }
+        }
+    }
 }
+
+/// Grub it keeps back beyond what it saves for before buying an item.
+const SHOP_SPARE: u32 = 300;

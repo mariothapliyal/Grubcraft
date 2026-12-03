@@ -139,7 +139,10 @@ impl Script {
             .is_none_or(|g| world.regiments.get(g).is_none());
         if self.raiding && !self.holding && guard_gone && !prey.ruined {
             self.holding = true;
-            for &regiment in &raiders {
+            // A raider broken in the fight runs, and takes no orders.
+            let steady =
+                |&&h: &&RegimentHandle| world.regiments.get(h).is_some_and(|r| !r.morale.broken());
+            for &regiment in raiders.iter().filter(steady) {
                 out.push(move_to(0, regiment, prey.at));
             }
         }

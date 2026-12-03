@@ -23,8 +23,9 @@ pub(super) const SCENARIO: Scenario = Scenario {
     name: "charges",
     about: "horse into braced and unbraced pikes, front, flank and rear, uphill, through woods, and Generals bracing and charging again",
     // Up to four Conquest matches of up to 40 minutes, most of it: three
-    // full ones since heroes (docs/43) take about 21 s.
-    budget_ms: 30_000,
+    // full ones since heroes (docs/43) take about 21 s; with Shrines and the
+    // Pilgrim (docs/47, stage 4) four matches took 30.7 s.
+    budget_ms: 46_000,
     run,
 };
 
@@ -275,9 +276,11 @@ fn run(real: &Real, report: &mut Report) {
     // to 134 give both, 134 soonest; with routs scattering (stage 4) none
     // of those gave a brace, and 140, 141 and 148 of 135 to 150 give both;
     // with hamlets' garrisons on the map (docs/47, stage 2) only 126 of
-    // those six gave a pull-out, so it is played first.
+    // those six gave a pull-out; with frontier sites (stage 3) none did,
+    // and 122, 142, 146, 150, 151, 160, 161 and 163 of 120 to 167 give both;
+    // with Shrines and the Pilgrim (stage 4) the first four were needed.
     let mut seen = [0u32; 2];
-    for seed in [126, 140, 141, 148, 134, 125] {
+    for seed in [142, 122, 150, 163, 146, 151] {
         let more = ai_match(real, report, seed);
         seen = [seen[0] + more[0], seen[1] + more[1]];
         if seen.iter().all(|&n| n > 0) {

@@ -141,6 +141,19 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 | Event::HamletStance { .. }
                 | Event::HamletSacked { .. }
                 | Event::HamletRaised { .. }
+                | Event::Hired { .. }
+                | Event::UpkeepUnpaid { .. }
+                | Event::MercenaryLeft { .. }
+                | Event::FirstSight { .. }
+                | Event::CacheTaken { .. }
+                | Event::ScarClaimed { .. }
+                | Event::CaravanRescued { .. }
+                | Event::CaravanRobbed { .. }
+                | Event::CaravanGone { .. }
+                | Event::CompanyHired { .. }
+                | Event::CompanyUnpaid { .. }
+                | Event::CompanyLeft { .. }
+                | Event::CompanyTurned { .. }
                 | Event::ItemTaken { .. } => {
                     unreachable!("no buildings, workers or camps in a battle")
                 }
@@ -159,6 +172,14 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 Event::SweptAway { .. } => unreachable!("no storms here"),
                 Event::DebrisStruck { .. } | Event::BridgeJammed { .. } => {
                     unreachable!("no rivers here")
+                }
+                Event::TremorBeacon { .. }
+                | Event::BloodseepOpened { .. }
+                | Event::MarrowBloom { .. }
+                | Event::Heartbeat { .. }
+                | Event::HermitTold { .. }
+                | Event::ShrineTaken { .. } => {
+                    unreachable!("no Titan or Shrines in a field battle")
                 }
             }
         }

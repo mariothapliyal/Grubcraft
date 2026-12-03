@@ -31,6 +31,7 @@ pub mod champions;
 pub mod chords;
 pub mod clearing;
 pub mod combat;
+pub mod companies;
 pub mod conquest;
 pub mod deploy;
 pub mod drawn;
@@ -48,6 +49,7 @@ pub mod fork;
 pub mod formation;
 pub mod gates;
 pub mod generals;
+pub mod gut_fog;
 #[cfg(test)]
 mod hamlet_sim_tests;
 pub mod hamlets;
@@ -73,6 +75,8 @@ pub mod reinforce;
 pub mod relations;
 pub mod rivers;
 pub mod scenario;
+pub mod shrines;
+pub mod sites;
 pub mod sky;
 pub mod stances;
 mod state;
@@ -83,6 +87,9 @@ pub mod structures;
 pub mod terrain;
 #[cfg(test)]
 mod test_util;
+pub mod titan;
+#[cfg(test)]
+mod titan_sim_tests;
 pub mod tithe;
 pub mod towers;
 pub mod towns;
@@ -162,7 +169,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 113;
+pub const SIM_VERSION: u32 = 117;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1006,6 +1013,41 @@ pub enum Command {
     /// its liking (see [`relations`]). Refused unless they have met it and
     /// it stands.
     Gift { hamlet: u8, lots: u8 },
+    /// Conquest: the issuer hires a mercenary of kind `kind` (a
+    /// [`hamlets::Hire`]) at hamlet `hamlet`, with one of their regiments
+    /// within [`hamlets::TRADE_TILES`] of it. Refused unless the hamlet is
+    /// known, standing, Neutral or better and not held against them, has
+    /// one left in its pool, and the issuer has the supply and can pay the
+    /// fee and the first minute's upkeep.
+    Hire { hamlet: u8, kind: u8 },
+    /// Conquest: the issuer's mercenary `regiment` leaves their service.
+    /// Refused while it fights.
+    Dismiss { regiment: RegimentHandle },
+    /// Conquest: the issuer buys a rumour at hamlet `hamlet`, with one of
+    /// their regiments there: sight round `at` for a while (see
+    /// [`hamlets`]).
+    Rumour { hamlet: u8, at: FxVec2 },
+    /// Conquest: the issuer's hero `hero`, within
+    /// [`hamlets::TRADE_TILES`] of hamlet `hamlet`, buys the item in slot
+    /// `slot` of its shop.
+    BuyItem {
+        hero: RegimentHandle,
+        hamlet: u8,
+        slot: u8,
+    },
+    /// Conquest: the issuer robs the lost caravan at frontier site `site`,
+    /// with one of their regiments within [`hamlets::TRADE_TILES`] of it
+    /// (see [`sites`]).
+    Rob { site: u8 },
+    /// Conquest: the issuer hires mercenary company `company`, with one of
+    /// their regiments near it (see [`companies`]).
+    HireCompany { company: u8 },
+    /// Conquest: the issuer lets company `company`, which serves them, go
+    /// once it is out of a fight.
+    DismissCompany { company: u8 },
+    /// Conquest: the issuer offers company `company` more than its employer
+    /// pays, with one of their regiments near it (see [`companies`]).
+    Outbid { company: u8 },
     /// Conquest: one of the issuer's towers shoots enemy regiment `target`
     /// first whenever it is in range, until it falls; `None` lets the tower
     /// choose again (see [`towers`]). The target must be one the issuer's
@@ -1230,6 +1272,14 @@ impl Command {
             | Command::Execute { .. }
             | Command::Barter { .. }
             | Command::Gift { .. }
+            | Command::Hire { .. }
+            | Command::Dismiss { .. }
+            | Command::Rumour { .. }
+            | Command::BuyItem { .. }
+            | Command::Rob { .. }
+            | Command::HireCompany { .. }
+            | Command::DismissCompany { .. }
+            | Command::Outbid { .. }
             | Command::FocusTower { .. }
             | Command::SetGate { .. }
             | Command::BuildWall { .. }
@@ -1331,6 +1381,16 @@ pub struct World {
     camp_moves: Vec<camps::Move>,
     /// The hamlets and the ledger (see [`hamlets`]; Conquest only).
     hamlets: hamlets::Hamlets,
+    /// The frontier sites (see [`sites`]; Conquest only).
+    sites: sites::Sites,
+    /// The mercenary companies (see [`companies`]; Conquest only).
+    companies: companies::Companies,
+    /// The Titan Events (see [`titan`]; Conquest only).
+    titan: titan::Titan,
+    /// The neutral Shrines (see [`shrines`]; Conquest only).
+    shrines: shrines::Shrines,
+    /// The Gut Fog's banks (see [`gut_fog`]; Conquest only).
+    gut_fog: gut_fog::GutFog,
     /// Scratch for the hamlets' looks.
     hamlet_moves: Vec<hamlets::Move>,
     pub regiments: Regiments,
@@ -1357,6 +1417,9 @@ impl World {
             tick: 0,
             rng: Pcg32::new(setup.seed, streams::WORLD),
             combat_rng: Pcg32::new(setup.seed, streams::COMBAT),
+            titan: titan::Titan::seeded(setup.seed),
+            shrines: shrines::Shrines::default(),
+            gut_fog: gut_fog::GutFog::seeded(setup.seed),
             combat: Combat::new(setup.capacities.regiments as usize),
             body_scratch: bodies::Scratch::new(),
             units: setup.units.iter().map(|u| u.sanitized()).collect(),
@@ -1389,6 +1452,8 @@ impl World {
             steering: steering::Steering::new(),
             camps: camps::Camps::default(),
             hamlets: hamlets::Hamlets::default(),
+            sites: sites::Sites::default(),
+            companies: companies::Companies::default(),
             hamlet_moves: Vec::new(),
             camp_moves: Vec::new(),
             regiments: Regiments::with_capacity(setup.capacities.regiments),
@@ -1490,7 +1555,16 @@ impl World {
                 }
             }
         }
-        self.lay_out_hamlets(setup.hamlets);
+        self.lay_out_hamlets(setup.hamlets, setup.hires);
+        self.lay_out_sites(setup.sites, setup.camps);
+        self.lay_out_companies(setup.companies);
+        self.shrines = shrines::Shrines::lay_out(setup.shrines);
+        self.gut_fog.start(&setup.gut_fog);
+        self.vision.reserve_banks(self.gut_fog.banks.len());
+        if let Some(t) = &setup.titan {
+            let first = setup.nodes.len();
+            (self.titan).start(t, first, setup.heart, setup.build_percent);
+        }
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
         // A match played for a victory is won only that way; the sandbox's
@@ -2498,6 +2572,14 @@ impl World {
             self.abilities_late();
             self.tend_camps();
             self.tend_hamlets();
+            self.tend_sites();
+            self.tend_companies();
+            self.tend_titan();
+            self.tend_shrines();
+            if !self.gut_fog.banks.is_empty() && self.tick.is_multiple_of(TICKS_PER_SECOND) {
+                self.gut_fog.tend(self.tick);
+                self.vision.drift(self.gut_fog.banks.iter().map(|b| b.at));
+            }
             self.raise_trained();
         } else if !self.heroes.is_empty() {
             // A Field Battle's heroes level as they fight, and cast.
@@ -2547,8 +2629,14 @@ impl World {
         self.tend_prisoners();
         if let Some(c) = &mut self.conquest {
             c.see_off_shattered(&mut self.regiments);
-            c.honor
-                .earn(&c.meters, &c.structures, &self.regiments, self.tick);
+            let shrines = self.shrines.held();
+            (c.honor).earn(
+                &c.meters,
+                &c.structures,
+                shrines,
+                &self.regiments,
+                self.tick,
+            );
         }
         if let Some(champions) = &mut self.champions {
             champions.update(
@@ -2559,6 +2647,11 @@ impl World {
                 self.generals.as_ref(),
                 self.tick,
             );
+        }
+        if !self.hamlets.is_empty() || !self.sites.is_empty() || !self.shrines.list.is_empty() {
+            let rumours = (self.hamlets.services.rumours.iter()).map(|r| (r.owner, r.at));
+            let watches = self.sites.watches().chain(self.shrines.watches());
+            self.vision.hear(rumours.chain(watches));
         }
         self.vision.update(
             &mut self.regiments,
@@ -2918,6 +3011,7 @@ impl World {
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
                     self.stances.can_command(pc.player, self.regiments.owner[r])
+                        && !self.leaving_company(regiment)
                         && self.may_assault(self.regiments.owner[r], structure)
                         && !self.regiments.morale_state[r].broken()
                 });
@@ -3089,6 +3183,7 @@ impl World {
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
                     self.stances.can_command(pc.player, self.regiments.owner[r])
+                        && !self.leaving_company(regiment)
                         && self.may_assault(self.regiments.owner[r], structure)
                 });
                 let (Some(r), Some(conquest)) = (r, &mut self.conquest) else {
@@ -3205,6 +3300,14 @@ impl World {
                 buy,
             } => self.barter(pc.player, trader, hamlet, buy),
             Command::Gift { hamlet, lots } => self.gift(pc.player, hamlet, lots),
+            Command::Hire { hamlet, kind } => self.hire(pc.player, hamlet, kind),
+            Command::Dismiss { regiment } => self.dismiss(pc.player, regiment),
+            Command::Rumour { hamlet, at } => self.rumour(pc.player, hamlet, at),
+            Command::BuyItem { hero, hamlet, slot } => self.buy_item(pc.player, hero, hamlet, slot),
+            Command::Rob { site } => self.rob(pc.player, site),
+            Command::HireCompany { company } => self.hire_company(pc.player, company),
+            Command::DismissCompany { company } => self.dismiss_company(pc.player, company),
+            Command::Outbid { company } => self.outbid(pc.player, company),
             Command::FocusTower { structure, target } => {
                 self.focus_tower(pc.player, structure, target)
             }
@@ -3654,7 +3757,7 @@ impl World {
     /// Regiment `h` was given another order: it stops attacking any
     /// building, gathering, trading and planting stakes (see
     /// `Conquest::stop_work`).
-    fn leave_off(&mut self, h: RegimentHandle) {
+    pub(crate) fn leave_off(&mut self, h: RegimentHandle) {
         if let (Some(conquest), Some(i)) = (&mut self.conquest, self.regiments.resolve(h)) {
             conquest.stop_work(i);
         }
@@ -3665,6 +3768,7 @@ impl World {
         self.regiments
             .owner(h)
             .is_some_and(|owner| self.stances.can_command(player, owner))
+            && !self.leaving_company(h)
     }
 
     /// Whether slot `i` has nothing to carry out: no march, no enemy to
@@ -4613,6 +4717,11 @@ impl World {
                 self.prisoners.hash_into(h);
                 self.camps.hash_into(h);
                 self.hamlets.hash_into(h);
+                self.sites.hash_into(h);
+                self.companies.hash_into(h);
+                self.titan.hash_into(h);
+                self.shrines.hash_into(h);
+                self.gut_fog.hash_into(h);
             }
             "combat" => self.combat.hash_into(h),
             "pathfinding" => self.nav.hash_into(h),
@@ -4741,6 +4850,10 @@ pub mod streams {
     pub const EVENTS: u64 = 3;
     /// Only for drawing a match's changing weather (see [`crate::sky::changing`]).
     pub const SKY: u64 = 4;
+    /// Only for the Titan Events' draws (see [`crate::titan`]).
+    pub const TITAN: u64 = 5;
+    /// Only for the Gut Fog's draws (see [`crate::gut_fog`]).
+    pub const GUT_FOG: u64 = 6;
 }
 
 /// Slot `i` was just sent somewhere: if its block would hang over the

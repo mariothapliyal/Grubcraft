@@ -55,10 +55,23 @@ pub enum Deed {
     KinAttacked,
     /// Sacked it.
     Raided,
+    /// Rescued a Grubfolk caravan beset by creeps (word reaches every
+    /// hamlet, see [`crate::sites`]).
+    Rescued,
+    /// Robbed a Grubfolk caravan.
+    Robbed,
+    /// Paid a mercenary company's upkeep on time (see [`crate::companies`]).
+    PaidUpkeep,
+    /// Paid a company's upkeep a minute late.
+    PaidLate,
+    /// Left a company unpaid twice over, so it walked.
+    BrokeContract,
+    /// Word from a kin company that the player broke a contract.
+    KinBroke,
 }
 
 impl Deed {
-    pub const ALL: [Deed; 7] = [
+    pub const ALL: [Deed; 13] = [
         Deed::Traded,
         Deed::Gift,
         Deed::Creeps,
@@ -66,6 +79,12 @@ impl Deed {
         Deed::Attacked,
         Deed::KinAttacked,
         Deed::Raided,
+        Deed::Rescued,
+        Deed::Robbed,
+        Deed::PaidUpkeep,
+        Deed::PaidLate,
+        Deed::BrokeContract,
+        Deed::KinBroke,
     ];
 }
 
@@ -100,6 +119,14 @@ pub const fn rule(deed: Deed) -> Rule {
         Deed::Attacked => r(-50, -10, 100, 30, 600),
         Deed::KinAttacked => r(-25, 0, 25, 0, 240),
         Deed::Raided => r(-80, -40, 100, 60, 1800),
+        Deed::Rescued => r(15, 5, 30, 15, 600),
+        Deed::Robbed => r(-20, -10, 40, 30, 900),
+        // A company's: a cheat leaves the cheated one Hostile and its kin
+        // dearer (but still for hire) for a long while.
+        Deed::PaidUpkeep => r(1, 3, 15, 30, 600),
+        Deed::PaidLate => r(-5, -10, 20, 30, 600),
+        Deed::BrokeContract => r(-60, -40, 100, 60, 1800),
+        Deed::KinBroke => r(-12, -15, 24, 30, 1800),
     }
 }
 
@@ -250,6 +277,11 @@ impl Ledger {
         (self.memories.iter()).filter(move |m| usize::from(m.of) == h && m.about == p)
     }
 
+    /// Whether hamlet `h` still remembers `deed` by player `p`.
+    pub fn remembers(&self, h: usize, p: PlayerId, deed: Deed) -> bool {
+        self.of(h, p).any(|m| m.deed == deed)
+    }
+
     /// Hamlet `h` remembers `deed` by player `p`, `times` over (a gift of
     /// 60 Grub is three times one of 20).
     pub(crate) fn remember(&mut self, h: usize, p: PlayerId, deed: Deed, times: i32) {
@@ -290,6 +322,13 @@ impl Ledger {
         self.remember(h, p, deed, 1);
         for k in (0..self.hamlets).filter(|&k| k != h) {
             self.remember(k, p, kin, 1);
+        }
+    }
+
+    /// Every hamlet remembers `p`'s `deed`.
+    pub(crate) fn remember_all(&mut self, p: PlayerId, deed: Deed) {
+        for k in 0..self.hamlets {
+            self.remember(k, p, deed, 1);
         }
     }
 

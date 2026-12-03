@@ -33,18 +33,21 @@ mod brigade;
 pub(crate) mod camps;
 mod charges;
 mod column_of_march;
+mod company_turns;
 mod crossing;
 mod draw_the_road;
 mod dropped;
 mod evolve_tithe;
 mod forest;
 mod forest_pass;
+mod frontier;
 mod gate;
 mod gated_towns;
 pub(crate) mod hamlets;
 mod heroes;
 mod high_water;
 mod make_way;
+mod mercenaries;
 mod mountain;
 mod new_orders;
 mod orders;
@@ -52,6 +55,7 @@ mod possessed;
 mod prisoners;
 mod rally;
 mod reinforce;
+mod titan;
 mod town;
 mod wall_line;
 mod walls;
@@ -117,6 +121,10 @@ const SCENARIOS: &[Scenario] = &[
     prisoners::SCENARIO,
     camps::SCENARIO,
     hamlets::SCENARIO,
+    mercenaries::SCENARIO,
+    frontier::SCENARIO,
+    company_turns::SCENARIO,
+    titan::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

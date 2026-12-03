@@ -407,7 +407,7 @@ pub fn market(s: &Sense) -> Option<usize> {
 
 /// The standing hamlets `s.party` has met: number, middle and how it counts
 /// them.
-fn met_hamlets<'a>(s: &'a Sense) -> impl Iterator<Item = (usize, Vec2, Stance)> + 'a {
+pub(crate) fn met_hamlets<'a>(s: &'a Sense) -> impl Iterator<Item = (usize, Vec2, Stance)> + 'a {
     (s.world.hamlets().enumerate())
         .filter(|(_, h)| h.known >> s.party & 1 == 1 && !h.ruined && !h.razed)
         .map(|(k, h)| (k, v2(h.at), s.world.hamlet_stance(k, s.party)))

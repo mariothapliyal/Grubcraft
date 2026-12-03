@@ -69,6 +69,18 @@ Veteran and up send their hero and a small army to clear the nearest camp it can
 - **The deeds table is a rules table** in `gc_sim::relations`, like the item and ability tables, not `data/relations.ron`. Every hamlet starts at liking +10 and trust 50 for every player (faction leanings later).
 - A garrison killed with no sack is raised again after 3 minutes with none of the hamlet's enemies near. A sacked hamlet closes to caravan trade and to Hire Militia until it rebuilds. The Concord's caravans pay at any standing hamlet whatever its stance (their trade is the economy's, unchanged in 2a); Barter at the hamlet itself needs it met and not Hostile. One held-hamlet rule (no unbroken regiment the player fights, other than a garrison, within 10 tiles) serves trade, sacking and Hire Militia. One Attack order given to many regiments is one attack on the hamlet.
 
+*As built (stage 2b, 2026-12-03):* what 2b changes or adds to the plan above (build plan in `plans/m4-stage2b-build.md`, "After the Opus check"):
+
+- **Presence.** A hire, a rumour or an item needs one of the buyer's own unbroken regiments within 8 tiles of the hamlet's middle. For an item, a hero with a free slot must be within 8 tiles. A hamlet that is Wary or Hostile to the buyer sells none of it.
+- **The Reeve** is a lone champion for 5 minutes. It is not a hero: no items, abilities or experience, and it does not count against the hero limit. It is paid once.
+- **Upkeep.** A hire pays the fee and the first minute's upkeep at once. Upkeep then falls due each minute. An unpaid minute brings an overdue warning, and the next payment owes that minute too. A minute later, if both are not paid, the regiment leaves as soon as it is out of a fight. A Friendly hamlet's 10% off holds for the whole contract. Leaving is a departure, not a death: no corpses and no Tithe. Dismiss is refused in a fight.
+- **Supply.** Hired units have no roster entry, so the hamlets' rules table gives each kind its supply (Militia 3, Slingers 4, the Reeve 2, Tamers 6) and the supply count adds it. A hire over the cap is refused.
+- **Prices.** The fee is half a reference price, and the upkeep a fifth of it a minute. The references are the tier-1 spears (110 Grub) and archers (128 Grub), and the tier-3 monsters (260 Grub and 150 Marrow) for the Tamers. So Militia costs 55 Grub and then 22 a minute (77 at once), Slingers 64 and 26 a minute (90 at once), Tamers 130 Grub and 75 Marrow and then 52 Grub and 30 Marrow a minute, and the Reeve 300 Grub and 50 Marrow, once.
+- **Pools** are emptied by a sack and do not refill while the hamlet is ruined. The Concord's Hire Militia does not draw on them.
+- **Rumours** are fog watch posts, so the dark does not hide them. Enemy buildings in the circle are marked seen.
+- **Shops.** A Town offers two items (tiers 1 and 2), the Bazaar four (tiers 1 to 3). A shop restocks every 5 minutes, and a sold slot stays empty until then. Tier 1 costs 150 Grub, tier 2 300 Grub, and tier 3 500 Grub and 100 Marrow. Friendly hamlets charge 10% less for all of it.
+- **The AI.** The Envoy hires when its army is behind an enemy's, up to four at once, taking the best of Tamers, Slingers and Militia that its market offers and it can pay for. When no enemy building is found by 4:00, it buys a rumour of the nearest start that is not its own, up to three times. A Steward hero passing a Town's or the Bazaar's shop buys the dearest item it can pay for with Grub to spare.
+
 ### The ledger (engine hook 7, first half)
 
 Nothing reads the ledger until hamlets are parties, so it comes with them.
@@ -123,11 +135,13 @@ Select a hamlet's hall or garrison and the panel opens beside the command card (
 
 ### Computer players
 
-The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trades at the nearest safe market when it lacks Marrow for what it wants to build and has Grub to spare; hires mercenaries when its army is behind and it has the Grub; gives a gift to a market it uses that has turned Wary (stage 2a; hiring is stage 2b); and raids a hamlet only if its personality's aggression or opportunism is high and no rival is near enough to punish it. Every choice is a command, and the panel shows the same answer it gets.
+The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trades at the nearest safe market when it lacks Marrow for what it wants to build and has Grub to spare; hires mercenaries when its army is behind and it has the Grub; gives a gift to a market it uses that has turned Wary (stage 2a; hiring is stage 2b, done 2026-12-03); and raids a hamlet only if its personality's aggression or opportunism is high and no rival is near enough to punish it. Every choice is a command, and the panel shows the same answer it gets.
 
 ## Stage 3 · Companies and the frontier (sim PR 3)
 
 ### Mercenary companies
+
+*Built in stage 3b. The plan is below; what was built, and where it differs, comes after it.*
 
 - Two or three **companies** on each Medium or Large Conquest map, each with a captain (a hero-like regiment), a personality (honour, greed, vengefulness from [18](18-ai.md#personalities-and-faction-doctrine)), a roster of two to four regiments and a price: a **Grubfolk free company** (spears and slings), **Titan-spawn tamers** (a Golem and Toads) and **disgraced ronin** (swords and bows). They camp at a "company camp" site or at a hamlet, and wander between hamlets every few minutes.
 - **Hiring** is a Hire contract: a fee, then upkeep each minute, for 5 minutes or until cancelled. While it runs the company is **Serving**: the employer commands its regiments (the command test becomes "you own it, or you hold a contract over it", engine hook 2).
@@ -135,22 +149,59 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 - **Breaking and desertion:** stop paying and the company stops obeying, then walks away. A company with low honour and low trust in you may switch sides to a rival who offers enough more; that is a decision by its small mind, so it always arrives as a visible command and a news line. A cheated company tells every other company (kin), and they all want more from you.
 - **Small minds:** a Sovereign (stay paid, stay alive) and an Envoy (whom to offer itself to, when to raise the price, when to leave); while Serving, its regiments take the employer's orders.
 
+*As built (stage 3b):*
+
+- **Where they stand.** None on a Small map, two on a Medium map and three on a Large one. The first camps at the map's company camp, and the rest stand 16 tiles off a hamlet's middle (clear of its trade and its fights): towns first, then bazaars, then villages. The match seed gives each company one kind, shuffled, and an honour from 20 to 80.
+- **Kinds and prices.** Grubfolk Free Company: a Reeve captain, two Militia and two Slingers; 230 Grub fee, then 92 Grub a minute; supply 12. Titan-spawn Tamers: a Reeve, a Marrow Golem and two Bile Toads; 240 Grub and 75 Marrow fee, then 96 Grub and 30 Marrow a minute; supply 11. Ronin Company: a Reeve, two Ronin Blades and Ronin Bows, who look like the Clans' Katana Samurai and Yumi Ashigaru; 240 Grub fee, then 96 Grub a minute; supply 13. The hire pays the fee and the first minute.
+- **Hiring.** One of your unbroken regiments must stand within 8 tiles of one of the company's regiments, and the company must be free, not fighting, and at least Neutral to you. Supply and coin are checked too, and each refusal gives its reason.
+- **Term and upkeep.** A term is 5 minutes, and upkeep falls due each minute. Unpaid once, the contract is overdue and you are told; the next payment then owes both minutes. Unpaid twice, the company walks away, which is a cheat. It turns Hostile to you, and its kin hear of it and charge you 25% more for a long while. Dismissing a company, or a term running out, is no cheat, but a minute still owed is paid then, and if it can't be, that is a cheat too.
+- **Outbidding.** A rival present, as for a hire, can offer 150% of the fee plus the first minute. The company takes the offer when its trust in its employer plus its honour is under 100; otherwise it refuses as loyal. It changes sides only out of a fight. First it goes back to the Grubfolk, once none of its regiments is fighting. Then it walks to the rival's nearest regiment and is theirs once no enemy of theirs is within 10 tiles and they can still pay. The offer lapses after 60 seconds.
+- **Trust.** Each company keeps its own ledger, starting at 50. Each upkeep paid on time adds 3, and late payment costs trust. A broken contract costs more. Attacking a free company makes it Hostile to the attacker and the other companies Wary.
+- **Wandering.** A free company walks to the next standing hamlet, in hamlet order, every 4 minutes (not while it is fighting), and camps 16 tiles off its middle.
+- **Never mid-fight.** A company goes back to the Grubfolk, or changes employer, only when none of its regiments is fighting. A company leaving its employer takes no more orders from them and drops the ones queued, so its fight ends and it can go. A player put out of the match loses its companies at once.
+- **Minds.** These choices are plain rules of the simulation, made once a second. They are simpler than the Sovereign and Envoy minds planned above.
+
 ### Frontier sites and first contact (campaign C-0)
 
-- Grown Conquest maps have **4 to 8 frontier slots** and **3 or more Bloodseep sites** from stage 1's map change, equally far from every start (checked by `gc_mapcheck`). The match seed fills each slot from [19 · Frontier sites](19-campaign.md#frontier-sites): ruined waystation (cache of 150 Grub and 40 Marrow), lost caravan (rescue it or rob it; gone in 2 minutes), hermit's hollow (50 Grub: next Tremor's place a minute early), Titan scar (reveals the land round it for the match), company camp, relic barrow (a good item, behind a strong camp).
+- Grown Conquest maps have **4 to 8 frontier slots** and **3 or more Bloodseep sites** from stage 1's map change, equally far from every start (checked by `gc_mapcheck`). The match seed fills each slot from [19 · Frontier sites](19-campaign.md#frontier-sites): ruined waystation (cache of 150 Grub and 40 Marrow), lost caravan (rescue it or rob it; gone in 2 minutes), hermit's hollow (50 Grub: next Tremor's place, shown a minute before its beacon), Titan scar (reveals the land round it for the match), company camp, relic barrow (a good item, behind a strong camp).
 - **First sight** of any site, hamlet or company pings the minimap, raises an edge alert and is a ledger event.
+
+*As built (2026-12-03, sim PR A):* the ruined waystation, the lost caravan, the Titan scar and the relic barrow are in the sim. The company camp came with stage 3b, as the first company's camp. Hermit's hollow came with stage 4 and waits for its Tremors, as described below.
+
+- **Slots.** Grown Conquest maps already place one slot per start (4 on Medium, 6 on Large; a Small two-player map has one per start). The match seed shuffles the four kinds and fills each slot in turn, so a Medium map has one of each kind. There are at most 8 sites.
+- **Ruined waystation.** The first regiment within 4 tiles takes the cache: 150 Grub and 40 Marrow. Any regiment counts, a worker too. Once only.
+- **Lost caravan.** A Grubfolk Caravan regiment that never routs, beset by a creep camp of 2 regiments 5 tiles away. Killing the camp's creeps rescues it: 120 Grub to the rescuer, and every hamlet likes them more (ledger deed "Rescued", +15 liking). Robbing it is the order `Command::Rob { site }` (replay tag 69, net tag 67). It needs a standing regiment of yours within 8 tiles of the caravan, and it pays 300 Grub and 60 Marrow. Every hamlet likes you less (deed "Robbed", -20 liking, slow to fade). The caravan leaves 2 minutes after anyone first sees it if nobody rescued or robbed it.
+- **Titan scar.** The first regiment within 4 tiles claims it for its side for the whole match. That side then sees round it (a vision post, radius 20), even after the regiment leaves.
+- **Relic barrow.** A strong creep camp (the lair camp's creeps) stands on it. The prize is always a tier-3 item.
+- **Feedback.** `Event::FirstSight` fires when a player's regiment first comes within the hamlets' meeting distance (MEET_TILES) of a site. The UI shows a green "S" alert and a news line, and the site stays on the ground and the minimap from then on.
 
 ### Real use
 
 - Wandering companies keep to trails at a walk, in column, and step aside for armies on the trail like any friendly-to-all column; a company's camp is not on a trail.
 - A hired company in a player's army moves and fights through the same orders as the player's own regiments, including group orders and brigades ([42](42-armies-that-march.md)).
+- A turned company never changes sides in the middle of a fight. It waits until none of its regiments is fighting.
+- Armies that pass a free company leave it be, unless they attack it.
 - Stress scenario `company-turns`: a low-honour company Serving player 1 is outbid by player 2 in mid-battle and changes sides without leaving a regiment in two armies.
+- Stress scenario `frontier`: each site kind on a grown Medium map, and two General computer players who find sites and take a cache or scar.
 
 ### Computer players
 
-The Envoy scouts frontier slots with its scouts (the Spymaster's oldest-belief rule already sends them), takes caches, rescues caravans if it is friendly with hamlets, buys the hermit's secret when Tremors are on, and hires a company when it is behind and can pay. It never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
+*As built (2026-12-03):* the scouts visit unseen frontier sites once they have seen the enemy starts. The Steward sends one free worker at a time to a seen, untaken waystation or Titan scar within 80 tiles of home, when no enemy army is within 20 tiles of it. The Steward robs a caravan that one of its regiments stands by when most hamlets it has met are Wary of it or worse (or it has met none). Otherwise its army clears the caravan's creeps like any camp, which rescues it.
+
+*As built (companies, stage 3b):* the Steward hires the nearest free company within 150 tiles of home that isn't wary of it and has no enemy army by it, when its army is behind an enemy's, when it is still short of an army after 5 minutes, or with 900 Grub banked, and no company serves it; it saves for the hire before its army trains. It sends one worker at a time to hire it, and meanwhile the Envoy hires no hamlet mercenaries. It saves for each upkeep 20 seconds before it falls due and, if still short as it falls due, dismisses the company rather than let it go unpaid, and it outbids an enemy's company that its regiments stand by when it can pay the offer.
+
+The Pilgrim, not the Envoy, buys the hermit's secret when Tremors are on (stage 4). The Envoy never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
 
 ## Stage 4 · Titan Events and Shrines (sim PR 4)
+
+*As built (2026-12-03, sim PR 4):* Titan Events, Shrines, Gut Fog and the hermit's hollow are in the simulation. The lobby's Titan Events switch is on by default, and off means no Tremor, Bloodseep, Marrow Bloom, Heartbeat or hermit. Where it differs from the plan below:
+
+- **Tremors** open the Bloodseep sites in Tremor order: the site furthest, on average, from every start first, ties drawn from the match seed, at most 8 sites. The ground is cleared by walking idle regiments off the site 5 s before it opens (within 3 tiles; regiments fighting, routing or working are left alone). Sites are unbuildable all match.
+- **Times** are scaled by the tempo's build percent. Swift gives 9:00, 18:00 and 27:00 for the Tremors, Epic 14:24, 28:48 and 43:12. The Marrow Bloom starts at minute 15 (scaled) and then comes every 4 to 7 minutes (drawn). The Heartbeat comes every 10 minutes (scaled) and lasts 30 s, healing creeps as well as regiments.
+- **Gut Fog** is Off (default), Light (2 banks) or Heavy (4 banks), each bank reaching 16 tiles from its middle. Banks start on low ground and drift to another point every 180 to 300 s (drawn) at half a tile a second. Sight into, out of or within a bank is half as far, and only where fog of war or cover is on. Fog never changes movement. There are no detector units yet.
+- **Heavy fog and the Marshal:** in heavy Gut Fog, with fog of war on, the Marshal doesn't start an attack on a target inside a bank unless its personality's ambush liking is 50 or more of 100, the attack is a timing push, or its army is at its fullest. The rest wait for the bank to drift off.
+- **Shrines** are taken by standing regiments within 5 tiles in 20 s. Any regiment counts, workers too, so one regiment is as good as ten. A hostile regiment within 5 tiles contests the taking, which stands still. A held Shrine is seen round for 24 tiles, as from a watch post. Its holder's regiments within 12 tiles regain morale 15 a second faster, and it pays Clans Honor as an Ancestor Shrine does.
+- **The hermit's hollow** is a frontier site, drawn among the kinds only with Titan Events on. A standing regiment within 4 tiles of it, while a Tremor is still to come, pays 50 Grub (if the player has it) and learns where that Tremor opens. The site shows 60 s before that Tremor's beacon, once per Tremor per player.
 
 ### Titan Events ([04](04-economy.md#titan-events-the-living-world))
 
@@ -162,18 +213,20 @@ The Envoy scouts frontier slots with its scouts (the Spymaster's oldest-belief r
 
 ### Neutral Shrines
 
-- A map's Shrines ("The standing stones" on grown maps; the Hollow Lung's rim) are captured by standing regiments within 5 tiles of one with no enemy within 5 tiles, for 20 seconds. A captured Shrine gives sight of 24 tiles round it and a small aura (regiments of its holder within 12 tiles regain morale faster), and pays the Clans Honor as an Ancestor Shrine does.
-- Shrines can be retaken the same way.
+- A map's Shrines ("The standing stones" on grown maps; the Hollow Lung's rim) are captured by standing regiments within 5 tiles of one for 20 seconds. A hostile regiment within 5 tiles contests the taking, which stands still. A captured Shrine's holder sees 24 tiles round it as from a watch post, its regiments within 12 tiles regain morale 15 a second faster, and it pays the Clans Honor as an Ancestor Shrine does.
+- Shrines can be retaken the same way, from the holder.
 
 ### Real use
 
-- **A Bloodseep opening under an army:** the seep's footprint is pushed clear before it opens (regiments standing on it step aside, as for a new building), and workers can gather from it at once. Stress scenario `tremor`: two armies converge on a Bloodseep; checks the push-off and that both sides' workers can reach it.
-- **Fog in battle:** Gut Fog only changes sight, never movement; ambush rules read the shrunken sight, so fog makes the lowland ambushes of [20](20-ambushes.md) stronger, which is the point.
+- **A Bloodseep opening under an army:** idle regiments within 3 tiles of the site are walked just off it 5 s before it opens (regiments fighting, routing or working are left alone), and workers can gather from it at once. Stress scenario `titan` (a grown Medium map at Swift tempo): a Shrine is taken, held against a rival and retaken; the hermit is paid; the first Tremor's beacon shows a minute before it and an idle regiment on the site steps off; heavy Gut Fog's 4 banks drift; Titan Events off gives none of it; then two General computer players play 13 minutes, taking Shrines, buying the hermit's word and gathering from the open Bloodseep.
+- **Fog in battle:** Gut Fog only changes sight, and only where fog of war or cover is on; it never changes movement; ambush rules read the shrunken sight, so fog makes the lowland ambushes of [20](20-ambushes.md) stronger, which is the point.
 - **Shrine capture by a big army:** capture counts regiments, not soldiers, so a single regiment is as good as ten, and a contested Shrine doesn't flip.
 
 ### Computer players
 
-The Marshal treats a Tremor beacon as an objective worth contesting when its army is near even; the Steward sends workers to a held Bloodseep. Veteran and up capture Shrines on their side of the map and retake lost ones. Armies avoid fighting in heavy fog without detectors, or seek it as an ambusher by personality.
+*As built (2026-12-03, sim PR 4):* the Marshal takes a Tremor beacon, or the site a hermit told it of, as an objective: it goes to hold the Bloodseep once its army is gathered and ready (or strong enough), and an army already attacking turns to it when the Bloodseep is nearer than its target. The Steward expands at once to an open Bloodseep with Grub left, with no hall of its own by it and no enemy within 20 tiles, and weighs a Bloodseep as five seeps for expansion sites. The Pilgrim (Veteran and up) lends one waiting regiment to take the nearest unheld or rival-held Shrine within 90 tiles of the rally point, when no rival is seen within 20 tiles of it, retakes Shrines it loses, and buys the hermit's word when it can pay. In heavy Gut Fog the Marshal waits as described above. There are no detector units yet.
+
+The plan's other fog idea, that a mind seeks fog out as an ambusher, is only part-built: the ambush liking above lets a personality attack into a bank, and nothing else about fog is done yet.
 
 ## Stage 5 · After the battle (no sim change)
 

@@ -62,6 +62,9 @@ const GROUP: u32 = u32::MAX - 9;
 struct Place {
     at: Vec2,
     start: bool,
+    /// A frontier site's number (see `gc_sim::sites`): looked at once, when
+    /// the starts have been.
+    site: Option<usize>,
     /// The tick any of its regiments last had it in sight, if ever.
     seen: Option<u32>,
     /// Left alone until this tick (enemies were near the way there).
@@ -338,6 +341,11 @@ impl Scout {
                 }
             }
             p.own = friendly.iter().any(|f| f.distance(p.at) <= NEAR_OWN);
+            // A site its side has found (the world says so) is looked at.
+            let found = |k: usize| (s.world.sites().get(k)).is_some_and(|v| v.seen_by(s.party));
+            if p.site.is_some_and(found) {
+                p.seen.get_or_insert(s.now);
+            }
             if ours.iter().any(|o| o.distance(p.at) <= LOOKED) {
                 p.seen = Some(s.now);
             }
@@ -394,8 +402,9 @@ impl Scout {
     }
 
     /// The next place to go to from `from`: every start an enemy might hold
-    /// first, nearest first; then, for a level that scouts all game, the
-    /// place it knows least about.
+    /// first, nearest first; then every frontier site it hasn't found,
+    /// nearest first; then, for a level that scouts all game, the place it
+    /// knows least about.
     fn next(&self, s: &Sense, from: Vec2) -> Option<usize> {
         let free = |p: &Place| !p.own && s.now >= p.avoid_until;
         let unseen_start = |p: &Place| p.start && p.seen.is_none();
@@ -406,8 +415,18 @@ impl Scout {
             .filter(|(_, p)| free(p) && unseen_start(p))
             .min_by(|a, b| a.1.at.distance(from).total_cmp(&b.1.at.distance(from)))
             .map(|(i, _)| i);
-        if nearest.is_some() || self.level != Scouting::Always {
+        if nearest.is_some() {
             return nearest;
+        }
+        // Then the frontier sites nobody of its own has found, nearest
+        // first (any level: what they hold pays for the walk).
+        let unseen_site = |p: &Place| p.site.is_some() && p.seen.is_none();
+        let site = (self.places.iter().enumerate())
+            .filter(|(_, p)| free(p) && unseen_site(p))
+            .min_by(|a, b| a.1.at.distance(from).total_cmp(&b.1.at.distance(from)))
+            .map(|(i, _)| i);
+        if site.is_some() || self.level != Scouting::Always {
+            return site;
         }
         let ticks = TICKS_PER_SECOND as f32;
         let pace = self
@@ -447,7 +466,11 @@ impl Scout {
                     Leg::Returning { .. } => format!("coming home, {tally}"),
                     Leg::Travelling { target, .. } => {
                         let p = &self.places[target];
-                        let what = if p.start { "start" } else { "seeps" };
+                        let what = match (p.start, p.site) {
+                            (true, _) => "start",
+                            (false, Some(_)) => "frontier site",
+                            (false, None) => "seeps",
+                        };
                         match self.home.map(|h| compass(h, p.at)) {
                             Some(Some(dir)) => {
                                 format!("looking at the {what} in the {dir}, {tally}")
@@ -480,6 +503,7 @@ fn places(s: &Sense) -> Vec<Place> {
     let place = |at: Vec2, start: bool| Place {
         at,
         start,
+        site: None,
         seen: None,
         avoid_until: 0,
         own: false,
@@ -495,6 +519,12 @@ fn places(s: &Sense) -> Vec<Place> {
         if s.kit.starts.iter().all(|st| st.distance(c) > START_SEEPS) {
             out.push(place(c, false));
         }
+    }
+    for (k, site) in s.world.sites().iter().enumerate() {
+        out.push(Place {
+            site: Some(k),
+            ..place(v2(site.setup.at), false)
+        });
     }
     out
 }

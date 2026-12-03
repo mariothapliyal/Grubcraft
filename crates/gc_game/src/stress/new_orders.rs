@@ -27,8 +27,9 @@ pub(super) const SCENARIO: Scenario = Scenario {
     about: "column through a Gate, skirmishers, a run, a held line, a wedge charge and Generals giving them all",
     // Room for all three Conquest matches (below): with the AI's curved
     // works (2026-11-28) the first two gave no wedge, and the three took
-    // 15.4 s.
-    budget_ms: 24_000,
+    // 15.4 s; with Shrines and the Pilgrim (docs/47, stage 4) the wedge came
+    // only in the third, and the three took 26.8 s.
+    budget_ms: 40_000,
     run,
 };
 

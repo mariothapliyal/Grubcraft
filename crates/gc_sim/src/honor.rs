@@ -6,8 +6,9 @@
 //!   it earns them [`ROUT_HONOR`], or [`OUTNUMBERED_HONOR`] if their
 //!   regiments in that fight had fewer soldiers than it.
 //! - One of their own regiments routing costs them [`FLED_HONOR`].
-//! - Each of their finished buildings that earns Honor (a Shrine) earns a
-//!   point every [`SHRINE_TICKS`].
+//! - Each of their finished buildings that earns Honor (a Shrine), and
+//!   each neutral Shrine they hold (see [`crate::shrines`]), earns a point
+//!   every [`SHRINE_TICKS`].
 //!
 //! Every player's Honor and Shrine clock are in the state hash.
 
@@ -64,6 +65,7 @@ impl Honor {
         &mut self,
         meters: &[Meter; MAX_PARTIES],
         structures: &Structures,
+        shrines: [u32; MAX_PARTIES],
         regs: &Regiments,
         tick: u32,
     ) {
@@ -79,7 +81,8 @@ impl Honor {
         }
         if tick.is_multiple_of(TICKS_PER_SECOND) {
             for p in (0..MAX_PARTIES as PlayerId).filter(|&p| honored(p)) {
-                let shrines = structures.finished_with(p, HONOR).count() as u32;
+                let shrines =
+                    structures.finished_with(p, HONOR).count() as u32 + shrines[usize::from(p)];
                 let clock = &mut self.clock[usize::from(p)];
                 *clock += shrines * TICKS_PER_SECOND;
                 let earned = *clock / SHRINE_TICKS;

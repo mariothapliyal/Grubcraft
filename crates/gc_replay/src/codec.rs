@@ -762,6 +762,43 @@ impl Writer {
                 self.u8(hamlet);
                 self.u8(lots);
             }
+            // Format 66.
+            Command::Hire { hamlet, kind } => {
+                self.u8(65);
+                self.u8(hamlet);
+                self.u8(kind);
+            }
+            Command::Dismiss { regiment } => {
+                self.u8(66);
+                self.handle(regiment);
+            }
+            Command::Rumour { hamlet, at } => {
+                self.u8(67);
+                self.u8(hamlet);
+                self.vec(at);
+            }
+            Command::BuyItem { hero, hamlet, slot } => {
+                self.u8(68);
+                self.handle(hero);
+                self.u8(hamlet);
+                self.u8(slot);
+            }
+            Command::Rob { site } => {
+                self.u8(69);
+                self.u8(site);
+            }
+            Command::HireCompany { company } => {
+                self.u8(70);
+                self.u8(company);
+            }
+            Command::DismissCompany { company } => {
+                self.u8(71);
+                self.u8(company);
+            }
+            Command::Outbid { company } => {
+                self.u8(72);
+                self.u8(company);
+            }
             Command::UsePower { power, target } => {
                 self.u8(22);
                 self.u8(power);
@@ -1443,6 +1480,32 @@ impl<'a> Reader<'a> {
                 hamlet: self.u8()?,
                 lots: self.u8()?,
             },
+            65 => Command::Hire {
+                hamlet: self.u8()?,
+                kind: self.u8()?,
+            },
+            66 => Command::Dismiss {
+                regiment: self.handle()?,
+            },
+            67 => Command::Rumour {
+                hamlet: self.u8()?,
+                at: self.vec()?,
+            },
+            68 => Command::BuyItem {
+                hero: self.handle()?,
+                hamlet: self.u8()?,
+                slot: self.u8()?,
+            },
+            69 => Command::Rob { site: self.u8()? },
+            70 => Command::HireCompany {
+                company: self.u8()?,
+            },
+            71 => Command::DismissCompany {
+                company: self.u8()?,
+            },
+            72 => Command::Outbid {
+                company: self.u8()?,
+            },
             22 => Command::UsePower {
                 power: self.u8()?,
                 target: match self.u8()? {
@@ -1627,6 +1690,21 @@ mod tests {
                 hamlet: 15,
                 lots: 4,
             },
+            Command::Hire { hamlet: 2, kind: 3 },
+            Command::Dismiss { regiment: h },
+            Command::Rumour {
+                hamlet: 7,
+                at: FxVec2::from_ints(-40, 300),
+            },
+            Command::BuyItem {
+                hero: h,
+                hamlet: 1,
+                slot: 3,
+            },
+            Command::Rob { site: 2 },
+            Command::HireCompany { company: 0 },
+            Command::DismissCompany { company: 1 },
+            Command::Outbid { company: 2 },
             Command::SpawnStructure {
                 building: 3,
                 tile: (-2, 140),

@@ -407,7 +407,12 @@ impl Conquest {
 
 /// Which way a regiment of `player`'s put down at `at` faces: towards the
 /// nearest enemy regiment, or north with none.
-fn facing_foe(regs: &Regiments, stances: &Stances, player: PlayerId, at: FxVec2) -> Angle {
+pub(crate) fn facing_foe(
+    regs: &Regiments,
+    stances: &Stances,
+    player: PlayerId,
+    at: FxVec2,
+) -> Angle {
     let foe = (0..regs.alive.len())
         .filter(|&r| regs.alive[r] && regs.fights_party(stances, player, r))
         .min_by_key(|&r| ((regs.position[r] - at).length_sq_raw(), r));

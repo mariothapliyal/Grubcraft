@@ -209,6 +209,21 @@ pub struct ConquestSetup<'a> {
     /// `posts` (hamlet `k` trades at post `k`): only in a match with room
     /// for the world's own parties.
     pub hamlets: &'a [crate::hamlets::HamletSetup],
+    /// The unit each kind of mercenary is (see [`crate::hamlets::Hire`]),
+    /// if the match has it.
+    pub hires: [Option<crate::UnitId>; crate::hamlets::HIRE_KINDS],
+    /// The frontier sites, what the match seed put in the map's slots (see
+    /// [`crate::sites`]).
+    pub sites: &'a [crate::sites::SiteSetup],
+    /// The mercenary companies (see [`crate::companies`]): only in a match
+    /// with room for the world's own parties.
+    pub companies: &'a [crate::companies::CompanySetup],
+    /// The Titan Events (see [`crate::titan`]), if the match has them.
+    pub titan: Option<crate::titan::TitanSetup<'a>>,
+    /// The map's neutral Shrines (see [`crate::shrines`]).
+    pub shrines: &'a [FxVec2],
+    /// The Gut Fog (see [`crate::gut_fog`]).
+    pub gut_fog: crate::gut_fog::GutFogSetup<'a>,
 }
 
 impl ConquestSetup<'_> {
@@ -235,6 +250,15 @@ impl Default for ConquestSetup<'_> {
             meters: [Meter::NotBuilt; MAX_PARTIES],
             camps: &[],
             hamlets: &[],
+            hires: [None; crate::hamlets::HIRE_KINDS],
+            sites: &[],
+            companies: &[],
+            titan: None,
+            shrines: &[],
+            gut_fog: crate::gut_fog::GutFogSetup {
+                level: crate::gut_fog::GutFogLevel::Off,
+                low: &[],
+            },
         }
     }
 }

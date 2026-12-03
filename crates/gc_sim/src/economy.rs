@@ -266,11 +266,20 @@ pub struct Economy {
     /// [`MAX_PILES`] after them are the slots Grub piles take (one holds a
     /// pile while its `node_full` is above 0).
     real: usize,
+    /// The real nodes from this one on are the Bloodseeps (see
+    /// [`crate::titan`]), gathered at [`crate::titan::BLOODSEEP_PERCENT`].
+    seeps_from: usize,
+    /// The Bloodseeps still sealed, a bit each from `seeps_from`.
+    sealed: u16,
     /// The map's neutral trade posts, in tiles.
     posts: Vec<FxVec2>,
     /// The posts closed to trade (a sacked hamlet, see
     /// [`crate::hamlets`]), as a bitmask by index.
     closed: u32,
+    /// The supply each player's mercenaries take (their units have no
+    /// roster entry; see [`crate::hamlets`]), as the hamlets last worked
+    /// it out.
+    hired: [u32; MAX_PARTIES],
     node_resource: Vec<Resource>,
     node_at: Vec<FxVec2>,
     node_left: Vec<u32>,
@@ -331,14 +340,22 @@ pub struct Economy {
 impl Economy {
     pub(crate) fn new(setup: &ConquestSetup, regiments: usize) -> Economy {
         let n = regiments;
-        let real = setup.nodes.len();
-        // Every node's entry, then the pile slots' (empty, in Grub).
+        // The map's nodes, then the Bloodseeps (sealed till their Tremor,
+        // see `titan`), then the pile slots (empty, in Grub).
+        let seeps = setup.titan.map_or(&[][..], |t| t.bloodseeps);
+        let seeps = &seeps[..seeps.len().min(crate::titan::MAX_BLOODSEEPS)];
+        let bloodseep = |&at: &FxVec2| NodeSetup {
+            resource: Resource::Grub,
+            at,
+            amount: crate::titan::BLOODSEEP_GRUB,
+        };
+        let all: Vec<NodeSetup> = (setup.nodes.iter().copied())
+            .chain(seeps.iter().map(bloodseep))
+            .collect();
+        let real = all.len();
         let slots = real + MAX_PILES;
         let nodes = |f: fn(&NodeSetup) -> u32| {
-            setup
-                .nodes
-                .iter()
-                .map(f)
+            (all.iter().map(f))
                 .chain(core::iter::repeat_n(0, MAX_PILES))
                 .collect::<Vec<u32>>()
         };
@@ -346,12 +363,15 @@ impl Economy {
             gather_percent: setup.gather_percent.clamp(10, 1000),
             season_percent: 100,
             real,
+            seeps_from: setup.nodes.len(),
+            sealed: (1u16 << seeps.len()) - 1,
             posts: setup.posts.to_vec(),
             closed: 0,
-            node_resource: (setup.nodes.iter().map(|n| n.resource))
+            hired: [0; MAX_PARTIES],
+            node_resource: (all.iter().map(|n| n.resource))
                 .chain(core::iter::repeat_n(Resource::Grub, MAX_PILES))
                 .collect(),
-            node_at: (setup.nodes.iter().map(|n| n.at))
+            node_at: (all.iter().map(|n| n.at))
                 .chain(core::iter::repeat_n(FxVec2::ZERO, MAX_PILES))
                 .collect(),
             node_left: nodes(|n| n.amount),
@@ -397,7 +417,7 @@ impl Economy {
         units: &[ConquestUnit],
         regs: &Regiments,
     ) -> [u32; MAX_PARTIES] {
-        let mut used = [0; MAX_PARTIES];
+        let mut used = self.hired;
         for r in 0..regs.alive.len() {
             if regs.alive[r]
                 && let Some(u) = used.get_mut(usize::from(regs.owner[r]))
@@ -414,6 +434,16 @@ impl Economy {
             }
         }
         used
+    }
+
+    /// The supply player `p`'s mercenaries take.
+    pub fn hired(&self, p: PlayerId) -> u32 {
+        self.hired.get(usize::from(p)).copied().unwrap_or(0)
+    }
+
+    /// The supply each player's mercenaries take now.
+    pub(crate) fn set_hired(&mut self, hired: [u32; MAX_PARTIES]) {
+        self.hired = hired;
     }
 
     /// Whether `p` has `grub` and `marrow` in store.
@@ -473,9 +503,58 @@ impl Economy {
         &self.node_at[..self.real]
     }
 
-    /// Whether node `n` is the map's or a pile that still holds Grub.
+    /// Whether node `n` is the map's (not a sealed Bloodseep) or a pile
+    /// that still holds Grub.
     fn is_live(&self, n: usize) -> bool {
-        n < self.real || self.node_full.get(n).is_some_and(|&full| full > 0)
+        if n < self.real {
+            return !self.is_sealed(n);
+        }
+        self.node_full.get(n).is_some_and(|&full| full > 0)
+    }
+
+    /// Whether node `n` is a Bloodseep not yet opened.
+    fn is_sealed(&self, n: usize) -> bool {
+        self.seep_bit(n).is_some_and(|k| self.sealed >> k & 1 == 1)
+    }
+
+    /// Bloodseep node `n`'s bit in `sealed`, if it is one.
+    fn seep_bit(&self, n: usize) -> Option<usize> {
+        (n.checked_sub(self.seeps_from)).filter(|&k| k < crate::titan::MAX_BLOODSEEPS)
+    }
+
+    /// Node `n`'s gathering rate, percent: a Bloodseep's is higher.
+    pub(crate) fn rate_percent(&self, n: usize) -> u32 {
+        if (self.seeps_from..self.real).contains(&n) {
+            crate::titan::BLOODSEEP_PERCENT
+        } else {
+            100
+        }
+    }
+
+    /// Bloodseep node `n` opens: it can be gathered and tuned.
+    pub(crate) fn unseal(&mut self, n: usize) {
+        if let Some(k) = self.seep_bit(n) {
+            self.sealed &= !(1 << k);
+            self.power_seen = None;
+        }
+    }
+
+    /// Whether the map's node `n` holds less than it did at first.
+    pub(crate) fn below_full(&self, n: usize) -> bool {
+        n < self.real && self.node_left[n] < self.node_full[n]
+    }
+
+    /// Node `n` loses `amount` (as if gathered).
+    #[cfg(test)]
+    pub(crate) fn drain(&mut self, n: usize, amount: u32) {
+        self.node_left[n] = self.node_left[n].saturating_sub(amount);
+    }
+
+    /// The map's node `n` fills again (a Marrow Bloom); where it is.
+    pub(crate) fn refill(&mut self, n: usize) -> FxVec2 {
+        self.node_left[n] = self.node_full[n];
+        self.power_seen = None;
+        self.node_at[n]
     }
 
     /// Whether node `n` is a Grub pile.
@@ -573,7 +652,9 @@ impl Economy {
         if self.step[r] == Step::Filling {
             let n = usize::from(self.node[r]);
             if self.is_live(n) {
-                self.node_left[n] += u32::from(self.taking[r]);
+                // Never past full: a Bloom may have refilled it meanwhile.
+                let left = self.node_left[n] + u32::from(self.taking[r]);
+                self.node_left[n] = left.min(self.node_full[n]);
             }
             self.taking[r] = 0;
             self.step[r] = Step::ToNode;
@@ -761,6 +842,7 @@ impl Economy {
         let left = self.node_left[n];
         self.taking[r] = kind.load().min(left) as u8;
         self.node_left[n] = left - u32::from(self.taking[r]);
+        let quick = quick * self.rate_percent(n) / 100;
         let mut ticks = self.in_season(kind, kind.fill_ticks()) * 100 / quick.max(1);
         if left == 0 {
             ticks = ticks * 100 / DREGS_PERCENT;
@@ -901,6 +983,7 @@ impl Economy {
                 &self.node_resource[..real],
                 &self.node_at[..real],
                 |n| left[n] == 0,
+                |n| self.is_sealed(n),
                 &mut scratch,
             );
             for (n, &tuner) in scratch.of.iter().enumerate() {
@@ -979,6 +1062,7 @@ impl Economy {
             ticks = ticks * 100 / DREGS_PERCENT;
         }
         ticks = ticks * 100 / (100 + u32::from(self.node_harmony[n]));
+        ticks = ticks * 100 / self.rate_percent(n);
         self.tempo(ticks)
     }
 
@@ -1073,6 +1157,10 @@ impl Economy {
     pub(crate) fn hash_into(&self, regs: &Regiments, h: &mut StateHasher) {
         h.u32(self.gather_percent);
         h.u32(self.real as u32);
+        if self.seeps_from < self.real {
+            h.u32(self.seeps_from as u32);
+            h.u16(self.sealed);
+        }
         for i in 0..self.node_at.len() {
             // A free pile slot holds nothing to tell apart but how many
             // piles it has held: a worker about the last one reads it (see
@@ -1104,6 +1192,9 @@ impl Economy {
             h.i32(at.y.raw());
         }
         h.u32(self.closed);
+        for v in self.hired {
+            h.u32(v);
+        }
         for p in 0..MAX_PARTIES {
             h.u32(self.grub[p]);
             h.u32(self.marrow[p]);

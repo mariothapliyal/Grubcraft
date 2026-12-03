@@ -34,6 +34,10 @@ pub enum AlertKind {
     Ping,
     /// A creep camp was cleared here.
     Camp,
+    /// A frontier site was found here.
+    Site,
+    /// A Titan Event is coming or happened here (a Tremor's beacon).
+    Titan,
 }
 
 impl AlertKind {
@@ -44,6 +48,8 @@ impl AlertKind {
             AlertKind::Rout => "R",
             AlertKind::Ping => "P",
             AlertKind::Camp => "C",
+            AlertKind::Site => "S",
+            AlertKind::Titan => "T",
         }
     }
 
@@ -54,6 +60,8 @@ impl AlertKind {
             AlertKind::Rout => ROUT,
             AlertKind::Ping => theme::WOAD,
             AlertKind::Camp => theme::WELD,
+            AlertKind::Site => theme::WODE,
+            AlertKind::Titan => theme::MADDER,
         }
     }
 }

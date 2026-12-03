@@ -172,7 +172,7 @@ What a regiment is doing, and why it is shaken, shows in four places (`gc_ui::or
 
 - Main menu: **Play** (Host / Join), **Learn** (tutorial, primers, sandbox), **Replays**, **Unit viewer**, **Settings**, **Quit**.
 - **Host:** choose mode and map, then you're in the lobby. Friends on the same network see the lobby in their Join list automatically; others join by IP or join code.
-- **Lobby:** player rows (name, faction, colour, team, ready). Host sets map, mode, Tempo, what happens when a player drops (Wait or Play on), victory conditions. A version check shows clearly if someone's build doesn't match ("Alex is on 0.4.1, host is on 0.4.2").
+- **Lobby:** player rows (name, faction, colour, team, ready). Host sets map, mode, Tempo, what happens when a player drops (Wait or Play on), victory conditions, Titan Events and Gut Fog. A version check shows clearly if someone's build doesn't match ("Alex is on 0.4.1, host is on 0.4.2").
 - From double-clicking the app to being in a friend's lobby should take **under 15 seconds**.
 
 **Built so far (Learn and Rejoin):** the main menu has a **Learn** button (2026-11-28, see [Onboarding](#onboarding)), next to **Guide**. On Play, **Join** has a **Rejoin** button beside it (2026-11-22, #420). It goes straight back to the last game you joined, by its address or code, and never keeps the password.
@@ -242,12 +242,38 @@ Built with the match kit (`gc_ui::match_kit`, `gc_game/src/match_kit.rs`). Chat,
 Dealing with hamlets uses one small panel, never a pop-up that pauses the game. Mercenary companies and, later, other peoples will use it too. *As built (stage 2a):*
 
 - **The panel** opens beside the command card when you select a hamlet's hall or garrison, or click its green (within 6 tiles of its middle). It shows the hamlet's name and kind (Village, Town or Bazaar), its **stance** to you, **liking** and **trust** as bars, the top reasons from the ledger ("You traded with us", "You burned us") and the price of a Marrow in Grub.
-- **Four actions** on the Q, W, E and R keys: **Buy Marrow** and **Sell Marrow** (one lot of 100 Grub each), and **Gift 100** and **Gift 500** Grub. Trading needs a worker or caravan within 8 tiles of the hamlet. Hiring and Rumours come in stage 2b.
+- **Four actions** on the Q, W, E and R keys: **Buy Marrow** and **Sell Marrow** (one lot of 100 Grub each), and **Gift 100** and **Gift 500** Grub. Trading needs a worker or caravan within 8 tiles of the hamlet. Hiring, Rumours and items come in stage 2b, below.
 - **Every action shows its answer first**: "Buy: 100 Grub for 25 Marrow", or the reason it would fail ("They will not deal with you", "Enemy troops hold their green", "You have not met them yet"). The answer comes from the simulation's own checks, so it is a rule you can read, not a dice roll. See [18 · AI](18-ai.md#deals-and-contracts).
 - **Right-click** on the garrison of a hamlet that is not Hostile to you only moves your troops there. It never attacks.
 - **Attacking** a garrison that is not Hostile to you needs an explicit Attack order, clicked twice. The first click shows the warning "Attacking makes this hamlet Hostile and every other hamlet Wary. Attack again to confirm." The second click, within 3 seconds, gives the order.
 
 **Hamlet marks on the minimap** are coloured by stance: grey until you have met the hamlet, green when Friendly, amber when Neutral, orange when Wary, red when Hostile, and a dark brown once it is burnt.
+
+*As built (stage 2b, 2026-12-03):* what a hamlet sells besides Marrow sits below the four actions. Each button shows its answer first, as the others do.
+
+- **Hire**, on A, S, D and F: one button for each mercenary the hamlet offers, in the order Militia, Slingers, Reeve and Tamers. A button shows the cost now (the fee and the first minute), then the upkeep a minute, and how many the pool has left, for example "77 Grub now (the fee and the first minute), then 22 Grub a minute. 2 left to hire". A Village offers Militia; a Town adds Slingers and the Reeve; the Bazaar adds Tamers.
+- **Rumour**, on Z: the button shows the price (60 Grub) or the wait. Clicking it arms the ground, and the next click there buys the rumour if that point is within 64 tiles of the hamlet (anywhere, from the Bazaar). Esc or a right-click cancels.
+- **Items**, on X, C and V: the first three of a shop's items have a button, so the Bazaar's fourth has none. A hero with a free slot within 8 tiles buys the item.
+- **A mercenary's card** shows its upkeep and, once a payment is overdue, "Unpaid: leaves within a minute". Its Dismiss button sends away the selected mercenaries that are out of a fight; in a fight it is refused.
+- **News** says when you hire ("Hired Militia at Millbrook"), when upkeep goes unpaid ("Cannot pay Militia's upkeep: it leaves in a minute unless paid") and when a mercenary leaves your service ("Militia has left your service").
+- A hamlet that is Wary of you sells none of this, and its buttons say so.
+
+## Frontier sites (M4)
+
+*As built (stage 3, first half, 2026-12-03):* a site is hidden until one of your regiments comes near it, and [47](47-the-reach-lives.md#frontier-sites-and-first-contact-campaign-c-0) has the rules.
+
+- **First sight** of a site raises a green **S** on the edge alert and a news line. After that the site shows as a ground mark and a minimap dot. Its tooltip gives the site's name; a lost caravan's says how long it has left ("leaves in N s").
+- **Rob:** click the lost caravan (its own block, or the ground by it with nothing of yours there). A **Rob** button appears on the first grid slot (Q), showing "300G 60M". It is greyed, with the reason, when the order is refused.
+- **News** says when a cache is taken, a scar is claimed, a caravan is rescued or robbed, and when a caravan is gone.
+- **Titan marks** (built 2026-12-03, with Titan Events on): a Tremor's beacon is an amber pillar on the map, with an edge alert "T" and the news "The ground shakes: a Bloodseep opens here in a minute". A Shrine is a post and ring in its holder's colour, grey when unheld, with an inner ring that fills in the taker's colour. The hermit's hollow is marked violet, with the tooltip "Stand a regiment by it and pay 50 Grub to learn where the next Tremor opens, a minute before its beacon".
+
+## Mercenary companies (M4)
+
+*As built (stage 3b):* click one of a company's regiments to open its card.
+
+- **The card** shows the company's kind, its captain and roster, its price (the fee and the first minute, then the upkeep a minute), its honour in words (Fickle, Steady or Honourable) and its contract state.
+- **Hire, Outbid and Dismiss** are chips on the card. Each shows its answer first, as the other buttons do. A refusal gives its reason, for example "They trust their employer too well to be bought" (Loyal) or "They are not free to take your coin" (Taken).
+- **News** says when you hire a company, when its upkeep goes unpaid, when it leaves your service and when it turns.
 
 ## Guide
 

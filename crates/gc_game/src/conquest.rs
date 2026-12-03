@@ -15,13 +15,16 @@ use gc_replay::ConquestRecord;
 use gc_sim::Growth::{Thicket, Woods};
 use gc_sim::clearing::{ClearStyle, clear_ticks};
 use gc_sim::economy::{SEEP_GRUB, VEIN_MARROW};
+use gc_sim::gut_fog::GutFogLevel;
 use gc_sim::structures::Breaker;
 use gc_sim::{
     Command, ConquestSetup, ConquestUnit, MAX_PARTIES, Meter, NodeSetup, PlayerCommand, PlayerId,
     Resource, UnitId, Victories, World,
 };
 use gc_ui::Settings;
-use gc_ui::lobby::{COLORS, GameMode, LobbySettings, MatchStart, Slot, SlotKind, Tempo, Victory};
+use gc_ui::lobby::{
+    COLORS, FogSetting, GameMode, LobbySettings, MatchStart, Slot, SlotKind, Tempo, Victory,
+};
 use glam::Vec2;
 
 use crate::buildings::{self, Table};
@@ -327,7 +330,9 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
 /// What a Conquest world is made with beyond its battle setup, made alike
 /// on every machine from the lobby's settings, the map and the baked data:
 /// the world takes its [`ConquestRecord::setup`], and the recording keeps
-/// it. `factions` are the players', in player order.
+/// it. `factions` are the players', in player order. The tests' (the
+/// game passes the lobby's living-land settings to [`plan_with`]).
+#[cfg(test)]
 pub fn plan(
     table: &Table,
     data: &GameData,
@@ -335,6 +340,73 @@ pub fn plan(
     factions: &[Faction],
     tempo: Tempo,
     victories: Victories,
+    seed: u64,
+) -> ConquestRecord {
+    plan_with(
+        table,
+        data,
+        map,
+        factions,
+        tempo,
+        victories,
+        seed,
+        LandOptions::default(),
+    )
+}
+
+/// The lobby's settings for the living land (docs/47, stage 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LandOptions {
+    /// The Titan Events happen.
+    pub titan: bool,
+    pub gut_fog: GutFogLevel,
+}
+
+/// None of it (the lobby's defaults are [`LandOptions::of`] its
+/// settings): what scripted tests and old recordings play with.
+impl Default for LandOptions {
+    fn default() -> LandOptions {
+        LandOptions {
+            titan: false,
+            gut_fog: GutFogLevel::Off,
+        }
+    }
+}
+
+#[cfg(test)]
+impl LandOptions {
+    /// Titan Events on, no Gut Fog: the lobby's defaults.
+    pub const TITAN: LandOptions = LandOptions {
+        titan: true,
+        gut_fog: GutFogLevel::Off,
+    };
+}
+
+impl LandOptions {
+    /// The lobby's settings.
+    pub fn of(settings: &LobbySettings) -> LandOptions {
+        LandOptions {
+            titan: settings.titan_events,
+            gut_fog: match settings.gut_fog {
+                FogSetting::Off => GutFogLevel::Off,
+                FogSetting::Light => GutFogLevel::Light,
+                FogSetting::Heavy => GutFogLevel::Heavy,
+            },
+        }
+    }
+}
+
+/// [`plan`] with the lobby's living-land settings `land`.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_with(
+    table: &Table,
+    data: &GameData,
+    map: &Map,
+    factions: &[Faction],
+    tempo: Tempo,
+    victories: Victories,
+    seed: u64,
+    land: LandOptions,
 ) -> ConquestRecord {
     let mut start = [(0, 0); MAX_PARTIES];
     let mut meters = [Meter::NotBuilt; MAX_PARTIES];
@@ -342,6 +414,14 @@ pub fn plan(
         *s = start_stores(f);
         *m = faction_meter(data, f);
     }
+    let mut camps = crate::creeps::camps_of(data, map);
+    let sites = crate::creeps::sites_of(data, map, seed, land.titan, &mut camps);
+    let companies = crate::creeps::companies_of(data, map, seed, &camps);
+    let blooms = if land.titan {
+        crate::titan_plan::blooms_of(map, &camps)
+    } else {
+        Vec::new()
+    };
     ConquestRecord {
         buildings: table.stats.clone(),
         units: units_of(data),
@@ -358,8 +438,25 @@ pub fn plan(
             .map(|o| tile_centre(o.at)),
         powers: data.powers.iter().map(power_of).collect(),
         meters,
-        camps: crate::creeps::camps_of(data, map),
+        camps,
         hamlets: crate::creeps::hamlets_of(data, map),
+        hires: crate::creeps::hires_of(data),
+        sites,
+        companies,
+        titan: land.titan,
+        bloodseeps: if land.titan {
+            crate::titan_plan::bloodseeps_of(map, seed)
+        } else {
+            Vec::new()
+        },
+        blooms,
+        shrines: crate::titan_plan::shrines_of(map),
+        gut_fog: land.gut_fog,
+        low: if land.gut_fog == GutFogLevel::Off {
+            Vec::new()
+        } else {
+            crate::titan_plan::low_ground_of(map, seed)
+        },
     }
 }
 
@@ -907,7 +1004,7 @@ mod tests {
             sky: gc_sim::Sky::STILL,
             generals: true,
         });
-        let plan = plan(&table, &data, map, factions, tempo, victories);
+        let plan = plan(&table, &data, map, factions, tempo, victories, 1);
         assert!(world.conquest(&plan.setup()));
         (world, plan, table)
     }
@@ -1286,7 +1383,7 @@ mod tests {
             let map = make_map(choice, MEDIUM, 3);
             let both = Victories::BOTH;
             let data = data();
-            let plan = plan(&Table::new(&data), &data, &map, &[], Tempo::Epic, both);
+            let plan = plan(&Table::new(&data), &data, &map, &[], Tempo::Epic, both, 1);
             let at = plan.heart.expect("a Heart");
             let middle = map.tiles as i32 / 2;
             assert!((at.x.floor_int() - middle).abs() <= 2, "{at:?}");

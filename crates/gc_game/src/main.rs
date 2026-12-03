@@ -181,6 +181,8 @@ mod clearance;
 mod clearing;
 mod coach;
 mod cocoon;
+#[cfg(test)]
+mod companies_golden;
 mod conquest;
 mod conquest_ai;
 mod conquest_card;
@@ -201,6 +203,8 @@ mod field;
 mod field_balance;
 mod fog;
 mod footprints;
+#[cfg(test)]
+mod frontier_golden;
 mod fx_demo;
 #[cfg(test)]
 mod goldens;
@@ -221,10 +225,12 @@ mod steer_predict;
 #[cfg(test)]
 mod stress;
 mod take_command;
+mod titan_plan;
 #[cfg(test)]
 mod wall_survey;
 // The Guide's data (docs/08-ui-ux.md#guide).
 mod column;
+mod company_ui;
 mod drawn_tool;
 #[cfg(test)]
 mod field_heroes_golden;
@@ -238,6 +244,8 @@ mod hud;
 mod lens;
 mod map_preview;
 mod match_kit;
+#[cfg(test)]
+mod mercenaries_golden;
 mod models;
 mod moves;
 mod online;
@@ -264,8 +272,13 @@ mod scenery;
 mod selection;
 mod showroom;
 mod siege;
+mod site_marks;
+mod site_ui;
 mod sky_news;
 mod sounds;
+#[cfg(test)]
+mod titan_golden;
+mod titan_ui;
 mod viewer;
 mod wall_kit;
 mod wall_lines;
@@ -1359,6 +1372,13 @@ struct Running {
     parley: Option<parley::Parley>,
     /// The parley panel and buttons as last built.
     parley_cache: Option<parley::ParleyCache>,
+    /// The lost caravan whose Rob button is open.
+    rob: Option<site_ui::RobOpen>,
+    /// The mercenary company whose card is open.
+    company: Option<company_ui::CompanyOpen>,
+    /// The names of mercenaries the viewer hired, by regiment, so the news
+    /// can name one after it has left.
+    hired_names: Vec<(RegimentHandle, String)>,
     /// The hamlets as the viewer last saw them (never the live state under
     /// fog).
     hamlet_memory: hamlet_marks::HamletMemory,
@@ -2490,6 +2510,9 @@ impl App {
             attack_warn: None,
             parley: None,
             parley_cache: None,
+            rob: None,
+            company: None,
+            hired_names: Vec::new(),
             hamlet_memory: Default::default(),
             order_marks: Vec::new(),
             sim_clock: Duration::ZERO,
@@ -3504,6 +3527,8 @@ impl Running {
                     self.selected.clear();
                 }
                 self.parley = None;
+                self.rob = None;
+                self.company = None;
                 if let Some(rect) = self.selection_box() {
                     self.regiments_in_box(rect);
                     for i in 0..self.boxed.len() {
@@ -3524,15 +3549,35 @@ impl Running {
                         .then(|| self.building_under_cursor(|o| o == side))
                         .flatten();
                     let reach = if building.is_some() { 1.5 } else { 6.0 };
-                    match self.own_regiment_at_cursor(reach) {
+                    // A click on a lost caravan's own block offers to rob
+                    // it, though the regiment come to rob it stands close.
+                    let caravan = self.caravan_at_cursor();
+                    // A click on a company's block that is not yours opens
+                    // its card.
+                    let company = caravan
+                        .is_none()
+                        .then(|| self.company_at_cursor())
+                        .flatten();
+                    let own = match caravan.or(company) {
+                        Some(_) => None,
+                        None => self.own_regiment_at_cursor(reach),
+                    };
+                    match own {
                         Some(h) => self.selected.toggle(h),
                         None => {
-                            if let Some(b) = building {
+                            if let Some(k) = caravan {
+                                self.open_rob(k);
+                            } else if let Some(k) = company {
+                                self.open_company(k);
+                            } else if let Some(b) = building {
                                 self.selected.select_structure(b);
                             } else if let Some(k) = self.hamlet_under_cursor() {
                                 // Nothing of yours there: the hamlet's
                                 // garrison or green opens its parley panel.
                                 self.open_parley(k);
+                            } else if let Some(k) = self.site_under_cursor() {
+                                // A lost caravan offers to be robbed.
+                                self.open_rob(k);
                             }
                         }
                     }
@@ -3550,7 +3595,7 @@ impl Running {
                 // wall being aimed takes the right button: no road then.
                 let aiming = matches!(
                     self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..))
+                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
                 );
                 self.road_on = self.input.command && !aiming && !self.world.deploying();
             }
@@ -3559,7 +3604,7 @@ impl Running {
                 // nothing; any other armed order it takes the place of.
                 if matches!(
                     self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..))
+                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
                 ) {
                     self.hud.armed = None;
                     self.input.right_down = None;
@@ -5542,6 +5587,7 @@ impl Running {
             self.push_plan_ghosts();
             self.push_clearing_marks();
             self.push_power_aim();
+            self.push_rumour_aim();
             let hm = &self.heightmap;
             self.siege.set_density(self.preset().effects_density());
             // Behind the menu its time stands still, as the particles' do.
@@ -5594,6 +5640,8 @@ impl Running {
         if !viewing {
             self.push_camp_marks();
             self.push_hamlet_marks();
+            self.push_site_marks();
+            self.push_titan_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
@@ -6754,6 +6802,30 @@ impl Running {
                             && (reveal || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)))
                     },
                 );
+                // Gut Fog: a bank is a patch of the same mist, on any ground,
+                // pale and sickly, that follows the bank as it drifts.
+                let banks = self.world.gut_fog().banks();
+                if !banks.is_empty() {
+                    let reach = gc_sim::gut_fog::BANK_TILES as f32;
+                    let in_bank = |p: Vec2| {
+                        (banks.iter())
+                            .any(|b| p.distance_squared(from_fx_vec(b.at)) <= reach * reach)
+                    };
+                    self.effects.mist(
+                        dt.as_secs_f32() * fx_speed,
+                        density,
+                        (banks.len() as f32, titan_ui::FOG_TINT, Vec2::ZERO),
+                        (view_focus, view_distance, Vec2::new(eye.x, eye.z)),
+                        |p| heightmap.surface_at(p.x, p.y),
+                        |p| {
+                            p.cmpge(Vec2::splat(MIST_EDGE)).all()
+                                && p.cmplt(Vec2::splat(side - MIST_EDGE)).all()
+                                && in_bank(p)
+                                && (reveal
+                                    || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)))
+                        },
+                    );
+                }
             }
             for (weather, amount) in [self.atmosphere.leaving(), self.atmosphere.weather()] {
                 self.effects.weather(
@@ -7908,13 +7980,15 @@ impl Running {
         // A lobby Conquest match: what every machine makes its world with,
         // from the lobby's settings and the game data.
         let plan = match &kind {
-            MatchKind::Battle(start) if conquest => Some(conquest::plan(
+            MatchKind::Battle(start) if conquest => Some(conquest::plan_with(
                 &self.buildings,
                 &self.data,
                 &self.heightmap,
                 &conquest::factions(start),
                 start.settings.tempo,
                 conquest::victories(start.settings.victory),
+                self.seed,
+                conquest::LandOptions::of(&start.settings),
             )),
             _ => None,
         };
@@ -7990,6 +8064,9 @@ impl Running {
         self.hamlet_memory.reset();
         self.parley = None;
         self.parley_cache = None;
+        self.rob = None;
+        self.company = None;
+        self.hired_names.clear();
         self.attack_warn = None;
         self.river_watch.reset();
         self.river_picture.reset();
@@ -9242,6 +9319,28 @@ impl Running {
             self.hamlet_news()
         };
         news.extend(hamlet_lines.iter().map(String::as_str));
+        // Frontier sites found, taken, rescued, robbed or left.
+        let site_lines = if old_news {
+            Vec::new()
+        } else {
+            self.site_news()
+        };
+        news.extend(site_lines.iter().map(String::as_str));
+        // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom, the
+        // Heart's beat, Shrines taken or lost.
+        let titan_lines = if old_news {
+            Vec::new()
+        } else {
+            self.titan_news()
+        };
+        news.extend(titan_lines.iter().map(String::as_str));
+        // Mercenary companies hired, unpaid, gone or turned.
+        let company_lines = if old_news {
+            Vec::new()
+        } else {
+            self.company_news()
+        };
+        news.extend(company_lines.iter().map(String::as_str));
         // Said together, so none hides another from the same tick.
         if !news.is_empty() {
             self.say(news.join(". "));
@@ -9302,6 +9401,43 @@ impl Running {
         let mut lines = Vec::new();
         for &e in self.world.events() {
             use gc_sim::events::Event;
+            // The viewer's own mercenaries: hired, unpaid or gone.
+            match e {
+                Event::Hired {
+                    hamlet,
+                    owner,
+                    regiment,
+                    kind,
+                } if owner == side => {
+                    let k = usize::from(hamlet);
+                    if let Some(view) = self.world.hamlets().nth(k) {
+                        let name = hamlet_marks::hamlet_name(k, view.kind);
+                        lines.push(hamlet_marks::hired_line(kind, name));
+                    }
+                    if let Some(unit) = self.hired_unit_name(regiment) {
+                        let regs = &self.world.regiments;
+                        (self.hired_names).retain(|&(h, _)| regs.get(h).is_some());
+                        self.hired_names.push((regiment, unit));
+                    }
+                    continue;
+                }
+                Event::UpkeepUnpaid { owner, regiment } if owner == side => {
+                    let unit = self.hired_unit_name(regiment);
+                    lines.push(hamlet_marks::unpaid_line(
+                        unit.as_deref().unwrap_or("A mercenary"),
+                    ));
+                    continue;
+                }
+                Event::MercenaryLeft { owner, regiment } if owner == side => {
+                    let at = self.hired_names.iter().position(|(h, _)| *h == regiment);
+                    let unit = at.map(|i| self.hired_names.swap_remove(i).1);
+                    lines.push(hamlet_marks::left_line(
+                        unit.as_deref().unwrap_or("A mercenary"),
+                    ));
+                    continue;
+                }
+                _ => {}
+            }
             let (k, view) = match e {
                 Event::HamletMet { hamlet, .. }
                 | Event::HamletStance { hamlet, .. }
