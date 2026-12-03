@@ -176,6 +176,12 @@ impl Audio {
         self.commands.push(Command::MusicVolume(to_byte(volume)));
     }
 
+    /// Switch the music to theme `theme` ([`SoundId::theme`]): the old one
+    /// fades out, then the new one fades in.
+    pub fn set_music_theme(&self, theme: u8) {
+        self.commands.push(Command::MusicTheme(theme));
+    }
+
     pub fn set_master_volume(&self, volume: f32) {
         self.commands.push(Command::MasterVolume(to_byte(volume)));
     }

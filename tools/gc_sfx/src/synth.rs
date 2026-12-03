@@ -3,6 +3,8 @@
 use gc_audio::SoundId;
 use std::f32::consts::TAU;
 
+mod themes;
+
 pub const SFX_RATE: u32 = 22_050;
 pub const MUSIC_RATE: u32 = 16_000;
 /// The ambient beds are filtered noise with little above 5 kHz.
@@ -84,6 +86,22 @@ pub fn all() -> Vec<Rendered> {
     clips.push(sfx(SoundId::HitHeavy, 0.9, hit_heavy()));
     clips.push(sfx(SoundId::Kindle, 0.8, kindle()));
     clips.push(sfx(SoundId::FloodRush, 0.85, flood_rush()));
+    // The unit voices: acknowledgements and barks (see `lines`).
+    clips.extend(crate::lines::all());
+    // Layers over the battle bed: by the size of the fight, rain on armour
+    // and the fen's insects.
+    clips.push(bed(SoundId::BedClashSmall, bed_clash(Fight::Small)));
+    clips.push(bed(SoundId::BedClashLarge, bed_clash(Fight::Large)));
+    clips.push(bed(SoundId::BedRainArmour, bed_rain_armour()));
+    clips.push(bed(SoundId::BedInsects, bed_insects()));
+    // The factions' themes (calm and battle, in step) and the menus' theme.
+    clips.push(music(SoundId::MusicBroodCalm, themes::brood_calm()));
+    clips.push(music(SoundId::MusicBroodBattle, themes::brood_battle()));
+    clips.push(music(SoundId::MusicChoirCalm, themes::choir_calm()));
+    clips.push(music(SoundId::MusicChoirBattle, themes::choir_battle()));
+    clips.push(music(SoundId::MusicConcordCalm, themes::concord_calm()));
+    clips.push(music(SoundId::MusicConcordBattle, themes::concord_battle()));
+    clips.push(music(SoundId::MusicMenu, themes::menu()));
     clips
 }
 
@@ -453,6 +471,124 @@ fn bed_fire() -> Buf {
     });
     let mut buf = bed_buf(samples);
     scatter_ticks(&mut buf, 140, (700.0, 4200.0), 0.3, 0.004, 123);
+    buf
+}
+
+/// How big a fight the clashing layer stands for.
+#[derive(Clone, Copy)]
+enum Fight {
+    /// A skirmish: a few clashes, far apart, over a faint haze.
+    Small,
+    /// A big battle: clashes crowding one on another over a steady roar.
+    Large,
+}
+
+/// A single clash heard from far off: a ring or two of steel on steel over
+/// a dull knock.
+fn far_clash(buf: &mut Buf, at: f32, amp: f32, seed: u32) {
+    let mut rng = Rng(seed);
+    let mut unit = move || rng.noise() * 0.5 + 0.5;
+    for k in 0..3u32 {
+        let f = 1100.0 + 1700.0 * unit();
+        tick(
+            buf,
+            at + 0.012 * k as f32 * unit(),
+            f,
+            amp * (0.5 + 0.5 * unit()),
+            0.03 + 0.03 * unit(),
+            seed + 10 + k,
+        );
+    }
+    knock(buf, at, 260.0 + 120.0 * unit(), amp * 0.9, seed + 20);
+}
+
+/// Distant clashes, to lay over the battle roar: a faint haze of crowd under
+/// scattered clashes of steel, few and far between for a small fight, many
+/// and close together for a large one.
+fn bed_clash(fight: Fight) -> Buf {
+    let rate = BED_RATE as f32;
+    let len = (BED_SECONDS * rate) as usize;
+    let (count, haze, seed) = match fight {
+        Fight::Small => (9u32, 0.25, 141),
+        Fight::Large => (46u32, 0.7, 151),
+    };
+    let surge = swell(len, rate, 0.5, seed);
+    let (mut hp, mut lp) = (OnePole::default(), Pole2::default());
+    let samples = looped_noise(len, seed + 1, |n, i| {
+        let s = (surge[i % len] + 1.0) * 0.5;
+        lp.low(hp.high(n, 250.0, rate), 1400.0, rate) * haze * (0.5 + 0.5 * s)
+    });
+    let mut buf = bed_buf(samples);
+    let mut rng = Rng(seed + 2);
+    for k in 0..count {
+        // Evenly spread with a jitter, so a small fight doesn't clump.
+        let slot = BED_SECONDS / count as f32;
+        let at = (k as f32 + 0.5 + 0.8 * rng.noise() * 0.5) * slot;
+        let amp = 0.12 + 0.12 * (rng.noise() * 0.5 + 0.5);
+        far_clash(
+            &mut buf,
+            at.rem_euclid(BED_SECONDS),
+            amp,
+            seed + 30 + k * 40,
+        );
+    }
+    buf
+}
+
+/// Rain pattering on helmets, mail and shields: a dense scatter of tiny
+/// metallic pings over a bright hiss.
+fn bed_rain_armour() -> Buf {
+    let rate = BED_RATE as f32;
+    let len = (BED_SECONDS * rate) as usize;
+    let burst = swell(len, rate, 0.4, 161);
+    let (mut hp, mut lp) = (OnePole::default(), Pole2::default());
+    let samples = looped_noise(len, 162, |n, i| {
+        let b = (burst[i % len] + 1.0) * 0.5;
+        lp.low(hp.high(n, 2500.0, rate), 7000.0, rate) * 0.25 * (0.7 + 0.3 * b)
+    });
+    let mut buf = bed_buf(samples);
+    scatter_ticks(&mut buf, 420, (2400.0, 6400.0), 0.22, 0.005, 163);
+    scatter_ticks(&mut buf, 90, (1200.0, 2400.0), 0.18, 0.012, 164);
+    buf
+}
+
+/// A fen's insects: the thin whine of mosquitoes, beating, and bursts of a
+/// trilling chirp (each a tone chopped at about 40 Hz).
+fn bed_insects() -> Buf {
+    let mut buf = Buf::looping(BED_SECONDS, BED_RATE);
+    // Whines: whole cycles in the loop, so it joins. Each swells slowly.
+    for (k, (f, a, w)) in [
+        (3200.0f32, 0.07f32, 0.25f32),
+        (3217.0, 0.06, 0.375),
+        (4403.0, 0.04, 0.125),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        buf.at(
+            0.0,
+            |t, _| (TAU * f * t).sin() * a * (0.55 + 0.45 * (TAU * w * t).sin()),
+            BED_SECONDS,
+            132 + k as u32,
+        );
+    }
+    // Trills: short runs of pulses, a few at once, at different pitches.
+    let mut rng = Rng(133);
+    for k in 0..16u32 {
+        let at = (rng.noise() * 0.5 + 0.5) * BED_SECONDS;
+        let f = 3600.0 + 1500.0 * (rng.noise() * 0.5 + 0.5);
+        let dur = 0.25 + 0.35 * (rng.noise() * 0.5 + 0.5);
+        let pulse = 34.0 + 14.0 * (rng.noise() * 0.5 + 0.5);
+        buf.at(
+            at,
+            |t, _| {
+                let gate = (TAU * pulse * t).sin().max(0.0).powi(2);
+                (TAU * f * t).sin() * gate * adsr(t, 0.04, 0.08, dur) * 0.16
+            },
+            dur,
+            140 + k,
+        );
+    }
     buf
 }
 
@@ -1568,7 +1704,16 @@ mod tests {
             let seconds = c.pcm.len() as f32 / c.rate as f32;
             if c.id.is_music() {
                 assert!(c.looped);
-                assert!((seconds - LOOP_SECONDS).abs() < 0.01, "{:?}", c.id);
+                let want = match c.id {
+                    SoundId::MusicCalm | SoundId::MusicBattle => LOOP_SECONDS,
+                    SoundId::MusicBroodCalm | SoundId::MusicBroodBattle => themes::BROOD.seconds(),
+                    SoundId::MusicChoirCalm | SoundId::MusicChoirBattle => themes::CHOIR.seconds(),
+                    SoundId::MusicConcordCalm | SoundId::MusicConcordBattle => {
+                        themes::CONCORD.seconds()
+                    }
+                    _ => themes::MENU.seconds(),
+                };
+                assert!((seconds - want).abs() < 0.01, "{:?}", c.id);
             } else if c.id.is_bed() {
                 assert!(c.looped);
                 assert!((seconds - BED_SECONDS).abs() < 0.01, "{:?}", c.id);
@@ -1582,10 +1727,44 @@ mod tests {
     #[test]
     fn music_layers_are_the_same_length() {
         let clips = all();
-        assert_eq!(
-            clips[SoundId::MusicCalm as usize].pcm.len(),
-            clips[SoundId::MusicBattle as usize].pcm.len()
-        );
+        for theme in 0..SoundId::MENU_THEME {
+            let (calm, battle) = SoundId::theme(theme);
+            assert_eq!(
+                clips[calm as usize].pcm.len(),
+                clips[battle.unwrap() as usize].pcm.len(),
+                "theme {theme}"
+            );
+        }
+        let menu = SoundId::theme(SoundId::MENU_THEME);
+        assert_eq!(menu, (SoundId::MusicMenu, None));
+        assert!(clips[SoundId::MusicMenu as usize].looped);
+    }
+
+    #[test]
+    fn the_new_voices_beds_and_themes_are_in_the_bank() {
+        let clips = all();
+        for id in [
+            SoundId::EmberSelectA,
+            SoundId::BroodOrderB,
+            SoundId::ChoirAttacked,
+            SoundId::CarrionRouting,
+            SoundId::BedClashSmall,
+            SoundId::BedClashLarge,
+            SoundId::BedRainArmour,
+            SoundId::BedInsects,
+            SoundId::MusicBroodCalm,
+            SoundId::MusicConcordBattle,
+            SoundId::MusicMenu,
+        ] {
+            assert!(!clips[id as usize].pcm.is_empty(), "{id:?}");
+        }
+        // Each faction's theme differs from the others'.
+        let calm: Vec<&Vec<i16>> = (0..4)
+            .map(|t| &clips[SoundId::theme(t).0 as usize].pcm)
+            .collect();
+        for (i, a) in calm.iter().enumerate() {
+            assert!(calm[i + 1..].iter().all(|b| a != b));
+        }
     }
 
     #[test]

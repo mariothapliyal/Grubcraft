@@ -126,6 +126,76 @@ pub enum SoundId {
     Kindle = 53,
     /// The rivers rising over the fords: a rush of water.
     FloodRush = 54,
+    /// A Ember Clans regiment is selected: its acknowledgement (first take).
+    EmberSelectA = 55,
+    /// the same, second take, so a second click is not the same words.
+    EmberSelectB = 56,
+    /// A Ember Clans regiment is given an order: its acknowledgement (first take).
+    EmberOrderA = 57,
+    /// the same, second take.
+    EmberOrderB = 58,
+    /// A Ember Clans regiment of the player is under attack: its bark.
+    EmberAttacked = 59,
+    /// A Ember Clans regiment of the player breaks and runs: its bark.
+    EmberRouting = 60,
+    /// A Brood regiment is selected: its acknowledgement (first take).
+    BroodSelectA = 61,
+    /// the same, second take, so a second click is not the same words.
+    BroodSelectB = 62,
+    /// A Brood regiment is given an order: its acknowledgement (first take).
+    BroodOrderA = 63,
+    /// the same, second take.
+    BroodOrderB = 64,
+    /// A Brood regiment of the player is under attack: its bark.
+    BroodAttacked = 65,
+    /// A Brood regiment of the player breaks and runs: its bark.
+    BroodRouting = 66,
+    /// A Shard Choir regiment is selected: its acknowledgement (first take).
+    ChoirSelectA = 67,
+    /// the same, second take, so a second click is not the same words.
+    ChoirSelectB = 68,
+    /// A Shard Choir regiment is given an order: its acknowledgement (first take).
+    ChoirOrderA = 69,
+    /// the same, second take.
+    ChoirOrderB = 70,
+    /// A Shard Choir regiment of the player is under attack: its bark.
+    ChoirAttacked = 71,
+    /// A Shard Choir regiment of the player breaks and runs: its bark.
+    ChoirRouting = 72,
+    /// A Carrion Concord regiment is selected: its acknowledgement (first take).
+    CarrionSelectA = 73,
+    /// the same, second take, so a second click is not the same words.
+    CarrionSelectB = 74,
+    /// A Carrion Concord regiment is given an order: its acknowledgement (first take).
+    CarrionOrderA = 75,
+    /// the same, second take.
+    CarrionOrderB = 76,
+    /// A Carrion Concord regiment of the player is under attack: its bark.
+    CarrionAttacked = 77,
+    /// A Carrion Concord regiment of the player breaks and runs: its bark.
+    CarrionRouting = 78,
+    /// Bed (loops): distant clashes of a small fight.
+    BedClashSmall = 79,
+    /// Bed (loops): the heavier, more crowded clashing of a big fight.
+    BedClashLarge = 80,
+    /// Bed (loops): rain pattering on helmets and mail, for rain and fighting together.
+    BedRainArmour = 81,
+    /// Bed (loops): the whine and trill of fen insects, over the fen drone.
+    BedInsects = 82,
+    /// Music, the Brood's calm layer (loops).
+    MusicBroodCalm = 83,
+    /// Music, the Brood's battle layer (same length as its calm layer).
+    MusicBroodBattle = 84,
+    /// Music, the Shard Choir's calm layer (loops).
+    MusicChoirCalm = 85,
+    /// Music, the Shard Choir's battle layer.
+    MusicChoirBattle = 86,
+    /// Music, the Carrion Concord's calm layer (loops).
+    MusicConcordCalm = 87,
+    /// Music, the Carrion Concord's battle layer.
+    MusicConcordBattle = 88,
+    /// Music: the neutral theme of the menus (loops, one layer).
+    MusicMenu = 89,
 }
 
 impl SoundId {
@@ -158,7 +228,7 @@ impl SoundId {
         ],
     ];
 
-    pub const COUNT: usize = 55;
+    pub const COUNT: usize = 90;
 
     pub const ALL: [SoundId; SoundId::COUNT] = [
         SoundId::ArrowRelease,
@@ -216,10 +286,45 @@ impl SoundId {
         SoundId::HitHeavy,
         SoundId::Kindle,
         SoundId::FloodRush,
+        SoundId::EmberSelectA,
+        SoundId::EmberSelectB,
+        SoundId::EmberOrderA,
+        SoundId::EmberOrderB,
+        SoundId::EmberAttacked,
+        SoundId::EmberRouting,
+        SoundId::BroodSelectA,
+        SoundId::BroodSelectB,
+        SoundId::BroodOrderA,
+        SoundId::BroodOrderB,
+        SoundId::BroodAttacked,
+        SoundId::BroodRouting,
+        SoundId::ChoirSelectA,
+        SoundId::ChoirSelectB,
+        SoundId::ChoirOrderA,
+        SoundId::ChoirOrderB,
+        SoundId::ChoirAttacked,
+        SoundId::ChoirRouting,
+        SoundId::CarrionSelectA,
+        SoundId::CarrionSelectB,
+        SoundId::CarrionOrderA,
+        SoundId::CarrionOrderB,
+        SoundId::CarrionAttacked,
+        SoundId::CarrionRouting,
+        SoundId::BedClashSmall,
+        SoundId::BedClashLarge,
+        SoundId::BedRainArmour,
+        SoundId::BedInsects,
+        SoundId::MusicBroodCalm,
+        SoundId::MusicBroodBattle,
+        SoundId::MusicChoirCalm,
+        SoundId::MusicChoirBattle,
+        SoundId::MusicConcordCalm,
+        SoundId::MusicConcordBattle,
+        SoundId::MusicMenu,
     ];
 
     /// The ambient beds, in the order [`Bed`](crate::queue::Command::Bed) numbers them.
-    pub const BEDS: [SoundId; 11] = [
+    pub const BEDS: [SoundId; 15] = [
         SoundId::BedWind,
         SoundId::BedWater,
         SoundId::BedWoods,
@@ -231,14 +336,96 @@ impl SoundId {
         SoundId::BedWaste,
         SoundId::BedRain,
         SoundId::BedFire,
+        SoundId::BedClashSmall,
+        SoundId::BedClashLarge,
+        SoundId::BedRainArmour,
+        SoundId::BedInsects,
     ];
+
+    /// The unit voices, by faction (as [`SoundId::cry`]) and then by
+    /// `[SelectA, SelectB, OrderA, OrderB, Attacked, Routing]`.
+    const VOICES: [[SoundId; 6]; 4] = [
+        [
+            SoundId::EmberSelectA,
+            SoundId::EmberSelectB,
+            SoundId::EmberOrderA,
+            SoundId::EmberOrderB,
+            SoundId::EmberAttacked,
+            SoundId::EmberRouting,
+        ],
+        [
+            SoundId::BroodSelectA,
+            SoundId::BroodSelectB,
+            SoundId::BroodOrderA,
+            SoundId::BroodOrderB,
+            SoundId::BroodAttacked,
+            SoundId::BroodRouting,
+        ],
+        [
+            SoundId::ChoirSelectA,
+            SoundId::ChoirSelectB,
+            SoundId::ChoirOrderA,
+            SoundId::ChoirOrderB,
+            SoundId::ChoirAttacked,
+            SoundId::ChoirRouting,
+        ],
+        [
+            SoundId::CarrionSelectA,
+            SoundId::CarrionSelectB,
+            SoundId::CarrionOrderA,
+            SoundId::CarrionOrderB,
+            SoundId::CarrionAttacked,
+            SoundId::CarrionRouting,
+        ],
+    ];
+
+    /// The music themes, by [`SoundId::theme`] number: the calm layer and
+    /// the battle layer that crossfades with it (the menu's has none).
+    const THEMES: [(SoundId, Option<SoundId>); 5] = [
+        (SoundId::MusicCalm, Some(SoundId::MusicBattle)),
+        (SoundId::MusicBroodCalm, Some(SoundId::MusicBroodBattle)),
+        (SoundId::MusicChoirCalm, Some(SoundId::MusicChoirBattle)),
+        (SoundId::MusicConcordCalm, Some(SoundId::MusicConcordBattle)),
+        (SoundId::MusicMenu, None),
+    ];
+
+    /// The theme number of the menus' music; 0 to 3 are the factions', in
+    /// the order of [`SoundId::cry`].
+    pub const MENU_THEME: u8 = 4;
 
     pub fn from_u8(v: u8) -> Option<SoundId> {
         SoundId::ALL.get(v as usize).copied()
     }
 
     pub fn is_music(self) -> bool {
-        matches!(self, SoundId::MusicCalm | SoundId::MusicBattle)
+        let id = self as u8;
+        (SoundId::MusicCalm as u8..=SoundId::MusicBattle as u8).contains(&id)
+            || (SoundId::MusicBroodCalm as u8..=SoundId::MusicMenu as u8).contains(&id)
+    }
+
+    /// The calm and battle layers of music theme `theme` (0 to 3 a
+    /// faction's, [`SoundId::MENU_THEME`] the menus', which has no battle
+    /// layer; any other number is the menus' too).
+    pub fn theme(theme: u8) -> (SoundId, Option<SoundId>) {
+        SoundId::THEMES[usize::from(theme.min(SoundId::MENU_THEME))]
+    }
+
+    /// A unit voice line of a faction (numbered as for [`SoundId::cry`]).
+    /// `variant` picks between the two takes of an acknowledgement.
+    pub fn voice(faction: u8, line: VoiceLine, variant: u8) -> SoundId {
+        let slot = match line {
+            VoiceLine::Select => usize::from(variant % 2),
+            VoiceLine::Order => 2 + usize::from(variant % 2),
+            VoiceLine::UnderAttack => 4,
+            VoiceLine::Routing => 5,
+        };
+        SoundId::VOICES[usize::from(faction % 4)][slot]
+    }
+
+    /// Whether this is a unit voice line (an acknowledgement or a bark,
+    /// not a battle cry).
+    pub fn is_voice_line(self) -> bool {
+        (SoundId::EmberSelectA as u8..=SoundId::CarrionRouting as u8).contains(&(self as u8))
     }
 
     /// Whether this is an ambient bed: a loop the mixer plays continuously
@@ -247,6 +434,7 @@ impl SoundId {
         let id = self as u8;
         (SoundId::BedWind as u8..=SoundId::BedBattle as u8).contains(&id)
             || (SoundId::BedMeadow as u8..=SoundId::BedFire as u8).contains(&id)
+            || (SoundId::BedClashSmall as u8..=SoundId::BedInsects as u8).contains(&id)
     }
 
     /// The battle cry of a faction (0 Ember Clans, 1 Brood, 2 Shard Choir,
@@ -270,6 +458,24 @@ pub enum Cry {
     /// Its champion wins the duel between the lines.
     Victory = 3,
 }
+
+/// What a unit says: each faction has its own voice for each. No line may
+/// run longer than [`VOICE_SECONDS`], so one at a time can be kept by a clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum VoiceLine {
+    /// "Yes?": the regiment is selected.
+    Select = 0,
+    /// "On it": the regiment is given an order.
+    Order = 1,
+    /// A bark: the regiment is under attack.
+    UnderAttack = 2,
+    /// A bark: the regiment breaks and runs.
+    Routing = 3,
+}
+
+/// The longest a unit voice line may run, in seconds.
+pub const VOICE_SECONDS: f32 = 1.0;
 
 /// One compressed clip, borrowed from the bank blob.
 #[derive(Clone, Copy, Debug)]
@@ -483,5 +689,53 @@ mod tests {
         assert_eq!(SoundId::cry(0, Cry::Charge), SoundId::EmberCharge);
         assert_eq!(SoundId::cry(3, Cry::Victory), SoundId::CarrionVictory);
         assert_eq!(SoundId::cry(5, Cry::Rout), SoundId::BroodRout, "wraps");
+    }
+
+    #[test]
+    fn every_faction_has_its_voice_lines() {
+        let mut seen = Vec::new();
+        for faction in 0..4 {
+            for (line, variant) in [
+                (VoiceLine::Select, 0),
+                (VoiceLine::Select, 1),
+                (VoiceLine::Order, 0),
+                (VoiceLine::Order, 1),
+                (VoiceLine::UnderAttack, 0),
+                (VoiceLine::Routing, 0),
+            ] {
+                let id = SoundId::voice(faction, line, variant);
+                assert!(id.is_voice_line() && !seen.contains(&id));
+                seen.push(id);
+            }
+        }
+        assert_eq!(seen.len(), 24);
+        assert_eq!(
+            SoundId::voice(1, VoiceLine::Select, 2),
+            SoundId::BroodSelectA,
+            "variants wrap"
+        );
+        assert!(!SoundId::EmberVictory.is_voice_line());
+    }
+
+    #[test]
+    fn music_themes_and_new_beds_are_classified() {
+        for theme in 0..=SoundId::MENU_THEME {
+            let (calm, battle) = SoundId::theme(theme);
+            assert!(calm.is_music() && battle.is_none_or(SoundId::is_music));
+            assert_eq!(battle.is_none(), theme == SoundId::MENU_THEME);
+        }
+        assert_eq!(SoundId::theme(9).0, SoundId::MusicMenu);
+        assert_eq!(SoundId::BEDS.len(), 15);
+        for bed in SoundId::BEDS {
+            assert!(bed.is_bed() && !bed.is_music());
+        }
+        assert_eq!(
+            SoundId::ALL.iter().filter(|s| s.is_bed()).count(),
+            SoundId::BEDS.len()
+        );
+        assert_eq!(
+            SoundId::ALL.iter().filter(|s| s.is_music()).count(),
+            2 * 4 + 1
+        );
     }
 }

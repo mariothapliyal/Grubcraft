@@ -293,6 +293,7 @@ use std::time::{Duration, Instant};
 
 use gc_ai::{Difficulty, Mind, MindConfig, Minds};
 use gc_assets::model::LODS;
+use gc_audio::VoiceLine;
 use gc_match::battle::{self, Battle, Party, party_name};
 use gc_match::terrain_view;
 use gc_net::Lan;
@@ -2427,7 +2428,7 @@ impl App {
         let settings = settings_path
             .as_deref()
             .map_or_else(Settings::default, Settings::load);
-        let volumes = (settings.volume_master, settings.volume_music);
+        let volumes = sounds::Volumes::of_settings(&settings);
         let lan = Lan::new(gc_net::Identity {
             version: online::version(),
             data_hash: game_data.short_hash(),
@@ -2444,7 +2445,7 @@ impl App {
         );
         let sounds = if opts.audio {
             tagged_alloc::scope(Tag::Audio, || {
-                sounds::Sounds::start(capacities.regiments as usize, volumes.0, volumes.1)
+                sounds::Sounds::start(capacities.regiments as usize, volumes)
             })
         } else {
             None
@@ -3633,6 +3634,7 @@ impl Running {
                 }
                 if !self.selected.is_nothing() {
                     self.ui_sound(sounds::UiSound::Select);
+                    self.voice_line(VoiceLine::Select);
                 }
                 self.input.left_down = None;
             }
@@ -3761,6 +3763,28 @@ impl Running {
     fn ui_sound(&self, sound: sounds::UiSound) {
         if let Some(s) = &self.sounds {
             s.ui(sound);
+        }
+    }
+
+    /// The selected regiment answers in its faction's voice: "yes?" when it
+    /// was just selected, "on it" when it was just ordered. Only the
+    /// player's own regiments speak (not a replay's, nor a regiment of
+    /// someone else's that is merely picked to look at), and the sound
+    /// limits itself to one line at a time.
+    fn voice_line(&mut self, line: VoiceLine) {
+        if self.watching.is_some() {
+            return;
+        }
+        let side = self.sandbox.side;
+        let regiment = self
+            .selected
+            .regiments()
+            .iter()
+            .filter_map(|&h| self.world.regiments.get(h))
+            .find(|r| r.owner == side);
+        let faction = regiment.and_then(|r| self.units.factions.get(usize::from(r.unit)).copied());
+        if let (Some(faction), Some(sounds)) = (faction, &mut self.sounds) {
+            sounds.acknowledge(line, faction);
         }
     }
 
@@ -4226,6 +4250,7 @@ impl Running {
     fn send_planned(&mut self, hunt: bool, queue: bool, quiet: bool) {
         if !quiet && !self.group_commands.is_empty() {
             self.ui_sound(sounds::UiSound::Move);
+            self.voice_line(VoiceLine::Order);
         }
         let now = Instant::now();
         for i in 0..self.group_commands.len() {
@@ -4314,6 +4339,7 @@ impl Running {
         if !self.selected.regiments().is_empty() {
             self.attack_mark = Some((target, Instant::now()));
             self.ui_sound(sounds::UiSound::Attack);
+            self.voice_line(VoiceLine::Order);
         }
         self.human_orders.extend(
             self.selected
@@ -4334,6 +4360,7 @@ impl Running {
     fn issue_siege(&mut self, structure: StructureHandle) {
         if !self.selected.regiments().is_empty() {
             self.ui_sound(sounds::UiSound::Attack);
+            self.voice_line(VoiceLine::Order);
         }
         self.human_orders.extend(
             self.selected
@@ -4593,6 +4620,7 @@ impl Running {
         }
         if !self.selected.regiments().is_empty() {
             self.ui_sound(sounds::UiSound::Select);
+            self.voice_line(VoiceLine::Select);
         }
         let now = Instant::now();
         let double = matches!(self.last_group_key, Some((k, t)) if k == n && now - t < DOUBLE_TAP);
@@ -7154,6 +7182,7 @@ impl Running {
                     world,
                     listener,
                     !catching_up,
+                    viewer,
                     |h| reveal || world.sees(viewer, h),
                     |h| {
                         reveal
@@ -7589,7 +7618,7 @@ impl Running {
             MenuAction::SettingsChanged => {
                 let s = self.menu.settings();
                 if let Some(sounds) = &mut self.sounds {
-                    sounds.set_volumes(s.volume_master, s.volume_music);
+                    sounds.set_volumes(sounds::Volumes::of_settings(s));
                 }
             }
             MenuAction::Resume => self.close_menu(),
@@ -8653,6 +8682,16 @@ impl Running {
             sounds.reopen_if_lost();
             // The menu hushes the wind and the fighting.
             sounds.set_live(self.match_started && !self.menu_open);
+        }
+        // The music: the faction's theme in a match (the pause menu keeps
+        // it), the neutral one in the main menu.
+        let theme = if self.match_started {
+            self.faction_of(self.sandbox.side).index() as u8
+        } else {
+            gc_audio::SoundId::MENU_THEME
+        };
+        if let Some(sounds) = &mut self.sounds {
+            sounds.set_theme(theme);
         }
         if self.renderer.device_lost() {
             // Quitting saves the battle (`App::exiting`).

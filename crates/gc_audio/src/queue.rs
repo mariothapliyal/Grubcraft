@@ -37,6 +37,9 @@ pub enum Command {
     MusicVolume(u8),
     /// Overall volume.
     MasterVolume(u8),
+    /// Which music theme plays ([`SoundId::theme`]); the old one fades out
+    /// and the new one in.
+    MusicTheme(u8),
     /// Silence every sound effect now.
     StopEffects,
 }
@@ -73,6 +76,7 @@ impl Command {
             Command::MusicIntensity(v) => 2 | u64::from(v) << 8,
             Command::MusicVolume(v) => 3 | u64::from(v) << 8,
             Command::MasterVolume(v) => 4 | u64::from(v) << 8,
+            Command::MusicTheme(v) => 7 | u64::from(v) << 8,
             Command::StopEffects => 5,
         }
     }
@@ -97,6 +101,7 @@ impl Command {
             2 => Command::MusicIntensity(byte(8)),
             3 => Command::MusicVolume(byte(8)),
             4 => Command::MasterVolume(byte(8)),
+            7 => Command::MusicTheme(byte(8)),
             5 => Command::StopEffects,
             _ => return None,
         })
@@ -191,6 +196,7 @@ mod tests {
             Command::MusicIntensity(9),
             Command::MusicVolume(0),
             Command::MasterVolume(255),
+            Command::MusicTheme(4),
             Command::StopEffects,
         ];
         for c in all {
