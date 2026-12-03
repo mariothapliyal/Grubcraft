@@ -4,7 +4,7 @@
 //! allocates after setup. Each command is packed into one `u64`, so the ring
 //! is a plain array of atomics and needs no `unsafe`.
 
-use crate::bank::SoundId;
+use crate::bank::{Bus, SoundId};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -37,6 +37,11 @@ pub enum Command {
     MusicVolume(u8),
     /// Overall volume.
     MasterVolume(u8),
+    /// The volume of every sound on a bus, those playing now included.
+    BusVolume(Bus, u8),
+    /// Which music theme plays ([`SoundId::theme`]); the old one fades out
+    /// and the new one in.
+    MusicTheme(u8),
     /// Silence every sound effect now.
     StopEffects,
 }
@@ -73,6 +78,8 @@ impl Command {
             Command::MusicIntensity(v) => 2 | u64::from(v) << 8,
             Command::MusicVolume(v) => 3 | u64::from(v) << 8,
             Command::MasterVolume(v) => 4 | u64::from(v) << 8,
+            Command::BusVolume(bus, v) => 8 | (bus as u64) << 8 | u64::from(v) << 16,
+            Command::MusicTheme(v) => 7 | u64::from(v) << 8,
             Command::StopEffects => 5,
         }
     }
@@ -97,6 +104,8 @@ impl Command {
             2 => Command::MusicIntensity(byte(8)),
             3 => Command::MusicVolume(byte(8)),
             4 => Command::MasterVolume(byte(8)),
+            8 => Command::BusVolume(Bus::from_u8(byte(8))?, byte(16)),
+            7 => Command::MusicTheme(byte(8)),
             5 => Command::StopEffects,
             _ => return None,
         })
@@ -191,6 +200,8 @@ mod tests {
             Command::MusicIntensity(9),
             Command::MusicVolume(0),
             Command::MasterVolume(255),
+            Command::BusVolume(Bus::Voices, 77),
+            Command::MusicTheme(4),
             Command::StopEffects,
         ];
         for c in all {

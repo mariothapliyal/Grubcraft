@@ -1931,8 +1931,7 @@ impl<N: Network> Menu<N> {
         let bw = (w - 3 * gap) / 4;
         for (i, f) in Faction::ALL.iter().enumerate() {
             let r = Rect::new(x + i as i32 * (bw + gap), y, bw, 52);
-            let short = ["Clans", "Brood", "Choir", "Concord"][f.index()];
-            if ui.button(r, short, ButtonStyle::Normal, true) {
+            if ui.button(r, f.short_name(), ButtonStyle::Normal, true) {
                 self.primer_faction = *f;
                 self.go(ui, Screen::Primer);
             }
@@ -2167,7 +2166,7 @@ impl<N: Network> Menu<N> {
             theme::INK_MUTED,
             self.settings.graphics.describe(),
         );
-        let unfinished = "Not working yet: Effects, Unit voices, Interface, palette, banners.";
+        let unfinished = "Not working yet: palette, banners.";
         if let Some(held) = &status.held {
             // The honest line: what the governor has switched off, in the
             // ink of a warning so it is not read as a description.

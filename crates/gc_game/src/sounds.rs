@@ -21,7 +21,7 @@
 use crate::camera::Listener;
 use crate::from_fx_vec;
 use crate::puppets::Hit;
-use gc_audio::{Audio, Bank, Cry, SoundId};
+use gc_audio::{Audio, Bank, Bus, Cry, SoundId, VOICE_SECONDS, VoiceLine};
 use gc_platform::logln;
 use gc_render::HitStyle;
 use gc_sim::champions::Outcome;
@@ -125,6 +125,26 @@ const CRY_COOLDOWN: [u32; 4] = [
     8 * TICKS_PER_SECOND,
     0,
 ];
+/// Unit voice lines (a selected or ordered regiment's answer, and the barks of
+/// the player's own regiments under attack or breaking): one at a time, so a
+/// line has the floor for its longest length and a breath after it.
+const VOICE_SLOT: f32 = VOICE_SECONDS + 0.1;
+/// Seconds before the same kind of acknowledgement may sound again, so
+/// clicking over and over doesn't say the same thing over and over: a
+/// selection, then an order.
+const ACK_COOLDOWN: [f32; 2] = [2.0, 1.5];
+/// Seconds between "under attack" barks of any regiment: a short gap for a
+/// regiment out of view (the player should hear of it), a long one for
+/// regiments on screen, which the player can see; and between routing barks.
+const ATTACKED_GAP_FAR: f32 = 5.0;
+const ATTACKED_GAP_NEAR: f32 = 15.0;
+const ROUTING_GAP: f32 = 2.5;
+/// Ticks before the same regiment barks again, by `[under attack, routing]`.
+const BARK_COOLDOWN: [u32; 2] = [20 * TICKS_PER_SECOND, 10 * TICKS_PER_SECOND];
+/// How loud the acknowledgements and the barks are (of full, before the
+/// Unit voices slider).
+const ACK_GAIN: f32 = 0.85;
+const BARK_GAIN: f32 = 1.0;
 /// A cry carries this much further than the hearing range's one.
 const CRY_REACH: f32 = 1.3;
 /// A regiment on the march starts its charge cry when it is this close
@@ -142,6 +162,7 @@ const PRI_BLOWS: u8 = 100;
 const PRI_CHARGE: u8 = 170;
 const PRI_CRY: u8 = 200;
 const PRI_MORALE: u8 = 220;
+const PRI_VOICE: u8 = 240;
 const PRI_UI: u8 = 255;
 /// How loud the nearest thunder is, of full, with the volume knob at 1.
 const THUNDER_GAIN: f32 = 0.7;
@@ -192,6 +213,102 @@ impl CryCap {
     }
 }
 
+/// The rules for unit voice lines: at most one at a time, and cool-downs so
+/// that clicking over and over, or a long fight, doesn't repeat them. Times
+/// are seconds on any steady clock.
+#[derive(Default)]
+struct VoiceGate {
+    /// When the line now sounding ends.
+    free_at: f32,
+    /// When a line of each kind (a [`VoiceLine`] as an index) last sounded;
+    /// how long it then keeps quiet depends on the next one (see
+    /// [`VoiceGate::gap`]).
+    last: [Option<f32>; 4],
+    /// Which take of each acknowledgement sounds next: they take turns.
+    turn: [u8; 2],
+}
+
+impl VoiceGate {
+    /// Seconds before `line` may sound again once it has (`far`: the regiment
+    /// a bark is about is out of view).
+    fn gap(line: VoiceLine, far: bool) -> f32 {
+        match line {
+            VoiceLine::Select | VoiceLine::Order => ACK_COOLDOWN[line as usize],
+            VoiceLine::UnderAttack if far => ATTACKED_GAP_FAR,
+            VoiceLine::UnderAttack => ATTACKED_GAP_NEAR,
+            VoiceLine::Routing => ROUTING_GAP,
+        }
+    }
+
+    /// Whether `line` may not sound at `now` whatever it is about: one is
+    /// sounding, or `line` was said not long ago (judged by the shortest gap
+    /// it can have, so a bark about a regiment out of view may still pass).
+    fn closed(&self, line: VoiceLine, now: f32) -> bool {
+        now < self.free_at || self.too_soon(line, now, true)
+    }
+
+    /// Whether `line` last sounded less than its gap ago.
+    fn too_soon(&self, line: VoiceLine, now: f32, far: bool) -> bool {
+        self.last[line as usize].is_some_and(|at| now - at < VoiceGate::gap(line, far))
+    }
+
+    /// Whether `line` may sound at `now` (`far`: the regiment it is about is
+    /// out of view). If so, it is counted as sounding and, for an
+    /// acknowledgement, the take to play is returned.
+    fn admit(&mut self, line: VoiceLine, now: f32, far: bool) -> Option<u8> {
+        if self.closed(line, now) || self.too_soon(line, now, far) {
+            return None;
+        }
+        self.last[line as usize] = Some(now);
+        self.free_at = now + VOICE_SLOT;
+        Some(match line {
+            VoiceLine::Select | VoiceLine::Order => {
+                let turn = &mut self.turn[line as usize];
+                let take = *turn;
+                *turn = 1 - take;
+                take
+            }
+            VoiceLine::UnderAttack | VoiceLine::Routing => 0,
+        })
+    }
+
+    fn forget(&mut self) {
+        *self = VoiceGate::default();
+    }
+}
+
+/// The Settings sliders, each 0..=100.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Volumes {
+    pub master: u8,
+    pub music: u8,
+    pub effects: u8,
+    pub voices: u8,
+    pub interface: u8,
+}
+
+impl Volumes {
+    /// The sliders as the player left them in Settings.
+    pub fn of_settings(s: &gc_ui::settings::Settings) -> Volumes {
+        Volumes {
+            master: s.volume_master,
+            music: s.volume_music,
+            effects: s.volume_effects,
+            voices: s.volume_voices,
+            interface: s.volume_ui,
+        }
+    }
+
+    /// What the slider of `bus` does to the sounds on it, 0.0..=1.0.
+    fn of(self, bus: Bus) -> f32 {
+        slider_gain(match bus {
+            Bus::Effects => self.effects,
+            Bus::Voices => self.voices,
+            Bus::Interface => self.interface,
+        })
+    }
+}
+
 /// What one ambient bed should be doing: how loud, where, how muffled.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct BedMix {
@@ -220,6 +337,25 @@ const LANDS: usize = 4;
 const LAND_COUNT: usize = 5;
 const RAIN: usize = 9;
 const FIRE: usize = 10;
+/// The layers over the battle roar: distant clashes of a small fight and of a
+/// large one, rain on armour, and the fen's insects.
+const CLASH_SMALL: usize = 11;
+const CLASH_LARGE: usize = 12;
+const RAIN_ARMOUR: usize = 13;
+const INSECTS: usize = 14;
+/// The fen's slot among the lands' beds (see [`land_slot`]).
+const FEN: usize = 2;
+/// The sum of nearness of the fights (see [`Roar`]) from which the clashing is
+/// all of a large fight, and up to which it is a small one's.
+const FIGHT_SMALL: f32 = 1.5;
+const FIGHT_LARGE: f32 = 5.0;
+/// How loud each layer is at most (of its bed).
+const CLASH_LEVEL: f32 = 0.85;
+const RAIN_ARMOUR_LEVEL: f32 = 0.9;
+const INSECT_LEVEL: f32 = 0.9;
+/// How far fighting, and rain, quiet the fen's insects.
+const INSECT_HUSH_FIGHT: f32 = 0.6;
+const INSECT_HUSH_RAIN: f32 = 0.7;
 
 /// The fights in earshot, summed into the battle bed.
 #[derive(Default)]
@@ -368,6 +504,45 @@ fn land_mix(probe: impl Fn(Vec2) -> Probe, focus: Vec2, right: Vec2, radius: f32
     }
 }
 
+/// The layers over the battle roar, in bed order (small and large clashes,
+/// rain on armour, the fen's insects): distant clashes, few and far for a
+/// small fight and crowded for a large one (`fights` is [`Roar`]'s sum of
+/// nearness: how many fights are in earshot, and how near), the rain
+/// pattering on armour when it rains where there is fighting, and the fen's
+/// insects, which fighting and rain quiet. `roar` is the battle bed, `rain`
+/// how hard it rains (0 to 1), `fen` the fen bed's share of the ground, and
+/// `hush` how much the zoom hushes the ground's beds.
+fn fight_layers(roar: BedMix, fights: f32, rain: f32, fen: BedMix, hush: f32) -> [BedMix; 4] {
+    // From a small fight to a large one over a span of nearness.
+    let big = ((fights - FIGHT_SMALL) / (FIGHT_LARGE - FIGHT_SMALL)).clamp(0.0, 1.0);
+    // Clashes are heard from afar: never crisper than a little muffled.
+    let afar = BedMix {
+        dull: roar.dull.max(0.25),
+        ..roar
+    };
+    let rain = rain.clamp(0.0, 1.0);
+    let armour = BedMix {
+        level: rain * roar.level.sqrt() * RAIN_ARMOUR_LEVEL,
+        dull: roar.dull.max(0.15),
+        ..roar
+    };
+    let insects = BedMix {
+        level: fen.level
+            * INSECT_LEVEL
+            * (1.0 - INSECT_HUSH_FIGHT * roar.level)
+            * (1.0 - INSECT_HUSH_RAIN * rain)
+            * hush,
+        pan: 0.0,
+        dull: 0.3,
+    };
+    [
+        afar.scaled(CLASH_LEVEL * (1.0 - big)),
+        afar.scaled(CLASH_LEVEL * big),
+        armour,
+        insects,
+    ]
+}
+
 /// How much the beds are heard at this zoom (`distance` of the camera).
 fn zoom_hush(distance: f32) -> f32 {
     (1.15 - distance / BED_ZOOM_FAR).clamp(BED_ZOOM_FLOOR, 1.0)
@@ -406,6 +581,8 @@ struct Seen {
     quiet_until: u32,
     /// Ticks before which it is not heard to cry each [`Cry`] again.
     cry_quiet: [u32; 4],
+    /// Ticks before which it does not bark again, by [`BARK_COOLDOWN`]'s kinds.
+    bark_quiet: [u32; 2],
 }
 
 impl Seen {
@@ -416,6 +593,21 @@ impl Seen {
 
     fn cried(&mut self, kind: Cry, tick: u32) {
         self.cry_quiet[kind as usize] = tick + CRY_COOLDOWN[kind as usize];
+    }
+
+    /// [`BARK_COOLDOWN`]'s kind of a bark: under attack or routing.
+    fn bark_kind(line: VoiceLine) -> usize {
+        usize::from(line == VoiceLine::Routing)
+    }
+
+    /// Whether this regiment may be heard to bark `line` at `tick`.
+    fn may_bark(&self, line: VoiceLine, tick: u32) -> bool {
+        tick >= self.bark_quiet[Seen::bark_kind(line)]
+    }
+
+    fn barked(&mut self, line: VoiceLine, tick: u32) {
+        let kind = Seen::bark_kind(line);
+        self.bark_quiet[kind] = tick + BARK_COOLDOWN[kind];
     }
 }
 
@@ -481,9 +673,13 @@ pub struct Sounds {
     last_intensity: u8,
     muted: bool,
     music_on: bool,
-    /// The Master and Music sliders from Settings, 0..=100.
-    master: u8,
-    music: u8,
+    /// The volume sliders from Settings.
+    volumes: Volumes,
+    /// The rules for unit voice lines, and the clock they run on.
+    voice: VoiceGate,
+    epoch: Instant,
+    /// The music theme asked for (see [`SoundId::theme`]).
+    theme: u8,
     /// The battle cries still sounding.
     cries: CryCap,
     /// The duel (by the tick it was called) whose winner has been cheered.
@@ -562,10 +758,9 @@ fn open_audio() -> Result<Audio, gc_audio::AudioError> {
 }
 
 impl Sounds {
-    /// Open the sound card and start the music, at the Master and Music
-    /// sliders' settings (0..=100). None (with a note on stderr) if there
+    /// Open the sound card and start the music, at the sliders' settings. None (with a note on stderr) if there
     /// is no usable output; the game then runs silently.
-    pub fn start(regiment_capacity: usize, master: u8, music: u8) -> Option<Sounds> {
+    pub fn start(regiment_capacity: usize, volumes: Volumes) -> Option<Sounds> {
         match open_audio() {
             Ok(audio) => {
                 logln!(
@@ -583,8 +778,10 @@ impl Sounds {
                     last_intensity: 0,
                     muted: false,
                     music_on: true,
-                    master,
-                    music,
+                    volumes,
+                    voice: VoiceGate::default(),
+                    epoch: Instant::now(),
+                    theme: SoundId::MENU_THEME,
                     cries: CryCap::default(),
                     duel_cried: None,
                     hushed: false,
@@ -625,6 +822,7 @@ impl Sounds {
         self.land_at = None;
         self.fire = BedMix::default();
         self.kindled_at = None;
+        self.voice.forget();
         self.silence_beds();
     }
 
@@ -668,8 +866,17 @@ impl Sounds {
     /// Tell a freshly opened output what the player has set: mute, music
     /// on or off, and how much of the battle layer is playing.
     fn apply_state(&self) {
-        let (master, music) = levels(self.master, self.music, self.muted, self.music_on);
+        let (master, music) = levels(
+            self.volumes.master,
+            self.volumes.music,
+            self.muted,
+            self.music_on,
+        );
         self.audio.set_master_volume(master);
+        for bus in Bus::ALL {
+            self.audio.set_bus_volume(bus, self.volumes.of(bus));
+        }
+        self.audio.set_music_theme(self.theme);
         self.audio.set_music_volume(music);
         self.audio
             .set_music_intensity(f32::from(self.last_intensity) / 20.0);
@@ -719,11 +926,16 @@ impl Sounds {
     /// `voice` says what a regiment type sounds like (None for a type it
     /// doesn't know: it makes no cries). `known` says whether the player
     /// has seen a building: an unseen tower shoots and tolls unheard.
+    /// `viewer` is the side the player commands: its regiments bark when
+    /// attacked or broken, unless `barks` is off (watching a replay: nobody
+    /// is commanding).
+    #[allow(clippy::too_many_arguments)]
     pub fn observe(
         &mut self,
         world: &World,
         listener: Listener,
         heard: bool,
+        (viewer, barks): (PlayerId, bool),
         shown: impl Fn(RegimentHandle) -> bool,
         known: impl Fn(StructureHandle) -> bool,
         voice: impl Fn(UnitId) -> Option<Voice>,
@@ -734,7 +946,8 @@ impl Sounds {
         let tick = world.tick_count();
 
         self.volleys(world, heard, &shown, &known);
-        self.regiments_told(world, heard, &shown, &voice);
+        let now = self.epoch.elapsed().as_secs_f32();
+        self.regiments_told(world, heard, barks, (viewer, now), &shown, &voice);
         self.charges(world, heard, &shown, &voice);
         self.duel(world, heard, &shown, &voice);
 
@@ -765,7 +978,12 @@ impl Sounds {
             }
         }
         self.hushed = false;
-        self.beds_told(world, heard, listener.distance, roar.mix(roar_radius));
+        self.beds_told(
+            world,
+            heard,
+            listener.distance,
+            (roar.mix(roar_radius), roar.near),
+        );
 
         let intensity = (fighting / FULL_BATTLE).min(1.0);
         let byte = (intensity * 20.0).round() as u8;
@@ -781,7 +999,7 @@ impl Sounds {
     /// and the crackle of the fires. The sky sets the rain and the wind's
     /// strength, and a flood the water's. Off while a rejoining player
     /// catches up or no match is on screen.
-    fn beds_told(&mut self, world: &World, heard: bool, zoom: f32, roar: BedMix) {
+    fn beds_told(&mut self, world: &World, heard: bool, zoom: f32, (roar, fights): (BedMix, f32)) {
         let tick = world.tick_count();
         let on = heard && self.live;
         // The ground is not scanned while the beds are off.
@@ -819,6 +1037,13 @@ impl Sounds {
         // The roar of the fighting is not hushed by distance of the camera
         // alone: it is already weighted by it.
         beds[BATTLE] = roar;
+        let layers = fight_layers(roar, fights, self.rain, land.lands[FEN], hush);
+        for (bed, layer) in [CLASH_SMALL, CLASH_LARGE, RAIN_ARMOUR, INSECTS]
+            .into_iter()
+            .zip(layers)
+        {
+            beds[bed] = layer;
+        }
         for (bed, mix) in beds.into_iter().enumerate() {
             let mix = BedMix {
                 level: mix.level.min(1.0),
@@ -863,12 +1088,19 @@ impl Sounds {
     /// The slot noting `handle`'s cool-down: a new one when a regiment has
     /// taken the slot of another.
     fn seen_mut(&mut self, handle: RegimentHandle) -> &mut Seen {
-        let slot = &mut self.seen[handle.index as usize];
+        Sounds::seen_slot(&mut self.seen, handle)
+    }
+
+    /// [`seen_mut`](Sounds::seen_mut) on the slots alone, for when the rest
+    /// of `self` is in use.
+    fn seen_slot(seen: &mut [Option<Seen>], handle: RegimentHandle) -> &mut Seen {
+        let slot = &mut seen[handle.index as usize];
         if slot.is_none_or(|s| s.handle != handle) {
             *slot = Some(Seen {
                 handle,
                 quiet_until: 0,
                 cry_quiet: [0; 4],
+                bark_quiet: [0; 2],
             });
         }
         slot.as_mut().expect("just filled")
@@ -882,14 +1114,36 @@ impl Sounds {
         &mut self,
         world: &World,
         heard: bool,
+        barks: bool,
+        (viewer, now): (PlayerId, f32),
         shown: &impl Fn(RegimentHandle) -> bool,
         voice: &impl Fn(UnitId) -> Option<Voice>,
     ) {
         let tick = world.tick_count();
+        let barking = heard && barks;
         for e in world.events() {
             match *e {
-                Event::Contact { regiment, .. } => {
+                Event::Contact { regiment, foe } => {
+                    // The one met was attacked (a charge, or a flank). Both
+                    // sides get a Contact, so the player's regiment barks
+                    // only when the foe came charging and it did not.
                     if let Some(r) = world.regiments.get(regiment) {
+                        if barking
+                            && r.owner == viewer
+                            && r.charge == 0
+                            && world
+                                .regiments
+                                .get(foe)
+                                .is_some_and(|f| f.owner != viewer && f.charge > 0)
+                        {
+                            self.bark(
+                                world,
+                                regiment,
+                                VoiceLine::UnderAttack,
+                                (viewer, now),
+                                voice,
+                            );
+                        }
                         self.hushed = !heard || !shown(regiment);
                         let at = from_fx_vec(r.position);
                         self.play_at(SoundId::Charge, at, 1.0, 1.4, PRI_CHARGE);
@@ -920,6 +1174,15 @@ impl Sounds {
                                     MoraleState::Shattered,
                                 ) => {
                                     self.cry(tick, Some(regiment), v, Cry::Rout, at);
+                                    if barking {
+                                        self.bark(
+                                            world,
+                                            regiment,
+                                            VoiceLine::Routing,
+                                            (viewer, now),
+                                            voice,
+                                        );
+                                    }
                                 }
                                 (MoraleState::Routing, to) if !to.broken() => {
                                     self.cry(tick, Some(regiment), v, Cry::Rally, at);
@@ -930,6 +1193,15 @@ impl Sounds {
                     }
                 }
                 Event::Losses { regiment, lost } => {
+                    if barking && lost > 0 {
+                        self.bark(
+                            world,
+                            regiment,
+                            VoiceLine::UnderAttack,
+                            (viewer, now),
+                            voice,
+                        );
+                    }
                     let Some(r) = world.regiments.get(regiment).filter(|r| r.engaged) else {
                         continue;
                     };
@@ -967,8 +1239,7 @@ impl Sounds {
                 // is a softer, slower sound.
                 Event::Flooded { closed } if heard => {
                     let (gain, speed) = if closed { (0.8, 1.0) } else { (0.4, 0.8) };
-                    self.audio
-                        .play_muffled(SoundId::FloodRush, gain, 0.0, PRI_MORALE, 0.2, speed);
+                    self.emit(SoundId::FloodRush, gain, 0.0, PRI_MORALE, 0.2, speed);
                 }
                 _ => {}
             }
@@ -1009,12 +1280,13 @@ impl Sounds {
             Cry::Rout | Cry::Rally => 0.8,
             Cry::Victory => 1.0,
         };
-        self.play_at(
+        self.play_at_speed(
             SoundId::cry(voice.faction.index() as u8, kind),
             at,
             gain,
             CRY_REACH,
             PRI_CRY,
+            1.0,
         );
         true
     }
@@ -1257,7 +1529,7 @@ impl Sounds {
         let near = 1.0 - distance / radius;
         let pan = offset.dot(self.right) / (radius * 0.5);
         // The highs go first with distance.
-        self.audio.play_muffled(
+        self.emit(
             sound,
             gain * near * near,
             pan,
@@ -1265,6 +1537,14 @@ impl Sounds {
             (1.0 - near + self.muffle).min(1.0),
             speed,
         );
+    }
+
+    /// Every sound the game plays goes out here. The volume sliders (Master
+    /// included, and mute with it) are the mixer's: it puts each sound on its
+    /// bus ([`SoundId::bus`]).
+    fn emit(&self, sound: SoundId, gain: f32, pan: f32, priority: u8, dull: f32, speed: f32) {
+        self.audio
+            .play_muffled(sound, gain, pan, priority, dull, speed);
     }
 
     /// A siege's sound, where it happened (see [`crate::siege`]): blows
@@ -1355,7 +1635,7 @@ impl Sounds {
             P::HitConfirm => (SoundId::HitArmour, 0.4, 1.15, PRI_CRY),
             P::Dodge => (SoundId::ArrowRelease, 0.3, 0.6, PRI_BLOWS),
         };
-        self.audio.play_muffled(id, gain, 0.0, priority, 0.0, speed);
+        self.emit(id, gain, 0.0, priority, 0.0, speed);
     }
 
     /// Thunder, heard everywhere: `loud` (0 to 1) is how near the stroke
@@ -1364,7 +1644,7 @@ impl Sounds {
     /// stroke at `THUNDER_GAIN` of full, leaving room to turn it up.
     pub fn thunder(&self, loud: f32, volume: f32) {
         let loud = loud.clamp(0.0, 1.0);
-        self.audio.play_muffled(
+        self.emit(
             SoundId::Thunder,
             loud * THUNDER_GAIN * volume,
             0.0,
@@ -1378,8 +1658,8 @@ impl Sounds {
     /// a horn, loud wherever the camera is, panned towards it.
     pub fn ambush(&self, at: Vec2) {
         let pan = ((at - self.focus).dot(self.right) / self.hearing.max(1.0)).clamp(-1.0, 1.0);
-        self.audio.play(SoundId::Charge, 1.0, pan, PRI_MORALE);
-        self.audio.play(SoundId::RoutHorn, 0.6, pan, PRI_MORALE);
+        self.emit(SoundId::Charge, 1.0, pan, PRI_MORALE, 0.0, 1.0);
+        self.emit(SoundId::RoutHorn, 0.6, pan, PRI_MORALE, 0.0, 1.0);
     }
 
     /// Interface click: full volume, centred.
@@ -1389,18 +1669,77 @@ impl Sounds {
             UiSound::Move => SoundId::UiMove,
             UiSound::Attack => SoundId::UiAttack,
         };
-        self.audio.play(id, 0.8, 0.0, PRI_UI);
+        self.emit(id, 0.8, 0.0, PRI_UI, 0.0, 1.0);
     }
 
-    /// The Master and Music sliders moved (0..=100): applies at once.
-    pub fn set_volumes(&mut self, master: u8, music: u8) {
-        // Any settings change comes here, a typed name included.
-        if (master, music) == (self.master, self.music) {
+    /// A unit voice line, in `faction`'s voice, for the regiment the player
+    /// has just selected ([`VoiceLine::Select`]) or ordered
+    /// ([`VoiceLine::Order`]): centred, at most one line at a time, and not
+    /// again soon after the last of its kind (see [`VoiceGate`]).
+    pub fn acknowledge(&mut self, line: VoiceLine, faction: gc_ai::Faction) {
+        let now = self.epoch.elapsed().as_secs_f32();
+        if let Some(take) = self.voice.admit(line, now, false) {
+            let id = SoundId::voice(faction.index() as u8, line, take);
+            self.emit(id, ACK_GAIN, 0.0, PRI_VOICE, 0.0, 1.0);
+        }
+    }
+
+    /// A bark of one of the player's own regiments (`regiment`), `line` being
+    /// [`VoiceLine::UnderAttack`] or [`VoiceLine::Routing`]: in its faction's
+    /// voice, panned towards it, unless it isn't the player's (`viewer`'s),
+    /// the sound is off, it barked this way not long ago, or another voice
+    /// line is sounding. A regiment out of view (outside the camera's
+    /// hearing) is told of sooner than one the player can see.
+    fn bark(
+        &mut self,
+        world: &World,
+        regiment: RegimentHandle,
+        line: VoiceLine,
+        (viewer, now): (PlayerId, f32),
+        voice: &impl Fn(UnitId) -> Option<Voice>,
+    ) {
+        // Most barks are refused: look at the cheap reasons first.
+        if self.voice.closed(line, now) {
             return;
         }
-        self.master = master;
-        self.music = music;
+        let Some(r) = world.regiments.get(regiment).filter(|r| r.owner == viewer) else {
+            return;
+        };
+        let Some(v) = voice(r.unit) else {
+            return;
+        };
+        let at = from_fx_vec(r.position);
+        let far = !self.in_earshot(at, 1.0);
+        let tick = world.tick_count();
+        let seen = Sounds::seen_slot(&mut self.seen, regiment);
+        if !seen.may_bark(line, tick) || self.voice.admit(line, now, far).is_none() {
+            return;
+        }
+        seen.barked(line, tick);
+        let side = (at - self.focus).dot(self.right) / self.hearing.max(1.0);
+        let id = SoundId::voice(v.faction.index() as u8, line, 0);
+        let pan = (side * 0.6).clamp(-0.8, 0.8);
+        self.emit(id, BARK_GAIN, pan, PRI_VOICE, 0.0, 1.0);
+    }
+
+    /// The Settings sliders moved: applies at once.
+    pub fn set_volumes(&mut self, volumes: Volumes) {
+        // Any settings change comes here, a typed name included.
+        if volumes == self.volumes {
+            return;
+        }
+        self.volumes = volumes;
         self.apply_state();
+    }
+
+    /// The music theme: a faction's ([`gc_ai::Faction::index`]) while its
+    /// match is on, [`SoundId::MENU_THEME`] in the menus. Changing it fades
+    /// the old one out and the new one in.
+    pub fn set_theme(&mut self, theme: u8) {
+        if theme != self.theme {
+            self.theme = theme;
+            self.audio.set_music_theme(theme);
+        }
     }
 
     /// M: silence or restore everything.
@@ -1449,6 +1788,7 @@ mod tests {
                 handle,
                 quiet_until: 900,
                 cry_quiet: [900; 4],
+                bark_quiet: [0; 2],
             });
             4
         ];
@@ -1490,6 +1830,7 @@ mod tests {
             handle,
             quiet_until: 0,
             cry_quiet: [0; 4],
+            bark_quiet: [0; 2],
         };
         assert!(seen.may_cry(Cry::Charge, 50));
         seen.cried(Cry::Charge, 50);
@@ -1728,5 +2069,279 @@ mod tests {
     fn embedded_sound_bank_is_complete() {
         let bank = Bank::parse(BANK).expect("embedded sound bank parses");
         bank.require_all().expect("every sound is present");
+    }
+
+    #[test]
+    fn every_voice_line_fits_its_slot_and_every_theme_is_in_step() {
+        let bank = Bank::parse(BANK).expect("embedded sound bank parses");
+        let seconds = |id: SoundId| {
+            let clip = bank.clip(id).expect("in the bank");
+            clip.samples as f32 / clip.rate as f32
+        };
+        for id in SoundId::ALL.into_iter().filter(|id| id.is_voice_line()) {
+            assert!(seconds(id) <= VOICE_SECONDS, "{id:?} runs {}s", seconds(id));
+        }
+        for theme in 0..SoundId::MENU_THEME {
+            let (calm, battle) = SoundId::theme(theme);
+            let battle = battle.expect("a faction's theme has a battle layer");
+            let (a, b) = (bank.clip(calm).unwrap(), bank.clip(battle).unwrap());
+            assert_eq!(a.samples, b.samples, "theme {theme}'s layers are in step");
+            assert_eq!(a.rate, b.rate);
+            assert!(a.looped && b.looped);
+        }
+        assert!(bank.clip(SoundId::MusicMenu).unwrap().looped);
+    }
+
+    /// The times the gate is asked at, and what it says.
+    fn said(gate: &mut VoiceGate, line: VoiceLine, now: f32, far: bool) -> bool {
+        gate.admit(line, now, far).is_some()
+    }
+
+    #[test]
+    fn only_one_voice_line_sounds_at_a_time() {
+        let mut gate = VoiceGate::default();
+        assert!(said(&mut gate, VoiceLine::Select, 10.0, false));
+        // Another line while it sounds is left out, whatever it is ...
+        assert!(!said(&mut gate, VoiceLine::Order, 10.5, false));
+        assert!(!said(&mut gate, VoiceLine::Routing, 10.5, true));
+        assert!(!said(&mut gate, VoiceLine::UnderAttack, 10.9, true));
+        // ... and the one left out doesn't use up its cool-down.
+        assert!(said(&mut gate, VoiceLine::Order, 10.0 + VOICE_SLOT, false));
+    }
+
+    #[test]
+    fn clicking_over_and_over_does_not_repeat_the_acknowledgement() {
+        let mut gate = VoiceGate::default();
+        assert!(said(&mut gate, VoiceLine::Select, 0.0, false));
+        for k in 1..=8 {
+            let now = k as f32 * 0.2;
+            assert!(!said(&mut gate, VoiceLine::Select, now, false), "at {now}");
+        }
+        assert!(said(&mut gate, VoiceLine::Select, ACK_COOLDOWN[0], false));
+        // Selecting then ordering is natural: both are heard.
+        let mut gate = VoiceGate::default();
+        assert!(said(&mut gate, VoiceLine::Select, 0.0, false));
+        assert!(said(&mut gate, VoiceLine::Order, VOICE_SLOT, false));
+        assert!(!said(&mut gate, VoiceLine::Order, 2.0 * VOICE_SLOT, false));
+    }
+
+    #[test]
+    fn acknowledgements_take_turns_between_their_two_takes() {
+        let mut gate = VoiceGate::default();
+        let takes: Vec<u8> = (0..4)
+            .map(|k| {
+                gate.admit(VoiceLine::Select, k as f32 * 10.0, false)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(takes, [0, 1, 0, 1]);
+        // An order's turn doesn't depend on a selection's.
+        assert_eq!(gate.admit(VoiceLine::Order, 100.0, false), Some(0));
+    }
+
+    #[test]
+    fn a_regiment_out_of_view_is_barked_about_sooner_than_one_on_screen() {
+        let mut far = VoiceGate::default();
+        assert!(said(&mut far, VoiceLine::UnderAttack, 0.0, true));
+        assert!(!said(
+            &mut far,
+            VoiceLine::UnderAttack,
+            ATTACKED_GAP_FAR - 0.1,
+            true
+        ));
+        assert!(said(
+            &mut far,
+            VoiceLine::UnderAttack,
+            ATTACKED_GAP_FAR,
+            true
+        ));
+        let mut near = VoiceGate::default();
+        assert!(said(&mut near, VoiceLine::UnderAttack, 0.0, false));
+        assert!(!said(
+            &mut near,
+            VoiceLine::UnderAttack,
+            ATTACKED_GAP_FAR,
+            false
+        ));
+        assert!(said(
+            &mut near,
+            VoiceLine::UnderAttack,
+            ATTACKED_GAP_NEAR,
+            false
+        ));
+        const { assert!(ATTACKED_GAP_FAR < ATTACKED_GAP_NEAR) };
+    }
+
+    #[test]
+    fn a_near_bark_does_not_hold_back_a_far_one_for_its_own_gap() {
+        let mut gate = VoiceGate::default();
+        assert!(said(&mut gate, VoiceLine::UnderAttack, 0.0, false));
+        // A bark about a regiment out of view waits only its own, shorter gap.
+        assert!(!said(
+            &mut gate,
+            VoiceLine::UnderAttack,
+            ATTACKED_GAP_FAR - 0.1,
+            true
+        ));
+        assert!(said(
+            &mut gate,
+            VoiceLine::UnderAttack,
+            ATTACKED_GAP_FAR,
+            true
+        ));
+    }
+
+    #[test]
+    fn routing_has_its_own_gap_and_a_new_match_clears_the_gate() {
+        let mut gate = VoiceGate::default();
+        assert!(said(&mut gate, VoiceLine::Routing, 0.0, false));
+        assert!(!said(
+            &mut gate,
+            VoiceLine::Routing,
+            ROUTING_GAP - 0.1,
+            false
+        ));
+        // An alarm is another bark: it only waits for the line to end.
+        assert!(said(&mut gate, VoiceLine::UnderAttack, VOICE_SLOT, false));
+        assert!(said(
+            &mut gate,
+            VoiceLine::Routing,
+            ROUTING_GAP + VOICE_SLOT,
+            false
+        ));
+        gate.forget();
+        assert!(said(&mut gate, VoiceLine::Select, 0.0, false));
+    }
+
+    #[test]
+    fn a_regiment_barks_again_only_after_its_cool_down() {
+        let handle = RegimentHandle {
+            index: 1,
+            generation: 1,
+        };
+        let seen = Seen {
+            handle,
+            quiet_until: 0,
+            cry_quiet: [0; 4],
+            bark_quiet: [0; 2],
+        };
+        assert_eq!(seen.bark_quiet, [0, 0], "a fresh regiment may bark at once");
+        let mut seen = seen;
+        assert!(seen.may_bark(VoiceLine::UnderAttack, 0));
+        seen.barked(VoiceLine::UnderAttack, 100);
+        let wait = 100 + BARK_COOLDOWN[0];
+        assert!(!seen.may_bark(VoiceLine::UnderAttack, wait - 1));
+        assert!(seen.may_bark(VoiceLine::UnderAttack, wait));
+        assert!(
+            seen.may_bark(VoiceLine::Routing, 100),
+            "each kind has its own"
+        );
+        // Longer for being attacked (it is attacked all fight) than for
+        // breaking (which it does once).
+        assert!(BARK_COOLDOWN[0] > BARK_COOLDOWN[1]);
+        assert!(BARK_COOLDOWN[1] >= 8 * TICKS_PER_SECOND);
+    }
+
+    #[test]
+    fn each_slider_sets_the_volume_of_its_own_sounds() {
+        let v = Volumes {
+            master: 100,
+            music: 10,
+            effects: 50,
+            voices: 25,
+            interface: 100,
+        };
+        assert_eq!(v.of(Bus::Effects), 0.5);
+        assert_eq!(v.of(Bus::Voices), 0.25);
+        assert_eq!(v.of(Bus::Interface), 1.0);
+        let silent = Volumes {
+            effects: 0,
+            voices: 0,
+            interface: 0,
+            ..v
+        };
+        for bus in Bus::ALL {
+            assert_eq!(silent.of(bus), 0.0);
+        }
+        // A hand-edited slider past the end doesn't boost.
+        assert_eq!(Volumes { voices: 250, ..v }.of(Bus::Voices), 1.0);
+    }
+
+    fn roar(level: f32) -> BedMix {
+        BedMix {
+            level,
+            pan: 0.5,
+            dull: 0.05,
+        }
+    }
+
+    #[test]
+    fn a_small_fight_is_distant_clashes_and_a_large_one_a_crowd_of_them() {
+        let none = BedMix::default();
+        let small = fight_layers(roar(0.4), 0.8, 0.0, none, 1.0);
+        let large = fight_layers(roar(0.9), 6.0, 0.0, none, 1.0);
+        assert!(small[0].level > 0.0 && small[1].level == 0.0);
+        assert!(large[1].level > 0.0 && large[0].level == 0.0);
+        let between = fight_layers(roar(0.8), 3.0, 0.0, none, 1.0);
+        assert!(
+            between[0].level > 0.0 && between[1].level > 0.0,
+            "they blend"
+        );
+        // Heard from afar, towards the fight, and never above their bed.
+        for layer in [small[0], large[1], between[0]] {
+            assert!(layer.dull >= 0.25 && layer.pan == 0.5 && layer.level <= 1.0);
+        }
+        // Nothing fighting, nothing clashing.
+        let quiet = fight_layers(BedMix::default(), 0.0, 0.0, none, 1.0);
+        assert!(quiet[0].level == 0.0 && quiet[1].level == 0.0);
+    }
+
+    #[test]
+    fn rain_on_armour_needs_both_rain_and_fighting() {
+        let none = BedMix::default();
+        assert_eq!(fight_layers(roar(0.8), 4.0, 0.0, none, 1.0)[2].level, 0.0);
+        assert_eq!(
+            fight_layers(BedMix::default(), 0.0, 1.0, none, 1.0)[2].level,
+            0.0
+        );
+        let drizzle = fight_layers(roar(0.8), 4.0, 0.3, none, 1.0)[2].level;
+        let downpour = fight_layers(roar(0.8), 4.0, 1.0, none, 1.0)[2].level;
+        assert!(0.0 < drizzle && drizzle < downpour && downpour <= 1.0);
+        let small_fight = fight_layers(roar(0.2), 1.0, 1.0, none, 1.0)[2].level;
+        assert!(small_fight < downpour, "a bigger fight patters louder");
+    }
+
+    #[test]
+    fn the_fens_insects_follow_the_fen_and_give_way_to_fighting_and_rain() {
+        let fen = BedMix {
+            level: 0.8,
+            pan: 0.0,
+            dull: 0.25,
+        };
+        let calm = fight_layers(BedMix::default(), 0.0, 0.0, fen, 1.0)[3].level;
+        assert!(calm > 0.5);
+        assert_eq!(
+            fight_layers(BedMix::default(), 0.0, 0.0, BedMix::default(), 1.0)[3].level,
+            0.0,
+            "no fen, no insects"
+        );
+        let fighting = fight_layers(roar(0.9), 6.0, 0.0, fen, 1.0)[3].level;
+        let raining = fight_layers(BedMix::default(), 0.0, 1.0, fen, 1.0)[3].level;
+        assert!(fighting < calm && raining < calm && fighting > 0.0 && raining > 0.0);
+        let zoomed_out = fight_layers(BedMix::default(), 0.0, 0.0, fen, 0.3)[3].level;
+        assert!(
+            zoomed_out < calm,
+            "the zoom hushes them like the other land beds"
+        );
+    }
+
+    #[test]
+    fn the_ambience_layers_are_beds_in_the_right_places() {
+        assert_eq!(SoundId::BEDS[CLASH_SMALL], SoundId::BedClashSmall);
+        assert_eq!(SoundId::BEDS[CLASH_LARGE], SoundId::BedClashLarge);
+        assert_eq!(SoundId::BEDS[RAIN_ARMOUR], SoundId::BedRainArmour);
+        assert_eq!(SoundId::BEDS[INSECTS], SoundId::BedInsects);
+        assert_eq!(SoundId::BEDS[LANDS + FEN], SoundId::BedFen);
+        assert_eq!(land_slot(gc_map::def::Land::Fen) as usize, FEN);
     }
 }

@@ -1,7 +1,10 @@
 //! The sounds themselves: small additive/subtractive synthesis recipes.
 
+use crate::det::Det;
 use gc_audio::SoundId;
 use std::f32::consts::TAU;
+
+mod themes;
 
 pub const SFX_RATE: u32 = 22_050;
 pub const MUSIC_RATE: u32 = 16_000;
@@ -84,6 +87,22 @@ pub fn all() -> Vec<Rendered> {
     clips.push(sfx(SoundId::HitHeavy, 0.9, hit_heavy()));
     clips.push(sfx(SoundId::Kindle, 0.8, kindle()));
     clips.push(sfx(SoundId::FloodRush, 0.85, flood_rush()));
+    // The unit voices: acknowledgements and barks (see `lines`).
+    clips.extend(crate::lines::all());
+    // Layers over the battle bed: by the size of the fight, rain on armour
+    // and the fen's insects.
+    clips.push(bed(SoundId::BedClashSmall, bed_clash(Fight::Small)));
+    clips.push(bed(SoundId::BedClashLarge, bed_clash(Fight::Large)));
+    clips.push(bed(SoundId::BedRainArmour, bed_rain_armour()));
+    clips.push(bed(SoundId::BedInsects, bed_insects()));
+    // The factions' themes (calm and battle, in step) and the menus' theme.
+    clips.push(music(SoundId::MusicBroodCalm, themes::brood_calm()));
+    clips.push(music(SoundId::MusicBroodBattle, themes::brood_battle()));
+    clips.push(music(SoundId::MusicChoirCalm, themes::choir_calm()));
+    clips.push(music(SoundId::MusicChoirBattle, themes::choir_battle()));
+    clips.push(music(SoundId::MusicConcordCalm, themes::concord_calm()));
+    clips.push(music(SoundId::MusicConcordBattle, themes::concord_battle()));
+    clips.push(music(SoundId::MusicMenu, themes::menu()));
     clips
 }
 
@@ -105,7 +124,7 @@ fn looped_noise(len: usize, seed: u32, mut f: impl FnMut(f32, usize) -> f32) -> 
         .map(|i| {
             if i < fade {
                 let w = (i as f32 / fade as f32) * (TAU / 4.0);
-                raw[i] * w.sin() + raw[len + i] * w.cos()
+                raw[i] * w.dsin() + raw[len + i] * w.dcos()
             } else {
                 raw[i]
             }
@@ -178,7 +197,7 @@ fn bed_water() -> Buf {
             at,
             |t, _| {
                 phase += TAU * base * (1.0 + 2.2 * t) / rate;
-                phase.sin() * amp * (t / 0.004).min(1.0) * decay(t, 0.018)
+                phase.dsin() * amp * (t / 0.004).min(1.0) * decay(t, 0.018)
             },
             0.08,
             25 + k,
@@ -252,7 +271,7 @@ fn bed_battle() -> Buf {
         let amp = 0.05 + 0.06 * (rng.noise() * 0.5 + 0.5);
         buf.at(
             at,
-            |t, _| (TAU * f * t).sin() * amp * decay(t, 0.05),
+            |t, _| (TAU * f * t).dsin() * amp * decay(t, 0.05),
             0.2,
             100 + k,
         );
@@ -273,6 +292,50 @@ fn scatter_ticks(buf: &mut Buf, count: u32, band: (f32, f32), amp: f32, tau: f32
     }
 }
 
+/// Scattered trills: `count` runs of a high tone chopped fast. Each draws
+/// its start, pitch, chop rate and length at random from `(low, spread)`.
+struct Trills {
+    count: u32,
+    /// The random stream's seed, and the first trill's own noise seed.
+    seed: (u32, u32),
+    pitch: (f32, f32),
+    rate: (f32, f32),
+    dur: (f32, f32),
+    /// Chop with a squared (sharper) gate.
+    squared: bool,
+    /// Draw the length before the chop rate (the order the stream is read).
+    dur_first: bool,
+    attack: f32,
+    amp: f32,
+}
+
+fn trills(buf: &mut Buf, p: &Trills) {
+    let mut rng = Rng(p.seed.0);
+    let mut unit = move || rng.noise() * 0.5 + 0.5;
+    let power = if p.squared { 2 } else { 1 };
+    for k in 0..p.count {
+        let at = unit() * BED_SECONDS;
+        let f = p.pitch.0 + p.pitch.1 * unit();
+        let (chop, dur);
+        if p.dur_first {
+            dur = p.dur.0 + p.dur.1 * unit();
+            chop = p.rate.0 + p.rate.1 * unit();
+        } else {
+            chop = p.rate.0 + p.rate.1 * unit();
+            dur = p.dur.0 + p.dur.1 * unit();
+        }
+        buf.at(
+            at,
+            |t, _| {
+                let gate = (TAU * chop * t).dsin().max(0.0).powi(power);
+                (TAU * f * t).dsin() * gate * adsr(t, p.attack, 0.08, dur) * p.amp
+            },
+            dur,
+            p.seed.1 + k,
+        );
+    }
+}
+
 /// A meadow: soft moving air and the trills of insects in the grass.
 fn bed_meadow() -> Buf {
     let rate = BED_RATE as f32;
@@ -285,22 +348,18 @@ fn bed_meadow() -> Buf {
     });
     let mut buf = bed_buf(samples);
     // Trills: a high tone chopped fast, for a moment, now and then.
-    let mut rng = Rng(63);
-    for k in 0..22u32 {
-        let at = (rng.noise() * 0.5 + 0.5) * BED_SECONDS;
-        let f = 3200.0 + 1500.0 * (rng.noise() * 0.5 + 0.5);
-        let chop = 38.0 + 30.0 * (rng.noise() * 0.5 + 0.5);
-        let len = 0.25 + 0.5 * (rng.noise() * 0.5 + 0.5);
-        buf.at(
-            at,
-            |t, _| {
-                let gate = (TAU * chop * t).sin().max(0.0);
-                (TAU * f * t).sin() * gate * adsr(t, 0.03, 0.08, len) * 0.07
-            },
-            len,
-            64 + k,
-        );
-    }
+    let trill = Trills {
+        count: 22,
+        seed: (63, 64),
+        pitch: (3200.0, 1500.0),
+        rate: (38.0, 30.0),
+        dur: (0.25, 0.5),
+        squared: false,
+        dur_first: false,
+        attack: 0.03,
+        amp: 0.07,
+    };
+    trills(&mut buf, &trill);
     buf
 }
 
@@ -328,7 +387,10 @@ fn bed_forest() -> Buf {
             |t, r| {
                 phase += TAU * base * (1.0 - 0.25 * t) / rate;
                 let wobble = 1.0 + 0.5 * r.noise();
-                (phase.sin() + 0.5 * (phase * 2.0).sin()) * adsr(t, 0.12, 0.3, 0.9) * 0.08 * wobble
+                (phase.dsin() + 0.5 * (phase * 2.0).dsin())
+                    * adsr(t, 0.12, 0.3, 0.9)
+                    * 0.08
+                    * wobble
             },
             0.9,
             74 + k,
@@ -351,7 +413,7 @@ fn bed_fen() -> Buf {
     // The drone: two low tones whole cycles long in the loop, so it joins.
     let (f1, f2) = (56.0, 83.0);
     for (f, a) in [(f1, 0.1), (f2, 0.06)] {
-        buf.at(0.0, |t, _| (TAU * f * t).sin() * a, BED_SECONDS, 83);
+        buf.at(0.0, |t, _| (TAU * f * t).dsin() * a, BED_SECONDS, 83);
     }
     // Frogs: a croak is a low tone chopped at about 25 Hz; they call in pairs.
     let mut rng = Rng(84);
@@ -362,8 +424,8 @@ fn bed_fen() -> Buf {
             buf.at(
                 at + 0.2 * r as f32,
                 |t, _| {
-                    let gate = (TAU * 26.0 * t).sin().max(0.0);
-                    ((TAU * f * t).sin() + 0.5 * (TAU * f * 2.0 * t).sin())
+                    let gate = (TAU * 26.0 * t).dsin().max(0.0);
+                    ((TAU * f * t).dsin() + 0.5 * (TAU * f * 2.0 * t).dsin())
                         * gate
                         * adsr(t, 0.01, 0.06, 0.16)
                         * 0.1
@@ -395,8 +457,8 @@ fn bed_highland() -> Buf {
         0.0,
         |t, _| {
             let g = (gust[((t * rate) as usize) % len] + 1.0) * 0.5;
-            let phase = TAU * f * t - 50.0 * (TAU * 0.5 * t).cos();
-            phase.sin() * g.powi(3) * 0.05
+            let phase = TAU * f * t - 50.0 * (TAU * 0.5 * t).dcos();
+            phase.dsin() * g.powi(3) * 0.05
         },
         BED_SECONDS,
         93,
@@ -456,6 +518,120 @@ fn bed_fire() -> Buf {
     buf
 }
 
+/// How big a fight the clashing layer stands for.
+#[derive(Clone, Copy)]
+enum Fight {
+    /// A skirmish: a few clashes, far apart, over a faint haze.
+    Small,
+    /// A big battle: clashes crowding one on another over a steady roar.
+    Large,
+}
+
+/// A single clash heard from far off: a ring or two of steel on steel over
+/// a dull knock.
+fn far_clash(buf: &mut Buf, at: f32, amp: f32, seed: u32) {
+    let mut rng = Rng(seed);
+    let mut unit = move || rng.noise() * 0.5 + 0.5;
+    for k in 0..3u32 {
+        let f = 1100.0 + 1700.0 * unit();
+        tick(
+            buf,
+            at + 0.012 * k as f32 * unit(),
+            f,
+            amp * (0.5 + 0.5 * unit()),
+            0.03 + 0.03 * unit(),
+            seed + 10 + k,
+        );
+    }
+    knock(buf, at, 260.0 + 120.0 * unit(), amp * 0.9, seed + 20);
+}
+
+/// Distant clashes, to lay over the battle roar: a faint haze of crowd under
+/// scattered clashes of steel, few and far between for a small fight, many
+/// and close together for a large one.
+fn bed_clash(fight: Fight) -> Buf {
+    let rate = BED_RATE as f32;
+    let len = (BED_SECONDS * rate) as usize;
+    let (count, haze, seed) = match fight {
+        Fight::Small => (9u32, 0.25, 141),
+        Fight::Large => (46u32, 0.7, 151),
+    };
+    let surge = swell(len, rate, 0.5, seed);
+    let (mut hp, mut lp) = (OnePole::default(), Pole2::default());
+    let samples = looped_noise(len, seed + 1, |n, i| {
+        let s = (surge[i % len] + 1.0) * 0.5;
+        lp.low(hp.high(n, 250.0, rate), 1400.0, rate) * haze * (0.5 + 0.5 * s)
+    });
+    let mut buf = bed_buf(samples);
+    let mut rng = Rng(seed + 2);
+    for k in 0..count {
+        // Evenly spread with a jitter, so a small fight doesn't clump.
+        let slot = BED_SECONDS / count as f32;
+        let at = (k as f32 + 0.5 + 0.8 * rng.noise() * 0.5) * slot;
+        let amp = 0.12 + 0.12 * (rng.noise() * 0.5 + 0.5);
+        far_clash(
+            &mut buf,
+            at.rem_euclid(BED_SECONDS),
+            amp,
+            seed + 30 + k * 40,
+        );
+    }
+    buf
+}
+
+/// Rain pattering on helmets, mail and shields: a dense scatter of tiny
+/// metallic pings over a bright hiss.
+fn bed_rain_armour() -> Buf {
+    let rate = BED_RATE as f32;
+    let len = (BED_SECONDS * rate) as usize;
+    let burst = swell(len, rate, 0.4, 161);
+    let (mut hp, mut lp) = (OnePole::default(), Pole2::default());
+    let samples = looped_noise(len, 162, |n, i| {
+        let b = (burst[i % len] + 1.0) * 0.5;
+        lp.low(hp.high(n, 2500.0, rate), 7000.0, rate) * 0.25 * (0.7 + 0.3 * b)
+    });
+    let mut buf = bed_buf(samples);
+    scatter_ticks(&mut buf, 420, (2400.0, 6400.0), 0.22, 0.005, 163);
+    scatter_ticks(&mut buf, 90, (1200.0, 2400.0), 0.18, 0.012, 164);
+    buf
+}
+
+/// A fen's insects: the thin whine of mosquitoes, beating, and bursts of a
+/// trilling chirp (each a tone chopped at about 40 Hz).
+fn bed_insects() -> Buf {
+    let mut buf = Buf::looping(BED_SECONDS, BED_RATE);
+    // Whines: whole cycles in the loop, so it joins. Each swells slowly.
+    for (k, (f, a, w)) in [
+        (3200.0f32, 0.07f32, 0.25f32),
+        (3217.0, 0.06, 0.375),
+        (4403.0, 0.04, 0.125),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        buf.at(
+            0.0,
+            |t, _| (TAU * f * t).dsin() * a * (0.55 + 0.45 * (TAU * w * t).dsin()),
+            BED_SECONDS,
+            132 + k as u32,
+        );
+    }
+    // Trills: short runs of pulses, a few at once, at different pitches.
+    let trill = Trills {
+        count: 16,
+        seed: (133, 140),
+        pitch: (3600.0, 1500.0),
+        rate: (34.0, 14.0),
+        dur: (0.25, 0.35),
+        squared: true,
+        dur_first: true,
+        attack: 0.04,
+        amp: 0.16,
+    };
+    trills(&mut buf, &trill);
+    buf
+}
+
 /// Steel turned aside on steel: a bright ring with a sharp tick.
 fn hit_parry() -> Buf {
     let mut b = Buf::new(0.35, SFX_RATE);
@@ -464,7 +640,7 @@ fn hit_parry() -> Buf {
         let f = 1700.0 * ratio;
         b.at(
             0.0,
-            |t, _| (TAU * f * t).sin() * amp * decay(t, tau),
+            |t, _| (TAU * f * t).dsin() * amp * decay(t, tau),
             0.35,
             131,
         );
@@ -506,8 +682,8 @@ fn hit_ichor() -> Buf {
         0.0,
         |t, rng| {
             phase += TAU * (230.0 - 140.0 * t.min(0.2) / 0.2) / rate;
-            let squelch = lp.low(rng.noise(), 900.0, rate) * (0.5 + 0.5 * (TAU * 38.0 * t).sin());
-            (squelch * 0.9 + phase.sin() * 0.5) * decay(t, 0.07)
+            let squelch = lp.low(rng.noise(), 900.0, rate) * (0.5 + 0.5 * (TAU * 38.0 * t).dsin());
+            (squelch * 0.9 + phase.dsin() * 0.5) * decay(t, 0.07)
         },
         0.3,
         160,
@@ -523,7 +699,7 @@ fn hit_crystal() -> Buf {
     for (f, amp, tau) in [(2350.0, 0.5, 0.1), (3150.0, 0.4, 0.07), (4400.0, 0.3, 0.05)] {
         b.at(
             0.0,
-            |t, _| (TAU * f * t).sin() * amp * decay(t, tau),
+            |t, _| (TAU * f * t).dsin() * amp * decay(t, tau),
             0.4,
             171,
         );
@@ -549,7 +725,7 @@ fn hit_armour() -> Buf {
         let f = 540.0 * ratio;
         b.at(
             0.0,
-            |t, _| (TAU * f * t).sin() * amp * decay(t, tau),
+            |t, _| (TAU * f * t).dsin() * amp * decay(t, tau),
             0.4,
             190,
         );
@@ -700,7 +876,7 @@ impl Rng {
 }
 
 fn decay(t: f32, tau: f32) -> f32 {
-    (-t / tau).exp()
+    (-t / tau).dexp()
 }
 
 /// Rise over `attack` seconds, hold, fall over `release` seconds before `dur`.
@@ -718,7 +894,7 @@ struct OnePole {
 
 impl OnePole {
     fn low(&mut self, x: f32, cutoff: f32, rate: f32) -> f32 {
-        let a = 1.0 - (-TAU * cutoff / rate).exp();
+        let a = 1.0 - (-TAU * cutoff / rate).dexp();
         self.y += a * (x - self.y);
         self.y
     }
@@ -746,7 +922,7 @@ impl Pole2 {
 /// Band-limited-ish sum of harmonics with a 1/k^power rolloff.
 fn harmonics(phase: f32, count: u32, power: f32) -> f32 {
     (1..=count)
-        .map(|k| (phase * k as f32).sin() / (k as f32).powf(power))
+        .map(|k| (phase * k as f32).dsin() / (k as f32).dpowf(power))
         .sum()
 }
 
@@ -760,7 +936,7 @@ fn drum(buf: &mut Buf, at: f32, amp: f32, base: f32, seed: u32) {
         |t, rng| {
             let f = base * (1.0 + 1.2 * decay(t, 0.05));
             phase += TAU * f / rate;
-            let body = phase.sin() * decay(t, 0.22);
+            let body = phase.dsin() * decay(t, 0.22);
             let skin = lp.low(rng.noise(), 500.0, rate) * decay(t, 0.03) * 1.5;
             amp * (body + skin)
         },
@@ -800,7 +976,7 @@ fn horn(buf: &mut Buf, at: f32, freq: f32, dur: f32, amp: f32, seed: u32) {
         |t, rng| {
             // Notes start a touch flat and slide up, like a real lip.
             let slide = 1.0 - 0.04 * decay(t, 0.05);
-            let vib = 1.0 + 0.006 * (TAU * 5.2 * t).sin() * (t * 4.0).min(1.0);
+            let vib = 1.0 + 0.006 * (TAU * 5.2 * t).dsin() * (t * 4.0).min(1.0);
             phase += TAU * freq * slide * vib / rate;
             let tone = harmonics(phase, 9, 1.1);
             let breath = lp.low(rng.noise(), 2500.0, rate) * 0.12 * decay(t, 0.15);
@@ -823,7 +999,8 @@ fn arrow_release() -> Buf {
         |t, _| {
             let f = 196.0 * (1.0 + 0.06 * decay(t, 0.03));
             phase += TAU * f / rate;
-            (phase.sin() + 0.5 * (phase * 2.0).sin() + 0.25 * (phase * 3.0).sin()) * decay(t, 0.09)
+            (phase.dsin() + 0.5 * (phase * 2.0).dsin() + 0.25 * (phase * 3.0).dsin())
+                * decay(t, 0.09)
         },
         0.5,
         1,
@@ -862,7 +1039,7 @@ fn arrow_impact() -> Buf {
             at,
             |t, rng| {
                 phase += TAU * f * (1.0 + decay(t, 0.02)) / rate;
-                let thump = phase.sin() * decay(t, 0.045);
+                let thump = phase.dsin() * decay(t, 0.045);
                 let crack = lp.low(rng.noise(), 2200.0, rate) * decay(t, 0.012) * 0.9;
                 amp * (thump + crack)
             },
@@ -895,7 +1072,7 @@ fn clash() -> Buf {
         let f = 640.0 * ratio;
         b.at(
             0.0,
-            |t, _| (TAU * f * t).sin() * amp * decay(t, tau),
+            |t, _| (TAU * f * t).dsin() * amp * decay(t, tau),
             0.7,
             4,
         );
@@ -903,7 +1080,7 @@ fn clash() -> Buf {
     // Body behind it.
     b.at(
         0.0,
-        |t, _| (TAU * 95.0 * t).sin() * decay(t, 0.05) * 0.5,
+        |t, _| (TAU * 95.0 * t).dsin() * decay(t, 0.05) * 0.5,
         0.2,
         5,
     );
@@ -939,8 +1116,8 @@ fn waver() -> Buf {
             0.0,
             |t, _| {
                 let sink = 1.0 - 0.06 * t;
-                let tremolo = 0.65 + 0.35 * (TAU * 5.5 * t).sin();
-                (TAU * f * sink * t).sin() * amp * tremolo * adsr(t, 0.2, 0.5, dur)
+                let tremolo = 0.65 + 0.35 * (TAU * 5.5 * t).dsin();
+                (TAU * f * sink * t).dsin() * amp * tremolo * adsr(t, 0.2, 0.5, dur)
             },
             dur,
             6,
@@ -979,7 +1156,7 @@ fn shatter() -> Buf {
         let tau = 0.12 + (rng.noise() * 0.5 + 0.5) * 0.35;
         b.at(
             start,
-            |t, _| (TAU * f * t).sin() * decay(t, tau) * 0.22,
+            |t, _| (TAU * f * t).dsin() * decay(t, tau) * 0.22,
             1.0,
             30 + i,
         );
@@ -987,7 +1164,7 @@ fn shatter() -> Buf {
     // The boom under it.
     b.at(
         0.0,
-        |t, _| (TAU * 52.0 * (1.0 + 0.5 * decay(t, 0.1)) * t).sin() * decay(t, 0.3) * 1.1,
+        |t, _| (TAU * 52.0 * (1.0 + 0.5 * decay(t, 0.1)) * t).dsin() * decay(t, 0.3) * 1.1,
         0.9,
         11,
     );
@@ -1009,7 +1186,7 @@ fn thud(buf: &mut Buf, at: f32, amp: f32, freq: f32, tau: f32, seed: u32) {
         at,
         |t, rng| {
             phase += TAU * freq * (1.0 + 0.9 * decay(t, 0.05)) / rate;
-            let body = phase.sin() * decay(t, tau);
+            let body = phase.dsin() * decay(t, tau);
             let knock = lp.low(rng.noise(), freq * 6.0, rate) * decay(t, 0.03) * 0.8;
             amp * (body + knock)
         },
@@ -1026,8 +1203,8 @@ fn knock(buf: &mut Buf, at: f32, freq: f32, amp: f32, seed: u32) {
     buf.at(
         at,
         |t, rng| {
-            let tone = (TAU * freq * t).sin() * decay(t, 0.045)
-                + 0.5 * (TAU * freq * 1.58 * t).sin() * decay(t, 0.03);
+            let tone = (TAU * freq * t).dsin() * decay(t, 0.045)
+                + 0.5 * (TAU * freq * 1.58 * t).dsin() * decay(t, 0.03);
             let air = lp.low(rng.noise(), freq * 3.0, rate) * decay(t, 0.012);
             amp * (tone * 0.8 + air * 0.6)
         },
@@ -1059,7 +1236,7 @@ fn tick(buf: &mut Buf, at: f32, freq: f32, amp: f32, tau: f32, seed: u32) {
     buf.at(
         at,
         |t, rng| {
-            let ring = (TAU * freq * t).sin() * decay(t, tau);
+            let ring = (TAU * freq * t).dsin() * decay(t, tau);
             let click = lp.low(rng.noise(), freq * 2.0, rate) * decay(t, tau * 0.5);
             amp * (ring * 0.5 + click)
         },
@@ -1075,8 +1252,8 @@ fn debris(buf: &mut Buf, from: f32, to: f32, count: u32, amp: f32, band: (f32, f
     let mut unit = move || rng.noise() * 0.5 + 0.5;
     for i in 0..count {
         let u = unit();
-        let when = from + (to - from) * u.powf(1.7);
-        let freq = band.0 * (band.1 / band.0).powf(unit());
+        let when = from + (to - from) * u.dpowf(1.7);
+        let freq = band.0 * (band.1 / band.0).dpowf(unit());
         let a = amp * (0.35 + 0.65 * unit()) * (1.0 - 0.6 * u);
         let tau = 0.004 + 0.01 * unit();
         tick(buf, when, freq, a, tau, seed + 1 + i);
@@ -1247,7 +1424,8 @@ fn thunder() -> Buf {
         0.1,
         |t, rng| {
             let n = rng.noise();
-            let swell = |at: f32, width: f32, peak: f32| peak * (-((t - at) / width).powi(2)).exp();
+            let swell =
+                |at: f32, width: f32, peak: f32| peak * (-((t - at) / width).powi(2)).dexp();
             let env = (swell(0.05, 0.2, 1.0)
                 + swell(0.5, 0.17, 0.75)
                 + swell(0.95, 0.2, 0.6)
@@ -1255,7 +1433,7 @@ fn thunder() -> Buf {
                 + 0.12 * decay(t, 1.2))
                 * ((2.3 - t) / 0.6).clamp(0.0, 1.0);
             // Two slow, unrelated wobbles, so the roll never settles into a beat.
-            let wob = 1.0 + 0.15 * (TAU * 3.1 * t).sin() + 0.12 * (TAU * 4.7 * t + 2.0).sin();
+            let wob = 1.0 + 0.15 * (TAU * 3.1 * t).dsin() + 0.12 * (TAU * 4.7 * t + 2.0).dsin();
             let low = rumble.low(n, 90.0 + 60.0 * decay(t, 1.0), rate) * 5.0;
             let growl = (growl_hi.low(n, 700.0, rate) - growl_lo.low(n, 160.0, rate)) * 2.2;
             (low + growl * decay(t, 0.9)) * env * wob
@@ -1302,7 +1480,7 @@ fn collapse() -> Buf {
                 * (3.0 - 2.0 * swell)
                 * decay((t - 0.2).max(0.0), 0.75)
                 * ((2.2 - t) / 0.8).clamp(0.0, 1.0);
-            let wob = 1.0 + 0.25 * (TAU * 7.3 * t).sin() + 0.15 * (TAU * 11.9 * t + 1.0).sin();
+            let wob = 1.0 + 0.25 * (TAU * 7.3 * t).dsin() + 0.15 * (TAU * 11.9 * t + 1.0).dsin();
             let low = rumble.low(n, 110.0, rate) * 4.0;
             let top = rush.low(
                 hp.high(n, 120.0, rate),
@@ -1353,7 +1531,7 @@ fn ui_select() -> Buf {
     for (f, amp) in [(1180.0, 1.0), (1770.0, 0.4)] {
         b.at(
             0.0,
-            |t, _| (TAU * f * t).sin() * amp * decay(t, 0.025),
+            |t, _| (TAU * f * t).dsin() * amp * decay(t, 0.025),
             0.1,
             14,
         );
@@ -1367,7 +1545,7 @@ fn ui_move() -> Buf {
         b.at(
             at,
             |t, _| {
-                let tone = (TAU * f * t).sin() + 0.3 * (TAU * f * 2.0 * t).sin();
+                let tone = (TAU * f * t).dsin() + 0.3 * (TAU * f * 2.0 * t).dsin();
                 tone * decay(t, 0.03) * (t / 0.004).min(1.0)
             },
             0.1,
@@ -1403,10 +1581,38 @@ fn ui_attack() -> Buf {
 
 // ------------------------------------------------------------------ music
 
-const BPM: f32 = 100.0;
-const BEAT: f32 = 60.0 / BPM;
-const BEATS: f32 = 32.0; // eight bars of four
-const LOOP_SECONDS: f32 = BEAT * BEATS;
+/// A theme's tempo: its beat in seconds and how many beats loop.
+#[derive(Clone, Copy)]
+pub struct Clock {
+    beat: f32,
+    beats: f32,
+}
+
+impl Clock {
+    const fn new(bpm: f32, beats: f32) -> Clock {
+        Clock {
+            beat: 60.0 / bpm,
+            beats,
+        }
+    }
+
+    /// How long the loop is.
+    pub fn seconds(self) -> f32 {
+        self.beat * self.beats
+    }
+
+    fn buf(self) -> Buf {
+        Buf::looping(self.seconds(), MUSIC_RATE)
+    }
+
+    /// Seconds at `beat` beats from the start.
+    fn at(self, beat: f32) -> f32 {
+        beat * self.beat
+    }
+}
+
+/// The Clans' tempo: 100 beats a minute, eight bars of four.
+const CLANS: Clock = Clock::new(100.0, 32.0);
 
 /// Hirajoshi in D, the Clans' scale (Hz).
 mod note {
@@ -1423,17 +1629,17 @@ mod note {
 }
 
 /// A breathy flute note, shakuhachi-style.
-fn flute(b: &mut Buf, beat: f32, beats: f32, freq: f32, amp: f32, seed: u32) {
+fn flute(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32, seed: u32) {
     let rate = b.rate;
-    let dur = beats * BEAT;
+    let dur = beats * c.beat;
     let mut phase = 0.0f32;
     let mut lp = OnePole::default();
     b.at(
-        beat * BEAT,
+        c.at(beat),
         |t, rng| {
-            let vib = 1.0 + 0.005 * (TAU * 5.0 * t).sin() * ((t - 0.25) * 3.0).clamp(0.0, 1.0);
+            let vib = 1.0 + 0.005 * (TAU * 5.0 * t).dsin() * ((t - 0.25) * 3.0).clamp(0.0, 1.0);
             phase += TAU * freq * vib / rate;
-            let tone = phase.sin() + 0.18 * (phase * 2.0).sin() + 0.06 * (phase * 3.0).sin();
+            let tone = phase.dsin() + 0.18 * (phase * 2.0).dsin() + 0.06 * (phase * 3.0).dsin();
             let breath = lp.low(rng.noise(), freq * 3.0, rate) * 0.35;
             amp * (tone + breath) * adsr(t, 0.14, 0.35, dur)
         },
@@ -1443,12 +1649,12 @@ fn flute(b: &mut Buf, beat: f32, beats: f32, freq: f32, amp: f32, seed: u32) {
 }
 
 /// A sustained low pad: a few harmonics with a slow swell.
-fn pad(b: &mut Buf, beat: f32, beats: f32, freq: f32, amp: f32) {
+fn pad(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32) {
     let rate = b.rate;
-    let dur = beats * BEAT;
+    let dur = beats * c.beat;
     let mut phase = 0.0f32;
     b.at(
-        beat * BEAT,
+        c.at(beat),
         |t, _| {
             phase += TAU * freq / rate;
             harmonics(phase, 5, 1.4) * amp * adsr(t, dur * 0.4, dur * 0.4, dur)
@@ -1458,13 +1664,41 @@ fn pad(b: &mut Buf, beat: f32, beats: f32, freq: f32, amp: f32) {
     );
 }
 
+/// Drums on every beat, hard on the bar, and a fill leading into each
+/// `phrase` beats (the other themes'; the Clans' battle loop keeps its own
+/// fills so its bytes do not change). `base` is the drums' pitch.
+fn drums(b: &mut Buf, c: Clock, phrase: f32, base: f32, amp: f32, seed: u32) {
+    let beats = c.beats as u32;
+    for beat in 0..beats {
+        let accent = if beat % 4 == 0 { 1.0 } else { 0.55 };
+        drum(b, c.at(beat as f32), accent * amp, base, seed + beat);
+    }
+    let mut start = phrase - 2.0;
+    let mut k = 0;
+    while start < c.beats {
+        for i in 0..4 {
+            drum(
+                b,
+                c.at(start + 0.5 * i as f32),
+                (0.6 + 0.1 * i as f32) * amp,
+                base * 1.3,
+                seed + 100 + k * 4 + i,
+            );
+        }
+        drum(b, c.at(start + 1.5), 0.9 * amp, base * 1.1, seed + 200 + k);
+        start += phrase;
+        k += 1;
+    }
+}
+
 fn music_calm() -> Buf {
-    let mut b = Buf::looping(LOOP_SECONDS, MUSIC_RATE);
+    let c = CLANS;
+    let mut b = c.buf();
     // Drone: root and fifth under everything, swelling over four bars.
     for bar in [0.0, 16.0] {
-        pad(&mut b, bar, 16.0, note::D2, 0.45);
-        pad(&mut b, bar, 16.0, note::A2, 0.30);
-        pad(&mut b, bar, 16.0, note::D3, 0.12);
+        pad(&mut b, c, bar, 16.0, note::D2, 0.45);
+        pad(&mut b, c, bar, 16.0, note::A2, 0.30);
+        pad(&mut b, c, bar, 16.0, note::D3, 0.12);
     }
     // The melody, in beats from the start of the loop.
     let melody = [
@@ -1481,38 +1715,39 @@ fn music_calm() -> Buf {
         (24.0, 6.0, note::D4),
     ];
     for (i, (beat, len, f)) in melody.into_iter().enumerate() {
-        flute(&mut b, beat, len, f, 0.55, 100 + i as u32);
+        flute(&mut b, c, beat, len, f, 0.55, 100 + i as u32);
     }
     // A string answering at the end of each phrase.
     for (i, beat) in [3.5, 11.5, 19.5, 27.0].into_iter().enumerate() {
-        pluck(&mut b, beat * BEAT, note::D3, 0.35, 0.997, 200 + i as u32);
+        pluck(&mut b, c.at(beat), note::D3, 0.35, 0.997, 200 + i as u32);
     }
     // Sparse drum: the downbeat of every second bar.
     for (i, beat) in [0.0, 8.0, 16.0, 24.0].into_iter().enumerate() {
-        drum(&mut b, beat * BEAT, 0.5, 65.0, 300 + i as u32);
+        drum(&mut b, c.at(beat), 0.5, 65.0, 300 + i as u32);
     }
     b
 }
 
 fn music_battle() -> Buf {
-    let mut b = Buf::looping(LOOP_SECONDS, MUSIC_RATE);
+    let c = CLANS;
+    let mut b = c.buf();
     // Drums: a pulse on every beat, hard on the bar, with fills at the end
     // of each four-bar phrase.
     for beat in 0..32 {
         let accent = if beat % 4 == 0 { 1.0 } else { 0.55 };
-        drum(&mut b, beat as f32 * BEAT, accent * 0.9, 72.0, 400 + beat);
+        drum(&mut b, c.at(beat as f32), accent * 0.9, 72.0, 400 + beat);
     }
     for (i, start) in [14.0f32, 30.0].into_iter().enumerate() {
         for k in 0..4 {
             drum(
                 &mut b,
-                (start + 0.25 * k as f32 * 2.0) * BEAT,
+                c.at(start + 0.5 * k as f32),
                 0.6 + 0.1 * k as f32,
                 95.0,
                 500 + (i * 4 + k) as u32,
             );
         }
-        drum(&mut b, (start + 1.5) * BEAT, 0.9, 80.0, 520 + i as u32);
+        drum(&mut b, c.at(start + 1.5), 0.9, 80.0, 520 + i as u32);
     }
     // A driving plucked ostinato, in eighth notes.
     let pattern = [
@@ -1530,7 +1765,7 @@ fn music_battle() -> Buf {
         if f > 0.0 {
             pluck(
                 &mut b,
-                step as f32 * 0.5 * BEAT,
+                c.at(step as f32 * 0.5),
                 f,
                 0.5,
                 0.995,
@@ -1540,10 +1775,17 @@ fn music_battle() -> Buf {
     }
     // Brass pad holding the root and fifth, swelling every four bars.
     for bar in [0.0, 16.0] {
-        pad(&mut b, bar, 16.0, note::D3, 0.5);
-        pad(&mut b, bar, 16.0, note::A3, 0.3);
+        pad(&mut b, c, bar, 16.0, note::D3, 0.5);
+        pad(&mut b, c, bar, 16.0, note::A3, 0.3);
     }
     b
+}
+
+/// The whole bank, synthesised once and shared by the tests.
+#[cfg(test)]
+pub(crate) fn bank() -> &'static [Rendered] {
+    static BANK: std::sync::OnceLock<Vec<Rendered>> = std::sync::OnceLock::new();
+    BANK.get_or_init(all)
 }
 
 #[cfg(test)]
@@ -1552,7 +1794,7 @@ mod tests {
 
     #[test]
     fn every_sound_is_present_in_order() {
-        let clips = all();
+        let clips = bank();
         assert_eq!(clips.len(), SoundId::COUNT);
         for (clip, id) in clips.iter().zip(SoundId::ALL) {
             assert_eq!(clip.id, id);
@@ -1561,14 +1803,23 @@ mod tests {
 
     #[test]
     fn sounds_are_audible_not_clipped_and_sized_sensibly() {
-        for c in all() {
+        for c in bank() {
             let peak = c.pcm.iter().map(|s| s.unsigned_abs()).max().unwrap();
             assert!(peak > 8000, "{:?} is too quiet", c.id);
             assert!(peak < 32767, "{:?} clips", c.id);
             let seconds = c.pcm.len() as f32 / c.rate as f32;
             if c.id.is_music() {
                 assert!(c.looped);
-                assert!((seconds - LOOP_SECONDS).abs() < 0.01, "{:?}", c.id);
+                let want = match c.id {
+                    SoundId::MusicCalm | SoundId::MusicBattle => CLANS.seconds(),
+                    SoundId::MusicBroodCalm | SoundId::MusicBroodBattle => themes::BROOD.seconds(),
+                    SoundId::MusicChoirCalm | SoundId::MusicChoirBattle => themes::CHOIR.seconds(),
+                    SoundId::MusicConcordCalm | SoundId::MusicConcordBattle => {
+                        themes::CONCORD.seconds()
+                    }
+                    _ => themes::MENU.seconds(),
+                };
+                assert!((seconds - want).abs() < 0.01, "{:?}", c.id);
             } else if c.id.is_bed() {
                 assert!(c.looped);
                 assert!((seconds - BED_SECONDS).abs() < 0.01, "{:?}", c.id);
@@ -1581,16 +1832,50 @@ mod tests {
 
     #[test]
     fn music_layers_are_the_same_length() {
-        let clips = all();
-        assert_eq!(
-            clips[SoundId::MusicCalm as usize].pcm.len(),
-            clips[SoundId::MusicBattle as usize].pcm.len()
-        );
+        let clips = bank();
+        for theme in 0..SoundId::MENU_THEME {
+            let (calm, battle) = SoundId::theme(theme);
+            assert_eq!(
+                clips[calm as usize].pcm.len(),
+                clips[battle.unwrap() as usize].pcm.len(),
+                "theme {theme}"
+            );
+        }
+        let menu = SoundId::theme(SoundId::MENU_THEME);
+        assert_eq!(menu, (SoundId::MusicMenu, None));
+        assert!(clips[SoundId::MusicMenu as usize].looped);
+    }
+
+    #[test]
+    fn the_new_voices_beds_and_themes_are_in_the_bank() {
+        let clips = bank();
+        for id in [
+            SoundId::EmberSelectA,
+            SoundId::BroodOrderB,
+            SoundId::ChoirAttacked,
+            SoundId::CarrionRouting,
+            SoundId::BedClashSmall,
+            SoundId::BedClashLarge,
+            SoundId::BedRainArmour,
+            SoundId::BedInsects,
+            SoundId::MusicBroodCalm,
+            SoundId::MusicConcordBattle,
+            SoundId::MusicMenu,
+        ] {
+            assert!(!clips[id as usize].pcm.is_empty(), "{id:?}");
+        }
+        // Each faction's theme differs from the others'.
+        let calm: Vec<&Vec<i16>> = (0..4)
+            .map(|t| &clips[SoundId::theme(t).0 as usize].pcm)
+            .collect();
+        for (i, a) in calm.iter().enumerate() {
+            assert!(calm[i + 1..].iter().all(|b| a != b));
+        }
     }
 
     #[test]
     fn loops_join_without_a_click() {
-        for c in all().into_iter().filter(|c| c.looped) {
+        for c in bank().iter().filter(|c| c.looped) {
             let last = i32::from(*c.pcm.last().unwrap());
             let first = i32::from(c.pcm[0]);
             // Neighbouring samples in the middle of the music differ by this much.

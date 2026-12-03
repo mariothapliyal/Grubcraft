@@ -86,6 +86,16 @@ impl Faction {
             Faction::CarrionConcord => "Carrion Concord",
         }
     }
+
+    /// Its name in one word, for narrow labels.
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Faction::EmberClans => "Clans",
+            Faction::Brood => "Brood",
+            Faction::Choir => "Choir",
+            Faction::CarrionConcord => "Concord",
+        }
+    }
 }
 
 /// One regiment type. Lengths and speeds are `Fx` raw values (Q16.16) and

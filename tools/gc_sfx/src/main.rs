@@ -2,9 +2,10 @@
 //!
 //! Every sound effect and music loop in the game is synthesised here, from
 //! scratch, and is original work, released with the rest of the game. The
-//! exception is the sixteen battle cries (`cries.rs`), which are layered
-//! from real recorded voices under `assets-src/voices/` (CC0, and one CC-BY
-//! clip that the credits screen credits; see `assets-src/MANIFEST.md`). The
+//! exception is the sixteen battle cries (`cries.rs`) and the twenty-four
+//! unit voice lines (`lines.rs`), which are layered from real recorded voices
+//! under `assets-src/voices/` (CC0, and one CC-BY clip that the credits screen
+//! credits; see `assets-src/MANIFEST.md`). The
 //! output is the sound bank `assets/audio/sounds.gcsnd`, which `gc_game`
 //! embeds.
 //!
@@ -28,6 +29,8 @@
 //! and pitches takes).
 
 mod cries;
+mod det;
+mod lines;
 mod synth;
 mod voices;
 
@@ -35,7 +38,7 @@ use gc_assets::manifest::{Manifest, hash_hex};
 use gc_audio::{ClipSource, SoundId, write_bank};
 use std::path::{Path, PathBuf};
 
-const BAKER_VERSION: u32 = 1;
+const BAKER_VERSION: u32 = 2;
 
 fn main() {
     let mut out = PathBuf::from("assets/audio/sounds.gcsnd");

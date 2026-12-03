@@ -21,36 +21,42 @@ macro_rules! adv {
         concat!("rpg-male-adventurer-wolfwoot/", $f, ".wav")
     };
 }
+pub(crate) use adv;
 macro_rules! snab {
     ($f:literal) => {
         concat!("zombie-skeleton-monster-voices-arcadeparty/", $f, ".wav")
     };
 }
+pub(crate) use snab;
 macro_rules! ghost {
     ($f:literal) => {
         concat!("ghost-moans-qubodup/", $f, ".wav")
     };
 }
+pub(crate) use ghost;
 macro_rules! undead {
     ($n:literal) => {
         concat!("undead-moans-antumdeluge/wav/undead-", $n, ".wav")
     };
 }
+pub(crate) use undead;
 macro_rules! crea {
     ($f:literal) => {
         concat!("creature-sfx-80-rubberduck/wav/", $f, ".wav")
     };
 }
+pub(crate) use crea;
 macro_rules! bell {
     ($n:literal) => {
         concat!("bell-dings-pwl/bell_ding", $n, ".wav")
     };
 }
+pub(crate) use bell;
 
-const BATTLECRY: &str = "battlecry-spookymodem/Battlecry.wav";
-const INSECT: &str = "insect-or-alien-scream-qubodup/wav/insectoralien.wav";
-const CHANT_A: &str = "gregorian-chant-christislord/wav/chant-a.wav";
-const CHANT_B: &str = "gregorian-chant-christislord/wav/chant-b.wav";
+pub(crate) const BATTLECRY: &str = "battlecry-spookymodem/Battlecry.wav";
+pub(crate) const INSECT: &str = "insect-or-alien-scream-qubodup/wav/insectoralien.wav";
+pub(crate) const CHANT_A: &str = "gregorian-chant-christislord/wav/chant-a.wav";
+pub(crate) const CHANT_B: &str = "gregorian-chant-christislord/wav/chant-b.wav";
 
 /// The cries, in [`SoundId`] order: for each faction its charge, rout,
 /// rally and victory.
@@ -71,7 +77,7 @@ pub fn all() -> Vec<Rendered> {
 }
 
 /// Flatten several groups of takes into one list.
-fn all_of(groups: Vec<Vec<Take>>) -> Vec<Take> {
+pub(crate) fn all_of(groups: Vec<Vec<Take>>) -> Vec<Take> {
     groups.into_iter().flatten().collect()
 }
 
@@ -210,7 +216,7 @@ fn ember(cry: Cry) -> (Layer, f32) {
 // ----------------------------------------------------------------- Brood
 
 /// A hiss of air through a thin gap: noise in the top of the range.
-fn hiss(seconds: f32, at: f32, dur: f32, amp: f32, seed: u32) -> Layer {
+pub(crate) fn hiss(seconds: f32, at: f32, dur: f32, amp: f32, seed: u32) -> Layer {
     Layer::new(seconds)
         .noise(at, dur, amp, seed)
         .band(3500.0, 9500.0)
@@ -361,7 +367,7 @@ fn brood(cry: Cry) -> (Layer, f32) {
 /// A sung chord from the chant, `notes` semitones above its own pitch
 /// (222 Hz, about A3), each note a few voices a hair apart, so it swells
 /// like a choir. `bend` raises (or lowers) it over its length.
-fn chord(
+pub(crate) fn chord(
     seconds: f32,
     file: &'static str,
     at: f32,
@@ -382,7 +388,7 @@ fn chord(
 }
 
 /// Strike glass: a bell recording up high, and a struck-glass ring.
-fn chime(layer: Layer, strikes: &[(f32, f32, f32)]) -> Layer {
+pub(crate) fn chime(layer: Layer, strikes: &[(f32, f32, f32)]) -> Layer {
     let mut layer = layer;
     for &(at, note, amp) in strikes {
         // `note` is semitones above A4 (440 Hz).
@@ -479,7 +485,7 @@ fn choir(cry: Cry) -> (Layer, f32) {
 // ------------------------------------------------------- Carrion Concord
 
 /// Bones knocking: a loose rattle of short, dry clicks at `times`.
-fn rattle(layer: &mut Layer, times: &[f32], amp: f32, seed: u32) {
+pub(crate) fn rattle(layer: &mut Layer, times: &[f32], amp: f32, seed: u32) {
     for (i, &t) in times.iter().enumerate() {
         let freq = 1100.0 + 380.0 * ((i * 5 + seed as usize) % 7) as f32;
         knock(
@@ -671,7 +677,17 @@ mod tests {
 
     #[test]
     fn every_faction_has_four_cries_of_a_sensible_length_and_loudness() {
-        let cries = all();
+        let cries: Vec<&Rendered> = (0..4u8)
+            .flat_map(|f| {
+                [Cry::Charge, Cry::Rout, Cry::Rally, Cry::Victory].map(|c| SoundId::cry(f, c))
+            })
+            .map(|id| {
+                crate::synth::bank()
+                    .iter()
+                    .find(|c| c.id == id)
+                    .expect("every cry is in the bank")
+            })
+            .collect();
         assert_eq!(cries.len(), 16);
         for c in &cries {
             let seconds = c.pcm.len() as f32 / c.rate as f32;

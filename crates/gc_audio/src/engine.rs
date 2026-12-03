@@ -1,5 +1,6 @@
 //! Output to the sound card (`cpal`) and the handle the game talks to.
 
+use crate::bank::Bus;
 use crate::bank::{Bank, BankError, SoundId};
 use crate::mixer::{Meter, Mixer};
 use crate::queue::{Command, Producer, channel};
@@ -176,8 +177,19 @@ impl Audio {
         self.commands.push(Command::MusicVolume(to_byte(volume)));
     }
 
+    /// Switch the music to theme `theme` ([`SoundId::theme`]): the old one
+    /// fades out, then the new one fades in.
+    pub fn set_music_theme(&self, theme: u8) {
+        self.commands.push(Command::MusicTheme(theme));
+    }
+
     pub fn set_master_volume(&self, volume: f32) {
         self.commands.push(Command::MasterVolume(to_byte(volume)));
+    }
+
+    /// The volume of a bus (0..=1): applies to sounds already playing too.
+    pub fn set_bus_volume(&self, bus: Bus, volume: f32) {
+        self.commands.push(Command::BusVolume(bus, to_byte(volume)));
     }
 
     pub fn stop_effects(&self) {

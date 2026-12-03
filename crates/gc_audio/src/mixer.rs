@@ -1,10 +1,10 @@
-//! The mixer: up to 32 sound-effect voices, four ambient beds and two music layers, mixed to
-//! interleaved stereo `f32`. It runs on the audio thread and never allocates
+//! The mixer: up to 32 sound-effect voices, the ambient beds and two music
+//! layers (of a theme the game chooses), mixed to interleaved stereo `f32`. It runs on the audio thread and never allocates
 //! or locks: all its memory is sized in [`Mixer::new`], and the main thread
 //! talks to it only through the command queue.
 
 use crate::adpcm::Decoder;
-use crate::bank::{Bank, Clip, SoundId};
+use crate::bank::{Bank, Bus, Clip, SoundId};
 use crate::queue::{Command, Consumer};
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -125,6 +125,8 @@ struct Voice {
     /// Start order, to find the oldest.
     age: u32,
     active: bool,
+    /// Its volume bus (a [`Bus`] as an index).
+    bus: usize,
     /// Low-pass coefficient (1.0 = off) and its state: distance takes the
     /// highs off a sound.
     alpha: f32,
@@ -189,16 +191,34 @@ struct MusicLayer {
     step: f32,
 }
 
+/// The music playing: a theme's calm layer and its battle layer (the
+/// menus' theme has none).
+struct Music {
+    calm: MusicLayer,
+    battle: Option<MusicLayer>,
+}
+
+/// Seconds the old theme takes to fade out (and the new one to fade in).
+const THEME_FADE: f32 = 1.2;
+
 pub struct Mixer {
     bank: Bank<'static>,
     rate: u32,
     voices: [Voice; MAX_VOICES],
     beds: [Option<BedLayer>; SoundId::BEDS.len()],
-    music: Option<[MusicLayer; 2]>,
+    music: Option<Music>,
     music_volume: f32,
+    /// The theme playing (or to play when the music starts), the one to
+    /// change to once the old one has faded out, and how loud the fade has it.
+    theme: u8,
+    theme_next: Option<u8>,
+    theme_gain: f32,
     intensity: f32,
     intensity_target: f32,
     master: f32,
+    /// The gain of each bus ([`Bus`] as an index), applied to every sound on
+    /// it as it is mixed.
+    buses: [f32; Bus::ALL.len()],
     age: u32,
     commands: Consumer,
     meter: Arc<Meter>,
@@ -224,6 +244,7 @@ impl Mixer {
             score: 0,
             age: 0,
             active: false,
+            bus: 0,
             alpha: 1.0,
             lp: 0.0,
         };
@@ -235,9 +256,13 @@ impl Mixer {
             beds,
             music: None,
             music_volume: 0.0,
+            theme: 0,
+            theme_next: None,
+            theme_gain: 1.0,
             intensity: 0.0,
             intensity_target: 0.0,
             master: 1.0,
+            buses: [1.0; Bus::ALL.len()],
             age: 0,
             commands,
             meter,
@@ -271,6 +296,8 @@ impl Mixer {
             Command::MusicIntensity(v) => self.intensity_target = f32::from(v) / 255.0,
             Command::MusicVolume(v) => self.set_music_volume(f32::from(v) / 255.0),
             Command::MasterVolume(v) => self.master = f32::from(v) / 255.0,
+            Command::BusVolume(bus, v) => self.buses[bus as usize] = f32::from(v) / 255.0,
+            Command::MusicTheme(v) => self.set_music_theme(v.min(SoundId::MENU_THEME)),
             Command::StopEffects => {
                 for v in &mut self.voices {
                     v.active = false;
@@ -287,20 +314,51 @@ impl Mixer {
         self.music_volume = volume;
         if volume <= 0.0 {
             self.music = None;
-        } else if self.music.is_none() {
-            let layer = |id: SoundId| {
-                self.bank.clip(id).map(|clip| MusicLayer {
-                    clip: *clip,
-                    cursor: Cursor::start(clip),
-                    step: clip.rate as f32 / self.rate as f32,
-                })
-            };
-            if let (Some(calm), Some(battle)) =
-                (layer(SoundId::MusicCalm), layer(SoundId::MusicBattle))
-            {
-                self.music = Some([calm, battle]);
+            // A fade under way is over: the new theme is the one to start
+            // with next time.
+            if let Some(next) = self.theme_next.take() {
+                self.theme = next;
             }
+            self.theme_gain = 1.0;
+        } else if self.music.is_none() {
+            self.music = self.load_music(self.theme);
+            self.theme_next = None;
+            self.theme_gain = 1.0;
         }
+    }
+
+    /// Change theme: at once if nothing plays, else after the old one has
+    /// faded out.
+    fn set_music_theme(&mut self, theme: u8) {
+        if self.music.is_none() {
+            self.theme = theme;
+            self.theme_next = None;
+        } else if theme != self.theme {
+            self.theme_next = Some(theme);
+        } else {
+            // Back to the theme that is playing, perhaps mid-fade: it fades
+            // up again from where it is, not from its first bar.
+            self.theme_next = None;
+        }
+    }
+
+    /// Theme `theme`'s layers, from the start. None if the bank lacks them.
+    fn load_music(&self, theme: u8) -> Option<Music> {
+        let layer = |id: SoundId| {
+            self.bank.clip(id).map(|clip| MusicLayer {
+                clip: *clip,
+                cursor: Cursor::start(clip),
+                step: clip.rate as f32 / self.rate as f32,
+            })
+        };
+        let (calm, battle) = SoundId::theme(theme);
+        Some(Music {
+            calm: layer(calm)?,
+            battle: match battle {
+                Some(id) => Some(layer(id)?),
+                None => None,
+            },
+        })
     }
 
     fn play(&mut self, sound: SoundId, gain: u8, pan: i8, priority: u8, dull: u8, pitch: u8) {
@@ -353,6 +411,7 @@ impl Mixer {
             score,
             age: self.age,
             active: true,
+            bus: sound.bus() as usize,
             alpha: dull_alpha(f32::from(dull) / 255.0, self.rate),
             lp: 0.0,
         };
@@ -366,10 +425,12 @@ impl Mixer {
         out.fill(0.0);
         let frames = out.len() / 2;
 
+        let buses = self.buses;
         for v in &mut self.voices {
             if !v.active {
                 continue;
             }
+            let (left, right) = (v.left * buses[v.bus], v.right * buses[v.bus]);
             let Some(clip) = self.bank.clip(v.sound) else {
                 v.active = false;
                 continue;
@@ -383,8 +444,8 @@ impl Mixer {
                         } else {
                             s
                         };
-                        frame[0] += s * v.left;
-                        frame[1] += s * v.right;
+                        frame[0] += s * left;
+                        frame[1] += s * right;
                     }
                     None => {
                         v.active = false;
@@ -419,19 +480,38 @@ impl Mixer {
                 // Looping clips never end.
                 let s = bed.cursor.sample(&bed.clip, bed.step).unwrap_or(0.0);
                 bed.lp += alpha * (s - bed.lp);
-                let s = bed.lp * (from + slope * i as f32) * BED_LEVEL;
+                let s =
+                    bed.lp * (from + slope * i as f32) * BED_LEVEL * buses[Bus::Effects as usize];
                 frame[0] += s * left;
                 frame[1] += s * right;
             }
         }
 
-        if let Some(layers) = &mut self.music {
+        // A theme change fades the old music out, swaps it, and fades up.
+        if let Some(next) = self.theme_next {
+            self.theme_gain -= seconds / THEME_FADE;
+            if self.theme_gain <= 0.0 {
+                self.theme_gain = 0.0;
+                self.theme = next;
+                self.theme_next = None;
+                self.music = self.load_music(next).or(self.music.take());
+            }
+        } else if self.theme_gain < 1.0 {
+            self.theme_gain = (self.theme_gain + seconds / THEME_FADE).min(1.0);
+        }
+        if let Some(music) = &mut self.music {
             let blend = (seconds * INTENSITY_RATE).min(1.0);
             self.intensity += (self.intensity_target - self.intensity) * blend;
-            let level = self.music_volume * MUSIC_LEVEL;
+            let level = self.music_volume * MUSIC_LEVEL * self.theme_gain;
             // The calm layer thins out as the battle layer comes in.
-            let gains = [level * (1.0 - 0.6 * self.intensity), level * self.intensity];
-            for (layer, gain) in layers.iter_mut().zip(gains) {
+            let (calm, battle) = if music.battle.is_some() {
+                (level * (1.0 - 0.6 * self.intensity), level * self.intensity)
+            } else {
+                (level, 0.0)
+            };
+            for (layer, gain) in std::iter::once((&mut music.calm, calm))
+                .chain(music.battle.as_mut().map(|l| (l, battle)))
+            {
                 for frame in out.chunks_exact_mut(2) {
                     // Looping clips never end.
                     let s = layer.cursor.sample(&layer.clip, layer.step).unwrap_or(0.0) * gain;
@@ -684,6 +764,124 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_change_fades_the_old_music_out_and_the_new_one_in() {
+        // The Brood's calm layer is a high tone, the menus' a low one with
+        // no battle layer.
+        let brood = tone(4000, 1.0, 0.4);
+        let menu = tone(4000, 1.0, 0.05);
+        let calm = tone(4000, 1.0, 0.2);
+        let sources = [
+            (SoundId::MusicCalm, &calm),
+            (SoundId::MusicBattle, &calm),
+            (SoundId::MusicBroodCalm, &brood),
+            (SoundId::MusicBroodBattle, &brood),
+            (SoundId::MusicMenu, &menu),
+        ]
+        .map(|(id, pcm)| ClipSource {
+            id,
+            rate: RATE,
+            looped: true,
+            pcm,
+        });
+        let blob: &'static [u8] = Box::leak(write_bank(&sources).into_boxed_slice());
+        let (tx, rx) = channel(64);
+        let mut mixer = Mixer::new(
+            Bank::parse(blob).unwrap(),
+            RATE,
+            rx,
+            Arc::new(Meter::default()),
+        );
+        tx.push(Command::MusicVolume(255));
+        assert!(peak(&render(&mut mixer, 2000)) > 0.05);
+        tx.push(Command::MusicTheme(1));
+        // The old music is still sounding as the fade starts; once it is
+        // done the new theme plays at full strength.
+        assert!(peak(&render(&mut mixer, 64)) > 0.05);
+        assert_eq!(mixer.theme, 0);
+        (0..100).for_each(|_| _ = render(&mut mixer, 256));
+        assert_eq!(mixer.theme, 1);
+        assert!(mixer.theme_next.is_none() && mixer.theme_gain > 0.99);
+        assert!(peak(&render(&mut mixer, 2000)) > 0.05);
+        // The menu theme has one layer, and battle intensity doesn't add one.
+        tx.push(Command::MusicTheme(SoundId::MENU_THEME));
+        tx.push(Command::MusicIntensity(255));
+        (0..100).for_each(|_| _ = render(&mut mixer, 256));
+        assert_eq!(mixer.theme, SoundId::MENU_THEME);
+        assert!(mixer.music.as_ref().unwrap().battle.is_none());
+        assert!(peak(&render(&mut mixer, 2000)) > 0.05);
+        // With the music off, a theme is only remembered, for the next start.
+        tx.push(Command::MusicVolume(0));
+        tx.push(Command::MusicTheme(2));
+        render(&mut mixer, 64);
+        assert_eq!(mixer.theme, 2);
+        tx.push(Command::MusicVolume(255));
+        render(&mut mixer, 64);
+        assert!(mixer.music.is_none(), "no clips of theme 2 in this bank");
+    }
+
+    fn two_theme_mixer() -> (Producer, Mixer) {
+        let brood = tone(4000, 1.0, 0.4);
+        let calm = tone(4000, 1.0, 0.2);
+        let sources = [
+            (SoundId::MusicCalm, &calm),
+            (SoundId::MusicBattle, &calm),
+            (SoundId::MusicBroodCalm, &brood),
+            (SoundId::MusicBroodBattle, &brood),
+        ]
+        .map(|(id, pcm)| ClipSource {
+            id,
+            rate: RATE,
+            looped: true,
+            pcm,
+        });
+        let blob: &'static [u8] = Box::leak(write_bank(&sources).into_boxed_slice());
+        let (tx, rx) = channel(64);
+        let mixer = Mixer::new(
+            Bank::parse(blob).unwrap(),
+            RATE,
+            rx,
+            Arc::new(Meter::default()),
+        );
+        (tx, mixer)
+    }
+
+    #[test]
+    fn turning_the_music_off_mid_fade_settles_on_the_new_theme() {
+        let (tx, mut mixer) = two_theme_mixer();
+        tx.push(Command::MusicVolume(255));
+        render(&mut mixer, 2000);
+        tx.push(Command::MusicTheme(1));
+        render(&mut mixer, 64);
+        assert!(mixer.theme_next.is_some());
+        tx.push(Command::MusicVolume(0));
+        render(&mut mixer, 64);
+        assert!(mixer.theme_next.is_none() && mixer.music.is_none());
+        assert_eq!(mixer.theme, 1);
+        // Nothing is loaded behind the silence.
+        (0..100).for_each(|_| _ = render(&mut mixer, 256));
+        assert!(mixer.music.is_none());
+    }
+
+    #[test]
+    fn going_back_to_the_playing_theme_mid_fade_does_not_restart_it() {
+        let (tx, mut mixer) = two_theme_mixer();
+        tx.push(Command::MusicVolume(255));
+        render(&mut mixer, 2000);
+        tx.push(Command::MusicTheme(1));
+        render(&mut mixer, 64);
+        let gain = mixer.theme_gain;
+        assert!(gain < 1.0);
+        tx.push(Command::MusicTheme(0));
+        render(&mut mixer, 64);
+        assert!(mixer.theme_next.is_none());
+        assert_eq!(mixer.theme, 0);
+        // It fades back up: the cursor was never reloaded.
+        assert!(mixer.theme_gain > gain);
+        let next = mixer.music.as_ref().unwrap().calm.cursor.next;
+        assert!(next > 100, "not restarted");
+    }
+
+    #[test]
     fn distance_muffles_a_sound() {
         // A 2.5 kHz tone: well above the muffled cutoff.
         let pcm = tone(2000, 1.0, 2.0);
@@ -818,5 +1016,73 @@ mod tests {
         assert!(soft_clip(1.5) <= 1.0001);
         assert!(soft_clip(10.0) <= 1.0001);
         assert!(soft_clip(-10.0) >= -1.0001);
+    }
+
+    #[test]
+    fn each_bus_scales_its_own_sounds_even_while_they_play() {
+        let pcm = tone(4000, 1.0, 0.2);
+        let ids = [
+            SoundId::Clash,
+            SoundId::EmberSelectA,
+            SoundId::EmberCharge,
+            SoundId::UiSelect,
+            SoundId::BedWind,
+        ];
+        let sources: Vec<ClipSource> = ids
+            .into_iter()
+            .map(|id| ClipSource {
+                id,
+                rate: RATE,
+                looped: id == SoundId::BedWind,
+                pcm: &pcm,
+            })
+            .collect();
+        let blob: &'static [u8] = Box::leak(write_bank(&sources).into_boxed_slice());
+        let loudness = |sound: SoundId, quiet: Option<Bus>| {
+            let (tx, rx) = channel(64);
+            let mut mixer = Mixer::new(
+                Bank::parse(blob).unwrap(),
+                RATE,
+                rx,
+                Arc::new(Meter::default()),
+            );
+            if sound.is_bed() {
+                tx.push(bed(0, 255, 0, 0));
+                // Let it fade in.
+                for _ in 0..10 {
+                    render(&mut mixer, 2000);
+                }
+            } else {
+                tx.push(play(sound, 255, 0, 100));
+                render(&mut mixer, 64);
+            }
+            // The bus moves after the sound has started.
+            if let Some(bus) = quiet {
+                tx.push(Command::BusVolume(bus, 0));
+            }
+            peak(&render(&mut mixer, 256))
+        };
+        for (sound, bus) in [
+            (SoundId::Clash, Bus::Effects),
+            (SoundId::EmberSelectA, Bus::Voices),
+            (SoundId::EmberCharge, Bus::Voices),
+            (SoundId::UiSelect, Bus::Interface),
+            (SoundId::BedWind, Bus::Effects),
+        ] {
+            assert_eq!(sound.bus(), bus);
+            assert!(loudness(sound, None) > 0.01, "{sound:?} is silent");
+            for other in Bus::ALL {
+                let want = if other == bus { 0.0 } else { 0.01 };
+                let got = loudness(sound, Some(other));
+                assert!(
+                    if other == bus {
+                        got == want
+                    } else {
+                        got > want
+                    },
+                    "{sound:?} with {other:?} at 0: {got}"
+                );
+            }
+        }
     }
 }
