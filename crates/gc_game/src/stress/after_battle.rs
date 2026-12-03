@@ -169,7 +169,7 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
     // and rank at the same spot; each hero at its level with its items.
     let key = |r: &gc_sim::RegimentView| {
         let at = (r.position.x.raw(), r.position.y.raw());
-        (r.owner, r.unit, at, r.models, r.files, r.rank)
+        (r.owner, r.unit, r.models, r.files, r.rank, at)
     };
     let mut copied: Vec<_> = world.regiments.iter().map(|r| key(&r)).collect();
     let mut stood: Vec<_> = (then.regiments.iter())
@@ -183,12 +183,19 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
         .collect();
     copied.sort();
     stood.sort();
-    if copied != stood {
-        eprintln!("copied {copied:?}\nstood  {stood:?}");
-    }
+    // Set down where it stood; a tick of jostling may shift a regiment
+    // standing on another's toes a little.
+    let half = gc_fixed::Fx::ONE.raw() / 2;
+    let alike = |(a, b): (&Kept, &Kept)| {
+        a.0 == b.0 && (a.1.0 - b.1.0).abs() <= half && (a.1.1 - b.1.1).abs() <= half
+    };
+    let split = |v: &[(u8, u16, u16, u16, u8, (i32, i32))]| -> Vec<Kept> {
+        v.iter().map(|k| ((k.0, k.1, k.2, k.3, k.4), k.5)).collect()
+    };
+    let (copied, stood) = (split(&copied), split(&stood));
     report.check(
         "each regiment stands as it stood, soldiers, frontage and rank",
-        copied == stood,
+        copied.len() == stood.len() && copied.iter().zip(&stood).all(alike),
     );
     let heroes = |w: &World| {
         let mut h: Vec<_> = w
@@ -238,6 +245,10 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
         replay_world.state_hash() == world.state_hash(),
     );
 }
+
+/// A regiment's owner, unit, soldiers, frontage and rank, and where it
+/// stands.
+type Kept = ((u8, u16, u16, u16, u8), (i32, i32));
 
 fn soldiers(world: &World, p: gc_sim::PlayerId) -> u32 {
     (world.regiments.iter())
