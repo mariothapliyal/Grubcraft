@@ -163,10 +163,10 @@ impl Steward {
             .filter(|j| left(j.deck).is_some_and(|l| l < BURN_BELOW))
             .filter(|j| !self.bridgework.sent.iter().any(|b| b.0 == j.deck))
             .find(|j| {
-                let at = mid(j.at);
+                let at = super::engineer::tile_mid(j.at);
                 foes(at) || !worker_in_time(at)
             })?;
-        let at = mid(jam.at);
+        let at = super::engineer::tile_mid(jam.at);
         let r = (look.army.iter())
             .filter(|r| !r.engaged && !r.broken() && r.pos.distance(at) <= BURN_REACH)
             .min_by(|a, b| a.pos.distance(at).total_cmp(&b.pos.distance(at)))?;
@@ -188,8 +188,3 @@ const WORKER_WITHIN: f32 = 20.0;
 const FOES_NEAR: f32 = 15.0;
 /// How near the jam a regiment must stand to set it alight, tiles.
 const BURN_REACH: f32 = 3.0;
-
-/// The middle of tile `(x, y)`.
-fn mid((x, y): (i32, i32)) -> Vec2 {
-    Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
-}

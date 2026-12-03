@@ -435,8 +435,8 @@ impl Marshal {
     /// army waiting there with it.
     fn rally_off_the_plain(&mut self, c: &mut Ctx, s: &Sense, fighters: &[&Seen]) {
         let Some(rally) = self.rally else { return };
-        let eyes: Vec<Vec2> = fighters.iter().map(|r| r.pos).collect();
-        let Some(band) = crate::river::plain_flood(s.world, rally, s.river, &eyes) else {
+        let eyes = fighters.iter().map(|r| r.pos);
+        let Some(band) = crate::river::plain_flood(s.world, rally, s.river, eyes) else {
             return;
         };
         let Some(dry) = crate::river::off_the_plain(s.world, s.terrain, rally, RALLY_DRY_REACH)
@@ -444,13 +444,10 @@ impl Marshal {
             return;
         };
         self.rally = Some(dry);
-        let flood = match band {
-            gc_sim::rivers::Band::Catastrophic => "a great",
-            _ => "a major",
-        };
+        let flood = crate::river::flood_name(band, false);
         c.journal.note(
             s.now,
-            format!("Off the floodplain: {flood} flood is coming down the river"),
+            format!("Off the floodplain: {flood} is coming down the river"),
         );
     }
 

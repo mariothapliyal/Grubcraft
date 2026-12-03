@@ -862,6 +862,16 @@ impl Rivers {
         }
     }
 
+    /// A tile of stretch `s` about halfway along it, as `(x, y)`: its
+    /// [`Reading::at`], without working out the rest.
+    ///
+    /// # Panics
+    ///
+    /// If `s` is not under [`Rivers::stretches`].
+    pub fn middle(&self, s: usize) -> (i32, i32) {
+        self.stretches[s].at
+    }
+
     /// When front `f` reaches the top of stretch `s`, and how high, if it
     /// is still to come down on it (see [`Reading::coming`]).
     ///

@@ -10,7 +10,7 @@
 //! or a building near the stretch it started in ([`SEEN_FROM`]).
 
 use crate::difficulty::Difficulty;
-use gc_sim::rivers::{Band, FALL_SECONDS, Front, HIGH_SECONDS};
+use gc_sim::rivers::{Band, FALL_SECONDS, Front, HIGH_SECONDS, Rivers};
 use gc_sim::{TICKS_PER_SECOND, World};
 use glam::Vec2;
 
@@ -57,6 +57,57 @@ pub fn told(f: &Front) -> bool {
 /// troops or a building to see it go before the river's warning, tiles.
 pub const SEEN_FROM: f32 = 20.0;
 
+/// The width the minds count a ford, tiles, and the seconds they keep in
+/// hand over a crossing's time before a crest.
+pub const FORD_WIDTH: u32 = 4;
+pub const CREST_MARGIN: u32 = 5;
+
+/// The seconds an army of `regiments` needs before a crest to be sure of
+/// getting over a ford: [`crossing_seconds`] on a [`FORD_WIDTH`] ford, and
+/// [`CREST_MARGIN`] over.
+pub fn crossing_need(regiments: usize) -> u32 {
+    crossing_seconds(regiments, FORD_WIDTH) + CREST_MARGIN
+}
+
+/// A flood of `band` named in a journal line ("a great flood", "a major
+/// flood", "a flood"), with a capital at the start of a sentence.
+pub fn flood_name(band: Band, capital: bool) -> &'static str {
+    match (band, capital) {
+        (Band::Catastrophic, true) => "A great flood",
+        (Band::Catastrophic, false) => "a great flood",
+        (Band::Major, true) => "A major flood",
+        (Band::Major, false) => "a major flood",
+        (_, true) => "A flood",
+        (_, false) => "a flood",
+    }
+}
+
+/// The middle of tile `(x, y)`.
+pub(crate) fn tile_mid((x, y): (i32, i32)) -> Vec2 {
+    Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
+}
+
+/// Where front `f` set off: the middle of its first stretch.
+fn set_off(rivers: &Rivers, f: &Front) -> Vec2 {
+    tile_mid(rivers.middle(f.start()))
+}
+
+/// Whether a mind of `level` whose side has eyes at `eyes` sees a flood
+/// that set off at `from` and is `told` or not (see [`told`]).
+fn sees(told: bool, from: Vec2, level: RiverUse, eyes: impl IntoIterator<Item = Vec2>) -> bool {
+    told || level >= RiverUse::Uses && eyes.into_iter().any(|e| e.distance(from) <= SEEN_FROM)
+}
+
+/// Whether a mind of `level` with eyes at `eyes` sees front `f`.
+pub fn front_seen(
+    rivers: &Rivers,
+    f: &Front,
+    level: RiverUse,
+    eyes: impl IntoIterator<Item = Vec2>,
+) -> bool {
+    told(f) || sees(false, set_off(rivers, f), level, eyes)
+}
+
 /// The seconds an army of `regiments` takes to get over a ford `width`
 /// tiles wide (docs/39, section 6: a raid of 2 to 4 regiments 10 to 16 s
 /// on a 4-wide ford, an army of 20 about a minute).
@@ -87,7 +138,7 @@ impl Crest {
     /// How near `p` its ford comes, tiles.
     pub fn distance(&self, p: Vec2) -> f32 {
         (self.ford.iter())
-            .map(|&(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(p))
+            .map(|&t| tile_mid(t).distance(p))
             .fold(f32::MAX, f32::min)
     }
 
@@ -105,9 +156,7 @@ impl Crest {
 
     /// Whether a mind of `level` whose side has eyes at `eyes` sees it.
     pub fn seen(&self, level: RiverUse, eyes: impl IntoIterator<Item = Vec2>) -> bool {
-        self.warned
-            || level >= RiverUse::Uses
-                && eyes.into_iter().any(|e| e.distance(self.from) <= SEEN_FROM)
+        sees(self.warned, self.from, level, eyes)
     }
 }
 
@@ -121,13 +170,15 @@ pub fn crests(world: &World) -> Vec<Crest> {
         return Vec::new();
     }
     let now = world.tick_count();
+    // Each front once: where it set off, and whether it is told.
+    let fronts: Vec<(&Front, Vec2, bool)> = (rivers.fronts())
+        .map(|f| (f, set_off(rivers, f), told(f)))
+        .collect();
     let mut out = Vec::new();
     for (s, fords) in rivers.ford_groups() {
         let ford: Vec<(i32, i32)> = fords.iter().map(|&(y, x)| (x, y)).collect();
         let n = ford.len().max(1) as f32;
-        let at = (ford.iter()).fold(Vec2::ZERO, |a, &(x, y)| {
-            a + Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
-        }) / n;
+        let at = (ford.iter()).fold(Vec2::ZERO, |a, &t| a + tile_mid(t)) / n;
         let crest = |arrives: u32, high: u32, band: Band, warned: bool, from: Vec2| Crest {
             ford: ford.clone(),
             at,
@@ -138,21 +189,19 @@ pub fn crests(world: &World) -> Vec<Crest> {
             from,
         };
         let before = out.len();
-        for f in rivers.fronts() {
+        for &(f, from, warned) in &fronts {
             let Some(c) = rivers
                 .arriving(s, f)
                 .filter(|c| Band::of(c.crest) >= Band::Flood)
             else {
                 continue;
             };
-            let (fx, fy) = rivers.reading(f.start(), 0).at;
-            let from = Vec2::new(fx as f32 + 0.5, fy as f32 + 0.5);
             let arrives = now + c.seconds * TICKS_PER_SECOND;
             out.push(crest(
                 arrives,
                 HIGH_SECONDS + FALL_SECONDS,
                 Band::of(c.crest),
-                told(f),
+                warned,
                 from,
             ));
         }
@@ -169,18 +218,18 @@ pub fn crests(world: &World) -> Vec<Crest> {
 /// The soonest crest in `crests` a mind of `level` with eyes at `eyes`
 /// sees, whose ford lies within `reach` of `p` and which cuts it within
 /// `seconds` of `now`.
-pub fn cutting<'a>(
-    crests: &'a [Crest],
+pub fn cutting(
+    crests: &[Crest],
     p: Vec2,
     reach: f32,
     now: u32,
     seconds: u32,
     level: RiverUse,
-    eyes: &[Vec2],
-) -> Option<&'a Crest> {
+    eyes: impl Iterator<Item = Vec2> + Clone,
+) -> Option<&Crest> {
     (crests.iter())
         .filter(|c| c.cuts(now, seconds) && c.distance(p) <= reach)
-        .filter(|c| c.seen(level, eyes.iter().copied()))
+        .filter(|c| c.seen(level, eyes.clone()))
         .min_by_key(|c| c.arrives)
 }
 
@@ -191,7 +240,12 @@ pub const OFF_THE_PLAIN: u32 = 60;
 /// The Major (or greater) flood that will put the floodplain at `p` under,
 /// if `p` is floodplain and a mind of `level` with eyes at `eyes` sees one
 /// coming within [`OFF_THE_PLAIN`], or over it now. Never for a Recruit.
-pub fn plain_flood(world: &World, p: Vec2, level: RiverUse, eyes: &[Vec2]) -> Option<Band> {
+pub fn plain_flood(
+    world: &World,
+    p: Vec2,
+    level: RiverUse,
+    eyes: impl Iterator<Item = Vec2> + Clone,
+) -> Option<Band> {
     let rivers = world.flood().rivers();
     if level < RiverUse::Times || !rivers.running() || world.is_scratch() {
         return None;
@@ -206,11 +260,7 @@ pub fn plain_flood(world: &World, p: Vec2, level: RiverUse, eyes: &[Vec2]) -> Op
         return Some(Band::of(over));
     }
     (rivers.fronts())
-        .filter(|f| {
-            let (fx, fy) = rivers.reading(f.start(), 0).at;
-            let from = Vec2::new(fx as f32 + 0.5, fy as f32 + 0.5);
-            told(f) || level >= RiverUse::Uses && eyes.iter().any(|e| e.distance(from) <= SEEN_FROM)
-        })
+        .filter(|f| front_seen(rivers, f, level, eyes.clone()))
         .filter_map(|f| rivers.arriving(s, f))
         .filter(|c| c.seconds <= OFF_THE_PLAIN && Band::of(c.crest) >= Band::Major)
         .map(|c| Band::of(c.crest))
@@ -232,7 +282,7 @@ pub fn off_the_plain(
             .flat_map(|d| [(d, -r), (d, r), (-r, d), (r, d)])
             .map(|(dx, dy)| (cx + dx, cy + dy))
             .filter(|&(x, y)| !rivers.on_floodplain(x, y) && rivers.stretch_at(x, y).is_none())
-            .map(|(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5))
+            .map(tile_mid)
             .filter(|&q| terrain.walkable(q) && !terrain.water(q))
             .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
         if best.is_some() {
@@ -299,7 +349,7 @@ mod tests {
                 0,
                 70,
                 RiverUse::Uses,
-                &near
+                near.into_iter()
             )
             .is_some()
         );
@@ -311,7 +361,7 @@ mod tests {
                 0,
                 70,
                 RiverUse::Times,
-                &near
+                near.into_iter()
             )
             .is_none()
         );
@@ -323,7 +373,7 @@ mod tests {
                 0,
                 70,
                 RiverUse::Uses,
-                &near
+                near.into_iter()
             )
             .is_none()
         );

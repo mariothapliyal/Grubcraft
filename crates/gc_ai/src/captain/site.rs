@@ -282,7 +282,7 @@ impl Captain {
     /// A flood its line would be caught by crossing at a ford near `p`:
     /// one it sees (see [`crate::river::Crest::seen`]) whose crest reaches
     /// a ford within [`Captain::shut_reach`] of `p` before `ours` could be
-    /// over it, with [`CREST_MARGIN`] to spare. Never for a Recruit, which
+    /// over it, with [`crate::river::CREST_MARGIN`] to spare. Never for a Recruit, which
     /// only keeps off the fords the river has shut or is about to.
     pub(super) fn crest_on<'c>(
         &self,
@@ -291,28 +291,28 @@ impl Captain {
         p: Vec2,
         reach: f32,
     ) -> Option<&'c crate::river::Crest> {
-        use crate::river::{RiverUse, crossing_seconds, cutting};
+        use crate::river::{RiverUse, crossing_need, cutting};
         if ctx.knobs.river < RiverUse::Times || ctx.crests.is_empty() {
             return None;
         }
-        let need = crossing_seconds(ours.len(), FORD_WIDTH) + CREST_MARGIN;
-        let eyes: Vec<Vec2> = ours.iter().map(|r| r.pos).collect();
+        let need = crossing_need(ours.len());
+        let eyes = ours.iter().map(|r| r.pos);
         let (now, level) = (ctx.view.tick, ctx.knobs.river);
-        cutting(ctx.crests, p, reach, now, need, level, &eyes)
+        cutting(ctx.crests, p, reach, now, need, level, eyes)
     }
 
     /// Behind the water, every look: a flood coming down on the fords in
-    /// front of the line holds it back (`true`) till the crest has passed,
-    /// then it goes over on the falling water ([`Captain::after_crest`]).
-    pub(super) fn wait_for_crest(&mut self, ctx: &mut Ctx, ours: &[&Seen]) -> bool {
+    /// front of the line holds it back till the crest has passed, then it
+    /// goes over on the falling water.
+    pub(super) fn wait_for_crest(&mut self, ctx: &mut Ctx, ours: &[&Seen]) -> CrestWait {
         let now = ctx.view.tick;
         // A crossing of its own choosing, straight over and nobody in the
         // water yet, is called off for a flood as for a bridgehead's.
         let wading = ours.iter().any(|r| ctx.terrain.water(r.pos));
         let own_crossing = self.crossing && !self.pressing && self.bridgehead.is_none() && !wading;
         let Some(river) = self.river.filter(|_| !self.crossing || own_crossing) else {
-            self.awaiting_crest = None;
-            return false;
+            self.awaiting_crest = false;
+            return CrestWait::Clear;
         };
         // The ford the line would wade: straight ahead over the water.
         // Straight over, it wades wherever the way over leads: any ford
@@ -326,32 +326,29 @@ impl Captain {
         // The water still over a ford there holds it too, as a crest
         // does: an order into a shut ford goes nowhere.
         if ctx.knobs.river >= crate::river::RiverUse::Times
-            && self.awaiting_crest.is_some()
+            && self.awaiting_crest
             && ctx.terrain.ford_shut_near(line, reach)
         {
-            return true;
+            return CrestWait::Hold;
         }
         if let Some(c) = self.crest_on(ctx, ours, line, reach) {
+            let note = crest_note(c, now);
             if own_crossing {
-                self.crossing = false;
-                self.standoff_since = now;
-                self.anchor =
-                    (ctx.terrain).clamp(line_centre(&self.members, ours, centroid(ours)), 4.0);
+                self.call_off_crossing(ctx, ours, &note);
+            } else if !self.awaiting_crest {
+                ctx.journal.note(now, note);
             }
-            if self.awaiting_crest.is_none() {
-                ctx.journal.note(now, crest_note(c, now));
-            }
-            self.awaiting_crest = Some(c.clears);
-            return true;
+            self.awaiting_crest = true;
+            return CrestWait::Hold;
         }
-        if self.awaiting_crest.take().is_some() {
-            self.after_crest = true;
+        if std::mem::take(&mut self.awaiting_crest) {
             ctx.journal.note(
                 now,
                 "The crest has passed the ford: crossing on the falling water".to_string(),
             );
+            return CrestWait::Passed;
         }
-        false
+        CrestWait::Clear
     }
 
     /// How near a bridgehead's exit a shut ford tile calls the crossing off
@@ -420,9 +417,9 @@ impl Captain {
             && across == 0
             && let Some(c) = self.crest_on(ctx, ours, exit, self.shut_reach())
         {
-            let (clears, note) = (c.clears, crest_note(c, ctx.view.tick));
+            let note = crest_note(c, ctx.view.tick);
             self.call_off_crossing(ctx, ours, &note);
-            self.awaiting_crest = Some(clears);
+            self.awaiting_crest = true;
             return;
         }
         // The water is shutting the ford before anyone is in it: not across
@@ -475,19 +472,23 @@ fn begun(t: &Terrain, ours: &[&Seen], b: Vec2) -> (bool, usize) {
 /// How far beyond the water, or either end of its line, it watches the
 /// fords for a flood when it crosses straight over, tiles.
 const LINE_FORDS: f32 = 24.0;
-/// The width of ford it reckons its crossing times on, tiles.
-const FORD_WIDTH: u32 = 4;
-/// Seconds to spare between the last regiment out of the water and a
-/// flood's crest reaching the ford.
-const CREST_MARGIN: u32 = 5;
+/// What a look behind the water for a crest comes to (see
+/// [`Captain::wait_for_crest`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CrestWait {
+    /// No crest in the way.
+    Clear,
+    /// A crest is coming down on the fords, or the water is still over
+    /// them: it holds.
+    Hold,
+    /// The crest it waited for has passed: it crosses on the falling
+    /// water, without waiting out its patience again.
+    Passed,
+}
 
 /// The journal's line for waiting for crest `c` at tick `now`.
 fn crest_note(c: &crate::river::Crest, now: u32) -> String {
-    let flood = match c.band {
-        gc_sim::rivers::Band::Catastrophic => "A great flood",
-        gc_sim::rivers::Band::Major => "A major flood",
-        _ => "A flood",
-    };
+    let flood = crate::river::flood_name(c.band, true);
     match c.seconds_to(now) {
         0 => format!("{flood} is over the ford: waiting for the water to fall"),
         s => format!("{flood} reaches the ford in {s} s: waiting for the crest to pass"),

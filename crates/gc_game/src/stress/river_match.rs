@@ -12,7 +12,6 @@
 use std::collections::BTreeSet;
 
 use gc_ai::Difficulty;
-use gc_data::Faction;
 use gc_sim::rivers::Band;
 use gc_sim::sky::{Spell, Weather, WeatherKind};
 use gc_sim::{RegimentHandle, TICKS_PER_SECOND, Victories, World};
@@ -21,6 +20,7 @@ use gc_ui::lobby::Tempo;
 use super::{Report, Scenario};
 use crate::conquest;
 use crate::headless::{Headless, Real};
+use crate::river_ai::{GROWN, SIDES};
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "river-match",
@@ -34,8 +34,6 @@ const MINUTES: u32 = 15;
 /// Seeds of grown land at the smallest Conquest size with a river near
 /// both starts (3 is the river golden's).
 const SEEDS: [u64; 6] = [3, 5, 7, 8, 9, 11];
-const GROWN: usize = gc_map::SHIPPED.len() + 1 + gc_map::wilds::Wildness::ALL.len();
-const SIDES: [Faction; 2] = [Faction::EmberClans, Faction::EmberClans];
 /// The most regiments the floods may sweep out of the fords, in all the
 /// matches.
 const SWEPT_MOST: usize = 2;

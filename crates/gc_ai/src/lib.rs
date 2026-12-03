@@ -350,7 +350,13 @@ impl Mind {
         world: &World,
         out: &mut Vec<PlayerCommand>,
     ) {
-        let crests = river::crests(world);
+        // A Recruit only keeps off fords the river has shut: it reads no
+        // crests.
+        let crests = if self.knobs.river >= river::RiverUse::Times {
+            river::crests(world)
+        } else {
+            Vec::new()
+        };
         if let Some(realm) = &mut self.realm {
             let ctx = captain::Ctx {
                 view,

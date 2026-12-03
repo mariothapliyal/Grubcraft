@@ -11,7 +11,9 @@ use gc_sim::rivers::debris::RAFT_GRUB;
 use super::arena::Real;
 use super::{Report, Scenario};
 use crate::conquest_golden::{Kit, regiments_of};
-use crate::river_ai::{BRIDGE_X, BRIDGE_Y, Notes, RAID_SECONDS, Raid, SIDES, raid_set_up};
+use crate::river_ai::{
+    BRIDGE_X, BRIDGE_Y, Notes, RAID_SECONDS, Raid, SIDES, START_GRUB, raid_set_up,
+};
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "river-raid",
@@ -20,15 +22,13 @@ pub(super) const SCENARIO: Scenario = Scenario {
     run,
 };
 
-/// The Grub the General starts with: the Clans' usual start.
-const GRUB: u32 = 250;
 /// The least debris that must go into the river.
 const LEAST_PIECES: usize = 2;
 /// The most workers of its own it may lose.
 const MOST_DEAD: usize = 2;
 
 fn run(real: &Real, report: &mut Report) {
-    let mut raid = raid_set_up(real, Difficulty::General, GRUB);
+    let mut raid = raid_set_up(real, Difficulty::General, START_GRUB);
     raid.bridge(1);
     raid.watcher();
     let worker = Kit::of(&real.data, &real.table, SIDES[0]).worker;

@@ -21,7 +21,7 @@ use crate::headless::{Headless, Real};
 
 /// A grown map with a river near the first start (as `river_golden`).
 const SEED: u64 = 3;
-const GROWN: usize = gc_map::SHIPPED.len() + 1 + gc_map::wilds::Wildness::ALL.len();
+pub(crate) const GROWN: usize = gc_map::SHIPPED.len() + 1 + gc_map::wilds::Wildness::ALL.len();
 pub(crate) const SIDES: [Faction; 2] = [Faction::EmberClans, Faction::EmberClans];
 /// The bridge, across the river near the first start, and where the
 /// rafts go in upstream of it.
@@ -32,10 +32,7 @@ const RAFT_AT: (i16, i16) = (52, 66);
 /// end, so the bridge is in its sight (a structure is seen only from near).
 const WATCH_AT: (i32, i32) = (44, 61);
 /// Grub the mind's side starts with: the Clans' start (`conquest::start_stores`).
-const START_GRUB: u32 = 250;
-/// Grub the Veteran starts the bracing test with: the Clans' usual start
-/// (a threatened bridge is braced ahead of the works' usual reserve).
-const BRACE_GRUB: u32 = START_GRUB;
+pub(crate) const START_GRUB: u32 = 250;
 /// How long the river raids run, in seconds of game time.
 pub(crate) const RAID_SECONDS: u32 = 5 * 60;
 
@@ -336,7 +333,7 @@ fn computer_players_tip_rafts_at_enemy_bridges() {
 #[test]
 fn computer_players_brace_bridges_rafts_threaten() {
     let real = Real::load();
-    let mut raid = raid_set_up(&real, Difficulty::Veteran, BRACE_GRUB);
+    let mut raid = raid_set_up(&real, Difficulty::Veteran, START_GRUB);
     raid.bridge(0);
     // The second side has no mind: one of its workers tips the rafts.
     let worker = Kit::of(&real.data, &real.table, SIDES[0]).worker;

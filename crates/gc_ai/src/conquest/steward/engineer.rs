@@ -927,12 +927,12 @@ fn across(mid: Vec2, upright: bool, half: i32) -> Line {
 }
 
 /// The tile `p` is on.
-fn tile_of(p: Vec2) -> (i32, i32) {
+pub(super) fn tile_of(p: Vec2) -> (i32, i32) {
     (p.x.floor() as i32, p.y.floor() as i32)
 }
 
 /// The middle of tile `t`.
-fn tile_mid(t: (i32, i32)) -> Vec2 {
+pub(super) fn tile_mid(t: (i32, i32)) -> Vec2 {
     Vec2::new(t.0 as f32 + 0.5, t.1 as f32 + 0.5)
 }
 

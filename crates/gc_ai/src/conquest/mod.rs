@@ -71,6 +71,19 @@ pub struct Sense<'a> {
 }
 
 impl Sense<'_> {
+    /// Where its side has eyes on the land: its regiments, and the middles
+    /// of its buildings (who sees a flood set off, `crate::river`).
+    pub fn eyes(&self) -> impl Iterator<Item = glam::Vec2> + '_ {
+        let regiments = (self.view.regiments.iter())
+            .filter(|r| r.owner == self.party)
+            .map(|r| r.pos);
+        let buildings = (self.world.structures().into_iter())
+            .flat_map(gc_sim::Structures::iter)
+            .filter(|v| v.owner == self.party)
+            .map(|v| crate::perception::v2(v.centre()));
+        regiments.chain(buildings)
+    }
+
     /// Where its Sovereign's timing push stands now.
     pub fn push_phase(&self) -> sovereign::PushPhase {
         sovereign::push_phase(self.push, self.now)

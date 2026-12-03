@@ -478,12 +478,9 @@ pub struct Captain {
     withdrawn_at: Option<u32>,
     withdrawals: u32,
     standoff_since: u32,
-    /// Waiting behind the water for a flood's crest to pass: the tick the
-    /// water has fallen off the ford again (see [`crate::river`]).
-    awaiting_crest: Option<u32>,
-    /// The crest it waited for has passed: it crosses on the falling
-    /// water, without waiting out its patience again.
-    after_crest: bool,
+    /// Waiting behind the water for a flood's crest to pass (see
+    /// [`crate::river`]).
+    awaiting_crest: bool,
     /// Tick it began watching its side's champion fight, while it does.
     watching_since: Option<u32>,
     /// Since when it has been waiting, expecting to lose or holding, or
@@ -601,8 +598,7 @@ impl Captain {
             withdrawn_at: None,
             withdrawals: 0,
             standoff_since: 0,
-            awaiting_crest: None,
-            after_crest: false,
+            awaiting_crest: false,
             watching_since: None,
             waiting_since: None,
             search: None,

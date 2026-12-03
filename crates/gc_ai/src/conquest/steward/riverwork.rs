@@ -19,11 +19,12 @@ use gc_sim::structures::{GROWN, Role, StructureHandle};
 use gc_sim::{Command, PlayerId, TICKS_PER_SECOND};
 use glam::Vec2;
 
+use super::engineer::{tile_mid, tile_of};
 use super::{Look, Steward};
 use crate::conquest::Sense;
 use crate::orders::Hands as Clicks;
 use crate::perception::v2;
-use crate::river::{RiverUse, SEEN_FROM};
+use crate::river::RiverUse;
 
 /// How often it looks for a place to tip debris in.
 const LOOK_EVERY: u32 = 10 * TICKS_PER_SECOND;
@@ -87,7 +88,7 @@ struct Spot {
     drift: u32,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 enum Target {
     Bridge { river_at: (i32, i32) },
     Army(Vec2),
@@ -160,16 +161,13 @@ impl Steward {
         let spot = self.raft_spot(s, look)?;
         // A flood coming down at the target: the raft goes in to arrive on
         // its crest, where it strikes hardest.
-        let worker_at = |h| s.view.get(h).map(|r| r.pos);
         let w_handle = self.builder_at(s, look, spot.at)?;
-        let walk = worker_at(w_handle).map_or(0.0, |p| p.distance(tile_mid(spot.at)));
+        let w_seen = s.view.get(w_handle);
+        let walk = w_seen.map_or(0.0, |r| r.pos.distance(tile_mid(spot.at)));
         if walk > WALK_MOST {
             return None;
         }
-        let pace = s
-            .view
-            .get(w_handle)
-            .map_or(1.0, |r| s.view.pace(r).max(0.5));
+        let pace = w_seen.map_or(1.0, |r| s.view.pace(r).max(0.5));
         let travel = (walk / pace) as u32 + DUMP_SECONDS + spot.drift;
         let crest = crest_at(s, &spot);
         let timed = if let Some(crest_in) = crest {
@@ -274,6 +272,10 @@ impl Steward {
             .or_else(|| look.mine.first().map(super::Mine::at))?;
         let terrain = s.world.terrain();
         let rivers = s.world.flood().rivers();
+        // Its share of the river's debris used up: no raft goes in anywhere.
+        if rivers.share_used(s.party) {
+            return None;
+        }
         let mut best: Option<(f32, Spot)> = None;
         let mut weigh = |spot: Spot, score: f32| {
             if best.as_ref().is_none_or(|b| score > b.0) {
@@ -293,9 +295,7 @@ impl Steward {
             looked.push((cx, cy));
             for y in (cy - SEARCH..=cy + SEARCH).step_by(STEP as usize) {
                 for x in (cx - SEARCH..=cx + SEARCH).step_by(STEP as usize) {
-                    if !rivers.bank_river(terrain, x, y)
-                        || !rivers.takes_raft(terrain, x, y, s.party)
-                    {
+                    if !rivers.bank_river(terrain, x, y) {
                         continue;
                     }
                     let at = tile_mid((x, y));
@@ -306,11 +306,9 @@ impl Steward {
                     if let Some(d) = s.world.raft_drift(x, y, FURTHEST)
                         && d.tiles >= NEAREST
                         && hostile(d.owner)
-                        && bridges.iter().any(|b| b.handle == d.deck)
+                        && let Some(b) = bridges.iter().find(|b| b.handle == d.deck)
                     {
-                        let hurt = (bridges.iter())
-                            .find(|b| b.handle == d.deck)
-                            .map_or(0.0, |b| 1.0 - b.hp as f32 / b.max_hp.max(1) as f32);
+                        let hurt = 1.0 - b.hp as f32 / b.max_hp.max(1) as f32;
                         let score =
                             100.0 * hurt + 30.0 * f32::from(3 - d.level.min(3)) - from_home / 4.0;
                         let target = Target::Bridge { river_at: d.at };
@@ -401,16 +399,8 @@ fn crest_at(s: &Sense, spot: &Spot) -> Option<u32> {
         Target::Army(a) => tile_of(a),
     };
     let st = rivers.stretch_at(x, y)?;
-    let eyes: Vec<Vec2> = (s.view.regiments.iter())
-        .filter(|r| r.owner == s.party)
-        .map(|r| r.pos)
-        .collect();
     (rivers.fronts())
-        .filter(|f| {
-            let (fx, fy) = rivers.reading(f.start(), 0).at;
-            let from = tile_mid((fx, fy));
-            crate::river::told(f) || eyes.iter().any(|e| e.distance(from) <= SEEN_FROM)
-        })
+        .filter(|f| crate::river::front_seen(rivers, f, s.river, s.eyes()))
         .filter_map(|f| rivers.arriving(st, f))
         .filter(|c| Band::of(c.crest) >= Band::Flood)
         .map(|c| c.seconds)
@@ -428,12 +418,4 @@ fn fell_patch(s: &Sense, x: i32, y: i32) -> Option<(i32, i32)> {
             s.world.clearable(area)
                 && (fy..fy + side).any(|ty| (fx..fx + side).any(|tx| s.world.fells_into(tx, ty)))
         })
-}
-
-fn tile_mid((x, y): (i32, i32)) -> Vec2 {
-    Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
-}
-
-fn tile_of(p: Vec2) -> (i32, i32) {
-    (p.x.floor() as i32, p.y.floor() as i32)
 }

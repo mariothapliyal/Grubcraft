@@ -4348,7 +4348,7 @@ impl World {
             }
         }
         let second = self.tick.is_multiple_of(TICKS_PER_SECOND);
-        let lift = i32::from(self.terrain.rise()) - i32::from(self.terrain.low());
+        let lift = self.water_lift();
         let turn = self.flood.rivers.tick(lift, second);
         let (coming, stage, water) = (turn.coming, turn.stage, turn.water);
         if water && let Some(copy) = self.terrain.rivers_mut() {
@@ -4536,7 +4536,7 @@ impl World {
     /// first bridge pier within `most` tiles down the river, and how long
     /// it would take (see [`rivers::Rivers::drifts_to`]). Read only.
     pub fn raft_drift(&self, x: i32, y: i32, most: u16) -> Option<rivers::debris::piers::Drift> {
-        let lift = i32::from(self.terrain.rise()) - i32::from(self.terrain.low());
+        let lift = self.water_lift();
         (self.flood.rivers).drifts_to(&self.terrain, x, y, lift, most)
     }
 
@@ -4550,8 +4550,14 @@ impl World {
         most: u16,
         hits: impl Fn(i32, i32) -> bool,
     ) -> Option<(u16, u32)> {
-        let lift = i32::from(self.terrain.rise()) - i32::from(self.terrain.low());
+        let lift = self.water_lift();
         (self.flood.rivers).drifts_onto(&self.terrain, x, y, lift, most, hits)
+    }
+
+    /// How far the water stands above the land's lowest, for the
+    /// debris' drift: the terrain's rise over its low.
+    fn water_lift(&self) -> i32 {
+        i32::from(self.terrain.rise()) - i32::from(self.terrain.low())
     }
 
     /// Whether regiment `h` is caught in a ford the flood has shut.

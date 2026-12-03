@@ -223,17 +223,12 @@ impl Rivers {
         None
     }
 
-    /// Milliseconds a floating piece takes to cross river tile `i` (the
-    /// whole-tile form of [`Rivers::pace`]).
+    /// Milliseconds a floating piece takes to cross river tile `i`, at
+    /// [`Rivers::pace`] (the debris' own drift, so the two agree).
     fn millis_over(&self, flow: &[u8], lift: i32, i: u32) -> u32 {
-        let speed = super::speed(flow, i).unwrap_or(1);
-        let up = self
-            .water_on(lift, i as usize)
-            .clamp(0, i32::from(FLOOD_RISE)) as u32;
-        let rise = u32::from(FLOOD_RISE).max(1);
-        // Half a tile, one, or two a second, up to twice that in a flood.
-        let half_tiles = 1u32 << speed.saturating_sub(1);
-        2000 * rise / (half_tiles * (rise + up))
+        let per_tick = self.pace(flow, lift, i).raw().max(1) as u64;
+        let one = gc_fixed::Fx::ONE.raw() as u64;
+        (1000 * one).div_ceil(per_tick * u64::from(crate::TICKS_PER_SECOND)) as u32
     }
 
     /// The pier on river tile `i`, if one stands there.

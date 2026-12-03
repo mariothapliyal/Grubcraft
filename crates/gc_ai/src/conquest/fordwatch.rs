@@ -14,14 +14,10 @@ use glam::Vec2;
 use super::Sense;
 use crate::orders::{Act, Want};
 use crate::perception::{Seen, v2};
-use crate::river::{Crest, RiverUse, crossing_seconds};
+use crate::river::{Crest, RiverUse, crossing_need};
 
 /// How far short of a ford a held regiment stands, tiles.
 pub const HOLD_BACK: f32 = 6.0;
-/// The width of ford it reckons crossing times on, tiles.
-const FORD_WIDTH: u32 = 4;
-/// Seconds to spare between the last regiment out and the crest.
-const MARGIN: u32 = 5;
 /// A regiment this near a ford, or in the water, is committed: it goes on.
 const COMMITTED: f32 = 2.5;
 /// How far along its way it looks for a ford, tiles.
@@ -59,17 +55,33 @@ impl Fordwatch {
         let was_held = !self.held.is_empty();
         self.held.retain(|&(.., clears)| now < clears);
         if crests.is_empty() {
-            if was_held {
-                self.held.clear();
-                notes.push("The flood has passed the ford: the wave goes on".to_string());
-            }
-            return notes;
+            self.held.clear();
+        } else {
+            self.hold_waves(s, crests, wants, &mut notes);
         }
-        let eyes: Vec<Vec2> = (s.view.regiments.iter())
-            .filter(|r| r.owner == s.party)
-            .map(|r| r.pos)
-            .chain(own_buildings(s))
-            .collect();
+        if was_held && self.held.is_empty() {
+            notes.push("The flood has passed the ford: the wave goes on".to_string());
+        }
+        notes
+    }
+
+    /// Hold the regiments of `wants` on their way into a ford one of
+    /// `crests` cuts before they are over (see [`Fordwatch::watch`]).
+    fn hold_waves(
+        &mut self,
+        s: &Sense,
+        crests: &[Crest],
+        wants: &mut [Want],
+        notes: &mut Vec<String>,
+    ) {
+        let now = s.now;
+        // Eyes on the river count only for an unwarned flood, and only
+        // for a General or Warlord (see `Crest::seen`).
+        let eyes: Vec<Vec2> = if s.river >= RiverUse::Uses && crests.iter().any(|c| !c.warned) {
+            s.eyes().collect()
+        } else {
+            Vec::new()
+        };
         let seen: Vec<&Crest> = (crests.iter())
             .filter(|c| c.seen(s.river, eyes.iter().copied()))
             .collect();
@@ -79,7 +91,7 @@ impl Fordwatch {
             let Some(r) = s.view.get(w.regiment) else {
                 continue;
             };
-            if self.holds(w.regiment).is_some() || s.terrain.water(r.pos) {
+            if self.holds(w.regiment) || s.terrain.water(r.pos) {
                 continue;
             }
             if let Some(way) = on_way(s, r, &seen) {
@@ -102,7 +114,7 @@ impl Fordwatch {
                     .filter(|g| g.2.crest.arrives == way.crest.arrives)
                     .count()
             };
-            let need = eta + crossing_seconds(wave, FORD_WIDTH) + MARGIN;
+            let need = eta + crossing_need(wave);
             if way.tiles <= COMMITTED || !way.crest.cuts(now, need) {
                 sent_over += 1;
                 continue;
@@ -117,7 +129,7 @@ impl Fordwatch {
             }
         }
         let newly = going.len() - sent_over;
-        if let Some((_, _, way)) = going.iter().find(|g| self.holds(g.1.handle).is_some())
+        if let Some((_, _, way)) = going.iter().find(|g| self.holds(g.1.handle))
             && self.told != Some(way.crest.arrives)
         {
             self.told = Some(way.crest.arrives);
@@ -135,15 +147,11 @@ impl Fordwatch {
                 format!("Holding the wave short of the ford: a flood {when}")
             });
         }
-        if was_held && self.held.is_empty() {
-            notes.push("The flood has passed the ford: the wave goes on".to_string());
-        }
-        notes
     }
 
-    /// Where regiment `h` is held, if it is.
-    fn holds(&self, h: RegimentHandle) -> Option<Vec2> {
-        (self.held.iter()).find(|e| e.0 == h).map(|e| e.1)
+    /// Whether regiment `h` is held.
+    fn holds(&self, h: RegimentHandle) -> bool {
+        self.held.iter().any(|e| e.0 == h)
     }
 
     /// How many regiments it holds back now.
@@ -160,14 +168,6 @@ fn hold_at(w: &mut Want, at: Vec2, face: Vec2) {
         pace: 0.0,
         hunt: false,
     };
-}
-
-/// The middles of its own buildings: they see the river too.
-fn own_buildings<'a>(s: &'a Sense) -> impl Iterator<Item = Vec2> + 'a {
-    (s.world.structures().into_iter())
-        .flat_map(gc_sim::Structures::iter)
-        .filter(move |v| v.owner == s.party)
-        .map(|v| v2(v.centre()))
 }
 
 /// Whether regiment `r`'s way ahead runs into a ford one of `crests` is
@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn a_wave_of_twenty_needs_a_minute_to_cross() {
         // What the ford watch weighs a whole wave against.
-        assert!(crossing_seconds(20, FORD_WIDTH) + MARGIN > 60);
-        assert!(crossing_seconds(3, FORD_WIDTH) + MARGIN < 20);
+        assert!(crossing_need(20) > 60);
+        assert!(crossing_need(3) < 20);
     }
 }

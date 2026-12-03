@@ -131,8 +131,9 @@ impl Captain {
             // Water between the armies: whoever crosses comes out of it a
             // regiment at a time, so wait for them, unless clearly the
             // stronger and tired of waiting.
-            let crest = self.wait_for_crest(ctx, ours);
-            let after_crest = std::mem::take(&mut self.after_crest);
+            let wait = self.wait_for_crest(ctx, ours);
+            let crest = wait == site::CrestWait::Hold;
+            let after_crest = wait == site::CrestWait::Passed;
             if self.river.is_some()
                 && !self.crossing
                 && !crest
