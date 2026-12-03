@@ -7180,13 +7180,14 @@ impl Running {
         let listener = self.active_camera().listener();
         if let Some(sounds) = &mut self.sounds {
             let (world, viewer, reveal) = (&self.world, self.sandbox.side, self.reveal_all);
+            let watching = &self.watching;
             let units = &self.units;
             tagged_alloc::scope(Tag::Audio, || {
                 sounds.observe(
                     world,
                     listener,
                     !catching_up,
-                    viewer,
+                    (viewer, watching.is_none()),
                     |h| reveal || world.sees(viewer, h),
                     |h| {
                         reveal
@@ -8688,7 +8689,16 @@ impl Running {
             Some((of, theme)) if of == side => theme,
             _ => {
                 let theme = self.faction_of(side).index() as u8;
-                self.theme_of_side = Some((side, theme));
+                // An empty side (a fresh sandbox) is only guessed at: the
+                // guess is not kept, so its first regiment sets the theme.
+                let known = self
+                    .parties
+                    .get(side as usize)
+                    .is_some_and(|p| p.faction.is_some())
+                    || self.world.regiments.iter().any(|r| r.owner == side);
+                if known {
+                    self.theme_of_side = Some((side, theme));
+                }
                 theme
             }
         }

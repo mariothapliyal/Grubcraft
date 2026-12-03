@@ -220,9 +220,10 @@ impl CryCap {
 struct VoiceGate {
     /// When the line now sounding ends.
     free_at: f32,
-    /// Before when no line of that kind (a [`VoiceLine`] as an index) may
-    /// sound.
-    quiet: [f32; 4],
+    /// When a line of each kind (a [`VoiceLine`] as an index) last sounded;
+    /// how long it then keeps quiet depends on the next one (see
+    /// [`VoiceGate::gap`]).
+    last: [Option<f32>; 4],
     /// Which take of each acknowledgement sounds next: they take turns.
     turn: [u8; 2],
 }
@@ -239,20 +240,26 @@ impl VoiceGate {
         }
     }
 
-    /// Whether no line may sound at `now`: one is sounding, or `line` was
-    /// said not long ago.
+    /// Whether `line` may not sound at `now` whatever it is about: one is
+    /// sounding, or `line` was said not long ago (judged by the shortest gap
+    /// it can have, so a bark about a regiment out of view may still pass).
     fn closed(&self, line: VoiceLine, now: f32) -> bool {
-        now < self.free_at || now < self.quiet[line as usize]
+        now < self.free_at || self.too_soon(line, now, true)
+    }
+
+    /// Whether `line` last sounded less than its gap ago.
+    fn too_soon(&self, line: VoiceLine, now: f32, far: bool) -> bool {
+        self.last[line as usize].is_some_and(|at| now - at < VoiceGate::gap(line, far))
     }
 
     /// Whether `line` may sound at `now` (`far`: the regiment it is about is
     /// out of view). If so, it is counted as sounding and, for an
     /// acknowledgement, the take to play is returned.
     fn admit(&mut self, line: VoiceLine, now: f32, far: bool) -> Option<u8> {
-        if self.closed(line, now) {
+        if self.closed(line, now) || self.too_soon(line, now, far) {
             return None;
         }
-        self.quiet[line as usize] = now + VoiceGate::gap(line, far);
+        self.last[line as usize] = Some(now);
         self.free_at = now + VOICE_SLOT;
         Some(match line {
             VoiceLine::Select | VoiceLine::Order => {
@@ -920,14 +927,15 @@ impl Sounds {
     /// doesn't know: it makes no cries). `known` says whether the player
     /// has seen a building: an unseen tower shoots and tolls unheard.
     /// `viewer` is the side the player commands: its regiments bark when
-    /// attacked or broken.
+    /// attacked or broken, unless `barks` is off (watching a replay: nobody
+    /// is commanding).
     #[allow(clippy::too_many_arguments)]
     pub fn observe(
         &mut self,
         world: &World,
         listener: Listener,
         heard: bool,
-        viewer: PlayerId,
+        (viewer, barks): (PlayerId, bool),
         shown: impl Fn(RegimentHandle) -> bool,
         known: impl Fn(StructureHandle) -> bool,
         voice: impl Fn(UnitId) -> Option<Voice>,
@@ -939,7 +947,7 @@ impl Sounds {
 
         self.volleys(world, heard, &shown, &known);
         let now = self.epoch.elapsed().as_secs_f32();
-        self.regiments_told(world, heard, (viewer, now), &shown, &voice);
+        self.regiments_told(world, heard, barks, (viewer, now), &shown, &voice);
         self.charges(world, heard, &shown, &voice);
         self.duel(world, heard, &shown, &voice);
 
@@ -1106,18 +1114,35 @@ impl Sounds {
         &mut self,
         world: &World,
         heard: bool,
+        barks: bool,
         (viewer, now): (PlayerId, f32),
         shown: &impl Fn(RegimentHandle) -> bool,
         voice: &impl Fn(UnitId) -> Option<Voice>,
     ) {
         let tick = world.tick_count();
+        let barking = heard && barks;
         for e in world.events() {
             match *e {
                 Event::Contact { regiment, foe } => {
-                    // The one met was attacked (a charge, or a flank).
+                    // The one met was attacked (a charge, or a flank). Both
+                    // sides get a Contact, so the player's regiment barks
+                    // only when the foe came charging and it did not.
                     if let Some(r) = world.regiments.get(regiment) {
-                        if heard && r.owner != viewer {
-                            self.bark(world, foe, VoiceLine::UnderAttack, (viewer, now), voice);
+                        if barking
+                            && r.owner == viewer
+                            && r.charge == 0
+                            && world
+                                .regiments
+                                .get(foe)
+                                .is_some_and(|f| f.owner != viewer && f.charge > 0)
+                        {
+                            self.bark(
+                                world,
+                                regiment,
+                                VoiceLine::UnderAttack,
+                                (viewer, now),
+                                voice,
+                            );
                         }
                         self.hushed = !heard || !shown(regiment);
                         let at = from_fx_vec(r.position);
@@ -1149,7 +1174,7 @@ impl Sounds {
                                     MoraleState::Shattered,
                                 ) => {
                                     self.cry(tick, Some(regiment), v, Cry::Rout, at);
-                                    if heard {
+                                    if barking {
                                         self.bark(
                                             world,
                                             regiment,
@@ -1168,7 +1193,7 @@ impl Sounds {
                     }
                 }
                 Event::Losses { regiment, lost } => {
-                    if heard && lost > 0 {
+                    if barking && lost > 0 {
                         self.bark(
                             world,
                             regiment,
@@ -2145,6 +2170,25 @@ mod tests {
             false
         ));
         const { assert!(ATTACKED_GAP_FAR < ATTACKED_GAP_NEAR) };
+    }
+
+    #[test]
+    fn a_near_bark_does_not_hold_back_a_far_one_for_its_own_gap() {
+        let mut gate = VoiceGate::default();
+        assert!(said(&mut gate, VoiceLine::UnderAttack, 0.0, false));
+        // A bark about a regiment out of view waits only its own, shorter gap.
+        assert!(!said(
+            &mut gate,
+            VoiceLine::UnderAttack,
+            ATTACKED_GAP_FAR - 0.1,
+            true
+        ));
+        assert!(said(
+            &mut gate,
+            VoiceLine::UnderAttack,
+            ATTACKED_GAP_FAR,
+            true
+        ));
     }
 
     #[test]

@@ -314,6 +314,12 @@ impl Mixer {
         self.music_volume = volume;
         if volume <= 0.0 {
             self.music = None;
+            // A fade under way is over: the new theme is the one to start
+            // with next time.
+            if let Some(next) = self.theme_next.take() {
+                self.theme = next;
+            }
+            self.theme_gain = 1.0;
         } else if self.music.is_none() {
             self.music = self.load_music(self.theme);
             self.theme_next = None;
@@ -327,8 +333,12 @@ impl Mixer {
         if self.music.is_none() {
             self.theme = theme;
             self.theme_next = None;
-        } else if theme != self.theme || self.theme_next.is_some() {
+        } else if theme != self.theme {
             self.theme_next = Some(theme);
+        } else {
+            // Back to the theme that is playing, perhaps mid-fade: it fades
+            // up again from where it is, not from its first bar.
+            self.theme_next = None;
         }
     }
 
@@ -807,6 +817,68 @@ mod tests {
         tx.push(Command::MusicVolume(255));
         render(&mut mixer, 64);
         assert!(mixer.music.is_none(), "no clips of theme 2 in this bank");
+    }
+
+    fn two_theme_mixer() -> (Producer, Mixer) {
+        let brood = tone(4000, 1.0, 0.4);
+        let calm = tone(4000, 1.0, 0.2);
+        let sources = [
+            (SoundId::MusicCalm, &calm),
+            (SoundId::MusicBattle, &calm),
+            (SoundId::MusicBroodCalm, &brood),
+            (SoundId::MusicBroodBattle, &brood),
+        ]
+        .map(|(id, pcm)| ClipSource {
+            id,
+            rate: RATE,
+            looped: true,
+            pcm,
+        });
+        let blob: &'static [u8] = Box::leak(write_bank(&sources).into_boxed_slice());
+        let (tx, rx) = channel(64);
+        let mixer = Mixer::new(
+            Bank::parse(blob).unwrap(),
+            RATE,
+            rx,
+            Arc::new(Meter::default()),
+        );
+        (tx, mixer)
+    }
+
+    #[test]
+    fn turning_the_music_off_mid_fade_settles_on_the_new_theme() {
+        let (tx, mut mixer) = two_theme_mixer();
+        tx.push(Command::MusicVolume(255));
+        render(&mut mixer, 2000);
+        tx.push(Command::MusicTheme(1));
+        render(&mut mixer, 64);
+        assert!(mixer.theme_next.is_some());
+        tx.push(Command::MusicVolume(0));
+        render(&mut mixer, 64);
+        assert!(mixer.theme_next.is_none() && mixer.music.is_none());
+        assert_eq!(mixer.theme, 1);
+        // Nothing is loaded behind the silence.
+        (0..100).for_each(|_| _ = render(&mut mixer, 256));
+        assert!(mixer.music.is_none());
+    }
+
+    #[test]
+    fn going_back_to_the_playing_theme_mid_fade_does_not_restart_it() {
+        let (tx, mut mixer) = two_theme_mixer();
+        tx.push(Command::MusicVolume(255));
+        render(&mut mixer, 2000);
+        tx.push(Command::MusicTheme(1));
+        render(&mut mixer, 64);
+        let gain = mixer.theme_gain;
+        assert!(gain < 1.0);
+        tx.push(Command::MusicTheme(0));
+        render(&mut mixer, 64);
+        assert!(mixer.theme_next.is_none());
+        assert_eq!(mixer.theme, 0);
+        // It fades back up: the cursor was never reloaded.
+        assert!(mixer.theme_gain > gain);
+        let next = mixer.music.as_ref().unwrap().calm.cursor.next;
+        assert!(next > 100, "not restarted");
     }
 
     #[test]

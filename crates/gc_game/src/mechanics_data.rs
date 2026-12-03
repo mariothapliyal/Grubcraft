@@ -28,7 +28,7 @@ pub type TierPrices = Vec<(String, String, String)>;
 type Rows = Vec<(String, String)>;
 
 fn ticks(t: u32) -> String {
-    secs(t / TICKS_PER_SECOND)
+    secs(f64::from(t) / f64::from(TICKS_PER_SECOND))
 }
 
 fn minutes(m: u32) -> String {
@@ -1029,10 +1029,13 @@ fn titan_events_entry() -> GuideEntry {
         "Titan Events",
         "World, Conquest",
         "M4",
-        "The Titan stirs. Tremors open Bloodseeps, rich seeps far from every start, so they are \
-         always contested. A Marrow Bloom refills a creep-guarded vein. Every ten minutes the \
-         Titan's Heart beats and heals everyone near it, creeps too. A lobby switch turns all of \
-         it off.",
+        &format!(
+            "The Titan stirs. Tremors open Bloodseeps, rich seeps far from every start, so they \
+             are always contested. A Marrow Bloom refills a creep-guarded vein. Every {} the \
+             Titan's Heart beats and heals everyone near it, creeps too. A lobby switch turns all \
+             of it off.",
+            minutes(titan::HEARTBEAT_MINUTES)
+        ),
         f,
         "Frontier sites, Shrines, Gut Fog",
     )
@@ -1336,11 +1339,21 @@ mod tests {
     }
 
     #[test]
+    fn the_titan_summary_gives_the_heartbeat_the_sim_has() {
+        let e = entries(&tiers());
+        let titan = e.iter().find(|e| e.name == "Titan Events").unwrap();
+        let every = format!("Every {} the", minutes(titan::HEARTBEAT_MINUTES));
+        assert!(titan.summary.contains(&every), "{}", titan.summary);
+    }
+
+    #[test]
     fn helpers_format_plainly() {
         assert_eq!(secs(20), "20 s");
         assert_eq!(secs(300), "5 min");
         assert_eq!(secs(90), "90 s");
         assert_eq!(ticks(60), "3 s");
+        // Not a whole number of seconds: no rounding down.
+        assert_eq!(ticks(TICKS_PER_SECOND / 2 * 3), "1.5 s");
         assert_eq!(price((150, 0)), "150 Grub");
         assert_eq!(price((500, 100)), "500 Grub, 100 Marrow");
         assert_eq!(grub_per_marrow(Fx::from_int(4)), "4");

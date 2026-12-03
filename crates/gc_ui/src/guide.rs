@@ -154,6 +154,8 @@ const LABEL_CHARS: usize = 14;
 const CHIP_H: i32 = 30;
 const CHIP_GAP: i32 = 6;
 const SCROLLBAR_W: i32 = 8;
+const FACTION_MIN_W: i32 = 60;
+const TAB_MIN_W: i32 = 96;
 
 /// Where everything stands in a window of `screen` UI pixels.
 #[derive(Clone, Copy, Debug)]
@@ -177,12 +179,23 @@ fn layout(screen: (i32, i32)) -> Layout {
     let right = panel.right() - 24;
     let close = Rect::new(right - 96, panel.y + 12, 96, 30);
     let row_y = panel.y + 50;
-    let tab_w = 112;
+    // The faction buttons keep at least FACTION_MIN_W each: the tabs give up
+    // width for them down to TAB_MIN_W, and below that the factions take a
+    // row of their own under the tabs.
+    let gaps = (TABS as i32 - 1) * 6;
+    let faction_min = MAX_FACTIONS as i32 * FACTION_MIN_W + gaps;
+    let tab_w = ((right - x0 - 24 - faction_min - gaps) / TABS as i32).clamp(0, 112);
+    let wrap = tab_w < TAB_MIN_W;
+    let tab_w = if wrap { 112 } else { tab_w };
     let tabs = std::array::from_fn(|i| Rect::new(x0 + i as i32 * (tab_w + 6), row_y, tab_w, 34));
-    let fx = x0 + TABS as i32 * tab_w + (TABS as i32 - 1) * 6 + 24;
-    let fw = ((right - fx - 3 * 6) / MAX_FACTIONS as i32).clamp(60, 170);
-    let factions = std::array::from_fn(|i| Rect::new(fx + i as i32 * (fw + 6), row_y, fw, 34));
-    let top = row_y + 34 + 12;
+    let (fx, fy) = if wrap {
+        (x0, row_y + 34 + 6)
+    } else {
+        (x0 + TABS as i32 * tab_w + gaps + 24, row_y)
+    };
+    let fw = ((right - fx - gaps) / MAX_FACTIONS as i32).clamp(0, 170);
+    let factions = std::array::from_fn(|i| Rect::new(fx + i as i32 * (fw + 6), fy, fw, 34));
+    let top = fy + 34 + 12;
     let bottom = panel.bottom() - 32;
     let list = Rect::new(x0, top, LIST_W.min((right - x0) / 3), bottom - top);
     let card = Rect::new(
@@ -962,6 +975,34 @@ mod tests {
         let mut i = UiInput::default();
         f(&mut i);
         frame(g, ui, i)
+    }
+
+    #[test]
+    fn the_tabs_and_faction_buttons_stay_inside_the_panel_on_narrow_windows() {
+        for width in [640, 800, 1024, 1280] {
+            let l = layout((width, 500));
+            let inside = |r: Rect| r.x >= l.panel.x && r.right() <= l.panel.right();
+            for (i, r) in l.tabs.iter().chain(&l.factions).enumerate() {
+                assert!(
+                    inside(*r),
+                    "button {i} at {width} wide: {r:?} in {:?}",
+                    l.panel
+                );
+                assert!(r.w >= FACTION_MIN_W.min(TAB_MIN_W), "{i} too narrow");
+            }
+            assert!(l.list.y > l.factions[0].bottom(), "list under buttons");
+            for t in &l.tabs {
+                for f in &l.factions {
+                    assert!(
+                        t.right() <= f.x
+                            || f.right() <= t.x
+                            || t.bottom() <= f.y
+                            || f.bottom() <= t.y,
+                        "overlap at {width}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
