@@ -269,7 +269,9 @@ impl Steward {
                 }
             }
         }
-        let home = self.home.or_else(|| look.mine.first().map(|m| m.at()))?;
+        let home = self
+            .home
+            .or_else(|| look.mine.first().map(super::Mine::at))?;
         let terrain = s.world.terrain();
         let rivers = s.world.flood().rivers();
         let mut best: Option<(f32, Spot)> = None;
@@ -310,7 +312,7 @@ impl Steward {
                             .find(|b| b.handle == d.deck)
                             .map_or(0.0, |b| 1.0 - b.hp as f32 / b.max_hp.max(1) as f32);
                         let score =
-                            100.0 * hurt + 30.0 * (3 - d.level.min(3)) as f32 - from_home / 4.0;
+                            100.0 * hurt + 30.0 * f32::from(3 - d.level.min(3)) - from_home / 4.0;
                         let target = Target::Bridge { river_at: d.at };
                         let spot = Spot {
                             at: (x, y),

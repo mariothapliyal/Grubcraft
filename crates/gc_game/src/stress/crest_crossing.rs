@@ -71,7 +71,7 @@ fn run(real: &Real, report: &mut Report) {
         report.tick(&mut world, &cmds);
         let t = world.tick_count();
         let rivers = world.flood().rivers();
-        if let Some(f) = rivers.fronts().map(|f| f.band()).max() {
+        if let Some(f) = rivers.fronts().map(gc_sim::rivers::Front::band).max() {
             band = band.max(Some(f));
         }
         match (rivers.shut(), shut_at, opened_at) {

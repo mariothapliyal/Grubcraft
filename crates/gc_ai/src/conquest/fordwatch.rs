@@ -165,7 +165,7 @@ fn hold_at(w: &mut Want, at: Vec2, face: Vec2) {
 /// The middles of its own buildings: they see the river too.
 fn own_buildings<'a>(s: &'a Sense) -> impl Iterator<Item = Vec2> + 'a {
     (s.world.structures().into_iter())
-        .flat_map(|st| st.iter())
+        .flat_map(gc_sim::Structures::iter)
         .filter(move |v| v.owner == s.party)
         .map(|v| v2(v.centre()))
 }

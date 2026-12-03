@@ -293,6 +293,7 @@
                 (icon: Hammer, text: "Drag from dry land to dry land; it bends gently. [ and ] pick the width."),
                 (icon: Move, text: "A Hand builds it from the bank and carries on across the river a tile at a time."),
                 (icon: Alarm, text: "Enemies can cross it too, so guard it. A tile that falls drops troops into the river."),
+                (icon: Alarm, text: "Computer players tip rafts in above a bridge they can see, timed to a flood. Watch the river above it."),
             ],
         ),
         (

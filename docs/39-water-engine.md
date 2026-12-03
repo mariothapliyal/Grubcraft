@@ -168,6 +168,8 @@ The strike scales with the square of the piece's speed, so the same log does fou
 
 ## 5. Computer players
 
+*Built: stage 5, see [Built: stage 5](#built-stage-5-computer-players-use-the-river) below. Not built yet: raising bridges an enemy can reach ahead of time (the last bullet), and moving the Captain's held line off a floodplain (only the Marshal's rally point moves).*
+
 - **They read the rivers.** The gauge, the rise and the forecast crest go into their water reading (`gc_ai::terrain::Water`), stretch by stretch instead of all fords at once. They keep off a ford a crest will reach before they are across, and wait for it to pass.
 - **They time crossings.** A mind that sees a crest pass a ford knows it has the falling water's time to cross (when nothing else is coming), and goes then.
 - **They keep off the floodplain** in a Major or worse flood, and don't camp armies on it when a big crest is forecast.
@@ -362,6 +364,23 @@ Built 2026-11-01. Two scenarios in the stress suite (docs/40), run by CI on ever
 - **Formats:** no sim change (`SIM_VERSION` stays 80); no golden moves.
 - Stage 4 is complete. Next: stage 5, computer players use the river.
 
+## Built: stage 5, computer players use the river
+
+Built 2026-12-04 (M4 stage 8a). Read-only accessors in `gc_sim` and the minds' own choices in `gc_ai`: no sim change, so `SIM_VERSION`, `FORMAT` and `PROTOCOL` stay and no golden moves. What a mind does with the river depends on its level (`RiverUse`, `gc_ai/src/river.rs`).
+
+- **Recruit** keeps off fords the river has shut or a told flood is coming down on, as stage 4 had it. Nothing more.
+- **Veteran** times its crossings. A crossing takes `4 + 3 × regiments × 4 / ford width` seconds (`crossing_seconds`, with the Marshal's 4-tile ford), and it holds off a ford a crest reaches within that time plus 5 seconds. It keeps its rally point off a floodplain a Major flood will reach within 60 seconds ("Off the floodplain: a major flood is coming down the river"). It braces a bridge that enemy debris threatens, ahead of its other works, with 40 Grub to spare. A bridge is threatened when enemy debris is afloat and drifting onto it, or has jammed against it in the last 3 minutes. Its Steward also burns free a jam that has worn its tile below 25% when no worker can get there within 20 seconds.
+- **General** also sees a flood set off where its side has troops or buildings within 20 tiles of where it starts (`SEEN_FROM`), so it reads the crest before the river's own warning. Its Captain waits for a crest to pass a ford and crosses on the falling water ("A major flood reaches the ford in N s: waiting for the crest to pass", then "The crest has passed the ford: crossing on the falling water"). Its Steward tips a raft (12 Grub) into the river 8 to 48 tiles above a seen enemy bridge ("Tipping a raft into the river above their bridge"). The Ember Clans fell a 3 by 3 patch of bank woods into the river there instead, for no Grub ("Felling the bank woods into the river above their bridge"). When a flood is coming down, it times the drop to ride the crest in, within 10 seconds ("..., timed to ride the flood's crest in (N s)"). It drops at most 1 piece a minute, with 4 afloat at once.
+- **Warlord** also splits a wave: it sends the regiments that fit over before a crest and holds the rest ("Sending N regiments over before the crest; holding M"). It times rafts within 4 seconds of a crest, and tips rafts at an enemy army of 4 or more regiments wading a ford below ("...at their army in the ford below"). At most 3 a minute, with 10 afloat.
+- **Money.** Rafts may cost no more than 10% of the Grub a mind earned over the last 2 minutes, and it always keeps 40 Grub back.
+- **Fords, waves and bridges, in the minds.** The Marshal's ford watch (`conquest/fordwatch.rs`, Veteran and up) holds a regiment 6 tiles short of a ford a crest will cut before the wave is over, on its own bank, and sends the wave on once the water has passed ("Holding the wave short of the ford: a flood reaches the ford in N s", "The flood has passed the ford: the wave goes on"). A regiment already in the water, or within 2.5 tiles of the ford, goes on.
+- **Told floods.** A Major or catastrophic flood counts as known from when it is rolled, since everyone is told map-wide. A Minor or Flood band counts from the river's 8 second warning.
+- **Buildings.** The computer players no longer place a building on a floodplain.
+- **Not yet:** the Captain's held line on a floodplain is not moved (only the Marshal's rally point is); raising bridges an enemy can reach ahead of time (section 5's last bullet) is not built, only bracing threatened ones; dams are stage 6.
+- **Shown:** the AI journal lines above. Nothing is drawn for the minds.
+- **Formats:** no sim change (`SIM_VERSION`, `FORMAT` and `PROTOCOL` stay); no golden moves.
+- **Tests:** gc_game `river_ai.rs`: `computer_players_tip_rafts_at_enemy_bridges` (a General tips rafts at an enemy bridge, a Veteran never does) and `computer_players_brace_bridges_rafts_threaten`. Stress scenarios (docs/40): `crest-crossing`, `river-raid` and `river-match` (six 15-minute Warlord matches on grown river maps under a squall a minute: in the first run, 24 floods, waves held short of fords 3 times, 1 regiment swept). In those real matches the Clans build no bridges and few armies wade, so rafts and bracing are proven by `river-raid` and the `river_ai` tests rather than by the matches.
+
 ## 7. Stages (each its own pull request)
 
 1. **Rivers with water.**
@@ -370,7 +389,7 @@ Built 2026-11-01. Two scenarios in the stress suite (docs/40), run by CI on ever
 2. **Major and catastrophic floods.** The floodplain list and its groups, wading and shut floodplain, buildings hurt, siege engines kept off flooded fords, the floodplain shown when placing, the band messages, minds keeping off the floodplain. Stress scenario: retreat through a flooding valley.
 3. **Debris.** The pool, logs from felled and burnt bank woods and floods, rafts dumped (the Dump order, F toggle on Clear), drift along the reach, stranding and the spring flush, snags at fords, hitting troops, minds steering clear. The data for drawing it. New commands, so `FORMAT` and `PROTOCOL` bump, and a golden that uses them (the goldens must cover every kind of command). Stress scenario: a raft down a ford full of wading troops.
 4. **Bridges in the water.** Piers, strikes, jams and choke, washing free, clearing and burning jams, wrecks and the cascade, strain on hurt piers and sweeping by catastrophic water, pier levels from the bridge thread, minds clearing and repairing. Stress scenarios: a column on a bridge while debris and a flood arrive; two armies on one bridge in a flood. T6 reviews.
-5. **Computer players use the river.** Timing crossings to crests, dumping and felling against the enemy, upgrading threatened bridges. Arena runs.
+5. **Computer players use the river.** Timing crossings to crests, dumping and felling against the enemy, upgrading threatened bridges. Arena runs. **Built 2026-12-04** (M4 stage 8a): see [Built: stage 5](#built-stage-5-computer-players-use-the-river).
 6. **Dams** (idea 24), with their own design note and real-use section first.
 
 Each stage updates the Guide, Quick Start, tooltips and docs/quick-reference.md in the same PR. The drawn water (stages on the water surface, foam at jams, logs) is generated from the sim data: the water level per stretch goes to the renderer's water, logs reuse the felled-trunk scenery, and the bridge kit adds a jam pile.
