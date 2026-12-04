@@ -2699,7 +2699,11 @@ mod tests {
             beacons: vec![BeaconSetup {
                 holding: 1,
                 from: FxVec2::from_ints(60, 4),
-                road: [FxVec2::from_ints(50, 20); ROAD_POINTS],
+                road: {
+                    let mut road = [FxVec2::ZERO; ROAD_POINTS];
+                    road[0] = FxVec2::from_ints(50, 20);
+                    road
+                },
                 road_len: 1,
                 delay_ticks: 10 * TICKS_PER_SECOND,
                 hour: Some(6),

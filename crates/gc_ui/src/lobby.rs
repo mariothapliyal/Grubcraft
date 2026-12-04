@@ -68,6 +68,50 @@ impl GameMode {
 /// The team that attacks in a Siege; every other player defends (docs/48).
 pub const ATTACKING_TEAM: u8 = 0;
 
+/// The team every other player is on in a Siege.
+pub const DEFENDING_TEAM: u8 = 1;
+
+/// The team a slot moves to when the sides swap: the attackers become
+/// defenders and every defender an attacker.
+pub fn swapped_team(team: u8) -> u8 {
+    if team == ATTACKING_TEAM {
+        DEFENDING_TEAM
+    } else {
+        ATTACKING_TEAM
+    }
+}
+
+/// Swap the sides of a Siege: every taken slot's team ([`swapped_team`]).
+pub fn swap_sides(slots: &mut [Slot]) {
+    for s in slots.iter_mut().filter(|s| s.occupied()) {
+        s.team = swapped_team(s.team);
+    }
+}
+
+/// How Play both sides ends, once both rounds are played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BothSides {
+    /// The side that attacked in round 1 wins.
+    First,
+    /// The side that attacked in round 2 wins.
+    Second,
+    Draw,
+}
+
+/// Who wins Play both sides, from the seconds each round's attackers took
+/// to hold the keep (`None`: they never did). The faster attack wins; if
+/// only one side took the keep it wins; if neither did, or they took the
+/// same time, it is a draw.
+pub fn decide_both_sides(first: Option<u32>, second: Option<u32>) -> BothSides {
+    match (first, second) {
+        (Some(a), Some(b)) if a < b => BothSides::First,
+        (Some(a), Some(b)) if b < a => BothSides::Second,
+        (Some(_), None) => BothSides::First,
+        (None, Some(_)) => BothSides::Second,
+        _ => BothSides::Draw,
+    }
+}
+
 /// How long a Siege's clock runs, of the map's own (docs/48, "Lobby").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SiegeClock {
@@ -653,6 +697,16 @@ pub struct LobbySettings {
     pub gut_fog: FogSetting,
     /// Siege only: how long the clock runs, of the map's own.
     pub siege_clock: SiegeClock,
+    /// Siege only: play the map twice, the sides swapped, and the side
+    /// whose attack took the keep faster wins (docs/48, "Play both sides").
+    pub play_both: bool,
+    /// Which round of Play both sides this lobby is for: 1, or 2 after the
+    /// sides swapped.
+    pub round: u8,
+    /// Round 1's result, kept for round 2: the team that attacked in it
+    /// ([`ATTACKING_TEAM`]) and the seconds its attack took the keep, if it
+    /// did. `None` before round 1 has ended.
+    pub first_round: Option<(u8, Option<u32>)>,
 }
 
 impl Default for LobbySettings {
@@ -673,11 +727,27 @@ impl Default for LobbySettings {
             titan_events: true,
             gut_fog: FogSetting::Off,
             siege_clock: SiegeClock::Standard,
+            play_both: false,
+            round: 1,
+            first_round: None,
         }
     }
 }
 
 impl LobbySettings {
+    /// Round 1 has ended: keep its result (`keep_secs`, the seconds the
+    /// attackers took to hold the keep, if they did) and make this round 2.
+    pub fn begin_round_two(&mut self, keep_secs: Option<u32>) {
+        self.first_round = Some((ATTACKING_TEAM, keep_secs));
+        self.round = 2;
+    }
+
+    /// Forget the rounds: the next match is a round 1 again.
+    pub fn clear_rounds(&mut self) {
+        self.round = 1;
+        self.first_round = None;
+    }
+
     /// The name of the map these settings pick.
     pub fn map_name(&self) -> &'static str {
         maps_for(self.mode).get(self.map).copied().unwrap_or("?")
@@ -1155,6 +1225,69 @@ impl Network for LocalNetwork {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swapping_the_sides_swaps_every_slots_team() {
+        let mut slots: Vec<Slot> = (0..5).map(Slot::open).collect();
+        for (s, team) in slots.iter_mut().zip([ATTACKING_TEAM, 1, 2, ATTACKING_TEAM]) {
+            s.kind = SlotKind::Ai;
+            s.team = team;
+        }
+        swap_sides(&mut slots);
+        // An open place is left as it was.
+        assert_eq!(slots.pop().map(|s| s.team), Some(4));
+        let teams: Vec<u8> = slots.iter().map(|s| s.team).collect();
+        // The attackers defend, and every defender attacks.
+        assert_eq!(
+            teams,
+            [
+                DEFENDING_TEAM,
+                ATTACKING_TEAM,
+                ATTACKING_TEAM,
+                DEFENDING_TEAM
+            ]
+        );
+        // Swapped twice, a two-sided Siege is as it was.
+        swap_sides(&mut slots);
+        let teams: Vec<u8> = slots.iter().map(|s| s.team).collect();
+        assert_eq!(
+            teams,
+            [
+                ATTACKING_TEAM,
+                DEFENDING_TEAM,
+                DEFENDING_TEAM,
+                ATTACKING_TEAM
+            ]
+        );
+    }
+
+    #[test]
+    fn round_two_keeps_round_ones_result_until_cleared() {
+        let mut s = LobbySettings::default();
+        assert_eq!((s.round, s.first_round), (1, None));
+        s.begin_round_two(Some(432));
+        assert_eq!(
+            (s.round, s.first_round),
+            (2, Some((ATTACKING_TEAM, Some(432))))
+        );
+        s.clear_rounds();
+        assert_eq!((s.round, s.first_round), (1, None));
+        s.begin_round_two(None);
+        assert_eq!(s.first_round, Some((ATTACKING_TEAM, None)));
+    }
+
+    #[test]
+    fn the_faster_attack_wins_both_sides() {
+        use BothSides::*;
+        assert_eq!(decide_both_sides(Some(300), Some(400)), First);
+        assert_eq!(decide_both_sides(Some(400), Some(300)), Second);
+        assert_eq!(decide_both_sides(Some(300), Some(300)), Draw);
+        // Only one side took the keep: it wins.
+        assert_eq!(decide_both_sides(Some(900), None), First);
+        assert_eq!(decide_both_sides(None, Some(900)), Second);
+        // Neither did.
+        assert_eq!(decide_both_sides(None, None), Draw);
+    }
 
     fn me() -> Profile {
         Profile {

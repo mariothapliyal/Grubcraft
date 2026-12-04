@@ -144,6 +144,15 @@ pub enum MapPreviewKey {
     },
 }
 
+/// "Off", "On" or "On: round 2": what the lobby says of Play both sides.
+fn both_sides_name(settings: &LobbySettings) -> &'static str {
+    match (settings.play_both, settings.round) {
+        (false, _) => "Off",
+        (true, 2) => "On: round 2",
+        (true, _) => "On",
+    }
+}
+
 /// The map `settings` pick for `players` players.
 pub fn preview_key(settings: &LobbySettings, players: usize) -> MapPreviewKey {
     match settings.mode {
@@ -791,6 +800,10 @@ impl<N: Network> Menu<N> {
             if ui.stepper(s.next(sp(36)), "Siege clock", &mut at, &names) {
                 self.host.siege_clock = SiegeClock::ALL[at];
             }
+            let mut both = usize::from(self.host.play_both);
+            if ui.stepper(s.next(sp(36)), "Play both sides", &mut both, &["Off", "On"]) {
+                self.host.play_both = both == 1;
+            }
         } else {
             let tempo_names: Vec<&str> = Tempo::ALL.iter().map(|t| t.name()).collect();
             let mut tempo = Tempo::ALL
@@ -1179,6 +1192,20 @@ impl<N: Network> Menu<N> {
                     settings.gut_fog = FogSetting::ALL[at];
                     changed = true;
                 }
+            } else if settings.mode == GameMode::Siege {
+                // A Siege has no champions' duels: the room holds Play both
+                // sides, and says when round 2 is on.
+                let mut on = usize::from(settings.play_both);
+                let label = if settings.round == 2 {
+                    "Both sides, round 2"
+                } else {
+                    "Play both sides"
+                };
+                if ui.stepper(champions_r, label, &mut on, &["Off", "On"]) {
+                    settings.play_both = on == 1;
+                    settings.clear_rounds();
+                    changed = true;
+                }
             } else {
                 changed |= ui.toggle(champions_r, CHAMPIONS, &mut settings.champions);
             }
@@ -1210,6 +1237,8 @@ impl<N: Network> Menu<N> {
             }
             let text = if settings.mode == GameMode::Conquest {
                 format!("Seasons: {}", settings.seasons.name())
+            } else if settings.mode == GameMode::Siege {
+                format!("Play both sides: {}", both_sides_name(&settings))
             } else {
                 let on = if settings.champions { "on" } else { "off" };
                 format!("{CHAMPIONS}: {on}")
@@ -2847,6 +2876,7 @@ mod tests {
         h.click("Mode: Conquest");
         assert!(h.has("Mode: Siege"));
         assert!(h.has("Clock: Standard"));
+        assert!(h.has("Play both sides: Off"));
         // The Conquest-only rows are gone.
         assert!(!h.has("Victory:"));
         assert!(!h.has("Titan Events"));
@@ -2855,6 +2885,12 @@ mod tests {
         h.click("Clock: Standard");
         let lobby = h.menu.net.lobby().unwrap();
         assert_eq!(lobby.settings.siege_clock, SiegeClock::Long);
+        // The lobby has the same option, which the host can turn on.
+        assert!(h.has("Play both sides: Off"));
+        h.click("Play both sides: Off");
+        let lobby = h.menu.net.lobby().unwrap();
+        assert!(lobby.settings.play_both);
+        assert_eq!(lobby.settings.round, 1);
     }
 
     #[test]

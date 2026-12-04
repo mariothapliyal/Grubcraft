@@ -11,7 +11,7 @@ use gc_sim::{Command, PlayerCommand, PlayerId};
 use gc_ui::lobby::{
     COLORS, DEFAULT_AI_LEVEL, DiscoveredGame, LobbySettings, LobbyState, MAX_ARMY, MAX_PLAYERS,
     MatchStart, NetError, NetEvent, Network, OnDrop, Profile, Slot, SlotEdit, SlotKind, apply_edit,
-    plays_with,
+    plays_with, swap_sides,
 };
 
 use crate::crypt::{Cipher, KeyPair};
@@ -159,6 +159,9 @@ pub enum MatchEvent {
     Desync { tick: u32 },
     /// The match is over for this machine (host gone, kicked).
     Ended(String),
+    /// The host took everyone back to the lobby for the next round of a
+    /// Siege played on both sides; the lobby ([`Network::lobby`]) has it.
+    Reopened,
 }
 
 /// The host's map, as a joiner must reproduce it.
@@ -685,6 +688,54 @@ impl Lan {
                     .any(|peer| peer.player == Some(p) && !peer.gone && peer.catch_up_to.is_none())
             })
             .collect()
+    }
+
+    /// The host, once a Siege played on both sides has its verdict: end
+    /// the match and take everyone back to the lobby for round 2, with
+    /// `settings` and every side swapped ([`swap_sides`]). The other
+    /// players are told and get the new lobby; whoever left during the
+    /// match is played by the computer. Returns false (and does nothing)
+    /// outside a networked match this machine hosts.
+    pub fn next_round(&mut self, settings: LobbySettings) -> bool {
+        let Role::Host(h) = &mut self.role else {
+            return false;
+        };
+        if h.game.take().is_none() {
+            return false;
+        }
+        h.lobby.settings = settings;
+        let mut empty = Vec::new();
+        for p in &mut h.peers {
+            p.player = None;
+            p.loaded = false;
+            p.lost_at = None;
+            p.catch_up_to = None;
+            match p.slot {
+                Some(slot) if !p.gone => p.link.send(&Msg::Reopen { slot: slot as u8 }),
+                _ => {}
+            }
+        }
+        // A human place nobody holds now is the computer's.
+        for (i, slot) in h.lobby.slots.iter().enumerate().skip(1) {
+            let held = (h.peers.iter()).any(|p| !p.gone && p.slot == Some(i));
+            if slot.kind == SlotKind::Human && !held {
+                empty.push(i);
+            }
+        }
+        for i in empty {
+            apply_edit(&mut h.lobby, 0, true, i, SlotEdit::Kind(SlotKind::Ai));
+        }
+        swap_sides(&mut h.lobby.slots);
+        // Everyone says again that they are ready for the new round.
+        for s in h.lobby.slots.iter_mut().skip(1) {
+            if s.kind == SlotKind::Human {
+                s.ready = false;
+            }
+        }
+        h.sent = None;
+        self.sync_lobby();
+        self.flush(self.net.now(), true);
+        true
     }
 
     /// A notice for every player in the match and this machine (host only):
@@ -1301,6 +1352,12 @@ impl Lan {
                         needed,
                         until: now + Duration::from_secs(u64::from(seconds)),
                     });
+                }
+            }
+            Msg::Reopen { slot } => {
+                if c.game.take().is_some() {
+                    c.slot = Some(usize::from(slot));
+                    self.match_events.push(MatchEvent::Reopened);
                 }
             }
             Msg::Hold {

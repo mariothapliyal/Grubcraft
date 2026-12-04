@@ -1237,13 +1237,39 @@ fn siege_entry() -> GuideEntry {
         "Towers",
         format!("At most {} a player", siege::TOWER_CAP),
     );
+    fact(
+        &mut f,
+        "Beacon",
+        format!(
+            "A defender lights a beacon they hold, once; relief comes {} later",
+            secs(siege::BEACON_DELAY_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Hidden way",
+        format!(
+            "Shut to the attackers until they hold its hut for {}",
+            secs(siege::HUT_HOLD_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Dam holding",
+        "Whoever holds it works the dam's spillway, not the builder",
+    );
+    fact(
+        &mut f,
+        "Both sides",
+        "Play it twice with the sides swapped; the faster attack on the keep wins",
+    );
     entry(
         "Siege",
         "Mode, Conquest",
         "M5",
         "The attackers (team 1) face the defenders (every other team). Both live on a war chest \
          instead of gathering. Take holdings across the map for supply and pay, then hold the keep. \
-         If the clock runs out first, the defenders win. Pick the clock in the lobby.",
+         If the clock runs out first, the defenders win. Pick the clock in the lobby. Play both sides plays it twice.",
         f,
         "Upkeep and supply",
     )
@@ -1443,6 +1469,12 @@ mod tests {
         has("Creep camps", "Chases", &camps::LEASH_TILES.to_string());
         has("Hero items", "Slots", &items::SLOTS.to_string());
         has("Shrines", "Take", &shrines::CAPTURE_SECS.to_string());
+        has(
+            "Siege",
+            "Beacon",
+            &(siege::BEACON_DELAY_SECS / 60).to_string(),
+        );
+        has("Siege", "Hidden way", &siege::HUT_HOLD_SECS.to_string());
         has("Morale", "Breaking point", &morale::LINE_BREAK.to_string());
         has("Prisoners", "Stockade", &prisoners::MAIN_HOLDS.to_string());
         has(

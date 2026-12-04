@@ -491,6 +491,9 @@ pub struct HudData<'a> {
     /// The Dismiss button (Conquest, while one of your mercenaries is
     /// selected): send it away. `lit` when it may go now (not in a fight).
     pub dismiss: Option<HandOverButton<'a>>,
+    /// The Light the beacon button (a Siege, while a defender may light a
+    /// beacon): `lit` when this player may light one now.
+    pub beacon: Option<HandOverButton<'a>>,
     /// The online match kit: chat, pings, the surrender vote and the pause
     /// banner. Default draws nothing.
     pub kit: KitData<'a>,
@@ -536,6 +539,7 @@ const WIDGET_RANSOM: u32 = 17 << 24;
 const WIDGET_RECRUIT: u32 = 18 << 24;
 const WIDGET_EXECUTE: u32 = 19 << 24;
 const WIDGET_DISMISS: u32 = 20 << 24;
+const WIDGET_BEACON: u32 = 21 << 24;
 /// The match kit's buttons (the surrender vote's Yes and No).
 pub(crate) const WIDGET_KIT: u32 = 16 << 24;
 
@@ -612,6 +616,8 @@ pub enum HudEvent {
     Execute,
     /// Dismiss the selected mercenaries.
     Dismiss,
+    /// Light the Siege beacon the player may light.
+    LightBeacon,
     /// The surrender vote banner's Yes (`true`) or No was clicked.
     SurrenderVote(bool),
 }
@@ -740,6 +746,7 @@ const TIP_RANSOM: u32 = 104;
 const TIP_RECRUIT: u32 = 105;
 const TIP_EXECUTE: u32 = 106;
 const TIP_DISMISS: u32 = 107;
+const TIP_BEACON: u32 = 108;
 /// A hero's item slots' tooltips use this and the slot.
 const TIP_ITEM: u32 = 120;
 /// Army shape chips' tooltips use this and their place.
@@ -1346,6 +1353,14 @@ impl Hud {
                 TIP_DISMISS,
                 "Dismiss",
                 HudEvent::Dismiss,
+                Icon::Flag,
+            ),
+            (
+                data.beacon,
+                WIDGET_BEACON,
+                TIP_BEACON,
+                "Light the beacon",
+                HudEvent::LightBeacon,
                 Icon::Flag,
             ),
         ];
@@ -2392,6 +2407,7 @@ mod tests {
         recruit: Option<HandOverButton<'a>>,
         execute: Option<HandOverButton<'a>>,
         dismiss: Option<HandOverButton<'a>>,
+        beacon: Option<HandOverButton<'a>>,
         selection: Option<Selection<'a>>,
         kit: KitData<'a>,
         alerts: &'a [Alert],
@@ -2457,6 +2473,7 @@ mod tests {
             recruit: extras.recruit,
             execute: extras.execute,
             dismiss: extras.dismiss,
+            beacon: extras.beacon,
         };
         let mut draw = DrawList::default();
         let mut events = Vec::new();
@@ -2567,6 +2584,29 @@ mod tests {
         };
         let (events, _) = run_with(&mut Hud::default(), click, &[], &[], extras());
         assert_eq!(events, vec![HudEvent::Alert(1 << 20)]);
+    }
+
+    #[test]
+    fn the_beacon_button_shows_only_when_a_beacon_may_be_lit_and_sends_its_event() {
+        // Alone among the chips, it takes the first one's place.
+        let click = HudInput {
+            mouse: (SCREEN.0 - 260 + 10, 12),
+            left_pressed: true,
+            left_released: true,
+            ..HudInput::default()
+        };
+        let may = Extras {
+            beacon: Some(HandOverButton {
+                label: "Light the beacon",
+                tip: "Light the beacon you hold.",
+                lit: true,
+            }),
+            ..Extras::default()
+        };
+        let (events, _) = run_with(&mut Hud::default(), click, &[], &[], may);
+        assert_eq!(events, vec![HudEvent::LightBeacon]);
+        let (events, _) = run_with(&mut Hud::default(), click, &[], &[], Extras::default());
+        assert!(events.is_empty());
     }
 
     #[test]
@@ -2687,6 +2727,7 @@ mod tests {
                 recruit: None,
                 execute: None,
                 dismiss: None,
+                beacon: None,
             };
             let (mut draw, mut events) = (DrawList::default(), Vec::new());
             Hud::default().frame(&mut draw, SCREEN, input, &data, &mut events);
@@ -2744,6 +2785,7 @@ mod tests {
                 recruit: None,
                 execute: None,
                 dismiss: None,
+                beacon: None,
             };
             let (mut draw, mut events) = (DrawList::default(), Vec::new());
             hud.frame(&mut draw, SCREEN, input, &data, &mut events);
@@ -2831,6 +2873,7 @@ mod tests {
             recruit: None,
             execute: None,
             dismiss: None,
+            beacon: None,
         };
         let l = HudLayout::new(SCREEN);
         let over_panel = (30, l.bar.y - 40);
@@ -3356,6 +3399,7 @@ mod tests {
                     recruit: None,
                     execute: None,
                     dismiss: None,
+                    beacon: None,
                 };
                 let input = HudInput {
                     // The last button, in the bar's bottom-right corner.
@@ -3423,6 +3467,7 @@ mod tests {
                 recruit: None,
                 execute: None,
                 dismiss: None,
+                beacon: None,
             };
             let (mut draw, mut events) = (DrawList::default(), Vec::new());
             hud.frame(&mut draw, SCREEN, HudInput::default(), &data, &mut events);
@@ -3489,6 +3534,7 @@ mod tests {
             recruit: None,
             execute: None,
             dismiss: None,
+            beacon: None,
         };
         let screen = (1280, 720);
         let (mut draw, mut events) = (DrawList::default(), Vec::new());
@@ -3585,6 +3631,7 @@ mod tests {
             recruit: None,
             execute: None,
             dismiss: None,
+            beacon: None,
         };
         let (mut draw, mut events) = (DrawList::default(), Vec::new());
         Hud::default().frame(&mut draw, SCREEN, HudInput::default(), &data, &mut events);
