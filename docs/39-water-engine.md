@@ -508,8 +508,8 @@ The minds use dams by level:
 | Warlord | two dams, the second a weapon dam; also opens the spillway on a hurt enemy bridge below, and drains its own dam when it breaks |
 
 - **Build.** General and up minds build a dam at tier 2, when they fortify fully, they can spare the cost of its tiles plus 250 Grub. They try at most 4 orders in a game, and wait for each to show on the rivers' list before the next.
-  - A moat dam sits on a ford within 40 tiles of the mind's hall, on the side the enemy comes from. Its reservoir would drown that ford.
-  - A weapon dam is for Warlords, and is tried after any moat. It stands within 60 tiles of the mind's hall, on a stretch with a ford below it that lies nearer the enemy than the hall does, so its flood comes down on the enemy's side.
+  - A moat dam sits on a ford within 64 tiles of the mind's hall, on the side the enemy comes from. Its reservoir would drown that ford.
+  - A weapon dam is for Warlords, and is tried after any moat. It stands within 90 tiles of the mind's hall, on a stretch with a ford below it that lies nearer the enemy than the hall does, so its flood comes down on the enemy's side.
   - A mind builds at most 1 dam, or 2 as a Warlord.
   - The dam is drawn at the standard width (4), on the cheapest line through the stretch's middle that the sim takes now and whose reservoir drowns none of the mind's own buildings. The existing bridge-order retry pattern in `engineer.rs` handles the order.
 - **Use.** A mind opens its spillway when the level is at least two thirds of the crest, its own regiments are not in the fords below, and one of these holds:

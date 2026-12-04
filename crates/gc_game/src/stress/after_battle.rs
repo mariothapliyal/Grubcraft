@@ -7,14 +7,14 @@
 //!   battles they fought (with both sides' losses and the regiments in
 //!   each) and the deadliest regiment; watching the recording finds the
 //!   same, at a small cost a tick;
-//! - its biggest battle is restaged from the recording: every regiment of
+//! - its biggest battle between the players is restaged from the recording: every regiment of
 //!   the players' that fought or stood by is set down as it stood when
 //!   Watch opens the battle (soldiers, frontage, rank, a hero's level and
 //!   items), and two Generals fight it, the same again from its orders.
 
 use std::time::{Duration, Instant};
 
-use gc_match::chronicle::{Chronicle, MIN_LOST, SAMPLE_SECS};
+use gc_match::chronicle::{Battle, Chronicle, MIN_LOST, SAMPLE_SECS};
 use gc_match::restage;
 use gc_sim::{TICKS_PER_SECOND, World};
 
@@ -108,13 +108,9 @@ fn run(real: &Real, report: &mut Report) {
     }
     report.check("the Generals fought a battle", !battles.is_empty());
     report.check(
-        "the biggest battle cost both sides soldiers and names regiments of both",
-        battles.first().is_some_and(|b| {
-            b.lost[0] > 0
-                && b.lost[1] > 0
-                && b.killed() >= MIN_LOST
-                && b.watch_from() < b.first
-                && b.regiments.len() >= 2
+        "the biggest battle between the players names regiments of both",
+        between_players(&battles).is_some_and(|b| {
+            b.killed() >= MIN_LOST && b.watch_from() < b.first && b.regiments.len() >= 2
         }),
     );
     report.check(
@@ -148,7 +144,7 @@ fn run(real: &Real, report: &mut Report) {
 /// The biggest battle set out again from the recording: every regiment as
 /// it stood when Watch opens the battle, then fought by computer players.
 fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronicle) {
-    let Some(battle) = chronicle.biggest_battles().first().map(|b| (*b).clone()) else {
+    let Some(battle) = between_players(&chronicle.biggest_battles()).cloned() else {
         report.check("a battle to restage", false);
         return;
     };
@@ -250,4 +246,13 @@ fn soldiers(world: &World, p: gc_sim::PlayerId) -> u32 {
         .filter(|r| r.owner == p)
         .map(|r| u32::from(r.models))
         .sum()
+}
+
+/// The biggest battle both players lost soldiers in (a camp fight can be
+/// bigger).
+fn between_players<'a>(battles: &[&'a Battle]) -> Option<&'a Battle> {
+    battles
+        .iter()
+        .copied()
+        .find(|b| b.lost[0] > 0 && b.lost[1] > 0)
 }
