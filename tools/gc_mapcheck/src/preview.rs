@@ -77,7 +77,78 @@ pub fn render(map: &Map, scale: i32) -> (u32, Vec<u8>) {
             }
         }
     }
+    if let Some(siege) = &map.siege {
+        draw_siege(siege, scale, side, &mut px);
+    }
     (side as u32, px)
+}
+
+/// A Siege map's plan over the ground: works, holdings, routes, ramp
+/// sites and both sides' starts.
+fn draw_siege(s: &gc_map::def::SiegeDef, scale: i32, side: usize, px: &mut [u8]) {
+    use gc_map::def::WorkKind;
+    let mut dot = |at: (i32, i32), r: i32, colour: [u8; 3], ring: bool| {
+        let (cx, cy) = (at.0 * scale + scale / 2, at.1 * scale + scale / 2);
+        for y in (cy - r).max(0)..(cy + r + 1).min(side as i32) {
+            for x in (cx - r).max(0)..(cx + r + 1).min(side as i32) {
+                let d2 = (x - cx).pow(2) + (y - cy).pow(2);
+                if d2 > r * r || (ring && d2 < (r - scale.max(2)).pow(2)) {
+                    continue;
+                }
+                px[(y as usize * side + x as usize) * 3..][..3].copy_from_slice(&colour);
+            }
+        }
+    };
+    for route in &s.routes {
+        let colour = match (route.hidden, route.gate) {
+            (true, _) => [170, 90, 220],
+            (_, true) => [250, 160, 40],
+            _ => [80, 220, 230],
+        };
+        for leg in route.points.windows(2) {
+            for t in crate::siege::line_tiles(leg[0], leg[1]) {
+                dot(t, scale / 3, colour, false);
+            }
+        }
+        if let Some(d) = route.deploy {
+            dot(d, crate::siege::DEPLOY_ACROSS / 2 * scale, colour, true);
+        }
+    }
+    for ramp in &s.ramp_sites {
+        for t in crate::siege::line_tiles(ramp.foot, ramp.top) {
+            dot(t, scale / 2, [240, 240, 240], false);
+        }
+    }
+    for w in &s.works {
+        let (r, colour) = match w.kind {
+            WorkKind::Wall(_) if w.hp_percent.is_some_and(|p| p < 100) => {
+                (scale / 2, [255, 120, 120])
+            }
+            WorkKind::Wall(_) => (scale / 2, [150, 20, 20]),
+            WorkKind::Gate | WorkKind::Gatehouse => (scale * 3 / 2, [255, 140, 0]),
+            WorkKind::Tower => (scale, [230, 0, 200]),
+            WorkKind::Hall => (scale * 3, [255, 255, 255]),
+            WorkKind::Barracks => (scale * 2, [170, 170, 170]),
+            WorkKind::Dam => (scale / 2, [140, 90, 40]),
+        };
+        for t in crate::siege::work_tiles(w) {
+            dot(t, r, colour, false);
+        }
+    }
+    for h in &s.holdings {
+        let colour = if h.last {
+            [255, 215, 0]
+        } else {
+            [255, 255, 120]
+        };
+        dot(h.at, 5 * scale, colour, !h.last);
+    }
+    for &p in &s.attacker_starts {
+        dot(p, 3 * scale, [230, 30, 30], false);
+    }
+    for &p in &s.defender_starts {
+        dot(p, 3 * scale, [40, 90, 255], false);
+    }
 }
 
 fn crc32(data: &[u8]) -> u32 {

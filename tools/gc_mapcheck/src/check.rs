@@ -28,10 +28,10 @@ pub struct Report {
 }
 
 impl Report {
-    fn err(&mut self, s: impl Into<String>) {
+    pub(crate) fn err(&mut self, s: impl Into<String>) {
         self.errors.push(s.into());
     }
-    fn warn(&mut self, s: impl Into<String>) {
+    pub(crate) fn warn(&mut self, s: impl Into<String>) {
         self.warnings.push(s.into());
     }
     pub fn ok(&self) -> bool {
@@ -64,6 +64,12 @@ pub fn check(def: &MapDef) -> Report {
 
     waters(def, &map, &mut r);
     placement(&map, &walk, &mut r);
+    // A Siege story map (docs/48) is checked for its siege: its sides,
+    // holdings, works and routes, not a Conquest economy.
+    if let Some(s) = &def.siege {
+        crate::siege::siege(def, s, &map, &walk, &mut r);
+        return r;
+    }
     // A Field Battle map has armies and starts, no economy: it is checked
     // for placement, for every start reaching every other, and for its set
     // pieces, and its fairness is its symmetry. A big Conquest map (the
@@ -263,7 +269,7 @@ fn cheb(a: Pos, b: Pos) -> i32 {
     (a.0 - b.0).abs().max((a.1 - b.1).abs())
 }
 
-fn euclid(a: Pos, b: Pos) -> i32 {
+pub(crate) fn euclid(a: Pos, b: Pos) -> i32 {
     let (dx, dy) = (i64::from(a.0 - b.0), i64::from(a.1 - b.1));
     ((dx * dx + dy * dy) as u64).isqrt() as i32
 }

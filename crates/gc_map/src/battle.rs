@@ -295,6 +295,7 @@ pub fn battle_map(region: Region, seed: u64) -> MapDef {
         set_pieces: w.set_pieces,
         rivers: Vec::new(),
         lakes: Vec::new(),
+        siege: None,
     }
 }
 

@@ -179,6 +179,7 @@ pub(crate) fn make(tiles: i32, seed: u64, wildness: Wildness, purpose: Purpose) 
         set_pieces: w.set_pieces,
         rivers: Vec::new(),
         lakes: Vec::new(),
+        siege: None,
     }
 }
 

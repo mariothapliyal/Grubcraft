@@ -361,6 +361,11 @@ impl Steward {
         } else {
             // A company, like a hero, before the army spends it all.
             self.save_for_company(s);
+            // A dam it found a place for, too: a building it saves for
+            // whenever it can't lay one, and it is short of an army most of
+            // a match, so after either the dam never came (2 matches in 20
+            // with a dam, against 6). Its saving lasts 4 minutes at most.
+            self.save_for_dam(s);
             self.companies(s, clicks, &look);
             self.shop(s, clicks, &look);
             self.ransom(s, clicks);

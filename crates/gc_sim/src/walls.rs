@@ -58,7 +58,7 @@ pub fn wall_tiles(from: (i32, i32), to: (i32, i32)) -> Option<Vec<(i32, i32)>> {
 
 /// The tiles of a line from tile `from` to tile `to`, both included, in
 /// order, as [`wall_tiles`] draws it but however long.
-pub(crate) fn line_steps(from: (i32, i32), to: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+pub fn line_steps(from: (i32, i32), to: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let steps = dx.abs().max(dy.abs());
     // Rounded to the nearest tile, halves away from the start, so the same
