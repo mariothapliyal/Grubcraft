@@ -1,0 +1,185 @@
+// Deepwall: a Siege story map (448 x 448 tiles, attackers from the south).
+//
+// At dusk an army reaches a gorge where a mountain people shelters behind a
+// great wall and a keep on a rock. They must hold until dawn. A walled valley
+// narrows to a gorge; a curtain wall closes the gorge's mouth from cliff to
+// cliff, with a gatehouse in its west half and a weak culvert where the
+// stream passes under. Behind it the keep stands on a spur reached by a
+// walkable causeway; the caves at the gorge's back hold the last objective.
+// A relief army can come down a side valley from the east edge.
+// Heights are sixteenths of a tile.
+MapDef(
+    name: "Deepwall",
+    size: Field(448),
+    symmetry: None,
+    players: 6,
+    base: 64,
+    water: 24,
+    terrain: [
+        // The mountains: gorge sides, with cliff edges.
+        (shape: Rect(min: (0, 0), max: (196, 180)), mode: Raise, height: 200, edge: 3),
+        (shape: Rect(min: (252, 0), max: (448, 180)), mode: Raise, height: 200, edge: 3),
+        (shape: Rect(min: (196, 0), max: (252, 24)), mode: Raise, height: 200, edge: 3),
+        // Valley flanks, west and east.
+        (shape: Line(a: (126, 160), b: (0, 440), half_width: 70), mode: Raise, height: 200, edge: 3),
+        (shape: Rect(min: (0, 180), max: (80, 448)), mode: Raise, height: 200, edge: 3),
+        (shape: Line(a: (322, 160), b: (448, 440), half_width: 70), mode: Raise, height: 200, edge: 3),
+        (shape: Rect(min: (368, 180), max: (448, 448)), mode: Raise, height: 200, edge: 3),
+        // Bluffs and side coves to break up the cliff lines.
+        (shape: Disc(at: (165, 230), r: 12), mode: Raise, height: 200, edge: 3),
+        (shape: Disc(at: (128, 330), r: 14), mode: Raise, height: 200, edge: 3),
+        (shape: Disc(at: (100, 400), r: 12), mode: Raise, height: 200, edge: 3),
+        (shape: Disc(at: (290, 235), r: 12), mode: Raise, height: 200, edge: 3),
+        (shape: Disc(at: (312, 340), r: 14), mode: Raise, height: 200, edge: 3),
+        (shape: Disc(at: (350, 410), r: 12), mode: Raise, height: 200, edge: 3),
+        // The valley floor rolls gently.
+        (shape: Disc(at: (200, 330), r: 30), mode: Raise, height: 72, edge: 14),
+        (shape: Disc(at: (260, 390), r: 26), mode: Lower, height: 56, edge: 14),
+        (shape: Disc(at: (190, 410), r: 24), mode: Lower, height: 56, edge: 14),
+        (shape: Disc(at: (250, 210), r: 20), mode: Raise, height: 70, edge: 12),
+        // The gorge floor, a little above the valley.
+        (shape: Rect(min: (200, 24), max: (248, 176)), mode: Set, height: 76, edge: 6),
+        // The dyke: a low earth bank across the valley, gaps at the stream's
+        // ford (x 216..228) and the road (x 232..256).
+        (shape: Line(a: (150, 250), b: (212, 250), half_width: 2), mode: Raise, height: 78, edge: 3),
+        (shape: Line(a: (260, 250), b: (300, 250), half_width: 2), mode: Raise, height: 78, edge: 3),
+        // The keep's spur: cliffs all round.
+        (shape: Disc(at: (236, 100), r: 14), mode: Raise, height: 150, edge: 2),
+        // The causeway: a walkable ramp from the gorge floor to the spur's gate.
+        (shape: Line(a: (222, 150), b: (232, 113), half_width: 4), mode: Raise, height: 78, edge: 3, to: Some(150)),
+        // The relief road: a side valley from the east edge.
+        (shape: Line(a: (447, 330), b: (340, 375), half_width: 9), mode: Set, height: 64, edge: 10),
+    ],
+    land: [
+        // Meadow everywhere, then highland on the mountains and bluffs.
+        (shape: Rect(min: (0, 0), max: (448, 448)), land: Meadow),
+        (shape: Rect(min: (196, 0), max: (252, 24)), land: Highland),
+        (shape: Rect(min: (0, 180), max: (80, 448)), land: Highland),
+        (shape: Rect(min: (368, 180), max: (448, 448)), land: Highland),
+        (shape: Disc(at: (165, 230), r: 14), land: Highland),
+        (shape: Disc(at: (128, 330), r: 16), land: Highland),
+        (shape: Disc(at: (100, 400), r: 14), land: Highland),
+        (shape: Disc(at: (290, 235), r: 14), land: Highland),
+        (shape: Disc(at: (312, 340), r: 16), land: Highland),
+        (shape: Disc(at: (350, 410), r: 14), land: Highland),
+        (shape: Disc(at: (236, 100), r: 16), land: Highland),
+        (shape: Rect(min: (0, 0), max: (196, 180)), land: Highland),
+        (shape: Rect(min: (252, 0), max: (448, 180)), land: Highland),
+        (shape: Line(a: (126, 160), b: (0, 440), half_width: 70), land: Highland),
+        (shape: Line(a: (322, 160), b: (448, 440), half_width: 70), land: Highland),
+        // River valley along both streams, and meadow down the relief road.
+        (shape: Line(a: (447, 330), b: (340, 375), half_width: 9), land: Meadow),
+        (shape: Line(a: (225, 180), b: (222, 215), half_width: 12), land: Valley),
+        (shape: Line(a: (222, 215), b: (226, 250), half_width: 12), land: Valley),
+        (shape: Line(a: (226, 250), b: (244, 285), half_width: 12), land: Valley),
+        (shape: Line(a: (244, 285), b: (252, 320), half_width: 12), land: Valley),
+        (shape: Line(a: (252, 320), b: (248, 360), half_width: 12), land: Valley),
+        (shape: Line(a: (248, 360), b: (238, 395), half_width: 12), land: Valley),
+        (shape: Line(a: (238, 395), b: (236, 448), half_width: 12), land: Valley),
+        (shape: Line(a: (206, 30), b: (204, 60), half_width: 6), land: Valley),
+        (shape: Line(a: (204, 60), b: (204, 100), half_width: 6), land: Valley),
+        (shape: Line(a: (204, 100), b: (204, 130), half_width: 6), land: Valley),
+        (shape: Line(a: (204, 130), b: (206, 150), half_width: 6), land: Valley),
+        (shape: Line(a: (206, 150), b: (214, 158), half_width: 6), land: Valley),
+        (shape: Line(a: (214, 158), b: (225, 166), half_width: 6), land: Valley),
+    ],
+    cover: [
+        // Tall grass round the farms.
+        (shape: Disc(at: (160, 300), r: 20), kind: Grass),
+        (shape: Disc(at: (290, 320), r: 20), kind: Grass),
+        // Small woods in the valley's sides.
+        (shape: Disc(at: (200, 360), r: 7), kind: Wood),
+        (shape: Disc(at: (270, 280), r: 7), kind: Wood),
+        (shape: Disc(at: (185, 270), r: 6), kind: Wood),
+        (shape: Disc(at: (310, 395), r: 7), kind: Wood),
+    ],
+    objects: [],
+    lakes: [
+        // The pool north of the curtain wall.
+        (shape: Disc(at: (225, 166), r: 4), level: Some(68)),
+    ],
+    rivers: [
+        // The gorge stream, from the caves to the pool.
+        (
+            points: [(206, 30), (204, 60), (204, 100), (204, 130), (206, 150), (214, 158), (225, 166)],
+            width: 3,
+            levels: [68, 68, 68, 68, 68, 68, 68],
+            fords: [(at: (204, 100), label: "The Gorge Ford"), (at: (210, 154), r: 5, label: "The Gorge Road Ford")],
+        ),
+        // The valley stream, piped under the wall and down the valley.
+        (
+            points: [(225, 180), (222, 215), (226, 250), (244, 285), (252, 320), (248, 360), (238, 395), (236, 448)],
+            width: 3,
+            mouth: Some(5),
+            levels: [56, 54, 52, 50, 47, 44, 42, 40],
+            fords: [
+                (at: (226, 250), label: "The Dyke Ford"),
+                (at: (234, 266), r: 7, label: "The Road Ford"),
+                (at: (248, 302), label: "Farm Ford"),
+                (at: (243, 378), label: "Camp Ford"),
+            ],
+        ),
+    ],
+    siege: Some((
+        clock_secs: 1140,
+        attacker_percent: None,
+        attacker_starts: [(224, 420), (150, 425), (300, 425)],
+        defender_starts: [(222, 84), (213, 120), (240, 60)],
+        start_hour: Some(19),
+        hour_secs: Some(100),
+        rain_percent: Some(30),
+        story: ["At dusk the host reaches Deepwall.", "Behind the great wall a mountain people waits for the dawn.", "Break the wall before the sun comes up."],
+        opening: [(224, 420), (224, 252), (224, 180), (236, 100), (228, 40)],
+        holdings: [
+            (at: (244, 252), act: 1, adds_time: false, label: "The Dyke"),
+            (at: (160, 300), act: 1, adds_time: false, label: "West Farm"),
+            (at: (290, 320), act: 1, adds_time: false, label: "East Farm", min_players: 4),
+            (at: (238, 146), act: 2, adds_time: false, held: true, label: "The Wall Yard"),
+            (at: (239, 99), act: 3, adds_time: false, held: true, label: "The Keep"),
+            (at: (228, 40), act: 3, last: true, adds_time: false, held: true, label: "The Caves"),
+        ],
+        works: [
+            // The curtain wall, cliff to cliff, with the gatehouse and the culvert.
+            (kind: Wall(3), at: (199, 172), to: Some((205, 172))),
+            (kind: Gatehouse, at: (206, 172), turn: 0),
+            (kind: Wall(3), at: (207, 172), to: Some((221, 172))),
+            (kind: Wall(3), at: (222, 172), to: Some((228, 172)), hp_percent: Some(50), label: "The Culvert"),
+            (kind: Wall(3), at: (229, 172), to: Some((248, 172))),
+            // Towers behind the curtain.
+            (kind: Tower, at: (200, 164), seat: 0),
+            (kind: Tower, at: (216, 164), seat: 1),
+            (kind: Tower, at: (234, 164), seat: 2),
+            (kind: Tower, at: (248, 164), seat: 0),
+            // The keep and the spur's lower wall.
+            (kind: Hall, at: (232, 100), seat: 0),
+            (kind: Wall(2), at: (229, 107), to: Some((231, 110))),
+            (kind: Gate, at: (233, 110), turn: 1),
+            (kind: Wall(2), at: (235, 110), to: Some((243, 107))),
+            (kind: Wall(2), at: (243, 107), to: Some((246, 100))),
+            (kind: Wall(2), at: (246, 100), to: Some((243, 93))),
+            (kind: Wall(2), at: (243, 93), to: Some((236, 90))),
+            (kind: Wall(2), at: (236, 90), to: Some((229, 93))),
+            (kind: Wall(2), at: (229, 93), to: Some((226, 100))),
+            (kind: Wall(2), at: (226, 100), to: Some((229, 107))),
+            // Barracks in the gorge.
+            (kind: Barracks, at: (226, 68), seat: 1),
+            (kind: Barracks, at: (240, 60), seat: 2),
+            (kind: Barracks, at: (208, 128), seat: 0, min_players: 4),
+        ],
+        routes: [
+            (label: "The Road", act: 1, points: [(224, 420), (224, 300), (240, 252), (240, 205)], width: 12),
+            (label: "West Fields", act: 1, points: [(150, 425), (160, 300), (205, 200)], width: 9),
+            (label: "East Fields", act: 1, points: [(300, 425), (290, 320), (245, 200)], width: 9),
+            (label: "The Gate", act: 2, points: [(210, 205), (206, 174)], width: 9, gate: true, deploy: Some((224, 215))),
+            (label: "The Culvert", act: 2, points: [(231, 205), (228, 175)], width: 6),
+            (label: "The West Curtain", act: 2, points: [(200, 205), (200, 175)], width: 6),
+            (label: "The East Curtain", act: 2, points: [(246, 205), (246, 175)], width: 6),
+            (label: "The Causeway", act: 3, points: [(218, 158), (222, 150), (232, 114)], width: 5),
+            (label: "The Spur Wall", act: 3, points: [(244, 136), (242, 119)], width: 4),
+            (label: "The Gorge Floor", act: 3, points: [(216, 150), (212, 60), (224, 40)], width: 9),
+        ],
+        beats: [
+            Beacon(holding: "The Keep", from: (447, 330), road: [(447, 330), (340, 375), (300, 400)], delay_secs: 360, at_hour: Some(6)),
+        ],
+    )),
+)

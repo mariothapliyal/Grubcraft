@@ -193,6 +193,22 @@ pub const SHIPPED: &[(&str, &str)] = &[
     ),
 ];
 
+/// The Siege story maps (docs/48), by file name without `.ron`, in the
+/// order of the story. They live in `data/maps/siege` and carry a `siege`
+/// block; the Conquest lobby doesn't list them.
+pub const SIEGE_MAPS: &[(&str, &str)] = &[(
+    "deepwall",
+    include_str!("../../../data/maps/siege/deepwall.ron"),
+)];
+
+/// A Siege story map's description, by file name without `.ron`
+/// (`"deepwall"`).
+pub fn siege_map(name: &str) -> Option<MapDef> {
+    let (_, text) = SIEGE_MAPS.iter().find(|(n, _)| *n == name)?;
+    // The siege maps parse: a test checks every one.
+    MapDef::parse(text).ok()
+}
+
 /// A shipped map's description, by file name without `.ron`
 /// (`"ribcage_pass"`).
 pub fn shipped(name: &str) -> Option<MapDef> {
@@ -227,6 +243,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_siege_map_is_listed_and_has_its_siege() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/maps/siege");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| {
+                let path = e.unwrap().path();
+                (path.extension()? == "ron")
+                    .then(|| path.file_stem()?.to_str().map(String::from))?
+            })
+            .collect();
+        files.sort();
+        let mut listed: Vec<String> = SIEGE_MAPS.iter().map(|(n, _)| (*n).to_string()).collect();
+        listed.sort();
+        assert_eq!(files, listed, "add new siege maps to SIEGE_MAPS");
+        for (name, _) in SIEGE_MAPS {
+            let map = Map::from_def(&siege_map(name).unwrap_or_else(|| panic!("{name}")));
+            assert!(map.siege.is_some(), "{name}");
+        }
+    }
+
     /// Like the seeded maps' fingerprints: a described map builds the same
     /// bytes on every machine. If a map file or the stamping changes on
     /// purpose, update the numbers.
@@ -235,6 +272,8 @@ mod tests {
         let hash = |name| Map::from_def(&shipped(name).unwrap()).hash();
         assert_eq!(hash("ribcage_pass"), 0x3dd0_e864_31a5_88c4);
         assert_eq!(hash("four_teeth"), 0x44a9_affb_53d9_a5a6);
+        let siege = |name| Map::from_def(&siege_map(name).unwrap()).hash();
+        assert_eq!(siege("deepwall"), 0xc306_5551_7c72_e533);
     }
 
     /// Choice 0 is the seeded map, as it has always been.

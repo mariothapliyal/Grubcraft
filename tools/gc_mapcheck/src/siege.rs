@@ -66,7 +66,7 @@ pub fn siege(def: &MapDef, map: &Map, walk: &[bool], r: &mut Report) {
     camp(s, r);
     routes(s, map, walk, r);
     ramps(s, map, r);
-    beats(s, r);
+    beats(s, map, walk, r);
     let acts: Vec<usize> = (1..=3)
         .map(|a| s.holdings.iter().filter(|h| h.act == a).count())
         .collect();
@@ -290,23 +290,8 @@ fn routes(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
         }
         // Each leg can be walked (to within a few tiles of its waypoints,
         // which may stand on a gate or a wall).
-        for leg in route.points.windows(2) {
-            let Some(from) = nearest_open(map, walk, leg[0]) else {
-                r.err(format!(
-                    "{name}'s point {:?} isn't near open ground",
-                    leg[0]
-                ));
-                break;
-            };
-            let search = Search::run(map, walk, from, None);
-            if nearest_open(map, walk, leg[1]).is_none_or(|to| search.dist[map.idx(to)] == u32::MAX)
-            {
-                r.err(format!(
-                    "{name} can't be walked from {:?} to {:?}",
-                    leg[0], leg[1]
-                ));
-                break;
-            }
+        if let Err(e) = walk_chain(map, walk, &route.points) {
+            r.err(format!("{name} {e}"));
         }
         // Its narrowest along its legs, a few tiles clear of each
         // waypoint (gates and breaches are the works', not the land's).
@@ -378,6 +363,20 @@ pub fn deploy_room(map: &Map, walk: &[bool], at: Pos) -> usize {
     open * 100 / all.max(1)
 }
 
+/// Whether each leg of a chain of points can be walked, each point taken
+/// as the nearest open ground within [`NEAR_POINT`].
+fn walk_chain(map: &Map, walk: &[bool], points: &[Pos]) -> Result<(), String> {
+    for leg in points.windows(2) {
+        let from = nearest_open(map, walk, leg[0])
+            .ok_or_else(|| format!("point {:?} isn't near open ground", leg[0]))?;
+        let search = Search::run(map, walk, from, None);
+        if nearest_open(map, walk, leg[1]).is_none_or(|to| search.dist[map.idx(to)] == u32::MAX) {
+            return Err(format!("can't be walked from {:?} to {:?}", leg[0], leg[1]));
+        }
+    }
+    Ok(())
+}
+
 /// The nearest walkable tile within [`NEAR_POINT`] of `p`.
 fn nearest_open(map: &Map, walk: &[bool], p: Pos) -> Option<Pos> {
     let mut best: Option<(i32, Pos)> = None;
@@ -414,12 +413,28 @@ fn ramps(s: &SiegeDef, map: &Map, r: &mut Report) {
     }
 }
 
-fn beats(s: &SiegeDef, r: &mut Report) {
+fn beats(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
     for beat in &s.beats {
         match beat {
-            BeatDef::Beacon { holding, .. } => {
-                if !s.holdings.iter().any(|h| &h.label == holding) {
+            BeatDef::Beacon {
+                holding,
+                from,
+                road,
+                ..
+            } => {
+                let Some(h) = s.holdings.iter().find(|h| &h.label == holding) else {
                     r.err(format!("the beacon's holding '{holding}' isn't on the map"));
+                    continue;
+                };
+                // The relief army comes in at `from`, marches down its road
+                // and must then reach the fight round the holding.
+                let mut chain = vec![*from];
+                chain.extend(road.iter().copied());
+                chain.push(h.at);
+                if let Some(p) = chain.iter().find(|&&p| !map.in_bounds(p)) {
+                    r.err(format!("the beacon's road point {p:?} is outside the map"));
+                } else if let Err(e) = walk_chain(map, walk, &chain) {
+                    r.err(format!("the beacon's relief road {e}"));
                 }
             }
             BeatDef::HiddenWay { route, .. } => {

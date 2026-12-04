@@ -1,4 +1,5 @@
-//! `gc_mapcheck check [FILE|DIR]...` validates maps (default `data/maps`);
+//! `gc_mapcheck check [FILE|DIR]...` validates maps (default `data/maps` and
+//! `data/maps/siege`);
 //! `gc_mapcheck png FILE OUT.png` draws one; `gc_mapcheck gen RECIPE SIZE
 //! SEED OUT.ron` writes the map a recipe makes from a seed, so a good one
 //! can become a hand-tuned map: a Field Battle recipe (Pass, Ford, Hill or
@@ -152,7 +153,8 @@ fn battle_cmd(args: &[String]) -> Result<(), String> {
 fn files(args: &[String]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let roots: Vec<PathBuf> = if args.is_empty() {
-        vec!["data/maps".into()]
+        // The Conquest maps, and the Siege story maps (docs/48).
+        vec!["data/maps".into(), "data/maps/siege".into()]
     } else {
         args.iter().map(PathBuf::from).collect()
     };

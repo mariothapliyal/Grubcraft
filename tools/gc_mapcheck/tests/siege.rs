@@ -124,3 +124,22 @@ fn a_wall_line_needs_its_end_and_a_level() {
     );
     assert!(has(&e, "level 4"), "{e:?}");
 }
+
+#[test]
+fn a_relief_army_must_be_able_to_march_in() {
+    // A cliff from edge to edge between the beacon's entry and the fight.
+    let e = edited(
+        "objects: [],",
+        "objects: [], terrain: [(shape: Line(a: (20, 0), b: (20, 255), half_width: 3), mode: Raise, height: 200, edge: 0)],",
+    );
+    assert!(has(&e, "the beacon's relief road can't be walked"), "{e:?}");
+}
+
+#[test]
+fn the_siege_story_maps_check_clean() {
+    for (name, text) in gc_map::SIEGE_MAPS {
+        let r = check(&MapDef::parse(text).unwrap());
+        assert!(r.ok(), "{name}: {:?}", r.errors);
+        assert!(r.warnings.is_empty(), "{name}: {:?}", r.warnings);
+    }
+}
