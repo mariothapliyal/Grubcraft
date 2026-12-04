@@ -40,7 +40,9 @@ use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::shrines::MAX_SHRINES;
 use gc_sim::siege::{
-    HoldingSetup, LineSetup, MAX_HOLDINGS, MAX_LINES, MAX_WORKS, SiegeSetup, WorkSetup,
+    BeaconSetup, DamSetup, HoldingKind, HoldingSetup, LineSetup, MAX_BEACONS, MAX_DAMS,
+    MAX_HOLDINGS, MAX_LINES, MAX_RELIEF, MAX_WAYS, MAX_WORKS, ROAD_POINTS, ReliefSetup, SiegeSetup,
+    WaySetup, WorkSetup,
 };
 use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
 use gc_sim::titan::{MAX_BLOODSEEPS, MAX_BLOOMS, TitanSetup};
@@ -67,6 +69,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 73: a Siege's story beats (each holding's kind, beacons and their
+///   relief armies, hidden ways and dams; read as plain ground and none);
 /// - 72: a Siege (the Conquest setup's [`SiegeRecord`], read as none;
 ///   docs/48);
 /// - 70: a restaged battle (the spawn copy command, tag 73, and the
@@ -150,7 +154,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 72;
+pub const FORMAT: u16 = 73;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -300,6 +304,11 @@ pub struct SiegeRecord {
     pub holdings: Vec<HoldingSetup>,
     pub works: Vec<WorkSetup>,
     pub lines: Vec<LineSetup>,
+    /// The story beats (format 73 on).
+    pub beacons: Vec<BeaconSetup>,
+    pub relief: Vec<ReliefSetup>,
+    pub ways: Vec<WaySetup>,
+    pub dams: Vec<DamSetup>,
 }
 
 impl SiegeRecord {
@@ -311,6 +320,10 @@ impl SiegeRecord {
             holdings: &self.holdings,
             works: &self.works,
             lines: &self.lines,
+            beacons: &self.beacons,
+            relief: &self.relief,
+            ways: &self.ways,
+            dams: &self.dams,
         }
     }
 
@@ -345,9 +358,55 @@ impl SiegeRecord {
             w.u8(l.owner);
             w.u8(l.hp_percent);
         }
+        // Format 73: the story beats.
+        for h in &self.holdings {
+            let (tag, n) = match h.kind {
+                HoldingKind::Ground => (0, 0),
+                HoldingKind::Beacon => (1, 0),
+                HoldingKind::Hut { way } => (2, way),
+                HoldingKind::Dam { dam } => (3, dam),
+            };
+            w.u8(tag);
+            w.u8(n);
+        }
+        w.var(self.beacons.len() as u64);
+        for b in &self.beacons {
+            w.u8(b.holding);
+            w.vec(b.from);
+            w.u8(b.road_len);
+            for &p in &b.road[..usize::from(b.road_len).min(ROAD_POINTS)] {
+                w.vec(p);
+            }
+            w.var(u64::from(b.delay_ticks));
+            w.u8(b.hour.unwrap_or(u8::MAX));
+        }
+        w.var(self.relief.len() as u64);
+        for k in &self.relief {
+            w.u8(k.beacon);
+            w.u8(k.owner);
+            w.var(u64::from(k.unit));
+        }
+        let tile = |w: &mut Writer, t: (i16, i16)| {
+            w.ivar(i64::from(t.0));
+            w.ivar(i64::from(t.1));
+        };
+        w.var(self.ways.len() as u64);
+        for k in &self.ways {
+            tile(w, k.from);
+            tile(w, k.to);
+            w.u8(k.width);
+        }
+        w.var(self.dams.len() as u64);
+        for d in &self.dams {
+            w.var(u64::from(d.building));
+            tile(w, d.from);
+            tile(w, d.to);
+            w.u8(d.width);
+            w.u8(d.owner);
+        }
     }
 
-    fn read(r: &mut Reader) -> Option<SiegeRecord> {
+    fn read(r: &mut Reader, format: u16) -> Option<SiegeRecord> {
         let attackers = r.u8()?;
         let clock_ticks = r.var_as()?;
         let attacker_percent = r.var_as()?;
@@ -360,6 +419,7 @@ impl SiegeRecord {
                     last: r.bool()?,
                     adds_time: r.bool()?,
                     holder: Some(r.u8()?).filter(|&p| usize::from(p) < MAX_PARTIES),
+                    kind: HoldingKind::Ground,
                 })
             })
             .collect::<Option<_>>()?;
@@ -396,14 +456,95 @@ impl SiegeRecord {
                 })
             })
             .collect::<Option<_>>()?;
-        Some(SiegeRecord {
+        let mut record = SiegeRecord {
             attackers,
             clock_ticks,
             attacker_percent,
             holdings,
             works,
             lines,
-        })
+            beacons: Vec::new(),
+            relief: Vec::new(),
+            ways: Vec::new(),
+            dams: Vec::new(),
+        };
+        if format >= 73 {
+            record.read_beats(r)?;
+        }
+        Some(record)
+    }
+
+    /// The story beats, format 73 on.
+    fn read_beats(&mut self, r: &mut Reader) -> Option<()> {
+        for h in &mut self.holdings {
+            let (tag, n) = (r.u8()?, r.u8()?);
+            h.kind = match tag {
+                0 => HoldingKind::Ground,
+                1 => HoldingKind::Beacon,
+                2 => HoldingKind::Hut { way: n },
+                3 => HoldingKind::Dam { dam: n },
+                _ => return None,
+            };
+        }
+        let n: usize = r.var_as().filter(|&n| n <= MAX_BEACONS)?;
+        self.beacons = (0..n)
+            .map(|_| {
+                let holding = r.u8()?;
+                let from = r.vec()?;
+                let road_len = r.u8().filter(|&n| usize::from(n) <= ROAD_POINTS)?;
+                let mut road = [FxVec2::ZERO; ROAD_POINTS];
+                for p in road.iter_mut().take(usize::from(road_len)) {
+                    *p = r.vec()?;
+                }
+                Some(BeaconSetup {
+                    holding,
+                    from,
+                    road,
+                    road_len,
+                    delay_ticks: r.var_as()?,
+                    hour: Some(r.u8()?).filter(|&h| h < 24),
+                })
+            })
+            .collect::<Option<_>>()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_RELIEF)?;
+        self.relief = (0..n)
+            .map(|_| {
+                Some(ReliefSetup {
+                    beacon: r.u8()?,
+                    owner: r.u8()?,
+                    unit: r.var_as()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let tile = |r: &mut Reader| -> Option<(i16, i16)> {
+            Some((
+                i16::try_from(r.ivar()?).ok()?,
+                i16::try_from(r.ivar()?).ok()?,
+            ))
+        };
+        let n: usize = r.var_as().filter(|&n| n <= MAX_WAYS)?;
+        self.ways = (0..n)
+            .map(|_| {
+                Some(WaySetup {
+                    from: tile(r)?,
+                    to: tile(r)?,
+                    width: r.u8()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_DAMS)?;
+        self.dams = (0..n)
+            .map(|_| {
+                Some(DamSetup {
+                    building: r.var_as()?,
+                    from: tile(r)?,
+                    to: tile(r)?,
+                    width: r.u8()?,
+                    owner: r.u8()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some(())
     }
 }
 
@@ -743,7 +884,7 @@ impl ConquestRecord {
             low = points(r, MAX_LOW)?;
         }
         let siege = if format >= 72 && r.bool()? {
-            Some(SiegeRecord::read(r)?)
+            Some(SiegeRecord::read(r, format)?)
         } else {
             None
         };
@@ -2516,13 +2657,32 @@ mod tests {
             attackers: 1,
             clock_ticks: 60 * TICKS_PER_SECOND,
             attacker_percent: 130,
-            holdings: vec![HoldingSetup {
-                at: FxVec2::from_ints(32, 20),
-                act: 1,
-                last: true,
-                adds_time: false,
-                holder: Some(1),
-            }],
+            holdings: vec![
+                HoldingSetup {
+                    at: FxVec2::from_ints(32, 20),
+                    act: 1,
+                    last: true,
+                    adds_time: false,
+                    holder: Some(1),
+                    kind: HoldingKind::Ground,
+                },
+                HoldingSetup {
+                    at: FxVec2::from_ints(54, 30),
+                    act: 2,
+                    last: false,
+                    adds_time: false,
+                    holder: Some(2),
+                    kind: HoldingKind::Beacon,
+                },
+                HoldingSetup {
+                    at: FxVec2::from_ints(8, 50),
+                    act: 1,
+                    last: false,
+                    adds_time: false,
+                    holder: None,
+                    kind: HoldingKind::Hut { way: 0 },
+                },
+            ],
             works: vec![
                 work(0, (4, 4), 0, 100),
                 work(0, (50, 50), 1, 100),
@@ -2536,6 +2696,25 @@ mod tests {
                 owner: 2,
                 hp_percent: 60,
             }],
+            beacons: vec![BeaconSetup {
+                holding: 1,
+                from: FxVec2::from_ints(60, 4),
+                road: [FxVec2::from_ints(50, 20); ROAD_POINTS],
+                road_len: 1,
+                delay_ticks: 10 * TICKS_PER_SECOND,
+                hour: Some(6),
+            }],
+            relief: vec![ReliefSetup {
+                beacon: 0,
+                owner: 2,
+                unit: 0,
+            }],
+            ways: vec![WaySetup {
+                from: (2, 56),
+                to: (14, 56),
+                width: 3,
+            }],
+            dams: Vec::new(),
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));
@@ -2552,8 +2731,16 @@ mod tests {
             },
         };
         let first = [soldiers];
+        let light = [PlayerCommand {
+            player: 2,
+            command: Command::LightBeacon { beacon: 0 },
+        }];
         for t in 0..30 * TICKS_PER_SECOND {
-            let commands: &[PlayerCommand] = if t == 0 { &first } else { &[] };
+            let commands: &[PlayerCommand] = match t {
+                0 => &first,
+                1 => &light,
+                _ => &[],
+            };
             rec.tick(&mut world, commands);
         }
         rec.finish()

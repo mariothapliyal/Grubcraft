@@ -54,6 +54,8 @@ struct Land {
     wooded: bool,
     /// Whether the building table holds the dam (as building 3).
     dam: bool,
+    /// The players' teams (none: a lone player).
+    teams: &'static [u8],
 }
 
 /// The usual map: a 64-tile river with a ford in the top stretch, wooded,
@@ -68,6 +70,7 @@ fn base() -> Land {
         plain: false,
         wooded: true,
         dam: true,
+        teams: &[],
     }
 }
 
@@ -135,7 +138,7 @@ fn land(l: Land) -> World {
         units: &[worker, DRILL_UNITS[0]],
         map_tiles: l.map as u32,
         nav: &nav,
-        teams: &[],
+        teams: l.teams,
         ground: Ground {
             heights: &heights,
             water_level: WATER,
@@ -948,4 +951,81 @@ fn scripted(seed: u64) -> u64 {
 #[test]
 fn the_same_seed_and_orders_give_the_same_hash() {
     assert_eq!(scripted(5), scripted(5));
+}
+
+/// A Siege's dam (docs/48, "Story beats"): laid finished by the map, and
+/// worked by whoever holds the holding by it, not by its owner.
+#[test]
+fn a_sieges_dam_is_worked_by_whoever_holds_the_holding_by_it() {
+    use gc_sim::siege::{DamSetup, HoldingKind, HoldingSetup, SiegeSetup};
+    const ATTACKER: u8 = 0;
+    const DEFENDER: u8 = 1;
+    let mut w = land(Land {
+        teams: &[0, 1],
+        ..base()
+    });
+    let yard = (DAM_X + 8, RIVER.start - 8);
+    let holding = HoldingSetup {
+        at: FxVec2::from_ints(yard.0, yard.1),
+        act: 2,
+        last: false,
+        adds_time: false,
+        holder: Some(DEFENDER),
+        kind: HoldingKind::Dam { dam: 0 },
+    };
+    let dam = DamSetup {
+        building: 3,
+        from: (DAM_X as i16, (RIVER.start - 2) as i16),
+        to: (DAM_X as i16, (RIVER.end + 1) as i16),
+        width: 3,
+        owner: DEFENDER,
+    };
+    assert!(w.siege(&SiegeSetup {
+        attackers: 1 << ATTACKER,
+        clock_ticks: 0,
+        attacker_percent: 130,
+        holdings: &[holding],
+        works: &[],
+        lines: &[],
+        beacons: &[],
+        relief: &[],
+        ways: &[],
+        dams: &[dam],
+    }));
+    assert_eq!(w.flood().rivers().dams().len(), 1, "laid by the map");
+    let tile = (w.structures().unwrap().iter())
+        .find(|v| v.owner == DEFENDER && v.built_percent >= 100)
+        .expect("a finished dam tile")
+        .handle;
+    holds(&mut w, 0);
+    run(&mut w, FILL_SECONDS as u32 + 30);
+    let refusal = |w: &World, player: u8| w.spillway_refusal(player, tile, true);
+    assert_eq!(
+        refusal(&w, ATTACKER),
+        Some(Refusal::Unknown),
+        "not the attackers'"
+    );
+    assert_eq!(refusal(&w, DEFENDER), None, "the holder's");
+    // The attackers take the holding: now it is theirs to work.
+    spawn(&mut w, ATTACKER, 1, FxVec2::from_ints(yard.0 + 2, yard.1));
+    run(&mut w, u32::from(gc_sim::siege::TAKE_SECS) + 2);
+    assert_eq!(w.holdings()[0].holder, Some(ATTACKER));
+    assert_eq!(
+        refusal(&w, DEFENDER),
+        Some(Refusal::Unknown),
+        "its owner no longer works it"
+    );
+    assert_eq!(refusal(&w, ATTACKER), None, "its holder does");
+    w.tick(&[PlayerCommand {
+        player: ATTACKER,
+        command: Command::Spillway {
+            structure: tile,
+            open: true,
+        },
+    }]);
+    assert!(
+        w.events()
+            .iter()
+            .any(|e| matches!(e, Event::Spillway { .. }))
+    );
 }

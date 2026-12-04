@@ -159,7 +159,8 @@ impl Steward {
         self.damwork.next_use = s.now + USE_EVERY;
         let rivers = s.world.flood().rivers();
         for (k, d) in rivers.dams().iter().enumerate() {
-            if d.owner() != s.party || !d.holding() {
+            // Its own, or in a Siege one whose holding it holds.
+            if !s.world.works_dam(s.party, k) || !d.holding() {
                 continue;
             }
             // A tile of it still standing (one fallen on a bank leaves the

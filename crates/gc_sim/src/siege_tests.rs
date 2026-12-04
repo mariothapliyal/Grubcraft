@@ -12,9 +12,9 @@ use crate::gates::GateMode;
 use crate::nav::CELLS_PER_TILE;
 use crate::scenario::DRILL_UNITS;
 use crate::siege::{
-    ADD_SECS, BOUND_SUPPLY, CHEST_GRUB_PER_MIN, CHEST_MARROW_PER_MIN, HoldingSetup, KEEP_HOLD_SECS,
-    LineSetup, PAY_SECS, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP,
-    WorkSetup,
+    ADD_SECS, BOUND_SUPPLY, BeaconSetup, CHEST_GRUB_PER_MIN, CHEST_MARROW_PER_MIN, HUT_HOLD_SECS,
+    HoldingKind, HoldingSetup, KEEP_HOLD_SECS, LineSetup, PAY_SECS, ROAD_POINTS, ReliefSetup,
+    SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP, WaySetup, WorkSetup,
 };
 use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, Trap, WallTwist};
 use crate::test_util::{order, spawn};
@@ -75,6 +75,21 @@ fn world() -> World {
 
 /// [`world`] on `ground`.
 fn world_on(ground: crate::Ground) -> World {
+    world_with(ground, &Beats::default())
+}
+
+/// What a test adds to [`world`]'s Siege: more holdings (after the field
+/// and the keep) and the beats.
+#[derive(Default)]
+struct Beats<'a> {
+    holdings: &'a [HoldingSetup],
+    beacons: &'a [BeaconSetup],
+    relief: &'a [ReliefSetup],
+    ways: &'a [WaySetup],
+}
+
+/// [`world`] on `ground`, with `beats`.
+fn world_with(ground: crate::Ground, beats: &Beats) -> World {
     let side = (MAP as i32 * CELLS_PER_TILE) as usize;
     let nav = vec![1u8; side * side];
     let units: [UnitStats; 2] = [DRILL_UNITS[0], DRILL_UNITS[0]];
@@ -127,6 +142,7 @@ fn world_on(ground: crate::Ground) -> World {
             last: false,
             adds_time: true,
             holder: Some(D1),
+            kind: HoldingKind::Ground,
         },
         HoldingSetup {
             at: at(KEEP),
@@ -134,8 +150,10 @@ fn world_on(ground: crate::Ground) -> World {
             last: true,
             adds_time: false,
             holder: Some(D2),
+            kind: HoldingKind::Ground,
         },
     ];
+    let holdings: Vec<HoldingSetup> = holdings.iter().chain(beats.holdings).copied().collect();
     let work = |building, tile, owner, hp_percent| WorkSetup {
         building,
         tile,
@@ -173,6 +191,10 @@ fn world_on(ground: crate::Ground) -> World {
                 hp_percent: 50,
             },
         ],
+        beacons: beats.beacons,
+        relief: beats.relief,
+        ways: beats.ways,
+        dams: &[],
     }));
     w
 }
@@ -214,6 +236,10 @@ fn the_maps_works_are_laid_finished_at_their_hit_points() {
         holdings: &[],
         works: &[],
         lines: &[],
+        beacons: &[],
+        relief: &[],
+        ways: &[],
+        dams: &[],
     };
     assert!(!w.siege(&again), "only once");
 }
@@ -447,4 +473,154 @@ fn the_maps_works_and_walls_go_up_through_woods() {
     let open = |x, y| w.terrain.growth(x, y) == crate::terrain::Growth::Open;
     assert!(open(70, 90) && open(11, 11), "cleared under the works");
     assert!(!open(70, 60), "woods away from them stand");
+}
+
+/// A beacon on the defenders' ground and a hidden way through the north
+/// with its hut, each a holding after the field and the keep.
+const BEACON: (i32, i32) = (40, 110);
+const HUT: (i32, i32) = (30, 20);
+const EDGE: (i32, i32) = (120, 8);
+const WAY_X: i32 = 50;
+
+fn beats_world() -> World {
+    let holding = |at: (i32, i32), kind, holder| HoldingSetup {
+        at: crate::FxVec2::from_ints(at.0, at.1),
+        act: 1,
+        last: false,
+        adds_time: false,
+        holder,
+        kind,
+    };
+    let holdings = [
+        holding(BEACON, HoldingKind::Beacon, Some(D1)),
+        holding(HUT, HoldingKind::Hut { way: 0 }, None),
+    ];
+    let mut road = [crate::FxVec2::ZERO; ROAD_POINTS];
+    road[0] = at((110, 30));
+    road[1] = at(KEEP);
+    let beacons = [BeaconSetup {
+        holding: 2,
+        from: at(EDGE),
+        road,
+        road_len: 2,
+        delay_ticks: 60 * TICKS_PER_SECOND,
+        hour: None,
+    }];
+    let relief = [
+        ReliefSetup {
+            beacon: 0,
+            owner: D1,
+            unit: SOLDIERS,
+        },
+        ReliefSetup {
+            beacon: 0,
+            owner: D1,
+            unit: SOLDIERS,
+        },
+        ReliefSetup {
+            beacon: 0,
+            owner: D2,
+            unit: SOLDIERS,
+        },
+    ];
+    // A way across the whole map, so the north is cut off from the south
+    // until it is found.
+    let ways = [WaySetup {
+        from: (WAY_X as i16, 0),
+        to: (WAY_X as i16, MAP as i16 - 1),
+        width: 3,
+    }];
+    world_with(
+        crate::Ground::FLAT,
+        &Beats {
+            holdings: &holdings,
+            beacons: &beacons,
+            relief: &relief,
+            ways: &ways,
+        },
+    )
+}
+
+#[test]
+fn a_hut_pays_nothing_and_its_way_stays_shut_until_the_attackers_hold_it() {
+    let mut w = beats_world();
+    let mut log = Vec::new();
+    let way = crate::FxVec2::from_ints(WAY_X, 64);
+    assert!(!w.nav.standable(A, way), "shut to the attackers");
+    assert!(!w.nav.standable(D1, way), "and to everyone");
+    assert_eq!(
+        w.bank(A).unwrap().supply_cap,
+        SUPPLY_BASE,
+        "nobody holds the hut yet"
+    );
+    spawn(&mut w, A, SOLDIERS, HUT.0 + 2, HUT.1);
+    run(&mut w, u32::from(TAKE_SECS) + 2, &mut log);
+    assert_eq!(w.holdings()[3].holder, Some(A));
+    assert_eq!(
+        w.bank(A).unwrap().supply_cap,
+        SUPPLY_BASE,
+        "a hut raises no supply"
+    );
+    assert_eq!(
+        w.siege_view().unwrap().clock_end,
+        Some(CLOCK_SECS * TICKS_PER_SECOND),
+        "nor adds time"
+    );
+    assert!(!w.siege_ways()[0].open, "held, not yet long enough");
+    run(&mut w, HUT_HOLD_SECS, &mut log);
+    assert!(w.siege_ways()[0].open);
+    assert!(log.iter().any(|e| matches!(e, Event::WayFound { way: 0 })));
+    assert!(w.nav.standable(A, way), "open to all");
+}
+
+#[test]
+fn a_lit_beacon_brings_its_lighters_relief_army_along_its_road() {
+    let mut w = beats_world();
+    let mut log = Vec::new();
+    run(&mut w, 1, &mut log);
+    let light = |w: &mut World, p| order(w, p, Command::LightBeacon { beacon: 0 });
+    assert!(!light(&mut w, A), "the attackers can't light it");
+    assert!(w.may_light(D1, 0));
+    assert!(light(&mut w, D1));
+    assert!(!light(&mut w, D2), "lit once");
+    let (by, comes) = w.siege_beacons()[0].lit.unwrap();
+    assert_eq!(by, D1);
+    let before = w.regiments.alive.iter().filter(|&&a| a).count();
+    while w.tick < comes {
+        w.tick(&[]);
+        log.extend_from_slice(w.events());
+    }
+    run(&mut w, 1, &mut log);
+    let after = w.regiments.alive.iter().filter(|&&a| a).count();
+    assert_eq!(after, before + 2, "D1's two regiments, not D2's");
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::ReliefCame {
+            beacon: 0,
+            owner: D1,
+            regiments: 2
+        }
+    )));
+    // They march their road, away from the edge.
+    let farthest = |w: &World| {
+        (w.regiments.iter())
+            .filter(|r| r.owner == D1)
+            .map(|r| (r.position - at(EDGE)).length().floor_int())
+            .max()
+            .unwrap()
+    };
+    let start = farthest(&w);
+    run(&mut w, 20, &mut log);
+    assert!(farthest(&w) > start + 10, "on the road");
+}
+
+#[test]
+fn an_unlit_beacon_whose_ground_the_attackers_hold_cant_be_lit() {
+    let mut w = beats_world();
+    let mut log = Vec::new();
+    spawn(&mut w, A, SOLDIERS, BEACON.0 + 2, BEACON.1);
+    run(&mut w, u32::from(TAKE_SECS) + 2, &mut log);
+    assert_eq!(w.holdings()[2].holder, Some(A));
+    assert!(!w.may_light(D1, 0));
+    assert!(!order(&mut w, D1, Command::LightBeacon { beacon: 0 }));
 }

@@ -278,6 +278,8 @@ mod tests {
             since: 0,
             taking: None,
             taken_once: false,
+            kind: gc_sim::siege::HoldingKind::Ground,
+            dam_at: None,
         }
     }
 

@@ -102,6 +102,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::FocusTower { .. } => "FocusTower",
         Command::SetGate { .. } => "SetGate",
         Command::Spillway { .. } => "Spillway",
+        Command::LightBeacon { .. } => "LightBeacon",
         Command::BuildWall { .. } => "BuildWall",
         Command::DrawLine { .. } => "DrawLine",
         Command::PlanLine { .. } => "PlanLine",
@@ -119,7 +120,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Strike { .. } => "Strike",
         Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 65] = [
+    const KINDS: [&str; 66] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -154,6 +155,7 @@ fn the_goldens_cover_every_kind_of_command() {
         "FocusTower",
         "SetGate",
         "Spillway",
+        "LightBeacon",
         "BuildWall",
         "DrawLine",
         "PlanLine",

@@ -7,14 +7,18 @@
 //! laid on its land ([`fortress`]): a walled square round the start
 //! farthest from the attackers' camp, gates on every side, towers at the
 //! corners and by the main gate, a forward post on the way in, the gate
-//! itself to take, and the keep to hold.
+//! itself to take, the keep to hold, and a beacon behind the keep whose
+//! relief army comes in at the map's edge behind the attackers' camp.
 
 use gc_data::conquest::{Class, NONE};
 use gc_data::{Faction, GameData};
 use gc_fixed::{Angle, FxVec2};
 use gc_map::{Kind, Map};
 use gc_replay::{ConquestRecord, SiegeRecord};
-use gc_sim::siege::{ATTACKER_PERCENT, HoldingSetup, LineSetup, START_STORE, WorkSetup};
+use gc_sim::siege::{
+    ATTACKER_PERCENT, BEACON_DELAY_SECS, BeaconSetup, DamSetup, HoldingKind, HoldingSetup,
+    LineSetup, ROAD_POINTS, ReliefSetup, START_STORE, WaySetup, WorkSetup,
+};
 use gc_sim::structures::{BuildingId, GATE, GROWN, LINE, NEEDS_POWER, POWERS_FIELD, Role, VEINS};
 use gc_sim::{Command, MAX_PARTIES, PlayerCommand, PlayerId, TICKS_PER_SECOND, Victories, World};
 use gc_ui::lobby::{ATTACKING_TEAM, MatchStart, SiegeClock};
@@ -30,6 +34,10 @@ const CAMP_SPACING: i32 = 14;
 /// Regiments each side's first army has (and how many of them are siege
 /// engines, for an attacker whose faction has one at tier 2).
 const FIRST_ARMY: usize = 8;
+/// Regiments in each defender's relief army.
+const RELIEF_ARMY: usize = 6;
+/// A relief army comes in this far inside the map's edge, tiles.
+const EDGE_MARGIN: i32 = 10;
 
 /// Who attacks and who defends: the lobby's attacking team, and everyone
 /// else.
@@ -132,6 +140,38 @@ pub struct Holding {
     pub adds_time: bool,
     /// Held by the defenders at the start.
     pub held: bool,
+    /// Ground, a beacon, a hidden way's hut or a dam's holding (its way or
+    /// dam by its place in [`Layout::ways`] or [`Layout::dams`]).
+    pub kind: HoldingKind,
+}
+
+/// A beacon of the layout (see [`gc_sim::siege_beats`]): holding
+/// `holding`, the relief army coming in at `from` and marching `road`,
+/// `delay_secs` after it is lit and not before `hour` if set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutBeacon {
+    pub holding: usize,
+    pub from: (i32, i32),
+    pub road: Vec<(i32, i32)>,
+    pub delay_secs: u32,
+    pub hour: Option<u8>,
+}
+
+/// A hidden way of the layout: shut along `from`..`to`, `width` across.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutWay {
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    pub width: u8,
+}
+
+/// A dam of the layout, laid by defender seat `seat`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutDam {
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    pub width: u8,
+    pub seat: u8,
 }
 
 /// A Siege's land: where each side starts, the works and the holdings.
@@ -143,6 +183,9 @@ pub struct Layout {
     pub defender_starts: Vec<(i32, i32)>,
     pub holdings: Vec<Holding>,
     pub works: Vec<Work>,
+    pub beacons: Vec<LayoutBeacon>,
+    pub ways: Vec<LayoutWay>,
+    pub dams: Vec<LayoutDam>,
 }
 
 /// The layout of a Siege on `map` for `roles`.
@@ -319,6 +362,7 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
             last: false,
             adds_time: true,
             held: true,
+            kind: HoldingKind::Ground,
         },
         Holding {
             at: (gate_mid.0 + fx * 7, gate_mid.1 + fy * 7),
@@ -326,6 +370,7 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
             last: false,
             adds_time: false,
             held: true,
+            kind: HoldingKind::Ground,
         },
         Holding {
             at: keep,
@@ -333,6 +378,7 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
             last: true,
             adds_time: false,
             held: true,
+            kind: HoldingKind::Ground,
         },
     ];
     // The land's own Shrines, nearest the way in first, are act 1's other
@@ -350,8 +396,36 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
             last: false,
             adds_time: false,
             held: false,
+            kind: HoldingKind::Ground,
         });
     }
+    // The beacon: a watch fire behind the keep, its relief army coming in
+    // at the map's edge behind the attackers' camp and marching on the
+    // main gate through it.
+    let beacon_at = (keep.0 - fx * (RING - 6), keep.1 - fy * (RING - 6));
+    holdings.push(Holding {
+        at: beacon_at,
+        act: 3,
+        last: false,
+        adds_time: false,
+        held: true,
+        kind: HoldingKind::Beacon,
+    });
+    let edge = |v: f32| (v.round() as i32).clamp(EDGE_MARGIN, n - 1 - EDGE_MARGIN);
+    let behind = |tiles: f32| {
+        (
+            edge(camp.0 as f32 - ux * tiles),
+            edge(camp.1 as f32 - uy * tiles),
+        )
+    };
+    let from = behind(n as f32);
+    let beacons = vec![LayoutBeacon {
+        holding: holdings.len() - 1,
+        from,
+        road: vec![camp, post, (gate_mid.0 + fx * 7, gate_mid.1 + fy * 7)],
+        delay_secs: BEACON_DELAY_SECS,
+        hour: None,
+    }];
     Layout {
         clock_secs: FORTRESS_CLOCK_SECS,
         attacker_percent: ATTACKER_PERCENT,
@@ -359,6 +433,9 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
         defender_starts,
         holdings,
         works,
+        beacons,
+        ways: Vec::new(),
+        dams: Vec::new(),
     }
 }
 
@@ -373,6 +450,7 @@ struct Kit {
     walls: Vec<BuildingId>,
     /// What feeds its walls (see [`WorkKind::Anchor`]).
     anchor: Option<BuildingId>,
+    dam: Option<BuildingId>,
 }
 
 impl Kit {
@@ -423,6 +501,7 @@ impl Kit {
             gate,
             gatehouse: gate.and_then(up_from),
             walls,
+            dam: first(Role::Dam, 0),
         }
     }
 }
@@ -441,7 +520,7 @@ fn owner_of(w: &Work, roles: &Roles) -> Option<PlayerId> {
 /// Conquest world not yet begun), with the clock `clock` makes of the
 /// layout's.
 pub fn plan(
-    table: &Table,
+    (table, data): (&Table, &GameData),
     world: &World,
     factions: &[Faction],
     roles: &Roles,
@@ -639,25 +718,87 @@ pub fn plan(
                 last: h.last,
                 adds_time: h.adds_time,
                 holder: holder(h),
+                kind: h.kind,
             })
             .collect(),
         works,
         lines,
+        beacons: (layout.beacons.iter())
+            .map(|b| {
+                let mut road = [FxVec2::ZERO; ROAD_POINTS];
+                for (p, &at) in road.iter_mut().zip(&b.road) {
+                    *p = crate::conquest::tile_centre(at);
+                }
+                BeaconSetup {
+                    holding: b.holding as u8,
+                    from: crate::conquest::tile_centre(b.from),
+                    road,
+                    road_len: b.road.len().min(ROAD_POINTS) as u8,
+                    delay_ticks: b.delay_secs * TICKS_PER_SECOND,
+                    hour: b.hour,
+                }
+            })
+            .collect(),
+        relief: (0..layout.beacons.len())
+            .flat_map(|k| {
+                (roles.defenders.iter()).flat_map(move |&owner| {
+                    let f = factions.get(usize::from(owner)).copied();
+                    let army = f.map(|f| relief_army(data, f)).unwrap_or_default();
+                    army.into_iter().map(move |unit| ReliefSetup {
+                        beacon: k as u8,
+                        owner,
+                        unit,
+                    })
+                })
+            })
+            .collect(),
+        ways: (layout.ways.iter())
+            .map(|w| WaySetup {
+                from: tile16(w.from),
+                to: tile16(w.to),
+                width: w.width,
+            })
+            .collect(),
+        dams: (layout.dams.iter())
+            .filter_map(|d| {
+                let owner = (!roles.defenders.is_empty())
+                    .then(|| roles.defenders[usize::from(d.seat) % roles.defenders.len()])?;
+                let building = kits.get(usize::from(owner))?.dam?;
+                Some(DamSetup {
+                    building,
+                    from: tile16(d.from),
+                    to: tile16(d.to),
+                    width: d.width,
+                    owner,
+                })
+            })
+            .collect(),
     }
+}
+
+/// The unit types of a defender of faction `f`'s relief army: its first
+/// army's fighters, [`RELIEF_ARMY`] of them.
+fn relief_army(data: &GameData, f: Faction) -> Vec<u16> {
+    let fighters: Vec<u16> = (first_army(data, f, false).into_iter())
+        .filter(|&u| !data.conquest_units[usize::from(u)].worker())
+        .collect();
+    (0..RELIEF_ARMY)
+        .filter_map(|k| fighters.get(k % fighters.len().max(1)).copied())
+        .collect()
 }
 
 /// Make `world`, fresh from [`World::conquest`], the Siege `roles` play on
 /// `map` (see [`layout`] and [`plan`]): its record for the replay, or None
 /// if the world refused it.
 pub fn begin(
-    table: &Table,
+    rules: (&Table, &GameData),
     world: &mut World,
     map: &Map,
     factions: &[Faction],
     roles: &Roles,
     clock: SiegeClock,
 ) -> Option<SiegeRecord> {
-    let record = plan(table, world, factions, roles, &layout(map, roles), clock);
+    let record = plan(rules, world, factions, roles, &layout(map, roles), clock);
     world.siege(&record.setup()).then_some(record)
 }
 
@@ -823,7 +964,7 @@ pub(crate) fn headless<'a>(
     let mut plan = conquest_plan(base, factions.len());
     let mut world = game.world(&plan);
     let record = begin(
-        &real.table,
+        (&real.table, &real.data),
         &mut world,
         &game.map,
         factions,

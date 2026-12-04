@@ -353,10 +353,11 @@ impl Steward {
         // Heroes before the army, which would spend all there is.
         self.hire_heroes(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
-        let mut note = None;
-        if siege {
+        let note = if siege {
             self.finish_buildings(s, clicks, &look);
             self.mend_works(s, clicks, &look);
+            self.light_beacons(s, clicks);
+            self.work_the_dams(s, clicks, &look)
         } else {
             // A company, like a hero, before the army spends it all.
             self.save_for_company(s);
@@ -367,10 +368,10 @@ impl Steward {
             self.rebalance(s, clicks, &look);
             self.finish_buildings(s, clicks, &look);
             self.count_earnings(s);
-            note = (self.tend_bridges(s, clicks, &look))
+            (self.tend_bridges(s, clicks, &look))
                 .or_else(|| self.work_the_dams(s, clicks, &look))
-                .or_else(|| self.work_the_river(s, clicks, &look));
-        }
+                .or_else(|| self.work_the_river(s, clicks, &look))
+        };
         // Short of an army, soldiers come before more workers, and the
         // money it has goes on them first; but an opening's building still
         // due comes first, or arming would spend what it saves for it.

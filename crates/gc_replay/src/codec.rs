@@ -805,6 +805,11 @@ impl Writer {
                 self.u8(72);
                 self.u8(company);
             }
+            // Format 73.
+            Command::LightBeacon { beacon } => {
+                self.u8(75);
+                self.u8(beacon);
+            }
             // Format 70.
             Command::SpawnCopy {
                 unit,
@@ -1539,6 +1544,7 @@ impl<'a> Reader<'a> {
             72 => Command::Outbid {
                 company: self.u8()?,
             },
+            75 => Command::LightBeacon { beacon: self.u8()? },
             73 => Command::SpawnCopy {
                 unit: self.var_as()?,
                 position: self.vec()?,
@@ -1754,6 +1760,7 @@ mod tests {
             Command::HireCompany { company: 0 },
             Command::DismissCompany { company: 1 },
             Command::Outbid { company: 2 },
+            Command::LightBeacon { beacon: 1 },
             Command::SpawnCopy {
                 unit: 11,
                 position: FxVec2::from_ints(30, 41),

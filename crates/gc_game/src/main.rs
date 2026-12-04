@@ -8171,7 +8171,7 @@ impl Running {
                 && start.settings.mode == GameMode::Siege
             {
                 plan.siege = siege_plan::begin(
-                    &self.buildings,
+                    (&self.buildings, &self.data),
                     &mut self.world,
                     &self.heightmap,
                     &conquest::factions(start),
