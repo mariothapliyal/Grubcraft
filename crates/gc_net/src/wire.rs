@@ -660,6 +660,11 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(37);
             w.handle(regiment);
         }
+        Command::Spillway { structure, open } => {
+            w.u8(72);
+            w.structure(structure);
+            w.bool(open);
+        }
         Command::SetGate { structure, mode } => {
             w.u8(26);
             w.structure(structure);
@@ -1051,6 +1056,10 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
         },
         37 => Command::Burn {
             regiment: r.handle()?,
+        },
+        72 => Command::Spillway {
+            structure: r.structure()?,
+            open: r.bool()?,
         },
         26 => Command::SetGate {
             structure: r.structure()?,
@@ -1492,6 +1501,13 @@ mod tests {
             },
             Command::Run { regiment: h(7, 1) },
             Command::HandOver { to: 2 },
+            Command::Spillway {
+                structure: StructureHandle {
+                    index: 8,
+                    generation: 2,
+                },
+                open: false,
+            },
             Command::SetGate {
                 structure: StructureHandle {
                     index: 9,
@@ -1810,6 +1826,7 @@ mod tests {
             Command::SpawnCopy { .. } => "SpawnCopy",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
+            Command::Spillway { .. } => "Spillway",
             Command::BuildWall { .. } => "BuildWall",
             Command::DrawLine { .. } => "DrawLine",
             Command::PlanLine { .. } => "PlanLine",
@@ -1823,7 +1840,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 67] = [
+    const KINDS: [&str; 68] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1881,6 +1898,7 @@ mod tests {
         "SpawnCopy",
         "FocusTower",
         "SetGate",
+        "Spillway",
         "BuildWall",
         "DrawLine",
         "PlanLine",

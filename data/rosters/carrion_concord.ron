@@ -442,6 +442,18 @@
             trap: Hands,
             effect: "A shallow grave whose dead wait just under the earth, a tile big, hidden from the enemy. The first enemy regiment onto it is gripped by the ankles and held where it stands for 6 seconds. Then it is gone.",
         ),
+        (
+            name: "Ossuary Dam",
+            role: Dam,
+            tier: 2,
+            cost: (grub: 10, marrow: 1),
+            build_time: 8.0,
+            hp: 900,
+            armour: Structure,
+            footprint: (1, 1),
+            flags: [Line],
+            effect: "Rubble and bone courses laid straight across a river three or four tiles deep. Finished bank to bank, it holds the river back into a reservoir that drowns the fords and low ground above it; open its spillway to send a flood down the river below. Break it and the whole reservoir comes down at once.",
+        ),
     ],
     units: [
         (

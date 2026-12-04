@@ -510,7 +510,7 @@ impl Conquest {
             }
         }
         if (self.structures.buildings().get(usize::from(building)))
-            .is_some_and(BuildingStats::is_bridge)
+            .is_some_and(BuildingStats::is_deck)
         {
             // Over the water, where nothing else may stand.
             return nav.deck_footing(tile.0, tile.1);

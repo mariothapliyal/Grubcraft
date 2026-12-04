@@ -190,9 +190,13 @@ fn settled_reach(role: Role) -> Option<f32> {
         Role::Housing | Role::Economy | Role::Production | Role::Tech | Role::Heroes => {
             Some(OTHER_REACH)
         }
-        Role::Defence | Role::Wall | Role::Bridge | Role::Stakes | Role::Barricade | Role::Trap => {
-            None
-        }
+        Role::Defence
+        | Role::Wall
+        | Role::Bridge
+        | Role::Dam
+        | Role::Stakes
+        | Role::Barricade
+        | Role::Trap => None,
     }
 }
 

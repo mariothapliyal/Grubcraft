@@ -164,6 +164,25 @@ pub enum Event {
     /// players in `owners` (a bit each) this tick (see
     /// [`crate::rivers::debris::piers`]). Told once a tick at most.
     BridgeJammed { owners: u8 },
+    /// A dam's spillway opened: a front of `band` sets off from the dam at
+    /// tile `at` once its warning has been given (see
+    /// [`crate::rivers::dams`]). Told to everyone.
+    Spillway {
+        at: (i32, i32),
+        band: crate::rivers::Band,
+    },
+    /// The dam at tile `at` burst: its reservoir lets go at once as a
+    /// front of `band` (none if it was under a third full). Told to
+    /// everyone.
+    DamBurst {
+        at: (i32, i32),
+        band: Option<crate::rivers::Band>,
+    },
+    /// `player`'s dam at tile `at` is full.
+    DamFull { player: PlayerId, at: (i32, i32) },
+    /// `player`'s full dam at tile `at` strains at a weak tile: it will
+    /// break unless mended or drained. Told every 30 seconds at most.
+    DamStrained { player: PlayerId, at: (i32, i32) },
     /// A new season began (see [`crate::sky::Season`]); not told of the
     /// match's first spring.
     Season { season: crate::sky::Season },
@@ -468,6 +487,22 @@ impl Events {
 
     pub(crate) fn great_flood(&mut self, band: crate::rivers::Band) {
         self.list.push(Event::GreatFlood { band });
+    }
+
+    pub(crate) fn spillway(&mut self, at: (i32, i32), band: crate::rivers::Band) {
+        self.list.push(Event::Spillway { at, band });
+    }
+
+    pub(crate) fn dam_burst(&mut self, at: (i32, i32), band: Option<crate::rivers::Band>) {
+        self.list.push(Event::DamBurst { at, band });
+    }
+
+    pub(crate) fn dam_full(&mut self, player: PlayerId, at: (i32, i32)) {
+        self.list.push(Event::DamFull { player, at });
+    }
+
+    pub(crate) fn dam_strained(&mut self, player: PlayerId, at: (i32, i32)) {
+        self.list.push(Event::DamStrained { player, at });
     }
 
     /// Tell of `regiments` swept away by a flash flood this second.

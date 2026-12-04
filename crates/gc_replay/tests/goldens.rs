@@ -101,6 +101,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Outbid { .. } => "Outbid",
         Command::FocusTower { .. } => "FocusTower",
         Command::SetGate { .. } => "SetGate",
+        Command::Spillway { .. } => "Spillway",
         Command::BuildWall { .. } => "BuildWall",
         Command::DrawLine { .. } => "DrawLine",
         Command::PlanLine { .. } => "PlanLine",
@@ -118,7 +119,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Strike { .. } => "Strike",
         Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 64] = [
+    const KINDS: [&str; 65] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -152,6 +153,7 @@ fn the_goldens_cover_every_kind_of_command() {
         "Evolve",
         "FocusTower",
         "SetGate",
+        "Spillway",
         "BuildWall",
         "DrawLine",
         "PlanLine",

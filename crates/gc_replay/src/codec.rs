@@ -682,6 +682,12 @@ impl Writer {
                 self.handle(regiment);
                 self.var(u64::from(building));
             }
+            // Format 71.
+            Command::Spillway { structure, open } => {
+                self.u8(74);
+                self.structure(structure);
+                self.bool(open);
+            }
             Command::SetGate { structure, mode } => {
                 self.u8(28);
                 self.structure(structure);
@@ -1447,6 +1453,10 @@ impl<'a> Reader<'a> {
                     None
                 },
             },
+            74 => Command::Spillway {
+                structure: self.structure()?,
+                open: self.bool()?,
+            },
             28 => Command::SetGate {
                 structure: self.structure()?,
                 mode: gc_sim::gates::GateMode::from_u8(self.u8()?)?,
@@ -1877,6 +1887,13 @@ mod tests {
                     generation: 2,
                 },
                 mode: gc_sim::gates::GateMode::Open,
+            },
+            Command::Spillway {
+                structure: StructureHandle {
+                    index: 6,
+                    generation: 1,
+                },
+                open: true,
             },
             Command::BuildWall {
                 regiment: Some(RegimentHandle {

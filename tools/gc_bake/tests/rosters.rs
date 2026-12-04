@@ -379,16 +379,19 @@ fn buildings_follow_the_design_rules() {
                 assert_eq!(b.cost.marrow, 0, "{at}: tier-1 buildings cost no Marrow");
             }
             let (across, deep) = b.footprint;
-            if matches!(b.role, Role::Bridge | Role::Stakes | Role::Barricade) {
+            if matches!(
+                b.role,
+                Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade
+            ) {
                 assert_eq!(
                     b.footprint,
                     (1, 1),
-                    "{at}: a bridge or field work is drawn a tile at a time"
+                    "{at}: a bridge, dam or field work is drawn a tile at a time"
                 );
                 assert_eq!(
                     b.flags,
                     [BuildingFlag::Line],
-                    "{at}: a bridge or field work is drawn"
+                    "{at}: a bridge, dam or field work is drawn"
                 );
             } else if b.role == Role::Trap {
                 assert_eq!(b.footprint, (1, 1), "{at}: a trap is a tile big");

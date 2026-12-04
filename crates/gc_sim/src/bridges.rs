@@ -29,6 +29,11 @@ impl Structures {
         self.stats_of(i).is_bridge()
     }
 
+    /// Whether building slot `i` is a deck tile: a bridge's or a dam's.
+    pub(crate) fn is_deck(&self, i: usize) -> bool {
+        self.stats_of(i).is_deck()
+    }
+
     /// The level of bridge slot `i`'s piers: 1 plain, 2 braced, 3
     /// reinforced (stone-footed, with cutwaters), counted down its chain of
     /// upgrades to the plain bridge; 0 for anything that isn't a bridge.
@@ -91,7 +96,9 @@ impl Structures {
         let [x, y, _, _] = self.footprint(j);
         self.standing().any(|k| {
             let [kx, ky, _, _] = self.footprint(k);
-            (kx - x).abs() + (ky - y).abs() == 1 && self.is_bridge(k) && self.finished(k)
+            (kx - x).abs() + (ky - y).abs() == 1
+                && self.stats_of(k).role == self.stats_of(j).role
+                && self.finished(k)
         })
     }
 }
@@ -191,6 +198,11 @@ impl Conquest {
         nav: &Nav,
         terrain: &Terrain,
     ) -> Result<Laying, Refusal> {
+        // A dam is drawn only along a path, straight (see
+        // `World::dam_site`).
+        if b.is_dam() && line.old {
+            return Err(Refusal::Crooked);
+        }
         if !line.old {
             if !drawn::BRIDGE_WIDTHS.contains(&line.width) {
                 return Err(Refusal::Unknown);
@@ -229,7 +241,7 @@ impl Conquest {
                 (from.0 + dy, from.1, to.0 + dy, to.1)
             };
             let area = crate::walls::tiles_area(&[(ax, ay), (bx, by)]);
-            s.own_in(player, LINE, area).any(|i| s.is_bridge(i))
+            s.own_in(player, LINE, area).any(|i| s.stats_of(i).role == b.role)
         };
         let below = beside(1);
         if below || beside(-1) {
@@ -269,7 +281,7 @@ impl Conquest {
         let area = [area[0] - 1, area[1] - 1, area[2] + 2, area[3] + 2];
         let s = &self.structures;
         let own: Vec<[i32; 4]> = (s.own_in(player, LINE, area))
-            .filter(|&i| s.is_bridge(i))
+            .filter(|&i| s.stats_of(i).role == b.role)
             .map(|i| s.footprint(i))
             .collect();
         let owned = |(x, y): (i32, i32)| own.iter().any(|&f| overlaps(f, [x, y, 1, 1]));

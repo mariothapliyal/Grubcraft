@@ -1073,6 +1073,13 @@ pub enum Command {
         structure: StructureHandle,
         target: Option<RegimentHandle>,
     },
+    /// Conquest: open or close the spillway of the issuer's dam that
+    /// `structure` (any tile of it) belongs to (see [`rivers::dams`]):
+    /// opening sends a flood down the river below.
+    Spillway {
+        structure: StructureHandle,
+        open: bool,
+    },
     /// Conquest: set one of the issuer's gates Auto, Locked or Open (see
     /// [`gates`]). Takes effect once it is built.
     SetGate {
@@ -1299,6 +1306,7 @@ impl Command {
             | Command::Outbid { .. }
             | Command::FocusTower { .. }
             | Command::SetGate { .. }
+            | Command::Spillway { .. }
             | Command::BuildWall { .. }
             | Command::DrawLine { .. }
             | Command::PlanLine { .. }
@@ -1924,6 +1932,9 @@ impl World {
         line: &walls::Line,
     ) -> Result<Vec<walls::WallTile>, Refusal> {
         let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
+        if self.is_dam_building(building) {
+            self.dam_site(player, line)?;
+        }
         (c.wall_plan(
             player,
             building,
@@ -3107,6 +3118,12 @@ impl World {
                 width,
             } => {
                 let line = walls::Line::drawn(path, width);
+                if self.is_dam_building(building) {
+                    return match self.optional_worker(pc.player, regiment) {
+                        Some(r) => self.lay_dam(pc.player, r, building, &line),
+                        None => false,
+                    };
+                }
                 match (
                     self.optional_worker(pc.player, regiment),
                     &mut self.conquest,
@@ -3316,6 +3333,7 @@ impl World {
             Command::FocusTower { structure, target } => {
                 self.focus_tower(pc.player, structure, target)
             }
+            Command::Spillway { structure, open } => self.spillway(pc.player, structure, open),
             Command::SetGate { structure, mode } => self.conquest.as_mut().is_some_and(|c| {
                 let s = &mut c.structures;
                 let Some(i) = s.owned(structure, pc.player).filter(|&i| s.is_gate(i)) else {
@@ -4348,6 +4366,10 @@ impl World {
             }
         }
         let second = self.tick.is_multiple_of(TICKS_PER_SECOND);
+        if second {
+            self.weigh_dams();
+        }
+        self.tell_spillways();
         let lift = self.water_lift();
         let turn = self.flood.rivers.tick(lift, second);
         let (coming, stage, water) = (turn.coming, turn.stage, turn.water);

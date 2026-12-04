@@ -389,7 +389,7 @@ Built 2026-12-04 (M4 stage 8a). Read-only accessors in `gc_sim` and the minds' o
 3. **Debris.** The pool, logs from felled and burnt bank woods and floods, rafts dumped (the Dump order, F toggle on Clear), drift along the reach, stranding and the spring flush, snags at fords, hitting troops, minds steering clear. The data for drawing it. New commands, so `FORMAT` and `PROTOCOL` bump, and a golden that uses them (the goldens must cover every kind of command). Stress scenario: a raft down a ford full of wading troops.
 4. **Bridges in the water.** Piers, strikes, jams and choke, washing free, clearing and burning jams, wrecks and the cascade, strain on hurt piers and sweeping by catastrophic water, pier levels from the bridge thread, minds clearing and repairing. Stress scenarios: a column on a bridge while debris and a flood arrive; two armies on one bridge in a flood. T6 reviews.
 5. **Computer players use the river.** Timing crossings to crests, dumping and felling against the enemy, upgrading threatened bridges. Arena runs. **Built 2026-12-04** (M4 stage 8a): see [Built: stage 5](#built-stage-5-computer-players-use-the-river).
-6. **Dams** (idea 24), with their own design note and real-use section first.
+6. **Dams** (idea 24), with their own design note and real-use section first: see [10. Dams](#10-dams).
 
 Each stage updates the Guide, Quick Start, tooltips and docs/quick-reference.md in the same PR. The drawn water (stages on the water surface, foam at jams, logs) is generated from the sim data: the water level per stretch goes to the renderer's water, logs reuse the felled-trunk scenery, and the bridge kit adds a jam pile.
 
@@ -411,3 +411,130 @@ Each stage updates the Guide, Quick Start, tooltips and docs/quick-reference.md 
 - **Fairness up and down the river.** Grown maps are turned copies of one half, so every player has the same rivers above them as their opponent. Six-player maps and hand-made maps get checked when stage 3 lands: dumping must not belong to whoever happens to start upstream.
 - **The walkable grid's cost.** Each switch re-blocks every side's grid, and cutting an area off can renumber it. Batching each second's switches into one call keeps that to a few per flood, and the no-allocation-in-tick test is run on a flood each stage.
 - **Order with the bridge thread.** Stage 4 needs pier levels; until they land, every pier is level 1 and the levels are added in one line.
+
+## 10. Dams
+
+*Design, landed before the code (M4 stage 8b).*
+
+A dam is drawn across a river. Its walkway is a crossing, and the water behind it is a reservoir that the owner can let out at will. This section starts with how a dam plays, because the rules after it follow from that.
+
+### Real use
+
+- **Small raid (2 to 4 regiments).** The raid crosses a 3-wide walkway in column, two abreast, in about the time a 3-wide bridge takes. For scale, a 200-soldier column takes about 25 seconds to cross a 10-tile two-wide bridge (section 6). The raid cannot wade the reservoir, because the fords on the dam's stretch are drowned. So a dam makes a crossing and removes some. It works as a moat with a door the owner holds.
+- **Big army (20 regiments, about 500 soldiers).** Lines and wedges reform into a column at the head of the walkway, under the narrow-passage rule. The crossing takes a minute or more, as it does at a ford. No crest can cut it, because the walkway stands above the water. The real danger is the owner breaking or opening the dam. The minds hold their waves short of the fords below a full enemy dam.
+- **Grand battle (8,000 points, 40 or more regiments).** The walkway is a choke point, as one bridge is. The `bridge-flood-armies` scenario shows 200 a side crossing both ways in 41 seconds on a 3-wide deck. With the reservoir up, the river above has fewer fords, so waves funnel onto the dam and the bridges. The engine's cost does not grow with army size. Dam work runs per second, per dam.
+- **Largest unit and formations.** The walkway is at least 3 tiles wide. The Broodmother Bulk (2.7 tiles, the widest walking body) passes with 0.15 tile a side, and a column of line troops two abreast fits. A 4-tile walkway lets two 2-abreast columns pass each other. Siege engines and monsters cross as they would a bridge. Flyers ignore the dam. The clearance check measures the footprint and the model.
+- **Melee on the walkway.** The frontage is the walkway, as it is on a deck. Archers on the banks or on the walkway shoot as they would from a bridge. Nobody fights in the reservoir, because it is deep and blocks movement.
+- **Traffic.** Decks are ordinary ground to the pathfinding. Two-way traffic is tested by the `dam-walkway` scenario, and the flow through gaps follows the pathfinding thread's rules.
+- **When it breaks under troops.** The fallen tiles drop their soldiers into the river, in disorder, as a bridge does. The burst front runs over them at once. They are swept 10 tiles downstream with 30% drowned, and the rest wash up on the nearest bank. The rest of the walkway stands as two stubs. The column behind halts at the gap and re-routes.
+- **Spillway on troops below.** A spillway Major is told 15 seconds ahead, map-wide. Troops wading the fords below must get out before it arrives, and the fronts sweep those who do not, as they do today. Bridges below take strain if they are hurt. The floodplain below wets, and its low bands may shut. Troops on the walkway are safe, because the sluice sits under the deck.
+- **With other systems.**
+  - Storms upstream fill a closed dam instead of flooding the valley below, so a dam shelters the land downstream.
+  - A burst also carries any debris held at the dam on downstream.
+  - Night and fog hide the reservoir level from anyone who cannot see it. The forecast still comes from the map-wide warnings.
+  - Fire cannot burn a dam. Siege engines and blows can break one.
+  - Rain fills a reservoir faster.
+  - Frozen water brings no fronts, but base flow still fills the reservoir. This is a simplification.
+  - Hamlets and buildings on the reservoir's floodplain drown. The placement preview warns of this.
+
+### Placement
+
+- A dam is drawn like a bridge, from bank to bank. Its line is straight and square across the flow, within 30 degrees of square to the flow at its middle tile.
+- Every river tile of the line lies in one stretch. That stretch has a ford, because the water engine runs only on rivers with fords. The river is no wider than 16 tiles. The line is at most `MAX_BRIDGE_LENGTH` (32 tiles), counting the banks.
+- The walkway runs along the flow. It is 3 tiles deep (narrow) or 4 tiles deep (standard), named as bridges are named.
+- No dam may sit within 2 stretches of another dam. A player may have at most 2 dams, and a map may have at most `MAX_DAMS` (6).
+- A dam is refused if the floodplain of its full reservoir holds any player's main hall, a Heart, a shrine or a hamlet green.
+- The cost is 10 Grub and 1 Marrow a tile, and 8 seconds a tile at match tempo. A 10-long by 3-deep dam costs about 300 Grub and 30 Marrow, and takes about 4 minutes for one worker. Several workers split the work between them.
+- A dam holds water only once every river tile of its line is finished. Until then it is a part-built walkway.
+
+### Reservoir
+
+- A closed, holding dam passes nothing on from its stretch. Each second the stretch gains `DAM_BASE × land`, which is the normal flow from all the land above, held back. It also gains inflow and rain.
+- `DAM_BASE` is tuned so a typical grown-map stretch fills from empty in about 3 minutes in dry weather and about 1 minute in heavy rain. A test pins both figures.
+- `level = store / (STORE_PER_UNIT × own)`, capped at `DAM_CREST`, which is 0.9 tile (230 height units). The owner is told when the reservoir is full (`DamFull`).
+- Water above the crest spills on, and the stretches below get the overflow as store.
+- The dam's own stretch swells to `level`. Stretches that flow into it take at least `level / 2` of swell. This is the backwater.
+- A storm front that reaches a closed, holding dam stops there, as long as it started upstream of the dam. Its volume (crest × own × `FRONT_VOLUME`) goes into the reservoir on the tick it passes. A full reservoir, or an open spillway, lets it through unchanged.
+- **What floods** (all of it built machinery):
+  - The stretch's ford groups shut at full flood (`FLOOD_RISE` 0.3). Troops in them struggle to the bank. It is a slow swell, not a sweep.
+  - Its floodplain bands shut where the water stands `WADING_DEPTH` over the band's middle. At full level that means bands under 0.55 tile. The rest stays wading ground.
+  - Buildings on shut floodplain lose 2% of their hit points a second.
+  - Bridges in the reservoir take high-water strain if they are hurt.
+- Below a closed dam there is only the stretch's own rain. Nothing changes on the grid for "low water" below the dam. This is a simplification, and the gauge reads Low, which is cosmetic only.
+
+### Spillway
+
+- `Command::Spillway { structure, open }` is given from the dam card, on any dam tile. Only the owner may give it, and the dam must be holding. The sluice is a lever, so no worker is needed.
+- Opening the spillway needs the level to be at least a third of `DAM_CREST`, and no cooldown running. It then starts a dam front. The front starts at the dam's stretch, its top is the dam's reach, and its crest is `level × 3 / 4`:
+  - a full reservoir gives a Major (0.675);
+  - two thirds gives a Flood;
+  - a third gives a Minor.
+- Every dam front is warned as storms are, whatever its band. A Major waits 15 seconds, as its lead time. A Flood or a Minor waits the river's usual 8 seconds. The front is announced with `Event::Spillway { dam, band }`, and everyone is told.
+- The store drains to 0 over the front's 50 seconds. While the spillway is open, the stretch passes water on as usual.
+- Closing the spillway (`open: false`) starts the refill. Openings are at least 60 seconds apart.
+- Refusals: the dam is not finished, it is not holding, the level is too low, it is cooling down, both dam fronts are already running, or it is not the player's.
+- **Front slots.** `MAX_FRONTS` rises from 4 to 6. Storm fronts use slots 0 to 3 only, and dam fronts use slots 4 and 5 only.
+- **Downstream:**
+  - Fords shut stretch by stretch as the front runs. It runs at 6 tiles a second and fades an eighth every 128 tiles.
+  - Troops in a ford that a front shuts are swept.
+  - Debris rides the front.
+  - The river watch and `FordClock` see it as they see any front, so players and minds get the same forecast.
+
+### Destruction burst
+
+- Any finished river tile of a holding dam that falls is a breach. The neighbours across the line fall with it if they are under 50% of their hit points.
+- A breach starts a burst at once, with a crest equal to the dam's level. A full reservoir gives a crest of 0.9 tile, which is Catastrophic. The burst is told to everyone at once (`Event::DamBurst`). It has no lead time, but players can read the danger ahead of it from the dam's hit points, the strain news and the reservoir bar.
+- A breach while the level is under a third of `DAM_CREST` gives no front. It gives only rubble.
+- The reservoir empties. Up to 3 rubble pieces (mass 4) go into the river. The floodplain above reopens as the level falls.
+- The dam is struck off as a dam. Its standing tiles stay as a broken walkway, and they can be repaired as tiles. It never holds water again, so a new dam must be drawn. This is simpler, and it avoids rebuild loops.
+- **Strain.** While the level is at least two thirds of `DAM_CREST`, a dam tile under 50% hit points loses 0.3% a second. A battered full dam therefore fails on its own, and draining it saves it.
+
+### Computer players
+
+The minds use dams by level:
+
+| Level | Dams |
+|---|---|
+| Recruit | never |
+| Veteran | never |
+| General | moat dams only |
+| Warlord | moat and weapon dams, spillway timing, breaking enemy dams |
+
+- **Build.** General and up minds build a dam when they fortify fully (`Fortify::Full`), the dam is tier 2, and they can spare at least the dam's cost plus 250.
+  - A moat dam sits on a ford that the enemy's shortest way home crosses, within 40 tiles of the mind's hall. The reservoir would drown that ford and no building of the mind's own.
+  - A weapon dam is for Warlords. Its stretch lies within the mind's own sight, 16 to 96 reach above an enemy bridge, ford or floodplain building.
+  - A mind builds at most 1 dam, or 2 as a Warlord.
+  - The dam is drawn on the narrowest crossing of the stretch that `dam_line` accepts. The existing bridge-order retry pattern in `engineer.rs` handles the order.
+- **Use.** A mind opens its spillway when the level is at least two thirds of the crest and one of these holds:
+  - an enemy army of 4 or more regiments will be on a ford below when the crest gets there;
+  - an enemy bridge tile below is under 75% of its hit points (Major strain);
+  - an enemy army is camped on the floodplain below.
+  Warlords use the spillway fully, and Generals use their dams for moats only. A mind closes the spillway once the front has passed the last target. It never opens the spillway while its own regiments are on fords below within the crest time. It holds them back first, through fordwatch.
+- **Attack.** The Marshal adds an enemy dam as a target when breaching it would put the crest on enemy buildings or armies below, and not on its own. The check looks at its own floodplain and fords below. A dam is also a target when its walkway is the enemy's crossing. The army goes for the river tiles of the line nearest to it.
+- **Defend.** An own dam under attack draws the defence as a hall's outbuilding does. If a tile drops under 50% and the mind's own land lies below, a Warlord opens the spillway early to drain the dam. The mind keeps its regiments off the walkway. Bridgework mends dam tiles as it mends bridge tiles.
+- **Avoid.** Fordwatch and the floodplain keep-off treat a full enemy dam above as a forecast Major, 15 seconds ahead. Minds post no rally points on that floodplain, and crossings below get a wider margin.
+- **Reading the water.** A mind reads only what its side can see, plus the map-wide warnings. A storm front stops at a closed dam, so the forecast must stop there too. A dam front's first ford is the first ford below the dam.
+- **Journal.** Every dam choice is written to the AI journal. Examples:
+  - "Damming the Brackwater to drown the ford before our hall"
+  - "Opening the spillway: their army is in the ford below (crest in 22 s)"
+  - "Closing the spillway to fill the reservoir"
+  - "Their dam holds a full reservoir above our fields: keeping off the floodplain"
+  - "Breaking their dam: its flood runs onto their town"
+  - "Our dam is breaking: draining it"
+
+### Budgets
+
+- **Dam state.** Up to 6 dams, each about 80 bytes, plus a list of handles (no more than 32 × 4 handles). The dam state is allocated only on maps with rivers that have fords. `field-8000pt-2v2` has no flow layer, so dams cost it nothing.
+- **Front slots.** Raising `MAX_FRONTS` from 4 to 6 costs about 100 bytes on every map. The heap on `field-8000pt-2v2` is about 7.09 of 8 MB after the change.
+- **Tick.** Each second, the dam work is proportional to the number of dams and their tiles. Each tick, the front work is what it is today. The data adds 4 building records.
+- The `conquest-6p` laying budget and the instruction counts are checked. The no-allocation-in-tick test runs over a breach.
+
+### Determinism, replay and net
+
+- The sim stays integer only. Dams are kept in placement order. Dams are hashed only while any exist, so a world with no dam hashes as before. Nothing is rolled at random, and fronts from dams are not rolled.
+- There is one new command, `Spillway`. So `FORMAT` goes to 71 (tag 74 is `Spillway`), `PROTOCOL` goes to 61, and `SIM_VERSION` goes to 120. The new role, 13 (Dam), gets a note under FORMAT. Dams go at the end of each roster.
+- Replays carry their own building table, so 8b does not re-bless every golden. Where a golden's data hash moves, it is blessed, and no golden is re-recorded. Battles should not change, and every replay should still match its outcome.
+- The golden `conquest-dam-1v1` (in `gc_game`'s `dam_golden.rs`) covers `Spillway`. It is a grown river map played for 4 minutes. Side 0 draws a dam with workers (`DrawLine`). A dam placed beforehand fills for 90 seconds. `Spillway` opens, then closes. Side 1 breaks a tile. `gc_replay/tests/goldens.rs` adds "Spillway" so every command kind stays covered, and `replays/README.md` gets a row for the golden.
+- Placement uses `DrawLine`, which the goldens already cover.
+- A test pins the rule that storm fronts use slots 0 to 3 only, against the `field-river-storm-1v1` and `conquest-river-1v1` goldens.
+- Rehearsal (scratch) worlds run dams but start no fronts, as they do not start storm fronts.

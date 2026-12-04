@@ -378,6 +378,18 @@
             trap: Nest("Skitterlings"),
             effect: "A nest of Skitterlings dug in under the soil, a tile big, hidden from the enemy. When the first enemy regiment steps onto it, a swarm of Skitterlings bursts out beside it and fights for 30 seconds. Then it is gone.",
         ),
+        (
+            name: "Chitin Dam",
+            role: Dam,
+            tier: 2,
+            cost: (grub: 10, marrow: 1),
+            build_time: 8.0,
+            hp: 900,
+            armour: Structure,
+            footprint: (1, 1),
+            flags: [Line],
+            effect: "Chitin plates over packed resin, grown straight across a river three or four tiles deep. Finished bank to bank, it holds the river back into a reservoir that drowns the fords and low ground above it; open its spillway to send a flood down the river below. Break it and the whole reservoir comes down at once.",
+        ),
     ],
     units: [
         (

@@ -270,6 +270,7 @@ pub fn stats_of(b: &BuildingRecord) -> BuildingStats {
             record::Role::Stakes => Role::Stakes,
             record::Role::Barricade => Role::Barricade,
             record::Role::Trap => Role::Trap,
+            record::Role::Dam => Role::Dam,
         },
         tier: b.tier,
         upgrades_from: (b.upgrades_from != record::NONE).then_some(b.upgrades_from),
@@ -3172,6 +3173,12 @@ pub fn why(refusal: Refusal) -> &'static str {
         Refusal::Unseen => "Aim it at an enemy regiment you can see.",
         Refusal::Sturdy => "Only a regiment below half strength can be foreclosed on.",
         Refusal::Guarded => "Titan-spawn guard this ground: clear their camp first.",
+        Refusal::Undammable => {
+            "A dam goes straight across one stretch of a river with a ford, no wider than 16 tiles and not near another dam."
+        }
+        Refusal::Drowns => "Its reservoir would drown a main hall, the Heart, a Shrine or a hamlet.",
+        Refusal::DamLimit => "No more dams: two each, six on the map.",
+        Refusal::Low => "The reservoir must be a third full to open the spillway.",
     }
 }
 
