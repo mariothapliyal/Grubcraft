@@ -477,8 +477,8 @@ fn buildings_follow_the_design_rules() {
                 );
             }
             // Every Choir building but those that power a field (and its
-            // bridge, out over the water, and its field works, out on the
-            // field) needs power; nobody else's does
+            // bridge and dam, out over the water, and its field works, out
+            // on the field) needs power; nobody else's does
             // (docs/21).
             let powers = b.flags.contains(&BuildingFlag::PowersField);
             assert_eq!(
@@ -487,7 +487,7 @@ fn buildings_follow_the_design_rules() {
                     && !powers
                     && !matches!(
                         b.role,
-                        Role::Bridge | Role::Stakes | Role::Barricade | Role::Trap
+                        Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade | Role::Trap
                     ),
                 "{at}: needs power"
             );
