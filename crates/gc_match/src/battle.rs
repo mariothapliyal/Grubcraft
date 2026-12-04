@@ -39,7 +39,9 @@ pub fn champions_allowed(setup: &MatchStart) -> bool {
 /// every machine makes the same one from the same settings and seed. Its
 /// clock runs from the lobby's time. A Conquest match with seasons turns
 /// through the year ("Seasons"), and its changing weather follows them.
-pub fn sky_of(settings: &LobbySettings, seed: u64) -> SkyRecord {
+/// A Siege on a story map (`map`'s siege block) keeps the map's own hours
+/// ([`story_hours`]).
+pub fn sky_of(settings: &LobbySettings, seed: u64, map: &gc_map::Map) -> SkyRecord {
     use gc_sim::sky::{DAY_TICKS, at_hour, seasonal};
     use gc_sim::{Spell, Weather, WeatherKind};
     let (hour, minute) = settings.time_of_day.hour();
@@ -76,12 +78,33 @@ pub fn sky_of(settings: &LobbySettings, seed: u64) -> SkyRecord {
         WeatherSetting::Snow => all_match(WeatherKind::Snow, 180, 220, (6, 2)),
         WeatherSetting::Fog => all_match(WeatherKind::Fog, 220, 160, (2, 0)),
     };
-    SkyRecord {
+    let mut sky = SkyRecord {
         start: at_hour(hour, minute),
         day_ticks: DAY_TICKS,
         runs: true,
         spells,
         year_ticks,
+    };
+    if settings.mode == GameMode::Siege
+        && let Some(siege) = &map.siege
+    {
+        story_hours(&mut sky, siege);
+    }
+    sky
+}
+
+/// `sky` with a Siege story map's hours (docs/48), where `siege` writes
+/// them: its day starting at the map's hour and running at its pace.
+pub fn story_hours(sky: &mut SkyRecord, siege: &gc_map::def::SiegeDef) {
+    if let Some(secs) = siege.hour_secs {
+        // The lobby's hour kept, on the new day's clock.
+        let day = secs.max(1) * 24 * TICKS_PER_SECOND;
+        sky.start =
+            (u64::from(sky.start) * u64::from(day) / u64::from(sky.day_ticks.max(1))) as u32;
+        sky.day_ticks = day;
+    }
+    if let Some(hour) = siege.start_hour {
+        sky.start = u32::from(hour % 24) * (sky.day_ticks / 24);
     }
 }
 
@@ -792,6 +815,30 @@ pub(crate) mod tests {
     use gc_sim::{Capacities, MatchSetup};
 
     pub(crate) const MAP: u32 = 256;
+
+    /// A Siege on a story map runs the map's day (Deepwall: 7 pm, an hour
+    /// every 100 s); Conquest on it, or a Siege elsewhere, the lobby's.
+    #[test]
+    fn a_siege_story_map_keeps_its_own_hours() {
+        let deepwall = Heightmap::from_def(&gc_map::siege_map("deepwall").unwrap());
+        let siege = LobbySettings {
+            mode: GameMode::Siege,
+            ..LobbySettings::default()
+        };
+        let sky = sky_of(&siege, 1, &deepwall);
+        assert_eq!(sky.day_ticks, 100 * 24 * TICKS_PER_SECOND);
+        assert_eq!(sky.start, 19 * 100 * TICKS_PER_SECOND);
+        let conquest = LobbySettings {
+            mode: GameMode::Conquest,
+            ..siege.clone()
+        };
+        let lobby = sky_of(&conquest, 1, &deepwall);
+        assert_eq!(lobby.day_ticks, gc_sim::sky::DAY_TICKS);
+        let plain = Heightmap::from_def(&gc_map::shipped("ribcage_pass").unwrap());
+        let fortress = sky_of(&siege, 1, &plain);
+        assert_eq!(fortress.day_ticks, gc_sim::sky::DAY_TICKS);
+        assert_ne!(fortress.start, sky.start);
+    }
 
     #[test]
     fn you_and_your_allies_start_in_the_south_facing_the_rest() {

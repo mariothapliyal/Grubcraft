@@ -615,7 +615,8 @@ pub(crate) mod tests {
             ..defaults.clone()
         };
         if living {
-            game = game.with_sky(gc_match::battle::sky_of(&conquest, seed));
+            let sky = gc_match::battle::sky_of(&conquest, seed, &game.map);
+            game = game.with_sky(sky);
         }
         let (data, units) = (&real.data, &real.units);
         let victories = conquest::victories(defaults.victory);

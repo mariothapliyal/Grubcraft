@@ -88,7 +88,7 @@ After a Conquest match, the post-game screen lists its biggest battles (by model
 
 A war over one piece of land. The defenders hold it, the attackers come to take it, and both sides start rich. Where Conquest is about building an economy, Siege is about armies, works and ground: the money comes from a war chest, not from workers.
 
-*Built (2026-12-05, [48 · Siege](48-siege.md) stages 1a and 1b): Play > Host > Mode: Siege, on any Conquest lobby map. What is built is the fortress siege on random land: the defenders' keep stands inside a wall 16 tiles out, with a gate on each side and a Gatehouse facing the attackers' camp.*
+*Built (2026-12-05, [48 · Siege](48-siege.md) stages 1a and 1b, and the story maps): Play > Host > Mode: Siege. The list offers every Conquest lobby map, where a fortress siege is laid on the land (the defenders' keep stands inside a wall 16 tiles out, with a gate on each side and a Gatehouse facing the attackers' camp), and then the five story maps: The Gullet, Deepwall, The Crown Mesa, Marrowmere and The Ribwall. A new Siege starts on The Gullet. Each story map lays its own walls, gates, towers, halls, bases and holdings from its map file, and keeps its own size, start hour and hour pace.*
 
 ### Teams
 Team 1 in the lobby is the Attackers, and every other team is the Defenders. Any split works, from 1v1 to 3v3 and uneven ones such as 1v2 or 2v3, up to six players. Computer players can take either side. Defenders share their works: any defender can man, open and mend any defender's walls and gates.
@@ -100,11 +100,12 @@ Both sides start at tier 2 with a base, workers and a first army. Nobody gathers
 - **Attackers:** hold the keep for 120 seconds. A contest pauses the count rather than resetting it.
 - **Defenders:** hold until the Siege clock runs out. The clock is the lobby's Short, Standard or Long setting (the map's own clock at 3/4, 1 or 3/2; the fortress siege's is 30 minutes).
 - Annihilation (no main buildings left) ends the match either way.
+- On a story map the keep is the map's last objective, and the clock is the same setting.
 
 ### Story beats and Play both sides
-A defender who holds the beacon behind the keep can light it once, with the Light the beacon button on the Siege panel. Six minutes later a relief army of 6 regiments comes in at the map's edge behind the attackers' camp and marches on the main gate, so the attackers get a second front. **Play both sides** is a lobby option: the map is played twice with the sides swapped, and the side whose attack holds the keep faster wins. Hidden ways and dams as holdings are built in the rules, and the set maps will place them.
+A defender who holds the beacon behind the keep can light it once, with the Light the beacon button on the Siege panel. Six minutes later a relief army of 6 regiments comes in at the map's edge behind the attackers' camp and marches on the main gate, so the attackers get a second front. **Play both sides** is a lobby option: the map is played twice with the sides swapped, and the side whose attack holds the keep faster wins. Hidden ways and dams as holdings are built in the rules, and the story maps place them: The Gullet's Goat Track (shut until the attackers hold the shepherd's hut beside it) and Marrowmere's dam (its holder works the spillway). On a story map the beacon, its relief army and the map's own dawn hour all come from the map file.
 
-Not built yet: the five set story maps (which will place the hidden ways and dam holdings, and bring the start hour and hour pace), the siege kit, smarter siege AI, presentation extras and the fortress builder. The full design is in [48 · Siege](48-siege.md).
+Not built yet: the siege kit and ramp sites, smarter siege AI (including AI that follows a map's written routes), the story maps' opening flights and story lines, wet weather from a map's rain setting, presentation extras and the fortress builder. The full design is in [48 · Siege](48-siege.md).
 
 ## Campaign (planned)
 

@@ -37,8 +37,11 @@ use crate::buildings::{self, Table};
 /// keep their own size; then the Classic Wilds maps, then grown land
 /// (docs/41): each as wild as the seed picks, then plains, mixed and wild
 /// land; last the launch maps (docs/47, stage 7), Hollow Lung and
-/// Marrowfen, presets of grown land. A choice past the end (from another
-/// build's lobby or replay) gets the last, and a size the made maps don't come in the nearest they do; a
+/// Marrowfen, presets of grown land; past them the Siege story maps
+/// (`gc_ui::lobby::SIEGE_MAPS`), which keep their own size. A choice past
+/// the end (from another build's lobby or replay) gets the last story
+/// map, and a
+/// size the made maps don't come in the nearest they do; a
 /// replay still plays on the map it stored. (Replays from before the sizes
 /// were made at 768.)
 #[cfg(test)]
@@ -57,7 +60,15 @@ pub fn make_map_noted(choice: usize, tiles: u32, seed: u64) -> (Map, Option<Stri
     // land each.
     let launch = Preset::LAUNCH;
     let first_launch = shipped + 2 * per;
-    let choice = choice.min(first_launch + launch.len() - 1);
+    // The Siege story maps (docs/48) after them, each as written.
+    debug_assert_eq!(first_launch + launch.len(), gc_ui::lobby::FIRST_STORY_MAP);
+    if let Some(k) = choice.checked_sub(gc_ui::lobby::FIRST_STORY_MAP) {
+        let (name, text) = gc_map::SIEGE_MAPS[k.min(gc_map::SIEGE_MAPS.len() - 1)];
+        let def = gc_map::MapDef::parse(text)
+            // The siege maps parse: gc_map's tests check every one.
+            .unwrap_or_else(|e| panic!("Siege map {name}: {e:?}"));
+        return (Map::from_def(&def), None);
+    }
     if let Some(k) = choice.checked_sub(first_launch) {
         let range = gc_map::conquest::WILDS_TILES;
         let tiles = (tiles as i32).clamp(*range.start(), *range.end());
@@ -1098,6 +1109,26 @@ mod tests {
         );
     }
 
+    /// A Siege lists the Conquest maps, then gc_map's story maps in its
+    /// order, each made as written.
+    #[test]
+    fn a_siege_lists_the_conquest_maps_then_the_story_maps() {
+        use gc_ui::lobby::{CONQUEST_MAPS, FIRST_STORY_MAP, SIEGE_MAPS};
+        assert_eq!(SIEGE_MAPS[..FIRST_STORY_MAP], CONQUEST_MAPS);
+        assert_eq!(SIEGE_MAPS.len() - FIRST_STORY_MAP, gc_map::SIEGE_MAPS.len());
+        for (k, &(file, _)) in gc_map::SIEGE_MAPS.iter().enumerate() {
+            let def = gc_map::siege_map(file).unwrap();
+            assert_eq!(SIEGE_MAPS[FIRST_STORY_MAP + k], def.name);
+            let map = make_map(FIRST_STORY_MAP + k, MEDIUM, 0xabc);
+            assert_eq!(map.name, def.name);
+            assert!(map.siege.is_some(), "{file}");
+            assert_eq!(
+                gc_ui::lobby::conquest_map_tiles(FIRST_STORY_MAP + k, MEDIUM),
+                0
+            );
+        }
+    }
+
     /// The lobby's Conquest maps are gc_map's shipped maps, in its order,
     /// then one Classic Wilds map and one grown map for each choice of land.
     #[test]
@@ -1155,7 +1186,9 @@ mod tests {
             assert_eq!((wild.players, wild.tiles), (starts, tiles));
             assert!(wild.is_conquest());
         }
-        let last = make_map(CONQUEST_MAPS.len() - 1, MEDIUM, 5).hash();
+        // Past the Conquest maps come the Siege story maps; past them, the
+        // last of those.
+        let last = make_map(gc_ui::lobby::SIEGE_MAPS.len() - 1, MEDIUM, 5).hash();
         assert_eq!(make_map(99, MEDIUM, 5).hash(), last, "never panics");
         assert_eq!(make_map(SHIPPED_CONQUEST, 100, 5).tiles, 320);
         // Replays from before the sizes were on 768-tile maps.

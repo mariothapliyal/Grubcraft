@@ -32,21 +32,21 @@ const SIM_HEAP_BUDGET: usize = 48 << 20;
 
 /// What one Siege came to.
 #[derive(Default)]
-struct Played {
-    taken_by_attackers: usize,
+pub(super) struct Played {
+    pub(super) taken_by_attackers: usize,
     retaken: usize,
     /// Every player's supply cap stayed inside the Siege's.
     capped: bool,
     /// The most supply the attackers and the defenders fielded at once.
     peak: [u32; 2],
-    verdict: Option<gc_sim::Verdict>,
-    seconds: u32,
+    pub(super) verdict: Option<gc_sim::Verdict>,
+    pub(super) seconds: u32,
     /// The simulation's heap at its peak, bytes (the map's set-up counted
     /// in, so it errs high).
     heap: usize,
 }
 
-fn play(
+pub(super) fn play(
     real: &Real,
     report: &mut Report,
     choice: usize,
@@ -110,7 +110,7 @@ fn play(
 /// What every match reports: the ground taken and given back, the armies
 /// fielded, that supply kept inside the Siege's caps, and that the
 /// attackers took ground.
-fn report_played(report: &mut Report, label: &str, p: &Played) {
+pub(super) fn report_played(report: &mut Report, label: &str, p: &Played) {
     let (attacked, retaken) = (p.taken_by_attackers, p.retaken);
     report.metric(
         format!("{label}: holdings taken by the attackers"),

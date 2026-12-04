@@ -65,6 +65,7 @@ mod river_raid;
 mod siege_beats;
 mod siege_match;
 mod siege_sally;
+mod siege_story;
 mod titan;
 mod town;
 mod wall_line;
@@ -144,6 +145,7 @@ const SCENARIOS: &[Scenario] = &[
     launch_maps::SCENARIO,
     siege_beats::SCENARIO,
     siege_match::SCENARIO,
+    siege_story::SCENARIO,
     siege_sally::SCENARIO,
 ];
 

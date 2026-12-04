@@ -1280,14 +1280,17 @@ impl<N: Network> Menu<N> {
             }
             // The orange dots on the picture, said once, if there is room.
             if preview_side >= sp(88) {
-                let hint = "Orange dots are the start positions.";
+                let hint = if crate::lobby::story_map(settings.map).is_some()
+                    && settings.mode == GameMode::Siege
+                {
+                    "The map sets the camps and the keep."
+                } else {
+                    "Orange dots are the start positions."
+                };
                 ui.label(x, strip.y + 38, 1, theme::INK_MUTED, hint);
-                // A launch map says what it is, in the rows above the map
-                // code that have room for it.
-                let blurb = (settings.mode == GameMode::Conquest)
-                    .then(|| crate::lobby::conquest_map_blurb(settings.map))
-                    .flatten();
-                if let Some(blurb) = blurb {
+                // A launch map or a Siege map says what it is, in the rows
+                // above the map code that have room for it.
+                if let Some(blurb) = crate::lobby::map_blurb(settings.mode, settings.map) {
                     let top = strip.y + 58;
                     let rows = ((strip.bottom() - sp(36) - top) / 16).max(0) as usize;
                     let chars = ((w - sky - 16).max(0) / 8) as usize;

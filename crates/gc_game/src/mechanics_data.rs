@@ -1260,6 +1260,14 @@ fn siege_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Maps",
+        format!(
+            "Any Conquest map (a fortress is laid on it), or a story map: {}",
+            gc_ui::lobby::SIEGE_STORY_MAPS.join(", ")
+        ),
+    );
+    fact(
+        &mut f,
         "Both sides",
         "Play it twice with the sides swapped; the faster attack on the keep wins",
     );
