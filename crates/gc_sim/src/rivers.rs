@@ -415,6 +415,53 @@ fn step_of(flow: u8) -> Option<(i32, i32)> {
     Flow::of(flow).map(|_| STEPS[usize::from(flow & 7)])
 }
 
+/// A tile's reach in [`river_reach`] when it is not on a river: still water,
+/// dry land, or running water that runs nowhere.
+pub const NO_REACH: u16 = NONE;
+
+/// How far up its river each tile of a map `n` a side lies, row by row,
+/// through running water (`flow`, one [`Flow`] byte a tile): 0 where the
+/// river ends, running off the map or into still water (`under_water` at
+/// that tile), counting up from there. [`NO_REACH`] off the rivers, and
+/// on running water with no way to an end, which the water engine leaves
+/// out (the map checker reports it).
+pub fn river_reach(flow: &[u8], n: i32, under_water: impl Fn(i32, i32) -> bool) -> Vec<u16> {
+    let at = |x: i32, y: i32| crate::terrain::index_in(n, x, y);
+    let xy = |i: usize| (i as i32 % n, i as i32 / n);
+    let tiles = flow.len();
+    let mut reach = alloc::vec![NONE; tiles];
+    let mut queue = Vec::new();
+    // Where each river ends: running water that runs off the map, or into
+    // still water.
+    for i in 0..tiles {
+        let Some((dx, dy)) = step_of(flow[i]) else {
+            continue;
+        };
+        let (x, y) = xy(i);
+        let ends = match at(x + dx, y + dy) {
+            None => true,
+            Some(j) => flow[j] == 0 && under_water(x + dx, y + dy),
+        };
+        if ends {
+            reach[i] = 0;
+            queue.push(i);
+        }
+    }
+    // How far up each tile lies, through running water.
+    let mut head = 0;
+    while let Some(&i) = queue.get(head) {
+        head += 1;
+        let (x, y) = xy(i);
+        for (dx, dy) in crate::nav::DIRS {
+            if let Some(j) = at(x + dx, y + dy).filter(|&j| flow[j] != 0 && reach[j] == NONE) {
+                reach[j] = reach[i].saturating_add(1).min(NONE - 1);
+                queue.push(j);
+            }
+        }
+    }
+    reach
+}
+
 /// Whether front `f` comes down on `reach` of stretch `here`: it set off
 /// at or above it, and no closed dam it stops at stands between.
 fn reaches(stretches: &[Stretch], f: &Front, here: u16, reach: u16) -> bool {
@@ -475,36 +522,8 @@ impl Rivers {
         let at = |x: i32, y: i32| crate::terrain::index_in(n, x, y);
         let xy = |i: usize| (i as i32 % n, i as i32 / n);
         let tiles = (n * n) as usize;
-        let mut reach = alloc::vec![NONE; tiles];
+        let mut reach = river_reach(flow, n, |x, y| terrain.tile_under_water(x, y));
         let mut queue = Vec::new();
-        // Where each river ends: running water that runs off the map, or
-        // into still water.
-        for i in 0..tiles {
-            let Some((dx, dy)) = step_of(flow[i]) else {
-                continue;
-            };
-            let (x, y) = xy(i);
-            let ends = match at(x + dx, y + dy) {
-                None => true,
-                Some(j) => flow[j] == 0 && terrain.tile_under_water(x + dx, y + dy),
-            };
-            if ends {
-                reach[i] = 0;
-                queue.push(i);
-            }
-        }
-        // How far up each tile lies, through running water.
-        let mut head = 0;
-        while let Some(&i) = queue.get(head) {
-            head += 1;
-            let (x, y) = xy(i);
-            for (dx, dy) in crate::nav::DIRS {
-                if let Some(j) = at(x + dx, y + dy).filter(|&j| flow[j] != 0 && reach[j] == NONE) {
-                    reach[j] = reach[i].saturating_add(1).min(NONE - 1);
-                    queue.push(j);
-                }
-            }
-        }
         // The stretches: tiles side by side in the same band of reach.
         let band = |i: usize| reach[i] / STRETCH_TILES;
         let mut stretch_of = alloc::vec![NONE; tiles];

@@ -88,8 +88,10 @@ pub fn item_tip(item: ItemId) -> Option<(String, Vec<String>)> {
 /// The news line for a camp cleared: the loot to the player who did it, or
 /// just the news of who.
 pub fn cleared_line(by_you: bool, who: &str, grub: u16, marrow: u16) -> String {
-    if by_you {
+    if by_you && (grub, marrow) != (0, 0) {
         format!("You cleared a creep camp: +{grub} Grub, +{marrow} Marrow")
+    } else if by_you {
+        "You cleared a creep camp".to_string()
     } else {
         format!("{who} cleared a creep camp")
     }
@@ -308,6 +310,7 @@ mod tests {
             cleared_line(true, "Ember", 40, 10),
             "You cleared a creep camp: +40 Grub, +10 Marrow"
         );
+        assert_eq!(cleared_line(true, "", 0, 0), "You cleared a creep camp");
         assert_eq!(
             cleared_line(false, "Ember", 40, 10),
             "Ember cleared a creep camp"

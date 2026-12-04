@@ -101,6 +101,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         titan_events_entry(),
         shrines_entry(),
         gut_fog_entry(),
+        rivers_entry(),
         post_game_entry(),
         restage_entry(),
     ]
@@ -1116,6 +1117,70 @@ fn gut_fog_entry() -> GuideEntry {
     )
 }
 
+fn rivers_entry() -> GuideEntry {
+    use gc_sim::rivers::dams;
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Fords",
+        "Wading is slow and stops charges; in flood they shut",
+    );
+    fact(
+        &mut f,
+        "Flash floods",
+        "A storm can send a front down a river; each ford shuts as it arrives, and troops in it are swept downstream",
+    );
+    fact(
+        &mut f,
+        "Bridges",
+        "Drawn bank to bank, 3 to 5 tiles wide; troops cross on the deck",
+    );
+    fact(
+        &mut f,
+        "Dams",
+        format!(
+            "Tier 2, straight across a ford's stretch, {} or {} tiles deep; {} a player, {} a map",
+            dams::DAM_WIDTHS[0],
+            dams::DAM_WIDTHS[1],
+            dams::DAMS_EACH,
+            dams::MAX_DAMS
+        ),
+    );
+    fact(
+        &mut f,
+        "Reservoir",
+        format!(
+            "Fills in about {} once every tile over the water is up, and drowns the fords above",
+            secs(dams::FILL_SECONDS as f64)
+        ),
+    );
+    fact(
+        &mut f,
+        "Spillway",
+        format!(
+            "O or the dam card: a flood down the river at three quarters of the level, draining over {}, then {} to wait",
+            secs(dams::SPILL_SECONDS as f64),
+            secs(f64::from(dams::COOLDOWN_SECONDS))
+        ),
+    );
+    fact(
+        &mut f,
+        "Burst",
+        "Break a tile of a holding dam and the whole reservoir comes down at once",
+    );
+    entry(
+        "Rivers, floods and dams",
+        "World, Conquest",
+        "M4",
+        "Rain swells rivers and shuts the fords, and storms send floods down that sweep away \
+         anyone wading. A dam across a river holds a reservoir that drowns the fords above it, a \
+         moat with a walkway. Open its spillway to flood the fords below, or break an enemy's \
+         dam to let it all go at once.",
+        f,
+        "Gut Fog, Fog of war",
+    )
+}
+
 fn post_game_entry() -> GuideEntry {
     let mut f = Rows::new();
     fact(
@@ -1205,7 +1270,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 21] = [
+    const WANTED: [&str; 22] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
@@ -1225,6 +1290,7 @@ mod tests {
         "Titan Events",
         "Shrines",
         "Gut Fog",
+        "Rivers, floods and dams",
         "Post-game report",
         "Restage",
     ];

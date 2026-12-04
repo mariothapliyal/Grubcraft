@@ -42,6 +42,7 @@ mod shape;
 mod starts;
 pub(crate) mod trails;
 mod water;
+pub(crate) use water::{bank_rise, current};
 mod ways;
 
 use std::sync::{Arc, Mutex};
@@ -1032,6 +1033,8 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         land: Vec::new(),
         objects: start_objects(&starts),
         set_pieces: Vec::new(),
+        rivers: Vec::new(),
+        lakes: Vec::new(),
     };
     // Where a site can stand: open, walkable ground with a regiment's room
     // round it, from the land as the loader builds it (before the trails

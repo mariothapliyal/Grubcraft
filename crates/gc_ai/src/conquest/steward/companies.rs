@@ -8,26 +8,28 @@
 //!   it (before the army trains, as for a hero) for up to [`GOAL`].
 //! - **Hiring.** It walks a worker to the company at once and hires it
 //!   when the worker is there and the sim's check says yes (coin and
-//!   supply); meanwhile the Envoy hires no hamlet mercenaries. A company
-//!   is worth more than a hamlet's one or two.
+//!   supply) and it has banked the first minute's upkeep after it too;
+//!   meanwhile the Envoy hires no hamlet mercenaries. A company is worth
+//!   more than a hamlet's one or two.
 //! - **Paying.** It never cheats: it saves for each upkeep from
-//!   [`UPKEEP_SOON`] before it falls due, and if, as it falls due, less is
-//!   banked than it owes and [`SPARE`] Grub, it dismisses the company (no
-//!   cheat) rather than leave it unpaid.
+//!   [`UPKEEP_SOON`] before it falls due, ahead of anything else it saves
+//!   for, and if, as it falls due, less is banked than it owes, it
+//!   dismisses the company (no cheat) rather than leave it unpaid, and
+//!   wants none for [`REST`].
 //! - **Outbidding.** Its regiments by an enemy's company that would take
 //!   its offer (not loyal), with the price and [`SPARE`] banked, it
 //!   outbids: the company comes over once out of the fight.
 //!
 //! The answers come from the same checks the company card shows a player.
 
-use gc_sim::companies::Duty;
+use gc_sim::companies::{CompanyQuote, Duty};
 use gc_sim::hamlets::Refused;
 use gc_sim::relations::Stance;
 use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 
 use super::envoy::behind;
 use super::{Clicks, Look, Steward};
-use crate::conquest::{Sense, spymaster};
+use crate::conquest::{Sense, covers, spymaster};
 use crate::perception::v2;
 
 /// How often it thinks about the companies.
@@ -52,6 +54,8 @@ const GOAL: u32 = 90 * TICKS_PER_SECOND;
 const UPKEEP_SOON: u32 = 20 * TICKS_PER_SECOND;
 /// A worker sent stops this short of the company, tiles.
 const STOP_SHORT: f32 = 4.0;
+/// How long it wants no company after letting one go unpaid, ticks.
+const REST: u32 = 4 * 60 * TICKS_PER_SECOND;
 
 /// A worker on its way to hire a company.
 #[derive(Clone, Copy, Debug)]
@@ -77,10 +81,12 @@ impl Steward {
                 (companies[k].duty, s.world.company_quote(s.party, k))
             {
                 let owed = if overdue { 2 } else { 1 };
-                let short = bank.grub < owed * q.upkeep.grub + SPARE
-                    || bank.marrow < owed * q.upkeep.marrow;
-                if short && (overdue || due <= s.now + THINK) {
-                    clicks.give(s.now, Command::DismissCompany { company: k as u8 });
+                let short = !covers(bank, (owed * q.upkeep.grub, owed * q.upkeep.marrow));
+                if short
+                    && (overdue || due <= s.now + THINK)
+                    && clicks.give(s.now, Command::DismissCompany { company: k as u8 })
+                {
+                    self.company_rest = s.now + REST;
                 }
             }
             self.company_trip = None;
@@ -91,7 +97,7 @@ impl Steward {
         let outbid = (0..companies.len()).find(|&k| {
             s.world
                 .outbid_check(s.party, k)
-                .is_ok_and(|q| bank.grub >= q.now.grub + SPARE && bank.marrow >= q.now.marrow)
+                .is_ok_and(|q| covers(bank, (q.now.grub + SPARE, q.now.marrow)))
         });
         if let Some(k) = outbid {
             clicks.give(s.now, Command::Outbid { company: k as u8 });
@@ -103,6 +109,8 @@ impl Steward {
             return;
         };
         match s.world.hire_company_check(s.party, k) {
+            // The first minute's upkeep after the hire, and some over.
+            Ok(q) if !covers(bank, hire_and_upkeep(q)) => {}
             Ok(_) => {
                 clicks.give(s.now, Command::HireCompany { company: k as u8 });
                 self.company_trip = None;
@@ -150,6 +158,9 @@ impl Steward {
         let Some(home) = self.home else {
             return;
         };
+        if s.now < self.company_rest {
+            return;
+        }
         let rich = s.world.bank(s.party).is_some_and(|b| b.grub >= RICH);
         if !(rich || (self.arming && s.now >= ARMING_FROM) || behind(s, look)) {
             return;
@@ -171,25 +182,29 @@ impl Steward {
 
     /// Saves for the company it is after, or for its next upkeep within
     /// [`UPKEEP_SOON`], so training doesn't spend it all first; as for a
-    /// hero, called before the army trains.
+    /// hero, called before the army trains. An upkeep owed is kept back on
+    /// top of whatever else it saves for.
     pub(super) fn save_for_company(&mut self, s: &Sense) {
-        if self.ledger.saving != (0, 0) {
-            return;
-        }
         let companies = s.world.companies();
         let serving = (0..companies.len()).find_map(|k| match companies[k].duty {
             Duty::Serving { owner, due, .. } if owner == s.party => Some((k, due)),
             _ => None,
         });
-        let need = match (serving, self.goal) {
+        let saving = &mut self.ledger.saving;
+        match (serving, self.goal) {
             (Some((k, due)), _) if due <= s.now + UPKEEP_SOON => {
-                s.world.company_quote(s.party, k).map(|q| q.upkeep)
+                if let Some(q) = s.world.company_quote(s.party, k) {
+                    let (owed, spare) = (q.upkeep, if *saving == (0, 0) { SPARE } else { 0 });
+                    saving.0 = saving.0.saturating_add(owed.grub + spare);
+                    saving.1 = saving.1.saturating_add(owed.marrow);
+                }
             }
-            (None, Some((k, _))) => s.world.company_quote(s.party, k).map(|q| q.now),
-            _ => None,
-        };
-        if let Some(q) = need {
-            self.ledger.saving = (q.grub + SPARE, q.marrow);
+            (None, Some((k, _))) if *saving == (0, 0) => {
+                if let Some(q) = s.world.company_quote(s.party, k) {
+                    *saving = hire_and_upkeep(q);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -198,4 +213,10 @@ impl Steward {
     pub(super) fn has_company(&self, s: &Sense) -> bool {
         self.goal.is_some() || (s.world.companies().iter()).any(|c| c.employer() == Some(s.party))
     }
+}
+
+/// What it banks before hiring a company quoted `q`: the hire and the
+/// first minute's upkeep after it.
+fn hire_and_upkeep(q: CompanyQuote) -> (u32, u32) {
+    (q.now.grub + q.upkeep.grub, q.now.marrow + q.upkeep.marrow)
 }
