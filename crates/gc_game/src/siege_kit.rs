@@ -1,6 +1,6 @@
 //! The siege kit's models (docs/48 "The siege kit", docs/49): which model
-//! names make up the kit, and the clearance checks that hold them to the
-//! passages they must go through and over (docs/40).
+//! names make up the kit. The clearance check that holds them to the
+//! passages they must go through and over (docs/40) is in `clearance.rs`.
 //!
 //! The 15 pieces are baked into two packs, `assets/buildings/siege-kit.pak`
 //! (the units, the towers' assembly looks and chunks) and

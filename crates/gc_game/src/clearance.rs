@@ -393,6 +393,9 @@ const RAMP_WIDTH: f32 = 5.0;
 const RAMP_DECK_TOP: f32 = 0.30;
 /// How far above that a deck's plates, lashings or fascines may stand.
 const DECK_SLACK: f32 = 0.1;
+/// How far below it the face over the middle of a finished deck may lie (a
+/// groove between plates).
+const DECK_SLACK_LOW: f32 = 0.15;
 /// A siege tower's camp slot, in tiles on a side (docs/49).
 const TOWER_SLOT: f32 = 3.0;
 /// Columns abreast a siege ramp must take (docs/48: "a column three abreast
@@ -492,8 +495,13 @@ fn the_siege_kit_fits_its_passages() {
                 .map(|(a, b)| b - a)
                 .fold(0.0, f32::max);
                 println!("{name}: deck at {top:.2}, {free:.2} free of {RAMP_WIDTH}");
-                if top > RAMP_DECK_TOP + DECK_SLACK {
-                    problems.push(format!("{name}: deck at {top:.2}, over {RAMP_DECK_TOP}"));
+                // A finished deck's face is at the spec's height; a broken or
+                // burnt one may have a hole over the middle (floor 0).
+                let damaged = suffix.contains("Broken") || suffix.is_empty();
+                if top > RAMP_DECK_TOP + DECK_SLACK
+                    || (!damaged && (top - RAMP_DECK_TOP).abs() > DECK_SLACK_LOW)
+                {
+                    problems.push(format!("{name}: deck at {top:.2}, not {RAMP_DECK_TOP}"));
                 }
                 if free < needed.min(RAMP_WIDTH) - MARGIN {
                     problems.push(format!("{name}: {free:.2} free, needs {needed:.2}"));

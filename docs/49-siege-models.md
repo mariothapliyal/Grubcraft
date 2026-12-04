@@ -37,7 +37,7 @@ Clips on every unit: Idle, Walk, Run, Attack, Hit, Die, Cheer (`models.ron` maps
 
 ### Assembly looks and chunks (the towers, 8 static models each)
 
-- **Assembly looks** `<Tower> #1`, `#2`, `#3` and `<Tower> Whole`, static, one atlas, the same footprint as the unit: the tower being put together at camp, in the faction's own scaffolding (Ember raw pole frame lashed with rope, Concord bone-and-iron frame with ledger planks and coffins, Choir a floating lattice of guide rods with half-grown shards, Brood an egg mound, then ribs in a membrane, then a hardening shell). `#1` is 0 to 33%, `#2` 33 to 66%, `#3` 66 to 99% put together. The finished look is `Whole`. At most 6,000 triangles each.
+- **Assembly looks** `<Tower> #1`, `#2`, `#3` and `<Tower> Whole`, static, one atlas, standing in the tower's camp slot: the tower being put together at camp, in the faction's own scaffolding (Ember raw pole frame lashed with rope, Concord bone-and-iron frame with ledger planks and coffins, Choir a floating lattice of guide rods with half-grown shards, Brood an egg mound, then ribs in a membrane, then a hardening shell). `#1` is 0 to 33%, `#2` 33 to 66%, `#3` 66 to 99% put together. The finished look is `Whole`. At most 6,000 triangles each.
 - **Chunks** `<Tower> Chunk 1` to `Chunk 4`, static, one atlas, each with its origin at its own centre so the game can scatter and spin them: 1 the top (platform, roof, bridge), 2 and 3 the two side frames, 4 the base with its wheels (or the Brood and Choir equivalents: carapace plates and limbs, shard clusters and arch segments). Flat cut faces over a dark splintered or fractured inside. At most 3,500 triangles each.
 
 ### The ramp kits (11 static pieces each)
@@ -55,7 +55,7 @@ Pattern: the timber bridge kit (docs/26, "Look (2026-10-31): the timber kit"). 1
 | `Head` | The top, where the ramp meets the cliff top and the wall: 5 × 1.5 |
 | `Buttress` | Props the underside on a steep step; repeats across the deck |
 
-Two atlases per kit (a `deck` set and an edge/works set), deck tiles at most 2,500 triangles, other pieces at most 1,500. A finished tile opens its tile for walking, so the game shows `Footing`, then `Frame`, then a deck as workers lay it, and `Deck Broken` or the burnt piece as it is hurt.
+Two atlases per kit (a `deck` set and an edge/works set), deck tiles at most 2,500 triangles, other pieces at most 1,500. A finished tile opens its tile for walking. The intended use is that the game shows `Footing`, then `Frame`, then a deck as workers lay it, and `Deck Broken` or the burnt piece as it is hurt; the Siege rules and the drawing code that lay the kit (like `bridge_kit`) are not built yet.
 
 ## The clearance check
 
@@ -63,9 +63,9 @@ Two atlases per kit (a `deck` set and an edge/works set), deck tiles at most 2,5
 
 - Every unit is at most 2.84 − 2 × 0.1 tiles across (a gate's doorway with the usual margin), so engines go through gates and breaches.
 - Every tower stands at least 3.3 tiles high.
-- Every tower look and chunk stays within a gate's width.
-- Every ramp deck's top is at 0.30 (±0.06) and its free width, at the walking band above it, takes the widest walking body plus margins and a column three abreast (docs/48: "a column three abreast or a monster").
-- Every kerb stays outside the 5-tile lane.
+- Every tower look, the Whole and every chunk stays inside the tower's camp slot, assumed 3 × 3 tiles: the Whole and the chunks reach at most 0.45 tile past each edge and the looks going up, with their scaffolding and camp clutter, at most 0.6 (the rules for buildings, docs/21). The slot is this document's assumption; the Siege rules may set another.
+- Every finished ramp deck's face over its middle is at 0.30 (+0.1 or −0.15, for grooves between plates), no deck stands higher than that, and its free width, at the walking band above it, takes the widest walking body plus margins and a column three abreast (docs/48: "a column three abreast or a monster").
+- A kerb on each side of the lane still leaves room for what the ramp is for (a column three abreast and the widest body); the pieces' own authored edges are x = ±2.5.
 - Every name in the kit exists in the model pack, and `building_models_dress_buildings` counts the looks, chunks and ramp pieces as kit pieces (they dress no building).
 
 When the Siege rules add the units to `data/`, the same check should read their `file_spacing` against the models.
