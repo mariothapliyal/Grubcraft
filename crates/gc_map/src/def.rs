@@ -443,11 +443,12 @@ fn yes() -> bool {
 pub enum WorkKind {
     /// A wall line at level 1 to 3, from `at` to `to`.
     Wall(u8),
-    /// A gate in a wall, centred on `at`.
+    /// A gate in a wall, centred on `at`: 3 tiles along a wall running
+    /// north to south at turn 0 or 2, east to west at turn 1 or 3.
     Gate,
-    /// A gatehouse in a wall, centred on `at`.
+    /// A gatehouse in a wall, laid as a gate is.
     Gatehouse,
-    /// A tower on its tile.
+    /// A tower, 2 tiles across from `at` east and south.
     Tower,
     /// The main building: a keep.
     Hall,
@@ -462,7 +463,9 @@ pub enum WorkKind {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct WorkDef {
     pub kind: WorkKind,
-    /// Its tile; a wall's or a dam's first point.
+    /// A wall's or a dam's first point; a building's centre (its footprint
+    /// is laid round it: the checker allows a Hall or a barracks 5 tiles
+    /// across, a tower 2 and a gate or gatehouse 3 along its wall).
     pub at: Pos,
     /// A wall's or a dam's last point.
     #[serde(default)]

@@ -124,7 +124,7 @@ MapDef(
         clock_secs: 1140,
         attacker_percent: None,
         attacker_starts: [(224, 420), (150, 425), (300, 425)],
-        defender_starts: [(222, 84), (213, 120), (240, 60)],
+        defender_starts: [(222, 84), (213, 120), (246, 72)],
         start_hour: Some(19),
         hour_secs: Some(100),
         rain_percent: Some(30),
@@ -140,16 +140,16 @@ MapDef(
         ],
         works: [
             // The curtain wall, cliff to cliff, with the gatehouse and the culvert.
-            (kind: Wall(3), at: (199, 172), to: Some((205, 172))),
-            (kind: Gatehouse, at: (206, 172), turn: 0),
-            (kind: Wall(3), at: (207, 172), to: Some((221, 172))),
+            (kind: Wall(3), at: (199, 172), to: Some((204, 172))),
+            (kind: Gatehouse, at: (206, 172), turn: 1),
+            (kind: Wall(3), at: (208, 172), to: Some((221, 172))),
             (kind: Wall(3), at: (222, 172), to: Some((228, 172)), hp_percent: Some(50), label: "The Culvert"),
             (kind: Wall(3), at: (229, 172), to: Some((248, 172))),
             // Towers behind the curtain.
             (kind: Tower, at: (200, 164), seat: 0),
             (kind: Tower, at: (216, 164), seat: 1),
             (kind: Tower, at: (234, 164), seat: 2),
-            (kind: Tower, at: (248, 164), seat: 0),
+            (kind: Tower, at: (246, 164), seat: 0),
             // The keep and the spur's lower wall.
             (kind: Hall, at: (232, 100), seat: 0),
             (kind: Wall(2), at: (229, 107), to: Some((231, 110))),

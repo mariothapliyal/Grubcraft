@@ -97,7 +97,7 @@ fn a_keep_and_a_clock_are_needed() {
 fn deploying_ground_must_be_open() {
     let e = edited(
         "objects: [],",
-        "objects: [], cover: [(shape: Disc(at: (128, 158), r: 13), kind: Thicket)],",
+        "objects: [], cover: [(shape: Disc(at: (128, 162), r: 12), kind: Thicket)],",
     );
     assert!(has(&e, "deploying ground"), "{e:?}");
 }
@@ -151,4 +151,26 @@ fn a_dam_must_cross_water() {
         "(kind: Dam, at: (20, 200), to: Some((30, 200)), label: \"Dry Dam\"), (kind: Hall,",
     );
     assert!(has(&e, "crosses no water"), "{e:?}");
+}
+
+#[test]
+fn a_gate_lies_along_its_wall_and_nothing_stands_on_another_work() {
+    let e = edited(
+        "(kind: Gatehouse, at: (128, 120), turn: 1)",
+        "(kind: Gatehouse, at: (128, 120))",
+    );
+    assert!(has(&e, "lies across its wall"), "{e:?}");
+    // A wall run into the gatehouse's side tile.
+    let e = edited(
+        "(60, 120), to: Some((125, 120))",
+        "(60, 120), to: Some((127, 120))",
+    );
+    assert!(has(&e, "both stand on (127, 120)"), "{e:?}");
+}
+
+#[test]
+fn a_building_is_its_whole_footprint() {
+    // A start beside a Hall's centre stands in its 5-tile footprint.
+    let e = edited("defender_starts: [", "defender_starts: [(128, 33), ");
+    assert!(has(&e, "is on the Hall at (128, 30)"), "{e:?}");
 }

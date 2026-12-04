@@ -46,9 +46,13 @@ pub fn siege(def: &MapDef, s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Repor
     if s.rain_percent.is_some_and(|p| p > 100) {
         r.err("rain is a percent, 0 to 100");
     }
+    if !matches!(def.size, SizeClass::Field(_)) {
+        r.err("a siege map is Field size");
+    }
     starts(s, map, walk, r);
     holdings(s, map, walk, r);
     works(s, map, r);
+    overlaps(s, r);
     if r.errors.len() > before {
         return;
     }
@@ -102,6 +106,16 @@ fn starts(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
         for &p in list {
             if !open(map, walk, p) {
                 r.err(format!("the {side} start at {p:?} isn't open ground"));
+            }
+            if let Some(w) = s
+                .works
+                .iter()
+                .find(|w| work_tiles(w).iter().any(|&t| euclid(t, p) <= 2))
+            {
+                r.err(format!(
+                    "the {side} start at {p:?} is on the {:?} at {:?}",
+                    w.kind, w.at
+                ));
             }
         }
     }
@@ -176,12 +190,22 @@ fn holdings(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
     }
 }
 
-/// The tiles a work stands on, roughly: a line's tiles, or its own.
+/// The tiles a work stands on: a line's tiles, or a building's footprint
+/// round its centre, as big as the biggest faction's (a Hall or barracks
+/// 5 across, a tower 2, a gate 3 along its wall).
 pub(crate) fn work_tiles(w: &WorkDef) -> Vec<Pos> {
-    match w.to {
-        Some(to) => line_tiles(w.at, to),
-        None => vec![w.at],
-    }
+    let (across, deep) = match (w.kind, w.to) {
+        (WorkKind::Wall(_) | WorkKind::Dam, Some(to)) => return line_tiles(w.at, to),
+        (WorkKind::Wall(_) | WorkKind::Dam, None) => (1, 1),
+        (WorkKind::Hall | WorkKind::Barracks, _) => (5, 5),
+        (WorkKind::Tower, _) => return (0..4).map(|k| (w.at.0 + k % 2, w.at.1 + k / 2)).collect(),
+        (WorkKind::Gate | WorkKind::Gatehouse, _) if w.turn % 2 == 1 => (3, 1),
+        (WorkKind::Gate | WorkKind::Gatehouse, _) => (1, 3),
+    };
+    let (x0, y0) = (w.at.0 - (across - 1) / 2, w.at.1 - (deep - 1) / 2);
+    (0..across * deep)
+        .map(|k| (x0 + k % across, y0 + k / across))
+        .collect()
 }
 
 /// The tiles from `a` to `b`, as the game draws a wall between them.
@@ -218,10 +242,12 @@ fn works(s: &SiegeDef, map: &Map, r: &mut Report) {
     }
     for w in &s.works {
         let what = format!("the {:?} at {:?}", w.kind, w.at);
+        if let WorkKind::Wall(level) = w.kind
+            && !(1..=3).contains(&level)
+        {
+            r.err(format!("{what} is at level {level}, not 1 to 3"));
+        }
         match (w.kind, w.to) {
-            (WorkKind::Wall(level), Some(_)) if !(1..=3).contains(&level) => {
-                r.err(format!("{what} is at level {level}, not 1 to 3"));
-            }
             (WorkKind::Wall(_) | WorkKind::Dam, None) => {
                 r.err(format!("{what} is a line and needs a `to`"));
             }
@@ -249,6 +275,9 @@ fn works(s: &SiegeDef, map: &Map, r: &mut Report) {
                 break;
             }
         }
+        if matches!(w.kind, WorkKind::Gate | WorkKind::Gatehouse) {
+            gate_along_its_wall(s, w, &what, r);
+        }
         if w.kind == WorkKind::Dam
             && !work_tiles(w)
                 .iter()
@@ -256,6 +285,56 @@ fn works(s: &SiegeDef, map: &Map, r: &mut Report) {
         {
             r.err(format!("{what} crosses no water"));
         }
+    }
+}
+
+/// No two works stand on one tile (a wall's segments may share their
+/// ends, as a ring's corners do).
+fn overlaps(s: &SiegeDef, r: &mut Report) {
+    let tiles: Vec<Vec<Pos>> = s.works.iter().map(work_tiles).collect();
+    for (i, a) in s.works.iter().enumerate() {
+        for (j, b) in s.works.iter().enumerate().skip(i + 1) {
+            let walls = matches!(a.kind, WorkKind::Wall(_)) && matches!(b.kind, WorkKind::Wall(_));
+            let shared = tiles[i].iter().find(|t| tiles[j].contains(t));
+            if let Some(t) = shared
+                && !(walls && [a.at, a.to.unwrap_or(a.at)].contains(t))
+            {
+                r.err(format!(
+                    "the {:?} at {:?} and the {:?} at {:?} both stand on {t:?}",
+                    a.kind, a.at, b.kind, b.at
+                ));
+            }
+        }
+    }
+}
+
+/// A gate lies along the wall it stands in, so regiments pass through it
+/// across the wall.
+fn gate_along_its_wall(s: &SiegeDef, gate: &WorkDef, what: &str, r: &mut Report) {
+    // The way the wall runs past the gate: the spread of its tiles nearby.
+    let near: Vec<Pos> = (s.works.iter())
+        .filter(|w| matches!(w.kind, WorkKind::Wall(_)))
+        .flat_map(work_tiles)
+        .filter(|&t| euclid(t, gate.at) <= 3)
+        .collect();
+    let spread = |f: fn(&Pos) -> i32| {
+        let v = near.iter().map(f);
+        v.clone().max().unwrap_or(0) - v.min().unwrap_or(0)
+    };
+    if near.is_empty() {
+        return;
+    }
+    let east_west = spread(|p| p.0) >= spread(|p| p.1);
+    if east_west != (gate.turn % 2 == 1) {
+        r.err(format!(
+            "{what} lies across its wall: turn it {} to lay it along a wall running {}",
+            if east_west { "1 or 3" } else { "0 or 2" },
+            if east_west {
+                "east to west"
+            } else {
+                "north to south"
+            }
+        ));
     }
 }
 
@@ -305,6 +384,9 @@ fn routes(s: &SiegeDef, land: &Land, r: &mut Report) {
     let (map, walk) = (land.map, land.walk);
     for route in &s.routes {
         let name = format!("route '{}'", route.label);
+        if !(1..=3).contains(&route.act) {
+            r.err(format!("{name} is in act {}, not 1 to 3", route.act));
+        }
         if route.points.len() < 2 {
             r.err(format!("{name} needs at least two points"));
             continue;
@@ -319,14 +401,32 @@ fn routes(s: &SiegeDef, land: &Land, r: &mut Report) {
             r.err(format!("{name} {e}"));
         }
         // Its narrowest along its legs, a few tiles clear of each
-        // waypoint (gates and breaches are the works', not the land's).
+        // waypoint that stands at a work (gates and breaches are the
+        // works', not the land's) and of its start, and at least at each
+        // leg's middle.
+        let at_work = |p: Pos| {
+            s.works
+                .iter()
+                .any(|w| work_tiles(w).iter().any(|&t| euclid(t, p) <= NEAR_POINT))
+        };
         let mut narrowest = (i32::MAX, route.points[0]);
-        for leg in route.points.windows(2) {
+        for (k, leg) in route.points.windows(2).enumerate() {
             let (a, b) = (leg[0], leg[1]);
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let steps = dx.abs().max(dy.abs());
-            for k in NEAR_POINT..=steps - NEAR_POINT {
-                let p = (a.0 + dx * k / steps, a.1 + dy * k / steps);
+            let steps = dx.abs().max(dy.abs()).max(1);
+            let first = if k == 0 || at_work(a) { NEAR_POINT } else { 0 };
+            let last = if at_work(b) {
+                steps - NEAR_POINT
+            } else {
+                steps
+            };
+            let samples = if first <= last {
+                first..=last
+            } else {
+                steps / 2..=steps / 2
+            };
+            for i in samples {
+                let p = (a.0 + dx * i / steps, a.1 + dy * i / steps);
                 let w = width_at(map, walk, p, dx, dy);
                 if w < narrowest.0 {
                     narrowest = (w, p);
@@ -345,6 +445,20 @@ fn routes(s: &SiegeDef, land: &Land, r: &mut Report) {
             if open < DEPLOY_OPEN_PERCENT {
                 r.err(format!(
                     "{name}'s deploying ground at {d:?} is {open}% open, under {DEPLOY_OPEN_PERCENT}% of {DEPLOY_ACROSS} tiles across"
+                ));
+            }
+            // Out of reach of the main line's towers (those near where the
+            // route ends; outposts out in the field are taken first).
+            let reach = TOWER_REACH * DOWNHILL_RANGE_PERCENT / 100;
+            let end = route.points[route.points.len() - 1];
+            if let Some(t) = s.works.iter().find(|w| {
+                matches!(w.kind, WorkKind::Tower | WorkKind::Gatehouse)
+                    && euclid(w.at, end) <= DEPLOY_ACROSS / 2
+                    && work_tiles(w).iter().any(|&t| euclid(t, d) < reach)
+            }) {
+                r.err(format!(
+                    "{name}'s deploying ground at {d:?} is in reach of the {:?} at {:?} ({reach} tiles)",
+                    t.kind, t.at
                 ));
             }
         }
@@ -480,8 +594,12 @@ fn beats(s: &SiegeDef, land: &Land, r: &mut Report) {
                 holding,
                 from,
                 road,
+                at_hour,
                 ..
             } => {
+                if at_hour.is_some_and(|h| h > 23) {
+                    r.err("the beacon's hour is 0 to 23");
+                }
                 let Some(h) = s.holdings.iter().find(|h| &h.label == holding) else {
                     r.err(format!("the beacon's holding '{holding}' isn't on the map"));
                     continue;
@@ -498,9 +616,14 @@ fn beats(s: &SiegeDef, land: &Land, r: &mut Report) {
                     r.err(format!("the beacon's relief road {e}"));
                 }
             }
-            BeatDef::HiddenWay { route, .. } => {
+            BeatDef::HiddenWay { route, hut } => {
                 if !s.routes.iter().any(|w| &w.label == route && w.hidden) {
                     r.err(format!("the hidden way '{route}' isn't a hidden route"));
+                }
+                if land.stretch_near(*hut).is_none() {
+                    r.err(format!(
+                        "the hidden way's hut at {hut:?} isn't near open ground"
+                    ));
                 }
             }
             BeatDef::DamHolding { dam } => {

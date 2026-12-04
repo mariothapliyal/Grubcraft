@@ -22,7 +22,7 @@ MapDef(
         ],
         works: [
             (kind: Wall(2), at: (60, 120), to: Some((125, 120))),
-            (kind: Gatehouse, at: (128, 120)),
+            (kind: Gatehouse, at: (128, 120), turn: 1),
             (kind: Wall(2), at: (131, 120), to: Some((196, 120)), seat: 1),
             (kind: Tower, at: (100, 116)),
             (kind: Tower, at: (156, 116), seat: 1),
@@ -33,7 +33,7 @@ MapDef(
             (label: "The Road", act: 1, points: [(128, 230), (128, 180), (128, 140)], width: 9),
             (label: "West", act: 1, points: [(90, 236), (90, 140)], width: 9),
             (label: "East", act: 1, points: [(166, 236), (170, 140)], width: 9),
-            (label: "The Gate", act: 2, points: [(128, 140), (128, 121)], width: 9, gate: true, deploy: Some((128, 165))),
+            (label: "The Gate", act: 2, points: [(128, 140), (128, 121)], width: 9, gate: true, deploy: Some((128, 170))),
             (label: "West Wall", act: 2, points: [(90, 140), (90, 121)], width: 6),
             (label: "East Wall", act: 2, points: [(170, 140), (170, 121)], width: 6),
             (label: "The Street", act: 3, points: [(128, 110), (140, 45)], width: 9),

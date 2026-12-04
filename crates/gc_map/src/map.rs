@@ -541,7 +541,10 @@ impl Map {
     /// The fingerprint machines compare before a network match
     /// ([`map_hash`] over the grid and ground the simulation is given).
     pub fn hash(&self) -> u64 {
-        map_hash(&self.sim_nav_costs(), &self.ground())
+        with_siege(
+            map_hash(&self.sim_nav_costs(), &self.ground()),
+            self.siege.as_ref(),
+        )
     }
 }
 
@@ -558,6 +561,16 @@ pub fn map_hash(nav: &[u8], ground: &gc_sim::Ground) -> u64 {
         .chain(ground.flow.iter().copied())
         .chain(ground.water_levels.iter().flat_map(|v| v.to_le_bytes()));
     fnv1a(bytes) ^ nav.len() as u64
+}
+
+/// A map's fingerprint with its siege block mixed in, if it has one: a
+/// siege map's works, holdings and clock are part of the map, since two
+/// players whose siege blocks differ would lay different works.
+pub fn with_siege(land: u64, siege: Option<&crate::def::SiegeDef>) -> u64 {
+    match siege {
+        Some(s) => land ^ fnv1a(ron::to_string(s).unwrap_or_default().bytes()).rotate_left(1),
+        None => land,
+    }
 }
 
 /// FNV-1a over a stream of bytes.

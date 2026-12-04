@@ -47,6 +47,7 @@ pub use def::{Kind, MapDef, Pos, SizeClass, Symmetry};
 pub use generate::{START_PLATEAUS, plateaus};
 pub use map::{
     CLIFF_RISE_PER_TILE, Ground, MAX_HEIGHT, Map, Placed, SAMPLES_PER_TILE, fnv1a, map_hash,
+    with_siege,
 };
 
 /// Which version of the map maker this build is. Bump it whenever the same
@@ -273,7 +274,7 @@ mod tests {
         assert_eq!(hash("ribcage_pass"), 0x3dd0_e864_31a5_88c4);
         assert_eq!(hash("four_teeth"), 0x44a9_affb_53d9_a5a6);
         let siege = |name| Map::from_def(&siege_map(name).unwrap()).hash();
-        assert_eq!(siege("deepwall"), 0xc306_5551_7c72_e533);
+        assert_eq!(siege("deepwall"), 0x309f_33cd_c4cf_ae05);
     }
 
     /// Choice 0 is the seeded map, as it has always been.

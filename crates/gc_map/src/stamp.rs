@@ -157,13 +157,14 @@ fn along(a: Pos, b: Pos, px: i64, py: i64) -> i64 {
 /// copy `s`: its height, or along a sloped line from `height` at the
 /// line's start to `to` at its end.
 fn target_at(op: &TerrainOp, s: Shape, px: i64, py: i64) -> i32 {
-    let sixteenths = match (op.to, s) {
+    let (from, sixteenth) = (i64::from(op.height), i64::from(SIXTEENTH));
+    let units = match (op.to, s) {
         (Some(to), Shape::Line { a, b, .. }) => {
-            i64::from(op.height) + i64::from(to - op.height) * along(a, b, px, py) / 256
+            from * sixteenth + (i64::from(to) - from) * sixteenth * along(a, b, px, py) / 256
         }
-        _ => i64::from(op.height),
+        _ => from * sixteenth,
     };
-    (sixteenths * i64::from(SIXTEENTH)) as i32
+    units as i32
 }
 
 /// How strongly a stamp with the given edge (in tiles) takes hold at a
@@ -244,11 +245,17 @@ impl Map {
                     for x in x0..=x1 {
                         let w = weight(s, op.edge, x, y) as u16;
                         let i = at(x, y);
-                        if w > strength[i] {
-                            strength[i] = w;
-                            if sloped {
-                                targets[i] = target_at(op, s, x, y);
+                        if !sloped {
+                            strength[i] = strength[i].max(w);
+                        } else if w > 0 && w >= strength[i] {
+                            // Of copies pulling equally the highest target
+                            // wins, whichever copy comes first, so turned
+                            // copies stay turned copies.
+                            let t = target_at(op, s, x, y);
+                            if w > strength[i] || t > targets[i] {
+                                targets[i] = t;
                             }
+                            strength[i] = w;
                         }
                     }
                 }
