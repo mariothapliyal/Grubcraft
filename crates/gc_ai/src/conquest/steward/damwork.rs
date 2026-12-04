@@ -29,10 +29,10 @@ const LOOK_EVERY: u32 = 30 * TICKS_PER_SECOND;
 /// How often it looks at its dams' spillways.
 const USE_EVERY: u32 = 2 * TICKS_PER_SECOND;
 /// The farthest from its hall a moat's ford lies, tiles.
-const MOAT_REACH: f32 = 40.0;
+const MOAT_REACH: f32 = 64.0;
 /// The farthest from its hall it dams the river for a flood to let go,
 /// tiles.
-const WEAPON_REACH: f32 = 60.0;
+const WEAPON_REACH: f32 = 90.0;
 /// Grub it keeps beyond a dam's price.
 const DAM_SPARE: u32 = 250;
 /// How long an order to draw a dam has to show on the rivers' list before

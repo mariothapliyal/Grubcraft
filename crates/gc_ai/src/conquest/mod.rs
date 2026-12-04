@@ -25,7 +25,7 @@ pub mod strategy;
 
 use std::sync::Arc;
 
-use gc_sim::{PlayerCommand, PlayerId, RegimentHandle, World};
+use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle, World};
 use glam::Vec2;
 
 use crate::difficulty::Knobs;
@@ -155,10 +155,17 @@ pub struct Realm {
     /// What it has made of its enemies' early builds.
     reads: Vec<spymaster::Scouted>,
     next_read: u32,
+    /// Since when it has had no regiment and no coin for a worker (see
+    /// [`Realm::hopeless`]), and whether it has conceded.
+    hopeless_since: Option<u32>,
+    conceded: bool,
 }
 
 /// Ticks between its looks at its enemies' builds.
 const READ_TICKS: u32 = 2 * gc_sim::TICKS_PER_SECOND;
+/// How long it goes with nothing left (no regiment, no coin for a worker)
+/// before it concedes: long enough for anything training to come out.
+const HOPELESS_TICKS: u32 = 90 * gc_sim::TICKS_PER_SECOND;
 
 impl Realm {
     /// Whether regiments of `unit` fight (not workers or traders).
@@ -189,6 +196,8 @@ impl Realm {
             opening,
             reads: Vec::new(),
             next_read: 0,
+            hopeless_since: None,
+            conceded: false,
         }
     }
 
@@ -218,6 +227,9 @@ impl Realm {
         out: &mut Vec<PlayerCommand>,
     ) {
         let kit = Arc::clone(&self.kit);
+        if self.hopeless(world, captain.party, captain.view, captain.journal, out) {
+            return;
+        }
         let mut sense = Sense {
             world,
             view: captain.view,
@@ -277,6 +289,50 @@ impl Realm {
         self.clicks.release(sense.now, out);
         let home = self.steward.home;
         self.marshal.tick(&mut captain, &sense, home, out);
+    }
+
+    /// Whether it has given up: with no regiment left, not even a worker,
+    /// and not the coin for a worker, for [`HOPELESS_TICKS`] on end, it
+    /// concedes (once) rather than stand idle to the end of the match.
+    fn hopeless(
+        &mut self,
+        world: &World,
+        party: PlayerId,
+        view: &Perception,
+        journal: &mut crate::journal::Journal,
+        out: &mut Vec<PlayerCommand>,
+    ) -> bool {
+        if self.conceded {
+            return true;
+        }
+        let now = view.tick;
+        let worker = (self.kit.units.iter())
+            .filter(|u| u.unit.worker)
+            .map(|u| (u32::from(u.unit.cost_grub), u32::from(u.unit.cost_marrow)))
+            .min();
+        let broke = match (world.bank(party), worker) {
+            (Some(b), Some((g, m))) => b.grub < g || b.marrow < m,
+            _ => false,
+        };
+        let none = !view.regiments.iter().any(|r| r.owner == party);
+        if !(none && broke) || world.verdict().is_some() || world.is_out(party) {
+            self.hopeless_since = None;
+            return false;
+        }
+        let since = *self.hopeless_since.get_or_insert(now);
+        if now < since + HOPELESS_TICKS {
+            return false;
+        }
+        self.conceded = true;
+        journal.note(
+            now,
+            "Nothing left to fight or work with: conceding".to_string(),
+        );
+        out.push(PlayerCommand {
+            player: party,
+            command: Command::Concede,
+        });
+        true
     }
 
     /// One line on what it is doing.
