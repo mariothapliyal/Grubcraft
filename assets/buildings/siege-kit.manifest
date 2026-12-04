@@ -5,8 +5,8 @@
 manifest = 1
 baker = gc_artbake 2
 schema = 4
-config = 0beab4bbe80c815c5d1f02292397ad39
-pack = 8758dfc0d25d83998bf2141de7643c3f
+config = 0fdf39ff5babed86cfe6d9404e4f7bf2
+pack = 0034932b38d1231cea070249691c50e2
 pack_bytes = 34031008
 source shared:grubcraft/siege/brood/butting-grub/butting-grub.glb = 2807140f66ad9d024acfc5d686ce6173 not in the repo
 source shared:grubcraft/siege/brood/butting-grub/albedo.png = e8c1a9ad18bf04487dedefb9342e6501 not in the repo

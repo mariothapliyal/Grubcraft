@@ -532,7 +532,7 @@
             )),
         ),
         (
-            name: "Seirō",
+            name: "Seiro",
             source: "shared:grubcraft/siege/ember/seiro/seiro.glb",
             height: 4.494,
             clips: { "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Hit": "Hit", "Die": "Death", "Cheer": "Cheer" },
@@ -546,7 +546,7 @@
             )),
         ),
         (
-            name: "Seirō Chunk 1",
+            name: "Seiro Chunk 1",
             source: "shared:grubcraft/siege/ember/seiro-chunks/stage1.glb",
             height: 2.143,
             keep_origin: true,
@@ -562,7 +562,7 @@
             )),
         ),
         (
-            name: "Seirō Chunk 2",
+            name: "Seiro Chunk 2",
             source: "shared:grubcraft/siege/ember/seiro-chunks/stage2.glb",
             height: 1.257,
             keep_origin: true,
@@ -578,7 +578,7 @@
             )),
         ),
         (
-            name: "Seirō Chunk 3",
+            name: "Seiro Chunk 3",
             source: "shared:grubcraft/siege/ember/seiro-chunks/stage3.glb",
             height: 1.284,
             keep_origin: true,
@@ -594,7 +594,7 @@
             )),
         ),
         (
-            name: "Seirō Chunk 4",
+            name: "Seiro Chunk 4",
             source: "shared:grubcraft/siege/ember/seiro-chunks/final.glb",
             height: 1.285,
             keep_origin: true,
@@ -610,7 +610,7 @@
             )),
         ),
         (
-            name: "Seirō #1",
+            name: "Seiro #1",
             source: "shared:grubcraft/siege/ember/seiro-looks/stage1.glb",
             height: 1.088,
             keep_origin: true,
@@ -626,7 +626,7 @@
             )),
         ),
         (
-            name: "Seirō #2",
+            name: "Seiro #2",
             source: "shared:grubcraft/siege/ember/seiro-looks/stage2.glb",
             height: 2.509,
             keep_origin: true,
@@ -642,7 +642,7 @@
             )),
         ),
         (
-            name: "Seirō #3",
+            name: "Seiro #3",
             source: "shared:grubcraft/siege/ember/seiro-looks/stage3.glb",
             height: 4.542,
             keep_origin: true,
@@ -658,7 +658,7 @@
             )),
         ),
         (
-            name: "Seirō Whole",
+            name: "Seiro Whole",
             source: "shared:grubcraft/siege/ember/seiro-looks/final.glb",
             height: 4.517,
             keep_origin: true,

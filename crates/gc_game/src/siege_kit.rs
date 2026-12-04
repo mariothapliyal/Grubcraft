@@ -27,7 +27,7 @@ pub const KITS: [Kit; 4] = [
     Kit {
         faction: "Ember Clans",
         ram: None,
-        tower: "Seirō",
+        tower: "Seiro",
         wall_breaker: "Ishibiya",
         ramp: "Earth Ramp",
     },

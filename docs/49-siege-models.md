@@ -9,7 +9,7 @@ The fifteen 3D models of Siege's kit ([48](48-siege.md), "The siege kit" and sta
 | Piece | Ember Clans | Carrion Concord | Shard Choir | Brood |
 |---|---|---|---|---|
 | Ram | *Battering Ram (exists)* | Coffin Ram | Resonance Spike | Butting Grub |
-| Siege tower | Seirō | Bone Belfry | Phase Arch | Climbing Hulk |
+| Siege tower | Seiro | Bone Belfry | Phase Arch | Climbing Hulk |
 | Wall-breaker | Ishibiya | Corpse Flinger | Shatter Harp | Spitting Gorge |
 | Siege ramp kit | Earth Ramp | Bone Ramp | Glass Stair | Resin Ramp |
 
@@ -22,7 +22,7 @@ Made like the rest of the rosters (docs/22 to 24): built from code in Blender, b
 | **Coffin Ram** | Roof of overlapping black-lacquer coffin lids on a chain-slung beam with a verdigris-bronze seal-head, skeleton crew's legs below, mint ghost lanterns | 13,989 | 20 | 1.94 | Wheels, beam, lanterns on bones |
 | **Resonance Spike** | A frosted-glass spike in a pewter cradle of tuning-fork frames, hovering, under a roof of floating shards; rings when it strikes | 3,042 | 9 | 1.67 | Has `Attack2` |
 | **Butting Grub** | Fat armoured larva with a chitin-plate roof and a horned head it butts with | 8,122 | 36 | 1.56 | 6 legs |
-| **Seirō** | Lashed pale-timber well-frame on four wheels, hide-covered fighting platform, team war curtains with the clan mon, nobori, a rope-hung gangway | 13,434 | 37 | 4.49 | Attack = dock |
+| **Seiro** | Lashed pale-timber well-frame on four wheels, hide-covered fighting platform, team war curtains with the clan mon, nobori, a rope-hung gangway | 13,434 | 37 | 4.49 | Attack = dock |
 | **Bone Belfry** | Femur-and-iron tower with ledger planks, tally marks, a bronze bell, a coffin-lid boarding leaf and two unfolding wings | 17,654 | 15 | 4.45 | Attack = dock |
 | **Phase Arch** | A faceted glass arch on a floating pewter base, a shimmering opening and a glowing landing platform; **no bridge** | 3,383 | 13 | 4.22 | Attack = the arch lights and phases |
 | **Climbing Hulk** | A huge living beast carrying a resin-and-chitin platform, forelegs that grip the wall and a ramp that unrolls from its back | 9,904 | 41 | 4.49 | Attack = 72-frame dock |
@@ -37,7 +37,7 @@ Clips on every unit: Idle, Walk, Run, Attack, Hit, Die, Cheer (`models.ron` maps
 
 ### Assembly looks and chunks (the towers, 8 static models each)
 
-- **Assembly looks** `<Tower> #1`, `#2`, `#3` and `<Tower> Whole`, static, one atlas, standing in the tower's camp slot: the tower being put together at camp, in the faction's own scaffolding (Ember raw pole frame lashed with rope, Concord bone-and-iron frame with ledger planks and coffins, Choir a floating lattice of guide rods with half-grown shards, Brood an egg mound, then ribs in a membrane, then a hardening shell). `#1` is 0 to 33%, `#2` 33 to 66%, `#3` 66 to 99% put together. The finished look is `Whole`. At most 6,000 triangles each.
+- **Assembly looks** `<Tower> #1`, `#2`, `#3` and `<Tower> Whole`, static, one atlas, a 3 × 3 tile look: the tower being put together at camp, in the faction's own scaffolding (Ember raw pole frame lashed with rope, Concord bone-and-iron frame with ledger planks and coffins, Choir a floating lattice of guide rods with half-grown shards, Brood an egg mound, then ribs in a membrane, then a hardening shell). `#1` is 0 to 33%, `#2` 33 to 66%, `#3` 66 to 99% put together. The finished look is `Whole`. At most 6,000 triangles each.
 - **Chunks** `<Tower> Chunk 1` to `Chunk 4`, static, one atlas, each with its origin at its own centre so the game can scatter and spin them: 1 the top (platform, roof, bridge), 2 and 3 the two side frames, 4 the base with its wheels (or the Brood and Choir equivalents: carapace plates and limbs, shard clusters and arch segments). Flat cut faces over a dark splintered or fractured inside. At most 3,500 triangles each.
 
 ### The ramp kits (11 static pieces each)
@@ -63,7 +63,7 @@ Two atlases per kit (a `deck` set and an edge/works set), deck tiles at most 2,5
 
 - Every unit is at most 2.84 − 2 × 0.1 tiles across (a gate's doorway with the usual margin), so engines go through gates and breaches.
 - Every tower stands at least 3.3 tiles high.
-- Every tower look, the Whole and every chunk stays inside the tower's camp slot, assumed 3 × 3 tiles: the Whole and the chunks reach at most 0.45 tile past each edge and the looks going up, with their scaffolding and camp clutter, at most 0.6 (the rules for buildings, docs/21). The slot is this document's assumption; the Siege rules may set another.
+- Every tower look, the Whole and every chunk stays inside a 3 × 3 tile footprint (a tower is an ordinary one-model regiment trained at the main building, so this only bounds how the looks and chunks are drawn): the Whole and the chunks reach at most 0.45 tile past each edge and the looks going up, with their scaffolding and camp clutter, at most 0.6 (the rules for buildings, docs/21). The Siege rules set the tower's file spacing (3 tiles) and a docked front of 4 abreast, matching the 4-tile boarding bridge.
 - Every finished ramp deck's face over its middle is at 0.30 (+0.1 or −0.15, for grooves between plates), no deck stands higher than that, and its free width, at the walking band above it, takes the widest walking body plus margins and a column three abreast (docs/48: "a column three abreast or a monster").
 - A kerb on each side of the lane still leaves room for what the ramp is for (a column three abreast and the widest body); the pieces' own authored edges are x = ±2.5.
 - Every name in the kit exists in the model pack, and `building_models_dress_buildings` counts the looks, chunks and ramp pieces as kit pieces (they dress no building).

@@ -163,7 +163,7 @@ Built at an attacker's camp or forward camp with the war chest. It is a Siege-on
 | Piece | What it does | Ember Clans | Carrion Concord | Shard Choir | Brood |
 |---|---|---|---|---|---|
 | **Ram** | The Battering Ram's rules (siege, x3.0 against Fortified, hits only buildings), with a roof: arrows at it do half | Battering Ram (exists) | Coffin Ram | Resonance Spike | Butting Grub |
-| **Siege tower** | A heavy one-model siege regiment pushed at walking pace to a raised wall; docks and puts foot onto the walkway 4 wide | Seirō | Bone Belfry | Phase Arch | Climbing Hulk |
+| **Siege tower** | A heavy one-model siege regiment pushed at walking pace to a raised wall; docks and puts foot onto the walkway 4 wide | Seiro | Bone Belfry | Phase Arch | Climbing Hulk |
 | **Wall-breaker** | Artillery that hits only buildings: reach 44, slow, nothing within 10 tiles | Ishibiya (stone thrower) | Corpse Flinger | Shatter Harp | Spitting Gorge |
 | **Siege ramp** | A drawn line built up a cliff face, as a bridge is built over water | Earth ramp | Bone ramp | Glass stair | Resin ramp |
 | **Mantlets** | The existing barricades (70% from arrows, 80% from blows to the front, within 2 tiles) | Cart Barricade | Coffin Barricade | Glass Barricade | Husk Barricade |

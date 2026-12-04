@@ -396,7 +396,7 @@ const DECK_SLACK: f32 = 0.1;
 /// How far below it the face over the middle of a finished deck may lie (a
 /// groove between plates).
 const DECK_SLACK_LOW: f32 = 0.15;
-/// A siege tower's camp slot, in tiles on a side (docs/49).
+/// The footprint a tower look or chunk is drawn inside, in tiles on a side (docs/49; a tower is an ordinary regiment, so this only bounds the models).
 const TOWER_SLOT: f32 = 3.0;
 /// Columns abreast a siege ramp must take (docs/48: "a column three abreast
 /// or a monster").
@@ -462,7 +462,7 @@ fn the_siege_kit_fits_its_passages() {
                 continue;
             };
             let (across, _) = extent(&models, m);
-            // A tower's camp slot is TOWER_SLOT tiles square; the finished
+            // A tower's look footprint is TOWER_SLOT tiles square; the finished
             // look and the chunks keep within it (0.45 past each edge, as
             // a finished building), the looks going up with their
             // scaffolding and camp clutter (0.6 past each edge).
