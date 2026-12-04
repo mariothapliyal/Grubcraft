@@ -35,15 +35,16 @@ pub fn kit(data: &GameData, table: &Table, map: &Map, faction: Faction) -> Kit {
             stats: table.stats[i],
         })
         .collect();
-    // A regiment for the line: trained at a building, costing something
-    // and taking supply, and not a worker, caravan, healer, Reclaimer or
-    // hero (the Steward hires those itself).
+    // A regiment for the line: trained at a building (or, a siege kit
+    // piece, at a besieger's camp), costing something and taking supply,
+    // and not a worker, caravan, healer, Reclaimer or hero (the Steward
+    // hires those itself).
     let fighter = |rec: &gc_data::ConquestUnitRecord| {
         let unit = conquest::unit_of(rec);
         !unit.worker
             && unit.hero.is_none()
             && rec.class() != Class::Support
-            && unit.trained_at.is_some()
+            && (unit.trained_at.is_some() || unit.siege_kit)
             && unit.supply > 0
             && unit.cost_grub + unit.cost_marrow > 0
     };

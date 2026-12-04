@@ -37,7 +37,7 @@ use crate::nav::{CELLS_PER_TILE, CLEARANCE, Door, Nav};
 use crate::regiments::{Order, RegimentHandle, Regiments};
 use crate::siege_kit::{
     BRACE_TILES, BRACED_PERCENT, BREACH_RUBBLE_TILES, BREAKER_MIN_TILES, Engine, KitTwist,
-    SPREAD_HALF_PERCENT, SPREAD_PERCENT,
+    SPREAD_HALF_PERCENT, SPREAD_PERCENT, SPREAD_TILES,
 };
 use crate::veins::foot_reaches;
 use crate::verdict::Mains;
@@ -2251,7 +2251,7 @@ impl Structures {
             return;
         }
         let (foot, owner, centre) = (self.footprint(s), self.owner_of(s), self.centre(s));
-        let mut near: [Option<(i64, usize)>; 2] = [None; 2];
+        let mut near: [Option<(i64, usize)>; SPREAD_TILES] = [None; SPREAD_TILES];
         for j in self.standing() {
             if j == s
                 || self.stats_of(j).role != Role::Wall

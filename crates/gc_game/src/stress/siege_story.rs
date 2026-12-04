@@ -47,7 +47,10 @@ fn run(real: &Real, report: &mut Report) {
             attackers,
             ticks,
         );
-        report_played(report, &label, &played);
+        // The Crown Mesa's works stand on a mesa only ramps reach (stage
+        // 3b), so its siege train has nothing to work yet.
+        let kit = name != "Crown Mesa";
+        report_played(report, &label, &played, kit);
         let verdict = played.verdict.map(|v| format!("{:?}", v.by));
         report.metric(
             format!("{label}: after {} s", played.seconds),

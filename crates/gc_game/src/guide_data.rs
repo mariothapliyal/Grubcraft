@@ -66,6 +66,9 @@ struct Roster {
     buildings: Vec<RBuilding>,
     units: Vec<RUnit>,
     heroes: Vec<RHero>,
+    /// The engines its attackers train at a camp in a Siege (docs/48).
+    #[serde(default)]
+    siege_kit: Vec<RUnit>,
 }
 
 impl Roster {
@@ -238,6 +241,8 @@ enum From {
     Building(String),
     Evolves(String),
     Summoned(String),
+    /// A siege kit engine: an attacker's main building trains it in a Siege.
+    Camp,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -870,6 +875,7 @@ fn faction_guide(f: Faction, r: &Roster, t: &GuideFile, classes: &ClassFile) -> 
         .collect();
     let mut troops: Vec<GuideEntry> = r.units.iter().map(|u| ctx.unit(u)).collect();
     troops.extend(r.heroes.iter().map(|h| ctx.hero(h)));
+    troops.extend(r.siege_kit.iter().map(|u| ctx.unit(u)));
     FactionGuide {
         name: faction_label(f).to_string(),
         buildings,
@@ -1274,6 +1280,11 @@ impl Ctx<'_> {
                 fact(&mut links, "Evolves from", format!("{p}{at}"));
             }
             From::Summoned(by) => fact(&mut links, "Summoned by", by.clone()),
+            From::Camp => fact(
+                &mut links,
+                "Trained at",
+                "A main building, by attackers in a Siege",
+            ),
         }
         let kids = self.evolutions_of(&name);
         if !kids.is_empty() {
@@ -1478,7 +1489,7 @@ mod tests {
         let d = load();
         let mut checked = 0;
         for (f, r) in d.factions.iter().zip(rosters()) {
-            for u in &r.units {
+            for u in r.units.iter().chain(&r.siege_kit) {
                 let e = f
                     .troops
                     .iter()
@@ -1623,6 +1634,7 @@ mod tests {
                 .iter()
                 .map(|u| u.stats.name.as_str())
                 .chain(r.heroes.iter().map(|h| h.stats.name.as_str()))
+                .chain(r.siege_kit.iter().map(|u| u.stats.name.as_str()))
                 .collect();
             let gu: Vec<&str> = g.units.iter().map(|u| u.name.as_str()).collect();
             for (what, roster, guide) in [("building", &bs, &gb), ("unit", &us, &gu)] {
@@ -1755,7 +1767,10 @@ mod tests {
         let rs = rosters();
         for (f, r) in d.factions.iter().zip(&rs) {
             assert_eq!(f.buildings.len(), r.buildings.len());
-            assert_eq!(f.troops.len(), r.units.len() + r.heroes.len());
+            assert_eq!(
+                f.troops.len(),
+                r.units.len() + r.heroes.len() + r.siege_kit.len()
+            );
             for e in f.buildings.iter().chain(&f.troops) {
                 assert!(!e.summary.is_empty(), "{} has no summary", e.name);
                 assert!(

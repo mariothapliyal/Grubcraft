@@ -13,7 +13,7 @@ use crate::guide_data::{fact, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, morale,
-    prisoners, relations, shrines, siege, sites, terrain, titan, vision,
+    prisoners, relations, shrines, siege, siege_kit, sites, terrain, titan, vision,
 };
 use gc_ui::guide::GuideEntry;
 
@@ -1271,13 +1271,64 @@ fn siege_entry() -> GuideEntry {
         "Both sides",
         "Play it twice with the sides swapped; the faster attack on the keep wins",
     );
+    fact(
+        &mut f,
+        "Siege kit",
+        "Attackers' main buildings train a ram, a siege tower and a wall-breaker; engines hit only buildings",
+    );
+    fact(
+        &mut f,
+        "Siege blows",
+        format!(
+            "Spread {}% to the wall tile each side; a felled piece leaves rubble {} round it",
+            siege_kit::SPREAD_PERCENT,
+            tiles(siege_kit::BREACH_RUBBLE_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Roofs",
+        format!(
+            "Rams and siege towers take {}% from volleys",
+            siege_kit::ROOF_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
+        "Siege tower",
+        format!(
+            "Docks in {} over {} of clear ground; {} foot regiments go over, {} abreast",
+            secs(f64::from(siege_kit::DOCK_TICKS) / f64::from(TICKS_PER_SECOND)),
+            tiles(siege_kit::DOCK_CLEAR_TILES),
+            siege_kit::TOWER_REGIMENTS,
+            siege_kit::TOWER_FRONT
+        ),
+    );
+    fact(
+        &mut f,
+        "Wall-breaker",
+        format!(
+            "Shoots buildings from afar, never nearer than {}",
+            tiles(siege_kit::BREAKER_MIN_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Braced gate",
+        format!(
+            "Foot within {} of a shut gate: it takes {}% of each blow",
+            tiles(siege_kit::BRACE_TILES),
+            siege_kit::BRACED_PERCENT
+        ),
+    );
     entry(
         "Siege",
         "Mode, Conquest",
         "M5",
-        "The attackers (team 1) face the defenders (every other team). Both live on a war chest \
-         instead of gathering. Take holdings across the map for supply and pay, then hold the keep. \
-         If the clock runs out first, the defenders win. Pick the clock in the lobby. Play both sides plays it twice.",
+        "The attackers (team 1) face the defenders (every other team), both paid from a war chest \
+         instead of gathering. Take holdings for supply and pay, then hold the keep before the clock \
+         runs out. Attackers build a siege kit at their main building: rams for gates, towers that \
+         dock on raised walls, and wall-breakers that batter from range.",
         f,
         "Upkeep and supply",
     )

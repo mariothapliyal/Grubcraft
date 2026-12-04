@@ -2,7 +2,8 @@
 //! verdict, an uneven 2v3 for ten minutes, and a full 3v3 for five held to
 //! the simulation's heap budget. The attackers go for the
 //! holdings act by act and the defenders take back what they lose, every
-//! side spends its war chest, and supply stays inside the Siege's caps.
+//! side spends its war chest, supply stays inside the Siege's caps, and the
+//! attackers bring a siege train and work the walls with it.
 
 use gc_ai::Difficulty;
 use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
@@ -44,6 +45,12 @@ pub(super) struct Played {
     /// The simulation's heap at its peak, bytes (the map's set-up counted
     /// in, so it errs high).
     heap: usize,
+    /// The most siege kit pieces the attackers fielded at once (docs/48,
+    /// "The siege kit"), blows their pieces struck on the defenders'
+    /// fortifications, and whether a siege tower of theirs docked.
+    pieces: usize,
+    engine_blows: usize,
+    docked: bool,
 }
 
 pub(super) fn play(
@@ -81,13 +88,22 @@ pub(super) fn play(
         out.heap = out
             .heap
             .max(tagged_alloc::live_bytes(Tag::Sim).saturating_sub(before));
+        let piece = |unit: u16| (real.data.conquest_units.get(usize::from(unit))).map_or(0, |u| u.piece());
         for e in world.events() {
-            if let Event::HoldingTaken { by, from, .. } = *e {
-                if attacking(by) {
-                    out.taken_by_attackers += 1;
-                } else if from.is_some() {
-                    out.retaken += 1;
+            match *e {
+                Event::HoldingTaken { by, from, .. } => {
+                    if attacking(by) {
+                        out.taken_by_attackers += 1;
+                    } else if from.is_some() {
+                        out.retaken += 1;
+                    }
                 }
+                Event::Struck { by, .. } => {
+                    let engine = (world.regiments.get(by))
+                        .is_some_and(|r| attacking(r.owner) && piece(r.unit) != 0);
+                    out.engine_blows += usize::from(engine);
+                }
+                _ => {}
             }
         }
         if world.battle_ticks().is_multiple_of(SECOND) {
@@ -100,6 +116,14 @@ pub(super) fn play(
             for (peak, u) in out.peak.iter_mut().zip(used) {
                 *peak = (*peak).max(u);
             }
+            let pieces: Vec<_> = (world.regiments.iter())
+                .filter(|r| attacking(r.owner) && piece(r.unit) != 0)
+                .map(|r| r.handle)
+                .collect();
+            out.pieces = out.pieces.max(pieces.len());
+            out.docked |= pieces
+                .iter()
+                .any(|&h| world.dock_of(h).is_some_and(|(_, docked)| docked));
         }
     }
     out.verdict = world.verdict();
@@ -109,8 +133,9 @@ pub(super) fn play(
 
 /// What every match reports: the ground taken and given back, the armies
 /// fielded, that supply kept inside the Siege's caps, and that the
-/// attackers took ground.
-pub(super) fn report_played(report: &mut Report, label: &str, p: &Played) {
+/// attackers took ground; and, where `kit`, that the attackers brought a
+/// siege train and worked the walls with it.
+pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, kit: bool) {
     let (attacked, retaken) = (p.taken_by_attackers, p.retaken);
     report.metric(
         format!("{label}: holdings taken by the attackers"),
@@ -123,6 +148,16 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played) {
     let peak = format!("{} / {}", p.peak[0], p.peak[1]);
     report.metric(format!("{label}: peak supply, attackers / defenders"), peak);
     report.check(format!("the {label} attackers take ground"), attacked > 0);
+    report.metric(
+        format!("{label}: siege kit pieces at most / their blows on the works / a tower docked"),
+        format!("{} / {} / {}", p.pieces, p.engine_blows, p.docked),
+    );
+    if kit {
+        report.check(
+            format!("the {label} attackers bring a siege train and work the walls with it"),
+            p.pieces >= 2 && p.engine_blows > 0,
+        );
+    }
     report.check(
         format!("supply stays inside the Siege's caps in the {label}"),
         p.capped,
@@ -133,7 +168,7 @@ fn run(real: &Real, report: &mut Report) {
     let duel = play(real, report, 0, &[EmberClans, CarrionConcord], 1, None);
     let verdict = format!("{:?} after {} s", duel.verdict.map(|v| v.by), duel.seconds);
     report.metric("1v1: verdict", verdict);
-    report_played(report, "1v1", &duel);
+    report_played(report, "1v1", &duel, true);
     report.check(
         "the 1v1 Siege is decided by the clock at the latest",
         duel.verdict.is_some(),
@@ -147,7 +182,7 @@ fn run(real: &Real, report: &mut Report) {
     let sides = [Brood, Choir, EmberClans, CarrionConcord, Brood];
     let minutes = Some(SIDES_MINUTES * 60 * SECOND);
     let uneven = play(real, report, 3, &sides, 2, minutes);
-    report_played(report, "2v3", &uneven);
+    report_played(report, "2v3", &uneven, true);
     report.check(
         "both sides of the 2v3 field armies",
         uneven.peak.iter().all(|&p| p > 0),
@@ -162,7 +197,7 @@ fn run(real: &Real, report: &mut Report) {
         CarrionConcord,
     ];
     let full = play(real, report, 4, &sides, 3, Some(FULL_MINUTES * 60 * SECOND));
-    report_played(report, "3v3", &full);
+    report_played(report, "3v3", &full, true);
     let mb = |b: usize| format!("{:.1} MB", b as f64 / f64::from(1 << 20));
     let heaps = format!(
         "{} / {} / {}",

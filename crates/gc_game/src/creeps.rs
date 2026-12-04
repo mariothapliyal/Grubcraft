@@ -71,7 +71,7 @@ pub const CARAVAN: &str = "Grubfolk Caravan";
 /// The siege kit's engines (docs/48-siege.md) until their own models land:
 /// each wears its faction's closest model.
 pub const KIT_STAND_INS: [(&str, &str); 11] = [
-    ("Seirō", "Battering Ram"),
+    ("Seiro", "Battering Ram"),
     ("Ishibiya", "Ember Rocket Cart"),
     ("Coffin Ram", "Mausoleum Engine"),
     ("Bone Belfry", "Mausoleum Engine"),

@@ -102,7 +102,9 @@ fn widest_body(data: &gc_data::GameData, models: &Models<'_>) -> (f32, String) {
     (data.conquest_units.iter())
         .filter(|u| u.flags & UNIT_FLYING == 0 && u.class() != Class::Air)
         .map(|u| {
-            let across = models.by_name(u.name()).map_or_else(
+            // The model the game draws for it: a siege kit piece without
+            // one of its own wears its stand-in.
+            let across = models.by_name(crate::creeps::model_name(u.name())).map_or_else(
                 || crate::fx_to_f32(u.stats.file_spacing()),
                 |m| {
                     let r = &models.models[m];
@@ -318,6 +320,51 @@ fn passages_fit_the_widest_unit_and_a_column() {
     assert!(
         fixed.is_empty(),
         "fixed, so take them off clearance::KNOWN: {fixed:?}"
+    );
+}
+
+/// The widest breach one struck wall tile can open in a Siege (docs/48,
+/// "The siege kit"): the tile and those its siege blows spread to, one
+/// each way along the line; a straight wall's is the narrowest (a
+/// diagonal's staircase leaves more open across the way through).
+const ENGINE_BREACH: f32 = 1.0 + gc_sim::siege_kit::SPREAD_TILES as f32;
+
+/// A breach an engine opens lets the widest walking unit through with
+/// room each side, and a column of line troops; a docked siege tower's
+/// front lets that column over and any unit that climbs walls.
+#[test]
+fn breaches_and_docked_towers_fit_the_widest_unit_and_a_column() {
+    let data = crate::data::load();
+    let models = crate::models::load().expect("model pack");
+    let (body, body_unit) = widest_body(&data, &models);
+    let (column, column_unit) = widest_column(&data);
+    println!(
+        "an engine's breach: {ENGINE_BREACH} tiles; widest body {body_unit} {body:.2}; \
+         column {column_unit} {column:.2}"
+    );
+    assert!(
+        ENGINE_BREACH >= body + 2.0 * MARGIN,
+        "an engine's breach of {ENGINE_BREACH} tiles is too narrow for {body_unit} ({body:.2})"
+    );
+    assert!(
+        ENGINE_BREACH >= column,
+        "an engine's breach is too narrow for a column of {column_unit}"
+    );
+    let front = f32::from(gc_sim::siege_kit::TOWER_FRONT);
+    // Those that climb walls: line troops of every size.
+    let climber = (data.conquest_units.iter())
+        .filter(|u| {
+            matches!(
+                u.class(),
+                Class::Light | Class::Spear | Class::Heavy | Class::Ranged
+            ) && u.flags & UNIT_FLYING == 0
+        })
+        .map(|u| crate::fx_to_f32(u.stats.file_spacing()))
+        .fold(0.0, f32::max);
+    assert!(
+        front >= column && front >= climber + 2.0 * MARGIN,
+        "a docked tower's front of {front} tiles is too narrow (column {column:.2}, \
+         widest climber {climber:.2})"
     );
 }
 

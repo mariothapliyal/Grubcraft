@@ -440,5 +440,15 @@
             tagline: "Hero mystic: fire spirits, wards and scouting.",
             summary: "A fragile mystic. He calls Fire Spirits, wards your troops against volleys, reveals hidden and burrowed units, and his ultimate Kitsune Storm burns and unnerves everything inside. Keep him behind the line; he counters archers and Brood tunnelers.",
         ),
+        (
+            name: "Seiro",
+            tagline: "Siege tower: docks on a raised wall and puts foot on it.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Its roof halves damage from volleys.",
+        ),
+        (
+            name: "Ishibiya",
+            tagline: "Wall-breaker: batters towers and walls from long range.",
+            summary: "A wall-breaker. Attackers train it at their main building in a Siege. It shoots only buildings, from up to 44 tiles but never within 10 (it backs off first), and its blows spread a third along a wall. Batter the towers over a stretch first. It cannot fight, so guard it.",
+        ),
     ],
 )

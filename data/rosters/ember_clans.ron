@@ -1093,7 +1093,7 @@
                 ),
             ],
             stats: (
-                name: "Seirō",
+                name: "Seiro",
                 faction: EmberClans,
                 models: 1,
                 hp_per_model: 800,

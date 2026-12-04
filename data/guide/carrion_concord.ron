@@ -402,5 +402,20 @@
             tagline: "Hero duelist: drains health, marks targets, steals buffs.",
             summary: "A debuffing duelist. Leech Debt drains a target's health into him, Lien marks a regiment to take more damage, Collateral steals a beneficial effect, and Foreclosure strips a weakened regiment of its weakest third. Pick off wounded regiments and enemy heroes.",
         ),
+        (
+            name: "Coffin Ram",
+            tagline: "Ram: breaks gates, roofed against volleys.",
+            summary: "A ram for gates. Attackers train it at their main building in a Siege. It harms only structures (x3 against Fortified), its blows spread a third to the wall tiles each side, and its roof halves damage from volleys. Escort it to a gate: a gate with defending foot in it is braced and takes a third less.",
+        ),
+        (
+            name: "Bone Belfry",
+            tagline: "Siege tower: docks on a raised wall and puts foot on it.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Its roof halves damage from volleys.",
+        ),
+        (
+            name: "Corpse Flinger",
+            tagline: "Wall-breaker: hurls the dead onto the walls.",
+            summary: "A wall-breaker. Attackers train it at their main building in a Siege. It shoots only buildings, from up to 44 tiles but never within 10 (it backs off first), and its blows spread a third along a wall. Batter the towers over a stretch first. It cannot fight, so guard it. Its dead hurt defenders on the wall; each 10 killed rise inside as Bone Pikes for 30 s.",
+        ),
     ],
 )

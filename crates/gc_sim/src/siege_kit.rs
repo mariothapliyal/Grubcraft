@@ -101,6 +101,9 @@ pub const ROOF_PERCENT: u64 = 50;
 /// What a siege blow on a wall tile does to each wall tile touching it,
 /// in percent of the blow.
 pub const SPREAD_PERCENT: u64 = 33;
+/// How many wall tiles touching a struck one a siege blow spreads to, the
+/// nearest first: one each way along a line.
+pub const SPREAD_TILES: usize = 2;
 /// The Resonance Spike's spread, in percent.
 pub const SPREAD_HALF_PERCENT: u64 = 50;
 /// Rubble round a breach: tiles out from the fallen footprint.

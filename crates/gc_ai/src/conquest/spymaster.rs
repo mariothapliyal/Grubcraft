@@ -35,6 +35,8 @@ pub struct Sighted {
     pub attack: Option<TowerAttack>,
     /// Hit points it has left.
     pub hp: u32,
+    /// Whether its side has seen it (orders reach only buildings seen).
+    pub seen: bool,
 }
 
 impl Sighted {
@@ -73,12 +75,19 @@ pub fn enemy_buildings(s: &Sense) -> Vec<Sighted> {
 
 /// Every enemy building its side has seen and still stands.
 pub fn enemy_sighted(s: &Sense) -> Vec<Sighted> {
+    enemy_structures(s, true)
+}
+
+/// Every enemy building, `seen` only those its side has seen; unseen
+/// ones are known only as a Siege's fortress is (docs/48: an attacker
+/// knows the walls it marches on, as the map shows them).
+pub fn enemy_structures(s: &Sense, seen: bool) -> Vec<Sighted> {
     let Some(st) = s.world.structures() else {
         return Vec::new();
     };
     let table = st.buildings();
     st.iter()
-        .filter(|v| s.view.rival(s.party, v.owner) && v.seen_by(s.party))
+        .filter(|v| s.view.rival(s.party, v.owner) && (!seen || v.seen_by(s.party)))
         .filter_map(|v| {
             let b = table.get(usize::from(v.building))?;
             Some(Sighted {
@@ -93,6 +102,7 @@ pub fn enemy_sighted(s: &Sense) -> Vec<Sighted> {
                     a
                 }),
                 hp: v.hp,
+                seen: v.seen_by(s.party),
             })
         })
         .collect()
