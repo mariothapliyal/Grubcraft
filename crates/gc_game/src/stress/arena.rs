@@ -438,6 +438,73 @@ pub(crate) fn timber_bridge(
     tiles.into_iter().zip(put_up(world, 0, &deck)).collect()
 }
 
+/// Draw player 0's Stone Weir (Ember's dam) straight across the river,
+/// `span` from west to east and its walkway 3 rows deep from `row`, laid
+/// by a worker that starts at tile `from`, then lay it untimed (this is
+/// the setting up): until it holds and fills to the crest. Returns the
+/// tick it was full at, or `None` if it never filled.
+pub(crate) fn raise_dam(
+    real: &Real,
+    world: &mut World,
+    span: core::ops::RangeInclusive<i32>,
+    row: i32,
+    from: (i32, i32),
+) -> Option<u32> {
+    let worker =
+        crate::conquest_golden::Kit::of(&real.data, &real.table, gc_data::Faction::EmberClans)
+            .worker;
+    let builder = spawn(world, 0, &[(worker, centre(from.0, from.1))], EAST)[0];
+    let c = |v: i32| (2 * v + 1) as i16;
+    let path = gc_sim::drawn::DrawnPath::new(
+        &[(c(*span.start()), c(row + 1)), (c(*span.end()), c(row + 1))],
+        |_| true,
+    )
+    .expect("a straight line");
+    let drawn = world.tick(&[order(
+        0,
+        Command::DrawLine {
+            regiment: Some(builder),
+            building: real.building("Stone Weir"),
+            path,
+            width: 3,
+        },
+    )]);
+    assert_eq!(drawn.commands_applied, 1, "the dam is drawn");
+    let held = until_ticks(world, 900, |w| {
+        w.flood()
+            .rivers()
+            .dams()
+            .first()
+            .is_some_and(|d| d.holding())
+    });
+    assert!(held.is_some(), "the dam is built");
+    until_ticks(world, 400, |w| {
+        w.flood().rivers().dam_level(0) >= gc_sim::rivers::dams::DAM_CREST
+    })
+}
+
+/// Tick `world` (untimed) until `done` holds, for at most `limit` game
+/// seconds. The tick it held at, if it did.
+pub(crate) fn until_ticks(
+    world: &mut World,
+    limit: u32,
+    done: impl Fn(&World) -> bool,
+) -> Option<u32> {
+    for _ in 0..limit * gc_sim::TICKS_PER_SECOND {
+        if done(world) {
+            return Some(world.tick_count());
+        }
+        world.tick(&[]);
+    }
+    done(world).then(|| world.tick_count())
+}
+
+/// Whether `p` is over the river with no standing deck under it.
+pub(crate) fn in_water(arena: &Arena, world: &World, p: FxVec2) -> bool {
+    let tile = (p.x.floor_int(), p.y.floor_int());
+    arena.is_river(tile.0, tile.1) && !(world.structures().unwrap().iter()).any(|v| v.tile == tile)
+}
+
 /// Put up player 0's Palisade right across a map of `tiles`, along `row`,
 /// with one Gate in it from `gate_x` east (turned a quarter, so its long
 /// side runs along the wall); the columns the Gate takes.

@@ -414,6 +414,16 @@ impl Table {
         (self.stats.get(usize::from(building))).is_some_and(|s| s.role == Role::Bridge)
     }
 
+    /// Whether `building` is a dam (drawn like a bridge, but straight).
+    pub fn is_dam(&self, building: BuildingId) -> bool {
+        (self.stats.get(usize::from(building))).is_some_and(|s| s.role == Role::Dam)
+    }
+
+    /// Whether `building` is drawn as a deck: a bridge or a dam.
+    pub fn is_deck(&self, building: BuildingId) -> bool {
+        self.is_bridge(building) || self.is_dam(building)
+    }
+
     /// Whether `building` is a line of stakes or a barricade (field works,
     /// drawn with the wall tool but never a wall slab).
     pub fn is_fieldwork(&self, building: BuildingId) -> bool {
@@ -3176,7 +3186,9 @@ pub fn why(refusal: Refusal) -> &'static str {
         Refusal::Undammable => {
             "A dam goes straight across one stretch of a river with a ford, no wider than 16 tiles and not near another dam."
         }
-        Refusal::Drowns => "Its reservoir would drown a main hall, the Heart, a Shrine or a hamlet.",
+        Refusal::Drowns => {
+            "Its reservoir would drown a main hall, the Heart, a Shrine or a hamlet."
+        }
         Refusal::DamLimit => "No more dams: two each, six on the map.",
         Refusal::Low => "The reservoir must be a third full to open the spillway.",
     }
@@ -3717,6 +3729,7 @@ mod tests {
         // And the wall kits' pieces (assets-src/buildings/wall-kits.ron:
         // "Palisade Kit Run A", "Bone Fence Kit L3 Run B", ...): a generator
         // lays them along each drawn wall, so none dresses a building by name.
+        // So are the dam kits' ("Weir Kit Deck", ...).
         let kit = kit
             + models
                 .models
@@ -3724,7 +3737,11 @@ mod tests {
                 .filter(|m| {
                     m.is_still()
                         && (m.name().starts_with("Palisade Kit ")
-                            || m.name().starts_with("Bone Fence Kit "))
+                            || m.name().starts_with("Bone Fence Kit ")
+                            // The dam kits (assets-src/buildings/dams.ron): `dam_kit`.
+                            || crate::dam_kit::KITS
+                                .iter()
+                                .any(|(_, prefix)| m.name().starts_with(&format!("{prefix} "))))
                 })
                 .count();
         assert_eq!(

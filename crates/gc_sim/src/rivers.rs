@@ -1139,7 +1139,9 @@ impl Rivers {
         let front = Front::new(start, top, crest_top, band, first, delay);
         // With every storm slot taken, the storm passes with the fronts it
         // has.
-        *self.fronts[..STORM_FRONTS].iter_mut().find(|f| f.is_none())? = Some(front);
+        *self.fronts[..STORM_FRONTS]
+            .iter_mut()
+            .find(|f| f.is_none())? = Some(front);
         Some(band)
     }
 

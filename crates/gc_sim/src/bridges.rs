@@ -241,7 +241,8 @@ impl Conquest {
                 (from.0 + dy, from.1, to.0 + dy, to.1)
             };
             let area = crate::walls::tiles_area(&[(ax, ay), (bx, by)]);
-            s.own_in(player, LINE, area).any(|i| s.stats_of(i).role == b.role)
+            s.own_in(player, LINE, area)
+                .any(|i| s.stats_of(i).role == b.role)
         };
         let below = beside(1);
         if below || beside(-1) {

@@ -319,6 +319,17 @@
                 (icon: Bow, text: "Hold them under your archers for 6 seconds. Your own troops walk over it safely."),
             ],
         ),
+        (
+            name: "Ossuary Dam",
+            blurb: "Straight across a river with a ford: holds a reservoir. O opens the spillway to flood downstream.",
+            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub a tile. Finished bank to bank, it holds a reservoir that drowns the fords and low ground above it. Select it and press O to open the spillway: a flood comes down the river below. If a tile over the river falls, the whole reservoir comes down.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Needs a river with a ford. Two dams each, six on the map."),
+                (icon: Alarm, text: "Check the blue tint first: your own buildings in it would drown."),
+                (icon: Move, text: "Press O on it to send a flood downstream. Mend a weak tile before it bursts."),
+            ],
+        ),
     ],
     units: [
         (

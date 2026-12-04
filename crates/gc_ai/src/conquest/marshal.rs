@@ -436,19 +436,29 @@ impl Marshal {
     fn rally_off_the_plain(&mut self, c: &mut Ctx, s: &Sense, fighters: &[&Seen]) {
         let Some(rally) = self.rally else { return };
         let eyes = fighters.iter().map(|r| r.pos);
-        let Some(band) = crate::river::plain_flood(s.world, rally, s.river, eyes) else {
+        let flood = crate::river::plain_flood(s.world, rally, s.river, eyes);
+        let enemy = |o| s.view.rival(s.party, o);
+        let dam = flood
+            .is_none()
+            .then(|| crate::river::enemy_dam_above(s.world, rally, s.river, enemy))
+            .flatten();
+        if flood.is_none() && dam.is_none() {
             return;
-        };
+        }
         let Some(dry) = crate::river::off_the_plain(s.world, s.terrain, rally, RALLY_DRY_REACH)
         else {
             return;
         };
         self.rally = Some(dry);
-        let flood = crate::river::flood_name(band, false);
-        c.journal.note(
-            s.now,
-            format!("Off the floodplain: {flood} is coming down the river"),
-        );
+        let note = match flood {
+            Some(band) => {
+                let flood = crate::river::flood_name(band, false);
+                format!("Off the floodplain: {flood} is coming down the river")
+            }
+            None => "Their dam holds a full reservoir above our fields: keeping off the floodplain"
+                .to_string(),
+        };
+        c.journal.note(s.now, note);
     }
 
     /// The regiments it has lent out of the army: its scout, raiders and
@@ -1086,6 +1096,10 @@ impl Marshal {
         if !ready && !enough {
             return None;
         }
+        if ready && let Some(at) = dam_to_break(s, from) {
+            let note = "Breaking their dam: its flood runs onto their town".to_string();
+            return Some((at, note));
+        }
         let odds = if s.plan.weighs_odds {
             self.best_odds(s, army, from)
         } else {
@@ -1230,10 +1244,19 @@ impl Marshal {
     /// On a raid, main buildings next.
     fn knock_down(&mut self, s: &Sense, going: &[&Seen], at: Vec2, raiding: bool) {
         let mut targets = spymaster::enemy_sighted(s);
+        // Come to break a dam: its tiles over the river and nothing else.
+        let water = |t: &Sighted| t.role == Role::Dam && s.terrain.water(t.at);
+        let breaking = targets.iter().any(|t| water(t) && t.at.distance(at) <= 1.5);
         // Walls and barricades in the way are knocked down too; a bridge is
-        // anyone's to cross, and stakes are walked through.
+        // anyone's to cross, stakes are walked through, and a dam is
+        // broken only on purpose.
         targets.retain(|t| {
-            t.at.distance(at) <= AT_TARGET * 2.0 && !matches!(t.role, Role::Bridge | Role::Stakes)
+            t.at.distance(at) <= AT_TARGET * 2.0
+                && if breaking {
+                    water(t)
+                } else {
+                    !matches!(t.role, Role::Bridge | Role::Stakes | Role::Dam)
+                }
         });
         if targets.is_empty() {
             return;
@@ -1488,6 +1511,48 @@ fn near_limit(s: &Sense) -> bool {
 
 /// Where to raid: the nearest enemy main building it has seen, as
 /// breaking those is what wins.
+/// How far from its army a mind goes to break an enemy dam, tiles.
+const DAM_ATTACK_REACH: f32 = 70.0;
+
+/// For a General or Warlord, a seen enemy dam within [`DAM_ATTACK_REACH`]
+/// of `from`, a third full or more, whose flood would come down on seen
+/// enemy buildings on the floodplain below and on none of its own: the
+/// seen tile of it over the river nearest `from`.
+fn dam_to_break(s: &Sense, from: Vec2) -> Option<Vec2> {
+    let rivers = s.world.flood().rivers();
+    if s.river < crate::river::RiverUse::Uses || rivers.dams().is_empty() {
+        return None;
+    }
+    let seen = spymaster::enemy_sighted(s);
+    let st = s.world.structures()?;
+    let tile = |p: Vec2| (p.x.floor() as i32, p.y.floor() as i32);
+    let on_plain = |below: &[usize], (x, y): (i32, i32)| {
+        rivers.on_floodplain(x, y) && (rivers.stretch_at(x, y)).is_some_and(|t| below.contains(&t))
+    };
+    let far = |p: &Vec2| p.distance(from);
+    (rivers.dams().iter().enumerate())
+        .filter(|&(k, d)| {
+            s.view.rival(s.party, d.owner())
+                && d.holding()
+                && rivers.dam_level(k) >= gc_sim::rivers::dams::DAM_CREST / 3
+        })
+        .filter_map(|(_, d)| {
+            let near = (seen.iter())
+                .filter(|b| d.tiles().contains(&b.handle) && s.terrain.water(b.at))
+                .map(|b| b.at)
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .filter(|p| far(p) <= DAM_ATTACK_REACH)?;
+            let below = crate::river::below_dam(rivers, d.stretch());
+            let theirs =
+                (seen.iter()).any(|b| !spymaster::is_works(b.role) && on_plain(&below, tile(b.at)));
+            let ours = st
+                .iter()
+                .any(|v| v.owner == s.party && on_plain(&below, v.tile));
+            (theirs && !ours).then_some(near)
+        })
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+}
+
 fn raid_target(buildings: Vec<Sighted>, s: &Sense, from: Vec2) -> Option<Vec2> {
     let mains = buildings.into_iter().filter(|b| b.role == Role::Main);
     nearest(focused(s, mains.collect()), from)
@@ -1675,7 +1740,8 @@ fn threat_to_home(s: &Sense, army: &[&Seen], home: Option<Vec2>) -> Option<(Vec2
         .filter(|v| {
             st.buildings()
                 .get(usize::from(v.building))
-                .is_none_or(|b| !spymaster::is_works(b.role))
+                // Its dams draw the defence like its buildings do.
+                .is_none_or(|b| !spymaster::is_works(b.role) || b.role == Role::Dam)
         })
         .map(|v| {
             let at = v2(v.centre());

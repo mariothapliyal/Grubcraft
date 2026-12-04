@@ -192,6 +192,7 @@ mod conquest_golden;
 mod conquest_soak;
 mod credits;
 mod creeps;
+mod dam_kit;
 mod data;
 mod director;
 mod effects;
@@ -342,6 +343,22 @@ const HUMAN: PlayerId = 0;
 const DEBRIS_NEWS_SECONDS: u32 = 10;
 /// The news tells of debris jamming on our bridges at most this often.
 const JAM_NEWS_SECONDS: u32 = 30;
+
+/// The middle of tile `at`.
+fn tile_centre(at: (i32, i32)) -> Vec2 {
+    Vec2::new(at.0 as f32 + 0.5, at.1 as f32 + 0.5)
+}
+
+/// A flood band in a word, for the dam news.
+fn band_word(band: gc_sim::rivers::Band) -> &'static str {
+    use gc_sim::rivers::Band;
+    match band {
+        Band::Minor => "minor",
+        Band::Flood => "moderate",
+        Band::Major => "major",
+        Band::Catastrophic => "catastrophic",
+    }
+}
 
 /// Whether news last told at tick `told` may be told again at tick `now`,
 /// at most every `seconds`; if so, `told` becomes `now`.
@@ -3096,6 +3113,14 @@ impl ApplicationHandler for App {
                         KeyCode::KeyR | KeyCode::KeyF if grid_key => {
                             r.battle_press(hud::SLOT_FORMATION);
                         }
+                        // O opens or shuts a selected dam's spillway.
+                        KeyCode::KeyO
+                            if down
+                                && !event.repeat
+                                && !r.input.command
+                                && !r.input.alt
+                                && !r.input.shift
+                                && r.spillway_key() => {}
                         // O picks the army's shape for group orders, Shift+O saves
                         // the selection's own.
                         KeyCode::KeyO
@@ -9187,6 +9212,8 @@ impl Running {
         // side, and the viewer's own (see `gc_sim::prisoners`).
         let (mut took, mut lost_men) = (0u32, 0u32);
         let mut executed: Option<String> = None;
+        // What the dams did this tick, told once each.
+        let mut dam_lines: Vec<String> = Vec::new();
         let mut news = Vec::new();
         let (focus, distance) = self.view_focus();
         // What happened while catching up online is old news.
@@ -9439,6 +9466,50 @@ impl Running {
                     }
                     _ => "A storm in the hills: a major flood is coming down the river. Keep off the fords and the low banks",
                 }),
+                Event::Spillway { at, band } => {
+                    if !old_news {
+                        let tick = self.world.tick_count();
+                        self.hud
+                            .note(gc_ui::alerts::AlertKind::Dam, tile_centre(at), tick);
+                    }
+                    dam_lines.push(format!(
+                        "A spillway opens: a {} flood comes down in about 15 s",
+                        band_word(band)
+                    ));
+                }
+                Event::DamBurst { at, band } => {
+                    if !old_news {
+                        let tick = self.world.tick_count();
+                        self.hud
+                            .note(gc_ui::alerts::AlertKind::Dam, tile_centre(at), tick);
+                    }
+                    dam_lines.push(match band {
+                        Some(band) => format!(
+                            "A dam has burst: a {} flood is coming down now!",
+                            band_word(band)
+                        ),
+                        None => "A dam has broken, but its reservoir was low".into(),
+                    });
+                }
+                Event::DamFull { player, at } if player == self.sandbox.side => {
+                    if !old_news {
+                        let tick = self.world.tick_count();
+                        self.hud
+                            .note(gc_ui::alerts::AlertKind::Dam, tile_centre(at), tick);
+                    }
+                    dam_lines.push("Your dam's reservoir is full".into());
+                }
+                Event::DamStrained { player, at } if player == self.sandbox.side => {
+                    if !old_news {
+                        let tick = self.world.tick_count();
+                        self.hud
+                            .note(gc_ui::alerts::AlertKind::Dam, tile_centre(at), tick);
+                    }
+                    dam_lines.push(
+                        "Your full dam is straining at a weak tile: mend it or open the spillway"
+                            .into(),
+                    );
+                }
                 Event::SweptAway { regiments } => news.push(if regiments == 1 {
                     "The flash flood swept a regiment out of the ford: some drowned, the rest washed up downstream"
                 } else {
@@ -9517,6 +9588,9 @@ impl Running {
         }
         if let (Some(e), false) = (&executed, old_news) {
             news.push(e.as_str());
+        }
+        if !old_news {
+            news.extend(dam_lines.iter().map(String::as_str));
         }
         // Kept up while catching up online, but what happened then is old
         // news.

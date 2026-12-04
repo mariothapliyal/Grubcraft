@@ -334,6 +334,7 @@ impl Steward {
                     .flatten()
             })
             .or_else(|| full.then(|| self.bridge(s, look, home, spare)).flatten())
+            .or_else(|| full.then(|| self.dam(s, look, home, spare)).flatten())
             .or_else(|| self.clear_way(s, look, home))
             .or_else(|| {
                 let rally = rally?;
@@ -900,7 +901,7 @@ fn clear_run(way: &[(i32, i32)], n: i32) -> Option<Line> {
 
 /// An order for the economy's hands, and the worker it sends (to leave
 /// alone a while), if any.
-type Order = (Command, Option<RegimentHandle>);
+pub(super) type Order = (Command, Option<RegimentHandle>);
 
 /// When a mind with `caution` starts on its wall without tier 2.
 fn wall_after(caution: f32) -> u32 {
@@ -1315,7 +1316,7 @@ fn bent_bridge(
 /// The last land tile before the water at `wet` going back along `dir`,
 /// and the first land tile after it going on that starts ground at least
 /// [`BANK_DEPTH`] tiles deep: a bridge's two ends.
-fn banks(s: &Sense, wet: Vec2, dir: Vec2) -> Option<Line> {
+pub(super) fn banks(s: &Sense, wet: Vec2, dir: Vec2) -> Option<Line> {
     let tile = |p: Vec2| (p.x.floor() as i32, p.y.floor() as i32);
     let land = |p: Vec2| !s.terrain.water(p) && !s.terrain.blocked(p);
     let back = (1..=BRIDGE_LONGEST)

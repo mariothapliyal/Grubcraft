@@ -10,6 +10,7 @@
 //! or a building near the stretch it started in ([`SEEN_FROM`]).
 
 use crate::difficulty::Difficulty;
+use gc_sim::rivers::dams::DAM_CREST;
 use gc_sim::rivers::{Band, FALL_SECONDS, Front, HIGH_SECONDS, Rivers};
 use gc_sim::{TICKS_PER_SECOND, World};
 use glam::Vec2;
@@ -231,6 +232,53 @@ pub fn cutting(
         .filter(|c| c.cuts(now, seconds) && c.distance(p) <= reach)
         .filter(|c| c.seen(level, eyes.clone()))
         .min_by_key(|c| c.arrives)
+}
+
+/// How many stretches below a dam the minds reckon its flood reaches.
+pub const DAM_REACH: usize = 6;
+
+/// The stretches the flood of a dam on stretch `s` runs down: `s` and
+/// [`DAM_REACH`] below it.
+pub fn below_dam(rivers: &Rivers, s: usize) -> Vec<usize> {
+    let mut out = vec![s];
+    while out.len() <= DAM_REACH {
+        match rivers.below(out[out.len() - 1]) {
+            Some(b) => out.push(b),
+            None => break,
+        }
+    }
+    out
+}
+
+/// Whether dam `k`'s reservoir is two thirds full or more, held behind a
+/// shut spillway: a Major flood waiting to be let go.
+pub fn dam_loaded(rivers: &Rivers, k: usize) -> bool {
+    let d = &rivers.dams()[k];
+    d.holding() && !d.open() && rivers.dam_level(k) * 3 >= DAM_CREST * 2
+}
+
+/// The middle tile of a loaded dam (see [`dam_loaded`]) of a player
+/// `enemy` says is an enemy, whose flood would come down on the
+/// floodplain at `p`. Never for a Recruit.
+pub fn enemy_dam_above(
+    world: &World,
+    p: Vec2,
+    level: RiverUse,
+    enemy: impl Fn(gc_sim::PlayerId) -> bool,
+) -> Option<(i32, i32)> {
+    let rivers = world.flood().rivers();
+    if level < RiverUse::Times || rivers.dams().is_empty() || world.is_scratch() {
+        return None;
+    }
+    let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
+    if !rivers.on_floodplain(x, y) {
+        return None;
+    }
+    let s = rivers.stretch_at(x, y)?;
+    (rivers.dams().iter().enumerate())
+        .filter(|&(k, d)| enemy(d.owner()) && dam_loaded(rivers, k))
+        .find(|(_, d)| below_dam(rivers, d.stretch()).contains(&s))
+        .map(|(_, d)| d.at())
 }
 
 /// How soon before a Major flood reaches a floodplain the minds clear

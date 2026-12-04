@@ -25,6 +25,7 @@ use super::{
     Band, Front, MAX_FRONTS, NONE, OUTFLOW_DIVISOR, Rivers, STORE_PER_UNIT, STORM_FRONTS,
     WADING_DEPTH, WARNING_SECONDS, faded, front_ticks, step_of,
 };
+use crate::BuildingStats;
 use crate::hash::StateHasher;
 use crate::structures::{LINE, Refusal, Role, StructureHandle};
 use crate::terrain::{HEIGHT_UNITS, index_in};
@@ -228,7 +229,11 @@ impl Rivers {
     /// spills over the crest of a closed one, its flow through an open
     /// one (whose draining goes with its front).
     pub(super) fn hold_back(&mut self, k: usize, rain: u64) -> u64 {
-        let (s, open, drain) = (self.dams[k].stretch(), self.dams[k].open, self.dams[k].drain);
+        let (s, open, drain) = (
+            self.dams[k].stretch(),
+            self.dams[k].open,
+            self.dams[k].drain,
+        );
         let cap = self.dam_cap(s);
         let store = &mut self.store[s];
         *store += rain;
@@ -470,7 +475,7 @@ impl World {
     pub(crate) fn is_dam_building(&self, building: BuildingId) -> bool {
         (self.conquest.as_ref())
             .and_then(|c| c.structures.buildings().get(usize::from(building)))
-            .is_some_and(|b| b.is_dam())
+            .is_some_and(BuildingStats::is_dam)
     }
 
     /// Where a dam `player` draws along `line` would stand, or why it
@@ -509,7 +514,9 @@ impl World {
             return Err(Refusal::Rough);
         };
         let s = usize::from(rivers.stretch_of[first]);
-        if river.iter().any(|t| usize::from(rivers.stretch_of[t.2]) != s)
+        if river
+            .iter()
+            .any(|t| usize::from(rivers.stretch_of[t.2]) != s)
             || !rivers.has_ford(s)
             || river.len() > MAX_DAM_RIVER * usize::from(line.width)
         {
@@ -517,7 +524,10 @@ impl World {
         }
         // Its middle over the river: the tile nearest the line's middle.
         let (a, b) = (points[0], points[1]);
-        let (mx, my) = (i32::from(a.0) + i32::from(b.0), i32::from(a.1) + i32::from(b.1));
+        let (mx, my) = (
+            i32::from(a.0) + i32::from(b.0),
+            i32::from(a.1) + i32::from(b.1),
+        );
         let &(x, y, i) = (river.iter())
             .min_by_key(|t| ((4 * t.0 + 2 - mx).abs() + (4 * t.1 + 2 - my).abs(), t.2))
             .expect("some river");
@@ -548,7 +558,8 @@ impl World {
             st.standing().any(|j| {
                 let [fx, fy, w, d] = st.footprint(j);
                 st.stats_of(j).role == Role::Main
-                    && (fy..fy + d).any(|ty| (fx..fx + w).any(|tx| flooded.binary_search(&(tx, ty)).is_ok()))
+                    && (fy..fy + d)
+                        .any(|ty| (fx..fx + w).any(|tx| flooded.binary_search(&(tx, ty)).is_ok()))
             })
         });
         if halls
@@ -670,7 +681,10 @@ impl World {
             return Some(Refusal::NoBuildings);
         };
         let rivers = &self.flood.rivers;
-        match (c.structures.owned(structure, player), rivers.dam_of(structure)) {
+        match (
+            c.structures.owned(structure, player),
+            rivers.dam_of(structure),
+        ) {
             (Some(_), Some(k)) => rivers.spillway_refusal(k, open),
             _ => Some(Refusal::Unknown),
         }
@@ -783,7 +797,12 @@ impl World {
                 let weak = (c.structures.resolve(h))
                     .is_some_and(|i| c.structures.left_permille(i) < WEAK_PERMILLE);
                 if weak {
-                    (c.structures).batter(h, STRAIN_PER_TEN_THOUSAND, &mut self.nav, &self.regiments);
+                    (c.structures).batter(
+                        h,
+                        STRAIN_PER_TEN_THOUSAND,
+                        &mut self.nav,
+                        &self.regiments,
+                    );
                     strain = true;
                 }
             }

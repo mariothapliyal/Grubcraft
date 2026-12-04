@@ -2,7 +2,7 @@
 //! jam against one of its own bridges that grows past
 //! [`CLEAR_JAM_ABOVE`] mass, or that has worn the tile under it below
 //! [`CLEAR_JAM_BELOW`], gets a worker sent to clear it; a bridge tile hurt
-//! below [`MEND_BELOW`] gets one sent to mend it.
+//! (or a dam tile) below [`MEND_BELOW`] gets one sent to mend it.
 
 use super::{Look, Steward};
 use crate::conquest::Sense;
@@ -50,7 +50,7 @@ impl Steward {
         let reaction = s.reaction;
         (self.bridgework.sent).retain(|&(_, t)| s.now < t + reaction + SENT_FOR);
         let bridges: Vec<_> = (look.mine.iter())
-            .filter(|m| m.stats.role == Role::Bridge && m.finished())
+            .filter(|m| matches!(m.stats.role, Role::Bridge | Role::Dam) && m.finished())
             .collect();
         if bridges.is_empty() {
             return None;
