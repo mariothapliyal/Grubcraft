@@ -42,7 +42,7 @@ use gc_sim::shrines::MAX_SHRINES;
 use gc_sim::siege::{
     BeaconSetup, DamSetup, HoldingKind, HoldingSetup, LineSetup, MAX_BEACONS, MAX_DAMS,
     MAX_HOLDINGS, MAX_LINES, MAX_RELIEF, MAX_WAYS, MAX_WORKS, ROAD_POINTS, ReliefSetup, SiegeSetup,
-    WaySetup, WorkSetup,
+    WAY_POINTS, WaySetup, WorkSetup,
 };
 use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
 use gc_sim::titan::{MAX_BLOODSEEPS, MAX_BLOOMS, TitanSetup};
@@ -392,8 +392,10 @@ impl SiegeRecord {
         };
         w.var(self.ways.len() as u64);
         for k in &self.ways {
-            tile(w, k.from);
-            tile(w, k.to);
+            w.u8(k.len);
+            for &p in k.track() {
+                tile(w, p);
+            }
             w.u8(k.width);
         }
         w.var(self.dams.len() as u64);
@@ -525,9 +527,14 @@ impl SiegeRecord {
         let n: usize = r.var_as().filter(|&n| n <= MAX_WAYS)?;
         self.ways = (0..n)
             .map(|_| {
+                let len = r.u8().filter(|&n| (2..=WAY_POINTS as u8).contains(&n))?;
+                let mut points = [(0, 0); WAY_POINTS];
+                for p in &mut points[..usize::from(len)] {
+                    *p = tile(r)?;
+                }
                 Some(WaySetup {
-                    from: tile(r)?,
-                    to: tile(r)?,
+                    points,
+                    len,
                     width: r.u8()?,
                 })
             })
@@ -2714,8 +2721,12 @@ mod tests {
                 unit: 0,
             }],
             ways: vec![WaySetup {
-                from: (2, 56),
-                to: (14, 56),
+                points: {
+                    let mut p = [(0, 0); WAY_POINTS];
+                    p[..3].copy_from_slice(&[(2, 56), (14, 56), (14, 70)]);
+                    p
+                },
+                len: 3,
                 width: 3,
             }],
             dams: Vec::new(),

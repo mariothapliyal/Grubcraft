@@ -17,7 +17,7 @@ use gc_map::{Kind, Map};
 use gc_replay::{ConquestRecord, SiegeRecord};
 use gc_sim::siege::{
     ATTACKER_PERCENT, BEACON_DELAY_SECS, BeaconSetup, DamSetup, HoldingKind, HoldingSetup,
-    LineSetup, ROAD_POINTS, ReliefSetup, START_STORE, WaySetup, WorkSetup,
+    LineSetup, ROAD_POINTS, ReliefSetup, START_STORE, WAY_POINTS, WaySetup, WorkSetup,
 };
 use gc_sim::structures::{BuildingId, GATE, GROWN, LINE, NEEDS_POWER, POWERS_FIELD, Role, VEINS};
 use gc_sim::{Command, MAX_PARTIES, PlayerCommand, PlayerId, TICKS_PER_SECOND, Victories, World};
@@ -157,11 +157,11 @@ pub struct LayoutBeacon {
     pub hour: Option<u8>,
 }
 
-/// A hidden way of the layout: shut along `from`..`to`, `width` across.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A hidden way of the layout: shut along the track through `points`,
+/// `width` across.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayoutWay {
-    pub from: (i32, i32),
-    pub to: (i32, i32),
+    pub points: Vec<(i32, i32)>,
     pub width: u8,
 }
 
@@ -753,10 +753,18 @@ pub fn plan(
             })
             .collect(),
         ways: (layout.ways.iter())
-            .map(|w| WaySetup {
-                from: tile16(w.from),
-                to: tile16(w.to),
-                width: w.width,
+            .filter(|w| w.points.len() >= 2)
+            .map(|w| {
+                let mut points = [(0, 0); WAY_POINTS];
+                let len = w.points.len().min(WAY_POINTS);
+                for (p, &q) in points.iter_mut().zip(&w.points) {
+                    *p = tile16(q);
+                }
+                WaySetup {
+                    points,
+                    len: len as u8,
+                    width: w.width,
+                }
             })
             .collect(),
         dams: (layout.dams.iter())

@@ -176,25 +176,47 @@ pub struct ReliefSetup {
     pub unit: crate::UnitId,
 }
 
-/// A hidden way: the tiles along the line `from`..`to`, `width` across,
-/// shut to everyone until the attackers find it by holding its hut.
+/// The most points a hidden way's track bends through.
+pub const WAY_POINTS: usize = 8;
+
+/// A hidden way: the tiles along the track through its first `len`
+/// `points` (2 at least), `width` across, shut to everyone until the
+/// attackers find it by holding its hut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WaySetup {
-    pub from: (i16, i16),
-    pub to: (i16, i16),
+    pub points: [(i16, i16); WAY_POINTS],
+    pub len: u8,
     pub width: u8,
 }
 
 impl WaySetup {
-    /// The tiles it shuts on a map `tiles` across: its band `width` tiles
-    /// across, as drawn lines' are, in runs along each row.
+    /// A straight way from `from` to `to`.
+    pub fn straight(from: (i16, i16), to: (i16, i16), width: u8) -> WaySetup {
+        let mut points = [(0, 0); WAY_POINTS];
+        (points[0], points[1]) = (from, to);
+        WaySetup {
+            points,
+            len: 2,
+            width,
+        }
+    }
+
+    /// Its track's points.
+    pub fn track(&self) -> &[(i16, i16)] {
+        &self.points[..usize::from(self.len).min(WAY_POINTS)]
+    }
+
+    /// The tiles it shuts on a map `tiles` across: each leg's band `width`
+    /// tiles across, as drawn lines' are, in runs along each row.
     pub fn boxes(&self, tiles: u32) -> Vec<[i32; 4]> {
         let on = |v: i32| (0..tiles as i32).contains(&v);
-        let ends = (crate::tile(self.from), crate::tile(self.to));
-        let band = crate::drawn::DrawnPath::straight(ends.0, ends.1)
-            .curve()
-            .band(self.width.max(1));
-        let mut rows: Vec<(i32, i32)> = (band.into_iter())
+        let band = self.track().windows(2).flat_map(|leg| {
+            let ends = (crate::tile(leg[0]), crate::tile(leg[1]));
+            crate::drawn::DrawnPath::straight(ends.0, ends.1)
+                .curve()
+                .band(self.width.max(1))
+        });
+        let mut rows: Vec<(i32, i32)> = band
             .filter(|&(x, y)| on(x) && on(y))
             .map(|(x, y)| (y, x))
             .collect();

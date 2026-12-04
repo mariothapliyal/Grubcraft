@@ -525,11 +525,11 @@ fn beats_world() -> World {
     ];
     // A way across the whole map, so the north is cut off from the south
     // until it is found.
-    let ways = [WaySetup {
-        from: (WAY_X as i16, 0),
-        to: (WAY_X as i16, MAP as i16 - 1),
-        width: 3,
-    }];
+    let ways = [WaySetup::straight(
+        (WAY_X as i16, 0),
+        (WAY_X as i16, MAP as i16 - 1),
+        3,
+    )];
     world_with(
         crate::Ground::FLAT,
         &Beats {

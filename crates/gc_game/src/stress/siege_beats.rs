@@ -125,11 +125,7 @@ fn run(real: &Real, report: &mut Report) {
             hour: None,
         }],
         relief: &relief,
-        ways: &[WaySetup {
-            from: WAY.0,
-            to: WAY.1,
-            width: 3,
-        }],
+        ways: &[WaySetup::straight(WAY.0, WAY.1, 3)],
         dams: &[DamSetup {
             building: real.building("Stone Weir"),
             from: DAM.0,
