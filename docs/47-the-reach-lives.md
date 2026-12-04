@@ -283,7 +283,7 @@ One playtest in the real game with everything on: full six-player and 1v1 Conque
 
 Not seen in play: floods and spillways (the headless matches played under a still sky, now `AI_LIVING=1` plays the seasons' weather and Titan Events), hamlet sacks and caravan robbery (only Warlords raid). The balance pass with `AI_LIVING=1`: the Conquest arena's General beats Veteran in 15 of 24 (62%, as before M4). The tournament flags six pairs, five of them the Shard Choir's (52 of 192 Conquest wins, first army at 7:23 against 4:06 to 6:02), with Brood v Concord on Ribcage Pass the sixth; no M4 system's numbers stand out, so nothing was tuned here, and the Choir's numbers go to Mario.
 
-After #489, three matches with the seasons' weather showed dams and floods in the real game (shots 21 to 28): a Glass Sluice and a Stone Weir finished, a full reservoir, a Great Flood over a hamlet's banks. A pool behind a dam that looked flat was winter ice, and a dam that wouldn't select belonged to the side not being watched. Generals still dammed only 2 matches in 20, because the whole line's price was never spare at once; they now save for a dam they found a line for (see [18](18-ai.md)), 7 in 20.
+After #489, three matches with the seasons' weather showed dams and floods in the real game (shots 21 to 28): a Glass Sluice and a Stone Weir finished, a full reservoir, a Great Flood over a hamlet's banks. A pool behind a dam that looked flat was winter ice, and a dam that wouldn't select belonged to the side not being watched. Generals still dammed only 2 matches in 20, because the whole line's price was never spare at once; they now save for a dam they found a line for (see [18](18-ai.md)), 6 in 20.
 
 ## Order and timing
 

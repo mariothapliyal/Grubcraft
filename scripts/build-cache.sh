@@ -6,8 +6,9 @@
 # those are always rebuilt from the checkout.
 #
 # The shared folder refuses files over about 500 MB, so a set is split into
-# parts of at most 400 MB: <key>.tar.gz.part-000, -001, ... and a <key>.done
-# marker that holds the part count and is written last. Restore uses a set
+# parts of at most 400 MB: <key>.<set>.part-000, -001, ... and a <key>.done
+# marker, written last, that names the set and its part count (each save
+# writes a set of its own, so two saving at once can't mix their parts). Restore uses a set
 # only when the marker and every part are there. A whole <key>.tar.gz file
 # from older saves still restores.
 #
@@ -28,28 +29,26 @@ key=$( { cat Cargo.lock Cargo.toml rust-toolchain.toml; rustc -V; uname -m; } | 
 file="$dir/$key.tar.gz"
 marker="$dir/$key.done"
 tmp=""
+# This save's own set of parts.
+set_id="$$-$RANDOM"
 
-# Prints the part count when this key has a complete set of parts, and
-# returns 1 otherwise.
+# Prints the paths of this key's parts, in order, when the marker names a
+# complete set, and returns 1 otherwise.
 complete_parts() {
-  local n i idx
+  local id n i idx
   [ -f "$marker" ] || return 1
-  read -r n < "$marker" || return 1
-  case "$n" in
-    ''|*[!0-9]*) return 1 ;;
-  esac
-  [ "$n" -gt 0 ] || return 1
+  read -r id n < "$marker" || return 1
+  [[ $id =~ ^[0-9]+-[0-9]+$ && $n =~ ^[1-9][0-9]*$ ]] || return 1
   for ((i = 0; i < n; i++)); do
     printf -v idx '%03d' "$i"
-    [ -f "${dir:?}/$key.tar.gz.part-$idx" ] || return 1
+    [ -f "${dir:?}/$key.$id.part-$idx" ] || return 1
+    echo "$dir/$key.$id.part-$idx"
   done
-  echo "$n"
 }
 
-# Deletes what a failed save left behind for this key. Save only runs when no
-# complete set exists, so these files are never a usable cache.
+# Deletes what this save wrote, when it fails.
 drop_partial() {
-  rm -f -- "${dir:?}/$key".tar.gz.part-* "${dir:?}/$key".tmp.* "${dir:?}/$key".done.tmp.* 2>/dev/null || true
+  rm -f -- "${dir:?}/$key.$set_id".part-* "${dir:?}/$key.done.tmp.$set_id" 2>/dev/null || true
   if [ -n "$tmp" ]; then
     rm -f -- "$tmp"
   fi
@@ -61,12 +60,18 @@ fail() {
   exit 1
 }
 
-# Removes what failed saves left in the shared folder more than an hour ago:
-# temp parts, and the broken files of the old single-file save
-# (<key>.tar.gz.part.<pid>). Other keys' caches stay, for other branches.
+# Removes what failed saves left in the shared folder more than a day ago:
+# this key's parts of sets the marker doesn't name, stray markers, and the
+# broken files of the old single-file save (<key>.tar.gz.part.<pid>). Other
+# keys' caches stay, for other branches.
 prune_cache() {
-  find "${dir:?}" -maxdepth 1 -type f \( -name '*.tmp.*' -o -name '*.tar.gz.part.*' \) \
-    -mmin +60 -exec rm -f -- {} +
+  local id f
+  read -r id _ < "$marker" || return 1
+  find "${dir:?}" -maxdepth 1 -type f -mmin +1440 \
+    \( -name "$key.*.part-*" -o -name '*.done.tmp.*' -o -name '*.tar.gz.part.*' \) -print |
+    while read -r f; do
+      [[ $f == "$dir/$key.$id.part-"* ]] || rm -f -- "$f"
+    done
 }
 
 case "${1:-}" in
@@ -74,14 +79,10 @@ case "${1:-}" in
     if [ -d target/debug/deps ] || [ -d target/release/deps ]; then
       exit 0
     fi
-    if n=$(complete_parts); then
-      echo "build cache: unpacking $key ($n parts)"
+    if listed=$(complete_parts); then
+      mapfile -t parts <<< "$listed"
+      echo "build cache: unpacking $key (${#parts[@]} parts)"
       mkdir -p target
-      parts=()
-      for ((i = 0; i < n; i++)); do
-        printf -v idx '%03d' "$i"
-        parts+=("$dir/$key.tar.gz.part-$idx")
-      done
       cat -- "${parts[@]}" | tar -xzf - -C target
     elif [ -f "$file" ]; then
       echo "build cache: unpacking $key"
@@ -126,9 +127,9 @@ print("\n".join(sorted({n.replace("-", "_") for n in names} | names)))')
       rm -f -- "$tmp"
       exit 0
     fi
-    # Write the parts under a temp prefix. Restore cannot see them until they
-    # are renamed and the marker is written last.
-    prefix="$dir/$key.tmp.$$-"
+    # Write this save's own set. Restore cannot see it until the marker
+    # naming it is written, last.
+    prefix="$dir/$key.$set_id.part-"
     echo "build cache: writing $key in parts of $chunk"
     split -b "$chunk" -d -a 3 "$tmp" "$prefix" || fail "could not write the parts to $dir"
     # The shared folder has cut files short without an error before: check
@@ -139,11 +140,8 @@ print("\n".join(sorted({n.replace("-", "_") for n in names} | names)))')
     if [ "$total" -ne "$size" ]; then
       fail "the parts hold $total bytes, expected $size"
     fi
-    for part in "${parts[@]}"; do
-      mv -- "$part" "$dir/$key.tar.gz.part-${part##*-}" || fail "could not rename $part"
-    done
-    printf '%s\n' "$count" > "$dir/$key.done.tmp.$$" || fail "could not write the marker"
-    mv -- "$dir/$key.done.tmp.$$" "$marker" || fail "could not write the marker"
+    printf '%s %s\n' "$set_id" "$count" > "$dir/$key.done.tmp.$set_id" || fail "could not write the marker"
+    mv -- "$dir/$key.done.tmp.$set_id" "$marker" || fail "could not write the marker"
     rm -f -- "$tmp"
     tmp=""
     prune_cache || echo "build cache: could not clean up old files in $dir" >&2

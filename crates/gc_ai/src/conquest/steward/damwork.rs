@@ -48,6 +48,10 @@ const DAM_SPARE: u32 = 250;
 /// How long it saves for a dam it found a line for but couldn't pay for,
 /// before looking again whether it still wants it.
 const SAVE_FOR: u32 = 90 * TICKS_PER_SECOND;
+/// The longest it saves for dams it can't yet pay for, all told, and how
+/// long it then goes without (its tier and towers come first meanwhile).
+const SAVE_MOST: u32 = 4 * 60 * TICKS_PER_SECOND;
+const SAVE_REST: u32 = 4 * 60 * TICKS_PER_SECOND;
 /// How long an order to draw a dam has to show on the rivers' list before
 /// it looks again.
 const ORDER_WAIT: u32 = 30 * TICKS_PER_SECOND;
@@ -77,6 +81,8 @@ pub(super) struct Damwork {
     tries: u8,
     /// What it saves for a dam it found a line for.
     goal: Option<Goal>,
+    /// When it began saving for a dam without paying for one yet.
+    saving_since: Option<u32>,
 }
 
 /// What a mind saves for a dam: the Steward's saving, which is the price
@@ -158,24 +164,34 @@ impl Steward {
             u32::from(b.stats.cost_grub) * tiles,
             u32::from(b.stats.cost_marrow) * tiles,
         );
-        let over = if saved { 0 } else { DAM_SPARE };
+        let saving = (price.0 + super::engineer::RESERVE, price.1);
+        let over = match saved && goal.is_some_and(|g| g.saving == saving) {
+            true => 0,
+            false => DAM_SPARE,
+        };
         let paid = spare >= price.0 + over && marrow >= price.1;
         // Save for it, as for a hero: the army trains with what is over;
         // and on while the order is on its way, as the sim takes the price
-        // only when the order lands.
-        let saving = (price.0 + super::engineer::RESERVE, price.1);
-        self.damwork.goal = Some(Goal {
-            saving,
-            until: s.now + SAVE_FOR,
-        });
+        // only when the order lands. Not for ever: a while without after.
+        let since = *self.damwork.saving_since.get_or_insert(s.now);
         if !paid {
+            if s.now < since + SAVE_MOST {
+                self.damwork.goal = Some(Goal {
+                    saving,
+                    until: s.now + SAVE_FOR,
+                });
+            } else if s.now >= since + SAVE_MOST + SAVE_REST {
+                self.damwork.saving_since = None;
+            }
             return None;
         }
-        let w = self.builder_at(s, look, line.path.ends().0)?;
+        // Paid for: kept back on, a worker free or not.
+        self.damwork.saving_since = None;
         self.damwork.goal = Some(Goal {
             saving,
             until: s.now + ORDER_WAIT,
         });
+        let w = self.builder_at(s, look, line.path.ends().0)?;
         self.damwork.ordered = Some((s.now, own));
         self.damwork.tries += 1;
         let order = Command::DrawLine {

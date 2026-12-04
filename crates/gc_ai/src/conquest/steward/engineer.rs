@@ -316,12 +316,14 @@ impl Steward {
                 self.engineer.barricaded = None;
             }
         }
-        // A dam it saved for is what the saving is for: the reserve alone.
-        let kept = match self.saving_for_dam(s.now) {
-            true => RESERVE,
-            false => RESERVE + self.ledger.saving.0.min(SAVING_KEPT),
-        };
+        let kept = RESERVE + self.ledger.saving.0.min(SAVING_KEPT);
         let spare = bank.grub.saturating_sub(kept);
+        // A dam it saved for is what the saving is for: the dam may spend
+        // all but the reserve, other works not.
+        let for_dam = match self.saving_for_dam(s.now) {
+            true => bank.grub.saturating_sub(RESERVE),
+            false => spare,
+        };
         let full = s.plan.fortifies == Fortify::Full;
         let late = s.now >= wall_after(s.caution);
         // Most pressing first: a breach in its ring, a way to the enemy,
@@ -339,7 +341,7 @@ impl Steward {
             })
             .or_else(|| full.then(|| self.bridge(s, look, home, spare)).flatten())
             .or_else(|| {
-                full.then(|| self.dam(s, look, home, (spare, bank.marrow)))
+                full.then(|| self.dam(s, look, home, (for_dam, bank.marrow)))
                     .flatten()
             })
             .or_else(|| self.clear_way(s, look, home))
