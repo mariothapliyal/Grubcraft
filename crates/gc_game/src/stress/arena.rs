@@ -56,6 +56,8 @@ impl Arena {
                 cover: Vec::new(),
                 land: Vec::new(),
                 objects: Vec::new(),
+                rivers: Vec::new(),
+                lakes: Vec::new(),
                 set_pieces: Vec::new(),
             },
             map: OnceCell::new(),
