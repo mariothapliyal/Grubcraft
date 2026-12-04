@@ -9,7 +9,7 @@ use gc_ai::conquest::opening::Opening;
 use gc_ai::{Difficulty, Mind, Minds};
 use gc_data::{Faction, GameData};
 use gc_map::Map;
-use gc_replay::ConquestRecord;
+use gc_replay::{ConquestRecord, SkyRecord};
 use gc_sim::{
     Capacities, ConquestUnit, MatchSetup, PlayerCommand, TickStats, UnitStats, Victories, World,
 };
@@ -76,6 +76,8 @@ pub(crate) struct Headless<'a> {
     teams: Vec<u8>,
     /// Each player's faction and team.
     sides: Vec<(Faction, u8)>,
+    /// The sky it plays under ([`Headless::with_sky`]), else a still one.
+    sky: Option<SkyRecord>,
 }
 
 impl<'a> Headless<'a> {
@@ -88,10 +90,19 @@ impl<'a> Headless<'a> {
             factions: factions.to_vec(),
             map,
             seed,
+            sky: None,
         }
     }
 
-    /// The battle setup the world is made with (generals on, still sky).
+    /// Played under `sky` (the lobby's weather and seasons, say) instead
+    /// of a still sky.
+    pub fn with_sky(mut self, sky: SkyRecord) -> Headless<'a> {
+        self.sky = Some(sky);
+        self
+    }
+
+    /// The battle setup the world is made with (generals on, a still sky
+    /// unless [`Headless::with_sky`]).
     pub fn setup(&self) -> MatchSetup<'_> {
         MatchSetup {
             seed: self.seed,
@@ -102,7 +113,7 @@ impl<'a> Headless<'a> {
             teams: &self.teams,
             ground: self.map.ground(),
             champions: false,
-            sky: gc_sim::Sky::STILL,
+            sky: self.sky.as_ref().map_or(gc_sim::Sky::STILL, SkyRecord::sky),
             generals: true,
         }
     }

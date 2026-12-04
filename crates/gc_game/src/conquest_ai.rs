@@ -604,10 +604,29 @@ pub(crate) mod tests {
         let journal = trace == "2";
         let trace = journal || trace == "1";
         let real = Real::load();
-        let game = Headless::new(&real, map, factions, seed);
-        let (data, units) = (&real.data, &real.units);
         let defaults = gc_ui::lobby::LobbySettings::default();
-        let plan = game.plan(Tempo::Standard, conquest::victories(defaults.victory));
+        // AI_LIVING=1: the lobby's living world too, Titan Events and the
+        // Conquest weather through the seasons (floods and all), as a real
+        // match is played; else none of it, as the checks are pinned to.
+        let living = std::env::var("AI_LIVING").is_ok_and(|v| v == "1");
+        let mut game = Headless::new(&real, map, factions, seed);
+        if living {
+            let conquest = gc_ui::lobby::LobbySettings {
+                mode: gc_ui::lobby::GameMode::Conquest,
+                ..defaults.clone()
+            };
+            game = game.with_sky(gc_match::battle::sky_of(&conquest, seed));
+        }
+        let (data, units) = (&real.data, &real.units);
+        let victories = conquest::victories(defaults.victory);
+        let plan = match living {
+            true => game.plan_with(
+                Tempo::Standard,
+                victories,
+                conquest::LandOptions::of(&defaults),
+            ),
+            false => game.plan(Tempo::Standard, victories),
+        };
         assert!(plan.victories.any() && plan.victories != Victories::default());
         let mut world = game.world(&plan);
         let mut minds = game.minds();
