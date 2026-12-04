@@ -107,6 +107,6 @@ AI players are no longer a later mode: they arrive in stages with Field Battle (
 
 | Mode | Idea | Needs |
 |---|---|---|
-| **Co-op Siege** | Up to 6 players defend a hamlet against Titan-spawn waves | Wave scripting |
+| **Co-op Siege** | Up to 6 players defend a hamlet against Titan-spawn waves. *The Siege mode (attackers against a fortress) is planned in [48 · Siege](48-siege.md) (2026-12-04); this co-op form, Last Stand, gets its own plan once that ships.* | Wave scripting |
 | **Naval maps** | Water lanes, ships, coastal raids | Naval units, water pathing |
 | **King of the Corpse** | Short 4-player FFA where the Heart moves | A variant map script |

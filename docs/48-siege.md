@@ -1,0 +1,352 @@
+# 48 · Siege: the flagship mode
+
+Mario's ask (2026-12-04, 12:42 pm NZDT): "After doing stage 8B, can an Opus 5.5 on high plan out siege mode? So the maps, gameplay differences, etc. It really should be a flagship mode." His steer on the first draft (2026-12-05, 12:33 am NZDT): several options, not only a fortress; "quite heavily terrain based", for example **five set maps**; start with a **massive amount of income**; canyons to fight through, strategic mountains, rivers and lakes; "a clear flow of strategic sieges, utilizing the maps as storytelling", in the spirit of Helm's Deep and the 300 Spartans; immersive, and not focused on one choke point, because real sieges are fought over strategic terrain.
+
+This document is the plan. It was reviewed on Opus twice (see [Checks on this plan](#checks-on-this-plan)).
+
+**Mario's decisions (2026-12-05, 1:12 am NZDT):** "yes to everything and implement all the sides like 1v2, 2v3, etc. I don't want you measuring anything. Just implement this really damn good." So every call below is approved; uneven sides (1v2, 2v1, 2v3, 3v2 and the rest) are built from the start; and there is no measuring stage, tournament or balance pass. The first-pass numbers here are the numbers. Tests and stress scenarios check that things work, not how they balance.
+
+It is grounded in `main` after #487 (dams): fortifications, all eight stages ([26](26-fortifications.md)); gates, door grids and crowding at gates (#203, #400); armies that march ([42](42-armies-that-march.md)); heroes ([43](43-heroes.md), [44](44-hero-abilities.md)); prisoners ([45](45-prisoners.md)); the living world of M4, with Shrines, frontier sites and Restage ([47](47-the-reach-lives.md)); the water engine and dams ([39](39-water-engine.md)); the hand-written maps (`data/maps/*.ron`, Ribcage Pass and The Four Teeth); the roadmap's "Co-op Siege" row ([13](13-roadmap.md#after-10-unordered)); and the campaign's stronghold battles ([19](19-campaign.md)).
+
+## The idea
+
+Siege is a war over one piece of land that tells a story. One side holds it: a pass, a gorge, a mesa, a river city, a line of ridges, with walls and forts where the land needs them. The other side has come to take it. Both start rich, with a war chest that pays far more than any Conquest economy, so the match is about armies, engines, works and ground, not about workers. The land sets the plot. The attackers fight up a canyon to the outer forts, find a way round or force the narrows, break the great wall, and storm the last keep, while the defenders fall back from one position to the next, buying time.
+
+It runs 25 to 45 minutes, works from 1v1 to 3v3 and against the computer, and comes in two forms:
+
+- **Story sieges** (the flagship): **five set maps**, each written by hand like Ribcage Pass, each with its own story, its own strategic terrain, three or more ways in and a flow of objectives in acts.
+- **Fortress siege**: a fortress laid on random grown land by a fortress builder, for variety once the set maps are in.
+
+**Last Stand**, the co-op form (players together holding a town against Titan-spawn waves, the roadmap's Co-op Siege), gets its own plan once Siege ships; it reuses the maps, the kit and the AI built here.
+
+## Why it can be a flagship now
+
+Almost every hard piece already exists and has been played through in Conquest:
+
+- **Walls, gates and towers for every faction** at three levels, with the faction twists, gatehouses, Arrow, Bolt and Blast towers, traps, stakes and barricades ([26](26-fortifications.md)).
+- **Manning and ladders:** regiments man raised walls (shooters reach 120% and take half from arrows), and foot climb ladders 3 wide at half damage, spears and pikes doing half again to climbers.
+- **Gates that know sides,** with per-side walking grids, Auto gates a rout can carry its pursuers through, and crowding at gates fixed (#400).
+- **Strategic ground that already matters:** downhill shots reach 115%; troops in water take 120% in melee; fords rise with rain and floods run down rivers; dams hold reservoirs, open spillways and burst; bridges fall with the regiments on them; woods and tall grass hide ambushes; Gut Fog halves sight in low ground; night cuts sight to 45% of the day's and hides unlit regiments beyond 6 tiles.
+- **The day turns:** the sky's clock runs through the match (an hour of the day is 20 minutes of play), so a dusk assault can become a night fight and a night fight a dawn.
+- **Siege engines and artillery:** the Ember Battering Ram and the Concord Mausoleum Engine (siege, x3.0 against Fortified), the Ember Rocket Cart (reach 60) and the Broodmother Bulk (45), and the Choir's Monolith.
+- **Armies that march:** brigades, the column of march and drawn roads.
+- **Computer players** that wall, man walls, assault gates first, climb ladders, use rivers and build and break dams.
+- **Hand-written maps:** a map is a few dozen shapes and objects in a RON file (`gc_map::def`), with no symmetry required (`Symmetry::None`), so a set map is a readable text file an author can tune. Today only grown land has flowing rivers, fords and the water engine's levels (`stamp.rs` takes `flow` and `levels` from grown land only; hand-written maps have still water), so the map format's first job is rivers ([stage 2](#stage-2--the-map-format-and-the-first-map-map-tools)).
+
+## How Siege differs from Conquest and Field Battle
+
+| | Conquest | Field Battle | **Siege** |
+|---|---|---|---|
+| Sides | 2 to 6, symmetric | 2 to 6, symmetric | Attackers against defenders: any sizes up to six players, even or uneven (1v2, 2v3 and the rest); any slot can be a computer player |
+| Map | Made or shipped, symmetric | Made | Five set story maps (or a fortress on random land); asymmetric |
+| Start | One hall, a few workers | An army | Both sides at tier 2 with a base, workers and a first army; defenders also hold the map's forts and walls |
+| Economy | Gathering | None | **War chest:** a large income paid without gathering, more for every **holding** held |
+| Flow | Open | One battle | **Acts:** the approach, the outer works, the last stand |
+| Win | Annihilation or the Heart | Hold the field | Attackers: hold the map's **last objective**, or put the defenders out. Defenders: hold until the **clock** runs out, or put the attackers out |
+| Length | 20 to 60 min | 5 to 20 min | 25 to 45 min |
+
+## The war chest (massive income)
+
+Siege keeps Conquest's rules for building, training, tiers, workers, upkeep and supply, and replaces gathering with a war chest:
+
+- **Start rich, spend on what matters:** each side starts at tier 2 with 5,000 Grub and 1,500 Marrow (first pass), its base on the map, its workers, and a first army. Defenders also start with the map's walls, gates, towers and forts finished.
+- **Paid, not gathered:** each side is paid a base income every 5 seconds without any workers gathering: 3,000 Grub and 600 Marrow a minute (first pass: a strong Conquest economy makes about 1,000 Grub a minute between minutes 10 and 15, by the map checker's income figures, so this is about three times that from the first second). Seeps and veins on a story map are scenery. Workers build, repair and raise walls.
+- **Holdings pay more and raise supply:** every holding (objective) pays its holder a share on top (first pass 200 Grub and 50 Marrow a minute each) and **raises its holder's supply cap by 10**. In a Siege the cap starts at 120 and holdings take it up to 180 at most. With money everywhere, supply is what holdings really buy: taking ground lets the attackers field more and makes the defenders field less, so the terrain is the economy.
+- **Attackers' edge:** the attackers' base income is higher (130% of the defenders', more on a map whose story says so), since they must replace what dies against walls.
+- **What stays scarce:** supply, build and train times, and ground. Upkeep applies to the war chest as it does to gathered Grub (55% above 100 supply). Towers and walls cost no supply, so a Siege caps towers at 12 a player beyond the map's own, or money would become a forest of towers. Stage 0 sizes the chest so a side can always replace its losses and build engines, but can't afford everything at once.
+- **Faction economies:** the faction meters (Honor, Resonance, Tithe and the others) and powers work as in Conquest. Caravans and seeps don't, so the Concord's and the Brood's gathering identity is set aside in Siege. The Brood builds more Hatchery Pits for more larvae, and the Choir needs its Resonators or Siphons for supply; stage 0 measures both. The Concord's Indentured regiments take no supply, and a siege is mass death that fills the Tithe, so they would slip past Siege's scarce resource: whether they count against supply in a Siege is a call for Mario.
+
+## How a story siege goes
+
+1. **Lobby.** One of the five maps, who attacks, factions, the clock (the map's own, or longer or shorter), Tempo, and **Play both sides** (below). Each map sets its own time of day, weather, and how fast the hours pass.
+2. **A short opening.** The camera follows the map's story for about 20 seconds (skippable): three lines of text over a flight along the attackers' way in, from their camp to the last keep. Then the match starts.
+3. **Act 1, the approach.** Forward positions on the strategic ground: a ford, a bridge fort, a watch hill, a canyon mouth, a beacon. Each is a **holding**. Defenders delay; attackers take them and win income, time on the clock and ground to build on.
+4. **Act 2, the outer works.** The main line: a wall across a valley, the narrows, a river front. Several ways at it: the gate, the walls, a weak point, a way round.
+5. **Act 3, the last stand.** The keep, the inner city, the hill. The attackers win by holding its **last objective** for 2 minutes (the Titan's Heart rule in `gc_sim::verdict`, with Siege's own hold time and no unlock time; a contest pauses the hold rather than starting it again, so one regiment slipping in can't wipe out a long hold), or by putting the defenders out (every main building down; in a Siege nobody lays a new main building, except attackers at a forward camp, so the 90 seconds' grace can't drag on).
+6. **The clock.** Defenders win when it runs out, or by putting the attackers out (every attacking main building down). The first time the attackers take each holding it adds time (first pass 3 minutes; retaking a lost one adds none, so time can't be farmed), so a fast advance is rewarded and a stalled one runs out.
+
+An act is not a wall that opens: the attackers may go for any holding at any time, and the map lets them skip ahead by a way round. Acts are how the land is laid out, so the story reads in the order most matches play it.
+
+**Holdings** are taken by the Shrine rule (standing regiments within 5 tiles for 20 s; a hostile regiment within 5 tiles contests it), except that regiments up on a walkway don't count, so a fort's holding stands in a yard at least 8 tiles across. Holdings have their own pool (up to 16 a map), apart from Shrines. A holding the attackers take becomes ground they can build on (a forward camp: production buildings and towers within 16 tiles of it), costs every defending regiment 10 morale once, and its share of income changes hands. Defenders can retake it the same way.
+
+**Story beats** are map events, seeded and lockstep-safe as Titan Events are:
+
+- **A beacon:** a holding that, while the defenders hold it, can be lit once; a set time later (first pass 6 minutes) a relief army joins the defenders from a map edge behind the attackers.
+- **A hidden way:** a narrow track over a ridge, unseen and closed to the attackers until they find it, by holding a hut beside it for 30 s (a price in time and risk, since money is no price under a war chest).
+- **A weak point:** wall pieces built weaker (a culvert over a dry channel, an old breach mended in haste): the same wall at lower hit points, written in the map. Walls never stand on water tiles today, so a culvert is written as dry tiles where the stream runs under in a pipe.
+- **Water:** a dam that is a holding (in a Siege its holder works the spillway, a new rule: today only a dam's owner can, and buildings never change hands), a ford that rises with the map's rain, shallows that the rain shuts.
+- **Light:** the start hour and the hours' pace (the sky already takes its day's length as a setup field, `Sky.day_ticks`), so a night battle can end at dawn.
+
+**Play both sides:** a lobby option to play a map twice with sides swapped; whoever took the last objective faster wins.
+
+**Siege-only switches:** no gathering, creeps, hamlets, companies or Titan Events; no Ransom or Execute (main buildings hold prisoners today). Prisoners are still taken and show on the result card.
+
+## The five set maps
+
+Each is a hand-written map (the `data/maps/*.ron` format, with the additions in [stage 2](#stage-2--the-map-format-and-the-first-map-map-tools)), asymmetric, with the attackers' camp on one side and the defenders' land on the other. Each has a story, strategic terrain, at least three ways at its outer works, and objectives in acts. Names are Grubcraft's own: the story is inspired by real and famous sieges, never copied from one.
+
+### 1. The Gullet (the few against the many)
+
+*Story:* the only road into the Reach runs along the Titan's throat, between sheer ribs and a bile lake. An old wall closes the narrowest stretch. A few hold it against many.
+
+- **Terrain:** a lakeshore road 12 to 20 tiles wide under cliffs, narrowing to 9 at the Old Wall; the lake on one side (deep, with shallows at its end); ribs too steep to climb; beyond the wall, a hillock and the defenders' town in a valley.
+- **Ways in:** the Old Wall in the narrows (a gate and a level-2 wall); the lake shallows at the far end, a ford that rises with rain and is shut in a storm; and a goat track over the ribs, 3 tiles wide and about 100 tiles long over soft, slow going, opened by holding a shepherd's hut, which comes down behind the wall.
+- **Acts:** 1, the lakeshore outposts (two watch towers, a beacon); 2, the Old Wall; 3, the hillock and the town hall.
+- **Why it isn't one choke:** the narrows are the obvious fight, but the shallows and the goat track make the defenders split a small army three ways. The defenders' income is lower and the attackers' far higher (first pass 160%): few against many.
+- **Players:** 1v1 and 2v2, 320 tiles.
+
+### 2. Deepwall (the night siege)
+
+*Story:* at dusk an army reaches a gorge where a mountain people shelters behind a great wall and a keep on a rock. They must hold until dawn.
+
+- **Terrain:** a broad valley narrowing into a gorge; across the gorge's mouth, a long curtain wall from cliff to cliff with a stream running out under it through a culvert; behind it, a keep on a rock spur reached by a ramp and causeway to its gate; caves at the gorge's back.
+- **Ways in:** the culvert (dry wall tiles at half strength where the stream is piped under); ladders and siege towers anywhere along the curtain; the curtain's gate; and, once inside, the causeway to the keep's gate or ladders up the spur's lower wall.
+- **Acts:** 1, the dyke and the valley farms (holdings in the field before the wall); 2, the curtain wall; 3, the keep, and the caves as the last objective.
+- **Beat:** it starts at 19:00 (dark from about 19:30) and the hours pass about twelve times as fast (an hour in about 1.7 minutes), so dawn comes at about minute 19. If the defenders lit the keep's beacon and still hold it at dawn, a relief army rides down the valley side behind the attackers. On Deepwall holdings add no time: the clock is the night.
+- **Why it isn't one choke:** the culvert, the whole length of the curtain and the gate are three attacks at once; the relief army turns the end into a battle on two fronts.
+- **Players:** 1v1 to 3v3, 448 tiles.
+
+### 3. The Crown Mesa (the ramp)
+
+*Story:* rebels hold a fortress on a mesa in a land of canyons. The only path up is a single switchback. The besiegers must fight through the canyons and build a ramp.
+
+- **Terrain:** a maze of canyons, 6 to 14 tiles wide, with forts on the rims at the junctions; the mesa in the middle, its cliffs 6 tiles high; a switchback path 3 tiles wide up one face; three ramp sites, each a sloped apron of rubble at a cliff's foot written into the map; dry ground, no rivers.
+- **Ways in:** the switchback, guarded by towers all the way up; a **siege ramp** built up the cliff at one of the three ramp sites (a new work in the [kit](#the-siege-kit)), slow and under fire from the walls; and ladders against the low level-2 rim walls where the cliff is lowest (ladders climb only raised walls, so the map puts walls where ladders should go).
+- **Acts:** 1, the canyon forts (three, on three routes through the canyons, each a holding); 2, the foot of the mesa and the ramp; 3, the citadel on top.
+- **Why it isn't one choke:** three canyon routes to three faces of the mesa; the rim forts command the canyons below with downhill fire, so the canyon you take decides where the ramp can go.
+- **Players:** 1v1 to 2v2, 320 tiles.
+
+### 4. Marrowmere (the lake city)
+
+*Story:* a rich city stands on an island where a river runs into a lake. Two bridges reach it, each with a fort at its land end. Upstream, the city's dam holds back a reservoir.
+
+- **Terrain:** a wide lake, the river running in from the hills through fords that rise with rain; the island city walled at level 3; two bridges, each with a bridge fort on the shore, the north one near the river's mouth; shallows across the lake on the far side, a causeway of ford-deep water that the map's rain shuts; the dam upstream in a narrow valley, with the defenders' outpost on it, a holding.
+- **Ways in:** storm a bridge fort and cross its bridge; ford the river when it is low and come round the lakeshore to wade the shallows; take the dam (its holder works the spillway in a Siege), then send its water down on the fords and the north bridge, or break it for a flood that strikes everything downstream to the lake (a burst stops where the river meets the lake, so it never reaches the city).
+- **Acts:** 1, the dam and the upriver fords; 2, the bridge forts; 3, the island city's gate.
+- **Why it isn't one choke:** three approaches over water, each changed by the dam and the weather. Rain closes the fords and helps the defenders; the dam is a prize for both.
+- **Players:** 2v2 to 3v3, 448 tiles.
+
+### 5. The Ribwall (the great walls)
+
+*Story:* the capital lies inside the Titan's ribcage. Each rib is a ridge; between them, valleys run down to the city behind a double land wall. Above it all stands the Sternum, a peak that sees everything.
+
+- **Terrain:** four valleys between five ribs, each valley 14 to 24 tiles wide, crossing passes over the ribs; a moat (a stream dammed in front of the wall); an outer wall at level 2 and an inner wall at level 3 with towers every 16 tiles; the Sternum peak on the attackers' left, its top in reach of the outer wall for artillery.
+- **Ways in:** down any valley to its gate; over the passes from one valley to another to come at an unwatched stretch; and the Sternum, whose holder sees 32 tiles round it and whose artillery outranges the walls' towers.
+- **Acts:** 1, the valley watch forts and the Sternum; 2, the outer wall; 3, the inner wall and the palace square.
+- **Why it isn't one choke:** four valleys and the passes between them make it a wide front, the map for big team games; the Sternum is the strategic mountain both sides want.
+- **Players:** 2v2 to 3v3, 640 tiles.
+
+## The fortress siege (random land)
+
+The second form, after the set maps: a fortress laid on random grown land by a fortress builder grown from the computer players' ring planner (`steward/ringwork.rs`), in three sizes (Outpost, Castle, Citadel), with its acts made from its rings. It gets its own short plan when stage 6 starts.
+
+## Fortifications on every map
+
+- **The defending side shares them.** Every defending player may man any wall or gatehouse on the map, open and lock its gates, and counts as inside its Walled Town. Today manning takes only the player's own walls and the town fill only its owner's (`manning.rs`, `towns.rs`), so this is a Siege-only rule. Each defending player is given a share of the forts and buildings, so each has something of their own to lose.
+- **Faction character:** each faction's walls keep their twists. Castle Walls drop stones; Mausoleum Walls mend from every death at their foot; the Choir has no gates, walks through its own walls and its walls drop without power, so its maps place its Resonators and they become targets; Brood walls heal on root-veins and wither when the veins are cut, so its maps lay its veins. A set map's walls take the defenders' faction's look, laid by the map's lines.
+- **Town life** (lanterns, smoke, carts, worn paths) runs inside the towns and forts. Drawing only.
+
+## The siege kit
+
+Built at an attacker's camp or forward camp with the war chest. It is a Siege-only list, **not added to Conquest rosters** (no faction stat changes). Each piece has one set of rules for every faction, and a faction look and name. Existing units keep their numbers, so a Rocket Cart or Broodmother Bulk is already artillery that hits walls.
+
+| Piece | What it does | Ember Clans | Carrion Concord | Shard Choir | Brood |
+|---|---|---|---|---|---|
+| **Ram** | The Battering Ram's rules (siege, x3.0 against Fortified, hits only buildings), with a roof: arrows at it do half | Battering Ram (exists) | Coffin Ram | Resonance Spike | Butting Grub |
+| **Siege tower** | A heavy one-model siege regiment pushed at walking pace to a raised wall; docks and puts foot onto the walkway 4 wide | Seirō | Bone Belfry | Phase Arch | Climbing Hulk |
+| **Wall-breaker** | Artillery that hits only buildings: reach 44, slow, nothing within 10 tiles | Ishibiya (stone thrower) | Corpse Flinger | Shatter Harp | Spitting Gorge |
+| **Siege ramp** | A drawn line built up a cliff face, as a bridge is built over water | Earth ramp | Bone ramp | Glass stair | Resin ramp |
+| **Mantlets** | The existing barricades (70% from arrows, 80% from blows to the front, within 2 tiles) | Cart Barricade | Coffin Barricade | Glass Barricade | Husk Barricade |
+
+**New rules the kit needs:**
+
+- **Siege blows spread.** A blow from a ram, wall-breaker or siege unit on a wall tile also does a third of its damage to the next wall tile along the line each way, so engines wear a stretch and make breaches of 2 to 4 tiles. Infantry hacking still makes 1-tile gaps.
+- **Breach rubble.** In a Siege, a wall tile or gate felled by blows leaves rubble on its footprint and on the tiles within 2 of it on both sides of the wall, so the ground in a breach is slow and nobody charges through it (today rubble covers only the footprint, one tile deep).
+- **Siege tower docking.** A tower reaches a raised wall tile over rampable ground with no stakes, rubble, barricades or water in its last 6 tiles, docks in 5 s, and then works like the ladders' climb (`Command::Climb` and the ladder-head fight in `manning`) with a front 4 wide, full damage and no spear bonus against it; up to 2 regiments go over. It stays a regiment, so towers shoot it first and the walking grid never changes under it.
+- **Siege ramp.** A drawn work of its own (not a bridge: bridges must span water), only at the ramp sites a map writes, 5 tiles wide, built tile by tile by workers from the foot up (first pass 20 s a tile) while the attackers hold the ground at its foot. Ground heights never change in a match, so each ramp site is written into the map as a sloped apron already climbing the cliff, closed to walking; a finished ramp tile opens its tile, so the ground under it is already a slope that the climbing, downhill and sight rules read correctly. It can be knocked down like a bridge, and the regiments on a fallen tile drop to the foot, hurt.
+- **Braced gate.** A defending foot regiment standing in the gateway behind a shut gate gives the gate +50% hit points against blows while it stays there.
+- **Faction twists:** the Choir's **Phase Arch** has no bridge (Choir foot within 6 tiles phase onto the walkway at the same 4-wide front); the **Resonance Spike**'s blows spread a half; the **Corpse Flinger** raises a Bone Pike regiment inside the walls for every 10 soldiers it kills there, as the Corpse Catapult does; the **Spitting Gorge** leaves acid where it hits for 6 s, as the Acid Bloater does.
+
+## Real use
+
+How armies of each size move through the terrain and the works, in traffic and in combat, and how Siege combines with the other systems. Measured numbers are from the stress scenarios in [40](40-real-play-checks.md); the rest are targets the map checks hold every set map to.
+
+### Canyons and valleys
+
+- **Width sets the fight.** A canyon 9 tiles or wider takes a regiment in line (the `wide_ways` check's big-formation width); 5 to 8 tiles, a column or a narrow line; under 5, a column two abreast only. Every route on a set map is checked at its narrowest, and every act has at least one route 9 tiles wide, so a big army is never forced into single file to play the map.
+- **The heights rule the floor.** Archers on a canyon rim or a ridge reach 115% shooting down and can't be reached by melee from the floor; the attackers take a rim fort to clear the canyon below it. Woods on the rims and Gut Fog in the low ground hide ambushes ([20](20-ambushes.md)).
+- **A big army (24 to 48 regiments)** marches a long canyon in column of march with a drawn road and deploys at its mouth (the column deploys at its head and forms within 6 tiles of its place). Two armies meeting head on in a canyon jam; brigades let go at tight ways (`brigade-big-gate`), so each act gives room to deploy before its works: at least 40 tiles of open ground in front of each main line.
+
+### Passes, ridges and hidden ways
+
+- **A pass** is a canyon at the top: the same widths. A ridge too steep to walk is a wall nobody has to build.
+- **A hidden way** (the Gullet's goat track) is 3 tiles wide: a column two abreast, about one regiment every second or two in a brigade. It takes a raid of 2 to 6 regiments round in good time; a whole army takes too long and is seen coming once it is through. That is the point: the way round is a threat that splits the defenders, not a second front of the same size.
+
+### Rivers, fords, lakes and causeways
+
+- **Fords:** troops in water take 120% in melee and go slowly; a ford rises with rain and shuts in a storm; floods run down from rain and burst dams. A ford is a real way only in fair weather, and the map's weather setting decides how often it is open.
+- **Bridges** (3 to 5 tiles) and **causeways** (5 tiles) take a column three to four abreast. 16 regiments (352 soldiers) cross a two-lane bridge in about 32 s (`army-bridge`). A bridge fort at the land end makes the crossing a gate fight. A bridge or causeway falls with the regiments on it into the water, and they come out on the nearest bank hurt and in disorder.
+- **Dams** as built: the spillway sends a front down onto fords below; a burst floods everything downstream. On Marrowmere the map writes the dam so a burst drowns the far causeway and the upriver fords, never the city hall (dams refuse to drown a main hall today).
+
+### Gates
+
+- **A gate is 3 tiles (2.84 open).** Regiments fold into a column: one regiment about every 0.86 s apart, a brigade every 1.7 to 1.9 s; 200 soldiers through in about 21 s (`gate`), 48 regiments in about 50 s (`army-gate`).
+- **A sally (2 to 4 regiments)** leaves by an Auto gate in 5 to 10 s. An Auto gate won't shut on its own soldiers, so a rout back through it carries the pursuers in: defenders lock a gate they mean to hold. Choir defenders step out through their own walls anywhere.
+- **A broken gate** leaves 3 tiles of rubble (and in a Siege the tiles round it): slower than an open gate, with no charges. The gatehouse archers and the towers' bolts make the gateway the costliest ground in act 2, so the gate should be one attack of several.
+- **Engines at the gate:** a ram reaches it in column with its escort behind, the escort clear of the gateway. A braced gate holds the ram longer, at the cost of a regiment out of the walls' fight.
+
+### Breaches, walls and ramps
+
+- **Breach width** is measured on the walking grid (2 cells a tile) across the gap, since a diagonal or curved wall is a staircase of tiles meeting at corners. A 1-tile gap passes a file one abreast. Two abreast needs 3 tiles (the widest two-abreast column is exactly 2.0 tiles). The widest unit, the Broodmother Bulk (2.7 tiles), needs 3. The clearance check adds breaches and ramps: no order sends an engine or monster at a gap narrower than itself.
+- **The breach is the battle line.** Defenders fill it with a block whose frontage matches the gap; attackers come at it head on through rubble, with no charges. Packed attackers there are the blast tower's best target (up to 1.75 times, half splashing on up to 4 neighbours within 2 tiles), so attackers feed the breach from reserves 20 tiles back. Blast towers can't hit within 8 tiles of themselves, so an attacker who gets inside gets under them.
+- **Ladders:** 9 s to climb, 3 wide, half damage, spears and pikes half again against climbers. **Siege towers:** 4 wide, full damage, 2 regiments over each, only up clear, rampable ground. **Siege ramps:** 5 wide, so a column three abreast or a monster goes up; slow to build under the walls' fire, so mantlets go in front of the ramp's foot.
+- **Defenders on a walkway** hold a tile a soldier, up to 24 tiles a regiment. A stretch that falls under them drops them into the breach hurt (10 hit points each, never the last) and in disorder.
+
+### Relief armies and two fronts
+
+- When a beacon's relief army arrives behind the attackers, the attackers' rear becomes a front. Stakes, barricades and a line of spears facing out are their answer, as at a real siege's outer line. The relief army enters from the map edge in column and deploys in the open ground the map leaves for it.
+
+### With the other systems
+
+- **Fire** burns ground (scrub, woods, thicket), not buildings. Fire arrows and fire-pots set the woods on an approach alight; rain stops fire.
+- **Night:** sight cut to 45% of the day's, unlit regiments seen only within 6 tiles, so torches give an attack away. Deepwall's night is the mode's showpiece.
+- **Heroes:** blinks obey walls, shut gates and cliffs (no dash over a wall or up a mesa); abilities that do x1.5 to structures help at a breach.
+- **Fliers:** there is no air layer yet, so nothing flies over a wall or a ridge. When fliers come, Siege needs its own rule for them.
+- **Prisoners:** a routing regiment that has run 5 s, is caught, and has no friend within 8 tiles gives itself up, so a broken defence in the streets loses men fast.
+
+## Computer players
+
+Siege lives or dies on its AI. Each sim stage gives the computer players enough to use what it adds, and stage 5 makes them good at it.
+
+- **Map knowledge:** each set map writes its routes as chains of waypoints (the ways at each act, with their widths) and its beats. The AI marches a route leg by leg as a player draws a road, since the route search alone always picks the cheapest way, and it reads the beats as the map's plan, so it doesn't have to discover a goat track or a dam's use from the ground alone. The Steward gets a Siege economy (spend the war chest; no gathering), since today it assumes gathering.
+- **The besieger:** picks a main route and one or two threats from the map's routes (cheapest ground, fewest towers covering it, weakest wall, weather), takes holdings in order of what they open, builds a forward camp at each, sends a raid round a hidden way once found, uses the dam or the Sternum when the map has one, brings wall-breakers onto the towers covering its main stretch before the stretch itself, rams with escorts at the gate, ladders and towers at once to stretch the garrison, and feeds breaches from reserves. Against a relief army it turns a line to face it.
+- **The defender:** holds act 1 to delay, not to the death, and falls back in good order when a holding is lost; mans each sector by threat with a reserve on the wall street; plugs breaches with spears matching their width; braces a gate a ram comes at; lights the beacon; sallies with cavalry against unescorted engines and ramp builders; opens the spillway on an army in the fords; falls back to act 3 when act 2 has two breaches it can't hold.
+- **No rehearsal yet.** The battle Warlord rehearses in a fork of the sim, but a fork carries no buildings (`fork.rs` sets `conquest: None`), so it can't rehearse a siege. Siege AI scores its plans without forking.
+
+**Done means:** two General computer players finish every set map, with the attackers winning 40% to 60% of games on each map averaged over faction pairs (no single pair outside 25% to 75%), and no engine standing idle for more than 60 s.
+
+## Ground rules for every stage
+
+- **One sim thread for Siege,** three sim PRs (stages 1a, 1b and 3; stage 6 adds one only if the fortress builder needs it), each taking one rules-version turn (`sim-next`, `scripts/rules-bump.py`) and re-blessing the golden replays once.
+- **No faction stat changes.** Existing units, buildings, walls, towers and powers keep their numbers. New pieces (the war chest, holdings, beats, the kit) get their own numbers. Anything that would need a faction's numbers changed goes to Mario first.
+- **Siege only.** Conquest and Field Battle play exactly as before.
+- **Every PR:** `scripts/pre-pr-check.sh`, `/simplify` and `/code-review` on Opus, guides, the Codex and docs updated in the same PR, its stress scenarios added and run, and computer players using the feature before it counts as done.
+- **Maps are played through, not only looked at:** every set map gets its own stress scenario (armies of 6, 16 and 32 regiments marched along every route to every act's works, timed) and real-match screenshots before it is called done.
+
+## Build plan
+
+### Stage 0 · Measure (dropped)
+
+*Dropped by Mario (2026-12-05): no measuring. The first-pass numbers stand.* It would have been:
+
+Headless tests of today's engines at today's walls (the Battering Ram, Mausoleum Engine, Rocket Cart, Broodmother Bulk and Monolith against a gate, a gatehouse and each faction's wall at each level, with and without defenders; ladders against a manned stretch; the gaps they leave), and what each faction can spend in 10 minutes from a war chest at the first-pass income, with supply from 120 to 180. *Haiku 5.5 runs; Opus 5.5 reads the results.*
+
+### Stage 1a · Siege rules (sim PR 1)
+
+- `SiegeSetup` on the Conquest world: roles, the war chest (start stores, base income without gathering, upkeep, the attackers' share), holdings (taking, income, supply, forward camps, morale, first-take clock time), the tower cap, no new main buildings, the last objective and the clock in `gc_sim::verdict`, the Siege-only switches.
+- A bulk setup command (host only, first turn) that lays finished buildings and drawn lines (walls, gates, gatehouses, towers at their levels, weak pieces at their hit points) in one go and brings the walking grid and the side grids up to date once; the defending side shares the fortifications.
+- Lobby, roles and the result card (Sonnet helpers); Codex entries.
+- First AI: today's assault and manning aimed at holdings and the last objective, and a Steward that spends a war chest.
+- **Checks from day one:** a hand-laid test map with a Citadel-sized set of works and 3v3 armies held to the six-player tick budget and the 8 MB sim heap; the bulk lay held to a time budget; the structure pool (2,048) checked against the biggest map's works.
+- Stress scenarios: `siege-match` (holdings taken and retaken, the clock win and the last-objective win) and `siege-sally` (a rout carries its pursuers through an Auto gate; the defender then locks it).
+
+*Lead: Opus 5.5 high (sim, verdict, replay and net formats). Sonnet 5.5: lobby, result card. Haiku 5.5: tests, stress scenarios, docs, golden re-bless.*
+
+### Stage 1b · Story beats (sim PR 2)
+
+Beacons and relief armies (spawned by the sim at their time, so no player command is needed over the network), hidden ways (closed to the attackers until the hut is held), dams as holdings whose holder works the spillway, the map's start hour and the hours' pace, and Play both sides. AI lights beacons, takes huts and works the spillway. Stress scenario `siege-beats` (a beacon lit and its relief army arriving; a hidden way opened; a held dam's spillway opened on a ford).
+
+*Lead: Opus 5.5 high. Sonnet 5.5: the Play both sides card. Haiku 5.5: tests, docs.*
+
+### Stage 2 · The map format and the first map (map tools)
+
+- **First, rivers:** a `rivers` entry (a line of points, a width and its fords) that cuts the channel and writes the flow, levels and ford tiles the water engine needs, with a test that dams, stretches, floods and rising fords work on a hand-written map as on grown land. Then the rest of what siege maps need: lakes and shallows; wall, gate and tower lines and forts with their levels and weak pieces; ramp sites with their aprons; holdings by act; the last objective; the attackers' camp; routes as waypoint chains with their widths; beats; works and holdings tagged with the fewest players they appear for (so one map plays 1v1 to 3v3); the opening's camera path and text. The checker (`gc_mapcheck`) gains siege checks: every route's width, at least two routes at every act's works besides the gate, at least one 9-tile route per act, 40 tiles of deploying room before each main line, the camp out of reach of every defending tower and unit counting the downhill and wall bonuses.
+- **Deepwall** first, as the slice that proves the mode: written, checked, played through with its stress scenario and screenshots.
+
+*Lead: Opus 5.5 high (map design and the format). Sonnet 5.5: writing the map file and tuning it from screenshots. Haiku 5.5: screenshots, docs.*
+
+### Stage 3 · The siege kit (sim PR 3)
+
+- Spreading siege blows, breach rubble, siege towers docking (on the climb code), wall-breakers, siege ramps (their own drawn work at written sites), the ram's roof, braced gates, the faction twists of the kit; built at camps and forward camps.
+- The clearance check learns breaches, docking and ramps.
+- AI uses each piece simply.
+- Stress scenarios: `siege-breach` (a wall-breaker opens a level-2 stretch; 8 regiments in column go through, then a Broodmother Bulk), `siege-tower` (a tower docks under arrows and puts 2 regiments on a manned walkway), `siege-ramp` (a ramp built up a 6-tile cliff under fire; a column and a monster go up).
+- **Models, in parallel from stage 1:** fifteen new models (three rams, four siege towers, four wall-breakers, four ramp kits; the Battering Ram exists), with building stages and pre-cut chunks for the towers. Mantlets are the existing barricades. Until a model lands, a piece shows as its faction's closest existing model.
+
+*Lead: Opus 5.5 high. 3D models: Sonnet 5.5 alone (the 3D modelling rule). Haiku 5.5: tests, stress scenarios, docs.*
+
+### Stage 4 · The other four maps (map tools)
+
+The Gullet, the Crown Mesa, Marrowmere and the Ribwall, one at a time, each written, checked, played through with its stress scenario and screenshots, and played once by two computer players to the end.
+
+*Lead: Opus 5.5 high (design and review of each). Sonnet 5.5: writing and tuning the map files. Haiku 5.5: screenshots, docs.*
+
+### Stage 5 · Siege AI (no sim change)
+
+The besieger and the defender as above, on every set map. Stress scenario `siege-streets` (defenders fight a falling back from a breach to the last objective). Checked by two General computer players finishing every map, each side size once.
+
+*Lead: Opus 5.5 high. Haiku 5.5: test runs.*
+
+### Stage 6 · Fortress siege on random land (a sim PR only if needed)
+
+The fortress builder (nested rings from `ringwork`, three fortress sizes, the layout rules, acts from the rings) on grown land, with its own stress scenario. It is a map-generator job; if it needs anything new in the sim, that is this stage's sim PR.
+
+*Lead: Opus 5.5 high (the builder). Sonnet 5.5: the lobby entry and pictures. Haiku 5.5: tests and docs.*
+
+### Stage 7 · A siege you remember (no sim change)
+
+The openings' flights and text; the pre-cut collapse chunks and the cracks and holes that docs/26's sieges you can see still lists; a siege tower's ramp dropping; a relief army's horns; the siege overlay on the minimap (holdings, acts, breaches, the beacon's countdown); news lines and sounds for "Breach!", "The gate is down", "Holding taken", "The beacon is lit" and "Relief at dawn"; a siege theme that builds through the acts.
+
+*Lead: Sonnet 5.5 (render, UI, sound); Opus 5.5 reviews. 3D chunks: Sonnet 5.5 alone.*
+
+### Stage 8 · Siege playtest
+
+One playtest in the real game: every set map against computer players and a Play both sides match, with clips of each new piece and real-match screenshots, a report of what is clunky or breaks across systems, and fixes filed. Fixes are for what is broken or clunky, not balance (no balance pass, Mario 2026-12-05). *Haiku 5.5 and Sonnet 5.5 capture; Opus 5.5 judges.*
+
+### Order and timing
+
+Stage 1a, then 1b. Stage 2 starts with stage 1a (the rivers come first and need no sim change) and Deepwall is finished after 1b (it needs the beats). Stage 3 follows stage 1b in the sim thread, beside stage 2; the kit's models start with stage 1. Stage 4 follows stage 3 (the Crown Mesa needs the ramp). Stage 5 follows stage 4; stage 7 runs beside stage 5. Stage 6 can run any time after stage 3. Stage 8 closes it. At most two threads at a time (the sim thread, and the maps or AI thread), plus a modelling thread. Deepwall is playable against the computer after stage 3.
+
+### Later, with their own plans
+
+- **Last Stand** (the roadmap's Co-op Siege): players hold a set map's town together against Titan-spawn waves.
+- **Mines and sappers,** and gatehouse oil.
+- **Restage a siege** from Conquest, and the campaign's stronghold battles (both need the setup command to carry hit points, a sim change).
+- **Forks with buildings,** so the Warlord can rehearse a siege.
+- **The kit in Conquest,** if Mario wants it.
+
+## Targets (not measured: Mario, 2026-12-05)
+
+What the first-pass numbers aim at. Nothing is tuned against these by a tournament; the stress scenarios check the ones marked with a scenario.
+
+| What | Target | How |
+|---|---|---|
+| Attackers' wins | 40% to 60% on each map averaged over faction pairs; no pair outside 25% to 75% | siege tournament |
+| Match length | 25 to 45 min | siege tournament |
+| Act 2 reached | minute 8 to 15 | siege tournament |
+| War chest | every faction can replace its losses and build engines, but not everything at once; no faction short of what it can spend | stage 0, headless test |
+| Holdings | taking act 1 swings supply by 20 to 30 a side | siege tournament |
+| Breach width | engines 2 to 4 tiles, infantry 1 | stage 0, `siege-breach` |
+| Siege tower | docks from 40 tiles on flat ground under one arrow tower's fire, keeping over half its hit points | `siege-tower` |
+| Siege ramp | a 6-tile cliff ramped in 2 to 4 minutes under fire | `siege-ramp` |
+| Routes | 16 regiments march every route of every map to its act's works within the map's set times | each map's stress scenario |
+| Sim cost | the Ribwall at 3v3 within the six-player p99 tick budget; sim heap within 8 MB | benchmarks in CI |
+
+## Calls for Mario
+
+*All approved by Mario on 2026-12-05 ("yes to everything"), with every side size from the start.*
+
+1. **The five set maps are written by hand,** in the same RON format as Ribcage Pass, with rivers added to the format first. Recommended: yes. Every match on a map is the same story, and an author places the culvert, the goat track and the beacon exactly.
+2. **The war chest replaces gathering.** Recommended: yes: start at tier 2 with 5,000 Grub and 1,500 Marrow and about 3,000 Grub and 600 Marrow a minute without gathering, sized in stage 0 so money stays a choice. The other choice, gathering at five times the rate, keeps the factions' gathering twists but makes raids on workers matter more than the siege.
+3. **Holdings raise supply:** the cap starts at 120 and each holding adds 10, up to 180. Recommended: yes. It makes the terrain matter when money doesn't.
+4. **Towers are capped** at 12 a player beyond the map's own. Recommended: yes, or a war chest buys a forest of towers.
+5. **The Concord's Indentured regiments count against supply in a Siege.** Recommended: yes. Today they take none, and a siege's deaths would fill the Tithe; it is a change to a faction rule, so it is yours.
+6. **The siege kit is Siege-only.** Recommended: yes, so Conquest balance doesn't change.
+7. **Every side size,** even and uneven (1v2, 2v1, 2v3, 3v2 and the rest), from the start.
+8. **Fortress siege on random land comes after the five maps,** and **Siege in 1.0.** Recommended: yes to both.
+
+## Checks on this plan
+
+**First review** (Opus, 2026-12-04, against `main` at #487): fifteen points, all folded in. A fork has no buildings, so the Warlord can't rehearse a siege; fire burns ground, not buildings; tower and unit ranges with the downhill and wall bonuses; rubble covers only the fallen footprint (hence breach rubble); allied defenders can't man each other's walls or share a Walled Town (hence shared fortifications); the Burrowers' Tunnel has no sim code, so nothing depends on it; the lobby's real sizes and the 40-regiment cap; main buildings hold prisoners (Ransom and Execute off); spawn commands are host-only (relief armies are spawned by the sim); breaches would always be one tile without spreading siege blows; works can't be built under a preparation phase that keeps attackers 40 tiles off (the phase was cut); defenders on a wall could hold an objective below it; a docked siege tower must stay a regiment; one multiplier can't balance sixteen pairs; two abreast needs 3 tiles; no fliers; a dam must be placed so its burst misses the hall; `siege-sally` and `siege-streets`; the benchmark and bulk-lay budget moved to stage 1; stage order and Opus leading the hard map work.
+
+**Second review** (Opus, 2026-12-05, of the rework for Mario's steer): twelve points, all folded in. Hand-written maps have still water today, so stage 2 adds rivers to the map format first; only a dam's owner works its spillway and a burst stops at the lake, so dams are holdings in a Siege and Marrowmere's water was redrawn; walls never stand on water, so the culvert is dry tiles; Deepwall's night was retimed to fit the match; the war chest alone would cap supply in two minutes and buy a forest of towers, so holdings raise supply, towers are capped and upkeep applies; Indentured regiments slip past supply (a call for Mario); Annihilation's grace would never end with a war chest, so no new main buildings in a Siege; the hold pauses on a contest and time is added only on a first take; holdings are counted off walkways and have their own pool; the hidden way is opened by holding a hut, not by paying; ramps are their own work at written sloped sites, since heights never change and bridges must span water; ladders climb only raised walls; the goat track is about 100 tiles; even sides first; stage 1 split in two; AI routes as waypoint chains and a Steward that spends a war chest; night is 45% of the day's sight, not a 45% cut.

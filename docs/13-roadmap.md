@@ -163,7 +163,7 @@ On 2026-10-15 the Campaign was designed as a third mode ([19 · Campaign and Exp
 | Internet join codes | UDP hole punching via a tiny rendezvous service |
 | Map editor for players | A map editor players can use (the game has no internal edit mode yet; maps are made by the generators and `gc_mapcheck`) |
 | Seeded map generator | Validated by `gc_mapcheck` for fairness. The Field Battle recipes are built (random maps step 1, [07](07-world-and-maps.md#field-battle-maps-and-recipes)), and so are the Conquest recipes (step 2, [07](07-world-and-maps.md#conquest-maps-and-recipes)) |
-| Co-op Siege mode | Wave defence against Titan-spawn |
+| Co-op Siege mode | Wave defence against Titan-spawn. The flagship Siege mode (attackers against a fortress) is planned in [48 · Siege](48-siege.md) (2026-12-04), with whether it joins 1.0 a call for Mario after its AI tournament; this co-op form follows in its own plan |
 | Fifth faction | Feathered Republic (air nomads) or Drowned Tide (with naval) |
 
 ## How work gets done
