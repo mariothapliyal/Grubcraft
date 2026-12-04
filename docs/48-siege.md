@@ -285,8 +285,22 @@ Beacons and relief armies (spawned by the sim at their time, so no player comman
 - **Income and cost.** A beacon or a dam is a holding like any other: it pays, raises supply, shakes the defenders when taken and adds clock time on a first take. A hut does none of these, founds no forward camp, and is never the last objective.
 - **Play both sides** (lobby and screen). A Siege-only option, with a row in the host's settings and in the lobby room. The map is played twice with the sides swapped. After round 1's verdict, the post-game screen shows round 1's result and a "Round 2: swap sides" button. On one machine the button opens a new lobby with every team swapped. Online, the host's button takes every player back to the lobby with the sides swapped. Each player marks ready again, anyone who left during the match is played by the computer, and the others see "The host starts round 2". After round 2 the screen shows both rounds and the winner: the side whose attack held the keep faster wins. If only one side took the keep, it wins. If neither did, or both took it in the same time, it is a draw.
 - **Computer players.** Defenders light the beacon once the attackers hold any ground holding or are taking the beacon. Attackers take huts. Whoever holds a dam's holding works its spillway.
-- **Not in 1b:** the start hour and the hour pace. They come with the set maps, since the fortress siege uses the lobby's sky. No map places hidden ways or dams yet.
+- **Not in 1b:** the start hour and the hour pace. They came with the set maps (below), since the fortress siege uses the lobby's sky. No map placed hidden ways or dams in 1b; the story maps do now (below).
 - **Checks:** stress scenario `siege-beats`, and the golden replay `replays/conquest-siege-1v1.gcr` (a scripted 7-minute Siege: the beacon lit, the attack, and the relief coming).
+
+#### As built: the story maps
+
+Built 2026-12-05, after stage 1b, with the five set maps in `data/maps/siege/`.
+
+- **Lobby.** Play > Host > Mode: Siege lists every Conquest map first (a fortress laid on that land, as before), then the five story maps: The Gullet, Deepwall, The Crown Mesa, Marrowmere and The Ribwall. Each has a short blurb in the lobby. A new Siege starts on The Gullet.
+- **How a map's siege block is laid.** A story map lays its own works and holdings from its map file, not from the fortress builder: its walls (at their levels, with their weak pieces), gates, gatehouses and towers; the defenders' halls (the map's hall for a defender's seat, else a hall at that defender's start); every player's base; the map's barracks; its holdings for the match's player count; and its beats.
+- **Holdings and works by player count.** A holding or work marked `min_players` appears only when the match has at least that many players in all, both sides counted.
+- **Beats.** The beacon sits on the holding the map names. A defender who holds it can light it once, and the relief army comes in along the map's road after its delay, and not before the map's dawn hour if the map sets one. The hidden way stays shut until the attackers hold the hut beside it. The dam holding is the map's dam (Marrowmere): whoever holds it works the spillway.
+- **Sides.** Any side sizes from 1v1 to 3v3, and uneven splits too. Team 1 attacks, as in the fortress siege. A side with more players than the map has starts shares them round.
+- **Hours and size.** A story map keeps its own start hour and hour pace: Deepwall starts at 7 pm, and its relief comes at dawn. The Size setting does not apply to story maps, which keep their own size. The Siege clock setting still applies.
+- **Two fixes on the way.** The random-land fortress's gates now stand along their walls (stage 1a had turned them across the walls). Bases are no longer built on top of wall lines.
+- **Stress scenario.** `siege-story`: computer Generals fight each story map at another split, for eight minutes: The Gullet 1v1, Deepwall 3v2, The Crown Mesa 1v2, Marrowmere 2v2 and The Ribwall 3v3. In each, the attackers take ground.
+- **Not built yet.** The opening camera flight and story lines (stage 7); ramp sites and the siege kit (stage 3); AI that uses a map's written routes (stage 5); and rain_percent, the map's wet weather.
 
 ### Stage 2 · The map format and the first map (map tools)
 

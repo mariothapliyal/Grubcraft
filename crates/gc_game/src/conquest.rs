@@ -60,12 +60,12 @@ pub fn make_map_noted(choice: usize, tiles: u32, seed: u64) -> (Map, Option<Stri
     let launch = Preset::LAUNCH;
     let first_launch = shipped + 2 * per;
     // The Siege story maps (docs/48) after them, each as written.
-    let first_story = first_launch + launch.len();
-    if let Some(k) = choice.checked_sub(first_story) {
-        let (name, _) = gc_map::SIEGE_MAPS[k.min(gc_map::SIEGE_MAPS.len() - 1)];
-        let def = gc_map::siege_map(name)
+    debug_assert_eq!(first_launch + launch.len(), gc_ui::lobby::FIRST_STORY_MAP);
+    if let Some(k) = choice.checked_sub(gc_ui::lobby::FIRST_STORY_MAP) {
+        let (name, text) = gc_map::SIEGE_MAPS[k.min(gc_map::SIEGE_MAPS.len() - 1)];
+        let def = gc_map::MapDef::parse(text)
             // The siege maps parse: gc_map's tests check every one.
-            .unwrap_or_else(|| panic!("no Siege map {name}"));
+            .unwrap_or_else(|e| panic!("Siege map {name}: {e:?}"));
         return (Map::from_def(&def), None);
     }
     if let Some(k) = choice.checked_sub(first_launch) {

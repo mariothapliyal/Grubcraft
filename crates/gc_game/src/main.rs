@@ -8128,14 +8128,7 @@ impl Running {
         // The sky: the lobby's, or the replay's own; the sandbox's stands
         // still.
         let sky = match &kind {
-            MatchKind::Battle(start) => {
-                let mut sky = battle::sky_of(&start.settings, self.seed);
-                // A Siege story map keeps its own hours (docs/48).
-                if start.settings.mode == GameMode::Siege {
-                    siege_plan::story_sky(&mut sky, &self.heightmap);
-                }
-                sky
-            }
+            MatchKind::Battle(start) => battle::sky_of(&start.settings, self.seed, &self.heightmap),
             MatchKind::Replay(r) => r.sky.clone(),
             MatchKind::Restage(r) => r.replay.sky.clone(),
             MatchKind::Sandbox { .. } => gc_replay::SkyRecord::default(),
@@ -12562,7 +12555,7 @@ impl Running {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MapKey {
     Field(FieldMap),
-    /// An index into `gc_ui::lobby::CONQUEST_MAPS`, and the size and seed
+    /// An index into `gc_ui::lobby::SIEGE_MAPS` (the Conquest maps, then the Siege story maps), and the size and seed
     /// a Wilds map is made at (`gc_ui::lobby::MapSize::conquest_tiles`,
     /// `gc_ui::lobby::conquest_map_seed`; a shipped map ignores both).
     Conquest {
@@ -12593,7 +12586,7 @@ impl MapKey {
     fn name(self) -> &'static str {
         match self {
             MapKey::Field(key) => gc_map::FIELD_MAPS.get(key.choice),
-            MapKey::Conquest { choice, .. } => gc_ui::lobby::CONQUEST_MAPS.get(choice),
+            MapKey::Conquest { choice, .. } => gc_ui::lobby::SIEGE_MAPS.get(choice),
         }
         .copied()
         .unwrap_or("?")

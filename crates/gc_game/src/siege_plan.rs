@@ -227,11 +227,7 @@ fn side_starts(written: &[(i32, i32)], players: usize, n: i32) -> Vec<(i32, i32)
 /// evenly between them.
 fn thinned(points: &[(i32, i32)], most: usize) -> Vec<(i32, i32)> {
     if points.len() <= most || most < 2 {
-        return points
-            .iter()
-            .copied()
-            .take(most.max(points.len().min(most)))
-            .collect();
+        return points.iter().copied().take(most).collect();
     }
     let last = points.len() - 1;
     (0..most).map(|k| points[k * last / (most - 1)]).collect()
@@ -244,28 +240,30 @@ fn thinned(points: &[(i32, i32)], most: usize) -> Vec<(i32, i32)> {
 /// beacons on their holdings, hidden ways with their huts and dams whose
 /// holding works their spillway.
 pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
-    use gc_map::def::{BeatDef, WorkKind as Written};
+    use gc_map::def::{BeatDef, HoldingDef, WorkKind as Written};
     let players = roles.attackers.len() + roles.defenders.len();
     let here = |min: u8| usize::from(min) <= players;
     let defenders = roles.defenders.len().max(1);
     let attacker_starts = side_starts(&def.attacker_starts, roles.attackers.len(), n);
     let defender_starts = side_starts(&def.defender_starts, roles.defenders.len(), n);
-    let defender = |kind, at, to, turn, seat: u8, hp_percent| Work {
+    // (`seat` already a defender's, below `defenders`.)
+    let defender = |kind, at, to, turn, seat: usize, hp_percent| Work {
         kind,
         at,
         to,
         turn,
         side: Side::Defenders,
-        seat: seat % defenders as u8,
+        seat: seat as u8,
         hp_percent,
     };
     let mut works = Vec::new();
-    let mut dams = Vec::new();
+    // The dams, by their labels.
+    let mut dams: Vec<(&str, LayoutDam)> = Vec::new();
     // Each defender's hall: the first the map writes for their seat.
     let mut halls: Vec<Option<(i32, i32)>> = vec![None; defenders];
     for w in def.works.iter().filter(|w| here(w.min_players)) {
         let hp = w.hp_percent.unwrap_or(100).clamp(1, 100);
-        let seat = (usize::from(w.seat) % defenders) as u8;
+        let seat = usize::from(w.seat) % defenders;
         match w.kind {
             Written::Wall(level) => {
                 works.push(defender(WorkKind::Wall(level), w.at, w.to, 0, seat, hp));
@@ -279,127 +277,118 @@ pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
                 } else {
                     ((cx - 1, cy), (cx + 1, cy))
                 };
-                let kind = match w.kind {
-                    Written::Gatehouse => WorkKind::Gatehouse,
-                    _ => WorkKind::Gate,
+                let kind = if w.kind == Written::Gatehouse {
+                    WorkKind::Gatehouse
+                } else {
+                    WorkKind::Gate
                 };
                 works.push(defender(kind, from, Some(to), w.turn % 2, seat, hp));
             }
             Written::Tower => works.push(defender(WorkKind::Tower, w.at, None, 0, seat, hp)),
             Written::Hall => {
-                let hall = &mut halls[usize::from(seat)];
-                if hall.is_none() {
-                    *hall = Some(w.at);
-                }
+                halls[seat].get_or_insert(w.at);
             }
             Written::Barracks => {
                 works.push(defender(WorkKind::Barracks, w.at, None, 0, seat, hp));
             }
             Written::Dam => {
                 if let Some(to) = w.to {
-                    dams.push(LayoutDam {
-                        from: w.at,
-                        to,
-                        width: DAM_WIDTHS[0],
-                        seat,
-                    });
+                    let width = DAM_WIDTHS[0];
+                    let seat = seat as u8;
+                    dams.push((
+                        &w.label,
+                        LayoutDam {
+                            from: w.at,
+                            to,
+                            width,
+                            seat,
+                        },
+                    ));
                 }
             }
         }
     }
+    let hall_of =
+        |seat: usize| halls[seat].unwrap_or(defender_starts[seat % defender_starts.len()]);
     // A Brood or Choir defender's walls and towers are fed: an anchor
     // every 8 tiles along each wall and by each tower, a few tiles towards
     // its holder's hall.
-    let hall_of = |seat: u8| {
-        halls[usize::from(seat)]
-            .unwrap_or(defender_starts[usize::from(seat) % defender_starts.len()])
-    };
     let mut anchors = Vec::new();
     for w in &works {
-        let toward = |p: (i32, i32)| {
-            let hall = hall_of(w.seat);
+        let seat = usize::from(w.seat);
+        let points: Vec<(i32, i32)> = match w.kind {
+            WorkKind::Wall(_) => {
+                let steps: Vec<(i32, i32)> =
+                    gc_sim::walls::line_steps(w.at, w.to.unwrap_or(w.at)).collect();
+                steps.chunks(8).map(|c| c[4.min(c.len() - 1)]).collect()
+            }
+            WorkKind::Tower => vec![w.at],
+            _ => continue,
+        };
+        let hall = hall_of(seat);
+        for p in points {
             let (dx, dy) = ((hall.0 - p.0) as f32, (hall.1 - p.1) as f32);
             let len = dx.hypot(dy).max(1.0);
-            (
+            let at = (
                 p.0 + (3.0 * dx / len).round() as i32,
                 p.1 + (3.0 * dy / len).round() as i32,
-            )
-        };
-        match w.kind {
-            WorkKind::Wall(_) => {
-                let to = w.to.unwrap_or(w.at);
-                let steps: Vec<(i32, i32)> = gc_sim::walls::line_steps(w.at, to).collect();
-                let count = steps.len().div_ceil(8);
-                for k in 0..count {
-                    let at = steps[(k * 8 + 4).min(steps.len() - 1)];
-                    anchors.push(defender(WorkKind::Anchor, toward(at), None, 0, w.seat, 100));
-                }
-            }
-            WorkKind::Tower => {
-                anchors.push(defender(
-                    WorkKind::Anchor,
-                    toward(w.at),
-                    None,
-                    0,
-                    w.seat,
-                    100,
-                ));
-            }
-            _ => {}
+            );
+            anchors.push(defender(WorkKind::Anchor, at, None, 0, seat, 100));
         }
     }
     works.extend(anchors);
-    for k in 0..roles.defenders.len().max(1) {
-        let at = hall_of(k as u8);
-        works.push(defender(WorkKind::Hall, at, None, 0, k as u8, 100));
-        works.push(defender(WorkKind::Base, at, None, 0, k as u8, 100));
+    for seat in 0..defenders {
+        let at = hall_of(seat);
+        works.push(defender(WorkKind::Hall, at, None, 0, seat, 100));
+        works.push(defender(WorkKind::Base, at, None, 0, seat, 100));
     }
-    for (k, &at) in attacker_starts.iter().enumerate() {
+    for (seat, &at) in attacker_starts.iter().enumerate() {
         for kind in [WorkKind::Hall, WorkKind::Base] {
             works.push(Work {
                 side: Side::Attackers,
-                ..defender(kind, at, None, 0, 0, 100)
+                ..defender(kind, at, None, 0, seat, 100)
             });
-            works.last_mut().expect("just pushed").seat = k as u8;
         }
     }
-    let mut holdings: Vec<Holding> = Vec::new();
-    let mut labels: Vec<&str> = Vec::new();
-    for h in def.holdings.iter().filter(|h| here(h.min_players)) {
-        holdings.push(Holding {
-            at: h.at,
-            act: h.act.clamp(1, 3),
-            last: h.last,
-            adds_time: h.adds_time,
-            held: h.held,
-            kind: HoldingKind::Ground,
-        });
-        labels.push(&h.label);
-    }
-    // A beat's holding is laid whatever the count of players, at its
-    // written place if the map writes it.
+    // The holdings, by their labels.
+    let mut holdings: Vec<(&str, Holding)> = (def.holdings.iter())
+        .filter(|h| here(h.min_players))
+        .map(|h| {
+            let holding = Holding {
+                at: h.at,
+                act: h.act.clamp(1, 3),
+                last: h.last,
+                adds_time: h.adds_time,
+                held: h.held,
+                kind: HoldingKind::Ground,
+            };
+            (h.label.as_str(), holding)
+        })
+        .collect();
+    // A beat's holding is laid whatever the count of players: the one
+    // labelled `label`, else `written` (the map's, left out for the
+    // count), else a new one at `at` in act `act`.
     fn holding_of<'a>(
-        (holdings, labels): (&mut Vec<Holding>, &mut Vec<&'a str>),
-        def: &'a gc_map::def::SiegeDef,
+        holdings: &mut Vec<(&'a str, Holding)>,
         label: &'a str,
-        at: (i32, i32),
-        act: u8,
+        written: Option<&HoldingDef>,
+        (at, act): ((i32, i32), u8),
     ) -> usize {
-        if let Some(k) = labels.iter().position(|&l| l == label) {
+        if let Some(k) = holdings.iter().position(|(l, _)| *l == label) {
             return k;
         }
-        let written = def.holdings.iter().find(|h| h.label == label);
-        holdings.push(Holding {
+        let holding = Holding {
             at: written.map_or(at, |h| h.at),
             act: written.map_or(act, |h| h.act).clamp(1, 3),
             last: false,
             adds_time: false,
             held: written.is_some_and(|h| h.held),
             kind: HoldingKind::Ground,
-        });
-        labels.push(label);
+        };
+        holdings.push((label, holding));
         holdings.len() - 1
     }
+    let written = |label: &str| def.holdings.iter().find(|h| h.label == label);
     let mut beacons = Vec::new();
     let mut ways = Vec::new();
     let edge = |(x, y): (i32, i32)| (x.clamp(3, n - 4), y.clamp(3, n - 4));
@@ -412,17 +401,11 @@ pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
                 delay_secs,
                 at_hour,
             } => {
-                let Some(written) = def.holdings.iter().find(|h| &h.label == holding) else {
+                let Some(h) = written(holding) else {
                     continue;
                 };
-                let k = holding_of(
-                    (&mut holdings, &mut labels),
-                    def,
-                    holding,
-                    written.at,
-                    written.act,
-                );
-                holdings[k].kind = HoldingKind::Beacon;
+                let k = holding_of(&mut holdings, holding, Some(h), (h.at, h.act));
+                holdings[k].1.kind = HoldingKind::Beacon;
                 // The road from where the army comes in, its last point
                 // kept: a written road may start at `from` itself.
                 let road: Vec<(i32, i32)> =
@@ -449,33 +432,24 @@ pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
                 });
                 // The holding written at the hut (within a few tiles), or
                 // one laid there.
-                let near = |h: &gc_map::def::HoldingDef| {
+                let near = (def.holdings.iter()).find(|h| {
                     (h.at.0 - hut.0).pow(2) + (h.at.1 - hut.1).pow(2) <= HUT_REACH * HUT_REACH
-                };
-                let label = (def.holdings.iter().find(|h| near(h)))
-                    .map_or(route.as_str(), |h| h.label.as_str());
-                let k = holding_of(
-                    (&mut holdings, &mut labels),
-                    def,
-                    label,
-                    *hut,
-                    r.act.saturating_sub(1).max(1),
-                );
-                let h = &mut holdings[k];
+                });
+                let label = near.map_or(route.as_str(), |h| h.label.as_str());
+                let act = r.act.saturating_sub(1).max(1);
+                let k = holding_of(&mut holdings, label, near, (*hut, act));
+                let h = &mut holdings[k].1;
                 h.kind = HoldingKind::Hut { way };
                 (h.last, h.held, h.adds_time) = (false, false, false);
             }
             BeatDef::DamHolding { dam } => {
-                let written = def.works.iter().filter(|w| here(w.min_players));
-                let Some(k) = (written.filter(|w| w.kind == Written::Dam && w.to.is_some()))
-                    .position(|w| &w.label == dam)
-                else {
+                let Some(k) = dams.iter().position(|(l, _)| l == dam) else {
                     continue;
                 };
-                let d = dams[k];
+                let d = dams[k].1;
                 let mid = ((d.from.0 + d.to.0) / 2, (d.from.1 + d.to.1) / 2);
-                let h = holding_of((&mut holdings, &mut labels), def, dam, mid, 1);
-                holdings[h].kind = HoldingKind::Dam { dam: k as u8 };
+                let h = holding_of(&mut holdings, dam, written(dam), (mid, 1));
+                holdings[h].1.kind = HoldingKind::Dam { dam: k as u8 };
             }
         }
     }
@@ -484,25 +458,11 @@ pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
         attacker_percent: def.attacker_percent.unwrap_or(ATTACKER_PERCENT),
         attacker_starts,
         defender_starts,
-        holdings,
+        holdings: holdings.into_iter().map(|(_, h)| h).collect(),
         works,
         beacons,
         ways,
-        dams,
-    }
-}
-
-/// A story map's sky (docs/48): `sky`, the lobby's, with the day starting
-/// at the map's hour and running at its pace, where it writes them.
-pub fn story_sky(sky: &mut gc_replay::SkyRecord, map: &Map) {
-    let Some(def) = &map.siege else {
-        return;
-    };
-    if let Some(secs) = def.hour_secs {
-        sky.day_ticks = secs.max(1) * 24 * TICKS_PER_SECOND;
-    }
-    if let Some(hour) = def.start_hour {
-        sky.start = u32::from(hour % 24) * (sky.day_ticks / 24);
+        dams: dams.into_iter().map(|(_, d)| d).collect(),
     }
 }
 
@@ -1302,7 +1262,19 @@ pub(crate) fn headless_setup<'a>(
         defenders: (attackers as PlayerId..factions.len() as PlayerId).collect(),
     };
     let map = crate::conquest::make_map(choice, 0, 7);
-    let game = crate::headless::Headless::new(real, map, factions, seed).sided(&roles.teams());
+    // A story map's day runs from its own hour, as in a lobby match.
+    let sky = map.siege.as_ref().map(|siege| {
+        let mut sky = gc_replay::SkyRecord {
+            runs: true,
+            ..Default::default()
+        };
+        gc_match::battle::story_hours(&mut sky, siege);
+        sky
+    });
+    let mut game = crate::headless::Headless::new(real, map, factions, seed).sided(&roles.teams());
+    if let Some(sky) = sky {
+        game = game.with_sky(sky);
+    }
     let base = game.plan(gc_ui::lobby::Tempo::Standard, Victories::BOTH);
     let mut plan = conquest_plan(base, factions.len());
     let mut world = game.world(&plan);

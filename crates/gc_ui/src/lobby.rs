@@ -590,24 +590,22 @@ pub const DEFAULT_CONQUEST_MAP: usize = SHIPPED_CONQUEST_MAPS + 4;
 /// size don't change; the rest are made from them.
 pub const SHIPPED_CONQUEST_MAPS: usize = 2;
 
+/// Whether Conquest or Siege map `choice` is made from the map seed and
+/// size (not a shipped map nor a story map, which keep their own).
+fn made_map(choice: usize) -> bool {
+    (SHIPPED_CONQUEST_MAPS..FIRST_STORY_MAP).contains(&choice)
+}
+
 /// The seed Conquest map `choice` is made from: the map seed for a made
 /// map, nothing for a shipped one (so a new seed doesn't remake it).
 pub fn conquest_map_seed(choice: usize, map_seed: u64) -> u64 {
-    if choice < SHIPPED_CONQUEST_MAPS || choice >= FIRST_STORY_MAP {
-        0
-    } else {
-        map_seed
-    }
+    if made_map(choice) { map_seed } else { 0 }
 }
 
 /// The size Conquest map `choice` is made at: `tiles` for a made map, 0
 /// for a shipped one, which has its own (so a new size doesn't remake it).
 pub fn conquest_map_tiles(choice: usize, tiles: u32) -> u32 {
-    if choice < SHIPPED_CONQUEST_MAPS || choice >= FIRST_STORY_MAP {
-        0
-    } else {
-        tiles
-    }
+    if made_map(choice) { tiles } else { 0 }
 }
 
 /// The maps a match of `mode` can be played on: [`MAPS`],
@@ -887,7 +885,7 @@ impl LobbySettings {
     /// Whether the picked map is a Conquest map made from the seed and
     /// size (not a shipped one).
     pub fn made_conquest_map(&self) -> bool {
-        self.mode.has_buildings() && (SHIPPED_CONQUEST_MAPS..FIRST_STORY_MAP).contains(&self.map)
+        self.mode.has_buildings() && made_map(self.map)
     }
 
     /// Whether the Size setting means anything for the picked map: every
