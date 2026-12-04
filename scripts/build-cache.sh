@@ -61,21 +61,12 @@ fail() {
   exit 1
 }
 
-# Removes files in the shared folder that nothing needs any more: other keys'
-# sets and whole files, leftovers of the old single-file save (<key>.tar.gz.part.<pid>),
-# and temp files that a save left more than an hour ago.
+# Removes what failed saves left in the shared folder more than an hour ago:
+# temp parts, and the broken files of the old single-file save
+# (<key>.tar.gz.part.<pid>). Other keys' caches stay, for other branches.
 prune_cache() {
-  local f base
-  for f in "${dir:?}"/*; do
-    [ -f "$f" ] || continue
-    base=${f##*/}
-    if [[ $base =~ ^[0-9a-f]{16}\.tar\.gz\.part\.[0-9]+$ ]]; then
-      rm -f -- "$f"
-    elif [[ $base =~ ^([0-9a-f]{16})\.(done|tar\.gz|tar\.gz\.part-[0-9]{3})$ ]] && [ "${BASH_REMATCH[1]}" != "$key" ]; then
-      rm -f -- "$f"
-    fi
-  done
-  find "${dir:?}" -maxdepth 1 -type f -name '*.tmp.*' -mmin +60 -exec rm -f -- {} +
+  find "${dir:?}" -maxdepth 1 -type f \( -name '*.tmp.*' -o -name '*.tar.gz.part.*' \) \
+    -mmin +60 -exec rm -f -- {} +
 }
 
 case "${1:-}" in
@@ -140,22 +131,16 @@ print("\n".join(sorted({n.replace("-", "_") for n in names} | names)))')
     prefix="$dir/$key.tmp.$$-"
     echo "build cache: writing $key in parts of $chunk"
     split -b "$chunk" -d -a 3 "$tmp" "$prefix" || fail "could not write the parts to $dir"
-    total=0
-    count=0
-    for ((i = 0; i < 1000; i++)); do
-      printf -v idx '%03d' "$i"
-      part="$prefix$idx"
-      [ -f "$part" ] || break
-      part_size=$(stat -c %s "$part") || fail "cannot read $part"
-      total=$((total + part_size))
-      count=$((count + 1))
-    done
-    if [ "$count" -lt 1 ] || [ "$total" -ne "$size" ]; then
+    # The shared folder has cut files short without an error before: check
+    # the parts hold every byte.
+    parts=("$prefix"???)
+    count=${#parts[@]}
+    total=$(stat -c %s -- "${parts[@]}" | awk '{t += $1} END {print t + 0}') || fail "cannot read the parts"
+    if [ "$total" -ne "$size" ]; then
       fail "the parts hold $total bytes, expected $size"
     fi
-    for ((i = 0; i < count; i++)); do
-      printf -v idx '%03d' "$i"
-      mv -- "$prefix$idx" "$dir/$key.tar.gz.part-$idx" || fail "could not rename part $idx"
+    for part in "${parts[@]}"; do
+      mv -- "$part" "$dir/$key.tar.gz.part-${part##*-}" || fail "could not rename $part"
     done
     printf '%s\n' "$count" > "$dir/$key.done.tmp.$$" || fail "could not write the marker"
     mv -- "$dir/$key.done.tmp.$$" "$marker" || fail "could not write the marker"
