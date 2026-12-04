@@ -280,6 +280,7 @@ mod selection;
 mod showroom;
 mod siege;
 mod siege_plan;
+mod siege_ui;
 mod site_marks;
 mod site_ui;
 mod sky_news;
@@ -5752,6 +5753,7 @@ impl Running {
             self.push_hamlet_marks();
             self.push_site_marks();
             self.push_titan_marks();
+            self.push_siege_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
@@ -9678,6 +9680,13 @@ impl Running {
             self.titan_news()
         };
         news.extend(titan_lines.iter().map(String::as_str));
+        // A Siege's holdings changing hands.
+        let siege_lines = if old_news {
+            Vec::new()
+        } else {
+            self.siege_news()
+        };
+        news.extend(siege_lines.iter().map(String::as_str));
         // Mercenary companies hired, unpaid, gone or turned.
         let company_lines = if old_news {
             Vec::new()

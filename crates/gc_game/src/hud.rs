@@ -1190,6 +1190,17 @@ impl Running {
                 selected: false,
             });
         }
+        // A Siege's holdings, in their holders' colours.
+        for h in self.world.holdings() {
+            let at = from_fx_vec(h.at);
+            hud.blocks.push(Block {
+                rect: [at.x - 2.0, at.y - 2.0, 4.0, 4.0],
+                color: h.holder.map_or(crate::siege_ui::NEUTRAL, |p| {
+                    crate::color_of(&self.parties, p)
+                }),
+                selected: false,
+            });
+        }
         for &h in shown {
             let Some(r) = self.world.regiments.get(h) else {
                 continue;
@@ -1666,6 +1677,7 @@ impl Running {
             draw_hint(&mut self.hud.draw, screen, &text, 0);
         }
         self.draw_coach(screen);
+        self.draw_siege_panel(screen);
         upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,
