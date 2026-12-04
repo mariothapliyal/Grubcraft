@@ -57,8 +57,17 @@ pub const KITS: [Kit; 4] = [
 /// The pieces of a ramp kit, by the suffix after the kit's name (the
 /// fourth deck piece, the damaged-by-fire one, is named by faction).
 pub const RAMP_PIECES: [&str; 11] = [
-    "Deck A", "Deck B", "Deck Broken", "", "Footing", "Frame", "Kerb", "Kerb Post", "Foot",
-    "Head", "Buttress",
+    "Deck A",
+    "Deck B",
+    "Deck Broken",
+    "",
+    "Footing",
+    "Frame",
+    "Kerb",
+    "Kerb Post",
+    "Foot",
+    "Head",
+    "Buttress",
 ];
 
 /// The suffix of a ramp's fire-damaged deck piece.

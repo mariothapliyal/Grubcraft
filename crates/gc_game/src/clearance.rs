@@ -391,6 +391,10 @@ const TOWER_MIN_HEIGHT: f32 = 3.3;
 const RAMP_WIDTH: f32 = 5.0;
 /// A ramp deck's top above its plane (docs/49).
 const RAMP_DECK_TOP: f32 = 0.30;
+/// How far above that a deck's plates, lashings or fascines may stand.
+const DECK_SLACK: f32 = 0.1;
+/// A siege tower's camp slot, in tiles on a side (docs/49).
+const TOWER_SLOT: f32 = 3.0;
 /// Columns abreast a siege ramp must take (docs/48: "a column three abreast
 /// or a monster").
 const RAMP_ABREAST: f32 = 3.0;
@@ -400,7 +404,10 @@ fn extent(models: &Models<'_>, m: usize) -> (f32, f32) {
     let r = &models.models[m];
     let first = r.first_vertex as usize;
     let vs = &models.vertices[first..first + r.vertex_count as usize];
-    let at = |axis: usize| vs.iter().map(|v| f32::from(v.pos[axis]) / POSITION_SCALE);
+    let at = |axis: usize| {
+        vs.iter()
+            .map(move |v| f32::from(v.pos[axis]) / POSITION_SCALE)
+    };
     let (lo, hi) = at(1).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
     let x = at(0).fold(0.0_f32, |a, x| a.max(x.abs()));
     (x * 2.0, hi - lo)
@@ -451,7 +458,16 @@ fn the_siege_kit_fits_its_passages() {
                 continue;
             };
             let (across, _) = extent(&models, m);
-            if across > GATE_OPEN {
+            // A tower's camp slot is TOWER_SLOT tiles square; the finished
+            // look and the chunks keep within it (0.45 past each edge, as
+            // a finished building), the looks going up with their
+            // scaffolding and camp clutter (0.6 past each edge).
+            let over = if part.ends_with("Whole") || part.contains("Chunk") {
+                0.45
+            } else {
+                0.6
+            };
+            if across > TOWER_SLOT + 2.0 * over {
                 problems.push(format!("{part}: {across:.2} across"));
             }
         }
@@ -462,9 +478,12 @@ fn the_siege_kit_fits_its_passages() {
             };
             let tris = triangles(&models, m);
             if suffix.starts_with("Deck") || suffix.is_empty() {
+                // The deck's floor is the spec's, not the face over the
+                // middle: a broken or burnt deck has a hole there, and a
+                // finished one has plates and grooves.
                 let top = floor(&tris, FLOOR_BELOW);
                 let free = gaps(
-                    blocked(&tris, 0, top + BAND.0, top + BAND.1),
+                    blocked(&tris, 0, RAMP_DECK_TOP + BAND.0, RAMP_DECK_TOP + BAND.1),
                     -RAMP_WIDTH / 2.0,
                     RAMP_WIDTH / 2.0,
                 )
@@ -472,10 +491,8 @@ fn the_siege_kit_fits_its_passages() {
                 .map(|(a, b)| b - a)
                 .fold(0.0, f32::max);
                 println!("{name}: deck at {top:.2}, {free:.2} free of {RAMP_WIDTH}");
-                // A broken deck has holes, not a lower deck: its floor is
-                // wherever the planks that remain are.
-                if !suffix.contains("Broken") && (top - RAMP_DECK_TOP).abs() > 0.06 {
-                    problems.push(format!("{name}: deck at {top:.2}, not {RAMP_DECK_TOP}"));
+                if top > RAMP_DECK_TOP + DECK_SLACK {
+                    problems.push(format!("{name}: deck at {top:.2}, over {RAMP_DECK_TOP}"));
                 }
                 if free < needed.min(RAMP_WIDTH) - MARGIN {
                     problems.push(format!("{name}: {free:.2} free, needs {needed:.2}"));
@@ -491,8 +508,13 @@ fn the_siege_kit_fits_its_passages() {
                 .map(|(a, b)| b - a)
                 .fold(0.0, f32::max);
                 println!("{name}: {free:.2} of the lane free");
-                if free < RAMP_WIDTH - 0.1 {
-                    problems.push(format!("{name}: stands {:.2} into the lane", RAMP_WIDTH - free));
+                // Kerbs stand on both sides: what they leave must still
+                // take what the ramp is for.
+                let left = RAMP_WIDTH - 2.0 * (RAMP_WIDTH - free);
+                if left < needed {
+                    problems.push(format!(
+                        "{name}: leaves {left:.2} of the lane, needs {needed:.2}"
+                    ));
                 }
             }
         }

@@ -277,10 +277,10 @@ mod sandbox;
 mod scars;
 mod scenery;
 mod selection;
-#[cfg(test)]
-mod siege_kit;
 mod showroom;
 mod siege;
+#[cfg(test)]
+mod siege_kit;
 mod site_marks;
 mod site_ui;
 mod sky_news;
