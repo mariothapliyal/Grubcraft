@@ -223,11 +223,14 @@ impl Running {
         self.post_game = Some(PostGameScreen::new(data));
         self.post_game_targets = targets;
         self.post_game_due = None;
+        // The sandbox panel hides under the report.
+        self.sandbox.dirty = true;
         self.take_over_input();
     }
 
     pub(crate) fn close_post_game(&mut self) {
         self.post_game = None;
+        self.sandbox.dirty = true;
         self.reset_ui_input();
     }
 

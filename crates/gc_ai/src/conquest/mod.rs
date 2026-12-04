@@ -156,8 +156,10 @@ pub struct Realm {
     reads: Vec<spymaster::Scouted>,
     next_read: u32,
     /// Since when it has had no regiment and no coin for a worker (see
-    /// [`Realm::hopeless`]).
+    /// [`Realm::hopeless`]), and whether it has conceded (the sim hears of
+    /// it a few ticks later on a network).
     hopeless_since: Option<u32>,
+    conceded: bool,
 }
 
 /// Ticks between its looks at its enemies' builds.
@@ -201,6 +203,7 @@ impl Realm {
             reads: Vec::new(),
             next_read: 0,
             hopeless_since: None,
+            conceded: false,
         }
     }
 
@@ -295,7 +298,7 @@ impl Realm {
     }
 
     /// Whether it has given up: with no regiment left, not even a worker,
-    /// and not the coin for a worker, for [`HOPELESS_TICKS`] on end, it
+    /// and not the coin for a worker (nor any Tithe), for [`HOPELESS_TICKS`] on end, it
     /// concedes rather than stand idle to the end of the match.
     fn hopeless(
         &mut self,
@@ -305,12 +308,15 @@ impl Realm {
         journal: &mut crate::journal::Journal,
         out: &mut Vec<PlayerCommand>,
     ) -> bool {
-        if world.has_conceded(party) {
+        if self.conceded || world.has_conceded(party) {
             return true;
         }
         let now = view.tick;
         let broke = || match (world.bank(party), self.kit.worker()) {
-            (Some(b), Some(w)) => !covers(b, (w.unit.cost_grub.into(), w.unit.cost_marrow.into())),
+            // Tithe still raises troops (the Concord's contracts).
+            (Some(b), Some(w)) => {
+                b.tithe == 0 && !covers(b, (w.unit.cost_grub.into(), w.unit.cost_marrow.into()))
+            }
             _ => false,
         };
         let none = || !view.regiments.iter().any(|r| r.owner == party);
@@ -322,6 +328,7 @@ impl Realm {
         if now < since + HOPELESS_TICKS {
             return false;
         }
+        self.conceded = true;
         journal.note(
             now,
             "Nothing left to fight or work with: conceding".to_string(),

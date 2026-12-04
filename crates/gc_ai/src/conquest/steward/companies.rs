@@ -8,8 +8,8 @@
 //!   it (before the army trains, as for a hero) for up to [`GOAL`].
 //! - **Hiring.** It walks a worker to the company at once and hires it
 //!   when the worker is there and the sim's check says yes (coin and
-//!   supply), it has banked the first minute's upkeep after it too and
-//!   [`SPARE`] Grub, and it earns [`EARNINGS_PER_UPKEEP`] times the upkeep; meanwhile the Envoy hires no hamlet mercenaries. A
+//!   supply) and it has banked the first minute's upkeep after it too, and
+//!   [`SPARE`] Grub; meanwhile the Envoy hires no hamlet mercenaries. A
 //!   company is worth more than a hamlet's one or two.
 //! - **Paying.** It never cheats: it saves for each upkeep from
 //!   [`UPKEEP_SOON`] before it falls due, ahead of anything else it saves
@@ -54,8 +54,6 @@ const GOAL: u32 = 90 * TICKS_PER_SECOND;
 const UPKEEP_SOON: u32 = 20 * TICKS_PER_SECOND;
 /// A worker sent stops this short of the company, tiles.
 const STOP_SHORT: f32 = 4.0;
-/// It hires a company only while it earns this many times its upkeep.
-const EARNINGS_PER_UPKEEP: u32 = 2;
 /// How long it wants no company after letting one go unpaid, ticks.
 const REST: u32 = 4 * 60 * TICKS_PER_SECOND;
 
@@ -111,9 +109,8 @@ impl Steward {
             return;
         };
         match s.world.hire_company_check(s.party, k) {
-            // The first minute's upkeep after the hire, and some over, and
-            // the earnings to keep paying it.
-            Ok(q) if !covers(bank, hire_and_upkeep(q)) || !self.keeps_up(q) => {}
+            // The first minute's upkeep after the hire, and some over.
+            Ok(q) if !covers(bank, hire_and_upkeep(q)) => {}
             Ok(_) => {
                 clicks.give(s.now, Command::HireCompany { company: k as u8 });
                 self.company_trip = None;
@@ -174,7 +171,6 @@ impl Steward {
         };
         self.goal = (0..companies.len())
             .filter(|&k| free(k))
-            .filter(|&k| (s.world.company_quote(s.party, k)).is_some_and(|q| self.keeps_up(q)))
             .filter_map(|k| Some((k, v2(s.world.company_at(k)?))))
             .filter(|&(_, at)| {
                 at.distance(home) <= REACH
@@ -216,14 +212,6 @@ impl Steward {
     /// hires no hamlet mercenaries).
     pub(super) fn has_company(&self, s: &Sense) -> bool {
         self.goal.is_some() || (s.world.companies().iter()).any(|c| c.employer() == Some(s.party))
-    }
-}
-
-impl Steward {
-    /// Whether what it earns pays company upkeep `q` [`EARNINGS_PER_UPKEEP`]
-    /// times over, so the upkeep never eats the army.
-    fn keeps_up(&self, q: CompanyQuote) -> bool {
-        self.earned_a_minute() >= EARNINGS_PER_UPKEEP * q.upkeep.grub
     }
 }
 
