@@ -62,6 +62,10 @@ mod rally;
 mod reinforce;
 mod river_match;
 mod river_raid;
+mod siege_beats;
+mod siege_match;
+mod siege_sally;
+mod siege_story;
 mod titan;
 mod town;
 mod wall_line;
@@ -139,6 +143,10 @@ const SCENARIOS: &[Scenario] = &[
     titan::SCENARIO,
     after_battle::SCENARIO,
     launch_maps::SCENARIO,
+    siege_beats::SCENARIO,
+    siege_match::SCENARIO,
+    siege_story::SCENARIO,
+    siege_sally::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

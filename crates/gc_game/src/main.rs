@@ -280,7 +280,11 @@ mod selection;
 mod showroom;
 mod siege;
 #[cfg(test)]
+mod siege_golden;
+#[cfg(test)]
 mod siege_kit;
+mod siege_plan;
+mod siege_ui;
 mod site_marks;
 mod site_ui;
 mod sky_news;
@@ -1480,6 +1484,9 @@ struct Running {
     /// When the screen is to open by itself (a decided match, a replay's
     /// end).
     post_game_due: Option<Instant>,
+    /// The lobby's setup of the Siege being played, before its sides were
+    /// laid out (Play both sides starts round 2 from it).
+    siege_start: Option<MatchStart>,
     /// The screen has opened by itself for this match.
     post_game_auto: bool,
     /// Wheel fractions not yet a whole quarter turn of a building.
@@ -2620,6 +2627,7 @@ impl App {
             post_game: None,
             post_game_targets: Vec::new(),
             post_game_due: None,
+            siege_start: None,
             post_game_auto: false,
             guide_scroll: 0.0,
             turn_scroll: 0.0,
@@ -5753,6 +5761,7 @@ impl Running {
             self.push_hamlet_marks();
             self.push_site_marks();
             self.push_titan_marks();
+            self.push_siege_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
@@ -7340,6 +7349,7 @@ impl Running {
             return 0;
         };
         let mut new_desync = None;
+        let mut reopened = false;
         let tint = |player| {
             let [r, g, b] = color_of(&self.parties, player);
             [r, g, b, 255]
@@ -7372,8 +7382,13 @@ impl Running {
                     logln!("grubcraft: {why}");
                     o.ended = Some(why);
                 }
+                gc_net::MatchEvent::Reopened => reopened = true,
             }
             self.sandbox.dirty = true;
+        }
+        if reopened {
+            self.back_to_lobby("Round 2: the sides have swapped.");
+            return 0;
         }
         if let Some(tick) = new_desync {
             let line = self.save_desync_report(tick);
@@ -7455,7 +7470,7 @@ impl Running {
             return;
         }
         let start = &o.start;
-        let conquest = start.settings.mode == GameMode::Conquest;
+        let conquest = start.settings.mode.has_buildings();
         let sides = conquest_ai::sides(start);
         // The new minds' small choices, different for each match and moment.
         let roll = self.seed ^ (self.matches << 8) ^ (u64::from(self.world.tick_count()) << 32);
@@ -7706,7 +7721,7 @@ impl Running {
                     setup.settings.map_name(),
                     setup.players.len()
                 );
-                let conquest = setup.settings.mode == GameMode::Conquest;
+                let conquest = setup.settings.mode.has_buildings();
                 self.start_match(MatchKind::Battle(setup));
                 self.coach_new_match(false, conquest);
             }
@@ -7949,6 +7964,20 @@ impl Running {
     }
 
     fn restart_match(&mut self, kind: MatchKind) {
+        self.siege_start = match &kind {
+            MatchKind::Battle(start) if start.settings.mode == GameMode::Siege => {
+                Some(start.clone())
+            }
+            _ => None,
+        };
+        // A Siege is played between two sides, the attacking team and
+        // everyone else (docs/48), on every machine alike.
+        let kind = match kind {
+            MatchKind::Battle(start) if start.settings.mode == GameMode::Siege => {
+                MatchKind::Battle(siege_plan::sided(&start))
+            }
+            kind => kind,
+        };
         // The regiment we rode with belongs to the last world: nothing may
         // be sent for it (no closing Stop or Guard) into the new one.
         self.steer_in.reset();
@@ -7979,7 +8008,7 @@ impl Running {
         }
         // Conquest plays with its own regiment types.
         let conquest = match &kind {
-            MatchKind::Battle(setup) => setup.settings.mode == GameMode::Conquest,
+            MatchKind::Battle(setup) => setup.settings.mode.has_buildings(),
             MatchKind::Replay(r) => r.conquest.is_some(),
             MatchKind::Sandbox { .. } | MatchKind::Restage(_) => false,
         };
@@ -8101,7 +8130,7 @@ impl Running {
         // The sky: the lobby's, or the replay's own; the sandbox's stands
         // still.
         let sky = match &kind {
-            MatchKind::Battle(start) => battle::sky_of(&start.settings, self.seed),
+            MatchKind::Battle(start) => battle::sky_of(&start.settings, self.seed, &self.heightmap),
             MatchKind::Replay(r) => r.sky.clone(),
             MatchKind::Restage(r) => r.replay.sky.clone(),
             MatchKind::Sandbox { .. } => gc_replay::SkyRecord::default(),
@@ -8121,16 +8150,23 @@ impl Running {
         // A lobby Conquest match: what every machine makes its world with,
         // from the lobby's settings and the game data.
         let plan = match &kind {
-            MatchKind::Battle(start) if conquest => Some(conquest::plan_with(
-                &self.buildings,
-                &self.data,
-                &self.heightmap,
-                &conquest::factions(start),
-                start.settings.tempo,
-                conquest::victories(start.settings.victory),
-                self.seed,
-                conquest::LandOptions::of(&start.settings),
-            )),
+            MatchKind::Battle(start) if conquest => {
+                let plan = conquest::plan_with(
+                    &self.buildings,
+                    &self.data,
+                    &self.heightmap,
+                    &conquest::factions(start),
+                    start.settings.tempo,
+                    conquest::victories(start.settings.victory),
+                    self.seed,
+                    conquest::LandOptions::of(&start.settings),
+                );
+                Some(if start.settings.mode == GameMode::Siege {
+                    siege_plan::conquest_plan(plan, start.players.len())
+                } else {
+                    plan
+                })
+            }
             _ => None,
         };
         // A restaged battle is set up from its recording (ground, unit and
@@ -8146,9 +8182,24 @@ impl Running {
         self.scenery.regrow();
         self.ambient.felling.reset();
         // Before the recorder, which hashes the world as it starts.
-        if let Some(plan) = &plan {
+        let mut plan = plan;
+        if let Some(plan) = &mut plan {
             let done = self.world.conquest(&plan.setup());
             debug_assert!(done, "conquest() on a world that has already begun");
+            // A Siege's works are laid where they fit on the new world.
+            if let MatchKind::Battle(start) = &kind
+                && start.settings.mode == GameMode::Siege
+            {
+                plan.siege = siege_plan::begin(
+                    (&self.buildings, &self.data),
+                    &mut self.world,
+                    &self.heightmap,
+                    &conquest::factions(start),
+                    &siege_plan::Roles::of(start),
+                    start.settings.siege_clock,
+                );
+                debug_assert!(plan.siege.is_some(), "siege() refused on a new world");
+            }
         } else if roster && !matches!(kind, MatchKind::Replay(_) | MatchKind::Restage(_)) {
             // A Field Battle on the roster table has its heroes, and so
             // does the sandbox on it (a replay or a restaged battle brings
@@ -8551,14 +8602,24 @@ impl Running {
             me,
             setup,
         );
+        let siege = setup.settings.mode == GameMode::Siege;
         if self.online.as_ref().is_none_or(|o| o.host) {
-            self.human_orders.extend(conquest::opening(
-                &self.data,
-                &self.buildings,
-                &self.heightmap,
-                &self.world,
-                &conquest::factions(setup),
-            ));
+            self.human_orders.extend(if siege {
+                siege_plan::opening(
+                    &self.data,
+                    &self.world,
+                    &conquest::factions(setup),
+                    &siege_plan::Roles::of(setup),
+                )
+            } else {
+                conquest::opening(
+                    &self.data,
+                    &self.buildings,
+                    &self.heightmap,
+                    &self.world,
+                    &conquest::factions(setup),
+                )
+            });
             let roll = self.seed ^ self.matches.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             tagged_alloc::scope(Tag::Ai, || {
                 conquest_ai::seat(
@@ -8578,12 +8639,24 @@ impl Running {
                 );
             }
         }
-        // Look over your start.
-        let focus = conquest::player_starts(&self.heightmap, setup.players.len())
-            .get(usize::from(me))
-            .map_or(Vec2::splat(self.heightmap.tiles as f32 / 2.0), |&(x, y)| {
-                Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
-            });
+        // Look over your start; in a Siege, your hall, which stands at
+        // the keep or the attackers' camp rather than a start.
+        let hall = siege
+            .then(|| self.world.structures())
+            .flatten()
+            .and_then(|s| {
+                let main = |v: &gc_sim::structures::StructureView| {
+                    (s.buildings().get(usize::from(v.building)))
+                        .is_some_and(|b| b.role == gc_sim::structures::Role::Main)
+                };
+                s.iter().find(|v| v.owner == me && main(v))
+            })
+            .map(|v| from_fx_vec(v.centre()));
+        let focus = hall.or_else(|| {
+            (conquest::player_starts(&self.heightmap, setup.players.len()).get(usize::from(me)))
+                .map(|&(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5))
+        });
+        let focus = focus.unwrap_or(Vec2::splat(self.heightmap.tiles as f32 / 2.0));
         self.camera.focus = focus;
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
         self.start_zoom(80.0);
@@ -9635,6 +9708,13 @@ impl Running {
             self.titan_news()
         };
         news.extend(titan_lines.iter().map(String::as_str));
+        // A Siege's holdings changing hands.
+        let siege_lines = if old_news {
+            Vec::new()
+        } else {
+            self.siege_news()
+        };
+        news.extend(siege_lines.iter().map(String::as_str));
         // Mercenary companies hired, unpaid, gone or turned.
         let company_lines = if old_news {
             Vec::new()
@@ -12477,7 +12557,7 @@ impl Running {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MapKey {
     Field(FieldMap),
-    /// An index into `gc_ui::lobby::CONQUEST_MAPS`, and the size and seed
+    /// An index into `gc_ui::lobby::SIEGE_MAPS` (the Conquest maps, then the Siege story maps), and the size and seed
     /// a Wilds map is made at (`gc_ui::lobby::MapSize::conquest_tiles`,
     /// `gc_ui::lobby::conquest_map_seed`; a shipped map ignores both).
     Conquest {
@@ -12508,7 +12588,7 @@ impl MapKey {
     fn name(self) -> &'static str {
         match self {
             MapKey::Field(key) => gc_map::FIELD_MAPS.get(key.choice),
-            MapKey::Conquest { choice, .. } => gc_ui::lobby::CONQUEST_MAPS.get(choice),
+            MapKey::Conquest { choice, .. } => gc_ui::lobby::SIEGE_MAPS.get(choice),
         }
         .copied()
         .unwrap_or("?")

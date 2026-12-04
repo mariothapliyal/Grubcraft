@@ -63,7 +63,7 @@ const TOWN: i32 = 20;
 /// Grub it keeps in hand before it spends on works, and the most of what
 /// the Steward is saving for that it also keeps: works are cheap, and a
 /// mind always saving for its next hall would never put any up.
-const RESERVE: u32 = 120;
+pub(super) const RESERVE: u32 = 120;
 const SAVING_KEPT: u32 = 150;
 /// Grub in hand beyond its saving from which it raises the wall.
 const RICH: u32 = 500;
@@ -318,6 +318,12 @@ impl Steward {
         }
         let kept = RESERVE + self.ledger.saving.0.min(SAVING_KEPT);
         let spare = bank.grub.saturating_sub(kept);
+        // A dam it saved for is what the saving is for: the dam may spend
+        // all but the reserve, other works not.
+        let for_dam = match self.saving_for_dam(s.now) {
+            true => bank.grub.saturating_sub(RESERVE),
+            false => spare,
+        };
         let full = s.plan.fortifies == Fortify::Full;
         let late = s.now >= wall_after(s.caution);
         // Most pressing first: a breach in its ring, a way to the enemy,
@@ -334,7 +340,10 @@ impl Steward {
                     .flatten()
             })
             .or_else(|| full.then(|| self.bridge(s, look, home, spare)).flatten())
-            .or_else(|| full.then(|| self.dam(s, look, home, spare)).flatten())
+            .or_else(|| {
+                full.then(|| self.dam(s, look, home, (for_dam, bank.marrow)))
+                    .flatten()
+            })
             .or_else(|| self.clear_way(s, look, home))
             .or_else(|| {
                 let rally = rally?;

@@ -782,6 +782,10 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(69);
             w.u8(company);
         }
+        Command::LightBeacon { beacon } => {
+            w.u8(73);
+            w.u8(beacon);
+        }
         Command::Outbid { company } => {
             w.u8(70);
             w.u8(company);
@@ -1142,6 +1146,7 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
         68 => Command::HireCompany { company: r.u8()? },
         69 => Command::DismissCompany { company: r.u8()? },
         70 => Command::Outbid { company: r.u8()? },
+        73 => Command::LightBeacon { beacon: r.u8()? },
         71 => Command::SpawnCopy {
             unit: r.var_as()?,
             position: r.vec()?,
@@ -1370,6 +1375,7 @@ mod tests {
             Command::HireCompany { company: 2 },
             Command::DismissCompany { company: 0 },
             Command::Outbid { company: 1 },
+            Command::LightBeacon { beacon: 2 },
             Command::SpawnCopy {
                 unit: 11,
                 position: FxVec2::from_ints(30, 41),
@@ -1823,6 +1829,7 @@ mod tests {
             Command::HireCompany { .. } => "HireCompany",
             Command::DismissCompany { .. } => "DismissCompany",
             Command::Outbid { .. } => "Outbid",
+            Command::LightBeacon { .. } => "LightBeacon",
             Command::SpawnCopy { .. } => "SpawnCopy",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
@@ -1840,7 +1847,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 68] = [
+    const KINDS: [&str; 69] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1895,6 +1902,7 @@ mod tests {
         "HireCompany",
         "DismissCompany",
         "Outbid",
+        "LightBeacon",
         "SpawnCopy",
         "FocusTower",
         "SetGate",

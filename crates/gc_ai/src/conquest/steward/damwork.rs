@@ -24,6 +24,12 @@ use crate::conquest::Sense;
 use crate::orders::Hands as Clicks;
 use crate::river::{RiverUse, below_dam};
 
+/// How many dams `s`'s party has.
+fn own_dams(s: &Sense) -> usize {
+    let dams = s.world.flood().rivers().dams();
+    dams.iter().filter(|d| d.owner() == s.party).count()
+}
+
 /// How often it looks for somewhere to dam.
 const LOOK_EVERY: u32 = 30 * TICKS_PER_SECOND;
 /// How often it looks at its dams' spillways.
@@ -37,8 +43,15 @@ const MOAT_SHARE: f32 = 0.4;
 /// tiles, and as a share of the way to the nearest enemy start.
 const WEAPON_REACH: f32 = 90.0;
 const WEAPON_SHARE: f32 = 0.6;
-/// Grub it keeps beyond a dam's price.
+/// Grub it keeps beyond a dam's price when it has not saved for it.
 const DAM_SPARE: u32 = 250;
+/// How long it saves for a dam it found a line for but couldn't pay for,
+/// before looking again whether it still wants it.
+const SAVE_FOR: u32 = 90 * TICKS_PER_SECOND;
+/// The longest it saves for dams it can't yet pay for, all told, and how
+/// long it then goes without (its tier and towers come first meanwhile).
+const SAVE_MOST: u32 = 4 * 60 * TICKS_PER_SECOND;
+const SAVE_REST: u32 = 4 * 60 * TICKS_PER_SECOND;
 /// How long an order to draw a dam has to show on the rivers' list before
 /// it looks again.
 const ORDER_WAIT: u32 = 30 * TICKS_PER_SECOND;
@@ -66,25 +79,45 @@ pub(super) struct Damwork {
     /// When it last ordered a dam drawn, and how many of its own stood then.
     ordered: Option<(u32, usize)>,
     tries: u8,
+    /// What it saves for a dam it found a line for.
+    goal: Option<Goal>,
+    /// When it began saving for a dam without paying for one yet.
+    saving_since: Option<u32>,
+}
+
+/// What a mind saves for a dam: the Steward's saving, which is the price
+/// and the works' reserve, and until when.
+#[derive(Clone, Copy, Debug)]
+struct Goal {
+    saving: (u32, u32),
+    until: u32,
 }
 
 impl Steward {
     /// Draw a dam (see the module docs): a General one, a Warlord two.
-    pub(super) fn dam(&mut self, s: &Sense, look: &Look, home: Vec2, spare: u32) -> Option<Order> {
+    /// `spare` is the Grub it may spend on works, `marrow` its Marrow.
+    pub(super) fn dam(
+        &mut self,
+        s: &Sense,
+        look: &Look,
+        home: Vec2,
+        (spare, marrow): (u32, u32),
+    ) -> Option<Order> {
         if s.river < RiverUse::Uses || look.tier < 2 || s.now < self.damwork.next_look {
             return None;
         }
         self.damwork.next_look = s.now + LOOK_EVERY;
         let b = s.kit.works(Role::Dam)?;
         let rivers = s.world.flood().rivers();
+        // Saved for, the price is all it needs (the training kept its
+        // hands off it); else some to spare besides. The saving stops
+        // unless it is set again below.
+        let saved = self.saving_for_dam(s.now);
+        let goal = self.damwork.goal.take();
         if !rivers.any() || self.damwork.tries >= TRIES {
             return None;
         }
-        let own = rivers
-            .dams()
-            .iter()
-            .filter(|d| d.owner() == s.party)
-            .count();
+        let own = own_dams(s);
         // An order that showed on the list worked: the tries start again.
         if let Some((_, had)) = self.damwork.ordered
             && own > had
@@ -100,11 +133,8 @@ impl Steward {
             && own <= had
             && s.now < sent + ORDER_WAIT
         {
-            return None;
-        }
-        // Not the search for a line if it can't pay for the smallest dam.
-        let least = u32::from(b.stats.cost_grub) * u32::from(DAM_WIDTHS[0]) + DAM_SPARE;
-        if spare < least {
+            // Keeping back what it costs till the sim takes it.
+            self.damwork.goal = goal;
             return None;
         }
         let enemy = super::super::nearest_other_start(s, home)?;
@@ -130,9 +160,37 @@ impl Steward {
         }
         sites.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (line, tiles) = sites.iter().find_map(|&(_, st)| dam_line(s, b.id, st))?;
-        if spare < u32::from(b.stats.cost_grub) * tiles + DAM_SPARE {
+        let price = (
+            u32::from(b.stats.cost_grub) * tiles,
+            u32::from(b.stats.cost_marrow) * tiles,
+        );
+        let saving = (price.0 + super::engineer::RESERVE, price.1);
+        let over = match saved && goal.is_some_and(|g| g.saving == saving) {
+            true => 0,
+            false => DAM_SPARE,
+        };
+        let paid = spare >= price.0 + over && marrow >= price.1;
+        // Save for it, as for a hero: the army trains with what is over;
+        // and on while the order is on its way, as the sim takes the price
+        // only when the order lands. Not for ever: a while without after.
+        let since = *self.damwork.saving_since.get_or_insert(s.now);
+        if !paid {
+            if s.now < since + SAVE_MOST {
+                self.damwork.goal = Some(Goal {
+                    saving,
+                    until: s.now + SAVE_FOR,
+                });
+            } else if s.now >= since + SAVE_MOST + SAVE_REST {
+                self.damwork.saving_since = None;
+            }
             return None;
         }
+        // Paid for: kept back on, a worker free or not.
+        self.damwork.saving_since = None;
+        self.damwork.goal = Some(Goal {
+            saving,
+            until: s.now + ORDER_WAIT,
+        });
         let w = self.builder_at(s, look, line.path.ends().0)?;
         self.damwork.ordered = Some((s.now, own));
         self.damwork.tries += 1;
@@ -143,6 +201,32 @@ impl Steward {
             width: line.width,
         };
         Some((order, Some(w)))
+    }
+
+    /// Keep back what a dam it wants costs, so the army doesn't spend it
+    /// first (called before training, as for a hero or a company), when
+    /// it saves for nothing else.
+    pub(super) fn save_for_dam(&mut self, s: &Sense) {
+        let Some(goal) = self.damwork.goal else {
+            return;
+        };
+        // An order that showed on the rivers' list has been paid for.
+        if s.now >= goal.until
+            || self
+                .damwork
+                .ordered
+                .is_some_and(|(_, had)| own_dams(s) > had)
+        {
+            self.damwork.goal = None;
+        } else if self.ledger.saving == (0, 0) {
+            self.ledger.saving = goal.saving;
+        }
+    }
+
+    /// Whether what the Steward saves for is the dam it wants: the works
+    /// then keep only their reserve back, not the saving too.
+    pub(super) fn saving_for_dam(&self, now: u32) -> bool {
+        (self.damwork.goal).is_some_and(|g| now < g.until && self.ledger.saving == g.saving)
     }
 
     /// Open or shut one of its dams' spillways (see the module docs). What
@@ -159,7 +243,8 @@ impl Steward {
         self.damwork.next_use = s.now + USE_EVERY;
         let rivers = s.world.flood().rivers();
         for (k, d) in rivers.dams().iter().enumerate() {
-            if d.owner() != s.party || !d.holding() {
+            // Its own, or in a Siege one whose holding it holds.
+            if !s.world.works_dam(s.party, k) || !d.holding() {
                 continue;
             }
             // A tile of it still standing (one fallen on a bank leaves the

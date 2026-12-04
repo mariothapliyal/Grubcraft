@@ -41,15 +41,105 @@ pub fn faction_difficulty(f: Faction) -> &'static str {
 pub enum GameMode {
     FieldBattle,
     Conquest,
+    /// One side holds a piece of land, the other has come to take it
+    /// (docs/48-siege.md): a Conquest world with a war chest, holdings and
+    /// a clock.
+    Siege,
 }
 
 impl GameMode {
-    pub const ALL: [GameMode; 2] = [GameMode::FieldBattle, GameMode::Conquest];
+    pub const ALL: [GameMode; 3] = [GameMode::FieldBattle, GameMode::Conquest, GameMode::Siege];
 
     pub fn name(self) -> &'static str {
         match self {
             GameMode::FieldBattle => "Field Battle",
             GameMode::Conquest => "Conquest",
+            GameMode::Siege => "Siege",
+        }
+    }
+
+    /// Whether it is played on a Conquest world, with buildings, an economy
+    /// and Conquest's maps: Conquest and Siege.
+    pub fn has_buildings(self) -> bool {
+        self != GameMode::FieldBattle
+    }
+}
+
+/// The team that attacks in a Siege; every other player defends (docs/48).
+pub const ATTACKING_TEAM: u8 = 0;
+
+/// The team every other player is on in a Siege.
+pub const DEFENDING_TEAM: u8 = 1;
+
+/// The team a slot moves to when the sides swap: the attackers become
+/// defenders and every defender an attacker.
+pub fn swapped_team(team: u8) -> u8 {
+    if team == ATTACKING_TEAM {
+        DEFENDING_TEAM
+    } else {
+        ATTACKING_TEAM
+    }
+}
+
+/// Swap the sides of a Siege: every taken slot's team ([`swapped_team`]).
+pub fn swap_sides(slots: &mut [Slot]) {
+    for s in slots.iter_mut().filter(|s| s.occupied()) {
+        s.team = swapped_team(s.team);
+    }
+}
+
+/// How Play both sides ends, once both rounds are played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BothSides {
+    /// The side that attacked in round 1 wins.
+    First,
+    /// The side that attacked in round 2 wins.
+    Second,
+    Draw,
+}
+
+/// Who wins Play both sides, from the seconds each round's attackers took
+/// to hold the keep (`None`: they never did). The faster attack wins; if
+/// only one side took the keep it wins; if neither did, or they took the
+/// same time, it is a draw.
+pub fn decide_both_sides(first: Option<u32>, second: Option<u32>) -> BothSides {
+    match (first, second) {
+        (Some(a), Some(b)) if a < b => BothSides::First,
+        (Some(a), Some(b)) if b < a => BothSides::Second,
+        (Some(_), None) => BothSides::First,
+        (None, Some(_)) => BothSides::Second,
+        _ => BothSides::Draw,
+    }
+}
+
+/// How long a Siege's clock runs, of the map's own (docs/48, "Lobby").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SiegeClock {
+    /// Three quarters of it.
+    Short,
+    #[default]
+    Standard,
+    /// Half again.
+    Long,
+}
+
+impl SiegeClock {
+    pub const ALL: [SiegeClock; 3] = [SiegeClock::Short, SiegeClock::Standard, SiegeClock::Long];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SiegeClock::Short => "Short",
+            SiegeClock::Standard => "Standard",
+            SiegeClock::Long => "Long",
+        }
+    }
+
+    /// The map's clock, `secs` seconds, at this setting.
+    pub fn of(self, secs: u32) -> u32 {
+        match self {
+            SiegeClock::Short => secs * 3 / 4,
+            SiegeClock::Standard => secs,
+            SiegeClock::Long => secs * 3 / 2,
         }
     }
 }
@@ -416,6 +506,78 @@ pub const LAUNCH_MAP_BLURBS: [&str; 2] = [
     "Two to four players. Low, wet ground: few Grub seeps, many Marrow veins, bogs, fords and more Bile Toad camps. Made for the Choir and the Concord.",
 ];
 
+/// The Siege story maps (docs/48), in the order of the story: written
+/// lands with their own works, holdings, beats and clock, which only a
+/// Siege lists (`gc_map::SIEGE_MAPS` has them by file name, in this
+/// order).
+pub const SIEGE_STORY_MAPS: [&str; 5] = [
+    "The Gullet",
+    "Deepwall",
+    "The Crown Mesa",
+    "Marrowmere",
+    "The Ribwall",
+];
+
+/// What the lobby says of each Siege story map, under its name.
+pub const SIEGE_STORY_BLURBS: [&str; 5] = [
+    "The only road into the Reach runs down the Titan's throat: an old wall between the ribs and a bile lake, a beacon, and a goat track nobody watches.",
+    "A great wall across a valley, held by night. Break it before the dawn, when the beacon's relief comes over the hills.",
+    "Rebels on a high mesa above dry canyons: one switchback to the citadel, forts on every gorge, and cliffs low enough for a ramp.",
+    "A rich island where the river meets the lake: two bridge forts, a dam whose holder works the spillway, and fords that shut in the rain.",
+    "A city inside the Titan's ribs behind two walls: four valleys to its gates, the Sternum over them all, and the palace last.",
+];
+
+/// The maps a Siege can be played on: every Conquest map (a fortress is
+/// laid on its land), then the story maps (from [`FIRST_STORY_MAP`]).
+/// (Always appended: a replay stores its map's index. A new Conquest map
+/// moves the story maps on one, so it bumps the replay format.)
+pub const SIEGE_MAPS: [&str; CONQUEST_MAPS.len() + SIEGE_STORY_MAPS.len()] =
+    joined(CONQUEST_MAPS, SIEGE_STORY_MAPS);
+
+/// Where the story maps start in [`SIEGE_MAPS`].
+pub const FIRST_STORY_MAP: usize = CONQUEST_MAPS.len();
+
+/// The map a new Siege starts on: the first story map.
+pub const DEFAULT_SIEGE_MAP: usize = FIRST_STORY_MAP;
+
+/// `a` then `b`, as one array.
+const fn joined<const A: usize, const B: usize, const C: usize>(
+    a: [&'static str; A],
+    b: [&'static str; B],
+) -> [&'static str; C] {
+    let mut out = [""; C];
+    let mut i = 0;
+    while i < C {
+        out[i] = if i < A { a[i] } else { b[i - A] };
+        i += 1;
+    }
+    out
+}
+
+/// The story map Siege map `choice` is, by its place in
+/// [`SIEGE_STORY_MAPS`], if it is one.
+pub fn story_map(choice: usize) -> Option<usize> {
+    choice
+        .checked_sub(FIRST_STORY_MAP)
+        .filter(|&k| k < SIEGE_STORY_MAPS.len())
+}
+
+/// The blurb under the name of map `choice` of `mode`'s list, if it has
+/// one: a launch map's, or a Siege story map's.
+pub fn map_blurb(mode: GameMode, choice: usize) -> Option<&'static str> {
+    match mode {
+        GameMode::FieldBattle => None,
+        GameMode::Conquest => conquest_map_blurb(choice),
+        GameMode::Siege => match story_map(choice) {
+            Some(k) => Some(SIEGE_STORY_BLURBS[k]),
+            None if choice < CONQUEST_MAPS.len() => Some(
+                "Any side sizes. A walled fortress is laid on this land, with a beacon behind the keep.",
+            ),
+            None => None,
+        },
+    }
+}
+
 /// The blurb under Conquest map `choice`'s name, if it has one.
 pub fn conquest_map_blurb(choice: usize) -> Option<&'static str> {
     choice
@@ -429,32 +591,33 @@ pub const DEFAULT_CONQUEST_MAP: usize = SHIPPED_CONQUEST_MAPS + 4;
 /// size don't change; the rest are made from them.
 pub const SHIPPED_CONQUEST_MAPS: usize = 2;
 
+/// Whether Conquest or Siege map `choice` is made from the map seed and
+/// size (not a shipped map nor a story map, which keep their own).
+fn made_map(choice: usize) -> bool {
+    (SHIPPED_CONQUEST_MAPS..FIRST_STORY_MAP).contains(&choice)
+}
+
 /// The seed Conquest map `choice` is made from: the map seed for a made
 /// map, nothing for a shipped one (so a new seed doesn't remake it).
 pub fn conquest_map_seed(choice: usize, map_seed: u64) -> u64 {
-    if choice < SHIPPED_CONQUEST_MAPS {
-        0
-    } else {
-        map_seed
-    }
+    if made_map(choice) { map_seed } else { 0 }
 }
 
 /// The size Conquest map `choice` is made at: `tiles` for a made map, 0
 /// for a shipped one, which has its own (so a new size doesn't remake it).
 pub fn conquest_map_tiles(choice: usize, tiles: u32) -> u32 {
-    if choice < SHIPPED_CONQUEST_MAPS {
-        0
-    } else {
-        tiles
-    }
+    if made_map(choice) { tiles } else { 0 }
 }
 
-/// The maps a match of `mode` can be played on: [`MAPS`] or
-/// [`CONQUEST_MAPS`]. [`LobbySettings::map`] indexes this.
+/// The maps a match of `mode` can be played on: [`MAPS`],
+/// [`CONQUEST_MAPS`] or [`SIEGE_MAPS`] (a Siege is laid on any Conquest
+/// map as a fortress, or on a story map with its own works and holdings).
+/// [`LobbySettings::map`] indexes this.
 pub fn maps_for(mode: GameMode) -> &'static [&'static str] {
     match mode {
         GameMode::FieldBattle => &MAPS,
         GameMode::Conquest => &CONQUEST_MAPS,
+        GameMode::Siege => &SIEGE_MAPS,
     }
 }
 
@@ -573,6 +736,25 @@ impl OnDrop {
     }
 }
 
+/// How round 1 of Play both sides went, kept for round 2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundOne {
+    /// The seconds its attack took to hold the keep, if it did.
+    pub keep: Option<u32>,
+    /// Who attacked in it, a bit for each player in the match.
+    pub attackers: u8,
+    /// How many played it.
+    pub players: u8,
+}
+
+impl RoundOne {
+    /// Whether round 2, played by `players` with `defenders` defending,
+    /// is round 1 with the sides swapped, so the two attacks compare.
+    pub fn swapped(&self, defenders: u8, players: usize) -> bool {
+        usize::from(self.players) == players && self.attackers == defenders
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LobbySettings {
     /// An index into the mode's maps ([`maps_for`]).
@@ -603,6 +785,14 @@ pub struct LobbySettings {
     pub titan_events: bool,
     /// Conquest only: the Gut Fog over the low ground.
     pub gut_fog: FogSetting,
+    /// Siege only: how long the clock runs, of the map's own.
+    pub siege_clock: SiegeClock,
+    /// Siege only: play the map twice, the sides swapped, and the side
+    /// whose attack took the keep faster wins (docs/48, "Play both sides").
+    pub play_both: bool,
+    /// Round 1's result, kept for round 2 (the sides swapped). `None`
+    /// while this lobby is for round 1.
+    pub first_round: Option<RoundOne>,
 }
 
 impl Default for LobbySettings {
@@ -622,26 +812,55 @@ impl Default for LobbySettings {
             seasons: YearSetting::Short,
             titan_events: true,
             gut_fog: FogSetting::Off,
+            siege_clock: SiegeClock::Standard,
+            play_both: false,
+            first_round: None,
         }
     }
 }
 
 impl LobbySettings {
+    /// Round 1 has ended: keep its result and make this round 2.
+    pub fn begin_round_two(&mut self, round_one: RoundOne) {
+        self.first_round = Some(round_one);
+    }
+
+    /// Which round of Play both sides this lobby is for: 1, or 2 once
+    /// round 1 has ended.
+    pub fn round(&self) -> u8 {
+        1 + u8::from(self.first_round.is_some())
+    }
+
+    /// The host changed the settings from `old` to these: round 1's result
+    /// is kept only while the map and its rules stay as they were (a round
+    /// 2 played on other terms is a new round 1).
+    pub fn keep_rounds_from(&mut self, old: &LobbySettings) {
+        let terms = |s: &LobbySettings| LobbySettings {
+            play_both: true,
+            first_round: None,
+            ..s.clone()
+        };
+        if !self.play_both || terms(self) != terms(old) {
+            self.first_round = None;
+        }
+    }
+
     /// The name of the map these settings pick.
     pub fn map_name(&self) -> &'static str {
         maps_for(self.mode).get(self.map).copied().unwrap_or("?")
     }
 
-    /// Change the mode, keeping the map choice in its range.
     /// Switch modes, starting on the new mode's first choice of map: a
-    /// Field Battle on [`DEFAULT_MAP`], Conquest on its first map (a map's
-    /// place in one mode's list means nothing in the other's).
+    /// Field Battle on [`DEFAULT_MAP`], Conquest on [`DEFAULT_CONQUEST_MAP`]
+    /// and a Siege on its first story map (a map's place in one mode's
+    /// list means nothing in another's).
     pub fn set_mode(&mut self, mode: GameMode) {
         if mode != self.mode {
             self.mode = mode;
             self.map = match mode {
                 GameMode::FieldBattle => DEFAULT_MAP,
                 GameMode::Conquest => DEFAULT_CONQUEST_MAP,
+                GameMode::Siege => DEFAULT_SIEGE_MAP,
             };
         }
     }
@@ -650,7 +869,9 @@ impl LobbySettings {
     /// map's size caps its six starts.
     pub fn max_players(&self) -> usize {
         match self.mode {
-            GameMode::FieldBattle => MAX_PLAYERS,
+            // A Siege's sides share the land's starts: any split of up to
+            // six players (1v2, 2v3, ...).
+            GameMode::FieldBattle | GameMode::Siege => MAX_PLAYERS,
             GameMode::Conquest => {
                 let starts = CONQUEST_MAP_PLAYERS.get(self.map).copied().unwrap_or(0);
                 if self.made_conquest_map() {
@@ -665,7 +886,7 @@ impl LobbySettings {
     /// Whether the picked map is a Conquest map made from the seed and
     /// size (not a shipped one).
     pub fn made_conquest_map(&self) -> bool {
-        self.mode == GameMode::Conquest && self.map >= SHIPPED_CONQUEST_MAPS
+        self.mode.has_buildings() && made_map(self.map)
     }
 
     /// Whether the Size setting means anything for the picked map: every
@@ -1073,8 +1294,9 @@ impl Network for LocalNetwork {
         }
     }
 
-    fn edit_settings(&mut self, settings: LobbySettings) {
+    fn edit_settings(&mut self, mut settings: LobbySettings) {
         if let Some(lobby) = self.lobby.as_mut().filter(|l| l.is_host) {
+            settings.keep_rounds_from(&lobby.settings);
             lobby.settings = settings;
         }
     }
@@ -1102,6 +1324,90 @@ impl Network for LocalNetwork {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swapping_the_sides_swaps_every_slots_team() {
+        let mut slots: Vec<Slot> = (0..5).map(Slot::open).collect();
+        for (s, team) in slots.iter_mut().zip([ATTACKING_TEAM, 1, 2, ATTACKING_TEAM]) {
+            s.kind = SlotKind::Ai;
+            s.team = team;
+        }
+        swap_sides(&mut slots);
+        // An open place is left as it was.
+        assert_eq!(slots.pop().map(|s| s.team), Some(4));
+        let teams: Vec<u8> = slots.iter().map(|s| s.team).collect();
+        // The attackers defend, and every defender attacks.
+        assert_eq!(
+            teams,
+            [
+                DEFENDING_TEAM,
+                ATTACKING_TEAM,
+                ATTACKING_TEAM,
+                DEFENDING_TEAM
+            ]
+        );
+        // Swapped twice, a two-sided Siege is as it was.
+        swap_sides(&mut slots);
+        let teams: Vec<u8> = slots.iter().map(|s| s.team).collect();
+        assert_eq!(
+            teams,
+            [
+                ATTACKING_TEAM,
+                DEFENDING_TEAM,
+                DEFENDING_TEAM,
+                ATTACKING_TEAM
+            ]
+        );
+    }
+
+    #[test]
+    fn round_two_keeps_round_ones_result_until_cleared() {
+        let mut s = LobbySettings {
+            mode: GameMode::Siege,
+            play_both: true,
+            ..LobbySettings::default()
+        };
+        assert_eq!((s.round(), s.first_round), (1, None));
+        let one = RoundOne {
+            keep: Some(432),
+            attackers: 0b01,
+            players: 2,
+        };
+        s.begin_round_two(one);
+        assert_eq!((s.round(), s.first_round), (2, Some(one)));
+        // Round 2 compares only with the sides swapped and nobody new.
+        assert!(one.swapped(0b01, 2));
+        assert!(!one.swapped(0b10, 2));
+        assert!(!one.swapped(0b01, 3));
+        // The same terms keep it.
+        let old = s.clone();
+        s.keep_rounds_from(&old);
+        assert_eq!(s.first_round, Some(one));
+        // Another clock makes it a new round 1, and so does turning Play
+        // both sides off.
+        s.siege_clock = SiegeClock::Long;
+        s.keep_rounds_from(&old);
+        assert_eq!((s.round(), s.first_round), (1, None));
+        s.begin_round_two(RoundOne { keep: None, ..one });
+        assert_eq!(s.first_round.map(|r| r.keep), Some(None));
+        let old = s.clone();
+        s.play_both = false;
+        s.keep_rounds_from(&old);
+        assert_eq!(s.first_round, None);
+    }
+
+    #[test]
+    fn the_faster_attack_wins_both_sides() {
+        use BothSides::*;
+        assert_eq!(decide_both_sides(Some(300), Some(400)), First);
+        assert_eq!(decide_both_sides(Some(400), Some(300)), Second);
+        assert_eq!(decide_both_sides(Some(300), Some(300)), Draw);
+        // Only one side took the keep: it wins.
+        assert_eq!(decide_both_sides(Some(900), None), First);
+        assert_eq!(decide_both_sides(None, Some(900)), Second);
+        // Neither did.
+        assert_eq!(decide_both_sides(None, None), Draw);
+    }
 
     fn me() -> Profile {
         Profile {

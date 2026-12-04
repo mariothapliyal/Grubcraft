@@ -8,7 +8,8 @@
 use gc_sim::PlayerCommand;
 use gc_ui::lobby::{
     Budget, Faction, FogSetting, GameMode, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop,
-    Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting, maps_for,
+    RoundOne, SiegeClock, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting,
+    YearSetting, maps_for,
 };
 
 use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
@@ -16,7 +17,7 @@ use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
 /// Bumped whenever any message changes shape. Machines on different
 /// protocols cannot talk; the joiner is told which build the host runs.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const PROTOCOL: u8 = 61;
+pub const PROTOCOL: u8 = 63;
 
 const MAGIC: [u8; 2] = *b"GC";
 
@@ -193,6 +194,10 @@ pub enum Msg {
     /// when it carries on) for at most `seconds` more; the reader has
     /// `yours` pauses left.
     Hold { who: u8, seconds: u16, yours: u8 },
+    /// Host → player: the match is over and everyone is back in the lobby
+    /// for the next round (a Siege played on both sides), the reader in
+    /// lobby slot `slot`. The new lobby follows.
+    Reopen { slot: u8 },
 }
 
 /// A player number that is nobody: no vote, no pause.
@@ -288,6 +293,27 @@ fn write_settings(w: &mut Writer, s: &LobbySettings) {
         .iter()
         .position(|&f| f == s.gut_fog)
         .unwrap_or(0) as u8);
+    w.u8(SiegeClock::ALL
+        .iter()
+        .position(|&c| c == s.siege_clock)
+        .unwrap_or(0) as u8);
+    w.bool(s.play_both);
+    // Round 1's result: none (round 1), or the keep not taken or its
+    // time, then who attacked and how many played.
+    match s.first_round {
+        None => w.u8(0),
+        Some(r) => {
+            match r.keep {
+                None => w.u8(1),
+                Some(secs) => {
+                    w.u8(2);
+                    w.var(u64::from(secs));
+                }
+            }
+            w.u8(r.attackers);
+            w.u8(r.players);
+        }
+    }
 }
 
 fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
@@ -306,6 +332,17 @@ fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
         seasons: *YearSetting::ALL.get(r.u8()? as usize)?,
         titan_events: r.bool()?,
         gut_fog: *FogSetting::ALL.get(r.u8()? as usize)?,
+        siege_clock: *SiegeClock::ALL.get(r.u8()? as usize)?,
+        play_both: r.bool()?,
+        first_round: match r.u8()? {
+            0 => None,
+            tag @ (1 | 2) => Some(RoundOne {
+                keep: if tag == 2 { Some(r.var_as()?) } else { None },
+                attackers: r.u8()?,
+                players: r.u8()?,
+            }),
+            _ => return None,
+        },
     })
 }
 
@@ -519,6 +556,10 @@ impl Msg {
                 w.var(u64::from(*seconds));
                 w.u8(*yours);
             }
+            Msg::Reopen { slot } => {
+                w.u8(23);
+                w.u8(*slot);
+            }
         }
         w.buf
     }
@@ -626,6 +667,7 @@ impl Msg {
                 seconds: r.var_as()?,
                 yours: r.u8()?,
             },
+            23 => Msg::Reopen { slot: r.u8()? },
             _ => return None,
         };
         r.is_empty().then_some(msg)
@@ -872,6 +914,7 @@ mod tests {
             seconds: 0,
             yours: 2,
         });
+        round_trip(Msg::Reopen { slot: 3 });
         round_trip(Msg::Bye {
             reason: "bye".into(),
         });
@@ -893,7 +936,7 @@ mod tests {
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
             let mut bad = w.buf.clone();
-            let at = bad.len() - 7;
+            let at = bad.len() - 10;
             bad[at] = Victory::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -911,10 +954,10 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The light is the third byte from the end; a stranger's is
+            // The light is eighth from the end; a stranger's is
             // refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 5;
+            let at = bad.len() - 8;
             bad[at] = TimeOfDay::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -932,9 +975,9 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The weather is fourth from the end; a stranger's is refused.
+            // The weather is seventh from the end; a stranger's is refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 4;
+            let at = bad.len() - 7;
             bad[at] = WeatherSetting::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -953,9 +996,9 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The seasons are third from the end; a stranger's is refused.
+            // The seasons are sixth from the end; a stranger's is refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 3;
+            let at = bad.len() - 6;
             bad[at] = YearSetting::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -976,12 +1019,67 @@ mod tests {
                 let mut r = Reader::new(&w.buf);
                 assert_eq!(read_settings(&mut r), Some(settings));
                 assert!(r.is_empty());
-                // The fog is the last byte; a stranger's is refused.
+                // The fog is fourth from the end; a stranger's is refused.
                 let mut bad = w.buf.clone();
-                *bad.last_mut().unwrap() = FogSetting::ALL.len() as u8;
+                let at = bad.len() - 4;
+                bad[at] = FogSetting::ALL.len() as u8;
                 assert_eq!(read_settings(&mut Reader::new(&bad)), None);
             }
         }
+    }
+
+    #[test]
+    fn the_settings_carry_the_siege_clock_and_play_both_sides() {
+        let one = |keep| {
+            Some(RoundOne {
+                keep,
+                attackers: 0b101,
+                players: 5,
+            })
+        };
+        let rounds = [
+            (false, None),
+            (true, None),
+            (true, one(None)),
+            (true, one(Some(437))),
+            (true, one(Some(100_000))),
+        ];
+        for siege_clock in SiegeClock::ALL {
+            for (play_both, first_round) in rounds {
+                let settings = LobbySettings {
+                    mode: GameMode::Siege,
+                    siege_clock,
+                    play_both,
+                    first_round,
+                    ..LobbySettings::default()
+                };
+                let mut w = Writer::new();
+                write_settings(&mut w, &settings);
+                let mut r = Reader::new(&w.buf);
+                assert_eq!(read_settings(&mut r), Some(settings));
+                assert!(r.is_empty());
+            }
+        }
+        // Cut short, with a stranger's clock or a stranger's round, the
+        // settings are refused.
+        let settings = LobbySettings {
+            first_round: one(Some(437)),
+            ..LobbySettings::default()
+        };
+        let mut w = Writer::new();
+        write_settings(&mut w, &settings);
+        let short = &w.buf[..w.buf.len() - 1];
+        assert_eq!(read_settings(&mut Reader::new(short)), None);
+        // Who attacked and how many, two bytes of seconds, the round's tag
+        // and Play both sides: the clock is seventh from the end.
+        let mut bad = w.buf.clone();
+        let at = bad.len() - 7;
+        bad[at] = SiegeClock::ALL.len() as u8;
+        assert_eq!(read_settings(&mut Reader::new(&bad)), None);
+        let mut bad = w.buf.clone();
+        let at = bad.len() - 5;
+        bad[at] = 3;
+        assert_eq!(read_settings(&mut Reader::new(&bad)), None);
     }
 
     #[test]

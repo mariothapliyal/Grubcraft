@@ -193,6 +193,7 @@ pub fn describe(recipe: ConquestRecipe, size: SizeClass, seed: u64) -> Option<Ma
         set_pieces: w.set_pieces,
         rivers: Vec::new(),
         lakes: Vec::new(),
+        siege: None,
     })
 }
 

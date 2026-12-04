@@ -95,6 +95,19 @@ impl<'a> Headless<'a> {
         }
     }
 
+    /// The same match with player `i` on team `teams[i]` (a Siege's two
+    /// sides).
+    pub fn sided(mut self, teams: &[u8]) -> Headless<'a> {
+        self.teams = teams.to_vec();
+        self.sides = self
+            .factions
+            .iter()
+            .copied()
+            .zip(teams.iter().copied())
+            .collect();
+        self
+    }
+
     /// Played under `sky` (the lobby's weather and seasons, say) instead
     /// of a still sky.
     pub fn with_sky(mut self, sky: SkyRecord) -> Headless<'a> {

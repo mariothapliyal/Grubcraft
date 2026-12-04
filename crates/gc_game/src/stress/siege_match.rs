@@ -1,0 +1,178 @@
+//! Computer players fight Sieges out (docs/48): a 1v1 played to its
+//! verdict, an uneven 2v3 for ten minutes, and a full 3v3 for five held to
+//! the simulation's heap budget. The attackers go for the
+//! holdings act by act and the defenders take back what they lose, every
+//! side spends its war chest, and supply stays inside the Siege's caps.
+
+use gc_ai::Difficulty;
+use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
+use gc_platform::tagged_alloc::{self, Tag};
+use gc_sim::events::Event;
+use gc_sim::siege::{SUPPLY_BASE, SUPPLY_MAX};
+use gc_sim::{PlayerId, TICKS_PER_SECOND, Win, World};
+
+use super::{Report, Scenario};
+use crate::headless::Real;
+use crate::siege_plan;
+
+pub(super) const SCENARIO: Scenario = Scenario {
+    name: "siege-match",
+    about: "Generals fight a 1v1 Siege to its verdict, a 2v3 for ten minutes and a 3v3 for five",
+    budget_ms: 90_000,
+    run,
+};
+
+const SECOND: u32 = TICKS_PER_SECOND;
+/// How long the uneven Siege is played.
+const SIDES_MINUTES: u32 = 10;
+const FULL_MINUTES: u32 = 5;
+/// The simulation's heap on a big map, as the Conquest soak holds it to
+/// (its walking grid and fog grow with the map's area).
+const SIM_HEAP_BUDGET: usize = 48 << 20;
+
+/// What one Siege came to.
+#[derive(Default)]
+pub(super) struct Played {
+    pub(super) taken_by_attackers: usize,
+    retaken: usize,
+    /// Every player's supply cap stayed inside the Siege's.
+    capped: bool,
+    /// The most supply the attackers and the defenders fielded at once.
+    peak: [u32; 2],
+    pub(super) verdict: Option<gc_sim::Verdict>,
+    pub(super) seconds: u32,
+    /// The simulation's heap at its peak, bytes (the map's set-up counted
+    /// in, so it errs high).
+    heap: usize,
+}
+
+pub(super) fn play(
+    real: &Real,
+    report: &mut Report,
+    choice: usize,
+    factions: &[Faction],
+    attackers: usize,
+    ticks: Option<u32>,
+) -> Played {
+    let before = tagged_alloc::live_bytes(Tag::Sim);
+    let (game, mut world, roles) = tagged_alloc::scope(Tag::Sim, || {
+        siege_plan::headless(real, choice, factions, attackers, 11)
+    });
+    let mut minds = game.minds();
+    for i in 0..factions.len() {
+        minds.add(game.mind(i, Difficulty::General, 0, None));
+    }
+    let attacking = |p: PlayerId| roles.attackers.contains(&p);
+    // The clock moves on when the attackers first take a holding that adds
+    // time, so it is read again every tick.
+    let end = |w: &World| w.siege_view().and_then(|s| s.clock_end).unwrap_or(0);
+    let mut out = Played {
+        capped: true,
+        ..Played::default()
+    };
+    let mut cmds = Vec::new();
+    while world.verdict().is_none()
+        && world.battle_ticks() <= end(&world) + SECOND
+        && ticks.is_none_or(|t| world.battle_ticks() < t)
+    {
+        cmds.clear();
+        minds.tick(&world, &mut cmds);
+        tagged_alloc::scope(Tag::Sim, || report.tick(&mut world, &cmds));
+        out.heap = out
+            .heap
+            .max(tagged_alloc::live_bytes(Tag::Sim).saturating_sub(before));
+        for e in world.events() {
+            if let Event::HoldingTaken { by, from, .. } = *e {
+                if attacking(by) {
+                    out.taken_by_attackers += 1;
+                } else if from.is_some() {
+                    out.retaken += 1;
+                }
+            }
+        }
+        if world.battle_ticks().is_multiple_of(SECOND) {
+            let mut used = [0; 2];
+            for p in 0..factions.len() as PlayerId {
+                let Some(b) = world.bank(p) else { continue };
+                out.capped &= (SUPPLY_BASE..=SUPPLY_MAX).contains(&b.supply_cap);
+                used[usize::from(!attacking(p))] += b.supply_used;
+            }
+            for (peak, u) in out.peak.iter_mut().zip(used) {
+                *peak = (*peak).max(u);
+            }
+        }
+    }
+    out.verdict = world.verdict();
+    out.seconds = world.battle_ticks() / SECOND;
+    out
+}
+
+/// What every match reports: the ground taken and given back, the armies
+/// fielded, that supply kept inside the Siege's caps, and that the
+/// attackers took ground.
+pub(super) fn report_played(report: &mut Report, label: &str, p: &Played) {
+    let (attacked, retaken) = (p.taken_by_attackers, p.retaken);
+    report.metric(
+        format!("{label}: holdings taken by the attackers"),
+        attacked,
+    );
+    report.metric(
+        format!("{label}: holdings taken back by the defenders"),
+        retaken,
+    );
+    let peak = format!("{} / {}", p.peak[0], p.peak[1]);
+    report.metric(format!("{label}: peak supply, attackers / defenders"), peak);
+    report.check(format!("the {label} attackers take ground"), attacked > 0);
+    report.check(
+        format!("supply stays inside the Siege's caps in the {label}"),
+        p.capped,
+    );
+}
+
+fn run(real: &Real, report: &mut Report) {
+    let duel = play(real, report, 0, &[EmberClans, CarrionConcord], 1, None);
+    let verdict = format!("{:?} after {} s", duel.verdict.map(|v| v.by), duel.seconds);
+    report.metric("1v1: verdict", verdict);
+    report_played(report, "1v1", &duel);
+    report.check(
+        "the 1v1 Siege is decided by the clock at the latest",
+        duel.verdict.is_some(),
+    );
+    report.check(
+        "it is decided as a Siege is (the keep held, the clock, or a side wiped out)",
+        duel.verdict
+            .is_some_and(|v| matches!(v.by, Win::Keep | Win::Clock | Win::Annihilation)),
+    );
+
+    let sides = [Brood, Choir, EmberClans, CarrionConcord, Brood];
+    let minutes = Some(SIDES_MINUTES * 60 * SECOND);
+    let uneven = play(real, report, 3, &sides, 2, minutes);
+    report_played(report, "2v3", &uneven);
+    report.check(
+        "both sides of the 2v3 field armies",
+        uneven.peak.iter().all(|&p| p > 0),
+    );
+
+    let sides = [
+        Choir,
+        CarrionConcord,
+        Brood,
+        EmberClans,
+        Brood,
+        CarrionConcord,
+    ];
+    let full = play(real, report, 4, &sides, 3, Some(FULL_MINUTES * 60 * SECOND));
+    report_played(report, "3v3", &full);
+    let mb = |b: usize| format!("{:.1} MB", b as f64 / f64::from(1 << 20));
+    let heaps = format!(
+        "{} / {} / {}",
+        mb(duel.heap),
+        mb(uneven.heap),
+        mb(full.heap)
+    );
+    report.metric("sim heap at its peak: 1v1 / 2v3 / 3v3", heaps);
+    report.check(
+        format!("the 3v3's simulation heap within {}", mb(SIM_HEAP_BUDGET)),
+        full.heap <= SIM_HEAP_BUDGET,
+    );
+}

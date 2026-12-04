@@ -11,7 +11,7 @@ use gc_sim::{Command, PlayerCommand, PlayerId};
 use gc_ui::lobby::{
     COLORS, DEFAULT_AI_LEVEL, DiscoveredGame, LobbySettings, LobbyState, MAX_ARMY, MAX_PLAYERS,
     MatchStart, NetError, NetEvent, Network, OnDrop, Profile, Slot, SlotEdit, SlotKind, apply_edit,
-    plays_with,
+    plays_with, swap_sides,
 };
 
 use crate::crypt::{Cipher, KeyPair};
@@ -159,6 +159,9 @@ pub enum MatchEvent {
     Desync { tick: u32 },
     /// The match is over for this machine (host gone, kicked).
     Ended(String),
+    /// The host took everyone back to the lobby for the next round of a
+    /// Siege played on both sides; the lobby ([`Network::lobby`]) has it.
+    Reopened,
 }
 
 /// The host's map, as a joiner must reproduce it.
@@ -685,6 +688,72 @@ impl Lan {
                     .any(|peer| peer.player == Some(p) && !peer.gone && peer.catch_up_to.is_none())
             })
             .collect()
+    }
+
+    /// The host, once a Siege played on both sides has its verdict: end
+    /// the match and take everyone back to the lobby for round 2, with
+    /// `settings` and every side swapped ([`swap_sides`]). The other
+    /// players are told and get the new lobby; whoever left during the
+    /// match is played by the computer. Returns false (and does nothing)
+    /// outside a networked match this machine hosts.
+    pub fn next_round(&mut self, settings: LobbySettings) -> bool {
+        let Role::Host(h) = &mut self.role else {
+            return false;
+        };
+        if h.game.take().is_none() {
+            return false;
+        }
+        h.lobby.settings = settings;
+        for p in &mut h.peers {
+            p.player = None;
+            p.loaded = false;
+            p.lost_at = None;
+            p.catch_up_to = None;
+            if let Some(slot) = p.slot
+                && !p.gone
+            {
+                p.link.send(&Msg::Reopen { slot: slot as u8 });
+            }
+        }
+        let held: Vec<usize> = (h.peers.iter())
+            .filter(|p| !p.gone)
+            .filter_map(|p| p.slot)
+            .collect();
+        round_two(&mut h.lobby, |i| held.contains(&i));
+        h.sent = None;
+        self.sync_lobby();
+        self.flush(self.net.now(), true);
+        true
+    }
+
+    /// Round 2 of a Siege played on both sides on this machine alone (a
+    /// match against the computer, so no lobby stayed open): host a lobby
+    /// with `settings` and round 1's `players` in their places, every side
+    /// swapped, as [`Lan::next_round`] leaves one.
+    pub fn host_next_round(
+        &mut self,
+        me: &Profile,
+        settings: LobbySettings,
+        players: &[Slot],
+    ) -> Result<(), NetError> {
+        self.host(me, settings, "")?;
+        let Role::Host(h) = &mut self.role else {
+            return Ok(());
+        };
+        for (slot, s) in h.lobby.slots.iter_mut().zip(players) {
+            if slot.kind == SlotKind::Human {
+                // The host keeps their own place, with round 1's side,
+                // faction, colour and army, so both rounds are alike.
+                slot.team = s.team;
+                slot.faction = s.faction;
+                slot.color = s.color;
+                slot.army.clone_from(&s.army);
+            } else {
+                *slot = s.clone();
+            }
+        }
+        round_two(&mut h.lobby, |i| i == 0);
+        Ok(())
     }
 
     /// A notice for every player in the match and this machine (host only):
@@ -1301,6 +1370,12 @@ impl Lan {
                         needed,
                         until: now + Duration::from_secs(u64::from(seconds)),
                     });
+                }
+            }
+            Msg::Reopen { slot } => {
+                if c.game.take().is_some() {
+                    c.slot = Some(usize::from(slot));
+                    self.match_events.push(MatchEvent::Reopened);
                 }
             }
             Msg::Hold {
@@ -2636,6 +2711,23 @@ impl Lan {
     }
 }
 
+/// A lobby made ready for round 2 of a Siege played on both sides: a
+/// human place nobody `held` now is the computer's, every side swaps
+/// ([`swap_sides`]), and the other people say again that they are ready.
+fn round_two(lobby: &mut LobbyState, held: impl Fn(usize) -> bool) {
+    for i in 1..MAX_PLAYERS {
+        if lobby.slots[i].kind == SlotKind::Human && !held(i) {
+            apply_edit(lobby, 0, true, i, SlotEdit::Kind(SlotKind::Ai));
+        }
+    }
+    swap_sides(&mut lobby.slots);
+    for s in lobby.slots.iter_mut().skip(1) {
+        if s.kind == SlotKind::Human {
+            s.ready = false;
+        }
+    }
+}
+
 impl Network for Lan {
     fn host(
         &mut self,
@@ -2730,10 +2822,11 @@ impl Network for Lan {
         self.flush(self.net.now(), false);
     }
 
-    fn edit_settings(&mut self, settings: LobbySettings) {
+    fn edit_settings(&mut self, mut settings: LobbySettings) {
         if let Role::Host(h) = &mut self.role
             && h.game.is_none()
         {
+            settings.keep_rounds_from(&h.lobby.settings);
             h.lobby.settings = settings;
             self.sync_lobby();
         }

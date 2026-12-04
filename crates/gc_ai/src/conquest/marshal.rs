@@ -645,7 +645,7 @@ impl Marshal {
         // a long while, or been beaten back from it, goes to break a base
         // instead with what it has, or to find one on a big map where it
         // has seen none, and leaves the Heart be until it is back.
-        if we_hold_heart(s) || !s.world.heart().is_some_and(|h| h.open) {
+        if we_hold_heart(s) || !ground(s).is_some_and(|h| h.open) {
             self.contesting_since = None;
         }
         let beaten_enough = || {
@@ -1495,7 +1495,7 @@ fn usual_wave(s: &Sense, persona: &Personality) -> f32 {
 fn capped(s: &Sense) -> bool {
     s.world
         .bank(s.party)
-        .is_some_and(|b| b.supply_used + CAP_SLACK >= b.supply_cap.clamp(1, SUPPLY_LIMIT))
+        .is_some_and(|b| b.supply_used + CAP_SLACK >= b.supply_cap.clamp(1, supply_ceiling(s, b)))
 }
 
 /// Whether its supply (workers too) is four fifths of the limit or more:
@@ -1504,9 +1504,17 @@ fn capped(s: &Sense) -> bool {
 /// rather than hunt about the map for bases. Full armies marching from one
 /// far start to another left games of four undecided.
 fn near_limit(s: &Sense) -> bool {
-    s.world
-        .bank(s.party)
-        .is_some_and(|b| b.supply_used >= SUPPLY_LIMIT * 4 / 5)
+    (s.world.bank(s.party)).is_some_and(|b| b.supply_used >= supply_ceiling(s, b) * 4 / 5)
+}
+
+/// The most supply it can ever field: [`SUPPLY_LIMIT`], or in a Siege its
+/// own cap, which its holdings raise past that.
+fn supply_ceiling(s: &Sense, b: gc_sim::economy::Bank) -> u32 {
+    if s.world.siege_view().is_some() {
+        b.supply_cap
+    } else {
+        SUPPLY_LIMIT
+    }
 }
 
 /// How far from its army a mind goes to break an enemy dam, tiles.
@@ -1523,7 +1531,10 @@ fn dam_to_break(s: &Sense, from: Vec2) -> Option<Vec2> {
     }
     let full: Vec<_> = (rivers.dams().iter().enumerate())
         .filter(|&(k, d)| {
-            s.view.rival(s.party, d.owner())
+            // Whoever works it (in a Siege, a dam's holding's holder).
+            s.world
+                .dam_worker(k)
+                .is_some_and(|p| s.view.rival(s.party, p))
                 && d.holding()
                 && rivers.dam_level(k) >= gc_sim::rivers::dams::DAM_CREST / 3
         })
@@ -1617,7 +1628,7 @@ impl HeartNow {
     fn see(s: &Sense, raiding: bool) -> HeartNow {
         let holder = heart_holder(s);
         let enemy = holder.map(|(enemy, _)| enemy);
-        let open = s.world.heart().filter(|h| h.open).map(|h| v2(h.at));
+        let open = ground(s).filter(|h| h.open).map(|h| v2(h.at));
         HeartNow::gated(open, enemy, raiding, || lone_alarm(s, holder))
     }
 
@@ -1654,6 +1665,38 @@ fn defends(at_home: bool, on_heart: bool, ready: bool, heart: impl FnOnce() -> H
     heart.to_take.is_none() && !heart.we_hold || !(on_heart || heart.enemy_holds || ready)
 }
 
+/// The ground the army goes to hold: the Titan's Heart, or in a Siege
+/// (docs/48) the holding it fights for now. An attacker goes for the
+/// first holding its side doesn't hold, act by act (the last objective
+/// last); a defender goes to take back what the attackers hold, the last
+/// objective first, then the holding nearest it in the story.
+fn ground(s: &Sense) -> Option<gc_sim::verdict::HeartView> {
+    let Some(siege) = s.world.siege_view() else {
+        return s.world.heart();
+    };
+    let ours = |p: Option<gc_sim::PlayerId>| p.is_some_and(|p| !s.view.rival(s.party, p));
+    let attacker = siege.attacks(s.party);
+    let holdings = s.world.holdings();
+    let pick = if attacker {
+        // Holding the last objective, it stays there till it has won.
+        (holdings.iter().find(|h| h.last && ours(h.holder))).or_else(|| {
+            (holdings.iter())
+                .filter(|h| !ours(h.holder))
+                .min_by_key(|h| (h.last, h.act))
+        })
+    } else {
+        (holdings.iter())
+            .filter(|h| h.holder.is_some() && !ours(h.holder))
+            .max_by_key(|h| (h.last, h.act))
+    }?;
+    Some(gc_sim::verdict::HeartView {
+        at: pick.at,
+        unlock: 0,
+        open: true,
+        held: pick.holder.map(|p| (p, pick.since)),
+    })
+}
+
 /// Who holds the Heart: `Some(true)` an enemy, `Some(false)` its own side
 /// or a friend, `None` nobody.
 fn heart_held_by_enemy(s: &Sense) -> Option<bool> {
@@ -1662,14 +1705,14 @@ fn heart_held_by_enemy(s: &Sense) -> Option<bool> {
 
 /// Whether an enemy holds the Heart, and the tick it took it.
 fn heart_holder(s: &Sense) -> Option<(bool, u32)> {
-    let (p, since) = s.world.heart()?.held?;
+    let (p, since) = ground(s)?.held?;
     Some((s.view.rival(s.party, p), since))
 }
 
 /// Whether fighters of two enemy sides hostile to each other stand near
 /// the open Heart, as far as it sees.
 fn brawl_at_heart(s: &Sense) -> bool {
-    let Some(h) = s.world.heart().filter(|h| h.open) else {
+    let Some(h) = ground(s).filter(|h| h.open) else {
         return false;
     };
     let at = v2(h.at);

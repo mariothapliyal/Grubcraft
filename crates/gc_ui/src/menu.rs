@@ -10,8 +10,9 @@ use crate::hud::{MinimapTerrain, draw_terrain};
 use crate::lobby::{
     AI_LEVELS, Budget, COLORS, Faction, FogSetting, GameMode, LobbySettings, LocalNetwork,
     MAX_ARMY, MAX_PLAYERS, MapSize, MatchStart, NetEvent, Network, OnDrop, PLAYER_COLORS, Profile,
-    RosterUnit, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting,
-    army_points, field_map_tiles, fresh_map_seed, map_code, maps_for, parse_map_code, thousands,
+    RosterUnit, SiegeClock, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting,
+    YearSetting, army_points, field_map_tiles, fresh_map_seed, map_code, maps_for, parse_map_code,
+    thousands,
 };
 use crate::settings::{
     FRAME_CAPS, GraphicsPreset, GraphicsStatus, LOOK_SPEEDS, Settings, UI_SCALES,
@@ -21,6 +22,25 @@ use crate::ui::{ButtonStyle, Ui, theme};
 /// One team for each lobby slot.
 const TEAM_NAMES: [&str; MAX_PLAYERS] =
     ["Team 1", "Team 2", "Team 3", "Team 4", "Team 5", "Team 6"];
+
+/// A Siege's teams: the attackers, then every other team defends.
+const SIEGE_TEAM_NAMES: [&str; MAX_PLAYERS] = [
+    "Attackers",
+    "Defenders",
+    "Defenders",
+    "Defenders",
+    "Defenders",
+    "Defenders",
+];
+
+/// The team names a lobby shows for `mode`.
+fn team_names(mode: GameMode) -> &'static [&'static str; MAX_PLAYERS] {
+    if mode == GameMode::Siege {
+        &SIEGE_TEAM_NAMES
+    } else {
+        &TEAM_NAMES
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -124,6 +144,15 @@ pub enum MapPreviewKey {
     },
 }
 
+/// "Off", "On" or "On: round 2": what the lobby says of Play both sides.
+fn both_sides_name(settings: &LobbySettings) -> &'static str {
+    match (settings.play_both, settings.round()) {
+        (false, _) => "Off",
+        (true, 2) => "On: round 2",
+        (true, _) => "On",
+    }
+}
+
 /// The map `settings` pick for `players` players.
 pub fn preview_key(settings: &LobbySettings, players: usize) -> MapPreviewKey {
     match settings.mode {
@@ -143,7 +172,7 @@ pub fn preview_key(settings: &LobbySettings, players: usize) -> MapPreviewKey {
                 _ => 0,
             },
         },
-        GameMode::Conquest => MapPreviewKey::Conquest {
+        GameMode::Conquest | GameMode::Siege => MapPreviewKey::Conquest {
             choice: settings.map,
             tiles: settings.conquest_tiles(),
             seed: crate::lobby::conquest_map_seed(settings.map, settings.map_seed),
@@ -760,21 +789,38 @@ impl<N: Network> Menu<N> {
         if ui.stepper(s.next(sp(36)), "Mode", &mut mode, &mode_names) {
             self.host.set_mode(GameMode::ALL[mode]);
         }
-        let tempo_names: Vec<&str> = Tempo::ALL.iter().map(|t| t.name()).collect();
-        let mut tempo = Tempo::ALL
-            .iter()
-            .position(|&t| t == self.host.tempo)
-            .unwrap_or(0);
-        if ui.stepper(s.next(sp(36)), "Tempo", &mut tempo, &tempo_names) {
-            self.host.tempo = Tempo::ALL[tempo];
-        }
-        let victory_names: Vec<&str> = Victory::ALL.iter().map(|v| v.name()).collect();
-        let mut victory = Victory::ALL
-            .iter()
-            .position(|&v| v == self.host.victory)
-            .unwrap_or(0);
-        if ui.stepper(s.next(sp(36)), "Victory", &mut victory, &victory_names) {
-            self.host.victory = Victory::ALL[victory];
+        // A Siege has a clock where the others have a tempo, and its war
+        // chest and holdings settle the victory: no Victory row.
+        if self.host.mode == GameMode::Siege {
+            let names = SiegeClock::ALL.map(SiegeClock::name);
+            let mut at = SiegeClock::ALL
+                .iter()
+                .position(|&c| c == self.host.siege_clock)
+                .unwrap_or(0);
+            if ui.stepper(s.next(sp(36)), "Siege clock", &mut at, &names) {
+                self.host.siege_clock = SiegeClock::ALL[at];
+            }
+            let mut both = usize::from(self.host.play_both);
+            if ui.stepper(s.next(sp(36)), "Play both sides", &mut both, &["Off", "On"]) {
+                self.host.play_both = both == 1;
+            }
+        } else {
+            let tempo_names: Vec<&str> = Tempo::ALL.iter().map(|t| t.name()).collect();
+            let mut tempo = Tempo::ALL
+                .iter()
+                .position(|&t| t == self.host.tempo)
+                .unwrap_or(0);
+            if ui.stepper(s.next(sp(36)), "Tempo", &mut tempo, &tempo_names) {
+                self.host.tempo = Tempo::ALL[tempo];
+            }
+            let victory_names: Vec<&str> = Victory::ALL.iter().map(|v| v.name()).collect();
+            let mut victory = Victory::ALL
+                .iter()
+                .position(|&v| v == self.host.victory)
+                .unwrap_or(0);
+            if ui.stepper(s.next(sp(36)), "Victory", &mut victory, &victory_names) {
+                self.host.victory = Victory::ALL[victory];
+            }
         }
         s.w = card_w;
         let mut password = std::mem::take(&mut self.host_password);
@@ -1057,8 +1103,19 @@ impl<N: Network> Menu<N> {
                 settings.set_mode(GameMode::ALL[mode]);
                 changed = true;
             }
-            // Tempo is for Conquest; a Field Battle has a points budget.
-            if settings.mode == GameMode::FieldBattle {
+            // Tempo is for Conquest; a Field Battle has a points budget and
+            // a Siege a clock (its war chest replaces the starting stores).
+            if settings.mode == GameMode::Siege {
+                let names = SiegeClock::ALL.map(SiegeClock::name);
+                let mut at = SiegeClock::ALL
+                    .iter()
+                    .position(|&c| c == settings.siege_clock)
+                    .unwrap_or(0);
+                if ui.stepper(slot_rect(2), "Clock", &mut at, &names) {
+                    settings.siege_clock = SiegeClock::ALL[at];
+                    changed = true;
+                }
+            } else if settings.mode == GameMode::FieldBattle {
                 let names = Budget::ALL.map(|b| thousands(b.points()));
                 let names = names.each_ref().map(String::as_str);
                 let mut budget = Budget::ALL
@@ -1135,6 +1192,19 @@ impl<N: Network> Menu<N> {
                     settings.gut_fog = FogSetting::ALL[at];
                     changed = true;
                 }
+            } else if settings.mode == GameMode::Siege {
+                // A Siege has no champions' duels: the room holds Play both
+                // sides, and says when round 2 is on.
+                let mut on = usize::from(settings.play_both);
+                let label = if settings.round() == 2 {
+                    "Both sides, round 2"
+                } else {
+                    "Play both sides"
+                };
+                if ui.stepper(champions_r, label, &mut on, &["Off", "On"]) {
+                    settings.play_both = on == 1;
+                    changed = true;
+                }
             } else {
                 changed |= ui.toggle(champions_r, CHAMPIONS, &mut settings.champions);
             }
@@ -1142,7 +1212,9 @@ impl<N: Network> Menu<N> {
             for (i, text) in [
                 format!("Map: {}", settings.map_name()),
                 format!("Mode: {}", settings.mode.name()),
-                if settings.mode == GameMode::FieldBattle {
+                if settings.mode == GameMode::Siege {
+                    format!("Clock: {}", settings.siege_clock.name())
+                } else if settings.mode == GameMode::FieldBattle {
                     format!("Points: {}", thousands(settings.budget.points()))
                 } else {
                     format!("Tempo: {}", settings.tempo.name())
@@ -1164,6 +1236,8 @@ impl<N: Network> Menu<N> {
             }
             let text = if settings.mode == GameMode::Conquest {
                 format!("Seasons: {}", settings.seasons.name())
+            } else if settings.mode == GameMode::Siege {
+                format!("Play both sides: {}", both_sides_name(&settings))
             } else {
                 let on = if settings.champions { "on" } else { "off" };
                 format!("{CHAMPIONS}: {on}")
@@ -1206,14 +1280,17 @@ impl<N: Network> Menu<N> {
             }
             // The orange dots on the picture, said once, if there is room.
             if preview_side >= sp(88) {
-                let hint = "Orange dots are the start positions.";
+                let hint = if crate::lobby::story_map(settings.map).is_some()
+                    && settings.mode == GameMode::Siege
+                {
+                    "The map sets the camps and the keep."
+                } else {
+                    "Orange dots are the start positions."
+                };
                 ui.label(x, strip.y + 38, 1, theme::INK_MUTED, hint);
-                // A launch map says what it is, in the rows above the map
-                // code that have room for it.
-                let blurb = (settings.mode == GameMode::Conquest)
-                    .then(|| crate::lobby::conquest_map_blurb(settings.map))
-                    .flatten();
-                if let Some(blurb) = blurb {
+                // A launch map or a Siege map says what it is, in the rows
+                // above the map code that have room for it.
+                if let Some(blurb) = crate::lobby::map_blurb(settings.mode, settings.map) {
                     let top = strip.y + 58;
                     let rows = ((strip.bottom() - sp(36) - top) / 16).max(0) as usize;
                     let chars = ((w - sky - 16).max(0) / 8) as usize;
@@ -1377,12 +1454,12 @@ impl<N: Network> Menu<N> {
                     self.net.edit_slot(i, SlotEdit::Faction(Faction::ALL[fi]));
                 }
                 let mut ti = slot.team as usize;
-                if ui.stepper(team_r, "", &mut ti, &TEAM_NAMES) {
+                if ui.stepper(team_r, "", &mut ti, team_names(lobby.settings.mode)) {
                     self.net.edit_slot(i, SlotEdit::Team(ti as u8));
                 }
             } else {
                 ui.label_centered(faction_r, 1, theme::INK, slot.faction.name());
-                let team = TEAM_NAMES[usize::from(slot.team) % MAX_PLAYERS];
+                let team = team_names(lobby.settings.mode)[usize::from(slot.team) % MAX_PLAYERS];
                 ui.label_centered(team_r, 1, theme::INK, team);
             }
             match slot.kind {
@@ -2790,6 +2867,35 @@ mod tests {
     }
 
     #[test]
+    fn a_siege_lobby_has_a_clock_and_names_its_sides() {
+        assert_eq!(team_names(GameMode::Siege)[0], "Attackers");
+        assert_eq!(team_names(GameMode::Siege)[3], "Defenders");
+        assert_eq!(team_names(GameMode::Conquest)[0], "Team 1");
+        let mut h = Harness::new();
+        h.click("Play");
+        h.click_last("Host");
+        h.click("Field Battle");
+        h.click("Mode: Conquest");
+        assert!(h.has("Mode: Siege"));
+        assert!(h.has("Clock: Standard"));
+        assert!(h.has("Play both sides: Off"));
+        // The Conquest-only rows are gone.
+        assert!(!h.has("Victory:"));
+        assert!(!h.has("Titan Events"));
+        assert!(!h.has("Gut Fog"));
+        assert!(!h.has("Tempo:"));
+        h.click("Clock: Standard");
+        let lobby = h.menu.net.lobby().unwrap();
+        assert_eq!(lobby.settings.siege_clock, SiegeClock::Long);
+        // The lobby has the same option, which the host can turn on.
+        assert!(h.has("Play both sides: Off"));
+        h.click("Play both sides: Off");
+        let lobby = h.menu.net.lobby().unwrap();
+        assert!(lobby.settings.play_both);
+        assert_eq!(lobby.settings.round(), 1);
+    }
+
+    #[test]
     fn a_joiner_sees_which_conquest_victories_count_as_text() {
         let mut local = LocalNetwork::new();
         let settings = LobbySettings {
@@ -3018,6 +3124,8 @@ mod tests {
         assert!(h.has("Map: Land: Plains"));
         // Back to Field Battle, on its own first map, and back again.
         h.click("Mode: Conquest");
+        assert!(h.has("Mode: Siege"));
+        h.click("Mode: Siege");
         assert!(h.has("Map: Measured: Random"));
         h.click("Mode:");
         assert!(h.has("Map: Land: Random"));

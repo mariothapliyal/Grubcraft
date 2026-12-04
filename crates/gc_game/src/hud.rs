@@ -942,6 +942,7 @@ impl Running {
         let ransom = self.ransom_text(side);
         let (recruit, execute) = self.captor_texts(side);
         let dismiss = self.dismiss_text(side);
+        let beacon = self.beacon_button();
         // The online match kit: the pause and the team's surrender vote as
         // the host tells them, the live pings and where they are on screen.
         let in_net_match = self.online.as_ref().is_some_and(|o| o.ended.is_none());
@@ -1187,6 +1188,17 @@ impl Running {
             hud.blocks.push(Block {
                 rect: [at.x - width / 2.0, at.y - width / 2.0, width, width],
                 color: crate::buildings::heart_color(&heart, &self.parties),
+                selected: false,
+            });
+        }
+        // A Siege's holdings, in their holders' colours.
+        for h in self.world.holdings() {
+            let at = from_fx_vec(h.at);
+            hud.blocks.push(Block {
+                rect: [at.x - 2.0, at.y - 2.0, 4.0, 4.0],
+                color: h.holder.map_or(crate::siege_ui::NEUTRAL, |p| {
+                    crate::color_of(&self.parties, p)
+                }),
                 selected: false,
             });
         }
@@ -1584,6 +1596,11 @@ impl Running {
                 tip,
                 lit: *lit,
             }),
+            beacon: beacon.map(|tip| HandOverButton {
+                label: "Light the beacon",
+                tip,
+                lit: true,
+            }),
             hero,
             minimap: MinimapData {
                 map_tiles: map,
@@ -1666,6 +1683,7 @@ impl Running {
             draw_hint(&mut self.hud.draw, screen, &text, 0);
         }
         self.draw_coach(screen);
+        self.draw_siege_panel(screen);
         upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,
@@ -1736,6 +1754,7 @@ impl Running {
             HudEvent::Recruit => self.recruit_next(),
             HudEvent::Execute => self.execute_fullest(),
             HudEvent::Dismiss => self.dismiss_selected(),
+            HudEvent::LightBeacon => self.light_beacon(),
             // The queue gives back its last regiment, whichever is clicked.
             HudEvent::Unqueue(_) => self.untrain(),
             HudEvent::Ready => {
@@ -3172,6 +3191,7 @@ mod tests {
             (why::WATER, m::WHY_WATER),
             (why::CHAMPION, m::WHY_CHAMPION),
             (why::HERO, m::WHY_HERO),
+            (why::GROUND, m::WHY_GROUND),
         ] {
             assert_eq!(ui, sim);
         }

@@ -13,7 +13,7 @@ use crate::guide_data::{fact, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, morale,
-    prisoners, relations, shrines, sites, terrain, titan, vision,
+    prisoners, relations, shrines, siege, sites, terrain, titan, vision,
 };
 use gc_ui::guide::GuideEntry;
 
@@ -102,6 +102,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         shrines_entry(),
         gut_fog_entry(),
         rivers_entry(),
+        siege_entry(),
         post_game_entry(),
         restage_entry(),
     ]
@@ -1181,6 +1182,107 @@ fn rivers_entry() -> GuideEntry {
     )
 }
 
+fn siege_entry() -> GuideEntry {
+    use gc_ui::lobby::thousands;
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "War chest",
+        format!(
+            "{} Grub and {} Marrow a minute, {}% for the attackers; no gathering",
+            thousands(siege::CHEST_GRUB_PER_MIN),
+            thousands(siege::CHEST_MARROW_PER_MIN),
+            siege::ATTACKER_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
+        "Take",
+        format!(
+            "Stand within {} for {}",
+            tiles(siege::TAKE_TILES),
+            secs(u32::from(siege::TAKE_SECS))
+        ),
+    );
+    fact(
+        &mut f,
+        "Each holding",
+        format!(
+            "+{} supply (from {} up to {}), {} Grub and {} Marrow a minute",
+            siege::SUPPLY_PER_HOLDING,
+            siege::SUPPLY_BASE,
+            siege::SUPPLY_MAX,
+            siege::HOLDING_GRUB_PER_MIN,
+            siege::HOLDING_MARROW_PER_MIN
+        ),
+    );
+    fact(
+        &mut f,
+        "The keep",
+        format!(
+            "Hold the last objective for {} to win",
+            secs(siege::KEEP_HOLD_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Clock",
+        format!(
+            "Defenders win when it runs out; the first take of some holdings adds {}",
+            secs(siege::ADD_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Towers",
+        format!("At most {} a player", siege::TOWER_CAP),
+    );
+    fact(
+        &mut f,
+        "Beacon",
+        format!(
+            "A defender lights a beacon they hold, once; relief comes {} later",
+            secs(siege::BEACON_DELAY_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Hidden way",
+        format!(
+            "Shut to the attackers until they hold its hut for {}",
+            secs(siege::HUT_HOLD_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Dam holding",
+        "Whoever holds it works the dam's spillway, not the builder",
+    );
+    fact(
+        &mut f,
+        "Maps",
+        format!(
+            "Any Conquest map (a fortress is laid on it), or a story map: {}",
+            gc_ui::lobby::SIEGE_STORY_MAPS.join(", ")
+        ),
+    );
+    fact(
+        &mut f,
+        "Both sides",
+        "Play it twice with the sides swapped; the faster attack on the keep wins",
+    );
+    entry(
+        "Siege",
+        "Mode, Conquest",
+        "M5",
+        "The attackers (team 1) face the defenders (every other team). Both live on a war chest \
+         instead of gathering. Take holdings across the map for supply and pay, then hold the keep. \
+         If the clock runs out first, the defenders win. Pick the clock in the lobby. Play both sides plays it twice.",
+        f,
+        "Upkeep and supply",
+    )
+}
+
 fn post_game_entry() -> GuideEntry {
     let mut f = Rows::new();
     fact(
@@ -1270,7 +1372,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 22] = [
+    const WANTED: [&str; 23] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
@@ -1291,6 +1393,7 @@ mod tests {
         "Shrines",
         "Gut Fog",
         "Rivers, floods and dams",
+        "Siege",
         "Post-game report",
         "Restage",
     ];
@@ -1374,6 +1477,12 @@ mod tests {
         has("Creep camps", "Chases", &camps::LEASH_TILES.to_string());
         has("Hero items", "Slots", &items::SLOTS.to_string());
         has("Shrines", "Take", &shrines::CAPTURE_SECS.to_string());
+        has(
+            "Siege",
+            "Beacon",
+            &(siege::BEACON_DELAY_SECS / 60).to_string(),
+        );
+        has("Siege", "Hidden way", &siege::HUT_HOLD_SECS.to_string());
         has("Morale", "Breaking point", &morale::LINE_BREAK.to_string());
         has("Prisoners", "Stockade", &prisoners::MAIN_HOLDS.to_string());
         has(

@@ -664,6 +664,32 @@ impl World {
         if !laid {
             return false;
         }
+        self.register_dam(player, site);
+        true
+    }
+
+    /// Lay the map's finished dam `d` (see [`crate::siege::DamSetup`]):
+    /// the river's check, then every tile finished at once, and the dam on
+    /// the rivers' list. Where the rivers keep it ([`Dam::at`]), if laid.
+    pub(crate) fn lay_finished_dam(&mut self, d: &crate::siege::DamSetup) -> Option<(i32, i32)> {
+        let ends = (crate::tile(d.from), crate::tile(d.to));
+        let line = Line::drawn(crate::drawn::DrawnPath::straight(ends.0, ends.1), d.width);
+        let site = self.dam_site(d.owner, &line).ok()?;
+        let c = self.conquest.as_mut()?;
+        let ground = (&mut self.nav, &self.regiments, &self.terrain);
+        if !c.lay_finished_line(d.owner, d.building, &line, 100, ground) {
+            return None;
+        }
+        let at = site.at;
+        self.register_dam(d.owner, site);
+        Some(at)
+    }
+
+    /// Put the dam `player` has just laid on `site` on the rivers' list.
+    fn register_dam(&mut self, player: PlayerId, site: DamSite) {
+        let Some(c) = self.conquest.as_ref() else {
+            return;
+        };
         let st = &c.structures;
         let mut tiles = Vec::new();
         let mut water = Vec::new();
@@ -692,7 +718,6 @@ impl World {
             full: false,
             strained: 0,
         });
-        true
     }
 
     /// Why `player` may not open (or shut) the spillway of the dam tile
@@ -708,13 +733,20 @@ impl World {
             return Some(Refusal::NoBuildings);
         };
         let rivers = &self.flood.rivers;
-        match (
-            c.structures.owned(structure, player),
-            rivers.dam_of(structure),
-        ) {
-            (Some(_), Some(k)) => rivers.spillway_refusal(k, open),
-            _ => Some(Refusal::Unknown),
+        let Some(k) = rivers.dam_of(structure) else {
+            return Some(Refusal::Unknown);
+        };
+        if self.works_dam(player, k) && c.structures.get(structure).is_some() {
+            rivers.spillway_refusal(k, open)
+        } else {
+            Some(Refusal::Unknown)
         }
+    }
+
+    /// Whether `player` works dam `k`'s spillway: its owner's, but in a
+    /// Siege a dam with a holding by it is that holding's holder's.
+    pub fn works_dam(&self, player: PlayerId, k: usize) -> bool {
+        self.dam_worker(k) == Some(player)
     }
 
     /// `player` opens or shuts the spillway of the dam tile `structure`
@@ -816,8 +848,9 @@ impl World {
             };
             if level >= DAM_CREST && !d.full {
                 d.full = true;
-                if !self.scratch {
-                    self.events.dam_full(d.owner, d.at);
+                let to = crate::siege_beats::dam_worker(self.siege.as_ref(), d.owner, d.at);
+                if let (false, Some(to)) = (self.scratch, to) {
+                    self.events.dam_full(to, d.at);
                 }
             } else if level < DAM_CREST * 9 / 10 {
                 d.full = false;
@@ -842,8 +875,9 @@ impl World {
             }
             if strain && d.strained == 0 {
                 d.strained = STRAIN_NEWS_SECONDS;
-                if !self.scratch {
-                    self.events.dam_strained(d.owner, d.at);
+                let to = crate::siege_beats::dam_worker(self.siege.as_ref(), d.owner, d.at);
+                if let (false, Some(to)) = (self.scratch, to) {
+                    self.events.dam_strained(to, d.at);
                 }
             }
         }

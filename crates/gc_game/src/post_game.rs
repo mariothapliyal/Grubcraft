@@ -15,8 +15,9 @@ use gc_match::battle::{Party, party_name};
 use gc_match::chronicle::{Battle, Chronicle, Deeds};
 use gc_match::restage;
 use gc_sim::{PlayerId, TICKS_PER_SECOND, Verdict, Win};
+use gc_ui::Screen;
 use gc_ui::post_game::{
-    BattleRow, MAX_BATTLES, PostGame, PostGameEvent, PostGameScreen, PostPlayer, clock,
+    BattleRow, MAX_BATTLES, PostGame, PostGameEvent, PostGameScreen, PostPlayer, RoundsCard, clock,
 };
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -84,15 +85,91 @@ pub fn funny_line(
     ))
 }
 
-/// "Victory", "Defeat" or "<Side> wins" for a decided match. `won` is the
-/// local side's result, if there is a local side.
+/// How a Siege was decided, in words (the other wins say it in the plain
+/// "Victory" or "Defeat").
+pub fn reason(by: Win) -> Option<&'static str> {
+    match by {
+        Win::Keep => Some("The attackers held the keep"),
+        Win::Clock => Some("The defenders held out"),
+        _ => None,
+    }
+}
+
+/// "Victory", "Defeat" or "<Side> wins" for a decided match, with how a
+/// Siege was won after it. `won` is the local side's result, if there is a
+/// local side.
 pub fn headline(verdict: Option<Verdict>, won: Option<bool>, holder: &str) -> String {
-    match (verdict, won) {
-        (None, _) => "The match so far".into(),
-        (Some(v), _) if v.by == Win::Draw => "A draw".into(),
-        (Some(_), Some(true)) => "Victory".into(),
-        (Some(_), Some(false)) => "Defeat".into(),
+    let base = match (verdict, won) {
+        (None, _) => return "The match so far".into(),
+        (Some(v), _) if v.by == Win::Draw => return "A draw".into(),
+        (Some(_), Some(true)) => "Victory".to_string(),
+        (Some(_), Some(false)) => "Defeat".to_string(),
         (Some(_), None) => format!("{holder} wins"),
+    };
+    match verdict.and_then(|v| reason(v.by)) {
+        Some(why) => format!("{base} - {why}"),
+        None => base,
+    }
+}
+
+/// How long the attackers took to win by holding the keep, in seconds:
+/// the verdict's tick less the tick the battle started on. `None` if the
+/// Siege was not won that way.
+pub fn keep_secs(verdict: Verdict, battle_start: u32) -> Option<u32> {
+    (verdict.by == Win::Keep).then(|| verdict.tick.saturating_sub(battle_start) / TICKS_PER_SECOND)
+}
+
+/// "Mario", "Mario and Luigi", "Mario, Luigi and Wario".
+pub fn join_names(names: &[String]) -> String {
+    match names {
+        [] => "nobody".to_string(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
+/// One round of Play both sides in a line: "Round 1: the attack by Mario
+/// took the keep in 7:12." or "... was held off."
+pub fn round_line(round: u8, attackers: &str, keep: Option<u32>) -> String {
+    match keep {
+        Some(secs) => format!(
+            "Round {round}: the attack by {attackers} took the keep in {}.",
+            clock(secs)
+        ),
+        None => format!("Round {round}: the attack by {attackers} was held off."),
+    }
+}
+
+/// One side of Play both sides: its players' names, and how many.
+pub struct Side<'a> {
+    pub names: &'a str,
+    pub players: usize,
+}
+
+/// How Play both sides ended, in a line: `first` and `second` are the
+/// sides that attacked in round 1 and round 2.
+pub fn both_sides_result(
+    first: &Side,
+    second: &Side,
+    one: Option<u32>,
+    two: Option<u32>,
+) -> String {
+    use gc_ui::lobby::{BothSides, decide_both_sides};
+    // "Mario wins", "Mario and Luigi win".
+    let wins = |side: &Side| {
+        let verb = crate::buildings::plural(side.players, "wins", "win");
+        format!("{} {verb}", side.names)
+    };
+    let why = if one.is_some() && two.is_some() {
+        "the faster attack"
+    } else {
+        "only they took the keep"
+    };
+    match decide_both_sides(one, two) {
+        BothSides::First => format!("{}: {why}.", wins(first)),
+        BothSides::Second => format!("{}: {why}.", wins(second)),
+        BothSides::Draw if one.is_some() => "A draw: both took the same time.".to_string(),
+        BothSides::Draw => "A draw: neither side took the keep.".to_string(),
     }
 }
 
@@ -150,6 +227,7 @@ pub fn build(
             .deadliest()
             .map(|d| deadliest_line(d, parties, units)),
         funny: funny_line(chronicle.most_routed(), &all, parties, units),
+        rounds: None,
     };
     (data, targets)
 }
@@ -220,12 +298,131 @@ impl Running {
             (headline, length),
             self.can_restage(),
         );
+        let mut data = data;
+        data.rounds = self.rounds_card();
         self.post_game = Some(PostGameScreen::new(data));
         self.post_game_targets = targets;
         self.post_game_due = None;
         // The sandbox panel hides under the report.
         self.sandbox.dirty = true;
         self.take_over_input();
+    }
+
+    /// How long this Siege's attackers took to hold the keep, in seconds
+    /// (`Some(None)`: they never did). `None` before its verdict.
+    fn round_keep_secs(&self) -> Option<Option<u32>> {
+        let verdict = self.world.verdict()?;
+        let battle_start = self.world.tick_count() - self.world.battle_ticks();
+        Some(keep_secs(verdict, battle_start))
+    }
+
+    /// A Siege played on both sides: how this round went and, after round
+    /// 2, who won. Nothing until the Siege has a verdict.
+    fn rounds_card(&self) -> Option<RoundsCard> {
+        let start = self.siege_start.as_ref().filter(|s| s.settings.play_both)?;
+        let keep = self.round_keep_secs()?;
+        let view = self.world.siege_view()?;
+        let names = |mask: u8| -> (String, usize) {
+            let who: Vec<String> = (0..start.players.len() as PlayerId)
+                .filter(|&p| mask & (1 << p) != 0)
+                .map(|p| party_name(&self.parties, p))
+                .collect();
+            (join_names(&who), who.len())
+        };
+        let (attackers, defenders) = (names(view.attackers), names(view.defenders));
+        Some(match start.settings.first_round {
+            Some(first) if !first.swapped(view.defenders, start.players.len()) => {
+                // Someone joined, left or changed sides after round 1.
+                let lines = vec![
+                    "The sides changed after round 1, so this round stands alone.".into(),
+                    round_line(2, &attackers.0, keep),
+                ];
+                RoundsCard { lines, next: None }
+            }
+            Some(first) => {
+                // The sides swapped: round 1's attackers defend now.
+                let (one, two) = (
+                    Side {
+                        names: &defenders.0,
+                        players: defenders.1,
+                    },
+                    Side {
+                        names: &attackers.0,
+                        players: attackers.1,
+                    },
+                );
+                let lines = vec![
+                    round_line(1, one.names, first.keep),
+                    round_line(2, two.names, keep),
+                    both_sides_result(&one, &two, first.keep, keep),
+                ];
+                RoundsCard { lines, next: None }
+            }
+            None => {
+                let mut lines = vec![
+                    round_line(1, &attackers.0, keep),
+                    "Round 2: the sides swap, and the faster attack wins.".into(),
+                ];
+                // Online, the host takes everyone on to it.
+                let next = match &self.online {
+                    Some(o) if !o.host => {
+                        lines.push("The host starts round 2.".into());
+                        None
+                    }
+                    _ => Some("Round 2: swap sides".to_string()),
+                };
+                RoundsCard { lines, next }
+            }
+        })
+    }
+
+    /// Round 2: back to a lobby with the same settings and players, every
+    /// side swapped and round 1's result kept in the settings. Online, the
+    /// host takes everyone there ([`gc_net::Lan::next_round`]); on one
+    /// machine a lobby is hosted afresh ([`gc_net::Lan::host_next_round`]).
+    fn next_siege_round(&mut self) {
+        let (Some(start), Some(keep)) = (self.siege_start.clone(), self.round_keep_secs()) else {
+            return;
+        };
+        let Some(view) = self.world.siege_view() else {
+            return;
+        };
+        let mut settings = start.settings;
+        settings.begin_round_two(gc_ui::lobby::RoundOne {
+            keep,
+            attackers: view.attackers,
+            players: start.players.len() as u8,
+        });
+        match self.online.as_ref().map(|o| o.host) {
+            Some(true) => {
+                if self.menu.net().next_round(settings) {
+                    self.back_to_lobby("Round 2: the sides have swapped.");
+                }
+            }
+            Some(false) => {}
+            None => {
+                let me = self.menu.profile();
+                match self
+                    .menu
+                    .net()
+                    .host_next_round(&me, settings, &start.players)
+                {
+                    Ok(()) => self.back_to_lobby("Round 2: the sides have swapped."),
+                    Err(e) => self.say(e.to_string()),
+                }
+            }
+        }
+    }
+
+    /// The online match is over and its players are back in the lobby for
+    /// the next round: the match stops here, and the lobby opens.
+    pub(crate) fn back_to_lobby(&mut self, why: &str) {
+        if let Some(o) = &mut self.online {
+            o.ended = Some(why.to_string());
+        }
+        self.close_post_game();
+        self.open_menu();
+        self.menu.show(Screen::Lobby);
     }
 
     pub(crate) fn close_post_game(&mut self) {
@@ -249,6 +446,7 @@ impl Running {
         match event {
             PostGameEvent::None => {}
             PostGameEvent::Back => self.close_post_game(),
+            PostGameEvent::NextRound => self.next_siege_round(),
             PostGameEvent::MainMenu => {
                 self.close_post_game();
                 self.open_menu();
@@ -435,6 +633,62 @@ mod tests {
     use super::*;
     use gc_sim::{GRUBFOLK, MAX_PARTIES, RegimentHandle, TITAN_SPAWN};
 
+    #[test]
+    fn the_keep_time_runs_from_the_battle_start() {
+        let v = |by| Verdict {
+            holder: 0,
+            tick: 100 * TICKS_PER_SECOND,
+            by,
+        };
+        assert_eq!(keep_secs(v(Win::Keep), 20 * TICKS_PER_SECOND), Some(80));
+        assert_eq!(keep_secs(v(Win::Clock), 0), None);
+        assert_eq!(keep_secs(v(Win::Keep), 200 * TICKS_PER_SECOND), Some(0));
+    }
+
+    #[test]
+    fn both_sides_are_named_by_their_players() {
+        let names = |n: &[&str]| n.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(join_names(&names(&[])), "nobody");
+        assert_eq!(join_names(&names(&["Mario"])), "Mario");
+        assert_eq!(join_names(&names(&["Mario", "Luigi"])), "Mario and Luigi");
+        assert_eq!(
+            join_names(&names(&["Mario", "Luigi", "Wario"])),
+            "Mario, Luigi and Wario"
+        );
+        assert_eq!(
+            round_line(1, "Mario", Some(432)),
+            "Round 1: the attack by Mario took the keep in 7:12."
+        );
+        assert_eq!(
+            round_line(2, "Brood", None),
+            "Round 2: the attack by Brood was held off."
+        );
+    }
+
+    #[test]
+    fn the_result_of_both_sides_names_the_winner() {
+        let one = |names| Side { names, players: 1 };
+        let r = |a, b| both_sides_result(&one("Mario"), &one("Brood"), a, b);
+        assert_eq!(r(Some(300), Some(400)), "Mario wins: the faster attack.");
+        assert_eq!(r(Some(500), Some(400)), "Brood wins: the faster attack.");
+        assert_eq!(r(Some(500), None), "Mario wins: only they took the keep.");
+        assert_eq!(r(None, Some(500)), "Brood wins: only they took the keep.");
+        assert_eq!(r(None, None), "A draw: neither side took the keep.");
+        assert_eq!(
+            both_sides_result(
+                &Side {
+                    names: "Mario and Luigi",
+                    players: 2
+                },
+                &one("Brood"),
+                Some(1),
+                None
+            ),
+            "Mario and Luigi win: only they took the keep."
+        );
+        assert_eq!(r(Some(5), Some(5)), "A draw: both took the same time.");
+    }
+
     fn parties() -> Vec<Party> {
         ["Red (Mario)", "Blue (Luigi)"]
             .iter()
@@ -549,6 +803,32 @@ mod tests {
         assert_eq!(headline(v(Win::Heart), Some(false), "x"), "Defeat");
         assert_eq!(headline(v(Win::Field), None, "Blue"), "Blue wins");
         assert_eq!(headline(v(Win::Draw), Some(false), "x"), "A draw");
+    }
+
+    #[test]
+    fn a_sieges_headline_says_how_it_was_decided() {
+        let v = |by| {
+            Some(Verdict {
+                holder: 0,
+                tick: 100,
+                by,
+            })
+        };
+        assert_eq!(reason(Win::Keep), Some("The attackers held the keep"));
+        assert_eq!(reason(Win::Clock), Some("The defenders held out"));
+        assert_eq!(reason(Win::Heart), None);
+        assert_eq!(
+            headline(v(Win::Keep), Some(true), "x"),
+            "Victory - The attackers held the keep"
+        );
+        assert_eq!(
+            headline(v(Win::Keep), Some(false), "x"),
+            "Defeat - The attackers held the keep"
+        );
+        assert_eq!(
+            headline(v(Win::Clock), None, "Blue"),
+            "Blue wins - The defenders held out"
+        );
     }
 
     #[test]

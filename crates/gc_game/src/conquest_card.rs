@@ -112,7 +112,7 @@ impl Running {
                 self.trains(s.building),
             );
             let mut slots = slots;
-            if own && s.finished() && self.buildings.is_dam(s.building) {
+            if s.finished() && self.buildings.is_dam(s.building) && self.picked_dam().is_some() {
                 slots[SLOT_SPILLWAY] = Some(Action::Spillway);
             }
             return Some(Card { slots, whole: true });
@@ -736,11 +736,21 @@ impl Running {
         }
     }
 
-    /// The selected finished dam of yours, as its place in the rivers' list.
+    /// The selected dam you work, as its place in the rivers' list: your
+    /// own, or in a Siege the one whose holding you hold.
     fn picked_dam(&self) -> Option<usize> {
         let rivers = self.world.flood().rivers();
         let k = rivers.dam_of(self.picked_structure()?)?;
-        (rivers.dams()[k].owner() == self.sandbox.side).then_some(k)
+        self.world.works_dam(self.sandbox.side, k).then_some(k)
+    }
+
+    /// The selected dam you built or work, as its place in the rivers'
+    /// list: its builder still sees how full it is after losing it.
+    fn picked_dam_of_ours(&self) -> Option<usize> {
+        let rivers = self.world.flood().rivers();
+        let k = rivers.dam_of(self.picked_structure()?)?;
+        let side = self.sandbox.side;
+        (rivers.dams()[k].owner() == side || self.world.works_dam(side, k)).then_some(k)
     }
 
     /// Whether the selected dam's spillway is open.
@@ -812,7 +822,7 @@ impl Running {
     /// The selected dam's card lines: how full its reservoir is (once it
     /// holds), what that comes to in words, and a note on the spillway.
     pub fn dam_lines(&self) -> Option<(Option<f32>, String, Option<String>)> {
-        let k = self.picked_dam()?;
+        let k = self.picked_dam_of_ours()?;
         let rivers = self.world.flood().rivers();
         let dam = &rivers.dams()[k];
         if !dam.holding() {

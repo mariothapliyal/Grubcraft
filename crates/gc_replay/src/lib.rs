@@ -39,6 +39,11 @@ use gc_sim::gut_fog::{GutFogLevel, GutFogSetup, MAX_LOW};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::shrines::MAX_SHRINES;
+use gc_sim::siege::{
+    BeaconSetup, DamSetup, HoldingKind, HoldingSetup, LineSetup, MAX_BEACONS, MAX_DAMS,
+    MAX_HOLDINGS, MAX_LINES, MAX_RELIEF, MAX_WAYS, MAX_WORKS, ROAD_POINTS, ReliefSetup, SiegeSetup,
+    WAY_POINTS, WaySetup, WorkSetup,
+};
 use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
 use gc_sim::titan::{MAX_BLOODSEEPS, MAX_BLOOMS, TitanSetup};
 use gc_sim::{
@@ -64,6 +69,10 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 73: a Siege's story beats (each holding's kind, beacons and their
+///   relief armies, hidden ways and dams; read as plain ground and none);
+/// - 72: a Siege (the Conquest setup's [`SiegeRecord`], read as none;
+///   docs/48);
 /// - 70: a restaged battle (the spawn copy command, tag 73, and the
 ///   header's restaged flag, read as not restaged; docs/47 stage 5);
 /// - 69: the Conquest setup's Titan Events (Bloodseep sites and blooming
@@ -145,7 +154,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 71;
+pub const FORMAT: u16 = 73;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -281,6 +290,269 @@ pub struct ConquestRecord {
     /// The Gut Fog and the low ground its banks drift over (format 69 on).
     pub gut_fog: GutFogLevel,
     pub low: Vec<FxVec2>,
+    /// What made it a Siege, if it is one (format 72 on).
+    pub siege: Option<SiegeRecord>,
+}
+
+/// What made a recorded Conquest match a Siege: the [`SiegeSetup`] its
+/// world was given ([`World::siege`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiegeRecord {
+    pub attackers: u8,
+    pub clock_ticks: u32,
+    pub attacker_percent: u32,
+    pub holdings: Vec<HoldingSetup>,
+    pub works: Vec<WorkSetup>,
+    pub lines: Vec<LineSetup>,
+    /// The story beats (format 73 on).
+    pub beacons: Vec<BeaconSetup>,
+    pub relief: Vec<ReliefSetup>,
+    pub ways: Vec<WaySetup>,
+    pub dams: Vec<DamSetup>,
+}
+
+impl SiegeRecord {
+    pub fn setup(&self) -> SiegeSetup<'_> {
+        SiegeSetup {
+            attackers: self.attackers,
+            clock_ticks: self.clock_ticks,
+            attacker_percent: self.attacker_percent,
+            holdings: &self.holdings,
+            works: &self.works,
+            lines: &self.lines,
+            beacons: &self.beacons,
+            relief: &self.relief,
+            ways: &self.ways,
+            dams: &self.dams,
+        }
+    }
+
+    fn write(&self, w: &mut Writer) {
+        w.u8(self.attackers);
+        w.var(u64::from(self.clock_ticks));
+        w.var(u64::from(self.attacker_percent));
+        w.var(self.holdings.len() as u64);
+        for h in &self.holdings {
+            w.vec(h.at);
+            w.u8(h.act);
+            w.bool(h.last);
+            w.bool(h.adds_time);
+            w.u8(h.holder.unwrap_or(u8::MAX));
+        }
+        w.var(self.works.len() as u64);
+        for k in &self.works {
+            w.var(u64::from(k.building));
+            w.ivar(i64::from(k.tile.0));
+            w.ivar(i64::from(k.tile.1));
+            w.u8(k.turn);
+            w.u8(k.owner);
+            w.u8(k.hp_percent);
+        }
+        w.var(self.lines.len() as u64);
+        for l in &self.lines {
+            w.var(u64::from(l.building));
+            w.ivar(i64::from(l.from.0));
+            w.ivar(i64::from(l.from.1));
+            w.ivar(i64::from(l.to.0));
+            w.ivar(i64::from(l.to.1));
+            w.u8(l.owner);
+            w.u8(l.hp_percent);
+        }
+        // Format 73: the story beats.
+        for h in &self.holdings {
+            let (tag, n) = match h.kind {
+                HoldingKind::Ground => (0, 0),
+                HoldingKind::Beacon => (1, 0),
+                HoldingKind::Hut { way } => (2, way),
+                HoldingKind::Dam { dam } => (3, dam),
+            };
+            w.u8(tag);
+            w.u8(n);
+        }
+        w.var(self.beacons.len() as u64);
+        for b in &self.beacons {
+            w.u8(b.holding);
+            w.vec(b.from);
+            w.u8(b.road_len);
+            for &p in &b.road[..usize::from(b.road_len).min(ROAD_POINTS)] {
+                w.vec(p);
+            }
+            w.var(u64::from(b.delay_ticks));
+            w.u8(b.hour.unwrap_or(u8::MAX));
+        }
+        w.var(self.relief.len() as u64);
+        for k in &self.relief {
+            w.u8(k.beacon);
+            w.u8(k.owner);
+            w.var(u64::from(k.unit));
+        }
+        let tile = |w: &mut Writer, t: (i16, i16)| {
+            w.ivar(i64::from(t.0));
+            w.ivar(i64::from(t.1));
+        };
+        w.var(self.ways.len() as u64);
+        for k in &self.ways {
+            w.u8(k.len);
+            for &p in k.track() {
+                tile(w, p);
+            }
+            w.u8(k.width);
+        }
+        w.var(self.dams.len() as u64);
+        for d in &self.dams {
+            w.var(u64::from(d.building));
+            tile(w, d.from);
+            tile(w, d.to);
+            w.u8(d.width);
+            w.u8(d.owner);
+        }
+    }
+
+    fn read(r: &mut Reader, format: u16) -> Option<SiegeRecord> {
+        let attackers = r.u8()?;
+        let clock_ticks = r.var_as()?;
+        let attacker_percent = r.var_as()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_HOLDINGS)?;
+        let holdings = (0..n)
+            .map(|_| {
+                Some(HoldingSetup {
+                    at: r.vec()?,
+                    act: r.u8()?,
+                    last: r.bool()?,
+                    adds_time: r.bool()?,
+                    holder: Some(r.u8()?).filter(|&p| usize::from(p) < MAX_PARTIES),
+                    kind: HoldingKind::Ground,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_WORKS)?;
+        let works = (0..n)
+            .map(|_| {
+                Some(WorkSetup {
+                    building: r.var_as()?,
+                    tile: (
+                        i16::try_from(r.ivar()?).ok()?,
+                        i16::try_from(r.ivar()?).ok()?,
+                    ),
+                    turn: r.u8()?,
+                    owner: r.u8()?,
+                    hp_percent: r.u8()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_LINES)?;
+        let lines = (0..n)
+            .map(|_| {
+                Some(LineSetup {
+                    building: r.var_as()?,
+                    from: (
+                        i16::try_from(r.ivar()?).ok()?,
+                        i16::try_from(r.ivar()?).ok()?,
+                    ),
+                    to: (
+                        i16::try_from(r.ivar()?).ok()?,
+                        i16::try_from(r.ivar()?).ok()?,
+                    ),
+                    owner: r.u8()?,
+                    hp_percent: r.u8()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let mut record = SiegeRecord {
+            attackers,
+            clock_ticks,
+            attacker_percent,
+            holdings,
+            works,
+            lines,
+            beacons: Vec::new(),
+            relief: Vec::new(),
+            ways: Vec::new(),
+            dams: Vec::new(),
+        };
+        if format >= 73 {
+            record.read_beats(r)?;
+        }
+        Some(record)
+    }
+
+    /// The story beats, format 73 on.
+    fn read_beats(&mut self, r: &mut Reader) -> Option<()> {
+        for h in &mut self.holdings {
+            let (tag, n) = (r.u8()?, r.u8()?);
+            h.kind = match tag {
+                0 => HoldingKind::Ground,
+                1 => HoldingKind::Beacon,
+                2 => HoldingKind::Hut { way: n },
+                3 => HoldingKind::Dam { dam: n },
+                _ => return None,
+            };
+        }
+        let n: usize = r.var_as().filter(|&n| n <= MAX_BEACONS)?;
+        self.beacons = (0..n)
+            .map(|_| {
+                let holding = r.u8()?;
+                let from = r.vec()?;
+                let road_len = r.u8().filter(|&n| usize::from(n) <= ROAD_POINTS)?;
+                let mut road = [FxVec2::ZERO; ROAD_POINTS];
+                for p in road.iter_mut().take(usize::from(road_len)) {
+                    *p = r.vec()?;
+                }
+                Some(BeaconSetup {
+                    holding,
+                    from,
+                    road,
+                    road_len,
+                    delay_ticks: r.var_as()?,
+                    hour: Some(r.u8()?).filter(|&h| h < 24),
+                })
+            })
+            .collect::<Option<_>>()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_RELIEF)?;
+        self.relief = (0..n)
+            .map(|_| {
+                Some(ReliefSetup {
+                    beacon: r.u8()?,
+                    owner: r.u8()?,
+                    unit: r.var_as()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let tile = |r: &mut Reader| -> Option<(i16, i16)> {
+            Some((
+                i16::try_from(r.ivar()?).ok()?,
+                i16::try_from(r.ivar()?).ok()?,
+            ))
+        };
+        let n: usize = r.var_as().filter(|&n| n <= MAX_WAYS)?;
+        self.ways = (0..n)
+            .map(|_| {
+                let len = r.u8().filter(|&n| (2..=WAY_POINTS as u8).contains(&n))?;
+                let mut points = [(0, 0); WAY_POINTS];
+                for p in &mut points[..usize::from(len)] {
+                    *p = tile(r)?;
+                }
+                Some(WaySetup {
+                    points,
+                    len,
+                    width: r.u8()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_DAMS)?;
+        self.dams = (0..n)
+            .map(|_| {
+                Some(DamSetup {
+                    building: r.var_as()?,
+                    from: tile(r)?,
+                    to: tile(r)?,
+                    width: r.u8()?,
+                    owner: r.u8().filter(|&p| usize::from(p) < MAX_PARTIES)?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some(())
+    }
 }
 
 impl ConquestRecord {
@@ -317,6 +589,7 @@ impl ConquestRecord {
             shrines: setup.shrines.iter().take(MAX_SHRINES).copied().collect(),
             gut_fog: setup.gut_fog.level,
             low: setup.gut_fog.low.iter().take(MAX_LOW).copied().collect(),
+            siege: None,
         }
     }
 
@@ -448,6 +721,10 @@ impl ConquestRecord {
         w.var(self.low.len() as u64);
         for &at in &self.low {
             w.vec(at);
+        }
+        w.bool(self.siege.is_some());
+        if let Some(siege) = &self.siege {
+            siege.write(w);
         }
     }
 
@@ -613,6 +890,11 @@ impl ConquestRecord {
             gut_fog = GutFogLevel::from_u8(r.u8()?)?;
             low = points(r, MAX_LOW)?;
         }
+        let siege = if format >= 72 && r.bool()? {
+            Some(SiegeRecord::read(r, format)?)
+        } else {
+            None
+        };
         Some(ConquestRecord {
             buildings,
             units,
@@ -637,6 +919,7 @@ impl ConquestRecord {
             shrines,
             gut_fog,
             low,
+            siege,
         })
     }
 }
@@ -930,6 +1213,9 @@ impl Replay {
         let mut world = World::new(&self.setup());
         if let Some(c) = &self.conquest {
             world.conquest(&c.setup());
+            if let Some(siege) = &c.siege {
+                world.siege(&siege.setup());
+            }
         } else if !self.roster.is_empty() {
             world.field_roster(&self.roster);
         }
@@ -2293,6 +2579,203 @@ mod tests {
         let mut field = replay.clone();
         field.conquest = None;
         assert!(field.verify().is_err());
+    }
+
+    /// A short Siege, one attacker against two defenders, recorded.
+    fn record_siege() -> Replay {
+        use gc_fixed::FxVec2;
+        use gc_sim::structures::{Armour, GATE, LINE, Role};
+        let tiles = 64u32;
+        let nav = vec![1u8; (tiles as usize * gc_sim::nav::CELLS_PER_TILE as usize).pow(2)];
+        let setup = MatchSetup {
+            seed: 5,
+            capacities: Capacities { regiments: 32 },
+            units: &DRILL_UNITS,
+            map_tiles: tiles,
+            nav: &nav,
+            teams: &[0, 1, 1],
+            ground: Ground::FLAT,
+            champions: false,
+            sky: gc_sim::Sky::STILL,
+            generals: false,
+        };
+        let hall = BuildingStats {
+            role: Role::Main,
+            tier: 2,
+            upgrades_from: None,
+            cost_grub: 400,
+            cost_marrow: 0,
+            build_ticks: 600,
+            hp: 3000,
+            armour: Armour::Fortified,
+            width: 4,
+            depth: 4,
+            supply: 10,
+            flags: 0,
+            attack: None,
+            field: 0,
+            tunes: None,
+            links: 0,
+            twist: gc_sim::structures::WallTwist::None,
+            trap: gc_sim::structures::Trap::None,
+        };
+        let buildings = [
+            hall,
+            BuildingStats {
+                role: Role::Wall,
+                width: 3,
+                depth: 1,
+                flags: GATE,
+                ..hall
+            },
+            BuildingStats {
+                role: Role::Wall,
+                width: 1,
+                depth: 1,
+                flags: LINE,
+                ..hall
+            },
+        ];
+        let units = [ConquestUnit {
+            supply: 2,
+            ..ConquestUnit::default()
+        }];
+        let mut start = [(0, 0); MAX_PARTIES];
+        start[..3].fill(gc_sim::siege::START_STORE);
+        let conquest = ConquestSetup {
+            buildings: &buildings,
+            units: &units,
+            structures: 128,
+            start,
+            victories: Victories {
+                annihilation: true,
+                heart: false,
+            },
+            ..ConquestSetup::default()
+        };
+        let work = |building, tile, owner, hp_percent| WorkSetup {
+            building,
+            tile,
+            turn: 0,
+            owner,
+            hp_percent,
+        };
+        let siege = SiegeRecord {
+            attackers: 1,
+            clock_ticks: 60 * TICKS_PER_SECOND,
+            attacker_percent: 130,
+            holdings: vec![
+                HoldingSetup {
+                    at: FxVec2::from_ints(32, 20),
+                    act: 1,
+                    last: true,
+                    adds_time: false,
+                    holder: Some(1),
+                    kind: HoldingKind::Ground,
+                },
+                HoldingSetup {
+                    at: FxVec2::from_ints(54, 30),
+                    act: 2,
+                    last: false,
+                    adds_time: false,
+                    holder: Some(2),
+                    kind: HoldingKind::Beacon,
+                },
+                HoldingSetup {
+                    at: FxVec2::from_ints(8, 50),
+                    act: 1,
+                    last: false,
+                    adds_time: false,
+                    holder: None,
+                    kind: HoldingKind::Hut { way: 0 },
+                },
+            ],
+            works: vec![
+                work(0, (4, 4), 0, 100),
+                work(0, (50, 50), 1, 100),
+                work(0, (50, 40), 2, 80),
+                work(1, (30, 30), 1, 100),
+            ],
+            lines: vec![LineSetup {
+                building: 2,
+                from: (10, 30),
+                to: (29, 30),
+                owner: 2,
+                hp_percent: 60,
+            }],
+            beacons: vec![BeaconSetup {
+                holding: 1,
+                from: FxVec2::from_ints(60, 4),
+                road: {
+                    let mut road = [FxVec2::ZERO; ROAD_POINTS];
+                    road[0] = FxVec2::from_ints(50, 20);
+                    road
+                },
+                road_len: 1,
+                delay_ticks: 10 * TICKS_PER_SECOND,
+                hour: Some(6),
+            }],
+            relief: vec![ReliefSetup {
+                beacon: 0,
+                owner: 2,
+                unit: 0,
+            }],
+            ways: vec![WaySetup {
+                points: {
+                    let mut p = [(0, 0); WAY_POINTS];
+                    p[..3].copy_from_slice(&[(2, 56), (14, 56), (14, 70)]);
+                    p
+                },
+                len: 3,
+                width: 3,
+            }],
+            dams: Vec::new(),
+        };
+        let mut world = World::new(&setup);
+        assert!(world.conquest(&conquest));
+        assert!(world.siege(&siege.setup()));
+        let mut record = ConquestRecord::of(&conquest);
+        record.siege = Some(siege);
+        let mut rec = Recorder::new(&setup, &world, "test siege").conquest(record);
+        let soldiers = PlayerCommand {
+            player: 0,
+            command: Command::SpawnRegiment {
+                unit: 0,
+                position: FxVec2::from_ints(32, 22),
+                facing: gc_fixed::Angle(0),
+            },
+        };
+        let first = [soldiers];
+        let light = [PlayerCommand {
+            player: 2,
+            command: Command::LightBeacon { beacon: 0 },
+        }];
+        for t in 0..30 * TICKS_PER_SECOND {
+            let commands: &[PlayerCommand] = match t {
+                0 => &first,
+                1 => &light,
+                _ => &[],
+            };
+            rec.tick(&mut world, commands);
+        }
+        rec.finish()
+    }
+
+    #[test]
+    fn a_siege_match_round_trips_and_verifies() {
+        let replay = record_siege();
+        let world = replay.verify().expect("the replay plays back identically");
+        assert_eq!(
+            world.holdings()[0].holder,
+            Some(0),
+            "taken in the recording"
+        );
+        let back = Replay::decode(&replay.encode()).unwrap();
+        assert_eq!(back, replay);
+        // Without its Siege record it doesn't play the same.
+        let mut conquest = replay.clone();
+        conquest.conquest.as_mut().unwrap().siege = None;
+        assert!(conquest.verify().is_err());
     }
 
     #[test]

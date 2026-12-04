@@ -156,6 +156,7 @@ impl World {
             titan: crate::titan::Titan::default(),
             shrines: crate::shrines::Shrines::default(),
             gut_fog: crate::gut_fog::GutFog::seeded(0),
+            siege: None,
             hamlet_moves: Vec::new(),
             regiments: Regiments::with_capacity(n),
         }

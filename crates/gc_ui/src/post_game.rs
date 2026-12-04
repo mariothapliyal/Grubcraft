@@ -91,6 +91,18 @@ pub struct PostGame {
     pub deadliest: Option<String>,
     /// One plain sentence.
     pub funny: Option<String>,
+    /// A Siege played on both sides: how the rounds went.
+    pub rounds: Option<RoundsCard>,
+}
+
+/// What a Siege's Play both sides adds to the screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoundsCard {
+    /// Plain lines: each round's outcome, then who won after round 2.
+    pub lines: Vec<String>,
+    /// The button that starts the next round ("Round 2: swap sides"), if
+    /// there is one.
+    pub next: Option<String>,
 }
 
 /// What the screen asks the game to do.
@@ -106,6 +118,8 @@ pub enum PostGameEvent {
     Back,
     /// Leave for the main menu.
     MainMenu,
+    /// Go on to the next round of Play both sides, the sides swapped.
+    NextRound,
 }
 
 const ROW_H: i32 = 58;
@@ -139,6 +153,8 @@ pub struct Layout {
     pub stats: Rect,
     pub back: Rect,
     pub menu: Rect,
+    /// The next round's button, left of Back to the field.
+    pub next: Rect,
 }
 
 /// The layout for `rows` battle rows (as many as fit are kept).
@@ -153,6 +169,7 @@ pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
     let buttons_y = panel.bottom() - 24 - BUTTON_H;
     let menu = Rect::new(right - 140, buttons_y, 140, BUTTON_H);
     let back = Rect::new(menu.x - 12 - 200, buttons_y, 200, BUTTON_H);
+    let next = Rect::new(back.x - 12 - 220, buttons_y, 220, BUTTON_H);
     let stats = Rect::new(x0, buttons_y - 10 - STATS_H, inner_w, STATS_H);
 
     let top = panel.y + 52;
@@ -201,6 +218,7 @@ pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
         stats,
         back,
         menu,
+        next,
     }
 }
 
@@ -290,6 +308,11 @@ impl PostGameScreen {
         }
         if ui.button(l.menu, "Main menu", ButtonStyle::Normal, true) {
             event = PostGameEvent::MainMenu;
+        }
+        if let Some(label) = self.data.rounds.as_ref().and_then(|r| r.next.as_ref())
+            && ui.button(l.next, label, ButtonStyle::Primary, true)
+        {
+            event = PostGameEvent::NextRound;
         }
         self.press.end_frame(ui.input.released);
         event
@@ -494,6 +517,16 @@ impl PostGameScreen {
     /// The deadliest regiment and the funny stat.
     fn stats(&self, ui: &mut Ui, area: Rect) {
         let chars = (area.w / CELL_W).max(1) as usize;
+        // Play both sides: the rounds take the room of the two stats.
+        if let Some(rounds) = &self.data.rounds {
+            ui.draw
+                .text_bold(area.x, area.y, 1, theme::MADDER, "Both sides");
+            for (k, line) in rounds.lines.iter().take(3).enumerate() {
+                let y = area.y + CELL_H + 4 + k as i32 * (CELL_H + 4);
+                ui.label(area.x, y, 1, theme::INK, &fit(line, chars));
+            }
+            return;
+        }
         let none_d = "No regiment made a kill.".to_string();
         let none_f = "Nothing odd happened.".to_string();
         let stats = [
@@ -566,6 +599,7 @@ mod tests {
                 .collect(),
             deadliest: Some("Ashigaru of Mario: 51 kills".into()),
             funny: Some("The Skitterlings of Brood broke and ran 4 times and lived.".into()),
+            rounds: None,
         }
     }
 
@@ -708,13 +742,46 @@ mod tests {
     }
 
     #[test]
+    fn the_next_round_button_shows_only_with_rounds_that_offer_one() {
+        let screen = (1280, 720);
+        let l = layout(screen, 5);
+        let mut ui = Ui::new();
+        // Without Play both sides there is no such button to click.
+        let mut s = PostGameScreen::new(data());
+        assert_eq!(click(&mut s, &mut ui, screen, l.next), PostGameEvent::None);
+        // After round 1 it offers round 2 and says how round 1 went.
+        let mut d = data();
+        d.rounds = Some(RoundsCard {
+            lines: vec!["Round 1: Mario took the keep in 7:12.".into()],
+            next: Some("Round 2: swap sides".into()),
+        });
+        let mut s = PostGameScreen::new(d);
+        assert_eq!(
+            click(&mut s, &mut ui, screen, l.next),
+            PostGameEvent::NextRound
+        );
+        assert!(text_of(&ui).contains("Round 2: swap sides"));
+        assert!(text_of(&ui).contains("Mario took the keep in 7:12"));
+        // After round 2 the lines are all there is.
+        let mut d = data();
+        d.rounds = Some(RoundsCard {
+            lines: vec!["Mario wins.".into()],
+            next: None,
+        });
+        let mut s = PostGameScreen::new(d);
+        assert_eq!(click(&mut s, &mut ui, screen, l.next), PostGameEvent::None);
+    }
+
+    #[test]
     fn layout_fits_every_window_without_overlap() {
         for screen in SCREENS {
             let l = layout(screen, 5);
             let whole = Rect::new(0, 0, screen.0, screen.1);
             assert!(inside(l.panel, whole), "{screen:?}");
             assert_eq!(l.rows.len(), 5, "{screen:?}");
-            let mut parts = vec![l.chart, l.legend, l.battles, l.stats, l.back, l.menu];
+            let mut parts = vec![
+                l.chart, l.legend, l.battles, l.stats, l.back, l.menu, l.next,
+            ];
             parts.extend(l.tabs);
             for p in &parts {
                 assert!(inside(*p, l.panel), "{screen:?} {p:?}");
