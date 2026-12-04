@@ -201,7 +201,7 @@ fn the_goldens_cover_every_kind_of_command() {
 /// rewritten by `cargo run --release -p gc_replay -- pin` (or by
 /// `scripts/rules-bump.py`, which also takes the next free version).
 const PINNED: (u32, &[(&str, u64)]) = (
-    120,
+    121,
     &[
         ("conquest-companies-1v1", 0x551d7a9309019bcf),
         ("conquest-dam-1v1", 0x0d57d749caf160bc),
