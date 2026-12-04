@@ -792,65 +792,59 @@ pub fn first_army(data: &GameData, f: Faction, attacker: bool) -> Vec<u16> {
     out
 }
 
+/// A Siege for headless tests and stress scenarios: Conquest map `choice`
+/// grown at map seed 7 between `factions`, the first `attackers` of them
+/// attacking, at match seed `seed`; the game (for its minds), the world
+/// after its opening, and the roles.
+#[cfg(test)]
+pub(crate) fn headless<'a>(
+    real: &'a crate::headless::Real,
+    choice: usize,
+    factions: &[Faction],
+    attackers: usize,
+    seed: u64,
+) -> (crate::headless::Headless<'a>, World, Roles) {
+    let roles = Roles {
+        attackers: (0..attackers as PlayerId).collect(),
+        defenders: (attackers as PlayerId..factions.len() as PlayerId).collect(),
+    };
+    let map = crate::conquest::make_map(choice, 0, 7);
+    let game = crate::headless::Headless::new(real, map, factions, seed).sided(&roles.teams());
+    let base = game.plan(gc_ui::lobby::Tempo::Standard, Victories::BOTH);
+    let mut plan = conquest_plan(base, factions.len());
+    let mut world = game.world(&plan);
+    let layout = layout(&game.map, &roles);
+    let record = self::plan(
+        &real.table,
+        &world,
+        factions,
+        &roles,
+        &layout,
+        SiegeClock::Standard,
+    );
+    assert!(world.siege(&record.setup()), "the Siege setup refused");
+    plan.siege = Some(record);
+    let orders = opening(&real.data, &world, factions, &roles);
+    let stats = world.tick(&orders);
+    assert_eq!(
+        stats.commands_applied as usize,
+        orders.len(),
+        "opening orders refused"
+    );
+    (game, world, roles)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conquest;
-    use crate::headless::{Headless, Real};
-    use gc_ui::lobby::Tempo;
+    use crate::headless::Real;
 
     /// A Siege on Conquest map `choice` between `factions`, the first
     /// `attackers` of them attacking: the world after its opening, and the
     /// roles.
     fn siege(real: &Real, choice: usize, factions: &[Faction], attackers: usize) -> (World, Roles) {
-        let (_, world, roles) = siege_game(real, choice, factions, attackers);
+        let (_, world, roles) = headless(real, choice, factions, attackers, 11);
         (world, roles)
-    }
-
-    /// As [`siege`], with the headless game for its minds.
-    fn siege_game<'a>(
-        real: &'a Real,
-        choice: usize,
-        factions: &[Faction],
-        attackers: usize,
-    ) -> (Headless<'a>, World, Roles) {
-        let roles = Roles {
-            attackers: (0..attackers as PlayerId).collect(),
-            defenders: (attackers as PlayerId..factions.len() as PlayerId).collect(),
-        };
-        let map = conquest::make_map(choice, 0, 7);
-        let game = Headless::new(real, map, factions, 11).sided(&roles.teams());
-        let mut plan = conquest_plan(game.plan(Tempo::Standard, Victories::BOTH), factions.len());
-        let mut world = game.world(&plan);
-        let layout = layout(&game.map, &roles);
-        let record = plan_siege(real, &world, factions, &roles, &layout);
-        assert!(world.siege(&record.setup()));
-        plan.siege = Some(record);
-        let orders = opening(&real.data, &world, factions, &roles);
-        let stats = world.tick(&orders);
-        assert_eq!(
-            stats.commands_applied as usize,
-            orders.len(),
-            "opening orders refused"
-        );
-        (game, world, roles)
-    }
-
-    fn plan_siege(
-        real: &Real,
-        world: &World,
-        factions: &[Faction],
-        roles: &Roles,
-        layout: &Layout,
-    ) -> SiegeRecord {
-        plan(
-            &real.table,
-            world,
-            factions,
-            roles,
-            layout,
-            SiegeClock::Standard,
-        )
     }
 
     fn mains(world: &World, p: PlayerId) -> Vec<u8> {
@@ -944,55 +938,5 @@ mod tests {
         }
         let v = world.verdict().expect("decided");
         assert_eq!((v.by, v.holder), (gc_sim::Win::Clock, d));
-    }
-
-    /// Computer players on both sides play a Siege out: the attackers
-    /// take ground and the match is decided, one way or the other, by the
-    /// clock at the latest.
-    #[test]
-    fn computer_players_fight_a_siege_out() {
-        use Faction::*;
-        let real = Real::load();
-        let factions = [EmberClans, CarrionConcord];
-        let (game, mut world, _) = siege_game(&real, 0, &factions, 1);
-        let mut minds = game.minds();
-        for i in 0..factions.len() {
-            minds.add(game.mind(i, gc_ai::Difficulty::General, 0, None));
-        }
-        let trace = std::env::var("SIEGE_TRACE").is_ok();
-        // The clock moves on when the attackers first take a holding that
-        // adds time.
-        let end = |w: &World| w.siege_view().and_then(|s| s.clock_end).unwrap();
-        let mut cmds = Vec::new();
-        let mut taken = 0;
-        while world.verdict().is_none() && world.battle_ticks() <= end(&world) + TICKS_PER_SECOND {
-            cmds.clear();
-            minds.tick(&world, &mut cmds);
-            world.tick(&cmds);
-            for e in world.events() {
-                if let gc_sim::events::Event::HoldingTaken { .. } = e {
-                    taken += 1;
-                    if trace {
-                        eprintln!("{} s: {e:?}", world.battle_ticks() / TICKS_PER_SECOND);
-                    }
-                }
-            }
-            if trace && world.battle_ticks() % (60 * TICKS_PER_SECOND) == 0 {
-                let held: Vec<_> = world.holdings().iter().map(|h| h.holder).collect();
-                let army: Vec<_> = (0..factions.len() as PlayerId)
-                    .map(|p| world.bank(p).map(|b| (b.supply_used, b.supply_cap, b.grub)))
-                    .collect();
-                eprintln!(
-                    "{} s: held {held:?} army {army:?}",
-                    world.battle_ticks() / TICKS_PER_SECOND
-                );
-            }
-        }
-        let v = world.verdict().expect("decided by the clock at the latest");
-        eprintln!(
-            "{v:?} after {} s, {taken} holdings taken",
-            world.battle_ticks() / TICKS_PER_SECOND
-        );
-        assert!(taken > 0, "the attackers took ground");
     }
 }
