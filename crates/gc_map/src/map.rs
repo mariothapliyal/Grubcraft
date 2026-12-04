@@ -122,6 +122,8 @@ pub struct Map {
     pub objects: Vec<Placed>,
     /// Places the author says make a good Field Battle.
     pub set_pieces: Vec<SetPiece>,
+    /// A Siege story map's siege, as written (docs/48).
+    pub siege: Option<crate::def::SiegeDef>,
 }
 
 /// Simulation height units in [`MAX_HEIGHT`].
@@ -174,6 +176,7 @@ impl Map {
             lake_levels: Vec::new(),
             objects: Vec::new(),
             set_pieces: Vec::new(),
+            siege: None,
         }
     }
 

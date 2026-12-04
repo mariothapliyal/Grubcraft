@@ -1,0 +1,44 @@
+// A plain siege map for the checker's tests (docs/48): flat land, a wall
+// with a gatehouse across the middle, a keep beyond it, holdings in three
+// acts and the ways at each.
+MapDef(
+    name: "Siege test",
+    size: Field(256),
+    symmetry: None,
+    players: 6,
+    base: 64,
+    water: 24,
+    objects: [],
+    siege: Some((
+        clock_secs: 1500,
+        attacker_starts: [(128, 230), (90, 236), (166, 236)],
+        defender_starts: [(100, 60), (156, 60)],
+        holdings: [
+            (at: (128, 180), act: 1, label: "The Field"),
+            (at: (200, 190), act: 1, label: "The Mill", min_players: 4),
+            (at: (128, 100), act: 2, label: "The Yard", held: true),
+            (at: (100, 40), act: 3, label: "The Keep", held: true),
+            (at: (156, 40), act: 3, label: "The Hall", last: true, held: true),
+        ],
+        works: [
+            (kind: Wall(2), at: (60, 120), to: Some((125, 120))),
+            (kind: Gatehouse, at: (128, 120)),
+            (kind: Wall(2), at: (131, 120), to: Some((196, 120)), seat: 1),
+            (kind: Tower, at: (100, 116)),
+            (kind: Tower, at: (156, 116), seat: 1),
+            (kind: Hall, at: (128, 30)),
+            (kind: Barracks, at: (128, 60), seat: 1),
+        ],
+        routes: [
+            (label: "The Road", act: 1, points: [(128, 230), (128, 180), (128, 140)], width: 9),
+            (label: "West", act: 1, points: [(90, 236), (90, 140)], width: 9),
+            (label: "East", act: 1, points: [(166, 236), (170, 140)], width: 9),
+            (label: "The Gate", act: 2, points: [(128, 140), (128, 121)], width: 9, gate: true, deploy: Some((128, 165))),
+            (label: "West Wall", act: 2, points: [(90, 140), (90, 121)], width: 6),
+            (label: "East Wall", act: 2, points: [(170, 140), (170, 121)], width: 6),
+            (label: "The Street", act: 3, points: [(128, 110), (140, 45)], width: 9),
+            (label: "West Lane", act: 3, points: [(110, 110), (100, 46)], width: 6),
+        ],
+        beats: [Beacon(holding: "The Keep", from: (0, 40))],
+    )),
+)

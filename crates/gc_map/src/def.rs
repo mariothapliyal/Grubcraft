@@ -134,6 +134,11 @@ pub struct TerrainOp {
     /// Tiles over which the stamp fades into the ground around it; 0 is a hard edge.
     #[serde(default)]
     pub edge: i32,
+    /// On a line: the height at its end `b`, the height running evenly
+    /// from `height` at `a`, so a ramp, a causeway, a pass or a switchback
+    /// climbs (docs/48). Not used on discs and boxes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -347,6 +352,199 @@ pub const LAKE_DEPTH: i32 = 16;
 /// (0.35 of a tile).
 pub const SHALLOWS_DEPTH: i32 = 5;
 
+/// A Siege story map's siege (docs/48): where each side starts, the
+/// holdings fought over in acts, the defenders' works laid finished when
+/// the match begins, the clock and the story. Every position is a tile;
+/// a siege map has no symmetry.
+///
+/// Sides of any size play one map (1v1 to 3v3 and uneven ones, 1v2, 2v3
+/// and the rest): a side's players take its starts in order and share
+/// them round when there are more players than starts, works go to the
+/// defenders by seat (seat `k` to defender `k` modulo how many there are),
+/// and holdings and works tagged with `min_players` appear only in matches
+/// with at least that many players in all.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct SiegeDef {
+    /// Seconds on the defenders' clock when the match begins.
+    pub clock_secs: u32,
+    /// The attackers' base income as a share of the defenders', percent
+    /// (the mode's 130 when left out).
+    #[serde(default)]
+    pub attacker_percent: Option<u32>,
+    /// The attackers' camps, in the order their players take them.
+    pub attacker_starts: Vec<Pos>,
+    /// The defenders' starts, likewise.
+    pub defender_starts: Vec<Pos>,
+    #[serde(default)]
+    pub holdings: Vec<HoldingDef>,
+    #[serde(default)]
+    pub works: Vec<WorkDef>,
+    /// The opening's lines, shown over the flight along `opening`.
+    #[serde(default)]
+    pub story: Vec<String>,
+    /// The opening flight: the camera's way from the attackers' camp to
+    /// the last objective.
+    #[serde(default)]
+    pub opening: Vec<Pos>,
+    /// The hour of the day the match begins at (0 to 23; the sky's own
+    /// when left out).
+    #[serde(default)]
+    pub start_hour: Option<u8>,
+    /// Seconds of play an hour of the day lasts (the sky's own when left out).
+    #[serde(default)]
+    pub hour_secs: Option<u32>,
+    /// How wet the map's weather runs, percent of the time it rains (the
+    /// sky's own when left out): fords and shallows shut in the rain.
+    #[serde(default)]
+    pub rain_percent: Option<u8>,
+    /// The ways the attackers can go, for the computer players and the
+    /// map checker.
+    #[serde(default)]
+    pub routes: Vec<RouteDef>,
+    /// Where a siege ramp may be built up a cliff.
+    #[serde(default)]
+    pub ramp_sites: Vec<RampSiteDef>,
+    /// The map's story beats.
+    #[serde(default)]
+    pub beats: Vec<BeatDef>,
+}
+
+/// A place fought over (the Shrine rule: standing regiments within 5
+/// tiles for 20 s, a hostile one within 5 contests it; regiments up on a
+/// walkway don't count). Its yard should be at least 8 tiles across.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct HoldingDef {
+    pub at: Pos,
+    /// The act it belongs to, 1 (the approach) to 3 (the last stand).
+    pub act: u8,
+    /// The last objective: the attackers win by holding it.
+    #[serde(default)]
+    pub last: bool,
+    /// Whether the attackers' first taking adds time to the clock.
+    #[serde(default = "yes")]
+    pub adds_time: bool,
+    /// It starts held by the defenders (by the defender nearest it).
+    #[serde(default)]
+    pub held: bool,
+    #[serde(default)]
+    pub label: String,
+    /// The fewest players in a match it appears in (0: always).
+    #[serde(default)]
+    pub min_players: u8,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What a work is, whatever faction builds it: the game picks each
+/// defender's own building of the kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum WorkKind {
+    /// A wall line at level 1 to 3, from `at` to `to`.
+    Wall(u8),
+    /// A gate in a wall, centred on `at`.
+    Gate,
+    /// A gatehouse in a wall, centred on `at`.
+    Gatehouse,
+    /// A tower on its tile.
+    Tower,
+    /// The main building: a keep.
+    Hall,
+    /// A barracks.
+    Barracks,
+    /// A dam drawn from `at` to `to`, square across a written river with
+    /// a ford in its stretch.
+    Dam,
+}
+
+/// One of the defenders' works, laid finished when the match begins.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct WorkDef {
+    pub kind: WorkKind,
+    /// Its tile; a wall's or a dam's first point.
+    pub at: Pos,
+    /// A wall's or a dam's last point.
+    #[serde(default)]
+    pub to: Option<Pos>,
+    /// Quarter turns, for buildings with a front (gates face across their wall).
+    #[serde(default)]
+    pub turn: u8,
+    /// Which defender it goes to (seat `k` to defender `k` modulo how many).
+    #[serde(default)]
+    pub seat: u8,
+    /// Its hit points as a share of full, percent: a weak piece (a culvert,
+    /// an old breach mended in haste). Full when left out.
+    #[serde(default)]
+    pub hp_percent: Option<u8>,
+    /// The fewest players in a match it appears in (0: always).
+    #[serde(default)]
+    pub min_players: u8,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// A way the attackers can go at an act's works: waypoints from their
+/// side to the works, marched leg by leg.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RouteDef {
+    pub label: String,
+    /// The act whose works it reaches.
+    pub act: u8,
+    pub points: Vec<Pos>,
+    /// Its narrowest, in tiles, as the author means it (the checker
+    /// measures it and says where it is narrower).
+    pub width: i32,
+    /// It goes through the gate (the checker wants two ways besides).
+    #[serde(default)]
+    pub gate: bool,
+    /// It is a hidden way, closed to the attackers until found.
+    #[serde(default)]
+    pub hidden: bool,
+    /// The open ground before the works where an army deploys.
+    #[serde(default)]
+    pub deploy: Option<Pos>,
+}
+
+/// Where a siege ramp may be built: a sloped apron written into the
+/// ground from its foot to the top of the cliff, 5 tiles wide.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RampSiteDef {
+    pub foot: Pos,
+    pub top: Pos,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// A story beat (docs/48, "Story beats").
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub enum BeatDef {
+    /// The holding labelled `holding`, while the defenders hold it, can be
+    /// lit once; `delay_secs` later (and not before `at_hour`, if set) a
+    /// relief army joins the defenders, coming in from `from` (a map edge)
+    /// along `road`.
+    Beacon {
+        holding: String,
+        from: Pos,
+        #[serde(default)]
+        road: Vec<Pos>,
+        #[serde(default = "beacon_delay")]
+        delay_secs: u32,
+        #[serde(default)]
+        at_hour: Option<u8>,
+    },
+    /// The route labelled `route` is closed to the attackers until they
+    /// hold the hut at `hut` for 30 s.
+    HiddenWay { route: String, hut: Pos },
+    /// The dam laid by the work labelled `dam` is a holding: its holder
+    /// works the spillway.
+    DamHolding { dam: String },
+}
+
+fn beacon_delay() -> u32 {
+    360
+}
+
 /// Rolling ground under the stamps: smooth integer noise, made symmetric
 /// by averaging it over the map's rotations.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -390,6 +588,9 @@ pub struct MapDef {
     /// Still water, cut after the terrain stamps and before the rivers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lakes: Vec<LakeDef>,
+    /// A Siege story map's siege (docs/48); none on other maps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub siege: Option<SiegeDef>,
 }
 
 impl MapDef {

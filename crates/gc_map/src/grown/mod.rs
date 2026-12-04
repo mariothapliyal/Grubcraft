@@ -1035,6 +1035,7 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         set_pieces: Vec::new(),
         rivers: Vec::new(),
         lakes: Vec::new(),
+        siege: None,
     };
     // Where a site can stand: open, walkable ground with a regiment's room
     // round it, from the land as the loader builds it (before the trails
@@ -1169,6 +1170,7 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
                 mode: Mode::Raise,
                 height: here + 48,
                 edge: 12,
+                to: None,
             });
             def.set_pieces.push(SetPiece {
                 kind: SetPieceKind::High,

@@ -126,6 +126,37 @@ fn distance(s: Shape, px: i64, py: i64) -> (i64, i64) {
     }
 }
 
+/// The height a stamp of `mode` leaves at a sample of height `h`, pulled
+/// toward `target` with strength `w` (0 to 256).
+fn blend(h: i32, target: i32, w: i64, mode: Mode) -> i32 {
+    let blended = h + (i64::from(target - h) * w / 256) as i32;
+    match mode {
+        Mode::Set => blended,
+        Mode::Raise => h.max(blended),
+        Mode::Lower => h.min(blended),
+    }
+}
+
+/// How far along a line shape the nearest point to sample (px, py) lies,
+/// 0 at its start to 256 at its end (0 for any other shape).
+fn along(s: Shape, px: i64, py: i64) -> i64 {
+    let Shape::Line { a, b, .. } = s else {
+        return 0;
+    };
+    let (ax, ay, bx, by) = (
+        UNIT * i64::from(a.0),
+        UNIT * i64::from(a.1),
+        UNIT * i64::from(b.0),
+        UNIT * i64::from(b.1),
+    );
+    let (ex, ey) = (bx - ax, by - ay);
+    let len2 = ex * ex + ey * ey;
+    if len2 == 0 {
+        return 0;
+    }
+    (((px - ax) * ex + (py - ay) * ey) * 256 / len2).clamp(0, 256)
+}
+
 /// How strongly a stamp with the given edge (in tiles) takes hold at a
 /// sample: 256 inside the shape, fading to nothing over the edge.
 pub(crate) fn weight(s: Shape, edge: i32, px: i64, py: i64) -> i64 {
@@ -192,6 +223,27 @@ impl Map {
         for op in &def.terrain {
             let copies = images(op.shape, def.symmetry, tiles);
             let boxes: Vec<_> = copies.iter().map(|&s| reach(s, op.edge, last)).collect();
+            // A slope along a line: each copy on its own (they never meet
+            // on a map that makes sense), its height running from `height`
+            // at the line's start to `to` at its end.
+            if let (Some(to), Shape::Line { .. }) = (op.to, op.shape) {
+                for (&s, &(x0, x1, y0, y1)) in copies.iter().zip(&boxes) {
+                    for y in y0..=y1 {
+                        for x in x0..=x1 {
+                            let w = weight(s, op.edge, x, y);
+                            if w == 0 {
+                                continue;
+                            }
+                            let t = along(s, x, y);
+                            let target = i64::from(op.height) + i64::from(to - op.height) * t / 256;
+                            let target = (target * i64::from(SIXTEENTH)) as i32;
+                            let h = &mut field[at(x, y)];
+                            *h = blend(*h, target, w, op.mode);
+                        }
+                    }
+                }
+                continue;
+            }
             for (&s, &(x0, x1, y0, y1)) in copies.iter().zip(&boxes) {
                 for y in y0..=y1 {
                     for x in x0..=x1 {
@@ -211,12 +263,7 @@ impl Map {
                             continue;
                         }
                         let h = &mut field[i];
-                        let blended = *h + (i64::from(target - *h) * i64::from(w) / 256) as i32;
-                        *h = match op.mode {
-                            Mode::Set => blended,
-                            Mode::Raise => (*h).max(blended),
-                            Mode::Lower => (*h).min(blended),
-                        };
+                        *h = blend(*h, target, i64::from(w), op.mode);
                     }
                 }
             }
@@ -285,6 +332,7 @@ impl Map {
         map.players = def.players;
         map.objects = place_objects(def, tiles);
         map.set_pieces.clone_from(&def.set_pieces);
+        map.siege.clone_from(&def.siege);
         // Grown land's trails are worn between its sites once they stand.
         if let (Some(g), Some(spec), true) = (&grown, def.grown, trails) {
             crate::grown::trails::wear(&mut map, spec.seed, g.mirrored);

@@ -1652,6 +1652,7 @@ pub(crate) mod tests {
             mode,
             height,
             edge: 0,
+            to: None,
         };
         // A deep river from corner to corner, some 24 tiles across: too
         // wide to bridge anywhere...

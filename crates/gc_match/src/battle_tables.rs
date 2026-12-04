@@ -197,6 +197,7 @@ fn battlefield(ground: Ground, seed: u64) -> Heightmap {
             mode: Mode::Raise,
             height: base + roll(24, 40),
             edge: roll(6, 10),
+            to: None,
         });
     }
     if river {
@@ -211,6 +212,7 @@ fn battlefield(ground: Ground, seed: u64) -> Heightmap {
             mode: Mode::Set,
             height: 6,
             edge: 3,
+            to: None,
         });
         let fords: Vec<i32> = if ground == Ground::Fords {
             let at = roll(-10, 10);
@@ -225,6 +227,7 @@ fn battlefield(ground: Ground, seed: u64) -> Heightmap {
                 mode: Mode::Set,
                 height: water - 4,
                 edge: 3,
+                to: None,
             });
         }
     }
@@ -252,6 +255,7 @@ fn battlefield(ground: Ground, seed: u64) -> Heightmap {
         set_pieces: Vec::new(),
         rivers: Vec::new(),
         lakes: Vec::new(),
+        siege: None,
     };
     Heightmap::from_def(&def)
 }

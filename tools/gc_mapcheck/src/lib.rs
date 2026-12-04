@@ -9,6 +9,7 @@ pub mod check;
 pub mod generate;
 pub mod map;
 pub mod preview;
+pub mod siege;
 
 pub use check::{Report, check};
 pub use gc_map::MapDef;
