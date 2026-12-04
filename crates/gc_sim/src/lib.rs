@@ -77,6 +77,7 @@ pub mod rivers;
 pub mod scenario;
 pub mod shrines;
 pub mod siege;
+mod siege_beats;
 #[cfg(test)]
 mod siege_tests;
 pub mod sites;
@@ -172,7 +173,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 121;
+pub const SIM_VERSION: u32 = 122;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1078,11 +1079,15 @@ pub enum Command {
     },
     /// Conquest: open or close the spillway of the issuer's dam that
     /// `structure` (any tile of it) belongs to (see [`rivers::dams`]):
-    /// opening sends a flood down the river below.
+    /// opening sends a flood down the river below. In a Siege, a dam with
+    /// a holding by it is worked by that holding's holder instead.
     Spillway {
         structure: StructureHandle,
         open: bool,
     },
+    /// Siege: light beacon `beacon` (see [`siege_beats`]), while a
+    /// defender holds it; its relief army comes to the issuer.
+    LightBeacon { beacon: u8 },
     /// Conquest: set one of the issuer's gates Auto, Locked or Open (see
     /// [`gates`]). Takes effect once it is built.
     SetGate {
@@ -1310,6 +1315,7 @@ impl Command {
             | Command::FocusTower { .. }
             | Command::SetGate { .. }
             | Command::Spillway { .. }
+            | Command::LightBeacon { .. }
             | Command::BuildWall { .. }
             | Command::DrawLine { .. }
             | Command::PlanLine { .. }
@@ -3346,6 +3352,7 @@ impl World {
                 self.focus_tower(pc.player, structure, target)
             }
             Command::Spillway { structure, open } => self.spillway(pc.player, structure, open),
+            Command::LightBeacon { beacon } => self.light_beacon(pc.player, beacon),
             Command::SetGate { structure, mode } => self.conquest.as_mut().is_some_and(|c| {
                 let s = &mut c.structures;
                 let Some(i) = s.usable(structure, pc.player).filter(|&i| s.is_gate(i)) else {

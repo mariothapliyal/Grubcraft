@@ -279,6 +279,8 @@ mod scenery;
 mod selection;
 mod showroom;
 mod siege;
+#[cfg(test)]
+mod siege_golden;
 mod siege_plan;
 mod siege_ui;
 mod site_marks;
@@ -1480,6 +1482,9 @@ struct Running {
     /// When the screen is to open by itself (a decided match, a replay's
     /// end).
     post_game_due: Option<Instant>,
+    /// The lobby's setup of the Siege being played, before its sides were
+    /// laid out (Play both sides starts round 2 from it).
+    siege_start: Option<MatchStart>,
     /// The screen has opened by itself for this match.
     post_game_auto: bool,
     /// Wheel fractions not yet a whole quarter turn of a building.
@@ -2620,6 +2625,7 @@ impl App {
             post_game: None,
             post_game_targets: Vec::new(),
             post_game_due: None,
+            siege_start: None,
             post_game_auto: false,
             guide_scroll: 0.0,
             turn_scroll: 0.0,
@@ -7341,6 +7347,7 @@ impl Running {
             return 0;
         };
         let mut new_desync = None;
+        let mut reopened = false;
         let tint = |player| {
             let [r, g, b] = color_of(&self.parties, player);
             [r, g, b, 255]
@@ -7373,8 +7380,13 @@ impl Running {
                     logln!("grubcraft: {why}");
                     o.ended = Some(why);
                 }
+                gc_net::MatchEvent::Reopened => reopened = true,
             }
             self.sandbox.dirty = true;
+        }
+        if reopened {
+            self.back_to_lobby("Round 2: the sides have swapped.");
+            return 0;
         }
         if let Some(tick) = new_desync {
             let line = self.save_desync_report(tick);
@@ -7950,6 +7962,12 @@ impl Running {
     }
 
     fn restart_match(&mut self, kind: MatchKind) {
+        self.siege_start = match &kind {
+            MatchKind::Battle(start) if start.settings.mode == GameMode::Siege => {
+                Some(start.clone())
+            }
+            _ => None,
+        };
         // A Siege is played between two sides, the attacking team and
         // everyone else (docs/48), on every machine alike.
         let kind = match kind {
@@ -8171,7 +8189,7 @@ impl Running {
                 && start.settings.mode == GameMode::Siege
             {
                 plan.siege = siege_plan::begin(
-                    &self.buildings,
+                    (&self.buildings, &self.data),
                     &mut self.world,
                     &self.heightmap,
                     &conquest::factions(start),

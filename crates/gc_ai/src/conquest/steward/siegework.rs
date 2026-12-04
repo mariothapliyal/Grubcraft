@@ -101,6 +101,31 @@ impl Steward {
         }
     }
 
+    /// As a defender, light a beacon its side holds once the attackers
+    /// press: they hold ground of the Siege's, or are taking the beacon's.
+    pub(super) fn light_beacons(&mut self, s: &Sense, clicks: &mut Clicks) {
+        let Some(siege) = s.world.siege_view() else {
+            return;
+        };
+        if !siege.defends(s.party) {
+            return;
+        }
+        let holdings = s.world.holdings();
+        let ground_lost = (holdings.iter())
+            .any(|h| h.kind.is_ground() && h.holder.is_some_and(|p| siege.attacks(p)));
+        let pressed = |at: usize| {
+            ground_lost
+                || (holdings.get(at).and_then(|h| h.taking)).is_some_and(|(p, _)| siege.attacks(p))
+        };
+        for (k, b) in s.world.siege_beacons().iter().enumerate() {
+            if s.world.may_light(s.party, k) && pressed(usize::from(b.setup.holding)) {
+                let order = Command::LightBeacon { beacon: k as u8 };
+                clicks.give(s.now, order);
+                return;
+            }
+        }
+    }
+
     /// Whether a mending order to building `h` is still on its way.
     fn mending(&self, h: StructureHandle) -> bool {
         self.mends.iter().any(|m| m.0 == h)

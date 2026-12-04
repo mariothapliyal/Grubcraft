@@ -62,6 +62,7 @@ mod rally;
 mod reinforce;
 mod river_match;
 mod river_raid;
+mod siege_beats;
 mod siege_match;
 mod siege_sally;
 mod titan;
@@ -141,6 +142,7 @@ const SCENARIOS: &[Scenario] = &[
     titan::SCENARIO,
     after_battle::SCENARIO,
     launch_maps::SCENARIO,
+    siege_beats::SCENARIO,
     siege_match::SCENARIO,
     siege_sally::SCENARIO,
 ];

@@ -6,7 +6,7 @@
 
 use gc_render::BoxInstance;
 use gc_sim::events::Event;
-use gc_sim::siege::{Holding, KEEP_HOLD_SECS, TAKE_SECS, TAKE_TILES};
+use gc_sim::siege::{Holding, HoldingKind, KEEP_HOLD_SECS, TAKE_SECS, TAKE_TILES};
 use gc_sim::{PlayerId, TICKS_PER_SECOND};
 use gc_ui::draw::{text_height, text_width};
 use gc_ui::ui::theme;
@@ -23,9 +23,33 @@ pub use crate::titan_ui::NEUTRAL;
 const RING_DASHES: usize = 16;
 use crate::titan_ui::{FILL_DASHES, fill_dashes};
 
+/// What a holding is called by its kind, where it isn't plain ground:
+/// "Beacon", "Hut (hidden way)", "Dam". `letter` tells several of a kind
+/// apart: "Beacon A", "Hut A (hidden way)".
+pub fn kind_name(kind: HoldingKind, letter: Option<char>) -> Option<String> {
+    let with = |base: &str| match letter {
+        Some(l) => format!("{base} {l}"),
+        None => base.to_string(),
+    };
+    match kind {
+        HoldingKind::Ground => None,
+        HoldingKind::Beacon => Some(with("Beacon")),
+        HoldingKind::Hut { .. } => Some(format!("{} (hidden way)", with("Hut"))),
+        HoldingKind::Dam { .. } => Some(with("Dam")),
+    }
+}
+
 /// The names of the holdings, in their own order: "The keep" for the last
-/// objective, else "Act N", with a letter A, B, C when an act has several.
+/// objective, else a beacon, hut or dam by its kind, else "Act N", with a
+/// letter A, B, C when an act (or a kind) has several.
 pub fn holding_names(holdings: &[Holding]) -> Vec<String> {
+    let kind_of = |h: &Holding| std::mem::discriminant(&h.kind);
+    // Holding `me`'s letter among those `alike` it, when there are several.
+    let letter = |me: usize, alike: &dyn Fn(&Holding) -> bool| {
+        let before = holdings[..me].iter().filter(|o| alike(o)).count();
+        let all = holdings.iter().filter(|o| alike(o)).count();
+        (all > 1).then(|| char::from(b'A' + (before as u8).min(25)))
+    };
     holdings
         .iter()
         .enumerate()
@@ -33,15 +57,18 @@ pub fn holding_names(holdings: &[Holding]) -> Vec<String> {
             if h.last {
                 return "The keep".to_string();
             }
-            let same: Vec<usize> = (holdings.iter().enumerate())
-                .filter(|(_, o)| o.act == h.act && !o.last)
-                .map(|(i, _)| i)
-                .collect();
-            match same.iter().position(|&i| i == me) {
-                Some(k) if same.len() > 1 => {
-                    format!("Act {}{}", h.act, char::from(b'A' + (k as u8).min(25)))
+            if h.kind != HoldingKind::Ground {
+                let by_kind = letter(me, &|o| !o.last && kind_of(o) == kind_of(h));
+                if let Some(name) = kind_name(h.kind, by_kind) {
+                    return name;
                 }
-                _ => format!("Act {}", h.act),
+            }
+            let by_act = letter(me, &|o| {
+                o.act == h.act && !o.last && o.kind == HoldingKind::Ground
+            });
+            match by_act {
+                Some(l) => format!("Act {}{l}", h.act),
+                None => format!("Act {}", h.act),
             }
         })
         .collect()
@@ -79,7 +106,98 @@ pub fn news_line(name: &str, by_me: bool, lost: bool, attackers: bool, held: boo
     }
 }
 
+/// The Light the beacon button's tip ([`BEACON_DELAY_SECS`], in minutes).
+pub const BEACON_TIP: &str =
+    "Light the beacon you hold. A relief army comes about 6 minutes later.";
+
+/// A beacon's line in the panel: "Beacon: unlit", "Beacon lit: relief in
+/// 3:12" (`left` ticks to go), "Relief has come", or "No relief came"
+/// (`came`: how many of its regiments came, once its time came).
+pub fn beacon_line(lit: bool, came: Option<u8>, left: u32) -> String {
+    if came == Some(0) {
+        "No relief came".to_string()
+    } else if came.is_some() {
+        "Relief has come".to_string()
+    } else if lit {
+        format!("Beacon lit: relief in {}", crate::company_ui::clock(left))
+    } else {
+        "Beacon: unlit".to_string()
+    }
+}
+
+/// A hidden way's line in the panel.
+pub fn way_line(open: bool) -> &'static str {
+    if open {
+        "Hidden way: found"
+    } else {
+        "Hidden way: shut"
+    }
+}
+
+/// The news of a beacon lit, with `left` ticks until its relief. The
+/// attackers hear that the defenders lit it.
+pub fn beacon_lit_news(attacker: bool, left: u32) -> String {
+    let clock = crate::company_ui::clock(left);
+    if attacker {
+        format!("The defenders lit a beacon. Their relief comes in {clock}.")
+    } else {
+        format!("The beacon is lit. Relief comes in {clock}.")
+    }
+}
+
+/// The news of a relief army come: `regiments` of it.
+pub fn relief_news(attacker: bool, regiments: u8) -> String {
+    if regiments == 0 {
+        return if attacker {
+            "The defenders' relief never came".to_string()
+        } else {
+            "The relief never came".to_string()
+        };
+    }
+    let n = format!(
+        "{regiments} {}",
+        crate::buildings::plural(usize::from(regiments), "regiment", "regiments")
+    );
+    if attacker {
+        format!("The defenders' relief has come: {n}")
+    } else {
+        format!("Relief has come: {n}")
+    }
+}
+
+/// The news of the hidden way found.
+pub fn way_found_news(attacker: bool) -> String {
+    if attacker {
+        "You found the hidden way".to_string()
+    } else {
+        "The attackers found the hidden way".to_string()
+    }
+}
+
 impl Running {
+    /// The first beacon the viewer may light now, if any.
+    pub(crate) fn lightable_beacon(&self) -> Option<u8> {
+        if self.watching.is_some() {
+            return None;
+        }
+        let side = self.sandbox.side;
+        (0..self.world.siege_beacons().len())
+            .find(|&k| self.world.may_light(side, k))
+            .map(|k| k as u8)
+    }
+
+    /// The Light the beacon button's tip, while the viewer may light one.
+    pub(crate) fn beacon_button(&self) -> Option<&'static str> {
+        self.lightable_beacon().map(|_| BEACON_TIP)
+    }
+
+    /// The Light the beacon button: ask the sim to light the beacon.
+    pub(crate) fn light_beacon(&mut self) {
+        if let Some(beacon) = self.lightable_beacon() {
+            self.orders([gc_sim::Command::LightBeacon { beacon }]);
+        }
+    }
+
     /// The Siege panel: the clock, the viewer's side and each holding, at
     /// the top right under the top bar. Nothing outside a Siege.
     pub(crate) fn draw_siege_panel(&mut self, screen: (i32, i32)) {
@@ -132,6 +250,15 @@ impl Running {
                 }
             })
             .collect();
+        let now = self.world.tick_count();
+        let mut beats: Vec<String> = Vec::new();
+        for b in self.world.siege_beacons() {
+            let left = b.lit.map_or(0, |(_, comes)| comes.saturating_sub(now));
+            beats.push(beacon_line(b.lit.is_some(), b.came, left));
+        }
+        for w in self.world.siege_ways() {
+            beats.push(way_line(w.open).to_string());
+        }
         let keep = (holdings
             .iter()
             .any(|h| h.last && h.holder.is_some_and(|p| view.attacks(p)))
@@ -160,7 +287,10 @@ impl Running {
         if let Some(k) = &keep {
             w = w.max(text_width(k, scale));
         }
-        let lines = 1 + rows.len() as i32 + i32::from(keep.is_some());
+        for b in &beats {
+            w = w.max(text_width(b, scale));
+        }
+        let lines = 1 + rows.len() as i32 + beats.len() as i32 + i32::from(keep.is_some());
         let panel = gc_ui::Rect::new(
             screen.0 - w - 3 * pad,
             gc_ui::hud::TOP_BAR_HEIGHT + pad,
@@ -188,6 +318,10 @@ impl Running {
                 draw.text(tx, y, scale, theme::WELD, &r.taking);
             }
         }
+        for b in &beats {
+            y += line;
+            draw.text(x, y, scale, theme::INK, b);
+        }
         if let Some(k) = &keep {
             y += line;
             draw.text_bold(x, y, scale, theme::MADDER, k);
@@ -201,15 +335,15 @@ impl Running {
         for h in self.world.holdings() {
             let at = from_fx_vec(h.at);
             let color = h.holder.map_or(NEUTRAL, |p| color_of(&self.parties, p));
-            push_dashed_ring(
-                out,
-                at,
-                TAKE_TILES as f32,
-                RING_DASHES,
-                [0.6, 0.06, 0.2],
-                color,
-            );
-            let height = if h.last { 2.4 } else { 1.4 };
+            // A beacon's ring is thin and tall; a hut's is small and has few
+            // dashes, so neither reads as ground.
+            let (dashes, dash, tall) = match h.kind {
+                HoldingKind::Beacon => (RING_DASHES * 2, [0.3, 0.06, 0.2], 3.2),
+                HoldingKind::Hut { .. } => (8, [0.6, 0.06, 0.2], 0.8),
+                _ => (RING_DASHES, [0.6, 0.06, 0.2], 1.4),
+            };
+            push_dashed_ring(out, at, TAKE_TILES as f32, dashes, dash, color);
+            let height = if h.last { 2.4 } else { tall };
             out.push(BoxInstance {
                 pos: at.to_array(),
                 facing: [0.0, 1.0],
@@ -236,7 +370,15 @@ impl Running {
 
     /// The news of the last tick's holdings taken.
     pub fn siege_news(&self) -> Vec<String> {
-        let taken = |e: &Event| matches!(e, Event::HoldingTaken { .. });
+        let taken = |e: &Event| {
+            matches!(
+                e,
+                Event::HoldingTaken { .. }
+                    | Event::BeaconLit { .. }
+                    | Event::ReliefCame { .. }
+                    | Event::WayFound { .. }
+            )
+        };
         let Some(view) = self.world.siege_view() else {
             return Vec::new();
         };
@@ -246,17 +388,28 @@ impl Running {
         let side = self.sandbox.side;
         let names = holding_names(self.world.holdings());
         let mut lines = Vec::new();
+        let attacker = view.attacks(side);
+        let now = self.world.tick_count();
         for &e in self.world.events() {
-            if let Event::HoldingTaken { holding, by, from } = e {
-                let name = names.get(usize::from(holding)).map_or("a holding", |n| n);
-                let line = news_line(
-                    name,
-                    by == side,
-                    from == Some(side),
-                    view.attacks(by),
-                    from.is_some(),
-                );
-                lines.push(line);
+            match e {
+                Event::HoldingTaken { holding, by, from } => {
+                    let name = names.get(usize::from(holding)).map_or("a holding", |n| n);
+                    lines.push(news_line(
+                        name,
+                        by == side,
+                        from == Some(side),
+                        view.attacks(by),
+                        from.is_some(),
+                    ));
+                }
+                Event::BeaconLit { comes, .. } => {
+                    lines.push(beacon_lit_news(attacker, comes.saturating_sub(now)));
+                }
+                Event::ReliefCame { regiments, .. } => {
+                    lines.push(relief_news(attacker, regiments));
+                }
+                Event::WayFound { .. } => lines.push(way_found_news(attacker)),
+                _ => {}
             }
         }
         lines
@@ -278,6 +431,8 @@ mod tests {
             since: 0,
             taking: None,
             taken_once: false,
+            kind: gc_sim::siege::HoldingKind::Ground,
+            dam_at: None,
         }
     }
 
@@ -326,5 +481,68 @@ mod tests {
             news_line("Act 1", false, false, false, false),
             "The defenders took Act 1"
         );
+    }
+
+    #[test]
+    fn beacons_huts_and_dams_are_named_by_kind() {
+        let mut hs = [
+            holding(1, false),
+            holding(1, false),
+            holding(2, false),
+            holding(2, false),
+            holding(3, true),
+        ];
+        hs[1].kind = HoldingKind::Beacon;
+        hs[2].kind = HoldingKind::Hut { way: 0 };
+        hs[3].kind = HoldingKind::Dam { dam: 0 };
+        let names = holding_names(&hs);
+        assert_eq!(
+            names,
+            ["Act 1", "Beacon", "Hut (hidden way)", "Dam", "The keep"]
+        );
+        hs[0].kind = HoldingKind::Beacon;
+        assert_eq!(holding_names(&hs)[..2], ["Beacon A", "Beacon B"]);
+        assert_eq!(
+            kind_name(HoldingKind::Hut { way: 1 }, Some('B')).as_deref(),
+            Some("Hut B (hidden way)")
+        );
+        assert_eq!(kind_name(HoldingKind::Ground, None), None);
+    }
+
+    #[test]
+    fn the_beat_lines_say_where_each_stands() {
+        assert_eq!(beacon_line(false, None, 0), "Beacon: unlit");
+        assert_eq!(beacon_line(true, Some(0), 0), "No relief came");
+        assert_eq!(relief_news(false, 0), "The relief never came");
+        assert_eq!(
+            beacon_line(true, None, TICKS_PER_SECOND * (3 * 60 + 12)),
+            "Beacon lit: relief in 3:12"
+        );
+        assert_eq!(beacon_line(true, Some(3), 0), "Relief has come");
+        assert_eq!(way_line(false), "Hidden way: shut");
+        assert_eq!(way_line(true), "Hidden way: found");
+        let mins = format!("about {} minutes", gc_sim::siege::BEACON_DELAY_SECS / 60);
+        assert!(BEACON_TIP.contains(&mins), "{BEACON_TIP}");
+    }
+
+    #[test]
+    fn the_beat_news_has_each_sides_view() {
+        let six = TICKS_PER_SECOND * 360;
+        assert_eq!(
+            beacon_lit_news(false, six),
+            "The beacon is lit. Relief comes in 6:00."
+        );
+        assert_eq!(
+            beacon_lit_news(true, six),
+            "The defenders lit a beacon. Their relief comes in 6:00."
+        );
+        assert_eq!(relief_news(false, 4), "Relief has come: 4 regiments");
+        assert_eq!(relief_news(false, 1), "Relief has come: 1 regiment");
+        assert_eq!(
+            relief_news(true, 4),
+            "The defenders' relief has come: 4 regiments"
+        );
+        assert_eq!(way_found_news(false), "The attackers found the hidden way");
+        assert_eq!(way_found_news(true), "You found the hidden way");
     }
 }

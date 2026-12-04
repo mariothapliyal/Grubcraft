@@ -942,6 +942,7 @@ impl Running {
         let ransom = self.ransom_text(side);
         let (recruit, execute) = self.captor_texts(side);
         let dismiss = self.dismiss_text(side);
+        let beacon = self.beacon_button();
         // The online match kit: the pause and the team's surrender vote as
         // the host tells them, the live pings and where they are on screen.
         let in_net_match = self.online.as_ref().is_some_and(|o| o.ended.is_none());
@@ -1595,6 +1596,11 @@ impl Running {
                 tip,
                 lit: *lit,
             }),
+            beacon: beacon.map(|tip| HandOverButton {
+                label: "Light the beacon",
+                tip,
+                lit: true,
+            }),
             hero,
             minimap: MinimapData {
                 map_tiles: map,
@@ -1748,6 +1754,7 @@ impl Running {
             HudEvent::Recruit => self.recruit_next(),
             HudEvent::Execute => self.execute_fullest(),
             HudEvent::Dismiss => self.dismiss_selected(),
+            HudEvent::LightBeacon => self.light_beacon(),
             // The queue gives back its last regiment, whichever is clicked.
             HudEvent::Unqueue(_) => self.untrain(),
             HudEvent::Ready => {

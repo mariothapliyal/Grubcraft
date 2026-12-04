@@ -184,7 +184,10 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 | Event::Heartbeat { .. }
                 | Event::HermitTold { .. }
                 | Event::ShrineTaken { .. }
-                | Event::HoldingTaken { .. } => {
+                | Event::HoldingTaken { .. }
+                | Event::BeaconLit { .. }
+                | Event::ReliefCame { .. }
+                | Event::WayFound { .. } => {
                     unreachable!("no Titan, Shrines or Siege in a field battle")
                 }
             }

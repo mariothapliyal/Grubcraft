@@ -744,24 +744,40 @@ impl Conquest {
             return;
         }
         let line = Line::straight(from, to);
-        let Ok(laying) = self.wall_line(owner, building, &line, nav, regs, terrain) else {
-            return;
-        };
         if let Some(woods) = woods {
-            let wooded = laying
-                .tiles
-                .iter()
-                .filter(|t| t.fits == Err(Refusal::Overgrown));
-            woods.extend(wooded.map(|t| t.tile));
+            if let Ok(laying) = self.wall_line(owner, building, &line, nav, regs, terrain) {
+                let wooded = laying
+                    .tiles
+                    .iter()
+                    .filter(|t| t.fits == Err(Refusal::Overgrown));
+                woods.extend(wooded.map(|t| t.tile));
+            }
             return;
         }
+        self.lay_finished_line(owner, building, &line, percent, (nav, regs, terrain));
+    }
+
+    /// Lay `line` of `owner`'s drawn building `building` finished at
+    /// `percent` of its hit points, free, as one drawing: every tile whose
+    /// ground lets it (the veins and power come later). Whether any went up.
+    pub(crate) fn lay_finished_line(
+        &mut self,
+        owner: PlayerId,
+        building: BuildingId,
+        line: &Line,
+        percent: u32,
+        (nav, regs, terrain): (&mut Nav, &Regiments, &Terrain),
+    ) -> bool {
+        let Ok(laying) = self.wall_line(owner, building, line, nav, regs, terrain) else {
+            return false;
+        };
         // The map's veins and power come with its other works, all laid
         // before the first tick works either out: only the ground counts.
         let now: Vec<WallTile> = (laying.tiles.iter().copied())
             .filter(|t| matches!(t.fits, Ok(()) | Err(Refusal::NoVeins | Refusal::Unpowered)))
             .collect();
         if now.is_empty() || self.structures.free_slots() < now.len() {
-            return;
+            return false;
         }
         let drawing = (self.structures.drawings).add(owner, laying.path, laying.width);
         let place = laying.placer(terrain);
@@ -769,7 +785,7 @@ impl Conquest {
             .found_wall(owner, building, &now, drawing, &place, nav, regs)
             .is_none()
         {
-            return;
+            return false;
         }
         let s = &mut self.structures;
         let tiles: Vec<usize> = (s.standing())
@@ -778,6 +794,7 @@ impl Conquest {
         for i in tiles {
             s.finish_whole(i, percent);
         }
+        true
     }
 
     /// `player` raises the stretch of wall joined to tile `h` a level (see

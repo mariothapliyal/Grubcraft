@@ -564,6 +564,25 @@ impl SkyState {
         }
     }
 
+    /// The first tick from `tick` on whose hour of the day is in the
+    /// twelve hours from `hour` (at once if it already is, else when the
+    /// day comes round to it): a relief army due at night that waits for
+    /// the dawn. `tick` itself on a sky whose clock stands still.
+    pub(crate) fn not_before_hour(&self, tick: u32, hour: u8) -> u32 {
+        if !self.runs {
+            return tick;
+        }
+        let day = self.day_ticks;
+        let want = u32::from(hour % 24) * (day / 24);
+        let now = self.daylight(tick).tick_of_day;
+        let since = (now + day - want) % day;
+        if since < day / 2 {
+            tick
+        } else {
+            tick.saturating_add(day - since)
+        }
+    }
+
     pub(crate) fn air(&self) -> Air {
         self.air
     }
@@ -792,6 +811,31 @@ mod tests {
         });
         assert_eq!(running.daylight(5000).tick_of_day, at_hour(17, 0) + 5000);
         assert_eq!(running.daylight(DAY_TICKS), running.daylight(0));
+    }
+
+    #[test]
+    fn waiting_for_an_hour_waits_only_through_the_other_half_of_the_day() {
+        // Starting at midnight, a day of DAY_TICKS.
+        let night = SkyState::new(&Sky {
+            start: at_hour(0, 0),
+            runs: true,
+            ..Sky::STILL
+        });
+        assert_eq!(night.not_before_hour(0, 6), at_hour(6, 0), "waits for dawn");
+        let morning = at_hour(9, 0);
+        assert_eq!(night.not_before_hour(morning, 6), morning, "already day");
+        let evening = at_hour(20, 0);
+        assert_eq!(
+            night.not_before_hour(evening, 6),
+            DAY_TICKS + at_hour(6, 0),
+            "the next dawn"
+        );
+        let still = SkyState::new(&Sky::STILL);
+        assert_eq!(
+            still.not_before_hour(100, 6),
+            100,
+            "a still clock never waits"
+        );
     }
 
     #[test]

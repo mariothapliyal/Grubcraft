@@ -268,7 +268,7 @@ pub fn enemy_dam_above(
     }
     let s = rivers.stretch_at(x, y)?;
     (rivers.dams().iter().enumerate())
-        .filter(|&(k, d)| enemy(d.owner()) && rivers.dam_loaded(k))
+        .filter(|&(k, _)| world.dam_worker(k).is_some_and(&enemy) && rivers.dam_loaded(k))
         .find(|(_, d)| below_dam(rivers, d.stretch()).contains(&s))
         .map(|(_, d)| d.at())
 }

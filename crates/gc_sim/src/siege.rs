@@ -33,6 +33,11 @@
 //!   ransom or execution; and the Concord's permanent raised dead take
 //!   [`BOUND_SUPPLY`] supply.
 //!
+//! - **Story beats** ([`crate::siege_beats`]): a beacon the defenders
+//!   light once while they hold it, bringing a relief army in later; a
+//!   hidden way shut to everyone until the attackers hold the hut beside
+//!   it; and a dam whose holding, not its owner, works the spillway.
+//!
 //! Decided once a second, everything reserved when the match is made and
 //! hashed.
 
@@ -85,10 +90,51 @@ pub const TOWER_CAP: u8 = 12;
 pub const BOUND_SUPPLY: u32 = 3;
 /// The most holdings a map may have.
 pub const MAX_HOLDINGS: usize = 16;
+/// The most beacons, hidden ways, dams and relief regiments a map may have.
+pub const MAX_BEACONS: usize = 4;
+pub const MAX_WAYS: usize = 4;
+pub const MAX_DAMS: usize = 4;
+pub const MAX_RELIEF: usize = 48;
+/// The most points on a relief army's road.
+pub const ROAD_POINTS: usize = 5;
+/// How long after a beacon is lit its relief army comes, seconds, unless
+/// the map says otherwise.
+pub const BEACON_DELAY_SECS: u32 = 360;
+/// How long the attackers must hold a hut, once taken, before its hidden
+/// way opens, seconds: with the taking, 30 in all.
+pub const HUT_HOLD_SECS: u32 = 10;
+
 /// The most works and wall lines a recording keeps (the sim lays whatever
 /// fits its pool).
 pub const MAX_WORKS: usize = 2048;
 pub const MAX_LINES: usize = 1024;
+
+/// What a holding is, beyond ground fought over (docs/48, "Story beats").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HoldingKind {
+    /// Ground: it pays its holder, raises their supply, and its taking by
+    /// the attackers shakes the defenders.
+    #[default]
+    Ground,
+    /// A beacon: ground too, and while the defenders hold it one of them
+    /// may light it once (see [`BeaconSetup`]).
+    Beacon,
+    /// The hut by hidden way `way` (an index into [`SiegeSetup::ways`]):
+    /// it pays nothing, raises no supply and shakes nobody, and the way
+    /// opens once the attackers have held it [`HUT_HOLD_SECS`].
+    Hut { way: u8 },
+    /// Ground by the dam [`SiegeSetup::dams`] lays as its `dam`th: whoever
+    /// holds it, and nobody else, works the dam's spillway.
+    Dam { dam: u8 },
+}
+
+impl HoldingKind {
+    /// Whether it counts as ground: pays, raises supply, shakes the
+    /// defenders when taken and runs the clock longer.
+    pub fn is_ground(self) -> bool {
+        !matches!(self, HoldingKind::Hut { .. })
+    }
+}
 
 /// A holding as the map writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +149,92 @@ pub struct HoldingSetup {
     pub adds_time: bool,
     /// Who holds it at the start (a defender), if anyone.
     pub holder: Option<PlayerId>,
+    pub kind: HoldingKind,
+}
+
+/// A beacon (docs/48, "Story beats"): holding `holding`, while a defender
+/// holds it, may be lit once by any defender; `delay_ticks` later, and not
+/// before the day's `hour` if set, that defender's relief army
+/// ([`ReliefSetup`]) comes in at `from` and marches the `road` (its first
+/// `road_len` points), fighting what it meets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BeaconSetup {
+    pub holding: u8,
+    pub from: FxVec2,
+    pub road: [FxVec2; ROAD_POINTS],
+    pub road_len: u8,
+    pub delay_ticks: u32,
+    pub hour: Option<u8>,
+}
+
+/// One regiment of a beacon's relief army: it comes for `owner`, a
+/// defender, if they are the one who lit beacon `beacon`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReliefSetup {
+    pub beacon: u8,
+    pub owner: PlayerId,
+    pub unit: crate::UnitId,
+}
+
+/// The most points a hidden way's track bends through.
+pub const WAY_POINTS: usize = 8;
+
+/// A hidden way: the tiles along the track through its first `len`
+/// `points` (2 at least), `width` across, shut to everyone until the
+/// attackers find it by holding its hut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaySetup {
+    pub points: [(i16, i16); WAY_POINTS],
+    pub len: u8,
+    pub width: u8,
+}
+
+impl WaySetup {
+    /// A straight way from `from` to `to`.
+    pub fn straight(from: (i16, i16), to: (i16, i16), width: u8) -> WaySetup {
+        let mut points = [(0, 0); WAY_POINTS];
+        (points[0], points[1]) = (from, to);
+        WaySetup {
+            points,
+            len: 2,
+            width,
+        }
+    }
+
+    /// Its track's points.
+    pub fn track(&self) -> &[(i16, i16)] {
+        &self.points[..usize::from(self.len).min(WAY_POINTS)]
+    }
+
+    /// The tiles it shuts on a map `tiles` across: each leg's band `width`
+    /// tiles across, as drawn lines' are, in runs along each row.
+    pub fn boxes(&self, tiles: u32) -> Vec<[i32; 4]> {
+        let on = |v: i32| (0..tiles as i32).contains(&v);
+        let band = self.track().windows(2).flat_map(|leg| {
+            let ends = (crate::tile(leg[0]), crate::tile(leg[1]));
+            crate::drawn::DrawnPath::straight(ends.0, ends.1)
+                .curve()
+                .band(self.width.max(1))
+        });
+        let mut rows: Vec<(i32, i32)> = band
+            .filter(|&(x, y)| on(x) && on(y))
+            .map(|(x, y)| (y, x))
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        crate::flood::runs_of(&rows)
+    }
+}
+
+/// A finished dam the map lays across a river: building `building` (a
+/// dam) from `from` to `to`, `width` tiles thick, for `owner`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DamSetup {
+    pub building: BuildingId,
+    pub from: (i16, i16),
+    pub to: (i16, i16),
+    pub width: u8,
+    pub owner: PlayerId,
 }
 
 /// A finished building the map lays when the match is made: a wall tile,
@@ -145,6 +277,10 @@ pub struct SiegeSetup<'a> {
     /// Laid first, so walls run up to the gates and towers.
     pub works: &'a [WorkSetup],
     pub lines: &'a [LineSetup],
+    pub beacons: &'a [BeaconSetup],
+    pub relief: &'a [ReliefSetup],
+    pub ways: &'a [WaySetup],
+    pub dams: &'a [DamSetup],
 }
 
 /// A holding in play.
@@ -162,6 +298,28 @@ pub struct Holding {
     pub taking: Option<(PlayerId, u8)>,
     /// Whether the attackers have taken it before.
     pub taken_once: bool,
+    pub kind: HoldingKind,
+    /// A dam holding's dam, by where the rivers keep it (see
+    /// [`crate::rivers::dams::Dam::at`]), once laid.
+    pub dam_at: Option<(i32, i32)>,
+}
+
+/// A beacon in play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Beacon {
+    pub setup: BeaconSetup,
+    /// Who lit it, and the tick its relief army comes on.
+    pub lit: Option<(PlayerId, u32)>,
+    /// Once its time has come, how many regiments of its relief army came
+    /// (none for a lighter put out of the match, or with no room).
+    pub came: Option<u8>,
+}
+
+/// A hidden way in play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Way {
+    pub setup: WaySetup,
+    pub open: bool,
 }
 
 /// The Siege as the game shows it.
@@ -200,6 +358,9 @@ pub struct Siege {
     pub(crate) attacker_percent: u32,
     /// Towers each player has laid.
     pub(crate) towers_laid: [u8; MAX_PARTIES],
+    pub(crate) beacons: Vec<Beacon>,
+    pub(crate) relief: Vec<ReliefSetup>,
+    pub(crate) ways: Vec<Way>,
 }
 
 impl Siege {
@@ -213,18 +374,38 @@ impl Siege {
                 .map(|h| Holding {
                     at: h.at,
                     act: h.act,
-                    last: h.last,
+                    // A hut is never the last objective.
+                    last: h.last && h.kind.is_ground(),
                     adds_time: h.adds_time,
                     holder: h.holder.filter(|&p| defenders & owner_bit(p) != 0),
                     since: 0,
                     taking: None,
                     taken_once: false,
+                    kind: h.kind,
+                    dam_at: None,
                 })
                 .collect(),
             clock_end: setup.clock_ticks,
             keep_held: 0,
             attacker_percent: setup.attacker_percent,
             towers_laid: [0; MAX_PARTIES],
+            beacons: (setup.beacons.iter().take(MAX_BEACONS))
+                .map(|&b| Beacon {
+                    setup: b,
+                    lit: None,
+                    came: None,
+                })
+                .collect(),
+            relief: (setup.relief.iter().take(MAX_RELIEF))
+                .copied()
+                .filter(|r| defenders & owner_bit(r.owner) != 0)
+                .collect(),
+            ways: (setup.ways.iter().take(MAX_WAYS))
+                .map(|&w| Way {
+                    setup: w,
+                    open: false,
+                })
+                .collect(),
         }
     }
 
@@ -236,10 +417,10 @@ impl Siege {
         self.defenders & owner_bit(p) != 0
     }
 
-    /// How many holdings each player holds.
+    /// How many holdings of ground each player holds.
     pub(crate) fn held(&self) -> [u32; MAX_PARTIES] {
         let mut held = [0; MAX_PARTIES];
-        for h in &self.holdings {
+        for h in self.holdings.iter().filter(|h| h.kind.is_ground()) {
             if let Some(n) = h.holder.and_then(|p| held.get_mut(usize::from(p))) {
                 *n += 1;
             }
@@ -256,9 +437,11 @@ impl Siege {
     /// Whether `p` may lay a main building at `at`: only an attacker, near
     /// a holding it holds.
     pub(crate) fn may_found(&self, p: PlayerId, at: FxVec2) -> bool {
+        // A hut only opens its way: no camp is founded by it.
         self.attacks(p)
-            && (self.holdings.iter())
-                .any(|h| h.holder == Some(p) && near(h.at, at, FORWARD_CAMP_TILES))
+            && (self.holdings.iter()).any(|h| {
+                h.holder == Some(p) && h.kind.is_ground() && near(h.at, at, FORWARD_CAMP_TILES)
+            })
     }
 
     /// Whether `p` may lay another tower.
@@ -313,6 +496,15 @@ impl Siege {
             h.u8(secs);
             h.u8(u8::from(s.taken_once));
         }
+        for b in &self.beacons {
+            let (p, at) = b.lit.unwrap_or((u8::MAX, 0));
+            h.u8(p);
+            h.u32(at);
+            h.u8(b.came.map_or(u8::MAX, |n| n.min(u8::MAX - 1)));
+        }
+        for w in &self.ways {
+            h.u8(u8::from(w.open));
+        }
     }
 }
 
@@ -331,7 +523,7 @@ impl crate::World {
             return false;
         }
         let players = self.stances.players_mask();
-        let siege = Siege::new(setup, players);
+        let mut siege = Siege::new(setup, players);
         // The sides must be the match's teams: every attacker an enemy of
         // every defender, and no side at war within itself.
         let hostile = |p, q| self.stances.hostile(p, q);
@@ -413,6 +605,7 @@ impl crate::World {
                 None,
             );
         }
+        self.lay_beats(setup, &mut siege);
         self.siege = Some(siege);
         true
     }
@@ -487,6 +680,7 @@ impl crate::World {
             return;
         }
         let n = self.siege.as_ref().map_or(0, |s| s.holdings.len());
+        self.tend_beats();
         // The last objectives' hold: every one held by the attackers,
         // none just taken; a contest at any pauses it.
         let (mut held, mut contested) = (n > 0, false);
@@ -542,7 +736,7 @@ impl crate::World {
             (held, contested)
         });
         let Some((by, from)) = taken else { return keep };
-        let by_attackers = attackers & owner_bit(by) != 0;
+        let by_attackers = attackers & owner_bit(by) != 0 && holding.kind.is_ground();
         if by_attackers && !holding.taken_once {
             holding.taken_once = true;
             if holding.adds_time && siege.clock_end > 0 {

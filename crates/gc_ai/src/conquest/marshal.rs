@@ -1531,7 +1531,10 @@ fn dam_to_break(s: &Sense, from: Vec2) -> Option<Vec2> {
     }
     let full: Vec<_> = (rivers.dams().iter().enumerate())
         .filter(|&(k, d)| {
-            s.view.rival(s.party, d.owner())
+            // Whoever works it (in a Siege, a dam's holding's holder).
+            s.world
+                .dam_worker(k)
+                .is_some_and(|p| s.view.rival(s.party, p))
                 && d.holding()
                 && rivers.dam_level(k) >= gc_sim::rivers::dams::DAM_CREST / 3
         })

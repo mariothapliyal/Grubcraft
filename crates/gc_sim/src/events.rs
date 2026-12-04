@@ -340,6 +340,21 @@ pub enum Event {
         by: PlayerId,
         from: Option<PlayerId>,
     },
+    /// `by` lit Siege beacon `beacon` (see [`crate::siege_beats`]): its
+    /// relief army comes on tick `comes`.
+    BeaconLit {
+        beacon: u8,
+        by: PlayerId,
+        comes: u32,
+    },
+    /// Beacon `beacon`'s relief army came for `owner`: `regiments` of it.
+    ReliefCame {
+        beacon: u8,
+        owner: PlayerId,
+        regiments: u8,
+    },
+    /// The attackers found Siege hidden way `way`: it is open to all.
+    WayFound { way: u8 },
 }
 
 /// The bit player `p` has in an owners mask (`DebrisStruck`,
@@ -504,6 +519,11 @@ impl Events {
     /// Tell of a spillway opened by an order (it opens this tick's list).
     pub(crate) fn spillway(&mut self, at: (i32, i32), band: crate::rivers::Band) {
         self.staged.push(Event::Spillway { at, band });
+    }
+
+    /// Tell of a beacon lit by an order (it opens this tick's list).
+    pub(crate) fn beacon_lit(&mut self, beacon: u8, by: PlayerId, comes: u32) {
+        self.staged.push(Event::BeaconLit { beacon, by, comes });
     }
 
     pub(crate) fn dam_burst(&mut self, at: (i32, i32), band: Option<crate::rivers::Band>) {
