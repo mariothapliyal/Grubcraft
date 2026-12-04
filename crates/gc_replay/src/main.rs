@@ -221,6 +221,11 @@ fn info(file: &Path) -> bool {
             Win::Heart => format!("party {} held the Titan's Heart", v.holder),
             Win::Draw => "nobody was left standing".to_string(),
             Win::Surrender => format!("party {}'s enemies surrendered", v.holder),
+            Win::Keep => format!("party {} held the Siege's last objective", v.holder),
+            Win::Clock => format!(
+                "party {} held out until the Siege's clock ran out",
+                v.holder
+            ),
         };
         println!("  {how}, decided {} into the match", clock(v.tick));
     }

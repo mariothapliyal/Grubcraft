@@ -577,6 +577,8 @@ impl Battle {
             Win::Heart => "holds the Titan's Heart",
             Win::Draw => "",
             Win::Surrender => "wins: the other side surrendered",
+            Win::Keep => "holds the last objective",
+            Win::Clock => "held out until the clock ran out",
         };
         let won = self.me.map(|me| v.by != Win::Draw && !world.hostile(me, p));
         self.won = won;
@@ -592,6 +594,8 @@ impl Battle {
             (Some(true), Win::Annihilation) => "VICTORY  every enemy is out".into(),
             (Some(true), Win::Heart) => "VICTORY  the Titan's Heart is yours".into(),
             (Some(true), Win::Surrender) => "VICTORY  the enemy surrendered".into(),
+            (Some(true), Win::Keep) => "VICTORY  the last objective is yours".into(),
+            (Some(true), Win::Clock) => "VICTORY  you held out until the clock ran out".into(),
         };
         // Prisoners taken, by each side that took any (see
         // `gc_sim::prisoners`).

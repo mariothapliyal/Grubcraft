@@ -207,7 +207,7 @@ impl Conquest {
         regs: &Regiments,
         h: StructureHandle,
     ) -> Result<usize, Refusal> {
-        let i = self.structures.owned(h, player).ok_or(Refusal::Unknown)?;
+        let i = self.structures.usable(h, player).ok_or(Refusal::Unknown)?;
         self.walkway_check(i, r, regs)
     }
 
@@ -325,15 +325,16 @@ impl Conquest {
         true
     }
 
-    /// The walkway joined to wall slot `i` (its owner's, finished and
-    /// powered), into
+    /// The walkway joined to wall slot `i` (its owner's, or in a Siege its
+    /// side's, finished and powered), into
     /// the scratch list, which is taken: give it back with
     /// [`Conquest::give_back`].
     fn walkway_stretch(&mut self, i: usize) -> Vec<usize> {
         let (s, m) = (&self.structures, &mut self.manning);
         let owner = s.owner_of(i);
-        let walk =
-            |j: usize| s.owner_of(j) == owner && s.walkway(j) && s.finished(j) && s.powered(j);
+        let walk = |j: usize| {
+            s.shares(s.owner_of(j), owner) && s.walkway(j) && s.finished(j) && s.powered(j)
+        };
         s.stretch(i, walk, STAIR_TILES, &mut m.stretch, &mut m.others);
         core::mem::take(&mut m.stretch)
     }
@@ -343,7 +344,7 @@ impl Conquest {
     }
 
     /// The building nearest `here` to climb wall slot `i` from: a finished
-    /// tower or gate of its owner's touching the stretch of walkway it is
+    /// tower or gate of its owner's (or side's) touching the stretch of walkway it is
     /// on, or an end of that stretch; failing both (a closed ring), `i`.
     fn stair(&mut self, i: usize, here: FxVec2) -> StructureHandle {
         let stretch = self.walkway_stretch(i);
@@ -358,7 +359,7 @@ impl Conquest {
         };
         // Towers and gates joined to the wall.
         for j in s.standing() {
-            if s.owner_of(j) == owner
+            if s.shares(s.owner_of(j), owner)
                 && s.finished(j)
                 && (s.is_tower(j) || s.is_gate(j))
                 && (stretch.iter()).any(|&t| foot_reaches(s.footprint(j), s.footprint(t), 0))
@@ -492,7 +493,8 @@ impl Conquest {
                     // shooters loopholes (see [`crate::twists`]); a wall
                     // raised under it does too.
                     // (A gatehouse joined to it doesn't take them away.)
-                    let ours = |t: &StructureHandle| s.owner_of(t.index as usize) == regs.owner[r];
+                    let ours =
+                        |t: &StructureHandle| s.shares(s.owner_of(t.index as usize), regs.owner[r]);
                     let loophole = |t: &StructureHandle| s.loopholes(t.index as usize);
                     let gate = |t: &StructureHandle| s.is_gate(t.index as usize);
                     regs.loophole[r] = !regs.climber[r]

@@ -485,6 +485,7 @@ pub fn plan_with(
         } else {
             crate::titan_plan::low_ground_of(map, seed)
         },
+        siege: None,
     }
 }
 

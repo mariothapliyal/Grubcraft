@@ -333,6 +333,13 @@ pub enum Event {
         by: PlayerId,
         from: Option<PlayerId>,
     },
+    /// `by` took Siege holding `holding` (see [`crate::siege`]), from
+    /// `from` if it was held.
+    HoldingTaken {
+        holding: u8,
+        by: PlayerId,
+        from: Option<PlayerId>,
+    },
 }
 
 /// The bit player `p` has in an owners mask (`DebrisStruck`,

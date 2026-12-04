@@ -32,7 +32,7 @@ pub const FOG_TINT: [u8; 3] = [196, 168, 172];
 /// The dashes of a Shrine's outer ring, and of the inner one that fills as
 /// it is taken.
 const RING_DASHES: usize = 10;
-const FILL_DASHES: usize = 20;
+pub(crate) const FILL_DASHES: usize = 20;
 
 /// Who holds a Shrine, from the viewer's side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
