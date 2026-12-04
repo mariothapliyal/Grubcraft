@@ -28,11 +28,15 @@ use crate::river::{RiverUse, below_dam};
 const LOOK_EVERY: u32 = 30 * TICKS_PER_SECOND;
 /// How often it looks at its dams' spillways.
 const USE_EVERY: u32 = 2 * TICKS_PER_SECOND;
-/// The farthest from its hall a moat's ford lies, tiles.
-const MOAT_REACH: f32 = 40.0;
+/// The farthest from its hall a moat's ford lies, tiles, and as a share of
+/// the way to the nearest enemy start (so on a small map a moat stays on
+/// its own side).
+const MOAT_REACH: f32 = 64.0;
+const MOAT_SHARE: f32 = 0.4;
 /// The farthest from its hall it dams the river for a flood to let go,
-/// tiles.
-const WEAPON_REACH: f32 = 60.0;
+/// tiles, and as a share of the way to the nearest enemy start.
+const WEAPON_REACH: f32 = 90.0;
+const WEAPON_SHARE: f32 = 0.6;
 /// Grub it keeps beyond a dam's price.
 const DAM_SPARE: u32 = 250;
 /// How long an order to draw a dam has to show on the rivers' list before
@@ -112,10 +116,12 @@ impl Steward {
             let at = ford_middle(fords);
             let d = at.distance(home);
             // A moat: a ford near its hall, on the way the enemy comes.
-            if d <= MOAT_REACH && (at - home).dot(enemy - home) > 0.0 {
+            let way = home.distance(enemy);
+            let moat_reach = MOAT_REACH.min(MOAT_SHARE * way);
+            if d <= moat_reach && (at - home).dot(enemy - home) > 0.0 {
                 sites.push((d, st));
             } else if s.river >= RiverUse::Masters
-                && d <= WEAPON_REACH
+                && d <= WEAPON_REACH.min(WEAPON_SHARE * way)
                 && floods_their_side(rivers, st, home, enemy)
             {
                 // After any moat.

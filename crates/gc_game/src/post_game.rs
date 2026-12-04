@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use gc_match::battle::{Party, party_name};
 use gc_match::chronicle::{Battle, Chronicle, Deeds};
 use gc_match::restage;
-use gc_sim::{GRUBFOLK, PlayerId, TICKS_PER_SECOND, TITAN_SPAWN, Verdict, Win};
+use gc_sim::{PlayerId, TICKS_PER_SECOND, Verdict, Win};
 use gc_ui::post_game::{
     BattleRow, MAX_BATTLES, PostGame, PostGameEvent, PostGameScreen, PostPlayer, clock,
 };
@@ -25,15 +25,6 @@ use crate::{MatchKind, Restaging, Running, color_of, hud, replays};
 
 /// How long after a match is decided the screen opens by itself.
 pub const OPEN_AFTER: Duration = Duration::from_secs(2);
-
-/// A side's name: a player's, or the world parties' own.
-pub fn side_name(parties: &[Party], side: PlayerId) -> String {
-    match side {
-        TITAN_SPAWN => "Titan-spawn".into(),
-        GRUBFOLK => "Grubfolk".into(),
-        _ => party_name(parties, side),
-    }
-}
 
 fn kills(n: u32) -> String {
     format!("{n} kill{}", if n == 1 { "" } else { "s" })
@@ -48,7 +39,7 @@ pub fn deadliest_line(d: &Deeds, parties: &[Party], units: &[String]) -> String 
     format!(
         "{} of {}: {}",
         unit_name(units, d),
-        side_name(parties, d.owner),
+        party_name(parties, d.owner),
         kills(d.kills)
     )
 }
@@ -65,7 +56,7 @@ pub fn funny_line(
         return Some(format!(
             "The {} regiment of {} broke and ran {} times and {}.",
             unit_name(units, d),
-            side_name(parties, d.owner),
+            party_name(parties, d.owner),
             d.routs,
             if d.alive { "lived" } else { "fell" },
         ));
@@ -119,7 +110,7 @@ pub fn build(
     let n = chronicle.players();
     let players = (0..n as PlayerId)
         .map(|p| PostPlayer {
-            name: side_name(parties, p),
+            name: party_name(parties, p),
             color: colors(p),
         })
         .collect();
@@ -138,7 +129,7 @@ pub fn build(
             killed: b.killed(),
             losses: b
                 .sides()
-                .map(|p| (side_name(parties, p), b.lost[usize::from(p)]))
+                .map(|p| (party_name(parties, p), b.lost[usize::from(p)]))
                 .collect(),
             restage,
         })
@@ -217,7 +208,7 @@ impl Running {
             return;
         };
         let verdict = self.world.verdict();
-        let holder = verdict.map_or_else(String::new, |v| side_name(&self.parties, v.holder));
+        let holder = verdict.map_or_else(String::new, |v| party_name(&self.parties, v.holder));
         let headline = headline(verdict, battle.won, &holder);
         let length = verdict.map_or(self.world.tick_count(), |v| v.tick);
         let parties = &self.parties;
@@ -232,11 +223,14 @@ impl Running {
         self.post_game = Some(PostGameScreen::new(data));
         self.post_game_targets = targets;
         self.post_game_due = None;
+        // The sandbox panel hides under the report.
+        self.sandbox.dirty = true;
         self.take_over_input();
     }
 
     pub(crate) fn close_post_game(&mut self) {
         self.post_game = None;
+        self.sandbox.dirty = true;
         self.reset_ui_input();
     }
 
@@ -439,7 +433,7 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gc_sim::{MAX_PARTIES, RegimentHandle};
+    use gc_sim::{GRUBFOLK, MAX_PARTIES, RegimentHandle, TITAN_SPAWN};
 
     fn parties() -> Vec<Party> {
         ["Red (Mario)", "Blue (Luigi)"]
@@ -492,10 +486,10 @@ mod tests {
     #[test]
     fn world_parties_are_named_and_players_use_their_party() {
         let p = parties();
-        assert_eq!(side_name(&p, 0), "Red (Mario)");
-        assert_eq!(side_name(&p, TITAN_SPAWN), "Titan-spawn");
-        assert_eq!(side_name(&p, GRUBFOLK), "Grubfolk");
-        assert_eq!(side_name(&p, 3), "player 4");
+        assert_eq!(party_name(&p, 0), "Red (Mario)");
+        assert_eq!(party_name(&p, TITAN_SPAWN), "Titan-spawn");
+        assert_eq!(party_name(&p, GRUBFOLK), "Grubfolk");
+        assert_eq!(party_name(&p, 3), "player 4");
     }
 
     #[test]
