@@ -333,6 +333,19 @@ pub(crate) fn nearest(
 
 /// The four tiles beside tile `i` on an `n`-wide grid, in the order
 /// left, right, up, down (searches rely on the order for their ties).
+/// The eight neighbours of a tile, row by row from the north-west (ties
+/// go to the first).
+pub(crate) const N8: [(i32, i32); 8] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+
 pub(crate) fn n4(i: usize, n: usize) -> impl Iterator<Item = usize> {
     let (x, y) = (i % n, i / n);
     [

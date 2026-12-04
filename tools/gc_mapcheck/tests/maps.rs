@@ -234,15 +234,8 @@ fn a_field_map_of_no_size_is_refused() {
     }
 }
 
-/// A written river (docs/48, stage 2) on a plateau and the plain below,
-/// with a ford on each reach.
-const RIVER: &str =
-    "MapDef(name: \"River\", size: Duel, symmetry: None, players: 2, base: 64, water: 24,
-    terrain: [(shape: Rect(min: (0, 0), max: (40, 128)), mode: Raise, height: 112, edge: 16)],
-    objects: [],
-    rivers: [(points: [(0, 64), (36, 64), (46, 64), (128, 64)], width: 4, mouth: Some(8),
-              levels: [96, 80, 24, 24],
-              fords: [(at: (20, 64)), (at: (90, 64))])])";
+/// A written river (docs/48, stage 2), shared with gc_map's tests.
+const RIVER: &str = include_str!("../../../crates/gc_map/tests/fixtures/river.ron");
 
 fn river_errors(text: &str) -> Vec<String> {
     errors_of(text)
@@ -264,7 +257,7 @@ fn a_river_running_nowhere_is_an_error() {
 
 #[test]
 fn a_ford_off_the_river_or_a_climbing_level_is_an_error() {
-    let e = river_errors(&RIVER.replace("(at: (90, 64))", "(at: (90, 80))"));
+    let e = river_errors(&RIVER.replace("(at: (90, 64),", "(at: (90, 80),"));
     assert!(e.iter().any(|m| m.contains("can't be waded")), "{e:?}");
     let e = river_errors(&RIVER.replace("[96, 80, 24, 24]", "[80, 96, 24, 24]"));
     assert!(e.iter().any(|m| m.contains("climbs")), "{e:?}");

@@ -42,6 +42,7 @@ mod shape;
 mod starts;
 pub(crate) mod trails;
 mod water;
+pub(crate) use water::{bank_rise, current};
 mod ways;
 
 use std::sync::{Arc, Mutex};

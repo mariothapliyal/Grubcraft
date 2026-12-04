@@ -401,6 +401,9 @@ impl MapDef {
                 FIELD_TILES.start(),
                 FIELD_TILES.end()
             )),
+            _ if def.grown.is_some() && !(def.rivers.is_empty() && def.lakes.is_empty()) => {
+                Err("grown land makes its own water: no rivers or lakes on it".into())
+            }
             _ => Ok(def),
         }
     }

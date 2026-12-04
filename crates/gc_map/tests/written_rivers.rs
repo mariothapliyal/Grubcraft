@@ -19,16 +19,8 @@ use gc_sim::{
 
 const SECOND: u32 = gc_sim::TICKS_PER_SECOND;
 
-/// A river springing on a plateau in the west, falling to the map's line
-/// where the plateau slopes down, and running off the east edge, with a
-/// ford on its high reach and one on its low reach.
-const RIVER: &str =
-    "MapDef(name: \"River\", size: Duel, symmetry: None, players: 2, base: 64, water: 24,
-    terrain: [(shape: Rect(min: (0, 0), max: (40, 128)), mode: Raise, height: 112, edge: 16)],
-    objects: [],
-    rivers: [(points: [(0, 64), (36, 64), (46, 64), (128, 64)], width: 4, mouth: Some(8),
-              levels: [96, 80, 24, 24],
-              fords: [(at: (20, 64)), (at: (90, 64))])])";
+/// The shared test river: a high reach and a low one, a ford on each.
+const RIVER: &str = include_str!("fixtures/river.ron");
 
 const STORM: Weather = Weather {
     kind: WeatherKind::Rain,

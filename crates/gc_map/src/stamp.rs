@@ -19,7 +19,7 @@ pub(crate) const SIXTEENTH: i32 = HEIGHT_UNITS as i32 / 16;
 pub(crate) const UNIT: i64 = SAMPLES_PER_TILE as i64;
 
 /// Quarter turns between one copy and the next.
-fn step_turns(sym: Symmetry) -> u32 {
+pub(crate) fn step_turns(sym: Symmetry) -> u32 {
     match sym {
         Symmetry::None => 0,
         Symmetry::Rot2 => 2,
@@ -270,9 +270,12 @@ impl Map {
         map.habitat = habitat;
         map.flow = grown.as_ref().map(|g| g.flow.clone()).unwrap_or_default();
         map.levels = grown.as_ref().map(|g| g.sim_levels()).unwrap_or_default();
+        // (A grown map makes its own water: the parser refuses written
+        // water on one.)
         if let Some(w) = written {
-            map.flow = overlay(std::mem::take(&mut map.flow), &w.flow);
-            map.levels = overlay(std::mem::take(&mut map.levels), &w.levels);
+            map.flow = w.flow;
+            map.levels = w.levels;
+            map.river_levels = w.river_levels;
             crate::waters::shore(&mut map);
         }
         map.settle_growth();
@@ -288,26 +291,6 @@ impl Map {
         }
         map
     }
-}
-
-/// The written layer `top` laid over `under` wherever it says anything
-/// (an empty `under` is all zero; an empty or all-zero result is empty).
-fn overlay<T: Copy + Default + PartialEq>(mut under: Vec<T>, top: &[T]) -> Vec<T> {
-    if top.is_empty() {
-        return under;
-    }
-    if under.len() != top.len() {
-        under = vec![T::default(); top.len()];
-    }
-    for (u, &t) in under.iter_mut().zip(top) {
-        if t != T::default() {
-            *u = t;
-        }
-    }
-    if under.iter().all(|&v| v == T::default()) {
-        under.clear();
-    }
-    under
 }
 
 /// Call `f` with each tile (as an index, row by row) whose centre lies in

@@ -4,26 +4,29 @@
 //!
 //! Grown land makes its water from rain falling on the land
 //! ([`crate::grown`]); a written map says where its water is instead, as
-//! [`RiverDef`] lines and [`LakeDef`] shapes, and gets the same layers:
+//! [`crate::def::RiverDef`] lines and [`crate::def::LakeDef`] shapes, and
+//! gets the same layers:
 //!
 //! - **Channels and banks.** A river's bed is cut at least half a tile
 //!   under its water (deeper toward the middle of a wide one), and the
-//!   ground beside it eases down to a gentle bank a little above the
-//!   water over its valley, never raised. A lake's floor is cut to its
-//!   depth inside its shape and rises to the shore over its edge.
+//!   ground beside it eases down to grown land's gentle bank a little
+//!   above the water over its valley, never raised. A lake's floor is cut
+//!   to its depth inside its shape and rises to the shore over its edge.
 //! - **Fords.** Each ford raises the bed to a fifth of a tile under the
 //!   water, in a disc across the river, so it can be waded until a flood
 //!   shuts it.
 //! - **Flow.** Every river tile under its water runs the way the nearest
-//!   stretch of its line runs, fast where the river is narrow or falls.
-//!   Lake tiles are still, so a river ends where it reaches a lake.
+//!   stretch of its line runs, by grown land's rule for the current (fast
+//!   where narrow or falling). Lake tiles are still, so a river ends where
+//!   it reaches a lake.
 //! - **Levels.** A river in the hills (or a lake above the map's water
 //!   line) has its own level, as grown land's highland water does. The
 //!   two rules grown land keeps hold here too: the water stays in its
 //!   banks (a reach whose banks are lower than its level drops to them,
 //!   before anything is cut) and runs downhill (no reach stands higher
 //!   than the one above it). Dry ground near high water, no lower than
-//!   its level, takes it ([`shore`]), so a flood rises over the banks.
+//!   it all round, takes its level ([`shore`]), so a flood rises over the
+//!   banks.
 //!
 //! Everything is integer maths in a fixed order over the samples, so
 //! every machine cuts the same bytes from the same file.
@@ -31,9 +34,11 @@
 use gc_fixed::{Angle, Fx, FxVec2, isqrt_u64};
 use gc_sim::terrain::HEIGHT_UNITS;
 
-use crate::def::{LAKE_DEPTH, MapDef, Pos, RIVER_VALLEY, RiverDef, Shape, Symmetry};
+use crate::def::{LAKE_DEPTH, MapDef, Pos, RIVER_VALLEY, RiverDef, Shape};
+use crate::grown::field::{N8, ONE, nearest, smoothstep};
+use crate::grown::{bank_rise, current};
 use crate::map::Map;
-use crate::stamp::{SIXTEENTH, UNIT, images, turn_point, weight};
+use crate::stamp::{SIXTEENTH, UNIT, images, step_turns, turn_point, weight};
 
 /// A tile of height in simulation units.
 const TILE: i64 = HEIGHT_UNITS as i64;
@@ -52,19 +57,24 @@ const MARGIN: i64 = TILE / 16;
 const BANK_BAND: i64 = UNIT * 3 / 2;
 /// How high a lake's shore stands over its water where its edge ends.
 const SHORE_RISE: i64 = TILE / 4;
-/// Dry tiles this many tiles from high water, and no lower than its
-/// level, take its level (as grown land's `SHORE_BAND`).
-const SHORE_BAND: u8 = 6;
+/// Dry tiles this many tiles from high water take its level (as grown
+/// land's shores).
+const SHORE_BAND: i32 = 6;
 /// Falls this close (tiles) make the water fast.
 const RAPIDS: i64 = 3;
 
 /// The water cut into a written map, per tile, row by row.
 pub(crate) struct Written {
-    /// `gc_sim::Flow` bytes: running water on river tiles, 0 elsewhere.
+    /// `gc_sim::Flow` bytes: running water on river tiles, 0 elsewhere;
+    /// empty with no running water.
     pub(crate) flow: Vec<u8>,
     /// The water's own level on river and lake tiles above the map's
-    /// line, in simulation units; 0 elsewhere (the map's line).
+    /// line, in simulation units; 0 elsewhere (the map's line). Empty
+    /// when all of it stands at the line.
     pub(crate) levels: Vec<u16>,
+    /// Each river's levels as cut (after the banks and the downhill rule
+    /// had their say), one per point in sixteenths, for its first copy.
+    pub(crate) river_levels: Vec<Vec<i32>>,
 }
 
 /// One river (or one turned copy of it) in samples.
@@ -78,7 +88,10 @@ struct Line {
     speed: u8,
     /// Each ford's middle and its disc's radius (0: as wide as needed), samples.
     fords: Vec<((i64, i64), i64)>,
-    /// The samples it can touch: (x0, x1, y0, y1), inclusive.
+    /// Each stretch's box: the samples within [`Line::pad`] of it, as
+    /// (x0, x1, y0, y1).
+    boxes: Vec<(i64, i64, i64, i64)>,
+    /// The samples it can touch: all its stretches' boxes, clamped to the map.
     reach: (i64, i64, i64, i64),
 }
 
@@ -92,10 +105,14 @@ struct Near {
 }
 
 impl Line {
-    fn new(river: &RiverDef, pts: Vec<Pos>, water: i64, last: i64) -> Line {
-        let pts: Vec<(i64, i64)> = (pts.iter())
-            .map(|&(x, y)| (UNIT * i64::from(x), UNIT * i64::from(y)))
-            .collect();
+    /// The river turned `turns` quarter circles on a `tiles`-wide map whose
+    /// water line is `water` and last sample `last`.
+    fn new(river: &RiverDef, turns: u32, tiles: i32, water: i64, last: i64) -> Line {
+        let sample = |p: Pos| {
+            let (x, y) = turn_point(p, tiles, turns);
+            (UNIT * i64::from(x), UNIT * i64::from(y))
+        };
+        let pts: Vec<(i64, i64)> = river.points.iter().map(|&p| sample(p)).collect();
         // Widths widen evenly with the length run from the source.
         let mut run = vec![0i64; pts.len()];
         for k in 1..pts.len() {
@@ -103,19 +120,15 @@ impl Line {
             run[k] = run[k - 1] + isqrt_u64((dx * dx + dy * dy) as u64) as i64;
         }
         let total = run.last().copied().unwrap_or(0).max(1);
-        let (source, mouth) = (
-            i64::from(river.width.max(1)),
-            i64::from(river.mouth.unwrap_or(river.width).max(1)),
-        );
+        let source = i64::from(river.width.max(1));
+        let mouth = i64::from(river.mouth.unwrap_or(river.width).max(1));
         let half: Vec<i64> = (run.iter())
             .map(|&r| UNIT * (source * (total - r) + mouth * r) / total / 2)
             .collect();
         // The levels, never climbing down the river.
         let mut level: Vec<i64> = (0..pts.len())
             .map(|k| {
-                river
-                    .levels
-                    .get(k)
+                (river.levels.get(k))
                     .map_or(water, |&l| (i64::from(l) * i64::from(SIXTEENTH)).max(water))
             })
             .collect();
@@ -128,25 +141,43 @@ impl Line {
             } else {
                 RIVER_VALLEY
             });
-        let widest = half_max(&half);
-        let pad = widest + valley + FORD_FADE * UNIT + UNIT * 4;
-        let (mut x0, mut x1, mut y0, mut y1) = (i64::MAX, i64::MIN, i64::MAX, i64::MIN);
-        for &(x, y) in &pts {
-            (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
-        }
+        // Far enough out for the channel, the banks and the banks' weighing.
+        let pad = half.iter().copied().max().unwrap_or(0) + valley.max(BANK_BAND) + UNIT;
+        let boxes: Vec<_> = (pts.windows(2))
+            .map(|w| {
+                let ((ax, ay), (bx, by)) = (w[0], w[1]);
+                (
+                    ax.min(bx) - pad,
+                    ax.max(bx) + pad,
+                    ay.min(by) - pad,
+                    ay.max(by) + pad,
+                )
+            })
+            .collect();
+        let fold = |f: fn(&(i64, i64, i64, i64)) -> i64, min: bool| {
+            let it = boxes.iter().map(f);
+            if min { it.min() } else { it.max() }
+                .unwrap_or(0)
+                .clamp(0, last)
+        };
+        let reach = (
+            fold(|b| b.0, true),
+            fold(|b| b.1, false),
+            fold(|b| b.2, true),
+            fold(|b| b.3, false),
+        );
+        let fords = (river.fords.iter())
+            .map(|f| (sample(f.at), UNIT * i64::from(f.r.max(0))))
+            .collect();
         Line {
             pts,
             half,
             level,
             valley,
             speed: river.speed.min(3),
-            fords: Vec::new(),
-            reach: (
-                (x0 - pad).clamp(0, last),
-                (x1 + pad).clamp(0, last),
-                (y0 - pad).clamp(0, last),
-                (y1 + pad).clamp(0, last),
-            ),
+            fords,
+            boxes,
+            reach,
         }
     }
 
@@ -155,38 +186,35 @@ impl Line {
         (x0..=x1).contains(&x) && (y0..=y1).contains(&y)
     }
 
-    /// The nearest point of the line to sample `(px, py)`.
-    fn near(&self, px: i64, py: i64) -> Near {
-        let mut best = Near {
-            d: i64::MAX,
-            k: 0,
-            half: self.half[0],
-        };
-        let mut best2 = i64::MAX;
-        for k in 0..self.pts.len() - 1 {
+    /// The nearest point of the line to sample `(px, py)`, if it is within
+    /// the line's padding (a stretch whose box misses the sample is further
+    /// than that, so the nearest of those whose box holds it is the nearest
+    /// of all).
+    fn near(&self, px: i64, py: i64) -> Option<Near> {
+        let mut best: Option<(i64, usize, i64)> = None;
+        for (k, &(x0, x1, y0, y1)) in self.boxes.iter().enumerate() {
+            if px < x0 || px > x1 || py < y0 || py > y1 {
+                continue;
+            }
             let ((ax, ay), (bx, by)) = (self.pts[k], self.pts[k + 1]);
             let (ex, ey) = (bx - ax, by - ay);
-            let (dx, dy) = (px - ax, py - ay);
             let len2 = ex * ex + ey * ey;
-            let dot = dx * ex + dy * ey;
             let t = if len2 == 0 {
                 0
             } else {
-                (dot * 256 / len2).clamp(0, 256)
+                (((px - ax) * ex + (py - ay) * ey) * 256 / len2).clamp(0, 256)
             };
             let (cx, cy) = (ax + ex * t / 256, ay + ey * t / 256);
-            let d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
-            if d2 < best2 {
-                best2 = d2;
-                best = Near {
-                    d: 0,
-                    k,
-                    half: self.half[k] + (self.half[k + 1] - self.half[k]) * t / 256,
-                };
+            let d2 = (px - cx).pow(2) + (py - cy).pow(2);
+            if best.is_none_or(|(b, _, _)| d2 < b) {
+                best = Some((d2, k, t));
             }
         }
-        best.d = isqrt_u64(best2 as u64) as i64;
-        best
+        best.map(|(d2, k, t)| Near {
+            d: isqrt_u64(d2 as u64) as i64,
+            k,
+            half: self.half[k] + (self.half[k + 1] - self.half[k]) * t / 256,
+        })
     }
 
     /// The `gc_sim::Flow` byte for water at `n` on the line, at sample
@@ -200,28 +228,18 @@ impl Line {
         let speed = if self.speed > 0 {
             self.speed
         } else {
-            // A fall just below, or just above: fast whatever the width.
+            // A fall just below, or just above: rapids.
             let close = |k: usize| {
                 let (fx, fy) = self.pts[k];
                 (px - fx).pow(2) + (py - fy).pow(2) <= (RAPIDS * UNIT).pow(2)
             };
             let falls_below = self.level[n.k + 1] < self.level[n.k] && close(n.k + 1);
             let fell_above = n.k > 0 && self.level[n.k] < self.level[n.k - 1] && close(n.k);
-            let width = 2 * n.half;
-            if falls_below || fell_above || width < 3 * UNIT {
-                3
-            } else if width < 6 * UNIT {
-                2
-            } else {
-                1
-            }
+            let width = (2 * n.half * i64::from(ONE) / UNIT) as i32;
+            current(width, falls_below || fell_above)
         };
         gc_sim::Flow::byte(Angle::of_vec(way), speed)
     }
-}
-
-fn half_max(half: &[i64]) -> i64 {
-    half.iter().copied().max().unwrap_or(0)
 }
 
 /// A lake (or a turned copy) in simulation units.
@@ -230,11 +248,17 @@ struct Lake {
     level: i64,
     depth: i64,
     edge: i32,
+    /// The samples it can touch.
+    reach: (i64, i64, i64, i64),
 }
 
 impl Lake {
     /// How strongly the lake's floor takes hold at a sample (0 to 256).
     fn weight(&self, px: i64, py: i64) -> i64 {
+        let (x0, x1, y0, y1) = self.reach;
+        if px < x0 || px > x1 || py < y0 || py > y1 {
+            return 0;
+        }
         weight(self.shape, self.edge, px, py)
     }
 }
@@ -250,6 +274,8 @@ pub(crate) fn carve(def: &MapDef, field: &mut [i32], side: i64) -> Option<Writte
     let last = side - 1;
     let water = i64::from(def.water * SIXTEENTH);
     let at = |x: i64, y: i64| (y * side + x) as usize;
+    let copies = def.symmetry.copies() as u32;
+    let turns = || (0..copies).map(|k| k * step_turns(def.symmetry));
     let lakes: Vec<Lake> = (def.lakes.iter())
         .flat_map(|l| {
             images(l.shape, def.symmetry, tiles)
@@ -262,34 +288,18 @@ pub(crate) fn carve(def: &MapDef, field: &mut [i32], side: i64) -> Option<Writte
                     depth: i64::from(if l.depth > 0 { l.depth } else { LAKE_DEPTH })
                         * i64::from(SIXTEENTH),
                     edge: l.edge.max(0),
+                    reach: crate::stamp::reach(shape, l.edge.max(0), last),
                 })
         })
         .collect();
-    let mut lines: Vec<Line> = Vec::new();
-    for river in def.rivers.iter().filter(|r| r.points.len() >= 2) {
-        for turns in quarter_turns(def.symmetry) {
-            let turn = |p: Pos| turn_point(p, tiles, turns);
-            let mut line = Line::new(
-                river,
-                river.points.iter().map(|&p| turn(p)).collect(),
-                water,
-                last,
-            );
-            line.fords = (river.fords.iter())
-                .map(|f| {
-                    let p = turn(f.at);
-                    (
-                        (UNIT * i64::from(p.0), UNIT * i64::from(p.1)),
-                        UNIT * i64::from(f.r.max(0)),
-                    )
-                })
-                .collect();
-            lines.push(line);
-        }
-    }
+    // Each river's copies, one after another.
+    let mut lines: Vec<Line> = (def.rivers.iter())
+        .filter(|r| r.points.len() >= 2)
+        .flat_map(|river| turns().map(move |t| Line::new(river, t, tiles, water, last)))
+        .collect();
     // The lakes' floors.
     for lake in &lakes {
-        let (x0, x1, y0, y1) = crate::stamp::reach(lake.shape, lake.edge, last);
+        let (x0, x1, y0, y1) = lake.reach;
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let w = lake.weight(x, y);
@@ -317,16 +327,13 @@ pub(crate) fn carve(def: &MapDef, field: &mut [i32], side: i64) -> Option<Writte
             let (x0, x1, y0, y1) = line.reach;
             for y in y0..=y1 {
                 for x in x0..=x1 {
-                    let n = line.near(x, y);
+                    let Some(n) = line.near(x, y) else { continue };
                     if n.d <= n.half || n.d > n.half + BANK_BAND || line.level[n.k] <= water {
                         continue;
                     }
                     let wet = in_lake(x, y)
                         || (lines.iter().enumerate()).any(|(o, other)| {
-                            o != li && other.contains(x, y) && {
-                                let m = other.near(x, y);
-                                m.d <= m.half
-                            }
+                            o != li && other.near(x, y).is_some_and(|m| m.d <= m.half)
                         });
                     if !wet {
                         low[n.k] = low[n.k].min(i64::from(field[at(x, y)]));
@@ -351,7 +358,7 @@ pub(crate) fn carve(def: &MapDef, field: &mut [i32], side: i64) -> Option<Writte
         let (x0, x1, y0, y1) = line.reach;
         for y in y0..=y1 {
             for x in x0..=x1 {
-                let n = line.near(x, y);
+                let Some(n) = line.near(x, y) else { continue };
                 let lv = line.level[n.k];
                 let h = &mut field[at(x, y)];
                 let z = i64::from(*h);
@@ -360,17 +367,13 @@ pub(crate) fn carve(def: &MapDef, field: &mut [i32], side: i64) -> Option<Writte
                     let bed = lv - BED - DEEPER * middle / (2 * UNIT);
                     *h = z.min(bed) as i32;
                 } else if n.d < n.half + line.valley {
-                    // A gentle bank a little above the water, steeper
-                    // right at the shore so the channel's edge is never a
-                    // cliff (grown land's bank).
                     let dd = n.d - n.half;
-                    let rise = (TILE / 2 + TILE * 6 / 100 * dd / UNIT)
-                        .min(TILE * 12 / 100 + TILE * 30 / 100 * dd / UNIT);
+                    let rise = i64::from(bank_rise((dd * i64::from(ONE) / UNIT) as i32)) * TILE
+                        / i64::from(ONE);
                     let target = lv + rise;
                     if target < z {
-                        let s = 256 * (line.valley - dd) / line.valley;
-                        let v = s * s * (768 - 2 * s) / 65_536;
-                        *h = (z + (target - z) * v / 256) as i32;
+                        let v = i64::from(smoothstep(line.valley as i32, 0, dd as i32));
+                        *h = (z + (target - z) * v / i64::from(ONE)) as i32;
                     }
                 }
             }
@@ -380,7 +383,7 @@ pub(crate) fn carve(def: &MapDef, field: &mut [i32], side: i64) -> Option<Writte
     // water (raising never touches a bank, which stands over them).
     for line in &lines {
         for &((fx, fy), r) in &line.fords {
-            let n = line.near(fx, fy);
+            let Some(n) = line.near(fx, fy) else { continue };
             let shallow = line.level[n.k] - FORD_UNDER;
             let inner = if r > 0 {
                 r
@@ -392,11 +395,7 @@ pub(crate) fn carve(def: &MapDef, field: &mut [i32], side: i64) -> Option<Writte
             for y in span(fy) {
                 for x in span(fx) {
                     let dc = isqrt_u64(((x - fx).pow(2) + (y - fy).pow(2)) as u64) as i64;
-                    if dc >= outer {
-                        continue;
-                    }
-                    let m = line.near(x, y);
-                    if m.d > m.half + UNIT / 2 {
+                    if dc >= outer || line.near(x, y).is_none_or(|m| m.d > m.half + UNIT / 2) {
                         continue;
                     }
                     let f = if dc <= inner {
@@ -434,141 +433,102 @@ pub(crate) fn carve(def: &MapDef, field: &mut [i32], side: i64) -> Option<Writte
                 levels[i] = level_of(lake.level);
                 continue;
             }
-            let mut best: Option<(i64, usize, Near)> = None;
+            let mut best: Option<(usize, Near)> = None;
             for (li, line) in lines.iter().enumerate() {
                 if !line.contains(px, py) {
                     continue;
                 }
-                let m = line.near(px, py);
-                if m.d <= m.half + UNIT / 2
+                if let Some(m) = line.near(px, py)
+                    && m.d <= m.half + UNIT / 2
                     && z < line.level[m.k]
-                    && best.is_none_or(|(d, _, _)| m.d < d)
+                    && best.is_none_or(|(_, b)| m.d < b.d)
                 {
-                    best = Some((m.d, li, m));
+                    best = Some((li, m));
                 }
             }
-            if let Some((_, li, m)) = best {
+            if let Some((li, m)) = best {
                 flow[i] = lines[li].flow(m, px, py);
                 levels[i] = level_of(lines[li].level[m.k]);
             }
         }
     }
+    // Still everywhere is no layer, as on a map with no water written.
+    if flow.iter().all(|&f| f == 0) {
+        flow.clear();
+    }
     if levels.iter().all(|&l| l == 0) {
         levels.clear();
     }
-    Some(Written { flow, levels })
+    // Each river's first copy is its own; the rest are turned copies.
+    let river_levels = (lines.iter().step_by(copies as usize))
+        .map(|l| {
+            (l.level.iter())
+                .map(|&v| (v / i64::from(SIXTEENTH)) as i32)
+                .collect()
+        })
+        .collect();
+    Some(Written {
+        flow,
+        levels,
+        river_levels,
+    })
 }
 
-/// The quarter turns from a river to each of its copies under the symmetry.
-fn quarter_turns(symmetry: Symmetry) -> impl Iterator<Item = u32> {
-    let copies = symmetry.copies() as u32;
-    (0..copies).map(move |k| k * 4 / copies)
-}
-
-/// Dry ground near high water, no lower than its level, takes its level
-/// (as grown land's shores): the water's surface stays flat out to its
-/// shore, and a flood raises it over its own banks. Grown out from the
-/// high water a ring at a time, up to [`SHORE_BAND`] tiles; the nearest
-/// water's level wins, the first in row order on a tie.
+/// Dry ground near high water takes its level out to [`SHORE_BAND`]
+/// tiles where it, and all round it, stands no lower (grown land's rule
+/// for its shores): the water's surface stays flat out to its shore, a
+/// flood raises it over its own banks, and the last tile before land
+/// falls away keeps the line, so no ground below the level reads as
+/// water. The nearest high water's level wins.
 pub(crate) fn shore(map: &mut Map) {
     let n = map.tiles as usize;
     if map.levels.len() != n * n {
         return;
     }
-    let mut ring: Vec<usize> = (0..n * n)
-        .filter(|&i| map.levels[i] != 0 && map.heights[i] < map.levels[i])
+    let level: Vec<i32> = map.levels.iter().map(|&l| i32::from(l)).collect();
+    let height = |i: usize| i32::from(map.heights[i]);
+    let high: Vec<bool> = (0..n * n)
+        .map(|i| level[i] != 0 && height(i) < level[i])
         .collect();
-    let mut seen: Vec<bool> = (0..n * n).map(|i| map.levels[i] != 0).collect();
-    for _ in 0..SHORE_BAND {
-        let mut next = Vec::new();
-        for &i in &ring {
-            let (x, y) = ((i % n) as i64, (i / n) as i64);
-            for (dx, dy) in [
-                (-1, -1),
-                (0, -1),
-                (1, -1),
-                (-1, 0),
-                (1, 0),
-                (-1, 1),
-                (0, 1),
-                (1, 1),
-            ] {
-                let (nx, ny) = (x + dx, y + dy);
-                if !(0..n as i64).contains(&nx) || !(0..n as i64).contains(&ny) {
-                    continue;
+    let (d, near) = nearest(&high, &level, n, SHORE_BAND, 0);
+    let shore = |i: usize, lv: i32| {
+        let (x, y) = ((i % n) as i32, (i / n) as i32);
+        level[i] == 0
+            && height(i) >= lv
+            && N8.iter().all(|&(dx, dy)| {
+                let (px, py) = (x + dx, y + dy);
+                if !(0..n as i32).contains(&px) || !(0..n as i32).contains(&py) {
+                    return true;
                 }
-                let j = ny as usize * n + nx as usize;
-                if seen[j] {
-                    continue;
-                }
-                seen[j] = true;
-                if map.heights[j] >= map.levels[i] {
-                    map.levels[j] = map.levels[i];
-                    next.push(j);
-                }
-            }
-        }
-        ring = next;
+                let k = py as usize * n + px as usize;
+                height(k) >= lv || (high[k] && level[k] == lv)
+            })
+    };
+    let sets: Vec<(usize, u16)> = (0..n * n)
+        .filter(|&i| near[i] > 0 && d.v[i] <= SHORE_BAND * ONE && shore(i, near[i]))
+        .map(|i| (i, near[i] as u16))
+        .collect();
+    for (i, lv) in sets {
+        map.levels[i] = lv;
     }
 }
 
 impl Map {
     /// The tiles of running water whose river runs nowhere, row by row:
     /// no way down its flow reaches the map's edge or still water, so the
-    /// simulation's water engine leaves it out (its rule in
-    /// `gc_sim::rivers`: a river ends where its flow runs off the map or
-    /// into still water under its level, and every tile of running water
-    /// joined to that end belongs to it). Empty when every river ends.
+    /// simulation's water engine leaves it out (by its own rule,
+    /// `gc_sim::rivers::river_reach`). Empty when every river ends.
     pub fn stranded_water(&self) -> Vec<usize> {
-        let n = self.tiles as usize;
-        if self.flow.len() != n * n {
+        let n = self.tiles as i32;
+        if self.flow.len() != (n * n) as usize {
             return Vec::new();
         }
-        const STEPS: [(i64, i64); 8] = [
-            (1, 0),
-            (1, 1),
-            (0, 1),
-            (-1, 1),
-            (-1, 0),
-            (-1, -1),
-            (0, -1),
-            (1, -1),
-        ];
-        let at = |x: i64, y: i64| {
-            ((0..n as i64).contains(&x) && (0..n as i64).contains(&y))
-                .then(|| y as usize * n + x as usize)
-        };
-        let mut reached = vec![false; n * n];
-        let mut queue: Vec<usize> = Vec::new();
-        for i in 0..n * n {
-            if gc_sim::Flow::of(self.flow[i]).is_none() {
-                continue;
-            }
-            let (dx, dy) = STEPS[usize::from(self.flow[i] & 7)];
-            let (x, y) = ((i % n) as i64, (i / n) as i64);
-            let ends = match at(x + dx, y + dy) {
-                None => true,
-                Some(j) => self.flow[j] == 0 && self.heights[j] < self.level_of(j),
-            };
-            if ends {
-                reached[i] = true;
-                queue.push(i);
-            }
-        }
-        while let Some(i) = queue.pop() {
-            let (x, y) = ((i % n) as i64, (i / n) as i64);
-            for (dx, dy) in STEPS {
-                if let Some(j) = at(x + dx, y + dy)
-                    && self.flow[j] != 0
-                    && !reached[j]
-                {
-                    reached[j] = true;
-                    queue.push(j);
-                }
-            }
-        }
-        (0..n * n)
-            .filter(|&i| self.flow[i] != 0 && !reached[i])
+        let reach = gc_sim::rivers::river_reach(&self.flow, n, |x, y| {
+            let i = (y * n + x) as usize;
+            self.heights[i] < self.level_of(i)
+        });
+        (0..self.flow.len())
+            .filter(|&i| self.flow[i] != 0 && reach[i] == gc_sim::rivers::NO_REACH)
             .collect()
     }
 }
@@ -578,21 +538,11 @@ mod tests {
     use crate::def::MapDef;
     use crate::map::{Ground, Map};
     use gc_sim::Flow;
-    use gc_sim::terrain::HEIGHT_UNITS;
 
-    const SIXTEENTH: u16 = (HEIGHT_UNITS / 16) as u16;
+    const SIXTEENTH: u16 = crate::stamp::SIXTEENTH as u16;
 
-    /// A river that springs on a plateau in the west at 6 tiles, falls a
-    /// tile, falls again to the map's line where the plateau slopes down,
-    /// and runs off the east edge; a ford on the high reach and one on
-    /// the low one.
-    pub(crate) const RIVER: &str =
-        "MapDef(name: \"River\", size: Duel, symmetry: None, players: 2, base: 64, water: 24,
-        terrain: [(shape: Rect(min: (0, 0), max: (40, 128)), mode: Raise, height: 112, edge: 16)],
-        objects: [],
-        rivers: [(points: [(0, 64), (36, 64), (46, 64), (128, 64)], width: 4, mouth: Some(8),
-                  levels: [96, 80, 24, 24],
-                  fords: [(at: (20, 64)), (at: (90, 64), label: \"The Low Ford\")])])";
+    /// The shared test river: see the fixture.
+    const RIVER: &str = include_str!("../tests/fixtures/river.ron");
 
     fn river() -> Map {
         Map::from_def(&MapDef::parse(RIVER).unwrap())

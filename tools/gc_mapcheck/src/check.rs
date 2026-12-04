@@ -158,12 +158,13 @@ fn waters(def: &MapDef, map: &Map, r: &mut Report) {
         if let Some(p) = river.points.iter().find(|&&p| !on_map(p)) {
             r.err(format!("{name}'s point {p:?} is outside the map"));
         }
-        let widest = river.width.max(river.mouth.unwrap_or(river.width));
-        if river.width.min(river.mouth.unwrap_or(river.width)) < 2 {
+        let mouth = river.mouth.unwrap_or(river.width);
+        if river.width.min(mouth) < 2 {
             r.err(format!("{name} is under 2 tiles wide somewhere"));
-        } else if widest > 16 {
+        } else if river.width.max(mouth) > 16 {
             r.warn(format!(
-                "{name} is {widest} tiles wide somewhere: wider than 16, no dam can cross it there"
+                "{name} is {} tiles wide somewhere: wider than 16, no dam can cross it there",
+                river.width.max(mouth)
             ));
         }
         if !river.levels.is_empty() && river.levels.len() != river.points.len() {
@@ -179,29 +180,20 @@ fn waters(def: &MapDef, map: &Map, r: &mut Report) {
             ));
         }
         // A reach whose banks were lower than its level dropped to them.
-        for (j, w) in river.points.windows(2).enumerate() {
-            let Some(&written) = river.levels.get(j).filter(|&&l| l > def.water) else {
-                continue;
-            };
-            let mid = ((w[0].0 + w[1].0) / 2, (w[0].1 + w[1].1) / 2);
-            if !map.in_bounds(mid) {
-                continue;
-            }
-            let units = gc_sim::terrain::HEIGHT_UNITS as i32 / 16;
-            let level = i32::from(map.level_of(map.idx(mid))) / units;
-            if level < written {
+        let cut = map.river_levels.get(k).map_or(&[][..], Vec::as_slice);
+        for ((&written, &level), p) in river.levels.iter().zip(cut).zip(&river.points) {
+            if written > def.water && level < written {
                 r.warn(format!(
-                    "{name}'s reach from {:?} stands at {level}, under the {written} written: its banks are lower",
-                    w[0]
+                    "{name}'s reach from {p:?} stands at {level}, under the {written} written: its banks are lower"
                 ));
             }
         }
         for f in &river.fords {
-            if map.ground_at(f.at) != Ground::Ford {
+            let ground = map.ground_at(f.at);
+            if ground != Ground::Ford {
                 r.err(format!(
-                    "{name}'s ford at {:?} can't be waded ({:?} ground there)",
-                    f.at,
-                    map.ground_at(f.at)
+                    "{name}'s ford at {:?} can't be waded ({ground:?} ground there)",
+                    f.at
                 ));
             }
         }
