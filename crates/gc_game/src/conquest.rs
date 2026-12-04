@@ -1186,7 +1186,9 @@ mod tests {
             assert_eq!((wild.players, wild.tiles), (starts, tiles));
             assert!(wild.is_conquest());
         }
-        let last = make_map(CONQUEST_MAPS.len() - 1, MEDIUM, 5).hash();
+        // Past the Conquest maps come the Siege story maps; past them, the
+        // last of those.
+        let last = make_map(gc_ui::lobby::SIEGE_MAPS.len() - 1, MEDIUM, 5).hash();
         assert_eq!(make_map(99, MEDIUM, 5).hash(), last, "never panics");
         assert_eq!(make_map(SHIPPED_CONQUEST, 100, 5).tiles, 320);
         // Replays from before the sizes were on 768-tile maps.
