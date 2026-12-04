@@ -88,7 +88,8 @@ pub(super) fn play(
         out.heap = out
             .heap
             .max(tagged_alloc::live_bytes(Tag::Sim).saturating_sub(before));
-        let piece = |unit: u16| (real.data.conquest_units.get(usize::from(unit))).map_or(0, |u| u.piece());
+        let piece =
+            |unit: u16| (real.data.conquest_units.get(usize::from(unit))).map_or(0, |u| u.piece());
         for e in world.events() {
             match *e {
                 Event::HoldingTaken { by, from, .. } => {

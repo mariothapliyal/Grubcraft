@@ -1191,8 +1191,7 @@ impl Structures {
     /// Whether `player` is a Siege's attacker: in a Siege, and not one of
     /// the defenders sharing the works.
     pub(crate) fn attacks(&self, player: PlayerId) -> bool {
-        self.in_siege()
-            && !(self.shared.checked_shr(u32::from(player))).is_some_and(|m| m & 1 == 1)
+        self.in_siege() && self.shared & crate::events::owner_bit(player) == 0
     }
 
     /// Share the works of the players in `mask` among them (a Siege's
@@ -2017,6 +2016,7 @@ impl Structures {
                 self.build(s, 1);
             }
         }
+        let in_siege = self.in_siege();
         for r in 0..self.siege.len() {
             let Some(target) = self.siege_of(regs, r) else {
                 // No order, or the building or the regiment is gone.
@@ -2042,6 +2042,7 @@ impl Structures {
             }
             let s = target.index as usize;
             let unit = &units[regs.unit[r] as usize];
+            let kind = kinds.get(usize::from(regs.unit[r]));
             let way = Approach::of(regs, unit, r, self.footprint(s));
             let building = self.work[r] == Work::Build;
             let attacking = self.work[r] == Work::Attack;
@@ -2053,11 +2054,9 @@ impl Structures {
             };
             // In a Siege a wall-breaker can't hit a building this near: it
             // backs off to shoot (see `siege_kit`).
-            let breaker_engine = kinds
-                .get(usize::from(regs.unit[r]))
-                .is_some_and(|k| k.engine == Some(Engine::Breaker));
+            let breaker_engine = kind.is_some_and(|k| k.engine == Some(Engine::Breaker));
             let too_near = Fx::from_int(BREAKER_MIN_TILES);
-            if attacking && breaker_engine && self.in_siege() && way.gap < too_near {
+            if attacking && breaker_engine && in_siege && way.gap < too_near {
                 if regs.target[r].is_none() {
                     way.stand_off(regs, r, too_near + Fx::from_int(2));
                     self.siege_clock[r] = RETRY_TICKS;
@@ -2118,7 +2117,6 @@ impl Structures {
             if self.siege_clock[r] > 0 {
                 continue;
             }
-            let kind = kinds.get(usize::from(regs.unit[r]));
             let breaker = kind.map_or(Breaker::Regiment, |k| k.breaker);
             let dealt = self.blow(regs, kinds, unit, breaker, r, s);
             self.struck.push((target, regs.handle(r)));
@@ -2127,15 +2125,19 @@ impl Structures {
                 self.twist_blow(regs, r, s, unit.range > Fx::ZERO);
             }
             // A Spitting Gorge's hits leave acid (see `siege_kit`).
-            if self.in_siege() && kind.is_some_and(|k| k.kit_twist == KitTwist::Acid) {
+            if in_siege && kind.is_some_and(|k| k.kit_twist == KitTwist::Acid) {
                 let at = nearest_point(self.footprint(s), regs.position[r]);
                 self.lay_pool(regs.owner[r], true, at);
             }
             // In a Siege an engine's blow on a wall spreads along it (see
             // `siege_kit`).
-            if self.in_siege() && matches!(breaker, Breaker::Siege | Breaker::Artillery) {
+            if in_siege && matches!(breaker, Breaker::Siege | Breaker::Artillery) {
                 let half = kind.is_some_and(|k| k.kit_twist == KitTwist::SpreadsHalf);
-                let percent = if half { SPREAD_HALF_PERCENT } else { SPREAD_PERCENT };
+                let percent = if half {
+                    SPREAD_HALF_PERCENT
+                } else {
+                    SPREAD_PERCENT
+                };
                 self.spread_blow(s, dealt * percent / 100, nav, regs);
             }
             if self.hp[s] == 0 {
@@ -2237,7 +2239,7 @@ impl Structures {
     fn bring_down(&mut self, s: usize, nav: &mut Nav, regs: &Regiments) {
         self.fell(s);
         let [x, y, w, d] = self.footprint(s);
-        let breach = self.in_siege() && (self.stats_of(s).role == Role::Wall || self.is_gate(s));
+        let breach = self.in_siege() && self.wall_piece(s);
         let n = if breach { BREACH_RUBBLE_TILES } else { 0 };
         self.rubble.push([x - n, y - n, w + 2 * n, d + 2 * n]);
         self.remove(s, nav, regs);
@@ -2251,25 +2253,18 @@ impl Structures {
             return;
         }
         let (foot, owner, centre) = (self.footprint(s), self.owner_of(s), self.centre(s));
-        let mut near: [Option<(i64, usize)>; SPREAD_TILES] = [None; SPREAD_TILES];
-        for j in self.standing() {
-            if j == s
-                || self.stats_of(j).role != Role::Wall
-                || !self.shares(self.owner_of(j), owner)
-                || !foot_reaches(self.footprint(j), foot, 0)
-            {
-                continue;
-            }
-            let d = (self.centre(j) - centre).length_sq_raw() as i64;
-            let entry = Some((d, j));
-            if near[0].is_none_or(|n| (d, j) < n) {
-                near[1] = near[0];
-                near[0] = entry;
-            } else if near[1].is_none_or(|n| (d, j) < n) {
-                near[1] = entry;
-            }
-        }
-        for (_, j) in near.into_iter().flatten() {
+        let mut near: Vec<(i64, usize)> = self
+            .standing()
+            .filter(|&j| {
+                j != s
+                    && self.stats_of(j).role == Role::Wall
+                    && self.shares(self.owner_of(j), owner)
+                    && foot_reaches(self.footprint(j), foot, 0)
+            })
+            .map(|j| ((self.centre(j) - centre).length_sq_raw() as i64, j))
+            .collect();
+        near.sort_unstable();
+        for (_, j) in near.into_iter().take(SPREAD_TILES) {
             self.hp[j] = self.hp[j].saturating_sub(u32::try_from(damage).unwrap_or(u32::MAX));
             if self.hp[j] == 0 {
                 self.bring_down(j, nav, regs);
@@ -2290,7 +2285,9 @@ impl Structures {
                 && !regs.on_wall[r]
                 && !regs.morale_state[r].broken()
                 && self.shares(owner, regs.owner[r])
-                && kinds.get(usize::from(regs.unit[r])).is_some_and(|k| k.mans_walls)
+                && kinds
+                    .get(usize::from(regs.unit[r]))
+                    .is_some_and(|k| k.mans_walls)
                 && crate::veins::within(foot, regs.position[r], BRACE_TILES)
         })
     }

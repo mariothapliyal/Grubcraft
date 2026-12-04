@@ -112,9 +112,6 @@ pub struct ConquestUnit {
     pub engine: Option<crate::siege_kit::Engine>,
     /// A siege engine's faction twist.
     pub kit_twist: crate::siege_kit::KitTwist,
-    /// A piece of the siege kit: trained only in a Siege, at an attacker's
-    /// main building (as is every engine of its faction there).
-    pub siege_kit: bool,
     /// The unit type a Corpse Flinger's kills raise; `None` for others.
     pub raises: Option<UnitId>,
     /// An engine's faction's main building type (or any of its tier
@@ -176,7 +173,6 @@ impl ConquestUnit {
         crate::abilities::HeroKit::hash_into(self.kit, h);
         h.u8(self.engine.map_or(0, |e| e as u8));
         h.u8(self.kit_twist as u8);
-        h.u8(u8::from(self.siege_kit));
         h.u16(self.raises.unwrap_or(u16::MAX));
         h.u16(self.camp.unwrap_or(u16::MAX));
     }

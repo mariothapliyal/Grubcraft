@@ -415,13 +415,19 @@ impl Marshal {
         self.out.retain(|h| army.iter().any(|r| r.handle == *h));
         // A besieger's siege engines hurt no regiment: they keep at the
         // walls (see `siege_works`) and out of the Captain's battles.
-        let fighting: Vec<&Seen> = (army.iter().copied())
-            .filter(|r| !siege_engine(s, r))
-            .collect();
+        let fighting: Vec<&Seen>;
+        let fighting = if s.besieging() {
+            fighting = (army.iter().copied())
+                .filter(|r| !siege_engine(s, r))
+                .collect();
+            &fighting
+        } else {
+            &army
+        };
         if fighting.is_empty() {
             self.battle = None;
         } else {
-            self.battle(c, s, &fighting, &lent);
+            self.battle(c, s, fighting, &lent);
         }
         if s.now >= self.next_think {
             self.next_think = s.now + THINK_TICKS;
@@ -884,8 +890,12 @@ impl Marshal {
         } else if matches!(self.goal, Goal::Attack(_) | Goal::Heart(_)) {
             // A besieger's engines set out for the walls as they come:
             // they wait for no wave (see `siege_works`).
-            self.out
-                .extend(waiting.iter().filter(|r| siege_engine(s, r)).map(|r| r.handle));
+            self.out.extend(
+                waiting
+                    .iter()
+                    .filter(|r| siege_engine(s, r))
+                    .map(|r| r.handle),
+            );
         }
         self.man_walls(s, army, home);
         let (going, staying): (Vec<&Seen>, Vec<&Seen>) = army
@@ -1323,15 +1333,7 @@ impl Marshal {
                 && s.world.climb_check(r.handle, tile).is_ok()
             {
                 climbers += 1;
-                if !self.climbing.iter().any(|c| c.0 == r.handle) {
-                    self.climbing.push((r.handle, s.now));
-                }
-                self.wants.push(Want {
-                    regiment: r.handle,
-                    act: Act::Climb(tile),
-                    priority: 2,
-                    group: 0,
-                });
+                self.send_up(s, r.handle, tile);
                 continue;
             }
             // Keep at one it has already been sent to while it stands; one
@@ -1425,7 +1427,7 @@ impl Marshal {
     /// is left for the rest of the army's orders: all of it outside a
     /// Siege, or for a defender.
     fn siege_works<'a>(&mut self, s: &Sense, going: &[&'a Seen], at: Vec2) -> Vec<&'a Seen> {
-        if !(s.world.siege_view()).is_some_and(|v| v.attacks(s.party)) {
+        if !s.besieging() || !going.iter().any(|r| siege_engine(s, r)) {
             return going.to_vec();
         }
         // The works by the ground the army fights for, else by the first
@@ -1470,17 +1472,20 @@ impl Marshal {
                 }
                 Some(Engine::Tower) => {
                     let dock = s.world.dock_of(r.handle);
+                    let docked_at =
+                        dock.and_then(|(tile, _)| works.iter().copied().find(|t| t.handle == tile));
                     if let Some((tile, true)) = dock {
-                        docked.push((tile, works_at(&works, tile).unwrap_or(r.pos)));
+                        docked.push((tile, docked_at.map_or(r.pos, |t| t.at)));
                     }
                     // A raised wall tile: one seen that it may dock at,
                     // its enemies on it first; else an unseen wall to go
                     // and look at.
-                    let may = |t: &Sighted| t.seen && s.world.climb_check(r.handle, t.handle).is_ok();
+                    let may =
+                        |t: &Sighted| t.seen && s.world.climb_check(r.handle, t.handle).is_ok();
                     let held = |t: &Sighted| manned.iter().any(|m| m.1 == t.handle) && may(t);
                     let unseen = |t: &Sighted| !t.seen && t.role == Role::Wall;
                     match dock {
-                        Some((tile, _)) => works.iter().copied().find(|t| t.handle == tile),
+                        Some(_) => docked_at,
                         None => nearest(r.pos, &held)
                             .or_else(|| nearest(r.pos, &may))
                             .or_else(|| nearest(r.pos, &unseen)),
@@ -1495,7 +1500,9 @@ impl Marshal {
             // One not seen yet is gone up to till it is.
             let act = target.map(|t| match engine {
                 _ if !t.seen => Act::Move {
-                    to: s.terrain.clamp(t.at + (r.pos - t.at).normalize_or_zero() * SIGHTING, 2.0),
+                    to: s
+                        .terrain
+                        .clamp(t.at + (r.pos - t.at).normalize_or_zero() * SIGHTING, 2.0),
                     facing: None,
                     pace: 0.0,
                     hunt: false,
@@ -1525,19 +1532,24 @@ impl Marshal {
                 if !self.may_go_up(s, r.handle) {
                     continue;
                 }
-                if !self.climbing.iter().any(|c| c.0 == r.handle) {
-                    self.climbing.push((r.handle, s.now));
-                }
-                self.wants.push(Want {
-                    regiment: r.handle,
-                    act: Act::Climb(tile),
-                    priority: 2,
-                    group: 0,
-                });
+                self.send_up(s, r.handle, tile);
                 rest.retain(|o| o.handle != r.handle);
             }
         }
         rest
+    }
+
+    /// Send regiment `h` up onto wall tile `tile`, noting when it set off.
+    fn send_up(&mut self, s: &Sense, h: RegimentHandle, tile: StructureHandle) {
+        if !self.climbing.iter().any(|c| c.0 == h) {
+            self.climbing.push((h, s.now));
+        }
+        self.wants.push(Want {
+            regiment: h,
+            act: Act::Climb(tile),
+            priority: 2,
+            group: 0,
+        });
     }
 
     /// Whether regiment `h` is one it keeps on its walls.
@@ -1899,13 +1911,7 @@ fn we_hold_heart(s: &Sense) -> bool {
 /// [`Marshal::siege_works`]): it hurts no regiment, so it keeps out of
 /// battles.
 fn siege_engine(s: &Sense, r: &Seen) -> bool {
-    s.kit.unit(r.unit).is_some_and(|k| k.unit.engine.is_some())
-        && (s.world.siege_view()).is_some_and(|v| v.attacks(s.party))
-}
-
-/// Where fortification `h` among `works` stands.
-fn works_at(works: &[&Sighted], h: StructureHandle) -> Option<Vec2> {
-    works.iter().find(|t| t.handle == h).map(|t| t.at)
+    s.kit.unit(r.unit).is_some_and(|k| k.unit.engine.is_some()) && s.besieging()
 }
 
 /// Where each enemy regiment it sees on a wall stands, with the first

@@ -27,7 +27,7 @@ use crate::conquest::Conquest;
 use crate::nav::Nav;
 use crate::regiments::{RegimentHandle, Regiments};
 use crate::stances::Stances;
-use crate::structures::{Refusal, Role, StructureHandle, Work, footprint_centre};
+use crate::structures::{Refusal, StructureHandle, Work, footprint_centre};
 use crate::terrain::Terrain;
 use crate::veins::foot_reaches;
 use crate::{PlayerId, StateHasher, TICKS_PER_SECOND, UnitStats, Vec};
@@ -118,8 +118,6 @@ pub(crate) struct Dock {
     pub(crate) phase: DockPhase,
     /// Regiments that have gone over it.
     pub(crate) over: u8,
-    /// A Phase Arch: its faction's foot phase on from near it.
-    pub(crate) phases: bool,
 }
 
 /// The regiments on the walls (see the module docs).
@@ -189,12 +187,7 @@ impl Manning {
             let held = usize::from(o.held);
             let f = o.tiles[..held].iter().position(|&h| h == t)?;
             let r = regs.resolve(o.regiment)?;
-            let room = |n: usize| piece_room(o.at[n].map(i32::from));
-            let before: usize = (0..f).map(room).sum();
-            let total: usize = (0..held).map(room).sum::<usize>().max(1);
-            let models = usize::from(regs.models[r]);
-            let on_it = models * (before + room(f)) / total - models * before / total;
-            Some((r, on_it as u16))
+            Some((r, on_piece(o, f, regs.models[r]) as u16))
         })
     }
 
@@ -264,7 +257,6 @@ impl Manning {
                 DockPhase::Docked => h.u8(2),
             }
             h.u8(d.over);
-            h.u8(u8::from(d.phases));
         }
     }
 }
@@ -289,23 +281,10 @@ impl Conquest {
     /// is: a finished wall with a walkway, powered if it needs power, and
     /// a regiment that mans walls, steady and not fighting. `i` if so.
     fn walkway_check(&self, i: usize, r: usize, regs: &Regiments) -> Result<usize, Refusal> {
-        let s = &self.structures;
-        let wall = s.stats_of(i).role == Role::Wall || s.is_gate(i);
-        if !wall || !self.unit(regs.unit[r]).mans_walls {
+        if !self.unit(regs.unit[r]).mans_walls {
             return Err(Refusal::Unknown);
         }
-        if !s.walkway(i) {
-            return Err(Refusal::NoWalkway);
-        }
-        if !s.finished(i) {
-            return Err(Refusal::Busy);
-        }
-        if !s.powered(i) {
-            return Err(Refusal::Unpowered);
-        }
-        if regs.morale_state[r].broken() || regs.engaged[r].is_some() {
-            return Err(Refusal::Busy);
-        }
+        self.onto_wall_check(i, r, regs)?;
         if self.manning.find(r).is_none() && self.manning.holds.len() >= MAX_HOLDS {
             return Err(Refusal::NoRoom);
         }
@@ -438,16 +417,12 @@ impl Conquest {
         })
     }
 
-    /// Whether siege tower slot `r` may dock at wall slot `i` (see
-    /// [`crate::siege_kit`]): in a Siege, a finished raised wall or
-    /// gatehouse, powered if it needs power, and a tower steady and not
-    /// fighting. `i` if so.
-    fn dock_check(&self, i: usize, r: usize, regs: &Regiments) -> Result<usize, Refusal> {
+    /// What manning a wall and docking at one share: wall slot `i` is a
+    /// finished wall piece with a walkway, powered if it needs power, and
+    /// regiment slot `r` is steady and not fighting.
+    fn onto_wall_check(&self, i: usize, r: usize, regs: &Regiments) -> Result<(), Refusal> {
         let s = &self.structures;
-        if !s.in_siege() {
-            return Err(Refusal::NoBuildings);
-        }
-        if !(s.stats_of(i).role == Role::Wall || s.is_gate(i)) {
+        if !s.wall_piece(i) {
             return Err(Refusal::Unknown);
         }
         if !s.walkway(i) {
@@ -462,7 +437,24 @@ impl Conquest {
         if regs.morale_state[r].broken() || regs.engaged[r].is_some() {
             return Err(Refusal::Busy);
         }
-        let mine = self.manning.docks.iter().any(|d| d.tower.index as usize == r);
+        Ok(())
+    }
+
+    /// Whether siege tower slot `r` may dock at wall slot `i` (see
+    /// [`crate::siege_kit`]): in a Siege, a finished raised wall or
+    /// gatehouse, powered if it needs power, and a tower steady and not
+    /// fighting. `i` if so.
+    fn dock_check(&self, i: usize, r: usize, regs: &Regiments) -> Result<usize, Refusal> {
+        let s = &self.structures;
+        if !s.in_siege() {
+            return Err(Refusal::NoBuildings);
+        }
+        self.onto_wall_check(i, r, regs)?;
+        let mine = self
+            .manning
+            .docks
+            .iter()
+            .any(|d| d.tower.index as usize == r);
         if !mine && self.manning.docks.len() >= MAX_DOCKS {
             return Err(Refusal::NoRoom);
         }
@@ -486,13 +478,11 @@ impl Conquest {
         self.manning.docks.retain(|d| d.tower.index as usize != r);
         self.stop_work(r);
         self.structures.send(regs, r, h, Work::Climb);
-        let phases = self.unit(regs.unit[r]).kit_twist == crate::siege_kit::KitTwist::Phases;
         self.manning.docks.push(Dock {
             tower: regs.handle(r),
             tile: h,
             phase: DockPhase::Going,
             over: 0,
-            phases,
         });
     }
 
@@ -515,7 +505,8 @@ impl Conquest {
             match d.phase {
                 DockPhase::Going => {
                     if s.climbed.contains(&d.tower) {
-                        let wall = crate::structures::nearest_point(s.footprint(i), regs.position[r]);
+                        let wall =
+                            crate::structures::nearest_point(s.footprint(i), regs.position[r]);
                         if !crate::siege_kit::clear_to_dock(terrain, regs.position[r], wall) {
                             return false;
                         }
@@ -663,15 +654,23 @@ impl Conquest {
                         .and_then(|t| self.manning.docks.iter().find(|d| d.tower == t))
                         .filter(|d| d.phase == DockPhase::Docked)
                         .copied();
+                    let phases = |d: &Dock| {
+                        (regs.resolve(d.tower)).is_some_and(|t| {
+                            self.unit(regs.unit[t]).kit_twist == crate::siege_kit::KitTwist::Phases
+                        })
+                    };
                     let phased = dock.is_some_and(|d| {
-                        d.phases
-                            && self.structures.resolve(self.manning.holds[k].tile).is_some_and(|i| {
-                                crate::veins::within(
-                                    self.structures.footprint(i),
-                                    regs.position[r],
-                                    crate::siege_kit::PHASE_TILES,
-                                )
-                            })
+                        phases(&d)
+                            && self
+                                .structures
+                                .resolve(self.manning.holds[k].tile)
+                                .is_some_and(|i| {
+                                    crate::veins::within(
+                                        self.structures.footprint(i),
+                                        regs.position[r],
+                                        crate::siege_kit::PHASE_TILES,
+                                    )
+                                })
                     });
                     if phased {
                         self.structures.stop(r);
@@ -792,11 +791,7 @@ impl Conquest {
         hold.at[0] = foot_print;
         // Over a siege tower the head is wider (see `siege_kit`).
         let towered = hold.tower.is_some();
-        let front = if towered {
-            crate::siege_kit::TOWER_FRONT
-        } else {
-            LADDER_FRONT
-        };
+        let front = crate::siege_kit::head_front(towered);
         regs.formation[r] = Formation::Line;
         regs.braced[r] = false;
         regs.hold[r] = false;
@@ -997,13 +992,7 @@ impl Conquest {
         nav: &Nav,
     ) {
         let o = self.manning.holds[k];
-        let held = usize::from(o.held);
-        // The soldiers stand spread over the pieces by their room.
-        let room = |n: usize| piece_room(o.at[n].map(i32::from));
-        let before: usize = (0..f).map(room).sum();
-        let total: usize = (0..held).map(room).sum();
-        let models = usize::from(regs.models[r]);
-        let on_it = models * (before + room(f)) / total - models * before / total;
+        let on_it = on_piece(&o, f, regs.models[r]);
         let breach = match self.structures.resolve(o.tiles[f]) {
             // Fallen: its ground is free now.
             None => footprint_centre(o.at[f].map(i32::from)),
@@ -1017,6 +1006,16 @@ impl Conquest {
             regs.despawn(o.regiment);
         }
     }
+}
+
+/// How many of a hold's `models` soldiers stand on its held piece `f`:
+/// they spread over the pieces by their room.
+fn on_piece(o: &Hold, f: usize, models: u16) -> usize {
+    let room = |n: usize| piece_room(o.at[n].map(i32::from));
+    let before: usize = (0..f).map(room).sum();
+    let total: usize = (0..usize::from(o.held)).map(room).sum::<usize>().max(1);
+    let models = usize::from(models);
+    models * (before + room(f)) / total - models * before / total
 }
 
 /// How many soldiers stand on a piece of walkway with footprint `foot` in

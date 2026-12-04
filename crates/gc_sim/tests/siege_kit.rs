@@ -8,14 +8,11 @@ use gc_sim::gates::GateMode;
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::siege::{HoldingKind, HoldingSetup, LineSetup, SiegeSetup, WorkSetup};
-use gc_sim::siege_kit::{
-    BREACH_RUBBLE_TILES, BREAKER_MIN_TILES, Engine, KitTwist, SPREAD_PERCENT,
-};
+use gc_sim::siege_kit::{BREACH_RUBBLE_TILES, BREAKER_MIN_TILES, Engine, KitTwist, SPREAD_PERCENT};
 use gc_sim::structures::{Armour, Breaker, GATE, LINE, Role};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES,
-    MatchSetup, PlayerCommand, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats,
-    World,
+    MatchSetup, PlayerCommand, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
 };
 
 const MAP: u32 = 96;
@@ -83,7 +80,6 @@ fn kinds() -> [ConquestUnit; 7] {
         breaker,
         engine: Some(engine),
         kit_twist: twist,
-        siege_kit: true,
         camp: Some(HALL),
         ..ConquestUnit::default()
     };
@@ -325,7 +321,14 @@ fn run(w: &mut World, seconds: u32) {
 
 fn attack(w: &mut World, r: RegimentHandle, at: (i32, i32)) {
     let structure = structure_at(w, at).unwrap();
-    assert!(order(w, A, Command::AttackStructure { regiment: r, structure }));
+    assert!(order(
+        w,
+        A,
+        Command::AttackStructure {
+            regiment: r,
+            structure
+        }
+    ));
 }
 
 #[test]
@@ -349,9 +352,20 @@ fn engines_wound_no_regiment() {
     let foe = spawn(&mut w, D, FOOT, 30, 40);
     let whole = regiment_hp(&w, foe);
     run(&mut w, 30);
-    assert_eq!(regiment_hp(&w, foe), whole, "a wall-breaker shot a regiment");
+    assert_eq!(
+        regiment_hp(&w, foe),
+        whole,
+        "a wall-breaker shot a regiment"
+    );
     let ram = spawn(&mut w, A, RAM, 30, 38);
-    assert!(order(&mut w, A, Command::Attack { regiment: ram, target: foe }));
+    assert!(order(
+        &mut w,
+        A,
+        Command::Attack {
+            regiment: ram,
+            target: foe
+        }
+    ));
     run(&mut w, 20);
     assert_eq!(regiment_hp(&w, foe), whole, "a ram wounded a regiment");
     let _ = breaker;
@@ -399,7 +413,11 @@ fn a_ram_s_blows_spread_along_the_wall() {
     assert!(hit > 0, "the ram never struck");
     for x in [29, 31] {
         let spread = whole - hp_at(&w, (x, WALL_Y));
-        assert_eq!(spread, (u64::from(hit) * SPREAD_PERCENT / 100) as u32, "tile {x}");
+        assert_eq!(
+            spread,
+            (u64::from(hit) * SPREAD_PERCENT / 100) as u32,
+            "tile {x}"
+        );
     }
     assert_eq!(hp_at(&w, (28, WALL_Y)), whole, "the spread went two tiles");
 }
@@ -415,7 +433,10 @@ fn a_breach_leaves_rubble_round_it() {
             break;
         }
     }
-    assert!(structure_at(&w, (30, WALL_Y)).is_none(), "the wall still stands");
+    assert!(
+        structure_at(&w, (30, WALL_Y)).is_none(),
+        "the wall still stands"
+    );
     let rubble: Vec<u32> = w.terrain().rubble().iter().map(|&(i, _)| i).collect();
     let n = BREACH_RUBBLE_TILES;
     for (x, y) in [(30, WALL_Y - n), (30, WALL_Y + n), (30, WALL_Y)] {
@@ -429,7 +450,14 @@ fn a_braced_gate_takes_two_thirds_of_each_blow() {
     let first_blow = |braced: bool| {
         let mut w = world(SIEGE);
         let gate = structure_at(&w, (61, WALL_Y)).unwrap();
-        assert!(order(&mut w, D, Command::SetGate { structure: gate, mode: GateMode::Locked }));
+        assert!(order(
+            &mut w,
+            D,
+            Command::SetGate {
+                structure: gate,
+                mode: GateMode::Locked
+            }
+        ));
         if braced {
             spawn(&mut w, D, FOOT, 62, WALL_Y + 2);
         }
@@ -456,7 +484,10 @@ fn a_wall_breaker_backs_off_to_shoot() {
     attack(&mut w, breaker, (30, WALL_Y));
     run(&mut w, 30);
     let gap = Fx::from_int(WALL_Y) - position(&w, breaker).y;
-    assert!(gap >= Fx::from_int(BREAKER_MIN_TILES), "it stayed {gap:?} off");
+    assert!(
+        gap >= Fx::from_int(BREAKER_MIN_TILES),
+        "it stayed {gap:?} off"
+    );
     assert!(hp_at(&w, (30, WALL_Y)) < whole, "it never shot");
 }
 
@@ -476,11 +507,27 @@ fn a_siege_tower_docks_and_two_regiments_go_over_it() {
     let mut w = world(SIEGE);
     let tower = spawn(&mut w, A, TOWER, 30, 40);
     let wall = structure_at(&w, (30, WALL_Y)).unwrap();
-    assert!(order(&mut w, A, Command::Climb { regiment: tower, structure: wall }));
+    assert!(order(
+        &mut w,
+        A,
+        Command::Climb {
+            regiment: tower,
+            structure: wall
+        }
+    ));
     assert!(docks(&mut w, tower, 30), "the tower never docked");
-    let foot: Vec<RegimentHandle> = (0..2).map(|k| spawn(&mut w, A, FOOT, 26 + 8 * k, 44)).collect();
+    let foot: Vec<RegimentHandle> = (0..2)
+        .map(|k| spawn(&mut w, A, FOOT, 26 + 8 * k, 44))
+        .collect();
     for &f in &foot {
-        assert!(order(&mut w, A, Command::Climb { regiment: f, structure: wall }));
+        assert!(order(
+            &mut w,
+            A,
+            Command::Climb {
+                regiment: f,
+                structure: wall
+            }
+        ));
     }
     // Over the tower they climb as up a stair, not the slow ladders.
     run(&mut w, 12);
@@ -497,7 +544,14 @@ fn a_siege_tower_won_t_dock_over_water() {
     });
     let tower = spawn(&mut w, A, TOWER, 30, 40);
     let wall = structure_at(&w, (30, WALL_Y)).unwrap();
-    assert!(order(&mut w, A, Command::Climb { regiment: tower, structure: wall }));
+    assert!(order(
+        &mut w,
+        A,
+        Command::Climb {
+            regiment: tower,
+            structure: wall
+        }
+    ));
     assert!(!docks(&mut w, tower, 40), "it docked over the moat");
 }
 
@@ -506,15 +560,28 @@ fn a_corpse_flinger_kills_on_the_wall_and_raises_the_dead() {
     let mut w = world(SIEGE);
     let defenders = spawn(&mut w, D, FOOT, 30, 54);
     let wall = structure_at(&w, (30, WALL_Y)).unwrap();
-    assert!(order(&mut w, D, Command::ManWall { regiment: defenders, structure: wall }));
+    assert!(order(
+        &mut w,
+        D,
+        Command::ManWall {
+            regiment: defenders,
+            structure: wall
+        }
+    ));
     run(&mut w, 15);
-    assert!(on_wall(&w, defenders), "the defenders never manned the wall");
+    assert!(
+        on_wall(&w, defenders),
+        "the defenders never manned the wall"
+    );
     let flinger = spawn(&mut w, A, FLINGER, 30, 25);
     let ours_before = w.regiments.iter().filter(|r| r.owner == A).count();
     let whole = regiment_hp(&w, defenders);
     attack(&mut w, flinger, (30, WALL_Y));
     run(&mut w, 60);
-    assert!(regiment_hp(&w, defenders) < whole, "the shots hurt no one on the wall");
+    assert!(
+        regiment_hp(&w, defenders) < whole,
+        "the shots hurt no one on the wall"
+    );
     let ours = w.regiments.iter().filter(|r| r.owner == A).count();
     assert!(ours > ours_before, "no dead rose");
 }
@@ -527,7 +594,12 @@ fn a_spitting_gorge_leaves_acid_where_it_hits() {
     let mut acid = false;
     for _ in 0..40 * TICKS_PER_SECOND {
         w.tick(&[]);
-        if w.structures().unwrap().pools().iter().any(|p| p.acid && p.owner == A) {
+        if w.structures()
+            .unwrap()
+            .pools()
+            .iter()
+            .any(|p| p.acid && p.owner == A)
+        {
             acid = true;
             break;
         }

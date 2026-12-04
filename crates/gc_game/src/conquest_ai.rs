@@ -44,7 +44,7 @@ pub fn kit(data: &GameData, table: &Table, map: &Map, faction: Faction) -> Kit {
         !unit.worker
             && unit.hero.is_none()
             && rec.class() != Class::Support
-            && (unit.trained_at.is_some() || unit.siege_kit)
+            && (unit.trained_at.is_some() || rec.siege_kit())
             && unit.supply > 0
             && unit.cost_grub + unit.cost_marrow > 0
     };

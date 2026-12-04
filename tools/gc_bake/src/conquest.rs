@@ -180,7 +180,11 @@ pub(crate) fn bake_rosters(data_dir: &Path, units: &[UnitRecord]) -> Result<Tabl
     for (i, (file, r)) in loaded.iter().enumerate() {
         for u in &r.siege_kit {
             if !matches!(u.from, rosters::From::Camp) || u.piece.is_none() {
-                return Err(invalid(file, &u.stats.name, "a siege kit piece has a piece and is from Camp"));
+                return Err(invalid(
+                    file,
+                    &u.stats.name,
+                    "a siege kit piece has a piece and is from Camp",
+                ));
             }
             let mut record = UnitContext {
                 file,

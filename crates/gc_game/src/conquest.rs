@@ -232,7 +232,6 @@ pub fn unit_of(u: &ConquestUnitRecord) -> ConquestUnit {
             .map(|kit| gc_sim::abilities::HeroKit { kit, summons: None }),
         engine: gc_sim::siege_kit::Engine::from_u8(u.piece()),
         kit_twist: gc_sim::siege_kit::KitTwist::from_u8(u.twist()),
-        siege_kit: u.siege_kit(),
         // What its kills raise and where it trains in a Siege the tables
         // say by its faction's buildings (see `units_of`).
         raises: None,
@@ -307,7 +306,9 @@ pub fn units_of(data: &GameData) -> Vec<ConquestUnit> {
             // raises.
             if c.kit_twist == gc_sim::siege_kit::KitTwist::Raises {
                 c.raises = (data.buildings.iter())
-                    .find(|b| b.faction() == u.faction() && b.quirk == gc_data::conquest::QUIRK_RAISES)
+                    .find(|b| {
+                        b.faction() == u.faction() && b.quirk == gc_data::conquest::QUIRK_RAISES
+                    })
                     .map(|b| b.trap_unit);
             }
             // The unit type a hero's ability summons, by its name.

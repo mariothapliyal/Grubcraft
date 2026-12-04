@@ -74,7 +74,11 @@ fn both_tables_read_back() {
                 gc_data::conquest::PIECE_TOWER,
                 gc_data::conquest::PIECE_BREAKER,
             ] {
-                assert_eq!(pieces.iter().filter(|&&p| p == piece).count(), 1, "{faction:?}");
+                assert_eq!(
+                    pieces.iter().filter(|&&p| p == piece).count(),
+                    1,
+                    "{faction:?}"
+                );
             }
         }
     });

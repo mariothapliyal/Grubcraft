@@ -594,7 +594,12 @@ mod tests {
         for u in kit {
             let worn = model_name(u.name());
             assert_ne!(worn, u.name(), "{} has no stand-in", u.name());
-            assert_eq!(faction(worn), Some(u.faction()), "{} wears {worn}", u.name());
+            assert_eq!(
+                faction(worn),
+                Some(u.faction()),
+                "{} wears {worn}",
+                u.name()
+            );
         }
     }
 

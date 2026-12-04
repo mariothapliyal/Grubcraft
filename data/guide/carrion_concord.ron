@@ -415,7 +415,7 @@
         (
             name: "Corpse Flinger",
             tagline: "Wall-breaker: hurls the dead onto the walls.",
-            summary: "A wall-breaker. Attackers train it at their main building in a Siege. It shoots only buildings, from up to 44 tiles but never within 10 (it backs off first), and its blows spread a third along a wall. Batter the towers over a stretch first. It cannot fight, so guard it. Its dead hurt defenders on the wall; each 10 killed rise inside as Bone Pikes for 30 s.",
+            summary: "A wall-breaker. Attackers train it at their main building in a Siege. It shoots only buildings, from up to 44 tiles but never within 10 (it backs off first), and its blows spread a third along a wall. Batter the towers first. It cannot fight, so guard it. Its dead hurt defenders on the wall; each 10 killed rise inside as Bone Pikes for 30 s.",
         ),
     ],
 )

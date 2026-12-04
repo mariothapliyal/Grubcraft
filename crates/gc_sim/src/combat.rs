@@ -1235,13 +1235,19 @@ impl Combat {
     /// Tell which units are siege engines, by unit (a Siege's, see
     /// [`crate::siege_kit`]): they shoot and strike only buildings, and a
     /// roof covers rams and siege towers.
-    pub(crate) fn set_engines(&mut self, engines: impl Iterator<Item = Option<crate::siege_kit::Engine>>) {
+    pub(crate) fn set_engines(
+        &mut self,
+        engines: impl Iterator<Item = Option<crate::siege_kit::Engine>>,
+    ) {
         self.engines = engines.collect();
     }
 
     /// The siege engine regiment `i` is, in a Siege.
     fn engine(&self, regs: &Regiments, i: usize) -> Option<crate::siege_kit::Engine> {
-        self.engines.get(usize::from(regs.unit[i])).copied().flatten()
+        self.engines
+            .get(usize::from(regs.unit[i]))
+            .copied()
+            .flatten()
     }
 
     /// Whether regiment `i` is a worker or a caravan.
@@ -3097,13 +3103,8 @@ impl Combat {
                 (me.side_facing(them.centre), them.side_facing(me.centre))
             };
             // Over a siege tower the head is wider (see `siege_kit`).
-            let head = ladder.then(|| {
-                if regs.towered[i] || regs.towered[j] {
-                    crate::siege_kit::TOWER_FRONT
-                } else {
-                    crate::manning::LADDER_FRONT
-                }
-            });
+            let head =
+                ladder.then(|| crate::siege_kit::head_front(regs.towered[i] || regs.towered[j]));
             let strikers = strikers(regs, units, nav, i, j, &them, my_side, side, head);
             // Hardly anyone can reach (its foe's side is full, or only a
             // corner meets it) for a few turns: it looks for a better side

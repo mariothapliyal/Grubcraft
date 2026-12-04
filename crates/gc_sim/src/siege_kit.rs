@@ -30,7 +30,6 @@
 
 use gc_fixed::{Fx, FxVec2};
 
-use crate::structures::Role;
 use crate::terrain::Terrain;
 use crate::veins::foot_reaches;
 use crate::{MAX_PARTIES, PlayerId, TICKS_PER_SECOND};
@@ -48,6 +47,11 @@ pub enum Engine {
 }
 
 impl Engine {
+    /// Its place in a per-engine array: 0 for a ram, 1 a tower, 2 a breaker.
+    pub fn index(self) -> usize {
+        self as usize - 1
+    }
+
     /// The engine a baked `PIECE_*` names; `None` for none.
     pub fn from_u8(v: u8) -> Option<Engine> {
         match v {
@@ -123,6 +127,16 @@ pub const DOCK_CLEAR_TILES: i32 = 6;
 pub const TOWER_REGIMENTS: u8 = 2;
 /// Soldiers a side fights with at the head of a siege tower.
 pub const TOWER_FRONT: u16 = 4;
+
+/// How many files wide the head of a climb is: [`TOWER_FRONT`] over a siege
+/// tower, else a ladder's [`crate::manning::LADDER_FRONT`].
+pub(crate) fn head_front(towered: bool) -> u16 {
+    if towered {
+        TOWER_FRONT
+    } else {
+        crate::manning::LADDER_FRONT
+    }
+}
 /// How far from a docked Phase Arch its faction's foot phase onto the
 /// walkway, tiles.
 pub const PHASE_TILES: i32 = 6;
@@ -185,17 +199,14 @@ impl crate::conquest::Conquest {
             // The piece struck and the pieces touching it: the shot bursts
             // over them (a piece it brought down has dropped its men
             // already).
-            let Some(foot) = self.structures.resolve(wall).map(|i| self.structures.footprint(i))
-            else {
+            let Some(struck) = self.structures.resolve(wall) else {
                 continue;
             };
+            let foot = self.structures.footprint(struck);
             let mut killed = 0u16;
             for t in 0..self.structures.slots() {
                 let s = &self.structures;
-                if !s.stands(t)
-                    || !(s.stats_of(t).role == Role::Wall || s.is_gate(t))
-                    || !foot_reaches(s.footprint(t), foot, 0)
-                {
+                if !s.stands(t) || !s.wall_piece(t) || !foot_reaches(s.footprint(t), foot, 0) {
                     continue;
                 }
                 let Some((j, on_it)) = self.manning.men_on(s.handle(t), regs) else {
@@ -207,10 +218,8 @@ impl crate::conquest::Conquest {
                 }
             }
             let tally = &mut self.structures.flung[r];
-            *tally = tally.saturating_add(killed.min(255) as u8).min(RAISE_AT * 3);
-            let Some(s) = self.structures.resolve(wall) else {
-                continue;
-            };
+            let kept = (u16::from(RAISE_AT) * crate::towers::RAISE_KEPT) as u8;
+            *tally = tally.saturating_add(killed.min(255) as u8).min(kept);
             let owner = regs.owner[r];
             while self.structures.flung[r] >= RAISE_AT
                 && crate::powers::raise_beside(
@@ -220,7 +229,7 @@ impl crate::conquest::Conquest {
                     units,
                     owner,
                     raises,
-                    s,
+                    struck,
                     crate::towers::RAISED_TICKS,
                     Some(RAISE_AT.into()),
                 )

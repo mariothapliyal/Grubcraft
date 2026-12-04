@@ -104,16 +104,18 @@ fn widest_body(data: &gc_data::GameData, models: &Models<'_>) -> (f32, String) {
         .map(|u| {
             // The model the game draws for it: a siege kit piece without
             // one of its own wears its stand-in.
-            let across = models.by_name(crate::creeps::model_name(u.name())).map_or_else(
-                || crate::fx_to_f32(u.stats.file_spacing()),
-                |m| {
-                    let r = &models.models[m];
-                    let first = r.first_vertex as usize;
-                    (models.vertices[first..first + r.vertex_count as usize].iter())
-                        .map(|v| f32::from(v.pos[0]).abs() * 2.0 / POSITION_SCALE)
-                        .fold(0.0, f32::max)
-                },
-            );
+            let across = models
+                .by_name(crate::creeps::model_name(u.name()))
+                .map_or_else(
+                    || crate::fx_to_f32(u.stats.file_spacing()),
+                    |m| {
+                        let r = &models.models[m];
+                        let first = r.first_vertex as usize;
+                        (models.vertices[first..first + r.vertex_count as usize].iter())
+                            .map(|v| f32::from(v.pos[0]).abs() * 2.0 / POSITION_SCALE)
+                            .fold(0.0, f32::max)
+                    },
+                );
             (across, u.name().to_string())
         })
         .max_by(|a, b| a.0.total_cmp(&b.0))

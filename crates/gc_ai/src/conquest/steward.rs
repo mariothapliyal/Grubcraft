@@ -1605,12 +1605,15 @@ impl Steward {
         } else {
             (MAX_BREAKERS, PER_BREAKER)
         };
-        let count = |u: UnitId, by_class: &mut [usize; 3], breakers: &mut usize, pieces: &mut [usize; 3]| {
+        let count = |u: UnitId,
+                     by_class: &mut [usize; 3],
+                     breakers: &mut usize,
+                     pieces: &mut [usize; 3]| {
             let Some(k) = s.kit.unit(u).filter(|k| k.fighter) else {
                 return;
             };
             if let Some(e) = k.unit.engine {
-                pieces[e as usize - 1] += 1;
+                pieces[e.index()] += 1;
             }
             if is_breaker(k) {
                 *breakers += 1;
@@ -1655,7 +1658,7 @@ impl Steward {
                 // A besieger's pieces: the kind furthest short of its
                 // share of the train first, none past that share.
                 if let Some(e) = u.unit.engine.filter(|_| besieger) {
-                    let (have, want) = (pieces[e as usize - 1], SIEGE_TRAIN[e as usize - 1]);
+                    let (have, want) = (pieces[e.index()], SIEGE_TRAIN[e.index()]);
                     return if want_breaker && have < want {
                         1.0 + (want - have) as f32 / 10.0
                     } else {

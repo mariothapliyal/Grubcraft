@@ -776,7 +776,10 @@ mod tests {
         }
         // The siege kit's engines, in their stand-ins until theirs land.
         for (engine, worn) in crate::creeps::KIT_STAND_INS {
-            assert!(models.by_name(worn).is_some(), "no model for {engine} to wear");
+            assert!(
+                models.by_name(worn).is_some(),
+                "no model for {engine} to wear"
+            );
         }
     }
 
