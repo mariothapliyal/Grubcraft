@@ -211,7 +211,7 @@ pub fn choose(spec: &str, models: &gc_assets::model::Models) -> Result<Vec<usize
             models
                 .models
                 .iter()
-                .position(|m| m.name().eq_ignore_ascii_case(n))
+                .position(|m| m.name().to_lowercase() == n.to_lowercase())
                 .ok_or_else(|| n.to_string())
         })
         .collect()

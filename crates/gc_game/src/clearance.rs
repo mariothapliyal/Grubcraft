@@ -452,6 +452,7 @@ fn the_siege_kit_fits_its_passages() {
         }
     }
     for k in &kit::KITS {
+        println!("{}'s kit:", k.faction);
         // Assembly looks and chunks stay within the engine's own footprint.
         for part in kit::tower_parts(k.tower) {
             let Some(m) = find(&part, &mut problems) else {
