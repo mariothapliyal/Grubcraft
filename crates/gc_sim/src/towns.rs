@@ -141,7 +141,8 @@ impl Structures {
     }
 
     /// Find every player's ring again (see the module docs), and mark the
-    /// regiments standing inside their own walled town.
+    /// regiments standing inside their own walled town (or, in a Siege, a
+    /// fellow defender's).
     pub(crate) fn survey_towns(&mut self, nav: &Nav, terrain: &Terrain, regs: &mut Regiments) {
         let mut towns = core::mem::replace(&mut self.towns, Towns::empty());
         towns.changed.clear();
@@ -154,9 +155,15 @@ impl Structures {
             }
         }
         for i in 0..regs.alive.len() {
+            // In a Siege, inside a fellow defender's town counts too.
+            let p = regs.owner[i];
             regs.in_town[i] = regs.alive[i]
                 && !regs.on_wall[i]
-                && towns.inside_at(regs.owner[i], regs.position[i]);
+                && (towns.inside_at(p, regs.position[i])
+                    || (self.shared != 0
+                        && (0..MAX_PARTIES as PlayerId).any(|q| {
+                            q != p && self.shares(q, p) && towns.inside_at(q, regs.position[i])
+                        })));
         }
         self.towns = towns;
     }
@@ -174,7 +181,8 @@ impl Structures {
             .finished_of(p)
             .find(|&i| self.stats_of(i).role == Role::Main)?;
         // Its standing buildings that take up ground, but the main one.
-        let own = |i: usize| i != main && self.owner_of(i) == p && self.walls_ground(i);
+        // In a Siege, a fellow defender's too (see [`crate::siege`]).
+        let own = |i: usize| i != main && self.shares(self.owner_of(i), p) && self.walls_ground(i);
         let mid = self.centre(main);
         let (cx, cy) = (mid.x.floor_int(), mid.y.floor_int());
         let (x0, y0) = (cx - TOWN_REACH, cy - TOWN_REACH);

@@ -902,6 +902,12 @@ pub struct Structures {
     /// Bumped whenever the tuners or the chords change, so the economy
     /// only works out again which tuner and chord each node has then.
     pub(crate) power_stamp: u32,
+    /// A Siege's defenders (see [`crate::siege`]), who share their works:
+    /// any of them mans another's walls, sets their gates and counts as
+    /// inside their town. 0 outside a Siege.
+    pub(crate) shared: u8,
+    /// A Siege's supply caps, by player, in place of what buildings add.
+    pub(crate) siege_supply: Option<[u32; crate::MAX_PARTIES]>,
     /// Set when a building upgrades into another, whose tuning or links
     /// may differ, so they are worked out again next tick.
     pub(crate) restats: bool,
@@ -1062,6 +1068,8 @@ impl Structures {
             resonance: [0; crate::MAX_PARTIES],
             symphony_left: [0; crate::MAX_PARTIES],
             power_stamp: 0,
+            shared: 0,
+            siege_supply: None,
             restats: false,
             build_percent: build_percent.clamp(10, 1000),
             siege: vec![None; regiments],
@@ -1140,6 +1148,43 @@ impl Structures {
     /// Building `h`'s slot, if it stands and is `player`'s.
     pub(crate) fn owned(&self, h: StructureHandle, player: PlayerId) -> Option<usize> {
         self.resolve(h).filter(|&i| self.owner[i] == player)
+    }
+
+    /// Building `h`'s slot, if it stands and `player` may use it: their
+    /// own, or, in a Siege, a fellow defender's.
+    pub(crate) fn usable(&self, h: StructureHandle, player: PlayerId) -> Option<usize> {
+        self.resolve(h)
+            .filter(|&i| self.shares(self.owner[i], player))
+    }
+
+    /// Whether `player` may use `owner`'s works (see [`Structures::usable`]).
+    pub(crate) fn shares(&self, owner: PlayerId, player: PlayerId) -> bool {
+        let sharing = |p: PlayerId| {
+            self.shared
+                .checked_shr(u32::from(p))
+                .is_some_and(|m| m & 1 == 1)
+        };
+        owner == player || (sharing(owner) && sharing(player))
+    }
+
+    /// Share the works of the players in `mask` among them (a Siege's
+    /// defenders).
+    pub(crate) fn share(&mut self, mask: u8) {
+        self.shared = mask;
+    }
+
+    /// Cap each player's supply at `caps` from now on, whatever their
+    /// buildings add (a Siege's).
+    pub(crate) fn cap_supply(&mut self, caps: [u32; crate::MAX_PARTIES]) {
+        self.siege_supply = Some(caps);
+    }
+
+    /// Leave building `h` at `percent` of its hit points.
+    pub(crate) fn weaken(&mut self, h: StructureHandle, percent: u32) {
+        if let Some(i) = self.resolve(h) {
+            let whole = u64::from(self.whole_hp(i));
+            self.hp[i] = (whole * u64::from(percent.clamp(1, 100)) / 100).max(1) as u32;
+        }
     }
 
     pub fn get(&self, h: StructureHandle) -> Option<StructureView> {
@@ -1418,9 +1463,13 @@ impl Structures {
     }
 
     /// `owner`'s supply cap: what their finished buildings add, up to
-    /// [`crate::economy::SUPPLY_LIMIT`].
+    /// [`crate::economy::SUPPLY_LIMIT`]; in a Siege, what its holdings
+    /// allow (see [`crate::siege`]).
     pub(crate) fn supply_cap(&self, owner: PlayerId) -> u32 {
-        self.supply_of(owner).min(crate::economy::SUPPLY_LIMIT)
+        match &self.siege_supply {
+            Some(caps) => caps.get(usize::from(owner)).copied().unwrap_or(0),
+            None => self.supply_of(owner).min(crate::economy::SUPPLY_LIMIT),
+        }
     }
 
     /// Building slot `i`'s hit points left, in thousandths of its whole.

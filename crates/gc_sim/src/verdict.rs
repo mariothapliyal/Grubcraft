@@ -61,6 +61,10 @@ pub enum Win {
     Draw,
     /// Every enemy of the holder's side surrendered.
     Surrender,
+    /// A Siege's attackers held its last objective (see [`crate::siege`]).
+    Keep,
+    /// A Siege's defenders held out until the clock ran out.
+    Clock,
 }
 
 impl Win {
@@ -71,6 +75,8 @@ impl Win {
             Win::Heart,
             Win::Draw,
             Win::Surrender,
+            Win::Keep,
+            Win::Clock,
         ]
         .get(usize::from(v))
         .copied()
@@ -345,6 +351,12 @@ pub(crate) struct Judge {
 impl Judge {
     pub(crate) fn verdict(&self) -> Option<Verdict> {
         self.decided
+    }
+
+    /// Decide the match by another ruling (a Siege's, see
+    /// [`crate::siege`]), unless it is decided already.
+    pub(crate) fn decide(&mut self, verdict: Verdict) {
+        self.decided = self.decided.or(Some(verdict));
     }
 
     /// Play the match by Conquest's rulings from now on.

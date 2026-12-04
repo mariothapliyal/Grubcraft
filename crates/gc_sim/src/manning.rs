@@ -207,7 +207,7 @@ impl Conquest {
         regs: &Regiments,
         h: StructureHandle,
     ) -> Result<usize, Refusal> {
-        let i = self.structures.owned(h, player).ok_or(Refusal::Unknown)?;
+        let i = self.structures.usable(h, player).ok_or(Refusal::Unknown)?;
         self.walkway_check(i, r, regs)
     }
 
