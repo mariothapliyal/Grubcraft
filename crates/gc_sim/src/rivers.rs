@@ -40,10 +40,16 @@
 //! twice. Troops on shut floodplain are hurt and sent to dry ground, and
 //! swept down the river while a front is over it; buildings there lose
 //! [`DROWNED_PERCENT`] of their hit points a second.
+//!
+//! **Dams** (stage 6, see [`dams`]): a dam drawn across a stretch holds
+//! back its water as a reservoir, stops the fronts that reach it while
+//! closed, and lets a front of its own go through its spillway or when
+//! it breaks.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+pub mod dams;
 pub mod debris;
 
 use crate::TICKS_PER_SECOND;
@@ -85,7 +91,10 @@ pub const DROWN_PERCENT: u32 = 30;
 /// The morale a regiment swept away loses.
 pub const SWEPT_AWAY_MORALE: i16 = 25;
 /// Most fronts running at once; a storm while all run sets none off.
-pub const MAX_FRONTS: usize = 4;
+pub const MAX_FRONTS: usize = 6;
+/// The front slots storms take (the first ones); the rest are kept for
+/// dams' spillways and bursts (see [`dams`]).
+pub const STORM_FRONTS: usize = 4;
 /// A stretch's store flows on to the one below at this share a second
 /// (one in eight): a swell runs down a river at about two tiles a second.
 pub const OUTFLOW_DIVISOR: u64 = 8;
@@ -203,6 +212,8 @@ pub struct Rivers {
     runs: Vec<[i32; 4]>,
     /// The debris riding the rivers (stage 3, see [`debris`]).
     debris: debris::Debris,
+    /// The dams across them (stage 6, see [`dams`]).
+    dams: Vec<dams::Dam>,
 }
 
 /// A stretch of river.
@@ -289,6 +300,15 @@ pub struct Front {
     delay: u32,
     /// Whether the river's warning has been given.
     warned: bool,
+    /// Whether a dam let it go (its spillway, or a burst): told whatever
+    /// its band.
+    dam: bool,
+    /// The stretch and reach of the closed dam it stops at (`NONE` for
+    /// none), and whether that is settled: it has got there (so it filled
+    /// the reservoir, or passed).
+    stop: u16,
+    stop_reach: u16,
+    settled: bool,
 }
 
 impl Front {
@@ -308,6 +328,31 @@ impl Front {
     /// stretch is).
     pub fn start(&self) -> usize {
         usize::from(self.start)
+    }
+
+    /// Whether a dam let it go (see [`dams`]).
+    pub fn from_dam(&self) -> bool {
+        self.dam
+    }
+
+    /// A front from stretch `start` at reach `top`, `crest` high there, of
+    /// `band`, first reaching a ford at `first`, setting off in `delay`
+    /// ticks.
+    fn new(start: u16, top: u16, crest: u16, band: Band, first: u16, delay: u32) -> Front {
+        Front {
+            start,
+            top,
+            crest,
+            band,
+            first,
+            ticks: 0,
+            delay,
+            warned: false,
+            dam: false,
+            stop: NONE,
+            stop_reach: 0,
+            settled: false,
+        }
     }
 
     /// Ticks since it set off (0 while it waits).
@@ -370,6 +415,16 @@ fn step_of(flow: u8) -> Option<(i32, i32)> {
     Flow::of(flow).map(|_| STEPS[usize::from(flow & 7)])
 }
 
+/// Whether front `f` comes down on `reach` of stretch `here`: it set off
+/// at or above it, and no closed dam it stops at stands between.
+fn reaches(stretches: &[Stretch], f: &Front, here: u16, reach: u16) -> bool {
+    let h = &stretches[usize::from(here)];
+    h.holds(&stretches[usize::from(f.start)])
+        && !(f.stop != NONE
+            && h.holds(&stretches[usize::from(f.stop)])
+            && (here != f.stop || reach < f.stop_reach))
+}
+
 /// The highest any of `fronts` raises the water at `reach` of stretch
 /// `here`: only those that set off at or above it count.
 fn fronts_rise<'a>(
@@ -378,9 +433,8 @@ fn fronts_rise<'a>(
     here: u16,
     reach: u16,
 ) -> u16 {
-    let here = &stretches[usize::from(here)];
     (fronts.into_iter())
-        .filter(|f| here.holds(&stretches[usize::from(f.start)]))
+        .filter(|f| reaches(stretches, f, here, reach))
         .map(|f| f.rise(reach))
         .max()
         .unwrap_or(0)
@@ -680,6 +734,7 @@ impl Rivers {
             },
             runs: Vec::with_capacity(runs),
             debris: debris::Debris::new(banks, groups_n),
+            dams: Vec::with_capacity(dams::MAX_DAMS),
         }
     }
 
@@ -880,7 +935,7 @@ impl Rivers {
     /// If `s` is not under [`Rivers::stretches`].
     pub fn arriving(&self, s: usize, f: &Front) -> Option<Coming> {
         let st = &self.stretches[s];
-        if !st.holds(&self.stretches[usize::from(f.start)]) || st.top > f.top {
+        if !reaches(&self.stretches, f, s as u16, st.top) || st.top > f.top {
             return None;
         }
         let ticks = (front_ticks(f.top, st.top) + f.delay).checked_sub(f.ticks)?;
@@ -976,21 +1031,31 @@ impl Rivers {
             + if melting { MELT_RAIN } else { 0 };
         // Each stretch comes before those above it, so what flows into it
         // this second flows on only the next.
-        for &s in self.order.iter() {
-            let st = &self.stretches[usize::from(s)];
-            // Jams on the stretch's bridges hold some of it back.
-            let held = 100 - u64::from(self.choke(usize::from(s)));
-            let out = self.store[usize::from(s)].div_ceil(OUTFLOW_DIVISOR) * held / 100;
-            let store = &mut self.store[usize::from(s)];
-            *store = *store + pour * u64::from(st.own) - out;
+        for n in 0..self.order.len() {
+            let s = self.order[n];
+            let st = self.stretches[usize::from(s)];
+            let out = match self.dam_on(usize::from(s)) {
+                // A dam passes on only what spills over its crest, or
+                // drains through its open spillway as its front (the
+                // water the front carries goes with it).
+                Some(k) => self.hold_back(k, pour * u64::from(st.own)),
+                None => {
+                    // Jams on the stretch's bridges hold some of it back.
+                    let held = 100 - u64::from(self.choke(usize::from(s)));
+                    let out = self.store[usize::from(s)].div_ceil(OUTFLOW_DIVISOR) * held / 100;
+                    let store = &mut self.store[usize::from(s)];
+                    *store = *store + pour * u64::from(st.own) - out;
+                    out
+                }
+            };
             if st.below != NONE {
                 self.store[usize::from(st.below)] += out;
             }
         }
-        for (s, st) in self.stretches.iter().enumerate() {
-            let per = STORE_PER_UNIT * u64::from(st.own.max(1));
-            self.swell[s] = (self.store[s] / per).min(u64::from(MAX_SWELL)) as u16;
+        for s in 0..self.stretches.len() {
+            self.swell[s] = (self.store[s] / self.per_unit(s)).min(u64::from(MAX_SWELL)) as u16;
         }
+        self.dam_swell();
     }
 
     /// A storm `spell` began, in `season` (with seasons), on ground `wet`,
@@ -1069,18 +1134,13 @@ impl Rivers {
         // Its crest where it sets off, so it is `crest` at the first ford.
         let crest_top = unfaded(crest, top - first);
         let lead = band.lead_seconds() * TICKS_PER_SECOND;
-        let front = Front {
-            start,
-            top,
-            crest: crest_top,
-            band,
-            first,
-            ticks: 0,
-            delay: lead.saturating_sub(front_ticks(top, first)),
-            warned: false,
-        };
-        // With every slot taken, the storm passes with the fronts it has.
-        *self.fronts.iter_mut().find(|f| f.is_none())? = Some(front);
+        let delay = lead.saturating_sub(front_ticks(top, first));
+        let front = Front::new(start, top, crest_top, band, first, delay);
+        // With every storm slot taken, the storm passes with the fronts it
+        // has.
+        *self.fronts[..STORM_FRONTS]
+            .iter_mut()
+            .find(|f| f.is_none())? = Some(front);
         Some(band)
     }
 
@@ -1102,6 +1162,10 @@ impl Rivers {
         if !any {
             return &self.turn;
         }
+        if !self.dams.is_empty() {
+            self.stop_fronts();
+        }
+        let turn = &mut self.turn;
         let mut moving = false;
         for slot in &mut self.fronts {
             let Some(f) = slot else {
@@ -1110,8 +1174,12 @@ impl Rivers {
             f.ticks += 1;
             moving |= f.moving();
             let reached = f.delay + front_ticks(f.top, f.first);
+            // A front a closed dam stops above its first ford never
+            // reaches it.
+            let stopped = f.stop != NONE && f.first < f.stop_reach;
             if !f.warned
-                && f.band >= Band::Flood
+                && (f.band >= Band::Flood || f.dam)
+                && !stopped
                 && f.ticks + WARNING_SECONDS * TICKS_PER_SECOND >= reached
             {
                 f.warned = true;
@@ -1158,10 +1226,9 @@ impl Rivers {
         // Which fords a warned front is still coming down on.
         let mut changed = !self.turn.shut.is_empty() || !self.turn.opened.is_empty();
         for (g, group) in self.groups.iter().enumerate() {
-            let here = &self.stretches[usize::from(group.stretch)];
             let coming = (self.fronts.iter().flatten()).any(|f| {
                 f.warned
-                    && here.holds(&self.stretches[usize::from(f.start)])
+                    && reaches(&self.stretches, f, group.stretch, group.first)
                     && f.ticks < f.delay + front_ticks(f.top, group.first)
             });
             if coming != self.coming[g] {
@@ -1248,8 +1315,15 @@ impl Rivers {
             h.u32(f.ticks);
             h.u32(f.delay);
             h.u8(u8::from(f.warned));
+            // Hashed only once a dam has a part in it.
+            if f.dam || f.stop != NONE || f.settled {
+                h.u8(u8::from(f.dam) | u8::from(f.settled) << 1);
+                h.u16(f.stop);
+                h.u16(f.stop_reach);
+            }
         }
         self.debris.hash_into(h);
+        self.hash_dams(h);
     }
 }
 

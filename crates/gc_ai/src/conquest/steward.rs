@@ -13,6 +13,7 @@
 
 mod bridgework;
 mod companies;
+mod damwork;
 mod engineer;
 mod envoy;
 mod frontier;
@@ -202,6 +203,7 @@ pub struct Steward {
     bridgework: bridgework::Bridgework,
     /// Using the river against its enemies, and bracing its bridges.
     riverwork: riverwork::Riverwork,
+    damwork: damwork::Damwork,
     /// Heroes it had cast an ability lately, and when.
     cast: Vec<(RegimentHandle, u32)>,
     /// The tick it may next pay a ransom (see [`ransom`]).
@@ -342,8 +344,9 @@ impl Steward {
         self.rebalance(s, clicks, &look);
         self.finish_buildings(s, clicks, &look);
         self.count_earnings(s);
-        let note =
-            (self.tend_bridges(s, clicks, &look)).or_else(|| self.work_the_river(s, clicks, &look));
+        let note = (self.tend_bridges(s, clicks, &look))
+            .or_else(|| self.work_the_dams(s, clicks, &look))
+            .or_else(|| self.work_the_river(s, clicks, &look));
         // Short of an army, soldiers come before more workers, and the
         // money it has goes on them first; but an opening's building still
         // due comes first, or arming would spend what it saves for it.

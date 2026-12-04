@@ -70,7 +70,7 @@ impl Structures {
         let stats = self.stats_of(i);
         if stats.walked_through() {
             false
-        } else if stats.is_bridge() {
+        } else if stats.is_deck() {
             !self.finished(i)
         } else {
             true
@@ -94,7 +94,7 @@ impl Structures {
     fn ground_mark(&mut self, i: usize, on: bool) {
         let foot = self.footprint(i);
         let barricade = match self.stats_of(i).role {
-            Role::Bridge => {
+            Role::Bridge | Role::Dam => {
                 self.decks.push((foot, on));
                 return;
             }

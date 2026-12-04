@@ -84,6 +84,8 @@ Graphics stage 5 (ground marks, soldier hems, foliage lighting and wind; see [31
 
 World-party rules (creep camps, hamlet garrisons, the relations ledger) sit in "everything else" and cost well under 0.01 ms.
 
+**Dams (stage 8b):** the dam state is a few hundred bytes, allocated only on river maps with fords (nothing on the others). Each second the dam work is O(dams + their tiles); the front work per tick is as before.
+
 ### AI thread (host only)
 AI players think outside the tick (planned on their own thread; today on the main thread between turns), so they have their own budget ([18 · AI](18-ai.md#performance-and-memory)):
 

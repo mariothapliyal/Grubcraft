@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use gc_ai::{Difficulty, Minds};
 use gc_data::Faction;
+use gc_sim::rivers::dams::DAM_CREST;
 use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, Victories, World};
 use gc_ui::lobby::Tempo;
 
@@ -393,5 +394,90 @@ fn computer_players_brace_bridges_rafts_threaten() {
         braced_at.is_some(),
         "its bridge was braced against the rafts (none raised by {} s)",
         end / TICKS_PER_SECOND
+    );
+}
+
+#[test]
+fn computer_players_dam_and_open_the_spillway() {
+    let real = Real::load();
+    // A grown map with a ford 30 tiles from the first start, toward the
+    // second, and another below it.
+    let seed = 11;
+    let game = Headless::new(&real, conquest::make_map(GROWN, 0, seed), &SIDES, seed);
+    let mut plan = game.plan(Tempo::Swift, Victories::BOTH);
+    plan.start[0] = (6000, 3000);
+    let mut world = game.world(&plan);
+    let mut minds = game.minds();
+    minds.add(game.mind(0, Difficulty::General, 0, None));
+    game.open(&mut world, World::tick);
+    let fighter = Kit::of(&real.data, &real.table, SIDES[0]).fighter;
+    let mut notes = Notes::default();
+    let (mut full_at, mut spilled) = (None, false);
+    while world.tick_count() < 12 * 60 * TICKS_PER_SECOND {
+        let mut cmds = Vec::new();
+        minds.tick(&world, &mut cmds);
+        let t = world.tick_count();
+        let r = world.flood().rivers();
+        if full_at.is_none()
+            && r.dams()
+                .first()
+                .is_some_and(|_| r.dam_level(0) * 3 >= DAM_CREST * 2)
+        {
+            full_at = Some(t);
+            // An enemy army wades the fords below, a regiment a ford tile,
+            // and two of its own fighters watch them.
+            let below = gc_ai::river::below_dam(r, r.dams()[0].stretch());
+            let tiles: Vec<(i32, i32)> = (r.ford_groups())
+                .filter(|(st, _)| below[1..].contains(st))
+                .flat_map(|(_, f)| f.iter().map(|&(y, x)| (x, y)))
+                .collect();
+            let mut put = 0;
+            for &(x, y) in &tiles {
+                if put == 6 {
+                    break;
+                }
+                let spawn = PlayerCommand {
+                    player: 1,
+                    command: Command::SpawnRegiment {
+                        unit: fighter,
+                        position: gc_fixed::FxVec2::from_ints(x, y),
+                        facing: gc_sim::scenario::NORTH,
+                    },
+                };
+                put += world.tick(&[spawn]).commands_applied;
+            }
+            assert!(put >= 4, "an army of {put} in the fords below");
+            for (x, y) in [(112, 80), (104, 108)] {
+                cmds.push(PlayerCommand {
+                    player: 0,
+                    command: Command::SpawnRegiment {
+                        unit: fighter,
+                        position: gc_fixed::FxVec2::from_ints(x, y),
+                        facing: gc_sim::scenario::NORTH,
+                    },
+                });
+            }
+        }
+        world.tick(&cmds);
+        spilled |= world
+            .events()
+            .iter()
+            .any(|e| matches!(e, gc_sim::events::Event::Spillway { .. }));
+        if t.is_multiple_of(TICKS_PER_SECOND) {
+            notes.read(&minds);
+        }
+        if spilled && full_at.is_some_and(|f| t > f + 30 * TICKS_PER_SECOND) {
+            break;
+        }
+    }
+    let said: Vec<_> = notes.lines().collect();
+    let r = world.flood().rivers();
+    let own = r.dams().iter().filter(|d| d.owner() == 0).count();
+    assert_eq!(own, 1, "a General draws one dam: {said:?}");
+    assert!(full_at.is_some(), "its reservoir filled");
+    assert!(spilled, "it opened the spillway: {said:?}");
+    assert!(
+        notes.count("Opening the spillway: their army is in the ford below") > 0,
+        "on the army in the ford below: {said:?}"
     );
 }

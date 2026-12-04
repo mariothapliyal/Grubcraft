@@ -1,0 +1,330 @@
+//! Dams (docs/39-water-engine.md, section 10; docs/18-ai.md): a General
+//! dams the river where its enemies' way crosses a ford near its hall, so
+//! the reservoir drowns that ford (a moat with a door it holds); a Warlord
+//! also dams a stretch above the fords on the enemy's side, a flood it
+//! keeps in hand.
+//!
+//! It opens the spillway when the reservoir is two thirds full or more and
+//! an enemy army is wading a ford below, never with its own troops in
+//! those fords; a Warlord also opens it on a hurt enemy bridge below, and
+//! to drain a dam of its own that is breaking. It shuts it again once the
+//! reservoir has drained, to fill it again.
+
+use gc_sim::rivers::Rivers;
+use gc_sim::rivers::dams::{DAM_CREST, DAM_WIDTHS, WEAK_PERMILLE};
+use gc_sim::structures::Role;
+use gc_sim::walls::Line;
+use gc_sim::{Command, TICKS_PER_SECOND};
+use glam::Vec2;
+
+use super::engineer::{Order, banks, tile_mid};
+use super::riverwork::ARMY_REGIMENTS;
+use super::{Look, Steward};
+use crate::conquest::Sense;
+use crate::orders::Hands as Clicks;
+use crate::river::{RiverUse, below_dam};
+
+/// How often it looks for somewhere to dam.
+const LOOK_EVERY: u32 = 30 * TICKS_PER_SECOND;
+/// How often it looks at its dams' spillways.
+const USE_EVERY: u32 = 2 * TICKS_PER_SECOND;
+/// The farthest from its hall a moat's ford lies, tiles.
+const MOAT_REACH: f32 = 40.0;
+/// The farthest from its hall it dams the river for a flood to let go,
+/// tiles.
+const WEAPON_REACH: f32 = 60.0;
+/// Grub it keeps beyond a dam's price.
+const DAM_SPARE: u32 = 250;
+/// How long an order to draw a dam has to show on the rivers' list before
+/// it looks again.
+const ORDER_WAIT: u32 = 30 * TICKS_PER_SECOND;
+/// Orders to draw a dam in a row that never show on the rivers' list, at
+/// most, before giving up.
+const TRIES: u8 = 4;
+/// Regiments this near a ford tile count as in it, tiles.
+const IN_FORD: f32 = 2.5;
+/// A Warlord lets the flood go on an enemy bridge tile below with less
+/// than this of its hit points, percent.
+const HURT_BRIDGE: u32 = 75;
+/// It shuts the spillway once the reservoir has drained under this share
+/// of its crest.
+const DRAINED: u16 = DAM_CREST / 6;
+/// How far round a stretch's middle it looks for a line to dam it on,
+/// tiles, and the step.
+const SEARCH: i32 = 8;
+const STEP: i32 = 2;
+
+/// What it is doing with dams.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Damwork {
+    next_look: u32,
+    next_use: u32,
+    /// When it last ordered a dam drawn, and how many of its own stood then.
+    ordered: Option<(u32, usize)>,
+    tries: u8,
+}
+
+impl Steward {
+    /// Draw a dam (see the module docs): a General one, a Warlord two.
+    pub(super) fn dam(&mut self, s: &Sense, look: &Look, home: Vec2, spare: u32) -> Option<Order> {
+        if s.river < RiverUse::Uses || look.tier < 2 || s.now < self.damwork.next_look {
+            return None;
+        }
+        self.damwork.next_look = s.now + LOOK_EVERY;
+        let b = s.kit.works(Role::Dam)?;
+        let rivers = s.world.flood().rivers();
+        if !rivers.any() || self.damwork.tries >= TRIES {
+            return None;
+        }
+        let own = rivers
+            .dams()
+            .iter()
+            .filter(|d| d.owner() == s.party)
+            .count();
+        // An order that showed on the list worked: the tries start again.
+        if let Some((_, had)) = self.damwork.ordered
+            && own > had
+        {
+            (self.damwork.ordered, self.damwork.tries) = (None, 0);
+        }
+        let want = if s.river >= RiverUse::Masters { 2 } else { 1 };
+        if own >= want {
+            return None;
+        }
+        // An order still on its way to the rivers' list.
+        if let Some((sent, had)) = self.damwork.ordered
+            && own <= had
+            && s.now < sent + ORDER_WAIT
+        {
+            return None;
+        }
+        // Not the search for a line if it can't pay for the smallest dam.
+        let least = u32::from(b.stats.cost_grub) * u32::from(DAM_WIDTHS[0]) + DAM_SPARE;
+        if spare < least {
+            return None;
+        }
+        let enemy = super::super::nearest_other_start(s, home)?;
+        let mut sites: Vec<(f32, usize)> = Vec::new();
+        for (st, fords) in rivers.ford_groups() {
+            if rivers.dams().iter().any(|d| d.stretch() == st) {
+                continue;
+            }
+            let at = ford_middle(fords);
+            let d = at.distance(home);
+            // A moat: a ford near its hall, on the way the enemy comes.
+            if d <= MOAT_REACH && (at - home).dot(enemy - home) > 0.0 {
+                sites.push((d, st));
+            } else if s.river >= RiverUse::Masters
+                && d <= WEAPON_REACH
+                && floods_their_side(rivers, st, home, enemy)
+            {
+                // After any moat.
+                sites.push((d + MOAT_REACH, st));
+            }
+        }
+        sites.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (line, tiles) = sites.iter().find_map(|&(_, st)| dam_line(s, b.id, st))?;
+        if spare < u32::from(b.stats.cost_grub) * tiles + DAM_SPARE {
+            return None;
+        }
+        let w = self.builder_at(s, look, line.path.ends().0)?;
+        self.damwork.ordered = Some((s.now, own));
+        self.damwork.tries += 1;
+        let order = Command::DrawLine {
+            regiment: Some(w),
+            building: b.id,
+            path: line.path,
+            width: line.width,
+        };
+        Some((order, Some(w)))
+    }
+
+    /// Open or shut one of its dams' spillways (see the module docs). What
+    /// it did, for the journal.
+    pub(super) fn work_the_dams(
+        &mut self,
+        s: &Sense,
+        clicks: &mut Clicks,
+        look: &Look,
+    ) -> Option<String> {
+        if s.river < RiverUse::Uses || s.now < self.damwork.next_use || !clicks.free() {
+            return None;
+        }
+        self.damwork.next_use = s.now + USE_EVERY;
+        let rivers = s.world.flood().rivers();
+        for (k, d) in rivers.dams().iter().enumerate() {
+            if d.owner() != s.party || !d.holding() {
+                continue;
+            }
+            // A tile of it still standing (one fallen on a bank leaves the
+            // dam holding).
+            let Some(tile) = (d.tiles().iter().copied())
+                .find(|&h| s.world.structures().is_some_and(|st| st.get(h).is_some()))
+            else {
+                continue;
+            };
+            let level = rivers.dam_level(k);
+            if d.open() {
+                if level < DRAINED {
+                    let order = Command::Spillway {
+                        structure: tile,
+                        open: false,
+                    };
+                    if clicks.give(s.now, order) {
+                        return Some("Shutting the spillway to fill the reservoir".to_string());
+                    }
+                }
+                continue;
+            }
+            if s.world.spillway_refusal(s.party, tile, true).is_some() {
+                continue;
+            }
+            // A Warlord drains a dam of its own that is breaking.
+            let breaking = s.river >= RiverUse::Masters
+                && (look.mine.iter()).any(|m| {
+                    d.tiles().contains(&m.view.handle)
+                        && m.hp_percent() * 10 < u32::from(WEAK_PERMILLE)
+                });
+            let loaded = rivers.dam_loaded(k);
+            if !breaking && !loaded {
+                continue;
+            }
+            let below = below_dam(rivers, d.stretch());
+            // (The fords on its own stretch are drowned.)
+            let (theirs, ours) = in_fords_below(s, rivers, &below[1..]);
+            let why = if ours > 0 {
+                None
+            } else if breaking {
+                Some("Our dam is breaking: draining it".to_string())
+            } else if theirs >= ARMY_REGIMENTS {
+                let lead = rivers.spill_lead_seconds(k);
+                Some(format!(
+                    "Opening the spillway: their army is in the ford below (crest in about {lead} s)"
+                ))
+            } else if s.river >= RiverUse::Masters && hurt_bridge_below(s, rivers, &below) {
+                Some("Opening the spillway on their hurt bridge below".to_string())
+            } else {
+                None
+            };
+            let Some(why) = why else {
+                continue;
+            };
+            let order = Command::Spillway {
+                structure: tile,
+                open: true,
+            };
+            if clicks.give(s.now, order) {
+                return Some(why);
+            }
+        }
+        None
+    }
+}
+
+/// The middle of ford tiles `fords` (as `(row, column)`).
+fn ford_middle(fords: &[(i32, i32)]) -> Vec2 {
+    let n = fords.len().max(1) as f32;
+    fords
+        .iter()
+        .fold(Vec2::ZERO, |a, &(y, x)| a + tile_mid((x, y)))
+        / n
+}
+
+/// Whether a dam on stretch `st` would let a flood down on the enemy's
+/// side: a ford below it nearer `enemy` than `home`.
+fn floods_their_side(rivers: &Rivers, st: usize, home: Vec2, enemy: Vec2) -> bool {
+    let below = below_dam(rivers, st);
+    (rivers.ford_groups())
+        .filter(|&(b, _)| b != st && below.contains(&b))
+        .any(|(_, fords)| {
+            let at = ford_middle(fords);
+            at.distance(enemy) < at.distance(home)
+        })
+}
+
+/// The seen enemy regiments, and its own, in the fords on stretches
+/// `below`.
+fn in_fords_below(s: &Sense, rivers: &Rivers, below: &[usize]) -> (usize, usize) {
+    let fords: Vec<Vec2> = (rivers.ford_groups())
+        .filter(|(b, _)| below.contains(b))
+        .flat_map(|(_, f)| f.iter().map(|&(y, x)| tile_mid((x, y))))
+        .collect();
+    if fords.is_empty() {
+        return (0, 0);
+    }
+    let (mut theirs, mut ours) = (0, 0);
+    for r in &s.view.regiments {
+        if !fords.iter().any(|f| f.distance(r.pos) <= IN_FORD) {
+            continue;
+        }
+        if r.owner == s.party {
+            ours += 1;
+        } else if s.view.rival(s.party, r.owner) {
+            theirs += 1;
+        }
+    }
+    (theirs, ours)
+}
+
+/// Whether a seen enemy bridge tile on stretches `below` is hurt under
+/// [`HURT_BRIDGE`].
+fn hurt_bridge_below(s: &Sense, rivers: &Rivers, below: &[usize]) -> bool {
+    let Some(st) = s.world.structures() else {
+        return false;
+    };
+    (super::super::spymaster::enemy_sighted(s).iter())
+        .filter(|b| b.role == Role::Bridge)
+        .filter_map(|b| st.get(b.handle))
+        .any(|v| {
+            let (x, y) = v.tile;
+            v.hp * 100 < HURT_BRIDGE * v.max_hp.max(1)
+                && rivers.stretch_at(x, y).is_some_and(|t| below.contains(&t))
+        })
+}
+
+/// The cheapest line to dam stretch `st` on with dam `building`, that the
+/// sim would take whole now and whose reservoir drowns none of its own
+/// buildings, and its tiles.
+fn dam_line(s: &Sense, building: gc_sim::BuildingId, st: usize) -> Option<(Line, u32)> {
+    let rivers = s.world.flood().rivers();
+    let mid = rivers.middle(st);
+    let width = DAM_WIDTHS[1];
+    let dirs = [
+        Vec2::X,
+        Vec2::Y,
+        Vec2::new(1.0, 1.0).normalize(),
+        Vec2::new(1.0, -1.0).normalize(),
+    ];
+    let mut best: Option<(Line, u32)> = None;
+    for dy in (-SEARCH..=SEARCH).step_by(STEP as usize) {
+        for dx in (-SEARCH..=SEARCH).step_by(STEP as usize) {
+            let (x, y) = (mid.0 + dx, mid.1 + dy);
+            let p = tile_mid((x, y));
+            if rivers.stretch_at(x, y) != Some(st) || !s.terrain.water(p) {
+                continue;
+            }
+            for dir in dirs {
+                let Some((from, to)) = banks(s, p, dir) else {
+                    continue;
+                };
+                let line = Line::drawn(gc_sim::drawn::DrawnPath::straight(from, to), width);
+                let Ok(tiles) = s.world.line_fits(s.party, building, &line) else {
+                    continue;
+                };
+                let n = tiles.len() as u32;
+                if tiles.is_empty()
+                    || tiles.iter().any(|t| t.fits.is_err())
+                    || best.as_ref().is_some_and(|b| b.1 <= n)
+                {
+                    continue;
+                }
+                let fits = (s.world.dam_preview(s.party, building, &line))
+                    .is_ok_and(|p| p.drowns.is_empty());
+                if fits {
+                    best = Some((line, n));
+                }
+            }
+        }
+    }
+    best
+}

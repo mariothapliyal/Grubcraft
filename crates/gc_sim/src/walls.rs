@@ -167,7 +167,7 @@ impl Structures {
     pub(crate) fn next_wall_tile(&self, owner: PlayerId, i: usize) -> Option<usize> {
         let [x, y, _, _] = self.footprint(i);
         let role = self.stats_of(i).role;
-        let bridge = role == Role::Bridge;
+        let bridge = self.is_deck(i);
         self.standing()
             .filter(|&j| {
                 j != i
@@ -306,7 +306,7 @@ impl Laying {
         terrain: &'a Terrain,
     ) -> impl Fn((i32, i32)) -> ([i16; 4], bool) + 'a {
         let curve = self.path.curve();
-        let bridge = self.stats.is_bridge();
+        let bridge = self.stats.is_deck();
         move |t| {
             let mut line = curve.chord(t);
             // A bridge tile on the higher side of the way it was drawn
@@ -426,7 +426,7 @@ impl Conquest {
         if !line.old {
             path.check()?;
         }
-        if b.is_bridge() {
+        if b.is_deck() {
             return self.bridge_line(player, b, line, nav, terrain);
         }
         let tiles = if line.old {
@@ -545,7 +545,7 @@ impl Conquest {
         // something grows on wait as plans (see [`crate::blueprints`]),
         // the worker clearing and building them in turn; the rest (rock,
         // water, a building in the way) is left out.
-        if stats.is_bridge() && laying.tiles.iter().any(|t| t.fits.is_err()) {
+        if stats.is_deck() && laying.tiles.iter().any(|t| t.fits.is_err()) {
             return false;
         }
         let waits = worker.is_some_and(|r| self.is_builder(r, regs)) && stats.role == Role::Wall;
@@ -619,7 +619,7 @@ impl Conquest {
             c.x.abs().max(c.y.abs())
         };
         let mut first = if gap(&b) < gap(&a) { b } else { a };
-        if stats.is_bridge() && !s.reachable_deck(first.index as usize) {
+        if stats.is_deck() && !s.reachable_deck(first.index as usize) {
             first = if first == a { b } else { a };
         }
         self.structures.send(regs, r, first, Work::Build);

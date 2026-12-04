@@ -29,6 +29,7 @@
 
 use gc_sim::blueprints::MAX_PLANS;
 use gc_sim::drawn::{BRIDGE_WIDTHS, DrawnPath, STANDARD};
+use gc_sim::rivers::dams::DAM_WIDTHS;
 use gc_sim::structures::{GATE, Role};
 use gc_sim::walls::{Line, MAX_WALL_TILES, WallTile};
 use gc_sim::{BuildingId, BuildingStats, Command, Refusal};
@@ -228,7 +229,34 @@ impl WallMode {
     pub fn bridge_width(&self) -> u8 {
         BRIDGE_WIDTHS[self.width.min(BRIDGE_WIDTHS.len() - 1)]
     }
+
+    /// The width a deck is drawn: a bridge's, or for a dam (`dam`) the
+    /// widest of [`DAM_WIDTHS`] the choice allows.
+    pub fn deck_width(&self, dam: bool) -> u8 {
+        let widths = deck_widths(dam);
+        widths[self.width.min(widths.len() - 1)]
+    }
+
+    /// The name of the width chosen for a deck (a dam's if `dam`).
+    fn deck_width_name(&self, dam: bool) -> &'static str {
+        width_name(self.width.min(deck_widths(dam).len() - 1))
+    }
 }
+
+/// The widths a deck may be drawn: a dam's (`dam`) or a bridge's.
+fn deck_widths(dam: bool) -> &'static [u8] {
+    if dam { &DAM_WIDTHS } else { &BRIDGE_WIDTHS }
+}
+
+/// A deck in a word: "dam" (`dam`) or "bridge".
+fn deck_word(dam: bool) -> &'static str {
+    if dam { "dam" } else { "bridge" }
+}
+
+/// A dam's floodplain on the ghost: blue; and a building of yours it would
+/// drown: red.
+const DAM_FLOODED: [u8; 4] = [70, 140, 235, 110];
+const DAM_DROWNS: [u8; 4] = [235, 50, 40, 190];
 
 /// What a drag preview was worked out from; while it stays the same, so
 /// does the preview.
@@ -239,6 +267,30 @@ struct DragKey {
     blueprint: bool,
     building: BuildingId,
     tick: u32,
+}
+
+/// What a dam being drawn would flood once full: the floodplain and your
+/// buildings that would drown, as blocks of tiles `[x, y, w, d]` (none
+/// when it is refused). While its key stays the same, so does it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DamFlood {
+    key: (BuildingId, [i32; 4], u8, u32),
+    flooded: Vec<[i32; 4]>,
+    drowns: Vec<[i32; 4]>,
+}
+
+/// Tiles `(x, y)` joined into blocks: a run down one column is one block.
+fn column_blocks(tiles: &[(i32, i32)]) -> Vec<[i32; 4]> {
+    let mut sorted = tiles.to_vec();
+    sorted.sort_unstable();
+    let mut out: Vec<[i32; 4]> = Vec::new();
+    for (x, y) in sorted {
+        match out.last_mut() {
+            Some(b) if b[0] == x && b[1] + b[3] == y && b[3] < 255 => b[3] += 1,
+            _ => out.push([x, y, 1, 1]),
+        }
+    }
+    out
 }
 
 /// What the tool shows for a drag as it would be ordered now: the
@@ -292,9 +344,14 @@ impl Running {
         }
     }
 
-    /// Whether the wall tool is armed with a bridge.
+    /// Whether the wall tool is armed with a bridge or a dam (a deck).
     fn bridge_armed(&self) -> bool {
-        matches!(self.hud.armed, Some(Armed::Wall(b, _)) if self.buildings.is_bridge(b))
+        matches!(self.hud.armed, Some(Armed::Wall(b, _)) if self.buildings.is_deck(b))
+    }
+
+    /// Whether the wall tool is armed with a dam.
+    fn dam_armed(&self) -> bool {
+        matches!(self.hud.armed, Some(Armed::Wall(b, _)) if self.buildings.is_dam(b))
     }
 
     /// The role of the building the wall tool is armed with.
@@ -315,7 +372,7 @@ impl Running {
         let side = self.sandbox.side;
         // Walls, bridges, stakes and barricades each snap to their own.
         let kind = |role: Role| match role {
-            Role::Bridge | Role::Stakes | Role::Barricade => role,
+            Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade => role,
             _ => Role::Wall,
         };
         let armed = kind(self.armed_role().unwrap_or(Role::Wall));
@@ -383,7 +440,15 @@ impl Running {
         let Some(from) = self.wall_from() else {
             return Some((tile, tile));
         };
-        let to = if self.bridge_armed() {
+        let to = if self.dam_armed() {
+            // A dam goes square across the flow, at any angle (Shift keeps
+            // it on an axis).
+            if self.input.shift {
+                axis_lock(from, tile)
+            } else {
+                tile
+            }
+        } else if self.bridge_armed() {
             // Only straight lines cross water.
             axis_lock(from, tile)
         } else if self.input.shift {
@@ -411,8 +476,8 @@ impl Running {
         to: Tile,
     ) -> Result<Vec<WallTile>, Refusal> {
         let side = self.sandbox.side;
-        if self.buildings.is_bridge(building) {
-            let line = self.bridge_click_line(from, to);
+        if self.buildings.is_deck(building) {
+            let line = self.bridge_click_line(building, from, to);
             return self.world.line_plan(side, building, &line);
         }
         if blueprint {
@@ -423,8 +488,11 @@ impl Running {
     }
 
     /// The bridge a click on each bank draws: straight, as wide as chosen.
-    fn bridge_click_line(&self, from: Tile, to: Tile) -> Line {
-        let width = self.hud.wall_mode.bridge_width();
+    fn bridge_click_line(&self, building: BuildingId, from: Tile, to: Tile) -> Line {
+        let width = self
+            .hud
+            .wall_mode
+            .deck_width(self.buildings.is_dam(building));
         Line::drawn(DrawnPath::straight(from, to), width)
     }
 
@@ -461,7 +529,18 @@ impl Running {
         let start = (i32::from(drag.raw[0].0) / 2, i32::from(drag.raw[0].1) / 2);
         let ring = self.hud.wall_mode.ring.is_some();
         let bridge = self.bridge_armed();
-        let path = if self.input.shift && !ring {
+        let path = if self.dam_armed() {
+            // A dam is straight: two points, no bends.
+            let to = if self.input.shift {
+                axis_lock(start, end)
+            } else {
+                end
+            };
+            if to == start {
+                return None;
+            }
+            DrawnPath::straight(start, to)
+        } else if self.input.shift && !ring {
             let to = if bridge {
                 axis_lock(start, end)
             } else {
@@ -486,7 +565,7 @@ impl Running {
         let path = self.drag_path(drag)?;
         let bridge = self.bridge_armed();
         let width = if bridge {
-            self.hud.wall_mode.bridge_width()
+            self.hud.wall_mode.deck_width(self.dam_armed())
         } else {
             1
         };
@@ -709,28 +788,31 @@ impl Running {
             return true;
         }
         if matches!(code, KeyCode::BracketLeft | KeyCode::BracketRight) {
-            if !self.buildings.is_bridge(building) {
+            if !self.buildings.is_deck(building) {
                 return false;
             }
-            let last = BRIDGE_WIDTHS.len() - 1;
+            let dam = self.buildings.is_dam(building);
+            let last = deck_widths(dam).len() - 1;
             let now = self.hud.wall_mode.width;
             self.hud.wall_mode.width = if code == KeyCode::BracketLeft {
                 now.saturating_sub(1)
             } else {
                 (now + 1).min(last)
             };
-            let w = self.hud.wall_mode.bridge_width();
+            let w = self.hud.wall_mode.deck_width(dam);
             self.say(format!(
-                "Bridge width: {}, {w} tiles across. [ narrower, ] wider.",
-                width_name(self.hud.wall_mode.width)
+                "{} width: {}, {w} tiles across. [ narrower, ] wider.",
+                if dam { "Dam" } else { "Bridge" },
+                self.hud.wall_mode.deck_width_name(dam)
             ));
             return true;
         }
-        if self.buildings.is_bridge(building) && matches!(code, KeyCode::KeyB | KeyCode::KeyO) {
+        if self.buildings.is_deck(building) && matches!(code, KeyCode::KeyB | KeyCode::KeyO) {
+            let what = deck_word(self.buildings.is_dam(building));
             self.say(if code == KeyCode::KeyB {
-                "A bridge is built by workers at once: it has no blueprints.".into()
+                format!("A {what} is built by workers at once: it has no blueprints.")
             } else {
-                "A bridge goes from bank to bank: no rings.".into()
+                format!("A {what} goes from bank to bank: no rings.")
             });
             return true;
         }
@@ -780,6 +862,7 @@ impl Running {
             self.hud.ring_preview = None;
             self.hud.wall_drag = None;
             self.hud.drag_preview = None;
+            self.hud.dam_flood = None;
             self.hud.wall_mode = WallMode::default();
             return;
         };
@@ -792,6 +875,7 @@ impl Running {
         }
         let old = self.hud.drag_preview.take();
         self.hud.drag_preview = self.drag_preview(id, old);
+        self.push_dam_flood(id);
         let colour = color_of(&self.parties, self.sandbox.side);
         let hm = &self.heightmap;
         let ground = |x, z| hm.surface_at(x, z);
@@ -871,6 +955,64 @@ impl Running {
             ground,
             &mut self.instances,
         );
+    }
+
+    /// While a dam is being drawn: work out what its reservoir would flood
+    /// (once a second, or when the line changes) and ghost it: the
+    /// floodplain in blue, your buildings that would drown in red.
+    fn push_dam_flood(&mut self, id: BuildingId) {
+        let line = if !self.buildings.is_dam(id) {
+            None
+        } else if let Some(drag) = &self.hud.drag_preview {
+            Some(drag.piece.line)
+        } else if self.wall_from().is_some() {
+            self.wall_ends_now().map(|(a, b)| [a.0, a.1, b.0, b.1])
+        } else {
+            None
+        };
+        let Some(line @ [x0, y0, x1, y1]) = line.filter(|l| l[..2] != l[2..]) else {
+            self.hud.dam_flood = None;
+            return;
+        };
+        let width = self.hud.wall_mode.deck_width(true);
+        let tick = self.world.tick_count() / gc_sim::TICKS_PER_SECOND;
+        let key = (id, line, width, tick);
+        if self.hud.dam_flood.as_ref().is_none_or(|d| d.key != key) {
+            let path = DrawnPath::straight((x0, y0), (x1, y1));
+            let side = self.sandbox.side;
+            let made = self.world.dam_preview(side, id, &Line::drawn(path, width));
+            let (flooded, drowns) = made.map_or_else(
+                |_| (Vec::new(), Vec::new()),
+                |p| (column_blocks(&p.flooded), self.footprints(&p.drowns)),
+            );
+            self.hud.dam_flood = Some(DamFlood {
+                key,
+                flooded,
+                drowns,
+            });
+        }
+        let Some(flood) = &self.hud.dam_flood else {
+            return;
+        };
+        let hm = &self.heightmap;
+        let ground = |x, z| hm.surface_at(x, z);
+        for &area in &flood.flooded {
+            buildings::push_plate(area, DAM_FLOODED, ground, &mut self.instances);
+        }
+        for &area in &flood.drowns {
+            buildings::push_plate(area, DAM_DROWNS, ground, &mut self.instances);
+        }
+    }
+
+    /// The footprints of the structures `handles`, as blocks of tiles.
+    fn footprints(&self, handles: &[gc_sim::StructureHandle]) -> Vec<[i32; 4]> {
+        let Some(all) = self.world.structures() else {
+            return Vec::new();
+        };
+        (handles.iter())
+            .filter_map(|&h| all.get(h))
+            .map(|s| [s.tile.0, s.tile.1, i32::from(s.width), i32::from(s.depth)])
+            .collect()
     }
 
     /// Your own planned tiles, as faint blue slabs along the lines they were
@@ -963,15 +1105,15 @@ impl Running {
             return;
         }
         let waits = self.wall_waits(building, blueprint);
-        if let Err(why) = outcome(&plan, waits, self.buildings.is_bridge(building)) {
+        if let Err(why) = outcome(&plan, waits, self.buildings.is_deck(building)) {
             return self.say(self.why_now(building, why).into());
         }
-        if self.buildings.is_bridge(building) {
-            // Bridges are always drawn lines, as wide as chosen.
+        if self.buildings.is_deck(building) {
+            // Bridges and dams are always drawn lines, as wide as chosen.
             let Some(w) = self.nearest_worker(buildings::centre_of(from, 1, 1)) else {
                 return;
             };
-            let line = self.bridge_click_line(from, to);
+            let line = self.bridge_click_line(building, from, to);
             self.orders([Command::DrawLine {
                 regiment: Some(w),
                 building,
@@ -1018,9 +1160,11 @@ impl Running {
             return self.say("Drag a little further to draw it.".into());
         };
         let ring = self.hud.wall_mode.ring.is_some();
-        let bridge = self.buildings.is_bridge(building);
+        let bridge = self.buildings.is_deck(building);
         let width = if bridge {
-            self.hud.wall_mode.bridge_width()
+            self.hud
+                .wall_mode
+                .deck_width(self.buildings.is_dam(building))
         } else {
             1
         };
@@ -1168,7 +1312,9 @@ impl Running {
     /// `why` in words, for a bridge when one is armed (the wall words for
     /// rough ground and a crooked line don't fit it).
     fn why_now(&self, building: BuildingId, why: Refusal) -> &'static str {
-        if self.buildings.is_bridge(building) {
+        if self.buildings.is_dam(building) {
+            dam_why(why)
+        } else if self.buildings.is_bridge(building) {
             bridge_why(why)
         } else if self.buildings.is_fieldwork(building) {
             fieldwork_why(why)
@@ -1205,9 +1351,11 @@ impl Running {
                 preview.closing,
             ));
         }
-        let bridge = self.buildings.is_bridge(id);
+        let bridge = self.buildings.is_deck(id);
         if from.is_none() {
-            return Some(if bridge {
+            return Some(if self.buildings.is_dam(id) {
+                dam_start_hint(self.hud.wall_mode.deck_width(true))
+            } else if bridge {
                 bridge_start_hint(self.hud.wall_mode.bridge_width())
             } else if self.buildings.is_fieldwork(id) {
                 fieldwork_start_hint(self.buildings.name(id))
@@ -1249,7 +1397,7 @@ impl Running {
         };
         let blueprint = self.hud.wall_mode.blueprint;
         let waits = self.wall_waits(id, blueprint);
-        let (n, out) = match outcome(plan, waits, self.buildings.is_bridge(id)) {
+        let (n, out) = match outcome(plan, waits, self.buildings.is_deck(id)) {
             Ok(counts) => counts,
             Err(why) => return Some(self.why_now(id, why).into()),
         };
@@ -1258,10 +1406,12 @@ impl Running {
         let (grub, marrow) = wall_price(stats, now as u32);
         let price = (!blueprint).then(|| buildings::price_text(grub, marrow));
         let clear = format!("{}{}", waiting(plan, waits), left_out(out));
-        let bridge = self.buildings.is_bridge(id).then(|| {
+        let dam = self.buildings.is_dam(id);
+        let bridge = self.buildings.is_deck(id).then(|| {
             (
-                width_name(self.hud.wall_mode.width),
-                self.hud.wall_mode.bridge_width(),
+                deck_word(dam),
+                self.hud.wall_mode.deck_width_name(dam),
+                self.hud.wall_mode.deck_width(dam),
             )
         });
         Some(drag_hint_line(
@@ -1333,11 +1483,11 @@ fn drag_hint_line(
     price: Option<&str>,
     clear: &str,
     grown: bool,
-    bridge: Option<(&str, u8)>,
+    bridge: Option<(&str, &str, u8)>,
 ) -> String {
     let tiles = buildings::plural(n, "tile", "tiles");
     let head = match bridge {
-        Some((name, w)) => format!("{name} bridge, {w} wide: {n} {tiles}"),
+        Some((what, name, w)) => format!("{name} {what}, {w} wide: {n} {tiles}"),
         None => format!("{n} {tiles}"),
     };
     let cost = match price {
@@ -1352,6 +1502,24 @@ fn drag_hint_line(
         "let go to build"
     };
     format!("{head}{cost}{clear} - {then} - Shift for straight - right-click to stop")
+}
+
+/// The hint before a dam has a start; `width` is the width chosen.
+fn dam_start_hint(width: u8) -> String {
+    let index = DAM_WIDTHS.iter().position(|&w| w == width).unwrap_or(0);
+    format!(
+        "Click both banks to draw a dam straight across a river - [ ] width: {}, {width} - right-click or Esc to stop",
+        width_name(index)
+    )
+}
+
+/// A refusal in a dam's words.
+fn dam_why(why: Refusal) -> &'static str {
+    match why {
+        Refusal::Rough => "A dam needs dry land at both ends and a river between them.",
+        Refusal::Built => "Something is already built or bridged there.",
+        other => buildings::why(other),
+    }
 }
 
 /// A refusal in a bridge's words.
@@ -1520,12 +1688,13 @@ mod tests {
             start_hint(false),
             start_hint(true),
             bridge_start_hint(4),
+            dam_start_hint(4),
             drag_hint_line(
                 32,
                 Some("320 Grub, 100 Marrow"),
                 ", ground to clear",
                 false,
-                Some(("Standard", 4)),
+                Some(("bridge", "Standard", 4)),
             ),
             drag_hint_line(32, None, ", ground to clear", true, None),
             fieldwork_start_hint("Coffin Barricade"),

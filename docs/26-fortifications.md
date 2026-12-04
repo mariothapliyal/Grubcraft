@@ -127,6 +127,24 @@ Bridges are the fortifications half of idea 6 (usable rivers; the rain that swel
 
 **How it works:** `Role::Bridge` (9) and building flag `Line`; `gc_sim::bridges` (`Conquest::bridge_line` checks the line, `settle_decks` applies finished and fallen tiles once a tick after the structures update). The walking grid keeps a `bridged` count a cell beside `built`, `opened` and `flooded` (`Nav::set_bridged_all`, `Change::Bridged`); a cell's cost is blocked if more is built than opened, else `nav::DECK` if bridged, else blocked if flooded, else its ground. `Terrain` keeps the deck tiles, so `Terrain::wet` is false there. `Command::BuildWall` lays a bridge (no new command), and `Command::Build` refuses one as it does a wall; `Refusal::Crooked` for a slanted line. Building schema 10, `SIM_VERSION` 49.
 
+## Dams
+
+*Built 2026-12-04 (M4 stage 8b). The rules are in [39 · section 10](39-water-engine.md#10-dams).*
+
+**Building.** Each faction has one dam: the Ember Stone Weir, the Concord Ossuary Dam, the Choir Glass Sluice and the Brood Chitin Dam. It is a tier 2 line building with no levels. It costs 10 Grub and 1 Marrow a tile, takes 8 seconds a tile and has 900 hit points a tile.
+
+**Placement.** It is drawn bank to bank like a bridge, but straight and square across the flow, within 30 degrees of square. Its walkway is 3 tiles deep (narrow) or 4 (standard, the default). Every tile over the river must lie in one stretch that has a ford, and there may be no more than 16 tiles of water across. No dam may sit within 2 stretches of another. A player may have 2 dams and a map 6. The dam is refused if its full reservoir would drown a main hall, the Heart, a shrine or a hamlet. It holds water only once every tile over the river is finished.
+
+**Walkway.** The walkway is a crossing for troops, siege engines and monsters, as a bridge is. The fords on its stretch are drowned by the reservoir, so the walkway is the only way over.
+
+**Reservoir.** Once the dam holds, the water behind it rises to 0.9 tile over the river. An empty reservoir fills in 180 seconds on the flow it holds back. Rain fills it faster, and so does a storm front that stops at it. A full reservoir shuts the low ground around it as a flood does, and buildings on that ground drown. The placement ghost tints that ground blue and marks your own buildings there red.
+
+**Spillway.** The owner opens and shuts the spillway from the dam card (`O`). It opens only at a third full or more, with 60 seconds between openings. The water it lets go is a front three quarters of the level high, so a full dam sends down a Major. The front is told with its band's lead time, and the reservoir drains over 50 seconds. Shutting the spillway refills the reservoir.
+
+**Breaking.** A dam breaks when a tile over the river falls. The water takes the walkway's whole depth where the tile broke, and any neighbour under half its hit points goes too. A full dam's break is a catastrophic flood, told to everyone at once. Troops on the fallen tiles wash up on a bank. Up to three pieces of rubble go into the river. The dam is then struck off for good, and its standing tiles stay as a broken walkway. Fire cannot burn a dam, but siege engines and blows can break one.
+
+**Strain.** A full dam with a tile under half its hit points is under strain. Each second that tile loses 0.3% of its hit points, so a battered full dam fails on its own unless it is drained.
+
 ## Field works
 
 - **Stakes:** a dragged line of sharpened stakes. Cavalry and monsters charging into it lose the charge and take hits. Infantry picks through slowly.

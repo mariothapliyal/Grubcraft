@@ -455,6 +455,18 @@
             trap: Pit,
             effect: "A pit of sharpened stakes under a woven lid, a tile big, hidden from the enemy. The first enemy regiment onto it falls in: its front rank is hurt and it is thrown into disorder. Then it is gone.",
         ),
+        (
+            name: "Stone Weir",
+            role: Dam,
+            tier: 2,
+            cost: (grub: 10, marrow: 1),
+            build_time: 8.0,
+            hp: 900,
+            armour: Structure,
+            footprint: (1, 1),
+            flags: [Line],
+            effect: "A dressed stone weir with a timber parapet, drawn straight across a river three or four tiles deep. Finished bank to bank, it holds the river back into a reservoir that drowns the fords and low ground above it; open its spillway to send a flood down the river below. Break it and the whole reservoir comes down at once.",
+        ),
     ],
     units: [
         (

@@ -18,7 +18,7 @@ pub const CONQUEST_UNITS_PATH: &str = "data/conquest_units";
 /// Pack path of the faction powers table (the faction meters' abilities).
 pub const POWERS_PATH: &str = "data/powers";
 /// Bump whenever [`BuildingRecord`]'s layout or meaning changes.
-pub const BUILDING_SCHEMA: u32 = 15;
+pub const BUILDING_SCHEMA: u32 = 16;
 /// Bump whenever [`ConquestUnitRecord`]'s layout or meaning changes (or
 /// [`crate::UNIT_SCHEMA`], whose record it holds).
 pub const CONQUEST_UNIT_SCHEMA: u32 = 8;
@@ -55,10 +55,13 @@ pub enum Role {
     Barricade = 11,
     /// A hidden trap, a tile big (see `gc_sim::traps`).
     Trap = 12,
+    /// A drawn dam across a river (see `gc_sim::rivers::dams`). Added in
+    /// building schema 16 (FORMAT 71).
+    Dam = 13,
 }
 
 impl Role {
-    pub const ALL: [Role; 13] = [
+    pub const ALL: [Role; 14] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -72,6 +75,7 @@ impl Role {
         Role::Stakes,
         Role::Barricade,
         Role::Trap,
+        Role::Dam,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -625,21 +629,21 @@ pub fn validate_building(b: &BuildingRecord, count: usize) -> Result<(), &'stati
     if b.flags & BUILDING_LINE != 0 && (b.width, b.depth) != (1, 1) {
         return Err("a wall drawn as a line has a one-tile footprint");
     }
-    if [Role::Bridge, Role::Stakes, Role::Barricade]
+    if [Role::Bridge, Role::Dam, Role::Stakes, Role::Barricade]
         .iter()
         .any(|&r| b.role == r as u8)
         && (b.flags != BUILDING_LINE || b.twist != TWIST_NONE)
     {
-        return Err("a bridge or field work is drawn as a line, and is nothing more");
+        return Err("a bridge, dam or field work is drawn as a line, and is nothing more");
     }
-    // A bridge goes up levels (braced, then reinforced piers); a field
-    // work doesn't.
-    if [Role::Stakes, Role::Barricade]
+    // A bridge goes up levels (braced, then reinforced piers); a dam or a
+    // field work doesn't.
+    if [Role::Dam, Role::Stakes, Role::Barricade]
         .iter()
         .any(|&r| b.role == r as u8)
         && b.upgrades_from != NONE
     {
-        return Err("a field work has no levels");
+        return Err("a dam or field work has no levels");
     }
     if b.trap > TRAP_NEST || (b.role == Role::Trap as u8) != (b.trap != TRAP_NONE) {
         return Err("a trap, and only a trap, has a known trap kind");

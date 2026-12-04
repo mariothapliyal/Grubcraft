@@ -207,6 +207,8 @@ pub struct HudState {
     /// curve as it would be ordered now.
     pub wall_drag: Option<crate::drawn_tool::Drag>,
     pub drag_preview: Option<crate::wall_tool::DragPreview>,
+    /// Conquest: the reservoir of the dam being drawn, as it would be now.
+    pub dam_flood: Option<crate::wall_tool::DamFlood>,
     /// Conquest: the workers' build menu is open on the grid.
     pub build_menu: bool,
     /// Conquest: the build menu shows its second page (a faction with more
@@ -1079,6 +1081,8 @@ impl Running {
         let rob = self.rob_answer();
         let company = self.company_card();
         let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));
+        // A dam of yours: its reservoir lines.
+        let dam_lines = self.dam_lines();
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1333,7 +1337,7 @@ impl Running {
                         _ => None,
                     };
                     let mut tip = blurb.map_or(look, String::as_str);
-                    if matches!(card.slots[i], Some(Action::Evolve(_))) {
+                    if matches!(card.slots[i], Some(Action::Evolve(_) | Action::Spillway)) {
                         tip = &card_tips[i];
                     }
                     if let Some(Action::Lay(b)) = card.slots[i]
@@ -1341,6 +1345,8 @@ impl Running {
                     {
                         tip = if self.buildings.is_bridge(b) {
                             BRIDGE_TIP
+                        } else if self.buildings.is_dam(b) {
+                            DAM_TIP
                         } else if self.buildings.is_fieldwork(b) {
                             if self.buildings.stats[usize::from(b)].role
                                 == gc_sim::structures::Role::Stakes
@@ -1474,6 +1480,14 @@ impl Running {
                         .then_some(s.gate)
                         .flatten()
                         .map(|m| (crate::conquest_card::gate_line(m), gate_now(s.open))),
+                    dam: dam_lines
+                        .as_ref()
+                        .filter(|_| mine)
+                        .map(|(level, line, note)| gc_ui::conquest::DamPanel {
+                            level: *level,
+                            line,
+                            note: note.as_deref(),
+                        }),
                     tips_open,
                 }
             });
@@ -2746,6 +2760,7 @@ const WALL_TIP_PASS: &str = "Draw this wall: click its start, then each end or b
 const WALL_TIP_GROWN: &str = "Draw this wall: click its start, then each end or bend. It grows on its own along your root-veins, with no Gnawer; red tiles (off the veins, rock, trees) are left out. Right-click ends it; Shift locks 15-degree steps. O draws a ring.";
 
 /// The build-menu tooltip of a bridge.
+const DAM_TIP: &str = "Dam: drawn straight across a river with a ford. Holds a reservoir that drowns the fords and low ground upstream; open the spillway (O) to send a flood downstream. Breaks if a tile over the river falls.";
 const BRIDGE_TIP: &str = "Draw a bridge across a river: press on the near bank and drag to the far bank for a gentle curve, or click each bank for a straight one. [ and ] pick narrow, standard or wide. A worker builds it out from the bank, a tile at a time, and anyone can cross it. Troops on a tile that falls drop into the river. Right-click ends it.";
 
 /// The build-menu tooltip of a hidden trap.
@@ -2812,6 +2827,8 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
         ),
         // Its own line is the card's tip (see the card's loop above).
         Some(Action::Evolve(_)) => (Icon::Ultimate, ""),
+        // Its own line is the card's tip (see the card's loop above).
+        Some(Action::Spillway) => (Icon::Flag, ""),
         Some(Action::CallOff) => (
             Icon::FallBack,
             "Call it off and get a part of the cost back.",

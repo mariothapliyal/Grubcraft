@@ -616,6 +616,14 @@ impl Rivers {
         }
     }
 
+    /// A piece of rubble goes into river tile `i` on tick `tick` (a dam
+    /// breaking: see [`super::dams`]), the `k`th there.
+    pub(super) fn rubble_in(&mut self, i: u32, k: u8, tick: u32) {
+        let r = roll(self.seed, tick, u64::from(i) << 4 | 8 | u64::from(k));
+        let piece = Piece::new(Kind::Rubble, i, across(r), false, tick);
+        self.debris.put(piece);
+    }
+
     /// `player` tips a raft into river tile `(x, y)`. Returns whether it
     /// went in.
     pub(crate) fn dump(
@@ -712,10 +720,11 @@ impl Rivers {
     }
 
     /// Whether a piece on tile `i` grounds, with the map's water `lift`:
-    /// anywhere on frozen water or under the line, and on a ford that is
+    /// anywhere on frozen water, against a closed dam or under the line,
+    /// and on a ford that is
     /// not fast under [`FLOAT_RISE`] of water.
     fn grounds(&self, terrain: &Terrain, lift: i32, i: u32) -> bool {
-        if terrain.frozen() {
+        if terrain.frozen() || self.dammed(i) {
             return true;
         }
         let water = self.water_on(lift, i as usize);

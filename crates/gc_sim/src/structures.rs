@@ -65,6 +65,9 @@ pub enum Role {
     Barricade = 11,
     /// A hidden trap (see `gc_sim::traps`).
     Trap = 12,
+    /// A drawn dam across a river, holding back a reservoir (see
+    /// `gc_sim::rivers::dams`): walked over as a bridge is.
+    Dam = 13,
 }
 
 impl Role {
@@ -76,12 +79,12 @@ impl Role {
             Role::Main => 32,
             Role::Outpost => 28,
             Role::Defence => 36,
-            Role::Wall | Role::Bridge | Role::Stakes | Role::Barricade => 8,
+            Role::Wall | Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade => 8,
             _ => 20,
         })
     }
 
-    pub const ALL: [Role; 13] = [
+    pub const ALL: [Role; 14] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -95,6 +98,7 @@ impl Role {
         Role::Stakes,
         Role::Barricade,
         Role::Trap,
+        Role::Dam,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -303,6 +307,17 @@ pub enum Refusal {
     /// Within a creep camp's leash: clear the camp first (see
     /// [`crate::camps`]).
     Guarded,
+    /// A dam where none may stand: not across one stretch of a river with
+    /// a ford, too wide a river, or too near another dam (see
+    /// [`crate::rivers::dams`]).
+    Undammable,
+    /// A dam whose full reservoir would drown a main building, the Heart,
+    /// a Shrine or a hamlet.
+    Drowns,
+    /// As many dams as a player, or the map, may have.
+    DamLimit,
+    /// A spillway opened on a reservoir under a third full.
+    Low,
 }
 
 /// Bits of [`BuildingStats::flags`].
@@ -504,10 +519,25 @@ impl BuildingStats {
         self.role == Role::Bridge
     }
 
+    /// Whether it is walked over as a deck above the water: a bridge or a
+    /// dam (see [`crate::bridges`], [`crate::rivers::dams`]).
+    pub fn is_deck(&self) -> bool {
+        matches!(self.role, Role::Bridge | Role::Dam)
+    }
+
+    /// Whether it is a dam (see [`crate::rivers::dams`]).
+    pub fn is_dam(&self) -> bool {
+        self.role == Role::Dam
+    }
+
     /// Whether any worker builds it by hand, even one used up on the other
-    /// buildings it starts (the Brood's Gnawers): bridges and field works.
+    /// buildings it starts (the Brood's Gnawers): bridges, dams and field
+    /// works.
     pub fn spares_builder(&self) -> bool {
-        matches!(self.role, Role::Bridge | Role::Stakes | Role::Barricade)
+        matches!(
+            self.role,
+            Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade
+        )
     }
 
     /// Whether it is walked through, built or not, so it never stands on
@@ -1400,10 +1430,10 @@ impl Structures {
     }
 
     /// Building slot `i` was brought down: told to the events, and to the
-    /// rivers if it is a bridge tile.
+    /// rivers if it is a deck (bridge or dam) tile.
     fn fell(&mut self, i: usize) {
         self.fallen.push(self.handle(i));
-        if self.stats_of(i).role == Role::Bridge && self.finished(i) {
+        if self.is_deck(i) && self.finished(i) {
             self.sunk.push(self.footprint(i));
         }
     }
@@ -1459,7 +1489,7 @@ impl Structures {
         // (Allocates only once something falls.)
         let mut gone = Vec::new();
         for i in 0..self.hp.len() {
-            if !self.stands(i) || self.stats_of(i).is_bridge() {
+            if !self.stands(i) || self.stats_of(i).is_deck() {
                 continue;
             }
             let c = self.centre(i);
@@ -1570,7 +1600,7 @@ impl Structures {
     ) -> Option<StructureHandle> {
         let i = self.take_slot(owner, building, tile, turn)?;
         // A bridge goes in as built too: `ground_up` swaps that for a deck.
-        if self.walls_ground(i) || self.is_bridge(i) {
+        if self.walls_ground(i) || self.is_deck(i) {
             nav.set_built(self.footprint(i), true, regs);
         }
         self.ground_up(i);

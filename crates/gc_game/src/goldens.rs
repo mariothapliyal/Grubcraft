@@ -889,6 +889,10 @@ fn record_golden_replays() {
             write(golden.name, record(golden));
         }
     }
+    if wanted(crate::dam_golden::NAME) {
+        let replay = crate::dam_golden::record();
+        write(crate::dam_golden::NAME, replay);
+    }
     if wanted(crate::river_golden::NAME) {
         let replay = crate::river_golden::record();
         println!("{}", replay.note);

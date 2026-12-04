@@ -122,6 +122,7 @@ pub enum Role {
     Stakes,
     Barricade,
     Trap,
+    Dam,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]

@@ -38,6 +38,8 @@ const SLOT_FELL: usize = 8;
 const SLOT_DUMP: usize = 10;
 /// A building's last slot (V): its tier upgrade, or calling it off.
 const SLOT_LAST: usize = GRID_SLOTS - 1;
+/// A dam's Spillway button (Q's place; its own key is O).
+const SLOT_SPILLWAY: usize = 0;
 /// The battle grid's free slots, where a regiment's evolutions go: F (the
 /// Ultimate slot, no hero shown) and C (Stakes, which Brood soldiers lack).
 const EVOLVE_SLOTS: [usize; 2] = [SLOT_BUILD, 10];
@@ -76,6 +78,8 @@ pub enum Action {
     CallOff,
     /// Set the selected gate to this mode.
     SetGate(GateMode),
+    /// Open the selected dam's spillway, or shut it if it is open.
+    Spillway,
     /// Cocoon the selected regiments of the form this unit evolves from,
     /// to come out as this unit.
     Evolve(UnitId),
@@ -107,6 +111,10 @@ impl Running {
                 structures.upgrade_of(s.building),
                 self.trains(s.building),
             );
+            let mut slots = slots;
+            if own && s.finished() && self.buildings.is_dam(s.building) {
+                slots[SLOT_SPILLWAY] = Some(Action::Spillway);
+            }
             return Some(Card { slots, whole: true });
         }
         let Some(worker) = self.selected_workers().next() else {
@@ -375,6 +383,8 @@ impl Running {
             | Action::WorkPlans
             | Action::CallOff
             | Action::SetGate(_) => None,
+            // Its words are `spillway_why`'s; this only greys the button.
+            Action::Spillway => self.spillway_refusal(),
         }
         .map(buildings::why)
     }
@@ -429,6 +439,8 @@ impl Running {
                     }
                     label.push_str(if self.buildings.is_bridge(b) {
                         "Bridge"
+                    } else if self.buildings.is_dam(b) {
+                        "Dam"
                     } else if self.buildings.stats[usize::from(b)].role
                         == gc_sim::structures::Role::Stakes
                     {
@@ -493,6 +505,15 @@ impl Running {
                     let _ = write!(detail, "{CANCEL_REFUND_PERCENT}%");
                 }
                 Action::SetGate(mode) => label.push_str(gate_name(mode)),
+                Action::Spillway => {
+                    label.push_str(if self.spillway_open() {
+                        "Close"
+                    } else {
+                        "Spillway"
+                    });
+                    detail.push('O');
+                    tips[i] = self.spillway_tip();
+                }
             }
             let action_raise = raise.filter(|_| matches!(action, Action::RaiseWall(_)));
             let armed = match action {
@@ -531,6 +552,10 @@ impl Running {
         let Some(action) = card.slots[slot] else {
             return card.whole;
         };
+        if action == Action::Spillway {
+            self.spillway_press();
+            return true;
+        }
         if let Some(why) = self.blocked(action, self.wall_raise(action)) {
             self.say(why.into());
             return true;
@@ -572,7 +597,12 @@ impl Running {
                     self.hud.armed = None;
                 } else {
                     self.arm_wall(b);
-                    self.say(if self.buildings.is_bridge(b) {
+                    self.say(if self.buildings.is_dam(b) {
+                        format!(
+                            "Click or drag from one bank to the other: a {} goes straight across a river ([ ] width)",
+                            self.buildings.name(b)
+                        )
+                    } else if self.buildings.is_bridge(b) {
                         format!(
                             "Drag from the near bank to the far bank: a {} bends gently ([ ] width)",
                             self.buildings.name(b)
@@ -609,7 +639,11 @@ impl Running {
                 self.evolve(into);
                 return true;
             }
-            Action::Train(_) | Action::Upgrade(_) | Action::CallOff | Action::SetGate(_) => {}
+            Action::Train(_)
+            | Action::Upgrade(_)
+            | Action::CallOff
+            | Action::SetGate(_)
+            | Action::Spillway => {}
         }
         // The rest are the selected building's.
         let Some(structure) = self.picked_structure() else {
@@ -700,6 +734,108 @@ impl Running {
         if !self.input.shift {
             self.set_build_menu(false);
         }
+    }
+
+    /// The selected finished dam of yours, as its place in the rivers' list.
+    fn picked_dam(&self) -> Option<usize> {
+        let rivers = self.world.flood().rivers();
+        let k = rivers.dam_of(self.picked_structure()?)?;
+        (rivers.dams()[k].owner() == self.sandbox.side).then_some(k)
+    }
+
+    /// Whether the selected dam's spillway is open.
+    fn spillway_open(&self) -> bool {
+        let rivers = self.world.flood().rivers();
+        self.picked_dam().is_some_and(|k| rivers.dams()[k].open())
+    }
+
+    /// Why the selected dam's spillway can't be opened (or shut) now.
+    fn spillway_refusal(&self) -> Option<Refusal> {
+        let h = self.picked_structure()?;
+        let open = !self.spillway_open();
+        self.world.spillway_refusal(self.sandbox.side, h, open)
+    }
+
+    /// The refusal in the panel's words, with the cooling time.
+    fn spillway_why(&self) -> Option<String> {
+        let why = self.spillway_refusal()?;
+        let rivers = self.world.flood().rivers();
+        let cooling = self.picked_dam().map(|k| rivers.dams()[k].cooldown());
+        Some(match (why, cooling) {
+            (Refusal::Cooling, Some(secs)) => format!("Cooling down: {secs} s"),
+            _ => buildings::why(why).into(),
+        })
+    }
+
+    /// The Spillway button's tooltip: what it does, or why it can't.
+    fn spillway_tip(&self) -> String {
+        if let Some(why) = self.spillway_why() {
+            return why;
+        }
+        if self.spillway_open() {
+            "Shut the spillway: the reservoir fills again.".into()
+        } else {
+            let rivers = self.world.flood().rivers();
+            let lead = self
+                .picked_dam()
+                .map_or(gc_sim::rivers::WARNING_SECONDS, |k| {
+                    rivers.spill_lead_seconds(k)
+                });
+            format!(
+                "Open the spillway: a flood comes down the river below in about {lead} s. O does the same."
+            )
+        }
+    }
+
+    /// Open the selected dam's spillway, or shut it; say why if it won't.
+    fn spillway_press(&mut self) {
+        if let Some(why) = self.spillway_why() {
+            return self.say(why);
+        }
+        let Some(structure) = self.picked_structure() else {
+            return;
+        };
+        let open = !self.spillway_open();
+        self.order(Command::Spillway { structure, open });
+    }
+
+    /// The `O` key: opens or shuts the selected dam's spillway. Whether a
+    /// dam of yours was selected (else O is the army shape's).
+    pub fn spillway_key(&mut self) -> bool {
+        let ours = self.conquest_match() && self.watching.is_none() && self.picked_dam().is_some();
+        if ours {
+            self.spillway_press();
+        }
+        ours
+    }
+
+    /// The selected dam's card lines: how full its reservoir is (once it
+    /// holds), what that comes to in words, and a note on the spillway.
+    pub fn dam_lines(&self) -> Option<(Option<f32>, String, Option<String>)> {
+        let k = self.picked_dam()?;
+        let rivers = self.world.flood().rivers();
+        let dam = &rivers.dams()[k];
+        if !dam.holding() {
+            return Some((
+                None,
+                "Not holding yet: finish every tile over the river".into(),
+                None,
+            ));
+        }
+        let crest = f32::from(gc_sim::rivers::dams::DAM_CREST);
+        let level = f32::from(rivers.dam_level(k)) / crest;
+        let percent = (level * 100.0).round() as u32;
+        let secs = rivers.dam_fill_seconds(k);
+        let line = if secs == 0 {
+            format!("Reservoir {percent}%, full")
+        } else {
+            format!("Reservoir {percent}%, full in about {secs} s")
+        };
+        Some((
+            Some(level),
+            line,
+            dam.open().then(|| "Spillway open".into()),
+        ))
     }
 
     /// How the selected building is set, if it is a gate.

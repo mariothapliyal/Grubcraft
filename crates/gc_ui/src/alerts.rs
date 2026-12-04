@@ -38,6 +38,8 @@ pub enum AlertKind {
     Site,
     /// A Titan Event is coming or happened here (a Tremor's beacon).
     Titan,
+    /// A dam opened its spillway, burst, is full or is straining here.
+    Dam,
 }
 
 impl AlertKind {
@@ -50,6 +52,7 @@ impl AlertKind {
             AlertKind::Camp => "C",
             AlertKind::Site => "S",
             AlertKind::Titan => "T",
+            AlertKind::Dam => "D",
         }
     }
 
@@ -62,6 +65,7 @@ impl AlertKind {
             AlertKind::Camp => theme::WELD,
             AlertKind::Site => theme::WODE,
             AlertKind::Titan => theme::MADDER,
+            AlertKind::Dam => theme::WOAD,
         }
     }
 }

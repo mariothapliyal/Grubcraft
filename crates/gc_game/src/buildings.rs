@@ -97,6 +97,8 @@ const POST_THIN: f32 = 0.12;
 const FRAME_LOW: f32 = 0.2;
 /// Deck colours: Ember timber, Concord bone, Choir glass, Brood chitin.
 const TIMBER_DECK: [u8; 3] = [150, 106, 62];
+/// A dam block drawn as a box: grey weathered stone.
+const STONE_DAM: [u8; 3] = [132, 128, 120];
 const BONE_DECK: [u8; 3] = [226, 218, 194];
 const GLASS_DECK: [u8; 3] = [150, 226, 242];
 const GLASS_DECK_GLOW: u8 = 90;
@@ -270,6 +272,7 @@ pub fn stats_of(b: &BuildingRecord) -> BuildingStats {
             record::Role::Stakes => Role::Stakes,
             record::Role::Barricade => Role::Barricade,
             record::Role::Trap => Role::Trap,
+            record::Role::Dam => Role::Dam,
         },
         tier: b.tier,
         upgrades_from: (b.upgrades_from != record::NONE).then_some(b.upgrades_from),
@@ -413,6 +416,16 @@ impl Table {
         (self.stats.get(usize::from(building))).is_some_and(|s| s.role == Role::Bridge)
     }
 
+    /// Whether `building` is a dam (drawn like a bridge, but straight).
+    pub fn is_dam(&self, building: BuildingId) -> bool {
+        (self.stats.get(usize::from(building))).is_some_and(|s| s.role == Role::Dam)
+    }
+
+    /// Whether `building` is drawn as a deck: a bridge or a dam.
+    pub fn is_deck(&self, building: BuildingId) -> bool {
+        self.is_bridge(building) || self.is_dam(building)
+    }
+
     /// Whether `building` is a line of stakes or a barricade (field works,
     /// drawn with the wall tool but never a wall slab).
     pub fn is_fieldwork(&self, building: BuildingId) -> bool {
@@ -426,7 +439,7 @@ impl Table {
     pub fn line_kind(&self, building: BuildingId) -> Option<Kind> {
         let stats = self.stats.get(usize::from(building))?;
         match stats.role {
-            Role::Bridge => None,
+            Role::Bridge | Role::Dam => None,
             Role::Stakes if stats.flags & LINE != 0 => Some(Kind::Stakes),
             Role::Barricade if stats.flags & LINE != 0 => Some(Kind::Barricade),
             _ if stats.flags & GATE != 0 => Some(Kind::Gate),
@@ -502,6 +515,7 @@ impl Table {
     pub fn wall_look(&self, building: BuildingId, open: bool) -> WallLook {
         match self.stats.get(usize::from(building)) {
             Some(s) if s.role == Role::Bridge => bridge_look(self.faction(building)),
+            Some(s) if s.role == Role::Dam => dam_look(self.faction(building)),
             Some(s) if matches!(s.role, Role::Stakes | Role::Barricade) => {
                 fieldwork_look(s.role, self.faction(building))
             }
@@ -625,6 +639,8 @@ pub struct Looks {
     kit: Option<crate::bridge_kit::BridgeKit>,
     /// By building type, whether it is a bridge.
     bridges: Vec<bool>,
+    /// By building type, the kit of a dam, if the pack has all of it.
+    dam_kits: Vec<Option<crate::dam_kit::DamKit>>,
     /// By building type, the kit a drawn wall is built from, if it has one.
     wall_kits: Vec<Option<crate::wall_kit::WallKit>>,
 }
@@ -727,8 +743,21 @@ impl Looks {
             walls,
             kit: crate::bridge_kit::BridgeKit::new(models),
             bridges: table.stats.iter().map(BuildingStats::is_bridge).collect(),
+            dam_kits: (table.names.iter().zip(&table.stats))
+                .map(|(name, s)| {
+                    s.is_dam()
+                        .then(|| crate::dam_kit::DamKit::new(models, name))
+                        .flatten()
+                })
+                .collect(),
             wall_kits,
         }
+    }
+
+    /// The kit that builds dam type `building`, if it is a dam and the
+    /// pack has its pieces.
+    pub fn dam_kit_for(&self, building: BuildingId) -> Option<&crate::dam_kit::DamKit> {
+        self.dam_kits.get(usize::from(building))?.as_ref()
     }
 
     /// The kit that builds drawn wall type `building`, if it has one.
@@ -887,6 +916,7 @@ pub fn height_of(role: Role) -> f32 {
     match role {
         Role::Wall => WALL_HEIGHT,
         Role::Bridge => DECK_TOP + RAIL_HEIGHT,
+        Role::Dam => crate::dam_kit::DAM_TOP + DAM_PARAPET,
         Role::Stakes => STAKE_HEIGHT,
         Role::Barricade => BARRICADE_HEIGHT,
         Role::Trap => TRAP_HEIGHT,
@@ -943,9 +973,10 @@ fn spots_along(s: &StructureView, len: f32) -> Option<impl Iterator<Item = (Vec2
 }
 
 /// Whether a building drawn as a line is drawn as boxes, never a model:
-/// stakes and barricades. Walls (the Palisade) and bridges have models.
+/// stakes and barricades. Walls (the Palisade), bridges and dams have models.
 fn boxed_line(stats: &BuildingStats) -> bool {
-    stats.flags & gc_sim::structures::LINE != 0 && !matches!(stats.role, Role::Wall | Role::Bridge)
+    stats.flags & gc_sim::structures::LINE != 0
+        && !matches!(stats.role, Role::Wall | Role::Bridge | Role::Dam)
 }
 
 /// How much of a model's length a wall piece may come short by before it
@@ -1110,6 +1141,27 @@ pub fn bridge_look(faction: Option<Faction>) -> WallLook {
         colour: Some(colour),
         glow,
         lift: DECK_LIFT,
+        ..WallLook::PLAIN
+    }
+}
+
+/// How far a dam's parapets stand above its walkway.
+const DAM_PARAPET: f32 = 0.44;
+
+/// The look of a dam tile of `faction` drawn as a box (a dam without its
+/// models): a block a tile wide whose top is the walkway.
+pub fn dam_look(faction: Option<Faction>) -> WallLook {
+    let (colour, glow) = match faction {
+        Some(Faction::CarrionConcord) => (BONE_DECK, 0),
+        Some(Faction::Choir) => (GLASS_DECK, GLASS_DECK_GLOW),
+        Some(Faction::Brood) => (CHITIN_DECK, 0),
+        _ => (STONE_DAM, 0),
+    };
+    WallLook {
+        height: crate::dam_kit::DAM_TOP,
+        thick: 1.0,
+        colour: Some(colour),
+        glow,
         ..WallLook::PLAIN
     }
 }
@@ -3172,6 +3224,14 @@ pub fn why(refusal: Refusal) -> &'static str {
         Refusal::Unseen => "Aim it at an enemy regiment you can see.",
         Refusal::Sturdy => "Only a regiment below half strength can be foreclosed on.",
         Refusal::Guarded => "Titan-spawn guard this ground: clear their camp first.",
+        Refusal::Undammable => {
+            "A dam goes straight across one stretch of a river with a ford, no wider than 16 tiles and not near another dam."
+        }
+        Refusal::Drowns => {
+            "Its reservoir would drown a main hall, the Heart, a Shrine or a hamlet."
+        }
+        Refusal::DamLimit => "No more dams: two each, six on the map.",
+        Refusal::Low => "The reservoir must be a third full to open the spillway.",
     }
 }
 
@@ -3338,6 +3398,26 @@ mod tests {
             assert!(table.stand_height(b, false) < WALL_HEIGHT);
         }
         assert_eq!(seen.len(), 4, "{seen:?}");
+    }
+
+    #[test]
+    fn every_dam_stands_men_on_its_walkway_and_has_a_kit() {
+        let data = crate::data::load();
+        let table = Table::new(&data);
+        let models = crate::models::load().unwrap();
+        let looks = Looks::new(&table, &models);
+        let dams: Vec<_> = (0..table.len() as BuildingId)
+            .filter(|&b| table.is_dam(b))
+            .collect();
+        assert_eq!(dams.len(), 4);
+        for b in dams {
+            assert!(table.is_deck(b) && !table.is_bridge(b) && table.is_wall(b));
+            assert!((table.stand_height(b, false) - crate::dam_kit::DAM_TOP).abs() < 1e-6);
+            assert!(looks.dam_kit_for(b).is_some(), "{}", table.name(b));
+            // Its finished tile and its stages are models, not boxes.
+            assert!(looks.finished(b).is_some(), "{}", table.name(b));
+            assert_eq!(table.line_kind(b), None);
+        }
     }
 
     #[test]
@@ -3710,6 +3790,7 @@ mod tests {
         // And the wall kits' pieces (assets-src/buildings/wall-kits.ron:
         // "Palisade Kit Run A", "Bone Fence Kit L3 Run B", ...): a generator
         // lays them along each drawn wall, so none dresses a building by name.
+        // So are the dam kits' ("Weir Kit Deck", ...).
         let kit = kit
             + models
                 .models
@@ -3717,7 +3798,11 @@ mod tests {
                 .filter(|m| {
                     m.is_still()
                         && (m.name().starts_with("Palisade Kit ")
-                            || m.name().starts_with("Bone Fence Kit "))
+                            || m.name().starts_with("Bone Fence Kit ")
+                            // The dam kits (assets-src/buildings/dams.ron): `dam_kit`.
+                            || crate::dam_kit::KITS
+                                .iter()
+                                .any(|(_, prefix)| m.name().starts_with(&format!("{prefix} "))))
                 })
                 .count();
         assert_eq!(

@@ -4075,6 +4075,7 @@ mod tests {
                 tuning: None,
                 shooting: None,
                 gate: None,
+                dam: None,
                 tips_open: None,
             }),
             ..Extras::default()

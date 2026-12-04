@@ -30,6 +30,13 @@ const BRIDGE_WIDTH: f32 = gc_sim::drawn::BRIDGE_WIDTHS[0] as f32;
 /// model's deck (two lanes, each with its rail on the outside). Drawn
 /// bridges are built from the timber kit's pieces instead (`bridge_kit`).
 const BRIDGE_LANES: f32 = 2.0;
+/// The narrowest dam a player can draw, in lanes across the flow
+/// (`gc_sim::rivers::dams::DAM_WIDTHS`): every lane a tile wide, the
+/// parapets standing outside them.
+const DAM_LANES: f32 = gc_sim::rivers::dams::DAM_WIDTHS[0] as f32;
+/// A dam's walkway lies this far up, so its floor is looked for below
+/// [`DAM_FLOOR_BELOW`] (its parapet tops stand higher).
+const DAM_FLOOR_BELOW: f32 = 1.2;
 /// The height band a model's passage must be open in, above its floor or
 /// deck, in tiles: from the ankles to the chest of a man.
 const BAND: (f32, f32) = (0.1, 1.2);
@@ -73,6 +80,10 @@ fn passages(table: &Table, models: &Models<'_>) -> Vec<Passage> {
                 (width, tris().map(|t| doorway(&t, width / 2.0)))
             } else if table.is_bridge(b) {
                 (BRIDGE_WIDTH, tris().map(|t| deck(&t)))
+            } else if table.is_dam(b) {
+                // A dam's walkway is its lanes side by side, three at
+                // least; its finished tile model is one lane.
+                (DAM_LANES, tris().map(|t| dam(&t)))
             } else {
                 return None;
             };
@@ -189,8 +200,8 @@ fn gaps(mut blocks: Vec<(f32, f32)>, from: f32, to: f32) -> Vec<(f32, f32)> {
 
 /// The top of a model's floor (a gate's threshold, a bridge's deck): the
 /// highest face that looks up from under the middle of the way through,
-/// below [`FLOOR_BELOW`]; 0 if there is none.
-fn floor(tris: &[Triangle]) -> f32 {
+/// below `below`; 0 if there is none.
+fn floor(tris: &[Triangle], below: f32) -> f32 {
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     tris.iter()
         .filter(|t| {
@@ -208,7 +219,7 @@ fn floor(tris: &[Triangle]) -> f32 {
             flat && over && n[1] != 0.0
         })
         .map(|t| (t[0][1] + t[1][1] + t[2][1]) / 3.0)
-        .filter(|&y| y < FLOOR_BELOW)
+        .filter(|&y| y < below)
         .fold(0.0, f32::max)
 }
 
@@ -222,7 +233,7 @@ fn doorway(tris: &[Triangle], half: f32) -> f32 {
     };
     let across = if extent(0) >= extent(2) { 0 } else { 2 };
     let half = extent(across).min(half);
-    let top = floor(tris);
+    let top = floor(tris, FLOOR_BELOW);
     gaps(
         blocked(tris, across, top + BAND.0, top + BAND.1),
         -half,
@@ -238,7 +249,7 @@ fn doorway(tris: &[Triangle], half: f32) -> f32 {
 /// stretch of one lane from its inner edge, twice, at [`BAND`] above the
 /// deck.
 fn deck(tris: &[Triangle]) -> f32 {
-    let top = floor(tris);
+    let top = floor(tris, FLOOR_BELOW);
     let free = gaps(blocked(tris, 0, top + BAND.0, top + BAND.1), -0.5, 0.5);
     // The two lanes meet at their inner edges: whichever edge is open.
     let edge = |e: f32| {
@@ -248,6 +259,16 @@ fn deck(tris: &[Triangle]) -> f32 {
             .fold(0.0, f32::max)
     };
     BRIDGE_LANES * edge(-0.5).max(edge(0.5))
+}
+
+/// The free width of a dam's walkway built from dam tile model `tris` (one
+/// lane, its walkway [`DAM_FLOOR_BELOW`] or less up, parapets outside the
+/// lane): the free stretch of the lane at [`BAND`] above the walkway,
+/// [`DAM_LANES`] times.
+fn dam(tris: &[Triangle]) -> f32 {
+    let top = floor(tris, DAM_FLOOR_BELOW);
+    let free = gaps(blocked(tris, 0, top + BAND.0, top + BAND.1), -0.5, 0.5);
+    DAM_LANES * free.iter().map(|(a, b)| b - a).fold(0.0, f32::max)
 }
 
 #[test]
@@ -342,6 +363,20 @@ fn the_measures_find_a_doorway_and_a_deck() {
         level(0.44, 0.46, -0.5, 0.5, 0.55).to_vec(),
     ]
     .concat();
-    assert!((floor(&lane) - 0.3).abs() < 1e-3, "{}", floor(&lane));
+    assert!((floor(&lane, FLOOR_BELOW) - 0.3).abs() < 1e-3);
     assert!((deck(&lane) - 1.88).abs() < 1e-3, "{}", deck(&lane));
+    // A dam lane: a walkway 1.0 up (found only below the dam's own limit)
+    // and a parapet outside the lane, which leaves the lane free.
+    let walkway = [
+        level(-0.5, 0.5, -0.5, 0.5, 1.0).to_vec(),
+        wall(0.52, -0.5, 0.5, 1.0, 1.44).to_vec(),
+    ]
+    .concat();
+    assert!(floor(&walkway, FLOOR_BELOW) < 1e-3);
+    assert!((floor(&walkway, DAM_FLOOR_BELOW) - 1.0).abs() < 1e-3);
+    assert!(
+        (dam(&walkway) - DAM_LANES).abs() < 1e-3,
+        "{}",
+        dam(&walkway)
+    );
 }

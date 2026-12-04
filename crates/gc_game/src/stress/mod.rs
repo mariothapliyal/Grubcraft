@@ -37,6 +37,8 @@ mod column_of_march;
 mod company_turns;
 mod crest_crossing;
 mod crossing;
+mod dam_burst;
+mod dam_walkway;
 mod draw_the_road;
 mod dropped;
 mod evolve_tithe;
@@ -102,6 +104,8 @@ const SCENARIOS: &[Scenario] = &[
     mountain::SCENARIO,
     bridge_flood::SCENARIO,
     bridge_flood_armies::SCENARIO,
+    dam_walkway::SCENARIO,
+    dam_burst::SCENARIO,
     wall_line::SCENARIO,
     ai_ring::SCENARIO,
     rally::SCENARIO,

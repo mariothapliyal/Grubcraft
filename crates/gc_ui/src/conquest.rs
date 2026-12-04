@@ -150,9 +150,23 @@ pub struct StructurePanel<'a> {
     /// A gate of yours: a line on how it is set, and one on whether it is
     /// open right now (None for any other building).
     pub gate: Option<(&'a str, &'a str)>,
+    /// A dam of yours: its reservoir (None for any other building).
+    pub dam: Option<DamPanel<'a>>,
     /// Whether it has tips, and whether they are showing: draws the info
     /// button on its card (None for a building with no tips).
     pub tips_open: Option<bool>,
+}
+
+/// A dam's reservoir, on its building card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DamPanel<'a> {
+    /// How full the reservoir is, 0 to 1 (None while the dam isn't holding).
+    pub level: Option<f32>,
+    /// The reservoir line: "Reservoir 72%, full in about 40 s", or why it
+    /// is not holding.
+    pub line: &'a str,
+    /// A second line, such as "Spillway open".
+    pub note: Option<&'a str>,
 }
 
 /// One tip of a [`TipsCard`]: a small picture and a sentence.
@@ -601,7 +615,28 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
     });
     let chars = (inner.w / CELL_W).max(1) as usize;
     let mut y = portrait.bottom() + 6;
-    for (text, color) in state.into_iter().chain(tuning).chain(shooting).chain(gate) {
+    let dam = s.dam.into_iter().flat_map(|d| {
+        let line = (d.line.to_string(), theme::INK);
+        let note = d.note.map(|n| (n.to_string(), muted_ink()));
+        [Some(line), note].into_iter().flatten()
+    });
+    if let Some(level) = s.dam.and_then(|d| d.level)
+        && y + 8 <= inner.bottom()
+    {
+        ink_meter(
+            draw,
+            Rect::new(inner.x, y, inner.w, 8),
+            level.clamp(0.0, 1.0),
+            theme::WOAD,
+        );
+        y += 12;
+    }
+    for (text, color) in (state.into_iter())
+        .chain(tuning)
+        .chain(shooting)
+        .chain(gate)
+        .chain(dam)
+    {
         for line in wrap(&text, chars) {
             if y + CELL_H > inner.bottom() {
                 return;
