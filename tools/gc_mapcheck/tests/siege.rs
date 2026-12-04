@@ -143,3 +143,12 @@ fn the_siege_story_maps_check_clean() {
         assert!(r.warnings.is_empty(), "{name}: {:?}", r.warnings);
     }
 }
+
+#[test]
+fn a_dam_must_cross_water() {
+    let e = edited(
+        "(kind: Hall,",
+        "(kind: Dam, at: (20, 200), to: Some((30, 200)), label: \"Dry Dam\"), (kind: Hall,",
+    );
+    assert!(has(&e, "crosses no water"), "{e:?}");
+}

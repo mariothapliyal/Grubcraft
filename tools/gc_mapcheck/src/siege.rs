@@ -4,21 +4,23 @@
 //! defenders' towers and walls, and every act can be fought more than one
 //! way, with a way for a big army and room to deploy before the main line.
 
-use crate::check::{Report, Search};
+use crate::check::{Report, euclid};
 use crate::map::{Ground, Map};
 use gc_map::def::*;
+use gc_map::grown::preset::BIG_FORMATION_TILES;
+use gc_sim::terrain::DOWNHILL_RANGE_PERCENT;
 
 /// Most holdings a map may have (they have their own pool in the sim).
-pub const MAX_HOLDINGS: usize = 16;
+const MAX_HOLDINGS: usize = 16;
+/// The longest a defending tower reaches on the flat, tiles.
+const TOWER_REACH: i32 = 40;
 /// The camp stands at least this far from every tower, gatehouse and wall
-/// of the defenders: the longest tower reach (40 tiles) shooting downhill
-/// (115%), and the longest-reaching foot on a manned wall (32 tiles, 120%
-/// and downhill: 44), with room to spare.
-pub const CAMP_CLEAR: i32 = 50;
-/// A way a regiment marches in line: the `wide_ways` big-formation width.
-pub const BIG_ARMY_WIDTH: i32 = 9;
+/// of the defenders: the longest tower reach shooting downhill, with room
+/// to spare (the longest-reaching foot on a manned wall, 32 tiles at 120%
+/// and downhill, reaches 44).
+const CAMP_CLEAR: i32 = TOWER_REACH * DOWNHILL_RANGE_PERCENT / 100 + 4;
 /// The open ground an army needs before a main line: a disc this wide.
-pub const DEPLOY_ACROSS: i32 = 40;
+pub(crate) const DEPLOY_ACROSS: i32 = 40;
 /// Share of the deploying disc that must be walkable, percent.
 const DEPLOY_OPEN_PERCENT: usize = 75;
 /// A holding's yard: walkable ground within this many tiles of it.
@@ -29,10 +31,8 @@ const MEASURE: i32 = 30;
 /// stand on a gate or a wall the terrain search can't see).
 const NEAR_POINT: i32 = 3;
 
-/// Check `def`'s siege on `map` (built from it). Returns quietly for a map
-/// with none.
-pub fn siege(def: &MapDef, map: &Map, walk: &[bool], r: &mut Report) {
-    let Some(s) = &def.siege else { return };
+/// Check the siege `s` of `def` on `map` (built from it).
+pub fn siege(def: &MapDef, s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
     let before = r.errors.len();
     if def.symmetry != Symmetry::None {
         r.err("a siege map has no symmetry: its two sides are different land");
@@ -52,21 +52,30 @@ pub fn siege(def: &MapDef, map: &Map, walk: &[bool], r: &mut Report) {
     if r.errors.len() > before {
         return;
     }
-    let from: Vec<Search> = (s.attacker_starts.iter())
-        .map(|&p| Search::run(map, walk, p, None))
-        .collect();
+    let land = Land::new(map, walk);
     for h in &s.holdings {
-        if from.iter().any(|f| f.to_object(h.at).is_none()) {
+        if !s.attacker_starts.iter().all(|&c| land.joined(c, h.at)) {
             r.err(format!(
                 "holding '{}' at {:?} can't be reached from every attackers' camp",
                 h.label, h.at
             ));
         }
     }
+    // The defenders can fall back to their last stand.
+    if let Some(last) = s.holdings.iter().find(|h| h.last) {
+        for &d in &s.defender_starts {
+            if !land.joined(d, last.at) {
+                r.err(format!(
+                    "the defenders' start at {d:?} can't reach the last objective '{}'",
+                    last.label
+                ));
+            }
+        }
+    }
     camp(s, r);
-    routes(s, map, walk, r);
+    routes(s, &land, r);
     ramps(s, map, r);
-    beats(s, map, walk, r);
+    beats(s, &land, r);
     let acts: Vec<usize> = (1..=3)
         .map(|a| s.holdings.iter().filter(|h| h.act == a).count())
         .collect();
@@ -91,7 +100,7 @@ fn starts(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
     ];
     for (side, list) in sides {
         for &p in list {
-            if !map.in_bounds(p) || !walk[map.idx(p)] {
+            if !open(map, walk, p) {
                 r.err(format!("the {side} start at {p:?} isn't open ground"));
             }
         }
@@ -144,24 +153,20 @@ fn holdings(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
             continue;
         }
         // A yard to stand in: regiments up on a walkway don't count.
-        let r2 = YARD_RADIUS * YARD_RADIUS;
-        let mut closed = 0;
-        for dy in -YARD_RADIUS..=YARD_RADIUS {
-            for dx in -YARD_RADIUS..=YARD_RADIUS {
-                let q = (h.at.0 + dx, h.at.1 + dy);
-                if dx * dx + dy * dy <= r2 && (!map.in_bounds(q) || !walk[map.idx(q)]) {
-                    closed += 1;
-                }
-            }
-        }
-        if closed > 0 {
+        let (open, all) = disc_open(map, walk, h.at, YARD_RADIUS);
+        if open < all {
             r.err(format!(
-                "holding '{}' at {:?} has no yard: {closed} tiles within {YARD_RADIUS} can't be stood on",
-                h.label, h.at
+                "holding '{}' at {:?} has no yard: {} tiles within {YARD_RADIUS} can't be stood on",
+                h.label,
+                h.at,
+                all - open
             ));
         }
         for w in &s.works {
-            if work_tiles(w).iter().any(|&t| dist(t, h.at) <= YARD_RADIUS) {
+            if work_tiles(w)
+                .iter()
+                .any(|&t| euclid(t, h.at) <= YARD_RADIUS)
+            {
                 r.err(format!(
                     "holding '{}' at {:?} has the {:?} at {:?} in its yard",
                     h.label, h.at, w.kind, w.at
@@ -172,26 +177,35 @@ fn holdings(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
 }
 
 /// The tiles a work stands on, roughly: a line's tiles, or its own.
-pub fn work_tiles(w: &WorkDef) -> Vec<Pos> {
+pub(crate) fn work_tiles(w: &WorkDef) -> Vec<Pos> {
     match w.to {
         Some(to) => line_tiles(w.at, to),
         None => vec![w.at],
     }
 }
 
-/// The tiles from `a` to `b`, one a step along the longer axis.
-pub fn line_tiles(a: Pos, b: Pos) -> Vec<Pos> {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let steps = dx.abs().max(dy.abs()).max(1);
-    let round = |v: i32| (2 * v + steps).div_euclid(2 * steps);
-    (0..=steps)
-        .map(|k| (a.0 + round(dx * k), a.1 + round(dy * k)))
-        .collect()
+/// The tiles from `a` to `b`, as the game draws a wall between them.
+pub(crate) fn line_tiles(a: Pos, b: Pos) -> Vec<Pos> {
+    gc_sim::walls::line_steps(a, b).collect()
 }
 
-fn dist(a: Pos, b: Pos) -> i32 {
-    let (dx, dy) = (i64::from(a.0 - b.0), i64::from(a.1 - b.1));
-    ((dx * dx + dy * dy) as u64).isqrt() as i32
+/// Whether tile `q` is inside the map and can be stood on.
+fn open(map: &Map, walk: &[bool], q: Pos) -> bool {
+    map.in_bounds(q) && walk[map.idx(q)]
+}
+
+/// The tiles within `rad` of `at` that can be stood on, and all of them.
+fn disc_open(map: &Map, walk: &[bool], at: Pos, rad: i32) -> (usize, usize) {
+    let (mut open_tiles, mut all) = (0, 0);
+    for dy in -rad..=rad {
+        for dx in -rad..=rad {
+            if dx * dx + dy * dy <= rad * rad {
+                all += 1;
+                open_tiles += usize::from(open(map, walk, (at.0 + dx, at.1 + dy)));
+            }
+        }
+    }
+    (open_tiles, all)
 }
 
 fn works(s: &SiegeDef, map: &Map, r: &mut Report) {
@@ -235,6 +249,13 @@ fn works(s: &SiegeDef, map: &Map, r: &mut Report) {
                 break;
             }
         }
+        if w.kind == WorkKind::Dam
+            && !work_tiles(w)
+                .iter()
+                .any(|&t| map.in_bounds(t) && map.heights[map.idx(t)] < map.level_of(map.idx(t)))
+        {
+            r.err(format!("{what} crosses no water"));
+        }
     }
 }
 
@@ -247,7 +268,10 @@ fn camp(s: &SiegeDef, r: &mut Report) {
     };
     for &c in &s.attacker_starts {
         for w in s.works.iter().filter(shooting) {
-            if let Some(t) = work_tiles(w).into_iter().find(|&t| dist(t, c) < CAMP_CLEAR) {
+            if let Some(t) = work_tiles(w)
+                .into_iter()
+                .find(|&t| euclid(t, c) < CAMP_CLEAR)
+            {
                 r.err(format!(
                     "the attackers' camp at {c:?} is within {CAMP_CLEAR} tiles of the {:?} at {t:?}",
                     w.kind
@@ -263,21 +287,22 @@ fn camp(s: &SiegeDef, r: &mut Report) {
 fn width_at(map: &Map, walk: &[bool], p: Pos, dx: i32, dy: i32) -> i32 {
     let len = f64::from(dx * dx + dy * dy).sqrt().max(1.0);
     let (nx, ny) = (-f64::from(dy) / len, f64::from(dx) / len);
-    let open = |k: i32| {
+    let clear = |k: i32| {
         let q = (
             p.0 + (nx * f64::from(k)).round() as i32,
             p.1 + (ny * f64::from(k)).round() as i32,
         );
-        map.in_bounds(q) && walk[map.idx(q)]
+        open(map, walk, q)
     };
-    if !open(0) {
+    if !clear(0) {
         return 0;
     }
-    let side = |sign: i32| (1..=MEASURE).take_while(|&k| open(sign * k)).count() as i32;
+    let side = |sign: i32| (1..=MEASURE).take_while(|&k| clear(sign * k)).count() as i32;
     1 + side(1) + side(-1)
 }
 
-fn routes(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
+fn routes(s: &SiegeDef, land: &Land, r: &mut Report) {
+    let (map, walk) = (land.map, land.walk);
     for route in &s.routes {
         let name = format!("route '{}'", route.label);
         if route.points.len() < 2 {
@@ -290,7 +315,7 @@ fn routes(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
         }
         // Each leg can be walked (to within a few tiles of its waypoints,
         // which may stand on a gate or a wall).
-        if let Err(e) = walk_chain(map, walk, &route.points) {
+        if let Err(e) = land.walk_chain(&route.points) {
             r.err(format!("{name} {e}"));
         }
         // Its narrowest along its legs, a few tiles clear of each
@@ -308,14 +333,15 @@ fn routes(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
                 }
             }
         }
-        if narrowest.0 != i32::MAX && narrowest.0 < route.width {
+        if narrowest.0 < route.width {
             r.err(format!(
                 "{name} is {} tiles wide at {:?}, under the {} written",
                 narrowest.0, narrowest.1, route.width
             ));
         }
         if let Some(d) = route.deploy {
-            let open = deploy_room(map, walk, d);
+            let (open, all) = disc_open(map, walk, d, DEPLOY_ACROSS / 2);
+            let open = open * 100 / all;
             if open < DEPLOY_OPEN_PERCENT {
                 r.err(format!(
                     "{name}'s deploying ground at {d:?} is {open}% open, under {DEPLOY_OPEN_PERCENT}% of {DEPLOY_ACROSS} tiles across"
@@ -325,15 +351,18 @@ fn routes(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
     }
     for act in 1..=3u8 {
         let ways: Vec<_> = s.routes.iter().filter(|r| r.act == act).collect();
-        if ways.iter().filter(|w| !w.gate).count() < 2 {
+        let besides_gate = ways.iter().filter(|w| !w.gate).count();
+        if besides_gate < 2 {
             r.err(format!(
-                "act {act} has {} ways at its works besides the gate, not 2",
-                ways.iter().filter(|w| !w.gate).count()
+                "act {act} has {besides_gate} ways at its works besides the gate, not 2"
             ));
         }
-        if !ways.iter().any(|w| w.width >= BIG_ARMY_WIDTH && !w.hidden) {
+        if !ways
+            .iter()
+            .any(|w| w.width >= BIG_FORMATION_TILES && !w.hidden)
+        {
             r.err(format!(
-                "act {act} has no way {BIG_ARMY_WIDTH} tiles wide for a big army"
+                "act {act} has no way {BIG_FORMATION_TILES} tiles wide for a big army"
             ));
         }
     }
@@ -344,37 +373,68 @@ fn routes(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
     }
 }
 
-/// The walkable share of a disc [`DEPLOY_ACROSS`] wide round `at`, percent.
-pub fn deploy_room(map: &Map, walk: &[bool], at: Pos) -> usize {
-    let rad = DEPLOY_ACROSS / 2;
-    let (mut open, mut all) = (0, 0);
-    for dy in -rad..=rad {
-        for dx in -rad..=rad {
-            if dx * dx + dy * dy > rad * rad {
-                continue;
-            }
-            all += 1;
-            let q = (at.0 + dx, at.1 + dy);
-            if map.in_bounds(q) && walk[map.idx(q)] {
-                open += 1;
-            }
-        }
-    }
-    open * 100 / all.max(1)
+/// Which stretch of walkable land each tile is in, so whether two places
+/// join is one comparison (the terrain search never cuts a corner, so
+/// stepping four ways joins the same tiles as its eight).
+struct Land<'a> {
+    map: &'a Map,
+    walk: &'a [bool],
+    stretch: Vec<u32>,
 }
 
-/// Whether each leg of a chain of points can be walked, each point taken
-/// as the nearest open ground within [`NEAR_POINT`].
-fn walk_chain(map: &Map, walk: &[bool], points: &[Pos]) -> Result<(), String> {
-    for leg in points.windows(2) {
-        let from = nearest_open(map, walk, leg[0])
-            .ok_or_else(|| format!("point {:?} isn't near open ground", leg[0]))?;
-        let search = Search::run(map, walk, from, None);
-        if nearest_open(map, walk, leg[1]).is_none_or(|to| search.dist[map.idx(to)] == u32::MAX) {
-            return Err(format!("can't be walked from {:?} to {:?}", leg[0], leg[1]));
+impl<'a> Land<'a> {
+    const NONE: u32 = u32::MAX;
+
+    fn new(map: &'a Map, walk: &'a [bool]) -> Land<'a> {
+        let mut stretch = vec![Self::NONE; walk.len()];
+        let mut queue = Vec::new();
+        let mut next = 0;
+        for start in 0..walk.len() {
+            if !walk[start] || stretch[start] != Self::NONE {
+                continue;
+            }
+            stretch[start] = next;
+            queue.push(start);
+            while let Some(i) = queue.pop() {
+                let (x, y) = (i as i32 % map.n, i as i32 / map.n);
+                for q in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                    if open(map, walk, q) && stretch[map.idx(q)] == Self::NONE {
+                        stretch[map.idx(q)] = next;
+                        queue.push(map.idx(q));
+                    }
+                }
+            }
+            next += 1;
         }
+        Land { map, walk, stretch }
     }
-    Ok(())
+
+    /// The stretch of the open ground nearest `p` (within [`NEAR_POINT`]).
+    fn stretch_near(&self, p: Pos) -> Option<u32> {
+        nearest_open(self.map, self.walk, p).map(|q| self.stretch[self.map.idx(q)])
+    }
+
+    /// Whether regiments can walk between the open ground nearest `a` and
+    /// nearest `b`.
+    fn joined(&self, a: Pos, b: Pos) -> bool {
+        matches!((self.stretch_near(a), self.stretch_near(b)), (Some(x), Some(y)) if x == y)
+    }
+
+    /// Whether each leg of a chain of points can be walked, each point
+    /// taken as the nearest open ground within [`NEAR_POINT`].
+    fn walk_chain(&self, points: &[Pos]) -> Result<(), String> {
+        let mut at = None;
+        for (k, &p) in points.iter().enumerate() {
+            let here = self
+                .stretch_near(p)
+                .ok_or_else(|| format!("point {p:?} isn't near open ground"))?;
+            if at.is_some_and(|a| a != here) {
+                return Err(format!("can't be walked from {:?} to {p:?}", points[k - 1]));
+            }
+            at = Some(here);
+        }
+        Ok(())
+    }
 }
 
 /// The nearest walkable tile within [`NEAR_POINT`] of `p`.
@@ -383,7 +443,7 @@ fn nearest_open(map: &Map, walk: &[bool], p: Pos) -> Option<Pos> {
     for dy in -NEAR_POINT..=NEAR_POINT {
         for dx in -NEAR_POINT..=NEAR_POINT {
             let q = (p.0 + dx, p.1 + dy);
-            if map.in_bounds(q) && walk[map.idx(q)] {
+            if open(map, walk, q) {
                 let d = dx * dx + dy * dy;
                 if best.is_none_or(|(b, _)| d < b) {
                     best = Some((d, q));
@@ -413,7 +473,7 @@ fn ramps(s: &SiegeDef, map: &Map, r: &mut Report) {
     }
 }
 
-fn beats(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
+fn beats(s: &SiegeDef, land: &Land, r: &mut Report) {
     for beat in &s.beats {
         match beat {
             BeatDef::Beacon {
@@ -428,12 +488,13 @@ fn beats(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
                 };
                 // The relief army comes in at `from`, marches down its road
                 // and must then reach the fight round the holding.
-                let mut chain = vec![*from];
-                chain.extend(road.iter().copied());
-                chain.push(h.at);
-                if let Some(p) = chain.iter().find(|&&p| !map.in_bounds(p)) {
+                let chain: Vec<Pos> = std::iter::once(*from)
+                    .chain(road.iter().copied())
+                    .chain([h.at])
+                    .collect();
+                if let Some(p) = chain.iter().find(|&&p| !land.map.in_bounds(p)) {
                     r.err(format!("the beacon's road point {p:?} is outside the map"));
-                } else if let Err(e) = walk_chain(map, walk, &chain) {
+                } else if let Err(e) = land.walk_chain(&chain) {
                     r.err(format!("the beacon's relief road {e}"));
                 }
             }

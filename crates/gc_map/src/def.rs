@@ -605,6 +605,13 @@ impl MapDef {
             _ if def.grown.is_some() && !(def.rivers.is_empty() && def.lakes.is_empty()) => {
                 Err("grown land makes its own water: no rivers or lakes on it".into())
             }
+            _ if def
+                .terrain
+                .iter()
+                .any(|op| op.to.is_some() && !matches!(op.shape, Shape::Line { .. })) =>
+            {
+                Err("only a Line stamp slopes: `to` on a Disc or Rect".into())
+            }
             _ => Ok(def),
         }
     }

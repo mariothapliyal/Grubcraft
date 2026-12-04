@@ -43,3 +43,11 @@ fn a_causeway_with_a_hard_edge_has_cliffs_for_sides() {
     assert_eq!(ground[64 * n + 90], Ground::Open);
     assert!((60..68).any(|y| ground[y * n + 90] == Ground::Blocked));
 }
+
+#[test]
+fn only_a_line_can_slope() {
+    let text = "MapDef(name: \"Odd\", size: Duel, symmetry: None, players: 2, base: 48, water: 8, objects: [],
+        terrain: [(shape: Disc(at: (64, 64), r: 8), mode: Raise, height: 64, to: Some(160), edge: 4)])";
+    let e = MapDef::parse(text).unwrap_err();
+    assert!(e.contains("only a Line stamp slopes"), "{e}");
+}

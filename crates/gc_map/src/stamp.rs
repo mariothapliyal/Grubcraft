@@ -8,7 +8,7 @@
 //! Everything is integer arithmetic, so every machine builds the same bytes
 //! from the same file.
 
-use crate::def::{CoverKind, MapDef, Mode, Noise, Pos, Shape, Symmetry};
+use crate::def::{CoverKind, MapDef, Mode, Noise, Pos, Shape, Symmetry, TerrainOp};
 use crate::map::{Map, Placed, SAMPLES_PER_TILE, sample_of_sim};
 use gc_fixed::isqrt_u64;
 use gc_sim::terrain::HEIGHT_UNITS;
@@ -86,10 +86,14 @@ pub(crate) fn images(s: Shape, sym: Symmetry, tiles: i32) -> Vec<Shape> {
         .collect()
 }
 
+/// A tile position in samples.
+fn scaled(p: Pos) -> (i64, i64) {
+    (UNIT * i64::from(p.0), UNIT * i64::from(p.1))
+}
+
 /// The distance in samples from sample (px, py) to the shape's centre
 /// line, and the shape's half-width in samples.
 fn distance(s: Shape, px: i64, py: i64) -> (i64, i64) {
-    let scaled = |p: Pos| (UNIT * i64::from(p.0), UNIT * i64::from(p.1));
     match s {
         Shape::Disc { at, r } => {
             let (cx, cy) = scaled(at);
@@ -137,24 +141,29 @@ fn blend(h: i32, target: i32, w: i64, mode: Mode) -> i32 {
     }
 }
 
-/// How far along a line shape the nearest point to sample (px, py) lies,
-/// 0 at its start to 256 at its end (0 for any other shape).
-fn along(s: Shape, px: i64, py: i64) -> i64 {
-    let Shape::Line { a, b, .. } = s else {
-        return 0;
-    };
-    let (ax, ay, bx, by) = (
-        UNIT * i64::from(a.0),
-        UNIT * i64::from(a.1),
-        UNIT * i64::from(b.0),
-        UNIT * i64::from(b.1),
-    );
+/// How far along the line from `a` to `b` the nearest point to sample
+/// (px, py) lies, 0 at `a` to 256 at `b`.
+fn along(a: Pos, b: Pos, px: i64, py: i64) -> i64 {
+    let ((ax, ay), (bx, by)) = (scaled(a), scaled(b));
     let (ex, ey) = (bx - ax, by - ay);
     let len2 = ex * ex + ey * ey;
     if len2 == 0 {
         return 0;
     }
     (((px - ax) * ex + (py - ay) * ey) * 256 / len2).clamp(0, 256)
+}
+
+/// A stamp's target height in simulation units at sample (px, py) of its
+/// copy `s`: its height, or along a sloped line from `height` at the
+/// line's start to `to` at its end.
+fn target_at(op: &TerrainOp, s: Shape, px: i64, py: i64) -> i32 {
+    let sixteenths = match (op.to, s) {
+        (Some(to), Shape::Line { a, b, .. }) => {
+            i64::from(op.height) + i64::from(to - op.height) * along(a, b, px, py) / 256
+        }
+        _ => i64::from(op.height),
+    };
+    (sixteenths * i64::from(SIXTEENTH)) as i32
 }
 
 /// How strongly a stamp with the given edge (in tiles) takes hold at a
@@ -220,40 +229,31 @@ impl Map {
         // Each stamp's strength per sample, the strongest of its copies;
         // cleared again as the stamp is applied.
         let mut strength = vec![0u16; field.len()];
+        // The target of a sloped stamp's strongest copy per sample, kept
+        // only when some stamp slopes.
+        let any_slope = def.terrain.iter().any(|op| op.to.is_some());
+        let mut targets = vec![0i32; if any_slope { field.len() } else { 0 }];
         for op in &def.terrain {
             let copies = images(op.shape, def.symmetry, tiles);
             let boxes: Vec<_> = copies.iter().map(|&s| reach(s, op.edge, last)).collect();
-            // A slope along a line: each copy on its own (they never meet
-            // on a map that makes sense), its height running from `height`
-            // at the line's start to `to` at its end.
-            if let (Some(to), Shape::Line { .. }) = (op.to, op.shape) {
-                for (&s, &(x0, x1, y0, y1)) in copies.iter().zip(&boxes) {
-                    for y in y0..=y1 {
-                        for x in x0..=x1 {
-                            let w = weight(s, op.edge, x, y);
-                            if w == 0 {
-                                continue;
-                            }
-                            let t = along(s, x, y);
-                            let target = i64::from(op.height) + i64::from(to - op.height) * t / 256;
-                            let target = (target * i64::from(SIXTEENTH)) as i32;
-                            let h = &mut field[at(x, y)];
-                            *h = blend(*h, target, w, op.mode);
-                        }
-                    }
-                }
-                continue;
-            }
+            // Each sample takes the strongest copy's pull, toward that
+            // copy's target (which differs between copies only on a slope).
+            let sloped = op.to.is_some();
             for (&s, &(x0, x1, y0, y1)) in copies.iter().zip(&boxes) {
                 for y in y0..=y1 {
                     for x in x0..=x1 {
                         let w = weight(s, op.edge, x, y) as u16;
-                        let cell = &mut strength[at(x, y)];
-                        *cell = (*cell).max(w);
+                        let i = at(x, y);
+                        if w > strength[i] {
+                            strength[i] = w;
+                            if sloped {
+                                targets[i] = target_at(op, s, x, y);
+                            }
+                        }
                     }
                 }
             }
-            let target = op.height * SIXTEENTH;
+            let flat = op.height * SIXTEENTH;
             for &(x0, x1, y0, y1) in &boxes {
                 for y in y0..=y1 {
                     for x in x0..=x1 {
@@ -262,6 +262,7 @@ impl Map {
                         if w == 0 {
                             continue;
                         }
+                        let target = if sloped { targets[i] } else { flat };
                         let h = &mut field[i];
                         *h = blend(*h, target, i64::from(w), op.mode);
                     }

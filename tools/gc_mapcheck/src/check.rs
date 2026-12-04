@@ -66,8 +66,8 @@ pub fn check(def: &MapDef) -> Report {
     placement(&map, &walk, &mut r);
     // A Siege story map (docs/48) is checked for its siege: its sides,
     // holdings, works and routes, not a Conquest economy.
-    if def.siege.is_some() {
-        crate::siege::siege(def, &map, &walk, &mut r);
+    if let Some(s) = &def.siege {
+        crate::siege::siege(def, s, &map, &walk, &mut r);
         return r;
     }
     // A Field Battle map has armies and starts, no economy: it is checked
@@ -269,7 +269,7 @@ fn cheb(a: Pos, b: Pos) -> i32 {
     (a.0 - b.0).abs().max((a.1 - b.1).abs())
 }
 
-fn euclid(a: Pos, b: Pos) -> i32 {
+pub(crate) fn euclid(a: Pos, b: Pos) -> i32 {
     let (dx, dy) = (i64::from(a.0 - b.0), i64::from(a.1 - b.1));
     ((dx * dx + dy * dy) as u64).isqrt() as i32
 }
