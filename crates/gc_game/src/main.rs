@@ -277,6 +277,8 @@ mod sandbox;
 mod scars;
 mod scenery;
 mod selection;
+#[cfg(test)]
+mod siege_kit;
 mod showroom;
 mod siege;
 mod site_marks;

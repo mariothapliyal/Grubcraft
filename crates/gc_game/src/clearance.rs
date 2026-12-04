@@ -380,3 +380,125 @@ fn the_measures_find_a_doorway_and_a_deck() {
         dam(&walkway)
     );
 }
+
+/// The open width of a gate's doorway, in tiles (docs/26, "How gates are
+/// drawn"): the narrowest way a siege engine must pass.
+const GATE_OPEN: f32 = 2.84;
+/// A siege tower's boarding platform must clear a level-3 wall's end posts
+/// (2.9 tiles), so its model stands at least this high.
+const TOWER_MIN_HEIGHT: f32 = 3.3;
+/// A siege ramp is this many tiles wide (docs/48), a deck tile's span across.
+const RAMP_WIDTH: f32 = 5.0;
+/// A ramp deck's top above its plane (docs/49).
+const RAMP_DECK_TOP: f32 = 0.30;
+/// Columns abreast a siege ramp must take (docs/48: "a column three abreast
+/// or a monster").
+const RAMP_ABREAST: f32 = 3.0;
+
+/// A model's extent across (x) and up (y) at full detail, in tiles.
+fn extent(models: &Models<'_>, m: usize) -> (f32, f32) {
+    let r = &models.models[m];
+    let first = r.first_vertex as usize;
+    let vs = &models.vertices[first..first + r.vertex_count as usize];
+    let at = |axis: usize| vs.iter().map(|v| f32::from(v.pos[axis]) / POSITION_SCALE);
+    let (lo, hi) = at(1).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+    let x = at(0).fold(0.0_f32, |a, x| a.max(x.abs()));
+    (x * 2.0, hi - lo)
+}
+
+/// The siege kit (docs/48, docs/49) against the passages it must use: the
+/// engines go through a gate and a breach of three tiles, a siege tower
+/// stands taller than the highest wall, and a ramp's deck takes a column
+/// three abreast and the widest body between its kerbs.
+#[test]
+fn the_siege_kit_fits_its_passages() {
+    use crate::siege_kit as kit;
+    let data = crate::data::load();
+    let models = crate::models::load().expect("model pack");
+    let (body, body_unit) = widest_body(&data, &models);
+    let (column, column_unit) = widest_column(&data);
+    let room = body + 2.0 * MARGIN;
+    let needed = room.max(RAMP_ABREAST * column / COLUMN_FILES);
+    println!(
+        "widest walking body: {body_unit} {body:.2}; widest column {column_unit} {column:.2} \
+         ({COLUMN_FILES} abreast)"
+    );
+    let mut problems = Vec::new();
+    let find = |name: &str, problems: &mut Vec<String>| {
+        let m = models.by_name(name);
+        if m.is_none() {
+            problems.push(format!("{name}: no model"));
+        }
+        m
+    };
+    for name in kit::units() {
+        let Some(m) = find(name, &mut problems) else {
+            continue;
+        };
+        let (across, up) = extent(&models, m);
+        println!("{name}: {across:.2} across, {up:.2} high");
+        if across > GATE_OPEN - 2.0 * MARGIN {
+            problems.push(format!("{name}: {across:.2} wide won't pass a gate"));
+        }
+        if kit::KITS.iter().any(|k| k.tower == name) && up < TOWER_MIN_HEIGHT {
+            problems.push(format!("{name}: {up:.2} high, under a level-3 wall"));
+        }
+    }
+    for k in &kit::KITS {
+        // Assembly looks and chunks stay within the engine's own footprint.
+        for part in kit::tower_parts(k.tower) {
+            let Some(m) = find(&part, &mut problems) else {
+                continue;
+            };
+            let (across, _) = extent(&models, m);
+            if across > GATE_OPEN {
+                problems.push(format!("{part}: {across:.2} across"));
+            }
+        }
+        for suffix in kit::RAMP_PIECES {
+            let name = kit::piece(k.ramp, suffix);
+            let Some(m) = find(&name, &mut problems) else {
+                continue;
+            };
+            let tris = triangles(&models, m);
+            if suffix.starts_with("Deck") || suffix.is_empty() {
+                let top = floor(&tris, FLOOR_BELOW);
+                let free = gaps(
+                    blocked(&tris, 0, top + BAND.0, top + BAND.1),
+                    -RAMP_WIDTH / 2.0,
+                    RAMP_WIDTH / 2.0,
+                )
+                .iter()
+                .map(|(a, b)| b - a)
+                .fold(0.0, f32::max);
+                println!("{name}: deck at {top:.2}, {free:.2} free of {RAMP_WIDTH}");
+                // A broken deck has holes, not a lower deck: its floor is
+                // wherever the planks that remain are.
+                if !suffix.contains("Broken") && (top - RAMP_DECK_TOP).abs() > 0.06 {
+                    problems.push(format!("{name}: deck at {top:.2}, not {RAMP_DECK_TOP}"));
+                }
+                if free < needed.min(RAMP_WIDTH) - MARGIN {
+                    problems.push(format!("{name}: {free:.2} free, needs {needed:.2}"));
+                }
+            } else if suffix.starts_with("Kerb") {
+                // The kerb stands outside the lane, never in it.
+                let free = gaps(
+                    blocked(&tris, 0, RAMP_DECK_TOP + BAND.0, RAMP_DECK_TOP + BAND.1),
+                    -RAMP_WIDTH / 2.0,
+                    RAMP_WIDTH / 2.0,
+                )
+                .iter()
+                .map(|(a, b)| b - a)
+                .fold(0.0, f32::max);
+                println!("{name}: {free:.2} of the lane free");
+                if free < RAMP_WIDTH - 0.1 {
+                    problems.push(format!("{name}: stands {:.2} into the lane", RAMP_WIDTH - free));
+                }
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "the siege kit fails the clearance check: {problems:#?}"
+    );
+}
