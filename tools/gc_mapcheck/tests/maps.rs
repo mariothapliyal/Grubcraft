@@ -269,3 +269,28 @@ fn a_reach_over_its_banks_is_a_warning() {
     let w = check(&def).warnings;
     assert!(w.iter().any(|m| m.contains("banks are lower")), "{w:?}");
 }
+
+#[test]
+fn a_river_over_its_own_turned_copy_is_an_error() {
+    let text = RIVER
+        .replace("symmetry: None", "symmetry: Rot2")
+        .replace("levels: [96, 80, 24, 24],", "");
+    let e = river_errors(&text);
+    assert!(e.iter().any(|m| m.contains("its own turned copy")), "{e:?}");
+}
+
+#[test]
+fn a_high_lake_over_its_rim_is_a_warning() {
+    let text = RIVER.replace(
+        "objects: [],",
+        "objects: [], lakes: [(shape: Disc(at: (80, 100), r: 6), level: Some(96), edge: 2)],",
+    );
+    let w = check(&MapDef::parse(&text).unwrap()).warnings;
+    assert!(w.iter().any(|m| m.contains("its rim is lower")), "{w:?}");
+}
+
+#[test]
+fn a_ford_beside_a_fall_still_lets_the_river_run() {
+    let e = river_errors(&RIVER.replace("(at: (20, 64))", "(at: (34, 64), r: 4)"));
+    assert!(!e.iter().any(|m| m.contains("runs nowhere")), "{e:?}");
+}

@@ -158,6 +158,9 @@ fn waters(def: &MapDef, map: &Map, r: &mut Report) {
         if let Some(p) = river.points.iter().find(|&&p| !on_map(p)) {
             r.err(format!("{name}'s point {p:?} is outside the map"));
         }
+        if let Some(w) = river.points.windows(2).find(|w| w[0] == w[1]) {
+            r.err(format!("{name} has the point {:?} twice in a row", w[0]));
+        }
         let mouth = river.mouth.unwrap_or(river.width);
         if river.width.min(mouth) < 2 {
             r.err(format!("{name} is under 2 tiles wide somewhere"));
@@ -179,10 +182,17 @@ fn waters(def: &MapDef, map: &Map, r: &mut Report) {
                 river.points[w + 1]
             ));
         }
-        // A reach whose banks were lower than its level dropped to them.
+        // A reach whose banks were lower than its level dropped to them
+        // (not one that only dropped with the reach above it; the mouth
+        // has no reach of its own).
         let cut = map.river_levels.get(k).map_or(&[][..], Vec::as_slice);
-        for ((&written, &level), p) in river.levels.iter().zip(cut).zip(&river.points) {
-            if written > def.water && level < written {
+        let reaches = river.points.len() - 1;
+        for (j, ((&written, &level), p)) in (river.levels.iter().zip(cut).zip(&river.points))
+            .enumerate()
+            .take(reaches)
+        {
+            let above = if j > 0 { cut[j - 1] } else { i32::MAX };
+            if written > def.water && level < written.min(above) {
                 r.warn(format!(
                     "{name}'s reach from {p:?} stands at {level}, under the {written} written: its banks are lower"
                 ));
@@ -199,10 +209,39 @@ fn waters(def: &MapDef, map: &Map, r: &mut Report) {
         }
     }
     for (k, lake) in def.lakes.iter().enumerate() {
-        if lake.level.is_some_and(|l| l < def.water) {
-            r.err(format!(
+        match (lake.level, map.lake_levels.get(k)) {
+            (Some(l), _) if l < def.water => r.err(format!(
                 "lake {} stands under the map's water line: it is the low water there",
                 k + 1
+            )),
+            (Some(l), Some(&cut)) if cut < l => r.warn(format!(
+                "lake {} stands at {cut}, under the {l} written: its rim is lower",
+                k + 1
+            )),
+            _ => {}
+        }
+    }
+    if def.rivers.is_empty() {
+        return;
+    }
+    // A river crossing its own turned copy runs one way on both halves.
+    if def.symmetry != Symmetry::None && !map.flow.is_empty() {
+        let turns = 2 * (4 / def.symmetry.copies() as u8);
+        let turned = |f: u8| {
+            if f == 0 {
+                0
+            } else {
+                (f & !7) | ((f + turns) & 7)
+            }
+        };
+        let copy_of = |x: i32, y: i32| def.symmetry.tile_copies((x, y), n)[1];
+        let crossing = (0..n * n).map(|i| (i % n, i / n)).find(|&(x, y)| {
+            let (cx, cy) = copy_of(x, y);
+            map.flow[map.idx((cx, cy))] != turned(map.flow[map.idx((x, y))])
+        });
+        if let Some(at) = crossing {
+            r.err(format!(
+                "the river at {at:?} crosses its own turned copy: keep it to one side"
             ));
         }
     }
@@ -212,14 +251,12 @@ fn waters(def: &MapDef, map: &Map, r: &mut Report) {
             "the river at {at:?} runs nowhere: its mouth must reach the map's edge, a lake or another river"
         ));
     }
-    if !def.rivers.is_empty() {
-        let fords: usize = def.rivers.iter().map(|r| r.fords.len()).sum();
-        r.notes.push(format!(
-            "{} rivers with {fords} fords, {} lakes",
-            def.rivers.len(),
-            def.lakes.len()
-        ));
-    }
+    let fords: usize = def.rivers.iter().map(|r| r.fords.len()).sum();
+    r.notes.push(format!(
+        "{} rivers with {fords} fords, {} lakes",
+        def.rivers.len(),
+        def.lakes.len()
+    ));
 }
 
 fn cheb(a: Pos, b: Pos) -> i32 {

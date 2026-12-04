@@ -276,7 +276,8 @@ impl Map {
             map.flow = w.flow;
             map.levels = w.levels;
             map.river_levels = w.river_levels;
-            crate::waters::shore(&mut map);
+            map.lake_levels = w.lake_levels;
+            crate::waters::shore(&mut map, def.symmetry);
         }
         map.settle_growth();
         map.name.clone_from(&def.name);
