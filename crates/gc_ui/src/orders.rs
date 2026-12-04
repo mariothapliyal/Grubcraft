@@ -185,10 +185,11 @@ pub mod why {
     pub const WATER: u16 = 1 << 10;
     pub const CHAMPION: u16 = 1 << 11;
     pub const HERO: u16 = 1 << 12;
+    pub const GROUND: u16 = 1 << 13;
 }
 
 /// The reasons, most serious first, with their short words.
-const REASONS: [(u16, &str); 13] = [
+const REASONS: [(u16, &str); 14] = [
     (why::REAR, "rear attack"),
     (why::FLANK, "flanked"),
     (why::HERO, "hero's onslaught"),
@@ -202,6 +203,7 @@ const REASONS: [(u16, &str); 13] = [
     (why::FIRE, "burning"),
     (why::WATER, "flooded"),
     (why::CHAMPION, "champion lost"),
+    (why::GROUND, "ground lost"),
 ];
 
 /// How many reasons are ever shown.

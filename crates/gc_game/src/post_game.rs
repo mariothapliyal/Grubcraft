@@ -84,15 +84,30 @@ pub fn funny_line(
     ))
 }
 
-/// "Victory", "Defeat" or "<Side> wins" for a decided match. `won` is the
-/// local side's result, if there is a local side.
+/// How a Siege was decided, in words (the other wins say it in the plain
+/// "Victory" or "Defeat").
+pub fn reason(by: Win) -> Option<&'static str> {
+    match by {
+        Win::Keep => Some("The attackers held the keep"),
+        Win::Clock => Some("The defenders held out"),
+        _ => None,
+    }
+}
+
+/// "Victory", "Defeat" or "<Side> wins" for a decided match, with how a
+/// Siege was won after it. `won` is the local side's result, if there is a
+/// local side.
 pub fn headline(verdict: Option<Verdict>, won: Option<bool>, holder: &str) -> String {
-    match (verdict, won) {
-        (None, _) => "The match so far".into(),
-        (Some(v), _) if v.by == Win::Draw => "A draw".into(),
-        (Some(_), Some(true)) => "Victory".into(),
-        (Some(_), Some(false)) => "Defeat".into(),
+    let base = match (verdict, won) {
+        (None, _) => return "The match so far".into(),
+        (Some(v), _) if v.by == Win::Draw => return "A draw".into(),
+        (Some(_), Some(true)) => "Victory".to_string(),
+        (Some(_), Some(false)) => "Defeat".to_string(),
         (Some(_), None) => format!("{holder} wins"),
+    };
+    match verdict.and_then(|v| reason(v.by)) {
+        Some(why) => format!("{base} - {why}"),
+        None => base,
     }
 }
 
@@ -549,6 +564,32 @@ mod tests {
         assert_eq!(headline(v(Win::Heart), Some(false), "x"), "Defeat");
         assert_eq!(headline(v(Win::Field), None, "Blue"), "Blue wins");
         assert_eq!(headline(v(Win::Draw), Some(false), "x"), "A draw");
+    }
+
+    #[test]
+    fn a_sieges_headline_says_how_it_was_decided() {
+        let v = |by| {
+            Some(Verdict {
+                holder: 0,
+                tick: 100,
+                by,
+            })
+        };
+        assert_eq!(reason(Win::Keep), Some("The attackers held the keep"));
+        assert_eq!(reason(Win::Clock), Some("The defenders held out"));
+        assert_eq!(reason(Win::Heart), None);
+        assert_eq!(
+            headline(v(Win::Keep), Some(true), "x"),
+            "Victory - The attackers held the keep"
+        );
+        assert_eq!(
+            headline(v(Win::Keep), Some(false), "x"),
+            "Defeat - The attackers held the keep"
+        );
+        assert_eq!(
+            headline(v(Win::Clock), None, "Blue"),
+            "Blue wins - The defenders held out"
+        );
     }
 
     #[test]

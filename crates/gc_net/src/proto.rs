@@ -8,7 +8,8 @@
 use gc_sim::PlayerCommand;
 use gc_ui::lobby::{
     Budget, Faction, FogSetting, GameMode, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop,
-    Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting, maps_for,
+    SiegeClock, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting,
+    maps_for,
 };
 
 use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
@@ -16,7 +17,7 @@ use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
 /// Bumped whenever any message changes shape. Machines on different
 /// protocols cannot talk; the joiner is told which build the host runs.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const PROTOCOL: u8 = 61;
+pub const PROTOCOL: u8 = 62;
 
 const MAGIC: [u8; 2] = *b"GC";
 
@@ -288,6 +289,10 @@ fn write_settings(w: &mut Writer, s: &LobbySettings) {
         .iter()
         .position(|&f| f == s.gut_fog)
         .unwrap_or(0) as u8);
+    w.u8(SiegeClock::ALL
+        .iter()
+        .position(|&c| c == s.siege_clock)
+        .unwrap_or(0) as u8);
 }
 
 fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
@@ -306,6 +311,7 @@ fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
         seasons: *YearSetting::ALL.get(r.u8()? as usize)?,
         titan_events: r.bool()?,
         gut_fog: *FogSetting::ALL.get(r.u8()? as usize)?,
+        siege_clock: *SiegeClock::ALL.get(r.u8()? as usize)?,
     })
 }
 

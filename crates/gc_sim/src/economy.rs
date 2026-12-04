@@ -280,6 +280,9 @@ pub struct Economy {
     /// roster entry; see [`crate::hamlets`]), as the hamlets last worked
     /// it out.
     hired: [u32; MAX_PARTIES],
+    /// In a Siege, the supply a permanent regiment whose unit takes none
+    /// takes after all (see [`crate::siege::BOUND_SUPPLY`]); 0 elsewhere.
+    bound_supply: u32,
     node_resource: Vec<Resource>,
     node_at: Vec<FxVec2>,
     node_left: Vec<u32>,
@@ -368,6 +371,7 @@ impl Economy {
             posts: setup.posts.to_vec(),
             closed: 0,
             hired: [0; MAX_PARTIES],
+            bound_supply: 0,
             node_resource: (all.iter().map(|n| n.resource))
                 .chain(core::iter::repeat_n(Resource::Grub, MAX_PILES))
                 .collect(),
@@ -428,12 +432,22 @@ impl Economy {
                 } else {
                     regs.unit[r]
                 };
-                *u += units
-                    .get(usize::from(unit))
-                    .map_or(0, |unit| u32::from(unit.supply));
+                *u += match units.get(usize::from(unit)) {
+                    Some(stats) if stats.supply == 0 && regs.summoned_left[r] == 0 => {
+                        self.bound_supply
+                    }
+                    Some(stats) => u32::from(stats.supply),
+                    None => 0,
+                };
             }
         }
         used
+    }
+
+    /// From now on a permanent regiment whose unit takes no supply takes
+    /// `supply` (a Siege's, see [`crate::siege::BOUND_SUPPLY`]).
+    pub(crate) fn count_bound(&mut self, supply: u32) {
+        self.bound_supply = supply;
     }
 
     /// The supply player `p`'s mercenaries take.

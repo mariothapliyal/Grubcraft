@@ -84,6 +84,25 @@ The Total War experience in a 10-minute bite: two or more armies, one battlefiel
 ### Restage this battle (the bridge between modes)
 After a Conquest match, the post-game screen lists its biggest battles (by models killed). Pick one and the exact armies that fought it, with their veterancy and heroes, are staged on a Field Battle map generated from the same patch of terrain. Rematch the fight that decided the game. Because both modes share one simulation and replays record everything, this is cheap to build: it is a snapshot of regiments at the moment the battle began, loaded into a battle map.
 
+## Siege
+
+A war over one piece of land. The defenders hold it, the attackers come to take it, and both sides start rich. Where Conquest is about building an economy, Siege is about armies, works and ground: the money comes from a war chest, not from workers.
+
+*Built (2026-12-05, [48 · Siege](48-siege.md) stage 1a): Play > Host > Mode: Siege, on any Conquest lobby map. What is built is the fortress siege on random land: the defenders' keep stands inside a wall 16 tiles out, with a gate on each side and a Gatehouse facing the attackers' camp.*
+
+### Teams
+Team 1 in the lobby is the Attackers, and every other team is the Defenders. Any split works, from 1v1 to 3v3 and uneven ones such as 1v2 or 2v3, up to six players. Computer players can take either side. Defenders share their works: any defender can man, open and mend any defender's walls and gates.
+
+### Flow
+Both sides start at tier 2 with a base, workers and a first army. Nobody gathers. Each side is paid a war chest every 5 seconds, 3,000 Grub and 600 Marrow a minute (attackers 130% of that). The forward post (act 1), Before the gate (act 2) and the keep (act 3) are holdings, and up to two Shrines are holdings too. A side takes a holding by keeping a regiment within 5 tiles of it for 20 seconds, not on a wall. Each holding a side keeps adds 10 to its supply cap and pays 200 Grub and 50 Marrow a minute. The first time the attackers take the forward post, the clock gains 3 minutes. Each holding the attackers take costs the defenders 10 morale.
+
+### Victory
+- **Attackers:** hold the keep for 120 seconds. A contest pauses the count rather than resetting it.
+- **Defenders:** hold until the Siege clock runs out. The clock is the lobby's Short, Standard or Long setting (the map's own clock at 3/4, 1 or 3/2; the fortress siege's is 30 minutes).
+- Annihilation (no main buildings left) ends the match either way.
+
+Not built yet: the five set story maps, beacons and relief armies, hidden ways, dams as holdings, Play both sides, the siege kit, smarter siege AI, presentation extras and the fortress builder. The full design is in [48 · Siege](48-siege.md).
+
 ## Campaign (planned)
 
 A world map of the whole Reach, played over several game nights by 1 to 6 players (and AI players). Each season everyone plans at once: march your hosts, send your Pathfinder into the fog, raise regiments, deal with the peoples you meet. When hostile armies meet, the battle is fought as a Field Battle with the armies exactly as they are, on a map made from that region, or handed to the battle AI on both sides, which plays it out in the real simulation in seconds. One relations ledger runs the whole campaign, so the Reach remembers what you did on the first night. Full design in [19 · Campaign and Exploration](19-campaign.md); it is built as its own track starting after M4.
@@ -107,6 +126,6 @@ AI players are no longer a later mode: they arrive in stages with Field Battle (
 
 | Mode | Idea | Needs |
 |---|---|---|
-| **Co-op Siege** | Up to 6 players defend a hamlet against Titan-spawn waves. *The Siege mode (attackers against a fortress) is planned in [48 · Siege](48-siege.md) (2026-12-04); this co-op form, Last Stand, gets its own plan once that ships.* | Wave scripting |
+| **Co-op Siege** | Up to 6 players defend a hamlet against Titan-spawn waves. *The Siege mode (attackers against a fortress) is built in part (stage 1a, 2026-12-05; see [Siege](#siege) above) and planned in full in [48 · Siege](48-siege.md); this co-op form, Last Stand, gets its own plan once that ships.* | Wave scripting |
 | **Naval maps** | Water lanes, ships, coastal raids | Naval units, water pathing |
 | **King of the Corpse** | Short 4-player FFA where the Heart moves | A variant map script |

@@ -118,6 +118,8 @@ pub const WHY_WATER: u16 = 1 << 10;
 pub const WHY_CHAMPION: u16 = 1 << 11;
 /// A hero cut its soldiers down (see [`crate::heroes::HERO_SHOCK`]).
 pub const WHY_HERO: u16 = 1 << 12;
+/// Its side lost a Siege holding (see [`crate::siege`]).
+pub const WHY_GROUND: u16 = 1 << 13;
 /// The steady pressures, recomputed at every check; the rest are knocks.
 /// Flank and rear blows count as knocks: a regiment soon turns to face
 /// them, but the nerve they cost stays spent.
