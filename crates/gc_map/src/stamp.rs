@@ -14,12 +14,12 @@ use gc_fixed::isqrt_u64;
 use gc_sim::terrain::HEIGHT_UNITS;
 
 /// Simulation height units in one sixteenth of a tile.
-const SIXTEENTH: i32 = HEIGHT_UNITS as i32 / 16;
+pub(crate) const SIXTEENTH: i32 = HEIGHT_UNITS as i32 / 16;
 /// Positions in the stamping maths are in samples: this many per tile.
-const UNIT: i64 = SAMPLES_PER_TILE as i64;
+pub(crate) const UNIT: i64 = SAMPLES_PER_TILE as i64;
 
 /// Quarter turns between one copy and the next.
-fn step_turns(sym: Symmetry) -> u32 {
+pub(crate) fn step_turns(sym: Symmetry) -> u32 {
     match sym {
         Symmetry::None => 0,
         Symmetry::Rot2 => 2,
@@ -28,7 +28,7 @@ fn step_turns(sym: Symmetry) -> u32 {
 }
 
 /// A point turned `n` quarter circles about the centre of a `tiles`-wide map.
-fn turn_point(mut p: Pos, tiles: i32, n: u32) -> Pos {
+pub(crate) fn turn_point(mut p: Pos, tiles: i32, n: u32) -> Pos {
     for _ in 0..n {
         p = (tiles - p.1, p.0);
     }
@@ -80,7 +80,7 @@ fn turn_shape(s: Shape, tiles: i32, n: u32) -> Shape {
 }
 
 /// The shape and its copies under the symmetry.
-fn images(s: Shape, sym: Symmetry, tiles: i32) -> Vec<Shape> {
+pub(crate) fn images(s: Shape, sym: Symmetry, tiles: i32) -> Vec<Shape> {
     (0..sym.copies() as u32)
         .map(|k| turn_shape(s, tiles, k * step_turns(sym)))
         .collect()
@@ -128,7 +128,7 @@ fn distance(s: Shape, px: i64, py: i64) -> (i64, i64) {
 
 /// How strongly a stamp with the given edge (in tiles) takes hold at a
 /// sample: 256 inside the shape, fading to nothing over the edge.
-fn weight(s: Shape, edge: i32, px: i64, py: i64) -> i64 {
+pub(crate) fn weight(s: Shape, edge: i32, px: i64, py: i64) -> i64 {
     let (d, core) = distance(s, px, py);
     let fade = UNIT * i64::from(edge.max(0));
     if d <= core {
@@ -142,7 +142,7 @@ fn weight(s: Shape, edge: i32, px: i64, py: i64) -> i64 {
 
 /// The samples a stamp can touch, as inclusive ranges clamped to the map:
 /// (x0, x1, y0, y1).
-fn reach(s: Shape, edge: i32, last: i64) -> (i64, i64, i64, i64) {
+pub(crate) fn reach(s: Shape, edge: i32, last: i64) -> (i64, i64, i64, i64) {
     let ((x0, y0), (x1, y1), r) = match s {
         Shape::Disc { at, r } => (at, at, r),
         Shape::Line { a, b, half_width } => (
@@ -221,6 +221,8 @@ impl Map {
                 }
             }
         }
+        // Lakes and rivers (docs/48), cut into the stamped ground.
+        let written = crate::waters::carve(def, &mut field, side);
         let samples = field.iter().map(|&h| sample_of_sim(i64::from(h))).collect();
         let water = sample_of_sim(i64::from(def.water * SIXTEENTH));
         let mut map = Map::from_samples(tiles as u32, samples, water);
@@ -268,6 +270,15 @@ impl Map {
         map.habitat = habitat;
         map.flow = grown.as_ref().map(|g| g.flow.clone()).unwrap_or_default();
         map.levels = grown.as_ref().map(|g| g.sim_levels()).unwrap_or_default();
+        // (A grown map makes its own water: the parser refuses written
+        // water on one.)
+        if let Some(w) = written {
+            map.flow = w.flow;
+            map.levels = w.levels;
+            map.river_levels = w.river_levels;
+            map.lake_levels = w.lake_levels;
+            crate::waters::shore(&mut map, def.symmetry);
+        }
         map.settle_growth();
         map.name.clone_from(&def.name);
         map.size = Some(def.size);

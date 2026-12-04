@@ -110,6 +110,13 @@ pub struct Map {
     /// when every tile's water is at the line, as on every map that wasn't
     /// grown.
     pub levels: Vec<u16>,
+    /// Each written river's levels as the loader cut them, one per point
+    /// in sixteenths of a tile (lower than written where its banks were
+    /// lower, or a level climbed); empty on a map with no written rivers.
+    pub river_levels: Vec<Vec<i32>>,
+    /// Each written lake's level as cut, in sixteenths (lower than written
+    /// where its rim was lower); empty on a map with no written lakes.
+    pub lake_levels: Vec<i32>,
     /// Starts, seeps, veins, hamlets and the rest. A generated map has its
     /// four starts and nothing else.
     pub objects: Vec<Placed>,
@@ -163,6 +170,8 @@ impl Map {
             footing: Vec::new(),
             flow: Vec::new(),
             levels: Vec::new(),
+            river_levels: Vec::new(),
+            lake_levels: Vec::new(),
             objects: Vec::new(),
             set_pieces: Vec::new(),
         }
