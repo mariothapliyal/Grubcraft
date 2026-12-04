@@ -290,7 +290,7 @@ Beacons and relief armies (spawned by the sim at their time, so no player comman
 
 #### As built: the story maps
 
-Built 2026-12-05, after stage 1b, with the five set maps in `data/maps/siege/`.
+Built 2026-12-05, after stage 1b, with the five set maps in `data/maps/siege/` (SIM_VERSION 123: only the re-recorded Siege golden moved; the replay format and network protocol stay).
 
 - **Lobby.** Play > Host > Mode: Siege lists every Conquest map first (a fortress laid on that land, as before), then the five story maps: The Gullet, Deepwall, The Crown Mesa, Marrowmere and The Ribwall. Each has a short blurb in the lobby. A new Siege starts on The Gullet.
 - **How a map's siege block is laid.** A story map lays its own works and holdings from its map file, not from the fortress builder: its walls (at their levels, with their weak pieces), gates, gatehouses and towers; the defenders' halls (the map's hall for a defender's seat, else a hall at that defender's start); every player's base; the map's barracks; its holdings for the match's player count; and its beats.
