@@ -78,6 +78,7 @@ pub mod scenario;
 pub mod shrines;
 pub mod siege;
 mod siege_beats;
+pub mod siege_kit;
 #[cfg(test)]
 mod siege_tests;
 pub mod sites;
@@ -2074,6 +2075,15 @@ impl World {
         c.climb_check(i, &self.regiments, h).map(|_| ())
     }
 
+    /// The wall tile siege tower `r` is sent to, and whether it has docked
+    /// there (see [`siege_kit`]), if it is sent to one.
+    pub fn dock_of(&self, r: RegimentHandle) -> Option<(StructureHandle, bool)> {
+        let c = self.conquest.as_ref()?;
+        (c.manning.docks.iter())
+            .find(|d| d.tower == r)
+            .map(|d| (d.tile, d.phase == manning::DockPhase::Docked))
+    }
+
     /// Whether `player`'s regiments may assault building `h`: an enemy's,
     /// and in fog of war only one their side has seen.
     fn may_assault(&self, player: PlayerId, h: StructureHandle) -> bool {
@@ -2131,6 +2141,15 @@ impl World {
             .as_ref()
             .ok_or(Refusal::NoBuildings)?
             .may_lay(player, building)
+    }
+
+    /// Whether `player`'s buildings of type `building` train regiments of
+    /// type `unit` (in a Siege an attacker's camps train the siege kit, see
+    /// [`siege_kit`]).
+    pub fn trains(&self, player: PlayerId, building: BuildingId, unit: UnitId) -> bool {
+        self.conquest
+            .as_ref()
+            .is_some_and(|c| c.trains(player, building, unit))
     }
 
     /// Whether `player`'s building `h` could queue a regiment of type `unit`
@@ -2526,6 +2545,7 @@ impl World {
                 self.judge.throne().map_or(0, verdict::Throne::out_mask),
                 self.sky.air(),
                 &self.steering,
+                &self.terrain,
                 self.tick,
             );
             if self.tick.is_multiple_of(towns::SURVEY_TICKS) {

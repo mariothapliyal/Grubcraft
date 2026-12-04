@@ -1,4 +1,4 @@
-//! The unit viewer's catalog (`gc_bake::viewer`): every unit and hero of the
+//! The unit viewer's catalog (`gc_bake::viewer`): every unit, hero and siege engine of the
 //! four rosters, in words, and the Rust source `gc_game`'s build script
 //! writes from it.
 
@@ -21,7 +21,7 @@ fn every_unit_and_hero_is_in_the_catalog_in_faction_order() {
     for file in ["ember_clans", "brood", "choir", "carrion_concord"] {
         let path = data_dir().join("rosters").join(format!("{file}.ron"));
         let roster: Roster = ron::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        expected += roster.units.len() + roster.heroes.len();
+        expected += roster.units.len() + roster.heroes.len() + roster.siege_kit.len();
     }
     let all = entries();
     assert_eq!(all.len(), expected);

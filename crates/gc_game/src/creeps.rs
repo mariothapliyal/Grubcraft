@@ -68,12 +68,27 @@ const COMPANY_ROSTERS: [[&str; MAX_ROSTER]; 3] = [
 /// A lost caravan at a frontier site (also in `data/creeps.ron`).
 pub const CARAVAN: &str = "Grubfolk Caravan";
 
+/// The siege kit's engines (docs/48-siege.md) until their own models land:
+/// each wears its faction's closest model.
+pub const KIT_STAND_INS: [(&str, &str); 11] = [
+    ("Seirō", "Battering Ram"),
+    ("Ishibiya", "Ember Rocket Cart"),
+    ("Coffin Ram", "Mausoleum Engine"),
+    ("Bone Belfry", "Mausoleum Engine"),
+    ("Corpse Flinger", "Mausoleum Engine"),
+    ("Resonance Spike", "Monolith"),
+    ("Phase Arch", "Monolith"),
+    ("Shatter Harp", "Monolith"),
+    ("Butting Grub", "Shellbacks"),
+    ("Climbing Hulk", "Colossus Maw"),
+    ("Spitting Gorge", "Broodmother Bulk"),
+];
+
 /// The model name a unit called `name` is drawn with: its own, or for a
-/// creep without one the faction model it borrows.
+/// creep or a siege engine without one the faction model it borrows.
 pub fn model_name(name: &str) -> &str {
-    BORROWED
-        .iter()
-        .find(|(creep, _)| *creep == name)
+    (BORROWED.iter().chain(&KIT_STAND_INS))
+        .find(|(unit, _)| *unit == name)
         .map_or(name, |&(_, borrowed)| borrowed)
 }
 
@@ -567,6 +582,19 @@ mod tests {
                 data.conquest_units.iter().any(|u| u.name() == borrowed),
                 "no {borrowed} to borrow"
             );
+        }
+        // Every engine of the siege kit wears a model of its own faction.
+        let faction = |name: &str| {
+            (data.conquest_units.iter())
+                .find(|u| u.name() == name)
+                .map(gc_data::ConquestUnitRecord::faction)
+        };
+        let kit = (data.conquest_units.iter()).filter(|u| u.siege_kit());
+        assert_eq!(kit.clone().count(), KIT_STAND_INS.len());
+        for u in kit {
+            let worn = model_name(u.name());
+            assert_ne!(worn, u.name(), "{} has no stand-in", u.name());
+            assert_eq!(faction(worn), Some(u.faction()), "{} wears {worn}", u.name());
         }
     }
 

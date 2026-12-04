@@ -608,6 +608,9 @@ pub struct Combat {
     /// By unit: whether it is a worker or a caravan (Conquest only, see
     /// [`Combat::set_civil`]); empty when none is.
     civil: Vec<bool>,
+    /// By unit: the siege engine it is, in a Siege (see
+    /// [`Combat::set_engines`]); empty outside one.
+    engines: Vec<Option<crate::siege_kit::Engine>>,
     /// Ground each regiment gives this tick (see [`Combat::push_lines`]).
     give: Vec<FxVec2>,
     /// Where each regiment steps in [`Combat::push_lines`], worked out for
@@ -853,6 +856,7 @@ impl Combat {
             seen: vec![Cell::new(0); regiment_capacity],
             search: Cell::new(0),
             civil: Vec::new(),
+            engines: Vec::new(),
             give: vec![FxVec2::ZERO; regiment_capacity],
             steps: vec![None; regiment_capacity],
             drifted: false,
@@ -885,6 +889,7 @@ impl Combat {
     /// caravans (see [`Combat::set_civil`]).
     pub(crate) fn like(mut self, other: &Combat) -> Combat {
         self.civil.clone_from(&other.civil);
+        self.engines.clone_from(&other.engines);
         self
     }
 
@@ -1225,6 +1230,18 @@ impl Combat {
     /// friends standing in them nor are made room for.
     pub(crate) fn set_civil(&mut self, civil: impl Iterator<Item = bool>) {
         self.civil = civil.collect();
+    }
+
+    /// Tell which units are siege engines, by unit (a Siege's, see
+    /// [`crate::siege_kit`]): they shoot and strike only buildings, and a
+    /// roof covers rams and siege towers.
+    pub(crate) fn set_engines(&mut self, engines: impl Iterator<Item = Option<crate::siege_kit::Engine>>) {
+        self.engines = engines.collect();
+    }
+
+    /// The siege engine regiment `i` is, in a Siege.
+    fn engine(&self, regs: &Regiments, i: usize) -> Option<crate::siege_kit::Engine> {
+        self.engines.get(usize::from(regs.unit[i])).copied().flatten()
     }
 
     /// Whether regiment `i` is a worker or a caravan.
@@ -3079,7 +3096,15 @@ impl Combat {
             } else {
                 (me.side_facing(them.centre), them.side_facing(me.centre))
             };
-            let strikers = strikers(regs, units, nav, i, j, &them, my_side, side, ladder);
+            // Over a siege tower the head is wider (see `siege_kit`).
+            let head = ladder.then(|| {
+                if regs.towered[i] || regs.towered[j] {
+                    crate::siege_kit::TOWER_FRONT
+                } else {
+                    crate::manning::LADDER_FRONT
+                }
+            });
+            let strikers = strikers(regs, units, nav, i, j, &them, my_side, side, head);
             // Hardly anyone can reach (its foe's side is full, or only a
             // corner meets it) for a few turns: it looks for a better side
             // (see `open_side`); nobody at all, it waits.
@@ -3140,9 +3165,11 @@ impl Combat {
             if regs.led[i] && attacker.morale == 0 {
                 landed = landed * crate::generals::DRIVEN_PERCENT / 100;
             }
-            if regs.climber[i] {
+            // Over a siege tower climbers fight at full strength, and
+            // spears have no edge on them (see `siege_kit`).
+            if regs.climber[i] && !regs.towered[i] {
                 landed = landed * crate::manning::LADDER_DAMAGE_PERCENT / 100;
-            } else if regs.climber[j] && attacker.reach {
+            } else if regs.climber[j] && !regs.towered[j] && attacker.reach {
                 landed = landed * crate::manning::REACH_VS_LADDER_PERCENT / 100;
             }
             landed = landed * BATTLE_PACE_PERCENT / 100;
@@ -3156,8 +3183,11 @@ impl Combat {
             regs.pressing[i] = regs.pressing[i].saturating_add(shove);
             regs.pressed[j] = regs.pressed[j].saturating_add(shove);
             // A veteran's blows cut deeper (see [`veterancy`]); they push
-            // no harder.
+            // no harder. A siege engine's wound no one (see `siege_kit`).
             let mut landed = landed * veterancy::damage_percent(regs, i) / 100;
+            if self.engine(regs, i).is_some() {
+                landed = 0;
+            }
             // A hero stands out in the press: more blows find it than its
             // one-man frontage lets through (they push it no harder).
             if regs.hero_level[j] > 0 {
@@ -3236,6 +3266,10 @@ impl Combat {
             let mut range = stats.range;
             if regs.on_wall[i] && !regs.climber[i] {
                 range = range * crate::manning::WALL_RANGE_PERCENT / 100;
+            }
+            // A siege engine shoots only at buildings (see `siege_kit`).
+            if self.engine(regs, i).is_some() {
+                continue;
             }
             let Some(j) = self.pick_target(regs, stances, terrain, vision, i, range) else {
                 continue;
@@ -3326,7 +3360,9 @@ impl Combat {
                 continue;
             }
             let (mut expected, side) = falls_on(regs, units, terrain, j, &block, &fall);
-            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1));
+            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1))
+                * roof_percent(&self.engines, regs, j)
+                / 100;
             // A raised guard turns some of what comes at its front.
             if steering.blocks(regs, j, tick, fall.from) {
                 let kept = expected * steering::GUARD_MISSILE_PERCENT / 100;
@@ -3391,7 +3427,7 @@ impl Combat {
                     units,
                     nav,
                     k,
-                    expected * SPLASH_PERCENT / 100,
+                    expected * SPLASH_PERCENT / 100 * roof_percent(&self.engines, regs, k) / 100,
                     side,
                     rng,
                 );
@@ -3970,6 +4006,15 @@ fn falls_on(
     (expected, side)
 }
 
+/// What volleys do to regiment `j`, in percent, by the units' `engines`: a
+/// roofed siege engine's roof turns half (see [`crate::siege_kit`]).
+fn roof_percent(engines: &[Option<crate::siege_kit::Engine>], regs: &Regiments, j: usize) -> u64 {
+    match engines.get(usize::from(regs.unit[j])).copied().flatten() {
+        Some(e) if e.roofed() => crate::siege_kit::ROOF_PERCENT,
+        _ => 100,
+    }
+}
+
 /// Apply `expected` damage (in 1/256 hit points) to regiment `j`, rolled
 /// within ±25%, landing on its `side`; the soldiers lost, and the hit
 /// points taken. When a rank empties the block steps forward half a rank,
@@ -4071,7 +4116,8 @@ impl Strikers {
 /// front, as men have to turn round. Every striker takes his own width of
 /// the foe's side, until the side is full: other regiments striking the
 /// same side since the foe's last turn have taken their share already. At
-/// a ladder head only [`crate::manning::LADDER_FRONT`] strike, head on.
+/// a ladder head only `head` strike, head on ([`crate::manning::LADDER_FRONT`],
+/// or over a siege tower [`crate::siege_kit::TOWER_FRONT`]).
 #[allow(clippy::too_many_arguments)]
 fn strikers(
     regs: &mut Regiments,
@@ -4082,7 +4128,7 @@ fn strikers(
     them: &Block,
     my_side: Side,
     side: Side,
-    ladder: bool,
+    head: Option<u16>,
 ) -> Strikers {
     let models = regs.models[i];
     let attacker = &units[regs.unit[i] as usize];
@@ -4106,8 +4152,8 @@ fn strikers(
         last_file_nearer(regs, units, i, regs.position[j]),
     );
     let front = mine.files.min(models);
-    if ladder {
-        for k in 0..front.min(crate::manning::LADDER_FRONT) {
+    if let Some(head) = head {
+        for k in 0..front.min(head) {
             out.push(k, 100);
         }
         return out;

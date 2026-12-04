@@ -596,6 +596,9 @@
             train_time: 25.0,
             from: Building("Ember Workshop"),
             flags: [SiegeOnly],
+            // The Clans' ram of the siege kit too (docs/48-siege.md): in a
+            // Siege their camps train it as well.
+            piece: Some(Ram),
             abilities: [
                 (
                     name: "Siege Engine",
@@ -1059,6 +1062,88 @@
                 charge_bonus: 0,
                 never_routs: true,
                 ranged: Some((range: 22.0, damage: 14, reload: 2.5, accuracy: 70)),
+            ),
+        ),
+    ],
+    // The siege kit (docs/48-siege.md, "The siege kit"): engines trained
+    // only in a Siege, at an attacker's camp or forward camp, never in
+    // Conquest. One set of rules for every faction, a faction look and name.
+    siege_kit: [
+        (
+            tier: 2,
+            class: Siege,
+            cost: (grub: 220, marrow: 60),
+            supply: 4,
+            train_time: 40.0,
+            from: Camp,
+            flags: [],
+            piece: Some(Tower),
+            abilities: [
+                (
+                    name: "Siege Tower",
+                    kind: Passive,
+                    effect: "Pushed to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in its last 6 tiles), it docks in 5 s; then up to 2 foot regiments go over it onto the walkway, 4 wide, at full damage, with no spear bonus against them.",
+                    primitives: [Teleport],
+                ),
+                (
+                    name: "Covered Roof",
+                    kind: Passive,
+                    effect: "In a Siege it takes 50% less damage from ranged volleys.",
+                    primitives: [ModifyStat],
+                ),
+            ],
+            stats: (
+                name: "Seirō",
+                faction: EmberClans,
+                models: 1,
+                hp_per_model: 800,
+                files: 1,
+                speed: 1.25,
+                turn_rate: 30.0,
+                file_spacing: 3.0,
+                rank_spacing: 3.0,
+                melee_attack: 0,
+                melee_defence: 30,
+                melee_damage: 1,
+                charge_bonus: 0,
+                morale: 60,
+                mass: Heavy,
+            ),
+        ),
+        (
+            tier: 2,
+            class: Artillery,
+            cost: (grub: 200, marrow: 80),
+            supply: 4,
+            train_time: 40.0,
+            from: Camp,
+            flags: [],
+            piece: Some(Breaker),
+            abilities: [
+                (
+                    name: "Wall-breaker",
+                    kind: Passive,
+                    effect: "In a Siege it shoots only at structures, from up to 44 tiles, and cannot hit one within 10 tiles; its hits on a wall spread a third to the tiles beside.",
+                    primitives: [ModifyStat],
+                ),
+            ],
+            stats: (
+                name: "Ishibiya",
+                faction: EmberClans,
+                models: 1,
+                hp_per_model: 250,
+                files: 1,
+                speed: 1.0,
+                turn_rate: 30.0,
+                file_spacing: 3.0,
+                rank_spacing: 3.5,
+                melee_attack: 0,
+                melee_defence: 10,
+                melee_damage: 1,
+                charge_bonus: 0,
+                morale: 50,
+                ranged: Some((range: 44.0, damage: 80, reload: 10.0, accuracy: 60)),
+                mass: Heavy,
             ),
         ),
     ],

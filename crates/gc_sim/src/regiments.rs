@@ -731,6 +731,9 @@ regiment_fields! {
     /// On a wall, fighting at the head of a ladder it climbed (see
     /// [`crate::manning`]): head on, a few wide, at a disadvantage.
     climber: bool = false,
+    /// Came onto the wall over a docked siege tower (see
+    /// [`crate::siege_kit`]): its ladder-head fight is wider and even.
+    towered: bool = false,
     /// On a wall with loopholes (an Ember Castle Wall, see
     /// [`crate::twists`]): its shooters reload faster.
     loophole: bool = false,

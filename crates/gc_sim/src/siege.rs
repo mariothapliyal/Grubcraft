@@ -540,6 +540,10 @@ impl crate::World {
         c.economy.count_bound(BOUND_SUPPLY);
         c.structures.share(siege.defenders);
         c.structures.cap_supply(siege.supply_caps());
+        // Siege engines strike only buildings, under roofs (see
+        // `siege_kit`).
+        let engines = (0..self.units.len()).map(|u| c.unit(u as crate::UnitId).engine);
+        self.combat.set_engines(engines);
         // A map's works stand on cleared ground: the woods under them go
         // first, or a wood would leave a gap in a wall.
         let feet: Vec<[i32; 4]> = (setup.works.iter())
