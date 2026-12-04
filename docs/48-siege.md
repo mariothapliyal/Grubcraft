@@ -323,7 +323,7 @@ Built 2026-12-05, after stage 1b, with the five set maps in `data/maps/siege/` (
 
 *Lead: Opus 5.5 high. 3D models: Sonnet 5.5 alone (the 3D modelling rule). Haiku 5.5: tests, stress scenarios, docs.*
 
-*As built (stage 3a, 2026-12-05): everything in stage 3 but the siege ramps, which follow as stage 3b with the ramp sites (the Crown Mesa needs them).*
+*As built (stage 3a, 2026-12-05, SIM_VERSION 124 / replay FORMAT 74, which carries the kit's unit fields; the network PROTOCOL stays): everything in stage 3 but the siege ramps, which follow as stage 3b with the ramp sites (the Crown Mesa needs them).*
 
 - **The kit is a list of its own.** Each roster has a `siege_kit` list after its heroes, so no unit number moved: 11 new units (Ember: Seiro and Ishibiya; Concord: Coffin Ram, Bone Belfry, Corpse Flinger; Choir: Resonance Spike, Phase Arch, Shatter Harp; Brood: Butting Grub, Climbing Hulk, Spitting Gorge). The Ember ram is the existing Battering Ram, marked as the Clans' ram and still trained at the Workshop. A kit unit's record carries its piece and twist (conquest unit schema 9). The Ember siege tower is spelt Seiro because the game's font has no ō.
 - **Where they are trained.** In a Siege every main building of an attacker's (its hall at the camp, at any tier) trains every piece of its faction. Defenders can't, and outside a Siege nobody can, so Conquest and Field Battles are unchanged. The numbers are one set for every faction: a ram is tier 1, 100 Grub, 300 hit points; a siege tower tier 2, 220 Grub and 60 Marrow, 800 hit points, walking pace 1.25; a wall-breaker tier 2, 200 Grub and 80 Marrow, reach 44, 80 a shot every 10 s.
