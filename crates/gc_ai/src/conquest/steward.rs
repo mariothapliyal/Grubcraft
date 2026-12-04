@@ -339,6 +339,9 @@ impl Steward {
         self.hire_heroes(s, clicks, &look);
         // A company, like a hero, before the army spends it all.
         self.save_for_company(s);
+        // A dam it found a place for, too: a building it saves for whenever
+        // it can't lay one, so after it the dam would never come.
+        self.save_for_dam(s);
         self.companies(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
         self.shop(s, clicks, &look);

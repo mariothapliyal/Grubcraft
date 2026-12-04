@@ -63,7 +63,7 @@ const TOWN: i32 = 20;
 /// Grub it keeps in hand before it spends on works, and the most of what
 /// the Steward is saving for that it also keeps: works are cheap, and a
 /// mind always saving for its next hall would never put any up.
-const RESERVE: u32 = 120;
+pub(super) const RESERVE: u32 = 120;
 const SAVING_KEPT: u32 = 150;
 /// Grub in hand beyond its saving from which it raises the wall.
 const RICH: u32 = 500;
