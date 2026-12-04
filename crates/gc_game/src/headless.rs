@@ -2,7 +2,8 @@
 //! ([`Real`], loaded once and shared), the map and everything a world is
 //! made with, then the world, its opening and the computer players' minds,
 //! made with the game's own Conquest plan, opening and minds (on a still
-//! sky, every player on a team of their own). The AI tests, the soak, the
+//! sky unless [`Headless::with_sky`] gives one, every player on a team of
+//! their own). The AI tests, the soak, the
 //! scripted golden match and the stress suite start their matches here.
 
 use gc_ai::conquest::opening::Opening;
