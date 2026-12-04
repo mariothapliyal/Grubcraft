@@ -66,6 +66,7 @@ impl Map {
 
     /// The fingerprint the game compares between machines, in hex.
     pub fn hash(&self) -> String {
-        format!("{:016x}", gc_map::map_hash(&self.nav, &self.map.ground()))
+        let land = gc_map::map_hash(&self.nav, &self.map.ground());
+        format!("{:016x}", gc_map::with_siege(land, self.map.siege.as_ref()))
     }
 }

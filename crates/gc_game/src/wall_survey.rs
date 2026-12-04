@@ -405,6 +405,7 @@ pub(crate) fn river_across_ribcage() -> gc_map::Map {
         mode: Mode::Set,
         height: 4,
         edge: 0,
+        to: None,
     });
     gc_map::Map::from_def(&def)
 }

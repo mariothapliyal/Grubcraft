@@ -114,6 +114,7 @@ pub fn describe(recipe: Recipe, tiles: i32, seed: u64) -> MapDef {
         set_pieces: w.set_pieces,
         rivers: Vec::new(),
         lakes: Vec::new(),
+        siege: None,
     }
 }
 
@@ -178,6 +179,7 @@ impl<'a> Writer<'a> {
             mode,
             height,
             edge,
+            to: None,
         });
     }
 

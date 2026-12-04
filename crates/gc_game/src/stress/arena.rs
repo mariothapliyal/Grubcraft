@@ -58,6 +58,7 @@ impl Arena {
                 objects: Vec::new(),
                 rivers: Vec::new(),
                 lakes: Vec::new(),
+                siege: None,
                 set_pieces: Vec::new(),
             },
             map: OnceCell::new(),
@@ -111,6 +112,7 @@ impl Arena {
             mode: Mode::Set,
             height: FORD_BED,
             edge,
+            to: None,
         });
     }
 
@@ -122,6 +124,7 @@ impl Arena {
             mode: Mode::Set,
             height: bed,
             edge: 0,
+            to: None,
         });
     }
 
@@ -134,6 +137,7 @@ impl Arena {
             mode: Mode::Set,
             height,
             edge,
+            to: None,
         });
     }
 
@@ -157,6 +161,7 @@ impl Arena {
             mode: Mode::Raise,
             height: LAND + height * 16,
             edge,
+            to: None,
         });
     }
 
