@@ -7,8 +7,9 @@
 
 use gc_sim::PlayerCommand;
 use gc_ui::lobby::{
-    Budget, Faction, FogSetting, GameMode, SiegeClock, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop,
-    Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting, maps_for,
+    Budget, Faction, FogSetting, GameMode, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop,
+    SiegeClock, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting,
+    maps_for,
 };
 
 use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};

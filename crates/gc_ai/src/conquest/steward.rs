@@ -22,6 +22,7 @@ mod meters;
 mod ransom;
 mod ringwork;
 mod riverwork;
+mod siegework;
 
 use gc_sim::economy::{GRUB_SLOTS, MARROW_SLOTS, SUPPLY_LIMIT};
 use gc_sim::structures::{
@@ -331,22 +332,35 @@ impl Steward {
         let saved = std::mem::take(&mut self.ledger.saving);
         self.ledger.tier = look.tier;
 
-        self.arming = self.must_arm(s, &look);
+        // In a Siege (docs/48) the war chest pays: nothing to gather,
+        // trade or hire, and it arms until its supply is full.
+        let siege = siegework::side(s).is_some();
+        self.arming = if siege {
+            siegework::arming(s)
+        } else {
+            self.must_arm(s, &look)
+        };
         // Heroes before the army, which would spend all there is.
         self.hire_heroes(s, clicks, &look);
-        // A company, like a hero, before the army spends it all.
-        self.save_for_company(s);
-        self.companies(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
-        self.shop(s, clicks, &look);
-        self.ransom(s, clicks);
-        self.put_to_work(s, clicks, &look);
-        self.rebalance(s, clicks, &look);
-        self.finish_buildings(s, clicks, &look);
-        self.count_earnings(s);
-        let note = (self.tend_bridges(s, clicks, &look))
-            .or_else(|| self.work_the_dams(s, clicks, &look))
-            .or_else(|| self.work_the_river(s, clicks, &look));
+        let mut note = None;
+        if siege {
+            self.finish_buildings(s, clicks, &look);
+            self.mend_works(s, clicks, &look);
+        } else {
+            // A company, like a hero, before the army spends it all.
+            self.save_for_company(s);
+            self.companies(s, clicks, &look);
+            self.shop(s, clicks, &look);
+            self.ransom(s, clicks);
+            self.put_to_work(s, clicks, &look);
+            self.rebalance(s, clicks, &look);
+            self.finish_buildings(s, clicks, &look);
+            self.count_earnings(s);
+            note = (self.tend_bridges(s, clicks, &look))
+                .or_else(|| self.work_the_dams(s, clicks, &look))
+                .or_else(|| self.work_the_river(s, clicks, &look));
+        }
         // Short of an army, soldiers come before more workers, and the
         // money it has goes on them first; but an opening's building still
         // due comes first, or arming would spend what it saves for it.
@@ -369,9 +383,11 @@ impl Steward {
         self.train_workers(s, clicks, &look);
         self.build(s, clicks, &look, rally, front);
         self.evolve(s, clicks, &look, rally);
-        self.contracts(s, clicks, &look);
-        self.envoy(s, clicks, &look);
-        self.frontier(s, clicks, &look);
+        if !siege {
+            self.contracts(s, clicks, &look);
+            self.envoy(s, clicks, &look);
+            self.frontier(s, clicks, &look);
+        }
         self.tier_up(s, clicks, &look);
         self.raise_towers(s, clicks, &look);
         if !soldiers_first {
@@ -956,9 +972,10 @@ impl Steward {
             .iter()
             .filter(|m| !m.finished() && m.hub(s.kit.economy))
             .count();
-        let want = match s.kit.economy {
-            EconomyStyle::Tuned => BUILDERS + usize::from(look.tier),
-            _ => {
+        let want = match (siegework::side(s), s.kit.economy) {
+            (Some(attacker), _) => siegework::workers(attacker),
+            (None, EconomyStyle::Tuned) => BUILDERS + usize::from(look.tier),
+            (None, _) => {
                 let want = (slots + SPARE_WORKERS + rising * 4).min(MAX_WORKERS);
                 let want = want * usize::from(s.plan.workers_percent) / 100;
                 match s.plan.early.worker_cap {
@@ -1153,20 +1170,36 @@ impl Steward {
                 .flatten()
                 .map(|b| (b, self.inner_spot(look)))
         };
-        let wanted: Option<(&KitBuilding, Vec2)> = housing()
-            // An open Bloodseep nobody holds comes before the rest.
-            .or_else(|| free_bloodseep(s, look).then(expand).flatten())
-            .or_else(tune)
-            .or_else(|| self.waystation(s, look))
-            .or_else(first)
-            .or_else(tower)
-            .or_else(works)
-            .or_else(hatch)
-            .or_else(|| self.chamber(s, look))
-            .or_else(|| self.hero_hall(s, look))
-            .or_else(|| self.reliquary(s, look, rally, front))
-            .or_else(expand)
-            .or_else(more);
+        let siege_more = || {
+            (production < siegework::PRODUCERS)
+                .then(|| self.production_type(s, look))
+                .flatten()
+                .map(|b| (b, self.inner_spot(look)))
+        };
+        // A Siege's supply comes from holdings, not housing, and it can't
+        // expand: production to spend the war chest on, and what the
+        // army needs beside it.
+        let wanted: Option<(&KitBuilding, Vec2)> = if siegework::side(s).is_some() {
+            siege_more()
+                .or_else(hatch)
+                .or_else(|| self.chamber(s, look))
+                .or_else(|| self.hero_hall(s, look))
+        } else {
+            housing()
+                // An open Bloodseep nobody holds comes before the rest.
+                .or_else(|| free_bloodseep(s, look).then(expand).flatten())
+                .or_else(tune)
+                .or_else(|| self.waystation(s, look))
+                .or_else(first)
+                .or_else(tower)
+                .or_else(works)
+                .or_else(hatch)
+                .or_else(|| self.chamber(s, look))
+                .or_else(|| self.hero_hall(s, look))
+                .or_else(|| self.reliquary(s, look, rally, front))
+                .or_else(expand)
+                .or_else(more)
+        };
         let Some((b, near)) = wanted else { return };
         if s.world.may_lay(s.party, b.id).is_err() {
             self.ledger.saving = (u32::from(b.stats.cost_grub), u32::from(b.stats.cost_marrow));

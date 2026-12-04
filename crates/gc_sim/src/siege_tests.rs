@@ -13,7 +13,8 @@ use crate::nav::CELLS_PER_TILE;
 use crate::scenario::DRILL_UNITS;
 use crate::siege::{
     ADD_SECS, BOUND_SUPPLY, CHEST_GRUB_PER_MIN, CHEST_MARROW_PER_MIN, HoldingSetup, KEEP_HOLD_SECS,
-    LineSetup, PAY_SECS, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP, WorkSetup,
+    LineSetup, PAY_SECS, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP,
+    WorkSetup,
 };
 use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, Trap, WallTwist};
 use crate::test_util::{order, spawn};
@@ -410,7 +411,12 @@ fn the_maps_wall_lines_are_laid_finished_in_lengths() {
     let walls: Vec<_> = (w.structures().unwrap().iter())
         .filter(|s| s.building == WALL)
         .collect();
-    let row = |owner| walls.iter().filter(|s| s.owner == owner && s.tile.1 == 90).count();
+    let row = |owner| {
+        walls
+            .iter()
+            .filter(|s| s.owner == owner && s.tile.1 == 90)
+            .count()
+    };
     assert_eq!(row(D1), 30, "60 to 89");
     assert_eq!(row(D2), 128 - 93, "93 to the edge, laid in lengths");
     assert!(walls.iter().all(|s| s.finished()));

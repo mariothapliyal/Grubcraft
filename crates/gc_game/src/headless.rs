@@ -95,7 +95,12 @@ impl<'a> Headless<'a> {
     /// sides).
     pub fn sided(mut self, teams: &[u8]) -> Headless<'a> {
         self.teams = teams.to_vec();
-        self.sides = self.factions.iter().copied().zip(teams.iter().copied()).collect();
+        self.sides = self
+            .factions
+            .iter()
+            .copied()
+            .zip(teams.iter().copied())
+            .collect();
         self
     }
 

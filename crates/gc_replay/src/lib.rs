@@ -379,7 +379,10 @@ impl SiegeRecord {
             .map(|_| {
                 Some(WorkSetup {
                     building: r.var_as()?,
-                    tile: (i16::try_from(r.ivar()?).ok()?, i16::try_from(r.ivar()?).ok()?),
+                    tile: (
+                        i16::try_from(r.ivar()?).ok()?,
+                        i16::try_from(r.ivar()?).ok()?,
+                    ),
                     turn: r.u8()?,
                     owner: r.u8()?,
                     hp_percent: r.u8()?,
@@ -391,8 +394,14 @@ impl SiegeRecord {
             .map(|_| {
                 Some(LineSetup {
                     building: r.var_as()?,
-                    from: (i16::try_from(r.ivar()?).ok()?, i16::try_from(r.ivar()?).ok()?),
-                    to: (i16::try_from(r.ivar()?).ok()?, i16::try_from(r.ivar()?).ok()?),
+                    from: (
+                        i16::try_from(r.ivar()?).ok()?,
+                        i16::try_from(r.ivar()?).ok()?,
+                    ),
+                    to: (
+                        i16::try_from(r.ivar()?).ok()?,
+                        i16::try_from(r.ivar()?).ok()?,
+                    ),
                     owner: r.u8()?,
                     hp_percent: r.u8()?,
                 })
@@ -2565,7 +2574,11 @@ mod tests {
     fn a_siege_match_round_trips_and_verifies() {
         let replay = record_siege();
         let world = replay.verify().expect("the replay plays back identically");
-        assert_eq!(world.holdings()[0].holder, Some(0), "taken in the recording");
+        assert_eq!(
+            world.holdings()[0].holder,
+            Some(0),
+            "taken in the recording"
+        );
         let back = Replay::decode(&replay.encode()).unwrap();
         assert_eq!(back, replay);
         // Without its Siege record it doesn't play the same.

@@ -738,7 +738,17 @@ impl Conquest {
                 .collect();
             return (ends.windows(2))
                 .filter(|w| w[0] != w[1])
-                .map(|w| self.lay_finished_wall(owner, building, (w[0], w[1]), percent, nav, regs, terrain))
+                .map(|w| {
+                    self.lay_finished_wall(
+                        owner,
+                        building,
+                        (w[0], w[1]),
+                        percent,
+                        nav,
+                        regs,
+                        terrain,
+                    )
+                })
                 .sum();
         }
         let line = Line::straight(from, to);

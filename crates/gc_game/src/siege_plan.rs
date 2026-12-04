@@ -157,15 +157,25 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
     let starts = map.starts();
     let camp = starts.first().copied().unwrap_or((n / 4, n / 4));
     let far = |s: &(i32, i32)| (s.0 - camp.0).pow(2) + (s.1 - camp.1).pow(2);
-    let keep = starts.iter().copied().max_by_key(far).unwrap_or((3 * n / 4, 3 * n / 4));
+    let keep = starts
+        .iter()
+        .copied()
+        .max_by_key(far)
+        .unwrap_or((3 * n / 4, 3 * n / 4));
     // The square stays on the map, with room round it.
     let margin = RING + 6;
-    let keep = (keep.0.clamp(margin, n - 1 - margin), keep.1.clamp(margin, n - 1 - margin));
+    let keep = (
+        keep.0.clamp(margin, n - 1 - margin),
+        keep.1.clamp(margin, n - 1 - margin),
+    );
     let (dx, dy) = ((keep.0 - camp.0) as f32, (keep.1 - camp.1) as f32);
     let len = dx.hypot(dy).max(1.0);
     let (ux, uy) = (dx / len, dy / len);
     let toward = |from: (i32, i32), tiles: f32| {
-        (from.0 + (ux * tiles).round() as i32, from.1 + (uy * tiles).round() as i32)
+        (
+            from.0 + (ux * tiles).round() as i32,
+            from.1 + (uy * tiles).round() as i32,
+        )
     };
     let mut works = Vec::new();
     let defender = |kind, at, to, turn, seat| Work {
@@ -201,15 +211,33 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
         let gate_from = (mid.0 - 2 * sx, mid.1 - 2 * sy);
         let gate_to = (mid.0 + 2 * sx, mid.1 + 2 * sy);
         let seat = k as u8;
-        works.push(defender(WorkKind::Wall(2), a, Some((gate_from.0 - sx, gate_from.1 - sy)), 0, seat));
-        works.push(defender(WorkKind::Wall(2), (gate_to.0 + sx, gate_to.1 + sy), Some(b), 0, seat));
+        works.push(defender(
+            WorkKind::Wall(2),
+            a,
+            Some((gate_from.0 - sx, gate_from.1 - sy)),
+            0,
+            seat,
+        ));
+        works.push(defender(
+            WorkKind::Wall(2),
+            (gate_to.0 + sx, gate_to.1 + sy),
+            Some(b),
+            0,
+            seat,
+        ));
         let kind = if k == facing {
             WorkKind::Gatehouse
         } else {
             WorkKind::Gate
         };
         // Along x for the north and south sides, turned for the others.
-        works.push(defender(kind, gate_from, Some(gate_to), u8::from(sx == 0), seat));
+        works.push(defender(
+            kind,
+            gate_from,
+            Some(gate_to),
+            u8::from(sx == 0),
+            seat,
+        ));
     }
     // Anchors a little inside the walls, near enough each other that
     // veins and power run all the way round.
@@ -225,22 +253,33 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
         }
     }
     // Towers at the corners, inside, and either side of the main gate.
-    for (k, &(cx, cy)) in [(x0 + 2, y0 + 2), (x1 - 4, y0 + 2), (x1 - 4, y1 - 4), (x0 + 2, y1 - 4)]
-        .iter()
-        .enumerate()
+    for (k, &(cx, cy)) in [
+        (x0 + 2, y0 + 2),
+        (x1 - 4, y0 + 2),
+        (x1 - 4, y1 - 4),
+        (x0 + 2, y1 - 4),
+    ]
+    .iter()
+    .enumerate()
     {
         works.push(defender(WorkKind::Tower, (cx, cy), None, 0, k as u8));
     }
     let (fx, fy) = sides[facing];
     let gate_mid = (keep.0 + fx * RING, keep.1 + fy * RING);
     for s in [-1, 1] {
-        let at = (gate_mid.0 - fx * 4 + fy * 6 * s, gate_mid.1 - fy * 4 + fx * 6 * s);
+        let at = (
+            gate_mid.0 - fx * 4 + fy * 6 * s,
+            gate_mid.1 - fy * 4 + fx * 6 * s,
+        );
         works.push(defender(WorkKind::Tower, at, None, 0, 0));
     }
     // The forward post: a pair of towers on the way in.
     let post = toward(camp, 0.45 * len);
     for s in [-1, 1] {
-        let at = (post.0 + (-uy * 6.0 * s as f32) as i32, post.1 + (ux * 6.0 * s as f32) as i32);
+        let at = (
+            post.0 + (-uy * 6.0 * s as f32) as i32,
+            post.1 + (ux * 6.0 * s as f32) as i32,
+        );
         works.push(defender(WorkKind::Tower, at, None, 0, 1));
     }
     // Every defender's hall and base inside, every attacker's at camp.
@@ -255,7 +294,10 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
     let attacker_starts: Vec<(i32, i32)> = (0..roles.attackers.len().max(1))
         .map(|k| {
             let off = (k as f32 - (roles.attackers.len() as f32 - 1.0) / 2.0) * CAMP_SPACING as f32;
-            let at = (camp.0 + (px * off).round() as i32, camp.1 + (py * off).round() as i32);
+            let at = (
+                camp.0 + (px * off).round() as i32,
+                camp.1 + (py * off).round() as i32,
+            );
             (at.0.clamp(8, n - 9), at.1.clamp(8, n - 9))
         })
         .collect();
@@ -357,10 +399,17 @@ impl Kit {
         let feeds = walls.first().map_or(0, |&w| stats(w).flags) & (GROWN | NEEDS_POWER);
         let anchor = (feeds != 0)
             .then(|| {
-                let flag = if feeds & GROWN != 0 { VEINS } else { POWERS_FIELD };
+                let flag = if feeds & GROWN != 0 {
+                    VEINS
+                } else {
+                    POWERS_FIELD
+                };
                 ids().find(|&i| {
                     let s = stats(i);
-                    s.role != Role::Main && s.upgrades_from.is_none() && s.flags & flag != 0 && s.field > 0
+                    s.role != Role::Main
+                        && s.upgrades_from.is_none()
+                        && s.flags & flag != 0
+                        && s.field > 0
                 })
             })
             .flatten();
@@ -505,10 +554,15 @@ pub fn plan(
                 // span is walled over; a gate narrower than the span gets
                 // wall either side of it.
                 if let Some(wall) = kit.walls.get(1).or(kit.walls.first()).copied() {
-                    let span: Vec<(i32, i32)> = gc_sim::walls::wall_tiles(w.at, to).unwrap_or_default();
+                    let span: Vec<(i32, i32)> =
+                        gc_sim::walls::wall_tiles(w.at, to).unwrap_or_default();
                     let open: Vec<(i32, i32)> = span
                         .into_iter()
-                        .filter(|&t| laid.is_none_or(|[x, y, gw, gd]| !(x..x + gw).contains(&t.0) || !(y..y + gd).contains(&t.1)))
+                        .filter(|&t| {
+                            laid.is_none_or(|[x, y, gw, gd]| {
+                                !(x..x + gw).contains(&t.0) || !(y..y + gd).contains(&t.1)
+                            })
+                        })
                         .collect();
                     for t in open {
                         lines.push(LineSetup {
@@ -633,7 +687,12 @@ pub fn conquest_plan(mut plan: ConquestRecord, players: usize) -> ConquestRecord
 /// Each player's first army and workers, beside their hall on `world`
 /// (made a Siege already): the opening orders the host gives in the first
 /// tick.
-pub fn opening(data: &GameData, world: &World, factions: &[Faction], roles: &Roles) -> Vec<PlayerCommand> {
+pub fn opening(
+    data: &GameData,
+    world: &World,
+    factions: &[Faction],
+    roles: &Roles,
+) -> Vec<PlayerCommand> {
     let mut out = Vec::new();
     let Some(structures) = world.structures() else {
         return out;
@@ -668,7 +727,9 @@ pub fn opening(data: &GameData, world: &World, factions: &[Faction], roles: &Rol
                 let r = r0 + 3 * lap;
                 let p = mid + a.to_vec() * gc_fixed::Fx::from_int(r);
                 let clear = world.nav().walkable(player, p)
-                    && spots.iter().all(|s| (*s - p).length() >= gc_fixed::Fx::from_int(3));
+                    && spots
+                        .iter()
+                        .all(|s| (*s - p).length() >= gc_fixed::Fx::from_int(3));
                 clear.then_some(p)
             });
             let Some(p) = spot else {
@@ -742,6 +803,17 @@ mod tests {
     /// `attackers` of them attacking: the world after its opening, and the
     /// roles.
     fn siege(real: &Real, choice: usize, factions: &[Faction], attackers: usize) -> (World, Roles) {
+        let (_, world, roles) = siege_game(real, choice, factions, attackers);
+        (world, roles)
+    }
+
+    /// As [`siege`], with the headless game for its minds.
+    fn siege_game<'a>(
+        real: &'a Real,
+        choice: usize,
+        factions: &[Faction],
+        attackers: usize,
+    ) -> (Headless<'a>, World, Roles) {
         let roles = Roles {
             attackers: (0..attackers as PlayerId).collect(),
             defenders: (attackers as PlayerId..factions.len() as PlayerId).collect(),
@@ -756,12 +828,29 @@ mod tests {
         plan.siege = Some(record);
         let orders = opening(&real.data, &world, factions, &roles);
         let stats = world.tick(&orders);
-        assert_eq!(stats.commands_applied as usize, orders.len(), "opening orders refused");
-        (world, roles)
+        assert_eq!(
+            stats.commands_applied as usize,
+            orders.len(),
+            "opening orders refused"
+        );
+        (game, world, roles)
     }
 
-    fn plan_siege(real: &Real, world: &World, factions: &[Faction], roles: &Roles, layout: &Layout) -> SiegeRecord {
-        plan(&real.table, world, factions, roles, layout, SiegeClock::Standard)
+    fn plan_siege(
+        real: &Real,
+        world: &World,
+        factions: &[Faction],
+        roles: &Roles,
+        layout: &Layout,
+    ) -> SiegeRecord {
+        plan(
+            &real.table,
+            world,
+            factions,
+            roles,
+            layout,
+            SiegeClock::Standard,
+        )
     }
 
     fn mains(world: &World, p: PlayerId) -> Vec<u8> {
@@ -789,13 +878,32 @@ mod tests {
         for (choice, factions, attackers) in [
             (0, vec![EmberClans, CarrionConcord], 1),
             (0, vec![Brood, EmberClans, Choir], 1),
-            (3, vec![EmberClans, Brood, CarrionConcord, Choir, EmberClans], 2),
-            (4, vec![Choir, CarrionConcord, Brood, EmberClans, Brood, CarrionConcord], 3),
+            (
+                3,
+                vec![EmberClans, Brood, CarrionConcord, Choir, EmberClans],
+                2,
+            ),
+            (
+                4,
+                vec![
+                    Choir,
+                    CarrionConcord,
+                    Brood,
+                    EmberClans,
+                    Brood,
+                    CarrionConcord,
+                ],
+                3,
+            ),
         ] {
             let (world, roles) = siege(&real, choice, &factions, attackers);
             let what = format!("map {choice}, {factions:?}");
             for p in 0..factions.len() as PlayerId {
-                assert_eq!(mains(&world, p), vec![2], "{what}: player {p}'s hall at tier 2");
+                assert_eq!(
+                    mains(&world, p),
+                    vec![2],
+                    "{what}: player {p}'s hall at tier 2"
+                );
                 let bank = world.bank(p).unwrap();
                 assert!(bank.supply_used > 0, "{what}: player {p}'s first army");
                 assert!(bank.grub > 3000, "{what}: player {p}'s war chest");
@@ -809,7 +917,10 @@ mod tests {
                 .map(|&p| world.structures().unwrap().towns().walled(p))
                 .collect();
             assert!(walled > 40, "{what}: the defenders' walls: {walled} tiles");
-            assert!(towns.iter().all(|&t| t), "{what}: every defender inside a walled town");
+            assert!(
+                towns.iter().all(|&t| t),
+                "{what}: every defender inside a walled town"
+            );
             assert!(world.holdings().iter().any(|h| h.last));
         }
     }
@@ -823,12 +934,65 @@ mod tests {
             world.tick(&[]);
         }
         let d = roles.defenders[0];
-        assert!(world.structures().unwrap().towns().walled(d), "the ring closes round the keep");
+        assert!(
+            world.structures().unwrap().towns().walled(d),
+            "the ring closes round the keep"
+        );
         let end = world.siege_view().unwrap().clock_end.unwrap();
         while world.verdict().is_none() && world.battle_ticks() <= end + TICKS_PER_SECOND {
             world.tick(&[]);
         }
         let v = world.verdict().expect("decided");
         assert_eq!((v.by, v.holder), (gc_sim::Win::Clock, d));
+    }
+
+    /// Computer players on both sides play a Siege out: the attackers
+    /// take ground and the match is decided, one way or the other, by the
+    /// clock at the latest.
+    #[test]
+    fn computer_players_fight_a_siege_out() {
+        use Faction::*;
+        let real = Real::load();
+        let factions = [EmberClans, CarrionConcord];
+        let (game, mut world, _) = siege_game(&real, 0, &factions, 1);
+        let mut minds = game.minds();
+        for i in 0..factions.len() {
+            minds.add(game.mind(i, gc_ai::Difficulty::General, 0, None));
+        }
+        let trace = std::env::var("SIEGE_TRACE").is_ok();
+        // The clock moves on when the attackers first take a holding that
+        // adds time.
+        let end = |w: &World| w.siege_view().and_then(|s| s.clock_end).unwrap();
+        let mut cmds = Vec::new();
+        let mut taken = 0;
+        while world.verdict().is_none() && world.battle_ticks() <= end(&world) + TICKS_PER_SECOND {
+            cmds.clear();
+            minds.tick(&world, &mut cmds);
+            world.tick(&cmds);
+            for e in world.events() {
+                if let gc_sim::events::Event::HoldingTaken { .. } = e {
+                    taken += 1;
+                    if trace {
+                        eprintln!("{} s: {e:?}", world.battle_ticks() / TICKS_PER_SECOND);
+                    }
+                }
+            }
+            if trace && world.battle_ticks() % (60 * TICKS_PER_SECOND) == 0 {
+                let held: Vec<_> = world.holdings().iter().map(|h| h.holder).collect();
+                let army: Vec<_> = (0..factions.len() as PlayerId)
+                    .map(|p| world.bank(p).map(|b| (b.supply_used, b.supply_cap, b.grub)))
+                    .collect();
+                eprintln!(
+                    "{} s: held {held:?} army {army:?}",
+                    world.battle_ticks() / TICKS_PER_SECOND
+                );
+            }
+        }
+        let v = world.verdict().expect("decided by the clock at the latest");
+        eprintln!(
+            "{v:?} after {} s, {taken} holdings taken",
+            world.battle_ticks() / TICKS_PER_SECOND
+        );
+        assert!(taken > 0, "the attackers took ground");
     }
 }

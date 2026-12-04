@@ -354,7 +354,11 @@ impl crate::World {
                 );
             }
         }
-        for l in setup.lines.iter().filter(|l| usize::from(l.owner) < MAX_PARTIES) {
+        for l in setup
+            .lines
+            .iter()
+            .filter(|l| usize::from(l.owner) < MAX_PARTIES)
+        {
             let at = |t: (i16, i16)| (i32::from(t.0), i32::from(t.1));
             c.lay_finished_wall(
                 l.owner,
