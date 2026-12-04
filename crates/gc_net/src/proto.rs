@@ -8,8 +8,8 @@
 use gc_sim::PlayerCommand;
 use gc_ui::lobby::{
     Budget, Faction, FogSetting, GameMode, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop,
-    SiegeClock, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting,
-    maps_for,
+    RoundOne, SiegeClock, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting,
+    YearSetting, maps_for,
 };
 
 use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
@@ -298,13 +298,20 @@ fn write_settings(w: &mut Writer, s: &LobbySettings) {
         .position(|&c| c == s.siege_clock)
         .unwrap_or(0) as u8);
     w.bool(s.play_both);
-    // Round 1's result: none (round 1), the keep not taken, or its time.
+    // Round 1's result: none (round 1), or the keep not taken or its
+    // time, then who attacked and how many played.
     match s.first_round {
         None => w.u8(0),
-        Some(None) => w.u8(1),
-        Some(Some(secs)) => {
-            w.u8(2);
-            w.var(u64::from(secs));
+        Some(r) => {
+            match r.keep {
+                None => w.u8(1),
+                Some(secs) => {
+                    w.u8(2);
+                    w.var(u64::from(secs));
+                }
+            }
+            w.u8(r.attackers);
+            w.u8(r.players);
         }
     }
 }
@@ -329,8 +336,11 @@ fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
         play_both: r.bool()?,
         first_round: match r.u8()? {
             0 => None,
-            1 => Some(None),
-            2 => Some(Some(r.var_as()?)),
+            tag @ (1 | 2) => Some(RoundOne {
+                keep: if tag == 2 { Some(r.var_as()?) } else { None },
+                attackers: r.u8()?,
+                players: r.u8()?,
+            }),
             _ => return None,
         },
     })
@@ -1020,12 +1030,19 @@ mod tests {
 
     #[test]
     fn the_settings_carry_the_siege_clock_and_play_both_sides() {
+        let one = |keep| {
+            Some(RoundOne {
+                keep,
+                attackers: 0b101,
+                players: 5,
+            })
+        };
         let rounds = [
             (false, None),
             (true, None),
-            (true, Some(None)),
-            (true, Some(Some(437))),
-            (true, Some(Some(100_000))),
+            (true, one(None)),
+            (true, one(Some(437))),
+            (true, one(Some(100_000))),
         ];
         for siege_clock in SiegeClock::ALL {
             for (play_both, first_round) in rounds {
@@ -1046,21 +1063,21 @@ mod tests {
         // Cut short, with a stranger's clock or a stranger's round, the
         // settings are refused.
         let settings = LobbySettings {
-            first_round: Some(Some(437)),
+            first_round: one(Some(437)),
             ..LobbySettings::default()
         };
         let mut w = Writer::new();
         write_settings(&mut w, &settings);
         let short = &w.buf[..w.buf.len() - 1];
         assert_eq!(read_settings(&mut Reader::new(short)), None);
-        // Two bytes of seconds, the round's tag and Play both sides: the
-        // clock is fifth from the end.
+        // Who attacked and how many, two bytes of seconds, the round's tag
+        // and Play both sides: the clock is seventh from the end.
         let mut bad = w.buf.clone();
-        let at = bad.len() - 5;
+        let at = bad.len() - 7;
         bad[at] = SiegeClock::ALL.len() as u8;
         assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         let mut bad = w.buf.clone();
-        let at = bad.len() - 3;
+        let at = bad.len() - 5;
         bad[at] = 3;
         assert_eq!(read_settings(&mut Reader::new(&bad)), None);
     }

@@ -33,7 +33,12 @@ impl World {
     /// hidden ways shut.
     pub(crate) fn lay_beats(&mut self, setup: &SiegeSetup, siege: &mut Siege) {
         for (k, d) in setup.dams.iter().take(MAX_DAMS).enumerate() {
-            let at = self.lay_finished_dam(d);
+            // (A dam for no party is not laid, as works and lines aren't.)
+            let at = if usize::from(d.owner) < crate::MAX_PARTIES {
+                self.lay_finished_dam(d)
+            } else {
+                None
+            };
             let ours = HoldingKind::Dam { dam: k as u8 };
             for h in siege.holdings.iter_mut().filter(|h| h.kind == ours) {
                 h.dam_at = at;
@@ -122,12 +127,9 @@ impl World {
         let due: Vec<usize> = (0..siege.beacons.len())
             .filter(|&k| {
                 let b = &siege.beacons[k];
-                !b.came && b.lit.is_some_and(|(_, at)| at <= self.tick)
+                b.came.is_none() && b.lit.is_some_and(|(_, at)| at <= self.tick)
             })
             .collect();
-        for &k in &due {
-            siege.beacons[k].came = true;
-        }
         for (way, w) in found {
             self.open_way(way, &w);
         }
@@ -150,11 +152,9 @@ impl World {
         let b = siege.beacons[k];
         let Some((owner, _)) = b.lit else { return };
         // A defender put out of the match gets no army.
-        if self.judge.throne().is_some_and(|t| t.is_out(owner)) {
-            return;
-        }
+        let out = self.judge.throne().is_some_and(|t| t.is_out(owner));
         let army: Vec<ReliefSetup> = (siege.relief.iter())
-            .filter(|r| usize::from(r.beacon) == k && r.owner == owner)
+            .filter(|r| !out && usize::from(r.beacon) == k && r.owner == owner)
             .copied()
             .collect();
         let road = road_of(&b.setup, siege);
@@ -177,6 +177,9 @@ impl World {
                 came += 1;
                 self.march_road(owner, h, &road);
             }
+        }
+        if let Some(siege) = &mut self.siege {
+            siege.beacons[k].came = Some(came);
         }
         self.events.hamlet(Event::ReliefCame {
             beacon: k as u8,

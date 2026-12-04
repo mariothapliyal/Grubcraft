@@ -540,7 +540,7 @@ impl SiegeRecord {
                     from: tile(r)?,
                     to: tile(r)?,
                     width: r.u8()?,
-                    owner: r.u8()?,
+                    owner: r.u8().filter(|&p| usize::from(p) < MAX_PARTIES)?,
                 })
             })
             .collect::<Option<_>>()?;

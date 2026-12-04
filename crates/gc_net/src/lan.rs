@@ -742,8 +742,12 @@ impl Lan {
         };
         for (slot, s) in h.lobby.slots.iter_mut().zip(players) {
             if slot.kind == SlotKind::Human {
-                // The host keeps their own place, on round 1's side.
+                // The host keeps their own place, with round 1's side,
+                // faction, colour and army, so both rounds are alike.
                 slot.team = s.team;
+                slot.faction = s.faction;
+                slot.color = s.color;
+                slot.army.clone_from(&s.army);
             } else {
                 *slot = s.clone();
             }

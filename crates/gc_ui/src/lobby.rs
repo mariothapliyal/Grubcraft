@@ -665,6 +665,25 @@ impl OnDrop {
     }
 }
 
+/// How round 1 of Play both sides went, kept for round 2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundOne {
+    /// The seconds its attack took to hold the keep, if it did.
+    pub keep: Option<u32>,
+    /// Who attacked in it, a bit for each player in the match.
+    pub attackers: u8,
+    /// How many played it.
+    pub players: u8,
+}
+
+impl RoundOne {
+    /// Whether round 2, played by `players` with `defenders` defending,
+    /// is round 1 with the sides swapped, so the two attacks compare.
+    pub fn swapped(&self, defenders: u8, players: usize) -> bool {
+        usize::from(self.players) == players && self.attackers == defenders
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LobbySettings {
     /// An index into the mode's maps ([`maps_for`]).
@@ -700,10 +719,9 @@ pub struct LobbySettings {
     /// Siege only: play the map twice, the sides swapped, and the side
     /// whose attack took the keep faster wins (docs/48, "Play both sides").
     pub play_both: bool,
-    /// Round 1's result, kept for round 2 (the sides swapped): the seconds
-    /// its attack took to hold the keep, if it did. `None` while this lobby
-    /// is for round 1.
-    pub first_round: Option<Option<u32>>,
+    /// Round 1's result, kept for round 2 (the sides swapped). `None`
+    /// while this lobby is for round 1.
+    pub first_round: Option<RoundOne>,
 }
 
 impl Default for LobbySettings {
@@ -731,10 +749,9 @@ impl Default for LobbySettings {
 }
 
 impl LobbySettings {
-    /// Round 1 has ended: keep its result (`keep_secs`, the seconds the
-    /// attackers took to hold the keep, if they did) and make this round 2.
-    pub fn begin_round_two(&mut self, keep_secs: Option<u32>) {
-        self.first_round = Some(keep_secs);
+    /// Round 1 has ended: keep its result and make this round 2.
+    pub fn begin_round_two(&mut self, round_one: RoundOne) {
+        self.first_round = Some(round_one);
     }
 
     /// Which round of Play both sides this lobby is for: 1, or 2 once
@@ -1279,19 +1296,28 @@ mod tests {
             ..LobbySettings::default()
         };
         assert_eq!((s.round(), s.first_round), (1, None));
-        s.begin_round_two(Some(432));
-        assert_eq!((s.round(), s.first_round), (2, Some(Some(432))));
+        let one = RoundOne {
+            keep: Some(432),
+            attackers: 0b01,
+            players: 2,
+        };
+        s.begin_round_two(one);
+        assert_eq!((s.round(), s.first_round), (2, Some(one)));
+        // Round 2 compares only with the sides swapped and nobody new.
+        assert!(one.swapped(0b01, 2));
+        assert!(!one.swapped(0b10, 2));
+        assert!(!one.swapped(0b01, 3));
         // The same terms keep it.
         let old = s.clone();
         s.keep_rounds_from(&old);
-        assert_eq!(s.first_round, Some(Some(432)));
+        assert_eq!(s.first_round, Some(one));
         // Another clock makes it a new round 1, and so does turning Play
         // both sides off.
         s.siege_clock = SiegeClock::Long;
         s.keep_rounds_from(&old);
         assert_eq!((s.round(), s.first_round), (1, None));
-        s.begin_round_two(None);
-        assert_eq!(s.first_round, Some(None));
+        s.begin_round_two(RoundOne { keep: None, ..one });
+        assert_eq!(s.first_round.map(|r| r.keep), Some(None));
         let old = s.clone();
         s.play_both = false;
         s.keep_rounds_from(&old);

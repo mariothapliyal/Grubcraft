@@ -288,8 +288,9 @@ pub struct Beacon {
     pub setup: BeaconSetup,
     /// Who lit it, and the tick its relief army comes on.
     pub lit: Option<(PlayerId, u32)>,
-    /// Whether its relief army has come.
-    pub came: bool,
+    /// Once its time has come, how many regiments of its relief army came
+    /// (none for a lighter put out of the match, or with no room).
+    pub came: Option<u8>,
 }
 
 /// A hidden way in play.
@@ -370,7 +371,7 @@ impl Siege {
                 .map(|&b| Beacon {
                     setup: b,
                     lit: None,
-                    came: false,
+                    came: None,
                 })
                 .collect(),
             relief: (setup.relief.iter().take(MAX_RELIEF))
@@ -414,9 +415,11 @@ impl Siege {
     /// Whether `p` may lay a main building at `at`: only an attacker, near
     /// a holding it holds.
     pub(crate) fn may_found(&self, p: PlayerId, at: FxVec2) -> bool {
+        // A hut only opens its way: no camp is founded by it.
         self.attacks(p)
-            && (self.holdings.iter())
-                .any(|h| h.holder == Some(p) && near(h.at, at, FORWARD_CAMP_TILES))
+            && (self.holdings.iter()).any(|h| {
+                h.holder == Some(p) && h.kind.is_ground() && near(h.at, at, FORWARD_CAMP_TILES)
+            })
     }
 
     /// Whether `p` may lay another tower.
@@ -475,7 +478,7 @@ impl Siege {
             let (p, at) = b.lit.unwrap_or((u8::MAX, 0));
             h.u8(p);
             h.u32(at);
-            h.u8(u8::from(b.came));
+            h.u8(b.came.map_or(u8::MAX, |n| n.min(u8::MAX - 1)));
         }
         for w in &self.ways {
             h.u8(u8::from(w.open));

@@ -1498,7 +1498,12 @@ fn the_host_takes_everyone_on_to_round_two_with_the_sides_swapped() {
 
     // Only the host can, and only in a match.
     let mut round_two = host.lobby().unwrap().settings.clone();
-    round_two.begin_round_two(Some(432));
+    let one = gc_ui::lobby::RoundOne {
+        keep: Some(432),
+        attackers: 0b001,
+        players: 3,
+    };
+    round_two.begin_round_two(one);
     assert!(!alex.next_round(round_two.clone()));
     // Sam drops out during the match: the computer takes their place.
     sam.leave();
@@ -1512,7 +1517,7 @@ fn the_host_takes_everyone_on_to_round_two_with_the_sides_swapped() {
     assert!(alex.match_events().contains(&MatchEvent::Reopened));
     let lobby = alex.lobby().unwrap();
     assert_eq!(lobby.settings.round(), 2);
-    assert_eq!(lobby.settings.first_round, Some(Some(432)));
+    assert_eq!(lobby.settings.first_round, Some(one));
     let teams: Vec<u8> = lobby.slots[..3].iter().map(|s| s.team).collect();
     assert_eq!(teams, [DEFENDING_TEAM, ATTACKING_TEAM, ATTACKING_TEAM]);
     assert_eq!(lobby.slots[1].name, "Alex");
@@ -1530,4 +1535,48 @@ fn the_host_takes_everyone_on_to_round_two_with_the_sides_swapped() {
         matches!(started.as_slice(), [NetEvent::Started(s)] if s.settings.round() == 2 && s.local_player == 1),
         "{started:?}"
     );
+}
+
+/// Play both sides on one machine: round 2's lobby is round 1's players in
+/// their places, the host's faction and army kept, every side swapped.
+#[test]
+fn round_two_on_one_machine_keeps_the_players_and_swaps_their_sides() {
+    use gc_ui::lobby::{ATTACKING_TEAM, DEFENDING_TEAM, Faction, GameMode, RoundOne, Slot};
+    let net = MemoryNet::new(SEED);
+    let mut host = lan(&net);
+    let mut me = Slot::open(0);
+    me.kind = SlotKind::Human;
+    me.faction = Faction::CarrionConcord;
+    me.team = ATTACKING_TEAM;
+    me.army = vec![3, 4];
+    let mut ai = Slot::open(1);
+    ai.kind = SlotKind::Ai;
+    ai.faction = Faction::Brood;
+    ai.team = DEFENDING_TEAM;
+    let mut settings = LobbySettings {
+        mode: GameMode::Siege,
+        map: 0,
+        play_both: true,
+        ..LobbySettings::default()
+    };
+    settings.begin_round_two(RoundOne {
+        keep: None,
+        attackers: 0b01,
+        players: 2,
+    });
+    host.host_next_round(&profile("Mario"), settings, &[me, ai])
+        .unwrap();
+    let lobby = host.lobby().unwrap();
+    assert_eq!(lobby.settings.round(), 2);
+    let s = &lobby.slots;
+    assert_eq!(
+        (s[0].kind, s[0].faction, s[0].team),
+        (SlotKind::Human, Faction::CarrionConcord, DEFENDING_TEAM)
+    );
+    assert_eq!(s[0].army, [3, 4]);
+    assert_eq!(
+        (s[1].kind, s[1].faction, s[1].team),
+        (SlotKind::Ai, Faction::Brood, ATTACKING_TEAM)
+    );
+    assert_eq!(s[2].kind, SlotKind::Open);
 }

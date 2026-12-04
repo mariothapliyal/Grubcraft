@@ -331,6 +331,14 @@ impl Running {
         };
         let (attackers, defenders) = (names(view.attackers), names(view.defenders));
         Some(match start.settings.first_round {
+            Some(first) if !first.swapped(view.defenders, start.players.len()) => {
+                // Someone joined, left or changed sides after round 1.
+                let lines = vec![
+                    "The sides changed after round 1, so this round stands alone.".into(),
+                    round_line(2, &attackers.0, keep),
+                ];
+                RoundsCard { lines, next: None }
+            }
             Some(first) => {
                 // The sides swapped: round 1's attackers defend now.
                 let (one, two) = (
@@ -344,9 +352,9 @@ impl Running {
                     },
                 );
                 let lines = vec![
-                    round_line(1, one.names, first),
+                    round_line(1, one.names, first.keep),
                     round_line(2, two.names, keep),
-                    both_sides_result(&one, &two, first, keep),
+                    both_sides_result(&one, &two, first.keep, keep),
                 ];
                 RoundsCard { lines, next: None }
             }
@@ -376,8 +384,15 @@ impl Running {
         let (Some(start), Some(keep)) = (self.siege_start.clone(), self.round_keep_secs()) else {
             return;
         };
+        let Some(view) = self.world.siege_view() else {
+            return;
+        };
         let mut settings = start.settings;
-        settings.begin_round_two(keep);
+        settings.begin_round_two(gc_ui::lobby::RoundOne {
+            keep,
+            attackers: view.attackers,
+            players: start.players.len() as u8,
+        });
         match self.online.as_ref().map(|o| o.host) {
             Some(true) => {
                 if self.menu.net().next_round(settings) {

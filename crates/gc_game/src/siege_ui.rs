@@ -111,9 +111,12 @@ pub const BEACON_TIP: &str =
     "Light the beacon you hold. A relief army comes about 6 minutes later.";
 
 /// A beacon's line in the panel: "Beacon: unlit", "Beacon lit: relief in
-/// 3:12" (`left` ticks to go) or "Relief has come".
-pub fn beacon_line(lit: bool, came: bool, left: u32) -> String {
-    if came {
+/// 3:12" (`left` ticks to go), "Relief has come", or "No relief came"
+/// (`came`: how many of its regiments came, once its time came).
+pub fn beacon_line(lit: bool, came: Option<u8>, left: u32) -> String {
+    if came == Some(0) {
+        "No relief came".to_string()
+    } else if came.is_some() {
         "Relief has come".to_string()
     } else if lit {
         format!("Beacon lit: relief in {}", crate::company_ui::clock(left))
@@ -144,6 +147,13 @@ pub fn beacon_lit_news(attacker: bool, left: u32) -> String {
 
 /// The news of a relief army come: `regiments` of it.
 pub fn relief_news(attacker: bool, regiments: u8) -> String {
+    if regiments == 0 {
+        return if attacker {
+            "The defenders' relief never came".to_string()
+        } else {
+            "The relief never came".to_string()
+        };
+    }
     let n = format!(
         "{regiments} {}",
         crate::buildings::plural(usize::from(regiments), "regiment", "regiments")
@@ -501,12 +511,14 @@ mod tests {
 
     #[test]
     fn the_beat_lines_say_where_each_stands() {
-        assert_eq!(beacon_line(false, false, 0), "Beacon: unlit");
+        assert_eq!(beacon_line(false, None, 0), "Beacon: unlit");
+        assert_eq!(beacon_line(true, Some(0), 0), "No relief came");
+        assert_eq!(relief_news(false, 0), "The relief never came");
         assert_eq!(
-            beacon_line(true, false, TICKS_PER_SECOND * (3 * 60 + 12)),
+            beacon_line(true, None, TICKS_PER_SECOND * (3 * 60 + 12)),
             "Beacon lit: relief in 3:12"
         );
-        assert_eq!(beacon_line(true, true, 0), "Relief has come");
+        assert_eq!(beacon_line(true, Some(3), 0), "Relief has come");
         assert_eq!(way_line(false), "Hidden way: shut");
         assert_eq!(way_line(true), "Hidden way: found");
         let mins = format!("about {} minutes", gc_sim::siege::BEACON_DELAY_SECS / 60);
