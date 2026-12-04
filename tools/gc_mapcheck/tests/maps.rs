@@ -233,3 +233,64 @@ fn a_field_map_of_no_size_is_refused() {
         assert!(MapDef::parse(&text).is_err(), "{size}");
     }
 }
+
+/// A written river (docs/48, stage 2), shared with gc_map's tests.
+const RIVER: &str = include_str!("../../../crates/gc_map/tests/fixtures/river.ron");
+
+fn river_errors(text: &str) -> Vec<String> {
+    errors_of(text)
+        .into_iter()
+        .filter(|e| e.contains("river") || e.contains("lake") || e.contains("ford"))
+        .collect()
+}
+
+#[test]
+fn a_written_river_checks_clean() {
+    assert_eq!(river_errors(RIVER), Vec::<String>::new());
+}
+
+#[test]
+fn a_river_running_nowhere_is_an_error() {
+    let e = river_errors(&RIVER.replace("(128, 64)]", "(100, 64)]"));
+    assert!(e.iter().any(|m| m.contains("runs nowhere")), "{e:?}");
+}
+
+#[test]
+fn a_ford_off_the_river_or_a_climbing_level_is_an_error() {
+    let e = river_errors(&RIVER.replace("(at: (90, 64),", "(at: (90, 80),"));
+    assert!(e.iter().any(|m| m.contains("can't be waded")), "{e:?}");
+    let e = river_errors(&RIVER.replace("[96, 80, 24, 24]", "[80, 96, 24, 24]"));
+    assert!(e.iter().any(|m| m.contains("climbs")), "{e:?}");
+}
+
+#[test]
+fn a_reach_over_its_banks_is_a_warning() {
+    let def = MapDef::parse(&RIVER.replace("[96, 80, 24, 24]", "[200, 80, 24, 24]")).unwrap();
+    let w = check(&def).warnings;
+    assert!(w.iter().any(|m| m.contains("banks are lower")), "{w:?}");
+}
+
+#[test]
+fn a_river_over_its_own_turned_copy_is_an_error() {
+    let text = RIVER
+        .replace("symmetry: None", "symmetry: Rot2")
+        .replace("levels: [96, 80, 24, 24],", "");
+    let e = river_errors(&text);
+    assert!(e.iter().any(|m| m.contains("its own turned copy")), "{e:?}");
+}
+
+#[test]
+fn a_high_lake_over_its_rim_is_a_warning() {
+    let text = RIVER.replace(
+        "objects: [],",
+        "objects: [], lakes: [(shape: Disc(at: (80, 100), r: 6), level: Some(96), edge: 2)],",
+    );
+    let w = check(&MapDef::parse(&text).unwrap()).warnings;
+    assert!(w.iter().any(|m| m.contains("its rim is lower")), "{w:?}");
+}
+
+#[test]
+fn a_ford_beside_a_fall_still_lets_the_river_run() {
+    let e = river_errors(&RIVER.replace("(at: (20, 64))", "(at: (34, 64), r: 4)"));
+    assert!(!e.iter().any(|m| m.contains("runs nowhere")), "{e:?}");
+}
