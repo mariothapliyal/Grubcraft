@@ -15,6 +15,7 @@ use gc_data::{Faction, GameData};
 use gc_fixed::{Angle, FxVec2};
 use gc_map::{Kind, Map};
 use gc_replay::{ConquestRecord, SiegeRecord};
+use gc_sim::rivers::dams::DAM_WIDTHS;
 use gc_sim::siege::{
     ATTACKER_PERCENT, BEACON_DELAY_SECS, BeaconSetup, DamSetup, HoldingKind, HoldingSetup,
     LineSetup, ROAD_POINTS, ReliefSetup, START_STORE, WAY_POINTS, WaySetup, WorkSetup,
@@ -38,6 +39,8 @@ const FIRST_ARMY: usize = 8;
 const RELIEF_ARMY: usize = 6;
 /// A relief army comes in this far inside the map's edge, tiles.
 const EDGE_MARGIN: i32 = 10;
+/// A story map's holding this near a hidden way's hut is the hut, tiles.
+const HUT_REACH: i32 = 6;
 
 /// Who attacks and who defends: the lobby's attacking team, and everyone
 /// else.
@@ -104,6 +107,9 @@ pub enum WorkKind {
     Hall,
     /// Every building the player trains, researches and raises heroes at.
     Base,
+    /// One more of the player's first training building (a story map's
+    /// barracks), where it stands.
+    Barracks,
     /// What feeds the faction's walls and towers, for a faction whose
     /// need it: a Brood Pustule spreading root-veins, a Choir Resonator
     /// powering what stands near it. Nothing for the others.
@@ -188,9 +194,316 @@ pub struct Layout {
     pub dams: Vec<LayoutDam>,
 }
 
-/// The layout of a Siege on `map` for `roles`.
+/// The layout of a Siege on `map` for `roles`: a story map's own
+/// ([`story`]), or a fortress on its land.
 pub fn layout(map: &Map, roles: &Roles) -> Layout {
-    fortress(map, roles)
+    match &map.siege {
+        Some(def) => story(map.tiles as i32, def, roles),
+        None => fortress(map, roles),
+    }
+}
+
+/// A side's starts for `players` of them: the map's in order, shared
+/// round when there are more players than starts, a later player on a
+/// shared start set [`CAMP_SPACING`] across from it (towards the map's
+/// middle on `n` tiles, then away), so their bases don't overlap.
+fn side_starts(written: &[(i32, i32)], players: usize, n: i32) -> Vec<(i32, i32)> {
+    if written.is_empty() {
+        return vec![(n / 2, n / 2); players.max(1)];
+    }
+    (0..players.max(1))
+        .map(|k| {
+            let (x, y) = written[k % written.len()];
+            let lap = (k / written.len()) as i32;
+            let toward = if x < n / 2 { 1 } else { -1 };
+            let step = if lap % 2 == 1 { toward } else { -toward };
+            let off = (lap + 1) / 2 * CAMP_SPACING * step;
+            ((x + off).clamp(8, n - 9), y.clamp(8, n - 9))
+        })
+        .collect()
+}
+
+/// At most `most` of `points`: the first and last kept, the rest spread
+/// evenly between them.
+fn thinned(points: &[(i32, i32)], most: usize) -> Vec<(i32, i32)> {
+    if points.len() <= most || most < 2 {
+        return points
+            .iter()
+            .copied()
+            .take(most.max(points.len().min(most)))
+            .collect();
+    }
+    let last = points.len() - 1;
+    (0..most).map(|k| points[k * last / (most - 1)]).collect()
+}
+
+/// A story map's own layout (docs/48, its `siege` block) for `roles`, on
+/// `n` tiles a side: its starts shared round each side, its holdings,
+/// works and dams for the match's count of players, each defender's hall
+/// (the map's for its seat, else at its start) and base, and its beats:
+/// beacons on their holdings, hidden ways with their huts and dams whose
+/// holding works their spillway.
+pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
+    use gc_map::def::{BeatDef, WorkKind as Written};
+    let players = roles.attackers.len() + roles.defenders.len();
+    let here = |min: u8| usize::from(min) <= players;
+    let defenders = roles.defenders.len().max(1);
+    let attacker_starts = side_starts(&def.attacker_starts, roles.attackers.len(), n);
+    let defender_starts = side_starts(&def.defender_starts, roles.defenders.len(), n);
+    let defender = |kind, at, to, turn, seat: u8, hp_percent| Work {
+        kind,
+        at,
+        to,
+        turn,
+        side: Side::Defenders,
+        seat: seat % defenders as u8,
+        hp_percent,
+    };
+    let mut works = Vec::new();
+    let mut dams = Vec::new();
+    // Each defender's hall: the first the map writes for their seat.
+    let mut halls: Vec<Option<(i32, i32)>> = vec![None; defenders];
+    for w in def.works.iter().filter(|w| here(w.min_players)) {
+        let hp = w.hp_percent.unwrap_or(100).clamp(1, 100);
+        let seat = (usize::from(w.seat) % defenders) as u8;
+        match w.kind {
+            Written::Wall(level) => {
+                works.push(defender(WorkKind::Wall(level), w.at, w.to, 0, seat, hp));
+            }
+            Written::Gate | Written::Gatehouse => {
+                // Its 3 tiles along its wall: north to south at turn 0 or
+                // 2, east to west at 1 or 3.
+                let (cx, cy) = w.at;
+                let (from, to) = if w.turn % 2 == 0 {
+                    ((cx, cy - 1), (cx, cy + 1))
+                } else {
+                    ((cx - 1, cy), (cx + 1, cy))
+                };
+                let kind = match w.kind {
+                    Written::Gatehouse => WorkKind::Gatehouse,
+                    _ => WorkKind::Gate,
+                };
+                works.push(defender(kind, from, Some(to), w.turn % 2, seat, hp));
+            }
+            Written::Tower => works.push(defender(WorkKind::Tower, w.at, None, 0, seat, hp)),
+            Written::Hall => {
+                let hall = &mut halls[usize::from(seat)];
+                if hall.is_none() {
+                    *hall = Some(w.at);
+                }
+            }
+            Written::Barracks => {
+                works.push(defender(WorkKind::Barracks, w.at, None, 0, seat, hp));
+            }
+            Written::Dam => {
+                if let Some(to) = w.to {
+                    dams.push(LayoutDam {
+                        from: w.at,
+                        to,
+                        width: DAM_WIDTHS[0],
+                        seat,
+                    });
+                }
+            }
+        }
+    }
+    // A Brood or Choir defender's walls and towers are fed: an anchor
+    // every 8 tiles along each wall and by each tower, a few tiles towards
+    // its holder's hall.
+    let hall_of = |seat: u8| {
+        halls[usize::from(seat)]
+            .unwrap_or(defender_starts[usize::from(seat) % defender_starts.len()])
+    };
+    let mut anchors = Vec::new();
+    for w in &works {
+        let toward = |p: (i32, i32)| {
+            let hall = hall_of(w.seat);
+            let (dx, dy) = ((hall.0 - p.0) as f32, (hall.1 - p.1) as f32);
+            let len = dx.hypot(dy).max(1.0);
+            (
+                p.0 + (3.0 * dx / len).round() as i32,
+                p.1 + (3.0 * dy / len).round() as i32,
+            )
+        };
+        match w.kind {
+            WorkKind::Wall(_) => {
+                let to = w.to.unwrap_or(w.at);
+                let steps: Vec<(i32, i32)> = gc_sim::walls::line_steps(w.at, to).collect();
+                let count = steps.len().div_ceil(8);
+                for k in 0..count {
+                    let at = steps[(k * 8 + 4).min(steps.len() - 1)];
+                    anchors.push(defender(WorkKind::Anchor, toward(at), None, 0, w.seat, 100));
+                }
+            }
+            WorkKind::Tower => {
+                anchors.push(defender(
+                    WorkKind::Anchor,
+                    toward(w.at),
+                    None,
+                    0,
+                    w.seat,
+                    100,
+                ));
+            }
+            _ => {}
+        }
+    }
+    works.extend(anchors);
+    for k in 0..roles.defenders.len().max(1) {
+        let at = hall_of(k as u8);
+        works.push(defender(WorkKind::Hall, at, None, 0, k as u8, 100));
+        works.push(defender(WorkKind::Base, at, None, 0, k as u8, 100));
+    }
+    for (k, &at) in attacker_starts.iter().enumerate() {
+        for kind in [WorkKind::Hall, WorkKind::Base] {
+            works.push(Work {
+                side: Side::Attackers,
+                ..defender(kind, at, None, 0, 0, 100)
+            });
+            works.last_mut().expect("just pushed").seat = k as u8;
+        }
+    }
+    let mut holdings: Vec<Holding> = Vec::new();
+    let mut labels: Vec<&str> = Vec::new();
+    for h in def.holdings.iter().filter(|h| here(h.min_players)) {
+        holdings.push(Holding {
+            at: h.at,
+            act: h.act.clamp(1, 3),
+            last: h.last,
+            adds_time: h.adds_time,
+            held: h.held,
+            kind: HoldingKind::Ground,
+        });
+        labels.push(&h.label);
+    }
+    // A beat's holding is laid whatever the count of players, at its
+    // written place if the map writes it.
+    fn holding_of<'a>(
+        (holdings, labels): (&mut Vec<Holding>, &mut Vec<&'a str>),
+        def: &'a gc_map::def::SiegeDef,
+        label: &'a str,
+        at: (i32, i32),
+        act: u8,
+    ) -> usize {
+        if let Some(k) = labels.iter().position(|&l| l == label) {
+            return k;
+        }
+        let written = def.holdings.iter().find(|h| h.label == label);
+        holdings.push(Holding {
+            at: written.map_or(at, |h| h.at),
+            act: written.map_or(act, |h| h.act).clamp(1, 3),
+            last: false,
+            adds_time: false,
+            held: written.is_some_and(|h| h.held),
+            kind: HoldingKind::Ground,
+        });
+        labels.push(label);
+        holdings.len() - 1
+    }
+    let mut beacons = Vec::new();
+    let mut ways = Vec::new();
+    let edge = |(x, y): (i32, i32)| (x.clamp(3, n - 4), y.clamp(3, n - 4));
+    for beat in &def.beats {
+        match beat {
+            BeatDef::Beacon {
+                holding,
+                from,
+                road,
+                delay_secs,
+                at_hour,
+            } => {
+                let Some(written) = def.holdings.iter().find(|h| &h.label == holding) else {
+                    continue;
+                };
+                let k = holding_of(
+                    (&mut holdings, &mut labels),
+                    def,
+                    holding,
+                    written.at,
+                    written.act,
+                );
+                holdings[k].kind = HoldingKind::Beacon;
+                // The road from where the army comes in, its last point
+                // kept: a written road may start at `from` itself.
+                let road: Vec<(i32, i32)> =
+                    (road.iter().copied()).skip_while(|&p| p == *from).collect();
+                beacons.push(LayoutBeacon {
+                    holding: k,
+                    from: edge(*from),
+                    road: thinned(&road, ROAD_POINTS),
+                    delay_secs: *delay_secs,
+                    hour: *at_hour,
+                });
+            }
+            BeatDef::HiddenWay { route, hut } => {
+                let Some(r) = def.routes.iter().find(|r| &r.label == route) else {
+                    continue;
+                };
+                if r.points.len() < 2 {
+                    continue;
+                }
+                let way = ways.len() as u8;
+                ways.push(LayoutWay {
+                    points: thinned(&r.points, WAY_POINTS),
+                    width: r.width.clamp(1, i32::from(u8::MAX)) as u8,
+                });
+                // The holding written at the hut (within a few tiles), or
+                // one laid there.
+                let near = |h: &gc_map::def::HoldingDef| {
+                    (h.at.0 - hut.0).pow(2) + (h.at.1 - hut.1).pow(2) <= HUT_REACH * HUT_REACH
+                };
+                let label = (def.holdings.iter().find(|h| near(h)))
+                    .map_or(route.as_str(), |h| h.label.as_str());
+                let k = holding_of(
+                    (&mut holdings, &mut labels),
+                    def,
+                    label,
+                    *hut,
+                    r.act.saturating_sub(1).max(1),
+                );
+                let h = &mut holdings[k];
+                h.kind = HoldingKind::Hut { way };
+                (h.last, h.held, h.adds_time) = (false, false, false);
+            }
+            BeatDef::DamHolding { dam } => {
+                let written = def.works.iter().filter(|w| here(w.min_players));
+                let Some(k) = (written.filter(|w| w.kind == Written::Dam && w.to.is_some()))
+                    .position(|w| &w.label == dam)
+                else {
+                    continue;
+                };
+                let d = dams[k];
+                let mid = ((d.from.0 + d.to.0) / 2, (d.from.1 + d.to.1) / 2);
+                let h = holding_of((&mut holdings, &mut labels), def, dam, mid, 1);
+                holdings[h].kind = HoldingKind::Dam { dam: k as u8 };
+            }
+        }
+    }
+    Layout {
+        clock_secs: def.clock_secs.max(60),
+        attacker_percent: def.attacker_percent.unwrap_or(ATTACKER_PERCENT),
+        attacker_starts,
+        defender_starts,
+        holdings,
+        works,
+        beacons,
+        ways,
+        dams,
+    }
+}
+
+/// A story map's sky (docs/48): `sky`, the lobby's, with the day starting
+/// at the map's hour and running at its pace, where it writes them.
+pub fn story_sky(sky: &mut gc_replay::SkyRecord, map: &Map) {
+    let Some(def) = &map.siege else {
+        return;
+    };
+    if let Some(secs) = def.hour_secs {
+        sky.day_ticks = secs.max(1) * 24 * TICKS_PER_SECOND;
+    }
+    if let Some(hour) = def.start_hour {
+        sky.start = u32::from(hour % 24) * (sky.day_ticks / 24);
+    }
 }
 
 /// A fortress on `map`'s land (see the module docs).
@@ -272,12 +585,14 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
         } else {
             WorkKind::Gate
         };
-        // Along x for the north and south sides, turned for the others.
+        // A gate is 1 tile across and 3 deep unturned, so it stands in a
+        // wall running north to south; turned once for the north and
+        // south sides.
         works.push(defender(
             kind,
             gate_from,
             Some(gate_to),
-            u8::from(sx == 0),
+            u8::from(sx != 0),
             seat,
         ));
     }
@@ -443,6 +758,8 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
 struct Kit {
     hall: Option<BuildingId>,
     base: Vec<BuildingId>,
+    /// Its first training building.
+    barracks: Option<BuildingId>,
     tower: Option<BuildingId>,
     gate: Option<BuildingId>,
     gatehouse: Option<BuildingId>,
@@ -497,6 +814,10 @@ impl Kit {
                             || s.role == Role::Tech && s.tier == 1)
                 })
                 .collect(),
+            barracks: ids().find(|&i| {
+                let s = stats(i);
+                s.role == Role::Production && s.tier == 1 && s.upgrades_from.is_none()
+            }),
             tower: first(Role::Defence, 0),
             gate,
             gatehouse: gate.and_then(up_from),
@@ -544,13 +865,22 @@ pub fn plan(
             x - gap < a + c && a < x + w + gap && y - gap < b + e && b < y + d + gap
         })
     };
+    // The walls' tiles, kept clear of everything else (walls are laid
+    // last, as lines).
+    let walled: Vec<[i32; 4]> = (layout.works.iter())
+        .filter(|w| matches!(w.kind, WorkKind::Wall(_)))
+        .flat_map(|w| gc_sim::walls::line_steps(w.at, w.to.unwrap_or(w.at)))
+        .map(|(x, y)| [x, y, 1, 1])
+        .collect();
     // A building of type `b` near `at` (its middle), the first that fits on
     // a widening ring.
     let place = |taken: &mut Vec<[i32; 4]>, b: BuildingId, at: (i32, i32), turn: u8, gap: i32| {
         let (w, d) = size(b, turn);
         let fits = |t: (i32, i32)| {
             let foot = [t.0, t.1, w, d];
-            !overlaps(taken, foot, gap) && world.can_build(b, t, turn).is_ok()
+            !overlaps(taken, foot, gap)
+                && !overlaps(&walled, foot, 0)
+                && world.can_build(b, t, turn).is_ok()
         };
         let centre = (at.0 - w / 2, at.1 - d / 2);
         let tile = (0..14).find_map(|r: i32| {
@@ -572,7 +902,8 @@ pub fn plan(
         WorkKind::Anchor => 2,
         WorkKind::Tower => 3,
         WorkKind::Base => 4,
-        WorkKind::Wall(_) => 5,
+        WorkKind::Barracks => 5,
+        WorkKind::Wall(_) => 6,
     };
     let mut sorted: Vec<&Work> = layout.works.iter().collect();
     sorted.sort_by_key(|w| order(w));
@@ -678,6 +1009,11 @@ pub fn plan(
                 }
                 for &b in &kit.base {
                     lay(&mut taken, b, near, 0, 1);
+                }
+            }
+            WorkKind::Barracks => {
+                if let Some(b) = kit.barracks {
+                    lay(&mut taken, b, w.at, 0, 1);
                 }
             }
             WorkKind::Wall(level) => {
@@ -1085,6 +1421,85 @@ mod tests {
                 "{what}: every defender inside a walled town"
             );
             assert!(world.holdings().iter().any(|h| h.last));
+        }
+    }
+
+    /// Every story map, for 1v1, 2v1, 1v2, 2v3 and 3v3: every player's
+    /// hall and first army, the map's walls and gates standing, and its
+    /// beats laid (beacons, hidden ways and their huts, dams and theirs).
+    #[test]
+    fn every_story_map_lays_its_works_and_beats_for_every_side_size() {
+        use Faction::*;
+        use gc_map::def::BeatDef;
+        let real = Real::load();
+        let all = [EmberClans, CarrionConcord, Brood, Choir, EmberClans, Brood];
+        for (k, &(file, _)) in gc_map::SIEGE_MAPS.iter().enumerate() {
+            let def = gc_map::siege_map(file).unwrap().siege.unwrap();
+            let choice = gc_ui::lobby::FIRST_STORY_MAP + k;
+            for (players, attackers) in [(2, 1), (3, 2), (3, 1), (5, 2), (6, 3)] {
+                let factions = &all[..players];
+                let (world, roles) = siege(&real, choice, factions, attackers);
+                let what = format!("{file}, {attackers}v{}", players - attackers);
+                for p in 0..players as PlayerId {
+                    assert_eq!(mains(&world, p), vec![2], "{what}: player {p}'s hall");
+                    let bank = world.bank(p).unwrap();
+                    assert!(bank.supply_used > 0, "{what}: player {p}'s first army");
+                }
+                // Every wall tile the map writes stands (a dam's are walls
+                // too), but where the ground refuses one.
+                let walled: usize = roles.defenders.iter().map(|&p| walls(&world, p)).sum();
+                let written = (def.works.iter())
+                    .filter(|w| usize::from(w.min_players) <= players)
+                    .filter(|w| matches!(w.kind, gc_map::def::WorkKind::Wall(_)))
+                    .flat_map(|w| gc_sim::walls::line_steps(w.at, w.to.unwrap_or(w.at)))
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
+                assert!(
+                    walled + 2 >= written,
+                    "{what}: {walled} of the map's {written} wall tiles"
+                );
+                let s = world.structures().unwrap();
+                let gates = (s.iter())
+                    .filter(|v| s.buildings()[usize::from(v.building)].flags & GATE != 0)
+                    .count();
+                // (The Choir walks through its own walls and has no gate.)
+                let gated = (def.works.iter())
+                    .filter(|w| {
+                        use gc_map::def::WorkKind::{Gate, Gatehouse};
+                        matches!(w.kind, Gate | Gatehouse)
+                    })
+                    .filter(|w| usize::from(w.min_players) <= players)
+                    .any(|w| {
+                        let d = roles.defenders[usize::from(w.seat) % roles.defenders.len()];
+                        factions[usize::from(d)] != Choir
+                    });
+                assert!(gates > 0 || !gated, "{what}: its gates");
+                let view = world.siege_view().unwrap();
+                assert!(
+                    world.holdings().iter().any(|h| h.last),
+                    "{what}: the last objective"
+                );
+                let kinds = |f: fn(HoldingKind) -> bool| {
+                    world.holdings().iter().filter(|h| f(h.kind)).count()
+                };
+                for beat in &def.beats {
+                    match beat {
+                        BeatDef::Beacon { .. } => assert!(
+                            kinds(|k| k == HoldingKind::Beacon) > 0,
+                            "{what}: its beacon"
+                        ),
+                        BeatDef::HiddenWay { .. } => assert!(
+                            kinds(|k| matches!(k, HoldingKind::Hut { .. })) > 0,
+                            "{what}: its hidden way's hut"
+                        ),
+                        BeatDef::DamHolding { .. } => assert!(
+                            kinds(|k| matches!(k, HoldingKind::Dam { .. })) > 0,
+                            "{what}: its dam's holding"
+                        ),
+                    }
+                }
+                assert!(view.clock_end.is_some(), "{what}: the clock");
+            }
         }
     }
 

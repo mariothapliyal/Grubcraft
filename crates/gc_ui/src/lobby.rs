@@ -506,6 +506,77 @@ pub const LAUNCH_MAP_BLURBS: [&str; 2] = [
     "Two to four players. Low, wet ground: few Grub seeps, many Marrow veins, bogs, fords and more Bile Toad camps. Made for the Choir and the Concord.",
 ];
 
+/// The Siege story maps (docs/48), in the order of the story: written
+/// lands with their own works, holdings, beats and clock, which only a
+/// Siege lists (`gc_map::SIEGE_MAPS` has them by file name, in this
+/// order).
+pub const SIEGE_STORY_MAPS: [&str; 5] = [
+    "The Gullet",
+    "Deepwall",
+    "The Crown Mesa",
+    "Marrowmere",
+    "The Ribwall",
+];
+
+/// What the lobby says of each Siege story map, under its name.
+pub const SIEGE_STORY_BLURBS: [&str; 5] = [
+    "The only road into the Reach runs down the Titan's throat: an old wall between the ribs and a bile lake, a beacon, and a goat track nobody watches.",
+    "A great wall across a valley, held by night. Break it before the dawn, when the beacon's relief comes over the hills.",
+    "Rebels on a high mesa above dry canyons: one switchback to the citadel, forts on every gorge, and cliffs low enough for a ramp.",
+    "A rich island where the river meets the lake: two bridge forts, a dam whose holder works the spillway, and fords that shut in the rain.",
+    "A city inside the Titan's ribs behind two walls: four valleys to its gates, the Sternum over them all, and the palace last.",
+];
+
+/// The maps a Siege can be played on: every Conquest map (a fortress is
+/// laid on its land), then the story maps (from [`FIRST_STORY_MAP`]).
+/// (Always appended: a replay stores its map's index.)
+pub const SIEGE_MAPS: [&str; CONQUEST_MAPS.len() + SIEGE_STORY_MAPS.len()] =
+    joined(CONQUEST_MAPS, SIEGE_STORY_MAPS);
+
+/// Where the story maps start in [`SIEGE_MAPS`].
+pub const FIRST_STORY_MAP: usize = CONQUEST_MAPS.len();
+
+/// The map a new Siege starts on: the first story map.
+pub const DEFAULT_SIEGE_MAP: usize = FIRST_STORY_MAP;
+
+/// `a` then `b`, as one array.
+const fn joined<const A: usize, const B: usize, const C: usize>(
+    a: [&'static str; A],
+    b: [&'static str; B],
+) -> [&'static str; C] {
+    let mut out = [""; C];
+    let mut i = 0;
+    while i < C {
+        out[i] = if i < A { a[i] } else { b[i - A] };
+        i += 1;
+    }
+    out
+}
+
+/// The story map Siege map `choice` is, by its place in
+/// [`SIEGE_STORY_MAPS`], if it is one.
+pub fn story_map(choice: usize) -> Option<usize> {
+    choice
+        .checked_sub(FIRST_STORY_MAP)
+        .filter(|&k| k < SIEGE_STORY_MAPS.len())
+}
+
+/// The blurb under the name of map `choice` of `mode`'s list, if it has
+/// one: a launch map's, or a Siege story map's.
+pub fn map_blurb(mode: GameMode, choice: usize) -> Option<&'static str> {
+    match mode {
+        GameMode::FieldBattle => None,
+        GameMode::Conquest => conquest_map_blurb(choice),
+        GameMode::Siege => match story_map(choice) {
+            Some(k) => Some(SIEGE_STORY_BLURBS[k]),
+            None if choice < CONQUEST_MAPS.len() => Some(
+                "Any side sizes. A walled fortress is laid on this land, with a beacon behind the keep.",
+            ),
+            None => None,
+        },
+    }
+}
+
 /// The blurb under Conquest map `choice`'s name, if it has one.
 pub fn conquest_map_blurb(choice: usize) -> Option<&'static str> {
     choice
@@ -522,7 +593,7 @@ pub const SHIPPED_CONQUEST_MAPS: usize = 2;
 /// The seed Conquest map `choice` is made from: the map seed for a made
 /// map, nothing for a shipped one (so a new seed doesn't remake it).
 pub fn conquest_map_seed(choice: usize, map_seed: u64) -> u64 {
-    if choice < SHIPPED_CONQUEST_MAPS {
+    if choice < SHIPPED_CONQUEST_MAPS || choice >= FIRST_STORY_MAP {
         0
     } else {
         map_seed
@@ -532,21 +603,22 @@ pub fn conquest_map_seed(choice: usize, map_seed: u64) -> u64 {
 /// The size Conquest map `choice` is made at: `tiles` for a made map, 0
 /// for a shipped one, which has its own (so a new size doesn't remake it).
 pub fn conquest_map_tiles(choice: usize, tiles: u32) -> u32 {
-    if choice < SHIPPED_CONQUEST_MAPS {
+    if choice < SHIPPED_CONQUEST_MAPS || choice >= FIRST_STORY_MAP {
         0
     } else {
         tiles
     }
 }
 
-/// The maps a match of `mode` can be played on: [`MAPS`] or
-/// [`CONQUEST_MAPS`] (a Siege is laid on any Conquest map: a story map's
-/// own works and holdings, or a fortress on its land).
+/// The maps a match of `mode` can be played on: [`MAPS`],
+/// [`CONQUEST_MAPS`] or [`SIEGE_MAPS`] (a Siege is laid on any Conquest
+/// map as a fortress, or on a story map with its own works and holdings).
 /// [`LobbySettings::map`] indexes this.
 pub fn maps_for(mode: GameMode) -> &'static [&'static str] {
     match mode {
         GameMode::FieldBattle => &MAPS,
-        GameMode::Conquest | GameMode::Siege => &CONQUEST_MAPS,
+        GameMode::Conquest => &CONQUEST_MAPS,
+        GameMode::Siege => &SIEGE_MAPS,
     }
 }
 
@@ -779,16 +851,17 @@ impl LobbySettings {
         maps_for(self.mode).get(self.map).copied().unwrap_or("?")
     }
 
-    /// Change the mode, keeping the map choice in its range.
     /// Switch modes, starting on the new mode's first choice of map: a
-    /// Field Battle on [`DEFAULT_MAP`], Conquest on its first map (a map's
-    /// place in one mode's list means nothing in the other's).
+    /// Field Battle on [`DEFAULT_MAP`], Conquest on [`DEFAULT_CONQUEST_MAP`]
+    /// and a Siege on its first story map (a map's place in one mode's
+    /// list means nothing in another's).
     pub fn set_mode(&mut self, mode: GameMode) {
         if mode != self.mode {
             self.mode = mode;
             self.map = match mode {
                 GameMode::FieldBattle => DEFAULT_MAP,
-                GameMode::Conquest | GameMode::Siege => DEFAULT_CONQUEST_MAP,
+                GameMode::Conquest => DEFAULT_CONQUEST_MAP,
+                GameMode::Siege => DEFAULT_SIEGE_MAP,
             };
         }
     }
@@ -814,7 +887,7 @@ impl LobbySettings {
     /// Whether the picked map is a Conquest map made from the seed and
     /// size (not a shipped one).
     pub fn made_conquest_map(&self) -> bool {
-        self.mode.has_buildings() && self.map >= SHIPPED_CONQUEST_MAPS
+        self.mode.has_buildings() && (SHIPPED_CONQUEST_MAPS..FIRST_STORY_MAP).contains(&self.map)
     }
 
     /// Whether the Size setting means anything for the picked map: every

@@ -8128,7 +8128,14 @@ impl Running {
         // The sky: the lobby's, or the replay's own; the sandbox's stands
         // still.
         let sky = match &kind {
-            MatchKind::Battle(start) => battle::sky_of(&start.settings, self.seed),
+            MatchKind::Battle(start) => {
+                let mut sky = battle::sky_of(&start.settings, self.seed);
+                // A Siege story map keeps its own hours (docs/48).
+                if start.settings.mode == GameMode::Siege {
+                    siege_plan::story_sky(&mut sky, &self.heightmap);
+                }
+                sky
+            }
             MatchKind::Replay(r) => r.sky.clone(),
             MatchKind::Restage(r) => r.replay.sky.clone(),
             MatchKind::Sandbox { .. } => gc_replay::SkyRecord::default(),

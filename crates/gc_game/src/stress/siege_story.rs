@@ -1,0 +1,57 @@
+//! Computer players fight the five Siege story maps (docs/48), each at a
+//! different split of the sides, for eight minutes: every map's works,
+//! holdings and beats are laid for its count of players, the attackers
+//! march out and take ground, and supply stays inside the Siege's caps.
+
+use gc_data::Faction::{Brood, CarrionConcord, Choir, EmberClans};
+use gc_sim::TICKS_PER_SECOND;
+use gc_ui::lobby::{FIRST_STORY_MAP, SIEGE_STORY_MAPS};
+
+use super::siege_match::{play, report_played};
+use super::{Report, Scenario};
+use crate::headless::Real;
+
+pub(super) const SCENARIO: Scenario = Scenario {
+    name: "siege-story",
+    about: "Generals fight each Siege story map, each at another split of the sides, for eight minutes",
+    budget_ms: 120_000,
+    run,
+};
+
+/// How long each story map is played.
+const MINUTES: u32 = 8;
+
+fn run(real: &Real, report: &mut Report) {
+    // Each map at another split: 1v1, a few holding the wall against
+    // three, 1v2, 2v2 and 3v3.
+    let games = [
+        (vec![EmberClans, CarrionConcord], 1),
+        (vec![Brood, CarrionConcord, EmberClans, Choir, Brood], 3),
+        (vec![CarrionConcord, EmberClans, Brood], 1),
+        (vec![Choir, Brood, EmberClans, CarrionConcord], 2),
+        (
+            vec![EmberClans, CarrionConcord, Brood, Choir, EmberClans, Brood],
+            3,
+        ),
+    ];
+    for (k, (factions, attackers)) in games.into_iter().enumerate() {
+        let name = SIEGE_STORY_MAPS[k].trim_start_matches("The ");
+        let split = format!("{attackers}v{}", factions.len() - attackers);
+        let label = format!("{name} {split}");
+        let ticks = Some(MINUTES * 60 * TICKS_PER_SECOND);
+        let played = play(
+            real,
+            report,
+            FIRST_STORY_MAP + k,
+            &factions,
+            attackers,
+            ticks,
+        );
+        report_played(report, &label, &played);
+        let verdict = played.verdict.map(|v| format!("{:?}", v.by));
+        report.metric(
+            format!("{label}: after {} s", played.seconds),
+            verdict.unwrap_or_else(|| "undecided".into()),
+        );
+    }
+}
