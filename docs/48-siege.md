@@ -2,7 +2,9 @@
 
 Mario's ask (2026-12-04, 12:42 pm NZDT): "After doing stage 8B, can an Opus 5.5 on high plan out siege mode? So the maps, gameplay differences, etc. It really should be a flagship mode." His steer on the first draft (2026-12-05, 12:33 am NZDT): several options, not only a fortress; "quite heavily terrain based", for example **five set maps**; start with a **massive amount of income**; canyons to fight through, strategic mountains, rivers and lakes; "a clear flow of strategic sieges, utilizing the maps as storytelling", in the spirit of Helm's Deep and the 300 Spartans; immersive, and not focused on one choke point, because real sieges are fought over strategic terrain.
 
-This document is the plan. It is planning only: nothing here is built, and every new number is a first pass to be measured (see [Numbers to measure](#numbers-to-measure-not-guess)). It was reviewed on Opus twice (see [Checks on this plan](#checks-on-this-plan)).
+This document is the plan. It was reviewed on Opus twice (see [Checks on this plan](#checks-on-this-plan)).
+
+**Mario's decisions (2026-12-05, 1:12 am NZDT):** "yes to everything and implement all the sides like 1v2, 2v3, etc. I don't want you measuring anything. Just implement this really damn good." So every call below is approved; uneven sides (1v2, 2v1, 2v3, 3v2 and the rest) are built from the start; and there is no measuring stage, tournament or balance pass. The first-pass numbers here are the numbers. Tests and stress scenarios check that things work, not how they balance.
 
 It is grounded in `main` after #487 (dams): fortifications, all eight stages ([26](26-fortifications.md)); gates, door grids and crowding at gates (#203, #400); armies that march ([42](42-armies-that-march.md)); heroes ([43](43-heroes.md), [44](44-hero-abilities.md)); prisoners ([45](45-prisoners.md)); the living world of M4, with Shrines, frontier sites and Restage ([47](47-the-reach-lives.md)); the water engine and dams ([39](39-water-engine.md)); the hand-written maps (`data/maps/*.ron`, Ribcage Pass and The Four Teeth); the roadmap's "Co-op Siege" row ([13](13-roadmap.md#after-10-unordered)); and the campaign's stronghold battles ([19](19-campaign.md)).
 
@@ -35,7 +37,7 @@ Almost every hard piece already exists and has been played through in Conquest:
 
 | | Conquest | Field Battle | **Siege** |
 |---|---|---|---|
-| Sides | 2 to 6, symmetric | 2 to 6, symmetric | Attackers against defenders: 1v1, 2v2, 3v3 (uneven sides once measured); any slot can be a computer player |
+| Sides | 2 to 6, symmetric | 2 to 6, symmetric | Attackers against defenders: any sizes up to six players, even or uneven (1v2, 2v3 and the rest); any slot can be a computer player |
 | Map | Made or shipped, symmetric | Made | Five set story maps (or a fortress on random land); asymmetric |
 | Start | One hall, a few workers | An army | Both sides at tier 2 with a base, workers and a first army; defenders also hold the map's forts and walls |
 | Economy | Gathering | None | **War chest:** a large income paid without gathering, more for every **holding** held |
@@ -50,7 +52,7 @@ Siege keeps Conquest's rules for building, training, tiers, workers, upkeep and 
 - **Start rich, spend on what matters:** each side starts at tier 2 with 5,000 Grub and 1,500 Marrow (first pass), its base on the map, its workers, and a first army. Defenders also start with the map's walls, gates, towers and forts finished.
 - **Paid, not gathered:** each side is paid a base income every 5 seconds without any workers gathering: 3,000 Grub and 600 Marrow a minute (first pass: a strong Conquest economy makes about 1,000 Grub a minute between minutes 10 and 15, by the map checker's income figures, so this is about three times that from the first second). Seeps and veins on a story map are scenery. Workers build, repair and raise walls.
 - **Holdings pay more and raise supply:** every holding (objective) pays its holder a share on top (first pass 200 Grub and 50 Marrow a minute each) and **raises its holder's supply cap by 10**. In a Siege the cap starts at 120 and holdings take it up to 180 at most. With money everywhere, supply is what holdings really buy: taking ground lets the attackers field more and makes the defenders field less, so the terrain is the economy.
-- **Attackers' edge:** the attackers' base income is higher (first pass 130% of the defenders'), set per map by the tournament, since they must replace what dies against walls.
+- **Attackers' edge:** the attackers' base income is higher (130% of the defenders', more on a map whose story says so), since they must replace what dies against walls.
 - **What stays scarce:** supply, build and train times, and ground. Upkeep applies to the war chest as it does to gathered Grub (55% above 100 supply). Towers and walls cost no supply, so a Siege caps towers at 12 a player beyond the map's own, or money would become a forest of towers. Stage 0 sizes the chest so a side can always replace its losses and build engines, but can't afford everything at once.
 - **Faction economies:** the faction meters (Honor, Resonance, Tithe and the others) and powers work as in Conquest. Caravans and seeps don't, so the Concord's and the Brood's gathering identity is set aside in Siege. The Brood builds more Hatchery Pits for more larvae, and the Choir needs its Resonators or Siphons for supply; stage 0 measures both. The Concord's Indentured regiments take no supply, and a siege is mass death that fills the Tithe, so they would slip past Siege's scarce resource: whether they count against supply in a Siege is a call for Mario.
 
@@ -226,14 +228,16 @@ Siege lives or dies on its AI. Each sim stage gives the computer players enough 
 ## Ground rules for every stage
 
 - **One sim thread for Siege,** three sim PRs (stages 1a, 1b and 3; stage 6 adds one only if the fortress builder needs it), each taking one rules-version turn (`sim-next`, `scripts/rules-bump.py`) and re-blessing the golden replays once.
-- **No faction stat changes.** Existing units, buildings, walls, towers and powers keep their numbers. New pieces (the war chest, holdings, beats, the kit) get their own numbers, measured. Anything that would need a faction's numbers changed goes to Mario first.
+- **No faction stat changes.** Existing units, buildings, walls, towers and powers keep their numbers. New pieces (the war chest, holdings, beats, the kit) get their own numbers. Anything that would need a faction's numbers changed goes to Mario first.
 - **Siege only.** Conquest and Field Battle play exactly as before.
 - **Every PR:** `scripts/pre-pr-check.sh`, `/simplify` and `/code-review` on Opus, guides, the Codex and docs updated in the same PR, its stress scenarios added and run, and computer players using the feature before it counts as done.
 - **Maps are played through, not only looked at:** every set map gets its own stress scenario (armies of 6, 16 and 32 regiments marched along every route to every act's works, timed) and real-match screenshots before it is called done.
 
 ## Build plan
 
-### Stage 0 · Measure (no code change)
+### Stage 0 · Measure (dropped)
+
+*Dropped by Mario (2026-12-05): no measuring. The first-pass numbers stand.* It would have been:
 
 Headless tests of today's engines at today's walls (the Battering Ram, Mausoleum Engine, Rocket Cart, Broodmother Bulk and Monolith against a gate, a gatehouse and each faction's wall at each level, with and without defenders; ladders against a manned stretch; the gaps they leave), and what each faction can spend in 10 minutes from a war chest at the first-pass income, with supply from 120 to 180. *Haiku 5.5 runs; Opus 5.5 reads the results.*
 
@@ -279,9 +283,9 @@ The Gullet, the Crown Mesa, Marrowmere and the Ribwall, one at a time, each writ
 
 ### Stage 5 · Siege AI (no sim change)
 
-The besieger and the defender as above, on every set map. Stress scenario `siege-streets` (defenders fight a falling back from a breach to the last objective). Measured by a **siege tournament**: General against General on every map and faction pair, 4 seeds each, added to `batch.yml` beside the balance runs.
+The besieger and the defender as above, on every set map. Stress scenario `siege-streets` (defenders fight a falling back from a breach to the last objective). Checked by two General computer players finishing every map, each side size once.
 
-*Lead: Opus 5.5 high. Haiku 5.5: tournament runs and the report.*
+*Lead: Opus 5.5 high. Haiku 5.5: test runs.*
 
 ### Stage 6 · Fortress siege on random land (a sim PR only if needed)
 
@@ -295,13 +299,13 @@ The openings' flights and text; the pre-cut collapse chunks and the cracks and h
 
 *Lead: Sonnet 5.5 (render, UI, sound); Opus 5.5 reviews. 3D chunks: Sonnet 5.5 alone.*
 
-### Stage 8 · Siege playtest and balance
+### Stage 8 · Siege playtest
 
-One playtest in the real game: every set map against computer players and a Play both sides match, with clips of each new piece and real-match screenshots, a report of what is clunky or breaks across systems, and fixes filed. Then the first balance pass of the mode's own numbers (the war chest and the attackers' share per map, holdings' income, the clock, kit prices). *Haiku 5.5 and Sonnet 5.5 capture; Opus 5.5 judges.*
+One playtest in the real game: every set map against computer players and a Play both sides match, with clips of each new piece and real-match screenshots, a report of what is clunky or breaks across systems, and fixes filed. Fixes are for what is broken or clunky, not balance (no balance pass, Mario 2026-12-05). *Haiku 5.5 and Sonnet 5.5 capture; Opus 5.5 judges.*
 
 ### Order and timing
 
-Stage 0, then stage 1a, then 1b. Stage 2 starts with stage 1a (the rivers come first and need no sim change) and Deepwall is finished after 1b (it needs the beats). Stage 3 follows stage 1b in the sim thread, beside stage 2; the kit's models start with stage 1. Stage 4 follows stage 3 (the Crown Mesa needs the ramp). Stage 5 follows stage 4; stage 7 runs beside stage 5. Stage 6 can run any time after stage 3. Stage 8 closes it. At most two threads at a time (the sim thread, and the maps or AI thread), plus a modelling thread. Deepwall is playable against the computer after stage 3.
+Stage 1a, then 1b. Stage 2 starts with stage 1a (the rivers come first and need no sim change) and Deepwall is finished after 1b (it needs the beats). Stage 3 follows stage 1b in the sim thread, beside stage 2; the kit's models start with stage 1. Stage 4 follows stage 3 (the Crown Mesa needs the ramp). Stage 5 follows stage 4; stage 7 runs beside stage 5. Stage 6 can run any time after stage 3. Stage 8 closes it. At most two threads at a time (the sim thread, and the maps or AI thread), plus a modelling thread. Deepwall is playable against the computer after stage 3.
 
 ### Later, with their own plans
 
@@ -309,9 +313,11 @@ Stage 0, then stage 1a, then 1b. Stage 2 starts with stage 1a (the rivers come f
 - **Mines and sappers,** and gatehouse oil.
 - **Restage a siege** from Conquest, and the campaign's stronghold battles (both need the setup command to carry hit points, a sim change).
 - **Forks with buildings,** so the Warlord can rehearse a siege.
-- **The kit in Conquest,** once measured, if Mario wants it.
+- **The kit in Conquest,** if Mario wants it.
 
-## Numbers to measure, not guess
+## Targets (not measured: Mario, 2026-12-05)
+
+What the first-pass numbers aim at. Nothing is tuned against these by a tournament; the stress scenarios check the ones marked with a scenario.
 
 | What | Target | How |
 |---|---|---|
@@ -328,7 +334,7 @@ Stage 0, then stage 1a, then 1b. Stage 2 starts with stage 1a (the rivers come f
 
 ## Calls for Mario
 
-Each has a recommendation; nothing is built until Mario says go.
+*All approved by Mario on 2026-12-05 ("yes to everything"), with every side size from the start.*
 
 1. **The five set maps are written by hand,** in the same RON format as Ribcage Pass, with rivers added to the format first. Recommended: yes. Every match on a map is the same story, and an author places the culvert, the goat track and the beacon exactly.
 2. **The war chest replaces gathering.** Recommended: yes: start at tier 2 with 5,000 Grub and 1,500 Marrow and about 3,000 Grub and 600 Marrow a minute without gathering, sized in stage 0 so money stays a choice. The other choice, gathering at five times the rate, keeps the factions' gathering twists but makes raids on workers matter more than the siege.
@@ -336,8 +342,8 @@ Each has a recommendation; nothing is built until Mario says go.
 4. **Towers are capped** at 12 a player beyond the map's own. Recommended: yes, or a war chest buys a forest of towers.
 5. **The Concord's Indentured regiments count against supply in a Siege.** Recommended: yes. Today they take none, and a siege's deaths would fill the Tithe; it is a change to a faction rule, so it is yours.
 6. **The siege kit is Siege-only.** Recommended: yes, so Conquest balance doesn't change.
-7. **Even sides first** (1v1, 2v2, 3v3); 2v1 and 3v2 once the tournament has measured them. Recommended: yes.
-8. **Fortress siege on random land comes after the five maps,** and **Siege in 1.0** is decided after stage 5's tournament. Recommended: yes to both.
+7. **Every side size,** even and uneven (1v2, 2v1, 2v3, 3v2 and the rest), from the start.
+8. **Fortress siege on random land comes after the five maps,** and **Siege in 1.0.** Recommended: yes to both.
 
 ## Checks on this plan
 
