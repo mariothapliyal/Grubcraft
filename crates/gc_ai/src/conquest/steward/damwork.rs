@@ -38,7 +38,8 @@ const DAM_SPARE: u32 = 250;
 /// How long an order to draw a dam has to show on the rivers' list before
 /// it looks again.
 const ORDER_WAIT: u32 = 30 * TICKS_PER_SECOND;
-/// Orders to draw a dam it gives at most, before giving up.
+/// Orders to draw a dam in a row that never show on the rivers' list, at
+/// most, before giving up.
 const TRIES: u8 = 4;
 /// Regiments this near a ford tile count as in it, tiles.
 const IN_FORD: f32 = 2.5;
@@ -80,6 +81,12 @@ impl Steward {
             .iter()
             .filter(|d| d.owner() == s.party)
             .count();
+        // An order that showed on the list worked: the tries start again.
+        if let Some((_, had)) = self.damwork.ordered
+            && own > had
+        {
+            (self.damwork.ordered, self.damwork.tries) = (None, 0);
+        }
         let want = if s.river >= RiverUse::Masters { 2 } else { 1 };
         if own >= want {
             return None;
@@ -149,7 +156,13 @@ impl Steward {
             if d.owner() != s.party || !d.holding() {
                 continue;
             }
-            let tile = *d.tiles().first()?;
+            // A tile of it still standing (one fallen on a bank leaves the
+            // dam holding).
+            let Some(tile) = (d.tiles().iter().copied())
+                .find(|&h| s.world.structures().is_some_and(|st| st.get(h).is_some()))
+            else {
+                continue;
+            };
             let level = rivers.dam_level(k);
             if d.open() {
                 if level < DRAINED {

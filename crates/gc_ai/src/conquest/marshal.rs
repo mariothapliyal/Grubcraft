@@ -1509,8 +1509,6 @@ fn near_limit(s: &Sense) -> bool {
         .is_some_and(|b| b.supply_used >= SUPPLY_LIMIT * 4 / 5)
 }
 
-/// Where to raid: the nearest enemy main building it has seen, as
-/// breaking those is what wins.
 /// How far from its army a mind goes to break an enemy dam, tiles.
 const DAM_ATTACK_REACH: f32 = 70.0;
 
@@ -1559,6 +1557,8 @@ fn dam_to_break(s: &Sense, from: Vec2) -> Option<Vec2> {
         .min_by(|a, b| far(a).total_cmp(&far(b)))
 }
 
+/// Where to raid: the nearest enemy main building it has seen, as
+/// breaking those is what wins.
 fn raid_target(buildings: Vec<Sighted>, s: &Sense, from: Vec2) -> Option<Vec2> {
     let mains = buildings.into_iter().filter(|b| b.role == Role::Main);
     nearest(focused(s, mains.collect()), from)

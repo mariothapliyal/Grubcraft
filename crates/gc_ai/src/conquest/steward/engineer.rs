@@ -974,7 +974,7 @@ fn ring_site(s: &Sense, look: &Look, home: Vec2) -> Option<Site> {
         let near = (m.at() - home).abs().max_element() <= TOWN as f32;
         match m.stats.role {
             Role::Wall => foot(m).for_each(|t| set(&mut site, t, Ground::Walled)),
-            Role::Bridge | Role::Stakes | Role::Barricade | Role::Trap => {}
+            Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade | Role::Trap => {}
             _ if near => inside.push(m),
             _ => foot(m).for_each(|t| set(&mut site, t, Ground::Walled)),
         }

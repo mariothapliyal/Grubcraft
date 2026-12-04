@@ -532,6 +532,9 @@ The minds use dams by level:
 
 - Fordwatch does not treat a loaded enemy dam as a forecast flood. A spillway front is handled as any flood is, once it is told.
 - The Captain's held line is not moved off a dam's floodplain (only the Marshal's rally point is).
+- A storm front a closed dam stops still reads as coming for the whole of the dam's own stretch (the minds read a stretch's arrival at its top), so a mind may keep troops off floodplain below the dam that the front won't reach.
+- The whole dam stretch stands at the reservoir's level, including the part below the dam.
+- A spillway open on a full dam takes the strain off its weak tiles at once.
 
 ### Budgets
 

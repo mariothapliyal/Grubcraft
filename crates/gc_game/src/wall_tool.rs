@@ -440,7 +440,15 @@ impl Running {
         let Some(from) = self.wall_from() else {
             return Some((tile, tile));
         };
-        let to = if self.bridge_armed() {
+        let to = if self.dam_armed() {
+            // A dam goes square across the flow, at any angle (Shift keeps
+            // it on an axis).
+            if self.input.shift {
+                axis_lock(from, tile)
+            } else {
+                tile
+            }
+        } else if self.bridge_armed() {
             // Only straight lines cross water.
             axis_lock(from, tile)
         } else if self.input.shift {

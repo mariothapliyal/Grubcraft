@@ -11989,6 +11989,7 @@ impl Running {
                             Role::Wall
                                 | Role::Defence
                                 | Role::Bridge
+                                | Role::Dam
                                 | Role::Stakes
                                 | Role::Barricade
                                 | Role::Trap

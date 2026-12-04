@@ -428,7 +428,18 @@ impl Rivers {
             f
         });
         let d = self.dams.remove(k);
-        self.store[d.stretch()] = 0;
+        // The reservoir goes with the front: its stretch, and the
+        // backwater above it, stand as their own stores do at once (not
+        // at the next second's reckoning, which would count it twice).
+        let s = d.stretch();
+        self.store[s] = 0;
+        self.swell[s] = 0;
+        for t in 0..self.stretches.len() {
+            if usize::from(self.stretches[t].below) == s {
+                self.swell[t] =
+                    (self.store[t] / self.per_unit(t)).min(u64::from(super::MAX_SWELL)) as u16;
+            }
+        }
         if let Some(f) = front {
             // A burst always runs: with both slots taken it takes the
             // place of the oldest dam's front.
@@ -811,7 +822,8 @@ impl World {
             } else if level < DAM_CREST * 9 / 10 {
                 d.full = false;
             }
-            if !loaded(level) {
+            // (An open spillway takes the strain off as it drains.)
+            if !d.closed() || !loaded(level) {
                 continue;
             }
             let mut strain = false;
