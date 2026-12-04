@@ -98,10 +98,13 @@ impl Running {
             let left = end.saturating_sub(self.world.battle_ticks());
             format!("Clock {}", crate::company_ui::clock(left))
         });
+        // A watcher outside the Siege sees no side of its own.
         let role = if view.attacks(side) {
             "You attack"
-        } else {
+        } else if view.defends(side) {
             "You defend"
+        } else {
+            "Watching"
         };
         let head = match &clock {
             Some(c) => format!("{c}   {role}"),

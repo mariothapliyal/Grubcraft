@@ -8619,12 +8619,24 @@ impl Running {
                 );
             }
         }
-        // Look over your start.
-        let focus = conquest::player_starts(&self.heightmap, setup.players.len())
-            .get(usize::from(me))
-            .map_or(Vec2::splat(self.heightmap.tiles as f32 / 2.0), |&(x, y)| {
-                Vec2::new(x as f32 + 0.5, y as f32 + 0.5)
-            });
+        // Look over your start; in a Siege, your hall, which stands at
+        // the keep or the attackers' camp rather than a start.
+        let hall = siege
+            .then(|| self.world.structures())
+            .flatten()
+            .and_then(|s| {
+                let main = |v: &gc_sim::structures::StructureView| {
+                    (s.buildings().get(usize::from(v.building)))
+                        .is_some_and(|b| b.role == gc_sim::structures::Role::Main)
+                };
+                s.iter().find(|v| v.owner == me && main(v))
+            })
+            .map(|v| from_fx_vec(v.centre()));
+        let focus = hall.or_else(|| {
+            (conquest::player_starts(&self.heightmap, setup.players.len()).get(usize::from(me)))
+                .map(|&(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5))
+        });
+        let focus = focus.unwrap_or(Vec2::splat(self.heightmap.tiles as f32 / 2.0));
         self.camera.focus = focus;
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
         self.start_zoom(80.0);

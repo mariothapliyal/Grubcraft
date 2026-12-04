@@ -70,6 +70,11 @@ fn building(role: Role, width: u8, depth: u8, flags: u16) -> BuildingStats {
 /// One attacker (player 0) against two defenders (players 1 and 2) who
 /// share a hall, a gate and a tower laid by the map.
 fn world() -> World {
+    world_on(crate::Ground::FLAT)
+}
+
+/// [`world`] on `ground`.
+fn world_on(ground: crate::Ground) -> World {
     let side = (MAP as i32 * CELLS_PER_TILE) as usize;
     let nav = vec![1u8; side * side];
     let units: [UnitStats; 2] = [DRILL_UNITS[0], DRILL_UNITS[0]];
@@ -80,7 +85,7 @@ fn world() -> World {
         map_tiles: MAP,
         nav: &nav,
         teams: &[0, 1, 1],
-        ground: crate::Ground::FLAT,
+        ground,
         champions: false,
         sky: crate::Sky::STILL,
         generals: false,
@@ -422,4 +427,24 @@ fn the_maps_wall_lines_are_laid_finished_in_lengths() {
     assert!(walls.iter().all(super::structures::StructureView::finished));
     let weak = walls.iter().find(|s| s.owner == D2).unwrap();
     assert_eq!(weak.hp * 100 / weak.max_hp, 50);
+}
+
+#[test]
+fn the_maps_works_and_walls_go_up_through_woods() {
+    let wood = vec![crate::terrain::Cover::Wood as u8; (MAP * MAP) as usize];
+    let w = world_on(crate::Ground {
+        cover: &wood,
+        ..crate::Ground::FLAT
+    });
+    // Every work stands, the woods under it cleared.
+    for tile in [(10, 10), (110, 110), (110, 100), (90, 90), (94, 94)] {
+        assert!(structure_at(&w, tile).finished(), "{tile:?}");
+    }
+    let walls = (w.structures().unwrap().iter())
+        .filter(|s| s.building == WALL && s.tile.1 == 90)
+        .count();
+    assert_eq!(walls, 30 + (128 - 93), "no gaps where the woods stood");
+    let open = |x, y| w.terrain.growth(x, y) == crate::terrain::Growth::Open;
+    assert!(open(70, 90) && open(11, 11), "cleared under the works");
+    assert!(!open(70, 60), "woods away from them stand");
 }

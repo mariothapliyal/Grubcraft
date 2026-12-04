@@ -716,19 +716,19 @@ impl Conquest {
     /// Lay a finished wall of type `building` (any level) for `owner`
     /// along the straight line from `from` to `to`, at `percent` of its hit
     /// points: a Siege map's (see [`crate::siege`]), so neither tier nor
-    /// price is asked. Tiles where it can't stand (rock, water, a building
-    /// in the way) are left out. How many tiles were laid.
-    #[allow(clippy::too_many_arguments)]
+    /// price is asked. Tiles where it can't stand (rock, water, woods, a
+    /// building in the way) are left out. Given `woods`, it lays nothing
+    /// and lists there the tiles only woods keep it off, for the caller to
+    /// clear first.
     pub(crate) fn lay_finished_wall(
         &mut self,
         owner: PlayerId,
         building: BuildingId,
         (from, to): ((i32, i32), (i32, i32)),
         percent: u32,
-        nav: &mut Nav,
-        regs: &Regiments,
-        terrain: &Terrain,
-    ) -> usize {
+        (nav, regs, terrain): (&mut Nav, &Regiments, &Terrain),
+        mut woods: Option<&mut Vec<(i32, i32)>>,
+    ) {
         // One drawn line is at most [`MAX_WALL_TILES`] long: a longer one
         // is laid in lengths.
         let steps: Vec<(i32, i32)> = line_steps(from, to).collect();
@@ -736,32 +736,32 @@ impl Conquest {
             let ends: Vec<(i32, i32)> = (steps.iter().step_by(MAX_WALL_TILES - 2).copied())
                 .chain(core::iter::once(to))
                 .collect();
-            return (ends.windows(2))
-                .filter(|w| w[0] != w[1])
-                .map(|w| {
-                    self.lay_finished_wall(
-                        owner,
-                        building,
-                        (w[0], w[1]),
-                        percent,
-                        nav,
-                        regs,
-                        terrain,
-                    )
-                })
-                .sum();
+            for w in ends.windows(2).filter(|w| w[0] != w[1]) {
+                let ground = (&mut *nav, regs, terrain);
+                let woods = woods.as_deref_mut();
+                self.lay_finished_wall(owner, building, (w[0], w[1]), percent, ground, woods);
+            }
+            return;
         }
         let line = Line::straight(from, to);
         let Ok(laying) = self.wall_line(owner, building, &line, nav, regs, terrain) else {
-            return 0;
+            return;
         };
+        if let Some(woods) = woods {
+            let wooded = laying
+                .tiles
+                .iter()
+                .filter(|t| t.fits == Err(Refusal::Overgrown));
+            woods.extend(wooded.map(|t| t.tile));
+            return;
+        }
         // The map's veins and power come with its other works, all laid
         // before the first tick works either out: only the ground counts.
         let now: Vec<WallTile> = (laying.tiles.iter().copied())
             .filter(|t| matches!(t.fits, Ok(()) | Err(Refusal::NoVeins | Refusal::Unpowered)))
             .collect();
         if now.is_empty() || self.structures.free_slots() < now.len() {
-            return 0;
+            return;
         }
         let drawing = (self.structures.drawings).add(owner, laying.path, laying.width);
         let place = laying.placer(terrain);
@@ -769,16 +769,15 @@ impl Conquest {
             .found_wall(owner, building, &now, drawing, &place, nav, regs)
             .is_none()
         {
-            return 0;
+            return;
         }
         let s = &mut self.structures;
-        let laid: Vec<usize> = (s.standing())
+        let tiles: Vec<usize> = (s.standing())
             .filter(|&i| s.drawing[i] == drawing)
             .collect();
-        for &i in &laid {
+        for i in tiles {
             s.finish_whole(i, percent);
         }
-        laid.len()
     }
 
     /// `player` raises the stretch of wall joined to tile `h` a level (see

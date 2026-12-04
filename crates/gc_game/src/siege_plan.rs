@@ -324,7 +324,7 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
             at: (gate_mid.0 + fx * 7, gate_mid.1 + fy * 7),
             act: 2,
             last: false,
-            adds_time: true,
+            adds_time: false,
             held: true,
         },
         Holding {
@@ -415,9 +415,8 @@ impl Kit {
                 .filter(|&i| {
                     let s = stats(i);
                     s.upgrades_from.is_none()
-                        && s.tier <= 2
-                        && matches!(s.role, Role::Production | Role::Heroes)
-                        || (s.role == Role::Tech && s.tier == 1)
+                        && (s.tier <= 2 && matches!(s.role, Role::Production | Role::Heroes)
+                            || s.role == Role::Tech && s.tier == 1)
                 })
                 .collect(),
             tower: first(Role::Defence, 0),

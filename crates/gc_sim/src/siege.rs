@@ -316,6 +316,11 @@ impl Siege {
     }
 }
 
+/// The tiles of footprint `[x, y, width, depth]`, as cleared ground.
+fn foot_tiles([x, y, w, d]: [i32; 4]) -> impl Iterator<Item = (i32, i32, bool)> {
+    (y..y + d).flat_map(move |y| (x..x + w).map(move |x| (x, y, false)))
+}
+
 impl crate::World {
     /// Make this Conquest match a Siege (see the module docs): lay the
     /// map's works, share them among the defenders, and start the clock.
@@ -333,7 +338,8 @@ impl crate::World {
         let one_side = |m: u8| parties(m).all(|p| parties(m).all(|q| !hostile(p, q)));
         let at_war =
             parties(siege.attackers).all(|a| parties(siege.defenders).all(|d| hostile(a, d)));
-        if !(at_war && one_side(siege.attackers) && one_side(siege.defenders)) {
+        let both = siege.attackers != 0 && siege.defenders != 0;
+        if !(both && at_war && one_side(siege.attackers) && one_side(siege.defenders)) {
             return false;
         }
         let Some(c) = &mut self.conquest else {
@@ -342,7 +348,18 @@ impl crate::World {
         c.economy.count_bound(BOUND_SUPPLY);
         c.structures.share(siege.defenders);
         c.structures.cap_supply(siege.supply_caps());
-        let mut cleared = Vec::new();
+        // A map's works stand on cleared ground: the woods under them go
+        // first, or a wood would leave a gap in a wall.
+        let feet: Vec<[i32; 4]> = (setup.works.iter())
+            .filter_map(|w| {
+                let b = c.structures.buildings().get(usize::from(w.building))?;
+                Some(b.footprint(crate::tile(w.tile), w.turn))
+            })
+            .collect();
+        self.change_ground(feet.into_iter().flat_map(foot_tiles));
+        let Some(c) = &mut self.conquest else {
+            return false;
+        };
         for w in setup.works {
             let tile = crate::tile(w.tile);
             let fits = usize::from(w.owner) < MAX_PARTIES
@@ -370,33 +387,32 @@ impl crate::World {
                 .flatten();
             if let Some(h) = laid {
                 c.structures.weaken(h, u32::from(w.hp_percent));
-                // A finished building stands on cleared ground.
-                cleared.push(
-                    c.structures.buildings()[usize::from(w.building)].footprint(tile, w.turn),
-                );
             }
         }
-        for l in setup
-            .lines
-            .iter()
-            .filter(|l| usize::from(l.owner) < MAX_PARTIES)
-        {
+        // The woods on the walls' lines go before they are laid.
+        let lines = || (setup.lines.iter()).filter(|l| usize::from(l.owner) < MAX_PARTIES);
+        let mut woods = Vec::new();
+        for l in lines() {
+            let ends = (crate::tile(l.from), crate::tile(l.to));
+            let ground = (&mut self.nav, &self.regiments, &self.terrain);
+            c.lay_finished_wall(l.owner, l.building, ends, 100, ground, Some(&mut woods));
+        }
+        self.change_ground(woods.into_iter().map(|(x, y)| (x, y, false)));
+        let Some(c) = &mut self.conquest else {
+            return false;
+        };
+        for l in lines() {
+            let ends = (crate::tile(l.from), crate::tile(l.to));
+            let ground = (&mut self.nav, &self.regiments, &self.terrain);
             c.lay_finished_wall(
                 l.owner,
                 l.building,
-                (crate::tile(l.from), crate::tile(l.to)),
+                ends,
                 u32::from(l.hp_percent),
-                &mut self.nav,
-                &self.regiments,
-                &self.terrain,
+                ground,
+                None,
             );
-            let [x0, x1] = [l.from.0.min(l.to.0), l.from.0.max(l.to.0)].map(i32::from);
-            let [y0, y1] = [l.from.1.min(l.to.1), l.from.1.max(l.to.1)].map(i32::from);
-            cleared.push([x0, y0, x1 - x0 + 1, y1 - y0 + 1]);
         }
-        self.change_ground(cleared.into_iter().flat_map(|[x, y, w, d]| {
-            (y..y + d).flat_map(move |y| (x..x + w).map(move |x| (x, y, false)))
-        }));
         self.siege = Some(siege);
         true
     }
@@ -471,8 +487,24 @@ impl crate::World {
             return;
         }
         let n = self.siege.as_ref().map_or(0, |s| s.holdings.len());
+        // The last objectives' hold: every one held by the attackers,
+        // none just taken; a contest at any pauses it.
+        let (mut held, mut contested) = (n > 0, false);
         for k in 0..n {
-            self.tend_holding(k);
+            let keep = self.tend_holding(k);
+            if let Some((held_now, contested_now)) = keep {
+                held &= held_now;
+                contested |= contested_now;
+            }
+        }
+        if let Some(siege) = &mut self.siege
+            && siege.holdings.iter().any(|h| h.last)
+        {
+            if !held {
+                siege.keep_held = 0;
+            } else if !contested {
+                siege.keep_held += TICKS_PER_SECOND;
+            }
         }
         self.pay_the_chest();
         let caps = self.siege.as_ref().map(Siege::supply_caps);
@@ -482,9 +514,10 @@ impl crate::World {
         self.judge_siege();
     }
 
-    /// Holding `k`'s second.
-    fn tend_holding(&mut self, k: usize) {
-        let Some(siege) = &mut self.siege else { return };
+    /// Holding `k`'s second. For a last objective, whether the attackers
+    /// hold it (and didn't just take it) and whether it is contested.
+    fn tend_holding(&mut self, k: usize) -> Option<(bool, bool)> {
+        let siege = self.siege.as_mut()?;
         let regs = &self.regiments;
         let stances = &self.stances;
         let players = siege.attackers | siege.defenders;
@@ -499,21 +532,16 @@ impl crate::World {
         if taken.is_some() {
             holding.since = self.tick;
         }
-        // The last objective's hold.
-        if holding.last {
-            let held_by_attackers = holding
-                .holder
-                .is_some_and(|h| attackers & owner_bit(h) != 0);
-            let contested = held_by_attackers
-                && parties(present & !attackers)
-                    .any(|q| parties(attackers).any(|a| stances.hostile(a, q)));
-            if !held_by_attackers || taken.is_some() {
-                siege.keep_held = 0;
-            } else if !contested {
-                siege.keep_held += TICKS_PER_SECOND;
-            }
-        }
-        let Some((by, from)) = taken else { return };
+        let keep = holding.last.then(|| {
+            let held = taken.is_none()
+                && holding
+                    .holder
+                    .is_some_and(|h| attackers & owner_bit(h) != 0);
+            let contested = parties(present & !attackers)
+                .any(|q| parties(attackers).any(|a| stances.hostile(a, q)));
+            (held, contested)
+        });
+        let Some((by, from)) = taken else { return keep };
         let by_attackers = attackers & owner_bit(by) != 0;
         if by_attackers && !holding.taken_once {
             holding.taken_once = true;
@@ -539,6 +567,7 @@ impl crate::World {
                 }
             }
         }
+        keep
     }
 
     /// Every [`PAY_SECS`] the chest pays every player still in.
