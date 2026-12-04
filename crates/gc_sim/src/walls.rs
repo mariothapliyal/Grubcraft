@@ -745,8 +745,10 @@ impl Conquest {
         let Ok(laying) = self.wall_line(owner, building, &line, nav, regs, terrain) else {
             return 0;
         };
+        // The map's veins and power come with its other works, all laid
+        // before the first tick works either out: only the ground counts.
         let now: Vec<WallTile> = (laying.tiles.iter().copied())
-            .filter(|t| t.fits.is_ok())
+            .filter(|t| matches!(t.fits, Ok(()) | Err(Refusal::NoVeins | Refusal::Unpowered)))
             .collect();
         if now.is_empty() || self.structures.free_slots() < now.len() {
             return 0;

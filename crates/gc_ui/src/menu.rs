@@ -143,7 +143,7 @@ pub fn preview_key(settings: &LobbySettings, players: usize) -> MapPreviewKey {
                 _ => 0,
             },
         },
-        GameMode::Conquest => MapPreviewKey::Conquest {
+        GameMode::Conquest | GameMode::Siege => MapPreviewKey::Conquest {
             choice: settings.map,
             tiles: settings.conquest_tiles(),
             seed: crate::lobby::conquest_map_seed(settings.map, settings.map_seed),

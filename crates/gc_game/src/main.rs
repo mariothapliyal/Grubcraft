@@ -279,6 +279,7 @@ mod scenery;
 mod selection;
 mod showroom;
 mod siege;
+mod siege_plan;
 mod site_marks;
 mod site_ui;
 mod sky_news;
@@ -7453,7 +7454,7 @@ impl Running {
             return;
         }
         let start = &o.start;
-        let conquest = start.settings.mode == GameMode::Conquest;
+        let conquest = start.settings.mode.has_buildings();
         let sides = conquest_ai::sides(start);
         // The new minds' small choices, different for each match and moment.
         let roll = self.seed ^ (self.matches << 8) ^ (u64::from(self.world.tick_count()) << 32);
@@ -7704,7 +7705,7 @@ impl Running {
                     setup.settings.map_name(),
                     setup.players.len()
                 );
-                let conquest = setup.settings.mode == GameMode::Conquest;
+                let conquest = setup.settings.mode.has_buildings();
                 self.start_match(MatchKind::Battle(setup));
                 self.coach_new_match(false, conquest);
             }
@@ -7947,6 +7948,14 @@ impl Running {
     }
 
     fn restart_match(&mut self, kind: MatchKind) {
+        // A Siege is played between two sides, the attacking team and
+        // everyone else (docs/48), on every machine alike.
+        let kind = match kind {
+            MatchKind::Battle(start) if start.settings.mode == GameMode::Siege => {
+                MatchKind::Battle(siege_plan::sided(&start))
+            }
+            kind => kind,
+        };
         // The regiment we rode with belongs to the last world: nothing may
         // be sent for it (no closing Stop or Guard) into the new one.
         self.steer_in.reset();
@@ -7977,7 +7986,7 @@ impl Running {
         }
         // Conquest plays with its own regiment types.
         let conquest = match &kind {
-            MatchKind::Battle(setup) => setup.settings.mode == GameMode::Conquest,
+            MatchKind::Battle(setup) => setup.settings.mode.has_buildings(),
             MatchKind::Replay(r) => r.conquest.is_some(),
             MatchKind::Sandbox { .. } | MatchKind::Restage(_) => false,
         };
@@ -8119,16 +8128,23 @@ impl Running {
         // A lobby Conquest match: what every machine makes its world with,
         // from the lobby's settings and the game data.
         let plan = match &kind {
-            MatchKind::Battle(start) if conquest => Some(conquest::plan_with(
-                &self.buildings,
-                &self.data,
-                &self.heightmap,
-                &conquest::factions(start),
-                start.settings.tempo,
-                conquest::victories(start.settings.victory),
-                self.seed,
-                conquest::LandOptions::of(&start.settings),
-            )),
+            MatchKind::Battle(start) if conquest => {
+                let plan = conquest::plan_with(
+                    &self.buildings,
+                    &self.data,
+                    &self.heightmap,
+                    &conquest::factions(start),
+                    start.settings.tempo,
+                    conquest::victories(start.settings.victory),
+                    self.seed,
+                    conquest::LandOptions::of(&start.settings),
+                );
+                Some(if start.settings.mode == GameMode::Siege {
+                    siege_plan::conquest_plan(plan, start.players.len())
+                } else {
+                    plan
+                })
+            }
             _ => None,
         };
         // A restaged battle is set up from its recording (ground, unit and
@@ -8144,9 +8160,28 @@ impl Running {
         self.scenery.regrow();
         self.ambient.felling.reset();
         // Before the recorder, which hashes the world as it starts.
-        if let Some(plan) = &plan {
+        let mut plan = plan;
+        if let Some(plan) = &mut plan {
             let done = self.world.conquest(&plan.setup());
             debug_assert!(done, "conquest() on a world that has already begun");
+            // A Siege's works are laid where they fit on the new world.
+            if let MatchKind::Battle(start) = &kind
+                && start.settings.mode == GameMode::Siege
+            {
+                let roles = siege_plan::Roles::of(start);
+                let layout = siege_plan::layout(&self.heightmap, &roles);
+                let siege = siege_plan::plan(
+                    &self.buildings,
+                    &self.world,
+                    &conquest::factions(start),
+                    &roles,
+                    &layout,
+                    start.settings.siege_clock,
+                );
+                let done = self.world.siege(&siege.setup());
+                debug_assert!(done, "siege() on a world that has already begun");
+                plan.siege = Some(siege);
+            }
         } else if roster && !matches!(kind, MatchKind::Replay(_) | MatchKind::Restage(_)) {
             // A Field Battle on the roster table has its heroes, and so
             // does the sandbox on it (a replay or a restaged battle brings
@@ -8549,14 +8584,24 @@ impl Running {
             me,
             setup,
         );
+        let siege = setup.settings.mode == GameMode::Siege;
         if self.online.as_ref().is_none_or(|o| o.host) {
-            self.human_orders.extend(conquest::opening(
-                &self.data,
-                &self.buildings,
-                &self.heightmap,
-                &self.world,
-                &conquest::factions(setup),
-            ));
+            self.human_orders.extend(if siege {
+                siege_plan::opening(
+                    &self.data,
+                    &self.world,
+                    &conquest::factions(setup),
+                    &siege_plan::Roles::of(setup),
+                )
+            } else {
+                conquest::opening(
+                    &self.data,
+                    &self.buildings,
+                    &self.heightmap,
+                    &self.world,
+                    &conquest::factions(setup),
+                )
+            });
             let roll = self.seed ^ self.matches.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             tagged_alloc::scope(Tag::Ai, || {
                 conquest_ai::seat(

@@ -91,6 +91,14 @@ impl<'a> Headless<'a> {
         }
     }
 
+    /// The same match with player `i` on team `teams[i]` (a Siege's two
+    /// sides).
+    pub fn sided(mut self, teams: &[u8]) -> Headless<'a> {
+        self.teams = teams.to_vec();
+        self.sides = self.factions.iter().copied().zip(teams.iter().copied()).collect();
+        self
+    }
+
     /// The battle setup the world is made with (generals on, still sky).
     pub fn setup(&self) -> MatchSetup<'_> {
         MatchSetup {
