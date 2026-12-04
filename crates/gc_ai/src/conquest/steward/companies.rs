@@ -8,9 +8,9 @@
 //!   it (before the army trains, as for a hero) for up to [`GOAL`].
 //! - **Hiring.** It walks a worker to the company at once and hires it
 //!   when the worker is there and the sim's check says yes (coin and
-//!   supply) and it has banked the first minute's upkeep after it too, and
-//!   [`SPARE`] Grub; meanwhile the Envoy hires no hamlet mercenaries. A
-//!   company is worth more than a hamlet's one or two.
+//!   supply) and it has banked the first minute's upkeep after it too;
+//!   meanwhile the Envoy hires no hamlet mercenaries. A company is worth
+//!   more than a hamlet's one or two.
 //! - **Paying.** It never cheats: it saves for each upkeep from
 //!   [`UPKEEP_SOON`] before it falls due, ahead of anything else it saves
 //!   for, and if, as it falls due, less is banked than it owes, it
@@ -215,11 +215,8 @@ impl Steward {
     }
 }
 
-/// What it banks before hiring a company quoted `q`: the hire, the first
-/// minute's upkeep after it, and [`SPARE`] Grub.
+/// What it banks before hiring a company quoted `q`: the hire and the
+/// first minute's upkeep after it.
 fn hire_and_upkeep(q: CompanyQuote) -> (u32, u32) {
-    (
-        q.now.grub + q.upkeep.grub + SPARE,
-        q.now.marrow + q.upkeep.marrow,
-    )
+    (q.now.grub + q.upkeep.grub, q.now.marrow + q.upkeep.marrow)
 }
