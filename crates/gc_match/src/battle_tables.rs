@@ -250,6 +250,8 @@ fn battlefield(ground: Ground, seed: u64) -> Heightmap {
         land: Vec::new(),
         objects: Vec::new(),
         set_pieces: Vec::new(),
+        rivers: Vec::new(),
+        lakes: Vec::new(),
     };
     Heightmap::from_def(&def)
 }

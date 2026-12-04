@@ -18,7 +18,7 @@
 //! Falls are where one reach meets a lower one.
 
 use super::WATER_LINE;
-use super::field::{Grid, ONE, nearest};
+use super::field::{Grid, N8, ONE, nearest};
 
 /// About how many tiles of river one flat reach covers.
 pub(super) const REACH: usize = 16;
@@ -207,7 +207,7 @@ fn contain(h: &mut Grid, body: &[u16], bodies: &mut Bodies) {
                 if b == 0 || h.v[i] >= bodies.level(b) {
                     continue;
                 }
-                for (dx, dy) in NEIGHBOURS {
+                for (dx, dy) in N8 {
                     let (px, py) = (x + dx, y + dy);
                     if !(0..n).contains(&px) || !(0..n).contains(&py) {
                         continue;
@@ -258,18 +258,6 @@ fn sink_beds(h: &mut Grid, body: &[u16], was: &[i32], now: &[i32]) {
     }
 }
 
-/// The eight tiles round one.
-const NEIGHBOURS: [(i32, i32); 8] = [
-    (-1, -1),
-    (0, -1),
-    (1, -1),
-    (-1, 0),
-    (1, 0),
-    (-1, 1),
-    (0, 1),
-    (1, 1),
-];
-
 /// Dry tiles near high water take its level out to [`SHORE_BAND`] tiles
 /// where they stand no lower than it: never in the water, but flooded with
 /// it. The north decides, and the south takes the same where it is no
@@ -293,7 +281,7 @@ fn shores(h: &Grid, body: &[u16], keep: &[bool], level: &mut [i32]) {
         let (x, y) = ((i % n) as i32, (i / n) as i32);
         body[i] == 0
             && h.v[i] >= lv
-            && NEIGHBOURS.iter().all(|&(dx, dy)| {
+            && N8.iter().all(|&(dx, dy)| {
                 let (px, py) = (x + dx, y + dy);
                 if !(0..n as i32).contains(&px) || !(0..n as i32).contains(&py) {
                     return true;

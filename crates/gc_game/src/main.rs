@@ -10206,7 +10206,8 @@ impl Running {
             String::new()
         } else if self.sandbox.page == SandboxPage::Credits {
             credits::lines().join("\n")
-        } else if self.showroom.is_some() {
+        } else if self.showroom.is_some() || self.post_game.is_some() {
+            // The post-game report says who won, under where the panel sits.
             String::new()
         } else {
             self.sandbox_panel()

@@ -165,6 +165,9 @@ pub struct Steward {
     company_trip: Option<companies::Trip>,
     /// The company it is saving for, and until when (see `companies`).
     goal: Option<(usize, u32)>,
+    /// It wants no company before this tick: it let one go for want of
+    /// its upkeep (see `companies`).
+    company_rest: u32,
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
     sent: Vec<(RegimentHandle, u32)>,

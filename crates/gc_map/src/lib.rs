@@ -40,6 +40,7 @@ mod map;
 pub mod recipe;
 mod stamp;
 pub mod view;
+mod waters;
 pub mod wilds;
 
 pub use def::{Kind, MapDef, Pos, SizeClass, Symmetry};

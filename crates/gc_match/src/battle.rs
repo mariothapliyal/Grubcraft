@@ -100,11 +100,18 @@ pub struct Party {
     pub faction: Option<Faction>,
 }
 
-/// A side's name, or its number past the party list.
+/// A side's name: a player's, the world parties' own (the Titan-spawn,
+/// the Grubfolk), or its number past the party list.
 pub fn party_name(parties: &[Party], side: PlayerId) -> String {
-    parties
-        .get(side as usize)
-        .map_or_else(|| format!("player {}", side + 1), |p| p.name.clone())
+    // (A sandbox battle of seven or eight sides has no world parties.)
+    let world = parties.len() <= usize::from(gc_sim::TITAN_SPAWN);
+    match side {
+        gc_sim::TITAN_SPAWN if world => "Titan-spawn".into(),
+        gc_sim::GRUBFOLK if world => "Grubfolk".into(),
+        _ => parties
+            .get(side as usize)
+            .map_or_else(|| format!("player {}", side + 1), |p| p.name.clone()),
+    }
 }
 
 /// Who plays lobby slot `slot`: "Red (Mario)", in red, as their faction.

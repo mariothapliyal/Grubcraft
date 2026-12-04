@@ -30,7 +30,7 @@ pub fn render(map: &Map, scale: i32) -> (u32, Vec<u8>) {
             let t = ((y as i32 / scale) * map.n + x as i32 / scale) as usize;
             let h = i32::from(map.heights[t]) * 255 / max;
             let mut c = match map.ground[t] {
-                Ground::Blocked if map.heights[t] < map.water => [20, 40, 110],
+                Ground::Blocked if map.heights[t] < map.level_of(t) => [20, 40, 110],
                 Ground::Blocked => [95, 95, 100],
                 Ground::Ford => [90, 150, 210],
                 g => {

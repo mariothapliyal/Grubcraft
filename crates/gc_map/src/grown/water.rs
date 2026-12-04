@@ -34,8 +34,8 @@ use std::collections::BinaryHeap;
 use gc_fixed::Angle;
 
 use super::field::{
-    self, Grid, ONE, Seeds, distance, fbm, hypot, lerp, mul, nearest, patches, smoothstep, sqrt,
-    warp,
+    self, Grid, N8, ONE, Seeds, distance, fbm, hypot, lerp, mul, nearest, patches, smoothstep,
+    sqrt, warp,
 };
 use super::levels::{Bodies, REACH};
 use super::{Dials, WATER_LINE};
@@ -94,17 +94,6 @@ const RAPIDS: i32 = ONE / 8;
 /// A ford is laid no nearer than this many points of its line to where
 /// the river falls from one reach to the next.
 const FORD_CLEAR: usize = 6;
-/// The eight neighbours, as the prototype's order (ties go to the first).
-const N8: [(i32, i32); 8] = [
-    (-1, -1),
-    (0, -1),
-    (1, -1),
-    (-1, 0),
-    (1, 0),
-    (-1, 1),
-    (0, 1),
-    (1, 1),
-];
 
 /// A river's smoothed line: points in fixed-point tiles and the width at
 /// each.
@@ -781,6 +770,28 @@ fn each_disc(lines: &[Line], n: usize, mut f: impl FnMut(usize, i64, &Line, usiz
     }
 }
 
+/// How fast a river `width` wide (fixed-point tiles) runs, as a
+/// `gc_sim::Flow` speed: fast where it is narrow or falling fast (rapids,
+/// the lip of a fall), slow where it is wide. Written rivers run by the
+/// same rule.
+pub(crate) fn current(width: i32, rapids: bool) -> u8 {
+    if width < 3 * ONE || rapids {
+        3
+    } else if width < 6 * ONE {
+        2
+    } else {
+        1
+    }
+}
+
+/// How high a river's bank stands over its water `d` (fixed-point tiles)
+/// out from the shore: a gentle bank a little above the water, steeper
+/// right at the shore so the channel's edge is never a cliff. Written
+/// rivers' banks follow it too.
+pub(crate) fn bank_rise(d: i32) -> i32 {
+    (ONE / 2 + mul(d, ONE * 6 / 100)).min(ONE * 12 / 100 + mul(d, ONE * 30 / 100))
+}
+
 /// The tiles under the rivers: a disc as wide as the river at every point
 /// of every line.
 fn rasterize(lines: &[Line], n: usize) -> Vec<bool> {
@@ -817,13 +828,7 @@ fn flow_layer(lines: &[Line], n: usize) -> Vec<u8> {
         let fall = (line.level.get(k + 1)).map_or(0, |&next| line.level[k] - next);
         let run = hypot(b.0 - a.0, b.1 - a.1).max(1);
         let rapids = i64::from(fall) * i64::from(ONE) > i64::from(RAPIDS) * i64::from(run);
-        let speed = if w < 3 * ONE || rapids {
-            3
-        } else if w < 6 * ONE {
-            2
-        } else {
-            1
-        };
+        let speed = current(w, rapids);
         best[i] = d2;
         out[i] = gc_sim::Flow::byte(Angle::of_vec(way), speed);
     });
@@ -1013,16 +1018,12 @@ fn carve(
             let s = smoothstep(reach.v[i], 0, d);
             mul(mul(s, sqrt(s)), keep_fade)
         };
-        // A gentle bank a little above the water, steeper right at the
-        // shore so the bank never makes a cliff of the channel's edge.
-        let rise =
-            |d: i32| (ONE / 2 + mul(d, ONE * 6 / 100)).min(ONE * 12 / 100 + mul(d, ONE * 30 / 100));
         // The least the bank may be cut to: the highest water beside it.
         let floor = guard.as_ref().map_or(i32::MIN, |g| z.min(g[i] + ONE / 16));
         let d = dist.v[i];
         let v = valley(d);
         if v > 0 {
-            h.v[i] = lerp(z, z.min(near[i] + rise(d)), v).max(floor);
+            h.v[i] = lerp(z, z.min(near[i] + bank_rise(d)), v).max(floor);
         }
         if let Some(low) = &low_dist
             && near[i] > WATER_LINE
@@ -1030,7 +1031,7 @@ fn carve(
             let d = low.v[i];
             let v = valley(d);
             if v > 0 {
-                let cut = lerp(z, z.min(WATER_LINE + rise(d)), v);
+                let cut = lerp(z, z.min(WATER_LINE + bank_rise(d)), v);
                 h.v[i] = h.v[i].min(cut.max(floor));
             }
         }

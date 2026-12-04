@@ -112,6 +112,8 @@ pub fn describe(recipe: Recipe, tiles: i32, seed: u64) -> MapDef {
         land: Vec::new(),
         objects: start_objects(&starts),
         set_pieces: w.set_pieces,
+        rivers: Vec::new(),
+        lakes: Vec::new(),
     }
 }
 

@@ -188,7 +188,7 @@ The Envoy wakes up ([18 · Envoy](18-ai.md#envoy-relations-and-deals)): it trade
 
 *As built (2026-12-03):* the scouts visit unseen frontier sites once they have seen the enemy starts. The Steward sends one free worker at a time to a seen, untaken waystation or Titan scar within 80 tiles of home, when no enemy army is within 20 tiles of it. The Steward robs a caravan that one of its regiments stands by when most hamlets it has met are Wary of it or worse (or it has met none). Otherwise its army clears the caravan's creeps like any camp, which rescues it.
 
-*As built (companies, stage 3b):* the Steward hires the nearest free company within 150 tiles of home that isn't wary of it and has no enemy army by it, when its army is behind an enemy's, when it is still short of an army after 5 minutes, or with 900 Grub banked, and no company serves it; it saves for the hire before its army trains. It sends one worker at a time to hire it, and meanwhile the Envoy hires no hamlet mercenaries. It saves for each upkeep 20 seconds before it falls due and, if still short as it falls due, dismisses the company rather than let it go unpaid, and it outbids an enemy's company that its regiments stand by when it can pay the offer.
+*As built (companies, stage 3b):* the Steward hires the nearest free company within 150 tiles of home that isn't wary of it and has no enemy army by it, when its army is behind an enemy's, when it is still short of an army after 5 minutes, or with 900 Grub banked, and no company serves it; it saves for the hire before its army trains. It sends one worker at a time to hire it, and meanwhile the Envoy hires no hamlet mercenaries. It hires with the first minute's upkeep after the hire banked too, saves for each upkeep 20 seconds before it falls due (ahead of anything else) and, if still short as it falls due, dismisses the company rather than let it go unpaid and wants none for 4 minutes, and it outbids an enemy's company that its regiments stand by when it can pay the offer.
 
 The Pilgrim, not the Envoy, buys the hermit's secret when Tremors are on (stage 4). The Envoy never breaks a contract on purpose below Warlord, and the Warlord does only when it is winning anyway.
 
@@ -274,6 +274,14 @@ Paused by Mario on 2026-11-01 after stage 4c; listed here because M4 includes it
 ## Stage 9 · M4 playtest
 
 One playtest in the real game with everything on: full six-player and 1v1 Conquest matches against computer players, clips of each new system, a report of what is clunky or breaks across systems, and fixes filed. Then the **first full balance pass** of M4's exit: the balance tournament and the Conquest arena with every M4 system on. New systems' numbers are tuned by the thread; any change a faction's own numbers would need goes to Mario first. Then the gap list and [13](13-roadmap.md) are updated.
+
+*As built (stage 9, 2026-12-04):* four Conquest matches between General computer players (a 1v1 on Marrowfen, a 1v1 on Hollow Lung, six players on Large grown land, and Hollow Lung with heavy Gut Fog), recorded and watched in the real game; the report and 20 screenshots are in the project files (`playtest-2026-12-04/`). Camps, hamlets, items, frontier sites, Titan Events, Shrines, the Heart, heroes, the post-game report and Restage all worked in play. Fixed (#489, no sim change):
+- **Companies churned:** a computer player hired the same company six times and let it go a minute later for want of the first upkeep. It now hires with the first upkeep banked too, keeps upkeep back first, and rests 4 minutes after letting one go.
+- **No dam was ever drawn:** rivers lie about 40 tiles or more from every start, past the moat reach. The moat reach is now 64 tiles (at most 0.4 of the way to the enemy), a Warlord's weapon reach 90 (0.6).
+- **A beaten side idled 18 minutes:** a mind with no regiment, no coin for a worker and no Tithe for 90 s now concedes.
+- The world parties are named in every news line, a lootless camp says so, the status panel no longer covers the post-game report, and the Codex has a "Rivers, floods and dams" entry.
+
+Not seen in play: floods and spillways (the headless matches played under a still sky, now `AI_LIVING=1` plays the seasons' weather and Titan Events), hamlet sacks and caravan robbery (only Warlords raid). The balance pass with `AI_LIVING=1`: the Conquest arena's General beats Veteran in 15 of 24 (62%, as before M4). The tournament flags six pairs, five of them the Shard Choir's (52 of 192 Conquest wins, first army at 7:23 against 4:06 to 6:02), with Brood v Concord on Ribcage Pass the sixth; no M4 system's numbers stand out, so nothing was tuned here, and the Choir's numbers go to Mario.
 
 ## Order and timing
 

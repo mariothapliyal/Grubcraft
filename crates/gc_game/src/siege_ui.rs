@@ -106,7 +106,7 @@ impl Running {
         let holdings = self.world.holdings();
         let names = holding_names(holdings);
         let who = |p: Option<PlayerId>| match p {
-            Some(p) => crate::post_game::side_name(&self.parties, p),
+            Some(p) => gc_match::battle::party_name(&self.parties, p),
             None => "nobody".to_string(),
         };
 
