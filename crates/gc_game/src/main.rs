@@ -233,6 +233,8 @@ mod wall_survey;
 // The Guide's data (docs/08-ui-ux.md#guide).
 mod column;
 mod company_ui;
+#[cfg(test)]
+mod dam_golden;
 mod drawn_tool;
 #[cfg(test)]
 mod field_heroes_golden;
@@ -1312,6 +1314,8 @@ struct Running {
     /// How high every bridge's deck is drawn, worked out again only when a
     /// bridge tile is added or lost.
     decks: bridge_deck::Decks,
+    /// Where each dam tile lies in its dam (see [`dam_kit`]).
+    dam_layout: dam_kit::DamLayout,
     /// The bridge tiles `decks` was worked out for, folded together.
     decks_key: u64,
     /// How the drawn wall, stakes and barricade tiles in sight join their
@@ -2529,6 +2533,7 @@ impl App {
             wall_scene: None,
             bridge_scene: None,
             decks: bridge_deck::Decks::default(),
+            dam_layout: dam_kit::DamLayout::default(),
             decks_key: 0,
             wall_lines: wall_lines::WallLines::default(),
             wall_anchors: wall_lines::Anchors::default(),
@@ -5794,9 +5799,15 @@ impl Running {
         // an empty list.
         let terrain = self.world.terrain();
         let (decks, hm) = (&self.decks, &self.heightmap);
+        let dams = &self.dam_layout;
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
                 return 0.0;
+            }
+            // A dam's walkway stands on the river line plane the dam is
+            // drawn on (the surface), not the deck height of a bridge.
+            if dams.has_at(p) {
+                return dam_kit::DAM_TOP + hm.surface_at(p.x, p.y) - hm.drawn_height(p.x, p.y);
             }
             let raise = decks
                 .floor_at(p)
@@ -10489,18 +10500,24 @@ impl Running {
     /// tile has been added or lost since last time (see [`bridge_deck`]).
     fn settle_decks(&mut self) {
         let b = &self.buildings;
-        let bridges = || {
+        let tiles_of = |dam: bool| {
             (self.world.structures().into_iter())
                 .flat_map(gc_sim::Structures::iter)
-                .filter(|s| b.is_bridge(s.building))
+                .filter(move |s| {
+                    if dam {
+                        b.is_dam(s.building)
+                    } else {
+                        b.is_bridge(s.building)
+                    }
+                })
         };
-        // Every bridge tile's handle and place, folded together: a tile
+        // Every deck tile's handle and place, folded together: a tile
         // added or lost changes it (a new map starts it again).
-        let key = tiles_key(bridges());
+        let key = tiles_key(tiles_of(false)) ^ tiles_key(tiles_of(true)).rotate_left(1);
         if key == self.decks_key {
             return;
         }
-        let tiles = bridges()
+        let tiles = tiles_of(false)
             .map(|s| {
                 let axis = bridge_kit::snap(buildings::kit_piece(&s).1).abs();
                 (s.tile, (axis.x as i32, axis.y as i32))
@@ -10512,6 +10529,16 @@ impl Running {
             |p| hm.drawn_height(p.x, p.y),
             |p| hm.height_at(p.x, p.y) >= hm.water_at(p.x, p.y),
         );
+        // The dams: which lane each tile is, and which way the water runs
+        // (read off the river under the dam's tiles).
+        let dams: Vec<(i32, i32)> = tiles_of(true).map(|s| s.tile).collect();
+        let terrain = self.world.terrain();
+        self.dam_layout = dam_kit::DamLayout::new(&dams, |t| {
+            let at = fx_vec(buildings::centre_of(t, 1, 1));
+            let (way, _) = terrain.flow(at)?;
+            let turns = f32::from(way.0) / 65536.0 * core::f32::consts::TAU;
+            Some(Vec2::new(turns.cos(), turns.sin()))
+        });
         self.decks_key = key;
     }
 
@@ -11705,6 +11732,23 @@ impl Running {
                     bed: &|p: Vec2| hm.height_at(p.x, p.y),
                 };
                 kit.pieces(&tile, &mut pieces);
+            } else if let Some(dam) = (art.looks.dam_kit_for(s.building))
+                .filter(|_| s.finished())
+                .zip(self.dam_layout.get(s.tile))
+            {
+                // One piece of the faction's dam kit a lane, on the river
+                // line plane, its outer face turned out.
+                let (kit, at) = dam;
+                pieces.push(bridge_kit::Piece {
+                    model: if at.lanes > 1 {
+                        kit.piece(at.lane)
+                    } else {
+                        kit.whole()
+                    },
+                    at: Vec2::new(s.tile.0 as f32 + 0.5, s.tile.1 as f32 + 0.5),
+                    facing: at.facing(),
+                    lift: 0.0,
+                });
             } else if let Some(kit) = art.looks.wall_kit_for(s.building) {
                 // As the lines join it to its neighbours: a post at each
                 // joint, an end post only where the wall stops.
@@ -11768,7 +11812,7 @@ impl Running {
             } else if let Some(model) = art.looks.model_of(&s) {
                 let (shake, rise) = self.siege.jolt(s.handle);
                 let highlight = if picked == Some(s.handle) { 40 } else { 0 };
-                let along = !self.buildings.is_bridge(s.building);
+                let along = !self.buildings.is_deck(s.building);
                 // A still model at `pos`, `lift` above the ground there.
                 let mut push = |model: usize, pos: Vec2, facing: Vec2, lift: f32| {
                     let at = Vec3::new(pos.x, ground(pos.x, pos.y) + lift, pos.y);

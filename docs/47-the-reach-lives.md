@@ -269,7 +269,7 @@ The plan's other fog idea, that a mind seeks fog out as an ambusher, is only par
 
 Paused by Mario on 2026-11-01 after stage 4c; listed here because M4 includes it. Stage 4d (computer players clearing log jams and repairing bridges), stage 5 (computer players using the river: fording where it is shallow, choosing crossings, using floods) and stage 6 (dams) from [39](39-water-engine.md). This stage starts last, and only if Mario doesn't stop it when the earlier stages land.
 
-*As built (stage 8a, 2026-12-03):* computer players use the river: crossings timed to floods, the Marshal's ford watch, rafts and felling against enemy bridges and armies, and bracing threatened bridges. No sim change. Rules are in [39 · stage 5](39-water-engine.md#built-stage-5-computer-players-use-the-river). **8b (dams, stage 6) is next.**
+*As built (stage 8a, #486, 2026-12-03):* computer players use the river: crossings timed to floods, the Marshal's ford watch, rafts and felling against enemy bridges and armies, and bracing threatened bridges. No sim change. Rules are in [39 · stage 5](39-water-engine.md#built-stage-5-computer-players-use-the-river). **8b (dams, stage 6) is built (2026-12-04)**: see [39 · Built: stage 6](39-water-engine.md#built-stage-6-dams).
 
 ## Stage 9 · M4 playtest
 

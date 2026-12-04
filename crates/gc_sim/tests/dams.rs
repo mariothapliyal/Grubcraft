@@ -10,7 +10,7 @@ use gc_sim::clearing::ClearStyle;
 use gc_sim::drawn::DrawnPath;
 use gc_sim::events::Event;
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
-use gc_sim::rivers::Band;
+use gc_sim::rivers::{Band, Front};
 use gc_sim::rivers::dams::{COOLDOWN_SECONDS, DAM_CREST, FILL_SECONDS};
 use gc_sim::rivers::debris::{Kind, Seen};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
@@ -547,7 +547,7 @@ fn the_spillway_lets_a_front_go_and_cools_down() {
         )),
         "a full dam lets a Major go"
     );
-    assert!(w.flood().rivers().fronts().any(|f| f.from_dam()));
+    assert!(w.flood().rivers().fronts().any(Front::from_dam));
     run(&mut w, (gc_sim::rivers::dams::SPILL_SECONDS + 5) as u32);
     assert!(level(&w) < DAM_CREST / 3, "drained: {}", level(&w));
     assert!(order(
@@ -654,7 +654,7 @@ fn a_full_reservoir_shuts_its_ford_and_drowns_a_building_on_its_floodplain() {
 fn the_stretches_running_into_a_reservoir_stand_at_least_half_its_level() {
     // The ford sits above the dam, in the dam's stretch.
     let mut w = land(Land {
-        fords: &[20..24],
+        fords: core::slice::from_ref(&(20..24)),
         ..base()
     });
     let dam_x = 27;
@@ -800,7 +800,7 @@ fn a_burst_under_a_third_full_gives_no_front_but_rubble() {
         "told of a burst with no front"
     );
     assert!(
-        !w.flood().rivers().fronts().any(|f| f.from_dam()),
+        !w.flood().rivers().fronts().any(Front::from_dam),
         "no front"
     );
     assert!(w.flood().rivers().dams().is_empty(), "struck off");

@@ -288,7 +288,7 @@
         (
             name: "Glass Sluice",
             blurb: "Straight across a river with a ford: holds a reservoir. O opens the spillway to flood downstream.",
-            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub a tile. Finished bank to bank, it holds a reservoir that drowns the fords and low ground above it. Select it and press O to open the spillway: a flood comes down the river below. If a tile over the river falls, the whole reservoir comes down.",
+            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub and 1 Marrow a tile. Finished bank to bank, it holds a reservoir that drowns the fords and low ground above it. Select it and press O to open the spillway: a flood comes down the river below. If a tile over the river falls, the whole reservoir comes down.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Needs a river with a ford. Two dams each, six on the map."),

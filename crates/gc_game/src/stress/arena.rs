@@ -475,7 +475,7 @@ pub(crate) fn raise_dam(
             .rivers()
             .dams()
             .first()
-            .is_some_and(|d| d.holding())
+            .is_some_and(gc_sim::rivers::dams::Dam::holding)
     });
     assert!(held.is_some(), "the dam is built");
     until_ticks(world, 400, |w| {
