@@ -233,3 +233,46 @@ fn a_field_map_of_no_size_is_refused() {
         assert!(MapDef::parse(&text).is_err(), "{size}");
     }
 }
+
+/// A written river (docs/48, stage 2) on a plateau and the plain below,
+/// with a ford on each reach.
+const RIVER: &str =
+    "MapDef(name: \"River\", size: Duel, symmetry: None, players: 2, base: 64, water: 24,
+    terrain: [(shape: Rect(min: (0, 0), max: (40, 128)), mode: Raise, height: 112, edge: 16)],
+    objects: [],
+    rivers: [(points: [(0, 64), (36, 64), (46, 64), (128, 64)], width: 4, mouth: Some(8),
+              levels: [96, 80, 24, 24],
+              fords: [(at: (20, 64)), (at: (90, 64))])])";
+
+fn river_errors(text: &str) -> Vec<String> {
+    errors_of(text)
+        .into_iter()
+        .filter(|e| e.contains("river") || e.contains("lake") || e.contains("ford"))
+        .collect()
+}
+
+#[test]
+fn a_written_river_checks_clean() {
+    assert_eq!(river_errors(RIVER), Vec::<String>::new());
+}
+
+#[test]
+fn a_river_running_nowhere_is_an_error() {
+    let e = river_errors(&RIVER.replace("(128, 64)]", "(100, 64)]"));
+    assert!(e.iter().any(|m| m.contains("runs nowhere")), "{e:?}");
+}
+
+#[test]
+fn a_ford_off_the_river_or_a_climbing_level_is_an_error() {
+    let e = river_errors(&RIVER.replace("(at: (90, 64))", "(at: (90, 80))"));
+    assert!(e.iter().any(|m| m.contains("can't be waded")), "{e:?}");
+    let e = river_errors(&RIVER.replace("[96, 80, 24, 24]", "[80, 96, 24, 24]"));
+    assert!(e.iter().any(|m| m.contains("climbs")), "{e:?}");
+}
+
+#[test]
+fn a_reach_over_its_banks_is_a_warning() {
+    let def = MapDef::parse(&RIVER.replace("[96, 80, 24, 24]", "[200, 80, 24, 24]")).unwrap();
+    let w = check(&def).warnings;
+    assert!(w.iter().any(|m| m.contains("banks are lower")), "{w:?}");
+}

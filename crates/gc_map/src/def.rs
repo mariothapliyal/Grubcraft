@@ -263,6 +263,90 @@ pub struct SetPiece {
     pub label: String,
 }
 
+/// A river the author draws (docs/48, stage 2): a line of points from its
+/// source to its mouth, cut into the ground as a channel with gentle banks,
+/// its water running along the line. The simulation's water engine reads
+/// it as it reads grown land's rivers: stretches, rising fords, fronts,
+/// floodplain and dams all work on it.
+///
+/// The mouth (the last point) must reach the map's edge, still water (a
+/// lake, or low ground under the map's water line) or another river, or
+/// the water runs nowhere and the simulation ignores the river; the map
+/// checker reports it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RiverDef {
+    /// From the source to the mouth, in point coordinates.
+    pub points: Vec<Pos>,
+    /// Tiles of water across at the source.
+    pub width: i32,
+    /// Tiles of water across at the mouth, widening evenly along the way;
+    /// the source's width when left out.
+    #[serde(default)]
+    pub mouth: Option<i32>,
+    /// The water's own level from each point down to the next, in
+    /// sixteenths of a tile, one per point: a river in the hills stands
+    /// above the map's water line, in flat reaches with a fall wherever the
+    /// level drops. Empty: the map's water line all along. A level never
+    /// climbs down the river, and a reach whose banks are lower than its
+    /// water drops to them, so the water stays in its banks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<i32>,
+    /// Tiles over which the ground beside the river eases down to a gentle
+    /// bank; 0 for [`RIVER_VALLEY`].
+    #[serde(default)]
+    pub valley: i32,
+    /// The current, 1 (slow) to 3 (fast); 0 to set it by the river's width
+    /// (fast where narrow) and its falls.
+    #[serde(default)]
+    pub speed: u8,
+    /// Shallows across the river where armies can wade.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fords: Vec<FordDef>,
+}
+
+/// How many tiles a river's valley reaches by default.
+pub const RIVER_VALLEY: i32 = 6;
+
+/// A ford on a river: the bed raised to a fifth of a tile under the water
+/// within `r` tiles of `at` (which should lie on the river's line), so it
+/// can be waded until a flood shuts it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct FordDef {
+    pub at: Pos,
+    /// Tiles round `at`; 0 for just wide enough to cross the river (and
+    /// at least 3).
+    #[serde(default)]
+    pub r: i32,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// A lake: still water cut into the ground within a shape. A lake no
+/// deeper than [`SHALLOWS_DEPTH`] is shallows, waded as a ford and shut
+/// by a flood as fords are.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct LakeDef {
+    pub shape: Shape,
+    /// The water's own level, in sixteenths of a tile; the map's water line
+    /// when left out. A lake above the line must be ringed by higher
+    /// ground (the checker says where it leaks).
+    #[serde(default)]
+    pub level: Option<i32>,
+    /// How deep the water is inside the shape, in sixteenths under its
+    /// level; 0 for [`LAKE_DEPTH`].
+    #[serde(default)]
+    pub depth: i32,
+    /// Tiles over which the floor rises from that depth to the shore.
+    #[serde(default)]
+    pub edge: i32,
+}
+
+/// How deep a lake is by default, in sixteenths: a tile.
+pub const LAKE_DEPTH: i32 = 16;
+/// The deepest shallows, in sixteenths: under the nav rules' wading depth
+/// (0.35 of a tile).
+pub const SHALLOWS_DEPTH: i32 = 5;
+
 /// Rolling ground under the stamps: smooth integer noise, made symmetric
 /// by averaging it over the map's rotations.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -300,6 +384,12 @@ pub struct MapDef {
     pub objects: Vec<Object>,
     #[serde(default)]
     pub set_pieces: Vec<SetPiece>,
+    /// Running water, cut after the terrain stamps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rivers: Vec<RiverDef>,
+    /// Still water, cut after the terrain stamps and before the rivers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lakes: Vec<LakeDef>,
 }
 
 impl MapDef {

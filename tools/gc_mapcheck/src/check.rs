@@ -62,6 +62,7 @@ pub fn check(def: &MapDef) -> Report {
         r.warn("more than half of the map is cliff or deep water");
     }
 
+    waters(def, &map, &mut r);
     placement(&map, &walk, &mut r);
     // A Field Battle map has armies and starts, no economy: it is checked
     // for placement, for every start reaching every other, and for its set
@@ -141,6 +142,92 @@ fn header(def: &MapDef, r: &mut Report) -> bool {
         }
     }
     ok
+}
+
+/// Written rivers and lakes (docs/48, stage 2): drawn sensibly, running
+/// somewhere, their fords wadeable and their levels as written.
+fn waters(def: &MapDef, map: &Map, r: &mut Report) {
+    let n = map.n;
+    let on_map = |p: Pos| (0..=n).contains(&p.0) && (0..=n).contains(&p.1);
+    for (k, river) in def.rivers.iter().enumerate() {
+        let name = format!("river {}", k + 1);
+        if river.points.len() < 2 {
+            r.err(format!("{name} needs at least two points"));
+            continue;
+        }
+        if let Some(p) = river.points.iter().find(|&&p| !on_map(p)) {
+            r.err(format!("{name}'s point {p:?} is outside the map"));
+        }
+        let widest = river.width.max(river.mouth.unwrap_or(river.width));
+        if river.width.min(river.mouth.unwrap_or(river.width)) < 2 {
+            r.err(format!("{name} is under 2 tiles wide somewhere"));
+        } else if widest > 16 {
+            r.warn(format!(
+                "{name} is {widest} tiles wide somewhere: wider than 16, no dam can cross it there"
+            ));
+        }
+        if !river.levels.is_empty() && river.levels.len() != river.points.len() {
+            r.err(format!(
+                "{name} has {} levels for {} points",
+                river.levels.len(),
+                river.points.len()
+            ));
+        } else if let Some(w) = river.levels.windows(2).position(|w| w[1] > w[0]) {
+            r.err(format!(
+                "{name}'s level climbs at {:?}: water runs downhill",
+                river.points[w + 1]
+            ));
+        }
+        // A reach whose banks were lower than its level dropped to them.
+        for (j, w) in river.points.windows(2).enumerate() {
+            let Some(&written) = river.levels.get(j).filter(|&&l| l > def.water) else {
+                continue;
+            };
+            let mid = ((w[0].0 + w[1].0) / 2, (w[0].1 + w[1].1) / 2);
+            if !map.in_bounds(mid) {
+                continue;
+            }
+            let units = gc_sim::terrain::HEIGHT_UNITS as i32 / 16;
+            let level = i32::from(map.level_of(map.idx(mid))) / units;
+            if level < written {
+                r.warn(format!(
+                    "{name}'s reach from {:?} stands at {level}, under the {written} written: its banks are lower",
+                    w[0]
+                ));
+            }
+        }
+        for f in &river.fords {
+            if map.ground_at(f.at) != Ground::Ford {
+                r.err(format!(
+                    "{name}'s ford at {:?} can't be waded ({:?} ground there)",
+                    f.at,
+                    map.ground_at(f.at)
+                ));
+            }
+        }
+    }
+    for (k, lake) in def.lakes.iter().enumerate() {
+        if lake.level.is_some_and(|l| l < def.water) {
+            r.err(format!(
+                "lake {} stands under the map's water line: it is the low water there",
+                k + 1
+            ));
+        }
+    }
+    if let Some(&i) = map.stranded_water().first() {
+        let at = (i as i32 % n, i as i32 / n);
+        r.err(format!(
+            "the river at {at:?} runs nowhere: its mouth must reach the map's edge, a lake or another river"
+        ));
+    }
+    if !def.rivers.is_empty() {
+        let fords: usize = def.rivers.iter().map(|r| r.fords.len()).sum();
+        r.notes.push(format!(
+            "{} rivers with {fords} fords, {} lakes",
+            def.rivers.len(),
+            def.lakes.len()
+        ));
+    }
 }
 
 fn cheb(a: Pos, b: Pos) -> i32 {
