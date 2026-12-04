@@ -39,6 +39,9 @@ use gc_sim::gut_fog::{GutFogLevel, GutFogSetup, MAX_LOW};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::shrines::MAX_SHRINES;
+use gc_sim::siege::{
+    HoldingSetup, LineSetup, MAX_HOLDINGS, MAX_LINES, MAX_WORKS, SiegeSetup, WorkSetup,
+};
 use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
 use gc_sim::titan::{MAX_BLOODSEEPS, MAX_BLOOMS, TitanSetup};
 use gc_sim::{
@@ -64,6 +67,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 72: a Siege (the Conquest setup's [`SiegeRecord`], read as none;
+///   docs/48);
 /// - 70: a restaged battle (the spawn copy command, tag 73, and the
 ///   header's restaged flag, read as not restaged; docs/47 stage 5);
 /// - 69: the Conquest setup's Titan Events (Bloodseep sites and blooming
@@ -145,7 +150,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 71;
+pub const FORMAT: u16 = 72;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -281,6 +286,127 @@ pub struct ConquestRecord {
     /// The Gut Fog and the low ground its banks drift over (format 69 on).
     pub gut_fog: GutFogLevel,
     pub low: Vec<FxVec2>,
+    /// What made it a Siege, if it is one (format 72 on).
+    pub siege: Option<SiegeRecord>,
+}
+
+/// What made a recorded Conquest match a Siege: the [`SiegeSetup`] its
+/// world was given ([`World::siege`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiegeRecord {
+    pub attackers: u8,
+    pub clock_ticks: u32,
+    pub attacker_percent: u32,
+    pub holdings: Vec<HoldingSetup>,
+    pub works: Vec<WorkSetup>,
+    pub lines: Vec<LineSetup>,
+}
+
+impl SiegeRecord {
+    pub fn of(setup: &SiegeSetup) -> SiegeRecord {
+        SiegeRecord {
+            attackers: setup.attackers,
+            clock_ticks: setup.clock_ticks,
+            attacker_percent: setup.attacker_percent,
+            holdings: setup.holdings.iter().take(MAX_HOLDINGS).copied().collect(),
+            works: setup.works.iter().take(MAX_WORKS).copied().collect(),
+            lines: setup.lines.iter().take(MAX_LINES).copied().collect(),
+        }
+    }
+
+    pub fn setup(&self) -> SiegeSetup<'_> {
+        SiegeSetup {
+            attackers: self.attackers,
+            clock_ticks: self.clock_ticks,
+            attacker_percent: self.attacker_percent,
+            holdings: &self.holdings,
+            works: &self.works,
+            lines: &self.lines,
+        }
+    }
+
+    fn write(&self, w: &mut Writer) {
+        w.u8(self.attackers);
+        w.var(u64::from(self.clock_ticks));
+        w.var(u64::from(self.attacker_percent));
+        w.var(self.holdings.len() as u64);
+        for h in &self.holdings {
+            w.vec(h.at);
+            w.u8(h.act);
+            w.bool(h.last);
+            w.bool(h.adds_time);
+            w.u8(h.holder.unwrap_or(u8::MAX));
+        }
+        w.var(self.works.len() as u64);
+        for k in &self.works {
+            w.var(u64::from(k.building));
+            w.ivar(i64::from(k.tile.0));
+            w.ivar(i64::from(k.tile.1));
+            w.u8(k.turn);
+            w.u8(k.owner);
+            w.u8(k.hp_percent);
+        }
+        w.var(self.lines.len() as u64);
+        for l in &self.lines {
+            w.var(u64::from(l.building));
+            w.ivar(i64::from(l.from.0));
+            w.ivar(i64::from(l.from.1));
+            w.ivar(i64::from(l.to.0));
+            w.ivar(i64::from(l.to.1));
+            w.u8(l.owner);
+            w.u8(l.hp_percent);
+        }
+    }
+
+    fn read(r: &mut Reader) -> Option<SiegeRecord> {
+        let attackers = r.u8()?;
+        let clock_ticks = r.var_as()?;
+        let attacker_percent = r.var_as()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_HOLDINGS)?;
+        let holdings = (0..n)
+            .map(|_| {
+                Some(HoldingSetup {
+                    at: r.vec()?,
+                    act: r.u8()?,
+                    last: r.bool()?,
+                    adds_time: r.bool()?,
+                    holder: Some(r.u8()?).filter(|&p| usize::from(p) < MAX_PARTIES),
+                })
+            })
+            .collect::<Option<_>>()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_WORKS)?;
+        let works = (0..n)
+            .map(|_| {
+                Some(WorkSetup {
+                    building: r.var_as()?,
+                    tile: (i16::try_from(r.ivar()?).ok()?, i16::try_from(r.ivar()?).ok()?),
+                    turn: r.u8()?,
+                    owner: r.u8()?,
+                    hp_percent: r.u8()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let n: usize = r.var_as().filter(|&n| n <= MAX_LINES)?;
+        let lines = (0..n)
+            .map(|_| {
+                Some(LineSetup {
+                    building: r.var_as()?,
+                    from: (i16::try_from(r.ivar()?).ok()?, i16::try_from(r.ivar()?).ok()?),
+                    to: (i16::try_from(r.ivar()?).ok()?, i16::try_from(r.ivar()?).ok()?),
+                    owner: r.u8()?,
+                    hp_percent: r.u8()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some(SiegeRecord {
+            attackers,
+            clock_ticks,
+            attacker_percent,
+            holdings,
+            works,
+            lines,
+        })
+    }
 }
 
 impl ConquestRecord {
@@ -317,6 +443,7 @@ impl ConquestRecord {
             shrines: setup.shrines.iter().take(MAX_SHRINES).copied().collect(),
             gut_fog: setup.gut_fog.level,
             low: setup.gut_fog.low.iter().take(MAX_LOW).copied().collect(),
+            siege: None,
         }
     }
 
@@ -448,6 +575,10 @@ impl ConquestRecord {
         w.var(self.low.len() as u64);
         for &at in &self.low {
             w.vec(at);
+        }
+        w.bool(self.siege.is_some());
+        if let Some(siege) = &self.siege {
+            siege.write(w);
         }
     }
 
@@ -613,6 +744,11 @@ impl ConquestRecord {
             gut_fog = GutFogLevel::from_u8(r.u8()?)?;
             low = points(r, MAX_LOW)?;
         }
+        let siege = if format >= 72 && r.bool()? {
+            Some(SiegeRecord::read(r)?)
+        } else {
+            None
+        };
         Some(ConquestRecord {
             buildings,
             units,
@@ -637,6 +773,7 @@ impl ConquestRecord {
             shrines,
             gut_fog,
             low,
+            siege,
         })
     }
 }
@@ -930,6 +1067,9 @@ impl Replay {
         let mut world = World::new(&self.setup());
         if let Some(c) = &self.conquest {
             world.conquest(&c.setup());
+            if let Some(siege) = &c.siege {
+                world.siege(&siege.setup());
+            }
         } else if !self.roster.is_empty() {
             world.field_roster(&self.roster);
         }
@@ -2293,6 +2433,145 @@ mod tests {
         let mut field = replay.clone();
         field.conquest = None;
         assert!(field.verify().is_err());
+    }
+
+    /// A short Siege, one attacker against two defenders, recorded.
+    fn record_siege() -> Replay {
+        use gc_fixed::FxVec2;
+        use gc_sim::structures::{Armour, GATE, LINE, Role};
+        let tiles = 64u32;
+        let nav = vec![1u8; (tiles as usize * gc_sim::nav::CELLS_PER_TILE as usize).pow(2)];
+        let setup = MatchSetup {
+            seed: 5,
+            capacities: Capacities { regiments: 32 },
+            units: &DRILL_UNITS,
+            map_tiles: tiles,
+            nav: &nav,
+            teams: &[0, 1, 1],
+            ground: Ground::FLAT,
+            champions: false,
+            sky: gc_sim::Sky::STILL,
+            generals: false,
+        };
+        let hall = BuildingStats {
+            role: Role::Main,
+            tier: 2,
+            upgrades_from: None,
+            cost_grub: 400,
+            cost_marrow: 0,
+            build_ticks: 600,
+            hp: 3000,
+            armour: Armour::Fortified,
+            width: 4,
+            depth: 4,
+            supply: 10,
+            flags: 0,
+            attack: None,
+            field: 0,
+            tunes: None,
+            links: 0,
+            twist: gc_sim::structures::WallTwist::None,
+            trap: gc_sim::structures::Trap::None,
+        };
+        let buildings = [
+            hall,
+            BuildingStats {
+                role: Role::Wall,
+                width: 3,
+                depth: 1,
+                flags: GATE,
+                ..hall
+            },
+            BuildingStats {
+                role: Role::Wall,
+                width: 1,
+                depth: 1,
+                flags: LINE,
+                ..hall
+            },
+        ];
+        let units = [ConquestUnit {
+            supply: 2,
+            ..ConquestUnit::default()
+        }];
+        let mut start = [(0, 0); MAX_PARTIES];
+        start[..3].fill(gc_sim::siege::START_STORE);
+        let conquest = ConquestSetup {
+            buildings: &buildings,
+            units: &units,
+            structures: 128,
+            start,
+            victories: Victories {
+                annihilation: true,
+                heart: false,
+            },
+            ..ConquestSetup::default()
+        };
+        let work = |building, tile, owner, hp_percent| WorkSetup {
+            building,
+            tile,
+            turn: 0,
+            owner,
+            hp_percent,
+        };
+        let siege = SiegeRecord {
+            attackers: 1,
+            clock_ticks: 60 * TICKS_PER_SECOND,
+            attacker_percent: 130,
+            holdings: vec![HoldingSetup {
+                at: FxVec2::from_ints(32, 20),
+                act: 1,
+                last: true,
+                adds_time: false,
+                holder: Some(1),
+            }],
+            works: vec![
+                work(0, (4, 4), 0, 100),
+                work(0, (50, 50), 1, 100),
+                work(0, (50, 40), 2, 80),
+                work(1, (30, 30), 1, 100),
+            ],
+            lines: vec![LineSetup {
+                building: 2,
+                from: (10, 30),
+                to: (29, 30),
+                owner: 2,
+                hp_percent: 60,
+            }],
+        };
+        let mut world = World::new(&setup);
+        assert!(world.conquest(&conquest));
+        assert!(world.siege(&siege.setup()));
+        let mut record = ConquestRecord::of(&conquest);
+        record.siege = Some(siege);
+        let mut rec = Recorder::new(&setup, &world, "test siege").conquest(record);
+        let soldiers = PlayerCommand {
+            player: 0,
+            command: Command::SpawnRegiment {
+                unit: 0,
+                position: FxVec2::from_ints(32, 22),
+                facing: gc_fixed::Angle(0),
+            },
+        };
+        let first = [soldiers];
+        for t in 0..30 * TICKS_PER_SECOND {
+            let commands: &[PlayerCommand] = if t == 0 { &first } else { &[] };
+            rec.tick(&mut world, commands);
+        }
+        rec.finish()
+    }
+
+    #[test]
+    fn a_siege_match_round_trips_and_verifies() {
+        let replay = record_siege();
+        let world = replay.verify().expect("the replay plays back identically");
+        assert_eq!(world.holdings()[0].holder, Some(0), "taken in the recording");
+        let back = Replay::decode(&replay.encode()).unwrap();
+        assert_eq!(back, replay);
+        // Without its Siege record it doesn't play the same.
+        let mut conquest = replay.clone();
+        conquest.conquest.as_mut().unwrap().siege = None;
+        assert!(conquest.verify().is_err());
     }
 
     #[test]

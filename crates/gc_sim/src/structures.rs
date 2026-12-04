@@ -1179,6 +1179,17 @@ impl Structures {
         self.siege_supply = Some(caps);
     }
 
+    /// Building slot `i`, a foundation, stands finished at `percent` of
+    /// its hit points (a Siege map's works, see [`crate::siege`]).
+    pub(crate) fn finish_whole(&mut self, i: usize, percent: u32) {
+        self.work_left[i] = 0;
+        self.growing[i] = false;
+        self.larvae[i] = Structures::whole_larvae(self.stats_of(i).flags);
+        let whole = u64::from(self.whole_hp(i));
+        self.hp[i] = (whole * u64::from(percent.clamp(1, 100)) / 100).max(1) as u32;
+        self.ground_up(i);
+    }
+
     /// Leave building `h` at `percent` of its hit points.
     pub(crate) fn weaken(&mut self, h: StructureHandle, percent: u32) {
         if let Some(i) = self.resolve(h) {

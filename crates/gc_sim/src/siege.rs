@@ -85,6 +85,10 @@ pub const TOWER_CAP: u8 = 12;
 pub const BOUND_SUPPLY: u32 = 3;
 /// The most holdings a map may have.
 pub const MAX_HOLDINGS: usize = 16;
+/// The most works and wall lines a recording keeps (the sim lays whatever
+/// fits its pool).
+pub const MAX_WORKS: usize = 2048;
+pub const MAX_LINES: usize = 1024;
 
 /// A holding as the map writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +120,18 @@ pub struct WorkSetup {
     pub hp_percent: u8,
 }
 
+/// A finished wall the map lays along a straight line, at any level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineSetup {
+    /// A drawn wall (any level of it).
+    pub building: BuildingId,
+    pub from: (i16, i16),
+    pub to: (i16, i16),
+    pub owner: PlayerId,
+    /// Its hit points, in percent of its whole.
+    pub hp_percent: u8,
+}
+
 /// What makes a Conquest match a Siege (see [`crate::World::siege`]).
 #[derive(Clone, Copy, Debug)]
 pub struct SiegeSetup<'a> {
@@ -126,7 +142,9 @@ pub struct SiegeSetup<'a> {
     /// The attackers' share of the chest, in percent of the defenders'.
     pub attacker_percent: u32,
     pub holdings: &'a [HoldingSetup],
+    /// Laid first, so walls run up to the gates and towers.
     pub works: &'a [WorkSetup],
+    pub lines: &'a [LineSetup],
 }
 
 /// A holding in play.
@@ -335,6 +353,21 @@ impl crate::World {
                     c.structures.buildings()[usize::from(w.building)].footprint(tile, w.turn),
                 );
             }
+        }
+        for l in setup.lines.iter().filter(|l| usize::from(l.owner) < MAX_PARTIES) {
+            let at = |t: (i16, i16)| (i32::from(t.0), i32::from(t.1));
+            c.lay_finished_wall(
+                l.owner,
+                l.building,
+                (at(l.from), at(l.to)),
+                u32::from(l.hp_percent),
+                &mut self.nav,
+                &self.regiments,
+                &self.terrain,
+            );
+            let [x0, x1] = [l.from.0.min(l.to.0), l.from.0.max(l.to.0)].map(i32::from);
+            let [y0, y1] = [l.from.1.min(l.to.1), l.from.1.max(l.to.1)].map(i32::from);
+            cleared.push([x0, y0, x1 - x0 + 1, y1 - y0 + 1]);
         }
         self.change_ground(cleared.into_iter().flat_map(|[x, y, w, d]| {
             (y..y + d).flat_map(move |y| (x..x + w).map(move |x| (x, y, false)))

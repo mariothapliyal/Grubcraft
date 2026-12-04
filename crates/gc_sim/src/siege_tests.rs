@@ -13,9 +13,9 @@ use crate::nav::CELLS_PER_TILE;
 use crate::scenario::DRILL_UNITS;
 use crate::siege::{
     ADD_SECS, BOUND_SUPPLY, CHEST_GRUB_PER_MIN, CHEST_MARROW_PER_MIN, HoldingSetup, KEEP_HOLD_SECS,
-    PAY_SECS, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP, WorkSetup,
+    LineSetup, PAY_SECS, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP, WorkSetup,
 };
-use crate::structures::{Armour, BuildingStats, GATE, Role, Trap, WallTwist};
+use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, Trap, WallTwist};
 use crate::test_util::{order, spawn};
 use crate::verdict::{Victories, Win};
 use crate::{
@@ -28,6 +28,7 @@ const WORKERS: u16 = 1;
 const HALL: u16 = 0;
 const TOWER: u16 = 1;
 const GATEWAY: u16 = 2;
+const WALL: u16 = 3;
 /// The attacker.
 const A: u8 = 0;
 /// The defenders.
@@ -91,6 +92,7 @@ fn world() -> World {
         building(Role::Main, 4, 4, 0),
         building(Role::Defence, 2, 2, 0),
         building(Role::Wall, 3, 1, GATE),
+        building(Role::Wall, 1, 1, LINE),
     ];
     let worker = ConquestUnit {
         worker: true,
@@ -104,7 +106,7 @@ fn world() -> World {
     assert!(w.conquest(&ConquestSetup {
         buildings: &buildings,
         units: &[soldier, worker],
-        structures: 64,
+        structures: 256,
         start,
         victories: Victories {
             annihilation: true,
@@ -148,6 +150,23 @@ fn world() -> World {
         attacker_percent: 130,
         holdings: &holdings,
         works: &works,
+        lines: &[
+            // Up to the gate's west end and on from its east end.
+            LineSetup {
+                building: WALL,
+                from: (60, 90),
+                to: (89, 90),
+                owner: D1,
+                hp_percent: 100,
+            },
+            LineSetup {
+                building: WALL,
+                from: (93, 90),
+                to: (127, 90),
+                owner: D2,
+                hp_percent: 50,
+            },
+        ],
     }));
     w
 }
@@ -188,6 +207,7 @@ fn the_maps_works_are_laid_finished_at_their_hit_points() {
         attacker_percent: 100,
         holdings: &[],
         works: &[],
+        lines: &[],
     };
     assert!(!w.siege(&again), "only once");
 }
@@ -382,4 +402,18 @@ fn a_permanent_regiment_that_takes_no_supply_takes_some_in_a_siege() {
     w.conquest.as_mut().unwrap().units[usize::from(SOLDIERS)].supply = 0;
     spawn(&mut w, A, SOLDIERS, 30, 30);
     assert_eq!(w.bank(A).unwrap().supply_used, BOUND_SUPPLY);
+}
+
+#[test]
+fn the_maps_wall_lines_are_laid_finished_in_lengths() {
+    let w = world();
+    let walls: Vec<_> = (w.structures().unwrap().iter())
+        .filter(|s| s.building == WALL)
+        .collect();
+    let row = |owner| walls.iter().filter(|s| s.owner == owner && s.tile.1 == 90).count();
+    assert_eq!(row(D1), 30, "60 to 89");
+    assert_eq!(row(D2), 128 - 93, "93 to the edge, laid in lengths");
+    assert!(walls.iter().all(|s| s.finished()));
+    let weak = walls.iter().find(|s| s.owner == D2).unwrap();
+    assert_eq!(weak.hp * 100 / weak.max_hp, 50);
 }
