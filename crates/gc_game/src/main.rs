@@ -235,8 +235,6 @@ mod column;
 mod company_ui;
 #[cfg(test)]
 mod dam_golden;
-#[cfg(test)]
-mod siege_golden;
 mod drawn_tool;
 #[cfg(test)]
 mod field_heroes_golden;
@@ -281,6 +279,8 @@ mod scenery;
 mod selection;
 mod showroom;
 mod siege;
+#[cfg(test)]
+mod siege_golden;
 mod siege_plan;
 mod siege_ui;
 mod site_marks;

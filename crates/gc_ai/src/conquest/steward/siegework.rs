@@ -111,14 +111,11 @@ impl Steward {
             return;
         }
         let holdings = s.world.holdings();
+        let ground_lost = (holdings.iter())
+            .any(|h| h.kind.is_ground() && h.holder.is_some_and(|p| siege.attacks(p)));
         let pressed = |at: usize| {
-            holdings
-                .iter()
-                .any(|h| h.kind.is_ground() && h.holder.is_some_and(|p| siege.attacks(p)))
-                || holdings
-                    .get(at)
-                    .and_then(|h| h.taking)
-                    .is_some_and(|(p, _)| siege.attacks(p))
+            ground_lost
+                || (holdings.get(at).and_then(|h| h.taking)).is_some_and(|(p, _)| siege.attacks(p))
         };
         for (k, b) in s.world.siege_beacons().iter().enumerate() {
             if s.world.may_light(s.party, k) && pressed(usize::from(b.setup.holding)) {

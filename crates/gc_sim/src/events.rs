@@ -521,6 +521,11 @@ impl Events {
         self.staged.push(Event::Spillway { at, band });
     }
 
+    /// Tell of a beacon lit by an order (it opens this tick's list).
+    pub(crate) fn beacon_lit(&mut self, beacon: u8, by: PlayerId, comes: u32) {
+        self.staged.push(Event::BeaconLit { beacon, by, comes });
+    }
+
     pub(crate) fn dam_burst(&mut self, at: (i32, i32), band: Option<crate::rivers::Band>) {
         self.list.push(Event::DamBurst { at, band });
     }

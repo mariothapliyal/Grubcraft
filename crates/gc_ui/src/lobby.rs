@@ -700,13 +700,10 @@ pub struct LobbySettings {
     /// Siege only: play the map twice, the sides swapped, and the side
     /// whose attack took the keep faster wins (docs/48, "Play both sides").
     pub play_both: bool,
-    /// Which round of Play both sides this lobby is for: 1, or 2 after the
-    /// sides swapped.
-    pub round: u8,
-    /// Round 1's result, kept for round 2: the team that attacked in it
-    /// ([`ATTACKING_TEAM`]) and the seconds its attack took the keep, if it
-    /// did. `None` before round 1 has ended.
-    pub first_round: Option<(u8, Option<u32>)>,
+    /// Round 1's result, kept for round 2 (the sides swapped): the seconds
+    /// its attack took to hold the keep, if it did. `None` while this lobby
+    /// is for round 1.
+    pub first_round: Option<Option<u32>>,
 }
 
 impl Default for LobbySettings {
@@ -728,7 +725,6 @@ impl Default for LobbySettings {
             gut_fog: FogSetting::Off,
             siege_clock: SiegeClock::Standard,
             play_both: false,
-            round: 1,
             first_round: None,
         }
     }
@@ -738,14 +734,27 @@ impl LobbySettings {
     /// Round 1 has ended: keep its result (`keep_secs`, the seconds the
     /// attackers took to hold the keep, if they did) and make this round 2.
     pub fn begin_round_two(&mut self, keep_secs: Option<u32>) {
-        self.first_round = Some((ATTACKING_TEAM, keep_secs));
-        self.round = 2;
+        self.first_round = Some(keep_secs);
     }
 
-    /// Forget the rounds: the next match is a round 1 again.
-    pub fn clear_rounds(&mut self) {
-        self.round = 1;
-        self.first_round = None;
+    /// Which round of Play both sides this lobby is for: 1, or 2 once
+    /// round 1 has ended.
+    pub fn round(&self) -> u8 {
+        1 + u8::from(self.first_round.is_some())
+    }
+
+    /// The host changed the settings from `old` to these: round 1's result
+    /// is kept only while the map and its rules stay as they were (a round
+    /// 2 played on other terms is a new round 1).
+    pub fn keep_rounds_from(&mut self, old: &LobbySettings) {
+        let terms = |s: &LobbySettings| LobbySettings {
+            play_both: true,
+            first_round: None,
+            ..s.clone()
+        };
+        if !self.play_both || terms(self) != terms(old) {
+            self.first_round = None;
+        }
     }
 
     /// The name of the map these settings pick.
@@ -1196,8 +1205,9 @@ impl Network for LocalNetwork {
         }
     }
 
-    fn edit_settings(&mut self, settings: LobbySettings) {
+    fn edit_settings(&mut self, mut settings: LobbySettings) {
         if let Some(lobby) = self.lobby.as_mut().filter(|l| l.is_host) {
+            settings.keep_rounds_from(&lobby.settings);
             lobby.settings = settings;
         }
     }
@@ -1263,17 +1273,29 @@ mod tests {
 
     #[test]
     fn round_two_keeps_round_ones_result_until_cleared() {
-        let mut s = LobbySettings::default();
-        assert_eq!((s.round, s.first_round), (1, None));
+        let mut s = LobbySettings {
+            mode: GameMode::Siege,
+            play_both: true,
+            ..LobbySettings::default()
+        };
+        assert_eq!((s.round(), s.first_round), (1, None));
         s.begin_round_two(Some(432));
-        assert_eq!(
-            (s.round, s.first_round),
-            (2, Some((ATTACKING_TEAM, Some(432))))
-        );
-        s.clear_rounds();
-        assert_eq!((s.round, s.first_round), (1, None));
+        assert_eq!((s.round(), s.first_round), (2, Some(Some(432))));
+        // The same terms keep it.
+        let old = s.clone();
+        s.keep_rounds_from(&old);
+        assert_eq!(s.first_round, Some(Some(432)));
+        // Another clock makes it a new round 1, and so does turning Play
+        // both sides off.
+        s.siege_clock = SiegeClock::Long;
+        s.keep_rounds_from(&old);
+        assert_eq!((s.round(), s.first_round), (1, None));
         s.begin_round_two(None);
-        assert_eq!(s.first_round, Some((ATTACKING_TEAM, None)));
+        assert_eq!(s.first_round, Some(None));
+        let old = s.clone();
+        s.play_both = false;
+        s.keep_rounds_from(&old);
+        assert_eq!(s.first_round, None);
     }
 
     #[test]

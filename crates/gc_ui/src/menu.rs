@@ -146,7 +146,7 @@ pub enum MapPreviewKey {
 
 /// "Off", "On" or "On: round 2": what the lobby says of Play both sides.
 fn both_sides_name(settings: &LobbySettings) -> &'static str {
-    match (settings.play_both, settings.round) {
+    match (settings.play_both, settings.round()) {
         (false, _) => "Off",
         (true, 2) => "On: round 2",
         (true, _) => "On",
@@ -1196,14 +1196,13 @@ impl<N: Network> Menu<N> {
                 // A Siege has no champions' duels: the room holds Play both
                 // sides, and says when round 2 is on.
                 let mut on = usize::from(settings.play_both);
-                let label = if settings.round == 2 {
+                let label = if settings.round() == 2 {
                     "Both sides, round 2"
                 } else {
                     "Play both sides"
                 };
                 if ui.stepper(champions_r, label, &mut on, &["Off", "On"]) {
                     settings.play_both = on == 1;
-                    settings.clear_rounds();
                     changed = true;
                 }
             } else {
@@ -2890,7 +2889,7 @@ mod tests {
         h.click("Play both sides: Off");
         let lobby = h.menu.net.lobby().unwrap();
         assert!(lobby.settings.play_both);
-        assert_eq!(lobby.settings.round, 1);
+        assert_eq!(lobby.settings.round(), 1);
     }
 
     #[test]

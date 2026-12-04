@@ -15,15 +15,14 @@
 //! ```
 
 use gc_data::Faction;
+use gc_fixed::Fx;
 use gc_replay::{Recorder, Replay};
 use gc_sim::events::Event;
-use gc_fixed::Fx;
-use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, Victories, World};
-use gc_ui::lobby::{SiegeClock, Tempo};
+use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, World};
 
 use crate::conquest_golden::Kit;
-use crate::headless::{Headless, Real};
-use crate::siege_plan::{self, Roles};
+use crate::headless::Real;
+use crate::siege_plan;
 
 pub const NAME: &str = "conquest-siege-1v1";
 /// One seed for the world and the map.
@@ -72,28 +71,16 @@ fn script(world: &World, kit: &Kit, out: &mut Vec<PlayerCommand>) {
 /// Play the script through a recorder.
 pub fn record() -> Replay {
     let real = Real::load();
-    let roles = Roles {
-        attackers: vec![ATTACKER],
-        defenders: vec![DEFENDER],
-    };
-    let map = crate::conquest::make_map(CHOICE, 0, SEED);
-    let game = Headless::new(&real, map, &FACTIONS, SEED).sided(&roles.teams());
-    let base = game.plan(Tempo::Standard, Victories::BOTH);
-    let mut plan = siege_plan::conquest_plan(base, FACTIONS.len());
-    let mut world = game.world(&plan);
-    plan.siege = siege_plan::begin(
-        (&real.table, &real.data),
-        &mut world,
-        &game.map,
-        &FACTIONS,
-        &roles,
-        SiegeClock::Standard,
-    );
-    assert!(plan.siege.is_some(), "the Siege setup refused");
+    let (game, plan, mut world, roles) =
+        siege_plan::headless_setup(&real, CHOICE, &FACTIONS, 1, SEED);
     let mut rec = Recorder::new(&game.setup(), &world, String::new()).conquest(plan);
     let opening = siege_plan::opening(&real.data, &world, &FACTIONS, &roles);
     let stats = rec.tick(&mut world, &opening);
-    assert_eq!(stats.commands_applied as usize, opening.len(), "opening refused");
+    assert_eq!(
+        stats.commands_applied as usize,
+        opening.len(),
+        "opening refused"
+    );
     let kit = Kit::of(&real.data, &real.table, FACTIONS[ATTACKER as usize]);
     let mut out = Vec::new();
     let mut came = 0;

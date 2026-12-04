@@ -1596,8 +1596,8 @@ impl Running {
                 tip,
                 lit: *lit,
             }),
-            beacon: beacon.as_ref().map(|(label, tip)| HandOverButton {
-                label,
+            beacon: beacon.map(|tip| HandOverButton {
+                label: "Light the beacon",
                 tip,
                 lit: true,
             }),

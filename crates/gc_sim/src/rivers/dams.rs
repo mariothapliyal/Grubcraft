@@ -673,11 +673,7 @@ impl World {
     /// the rivers' list. Where the rivers keep it ([`Dam::at`]), if laid.
     pub(crate) fn lay_finished_dam(&mut self, d: &crate::siege::DamSetup) -> Option<(i32, i32)> {
         let ends = (crate::tile(d.from), crate::tile(d.to));
-        let line = Line {
-            path: crate::drawn::DrawnPath::straight(ends.0, ends.1),
-            width: d.width,
-            old: false,
-        };
+        let line = Line::drawn(crate::drawn::DrawnPath::straight(ends.0, ends.1), d.width);
         let site = self.dam_site(d.owner, &line).ok()?;
         let c = self.conquest.as_mut()?;
         let ground = (&mut self.nav, &self.regiments, &self.terrain);
@@ -750,11 +746,7 @@ impl World {
     /// Whether `player` works dam `k`'s spillway: its owner's, but in a
     /// Siege a dam with a holding by it is that holding's holder's.
     pub fn works_dam(&self, player: PlayerId, k: usize) -> bool {
-        let Some(d) = self.flood.rivers.dams.get(k) else {
-            return false;
-        };
-        self.dam_holder(d.at)
-            .map_or(d.owner == player, |holder| holder == Some(player))
+        self.dam_worker(k) == Some(player)
     }
 
     /// `player` opens or shuts the spillway of the dam tile `structure`
@@ -856,8 +848,9 @@ impl World {
             };
             if level >= DAM_CREST && !d.full {
                 d.full = true;
-                if !self.scratch {
-                    self.events.dam_full(d.owner, d.at);
+                let to = crate::siege_beats::dam_worker(self.siege.as_ref(), d.owner, d.at);
+                if let (false, Some(to)) = (self.scratch, to) {
+                    self.events.dam_full(to, d.at);
                 }
             } else if level < DAM_CREST * 9 / 10 {
                 d.full = false;
@@ -882,8 +875,9 @@ impl World {
             }
             if strain && d.strained == 0 {
                 d.strained = STRAIN_NEWS_SECONDS;
-                if !self.scratch {
-                    self.events.dam_strained(d.owner, d.at);
+                let to = crate::siege_beats::dam_worker(self.siege.as_ref(), d.owner, d.at);
+                if let (false, Some(to)) = (self.scratch, to) {
+                    self.events.dam_strained(to, d.at);
                 }
             }
         }

@@ -186,13 +186,21 @@ pub struct WaySetup {
 }
 
 impl WaySetup {
-    /// The tiles it shuts, as boxes a tile across a step.
-    pub fn boxes(&self) -> Vec<[i32; 4]> {
-        let w = i32::from(self.width.max(1));
+    /// The tiles it shuts on a map `tiles` across: its band `width` tiles
+    /// across, as drawn lines' are, in runs along each row.
+    pub fn boxes(&self, tiles: u32) -> Vec<[i32; 4]> {
+        let on = |v: i32| (0..tiles as i32).contains(&v);
         let ends = (crate::tile(self.from), crate::tile(self.to));
-        crate::walls::line_steps(ends.0, ends.1)
-            .map(|(x, y)| [x - (w - 1) / 2, y - (w - 1) / 2, w, w])
-            .collect()
+        let band = crate::drawn::DrawnPath::straight(ends.0, ends.1)
+            .curve()
+            .band(self.width.max(1));
+        let mut rows: Vec<(i32, i32)> = (band.into_iter())
+            .filter(|&(x, y)| on(x) && on(y))
+            .map(|(x, y)| (y, x))
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        crate::flood::runs_of(&rows)
     }
 }
 
@@ -343,7 +351,8 @@ impl Siege {
                 .map(|h| Holding {
                     at: h.at,
                     act: h.act,
-                    last: h.last,
+                    // A hut is never the last objective.
+                    last: h.last && h.kind.is_ground(),
                     adds_time: h.adds_time,
                     holder: h.holder.filter(|&p| defenders & owner_bit(p) != 0),
                     since: 0,
@@ -351,11 +360,6 @@ impl Siege {
                     taken_once: false,
                     kind: h.kind,
                     dam_at: None,
-                })
-                // A hut is never the last objective.
-                .map(|mut h| {
-                    h.last &= h.kind.is_ground();
-                    h
                 })
                 .collect(),
             clock_end: setup.clock_ticks,

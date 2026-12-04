@@ -1511,8 +1511,8 @@ fn the_host_takes_everyone_on_to_round_two_with_the_sides_swapped() {
     assert!(!alex.in_match());
     assert!(alex.match_events().contains(&MatchEvent::Reopened));
     let lobby = alex.lobby().unwrap();
-    assert_eq!(lobby.settings.round, 2);
-    assert_eq!(lobby.settings.first_round, Some((ATTACKING_TEAM, Some(432))));
+    assert_eq!(lobby.settings.round(), 2);
+    assert_eq!(lobby.settings.first_round, Some(Some(432)));
     let teams: Vec<u8> = lobby.slots[..3].iter().map(|s| s.team).collect();
     assert_eq!(teams, [DEFENDING_TEAM, ATTACKING_TEAM, ATTACKING_TEAM]);
     assert_eq!(lobby.slots[1].name, "Alex");
@@ -1523,11 +1523,11 @@ fn the_host_takes_everyone_on_to_round_two_with_the_sides_swapped() {
     alex.edit_slot(1, SlotEdit::Ready(true));
     settle(&net, &mut [&mut host, &mut alex]);
     let start = host.start_match().unwrap();
-    assert_eq!(start.settings.round, 2);
+    assert_eq!(start.settings.round(), 2);
     settle(&net, &mut [&mut host, &mut alex]);
     let started = alex.poll();
     assert!(
-        matches!(started.as_slice(), [NetEvent::Started(s)] if s.settings.round == 2 && s.local_player == 1),
+        matches!(started.as_slice(), [NetEvent::Started(s)] if s.settings.round() == 2 && s.local_player == 1),
         "{started:?}"
     );
 }

@@ -782,9 +782,7 @@ fn relief_army(data: &GameData, f: Faction) -> Vec<u16> {
     let fighters: Vec<u16> = (first_army(data, f, false).into_iter())
         .filter(|&u| !data.conquest_units[usize::from(u)].worker())
         .collect();
-    (0..RELIEF_ARMY)
-        .filter_map(|k| fighters.get(k % fighters.len().max(1)).copied())
-        .collect()
+    fighters.into_iter().cycle().take(RELIEF_ARMY).collect()
 }
 
 /// Make `world`, fresh from [`World::conquest`], the Siege `roles` play on
@@ -942,18 +940,19 @@ pub fn first_army(data: &GameData, f: Faction, attacker: bool) -> Vec<u16> {
     out
 }
 
-/// A Siege for headless tests and stress scenarios: Conquest map `choice`
-/// grown at map seed 7 between `factions`, the first `attackers` of them
-/// attacking, at match seed `seed`; the game (for its minds), the world
-/// after its opening, and the roles.
+/// A Siege for headless tests, stress scenarios and the Siege golden:
+/// Conquest map `choice` grown at map seed 7 between `factions`, the first
+/// `attackers` of them attacking, at match seed `seed`; the game (for its
+/// minds), its plan (with the Siege's record), the world set out but not
+/// yet given its opening orders, and the roles.
 #[cfg(test)]
-pub(crate) fn headless<'a>(
+pub(crate) fn headless_setup<'a>(
     real: &'a crate::headless::Real,
     choice: usize,
     factions: &[Faction],
     attackers: usize,
     seed: u64,
-) -> (crate::headless::Headless<'a>, World, Roles) {
+) -> (crate::headless::Headless<'a>, ConquestRecord, World, Roles) {
     let roles = Roles {
         attackers: (0..attackers as PlayerId).collect(),
         defenders: (attackers as PlayerId..factions.len() as PlayerId).collect(),
@@ -972,6 +971,20 @@ pub(crate) fn headless<'a>(
         SiegeClock::Standard,
     );
     plan.siege = Some(record.expect("the Siege setup refused"));
+    (game, plan, world, roles)
+}
+
+/// [`headless_setup`]'s Siege after its opening: the game, the world and
+/// the roles.
+#[cfg(test)]
+pub(crate) fn headless<'a>(
+    real: &'a crate::headless::Real,
+    choice: usize,
+    factions: &[Faction],
+    attackers: usize,
+    seed: u64,
+) -> (crate::headless::Headless<'a>, World, Roles) {
+    let (game, _, mut world, roles) = headless_setup(real, choice, factions, attackers, seed);
     let orders = opening(&real.data, &world, factions, &roles);
     let stats = world.tick(&orders);
     assert_eq!(

@@ -20,16 +20,12 @@ use gc_fixed::{Angle, Fx, FxVec2};
 
 use crate::events::Event;
 use crate::orders::Step;
+use crate::powers;
 use crate::siege::{
     Beacon, BeaconSetup, HUT_HOLD_SECS, HoldingKind, MAX_DAMS, ReliefSetup, Siege, SiegeSetup, Way,
     WaySetup,
 };
 use crate::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, World};
-
-/// Relief regiments come in this many tiles apart.
-const RELIEF_SPACING: i32 = 4;
-/// And at most this far from where the map brings them in, tiles.
-const RELIEF_REACH: i32 = 16;
 
 impl World {
     /// Lay the Siege's beats when the match is made: the map's dams
@@ -43,9 +39,15 @@ impl World {
                 h.dam_at = at;
             }
         }
-        let shut: Vec<[i32; 4]> = (siege.ways.iter()).flat_map(|w| w.setup.boxes()).collect();
+        // Shut as under a building (a count of its own on each tile), so
+        // neither water going down nor a bridge deck opens a way early,
+        // and nothing is built or bridged on it.
+        let tiles = self.map_tiles;
+        let shut: Vec<[i32; 4]> = (siege.ways.iter())
+            .flat_map(|w| w.setup.boxes(tiles))
+            .collect();
         if !shut.is_empty() {
-            self.nav.set_flooded_all(&shut, true, &self.regiments);
+            self.nav.set_built_all(&shut, true, &self.regiments);
         }
     }
 
@@ -91,11 +93,7 @@ impl World {
         if let Some(siege) = &mut self.siege {
             siege.beacons[k].lit = Some((player, comes));
         }
-        self.events.hamlet(Event::BeaconLit {
-            beacon,
-            by: player,
-            comes,
-        });
+        self.events.beacon_lit(beacon, player, comes);
         true
     }
 
@@ -140,7 +138,8 @@ impl World {
 
     /// Hidden way `way` is found: its tiles open to everyone.
     fn open_way(&mut self, way: u8, w: &WaySetup) {
-        self.nav.set_flooded_all(&w.boxes(), false, &self.regiments);
+        self.nav
+            .set_built_all(&w.boxes(self.map_tiles), false, &self.regiments);
         self.events.hamlet(Event::WayFound { way });
     }
 
@@ -161,9 +160,19 @@ impl World {
         let road = road_of(&b.setup, siege);
         let first = road.first().copied().unwrap_or(b.setup.from);
         let facing = Angle::of_vec(first - b.setup.from);
-        let spots = self.relief_spots(owner, b.setup.from, army.len());
+        let from = b.setup.from;
         let mut came = 0u8;
-        for (r, at) in army.iter().zip(spots) {
+        for r in &army {
+            // Where its whole block fits clear of the others, as camps and
+            // hirelings are set down.
+            let Some(stats) = self.units.get(usize::from(r.unit)) else {
+                continue;
+            };
+            let spots = core::iter::once(from).chain(powers::rings_round(from, 0));
+            let Some(at) = powers::spot_among(&self.regiments, &self.nav, stats, owner, spots)
+            else {
+                continue;
+            };
             if let Some(h) = self.spawn_regiment(owner, r.unit, at, facing) {
                 came += 1;
                 self.march_road(owner, h, &road);
@@ -174,21 +183,6 @@ impl World {
             owner,
             regiments: came,
         });
-    }
-
-    /// Up to `n` places a relief regiment of `owner`'s can stand near
-    /// `from`, [`RELIEF_SPACING`] apart, nearest first.
-    fn relief_spots(&self, owner: PlayerId, from: FxVec2, n: usize) -> Vec<FxVec2> {
-        let steps = RELIEF_REACH / RELIEF_SPACING;
-        let mut near: Vec<(i32, i32)> = (-steps..=steps)
-            .flat_map(|y| (-steps..=steps).map(move |x| (x, y)))
-            .collect();
-        near.sort_by_key(|&(x, y)| (x * x + y * y, y, x));
-        (near.into_iter())
-            .map(|(x, y)| from + FxVec2::from_ints(x * RELIEF_SPACING, y * RELIEF_SPACING))
-            .filter(|&p| self.nav.standable(owner, p))
-            .take(n)
-            .collect()
     }
 
     /// Set relief regiment `h` marching `road`, an attack-move a leg.
@@ -221,15 +215,24 @@ impl World {
         }
     }
 
-    /// In a Siege, who works the spillway of the dam the rivers keep at
-    /// `at`, if a holding is by it: its holder (`Some(None)` while nobody
-    /// holds it). `None` for a dam no holding is by.
-    pub(crate) fn dam_holder(&self, at: (i32, i32)) -> Option<Option<PlayerId>> {
-        let siege = self.siege.as_ref()?;
-        (siege.holdings.iter())
-            .find(|h| h.dam_at == Some(at))
-            .map(|h| h.holder)
+    /// Who works dam `k`'s spillway: its owner, but in a Siege a dam with a
+    /// holding by it is that holding's holder's (`None` while nobody holds
+    /// it, or for no such dam).
+    pub fn dam_worker(&self, k: usize) -> Option<PlayerId> {
+        let d = self.flood.rivers().dams().get(k)?;
+        dam_worker(self.siege.as_ref(), d.owner(), d.at())
     }
+}
+
+/// Who works the spillway of the dam at `at` built by `owner`: in a Siege
+/// the holder of a holding by it, if there is one; else `owner`.
+pub(crate) fn dam_worker(
+    siege: Option<&Siege>,
+    owner: PlayerId,
+    at: (i32, i32),
+) -> Option<PlayerId> {
+    let by = siege.and_then(|s| s.holdings.iter().find(|h| h.dam_at == Some(at)));
+    by.map_or(Some(owner), |h| h.holder)
 }
 
 /// A beacon's road: its written points, or straight to its holding.
