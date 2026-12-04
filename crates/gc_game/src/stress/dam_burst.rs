@@ -176,7 +176,13 @@ fn run(real: &Real, report: &mut Report) {
         bridge_low = bridge_low.min(tile_hp(&world, hit).map_or(0, |(hp, _)| hp));
         for (k, &r) in behind.iter().enumerate() {
             match of(&world, &[r]).next() {
-                Some(v) if !v.moving && !near(v.position, goals[k]) => {
+                // Standing still short of the river, not over it at the far
+                // bank among the others.
+                Some(v)
+                    if !v.moving
+                        && !near(v.position, goals[k])
+                        && v.position.x.floor_int() < RIVER.start =>
+                {
                     still[k] += 1;
                     longest_still[k] = longest_still[k].max(still[k]);
                 }

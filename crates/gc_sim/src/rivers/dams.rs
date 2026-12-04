@@ -13,7 +13,8 @@
 //! [`COOLDOWN_SECONDS`] between openings): a front of its own sets off
 //! from the dam, three quarters of the level high, told with its band's
 //! lead, and the reservoir drains over [`SPILL_SECONDS`]. A dam whose tile
-//! over the river falls **bursts**: a front as high as the level sets off
+//! over the river falls **bursts**, through the walkway's whole depth
+//! there: a front as high as the level sets off
 //! at once, rubble goes in, and the dam is struck off for good (its
 //! standing tiles stay as a broken walkway). A full dam with a tile under
 //! half its hit points **strains**, so a battered full dam fails on its
@@ -70,6 +71,8 @@ pub struct Dam {
     owner: PlayerId,
     /// Its middle tile over the river, as `(x, y)`.
     at: (i32, i32),
+    /// The way its line runs, bank to bank (in half tiles).
+    across: (i32, i32),
     /// Every tile of it, as laid.
     tiles: Vec<StructureHandle>,
     /// Its tiles over the river, each with where it is (`(x, y)`).
@@ -145,6 +148,8 @@ pub struct DamSite {
     pub at: (i32, i32),
     /// Its tiles, as `(x, y)`.
     pub band: Vec<(i32, i32)>,
+    /// The way its line runs, bank to bank (in half tiles).
+    pub across: (i32, i32),
 }
 
 /// What a dam drawn along a line would do once full (see
@@ -574,6 +579,7 @@ impl World {
             reach: rivers.reach[i],
             at: (x, y),
             band,
+            across: (i32::from(b.0 - a.0), i32::from(b.1 - a.1)),
         })
     }
 
@@ -655,6 +661,7 @@ impl World {
             reach: site.reach,
             owner: player,
             at: site.at,
+            across: site.across,
             tiles,
             water,
             holding: false,
@@ -720,8 +727,9 @@ impl World {
     }
 
     /// One second of the dams: each holds once every tile of it over the
-    /// river is finished; one that held and lost such a tile bursts (its
-    /// neighbours along it under [`WEAK_PERMILLE`] falling with it), and
+    /// river is finished; one that held and lost such a tile bursts (the
+    /// walkway's whole depth there, and neighbours under [`WEAK_PERMILLE`],
+    /// falling with it), and
     /// one that never held is struck off; a full one is told, and strains
     /// its weak tiles.
     pub(crate) fn weigh_dams(&mut self) {
@@ -752,14 +760,25 @@ impl World {
                     rivers.dams.remove(k);
                     continue;
                 }
+                // The water bursting through takes the walkway's whole depth
+                // where it broke (the tiles in line with a fallen one along
+                // the flow), and neighbours under half their hit points.
+                let (lx, ly) = (i64::from(d.across.0), i64::from(d.across.1));
+                let through = |f: (i32, i32), at: (i32, i32)| {
+                    let (dx, dy) = (i64::from(at.0 - f.0), i64::from(at.1 - f.1));
+                    let along = dx * lx + dy * ly;
+                    dx.abs().max(dy.abs()) <= i64::from(DAM_WIDTHS[1])
+                        && 4 * along * along <= lx * lx + ly * ly
+                };
                 let next = |at: (i32, i32)| {
                     (fallen.iter()).any(|f| (f.0 - at.0).abs().max((f.1 - at.1).abs()) == 1)
                 };
                 let weak: Vec<StructureHandle> = (d.water.iter())
                     .filter(|&&(h, at)| {
-                        next(at)
-                            && (c.structures.resolve(h))
-                                .is_some_and(|i| c.structures.left_permille(i) < WEAK_PERMILLE)
+                        (c.structures.resolve(h)).is_some_and(|i| {
+                            fallen.iter().any(|&f| through(f, at))
+                                || next(at) && c.structures.left_permille(i) < WEAK_PERMILLE
+                        })
                     })
                     .map(|w| w.0)
                     .collect();
