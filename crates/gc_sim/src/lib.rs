@@ -3119,10 +3119,8 @@ impl World {
             } => {
                 let line = walls::Line::drawn(path, width);
                 if self.is_dam_building(building) {
-                    return match self.optional_worker(pc.player, regiment) {
-                        Some(r) => self.lay_dam(pc.player, r, building, &line),
-                        None => false,
-                    };
+                    return (self.optional_worker(pc.player, regiment))
+                        .is_some_and(|r| self.lay_dam(pc.player, r, building, &line));
                 }
                 match (
                     self.optional_worker(pc.player, regiment),
@@ -4369,7 +4367,6 @@ impl World {
         if second {
             self.weigh_dams();
         }
-        self.tell_spillways();
         let lift = self.water_lift();
         let turn = self.flood.rivers.tick(lift, second);
         let (coming, stage, water) = (turn.coming, turn.stage, turn.water);

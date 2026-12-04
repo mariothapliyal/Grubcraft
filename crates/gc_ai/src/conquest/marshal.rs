@@ -1523,6 +1523,17 @@ fn dam_to_break(s: &Sense, from: Vec2) -> Option<Vec2> {
     if s.river < crate::river::RiverUse::Uses || rivers.dams().is_empty() {
         return None;
     }
+    let full: Vec<_> = (rivers.dams().iter().enumerate())
+        .filter(|&(k, d)| {
+            s.view.rival(s.party, d.owner())
+                && d.holding()
+                && rivers.dam_level(k) >= gc_sim::rivers::dams::DAM_CREST / 3
+        })
+        .map(|(_, d)| d)
+        .collect();
+    if full.is_empty() {
+        return None;
+    }
     let seen = spymaster::enemy_sighted(s);
     let st = s.world.structures()?;
     let tile = |p: Vec2| (p.x.floor() as i32, p.y.floor() as i32);
@@ -1530,13 +1541,8 @@ fn dam_to_break(s: &Sense, from: Vec2) -> Option<Vec2> {
         rivers.on_floodplain(x, y) && (rivers.stretch_at(x, y)).is_some_and(|t| below.contains(&t))
     };
     let far = |p: &Vec2| p.distance(from);
-    (rivers.dams().iter().enumerate())
-        .filter(|&(k, d)| {
-            s.view.rival(s.party, d.owner())
-                && d.holding()
-                && rivers.dam_level(k) >= gc_sim::rivers::dams::DAM_CREST / 3
-        })
-        .filter_map(|(_, d)| {
+    (full.into_iter())
+        .filter_map(|d| {
             let near = (seen.iter())
                 .filter(|b| d.tiles().contains(&b.handle) && s.terrain.water(b.at))
                 .map(|b| b.at)

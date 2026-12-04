@@ -258,9 +258,7 @@ fn tile_at(w: &World, at: (i32, i32)) -> Option<(StructureHandle, u32)> {
 
 /// Hit points of structure `h` and its maximum, if it stands.
 fn tile_hp(w: &World, h: StructureHandle) -> Option<(u32, u32)> {
-    (w.structures()?.iter())
-        .find(|v| v.handle == h)
-        .map(|v| (v.hp, v.max_hp))
+    w.structures()?.get(h).map(|v| (v.hp, v.max_hp))
 }
 
 /// The band of the dam burst told this tick, if one was (`Some(None)`

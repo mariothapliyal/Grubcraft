@@ -355,6 +355,9 @@ struct Before {
 /// starts.
 pub(crate) struct Events {
     list: Vec<Event>,
+    /// Events orders caused this tick, before the list was cleared for
+    /// it: they open its list.
+    staged: Vec<Event>,
     before: Vec<Before>,
 }
 
@@ -380,6 +383,7 @@ impl Events {
                 };
                 capacity
             ],
+            staged: Vec::new(),
         }
     }
 
@@ -387,6 +391,7 @@ impl Events {
     pub(crate) fn none() -> Events {
         Events {
             list: Vec::new(),
+            staged: Vec::new(),
             before: Vec::new(),
         }
     }
@@ -489,8 +494,9 @@ impl Events {
         self.list.push(Event::GreatFlood { band });
     }
 
+    /// Tell of a spillway opened by an order (it opens this tick's list).
     pub(crate) fn spillway(&mut self, at: (i32, i32), band: crate::rivers::Band) {
-        self.list.push(Event::Spillway { at, band });
+        self.staged.push(Event::Spillway { at, band });
     }
 
     pub(crate) fn dam_burst(&mut self, at: (i32, i32), band: Option<crate::rivers::Band>) {
@@ -572,6 +578,7 @@ impl Events {
     /// one spent deploying, has none).
     pub(crate) fn clear(&mut self) {
         self.list.clear();
+        self.list.append(&mut self.staged);
     }
 
     /// Note each regiment as it stands before the tick is played (after

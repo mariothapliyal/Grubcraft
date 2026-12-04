@@ -10,18 +10,19 @@
 //! to drain a dam of its own that is breaking. It shuts it again once the
 //! reservoir has drained, to fill it again.
 
+use gc_sim::rivers::Rivers;
 use gc_sim::rivers::dams::{DAM_CREST, DAM_WIDTHS, WEAK_PERMILLE};
-use gc_sim::rivers::{Band, Rivers};
 use gc_sim::structures::Role;
 use gc_sim::walls::Line;
 use gc_sim::{Command, TICKS_PER_SECOND};
 use glam::Vec2;
 
 use super::engineer::{Order, banks, tile_mid};
+use super::riverwork::ARMY_REGIMENTS;
 use super::{Look, Steward};
 use crate::conquest::Sense;
 use crate::orders::Hands as Clicks;
-use crate::river::{RiverUse, below_dam, dam_loaded};
+use crate::river::{RiverUse, below_dam};
 
 /// How often it looks for somewhere to dam.
 const LOOK_EVERY: u32 = 30 * TICKS_PER_SECOND;
@@ -39,8 +40,6 @@ const DAM_SPARE: u32 = 250;
 const ORDER_WAIT: u32 = 30 * TICKS_PER_SECOND;
 /// Orders to draw a dam it gives at most, before giving up.
 const TRIES: u8 = 4;
-/// An enemy army this big wading a ford below is worth the spillway.
-const ARMY_REGIMENTS: usize = 4;
 /// Regiments this near a ford tile count as in it, tiles.
 const IN_FORD: f32 = 2.5;
 /// A Warlord lets the flood go on an enemy bridge tile below with less
@@ -59,7 +58,7 @@ const STEP: i32 = 2;
 pub(super) struct Damwork {
     next_look: u32,
     next_use: u32,
-    /// The dam it last ordered, when, and how many of its own stood then.
+    /// When it last ordered a dam drawn, and how many of its own stood then.
     ordered: Option<(u32, usize)>,
     tries: u8,
 }
@@ -90,6 +89,11 @@ impl Steward {
             && own <= had
             && s.now < sent + ORDER_WAIT
         {
+            return None;
+        }
+        // Not the search for a line if it can't pay for the smallest dam.
+        let least = u32::from(b.stats.cost_grub) * u32::from(DAM_WIDTHS[0]) + DAM_SPARE;
+        if spare < least {
             return None;
         }
         let enemy = super::super::nearest_other_start(s, home)?;
@@ -162,24 +166,25 @@ impl Steward {
             if s.world.spillway_refusal(s.party, tile, true).is_some() {
                 continue;
             }
-            let below = below_dam(rivers, d.stretch());
-            // (The fords on its own stretch are drowned.)
-            let (theirs, ours) = in_fords_below(s, rivers, &below[1..]);
             // A Warlord drains a dam of its own that is breaking.
             let breaking = s.river >= RiverUse::Masters
                 && (look.mine.iter()).any(|m| {
                     d.tiles().contains(&m.view.handle)
                         && m.hp_percent() * 10 < u32::from(WEAK_PERMILLE)
                 });
+            let loaded = rivers.dam_loaded(k);
+            if !breaking && !loaded {
+                continue;
+            }
+            let below = below_dam(rivers, d.stretch());
+            // (The fords on its own stretch are drowned.)
+            let (theirs, ours) = in_fords_below(s, rivers, &below[1..]);
             let why = if ours > 0 {
                 None
             } else if breaking {
                 Some("Our dam is breaking: draining it".to_string())
-            } else if !dam_loaded(rivers, k) {
-                None
             } else if theirs >= ARMY_REGIMENTS {
-                let band = Band::of(level * 3 / 4);
-                let lead = band.lead_seconds().max(gc_sim::rivers::WARNING_SECONDS);
+                let lead = rivers.spill_lead_seconds(k);
                 Some(format!(
                     "Opening the spillway: their army is in the ford below (crest in about {lead} s)"
                 ))

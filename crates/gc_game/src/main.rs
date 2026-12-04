@@ -346,11 +346,6 @@ const DEBRIS_NEWS_SECONDS: u32 = 10;
 /// The news tells of debris jamming on our bridges at most this often.
 const JAM_NEWS_SECONDS: u32 = 30;
 
-/// The middle of tile `at`.
-fn tile_centre(at: (i32, i32)) -> Vec2 {
-    Vec2::new(at.0 as f32 + 0.5, at.1 as f32 + 0.5)
-}
-
 /// A flood band in a word, for the dam news.
 fn band_word(band: gc_sim::rivers::Band) -> &'static str {
     use gc_sim::rivers::Band;
@@ -1316,8 +1311,9 @@ struct Running {
     decks: bridge_deck::Decks,
     /// Where each dam tile lies in its dam (see [`dam_kit`]).
     dam_layout: dam_kit::DamLayout,
-    /// The bridge tiles `decks` was worked out for, folded together.
-    decks_key: u64,
+    /// The bridge tiles `decks` was worked out for, folded together, and
+    /// the dam tiles `dam_layout` was.
+    decks_key: (u64, u64),
     /// How the drawn wall, stakes and barricade tiles in sight join their
     /// neighbours (see [`wall_lines`]), each drawing's curve as found, and
     /// what the tiles they were worked out from fold to.
@@ -2534,7 +2530,7 @@ impl App {
             bridge_scene: None,
             decks: bridge_deck::Decks::default(),
             dam_layout: dam_kit::DamLayout::default(),
-            decks_key: 0,
+            decks_key: (0, 0),
             wall_lines: wall_lines::WallLines::default(),
             wall_anchors: wall_lines::Anchors::default(),
             wall_lines_key: 0,
@@ -8388,7 +8384,8 @@ impl Running {
     /// makes its own map again.
     fn show_map(&mut self, key: MapKey, map: Arc<Map>) {
         self.heightmap = map;
-        self.decks_key = 0;
+        self.decks_key = (0, 0);
+        self.dam_layout = dam_kit::DamLayout::default();
         self.wall_lines_key = 0;
         logln!(
             "grubcraft: switching to {} (seed {:x}, {} tiles)",
@@ -9230,6 +9227,24 @@ impl Running {
         // What happened while catching up online is old news.
         let old_news = self.online.is_some() && self.menu.net().catching_up();
         for e in self.world.events() {
+            // Dam news marks the dam on the map.
+            let side = self.sandbox.side;
+            let dam_at = match *e {
+                Event::Spillway { at, .. } | Event::DamBurst { at, .. } => Some(at),
+                Event::DamFull { player, at } | Event::DamStrained { player, at }
+                    if player == side =>
+                {
+                    Some(at)
+                }
+                _ => None,
+            };
+            if let Some(at) = dam_at
+                && !old_news
+            {
+                let tick = self.world.tick_count();
+                let at = buildings::centre_of(at, 1, 1);
+                self.hud.note(gc_ui::alerts::AlertKind::Dam, at, tick);
+            }
             match *e {
                 Event::Landed {
                     volley,
@@ -9477,23 +9492,14 @@ impl Running {
                     }
                     _ => "A storm in the hills: a major flood is coming down the river. Keep off the fords and the low banks",
                 }),
-                Event::Spillway { at, band } => {
-                    if !old_news {
-                        let tick = self.world.tick_count();
-                        self.hud
-                            .note(gc_ui::alerts::AlertKind::Dam, tile_centre(at), tick);
-                    }
+                Event::Spillway { band, .. } => {
+                    let lead = band.lead_seconds().max(gc_sim::rivers::WARNING_SECONDS);
                     dam_lines.push(format!(
-                        "A spillway opens: a {} flood comes down in about 15 s",
+                        "A spillway opens: a {} flood comes down in about {lead} s",
                         band_word(band)
                     ));
                 }
-                Event::DamBurst { at, band } => {
-                    if !old_news {
-                        let tick = self.world.tick_count();
-                        self.hud
-                            .note(gc_ui::alerts::AlertKind::Dam, tile_centre(at), tick);
-                    }
+                Event::DamBurst { band, .. } => {
                     dam_lines.push(match band {
                         Some(band) => format!(
                             "A dam has burst: a {} flood is coming down now!",
@@ -9502,20 +9508,10 @@ impl Running {
                         None => "A dam has broken, but its reservoir was low".into(),
                     });
                 }
-                Event::DamFull { player, at } if player == self.sandbox.side => {
-                    if !old_news {
-                        let tick = self.world.tick_count();
-                        self.hud
-                            .note(gc_ui::alerts::AlertKind::Dam, tile_centre(at), tick);
-                    }
+                Event::DamFull { player, .. } if player == self.sandbox.side => {
                     dam_lines.push("Your dam's reservoir is full".into());
                 }
-                Event::DamStrained { player, at } if player == self.sandbox.side => {
-                    if !old_news {
-                        let tick = self.world.tick_count();
-                        self.hud
-                            .note(gc_ui::alerts::AlertKind::Dam, tile_centre(at), tick);
-                    }
+                Event::DamStrained { player, .. } if player == self.sandbox.side => {
                     dam_lines.push(
                         "Your full dam is straining at a weak tile: mend it or open the spillway"
                             .into(),
@@ -10499,47 +10495,55 @@ impl Running {
     /// Work out again how high the bridges' decks are drawn if a bridge
     /// tile has been added or lost since last time (see [`bridge_deck`]).
     fn settle_decks(&mut self) {
+        // Every bridge tile's handle and place, folded together, and every
+        // dam tile's: a tile added or lost changes it (a new map starts it
+        // again), and only that kind is worked out again.
         let b = &self.buildings;
         let tiles_of = |dam: bool| {
             (self.world.structures().into_iter())
                 .flat_map(gc_sim::Structures::iter)
-                .filter(move |s| {
-                    if dam {
-                        b.is_dam(s.building)
-                    } else {
-                        b.is_bridge(s.building)
-                    }
-                })
+                .filter(move |s| b.is_dam(s.building) == dam && b.is_deck(s.building))
         };
-        // Every deck tile's handle and place, folded together: a tile
-        // added or lost changes it (a new map starts it again).
-        let key = tiles_key(tiles_of(false)) ^ tiles_key(tiles_of(true)).rotate_left(1);
-        if key == self.decks_key {
-            return;
+        let keys = (tiles_key(tiles_of(false)), tiles_key(tiles_of(true)));
+        let bridges: Option<Vec<_>> = (keys.0 != self.decks_key.0).then(|| {
+            tiles_of(false)
+                .map(|s| {
+                    let axis = bridge_kit::snap(buildings::kit_piece(&s).1).abs();
+                    (s.tile, (axis.x as i32, axis.y as i32))
+                })
+                .collect()
+        });
+        if keys.1 != self.decks_key.1 {
+            self.settle_dams(keys.1);
         }
-        let tiles = tiles_of(false)
-            .map(|s| {
-                let axis = bridge_kit::snap(buildings::kit_piece(&s).1).abs();
-                (s.tile, (axis.x as i32, axis.y as i32))
-            })
-            .collect();
+        let Some(tiles) = bridges else {
+            return;
+        };
         let hm = &self.heightmap;
         self.decks = bridge_deck::Decks::new(
             tiles,
             |p| hm.drawn_height(p.x, p.y),
             |p| hm.height_at(p.x, p.y) >= hm.water_at(p.x, p.y),
         );
-        // The dams: which lane each tile is, and which way the water runs
-        // (read off the river under the dam's tiles).
-        let dams: Vec<(i32, i32)> = tiles_of(true).map(|s| s.tile).collect();
+        self.decks_key.0 = keys.0;
+    }
+
+    /// The dams: which lane each tile is, and which way the water runs
+    /// (read off the river under the dam's tiles); `key` is their tiles'.
+    fn settle_dams(&mut self, key: u64) {
+        let b = &self.buildings;
+        let dams: Vec<(i32, i32)> = (self.world.structures().into_iter())
+            .flat_map(gc_sim::Structures::iter)
+            .filter(|s| b.is_dam(s.building))
+            .map(|s| s.tile)
+            .collect();
         let terrain = self.world.terrain();
         self.dam_layout = dam_kit::DamLayout::new(&dams, |t| {
             let at = fx_vec(buildings::centre_of(t, 1, 1));
             let (way, _) = terrain.flow(at)?;
-            let turns = f32::from(way.0) / 65536.0 * core::f32::consts::TAU;
-            Some(Vec2::new(turns.cos(), turns.sin()))
+            Some(from_fx_vec(way.to_vec()))
         });
-        self.decks_key = key;
+        self.decks_key.1 = key;
     }
 
     /// Work out again how the tiles of walls and field works join if one

@@ -167,7 +167,7 @@ impl Structures {
     pub(crate) fn next_wall_tile(&self, owner: PlayerId, i: usize) -> Option<usize> {
         let [x, y, _, _] = self.footprint(i);
         let role = self.stats_of(i).role;
-        let bridge = matches!(role, Role::Bridge | Role::Dam);
+        let bridge = self.is_deck(i);
         self.standing()
             .filter(|&j| {
                 j != i

@@ -18,12 +18,11 @@
 use gc_data::Faction;
 use gc_replay::{Recorder, Replay};
 use gc_sim::rivers::dams::DAM_CREST;
-use gc_sim::structures::Role;
 use gc_sim::{Command, PlayerCommand, TICKS_PER_SECOND, Victories, World};
 use gc_ui::lobby::Tempo;
 
 use crate::conquest;
-use crate::conquest_golden::{Kit, regiments_of};
+use crate::conquest_golden::{Kit, main_of, regiments_of};
 use crate::headless::{Headless, Real};
 
 pub const NAME: &str = "conquest-dam-1v1";
@@ -73,12 +72,8 @@ impl Script {
         let t = world.tick_count();
         let st = world.structures().expect("Conquest");
         let order = |player, command| PlayerCommand { player, command };
+        let hall = main_of(world, kit, 0).expect("a hall");
         if t == RAISE_AT {
-            let hall = (st.iter())
-                .find(|v| {
-                    v.owner == 0 && st.buildings()[usize::from(v.building)].role == Role::Main
-                })
-                .expect("a hall");
             out.push(order(
                 0,
                 Command::Upgrade {
@@ -86,17 +81,12 @@ impl Script {
                 },
             ));
         }
-        let tier2 = (st.iter()).any(|v| {
-            v.owner == 0
-                && v.finished()
-                && st.buildings()[usize::from(v.building)].tier >= 2
-                && st.buildings()[usize::from(v.building)].role == Role::Main
-        });
+        let tier2 = hall.finished() && Some(hall.building) == kit.keep;
         if !self.drawn && tier2 {
             self.drawn = true;
             let (a, b) = DAM;
             // The worker nearest the bank the dam starts from.
-            let start = tile_middle(a.0, a.1);
+            let start = crate::conquest::tile_centre(a);
             let mut crew = regiments_of(world, 0, kit.worker);
             crew.sort_by_key(|&h| {
                 let p = world.regiments.get(h).expect("a worker").position;
@@ -179,7 +169,7 @@ pub fn record() -> Replay {
     plan.start[0] = STORES;
     // No camp, site or company near the dam: their guards would shoot the
     // workers before the walkway is up.
-    let dam = tile_middle(DAM.0.0, DAM.0.1);
+    let dam = crate::conquest::tile_centre(DAM.0);
     let clear = |at: gc_fixed::FxVec2| (at - dam).length() > gc_fixed::Fx::from_int(CLEAR_TILES);
     plan.camps.retain(|c| clear(c.at));
     plan.sites.retain(|c| clear(c.at));
@@ -226,7 +216,11 @@ fn hackers_at(world: &World) -> Vec<gc_fixed::FxVec2> {
     let mut picked: Vec<(i32, i32)> = Vec::new();
     for (_, (x, y)) in ring {
         let apart = (picked.iter()).all(|q| (q.0 - x).abs().max((q.1 - y).abs()) >= 3);
-        if apart && world.nav().standable(1, tile_middle(x, y)) {
+        if apart
+            && world
+                .nav()
+                .standable(1, crate::conquest::tile_centre((x, y)))
+        {
             picked.push((x, y));
             if picked.len() == HACKERS {
                 break;
@@ -234,14 +228,8 @@ fn hackers_at(world: &World) -> Vec<gc_fixed::FxVec2> {
         }
     }
     (picked.into_iter())
-        .map(|(x, y)| tile_middle(x, y))
+        .map(|(x, y)| crate::conquest::tile_centre((x, y)))
         .collect()
-}
-
-/// The middle of tile `(x, y)`.
-fn tile_middle(x: i32, y: i32) -> gc_fixed::FxVec2 {
-    use gc_fixed::{Fx, FxVec2};
-    FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF)
 }
 
 #[cfg(test)]

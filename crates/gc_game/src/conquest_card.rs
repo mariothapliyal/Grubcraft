@@ -775,8 +775,15 @@ impl Running {
         if self.spillway_open() {
             "Shut the spillway: the reservoir fills again.".into()
         } else {
-            "Open the spillway: a flood comes down the river below in about 15 s. O does the same."
-                .into()
+            let rivers = self.world.flood().rivers();
+            let lead = self
+                .picked_dam()
+                .map_or(gc_sim::rivers::WARNING_SECONDS, |k| {
+                    rivers.spill_lead_seconds(k)
+                });
+            format!(
+                "Open the spillway: a flood comes down the river below in about {lead} s. O does the same."
+            )
         }
     }
 

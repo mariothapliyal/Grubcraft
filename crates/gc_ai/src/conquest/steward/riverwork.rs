@@ -42,7 +42,7 @@ const TOWER_REACH: f32 = 12.0;
 /// The furthest a worker is sent to tip debris in, tiles.
 const WALK_MOST: f32 = 80.0;
 /// A seen enemy army this big wading a ford is worth rafts (Warlord).
-const ARMY_REGIMENTS: usize = 4;
+pub(super) const ARMY_REGIMENTS: usize = 4;
 /// The share of what it earned over [`EARNED_OVER`] it may spend on
 /// rafts, percent, and that span.
 const SPEND_PERCENT: u32 = 10;

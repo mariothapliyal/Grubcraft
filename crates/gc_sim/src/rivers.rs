@@ -1031,8 +1031,8 @@ impl Rivers {
             + if melting { MELT_RAIN } else { 0 };
         // Each stretch comes before those above it, so what flows into it
         // this second flows on only the next.
-        let order = self.order.clone();
-        for &s in order.iter() {
+        for n in 0..self.order.len() {
+            let s = self.order[n];
             let st = self.stretches[usize::from(s)];
             let out = match self.dam_on(usize::from(s)) {
                 // A dam passes on only what spills over its crest, or
@@ -1052,9 +1052,8 @@ impl Rivers {
                 self.store[usize::from(st.below)] += out;
             }
         }
-        for (s, st) in self.stretches.iter().enumerate() {
-            let per = STORE_PER_UNIT * u64::from(st.own.max(1));
-            self.swell[s] = (self.store[s] / per).min(u64::from(MAX_SWELL)) as u16;
+        for s in 0..self.stretches.len() {
+            self.swell[s] = (self.store[s] / self.per_unit(s)).min(u64::from(MAX_SWELL)) as u16;
         }
         self.dam_swell();
     }

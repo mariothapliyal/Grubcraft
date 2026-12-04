@@ -1430,7 +1430,7 @@ impl Structures {
     }
 
     /// Building slot `i` was brought down: told to the events, and to the
-    /// rivers if it is a bridge tile.
+    /// rivers if it is a deck (bridge or dam) tile.
     fn fell(&mut self, i: usize) {
         self.fallen.push(self.handle(i));
         if self.is_deck(i) && self.finished(i) {

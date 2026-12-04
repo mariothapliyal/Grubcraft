@@ -454,12 +454,7 @@ pub(crate) fn raise_dam(
         crate::conquest_golden::Kit::of(&real.data, &real.table, gc_data::Faction::EmberClans)
             .worker;
     let builder = spawn(world, 0, &[(worker, centre(from.0, from.1))], EAST)[0];
-    let c = |v: i32| (2 * v + 1) as i16;
-    let path = gc_sim::drawn::DrawnPath::new(
-        &[(c(*span.start()), c(row + 1)), (c(*span.end()), c(row + 1))],
-        |_| true,
-    )
-    .expect("a straight line");
+    let path = gc_sim::drawn::DrawnPath::straight((*span.start(), row + 1), (*span.end(), row + 1));
     let drawn = world.tick(&[order(
         0,
         Command::DrawLine {

@@ -59,8 +59,6 @@ pub const WEAK_PERMILLE: u16 = 500;
 pub const STRAIN_PER_TEN_THOUSAND: u32 = 30;
 /// Seconds between one telling of a strain and the next.
 pub const STRAIN_NEWS_SECONDS: u16 = 30;
-/// Pieces of rubble a burst puts in the river at most.
-pub const RUBBLE: usize = 3;
 
 /// A dam across a stretch of river.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,9 +87,6 @@ pub struct Dam {
     full: bool,
     /// Seconds till a strain may be told again.
     strained: u16,
-    /// The band of the front its spillway let go this tick, still to be
-    /// told (orders are applied before the tick's events are gathered).
-    news: Option<Band>,
 }
 
 impl Dam {
@@ -132,7 +127,7 @@ impl Dam {
     }
 
     /// Whether it holds water back now: holding, its spillway shut.
-    fn closed(&self) -> bool {
+    pub fn closed(&self) -> bool {
         self.holding && !self.open
     }
 }
@@ -150,6 +145,8 @@ pub struct DamSite {
     pub band: Vec<(i32, i32)>,
     /// The way its line runs, bank to bank (in half tiles).
     pub across: (i32, i32),
+    /// The floodplain its full reservoir puts under, as `(x, y)`, sorted.
+    pub flooded: Vec<(i32, i32)>,
 }
 
 /// What a dam drawn along a line would do once full (see
@@ -224,9 +221,36 @@ impl Rivers {
         (self.dams.iter()).position(|d| d.holding && d.stretch() == s)
     }
 
+    /// The store that stands water one height unit up on stretch `s`.
+    pub(super) fn per_unit(&self, s: usize) -> u64 {
+        STORE_PER_UNIT * u64::from(self.stretches[s].own.max(1))
+    }
+
     /// The store that stands a full reservoir on stretch `s`.
     fn dam_cap(&self, s: usize) -> u64 {
-        u64::from(DAM_CREST) * STORE_PER_UNIT * u64::from(self.stretches[s].own.max(1))
+        u64::from(DAM_CREST) * self.per_unit(s)
+    }
+
+    /// Whether dam `k` is loaded: closed and two thirds full or more, a
+    /// flood worth letting go (and strained by it).
+    ///
+    /// # Panics
+    ///
+    /// If `k` is not under the number of [`Rivers::dams`].
+    pub fn dam_loaded(&self, k: usize) -> bool {
+        self.dams[k].closed() && loaded(self.dam_level(k))
+    }
+
+    /// How many seconds' warning a spillway opened on dam `k` now gives
+    /// before its front arrives below it.
+    ///
+    /// # Panics
+    ///
+    /// If `k` is not under the number of [`Rivers::dams`].
+    pub fn spill_lead_seconds(&self, k: usize) -> u32 {
+        Band::of(self.dam_level(k) * 3 / 4)
+            .lead_seconds()
+            .max(super::WARNING_SECONDS)
     }
 
     /// One second of the store of holding dam `k`'s stretch, with `rain`
@@ -264,8 +288,7 @@ impl Rivers {
                 continue;
             }
             let s = d.stretch();
-            let per = STORE_PER_UNIT * u64::from(self.stretches[s].own.max(1));
-            let level = (self.store[s] / per).min(u64::from(DAM_CREST)) as u16;
+            let level = (self.store[s] / self.per_unit(s)).min(u64::from(DAM_CREST)) as u16;
             self.swell[s] = level;
             for (t, st) in self.stretches.iter().enumerate() {
                 if usize::from(st.below) == s {
@@ -314,8 +337,7 @@ impl Rivers {
                         f.settled = true;
                         let s = d.stretch();
                         let crest = faded(f.crest, f.top - d.reach);
-                        let own = u64::from(self.stretches[s].own.max(1));
-                        self.store[s] += u64::from(crest) * STORE_PER_UNIT * own;
+                        self.store[s] += u64::from(crest) * self.per_unit(s);
                     }
                 }
                 None => (f.stop, f.stop_reach) = (NONE, 0),
@@ -391,7 +413,6 @@ impl Rivers {
         d.open = true;
         d.drain = self.store[s].div_ceil(SPILL_SECONDS);
         d.cooldown = COOLDOWN_SECONDS;
-        d.news = Some(front.band);
         Some(front.band)
     }
 
@@ -418,15 +439,16 @@ impl Rivers {
             });
             self.fronts[slot] = Some(f);
         }
+        // Rubble at its first, middle and last water tiles.
         let n = d.water.len();
-        let mut at: Vec<usize> = [0, n / 2, n.saturating_sub(1)].into_iter().collect();
-        at.dedup();
-        for (j, &w) in at.iter().take(RUBBLE).enumerate() {
-            let Some(&(_, (x, y))) = d.water.get(w) else {
-                continue;
-            };
-            if let Some(i) = index_in(self.side, x, y) {
-                self.rubble_in(i as u32, j as u8, tick);
+        if n > 0 {
+            let mut at = alloc::vec![0, n / 2, n - 1];
+            at.dedup();
+            for (j, &w) in at.iter().enumerate() {
+                let (_, (x, y)) = d.water[w];
+                if let Some(i) = index_in(self.side, x, y) {
+                    self.rubble_in(i as u32, j as u8, tick);
+                }
             }
         }
         front.map(|f| f.band)
@@ -553,24 +575,16 @@ impl World {
         }
         let mut flooded: Vec<(i32, i32)> = rivers.reservoir(s).collect();
         flooded.sort_unstable();
-        let under = |p: crate::FxVec2| {
-            flooded
-                .binary_search(&(p.x.floor_int(), p.y.floor_int()))
-                .is_ok()
-        };
+        let drowned = |p: crate::FxVec2| under(&flooded, p);
         let halls = self.conquest.as_ref().is_some_and(|c| {
             let st = &c.structures;
-            st.standing().any(|j| {
-                let [fx, fy, w, d] = st.footprint(j);
-                st.stats_of(j).role == Role::Main
-                    && (fy..fy + d)
-                        .any(|ty| (fx..fx + w).any(|tx| flooded.binary_search(&(tx, ty)).is_ok()))
-            })
+            st.standing()
+                .any(|j| st.stats_of(j).role == Role::Main && drowned(st.centre(j)))
         });
         if halls
-            || self.heart().is_some_and(|h| under(h.at))
-            || self.shrines().iter().any(|sh| under(sh.at))
-            || self.hamlets().any(|h| under(h.at))
+            || self.heart().is_some_and(|h| drowned(h.at))
+            || self.shrines().iter().any(|sh| drowned(sh.at))
+            || self.hamlets().any(|h| drowned(h.at))
         {
             return Err(Refusal::Drowns);
         }
@@ -580,6 +594,7 @@ impl World {
             at: (x, y),
             band,
             across: (i32::from(b.0 - a.0), i32::from(b.1 - a.1)),
+            flooded,
         })
     }
 
@@ -596,19 +611,14 @@ impl World {
         if !self.is_dam_building(building) {
             return Err(Refusal::Unknown);
         }
-        let site = self.dam_site(player, line)?;
+        let flooded = self.dam_site(player, line)?.flooded;
         self.line_plan(player, building, line)?;
-        let mut flooded: Vec<(i32, i32)> = self.flood.rivers.reservoir(site.stretch).collect();
-        flooded.sort_unstable();
+        // As the sim drowns them: the middle of a building under water.
         let drowns = self.conquest.as_ref().map_or_else(Vec::new, |c| {
             let st = &c.structures;
             (st.standing())
                 .filter(|&j| st.owner_of(j) == player && !st.is_deck(j))
-                .filter(|&j| {
-                    let [fx, fy, w, d] = st.footprint(j);
-                    (fy..fy + d)
-                        .any(|ty| (fx..fx + w).any(|tx| flooded.binary_search(&(tx, ty)).is_ok()))
-                })
+                .filter(|&j| under(&flooded, st.centre(j)))
                 .map(|j| st.handle(j))
                 .collect()
         });
@@ -670,7 +680,6 @@ impl World {
             cooldown: 0,
             full: false,
             strained: 0,
-            news: None,
         });
         true
     }
@@ -711,19 +720,13 @@ impl World {
         let Some(k) = self.flood.rivers.dam_of(structure) else {
             return false;
         };
-        self.flood.rivers.set_spillway(k, open);
-        true
-    }
-
-    /// Tell of the spillways opened this tick.
-    pub(crate) fn tell_spillways(&mut self) {
-        for d in &mut self.flood.rivers.dams {
-            if let Some(band) = d.news.take()
-                && !self.scratch
-            {
-                self.events.spillway(d.at, band);
-            }
+        let at = self.flood.rivers.dams[k].at;
+        if let Some(band) = self.flood.rivers.set_spillway(k, open)
+            && !self.scratch
+        {
+            self.events.spillway(at, band);
         }
+        true
     }
 
     /// One second of the dams: each holds once every tile of it over the
@@ -808,7 +811,7 @@ impl World {
             } else if level < DAM_CREST * 9 / 10 {
                 d.full = false;
             }
-            if level * 3 < DAM_CREST * 2 {
+            if !loaded(level) {
                 continue;
             }
             let mut strain = false;
@@ -833,4 +836,16 @@ impl World {
             }
         }
     }
+}
+
+/// Whether a reservoir `level` high is two thirds full or more.
+fn loaded(level: u16) -> bool {
+    u32::from(level) * 3 >= u32::from(DAM_CREST) * 2
+}
+
+/// Whether point `p` lies on a tile of sorted tiles `flooded`.
+fn under(flooded: &[(i32, i32)], p: crate::FxVec2) -> bool {
+    flooded
+        .binary_search(&(p.x.floor_int(), p.y.floor_int()))
+        .is_ok()
 }

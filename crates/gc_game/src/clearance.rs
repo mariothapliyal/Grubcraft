@@ -200,7 +200,7 @@ fn gaps(mut blocks: Vec<(f32, f32)>, from: f32, to: f32) -> Vec<(f32, f32)> {
 
 /// The top of a model's floor (a gate's threshold, a bridge's deck): the
 /// highest face that looks up from under the middle of the way through,
-/// below [`FLOOR_BELOW`]; 0 if there is none.
+/// below `below`; 0 if there is none.
 fn floor(tris: &[Triangle], below: f32) -> f32 {
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     tris.iter()

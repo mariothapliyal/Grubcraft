@@ -10,7 +10,6 @@
 //! or a building near the stretch it started in ([`SEEN_FROM`]).
 
 use crate::difficulty::Difficulty;
-use gc_sim::rivers::dams::DAM_CREST;
 use gc_sim::rivers::{Band, FALL_SECONDS, Front, HIGH_SECONDS, Rivers};
 use gc_sim::{TICKS_PER_SECOND, World};
 use glam::Vec2;
@@ -250,14 +249,7 @@ pub fn below_dam(rivers: &Rivers, s: usize) -> Vec<usize> {
     out
 }
 
-/// Whether dam `k`'s reservoir is two thirds full or more, held behind a
-/// shut spillway: a Major flood waiting to be let go.
-pub fn dam_loaded(rivers: &Rivers, k: usize) -> bool {
-    let d = &rivers.dams()[k];
-    d.holding() && !d.open() && rivers.dam_level(k) * 3 >= DAM_CREST * 2
-}
-
-/// The middle tile of a loaded dam (see [`dam_loaded`]) of a player
+/// The middle tile of a loaded dam (see [`Rivers::dam_loaded`]) of a player
 /// `enemy` says is an enemy, whose flood would come down on the
 /// floodplain at `p`. Never for a Recruit.
 pub fn enemy_dam_above(
@@ -276,7 +268,7 @@ pub fn enemy_dam_above(
     }
     let s = rivers.stretch_at(x, y)?;
     (rivers.dams().iter().enumerate())
-        .filter(|&(k, d)| enemy(d.owner()) && dam_loaded(rivers, k))
+        .filter(|&(k, d)| enemy(d.owner()) && rivers.dam_loaded(k))
         .find(|(_, d)| below_dam(rivers, d.stretch()).contains(&s))
         .map(|(_, d)| d.at())
 }

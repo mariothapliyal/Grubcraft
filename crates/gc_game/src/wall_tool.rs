@@ -233,14 +233,24 @@ impl WallMode {
     /// The width a deck is drawn: a bridge's, or for a dam (`dam`) the
     /// widest of [`DAM_WIDTHS`] the choice allows.
     pub fn deck_width(&self, dam: bool) -> u8 {
-        let width = self.bridge_width();
-        if dam {
-            let most = DAM_WIDTHS.iter().copied().max().unwrap_or(width);
-            width.min(most)
-        } else {
-            width
-        }
+        let widths = deck_widths(dam);
+        widths[self.width.min(widths.len() - 1)]
     }
+
+    /// The name of the width chosen for a deck (a dam's if `dam`).
+    fn deck_width_name(&self, dam: bool) -> &'static str {
+        width_name(self.width.min(deck_widths(dam).len() - 1))
+    }
+}
+
+/// The widths a deck may be drawn: a dam's (`dam`) or a bridge's.
+fn deck_widths(dam: bool) -> &'static [u8] {
+    if dam { &DAM_WIDTHS } else { &BRIDGE_WIDTHS }
+}
+
+/// A deck in a word: "dam" (`dam`) or "bridge".
+fn deck_word(dam: bool) -> &'static str {
+    if dam { "dam" } else { "bridge" }
 }
 
 /// A dam's floodplain on the ghost: blue; and a building of yours it would
@@ -260,14 +270,13 @@ struct DragKey {
 }
 
 /// What a dam being drawn would flood once full: the floodplain and your
-/// buildings that would drown, as blocks of tiles `[x, y, w, d]`, or why it
-/// is refused. While its key stays the same, so does it.
+/// buildings that would drown, as blocks of tiles `[x, y, w, d]` (none
+/// when it is refused). While its key stays the same, so does it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DamFlood {
     key: (BuildingId, [i32; 4], u8, u32),
     flooded: Vec<[i32; 4]>,
     drowns: Vec<[i32; 4]>,
-    refused: Option<Refusal>,
 }
 
 /// Tiles `(x, y)` joined into blocks: a run down one column is one block.
@@ -775,11 +784,7 @@ impl Running {
                 return false;
             }
             let dam = self.buildings.is_dam(building);
-            let last = if dam {
-                DAM_WIDTHS.len() - 1
-            } else {
-                BRIDGE_WIDTHS.len() - 1
-            };
+            let last = deck_widths(dam).len() - 1;
             let now = self.hud.wall_mode.width;
             self.hud.wall_mode.width = if code == KeyCode::BracketLeft {
                 now.saturating_sub(1)
@@ -790,16 +795,12 @@ impl Running {
             self.say(format!(
                 "{} width: {}, {w} tiles across. [ narrower, ] wider.",
                 if dam { "Dam" } else { "Bridge" },
-                width_name(self.hud.wall_mode.width.min(last))
+                self.hud.wall_mode.deck_width_name(dam)
             ));
             return true;
         }
         if self.buildings.is_deck(building) && matches!(code, KeyCode::KeyB | KeyCode::KeyO) {
-            let what = if self.buildings.is_dam(building) {
-                "dam"
-            } else {
-                "bridge"
-            };
+            let what = deck_word(self.buildings.is_dam(building));
             self.say(if code == KeyCode::KeyB {
                 format!("A {what} is built by workers at once: it has no blueprints.")
             } else {
@@ -952,11 +953,14 @@ impl Running {
     /// (once a second, or when the line changes) and ghost it: the
     /// floodplain in blue, your buildings that would drown in red.
     fn push_dam_flood(&mut self, id: BuildingId) {
-        let line = match (&self.hud.drag_preview, &self.hud.wall_preview) {
-            _ if !self.buildings.is_dam(id) => None,
-            (Some(drag), _) => Some(drag.piece.line),
-            (None, _) if self.wall_from().is_none() => None,
-            (None, _) => self.wall_ends_now().map(|(a, b)| [a.0, a.1, b.0, b.1]),
+        let line = if !self.buildings.is_dam(id) {
+            None
+        } else if let Some(drag) = &self.hud.drag_preview {
+            Some(drag.piece.line)
+        } else if self.wall_from().is_some() {
+            self.wall_ends_now().map(|(a, b)| [a.0, a.1, b.0, b.1])
+        } else {
+            None
         };
         let Some(line @ [x0, y0, x1, y1]) = line.filter(|l| l[..2] != l[2..]) else {
             self.hud.dam_flood = None;
@@ -969,19 +973,14 @@ impl Running {
             let path = DrawnPath::straight((x0, y0), (x1, y1));
             let side = self.sandbox.side;
             let made = self.world.dam_preview(side, id, &Line::drawn(path, width));
-            self.hud.dam_flood = Some(match made {
-                Ok(p) => DamFlood {
-                    key,
-                    flooded: column_blocks(&p.flooded),
-                    drowns: self.footprints(&p.drowns),
-                    refused: None,
-                },
-                Err(why) => DamFlood {
-                    key,
-                    flooded: Vec::new(),
-                    drowns: Vec::new(),
-                    refused: Some(why),
-                },
+            let (flooded, drowns) = made.map_or_else(
+                |_| (Vec::new(), Vec::new()),
+                |p| (column_blocks(&p.flooded), self.footprints(&p.drowns)),
+            );
+            self.hud.dam_flood = Some(DamFlood {
+                key,
+                flooded,
+                drowns,
             });
         }
         let Some(flood) = &self.hud.dam_flood else {
@@ -1006,16 +1005,6 @@ impl Running {
             .filter_map(|&h| all.get(h))
             .map(|s| [s.tile.0, s.tile.1, i32::from(s.width), i32::from(s.depth)])
             .collect()
-    }
-
-    /// Why the dam being drawn is refused, if its reservoir check is what
-    /// refuses it (the bridge check is in the plan).
-    fn dam_refusal(&self, id: BuildingId) -> Option<&'static str> {
-        if !self.buildings.is_dam(id) {
-            return None;
-        }
-        let why = self.hud.dam_flood.as_ref()?.refused?;
-        Some(self.why_now(id, why))
     }
 
     /// Your own planned tiles, as faint blue slabs along the lines they were
@@ -1377,9 +1366,6 @@ impl Running {
             Ok(counts) => counts,
             Err(why) => return Some(self.why_now(id, why).into()),
         };
-        if let Some(why) = self.dam_refusal(id) {
-            return Some(why.into());
-        }
         // Only what goes up now is paid for now.
         let now = plan.iter().filter(|t| t.fits.is_ok()).count();
         let (grub, marrow) = wall_price(stats, now as u32);
@@ -1407,9 +1393,6 @@ impl Running {
             Ok(counts) => counts,
             Err(why) => return Some(self.why_now(id, why).into()),
         };
-        if let Some(why) = self.dam_refusal(id) {
-            return Some(why.into());
-        }
         // Only what goes up now is paid for now.
         let now = plan.iter().filter(|t| t.fits.is_ok()).count();
         let (grub, marrow) = wall_price(stats, now as u32);
@@ -1418,8 +1401,8 @@ impl Running {
         let dam = self.buildings.is_dam(id);
         let bridge = self.buildings.is_deck(id).then(|| {
             (
-                if dam { "dam" } else { "bridge" },
-                width_name(self.hud.wall_mode.width.min(if dam { 1 } else { 2 })),
+                deck_word(dam),
+                self.hud.wall_mode.deck_width_name(dam),
                 self.hud.wall_mode.deck_width(dam),
             )
         });
