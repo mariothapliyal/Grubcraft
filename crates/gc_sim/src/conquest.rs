@@ -819,7 +819,7 @@ impl Conquest {
     }
 
     /// Worker slot `r`, `player`'s, goes to build or mend `player`'s
-    /// building `h`.
+    /// building `h` (or, in a Siege, a fellow defender's).
     pub(crate) fn construct(
         &mut self,
         player: PlayerId,
@@ -828,7 +828,7 @@ impl Conquest {
         regs: &mut Regiments,
     ) -> bool {
         let unit = self.unit(regs.unit[r]);
-        let Some(i) = self.structures.owned(h, player) else {
+        let Some(i) = self.structures.usable(h, player) else {
             return false;
         };
         // A worker used up to start a building can only start one that

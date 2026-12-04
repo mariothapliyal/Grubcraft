@@ -1,0 +1,450 @@
+//! Siege (see [`crate::siege`]) in a small Conquest world: one attacker
+//! against two defenders, so uneven sides are tried from the start.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use gc_fixed::FxVec2;
+
+use crate::conquest::ConquestUnit;
+use crate::events::Event;
+use crate::gates::GateMode;
+use crate::nav::CELLS_PER_TILE;
+use crate::scenario::DRILL_UNITS;
+use crate::siege::{
+    ADD_SECS, BOUND_SUPPLY, CHEST_GRUB_PER_MIN, CHEST_MARROW_PER_MIN, HoldingSetup, KEEP_HOLD_SECS,
+    LineSetup, PAY_SECS, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP,
+    WorkSetup,
+};
+use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, Trap, WallTwist};
+use crate::test_util::{order, spawn};
+use crate::verdict::{Victories, Win};
+use crate::{
+    Capacities, Command, ConquestSetup, MAX_PARTIES, MatchSetup, TICKS_PER_SECOND, UnitStats, World,
+};
+
+const MAP: u32 = 128;
+const SOLDIERS: u16 = 0;
+const WORKERS: u16 = 1;
+const HALL: u16 = 0;
+const TOWER: u16 = 1;
+const GATEWAY: u16 = 2;
+const WALL: u16 = 3;
+/// The attacker.
+const A: u8 = 0;
+/// The defenders.
+const D1: u8 = 1;
+const D2: u8 = 2;
+/// The holdings: one out in the field that adds time, and the keep.
+const FIELD: (i32, i32) = (64, 64);
+const KEEP: (i32, i32) = (100, 100);
+const CLOCK_SECS: u32 = 600;
+
+fn at(p: (i32, i32)) -> FxVec2 {
+    FxVec2::from_ints(p.0, p.1)
+}
+
+fn building(role: Role, width: u8, depth: u8, flags: u16) -> BuildingStats {
+    BuildingStats {
+        role,
+        tier: u8::from(role == Role::Main),
+        upgrades_from: None,
+        cost_grub: 100,
+        cost_marrow: 0,
+        build_ticks: 40,
+        hp: 1000,
+        armour: Armour::Fortified,
+        width,
+        depth,
+        supply: 20,
+        flags,
+        attack: None,
+        field: 0,
+        tunes: None,
+        links: 0,
+        twist: WallTwist::None,
+        trap: Trap::None,
+    }
+}
+
+/// One attacker (player 0) against two defenders (players 1 and 2) who
+/// share a hall, a gate and a tower laid by the map.
+fn world() -> World {
+    world_on(crate::Ground::FLAT)
+}
+
+/// [`world`] on `ground`.
+fn world_on(ground: crate::Ground) -> World {
+    let side = (MAP as i32 * CELLS_PER_TILE) as usize;
+    let nav = vec![1u8; side * side];
+    let units: [UnitStats; 2] = [DRILL_UNITS[0], DRILL_UNITS[0]];
+    let mut w = World::new(&MatchSetup {
+        seed: 7,
+        capacities: Capacities { regiments: 32 },
+        units: &units,
+        map_tiles: MAP,
+        nav: &nav,
+        teams: &[0, 1, 1],
+        ground,
+        champions: false,
+        sky: crate::Sky::STILL,
+        generals: false,
+    });
+    let mut start = [(0, 0); MAX_PARTIES];
+    for s in start.iter_mut().take(3) {
+        *s = crate::siege::START_STORE;
+    }
+    let buildings = [
+        building(Role::Main, 4, 4, 0),
+        building(Role::Defence, 2, 2, 0),
+        building(Role::Wall, 3, 1, GATE),
+        building(Role::Wall, 1, 1, LINE),
+    ];
+    let worker = ConquestUnit {
+        worker: true,
+        supply: 1,
+        ..ConquestUnit::default()
+    };
+    let soldier = ConquestUnit {
+        supply: 2,
+        ..ConquestUnit::default()
+    };
+    assert!(w.conquest(&ConquestSetup {
+        buildings: &buildings,
+        units: &[soldier, worker],
+        structures: 256,
+        start,
+        victories: Victories {
+            annihilation: true,
+            heart: false,
+        },
+        ..ConquestSetup::default()
+    }));
+    let holdings = [
+        HoldingSetup {
+            at: at(FIELD),
+            act: 1,
+            last: false,
+            adds_time: true,
+            holder: Some(D1),
+        },
+        HoldingSetup {
+            at: at(KEEP),
+            act: 3,
+            last: true,
+            adds_time: false,
+            holder: Some(D2),
+        },
+    ];
+    let work = |building, tile, owner, hp_percent| WorkSetup {
+        building,
+        tile,
+        turn: 0,
+        owner,
+        hp_percent,
+    };
+    let works = [
+        work(HALL, (10, 10), A, 100),
+        work(HALL, (110, 110), D1, 100),
+        work(HALL, (110, 100), D2, 100),
+        work(GATEWAY, (90, 90), D1, 100),
+        work(TOWER, (94, 94), D1, 40),
+    ];
+    assert!(w.siege(&SiegeSetup {
+        attackers: 1 << A,
+        clock_ticks: CLOCK_SECS * TICKS_PER_SECOND,
+        attacker_percent: 130,
+        holdings: &holdings,
+        works: &works,
+        lines: &[
+            // Up to the gate's west end and on from its east end.
+            LineSetup {
+                building: WALL,
+                from: (60, 90),
+                to: (89, 90),
+                owner: D1,
+                hp_percent: 100,
+            },
+            LineSetup {
+                building: WALL,
+                from: (93, 90),
+                to: (127, 90),
+                owner: D2,
+                hp_percent: 50,
+            },
+        ],
+    }));
+    w
+}
+
+fn run(w: &mut World, secs: u32, log: &mut Vec<Event>) {
+    for _ in 0..secs * TICKS_PER_SECOND {
+        w.tick(&[]);
+        log.extend_from_slice(w.events());
+    }
+}
+
+fn grub(w: &World, p: u8) -> u32 {
+    w.bank(p).unwrap().grub
+}
+
+fn structure_at(w: &World, tile: (i32, i32)) -> crate::structures::StructureView {
+    (w.structures().unwrap().iter())
+        .find(|s| s.tile == tile)
+        .expect("a building there")
+}
+
+#[test]
+fn the_maps_works_are_laid_finished_at_their_hit_points() {
+    let mut w = world();
+    let tower = structure_at(&w, (94, 94));
+    assert!(tower.finished());
+    assert_eq!(tower.owner, D1);
+    assert_eq!(
+        tower.hp * 100 / tower.max_hp,
+        40,
+        "a weak piece, as the map says"
+    );
+    assert_eq!(structure_at(&w, (110, 100)).owner, D2);
+    assert_eq!(w.siege_view().unwrap().defenders, 0b110);
+    let again = SiegeSetup {
+        attackers: 1 << D1,
+        clock_ticks: 0,
+        attacker_percent: 100,
+        holdings: &[],
+        works: &[],
+        lines: &[],
+    };
+    assert!(!w.siege(&again), "only once");
+}
+
+#[test]
+fn the_war_chest_pays_every_five_seconds_the_attackers_more() {
+    let mut w = world();
+    let (a, d) = (grub(&w, A), grub(&w, D1));
+    let mut log = Vec::new();
+    run(&mut w, PAY_SECS, &mut log);
+    let paid = |share: u32, held: u32| {
+        (CHEST_GRUB_PER_MIN * share / 100 + crate::siege::HOLDING_GRUB_PER_MIN * held) * PAY_SECS
+            / 60
+    };
+    assert_eq!(grub(&w, A) - a, paid(130, 0));
+    assert_eq!(grub(&w, D1) - d, paid(100, 1), "and its holding pays");
+    let marrow = w.bank(D2).unwrap().marrow;
+    run(&mut w, PAY_SECS, &mut log);
+    assert_eq!(
+        w.bank(D2).unwrap().marrow - marrow,
+        (CHEST_MARROW_PER_MIN + crate::siege::HOLDING_MARROW_PER_MIN) * PAY_SECS / 60
+    );
+}
+
+#[test]
+fn nobody_gathers_or_lays_a_new_hall_and_towers_are_capped() {
+    let mut w = world();
+    let worker = spawn(&mut w, D1, WORKERS, 60, 100);
+    let attacker = spawn(&mut w, A, WORKERS, 20, 20);
+    let build = |regiment, building, tile| Command::Build {
+        regiment,
+        building,
+        tile,
+        turn: 0,
+    };
+    assert!(!order(&mut w, D1, build(worker, HALL, (60, 110))));
+    assert!(
+        !order(&mut w, A, build(attacker, HALL, (30, 30))),
+        "no camp yet"
+    );
+    for k in 0..TOWER_CAP {
+        let tile = (20 + 3 * i16::from(k), 40);
+        assert!(order(&mut w, D1, build(worker, TOWER, tile)), "tower {k}");
+    }
+    assert!(!order(&mut w, D1, build(worker, TOWER, (20, 50))), "capped");
+    assert!(
+        !order(
+            &mut w,
+            D1,
+            Command::Gather {
+                regiment: worker,
+                node: 0
+            }
+        ),
+        "no gathering"
+    );
+}
+
+#[test]
+fn an_attacker_may_lay_a_forward_camp_by_a_holding_it_holds() {
+    let mut w = world();
+    let mut log = Vec::new();
+    spawn(&mut w, A, SOLDIERS, FIELD.0 + 2, FIELD.1);
+    run(&mut w, u32::from(TAKE_SECS) + 1, &mut log);
+    assert_eq!(w.holdings()[0].holder, Some(A));
+    let worker = spawn(&mut w, A, WORKERS, FIELD.0 - 20, FIELD.1);
+    let build = Command::Build {
+        regiment: worker,
+        building: HALL,
+        tile: (FIELD.0 as i16 - 10, FIELD.1 as i16),
+        turn: 0,
+    };
+    assert!(order(&mut w, A, build));
+}
+
+#[test]
+fn taking_a_holding_shakes_the_defenders_adds_time_and_raises_supply() {
+    let mut w = world();
+    let mut log = Vec::new();
+    let defender = spawn(&mut w, D2, SOLDIERS, 30, 100);
+    let morale = |w: &World| w.regiments.get(defender).unwrap().morale_points;
+    let clock = w.siege_view().unwrap().clock_end.unwrap();
+    assert_eq!(w.bank(A).unwrap().supply_cap, SUPPLY_BASE);
+    assert_eq!(
+        w.bank(D1).unwrap().supply_cap,
+        SUPPLY_BASE + SUPPLY_PER_HOLDING
+    );
+    spawn(&mut w, A, SOLDIERS, FIELD.0 + 2, FIELD.1);
+    run(&mut w, u32::from(TAKE_SECS) - 2, &mut log);
+    assert_eq!(w.holdings()[0].holder, Some(D1), "not yet");
+    let before = morale(&w);
+    run(&mut w, 3, &mut log);
+    assert_eq!(w.holdings()[0].holder, Some(A));
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::HoldingTaken {
+            holding: 0,
+            by: A,
+            from: Some(D1)
+        }
+    )));
+    assert!(morale(&w) < before, "ground lost");
+    assert_eq!(
+        w.siege_view().unwrap().clock_end,
+        Some(clock + ADD_SECS * TICKS_PER_SECOND)
+    );
+    assert_eq!(
+        w.bank(A).unwrap().supply_cap,
+        SUPPLY_BASE + SUPPLY_PER_HOLDING
+    );
+    assert_eq!(w.bank(D1).unwrap().supply_cap, SUPPLY_BASE);
+}
+
+#[test]
+fn regiments_up_on_a_walkway_neither_take_nor_hold_a_holding() {
+    let mut w = world();
+    let mut log = Vec::new();
+    let r = spawn(&mut w, A, SOLDIERS, FIELD.0 + 1, FIELD.1);
+    let i = w.regiments.resolve(r).unwrap();
+    w.regiments.on_wall[i] = true;
+    run(&mut w, u32::from(TAKE_SECS) + 2, &mut log);
+    assert_eq!(w.holdings()[0].holder, Some(D1));
+}
+
+#[test]
+fn holding_the_keep_two_minutes_wins_and_a_contest_only_pauses_it() {
+    let mut w = world();
+    let mut log = Vec::new();
+    spawn(&mut w, A, SOLDIERS, KEEP.0 - 2, KEEP.1);
+    run(&mut w, u32::from(TAKE_SECS) + 1, &mut log);
+    assert_eq!(w.holdings()[1].holder, Some(A));
+    run(&mut w, 30, &mut log);
+    let held = w.siege_view().unwrap().keep_held;
+    assert!(held >= 29 * TICKS_PER_SECOND);
+    // A defender slips in: the hold waits, but isn't lost.
+    let foe = spawn(&mut w, D1, SOLDIERS, KEEP.0 + 2, KEEP.1 + 1);
+    run(&mut w, 5, &mut log);
+    let paused = w.siege_view().unwrap().keep_held;
+    assert!(
+        paused <= held + TICKS_PER_SECOND,
+        "paused: {paused} vs {held}"
+    );
+    assert!(paused >= held, "not started again");
+    w.regiments
+        .take_damage(w.regiments.resolve(foe).unwrap(), 100_000);
+    run(&mut w, KEEP_HOLD_SECS, &mut log);
+    let v = w.verdict().expect("decided");
+    assert_eq!((v.holder, v.by), (A, Win::Keep));
+}
+
+#[test]
+fn the_defenders_win_when_the_clock_runs_out() {
+    let mut w = world();
+    let mut log = Vec::new();
+    run(&mut w, CLOCK_SECS - 2, &mut log);
+    assert!(w.verdict().is_none());
+    run(&mut w, 3, &mut log);
+    let v = w.verdict().expect("decided");
+    assert_eq!((v.holder, v.by), (D1, Win::Clock));
+}
+
+#[test]
+fn defenders_share_their_works() {
+    let mut w = world();
+    let gate = structure_at(&w, (90, 90)).handle;
+    assert!(
+        order(
+            &mut w,
+            D2,
+            Command::SetGate {
+                structure: gate,
+                mode: GateMode::Locked
+            }
+        ),
+        "a fellow defender sets the gate"
+    );
+    assert!(!order(
+        &mut w,
+        A,
+        Command::SetGate {
+            structure: gate,
+            mode: GateMode::Open
+        }
+    ));
+}
+
+#[test]
+fn a_permanent_regiment_that_takes_no_supply_takes_some_in_a_siege() {
+    let mut w = world();
+    // A type past the roster's two takes nothing anywhere; one whose
+    // roster entry takes nothing (as the Concord's Indentured) takes some.
+    w.conquest.as_mut().unwrap().units[usize::from(SOLDIERS)].supply = 0;
+    spawn(&mut w, A, SOLDIERS, 30, 30);
+    assert_eq!(w.bank(A).unwrap().supply_used, BOUND_SUPPLY);
+}
+
+#[test]
+fn the_maps_wall_lines_are_laid_finished_in_lengths() {
+    let w = world();
+    let walls: Vec<_> = (w.structures().unwrap().iter())
+        .filter(|s| s.building == WALL)
+        .collect();
+    let row = |owner| {
+        walls
+            .iter()
+            .filter(|s| s.owner == owner && s.tile.1 == 90)
+            .count()
+    };
+    assert_eq!(row(D1), 30, "60 to 89");
+    assert_eq!(row(D2), 128 - 93, "93 to the edge, laid in lengths");
+    assert!(walls.iter().all(super::structures::StructureView::finished));
+    let weak = walls.iter().find(|s| s.owner == D2).unwrap();
+    assert_eq!(weak.hp * 100 / weak.max_hp, 50);
+}
+
+#[test]
+fn the_maps_works_and_walls_go_up_through_woods() {
+    let wood = vec![crate::terrain::Cover::Wood as u8; (MAP * MAP) as usize];
+    let w = world_on(crate::Ground {
+        cover: &wood,
+        ..crate::Ground::FLAT
+    });
+    // Every work stands, the woods under it cleared.
+    for tile in [(10, 10), (110, 110), (110, 100), (90, 90), (94, 94)] {
+        assert!(structure_at(&w, tile).finished(), "{tile:?}");
+    }
+    let walls = (w.structures().unwrap().iter())
+        .filter(|s| s.building == WALL && s.tile.1 == 90)
+        .count();
+    assert_eq!(walls, 30 + (128 - 93), "no gaps where the woods stood");
+    let open = |x, y| w.terrain.growth(x, y) == crate::terrain::Growth::Open;
+    assert!(open(70, 90) && open(11, 11), "cleared under the works");
+    assert!(!open(70, 60), "woods away from them stand");
+}

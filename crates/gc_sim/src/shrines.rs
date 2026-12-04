@@ -34,6 +34,55 @@ pub const AURA_TILES: i32 = 12;
 /// recovery, in the morale scale's tenths.
 pub const AURA_MORALE: i16 = 15;
 
+/// The parties with a fit regiment within [`CAPTURE_TILES`] of `at` that
+/// `counts` (the regiment's slot and owner), as a mask.
+pub(crate) fn presence(
+    regs: &crate::regiments::Regiments,
+    at: FxVec2,
+    counts: impl Fn(usize, PlayerId) -> bool,
+) -> u8 {
+    let mut present = 0u8;
+    for i in 0..regs.alive.len() {
+        let p = regs.owner[i];
+        if regs.fit(i) && near(regs.position[i], at, CAPTURE_TILES) && counts(i, p) {
+            present |= crate::events::owner_bit(p);
+        }
+    }
+    present
+}
+
+/// A capture point's second, a Shrine's or a Siege holding's: the one side
+/// there (no side hostile to it there too) takes it in [`CAPTURE_SECS`],
+/// unless it or a friend holds it already; contested, the taking waits;
+/// left, it stops. Who took it, and from whom, when it is taken.
+pub(crate) fn capture(
+    holder: &mut Option<PlayerId>,
+    taking: &mut Option<(PlayerId, u8)>,
+    present: u8,
+    stances: &crate::stances::Stances,
+) -> Option<(PlayerId, Option<PlayerId>)> {
+    let taker = crate::verdict::one_side(present, stances);
+    let held_by_them = |p: PlayerId| holder.is_some_and(|h| !stances.hostile(h, p));
+    match taker {
+        Some(p) if !held_by_them(p) => {
+            let secs = match *taking {
+                Some((q, secs)) if q == p => secs + 1,
+                _ => 1,
+            };
+            if secs >= CAPTURE_SECS {
+                let from = holder.replace(p);
+                *taking = None;
+                return Some((p, from));
+            }
+            *taking = Some((p, secs));
+        }
+        // Contested, it waits.
+        None if present != 0 => {}
+        _ => *taking = None,
+    }
+    None
+}
+
 /// A Shrine in play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shrine {
@@ -112,46 +161,18 @@ impl crate::World {
 
     /// Shrine `k`'s second.
     fn tend_shrine(&mut self, k: usize) {
-        let s = self.shrines.list[k];
-        let regs = &self.regiments;
         let stances = &self.stances;
-        let mut present = 0u8;
-        for i in 0..regs.alive.len() {
-            let p = regs.owner[i];
-            if regs.fit(i)
-                && !stances.is_world(p)
-                && usize::from(p) < MAX_PARTIES
-                && near(regs.position[i], s.at, CAPTURE_TILES)
-            {
-                present |= 1 << p;
-            }
-        }
-        // The first side there, unless a side hostile to it is there too.
-        let taker = crate::verdict::one_side(present, stances);
-        let held_by_them = |p: PlayerId| s.holder.is_some_and(|h| !stances.hostile(h, p));
         let shrine = &mut self.shrines.list[k];
-        match taker {
-            Some(p) if !held_by_them(p) => {
-                let secs = match shrine.taking {
-                    Some((q, secs)) if q == p => secs + 1,
-                    _ => 1,
-                };
-                if secs >= CAPTURE_SECS {
-                    let from = shrine.holder;
-                    shrine.holder = Some(p);
-                    shrine.taking = None;
-                    (self.events).hamlet(Event::ShrineTaken {
-                        shrine: k as u8,
-                        by: p,
-                        from,
-                    });
-                } else {
-                    shrine.taking = Some((p, secs));
-                }
-            }
-            // Contested, it waits.
-            None if present != 0 => {}
-            _ => shrine.taking = None,
+        let present = presence(&self.regiments, shrine.at, |_, p| {
+            !stances.is_world(p) && usize::from(p) < MAX_PARTIES
+        });
+        let taken = capture(&mut shrine.holder, &mut shrine.taking, present, stances);
+        if let Some((by, from)) = taken {
+            (self.events).hamlet(Event::ShrineTaken {
+                shrine: k as u8,
+                by,
+                from,
+            });
         }
     }
 

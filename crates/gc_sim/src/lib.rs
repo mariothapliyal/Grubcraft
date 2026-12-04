@@ -76,6 +76,9 @@ pub mod relations;
 pub mod rivers;
 pub mod scenario;
 pub mod shrines;
+pub mod siege;
+#[cfg(test)]
+mod siege_tests;
 pub mod sites;
 pub mod sky;
 pub mod stances;
@@ -169,7 +172,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 120;
+pub const SIM_VERSION: u32 = 121;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1417,6 +1420,8 @@ pub struct World {
     shrines: shrines::Shrines,
     /// The Gut Fog's banks (see [`gut_fog`]; Conquest only).
     gut_fog: gut_fog::GutFog,
+    /// A Siege (see [`siege`]; Conquest only).
+    siege: Option<siege::Siege>,
     /// Scratch for the hamlets' looks.
     hamlet_moves: Vec<hamlets::Move>,
     pub regiments: Regiments,
@@ -1446,6 +1451,7 @@ impl World {
             titan: titan::Titan::seeded(setup.seed),
             shrines: shrines::Shrines::default(),
             gut_fog: gut_fog::GutFog::seeded(setup.seed),
+            siege: None,
             combat: Combat::new(setup.capacities.regiments as usize),
             body_scratch: bodies::Scratch::new(),
             units: setup.units.iter().map(|u| u.sanitized()).collect(),
@@ -2605,6 +2611,7 @@ impl World {
             self.tend_companies();
             self.tend_titan();
             self.tend_shrines();
+            self.tend_siege();
             if !self.gut_fog.banks.is_empty() && self.tick.is_multiple_of(TICKS_PER_SECOND) {
                 self.gut_fog.tend(self.tick);
                 self.vision.drift(self.gut_fog.banks.iter().map(|b| b.at));
@@ -2762,6 +2769,9 @@ impl World {
                     | Command::HandOver { .. }
             )
         {
+            return false;
+        }
+        if self.siege.is_some() && !self.siege_allows(pc) {
             return false;
         }
         match pc.command {
@@ -3075,7 +3085,7 @@ impl World {
                 turn,
             } => {
                 let tile = (i32::from(tile.0), i32::from(tile.1));
-                match (self.worker_of(pc.player, regiment), &mut self.conquest) {
+                let laid = match (self.worker_of(pc.player, regiment), &mut self.conquest) {
                     (Some(r), Some(c)) => c.lay(
                         pc.player,
                         r,
@@ -3087,7 +3097,11 @@ impl World {
                         &self.terrain,
                     ),
                     _ => false,
+                };
+                if laid {
+                    self.siege_laid(pc.player, building);
                 }
+                laid
             }
             Command::BuildWall {
                 regiment,
@@ -3334,7 +3348,7 @@ impl World {
             Command::Spillway { structure, open } => self.spillway(pc.player, structure, open),
             Command::SetGate { structure, mode } => self.conquest.as_mut().is_some_and(|c| {
                 let s = &mut c.structures;
-                let Some(i) = s.owned(structure, pc.player).filter(|&i| s.is_gate(i)) else {
+                let Some(i) = s.usable(structure, pc.player).filter(|&i| s.is_gate(i)) else {
                     return false;
                 };
                 s.set_gate(i, mode);
@@ -4859,6 +4873,10 @@ impl World {
                 self.titan.hash_into(h);
                 self.shrines.hash_into(h);
                 self.gut_fog.hash_into(h);
+                // Only in a Siege, so other matches hash as they did.
+                if let Some(siege) = &self.siege {
+                    siege.hash_into(h);
+                }
             }
             "combat" => self.combat.hash_into(h),
             "pathfinding" => self.nav.hash_into(h),

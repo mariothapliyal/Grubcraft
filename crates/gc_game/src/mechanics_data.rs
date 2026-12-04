@@ -13,7 +13,7 @@ use crate::guide_data::{fact, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, morale,
-    prisoners, relations, shrines, sites, terrain, titan, vision,
+    prisoners, relations, shrines, siege, sites, terrain, titan, vision,
 };
 use gc_ui::guide::GuideEntry;
 
@@ -102,6 +102,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         shrines_entry(),
         gut_fog_entry(),
         rivers_entry(),
+        siege_entry(),
         post_game_entry(),
         restage_entry(),
     ]
@@ -1181,6 +1182,73 @@ fn rivers_entry() -> GuideEntry {
     )
 }
 
+fn siege_entry() -> GuideEntry {
+    use gc_ui::lobby::thousands;
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "War chest",
+        format!(
+            "{} Grub and {} Marrow a minute, {}% for the attackers; no gathering",
+            thousands(siege::CHEST_GRUB_PER_MIN),
+            thousands(siege::CHEST_MARROW_PER_MIN),
+            siege::ATTACKER_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
+        "Take",
+        format!(
+            "Stand within {} for {}",
+            tiles(siege::TAKE_TILES),
+            secs(u32::from(siege::TAKE_SECS))
+        ),
+    );
+    fact(
+        &mut f,
+        "Each holding",
+        format!(
+            "+{} supply (from {} up to {}), {} Grub and {} Marrow a minute",
+            siege::SUPPLY_PER_HOLDING,
+            siege::SUPPLY_BASE,
+            siege::SUPPLY_MAX,
+            siege::HOLDING_GRUB_PER_MIN,
+            siege::HOLDING_MARROW_PER_MIN
+        ),
+    );
+    fact(
+        &mut f,
+        "The keep",
+        format!(
+            "Hold the last objective for {} to win",
+            secs(siege::KEEP_HOLD_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Clock",
+        format!(
+            "Defenders win when it runs out; the first take of some holdings adds {}",
+            secs(siege::ADD_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Towers",
+        format!("At most {} a player", siege::TOWER_CAP),
+    );
+    entry(
+        "Siege",
+        "Mode, Conquest",
+        "M5",
+        "The attackers (team 1) face the defenders (every other team). Both live on a war chest \
+         instead of gathering. Take holdings across the map for supply and pay, then hold the keep. \
+         If the clock runs out first, the defenders win. Pick the clock in the lobby.",
+        f,
+        "Upkeep and supply",
+    )
+}
+
 fn post_game_entry() -> GuideEntry {
     let mut f = Rows::new();
     fact(
@@ -1270,7 +1338,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 22] = [
+    const WANTED: [&str; 23] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
@@ -1291,6 +1359,7 @@ mod tests {
         "Shrines",
         "Gut Fog",
         "Rivers, floods and dams",
+        "Siege",
         "Post-game report",
         "Restage",
     ];

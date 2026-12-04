@@ -41,15 +41,61 @@ pub fn faction_difficulty(f: Faction) -> &'static str {
 pub enum GameMode {
     FieldBattle,
     Conquest,
+    /// One side holds a piece of land, the other has come to take it
+    /// (docs/48-siege.md): a Conquest world with a war chest, holdings and
+    /// a clock.
+    Siege,
 }
 
 impl GameMode {
-    pub const ALL: [GameMode; 2] = [GameMode::FieldBattle, GameMode::Conquest];
+    pub const ALL: [GameMode; 3] = [GameMode::FieldBattle, GameMode::Conquest, GameMode::Siege];
 
     pub fn name(self) -> &'static str {
         match self {
             GameMode::FieldBattle => "Field Battle",
             GameMode::Conquest => "Conquest",
+            GameMode::Siege => "Siege",
+        }
+    }
+
+    /// Whether it is played on a Conquest world, with buildings, an economy
+    /// and Conquest's maps: Conquest and Siege.
+    pub fn has_buildings(self) -> bool {
+        self != GameMode::FieldBattle
+    }
+}
+
+/// The team that attacks in a Siege; every other player defends (docs/48).
+pub const ATTACKING_TEAM: u8 = 0;
+
+/// How long a Siege's clock runs, of the map's own (docs/48, "Lobby").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SiegeClock {
+    /// Three quarters of it.
+    Short,
+    #[default]
+    Standard,
+    /// Half again.
+    Long,
+}
+
+impl SiegeClock {
+    pub const ALL: [SiegeClock; 3] = [SiegeClock::Short, SiegeClock::Standard, SiegeClock::Long];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SiegeClock::Short => "Short",
+            SiegeClock::Standard => "Standard",
+            SiegeClock::Long => "Long",
+        }
+    }
+
+    /// The map's clock, `secs` seconds, at this setting.
+    pub fn of(self, secs: u32) -> u32 {
+        match self {
+            SiegeClock::Short => secs * 3 / 4,
+            SiegeClock::Standard => secs,
+            SiegeClock::Long => secs * 3 / 2,
         }
     }
 }
@@ -450,11 +496,13 @@ pub fn conquest_map_tiles(choice: usize, tiles: u32) -> u32 {
 }
 
 /// The maps a match of `mode` can be played on: [`MAPS`] or
-/// [`CONQUEST_MAPS`]. [`LobbySettings::map`] indexes this.
+/// [`CONQUEST_MAPS`] (a Siege is laid on any Conquest map: a story map's
+/// own works and holdings, or a fortress on its land).
+/// [`LobbySettings::map`] indexes this.
 pub fn maps_for(mode: GameMode) -> &'static [&'static str] {
     match mode {
         GameMode::FieldBattle => &MAPS,
-        GameMode::Conquest => &CONQUEST_MAPS,
+        GameMode::Conquest | GameMode::Siege => &CONQUEST_MAPS,
     }
 }
 
@@ -603,6 +651,8 @@ pub struct LobbySettings {
     pub titan_events: bool,
     /// Conquest only: the Gut Fog over the low ground.
     pub gut_fog: FogSetting,
+    /// Siege only: how long the clock runs, of the map's own.
+    pub siege_clock: SiegeClock,
 }
 
 impl Default for LobbySettings {
@@ -622,6 +672,7 @@ impl Default for LobbySettings {
             seasons: YearSetting::Short,
             titan_events: true,
             gut_fog: FogSetting::Off,
+            siege_clock: SiegeClock::Standard,
         }
     }
 }
@@ -641,7 +692,7 @@ impl LobbySettings {
             self.mode = mode;
             self.map = match mode {
                 GameMode::FieldBattle => DEFAULT_MAP,
-                GameMode::Conquest => DEFAULT_CONQUEST_MAP,
+                GameMode::Conquest | GameMode::Siege => DEFAULT_CONQUEST_MAP,
             };
         }
     }
@@ -650,7 +701,9 @@ impl LobbySettings {
     /// map's size caps its six starts.
     pub fn max_players(&self) -> usize {
         match self.mode {
-            GameMode::FieldBattle => MAX_PLAYERS,
+            // A Siege's sides share the land's starts: any split of up to
+            // six players (1v2, 2v3, ...).
+            GameMode::FieldBattle | GameMode::Siege => MAX_PLAYERS,
             GameMode::Conquest => {
                 let starts = CONQUEST_MAP_PLAYERS.get(self.map).copied().unwrap_or(0);
                 if self.made_conquest_map() {
@@ -665,7 +718,7 @@ impl LobbySettings {
     /// Whether the picked map is a Conquest map made from the seed and
     /// size (not a shipped one).
     pub fn made_conquest_map(&self) -> bool {
-        self.mode == GameMode::Conquest && self.map >= SHIPPED_CONQUEST_MAPS
+        self.mode.has_buildings() && self.map >= SHIPPED_CONQUEST_MAPS
     }
 
     /// Whether the Size setting means anything for the picked map: every
