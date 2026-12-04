@@ -97,7 +97,11 @@ pub fn sky_of(settings: &LobbySettings, seed: u64, map: &gc_map::Map) -> SkyReco
 /// them: its day starting at the map's hour and running at its pace.
 pub fn story_hours(sky: &mut SkyRecord, siege: &gc_map::def::SiegeDef) {
     if let Some(secs) = siege.hour_secs {
-        sky.day_ticks = secs.max(1) * 24 * TICKS_PER_SECOND;
+        // The lobby's hour kept, on the new day's clock.
+        let day = secs.max(1) * 24 * TICKS_PER_SECOND;
+        sky.start =
+            (u64::from(sky.start) * u64::from(day) / u64::from(sky.day_ticks.max(1))) as u32;
+        sky.day_ticks = day;
     }
     if let Some(hour) = siege.start_hour {
         sky.start = u32::from(hour % 24) * (sky.day_ticks / 24);

@@ -529,7 +529,8 @@ pub const SIEGE_STORY_BLURBS: [&str; 5] = [
 
 /// The maps a Siege can be played on: every Conquest map (a fortress is
 /// laid on its land), then the story maps (from [`FIRST_STORY_MAP`]).
-/// (Always appended: a replay stores its map's index.)
+/// (Always appended: a replay stores its map's index. A new Conquest map
+/// moves the story maps on one, so it bumps the replay format.)
 pub const SIEGE_MAPS: [&str; CONQUEST_MAPS.len() + SIEGE_STORY_MAPS.len()] =
     joined(CONQUEST_MAPS, SIEGE_STORY_MAPS);
 

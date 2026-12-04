@@ -39,7 +39,8 @@ use crate::buildings::{self, Table};
 /// land; last the launch maps (docs/47, stage 7), Hollow Lung and
 /// Marrowfen, presets of grown land; past them the Siege story maps
 /// (`gc_ui::lobby::SIEGE_MAPS`), which keep their own size. A choice past
-/// the end (from another build's lobby or replay) gets the last, and a
+/// the end (from another build's lobby or replay) gets the last story
+/// map, and a
 /// size the made maps don't come in the nearest they do; a
 /// replay still plays on the map it stored. (Replays from before the sizes
 /// were made at 768.)

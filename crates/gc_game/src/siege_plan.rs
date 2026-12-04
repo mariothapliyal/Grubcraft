@@ -380,8 +380,8 @@ pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
         let holding = Holding {
             at: written.map_or(at, |h| h.at),
             act: written.map_or(act, |h| h.act).clamp(1, 3),
-            last: false,
-            adds_time: false,
+            last: written.is_some_and(|h| h.last),
+            adds_time: written.is_some_and(|h| h.adds_time),
             held: written.is_some_and(|h| h.held),
             kind: HoldingKind::Ground,
         };
@@ -432,8 +432,11 @@ pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
                 });
                 // The holding written at the hut (within a few tiles), or
                 // one laid there.
+                // (Never the last objective.)
                 let near = (def.holdings.iter()).find(|h| {
-                    (h.at.0 - hut.0).pow(2) + (h.at.1 - hut.1).pow(2) <= HUT_REACH * HUT_REACH
+                    !h.last
+                        && (h.at.0 - hut.0).pow(2) + (h.at.1 - hut.1).pow(2)
+                            <= HUT_REACH * HUT_REACH
                 });
                 let label = near.map_or(route.as_str(), |h| h.label.as_str());
                 let act = r.act.saturating_sub(1).max(1);
@@ -827,11 +830,21 @@ pub fn plan(
     };
     // The walls' tiles, kept clear of everything else (walls are laid
     // last, as lines).
-    let walled: Vec<[i32; 4]> = (layout.works.iter())
-        .filter(|w| matches!(w.kind, WorkKind::Wall(_)))
+    // (and a gate's span, which is walled where the gate doesn't fill it,
+    // and a dam's line, a tile either side for its width).
+    let spans = (layout.works.iter())
+        .filter(|w| {
+            matches!(
+                w.kind,
+                WorkKind::Wall(_) | WorkKind::Gate | WorkKind::Gatehouse
+            )
+        })
         .flat_map(|w| gc_sim::walls::line_steps(w.at, w.to.unwrap_or(w.at)))
-        .map(|(x, y)| [x, y, 1, 1])
-        .collect();
+        .map(|(x, y)| [x, y, 1, 1]);
+    let dams = (layout.dams.iter())
+        .flat_map(|d| gc_sim::walls::line_steps(d.from, d.to))
+        .map(|(x, y)| [x - 1, y - 1, 3, 3]);
+    let walled: Vec<[i32; 4]> = spans.chain(dams).collect();
     // A building of type `b` near `at` (its middle), the first that fits on
     // a widening ring.
     let place = |taken: &mut Vec<[i32; 4]>, b: BuildingId, at: (i32, i32), turn: u8, gap: i32| {
