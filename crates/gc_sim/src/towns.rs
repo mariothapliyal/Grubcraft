@@ -157,13 +157,15 @@ impl Structures {
         for i in 0..regs.alive.len() {
             // In a Siege, inside a fellow defender's town counts too.
             let p = regs.owner[i];
+            let at = regs.position[i];
             regs.in_town[i] = regs.alive[i]
                 && !regs.on_wall[i]
-                && (towns.inside_at(p, regs.position[i])
-                    || (self.shared != 0
-                        && (0..MAX_PARTIES as PlayerId).any(|q| {
-                            q != p && self.shares(q, p) && towns.inside_at(q, regs.position[i])
-                        })));
+                && if self.shared == 0 {
+                    towns.inside_at(p, at)
+                } else {
+                    (0..MAX_PARTIES as PlayerId)
+                        .any(|q| self.shares(q, p) && towns.inside_at(q, at))
+                };
         }
         self.towns = towns;
     }

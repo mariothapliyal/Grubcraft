@@ -8170,19 +8170,15 @@ impl Running {
             if let MatchKind::Battle(start) = &kind
                 && start.settings.mode == GameMode::Siege
             {
-                let roles = siege_plan::Roles::of(start);
-                let layout = siege_plan::layout(&self.heightmap, &roles);
-                let siege = siege_plan::plan(
+                plan.siege = siege_plan::begin(
                     &self.buildings,
-                    &self.world,
+                    &mut self.world,
+                    &self.heightmap,
                     &conquest::factions(start),
-                    &roles,
-                    &layout,
+                    &siege_plan::Roles::of(start),
                     start.settings.siege_clock,
                 );
-                let done = self.world.siege(&siege.setup());
-                debug_assert!(done, "siege() on a world that has already begun");
-                plan.siege = Some(siege);
+                debug_assert!(plan.siege.is_some(), "siege() refused on a new world");
             }
         } else if roster && !matches!(kind, MatchKind::Replay(_) | MatchKind::Restage(_)) {
             // A Field Battle on the roster table has its heroes, and so

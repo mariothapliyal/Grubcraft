@@ -107,21 +107,33 @@ fn play(
     out
 }
 
+/// What every match reports: the ground taken and given back, the armies
+/// fielded, that supply kept inside the Siege's caps, and that the
+/// attackers took ground.
+fn report_played(report: &mut Report, label: &str, p: &Played) {
+    let (attacked, retaken) = (p.taken_by_attackers, p.retaken);
+    report.metric(
+        format!("{label}: holdings taken by the attackers"),
+        attacked,
+    );
+    report.metric(
+        format!("{label}: holdings taken back by the defenders"),
+        retaken,
+    );
+    let peak = format!("{} / {}", p.peak[0], p.peak[1]);
+    report.metric(format!("{label}: peak supply, attackers / defenders"), peak);
+    report.check(format!("the {label} attackers take ground"), attacked > 0);
+    report.check(
+        format!("supply stays inside the Siege's caps in the {label}"),
+        p.capped,
+    );
+}
+
 fn run(real: &Real, report: &mut Report) {
     let duel = play(real, report, 0, &[EmberClans, CarrionConcord], 1, None);
-    report.metric(
-        "1v1: verdict",
-        format!("{:?} after {} s", duel.verdict.map(|v| v.by), duel.seconds),
-    );
-    report.metric(
-        "1v1: holdings taken by the attackers",
-        duel.taken_by_attackers,
-    );
-    report.metric("1v1: holdings taken back by the defenders", duel.retaken);
-    report.metric(
-        "1v1: peak supply, attackers / defenders",
-        format!("{} / {}", duel.peak[0], duel.peak[1]),
-    );
+    let verdict = format!("{:?} after {} s", duel.verdict.map(|v| v.by), duel.seconds);
+    report.metric("1v1: verdict", verdict);
+    report_played(report, "1v1", &duel);
     report.check(
         "the 1v1 Siege is decided by the clock at the latest",
         duel.verdict.is_some(),
@@ -131,38 +143,11 @@ fn run(real: &Real, report: &mut Report) {
         duel.verdict
             .is_some_and(|v| matches!(v.by, Win::Keep | Win::Clock | Win::Annihilation)),
     );
-    report.check("the 1v1 attackers take ground", duel.taken_by_attackers > 0);
-    report.check(
-        "supply stays inside the Siege's caps in the 1v1",
-        duel.capped,
-    );
 
     let sides = [Brood, Choir, EmberClans, CarrionConcord, Brood];
-    let uneven = play(
-        real,
-        report,
-        3,
-        &sides,
-        2,
-        Some(SIDES_MINUTES * 60 * SECOND),
-    );
-    report.metric(
-        "2v3: holdings taken by the attackers",
-        uneven.taken_by_attackers,
-    );
-    report.metric("2v3: holdings taken back by the defenders", uneven.retaken);
-    report.metric(
-        "2v3: peak supply, attackers / defenders",
-        format!("{} / {}", uneven.peak[0], uneven.peak[1]),
-    );
-    report.check(
-        "the 2v3 attackers take ground",
-        uneven.taken_by_attackers > 0,
-    );
-    report.check(
-        "supply stays inside the Siege's caps in the 2v3",
-        uneven.capped,
-    );
+    let minutes = Some(SIDES_MINUTES * 60 * SECOND);
+    let uneven = play(real, report, 3, &sides, 2, minutes);
+    report_played(report, "2v3", &uneven);
     report.check(
         "both sides of the 2v3 field armies",
         uneven.peak.iter().all(|&p| p > 0),
@@ -177,28 +162,15 @@ fn run(real: &Real, report: &mut Report) {
         CarrionConcord,
     ];
     let full = play(real, report, 4, &sides, 3, Some(FULL_MINUTES * 60 * SECOND));
+    report_played(report, "3v3", &full);
     let mb = |b: usize| format!("{:.1} MB", b as f64 / f64::from(1 << 20));
-    report.metric(
-        "3v3: holdings taken by the attackers",
-        full.taken_by_attackers,
+    let heaps = format!(
+        "{} / {} / {}",
+        mb(duel.heap),
+        mb(uneven.heap),
+        mb(full.heap)
     );
-    report.metric(
-        "3v3: peak supply, attackers / defenders",
-        format!("{} / {}", full.peak[0], full.peak[1]),
-    );
-    report.metric(
-        "sim heap at its peak: 1v1 / 2v3 / 3v3",
-        format!(
-            "{} / {} / {}",
-            mb(duel.heap),
-            mb(uneven.heap),
-            mb(full.heap)
-        ),
-    );
-    report.check(
-        "supply stays inside the Siege's caps in the 3v3",
-        full.capped,
-    );
+    report.metric("sim heap at its peak: 1v1 / 2v3 / 3v3", heaps);
     report.check(
         format!("the 3v3's simulation heap within {}", mb(SIM_HEAP_BUDGET)),
         full.heap <= SIM_HEAP_BUDGET,

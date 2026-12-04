@@ -303,17 +303,6 @@ pub struct SiegeRecord {
 }
 
 impl SiegeRecord {
-    pub fn of(setup: &SiegeSetup) -> SiegeRecord {
-        SiegeRecord {
-            attackers: setup.attackers,
-            clock_ticks: setup.clock_ticks,
-            attacker_percent: setup.attacker_percent,
-            holdings: setup.holdings.iter().take(MAX_HOLDINGS).copied().collect(),
-            works: setup.works.iter().take(MAX_WORKS).copied().collect(),
-            lines: setup.lines.iter().take(MAX_LINES).copied().collect(),
-        }
-    }
-
     pub fn setup(&self) -> SiegeSetup<'_> {
         SiegeSetup {
             attackers: self.attackers,

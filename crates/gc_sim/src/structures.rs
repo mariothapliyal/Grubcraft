@@ -1185,17 +1185,21 @@ impl Structures {
         self.work_left[i] = 0;
         self.growing[i] = false;
         self.larvae[i] = Structures::whole_larvae(self.stats_of(i).flags);
-        let whole = u64::from(self.whole_hp(i));
-        self.hp[i] = (whole * u64::from(percent.clamp(1, 100)) / 100).max(1) as u32;
+        self.set_hp_percent(i, percent);
         self.ground_up(i);
     }
 
     /// Leave building `h` at `percent` of its hit points.
     pub(crate) fn weaken(&mut self, h: StructureHandle, percent: u32) {
         if let Some(i) = self.resolve(h) {
-            let whole = u64::from(self.whole_hp(i));
-            self.hp[i] = (whole * u64::from(percent.clamp(1, 100)) / 100).max(1) as u32;
+            self.set_hp_percent(i, percent);
         }
+    }
+
+    /// Building slot `i` at `percent` (1 to 100) of its whole hit points.
+    fn set_hp_percent(&mut self, i: usize, percent: u32) {
+        let whole = u64::from(self.whole_hp(i));
+        self.hp[i] = (whole * u64::from(percent.clamp(1, 100)) / 100).max(1) as u32;
     }
 
     pub fn get(&self, h: StructureHandle) -> Option<StructureView> {

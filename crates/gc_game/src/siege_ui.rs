@@ -15,19 +15,13 @@ use glam::Vec2;
 use crate::camp_marks::push_dashed_ring;
 use crate::{Running, color_of, from_fx_vec};
 
-/// A holding nobody holds.
-pub const NEUTRAL: [u8; 3] = [150, 150, 150];
+/// A holding nobody holds: grey, as a Shrine nobody holds.
+pub use crate::titan_ui::NEUTRAL;
 
-/// The dashes of a holding's outer ring, and of the inner one that fills as
-/// it is taken.
+/// The dashes of a holding's outer ring; the inner one that fills as it
+/// is taken has a Shrine's (holdings are taken as Shrines are).
 const RING_DASHES: usize = 16;
-const FILL_DASHES: usize = 24;
-
-/// The clock as "m:ss" left, `ticks` ticks from its end (rounded up).
-pub fn clock_text(ticks: u32) -> String {
-    let secs = ticks.div_ceil(TICKS_PER_SECOND);
-    format!("{}:{:02}", secs / 60, secs % 60)
-}
+use crate::titan_ui::{FILL_DASHES, fill_dashes};
 
 /// The names of the holdings, in their own order: "The keep" for the last
 /// objective, else "Act N", with a letter A, B, C when an act has several.
@@ -72,11 +66,6 @@ pub fn keep_text(ticks: u32) -> String {
     format!("Holding the keep {secs}/{KEEP_HOLD_SECS} s")
 }
 
-/// How many of the fill ring's dashes are lit after `secs` of taking.
-pub fn fill_dashes(secs: u8) -> usize {
-    (usize::from(secs.min(TAKE_SECS)) * FILL_DASHES).div_ceil(usize::from(TAKE_SECS))
-}
-
 /// The news line for a holding taken: `by_me` when the viewer took it,
 /// `lost` when it was theirs, else by which side (`attackers`) took it and
 /// whether from someone (`held`).
@@ -91,11 +80,6 @@ pub fn news_line(name: &str, by_me: bool, lost: bool, attackers: bool, held: boo
 }
 
 impl Running {
-    /// Whether player `p` is on the attacking side of the Siege.
-    fn attacks(&self, p: PlayerId) -> bool {
-        (self.world.siege_view()).is_some_and(|v| v.attackers & (1 << p) != 0)
-    }
-
     /// The Siege panel: the clock, the viewer's side and each holding, at
     /// the top right under the top bar. Nothing outside a Siege.
     pub(crate) fn draw_siege_panel(&mut self, screen: (i32, i32)) {
@@ -112,9 +96,9 @@ impl Running {
 
         let clock = view.clock_end.map(|end| {
             let left = end.saturating_sub(self.world.battle_ticks());
-            format!("Clock {}", clock_text(left))
+            format!("Clock {}", crate::company_ui::clock(left))
         });
-        let role = if self.attacks(side) {
+        let role = if view.attacks(side) {
             "You attack"
         } else {
             "You defend"
@@ -147,7 +131,7 @@ impl Running {
             .collect();
         let keep = (holdings
             .iter()
-            .any(|h| h.last && h.holder.is_some_and(|p| self.attacks(p)))
+            .any(|h| h.last && h.holder.is_some_and(|p| view.attacks(p)))
             && view.keep_held > 0)
             .then(|| keep_text(view.keep_held));
 
@@ -249,6 +233,13 @@ impl Running {
 
     /// The news of the last tick's holdings taken.
     pub fn siege_news(&self) -> Vec<String> {
+        let taken = |e: &Event| matches!(e, Event::HoldingTaken { .. });
+        let Some(view) = self.world.siege_view() else {
+            return Vec::new();
+        };
+        if !self.world.events().iter().any(taken) {
+            return Vec::new();
+        }
         let side = self.sandbox.side;
         let names = holding_names(self.world.holdings());
         let mut lines = Vec::new();
@@ -259,7 +250,7 @@ impl Running {
                     name,
                     by == side,
                     from == Some(side),
-                    self.attacks(by),
+                    view.attacks(by),
                     from.is_some(),
                 );
                 lines.push(line);
@@ -281,17 +272,10 @@ mod tests {
             last,
             adds_time: false,
             holder: None,
+            since: 0,
             taking: None,
             taken_once: false,
         }
-    }
-
-    #[test]
-    fn the_clock_reads_minutes_and_seconds_rounded_up() {
-        assert_eq!(clock_text(0), "0:00");
-        assert_eq!(clock_text(1), "0:01");
-        assert_eq!(clock_text(TICKS_PER_SECOND * 125), "2:05");
-        assert_eq!(clock_text(TICKS_PER_SECOND * 600), "10:00");
     }
 
     #[test]
@@ -315,8 +299,6 @@ mod tests {
             keep_text(TICKS_PER_SECOND * 45),
             "Holding the keep 45/120 s"
         );
-        assert_eq!(fill_dashes(0), 0);
-        assert_eq!(fill_dashes(TAKE_SECS), FILL_DASHES);
     }
 
     #[test]

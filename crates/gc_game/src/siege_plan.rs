@@ -132,7 +132,6 @@ pub struct Holding {
     pub adds_time: bool,
     /// Held by the defenders at the start.
     pub held: bool,
-    pub label: String,
 }
 
 /// A Siege's land: where each side starts, the works and the holdings.
@@ -320,7 +319,6 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
             last: false,
             adds_time: true,
             held: true,
-            label: "The forward post".into(),
         },
         Holding {
             at: (gate_mid.0 + fx * 7, gate_mid.1 + fy * 7),
@@ -328,7 +326,6 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
             last: false,
             adds_time: true,
             held: true,
-            label: "Before the gate".into(),
         },
         Holding {
             at: keep,
@@ -336,7 +333,6 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
             last: true,
             adds_time: false,
             held: true,
-            label: "The keep".into(),
         },
     ];
     // The land's own Shrines, nearest the way in first, are act 1's other
@@ -347,14 +343,13 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
         (sx * uy - sy * ux).abs() as i32
     };
     shrines.sort_by_key(off_line);
-    for (k, at) in shrines.into_iter().take(2).enumerate() {
+    for at in shrines.into_iter().take(2) {
         holdings.push(Holding {
             at,
             act: 1,
             last: false,
             adds_time: false,
             held: false,
-            label: format!("Shrine {}", k + 1),
         });
     }
     Layout {
@@ -652,6 +647,21 @@ pub fn plan(
     }
 }
 
+/// Make `world`, fresh from [`World::conquest`], the Siege `roles` play on
+/// `map` (see [`layout`] and [`plan`]): its record for the replay, or None
+/// if the world refused it.
+pub fn begin(
+    table: &Table,
+    world: &mut World,
+    map: &Map,
+    factions: &[Faction],
+    roles: &Roles,
+    clock: SiegeClock,
+) -> Option<SiegeRecord> {
+    let record = plan(table, world, factions, roles, &layout(map, roles), clock);
+    world.siege(&record.setup()).then_some(record)
+}
+
 /// A Conquest plan made a Siege's: everyone starts with the war chest's
 /// store, the match is won by Annihilation (and the Siege's own rulings),
 /// and there is no gathering, nor anything to trade with, hire or rob.
@@ -813,17 +823,15 @@ pub(crate) fn headless<'a>(
     let base = game.plan(gc_ui::lobby::Tempo::Standard, Victories::BOTH);
     let mut plan = conquest_plan(base, factions.len());
     let mut world = game.world(&plan);
-    let layout = layout(&game.map, &roles);
-    let record = self::plan(
+    let record = begin(
         &real.table,
-        &world,
+        &mut world,
+        &game.map,
         factions,
         &roles,
-        &layout,
         SiegeClock::Standard,
     );
-    assert!(world.siege(&record.setup()), "the Siege setup refused");
-    plan.siege = Some(record);
+    plan.siege = Some(record.expect("the Siege setup refused"));
     let orders = opening(&real.data, &world, factions, &roles);
     let stats = world.tick(&orders);
     assert_eq!(

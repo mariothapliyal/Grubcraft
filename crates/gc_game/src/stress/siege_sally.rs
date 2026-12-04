@@ -7,7 +7,7 @@ use gc_sim::gates::GateMode;
 use gc_sim::structures::GATE;
 
 use gc_sim::structures::StructureHandle;
-use gc_sim::{Command, MoraleState, TICKS_PER_SECOND, World};
+use gc_sim::{Command, MoraleState, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, World};
 
 use super::arena::{Arena, Real, SOUTH, attack_nearest, centre, gated_wall, of, order, spawn};
 use super::{Report, Scenario, seconds};
@@ -60,12 +60,7 @@ fn run(real: &Real, report: &mut Report) {
     let mut routed = None;
     let mut carried_in = None;
     for t in 0..ROUT_LIMIT {
-        // The pursuers keep after the nearest defender they can find.
-        let orders = if t % (2 * SECOND) == 0 {
-            attack_nearest(&world, 1, &pursuers, 0)
-        } else {
-            Vec::new()
-        };
+        let orders = pursue(&world, &pursuers, t);
         report.tick(&mut world, &orders);
         if routed.is_none() && of(&world, &archers).any(|r| r.morale == MoraleState::Routing) {
             routed = Some(t);
@@ -97,11 +92,7 @@ fn run(real: &Real, report: &mut Report) {
     report.check("the defender locks the gate", locked.commands_applied == 1);
     let mut at_lock = 0;
     for t in 0..SHUTTING + LOCKED_WATCH {
-        let orders = if t % (2 * SECOND) == 0 {
-            attack_nearest(&world, 1, &pursuers, 0)
-        } else {
-            Vec::new()
-        };
+        let orders = pursue(&world, &pursuers, t);
         report.tick(&mut world, &orders);
         if t == SHUTTING {
             at_lock = inside(&world);
@@ -119,6 +110,15 @@ fn run(real: &Real, report: &mut Report) {
         "no more pursuers get in once it is locked",
         after <= at_lock,
     );
+}
+
+/// Every 2 s the pursuers go after the nearest defender they can find.
+fn pursue(world: &World, pursuers: &[RegimentHandle], t: u32) -> Vec<PlayerCommand> {
+    if t.is_multiple_of(2 * SECOND) {
+        attack_nearest(world, 1, pursuers, 0)
+    } else {
+        Vec::new()
+    }
 }
 
 /// The gate in the defender's wall.

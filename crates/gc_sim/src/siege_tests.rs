@@ -419,7 +419,7 @@ fn the_maps_wall_lines_are_laid_finished_in_lengths() {
     };
     assert_eq!(row(D1), 30, "60 to 89");
     assert_eq!(row(D2), 128 - 93, "93 to the edge, laid in lengths");
-    assert!(walls.iter().all(|s| s.finished()));
+    assert!(walls.iter().all(super::structures::StructureView::finished));
     let weak = walls.iter().find(|s| s.owner == D2).unwrap();
     assert_eq!(weak.hp * 100 / weak.max_hp, 50);
 }

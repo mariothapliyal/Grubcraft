@@ -186,6 +186,9 @@ pub struct Steward {
     /// see them in the world): the building, the unit if one is to be
     /// trained, and when.
     busy: Vec<(StructureHandle, Option<UnitId>, u32)>,
+    /// Mending orders given in a Siege that haven't landed yet, and when
+    /// (see `siegework`).
+    mends: Vec<(StructureHandle, u32)>,
     /// When it last ordered a regiment at each production building, for a
     /// level that spaces its training out ([`Strategy::train_gap`]).
     trained: Vec<(StructureHandle, u32)>,
@@ -329,6 +332,8 @@ impl Steward {
         self.sent
             .retain(|&(_, t)| s.now < t + reaction + SENT_TICKS);
         self.busy.retain(|&(_, _, t)| s.now <= t + reaction);
+        self.mends
+            .retain(|&(_, t)| s.now < t + reaction + SENT_TICKS);
         // What it saved for at its last think (a building, the next tier):
         // the army it trains first while arming, before the build and the
         // tier up that set it again, keeps it back too.
@@ -336,7 +341,9 @@ impl Steward {
         self.ledger.tier = look.tier;
 
         // In a Siege (docs/48) the war chest pays: nothing to gather,
-        // trade or hire, and it arms until its supply is full.
+        // trade or hire, and it arms until its supply is full. (Companies,
+        // shops, the envoy and frontier sites find nothing in a Siege
+        // either; skipping them saves the looking.)
         let siege = siegework::side(s).is_some();
         self.arming = if siege {
             siegework::arming(s)
@@ -386,8 +393,9 @@ impl Steward {
         self.train_workers(s, clicks, &look);
         self.build(s, clicks, &look, rally, front);
         self.evolve(s, clicks, &look, rally);
+        // The Concord's Tithe works in a Siege too.
+        self.contracts(s, clicks, &look);
         if !siege {
-            self.contracts(s, clicks, &look);
             self.envoy(s, clicks, &look);
             self.frontier(s, clicks, &look);
         }
@@ -1167,23 +1175,23 @@ impl Steward {
         let grown = !self.arming
             && production < usize::from(s.plan.producers_per_tier) * usize::from(look.tier.max(1))
             && workers >= 8 + 6 * production;
-        let more = || {
-            (opening_more || grown)
-                .then(|| self.production_type(s, look))
-                .flatten()
-                .map(|b| (b, self.inner_spot(look)))
+        // In a Siege, production enough to spend the war chest on.
+        let siege = siegework::side(s).is_some();
+        let want_more = if siege {
+            production < siegework::PRODUCERS
+        } else {
+            opening_more || grown
         };
-        let siege_more = || {
-            (production < siegework::PRODUCERS)
+        let more = || {
+            want_more
                 .then(|| self.production_type(s, look))
                 .flatten()
                 .map(|b| (b, self.inner_spot(look)))
         };
         // A Siege's supply comes from holdings, not housing, and it can't
-        // expand: production to spend the war chest on, and what the
-        // army needs beside it.
-        let wanted: Option<(&KitBuilding, Vec2)> = if siegework::side(s).is_some() {
-            siege_more()
+        // expand: production, and what the army needs beside it.
+        let wanted: Option<(&KitBuilding, Vec2)> = if siege {
+            more()
                 .or_else(hatch)
                 .or_else(|| self.chamber(s, look))
                 .or_else(|| self.hero_hall(s, look))

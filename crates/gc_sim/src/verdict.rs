@@ -328,7 +328,7 @@ pub(crate) fn one_side(mask: u8, stances: &Stances) -> Option<PlayerId> {
 }
 
 /// The parties in `mask`, lowest first.
-fn parties(mask: u8) -> impl Iterator<Item = PlayerId> + Clone {
+pub(crate) fn parties(mask: u8) -> impl Iterator<Item = PlayerId> + Clone {
     (0..MAX_PARTIES as PlayerId).filter(move |&p| mask & (1 << p) != 0)
 }
 

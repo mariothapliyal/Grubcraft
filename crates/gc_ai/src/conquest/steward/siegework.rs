@@ -4,11 +4,12 @@
 //! walls, gates and towers the enemy has knocked about: its own, and as a
 //! defender those of the side it holds the fortress with.
 
-use gc_sim::structures::{GATE, LINE, Role};
+use gc_sim::structures::{GATE, LINE, Role, StructureHandle};
 use gc_sim::{Command, PlayerId};
 
 use super::{Clicks, Look, Steward};
 use crate::conquest::Sense;
+use crate::perception::v2;
 
 /// Production buildings it keeps to spend the war chest.
 pub(super) const PRODUCERS: usize = 5;
@@ -24,12 +25,7 @@ const ARMED_SLACK: u32 = 4;
 
 /// In a Siege, whether its side attacks.
 pub(super) fn side(s: &Sense) -> Option<bool> {
-    let siege = s.world.siege_view()?;
-    Some(on(siege.attackers, s.party))
-}
-
-fn on(mask: u8, p: PlayerId) -> bool {
-    mask.checked_shr(u32::from(p)).is_some_and(|m| m & 1 == 1)
+    Some(s.world.siege_view()?.attacks(s.party))
 }
 
 pub(super) fn workers(attacker: bool) -> usize {
@@ -62,52 +58,51 @@ impl Steward {
             return;
         }
         let table = structures.buildings();
-        let defender = on(siege.defenders, s.party);
-        let ours = |owner: PlayerId| owner == s.party || defender && on(siege.defenders, owner);
-        let mending = |h| {
-            look.workers
-                .iter()
-                .filter(|w| s.world.building_target(w.handle) == Some(h))
-                .count()
-        };
-        let mut menders: usize = (structures.iter())
-            .filter(|v| ours(v.owner) && v.built_percent >= 100)
-            .map(|v| mending(v.handle))
-            .sum();
-        // The most knocked about first.
-        let mut hurt: Vec<_> = (structures.iter())
-            .filter(|v| ours(v.owner) && v.built_percent >= 100 && v.max_hp > 0)
-            .filter(|v| u64::from(v.hp) * 100 < u64::from(v.max_hp) * u64::from(MEND_BELOW))
-            .filter(|v| {
-                table.get(usize::from(v.building)).is_some_and(|b| {
-                    b.flags & (LINE | GATE) != 0 || matches!(b.role, Role::Defence | Role::Main)
-                })
+        let ours =
+            |owner: PlayerId| owner == s.party || siege.defends(s.party) && siege.defends(owner);
+        let mends_works = |b: u16| {
+            table.get(usize::from(b)).is_some_and(|b| {
+                b.flags & (LINE | GATE) != 0 || matches!(b.role, Role::Defence | Role::Main)
             })
-            .filter(|v| !self.is_busy(v.handle) && mending(v.handle) == 0)
+        };
+        // What its workers are building or mending now.
+        let targets: Vec<StructureHandle> = (look.workers.iter())
+            .filter_map(|w| s.world.building_target(w.handle))
             .collect();
-        hurt.sort_by_key(|v| u64::from(v.hp) * 1000 / u64::from(v.max_hp));
-        for v in hurt {
-            if menders >= MENDERS {
-                return;
-            }
-            let at = glam::Vec2::new(
-                v.tile.0 as f32 + f32::from(v.width) / 2.0,
-                v.tile.1 as f32 + f32::from(v.depth) / 2.0,
-            );
-            let Some(w) = self.builder(s, look, at) else {
-                return;
-            };
-            if clicks.give(
-                s.now,
-                Command::Construct {
-                    regiment: w,
-                    structure: v.handle,
-                },
-            ) {
-                self.sent.push((w, s.now));
-                self.busy.push((v.handle, None, s.now));
-                menders += 1;
+        let mut menders = 0;
+        let mut hurt = Vec::new();
+        for v in structures
+            .iter()
+            .filter(|v| ours(v.owner) && v.built_percent >= 100)
+        {
+            let on_it = targets.iter().filter(|&&h| h == v.handle).count();
+            menders += on_it;
+            let knocked = u64::from(v.hp) * 100 < u64::from(v.max_hp) * u64::from(MEND_BELOW);
+            if knocked && on_it == 0 && mends_works(v.building) && !self.mending(v.handle) {
+                hurt.push(v);
             }
         }
+        // The most knocked about first.
+        hurt.sort_by_key(|v| u64::from(v.hp) * 1000 / u64::from(v.max_hp.max(1)));
+        for v in hurt.into_iter().take(MENDERS.saturating_sub(menders)) {
+            let Some(w) = self.builder(s, look, v2(v.centre())) else {
+                return;
+            };
+            let order = Command::Construct {
+                regiment: w,
+                structure: v.handle,
+            };
+            if clicks.give(s.now, order) {
+                // Not in `busy`, which reads an order on a finished
+                // building as an upgrade.
+                self.sent.push((w, s.now));
+                self.mends.push((v.handle, s.now));
+            }
+        }
+    }
+
+    /// Whether a mending order to building `h` is still on its way.
+    fn mending(&self, h: StructureHandle) -> bool {
+        self.mends.iter().any(|m| m.0 == h)
     }
 }

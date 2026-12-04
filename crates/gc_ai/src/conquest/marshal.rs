@@ -1495,21 +1495,26 @@ fn usual_wave(s: &Sense, persona: &Personality) -> f32 {
 fn capped(s: &Sense) -> bool {
     s.world
         .bank(s.party)
-        .is_some_and(|b| b.supply_used + CAP_SLACK >= b.supply_cap.clamp(1, SUPPLY_LIMIT))
+        .is_some_and(|b| b.supply_used + CAP_SLACK >= b.supply_cap.clamp(1, supply_ceiling(s, b)))
 }
 
 /// Whether its supply (workers too) is four fifths of the limit or more:
 /// its army is near as big as it gets, and out on an attack it goes to
 /// hold the Heart, which wins,
 /// rather than hunt about the map for bases. Full armies marching from one
-/// far start to another left games of four undecided. In a Siege the
-/// limit is its own cap, which its holdings raise.
+/// far start to another left games of four undecided.
 fn near_limit(s: &Sense) -> bool {
-    let siege = s.world.siege_view().is_some();
-    s.world.bank(s.party).is_some_and(|b| {
-        let limit = if siege { b.supply_cap } else { SUPPLY_LIMIT };
-        b.supply_used >= limit * 4 / 5
-    })
+    (s.world.bank(s.party)).is_some_and(|b| b.supply_used >= supply_ceiling(s, b) * 4 / 5)
+}
+
+/// The most supply it can ever field: [`SUPPLY_LIMIT`], or in a Siege its
+/// own cap, which its holdings raise past that.
+fn supply_ceiling(s: &Sense, b: gc_sim::economy::Bank) -> u32 {
+    if s.world.siege_view().is_some() {
+        b.supply_cap
+    } else {
+        SUPPLY_LIMIT
+    }
 }
 
 /// How far from its army a mind goes to break an enemy dam, tiles.
@@ -1667,7 +1672,7 @@ fn ground(s: &Sense) -> Option<gc_sim::verdict::HeartView> {
         return s.world.heart();
     };
     let ours = |p: Option<gc_sim::PlayerId>| p.is_some_and(|p| !s.view.rival(s.party, p));
-    let attacker = siege.attackers >> s.party & 1 == 1;
+    let attacker = siege.attacks(s.party);
     let holdings = s.world.holdings();
     let pick = if attacker {
         // Holding the last objective, it stays there till it has won.
@@ -1685,7 +1690,7 @@ fn ground(s: &Sense) -> Option<gc_sim::verdict::HeartView> {
         at: pick.at,
         unlock: 0,
         open: true,
-        held: pick.holder.map(|p| (p, 0)),
+        held: pick.holder.map(|p| (p, pick.since)),
     })
 }
 

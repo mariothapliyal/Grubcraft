@@ -39,11 +39,11 @@
 use alloc::vec::Vec;
 use gc_fixed::FxVec2;
 
-use crate::events::Event;
+use crate::events::{Event, owner_bit};
 use crate::generals::near;
 use crate::hash::StateHasher;
 use crate::structures::{BuildingId, Role, footprint_centre};
-use crate::verdict::{Verdict, Win};
+use crate::verdict::{Verdict, Win, parties};
 use crate::{Command, MAX_PARTIES, PlayerCommand, PlayerId, TICKS_PER_SECOND};
 
 /// What every player is paid a minute, before the attackers' share.
@@ -65,9 +65,9 @@ pub const SUPPLY_BASE: u32 = 120;
 pub const SUPPLY_PER_HOLDING: u32 = 10;
 pub const SUPPLY_MAX: u32 = 180;
 /// Regiments this near a holding take or contest it, tiles.
-pub const TAKE_TILES: i32 = 5;
+pub const TAKE_TILES: i32 = crate::shrines::CAPTURE_TILES;
 /// How long a side must stand at a holding to take it, seconds.
-pub const TAKE_SECS: u8 = 20;
+pub const TAKE_SECS: u8 = crate::shrines::CAPTURE_SECS;
 /// What every defending regiment loses, in whole points, when the attackers
 /// take a holding.
 pub const LOST_GROUND_MORALE: i16 = 10;
@@ -156,6 +156,8 @@ pub struct Holding {
     pub adds_time: bool,
     /// Who holds it.
     pub holder: Option<PlayerId>,
+    /// The tick its holder took it (0 for a holding held from the start).
+    pub since: u32,
     /// Who is taking it, and for how many seconds so far.
     pub taking: Option<(PlayerId, u8)>,
     /// Whether the attackers have taken it before.
@@ -171,6 +173,18 @@ pub struct SiegeView {
     pub clock_end: Option<u32>,
     /// How long the attackers have held the last objective, ticks.
     pub keep_held: u32,
+}
+
+impl SiegeView {
+    /// Whether player `p` attacks.
+    pub fn attacks(&self, p: PlayerId) -> bool {
+        self.attackers & owner_bit(p) != 0
+    }
+
+    /// Whether player `p` defends.
+    pub fn defends(&self, p: PlayerId) -> bool {
+        self.defenders & owner_bit(p) != 0
+    }
 }
 
 /// A Siege in play.
@@ -191,16 +205,18 @@ pub struct Siege {
 impl Siege {
     pub(crate) fn new(setup: &SiegeSetup, players: u8) -> Siege {
         let attackers = setup.attackers & players;
+        let defenders = players & !attackers;
         Siege {
             attackers,
-            defenders: players & !attackers,
+            defenders,
             holdings: (setup.holdings.iter().take(MAX_HOLDINGS))
                 .map(|h| Holding {
                     at: h.at,
                     act: h.act,
                     last: h.last,
                     adds_time: h.adds_time,
-                    holder: h.holder.filter(|&p| (players & !attackers) >> p & 1 == 1),
+                    holder: h.holder.filter(|&p| defenders & owner_bit(p) != 0),
+                    since: 0,
                     taking: None,
                     taken_once: false,
                 })
@@ -213,15 +229,11 @@ impl Siege {
     }
 
     pub(crate) fn attacks(&self, p: PlayerId) -> bool {
-        self.attackers
-            .checked_shr(u32::from(p))
-            .is_some_and(|m| m & 1 == 1)
+        self.attackers & owner_bit(p) != 0
     }
 
     pub(crate) fn defends(&self, p: PlayerId) -> bool {
-        self.defenders
-            .checked_shr(u32::from(p))
-            .is_some_and(|m| m & 1 == 1)
+        self.defenders & owner_bit(p) != 0
     }
 
     /// How many holdings each player holds.
@@ -295,6 +307,7 @@ impl Siege {
         h.u32(self.holdings.len() as u32);
         for s in &self.holdings {
             h.u8(s.holder.unwrap_or(u8::MAX));
+            h.u32(s.since);
             let (p, secs) = s.taking.unwrap_or((u8::MAX, 0));
             h.u8(p);
             h.u8(secs);
@@ -306,14 +319,23 @@ impl Siege {
 impl crate::World {
     /// Make this Conquest match a Siege (see the module docs): lay the
     /// map's works, share them among the defenders, and start the clock.
-    /// Only on a Conquest match's own world, before its first tick, once;
-    /// returns whether it was done.
+    /// Only on a Conquest match's own world, before its first tick, once,
+    /// with sides that are the match's teams; returns whether it was done.
     pub fn siege(&mut self, setup: &SiegeSetup) -> bool {
         if self.tick != 0 || self.scratch || self.siege.is_some() {
             return false;
         }
         let players = self.stances.players_mask();
         let siege = Siege::new(setup, players);
+        // The sides must be the match's teams: every attacker an enemy of
+        // every defender, and no side at war within itself.
+        let hostile = |p, q| self.stances.hostile(p, q);
+        let one_side = |m: u8| parties(m).all(|p| parties(m).all(|q| !hostile(p, q)));
+        let at_war =
+            parties(siege.attackers).all(|a| parties(siege.defenders).all(|d| hostile(a, d)));
+        if !(at_war && one_side(siege.attackers) && one_side(siege.defenders)) {
+            return false;
+        }
         let Some(c) = &mut self.conquest else {
             return false;
         };
@@ -322,7 +344,7 @@ impl crate::World {
         c.structures.cap_supply(siege.supply_caps());
         let mut cleared = Vec::new();
         for w in setup.works {
-            let tile = (i32::from(w.tile.0), i32::from(w.tile.1));
+            let tile = crate::tile(w.tile);
             let fits = usize::from(w.owner) < MAX_PARTIES
                 && (c.check(
                     &[],
@@ -359,11 +381,10 @@ impl crate::World {
             .iter()
             .filter(|l| usize::from(l.owner) < MAX_PARTIES)
         {
-            let at = |t: (i16, i16)| (i32::from(t.0), i32::from(t.1));
             c.lay_finished_wall(
                 l.owner,
                 l.building,
-                (at(l.from), at(l.to)),
+                (crate::tile(l.from), crate::tile(l.to)),
                 u32::from(l.hp_percent),
                 &mut self.nav,
                 &self.regiments,
@@ -415,7 +436,7 @@ impl crate::World {
                 let Some(b) = c.structures.buildings().get(usize::from(building)) else {
                     return false;
                 };
-                let tile = (i32::from(tile.0), i32::from(tile.1));
+                let tile = crate::tile(tile);
                 match b.role {
                     Role::Main | Role::Outpost => {
                         siege.may_found(pc.player, footprint_centre(b.footprint(tile, turn)))
@@ -463,58 +484,29 @@ impl crate::World {
 
     /// Holding `k`'s second.
     fn tend_holding(&mut self, k: usize) {
-        let Some(siege) = &self.siege else { return };
-        let s = siege.holdings[k];
+        let Some(siege) = &mut self.siege else { return };
         let regs = &self.regiments;
         let stances = &self.stances;
         let players = siege.attackers | siege.defenders;
-        let mut present = 0u8;
-        for i in 0..regs.alive.len() {
-            let p = regs.owner[i];
-            if regs.fit(i)
-                && !regs.on_wall[i]
-                && usize::from(p) < MAX_PARTIES
-                && players >> p & 1 == 1
-                && near(regs.position[i], s.at, TAKE_TILES)
-            {
-                present |= 1 << p;
-            }
-        }
-        let taker = crate::verdict::one_side(present, stances);
-        let held_by_them = |p: PlayerId| s.holder.is_some_and(|h| !stances.hostile(h, p));
         let attackers = siege.attackers;
-        let mut taken = None;
-        let Some(siege) = &mut self.siege else { return };
         let holding = &mut siege.holdings[k];
-        match taker {
-            Some(p) if !held_by_them(p) => {
-                let secs = match holding.taking {
-                    Some((q, secs)) if q == p => secs + 1,
-                    _ => 1,
-                };
-                if secs >= TAKE_SECS {
-                    taken = Some((p, holding.holder));
-                    holding.holder = Some(p);
-                    holding.taking = None;
-                } else {
-                    holding.taking = Some((p, secs));
-                }
-            }
-            None if present != 0 => {}
-            _ => holding.taking = None,
+        // Regiments manning a wall hold it, not the ground.
+        let present = crate::shrines::presence(regs, holding.at, |i, p| {
+            !regs.on_wall[i] && players & owner_bit(p) != 0
+        });
+        let taken =
+            crate::shrines::capture(&mut holding.holder, &mut holding.taking, present, stances);
+        if taken.is_some() {
+            holding.since = self.tick;
         }
         // The last objective's hold.
         if holding.last {
-            let held_by_attackers = holding.holder.is_some_and(|h| attackers >> h & 1 == 1);
+            let held_by_attackers = holding
+                .holder
+                .is_some_and(|h| attackers & owner_bit(h) != 0);
             let contested = held_by_attackers
-                && present & !attackers != 0
-                && (0..MAX_PARTIES as PlayerId)
-                    .filter(|&q| present >> q & 1 == 1)
-                    .any(|q| {
-                        (0..MAX_PARTIES as PlayerId)
-                            .filter(|&a| attackers >> a & 1 == 1)
-                            .any(|a| stances.hostile(a, q))
-                    });
+                && parties(present & !attackers)
+                    .any(|q| parties(attackers).any(|a| stances.hostile(a, q)));
             if !held_by_attackers || taken.is_some() {
                 siege.keep_held = 0;
             } else if !contested {
@@ -522,7 +514,7 @@ impl crate::World {
             }
         }
         let Some((by, from)) = taken else { return };
-        let by_attackers = attackers >> by & 1 == 1;
+        let by_attackers = attackers & owner_bit(by) != 0;
         if by_attackers && !holding.taken_once {
             holding.taken_once = true;
             if holding.adds_time && siege.clock_end > 0 {
@@ -558,9 +550,8 @@ impl crate::World {
             return;
         };
         let held = siege.held();
-        for p in 0..MAX_PARTIES as PlayerId {
-            let player = (siege.attackers | siege.defenders) >> p & 1 == 1;
-            if !player || self.judge.throne().is_some_and(|t| t.is_out(p)) {
+        for p in parties(siege.attackers | siege.defenders) {
+            if self.judge.throne().is_some_and(|t| t.is_out(p)) {
                 continue;
             }
             let (grub, marrow) = siege.pay(p, held[usize::from(p)]);
@@ -577,9 +568,9 @@ impl crate::World {
             return;
         }
         let lowest = |mask: u8| {
-            (0..MAX_PARTIES as PlayerId)
-                .find(|&p| mask >> p & 1 == 1 && !self.judge.throne().is_some_and(|t| t.is_out(p)))
-                .or_else(|| (0..MAX_PARTIES as PlayerId).find(|&p| mask >> p & 1 == 1))
+            parties(mask)
+                .find(|&p| !self.judge.throne().is_some_and(|t| t.is_out(p)))
+                .or_else(|| parties(mask).next())
         };
         let battle = self.battle_ticks();
         let verdict = if siege.keep_held >= KEEP_HOLD_SECS * TICKS_PER_SECOND {
