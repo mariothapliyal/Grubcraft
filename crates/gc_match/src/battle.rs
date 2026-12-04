@@ -100,9 +100,8 @@ pub struct Party {
     pub faction: Option<Faction>,
 }
 
-/// A side's name, or its number past the party list.
-/// A side's name: a player's, or the world parties' own (the Titan-spawn,
-/// the Grubfolk).
+/// A side's name: a player's, the world parties' own (the Titan-spawn,
+/// the Grubfolk), or its number past the party list.
 pub fn party_name(parties: &[Party], side: PlayerId) -> String {
     match side {
         gc_sim::TITAN_SPAWN => "Titan-spawn".into(),

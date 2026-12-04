@@ -8,8 +8,8 @@
 //!   it (before the army trains, as for a hero) for up to [`GOAL`].
 //! - **Hiring.** It walks a worker to the company at once and hires it
 //!   when the worker is there and the sim's check says yes (coin and
-//!   supply) and it has banked the first minute's upkeep after it too, and
-//!   [`SPARE`] Grub; meanwhile the Envoy hires no hamlet mercenaries. A
+//!   supply), it has banked the first minute's upkeep after it too and
+//!   [`SPARE`] Grub, and it earns [`EARNINGS_PER_UPKEEP`] times the upkeep; meanwhile the Envoy hires no hamlet mercenaries. A
 //!   company is worth more than a hamlet's one or two.
 //! - **Paying.** It never cheats: it saves for each upkeep from
 //!   [`UPKEEP_SOON`] before it falls due, ahead of anything else it saves
@@ -29,7 +29,7 @@ use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 
 use super::envoy::behind;
 use super::{Clicks, Look, Steward};
-use crate::conquest::{Sense, spymaster};
+use crate::conquest::{Sense, covers, spymaster};
 use crate::perception::v2;
 
 /// How often it thinks about the companies.
@@ -54,6 +54,8 @@ const GOAL: u32 = 90 * TICKS_PER_SECOND;
 const UPKEEP_SOON: u32 = 20 * TICKS_PER_SECOND;
 /// A worker sent stops this short of the company, tiles.
 const STOP_SHORT: f32 = 4.0;
+/// It hires a company only while it earns this many times its upkeep.
+const EARNINGS_PER_UPKEEP: u32 = 2;
 /// How long it wants no company after letting one go unpaid, ticks.
 const REST: u32 = 4 * 60 * TICKS_PER_SECOND;
 
@@ -81,8 +83,7 @@ impl Steward {
                 (companies[k].duty, s.world.company_quote(s.party, k))
             {
                 let owed = if overdue { 2 } else { 1 };
-                let short =
-                    bank.grub < owed * q.upkeep.grub || bank.marrow < owed * q.upkeep.marrow;
+                let short = !covers(bank, (owed * q.upkeep.grub, owed * q.upkeep.marrow));
                 if short
                     && (overdue || due <= s.now + THINK)
                     && clicks.give(s.now, Command::DismissCompany { company: k as u8 })
@@ -98,7 +99,7 @@ impl Steward {
         let outbid = (0..companies.len()).find(|&k| {
             s.world
                 .outbid_check(s.party, k)
-                .is_ok_and(|q| bank.grub >= q.now.grub + SPARE && bank.marrow >= q.now.marrow)
+                .is_ok_and(|q| covers(bank, (q.now.grub + SPARE, q.now.marrow)))
         });
         if let Some(k) = outbid {
             clicks.give(s.now, Command::Outbid { company: k as u8 });
@@ -110,8 +111,9 @@ impl Steward {
             return;
         };
         match s.world.hire_company_check(s.party, k) {
-            // The first minute's upkeep after the hire, and some over.
-            Ok(q) if !covers(bank, hire_and_upkeep(q)) => {}
+            // The first minute's upkeep after the hire, and some over, and
+            // the earnings to keep paying it.
+            Ok(q) if !covers(bank, hire_and_upkeep(q)) || !self.keeps_up(q) => {}
             Ok(_) => {
                 clicks.give(s.now, Command::HireCompany { company: k as u8 });
                 self.company_trip = None;
@@ -172,6 +174,7 @@ impl Steward {
         };
         self.goal = (0..companies.len())
             .filter(|&k| free(k))
+            .filter(|&k| (s.world.company_quote(s.party, k)).is_some_and(|q| self.keeps_up(q)))
             .filter_map(|k| Some((k, v2(s.world.company_at(k)?))))
             .filter(|&(_, at)| {
                 at.distance(home) <= REACH
@@ -216,6 +219,14 @@ impl Steward {
     }
 }
 
+impl Steward {
+    /// Whether what it earns pays company upkeep `q` [`EARNINGS_PER_UPKEEP`]
+    /// times over, so the upkeep never eats the army.
+    fn keeps_up(&self, q: CompanyQuote) -> bool {
+        self.earned_a_minute() >= EARNINGS_PER_UPKEEP * q.upkeep.grub
+    }
+}
+
 /// What it banks before hiring a company quoted `q`: the hire, the first
 /// minute's upkeep after it, and [`SPARE`] Grub.
 fn hire_and_upkeep(q: CompanyQuote) -> (u32, u32) {
@@ -223,9 +234,4 @@ fn hire_and_upkeep(q: CompanyQuote) -> (u32, u32) {
         q.now.grub + q.upkeep.grub + SPARE,
         q.now.marrow + q.upkeep.marrow,
     )
-}
-
-/// Whether `bank` holds `(grub, marrow)`.
-fn covers(bank: gc_sim::Bank, (grub, marrow): (u32, u32)) -> bool {
-    bank.grub >= grub && bank.marrow >= marrow
 }

@@ -98,6 +98,12 @@ enum Target {
 
 impl Steward {
     /// Keep count of what it earns (every think), for the rafts' budget.
+    /// The Grub it has earned a minute, over the last [`EARNED_OVER`].
+    pub(super) fn earned_a_minute(&self) -> u32 {
+        let earned: u32 = self.riverwork.earned.iter().map(|e| e.1).sum();
+        earned * 60 * TICKS_PER_SECOND / EARNED_OVER
+    }
+
     pub(super) fn count_earnings(&mut self, s: &Sense) {
         let Some(bank) = s.world.bank(s.party) else {
             return;

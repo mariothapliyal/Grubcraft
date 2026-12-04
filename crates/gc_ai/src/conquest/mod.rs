@@ -156,13 +156,17 @@ pub struct Realm {
     reads: Vec<spymaster::Scouted>,
     next_read: u32,
     /// Since when it has had no regiment and no coin for a worker (see
-    /// [`Realm::hopeless`]), and whether it has conceded.
+    /// [`Realm::hopeless`]).
     hopeless_since: Option<u32>,
-    conceded: bool,
 }
 
 /// Ticks between its looks at its enemies' builds.
 const READ_TICKS: u32 = 2 * gc_sim::TICKS_PER_SECOND;
+/// Whether `bank` holds `(grub, marrow)`.
+pub(crate) fn covers(bank: gc_sim::Bank, (grub, marrow): (u32, u32)) -> bool {
+    bank.grub >= grub && bank.marrow >= marrow
+}
+
 /// How long it goes with nothing left (no regiment, no coin for a worker)
 /// before it concedes: long enough for anything training to come out.
 const HOPELESS_TICKS: u32 = 90 * gc_sim::TICKS_PER_SECOND;
@@ -197,7 +201,6 @@ impl Realm {
             reads: Vec::new(),
             next_read: 0,
             hopeless_since: None,
-            conceded: false,
         }
     }
 
@@ -293,7 +296,7 @@ impl Realm {
 
     /// Whether it has given up: with no regiment left, not even a worker,
     /// and not the coin for a worker, for [`HOPELESS_TICKS`] on end, it
-    /// concedes (once) rather than stand idle to the end of the match.
+    /// concedes rather than stand idle to the end of the match.
     fn hopeless(
         &mut self,
         world: &World,
@@ -302,20 +305,16 @@ impl Realm {
         journal: &mut crate::journal::Journal,
         out: &mut Vec<PlayerCommand>,
     ) -> bool {
-        if self.conceded {
+        if world.has_conceded(party) {
             return true;
         }
         let now = view.tick;
-        let worker = (self.kit.units.iter())
-            .filter(|u| u.unit.worker)
-            .map(|u| (u32::from(u.unit.cost_grub), u32::from(u.unit.cost_marrow)))
-            .min();
-        let broke = match (world.bank(party), worker) {
-            (Some(b), Some((g, m))) => b.grub < g || b.marrow < m,
+        let broke = || match (world.bank(party), self.kit.worker()) {
+            (Some(b), Some(w)) => !covers(b, (w.unit.cost_grub.into(), w.unit.cost_marrow.into())),
             _ => false,
         };
-        let none = !view.regiments.iter().any(|r| r.owner == party);
-        if !(none && broke) || world.verdict().is_some() || world.is_out(party) {
+        let none = || !view.regiments.iter().any(|r| r.owner == party);
+        if world.verdict().is_some() || world.is_out(party) || !none() || !broke() {
             self.hopeless_since = None;
             return false;
         }
@@ -323,7 +322,6 @@ impl Realm {
         if now < since + HOPELESS_TICKS {
             return false;
         }
-        self.conceded = true;
         journal.note(
             now,
             "Nothing left to fight or work with: conceding".to_string(),
