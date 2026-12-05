@@ -6,7 +6,7 @@
 //! it builds a siege ramp up a map's ramp site once its army holds the
 //! foot.
 
-use gc_sim::structures::{GATE, LINE, Role, StructureHandle};
+use gc_sim::structures::{BuildingStats, GATE, LINE, Role, StructureHandle};
 use gc_sim::{Command, PlayerId};
 
 use glam::Vec2;
@@ -162,11 +162,10 @@ impl Steward {
         }
         // One ramp at a time for its side: none while an ally's goes up.
         let attackers_ramps = || {
+            let table = structures.buildings();
             (structures.iter()).filter(|v| {
-                siege.attacks(v.owner) && {
-                    let b = structures.buildings().get(usize::from(v.building));
-                    b.is_some_and(|b| b.is_ramp())
-                }
+                siege.attacks(v.owner)
+                    && (table.get(usize::from(v.building))).is_some_and(BuildingStats::is_ramp)
             })
         };
         if attackers_ramps().any(|v| !v.finished()) {

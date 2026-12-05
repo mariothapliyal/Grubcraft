@@ -16,7 +16,7 @@ use crate::siege::{
     HoldingKind, HoldingSetup, KEEP_HOLD_SECS, LineSetup, PAY_SECS, ROAD_POINTS, ReliefSetup,
     SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP, WaySetup, WorkSetup,
 };
-use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, Trap, WallTwist};
+use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, StructureView, Trap, WallTwist};
 use crate::test_util::{order, spawn};
 use crate::verdict::{Victories, Win};
 use crate::{
@@ -704,14 +704,17 @@ fn a_ramp_site_is_shut_until_the_attackers_build_a_ramp_up_it_from_the_foot() {
     let mut first = None;
     for _ in 0..60 * TICKS_PER_SECOND {
         w.tick(&[]);
-        if let Some(v) = ramp_tiles(&w).into_iter().find(|v| v.finished()) {
+        if let Some(v) = ramp_tiles(&w).into_iter().find(StructureView::finished) {
             first = Some(v.tile);
             break;
         }
     }
     assert!(foot.contains(&first.expect("a tile finished")), "{first:?}");
     run(&mut w, 300, &mut log);
-    assert!(ramp_tiles(&w).iter().all(|v| v.finished()), "built up");
+    assert!(
+        ramp_tiles(&w).iter().all(StructureView::finished),
+        "built up"
+    );
     assert!(w.nav.standable(A, middle), "open now");
     assert!(w.nav.standable(D1, middle), "to everyone");
 }
@@ -723,7 +726,7 @@ fn those_on_a_ramp_tile_that_falls_drop_to_its_foot_hurt() {
     let worker = spawn(&mut w, A, WORKERS, 28, 40);
     assert!(draw_ramp(&mut w, A, worker));
     run(&mut w, 360, &mut log);
-    assert!(ramp_tiles(&w).iter().all(|v| v.finished()));
+    assert!(ramp_tiles(&w).iter().all(StructureView::finished));
     let on = spawn(&mut w, A, SOLDIERS, 37, 40);
     let v = |w: &World| w.regiments.iter().find(|r| r.handle == on).unwrap();
     let hp = |w: &World| -> u32 {
