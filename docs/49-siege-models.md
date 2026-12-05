@@ -2,7 +2,7 @@
 
 The fifteen 3D models of Siege's kit ([48](48-siege.md), "The siege kit" and stage 3): a ram, a siege tower, a wall-breaker and a siege-ramp kit for each faction, with the Ember Clans' Battering Ram standing in as their ram. Mario approved the Siege plan on 2026-12-05 (1:12 am NZDT) and asked for it to be built "really damn good". All the modelling is by Sonnet 5.5 alone, one modeller a faction (the 3D modelling rule).
 
-**Built so far:** all fifteen models are built, baked into two packs and checked by the clearance test (2026-12-05). The eleven unit models dress the siege kit's units since stage 3a (each unit by its own name, `data/rosters/*.ron`, `siege_kit:`). The tower looks, the chunks and the ramp kits wait on the ramp work (stage 3b). `--showroom NAME` stands any of them in a row for a look (names as in the tables below).
+**Built so far:** all fifteen models are built, baked into two packs and checked by the clearance test (2026-12-05). The eleven unit models dress the siege kit's units since stage 3a (each unit by its own name, `data/rosters/*.ron`, `siege_kit:`). The ramp kits draw the siege ramps since stage 3b ([48](48-siege.md), "As built (stage 3b)"); the tower looks and the chunks wait for tower building. `--showroom NAME` stands any of them in a row for a look (names as in the tables below).
 
 ## What is in the kit
 
@@ -55,7 +55,7 @@ Pattern: the timber bridge kit (docs/26, "Look (2026-10-31): the timber kit"). 1
 | `Head` | The top, where the ramp meets the cliff top and the wall: 5 × 1.5 |
 | `Buttress` | Props the underside on a steep step; repeats across the deck |
 
-Two atlases per kit (a `deck` set and an edge/works set), deck tiles at most 2,500 triangles, other pieces at most 1,500. A finished tile opens its tile for walking. The intended use is that the game shows `Footing`, then `Frame`, then a deck as workers lay it, and `Deck Broken` or the burnt piece as it is hurt; the Siege rules and the drawing code that lay the kit (like `bridge_kit`) are not built yet.
+Two atlases per kit (a `deck` set and an edge/works set), deck tiles at most 2,500 triangles, other pieces at most 1,500. A finished tile opens its tile for walking. In the game (`crates/gc_game/src/ramp_kit.rs`, since stage 3b) each row of a ramp shows one 5-wide piece on its middle tile, pitched to the slope under it and let down 0.30 so the deck's face is the drawn ground: `Footing` while any tile of the row is under half built, then `Frame`, then `Deck A` or `Deck B` (by a hash of the tile), `Deck Broken` below half hit points and the burnt piece below a fifth; `Kerb` on both sides of finished rows, a `Kerb Post` every second row, `Foot` behind the foot row and `Head` ahead of the top row once those rows are finished. `Buttress` is not used yet.
 
 ## The clearance check
 

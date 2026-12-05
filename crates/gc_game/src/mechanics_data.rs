@@ -1321,6 +1321,15 @@ fn siege_entry() -> GuideEntry {
             siege_kit::BRACED_PERCENT
         ),
     );
+    fact(
+        &mut f,
+        "Siege ramp",
+        format!(
+            "Attackers draw it from a ramp site's foot to its top: {} wide, built from the foot up; \
+             a finished tile opens the slope to anyone, a fallen one drops those on it to the foot",
+            tiles(u32::from(gc_sim::ramps::RAMP_WIDTH))
+        ),
+    );
     entry(
         "Siege",
         "Mode, Conquest",
@@ -1328,7 +1337,8 @@ fn siege_entry() -> GuideEntry {
         "The attackers (team 1) face the defenders (every other team), both paid from a war chest \
          instead of gathering. Take holdings for supply and pay, then hold the keep before the clock \
          runs out. Attackers build a siege kit at their main building: rams for gates, towers that \
-         dock on raised walls, and wall-breakers that batter from range.",
+         dock on raised walls, and wall-breakers that batter from range. Where a map has ramp sites \
+         (the Crown Mesa), attackers build a siege ramp up the cliff.",
         f,
         "Upkeep and supply",
     )
