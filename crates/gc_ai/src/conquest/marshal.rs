@@ -1525,8 +1525,8 @@ impl Marshal {
                 (gap > free && gap < front - ESCORT_LEAD)
                     .then(|| t.at + (r.pos - t.at).normalize_or_zero() * (front - ESCORT_LEAD))
             };
-            let act = target.map(|t| match engine {
-                _ if let Some(to) = behind(t) => Act::Move {
+            let act = target.map(|t| match (engine, behind(t)) {
+                (_, Some(to)) => Act::Move {
                     to: s.terrain.clamp(to, 2.0),
                     facing: None,
                     pace: 0.0,
@@ -1540,7 +1540,7 @@ impl Marshal {
                     pace: 0.0,
                     hunt: false,
                 },
-                Some(Engine::Tower) => Act::Climb(t.handle),
+                (Some(Engine::Tower), _) => Act::Climb(t.handle),
                 _ => Act::Siege(t.handle),
             });
             match act {
