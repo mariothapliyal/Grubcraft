@@ -1,5 +1,6 @@
 //! Laying out a ring of wall round a base (docs/26-fortifications.md,
-//! stage 8), for the Engineer.
+//! stage 8), for the Engineer, and round each ring of a Siege's fortress
+//! on grown land (docs/48-siege.md, stage 6; `gc_game::fortress`).
 //!
 //! The ring is the shortest one that closes: the fewest new wall tiles
 //! that, with the cliffs, the deep water and the walls already standing,
@@ -30,9 +31,9 @@ use gc_sim::walls::{Line, wall_tiles};
 
 /// How far from home the ring is planned, tiles: inside a walled town's
 /// reach (`gc_sim::towns::TOWN_REACH`).
-pub(super) const REACH: i32 = 30;
+pub const REACH: i32 = 30;
 /// The longest line drawn at once, tiles.
-pub(super) const RUN: i32 = 8;
+const RUN: i32 = 8;
 /// How far a straightened line may stray from the cut, tiles.
 const STRAIGHTEN: f32 = 0.8;
 /// What a tile of wall costs the cut: on open ground, and on ground that
@@ -57,7 +58,7 @@ const NO_END: i32 = 1 << 28;
 
 /// How a tile lies for the ring.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Ground {
+pub enum Ground {
     /// A town's ground stops here of itself: a cliff, deep water, the
     /// map's edge.
     Shut,
@@ -77,7 +78,7 @@ pub(super) enum Ground {
 
 /// The square of tiles a ring is planned in.
 #[derive(Clone, Debug)]
-pub(super) struct Site {
+pub struct Site {
     /// The tile at its corner, and its side in tiles.
     pub origin: (i32, i32),
     pub side: i32,
@@ -103,7 +104,7 @@ pub(super) struct Site {
 /// A gate in the ring: its middle tile, and the step from there out of
 /// the town (east, west, north or south). Its three tiles lie across that.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Door {
+pub struct Door {
     pub mid: (i32, i32),
     pub out: (i32, i32),
 }
@@ -130,7 +131,7 @@ impl Door {
 /// A line of the ring to draw: straight from tile to tile (the old
 /// two-end order), or a curve along the cut (a drawn path).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Piece {
+pub struct Piece {
     pub line: Line,
     /// The end of it nearer the ring's front, where its builder starts.
     pub start: (i32, i32),
@@ -186,7 +187,7 @@ fn line_tiles(line: &Line) -> Vec<(i32, i32)> {
 
 /// A ring laid out.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Layout {
+pub struct Layout {
     /// The lines to draw, nearest the front first.
     pub pieces: Vec<Piece>,
     /// Whether the ring closes once they are drawn and the ground of
@@ -765,7 +766,17 @@ fn smooth(span: &[(i32, i32)]) -> Option<DrawnPath> {
 /// Lay the ring out on `site`, its front (the middle of its gate, or
 /// where its gate would be) at tile `front`. `None` when no ring can be
 /// laid: nothing is kept, or the kept ground runs to the square's rim.
-pub(super) fn lay(site: &Site, front: Option<(i32, i32)>) -> Option<Layout> {
+pub fn lay(site: &Site, front: Option<(i32, i32)>) -> Option<Layout> {
+    lay_with(site, front, true)
+}
+
+/// [`lay`], every stretch drawn as straight lines (no curves): a ring a
+/// map lays finished, as straight lines only (`gc_sim::siege::LineSetup`).
+pub fn lay_lines(site: &Site, front: Option<(i32, i32)>) -> Option<Layout> {
+    lay_with(site, front, false)
+}
+
+fn lay_with(site: &Site, front: Option<(i32, i32)>, curved: bool) -> Option<Layout> {
     let n = site.ground.len();
     if !site.keep.iter().any(|&k| k) {
         return None;
@@ -866,7 +877,7 @@ pub(super) fn lay(site: &Site, front: Option<(i32, i32)>) -> Option<Layout> {
         let open = (0..n).any(|i| town[i] && (site.rim(i) || site.out[i]));
         (!open).then_some((pieces, town))
     };
-    let (pieces, town) = build(STRAIGHTEN, true)
+    let (pieces, town) = (curved.then(|| build(STRAIGHTEN, true)).flatten())
         .or_else(|| build(STRAIGHTEN, false))
         .or_else(|| build(EXACT, false))?;
     let mut layout = Layout {
@@ -884,7 +895,7 @@ pub(super) fn lay(site: &Site, front: Option<(i32, i32)>) -> Option<Layout> {
 /// near) crosses the ring `layout` laid on `site`, and the way it goes
 /// there: the place for a gate. `None` when no way leads out (the ground
 /// closes the town of itself, or the ring is closed already).
-pub(super) fn way_out(site: &Site, layout: &Layout, toward: (i32, i32)) -> Option<Door> {
+pub fn way_out(site: &Site, layout: &Layout, toward: (i32, i32)) -> Option<Door> {
     let n = site.ground.len();
     let inside = &layout.town;
     // The shortest ways from the kept ground, walls not yet built aside.
@@ -940,7 +951,7 @@ pub(super) fn way_out(site: &Site, layout: &Layout, toward: (i32, i32)) -> Optio
 
 /// The places to try for a gate at `door`: there, then a little along the
 /// wall either way, then a little further out or in.
-pub(super) fn door_places(door: Door) -> impl Iterator<Item = Door> {
+pub fn door_places(door: Door) -> impl Iterator<Item = Door> {
     let (ax, ay) = (door.out.1.abs(), door.out.0.abs());
     [0, 1, -1, 2].into_iter().flat_map(move |o| {
         [0, 1, -1, 2, -2, 3, -3].into_iter().map(move |a| Door {
@@ -955,7 +966,7 @@ pub(super) fn door_places(door: Door) -> impl Iterator<Item = Door> {
 
 /// Whether a gate can stand at `door` on `site` going by the ground: its
 /// tiles open and not kept, and walked ground behind and in front.
-pub(super) fn door_fits(site: &Site, door: Door) -> bool {
+pub fn door_fits(site: &Site, door: Door) -> bool {
     let open = |t: (i32, i32), kept: bool| {
         site.index(t).is_some_and(|i| {
             !site.rim(i) && site.walked(i) && (kept || !site.keep[i]) && !site.out[i]

@@ -40,6 +40,7 @@ pub mod perception;
 pub mod personality;
 pub mod reading;
 pub mod rehearsal;
+pub mod ringwork;
 pub mod river;
 pub mod scripted;
 pub mod stances;

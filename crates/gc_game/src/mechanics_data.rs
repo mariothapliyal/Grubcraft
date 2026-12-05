@@ -1266,6 +1266,20 @@ fn siege_entry() -> GuideEntry {
             gc_ui::lobby::SIEGE_STORY_MAPS.join(", ")
         ),
     );
+    {
+        use crate::fortress::clock_secs;
+        use gc_ui::lobby::SiegeFortress::{Castle, Citadel, Outpost};
+        fact(
+            &mut f,
+            "Fortress",
+            format!(
+                "On a Conquest map: Outpost, one wall ({}); Castle, a bailey round a walled keep ({}); Citadel, a town wall too ({})",
+                secs(clock_secs(Outpost)),
+                secs(clock_secs(Castle)),
+                secs(clock_secs(Citadel))
+            ),
+        );
+    }
     fact(
         &mut f,
         "Both sides",

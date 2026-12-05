@@ -32,11 +32,11 @@ use gc_sim::walls::WallTile;
 use gc_sim::{BuildingId, Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 
-use super::ringwork::{self, Door, Ground, Piece, Site};
 use super::{Look, Sense, Steward};
 use crate::conquest::placing;
 use crate::conquest::strategy::Fortify;
 use crate::orders::Hands as Clicks;
+use crate::ringwork::{self, Door, Ground, Piece, Site};
 
 /// Ticks between its looks.
 const THINK_TICKS: u32 = 2 * TICKS_PER_SECOND;

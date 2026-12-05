@@ -204,6 +204,7 @@ mod field;
 mod field_balance;
 mod fog;
 mod footprints;
+mod fortress;
 #[cfg(test)]
 mod frontier_golden;
 mod fx_demo;
@@ -8201,7 +8202,7 @@ impl Running {
                     &self.heightmap,
                     &conquest::factions(start),
                     &siege_plan::Roles::of(start),
-                    start.settings.siege_clock,
+                    (start.settings.siege_clock, start.settings.siege_fortress),
                 );
                 debug_assert!(plan.siege.is_some(), "siege() refused on a new world");
             }

@@ -8,8 +8,8 @@
 use gc_sim::PlayerCommand;
 use gc_ui::lobby::{
     Budget, Faction, FogSetting, GameMode, LobbySettings, MAX_ARMY, MAX_PLAYERS, MapSize, OnDrop,
-    RoundOne, SiegeClock, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting,
-    YearSetting, maps_for,
+    RoundOne, SiegeClock, SiegeFortress, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory,
+    WeatherSetting, YearSetting, maps_for,
 };
 
 use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
@@ -17,7 +17,7 @@ use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
 /// Bumped whenever any message changes shape. Machines on different
 /// protocols cannot talk; the joiner is told which build the host runs.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const PROTOCOL: u8 = 63;
+pub const PROTOCOL: u8 = 64;
 
 const MAGIC: [u8; 2] = *b"GC";
 
@@ -297,6 +297,10 @@ fn write_settings(w: &mut Writer, s: &LobbySettings) {
         .iter()
         .position(|&c| c == s.siege_clock)
         .unwrap_or(0) as u8);
+    w.u8(SiegeFortress::ALL
+        .iter()
+        .position(|&f| f == s.siege_fortress)
+        .unwrap_or(0) as u8);
     w.bool(s.play_both);
     // Round 1's result: none (round 1), or the keep not taken or its
     // time, then who attacked and how many played.
@@ -333,6 +337,7 @@ fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
         titan_events: r.bool()?,
         gut_fog: *FogSetting::ALL.get(r.u8()? as usize)?,
         siege_clock: *SiegeClock::ALL.get(r.u8()? as usize)?,
+        siege_fortress: *SiegeFortress::ALL.get(r.u8()? as usize)?,
         play_both: r.bool()?,
         first_round: match r.u8()? {
             0 => None,
@@ -1045,19 +1050,22 @@ mod tests {
             (true, one(Some(100_000))),
         ];
         for siege_clock in SiegeClock::ALL {
-            for (play_both, first_round) in rounds {
-                let settings = LobbySettings {
-                    mode: GameMode::Siege,
-                    siege_clock,
-                    play_both,
-                    first_round,
-                    ..LobbySettings::default()
-                };
-                let mut w = Writer::new();
-                write_settings(&mut w, &settings);
-                let mut r = Reader::new(&w.buf);
-                assert_eq!(read_settings(&mut r), Some(settings));
-                assert!(r.is_empty());
+            for siege_fortress in SiegeFortress::ALL {
+                for (play_both, first_round) in rounds {
+                    let settings = LobbySettings {
+                        mode: GameMode::Siege,
+                        siege_clock,
+                        siege_fortress,
+                        play_both,
+                        first_round,
+                        ..LobbySettings::default()
+                    };
+                    let mut w = Writer::new();
+                    write_settings(&mut w, &settings);
+                    let mut r = Reader::new(&w.buf);
+                    assert_eq!(read_settings(&mut r), Some(settings));
+                    assert!(r.is_empty());
+                }
             }
         }
         // Cut short, with a stranger's clock or a stranger's round, the
@@ -1071,10 +1079,15 @@ mod tests {
         let short = &w.buf[..w.buf.len() - 1];
         assert_eq!(read_settings(&mut Reader::new(short)), None);
         // Who attacked and how many, two bytes of seconds, the round's tag
-        // and Play both sides: the clock is seventh from the end.
+        // and Play both sides: the fortress is seventh from the end and the
+        // clock eighth.
+        let mut bad = w.buf.clone();
+        let at = bad.len() - 8;
+        bad[at] = SiegeClock::ALL.len() as u8;
+        assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         let mut bad = w.buf.clone();
         let at = bad.len() - 7;
-        bad[at] = SiegeClock::ALL.len() as u8;
+        bad[at] = SiegeFortress::ALL.len() as u8;
         assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         let mut bad = w.buf.clone();
         let at = bad.len() - 5;

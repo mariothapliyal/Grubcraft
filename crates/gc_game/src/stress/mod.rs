@@ -64,6 +64,7 @@ mod river_match;
 mod river_raid;
 mod siege_beats;
 mod siege_breach;
+mod siege_fortress;
 mod siege_match;
 mod siege_ramp;
 mod siege_sally;
@@ -149,6 +150,7 @@ const SCENARIOS: &[Scenario] = &[
     after_battle::SCENARIO,
     launch_maps::SCENARIO,
     siege_beats::SCENARIO,
+    siege_fortress::SCENARIO,
     siege_match::SCENARIO,
     siege_story::SCENARIO,
     siege_streets::SCENARIO,

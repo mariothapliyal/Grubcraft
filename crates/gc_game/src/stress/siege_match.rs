@@ -11,6 +11,7 @@ use gc_platform::tagged_alloc::{self, Tag};
 use gc_sim::events::Event;
 use gc_sim::siege::{SUPPLY_BASE, SUPPLY_MAX};
 use gc_sim::{PlayerId, TICKS_PER_SECOND, Win, World};
+use gc_ui::lobby::SiegeFortress;
 
 use super::{Report, Scenario};
 use crate::headless::Real;
@@ -79,9 +80,22 @@ pub(super) fn play(
     attackers: usize,
     ticks: Option<u32>,
 ) -> Played {
+    let castle = SiegeFortress::Castle;
+    play_sized(real, report, (choice, castle), factions, attackers, ticks)
+}
+
+/// [`play`] with a fortress of `fortress` (on a map without its own works).
+pub(super) fn play_sized(
+    real: &Real,
+    report: &mut Report,
+    (choice, fortress): (usize, SiegeFortress),
+    factions: &[Faction],
+    attackers: usize,
+    ticks: Option<u32>,
+) -> Played {
     let before = tagged_alloc::live_bytes(Tag::Sim);
     let (game, mut world, roles) = tagged_alloc::scope(Tag::Sim, || {
-        siege_plan::headless(real, choice, factions, attackers, 11)
+        siege_plan::headless_sized(real, choice, factions, attackers, 11, fortress)
     });
     let mut minds = game.minds();
     for i in 0..factions.len() {
