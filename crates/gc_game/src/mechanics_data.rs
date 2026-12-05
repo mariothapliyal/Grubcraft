@@ -1218,6 +1218,16 @@ fn siege_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Attackers' supply",
+        format!(
+            "{}% of that ({} up to {}), as their chest",
+            siege::ATTACKER_PERCENT,
+            siege::SUPPLY_BASE * siege::ATTACKER_PERCENT / 100,
+            siege::SUPPLY_MAX * siege::ATTACKER_PERCENT / 100
+        ),
+    );
+    fact(
+        &mut f,
         "The keep",
         format!(
             "Hold the last objective for {} to win",

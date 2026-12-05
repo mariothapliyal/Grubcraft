@@ -13,8 +13,9 @@
 //!   standing regiments within [`TAKE_TILES`] for [`TAKE_SECS`] seconds,
 //!   with no hostile regiment as near; regiments up on a walkway don't
 //!   count. A holding raises its holder's supply cap by
-//!   [`SUPPLY_PER_HOLDING`] (from [`SUPPLY_BASE`] up to [`SUPPLY_MAX`];
-//!   housing doesn't count in a Siege). When the attackers take one, every
+//!   [`SUPPLY_PER_HOLDING`] (from [`SUPPLY_BASE`] up to [`SUPPLY_MAX`],
+//!   an attacker's cap times [`SiegeSetup::attacker_percent`] as its chest
+//!   is; housing doesn't count in a Siege). When the attackers take one, every
 //!   defending regiment loses [`LOST_GROUND_MORALE`] morale, and the first
 //!   time they take one that adds time the clock runs [`ADD_SECS`] longer.
 //! - **The last objective.** Attackers holding it (taken, then held) for
@@ -431,10 +432,20 @@ impl Siege {
         held
     }
 
-    /// Each player's supply cap now.
+    /// Each player's supply cap now: from [`SUPPLY_BASE`] up to
+    /// [`SUPPLY_MAX`] by holdings held, and an attacker's that times
+    /// `attacker_percent`, as its war chest is (Mario, 2026-12-06: else
+    /// both sides sit at the same cap and the bigger chest buys nothing).
     pub(crate) fn supply_caps(&self) -> [u32; MAX_PARTIES] {
         let held = self.held();
-        core::array::from_fn(|p| (SUPPLY_BASE + SUPPLY_PER_HOLDING * held[p]).min(SUPPLY_MAX))
+        core::array::from_fn(|p| {
+            let cap = (SUPPLY_BASE + SUPPLY_PER_HOLDING * held[p]).min(SUPPLY_MAX);
+            if self.attacks(p as PlayerId) {
+                cap * self.attacker_percent / 100
+            } else {
+                cap
+            }
+        })
     }
 
     /// Whether `p` may lay a main building at `at`: only an attacker, near
