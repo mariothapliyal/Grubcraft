@@ -34,7 +34,7 @@ fn run(real: &Real, report: &mut Report) {
             3,
         ),
     ];
-    let mut blows = 0;
+    let (mut blows, mut camps) = (0, 0);
     for (k, (factions, attackers)) in games.into_iter().enumerate() {
         let name = SIEGE_STORY_MAPS[k].trim_start_matches("The ");
         let split = format!("{attackers}v{}", factions.len() - attackers);
@@ -55,6 +55,8 @@ fn run(real: &Real, report: &mut Report) {
         // the walls on the maps together.
         report_played(report, &label, &played, false);
         blows += played.engine_blows;
+        camps += played.forward_halls;
+        report.metric(format!("{label}: forward camps"), played.forward_halls);
         let verdict = played.verdict.map(|v| format!("{:?}", v.by));
         report.metric(
             format!("{label}: after {} s", played.seconds),
@@ -62,4 +64,6 @@ fn run(real: &Real, report: &mut Report) {
         );
     }
     report.check("the story maps' siege trains work the walls", blows > 0);
+    // Far from home, attackers put up a hall by the front (stage 5b).
+    report.check("the attackers put up forward camps", camps > 0);
 }

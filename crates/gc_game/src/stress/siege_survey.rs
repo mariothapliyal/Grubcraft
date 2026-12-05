@@ -93,6 +93,11 @@ fn log(world: &World, attackers: &[PlayerId], real: &Real) {
         let table = st.buildings();
         let mut out = Vec::new();
         let mut walls = 0;
+        let camps = (st.iter())
+            .filter(|v| attackers.contains(&v.owner))
+            .filter(|v| table[usize::from(v.building)].role == gc_sim::structures::Role::Main)
+            .count();
+        out.push(format!("A halls {camps}"));
         for v in st.iter().filter(|v| !attackers.contains(&v.owner)) {
             let b = &table[usize::from(v.building)];
             let kind = if b.flags & gc_sim::structures::GATE != 0 {

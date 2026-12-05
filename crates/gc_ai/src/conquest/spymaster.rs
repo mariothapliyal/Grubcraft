@@ -231,6 +231,48 @@ pub fn defenders<'a>(s: &'a Sense, owner: u8, at: Vec2) -> impl Iterator<Item = 
     army_of(s, owner).filter(move |r| !opportunist || may_be_within(s, r, at, DEFENDERS_REACH))
 }
 
+/// In a Siege, the fortifications within this many tiles of a holding are
+/// its works: what a besieger's siege train is for (docs/48).
+pub const WORKS_REACH: f32 = 45.0;
+
+/// Whether `p` is its own side or a friend's.
+pub fn friendly(s: &Sense, p: Option<gc_sim::PlayerId>) -> bool {
+    p.is_some_and(|p| !s.view.rival(s.party, p))
+}
+
+/// The record of regiment `r`'s unit, whoever's it is.
+pub fn unit_of<'a>(s: &Sense<'a>, r: &Seen) -> Option<&'a gc_sim::ConquestUnit> {
+    s.world.conquest_units().get(usize::from(r.unit))
+}
+
+/// Whether regiment `r`, anyone's, fights: neither a worker nor a siege
+/// engine.
+pub fn fights(s: &Sense, r: &Seen) -> bool {
+    unit_of(s, r).is_some_and(|u| !u.worker && u.engine.is_none())
+}
+
+/// Whether walls or towers of its enemies' still stand within
+/// [`WORKS_REACH`] of any Siege ground its side has still to take.
+pub fn works_ahead(s: &Sense) -> bool {
+    let Some(st) = s.world.structures() else {
+        return false;
+    };
+    let table = st.buildings();
+    let holdings = s.world.holdings();
+    st.iter()
+        .filter(|v| s.view.rival(s.party, v.owner))
+        .filter(|v| {
+            table
+                .get(usize::from(v.building))
+                .is_some_and(|b| matches!(b.role, Role::Wall | Role::Defence))
+        })
+        .any(|v| {
+            let at = v2(v.centre());
+            (holdings.iter())
+                .any(|h| !friendly(s, h.holder) && v2(h.at).distance(at) <= WORKS_REACH)
+        })
+}
+
 /// Whether regiment `r` may be within `reach` tiles of `at`, where it
 /// guesses it is if out of sight (see [`guess`]).
 pub fn may_be_within(s: &Sense, r: &Seen, at: Vec2, reach: f32) -> bool {

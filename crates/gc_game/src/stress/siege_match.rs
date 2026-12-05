@@ -54,6 +54,21 @@ pub(super) struct Played {
     /// The attackers' finished siege ramp tiles at the end, of the map's
     /// ramp sites' (docs/48, "The siege kit"; none on most maps).
     ramps: (usize, usize),
+    /// Main buildings the attackers put up during the match: their
+    /// forward camps (docs/48 stage 5b).
+    pub(super) forward_halls: usize,
+}
+
+/// The attackers' finished main buildings.
+fn attackers_halls(world: &World, attacking: impl Fn(PlayerId) -> bool) -> usize {
+    world.structures().map_or(0, |s| {
+        (s.iter())
+            .filter(|v| attacking(v.owner) && v.finished())
+            .filter(|v| {
+                s.buildings()[usize::from(v.building)].role == gc_sim::structures::Role::Main
+            })
+            .count()
+    })
 }
 
 pub(super) fn play(
@@ -80,6 +95,7 @@ pub(super) fn play(
         capped: true,
         ..Played::default()
     };
+    let halls_at_start = attackers_halls(&world, attacking);
     let mut cmds = Vec::new();
     while world.verdict().is_none()
         && world.battle_ticks() <= end(&world) + SECOND
@@ -142,6 +158,7 @@ pub(super) fn play(
             .count()
     });
     out.ramps = (ramp_tiles, site_tiles);
+    out.forward_halls = attackers_halls(&world, attacking).saturating_sub(halls_at_start);
     out
 }
 
