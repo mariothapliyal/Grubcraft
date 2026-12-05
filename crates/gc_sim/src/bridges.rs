@@ -134,24 +134,36 @@ pub(crate) fn settle_decks(
         for &[x, y, _, _] in &feet {
             terrain.set_deck(x, y, on);
         }
-        if on {
-            continue;
-        }
-        for i in 0..regs.alive.len() {
-            if !regs.alive[i] || regs.on_wall[i] {
-                continue;
-            }
-            let p = regs.position[i];
-            let at = [p.x.floor_int(), p.y.floor_int(), 1, 1];
-            if !feet.iter().any(|&f| overlaps(f, at)) || nav.walkable(regs.owner[i], p) {
-                continue;
-            }
-            regs.wound_last(i, usize::from(regs.models[i]), DROP_HP);
-            regs.disorder(i);
-            wash_up(nav, regs, units, i, p);
+        if !on {
+            drop_from(&feet, nav, regs, units, |p| p);
         }
     }
     changes.clear();
+}
+
+/// Those standing on the tiles of `feet`, just fallen, where they can no
+/// longer stand: each soldier loses [`DROP_HP`], the block falls into
+/// disorder and comes out on open ground nearest `land(where it was)`.
+pub(crate) fn drop_from(
+    feet: &[[i32; 4]],
+    nav: &Nav,
+    regs: &mut Regiments,
+    units: &[UnitStats],
+    land: impl Fn(crate::FxVec2) -> crate::FxVec2,
+) {
+    for i in 0..regs.alive.len() {
+        if !regs.alive[i] || regs.on_wall[i] {
+            continue;
+        }
+        let p = regs.position[i];
+        let at = [p.x.floor_int(), p.y.floor_int(), 1, 1];
+        if !feet.iter().any(|&f| overlaps(f, at)) || nav.walkable(regs.owner[i], p) {
+            continue;
+        }
+        regs.wound_last(i, usize::from(regs.models[i]), DROP_HP);
+        regs.disorder(i);
+        wash_up(nav, regs, units, i, land(p));
+    }
 }
 
 /// Slot `i`, in the water at `p`, comes out on the nearest bank where its
@@ -323,6 +335,7 @@ impl Conquest {
             stats: b,
             tiles: plan,
             path,
+            foot: None,
             width,
         })
     }

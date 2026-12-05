@@ -85,8 +85,8 @@ const LANTERN_EVERY: i32 = 4;
 
 /// Below this share of its hit points a deck tile shows broken planks, and
 /// below the second, burnt ones.
-const BROKEN_BELOW: u32 = 50;
-const BURNT_BELOW: u32 = 20;
+pub(crate) const BROKEN_BELOW: u32 = 50;
+pub(crate) const BURNT_BELOW: u32 = 20;
 
 impl BridgeKit {
     pub fn new(models: &Models<'_>) -> Option<BridgeKit> {
@@ -243,7 +243,7 @@ pub fn side_facing(out: Vec2) -> Vec2 {
 }
 
 /// A number below `n` that tile `tile` always gets.
-fn pick(tile: (i32, i32), n: usize) -> usize {
+pub(crate) fn pick(tile: (i32, i32), n: usize) -> usize {
     let mut h =
         (tile.0 as u32).wrapping_mul(0x9E37_79B1) ^ (tile.1 as u32).wrapping_mul(0x85EB_CA77);
     h ^= h >> 15;

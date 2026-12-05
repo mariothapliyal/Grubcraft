@@ -186,23 +186,20 @@ fn by_hand(real: &Real, report: &mut Report) {
     let Some(&west) = sites.first() else {
         return;
     };
-    // Hands at the foot, archers on the rim above.
+    // Hands at the foot.
     let foot = west.foot_point();
-    let back = |p: FxVec2, tiles: i32| FxVec2::new(p.x - Fx::from_int(tiles), p.y);
     let hands = real.unit("Hands");
     let builders = spawn(
         &mut world,
         ATTACKER,
         &(0..BUILDERS as i32)
-            .map(|k| (hands, back(foot, 3) + FxVec2::from_ints(0, 2 * k - 3)))
+            .map(|k| (hands, behind(&west, 3) + FxVec2::from_ints(0, 2 * k - 3)))
             .collect::<Vec<_>>(),
         NORTH,
     );
     pull_towers(&mut world, report, foot);
     let top = west.top_point();
     let ramp = real.building("Earth Ramp");
-    let (fx, fy) = west.foot;
-    let (tx, ty) = west.top;
     let drawn = report.tick(
         &mut world,
         &[order(
@@ -210,8 +207,8 @@ fn by_hand(real: &Real, report: &mut Report) {
             Command::BuildWall {
                 regiment: Some(builders[0]),
                 building: ramp,
-                from: (fx, fy),
-                to: (tx, ty),
+                from: west.foot,
+                to: west.top,
             },
         )],
     );
@@ -237,10 +234,8 @@ fn by_hand(real: &Real, report: &mut Report) {
         .collect();
     report.tick(&mut world, &help);
     let finished = |w: &World| {
-        (w.structures().into_iter())
-            .flat_map(gc_sim::structures::Structures::iter)
-            .filter(|v| v.building == ramp)
-            .all(|v| v.finished())
+        let (n, done) = ramp_tiles(w, ramp);
+        n == done
     };
     let mut built = None;
     for t in 1..=BUILD_LIMIT_SECS * SECOND {
@@ -268,7 +263,7 @@ fn by_hand(real: &Real, report: &mut Report) {
     // the rim wall's gap onto the mesa top; then a Broodmother Bulk.
     let skitter = real.unit("Mantid Reapers");
     let column: Vec<(u16, FxVec2)> = (0..COLUMN as i32)
-        .map(|k| (skitter, back(foot, 6 + 4 * k)))
+        .map(|k| (skitter, behind(&west, 6 + 4 * k)))
         .collect();
     let column = spawn(&mut world, ALLY, &column, NORTH);
     let up = top - foot;
@@ -311,7 +306,7 @@ fn by_hand(real: &Real, report: &mut Report) {
     let bulk = spawn(
         &mut world,
         ALLY,
-        &[(real.unit("Broodmother Bulk"), back(foot, 6))],
+        &[(real.unit("Broodmother Bulk"), behind(&west, 6))],
         NORTH,
     )[0];
     let mut send = vec![super::arena::move_to(

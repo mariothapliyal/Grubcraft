@@ -137,13 +137,15 @@ impl Steward {
                 .map(|r| v2(r.foot_point()).distance(at))
                 .fold(f32::MAX, f32::min)
         };
-        let going_up = (look.mine.iter())
-            .filter(|m| m.stats.is_ramp() && !m.finished())
-            .min_by(|a, b| to_foot(a.at()).total_cmp(&to_foot(b.at())));
-        if let Some(m) = going_up {
+        let ramps = || look.mine.iter().filter(|m| m.stats.is_ramp());
+        let going_up = (ramps().filter(|m| !m.finished()))
+            .map(|m| (to_foot(m.at()), m))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, m)) = going_up {
+            let handles: Vec<StructureHandle> = ramps().map(|m| m.view.handle).collect();
             let on_ramps = (look.workers.iter())
                 .filter_map(|w| s.world.building_target(w.handle))
-                .filter(|&h| (look.mine.iter()).any(|m| m.view.handle == h && m.stats.is_ramp()))
+                .filter(|h| handles.contains(h))
                 .count();
             for _ in on_ramps..RAMP_BUILDERS {
                 let Some(w) = self.builder(s, look, m.at()) else {
@@ -161,33 +163,33 @@ impl Steward {
             return;
         }
         // One ramp at a time for its side: none while an ally's goes up.
-        let attackers_ramps = || {
-            let table = structures.buildings();
-            (structures.iter()).filter(|v| {
-                siege.attacks(v.owner)
-                    && (table.get(usize::from(v.building))).is_some_and(BuildingStats::is_ramp)
-            })
-        };
-        if attackers_ramps().any(|v| !v.finished()) {
+        let table = structures.buildings();
+        let going_up = (structures.iter()).any(|v| {
+            siege.attacks(v.owner)
+                && !v.finished()
+                && (table.get(usize::from(v.building))).is_some_and(BuildingStats::is_ramp)
+        });
+        if going_up {
             return;
         }
-        let built: Vec<(i32, i32)> = attackers_ramps().map(|v| v.tile).collect();
         let foe_near = |at: Vec2| {
             (s.view.regiments.iter())
                 .any(|r| siege.defends(r.owner) && r.pos.distance(at) < RAMP_CLEAR)
         };
+        // Held sites first (cheap), then the sim's own check of laying it
+        // there now: room, price, and nothing in the way.
         let Some((site, _)) = (sites.iter())
             .filter_map(|site| {
-                let tiles = site.tiles();
-                let missing = tiles.iter().filter(|t| !built.contains(t)).count();
                 let foot = v2(site.foot_point());
                 let near = (look.army.iter())
                     .filter(|r| r.pos.distance(foot) < RAMP_NEAR)
                     .count();
-                let cost = u32::from(ramp.stats.cost_grub) * missing as u32;
-                let paid = s.world.bank(s.party).is_some_and(|b| b.grub >= cost);
-                (missing > 0 && near >= RAMP_ARMY && paid && !foe_near(foot))
-                    .then_some((site, near))
+                (near >= RAMP_ARMY && !foe_near(foot)).then_some((site, near))
+            })
+            .filter(|(site, _)| {
+                let (foot, top) = site.ends();
+                (s.world.wall_plan(s.party, ramp.id, foot, top))
+                    .is_ok_and(|plan| plan.iter().all(|t| t.fits.is_ok()))
             })
             .max_by_key(|&(_, near)| near)
         else {

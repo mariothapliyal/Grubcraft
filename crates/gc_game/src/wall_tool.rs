@@ -779,19 +779,20 @@ impl Running {
         let Some(Armed::Wall(building, _)) = self.hud.armed else {
             return false;
         };
-        if self.buildings.is_ramp(building) && matches!(code, KeyCode::KeyB | KeyCode::KeyO) {
-            self.say(if code == KeyCode::KeyB {
-                "A ramp is built by workers at once: it has no blueprints.".into()
+        let (ramp, field) = (
+            self.buildings.is_ramp(building),
+            self.buildings.is_fieldwork(building),
+        );
+        if (ramp || field) && matches!(code, KeyCode::KeyB | KeyCode::KeyO) {
+            let (what, lines) = if ramp {
+                ("A ramp is", "drawn from its foot to its top")
             } else {
-                "A ramp is drawn from its foot to its top: no rings.".into()
-            });
-            return true;
-        }
-        if self.buildings.is_fieldwork(building) && matches!(code, KeyCode::KeyB | KeyCode::KeyO) {
+                ("Field works are", "drawn as lines")
+            };
             self.say(if code == KeyCode::KeyB {
-                "Field works are built by workers at once: they have no blueprints.".into()
+                format!("{what} built by workers at once: no blueprints.")
             } else {
-                "Field works are drawn as lines: no rings.".into()
+                format!("{what} {lines}: no rings.")
             });
             return true;
         }
@@ -1113,7 +1114,7 @@ impl Running {
             return;
         }
         let waits = self.wall_waits(building, blueprint);
-        if let Err(why) = outcome(&plan, waits, self.buildings.lays_whole(building)) {
+        if let Err(why) = outcome(&plan, waits, self.buildings.builds_out(building)) {
             return self.say(self.why_now(building, why).into());
         }
         if self.buildings.is_deck(building) {
@@ -1158,7 +1159,9 @@ impl Running {
             from: from16,
             to: to16,
         }]);
-        self.hud.armed = Some(Armed::Wall(building, Some(to)));
+        // A wall goes on from its end with the next click; a ramp is whole.
+        let goes_on = !self.buildings.builds_out(building);
+        self.hud.armed = Some(Armed::Wall(building, goes_on.then_some(to)));
     }
 
     /// The button is let go after a drag: check the curve and send it (or
@@ -1195,7 +1198,7 @@ impl Running {
                     });
                 }
                 let waits = self.wall_waits(building, blueprint);
-                if let Err(why) = outcome(&plan, waits, bridge) {
+                if let Err(why) = outcome(&plan, waits, self.buildings.builds_out(building)) {
                     return self.say(self.why_now(building, why).into());
                 }
             }
@@ -1220,7 +1223,7 @@ impl Running {
             }]);
         }
         // An open wall goes on from its end with the next click.
-        let goes_on = !ring && !bridge && !path.closed();
+        let goes_on = !ring && !self.buildings.builds_out(building) && !path.closed();
         self.hud.armed = Some(Armed::Wall(building, goes_on.then_some(b)));
         if ring {
             self.hud.wall_mode.ring = Some(Vec::new());
@@ -1378,7 +1381,7 @@ impl Running {
             Err(why) => return Some(self.why_now(id, *why).into()),
         };
         let waits = self.wall_waits(id, blueprint);
-        let (n, out) = match outcome(plan, waits, bridge) {
+        let (n, out) = match outcome(plan, waits, self.buildings.builds_out(id)) {
             Ok(counts) => counts,
             Err(why) => return Some(self.why_now(id, why).into()),
         };
@@ -1405,7 +1408,7 @@ impl Running {
         };
         let blueprint = self.hud.wall_mode.blueprint;
         let waits = self.wall_waits(id, blueprint);
-        let (n, out) = match outcome(plan, waits, self.buildings.lays_whole(id)) {
+        let (n, out) = match outcome(plan, waits, self.buildings.builds_out(id)) {
             Ok(counts) => counts,
             Err(why) => return Some(self.why_now(id, why).into()),
         };

@@ -12,7 +12,9 @@
 //! its top 0.30 above the plane, kerbs on the +x side. The game pitches
 //! each piece to the slope the map carries under it (`Piece::pitch`).
 
-use crate::bridge_kit::{Piece, side_facing};
+// A deck shows broken planks, and below the second share of its hit
+// points the burnt (cracked, withered) piece, as a bridge's does.
+use crate::bridge_kit::{BROKEN_BELOW, BURNT_BELOW, Piece, pick, side_facing};
 use gc_assets::model::Models;
 use gc_sim::ramps::RampSetup;
 use gc_sim::structures::StructureView;
@@ -32,11 +34,6 @@ pub struct RampKit {
     foot: usize,
     head: usize,
 }
-
-/// Below this share of its hit points a deck shows broken planks, and
-/// below the second the burnt (cracked, withered) piece, as a bridge's does.
-const BROKEN_BELOW: u32 = 50;
-const BURNT_BELOW: u32 = 20;
 
 /// A row whose tiles are all at least this far built shows its frame
 /// rather than its footing.
@@ -92,10 +89,8 @@ impl RampKit {
 /// What the tiles of one row add up to.
 #[derive(Clone, Copy, Debug, Default)]
 struct Row {
-    /// Tiles of the row that stand.
-    tiles: u8,
-    /// Of them, how many are finished.
-    done: u8,
+    /// Whether any tile of the row that stands is still going up.
+    unfinished: bool,
     /// The least built of them, in percent.
     built: u8,
     /// The fewest hit points any of them has, in percent.
@@ -195,8 +190,7 @@ impl RampRows {
         };
         let middle = self.layout[site].middles[row];
         let r = &mut self.layout[site].rows[row];
-        r.tiles += 1;
-        r.done += u8::from(s.finished());
+        r.unfinished |= !s.finished();
         r.built = r.built.min(s.built_percent);
         r.hp = r.hp.min(s.hp * 100 / s.max_hp.max(1));
         r.drawn_by = match r.drawn_by {
@@ -242,7 +236,7 @@ impl RampKit {
                 pitch: if facing.dot(dir) < 0.0 { -slope } else { slope },
             });
         };
-        if row.done < row.tiles {
+        if row.unfinished {
             let model = if row.built < FRAME_FROM {
                 self.footing
             } else {
@@ -276,16 +270,6 @@ impl RampKit {
             put(self.head, centre + dir * HEAD_FORWARD, dir, HEAD_LEN);
         }
     }
-}
-
-/// A number below `n` that tile `tile` always gets.
-fn pick(tile: (i32, i32), n: usize) -> usize {
-    let mut h =
-        (tile.0 as u32).wrapping_mul(0x9E37_79B1) ^ (tile.1 as u32).wrapping_mul(0x85EB_CA77);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x2C1B_3C6D);
-    h ^= h >> 13;
-    h as usize % n.max(1)
 }
 
 #[cfg(test)]

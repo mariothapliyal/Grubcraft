@@ -543,10 +543,7 @@ impl crate::World {
         c.economy.count_bound(BOUND_SUPPLY);
         c.structures.share(siege.defenders);
         c.structures.cap_supply(siege.supply_caps());
-        c.structures.ramp_sites = (setup.ramps.iter())
-            .take(crate::ramps::MAX_RAMPS)
-            .copied()
-            .collect();
+        c.structures.set_ramp_sites(setup.ramps);
         // Siege engines strike only buildings, under roofs (see
         // `siege_kit`).
         let engines = (0..self.units.len()).map(|u| c.unit(u as crate::UnitId).engine);

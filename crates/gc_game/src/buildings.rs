@@ -430,7 +430,7 @@ impl Table {
 
     /// Whether `building` is laid whole or not at all, as the sim lays it
     /// (`BuildingStats::builds_out`): a bridge, a dam or a siege ramp.
-    pub fn lays_whole(&self, building: BuildingId) -> bool {
+    pub fn builds_out(&self, building: BuildingId) -> bool {
         (self.stats.get(usize::from(building))).is_some_and(BuildingStats::builds_out)
     }
 

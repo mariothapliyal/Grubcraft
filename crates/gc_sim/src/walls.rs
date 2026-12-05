@@ -221,7 +221,9 @@ impl Structures {
             let h = self.handle(i);
             ends = Some(ends.map_or((h, h), |(first, _)| (first, h)));
         }
-        if !self.buildings()[usize::from(building)].walked_through() {
+        let b = self.buildings()[usize::from(building)];
+        // A ramp's ground is shut by its site already (see `crate::ramps`).
+        if !b.walked_through() && !b.is_ramp() {
             let feet: Vec<[i32; 4]> = plan.iter().map(|t| [t.tile.0, t.tile.1, 1, 1]).collect();
             nav.set_built_all(&feet, true, regs);
         }
@@ -296,6 +298,9 @@ pub(crate) struct Laying {
     /// The path the tiles were found along (a bridge drawn the old way
     /// may have moved to its other side).
     pub path: DrawnPath,
+    /// A ramp's row across its foot, where its builders start (see
+    /// [`crate::ramps::RampSetup::foot_row`]); `None` for other works.
+    pub foot: Option<Vec<(i32, i32)>>,
     pub width: u8,
 }
 
@@ -307,13 +312,7 @@ impl Laying {
     ) -> impl Fn((i32, i32)) -> ([i16; 4], bool) + 'a {
         let curve = self.path.curve();
         let bridge = self.stats.is_deck();
-        // A ramp's builders start on the row across its foot.
-        let foot = if self.stats.is_ramp() {
-            curve.band_ends(&curve.band(self.width))[0].clone()
-        } else {
-            Vec::new()
-        };
-        let ramp = self.stats.is_ramp();
+        let foot = self.foot.as_deref();
         move |t| {
             let mut line = curve.chord(t);
             // A bridge tile on the higher side of the way it was drawn
@@ -322,7 +321,8 @@ impl Laying {
             if bridge && curve.higher_side(t) {
                 line = [line[2], line[3], line[0], line[1]];
             }
-            if ramp {
+            // A ramp's builders start on the row across its foot.
+            if let Some(foot) = foot {
                 return (line, foot.contains(&t));
             }
             (line, !terrain.tile_under_water(t.0, t.1))
@@ -476,6 +476,7 @@ impl Conquest {
             stats: b,
             tiles: plan,
             path,
+            foot: None,
             width: 1,
         })
     }

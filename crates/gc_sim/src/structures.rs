@@ -971,6 +971,9 @@ pub struct Structures {
     pub(crate) ramps: Vec<([i32; 4], bool)>,
     /// A Siege's ramp sites (see [`crate::ramps`]); empty outside one.
     pub(crate) ramp_sites: Vec<crate::ramps::RampSetup>,
+    /// Each site's tiles ([`crate::ramps::RampSetup::tiles`]), worked out
+    /// once when the Siege is laid.
+    pub(crate) ramp_tiles: Vec<Vec<(i32, i32)>>,
     /// Bridge tiles brought down (worn, struck or swept to no hit points,
     /// not taken away) since the rivers last heard, each as its footprint:
     /// over running river they float on as wrecks.
@@ -1121,6 +1124,7 @@ impl Structures {
             decks: Vec::with_capacity(n),
             ramps: Vec::new(),
             ramp_sites: Vec::new(),
+            ramp_tiles: Vec::new(),
             sunk: Vec::new(),
             field: Vec::new(),
             walked_tiles: Vec::new(),
@@ -1715,9 +1719,10 @@ impl Structures {
         regs: &Regiments,
     ) -> Option<StructureHandle> {
         let i = self.take_slot(owner, building, tile, turn)?;
-        // A bridge goes in as built too: `ground_up` swaps that for a deck
-        // (and a ramp's tile opens).
-        if self.walls_ground(i) || self.stats_of(i).builds_out() {
+        // A bridge goes in as built too: `ground_up` swaps that for a deck.
+        // (A ramp tile's ground is shut by its site already; `ground_up`
+        // opens it.)
+        if self.walls_ground(i) || self.stats_of(i).is_deck() {
             nav.set_built(self.footprint(i), true, regs);
         }
         self.ground_up(i);
