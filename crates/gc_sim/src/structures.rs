@@ -2414,7 +2414,10 @@ impl Structures {
                 }
                 None => h.u8(0),
             }
-            h.u8(self.flung[r]);
+            // Kept past its siege (only a Corpse Flinger's is ever set).
+            if self.flung[r] > 0 {
+                h.u8(self.flung[r]);
+            }
         }
     }
 }
