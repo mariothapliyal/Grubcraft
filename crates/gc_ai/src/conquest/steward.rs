@@ -221,6 +221,9 @@ pub struct Steward {
     cast: Vec<(RegimentHandle, u32)>,
     /// The tick it may next pay a ransom (see [`ransom`]).
     next_ransom: u32,
+    /// When a besieger may next look for a spot at its forward camp (see
+    /// `siegework`).
+    next_forward: u32,
 }
 
 /// One of its own buildings, with its type's stats.
@@ -400,7 +403,7 @@ impl Steward {
             if for_hero == (0, 0) {
                 self.ledger.saving = saved;
             }
-            self.train_army(s, clicks, &look);
+            self.train_army(s, clicks, &look, rally);
             self.ledger.saving = for_hero;
         }
         self.train_workers(s, clicks, &look);
@@ -415,7 +418,7 @@ impl Steward {
         self.tier_up(s, clicks, &look);
         self.raise_towers(s, clicks, &look);
         if !soldiers_first {
-            self.train_army(s, clicks, &look);
+            self.train_army(s, clicks, &look, rally);
         }
         self.fortify(s, clicks, &look, rally);
         if let Some(rally) = rally {
@@ -1066,6 +1069,8 @@ impl Steward {
         let Some(bank) = s.world.bank(s.party) else {
             return;
         };
+        // A besieger's forward camp (see `siegework`).
+        let forward = self.forward_camp(s, look, rally);
         let rising_supply: u32 = look
             .mine
             .iter()
@@ -1207,6 +1212,7 @@ impl Steward {
         // expand: production, and what the army needs beside it.
         let wanted: Option<(&KitBuilding, Vec2)> = if siege {
             more()
+                .or(forward.map(|(b, near, _)| (b, near)))
                 .or_else(hatch)
                 .or_else(|| self.chamber(s, look))
                 .or_else(|| self.hero_hall(s, look))
@@ -1227,8 +1233,17 @@ impl Steward {
                 .or_else(more)
         };
         let Some((b, near)) = wanted else { return };
+        // A forward camp's building that can't go up is left a while, so
+        // the rest of the build isn't held up behind it.
+        let forward = forward.filter(|&(fb, fnear, _)| (fb.id, fnear) == (b.id, near));
+        let give_up_forward = |st: &mut Steward| {
+            if forward.is_some() {
+                st.next_forward = s.now + 10 * LAY_TICKS;
+            }
+        };
         if s.world.may_lay(s.party, b.id).is_err() {
             self.ledger.saving = (u32::from(b.stats.cost_grub), u32::from(b.stats.cost_marrow));
+            give_up_forward(self);
             return;
         }
         let Some(tile) =
@@ -1236,6 +1251,7 @@ impl Steward {
         else {
             // Nowhere fits: look again in a while, not every think.
             self.next_lay = s.now + LAY_TICKS;
+            give_up_forward(self);
             return;
         };
         // A tuner too far from the node it was put up for would tune
@@ -1251,6 +1267,11 @@ impl Steward {
             tile.0 as f32 + f32::from(b.stats.width) / 2.0,
             tile.1 as f32 + f32::from(b.stats.depth) / 2.0,
         );
+        // A forward camp's building must stand by its holding.
+        if forward.is_some_and(|(_, _, (camp, reach))| foot_mid.distance(camp) > reach) {
+            give_up_forward(self);
+            return;
+        }
         let Some(w) = self.builder(s, look, foot_mid) else {
             return;
         };
@@ -1594,7 +1615,7 @@ impl Steward {
     }
 
     /// Keep every production building training, towards [`MIX`].
-    fn train_army(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look) {
+    fn train_army(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look, rally: Option<Vec2>) {
         let Some(p) = s.world.production() else {
             return;
         };
@@ -1608,8 +1629,16 @@ impl Steward {
         // kind: rams, towers, wall-breakers (docs/48, "The siege kit").
         let mut pieces = [0usize; 3];
         let besieger = siegework::side(s) == Some(true);
+        // Its side's train: with no walls or towers left by any ground still
+        // to take it trains no more pieces, and its supply goes on
+        // fighters.
         let (most, per) = if besieger {
-            (SIEGE_TRAIN.iter().sum(), PER_PIECE)
+            let most = if spymaster::works_ahead(s) {
+                SIEGE_TRAIN.iter().sum()
+            } else {
+                0
+            };
+            (most, PER_PIECE)
         } else {
             (MAX_BREAKERS, PER_BREAKER)
         };
@@ -1632,6 +1661,18 @@ impl Steward {
         for r in &look.army {
             count(r.unit, &mut by_class, &mut breakers, &mut pieces);
         }
+        // A besieger's allies' pieces are its side's train too: two
+        // attackers each with a full train spent a fifth of the side's
+        // supply on engines.
+        if besieger {
+            for r in (s.view.regiments.iter())
+                .filter(|r| r.owner != s.party && spymaster::friendly(s, Some(r.owner)))
+            {
+                if let Some(e) = spymaster::unit_of(s, r).and_then(|u| u.engine) {
+                    pieces[e.index()] += 1;
+                }
+            }
+        }
         for m in &look.mine {
             for &u in p.queue_of(m.view.handle) {
                 count(u, &mut by_class, &mut breakers, &mut pieces);
@@ -1646,7 +1687,13 @@ impl Steward {
         }
         let (save_grub, save_marrow) = self.ledger.saving;
         let mix = self.mix(s);
-        for m in look.mine.iter().filter(|m| m.finished()) {
+        // A besieger trains at the buildings nearest its front first (its
+        // forward camp's), so what it trains has least far to walk.
+        let mut mine: Vec<&Mine> = look.mine.iter().filter(|m| m.finished()).collect();
+        if let Some(front) = rally.filter(|_| besieger) {
+            mine.sort_by(|a, b| a.at().distance(front).total_cmp(&b.at().distance(front)));
+        }
+        for m in mine {
             if self.queued(p, m.view.handle) >= QUEUE || self.spacing(s, m.view.handle) {
                 continue;
             }

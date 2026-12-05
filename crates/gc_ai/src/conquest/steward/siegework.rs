@@ -11,8 +11,9 @@ use gc_sim::{Command, PlayerId};
 
 use glam::Vec2;
 
-use super::{Clicks, Look, Steward};
-use crate::conquest::Sense;
+use super::{Clicks, Look, Steward, trains_fighters};
+use crate::conquest::kit::KitBuilding;
+use crate::conquest::{Sense, spymaster};
 use crate::perception::v2;
 
 /// Production buildings it keeps to spend the war chest.
@@ -36,6 +37,20 @@ const RAMP_CLEAR: f32 = 12.0;
 /// several on it share the work).
 const RAMP_BUILDERS: usize = 4;
 
+/// A besieger's forward camp (docs/48, "Computer players"): once the
+/// ground its army gathers at is this far from every main building of
+/// its own, in tiles, it puts up a main building there (at a holding of
+/// its own) and then this many production buildings within
+/// `FORWARD_NEAR` of the ground, so that what it trains, and those coming
+/// back to refill, have least far to walk. Not with an enemy regiment
+/// within `FORWARD_CLEAR` of the ground; each a little back from it
+/// towards home, off the holding's yard.
+const FORWARD_FAR: f32 = 64.0;
+const FORWARD_PRODUCERS: usize = 2;
+const FORWARD_NEAR: f32 = 24.0;
+const FORWARD_CLEAR: f32 = 24.0;
+const FORWARD_BACK: f32 = 10.0;
+
 /// In a Siege, whether its side attacks.
 pub(super) fn side(s: &Sense) -> Option<bool> {
     Some(s.world.siege_view()?.attacks(s.party))
@@ -57,6 +72,70 @@ pub(super) fn arming(s: &Sense) -> bool {
 }
 
 impl Steward {
+    /// What a besieger puts up at its forward camp next, near where (see
+    /// [`FORWARD_FAR`]), and the camp's ground with how far from it the
+    /// building may stand: `rally` is where its army gathers, by the
+    /// holding nearest the ground it fights for next.
+    pub(super) fn forward_camp<'k>(
+        &self,
+        s: &Sense<'k>,
+        look: &Look,
+        rally: Option<Vec2>,
+    ) -> Option<(&'k KitBuilding, Vec2, (Vec2, f32))> {
+        if side(s) != Some(true) || s.now < self.next_forward {
+            return None;
+        }
+        let (rally, home) = (rally?, self.home?);
+        // The ground it gathers by: a holding of its side's.
+        let camp = (s.world.holdings().iter())
+            .filter(|h| h.kind.is_ground() && spymaster::friendly(s, h.holder))
+            .min_by(|a, b| {
+                v2(a.at)
+                    .distance(rally)
+                    .total_cmp(&v2(b.at).distance(rally))
+            })?;
+        let at = v2(camp.at);
+        // A main building already by the ground: its camp, unless that is
+        // home, and the front still near enough home to need none.
+        let hall = (look.mine.iter())
+            .filter(|m| m.stats.role == Role::Main && m.at().distance(at) <= FORWARD_FAR)
+            .min_by(|a, b| a.at().distance(at).total_cmp(&b.at().distance(at)));
+        if hall.is_some_and(|m| m.at().distance(home) <= 1.0) {
+            return None;
+        }
+        let foes_near = (s.view.regiments.iter())
+            .any(|r| s.view.rival(s.party, r.owner) && r.pos.distance(at) <= FORWARD_CLEAR);
+        if foes_near {
+            return None;
+        }
+        let back = at + (home - at).normalize_or_zero() * FORWARD_BACK;
+        let pick = match hall {
+            // A main building only at a holding of its own (an ally's
+            // won't found a camp), and then production once it stands; by
+            // an ally's holding, production only.
+            None if camp.holder == Some(s.party) => s.kit.main().map(|b| (b, true)),
+            Some(h) if !h.finished() => return None,
+            _ => {
+                let producers = (look.mine.iter())
+                    .filter(|m| m.stats.role != Role::Main && trains_fighters(s, m.view.building))
+                    .filter(|m| m.at().distance(at) <= FORWARD_NEAR)
+                    .count();
+                (producers < FORWARD_PRODUCERS)
+                    .then(|| self.production_type(s, look))
+                    .flatten()
+                    .map(|b| (b, false))
+            }
+        };
+        let (b, main) = pick?;
+        // A main building must stand by the holding.
+        let reach = if main {
+            gc_sim::siege::FORWARD_CAMP_TILES as f32 - 1.0
+        } else {
+            FORWARD_NEAR
+        };
+        Some((b, back, (at, reach)))
+    }
+
     /// Send free workers to mend damaged walls, gates and towers: its own,
     /// and a defender's allies' too (the defenders share their works).
     pub(super) fn mend_works(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look) {
