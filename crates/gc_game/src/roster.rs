@@ -27,10 +27,14 @@ pub fn left_out(unit: &ConquestUnitRecord) -> bool {
     unit.worker() || unit.flags & UNIT_BUILDS_ONLY != 0 || NOT_REGIMENTS.contains(&unit.name())
 }
 
-/// The table indices of `faction`'s placeable troops, in roster order.
+/// The table indices of `faction`'s placeable troops, in roster order. A
+/// siege kit's engines (a Siege's alone, docs/48) are not troops here.
 pub fn placeable(units: &[ConquestUnitRecord], faction: Faction) -> Vec<usize> {
     (0..units.len())
-        .filter(|&i| units[i].faction() == faction && !left_out(&units[i]))
+        .filter(|&i| {
+            let u = &units[i];
+            u.faction() == faction && !left_out(u) && !u.siege_kit()
+        })
         .collect()
 }
 
@@ -175,10 +179,14 @@ mod tests {
             .filter(|u| left_out(u))
             .map(ConquestUnitRecord::name)
             .collect();
+        let kit = (data.conquest_units.iter())
+            .filter(|u| u.siege_kit())
+            .count();
+        assert_eq!(kit, 11, "the siege kits' engines");
         assert_eq!(
-            listed + left.len(),
+            listed + left.len() + kit,
             data.conquest_units.len(),
-            "every troop is listed or left out"
+            "every troop is listed, left out or a siege engine"
         );
         assert_eq!(
             left,
