@@ -36,13 +36,16 @@ pub struct BridgeKit {
 }
 
 /// One kit piece of a bridge tile: its model, where it stands, the way its
-/// +z faces, and how far it is lifted above the drawn ground there.
+/// +z faces, how far it is lifted above the drawn ground there, and how
+/// far its +z end is tipped up (radians; a siege ramp's pieces lie along
+/// the slope, the rest stay level).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
     pub model: usize,
     pub at: Vec2,
     pub facing: Vec2,
     pub lift: f32,
+    pub pitch: f32,
 }
 
 /// What the generator needs to know of one bridge tile.
@@ -130,6 +133,7 @@ impl BridgeKit {
                 at,
                 facing,
                 lift: floor - (t.drawn)(at),
+                pitch: 0.0,
             });
         };
         // The deck's planks lie across it, square to the tile, so the tiles

@@ -6,10 +6,13 @@
 //! under a tower's bolts: covering builders is the attackers' army's
 //! work). Then four Brood foot regiments in column and a Broodmother Bulk
 //! (the widest walking monster) go up it to the rim: a ramp is anyone's
-//! to climb once it stands.
+//! to climb once it stands. Last, on the map afresh, a computer attacker
+//! whose army starts at the east site's foot lays a ramp at a site its
+//! army holds and builds it.
 
 use gc_data::Faction::{Brood, CarrionConcord, EmberClans};
 use gc_fixed::{Fx, FxVec2};
+use gc_sim::ramps::RampSetup;
 use gc_sim::scenario::NORTH;
 use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle, TICKS_PER_SECOND, World};
 use gc_ui::lobby::FIRST_STORY_MAP;
@@ -19,7 +22,7 @@ use super::{Report, Scenario, seconds};
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "siege-ramp",
-    about: "four regiments of Hands build an earth ramp up the Crown Mesa; an ally's four foot regiments in column and a Broodmother Bulk go up it",
+    about: "four regiments of Hands build an earth ramp up the Crown Mesa; an ally's four foot regiments in column and a Broodmother Bulk go up it; a computer attacker holding a ramp site's foot builds one",
     budget_ms: 20_000,
     run,
 };
@@ -39,10 +42,19 @@ const CLIMB_LIMIT_SECS: u32 = 120;
 /// The climbing column: four foot regiments, three abreast.
 const COLUMN: usize = 4;
 const COLUMN_FILES: u16 = 3;
+/// How long the computer has to lay and build a ramp, its workers walking
+/// from its camp.
+const AI_LIMIT_SECS: u32 = 480;
 
 fn run(real: &Real, report: &mut Report) {
-    // The setup without the opening orders: the defenders' army stays home.
-    let (_, _, mut world, roles) = crate::siege_plan::headless_setup(
+    by_hand(real, report);
+    by_the_computer(real, report);
+}
+
+/// The Crown Mesa laid for the Siege, without the opening orders, so the
+/// defenders' army stays home.
+fn crown_mesa(real: &Real) -> (crate::headless::Headless<'_>, World) {
+    let (game, _, world, roles) = crate::siege_plan::headless_setup(
         real,
         CROWN_MESA,
         &[EmberClans, Brood, CarrionConcord],
@@ -50,36 +62,12 @@ fn run(real: &Real, report: &mut Report) {
         11,
     );
     assert_eq!(roles.attackers, [ATTACKER, ALLY]);
-    let sites = world.ramp_sites().to_vec();
-    report.check(
-        "the Crown Mesa's three ramp sites are laid",
-        sites.len() == 3,
-    );
-    let shut = |w: &World, at: FxVec2| !w.nav().walkable(ATTACKER, at);
-    let middle = |s: &gc_sim::ramps::RampSetup| {
-        let (f, t) = (s.foot_point(), s.top_point());
-        FxVec2::new((f.x + t.x) / 2, (f.y + t.y) / 2)
-    };
-    report.check(
-        "every ramp site starts shut",
-        sites.iter().all(|s| shut(&world, middle(s))),
-    );
-    let Some(&west) = sites.first() else {
-        return;
-    };
-    // Hands at the foot, archers on the rim above.
-    let foot = west.foot_point();
-    let back = |p: FxVec2, tiles: i32| FxVec2::new(p.x - Fx::from_int(tiles), p.y);
-    let hands = real.unit("Hands");
-    let builders = spawn(
-        &mut world,
-        ATTACKER,
-        &(0..BUILDERS as i32)
-            .map(|k| (hands, back(foot, 3) + FxVec2::from_ints(0, 2 * k - 3)))
-            .collect::<Vec<_>>(),
-        NORTH,
-    );
-    // Pull down the defenders' towers that reach the foot.
+    (game, world)
+}
+
+/// Pull down the defenders' towers that reach `foot` (four single Hands
+/// do not live under their bolts).
+fn pull_towers(world: &mut World, report: &mut Report, foot: FxVec2) {
     let reach = |w: &World| -> Vec<gc_sim::structures::StructureHandle> {
         let Some(s) = w.structures() else {
             return Vec::new();
@@ -97,12 +85,120 @@ fn run(real: &Real, report: &mut Report) {
             .map(|v| v.handle)
             .collect()
     };
-    let pull: Vec<PlayerCommand> = (reach(&world).into_iter())
+    let pull: Vec<PlayerCommand> = (reach(world).into_iter())
         .map(|structure| order(DEFENDER, Command::RemoveStructure { structure }))
         .collect();
-    report.metric("towers pulled down", pull.len());
-    report.tick(&mut world, &pull);
-    report.check("no tower reaches the foot", reach(&world).is_empty());
+    report.metric("towers pulled down by a ramp's foot", pull.len());
+    report.tick(world, &pull);
+    report.check("no tower reaches the ramp's foot", reach(world).is_empty());
+}
+
+/// Whether `site`'s ground is shut, halfway up it.
+fn shut(world: &World, site: &RampSetup) -> bool {
+    let (f, t) = (site.foot_point(), site.top_point());
+    !(world.nav()).walkable(ATTACKER, FxVec2::new((f.x + t.x) / 2, (f.y + t.y) / 2))
+}
+
+/// `tiles` behind `site`'s foot, away from its top.
+fn behind(site: &RampSetup, tiles: i32) -> FxVec2 {
+    let (foot, top) = (site.foot_point(), site.top_point());
+    let up = top - foot;
+    foot - up.normalized() * Fx::from_int(tiles)
+}
+
+/// The ramp tiles of building `ramp` standing, and how many are finished.
+fn ramp_tiles(world: &World, ramp: u16) -> (usize, usize) {
+    (world.structures().into_iter())
+        .flat_map(gc_sim::structures::Structures::iter)
+        .filter(|v| v.building == ramp)
+        .fold((0, 0), |(n, done), v| {
+            (n + 1, done + usize::from(v.finished()))
+        })
+}
+
+/// A computer attacker (a General) whose army of four foot regiments
+/// starts at the east ramp site's foot lays a ramp at a site its army
+/// holds and builds it with its workers from its camp. Only the attacker
+/// plays.
+fn by_the_computer(real: &Real, report: &mut Report) {
+    let (game, mut world) = crown_mesa(real);
+    let Some(&east) = world.ramp_sites().get(1) else {
+        return;
+    };
+    pull_towers(&mut world, report, east.foot_point());
+    let spear = real.unit("Yari Ashigaru");
+    let army: Vec<(u16, FxVec2)> = (0..4)
+        .map(|k| (spear, behind(&east, 8) + FxVec2::from_ints(0, 4 * k - 6)))
+        .collect();
+    spawn(&mut world, ATTACKER, &army, NORTH);
+    let mut minds = game.minds();
+    minds.add(game.mind(usize::from(ATTACKER), gc_ai::Difficulty::General, 0, None));
+    let ramp = real.building("Earth Ramp");
+    let whole = east.tiles().len();
+    let (mut laid, mut built) = (None, None);
+    let mut cmds = Vec::new();
+    for t in 1..=AI_LIMIT_SECS * SECOND {
+        cmds.clear();
+        minds.tick(&world, &mut cmds);
+        report.tick(&mut world, &cmds);
+        if t % SECOND != 0 {
+            continue;
+        }
+        let (n, done) = ramp_tiles(&world, ramp);
+        if laid.is_none() && n == whole {
+            laid = Some(t);
+        }
+        if done == whole {
+            built = Some(t);
+            break;
+        }
+    }
+    report.metric("seconds until the computer lays its ramp", seconds(laid));
+    report.metric("seconds until the computer's ramp is built", seconds(built));
+    report.check(
+        "a computer attacker holding a ramp site's foot lays a ramp",
+        laid.is_some(),
+    );
+    report.check("and builds it", built.is_some());
+    // Where its army stood when it laid it: the army marches on as the
+    // Marshal sends it.
+    let sites = world.ramp_sites().to_vec();
+    let (n, _) = ramp_tiles(&world, ramp);
+    report.check(
+        "the ground of the site it built on opens, and only there",
+        sites.iter().filter(|s| !shut(&world, s)).count() == 1 && n == whole,
+    );
+}
+
+/// Hands build a ramp up the west site by hand, and a column and the
+/// widest monster go up it.
+fn by_hand(real: &Real, report: &mut Report) {
+    let (_, mut world) = crown_mesa(real);
+    let sites = world.ramp_sites().to_vec();
+    report.check(
+        "the Crown Mesa's three ramp sites are laid",
+        sites.len() == 3,
+    );
+    report.check(
+        "every ramp site starts shut",
+        sites.iter().all(|s| shut(&world, s)),
+    );
+    let Some(&west) = sites.first() else {
+        return;
+    };
+    // Hands at the foot, archers on the rim above.
+    let foot = west.foot_point();
+    let back = |p: FxVec2, tiles: i32| FxVec2::new(p.x - Fx::from_int(tiles), p.y);
+    let hands = real.unit("Hands");
+    let builders = spawn(
+        &mut world,
+        ATTACKER,
+        &(0..BUILDERS as i32)
+            .map(|k| (hands, back(foot, 3) + FxVec2::from_ints(0, 2 * k - 3)))
+            .collect::<Vec<_>>(),
+        NORTH,
+    );
+    pull_towers(&mut world, report, foot);
     let top = west.top_point();
     let ramp = real.building("Earth Ramp");
     let (fx, fy) = west.foot;
@@ -121,7 +217,7 @@ fn run(real: &Real, report: &mut Report) {
     );
     report.check("the Hands draw the ramp", drawn.commands_applied == 1);
     let tiles: Vec<gc_sim::structures::StructureHandle> = (world.structures().into_iter())
-        .flat_map(|s| s.iter())
+        .flat_map(gc_sim::structures::Structures::iter)
         .filter(|v| v.building == ramp)
         .map(|v| v.handle)
         .collect();
@@ -142,7 +238,7 @@ fn run(real: &Real, report: &mut Report) {
     report.tick(&mut world, &help);
     let finished = |w: &World| {
         (w.structures().into_iter())
-            .flat_map(|s| s.iter())
+            .flat_map(gc_sim::structures::Structures::iter)
             .filter(|v| v.building == ramp)
             .all(|v| v.finished())
     };
@@ -162,10 +258,10 @@ fn run(real: &Real, report: &mut Report) {
         "in 2 to 4 minutes",
         built.is_some_and(|t| (60 * SECOND..=4 * 60 * SECOND).contains(&t)),
     );
-    report.check("its ground opens", !shut(&world, middle(&west)));
+    report.check("its ground opens", !shut(&world, &west));
     report.check(
         "the other sites stay shut",
-        sites.iter().skip(1).all(|s| shut(&world, middle(s))),
+        sites.iter().skip(1).all(|s| shut(&world, s)),
     );
 
     // A column of four foot regiments, three abreast, goes up and out of

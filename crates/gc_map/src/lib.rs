@@ -294,7 +294,7 @@ mod tests {
         let siege = |name| Map::from_def(&siege_map(name).unwrap()).hash();
         assert_eq!(siege("the_gullet"), 0x8ec2_a2da_1962_b68b);
         assert_eq!(siege("deepwall"), 0xcfce_2b72_ea97_ef98);
-        assert_eq!(siege("the_crown_mesa"), 0x6430_9424_2941_06f0);
+        assert_eq!(siege("the_crown_mesa"), 0x8249_a72c_0ab1_be2a);
         assert_eq!(siege("marrowmere"), 0xed95_4a11_e4e8_95fc);
         assert_eq!(siege("the_ribwall"), 0xb883_04dd_be3d_7092);
     }

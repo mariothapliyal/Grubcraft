@@ -372,7 +372,7 @@ impl Running {
         let side = self.sandbox.side;
         // Walls, bridges, stakes and barricades each snap to their own.
         let kind = |role: Role| match role {
-            Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade => role,
+            Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade => role,
             _ => Role::Wall,
         };
         let armed = kind(self.armed_role().unwrap_or(Role::Wall));
@@ -779,6 +779,14 @@ impl Running {
         let Some(Armed::Wall(building, _)) = self.hud.armed else {
             return false;
         };
+        if self.buildings.is_ramp(building) && matches!(code, KeyCode::KeyB | KeyCode::KeyO) {
+            self.say(if code == KeyCode::KeyB {
+                "A ramp is built by workers at once: it has no blueprints.".into()
+            } else {
+                "A ramp is drawn from its foot to its top: no rings.".into()
+            });
+            return true;
+        }
         if self.buildings.is_fieldwork(building) && matches!(code, KeyCode::KeyB | KeyCode::KeyO) {
             self.say(if code == KeyCode::KeyB {
                 "Field works are built by workers at once: they have no blueprints.".into()
@@ -1105,7 +1113,7 @@ impl Running {
             return;
         }
         let waits = self.wall_waits(building, blueprint);
-        if let Err(why) = outcome(&plan, waits, self.buildings.is_deck(building)) {
+        if let Err(why) = outcome(&plan, waits, self.buildings.lays_whole(building)) {
             return self.say(self.why_now(building, why).into());
         }
         if self.buildings.is_deck(building) {
@@ -1397,7 +1405,7 @@ impl Running {
         };
         let blueprint = self.hud.wall_mode.blueprint;
         let waits = self.wall_waits(id, blueprint);
-        let (n, out) = match outcome(plan, waits, self.buildings.is_deck(id)) {
+        let (n, out) = match outcome(plan, waits, self.buildings.lays_whole(id)) {
             Ok(counts) => counts,
             Err(why) => return Some(self.why_now(id, why).into()),
         };

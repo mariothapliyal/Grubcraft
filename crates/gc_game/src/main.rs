@@ -222,6 +222,7 @@ mod person_feel;
 mod person_hud;
 mod person_ranged;
 mod post_game;
+mod ramp_kit;
 mod steer_input;
 mod steer_predict;
 #[cfg(test)]
@@ -1317,6 +1318,9 @@ struct Running {
     decks: bridge_deck::Decks,
     /// Where each dam tile lies in its dam (see [`dam_kit`]).
     dam_layout: dam_kit::DamLayout,
+    /// The rows of the Siege's ramps and how far each is built (see
+    /// [`ramp_kit`]), worked out again each frame in sight of a ramp.
+    ramp_rows: ramp_kit::RampRows,
     /// The bridge tiles `decks` was worked out for, folded together, and
     /// the dam tiles `dam_layout` was.
     decks_key: (u64, u64),
@@ -2539,6 +2543,7 @@ impl App {
             bridge_scene: None,
             decks: bridge_deck::Decks::default(),
             dam_layout: dam_kit::DamLayout::default(),
+            ramp_rows: ramp_kit::RampRows::default(),
             decks_key: (0, 0),
             wall_lines: wall_lines::WallLines::default(),
             wall_anchors: wall_lines::Anchors::default(),
@@ -8439,6 +8444,7 @@ impl Running {
         self.heightmap = map;
         self.decks_key = (0, 0);
         self.dam_layout = dam_kit::DamLayout::default();
+        self.ramp_rows = ramp_kit::RampRows::default();
         self.wall_lines_key = 0;
         logln!(
             "grubcraft: switching to {} (seed {:x}, {} tiles)",
@@ -10671,6 +10677,9 @@ impl Running {
                 if let Some(kit) = art.looks.wall_kit_for(s.building) {
                     return Some(art.looks.top(kit.run()));
                 }
+                if art.looks.ramp_kit_for(s.building).is_some() {
+                    return Some(ramp_kit::BAR_HEIGHT);
+                }
                 Some(art.looks.top(art.looks.model_of(s)?))
             },
             |s| {
@@ -11802,10 +11811,24 @@ impl Running {
         let table = &self.buildings;
         let mut sides = buildings::WallSides::new(&self.world, table);
         let mut pieces = Vec::new();
+        // How far each row of a siege ramp is built (only in a Siege).
+        let rows = &mut self.ramp_rows;
+        rows.refresh(self.world.ramp_sites());
+        if rows.any() {
+            rows.begin();
+            for s in structures.iter().filter(|s| shown(s)) {
+                if art.looks.ramp_kit_for(s.building).is_some() {
+                    rows.add(&s);
+                }
+            }
+        }
+        let rows = &*rows;
         for s in structures.iter().filter(|s| shown(s)) {
             let [r, g, b] = color_of(&self.parties, s.owner);
             pieces.clear();
-            if let Some(kit) = art.looks.kit_for(s.building) {
+            if let Some(kit) = art.looks.ramp_kit_for(s.building) {
+                kit.pieces(rows, &s, &|p: Vec2| ground(p.x, p.y), &mut pieces);
+            } else if let Some(kit) = art.looks.kit_for(s.building) {
                 let dir = (s.line.and_then(|line| buildings::wall_piece(line, s.tile)))
                     .map_or(Vec2::X, |p| p.dir);
                 let tile = bridge_kit::Tile {
@@ -11835,6 +11858,7 @@ impl Running {
                     at: Vec2::new(s.tile.0 as f32 + 0.5, s.tile.1 as f32 + 0.5),
                     facing: at.facing(),
                     lift: 0.0,
+                    pitch: 0.0,
                 });
             } else if let Some(kit) = art.looks.wall_kit_for(s.building) {
                 // As the lines join it to its neighbours: a post at each
@@ -11885,11 +11909,15 @@ impl Running {
                     ) else {
                         continue;
                     };
+                    let mut flags = models::pose_flags(pose, highlight, false);
+                    if p.pitch != 0.0 {
+                        [flags[2], flags[3]] = gc_render::pitch_bytes(p.pitch);
+                    }
                     art.buckets[p.model * LODS + lod].push(SoldierInstance {
                         pos: pos.to_array(),
                         facing: p.facing.to_array(),
                         frames: pose.rows,
-                        flags: models::pose_flags(pose, highlight, false),
+                        flags,
                         color: [r, g, b, gc_render::TONE_NEUTRAL],
                         lift,
                         scale: 1.0,
@@ -12073,6 +12101,7 @@ impl Running {
                                 | Role::Defence
                                 | Role::Bridge
                                 | Role::Dam
+                                | Role::Ramp
                                 | Role::Stakes
                                 | Role::Barricade
                                 | Role::Trap

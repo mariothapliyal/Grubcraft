@@ -360,6 +360,7 @@ impl Steward {
         self.cast_abilities(s, clicks, &look);
         let note = if siege {
             self.finish_buildings(s, clicks, &look);
+            self.build_ramps(s, clicks, &look);
             self.mend_works(s, clicks, &look);
             self.light_beacons(s, clicks);
             self.work_the_dams(s, clicks, &look)

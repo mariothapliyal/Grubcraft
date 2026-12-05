@@ -144,8 +144,20 @@ impl Running {
                 whole: false,
             });
         }
-        let slots = menu_page(self.buildings.buildable(faction), self.hud.build_page);
+        // A siege ramp is offered only to a Siege's attackers, on a map
+        // with ramp sites.
+        let ramps = self.ramps_offered();
+        let menu =
+            (self.buildings.buildable(faction)).filter(|&b| ramps || !self.buildings.is_ramp(b));
+        let slots = menu_page(menu, self.hud.build_page);
         Some(Card { slots, whole: true })
+    }
+
+    /// Whether your side may lay siege ramps here: the map has ramp sites
+    /// and you attack (only attackers build them).
+    fn ramps_offered(&self) -> bool {
+        !self.world.ramp_sites().is_empty()
+            && (self.world.siege_view()).is_some_and(|v| v.attacks(self.sandbox.side))
     }
 
     /// The card for a selection of Brood regiments that can evolve: one
@@ -441,6 +453,8 @@ impl Running {
                         "Bridge"
                     } else if self.buildings.is_dam(b) {
                         "Dam"
+                    } else if self.buildings.is_ramp(b) {
+                        "Ramp"
                     } else if self.buildings.stats[usize::from(b)].role
                         == gc_sim::structures::Role::Stakes
                     {
@@ -605,6 +619,11 @@ impl Running {
                     } else if self.buildings.is_bridge(b) {
                         format!(
                             "Drag from the near bank to the far bank: a {} bends gently ([ ] width)",
+                            self.buildings.name(b)
+                        )
+                    } else if self.buildings.is_ramp(b) {
+                        format!(
+                            "Drag or click from the foot of a ramp site to its top: the {} is laid across the whole site",
                             self.buildings.name(b)
                         )
                     } else {
