@@ -123,6 +123,13 @@ const CLIMBERS_SHARE: usize = 2;
 const WORKS_REACH: f32 = 45.0;
 /// How far from a docked siege tower foot are sent over it, in tiles.
 const FOLLOW_REACH: f32 = 30.0;
+/// How far a siege engine marching on a fortification may get ahead of the
+/// nearest of its army's other regiments, in tiles: it keeps behind their
+/// front (an engine hurts no regiment, so alone it is easy prey).
+const ESCORT_LEAD: f32 = 6.0;
+/// Within this many tiles of its fortification (or its range, if longer)
+/// an engine goes on to it whether its army is near or not.
+const ESCORT_FREE: f32 = 20.0;
 /// How near a siege engine goes to a fortification it has not seen yet,
 /// tiles: inside any unit's sight.
 const SIGHTING: f32 = 8.0;
@@ -1461,6 +1468,10 @@ impl Marshal {
         };
         let mut rest = Vec::with_capacity(going.len());
         let mut docked = Vec::new();
+        let escorts: Vec<Vec2> = (going.iter())
+            .filter(|r| !siege_engine(s, r))
+            .map(|r| r.pos)
+            .collect();
         for &r in going {
             let engine = s.kit.unit(r.unit).and_then(|k| k.unit.engine);
             let target = match engine {
@@ -1500,8 +1511,27 @@ impl Marshal {
                 Some(Engine::Breaker) => nearest(r.pos, &|t| t.role == Role::Defence)
                     .or_else(|| nearest(r.pos, &|t| t.role == Role::Wall)),
             };
-            // One not seen yet is gone up to till it is.
+            // It keeps behind its army's front on the way; one not seen yet
+            // is gone up to till it is.
+            // A wall-breaker shoots from within its range.
+            let free = (s.world.units().get(usize::from(r.unit)))
+                .map_or(0.0, |u| crate::perception::fx(u.range) - 2.0)
+                .max(ESCORT_FREE);
+            let behind = |t: &Sighted| {
+                let gap = r.pos.distance(t.at);
+                let front = (escorts.iter())
+                    .map(|p| p.distance(t.at))
+                    .min_by(f32::total_cmp)?;
+                (gap > free && gap < front - ESCORT_LEAD)
+                    .then(|| t.at + (r.pos - t.at).normalize_or_zero() * (front - ESCORT_LEAD))
+            };
             let act = target.map(|t| match engine {
+                _ if let Some(to) = behind(t) => Act::Move {
+                    to: s.terrain.clamp(to, 2.0),
+                    facing: None,
+                    pace: 0.0,
+                    hunt: false,
+                },
                 _ if !t.seen => Act::Move {
                     to: s
                         .terrain

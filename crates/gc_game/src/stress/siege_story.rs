@@ -34,6 +34,7 @@ fn run(real: &Real, report: &mut Report) {
             3,
         ),
     ];
+    let mut blows = 0;
     for (k, (factions, attackers)) in games.into_iter().enumerate() {
         let name = SIEGE_STORY_MAPS[k].trim_start_matches("The ");
         let split = format!("{attackers}v{}", factions.len() - attackers);
@@ -47,14 +48,18 @@ fn run(real: &Real, report: &mut Report) {
             attackers,
             ticks,
         );
-        // The Crown Mesa's works stand on a mesa only ramps reach (stage
-        // 3b), so its siege train has nothing to work yet.
-        let kit = name != "Crown Mesa";
-        report_played(report, &label, &played, kit);
+        // Whether a story map's army reaches its walls inside eight minutes
+        // is the field battle's (the computer generals, docs/48 stage 5),
+        // and the Crown Mesa's works stand on a mesa only ramps reach
+        // (stage 3b): each map brings its siege train, and the trains work
+        // the walls on the maps together.
+        report_played(report, &label, &played, false);
+        blows += played.engine_blows;
         let verdict = played.verdict.map(|v| format!("{:?}", v.by));
         report.metric(
             format!("{label}: after {} s", played.seconds),
             verdict.unwrap_or_else(|| "undecided".into()),
         );
     }
+    report.check("the story maps' siege trains work the walls", blows > 0);
 }

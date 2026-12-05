@@ -49,7 +49,7 @@ pub(super) struct Played {
     /// "The siege kit"), blows their pieces struck on the defenders'
     /// fortifications, and whether a siege tower of theirs docked.
     pieces: usize,
-    engine_blows: usize,
+    pub(super) engine_blows: usize,
     docked: bool,
 }
 
@@ -136,9 +136,9 @@ pub(super) fn play(
 
 /// What every match reports: the ground taken and given back, the armies
 /// fielded, that supply kept inside the Siege's caps, and that the
-/// attackers took ground; and, where `kit`, that the attackers brought a
-/// siege train and worked the walls with it.
-pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, kit: bool) {
+/// attackers took ground; and that they brought a siege train and, where
+/// `works`, worked the walls with it.
+pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, works: bool) {
     let (attacked, retaken) = (p.taken_by_attackers, p.retaken);
     report.metric(
         format!("{label}: holdings taken by the attackers"),
@@ -155,10 +155,14 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, kit: b
         format!("{label}: siege kit pieces at most / their blows on the works / a tower docked"),
         format!("{} / {} / {}", p.pieces, p.engine_blows, p.docked),
     );
-    if kit {
+    report.check(
+        format!("the {label} attackers bring a siege train"),
+        p.pieces >= 2,
+    );
+    if works {
         report.check(
-            format!("the {label} attackers bring a siege train and work the walls with it"),
-            p.pieces >= 2 && p.engine_blows > 0,
+            format!("the {label} attackers work the walls with their siege train"),
+            p.engine_blows > 0,
         );
     }
     report.check(
