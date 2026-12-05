@@ -2,7 +2,7 @@
 
 The fifteen 3D models of Siege's kit ([48](48-siege.md), "The siege kit" and stage 3): a ram, a siege tower, a wall-breaker and a siege-ramp kit for each faction, with the Ember Clans' Battering Ram standing in as their ram. Mario approved the Siege plan on 2026-12-05 (1:12 am NZDT) and asked for it to be built "really damn good". All the modelling is by Sonnet 5.5 alone, one modeller a faction (the 3D modelling rule).
 
-**Built so far:** all fifteen models are built, baked into two packs and checked by the clearance test (2026-12-05). **No rule uses them yet.** The Siege rules (sim stage 3) name the units and the ramp work; until then nothing in `data/` refers to these models, so the game does not draw them. `--showroom NAME` stands any of them in a row for a look (names as in the tables below).
+**Built so far:** all fifteen models are built, baked into two packs and checked by the clearance test (2026-12-05). The eleven unit models dress the siege kit's units since stage 3a (each unit by its own name, `data/rosters/*.ron`, `siege_kit:`). The tower looks, the chunks and the ramp kits wait on the ramp work (stage 3b). `--showroom NAME` stands any of them in a row for a look (names as in the tables below).
 
 ## What is in the kit
 
