@@ -1218,7 +1218,7 @@ fn siege_entry() -> GuideEntry {
     );
     fact(
         &mut f,
-        "Attackers' supply",
+        "Attack supply",
         format!(
             "{}% of that ({} up to {}, +{} a holding; more where a story map says so)",
             siege::ATTACKER_PERCENT,
