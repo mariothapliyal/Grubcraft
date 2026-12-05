@@ -73,6 +73,9 @@ pub enum Role {
     /// A drawn dam across a river, holding back a reservoir (see
     /// `gc_sim::rivers::dams`): walked over as a bridge is.
     Dam = 13,
+    /// A drawn siege ramp up a cliff, at a Siege map's ramp site (see
+    /// `gc_sim::ramps`).
+    Ramp = 14,
 }
 
 impl Role {
@@ -84,12 +87,14 @@ impl Role {
             Role::Main => 32,
             Role::Outpost => 28,
             Role::Defence => 36,
-            Role::Wall | Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade => 8,
+            Role::Wall | Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade | Role::Ramp => {
+                8
+            }
             _ => 20,
         })
     }
 
-    pub const ALL: [Role; 14] = [
+    pub const ALL: [Role; 15] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -104,6 +109,7 @@ impl Role {
         Role::Barricade,
         Role::Trap,
         Role::Dam,
+        Role::Ramp,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -535,13 +541,25 @@ impl BuildingStats {
         self.role == Role::Dam
     }
 
+    /// Whether it is a siege ramp (see [`crate::ramps`]).
+    pub fn is_ramp(&self) -> bool {
+        self.role == Role::Ramp
+    }
+
+    /// Whether it is laid whole and built a tile at a time out from one
+    /// end, each tile shut until it is finished: a bridge or a dam from
+    /// the bank, a ramp from its foot.
+    pub fn builds_out(&self) -> bool {
+        self.is_deck() || self.is_ramp()
+    }
+
     /// Whether any worker builds it by hand, even one used up on the other
-    /// buildings it starts (the Brood's Gnawers): bridges, dams and field
-    /// works.
+    /// buildings it starts (the Brood's Gnawers): bridges, dams, ramps and
+    /// field works.
     pub fn spares_builder(&self) -> bool {
         matches!(
             self.role,
-            Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade
+            Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade
         )
     }
 
@@ -948,6 +966,14 @@ pub struct Structures {
     /// Bridge tiles finished (`true`) or fallen since the ground last
     /// heard, each as its footprint (see [`crate::bridges::settle_decks`]).
     pub(crate) decks: Vec<([i32; 4], bool)>,
+    /// Ramp tiles finished (`true`) or fallen since the ground last heard,
+    /// each as its footprint (see [`crate::ramps::settle_ramps`]).
+    pub(crate) ramps: Vec<([i32; 4], bool)>,
+    /// A Siege's ramp sites (see [`crate::ramps`]); empty outside one.
+    pub(crate) ramp_sites: Vec<crate::ramps::RampSetup>,
+    /// Each site's tiles ([`crate::ramps::RampSetup::tiles`]), worked out
+    /// once when the Siege is laid.
+    pub(crate) ramp_tiles: Vec<Vec<(i32, i32)>>,
     /// Bridge tiles brought down (worn, struck or swept to no hit points,
     /// not taken away) since the rivers last heard, each as its footprint:
     /// over running river they float on as wrecks.
@@ -1096,6 +1122,9 @@ impl Structures {
             fallen: Vec::with_capacity(n),
             rubble: Vec::with_capacity(8),
             decks: Vec::with_capacity(n),
+            ramps: Vec::new(),
+            ramp_sites: Vec::new(),
+            ramp_tiles: Vec::new(),
             sunk: Vec::new(),
             field: Vec::new(),
             walked_tiles: Vec::new(),
@@ -1691,7 +1720,9 @@ impl Structures {
     ) -> Option<StructureHandle> {
         let i = self.take_slot(owner, building, tile, turn)?;
         // A bridge goes in as built too: `ground_up` swaps that for a deck.
-        if self.walls_ground(i) || self.is_deck(i) {
+        // (A ramp tile's ground is shut by its site already; `ground_up`
+        // opens it.)
+        if self.walls_ground(i) || self.stats_of(i).is_deck() {
             nav.set_built(self.footprint(i), true, regs);
         }
         self.ground_up(i);
@@ -2394,6 +2425,11 @@ impl Structures {
             }
         }
         h.u32(self.build_percent);
+        // (Only a Siege with ramp sites has any.)
+        if !self.ramp_sites.is_empty() {
+            h.u8(self.ramp_sites.len() as u8);
+            self.ramp_sites.iter().for_each(|r| r.hash_into(h));
+        }
         self.drawings.hash_into(h);
         for &r in &self.resonance {
             h.u32(r);

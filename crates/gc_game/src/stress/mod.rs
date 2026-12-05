@@ -65,6 +65,7 @@ mod river_raid;
 mod siege_beats;
 mod siege_breach;
 mod siege_match;
+mod siege_ramp;
 mod siege_sally;
 mod siege_story;
 mod siege_tower;
@@ -150,6 +151,7 @@ const SCENARIOS: &[Scenario] = &[
     siege_story::SCENARIO,
     siege_sally::SCENARIO,
     siege_breach::SCENARIO,
+    siege_ramp::SCENARIO,
     siege_tower::SCENARIO,
 ];
 

@@ -360,6 +360,7 @@ impl Steward {
         self.cast_abilities(s, clicks, &look);
         let note = if siege {
             self.finish_buildings(s, clicks, &look);
+            self.build_ramps(s, clicks, &look);
             self.mend_works(s, clicks, &look);
             self.light_beacons(s, clicks);
             self.work_the_dams(s, clicks, &look)
@@ -855,10 +856,12 @@ impl Steward {
                 .workers
                 .iter()
                 .any(|w| s.world.building_target(w.handle).is_some_and(is_line));
+        // A siege ramp's builders are sent from its foot (see
+        // `Steward::build_ramps`).
         for m in look
             .mine
             .iter()
-            .filter(|m| !m.finished() && !m.view.growing)
+            .filter(|m| !m.finished() && !m.view.growing && !m.stats.is_ramp())
         {
             let line = m.stats.flags & LINE != 0;
             if self.is_busy(m.view.handle) || (line && line_manned) {

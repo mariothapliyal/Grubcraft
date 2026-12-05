@@ -167,7 +167,7 @@ impl Structures {
     pub(crate) fn next_wall_tile(&self, owner: PlayerId, i: usize) -> Option<usize> {
         let [x, y, _, _] = self.footprint(i);
         let role = self.stats_of(i).role;
-        let bridge = self.is_deck(i);
+        let bridge = self.stats_of(i).builds_out();
         self.standing()
             .filter(|&j| {
                 j != i
@@ -221,7 +221,9 @@ impl Structures {
             let h = self.handle(i);
             ends = Some(ends.map_or((h, h), |(first, _)| (first, h)));
         }
-        if !self.buildings()[usize::from(building)].walked_through() {
+        let b = self.buildings()[usize::from(building)];
+        // A ramp's ground is shut by its site already (see `crate::ramps`).
+        if !b.walked_through() && !b.is_ramp() {
             let feet: Vec<[i32; 4]> = plan.iter().map(|t| [t.tile.0, t.tile.1, 1, 1]).collect();
             nav.set_built_all(&feet, true, regs);
         }
@@ -296,6 +298,9 @@ pub(crate) struct Laying {
     /// The path the tiles were found along (a bridge drawn the old way
     /// may have moved to its other side).
     pub path: DrawnPath,
+    /// A ramp's row across its foot, where its builders start (see
+    /// [`crate::ramps::RampSetup::foot_row`]); `None` for other works.
+    pub foot: Option<Vec<(i32, i32)>>,
     pub width: u8,
 }
 
@@ -307,6 +312,7 @@ impl Laying {
     ) -> impl Fn((i32, i32)) -> ([i16; 4], bool) + 'a {
         let curve = self.path.curve();
         let bridge = self.stats.is_deck();
+        let foot = self.foot.as_deref();
         move |t| {
             let mut line = curve.chord(t);
             // A bridge tile on the higher side of the way it was drawn
@@ -314,6 +320,10 @@ impl Laying {
             // two lanes of a bridge drawn straight always have).
             if bridge && curve.higher_side(t) {
                 line = [line[2], line[3], line[0], line[1]];
+            }
+            // A ramp's builders start on the row across its foot.
+            if let Some(foot) = foot {
+                return (line, foot.contains(&t));
             }
             (line, !terrain.tile_under_water(t.0, t.1))
         }
@@ -429,6 +439,9 @@ impl Conquest {
         if b.is_deck() {
             return self.bridge_line(player, b, line, nav, terrain);
         }
+        if b.is_ramp() {
+            return self.ramp_line(player, b, line);
+        }
         let tiles = if line.old {
             // The old order keeps its old length.
             let (from, to) = path.ends();
@@ -463,6 +476,7 @@ impl Conquest {
             stats: b,
             tiles: plan,
             path,
+            foot: None,
             width: 1,
         })
     }
@@ -545,7 +559,7 @@ impl Conquest {
         // something grows on wait as plans (see [`crate::blueprints`]),
         // the worker clearing and building them in turn; the rest (rock,
         // water, a building in the way) is left out.
-        if stats.is_deck() && laying.tiles.iter().any(|t| t.fits.is_err()) {
+        if stats.builds_out() && laying.tiles.iter().any(|t| t.fits.is_err()) {
             return false;
         }
         let waits = worker.is_some_and(|r| self.is_builder(r, regs)) && stats.role == Role::Wall;
@@ -619,7 +633,7 @@ impl Conquest {
             c.x.abs().max(c.y.abs())
         };
         let mut first = if gap(&b) < gap(&a) { b } else { a };
-        if stats.is_deck() && !s.reachable_deck(first.index as usize) {
+        if stats.builds_out() && !s.reachable_deck(first.index as usize) {
             first = if first == a { b } else { a };
         }
         self.structures.send(regs, r, first, Work::Build);

@@ -183,6 +183,7 @@ impl WallKit {
                 at,
                 facing,
                 lift,
+                pitch: 0.0,
             });
         };
         let mut put = |model: usize, at: Vec2| lay(model, at, 0.0);

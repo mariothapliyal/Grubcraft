@@ -38,6 +38,7 @@ use gc_sim::companies::{CompanyKind, CompanySetup, MAX_COMPANIES, MAX_ROSTER};
 use gc_sim::gut_fog::{GutFogLevel, GutFogSetup, MAX_LOW};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
+use gc_sim::ramps::{MAX_RAMPS, RampSetup};
 use gc_sim::shrines::MAX_SHRINES;
 use gc_sim::siege::{
     BeaconSetup, DamSetup, HoldingKind, HoldingSetup, LineSetup, MAX_BEACONS, MAX_DAMS,
@@ -69,6 +70,9 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 75: a Siege's ramp sites (read as none; docs/48 stage 3b);
+/// - 74: a unit's siege kit piece and twist (read as none; docs/48 stage
+///   3a);
 /// - 73: a Siege's story beats (each holding's kind, beacons and their
 ///   relief armies, hidden ways and dams; read as plain ground and none);
 /// - 72: a Siege (the Conquest setup's [`SiegeRecord`], read as none;
@@ -154,7 +158,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 74;
+pub const FORMAT: u16 = 75;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -309,6 +313,8 @@ pub struct SiegeRecord {
     pub relief: Vec<ReliefSetup>,
     pub ways: Vec<WaySetup>,
     pub dams: Vec<DamSetup>,
+    /// The ramp sites (format 75 on).
+    pub ramps: Vec<RampSetup>,
 }
 
 impl SiegeRecord {
@@ -324,6 +330,7 @@ impl SiegeRecord {
             relief: &self.relief,
             ways: &self.ways,
             dams: &self.dams,
+            ramps: &self.ramps,
         }
     }
 
@@ -406,6 +413,11 @@ impl SiegeRecord {
             w.u8(d.width);
             w.u8(d.owner);
         }
+        w.var(self.ramps.len() as u64);
+        for k in &self.ramps {
+            tile(w, k.foot);
+            tile(w, k.top);
+        }
     }
 
     fn read(r: &mut Reader, format: u16) -> Option<SiegeRecord> {
@@ -469,9 +481,27 @@ impl SiegeRecord {
             relief: Vec::new(),
             ways: Vec::new(),
             dams: Vec::new(),
+            ramps: Vec::new(),
         };
         if format >= 73 {
             record.read_beats(r)?;
+        }
+        if format >= 75 {
+            let tile = |r: &mut Reader| -> Option<(i16, i16)> {
+                Some((
+                    i16::try_from(r.ivar()?).ok()?,
+                    i16::try_from(r.ivar()?).ok()?,
+                ))
+            };
+            let n: usize = r.var_as().filter(|&n| n <= MAX_RAMPS)?;
+            record.ramps = (0..n)
+                .map(|_| {
+                    Some(RampSetup {
+                        foot: tile(r)?,
+                        top: tile(r)?,
+                    })
+                })
+                .collect::<Option<_>>()?;
         }
         Some(record)
     }
@@ -2730,6 +2760,7 @@ mod tests {
                 width: 3,
             }],
             dams: Vec::new(),
+            ramps: Vec::new(),
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));

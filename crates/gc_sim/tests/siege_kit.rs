@@ -250,6 +250,7 @@ fn world(make: Make) -> World {
         relief: &[],
         ways: &[],
         dams: &[],
+        ramps: &[],
     }));
     w
 }

@@ -78,7 +78,7 @@ pub fn siege(def: &MapDef, s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Repor
     }
     camp(s, r);
     routes(s, &land, r);
-    ramps(s, map, r);
+    ramps(s, map, walk, r);
     beats(s, &land, r);
     let acts: Vec<usize> = (1..=3)
         .map(|a| s.holdings.iter().filter(|h| h.act == a).count())
@@ -568,7 +568,16 @@ fn nearest_open(map: &Map, walk: &[bool], p: Pos) -> Option<Pos> {
     best.map(|(_, q)| q)
 }
 
-fn ramps(s: &SiegeDef, map: &Map, r: &mut Report) {
+fn ramps(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
+    if s.ramp_sites.len() > gc_sim::ramps::MAX_RAMPS {
+        r.err(format!(
+            "{} ramp sites, more than the {} a Siege lays",
+            s.ramp_sites.len(),
+            gc_sim::ramps::MAX_RAMPS
+        ));
+    }
+    let works: Vec<Pos> = s.works.iter().flat_map(work_tiles).collect();
+    let mut taken: Vec<Pos> = Vec::new();
     for ramp in &s.ramp_sites {
         let name = format!("ramp site '{}'", ramp.label);
         if !map.in_bounds(ramp.foot) || !map.in_bounds(ramp.top) {
@@ -583,6 +592,44 @@ fn ramps(s: &SiegeDef, map: &Map, r: &mut Report) {
             r.err(format!(
                 "{name} doesn't climb: its top is no higher than its foot"
             ));
+        }
+        // The game builds the ramp on the band the map wrote, and shuts it
+        // until then: a regiment must be able to stand anywhere up its
+        // middle three tiles across, foot to top (the outer tiles touch the
+        // cliffs at its sides).
+        let site = gc_sim::ramps::RampSetup {
+            foot: (ramp.foot.0 as i16, ramp.foot.1 as i16),
+            top: (ramp.top.0 as i16, ramp.top.1 as i16),
+        };
+        if let Some(q) = site.band(3).into_iter().find(|&q| !open(map, walk, q)) {
+            r.err(format!("{name} has ground no regiment climbs at {q:?}"));
+        }
+        // Every tile of it on the map, the ramps' alone: no other site's,
+        // and no work on it.
+        for q in site.tiles() {
+            if !map.in_bounds(q) {
+                r.err(format!("{name} reaches outside the map at {q:?}"));
+            } else if works.contains(&q) {
+                r.err(format!("{name} has a work on it at {q:?}"));
+            } else if taken.contains(&q) {
+                r.err(format!("{name} overlaps another ramp site at {q:?}"));
+            }
+            taken.push(q);
+        }
+        // It comes out on top onto open ground, not against a wall: the
+        // three tiles past its top in the middle.
+        let d = (
+            (ramp.top.0 - ramp.foot.0).signum(),
+            (ramp.top.1 - ramp.foot.1).signum(),
+        );
+        let past = (ramp.top.0 + d.0, ramp.top.1 + d.1);
+        for k in -1..=1 {
+            let q = (past.0 - k * d.1, past.1 + k * d.0);
+            if !open(map, walk, q) || works.contains(&q) {
+                r.err(format!(
+                    "{name} comes out on top against a work or a cliff at {q:?}"
+                ));
+            }
         }
     }
 }

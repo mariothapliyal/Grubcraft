@@ -51,6 +51,9 @@ pub(super) struct Played {
     pieces: usize,
     pub(super) engine_blows: usize,
     docked: bool,
+    /// The attackers' finished siege ramp tiles at the end, of the map's
+    /// ramp sites' (docs/48, "The siege kit"; none on most maps).
+    ramps: (usize, usize),
 }
 
 pub(super) fn play(
@@ -131,6 +134,14 @@ pub(super) fn play(
     }
     out.verdict = world.verdict();
     out.seconds = world.battle_ticks() / SECOND;
+    let site_tiles = (world.ramp_sites().iter()).map(|r| r.tiles().len()).sum();
+    let ramp_tiles = world.structures().map_or(0, |s| {
+        (s.iter())
+            .filter(|v| attacking(v.owner) && v.finished())
+            .filter(|v| s.buildings()[usize::from(v.building)].is_ramp())
+            .count()
+    });
+    out.ramps = (ramp_tiles, site_tiles);
     out
 }
 
@@ -159,6 +170,12 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, works:
         format!("the {label} attackers bring a siege train"),
         p.pieces >= 2,
     );
+    if p.ramps.1 > 0 {
+        report.metric(
+            format!("{label}: the attackers' ramp tiles built, of the sites'"),
+            format!("{} of {}", p.ramps.0, p.ramps.1),
+        );
+    }
     if works {
         report.check(
             format!("the {label} attackers work the walls with their siege train"),

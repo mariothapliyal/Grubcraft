@@ -194,6 +194,7 @@ fn settled_reach(role: Role) -> Option<f32> {
         | Role::Wall
         | Role::Bridge
         | Role::Dam
+        | Role::Ramp
         | Role::Stakes
         | Role::Barricade
         | Role::Trap => None,

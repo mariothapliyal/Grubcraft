@@ -332,9 +332,10 @@ const ENGINE_BREACH: f32 = 1.0 + gc_sim::siege_kit::SPREAD_TILES as f32;
 
 /// A breach an engine opens lets the widest walking unit through with
 /// room each side, and a column of line troops; a docked siege tower's
-/// front lets that column over and any unit that climbs walls.
+/// front lets that column over and any unit that climbs walls; a siege
+/// ramp takes the widest unit and a column three abreast.
 #[test]
-fn breaches_and_docked_towers_fit_the_widest_unit_and_a_column() {
+fn breaches_docked_towers_and_ramps_fit_the_widest_unit_and_a_column() {
     let data = crate::data::load();
     let models = crate::models::load().expect("model pack");
     let (body, body_unit) = widest_body(&data, &models);
@@ -366,6 +367,14 @@ fn breaches_and_docked_towers_fit_the_widest_unit_and_a_column() {
         front >= column && front >= climber + 2.0 * MARGIN,
         "a docked tower's front of {front} tiles is too narrow (column {column:.2}, \
          widest climber {climber:.2})"
+    );
+    // A ramp's band of open tiles takes the widest body with room each
+    // side, and a column three abreast.
+    let abreast = RAMP_ABREAST * column / COLUMN_FILES;
+    assert!(
+        RAMP_WIDTH >= body + 2.0 * MARGIN && RAMP_WIDTH >= abreast,
+        "a siege ramp of {RAMP_WIDTH} tiles is too narrow (widest body {body_unit} \
+         {body:.2}, a column three abreast {abreast:.2})"
     );
 }
 
@@ -435,8 +444,9 @@ const GATE_OPEN: f32 = 2.84;
 /// A siege tower's boarding platform must clear a level-3 wall's end posts
 /// (2.9 tiles), so its model stands at least this high.
 const TOWER_MIN_HEIGHT: f32 = 3.3;
-/// A siege ramp is this many tiles wide (docs/48), a deck tile's span across.
-const RAMP_WIDTH: f32 = 5.0;
+/// A siege ramp is this many tiles wide (docs/48, the sim's band of tiles),
+/// a deck tile's span across.
+const RAMP_WIDTH: f32 = gc_sim::ramps::RAMP_WIDTH as f32;
 /// A ramp deck's top above its plane (docs/49).
 const RAMP_DECK_TOP: f32 = 0.30;
 /// How far above that a deck's plates, lashings or fascines may stand.

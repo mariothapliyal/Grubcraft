@@ -56,12 +56,19 @@ impl Sighted {
 }
 
 /// Whether `role` is a work rather than a building of a base: a wall or
-/// gate, a bridge or dam, stakes, a barricade or a trap. Those stand out on the
-/// approaches, so they say nothing of where a base is or how big.
+/// gate, a bridge, dam or siege ramp, stakes, a barricade or a trap. Those
+/// stand out on the approaches, so they say nothing of where a base is or
+/// how big.
 pub fn is_works(role: Role) -> bool {
     matches!(
         role,
-        Role::Wall | Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade | Role::Trap
+        Role::Wall
+            | Role::Bridge
+            | Role::Dam
+            | Role::Ramp
+            | Role::Stakes
+            | Role::Barricade
+            | Role::Trap
     )
 }
 

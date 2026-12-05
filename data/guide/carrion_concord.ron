@@ -330,6 +330,17 @@
                 (icon: Move, text: "Press O on it to send a flood downstream. Mend a weak tile before it bursts."),
             ],
         ),
+        (
+            name: "Bone Ramp",
+            blurb: "Siege attackers only: a ramp of bone and ledger planks up a cliff at a ramp site, five tiles wide.",
+            summary: "Draw it from the foot of a ramp site to its top (the Crown Mesa has three): the whole site is laid at 5 Grub a tile and built a tile at a time from the foot up. Each finished tile opens the slope to anyone, defenders too. A tile that falls drops the troops on it to the foot, hurt and in disorder.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Put four workers on it: a ramp goes up in under two minutes."),
+                (icon: Alarm, text: "Rim towers shoot your builders. Hold the foot with your army first."),
+                (icon: Move, text: "A column three abreast or the biggest monster climbs it at once."),
+            ],
+        ),
     ],
     units: [
         (

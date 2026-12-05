@@ -30,7 +30,7 @@ use crate::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, World};
 impl World {
     /// Lay the Siege's beats when the match is made: the map's dams
     /// finished (and each dam holding told where its dam is), and its
-    /// hidden ways shut.
+    /// hidden ways and ramp sites shut.
     pub(crate) fn lay_beats(&mut self, setup: &SiegeSetup, siege: &mut Siege) {
         for (k, d) in setup.dams.iter().take(MAX_DAMS).enumerate() {
             // (A dam for no party is not laid, as works and lines aren't.)
@@ -48,8 +48,10 @@ impl World {
         // neither water going down nor a bridge deck opens a way early,
         // and nothing is built or bridged on it.
         let tiles = self.map_tiles;
+        let ramps = (self.conquest.as_ref()).map_or(&[][..], |c| &c.structures.ramp_sites);
         let shut: Vec<[i32; 4]> = (siege.ways.iter())
             .flat_map(|w| w.setup.boxes(tiles))
+            .chain(ramps.iter().flat_map(|r| r.boxes(tiles)))
             .collect();
         if !shut.is_empty() {
             self.nav.set_built_all(&shut, true, &self.regiments);

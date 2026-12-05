@@ -273,6 +273,7 @@ pub fn stats_of(b: &BuildingRecord) -> BuildingStats {
             record::Role::Barricade => Role::Barricade,
             record::Role::Trap => Role::Trap,
             record::Role::Dam => Role::Dam,
+            record::Role::Ramp => Role::Ramp,
         },
         tier: b.tier,
         upgrades_from: (b.upgrades_from != record::NONE).then_some(b.upgrades_from),
@@ -421,6 +422,18 @@ impl Table {
         (self.stats.get(usize::from(building))).is_some_and(|s| s.role == Role::Dam)
     }
 
+    /// Whether `building` is a siege ramp (drawn from a site's foot to its
+    /// top, and only by a Siege's attackers).
+    pub fn is_ramp(&self, building: BuildingId) -> bool {
+        (self.stats.get(usize::from(building))).is_some_and(BuildingStats::is_ramp)
+    }
+
+    /// Whether `building` is laid whole or not at all, as the sim lays it
+    /// (`BuildingStats::builds_out`): a bridge, a dam or a siege ramp.
+    pub fn builds_out(&self, building: BuildingId) -> bool {
+        (self.stats.get(usize::from(building))).is_some_and(BuildingStats::builds_out)
+    }
+
     /// Whether `building` is drawn as a deck: a bridge or a dam.
     pub fn is_deck(&self, building: BuildingId) -> bool {
         self.is_bridge(building) || self.is_dam(building)
@@ -439,7 +452,7 @@ impl Table {
     pub fn line_kind(&self, building: BuildingId) -> Option<Kind> {
         let stats = self.stats.get(usize::from(building))?;
         match stats.role {
-            Role::Bridge | Role::Dam => None,
+            Role::Bridge | Role::Dam | Role::Ramp => None,
             Role::Stakes if stats.flags & LINE != 0 => Some(Kind::Stakes),
             Role::Barricade if stats.flags & LINE != 0 => Some(Kind::Barricade),
             _ if stats.flags & GATE != 0 => Some(Kind::Gate),
@@ -643,6 +656,8 @@ pub struct Looks {
     dam_kits: Vec<Option<crate::dam_kit::DamKit>>,
     /// By building type, the kit a drawn wall is built from, if it has one.
     wall_kits: Vec<Option<crate::wall_kit::WallKit>>,
+    /// By building type, the kit of a siege ramp, if the pack has all of it.
+    ramp_kits: Vec<Option<crate::ramp_kit::RampKit>>,
 }
 
 /// By building type, the model of each stage: its own, or for a tower with
@@ -751,7 +766,21 @@ impl Looks {
                 })
                 .collect(),
             wall_kits,
+            // A ramp's kit is named as the ramp is ("Earth Ramp ...").
+            ramp_kits: (table.names.iter().zip(&table.stats))
+                .map(|(name, s)| {
+                    s.is_ramp()
+                        .then(|| crate::ramp_kit::RampKit::new(models, name))
+                        .flatten()
+                })
+                .collect(),
         }
+    }
+
+    /// The kit that builds siege ramp type `building`, if it is a ramp and
+    /// the pack has its pieces.
+    pub fn ramp_kit_for(&self, building: BuildingId) -> Option<&crate::ramp_kit::RampKit> {
+        self.ramp_kits.get(usize::from(building))?.as_ref()
     }
 
     /// The kit that builds dam type `building`, if it is a dam and the
@@ -973,10 +1002,14 @@ fn spots_along(s: &StructureView, len: f32) -> Option<impl Iterator<Item = (Vec2
 }
 
 /// Whether a building drawn as a line is drawn as boxes, never a model:
-/// stakes and barricades. Walls (the Palisade), bridges and dams have models.
+/// stakes and barricades. Walls (the Palisade), bridges, dams and siege
+/// ramps have models (a ramp's, from its kit).
 fn boxed_line(stats: &BuildingStats) -> bool {
     stats.flags & gc_sim::structures::LINE != 0
-        && !matches!(stats.role, Role::Wall | Role::Bridge | Role::Dam)
+        && !matches!(
+            stats.role,
+            Role::Wall | Role::Bridge | Role::Dam | Role::Ramp
+        )
 }
 
 /// How much of a model's length a wall piece may come short by before it
@@ -3398,6 +3431,23 @@ mod tests {
             assert!(table.stand_height(b, false) < WALL_HEIGHT);
         }
         assert_eq!(seen.len(), 4, "{seen:?}");
+    }
+
+    #[test]
+    fn every_ramp_has_its_kit_and_joins_no_wall() {
+        let data = crate::data::load();
+        let table = Table::new(&data);
+        let models = crate::models::load().unwrap();
+        let looks = Looks::new(&table, &models);
+        let ramps: Vec<_> = (0..table.len() as BuildingId)
+            .filter(|&b| table.is_ramp(b))
+            .collect();
+        assert_eq!(ramps.len(), 4);
+        for b in ramps {
+            assert!(looks.ramp_kit_for(b).is_some(), "{}", table.name(b));
+            assert_eq!(table.line_kind(b), None, "{}", table.name(b));
+            assert!(looks.stages[usize::from(b)].iter().all(Option::is_none));
+        }
     }
 
     #[test]

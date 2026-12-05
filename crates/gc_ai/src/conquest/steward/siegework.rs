@@ -2,10 +2,14 @@
 //! so nothing is gathered, traded or hired. It keeps a few workers to build
 //! production and mend works, arms until its supply is full, and mends
 //! walls, gates and towers the enemy has knocked about: its own, and as a
-//! defender those of the side it holds the fortress with.
+//! defender those of the side it holds the fortress with. As an attacker
+//! it builds a siege ramp up a map's ramp site once its army holds the
+//! foot.
 
-use gc_sim::structures::{GATE, LINE, Role, StructureHandle};
+use gc_sim::structures::{BuildingStats, GATE, LINE, Role, StructureHandle};
 use gc_sim::{Command, PlayerId};
+
+use glam::Vec2;
 
 use super::{Clicks, Look, Steward};
 use crate::conquest::Sense;
@@ -22,6 +26,15 @@ const MEND_BELOW: u32 = 80;
 const MENDERS: usize = 4;
 /// Supply left free when it counts itself armed.
 const ARMED_SLACK: u32 = 4;
+/// Its army holds a ramp site's foot (docs/48, "The siege kit") with at
+/// least this many fighting regiments within this many tiles of it, and
+/// no enemy regiment as near as `RAMP_CLEAR`; then it lays a ramp there.
+const RAMP_ARMY: usize = 3;
+const RAMP_NEAR: f32 = 30.0;
+const RAMP_CLEAR: f32 = 12.0;
+/// Workers building a ramp at once (it goes up a tile at a time, and
+/// several on it share the work).
+const RAMP_BUILDERS: usize = 4;
 
 /// In a Siege, whether its side attacks.
 pub(super) fn side(s: &Sense) -> Option<bool> {
@@ -98,6 +111,101 @@ impl Steward {
                 self.sent.push((w, s.now));
                 self.mends.push((v.handle, s.now));
             }
+        }
+    }
+
+    /// As an attacker, build a siege ramp: lay one at the ramp site whose
+    /// foot its army holds (see [`RAMP_ARMY`]), the one with most of its
+    /// fighters near, when no ramp of its side is going up and it can pay
+    /// for the whole of it (a fallen ramp's site is laid again the same
+    /// way); and keep [`RAMP_BUILDERS`] workers on its ramp going up.
+    pub(super) fn build_ramps(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look) {
+        let Some(siege) = s.world.siege_view() else {
+            return;
+        };
+        let sites = s.world.ramp_sites();
+        if sites.is_empty() || !siege.attacks(s.party) {
+            return;
+        }
+        let (Some(ramp), Some(structures)) = (s.kit.works(Role::Ramp), s.world.structures()) else {
+            return;
+        };
+        // Its ramp going up: workers on its unfinished tile nearest a
+        // site's foot (it is built from the foot up).
+        let to_foot = |at: Vec2| {
+            (sites.iter())
+                .map(|r| v2(r.foot_point()).distance(at))
+                .fold(f32::MAX, f32::min)
+        };
+        let ramps = || look.mine.iter().filter(|m| m.stats.is_ramp());
+        let going_up = (ramps().filter(|m| !m.finished()))
+            .map(|m| (to_foot(m.at()), m))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, m)) = going_up {
+            let handles: Vec<StructureHandle> = ramps().map(|m| m.view.handle).collect();
+            let on_ramps = (look.workers.iter())
+                .filter_map(|w| s.world.building_target(w.handle))
+                .filter(|h| handles.contains(h))
+                .count();
+            for _ in on_ramps..RAMP_BUILDERS {
+                let Some(w) = self.builder(s, look, m.at()) else {
+                    return;
+                };
+                let order = Command::Construct {
+                    regiment: w,
+                    structure: m.view.handle,
+                };
+                if !clicks.give(s.now, order) {
+                    return;
+                }
+                self.sent.push((w, s.now));
+            }
+            return;
+        }
+        // One ramp at a time for its side: none while an ally's goes up.
+        let table = structures.buildings();
+        let going_up = (structures.iter()).any(|v| {
+            siege.attacks(v.owner)
+                && !v.finished()
+                && (table.get(usize::from(v.building))).is_some_and(BuildingStats::is_ramp)
+        });
+        if going_up {
+            return;
+        }
+        let foe_near = |at: Vec2| {
+            (s.view.regiments.iter())
+                .any(|r| siege.defends(r.owner) && r.pos.distance(at) < RAMP_CLEAR)
+        };
+        // Held sites first (cheap), then the sim's own check of laying it
+        // there now: room, price, and nothing in the way.
+        let Some((site, _)) = (sites.iter())
+            .filter_map(|site| {
+                let foot = v2(site.foot_point());
+                let near = (look.army.iter())
+                    .filter(|r| r.pos.distance(foot) < RAMP_NEAR)
+                    .count();
+                (near >= RAMP_ARMY && !foe_near(foot)).then_some((site, near))
+            })
+            .filter(|(site, _)| {
+                let (foot, top) = site.ends();
+                (s.world.wall_plan(s.party, ramp.id, foot, top))
+                    .is_ok_and(|plan| plan.iter().all(|t| t.fits.is_ok()))
+            })
+            .max_by_key(|&(_, near)| near)
+        else {
+            return;
+        };
+        let Some(w) = self.builder(s, look, v2(site.foot_point())) else {
+            return;
+        };
+        let order = Command::BuildWall {
+            regiment: Some(w),
+            building: ramp.id,
+            from: site.foot,
+            to: site.top,
+        };
+        if clicks.give(s.now, order) {
+            self.sent.push((w, s.now));
         }
     }
 

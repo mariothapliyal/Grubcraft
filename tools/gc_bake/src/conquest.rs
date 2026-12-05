@@ -601,6 +601,7 @@ fn building_role(r: rosters::Role) -> cq::Role {
         rosters::Role::Barricade => cq::Role::Barricade,
         rosters::Role::Trap => cq::Role::Trap,
         rosters::Role::Dam => cq::Role::Dam,
+        rosters::Role::Ramp => cq::Role::Ramp,
     }
 }
 

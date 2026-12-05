@@ -15,6 +15,7 @@ use gc_data::{Faction, GameData};
 use gc_fixed::{Angle, FxVec2};
 use gc_map::{Kind, Map};
 use gc_replay::{ConquestRecord, SiegeRecord};
+use gc_sim::ramps::RampSetup;
 use gc_sim::rivers::dams::DAM_WIDTHS;
 use gc_sim::siege::{
     ATTACKER_PERCENT, BEACON_DELAY_SECS, BeaconSetup, DamSetup, HoldingKind, HoldingSetup,
@@ -192,6 +193,15 @@ pub struct Layout {
     pub beacons: Vec<LayoutBeacon>,
     pub ways: Vec<LayoutWay>,
     pub dams: Vec<LayoutDam>,
+    /// The ramp sites (story maps only): each from its foot to its top.
+    pub ramps: Vec<LayoutRamp>,
+}
+
+/// A ramp site of the layout (see `gc_sim::ramps`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutRamp {
+    pub foot: (i32, i32),
+    pub top: (i32, i32),
 }
 
 /// The layout of a Siege on `map` for `roles`: a story map's own
@@ -466,6 +476,13 @@ pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
         beacons,
         ways,
         dams: dams.into_iter().map(|(_, d)| d).collect(),
+        ramps: (def.ramp_sites.iter())
+            .take(gc_sim::ramps::MAX_RAMPS)
+            .map(|r| LayoutRamp {
+                foot: r.foot,
+                top: r.top,
+            })
+            .collect(),
     }
 }
 
@@ -714,6 +731,7 @@ pub fn fortress(map: &Map, roles: &Roles) -> Layout {
         beacons,
         ways: Vec::new(),
         dams: Vec::new(),
+        ramps: Vec::new(),
     }
 }
 
@@ -1088,6 +1106,12 @@ pub fn plan(
                     width: d.width,
                     owner,
                 })
+            })
+            .collect(),
+        ramps: (layout.ramps.iter())
+            .map(|r| RampSetup {
+                foot: tile16(r.foot),
+                top: tile16(r.top),
             })
             .collect(),
     }

@@ -162,13 +162,14 @@ impl Kit {
             .map(|u| u as UnitId);
         let plain = ids(&|i| {
             let s = table.stats[i];
-            // Not walls, bridges or gates: walls and bridges are drawn as
-            // lines, and the host puts the gate up.
+            // Not walls, bridges, ramps or gates: walls, bridges and
+            // ramps are drawn as lines, and the host puts the gate up.
             !matches!(
                 s.role,
                 Role::Main
                     | Role::Wall
                     | Role::Bridge
+                    | Role::Ramp
                     | Role::Stakes
                     | Role::Barricade
                     | Role::Trap

@@ -281,6 +281,9 @@ pub struct SiegeSetup<'a> {
     pub relief: &'a [ReliefSetup],
     pub ways: &'a [WaySetup],
     pub dams: &'a [DamSetup],
+    /// The ramp sites, shut until an attacker's ramp is built on one (see
+    /// [`crate::ramps`]).
+    pub ramps: &'a [crate::ramps::RampSetup],
 }
 
 /// A holding in play.
@@ -540,6 +543,7 @@ impl crate::World {
         c.economy.count_bound(BOUND_SUPPLY);
         c.structures.share(siege.defenders);
         c.structures.cap_supply(siege.supply_caps());
+        c.structures.set_ramp_sites(setup.ramps);
         // Siege engines strike only buildings, under roofs (see
         // `siege_kit`).
         let engines = (0..self.units.len()).map(|u| c.unit(u as crate::UnitId).engine);

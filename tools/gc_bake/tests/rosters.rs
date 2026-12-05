@@ -382,17 +382,17 @@ fn buildings_follow_the_design_rules() {
             let (across, deep) = b.footprint;
             if matches!(
                 b.role,
-                Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade
+                Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade
             ) {
                 assert_eq!(
                     b.footprint,
                     (1, 1),
-                    "{at}: a bridge, dam or field work is drawn a tile at a time"
+                    "{at}: a bridge, dam, ramp or field work is drawn a tile at a time"
                 );
                 assert_eq!(
                     b.flags,
                     [BuildingFlag::Line],
-                    "{at}: a bridge, dam or field work is drawn"
+                    "{at}: a bridge, dam, ramp or field work is drawn"
                 );
             } else if b.role == Role::Trap {
                 assert_eq!(b.footprint, (1, 1), "{at}: a trap is a tile big");
@@ -478,9 +478,9 @@ fn buildings_follow_the_design_rules() {
                 );
             }
             // Every Choir building but those that power a field (and its
-            // bridge and dam, out over the water, and its field works, out
-            // on the field) needs power; nobody else's does
-            // (docs/21).
+            // bridge and dam, out over the water, its siege ramp, up a
+            // cliff, and its field works, out on the field) needs power;
+            // nobody else's does (docs/21).
             let powers = b.flags.contains(&BuildingFlag::PowersField);
             assert_eq!(
                 b.flags.contains(&BuildingFlag::NeedsPower),
@@ -488,7 +488,12 @@ fn buildings_follow_the_design_rules() {
                     && !powers
                     && !matches!(
                         b.role,
-                        Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade | Role::Trap
+                        Role::Bridge
+                            | Role::Dam
+                            | Role::Ramp
+                            | Role::Stakes
+                            | Role::Barricade
+                            | Role::Trap
                     ),
                 "{at}: needs power"
             );

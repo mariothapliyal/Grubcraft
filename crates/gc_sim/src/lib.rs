@@ -70,6 +70,7 @@ pub mod powers;
 mod prisoner_tests;
 pub mod prisoners;
 pub mod production;
+pub mod ramps;
 mod regiments;
 pub mod reinforce;
 pub mod relations;
@@ -174,7 +175,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 124;
+pub const SIM_VERSION: u32 = 125;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -2593,6 +2594,15 @@ impl World {
                 &mut self.regiments,
                 &self.units,
             );
+            let mut ramped = core::mem::take(&mut conquest.structures.ramps);
+            ramps::settle_ramps(
+                &mut ramped,
+                &conquest.structures,
+                &mut self.nav,
+                &mut self.regiments,
+                &self.units,
+            );
+            conquest.structures.ramps = ramped;
             fieldworks::stakes_bite(
                 &mut conquest.structures,
                 &mut self.regiments,

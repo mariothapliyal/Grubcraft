@@ -177,10 +177,21 @@ MapDef(
         // Landings at its two turns.
         (shape: Disc(at: (144, 154), r: 5), mode: Set, height: 96, edge: 0),
         (shape: Disc(at: (184, 143), r: 5), mode: Set, height: 128, edge: 0),
-        // The ramp sites: rubble aprons at the cliff's foot.
+        // The ramp sites: rubble aprons at the cliff's foot, and each one's
+        // slope already climbing the cliff to the rim, shut in a Siege until
+        // a ramp is built on it. Two lines a tile apart make each slope the
+        // five tiles across the ramp is built on (the tiles whose middles
+        // lie within two and a half of the line between the foot's and top
+        // tiles' middles).
         (shape: Disc(at: (122, 130), r: 6), mode: Raise, height: 76, edge: 6),
         (shape: Disc(at: (198, 130), r: 6), mode: Raise, height: 76, edge: 6),
-        (shape: Disc(at: (187, 103), r: 6), mode: Raise, height: 76, edge: 6),
+        (shape: Disc(at: (172, 94), r: 6), mode: Raise, height: 76, edge: 6),
+        (shape: Line(a: (122, 130), b: (130, 130), half_width: 2), mode: Set, height: 76, edge: 2, to: Some(160)),
+        (shape: Line(a: (122, 131), b: (130, 131), half_width: 2), mode: Set, height: 76, edge: 2, to: Some(160)),
+        (shape: Line(a: (198, 130), b: (190, 130), half_width: 2), mode: Set, height: 76, edge: 2, to: Some(160)),
+        (shape: Line(a: (198, 131), b: (190, 131), half_width: 2), mode: Set, height: 76, edge: 2, to: Some(160)),
+        (shape: Line(a: (172, 94), b: (172, 102), half_width: 2), mode: Set, height: 76, edge: 2, to: Some(160)),
+        (shape: Line(a: (173, 94), b: (173, 102), half_width: 2), mode: Set, height: 76, edge: 2, to: Some(160)),
         // Uplands: the outer hills brought down behind an 8-tile rim band into green
         // and golden pasture; the ridges and peaks below stand up out of them.
         (shape: Disc(at: (319, 0), r: 22), mode: Lower, height: 100, edge: 28),
@@ -1177,12 +1188,14 @@ MapDef(
             (kind: Wall(1), at: (293, 183), to: Some((293, 187))),
             // The citadel's hall.
             (kind: Hall, at: (160, 106), seat: 0),
-            // Rim walls on the faces with ramp sites, where ladders go up.
-            (kind: Wall(2), at: (131, 118), to: Some((131, 130))),
-            (kind: Wall(2), at: (131, 130), to: Some((131, 142))),
-            (kind: Wall(2), at: (189, 120), to: Some((189, 130))),
-            (kind: Wall(2), at: (189, 130), to: Some((189, 140))),
-            (kind: Wall(2), at: (170, 103), to: Some((181, 110))),
+            // Rim walls on the faces with ramp sites, where ladders go up,
+            // each with a five-tile gap where its ramp comes out on top:
+            // shut cliff until a ramp is built, then a breach to hold.
+            (kind: Wall(2), at: (131, 118), to: Some((131, 127))),
+            (kind: Wall(2), at: (131, 133), to: Some((131, 142))),
+            (kind: Wall(2), at: (189, 120), to: Some((189, 127))),
+            (kind: Wall(2), at: (189, 133), to: Some((189, 140))),
+            (kind: Wall(2), at: (175, 106), to: Some((181, 110))),
             (kind: Wall(2), at: (181, 110), to: Some((189, 120))),
             // The switchback's top leg runs between two level-2 walls to a gate
             // in a cross wall at its head, where it comes out on the mesa top.
@@ -1212,9 +1225,9 @@ MapDef(
             (label: "The Mesa Top", act: 3, points: [(142, 122), (158, 112), (174, 116)], width: 9),
         ],
         ramp_sites: [
-            (foot: (122, 130), top: (134, 130), label: "The West Ramp"),
-            (foot: (198, 130), top: (186, 130), label: "The East Ramp"),
-            (foot: (187, 103), top: (178, 112), label: "The North Ramp"),
+            (foot: (122, 130), top: (130, 130), label: "The West Ramp"),
+            (foot: (198, 130), top: (190, 130), label: "The East Ramp"),
+            (foot: (172, 94), top: (172, 102), label: "The North Ramp"),
         ],
         beats: [],
     )),

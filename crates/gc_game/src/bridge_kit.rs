@@ -36,13 +36,16 @@ pub struct BridgeKit {
 }
 
 /// One kit piece of a bridge tile: its model, where it stands, the way its
-/// +z faces, and how far it is lifted above the drawn ground there.
+/// +z faces, how far it is lifted above the drawn ground there, and how
+/// far its +z end is tipped up (radians; a siege ramp's pieces lie along
+/// the slope, the rest stay level).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
     pub model: usize,
     pub at: Vec2,
     pub facing: Vec2,
     pub lift: f32,
+    pub pitch: f32,
 }
 
 /// What the generator needs to know of one bridge tile.
@@ -82,8 +85,8 @@ const LANTERN_EVERY: i32 = 4;
 
 /// Below this share of its hit points a deck tile shows broken planks, and
 /// below the second, burnt ones.
-const BROKEN_BELOW: u32 = 50;
-const BURNT_BELOW: u32 = 20;
+pub(crate) const BROKEN_BELOW: u32 = 50;
+pub(crate) const BURNT_BELOW: u32 = 20;
 
 impl BridgeKit {
     pub fn new(models: &Models<'_>) -> Option<BridgeKit> {
@@ -130,6 +133,7 @@ impl BridgeKit {
                 at,
                 facing,
                 lift: floor - (t.drawn)(at),
+                pitch: 0.0,
             });
         };
         // The deck's planks lie across it, square to the tile, so the tiles
@@ -239,7 +243,7 @@ pub fn side_facing(out: Vec2) -> Vec2 {
 }
 
 /// A number below `n` that tile `tile` always gets.
-fn pick(tile: (i32, i32), n: usize) -> usize {
+pub(crate) fn pick(tile: (i32, i32), n: usize) -> usize {
     let mut h =
         (tile.0 as u32).wrapping_mul(0x9E37_79B1) ^ (tile.1 as u32).wrapping_mul(0x85EB_CA77);
     h ^= h >> 15;
