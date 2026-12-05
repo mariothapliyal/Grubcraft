@@ -68,6 +68,8 @@ mod siege_match;
 mod siege_ramp;
 mod siege_sally;
 mod siege_story;
+mod siege_streets;
+mod siege_survey;
 mod siege_tower;
 mod titan;
 mod town;
@@ -149,6 +151,8 @@ const SCENARIOS: &[Scenario] = &[
     siege_beats::SCENARIO,
     siege_match::SCENARIO,
     siege_story::SCENARIO,
+    siege_streets::SCENARIO,
+    siege_survey::SCENARIO,
     siege_sally::SCENARIO,
     siege_breach::SCENARIO,
     siege_ramp::SCENARIO,

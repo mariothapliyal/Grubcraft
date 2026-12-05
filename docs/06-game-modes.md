@@ -105,7 +105,10 @@ Both sides start at tier 2 with a base, workers and a first army. Nobody gathers
 ### Story beats and Play both sides
 A defender who holds the beacon behind the keep can light it once, with the Light the beacon button on the Siege panel. Six minutes later a relief army of 6 regiments comes in at the map's edge behind the attackers' camp and marches on the main gate, so the attackers get a second front. **Play both sides** is a lobby option: the map is played twice with the sides swapped, and the side whose attack holds the keep faster wins. Hidden ways and dams as holdings are built in the rules, and the story maps place them: The Gullet's Goat Track (shut until the attackers hold the shepherd's hut beside it) and Marrowmere's dam (its holder works the spillway). On a story map the beacon, its relief army and the map's own dawn hour all come from the map file.
 
-Not built yet: the siege kit and ramp sites, smarter siege AI (including AI that follows a map's written routes), the story maps' opening flights and story lines, wet weather from a map's rain setting, presentation extras and the fortress builder. The full design is in [48 · Siege](48-siege.md).
+### Computer players
+Computer players play either side. Their armies gather at the front: an attacker's at the forward camp nearest the ground it fights for next, a defender's at its line. An attacker brings a siege train (rams, a siege tower and wall-breakers, with the siege kit and ramps of [48](48-siege.md)), stands out of the towers' reach until its engines are up and then storms, takes the holdings act by act, and turns back for ground the defenders retake. A defender leaves act 1 to its forts, falls back from lost ground to its inner acts rather than dying in a breach, retakes ground only when the fight looks winnable, and always fights for the keep.
+
+Not built yet: AI that follows a map's written routes, defender sectors, breach plugging and sallies, the story maps' opening flights and story lines, wet weather from a map's rain setting, presentation extras and the fortress builder. The full design is in [48 · Siege](48-siege.md).
 
 ## Campaign (planned)
 

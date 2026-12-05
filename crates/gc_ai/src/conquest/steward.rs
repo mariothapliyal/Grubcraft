@@ -78,8 +78,9 @@ const PER_BREAKER: usize = 6;
 const MAX_BREAKERS: usize = 3;
 /// A Siege attacker's siege train, by piece (ram, siege tower,
 /// wall-breaker): one piece per [`PER_PIECE`] fighters, at most this many
-/// of each kind.
-const SIEGE_TRAIN: [usize; 3] = [2, 2, 2];
+/// of each kind. Wall-breakers most: a tower its menders keep up falls
+/// only to several shooting at once.
+const SIEGE_TRAIN: [usize; 3] = [2, 1, 4];
 const PER_PIECE: usize = 3;
 /// Marrow in store it stops sending more workers to the veins at.
 const MARROW_ENOUGH: u32 = 600;
@@ -1514,8 +1515,12 @@ impl Steward {
             .any(|m| m.finished() && trains_fighters(s, m.view.building));
         let workers = working(s, look);
         let army = s.kit.supply_of(look.army.iter().copied());
+        // In a Siege either side keeps a few workers only (the war chest
+        // pays), so their count holds nothing back: its kit and best regiments need
+        // the tiers (the Clans' siege kit is all tier 2).
+        let siege = siegework::side(s).is_some();
         let ready = production
-            && workers >= 12 + 6 * usize::from(look.tier.saturating_sub(1))
+            && (siege || workers >= 12 + 6 * usize::from(look.tier.saturating_sub(1)))
             && army >= 8.0 * f32::from(look.tier);
         if !ready {
             return;
@@ -1655,7 +1660,14 @@ impl Steward {
                 continue;
             }
             let fighters: usize = by_class.iter().sum::<usize>() + breakers;
-            let want_breaker = breakers < most && fighters >= per * (breakers + 1);
+            // A besieger's train is counted by its pieces: artillery it
+            // fields besides (the Clans' cannon) breaks no gate.
+            let have = if besieger {
+                pieces.iter().sum()
+            } else {
+                breakers
+            };
+            let want_breaker = have < most && fighters >= per * (have + 1);
             let total = fighters.max(1) as f32;
             let deficit = |u: &&KitUnit| -> f32 {
                 // A besieger's pieces: the kind furthest short of its
@@ -1701,7 +1713,19 @@ impl Steward {
                 u32::from(unit.unit.cost_grub),
                 u32::from(unit.unit.cost_marrow),
             );
-            if bank.supply_used + u32::from(unit.unit.supply) > bank.supply_cap {
+            // A besieger keeps room in its supply for the pieces its train
+            // is short of while it may train one (one for every few
+            // fighters): with its supply full of fighters it could never
+            // replace a lost ram, and its walls would never come down.
+            let room = if besieger && want_breaker && unit.unit.engine.is_none() {
+                train_room(s, look.tier, &pieces)
+            } else {
+                0
+            };
+            if bank.supply_used + u32::from(unit.unit.supply) + room > bank.supply_cap {
+                if room > 0 {
+                    continue;
+                }
                 return;
             }
             if s.world.can_train(s.party, m.view.handle, unit.id).is_err() {
@@ -1848,6 +1872,22 @@ fn grew_from(s: &Sense, building: BuildingId, of: BuildingId) -> bool {
 /// Whether building type `b` trains any fighters.
 fn trains_fighters(s: &Sense, b: BuildingId) -> bool {
     s.kit.trained_at(s.world, b).any(|u| u.fighter)
+}
+
+/// The supply a besieger's siege train still needs, given the `pieces`
+/// of each kind it has (see [`SIEGE_TRAIN`]): what it can train at `tier`.
+fn train_room(s: &Sense, tier: u8, pieces: &[usize; 3]) -> u32 {
+    (SIEGE_TRAIN.iter().zip(pieces).enumerate())
+        .map(|(e, (&want, &have))| {
+            let supply = (s.kit.units.iter())
+                .filter(|u| u.fighter && u.unit.tier <= tier)
+                .filter(|u| u.unit.engine.is_some_and(|k| k.index() == e))
+                .map(|u| u32::from(u.unit.supply))
+                .max()
+                .unwrap_or(0);
+            want.saturating_sub(have) as u32 * supply
+        })
+        .sum()
 }
 
 /// A siege engine or artillery: what knocks buildings down.
