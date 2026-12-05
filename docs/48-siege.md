@@ -163,7 +163,7 @@ Built at an attacker's camp or forward camp with the war chest. It is a Siege-on
 | Piece | What it does | Ember Clans | Carrion Concord | Shard Choir | Brood |
 |---|---|---|---|---|---|
 | **Ram** | The Battering Ram's rules (siege, x3.0 against Fortified, hits only buildings), with a roof: arrows at it do half | Battering Ram (exists) | Coffin Ram | Resonance Spike | Butting Grub |
-| **Siege tower** | A heavy one-model siege regiment pushed at walking pace to a raised wall; docks and puts foot onto the walkway 4 wide | Seirō | Bone Belfry | Phase Arch | Climbing Hulk |
+| **Siege tower** | A heavy one-model siege regiment pushed at walking pace to a raised wall; docks and puts foot onto the walkway 4 wide | Seiro | Bone Belfry | Phase Arch | Climbing Hulk |
 | **Wall-breaker** | Artillery that hits only buildings: reach 44, slow, nothing within 10 tiles | Ishibiya (stone thrower) | Corpse Flinger | Shatter Harp | Spitting Gorge |
 | **Siege ramp** | A drawn line built up a cliff face, as a bridge is built over water | Earth ramp | Bone ramp | Glass stair | Resin ramp |
 | **Mantlets** | The existing barricades (70% from arrows, 80% from blows to the front, within 2 tiles) | Cart Barricade | Coffin Barricade | Glass Barricade | Husk Barricade |
@@ -319,7 +319,7 @@ Built 2026-12-05, after stage 1b, with the five set maps in `data/maps/siege/` (
 - The clearance check learns breaches, docking and ramps.
 - AI uses each piece simply.
 - Stress scenarios: `siege-breach` (a wall-breaker opens a level-2 stretch; 8 regiments in column go through, then a Broodmother Bulk), `siege-tower` (a tower docks under arrows and puts 2 regiments on a manned walkway), `siege-ramp` (a ramp built up a 6-tile cliff under fire; a column and a monster go up).
-- **Models, in parallel from stage 1:** fifteen new models (three rams, four siege towers, four wall-breakers, four ramp kits; the Battering Ram exists), with building stages and pre-cut chunks for the towers. Mantlets are the existing barricades. Until a model lands, a piece shows as its faction's closest existing model.
+- **Models, in parallel from stage 1:** fifteen new models (three rams, four siege towers, four wall-breakers, four ramp kits; the Battering Ram exists), with building stages and pre-cut chunks for the towers. Mantlets are the existing barricades. Until a model lands, a piece shows as its faction's closest existing model. **Built (2026-12-05):** all fifteen models, their tower looks and chunks and the clearance check are in the repo, in two packs, not yet named by any rule: see [49](49-siege-models.md).
 
 *Lead: Opus 5.5 high. 3D models: Sonnet 5.5 alone (the 3D modelling rule). Haiku 5.5: tests, stress scenarios, docs.*
 

@@ -3805,6 +3805,14 @@ mod tests {
                                 .any(|(_, prefix)| m.name().starts_with(&format!("{prefix} "))))
                 })
                 .count();
+        // And the siege kit's tower looks, chunks and ramp pieces
+        // (assets-src/buildings/siege-kit.ron, siege-ramps.ron).
+        let kit = kit
+            + models
+                .models
+                .iter()
+                .filter(|m| m.is_still() && crate::siege_kit::is_part(m.name()))
+                .count();
         assert_eq!(
             dressed.len() + unused + bridge + kit,
             still,
