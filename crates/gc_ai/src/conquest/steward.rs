@@ -1090,8 +1090,11 @@ impl Steward {
         let cap = bank.supply_cap + rising_supply;
         let workers = working(s, look);
         let marrow = self.wants_marrow(s, look);
+        // Housing raises no supply in a Siege.
         let housing = || {
-            (cap < SUPPLY_LIMIT && cap < bank.supply_used + headroom)
+            (s.world.siege_view().is_none()
+                && cap < SUPPLY_LIMIT
+                && cap < bank.supply_used + headroom)
                 .then(|| s.kit.housing())
                 .flatten()
                 .map(|b| (b, self.housing_spot(s, look, b)))

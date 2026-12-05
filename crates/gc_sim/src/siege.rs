@@ -272,7 +272,8 @@ pub struct SiegeSetup<'a> {
     pub attackers: u8,
     /// The clock, in ticks from the start of the battle; 0 for none.
     pub clock_ticks: u32,
-    /// The attackers' share of the chest, in percent of the defenders'.
+    /// The attackers' share of the chest and of the supply cap, in percent
+    /// of the defenders'.
     pub attacker_percent: u32,
     pub holdings: &'a [HoldingSetup],
     /// Laid first, so walls run up to the gates and towers.

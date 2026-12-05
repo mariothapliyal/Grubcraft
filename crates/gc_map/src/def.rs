@@ -367,8 +367,8 @@ pub const SHALLOWS_DEPTH: i32 = 5;
 pub struct SiegeDef {
     /// Seconds on the defenders' clock when the match begins.
     pub clock_secs: u32,
-    /// The attackers' base income as a share of the defenders', percent
-    /// (the mode's 130 when left out).
+    /// The attackers' base income and supply cap as a share of the
+    /// defenders', percent (the mode's 130 when left out).
     #[serde(default)]
     pub attacker_percent: Option<u32>,
     /// The attackers' camps, in the order their players take them.
