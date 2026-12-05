@@ -76,6 +76,12 @@ impl Structures {
         self.flags_of(i) & GATE != 0
     }
 
+    /// Whether building slot `i` is a piece of a wall line: a wall tile or
+    /// a gate.
+    pub(crate) fn wall_piece(&self, i: usize) -> bool {
+        self.stats_of(i).role == crate::structures::Role::Wall || self.is_gate(i)
+    }
+
     /// Whether building slot `i` is a door in the walking grid: a gate, or
     /// a wall its side walks through.
     pub(crate) fn is_door(&self, i: usize) -> bool {

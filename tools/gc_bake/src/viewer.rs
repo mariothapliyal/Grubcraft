@@ -47,6 +47,7 @@ pub fn catalog(data_dir: &Path) -> Result<Vec<Entry>, BakeError> {
         let index = gc_data::Faction::from(roster.faction) as u8;
         entries.extend(roster.units.iter().map(|u| unit_entry(index, u)));
         entries.extend(roster.heroes.iter().map(|h| hero_entry(index, h)));
+        entries.extend(roster.siege_kit.iter().map(|u| unit_entry(index, u)));
     }
     Ok(entries)
 }
@@ -54,6 +55,7 @@ pub fn catalog(data_dir: &Path) -> Result<Vec<Entry>, BakeError> {
 fn unit_entry(faction: u8, u: &Unit) -> Entry {
     let class = format!("{:?}", u.class);
     let kind = match (u.tier, u.class) {
+        _ if matches!(u.from, rosters::From::Camp) => "Siege kit engine".to_string(),
         (0, _) => format!("Summoned {}", class.to_lowercase()),
         (t, rosters::Class::Worker) => format!("Worker, tier {t}"),
         (t, _) => format!("{class} regiment, tier {t}"),
@@ -72,9 +74,14 @@ fn unit_entry(faction: u8, u: &Unit) -> Entry {
             facts.push(("Cocoon time".into(), format!("{} s", u.train_time)));
         }
         rosters::From::Summoned(by) => facts.push(("Summoned by".into(), by.clone())),
+        rosters::From::Camp => {
+            facts.push(("Trained at".into(), "A camp, in a Siege only".into()));
+            facts.push(("Train time".into(), format!("{} s", u.train_time)));
+        }
     }
     facts.extend(stat_facts(&u.stats, &u.flags));
     let tag = match (u.tier, u.class) {
+        _ if matches!(u.from, rosters::From::Camp) => "siege".to_string(),
         (0, _) => "summon".to_string(),
         (_, rosters::Class::Worker) => "worker".to_string(),
         (t, _) => format!("T{t}"),

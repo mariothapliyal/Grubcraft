@@ -84,6 +84,13 @@ impl Sense<'_> {
         regiments.chain(buildings)
     }
 
+    /// Whether its side attacks in a Siege.
+    pub fn besieging(&self) -> bool {
+        self.world
+            .siege_view()
+            .is_some_and(|v| v.attacks(self.party))
+    }
+
     /// Where its Sovereign's timing push stands now.
     pub fn push_phase(&self) -> sovereign::PushPhase {
         sovereign::push_phase(self.push, self.now)

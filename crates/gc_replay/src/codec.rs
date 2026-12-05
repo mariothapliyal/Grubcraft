@@ -262,6 +262,11 @@ impl Writer {
             }
             None => self.u8(0),
         }
+        // Format 74: the siege kit.
+        self.u8(u.engine.map_or(0, |e| e as u8));
+        self.u8(u.kit_twist as u8);
+        self.var(u.raises.map_or(0, |b| u64::from(b) + 1));
+        self.var(u.camp.map_or(0, |b| u64::from(b) + 1));
     }
 
     /// What a hero's cast is aimed at (format 58 on).
@@ -1201,6 +1206,12 @@ impl<'a> Reader<'a> {
                     summons: self.maybe_id()?,
                 }),
             };
+        }
+        if format >= 74 {
+            u.engine = gc_sim::siege_kit::Engine::from_u8(self.u8()?);
+            u.kit_twist = gc_sim::siege_kit::KitTwist::from_u8(self.u8()?);
+            u.raises = self.maybe_id()?;
+            u.camp = self.maybe_id()?;
         }
         Some(u)
     }

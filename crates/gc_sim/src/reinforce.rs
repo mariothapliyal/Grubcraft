@@ -136,7 +136,8 @@ impl Conquest {
     }
 
     /// How regiment slot `i`, short of soldiers, would pay for new ones:
-    /// with Grub, if something trains it (or the form it evolved from) and
+    /// with Grub, if something trains it (or the form it evolved from, or
+    /// it is a siege engine) and
     /// it can rout; with Tithe, if it is undead. `None` for a full
     /// regiment, a summoned one, one in a cocoon and any other.
     fn refills_by(&self, regs: &Regiments, units: &[UnitStats], i: usize) -> Option<Pay> {
@@ -152,7 +153,9 @@ impl Conquest {
             return Some(Pay::Tithe);
         }
         let (trained, ..) = self.reinforces_as(unit);
-        (trained.trained_at.is_some() && units.get(usize::from(unit)).is_some_and(|s| s.morale > 0))
+        // A siege engine is trained at its camp (see `siege_kit`).
+        let trainable = trained.trained_at.is_some() || trained.camp.is_some();
+        (trainable && units.get(usize::from(unit)).is_some_and(|s| s.morale > 0))
             .then_some(Pay::Grub)
     }
 

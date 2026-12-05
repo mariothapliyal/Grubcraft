@@ -1216,8 +1216,8 @@ pub fn opening(
 
 /// The unit types of faction `f`'s first Siege army: its workers (as many
 /// as a Conquest start has, at least four), then [`FIRST_ARMY`] regiments
-/// of its cheapest fighting types up to tier 2 in turn, one of them a
-/// siege engine for an attacker whose faction has one.
+/// of its cheapest fighting types up to tier 2 in turn, one of them its
+/// siege kit's ram for an attacker (docs/48, "The siege kit").
 pub fn first_army(data: &GameData, f: Faction, attacker: bool) -> Vec<u16> {
     let ours = || {
         (data.conquest_units.iter().enumerate())
@@ -1246,8 +1246,7 @@ pub fn first_army(data: &GameData, f: Faction, attacker: bool) -> Vec<u16> {
     let engine = (attacker)
         .then(|| {
             ours()
-                .filter(|(_, u)| u.class() == Class::Siege && u.tier <= 2 && u.trained_at != NONE)
-                .min_by_key(|(i, u)| (u.cost_grub, *i))
+                .find(|(_, u)| u.piece() == gc_data::conquest::PIECE_RAM)
                 .map(|(i, _)| i)
         })
         .flatten();

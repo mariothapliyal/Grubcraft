@@ -107,6 +107,16 @@ pub struct ConquestUnit {
     /// [`crate::abilities`]); `None` for any other unit, or a hero with
     /// none.
     pub kit: Option<crate::abilities::HeroKit>,
+    /// A siege engine, and which (see [`crate::siege_kit`]); `None` for any
+    /// other unit.
+    pub engine: Option<crate::siege_kit::Engine>,
+    /// A siege engine's faction twist.
+    pub kit_twist: crate::siege_kit::KitTwist,
+    /// The unit type a Corpse Flinger's kills raise; `None` for others.
+    pub raises: Option<UnitId>,
+    /// An engine's faction's main building type (or any of its tier
+    /// upgrades): an attacker's camps of it train the engine in a Siege.
+    pub camp: Option<BuildingId>,
 }
 
 impl ConquestUnit {
@@ -161,6 +171,10 @@ impl ConquestUnit {
             None => h.u8(0),
         }
         crate::abilities::HeroKit::hash_into(self.kit, h);
+        h.u8(self.engine.map_or(0, |e| e as u8));
+        h.u8(self.kit_twist as u8);
+        h.u16(self.raises.unwrap_or(u16::MAX));
+        h.u16(self.camp.unwrap_or(u16::MAX));
     }
 }
 
@@ -359,6 +373,7 @@ impl Conquest {
         out: u8,
         air: crate::Air,
         steering: &crate::steering::Steering,
+        terrain: &crate::terrain::Terrain,
         tick: u32,
     ) {
         self.structures.update(regs, stats, &self.units, nav, air);
@@ -370,7 +385,9 @@ impl Conquest {
         self.structures
             .work_gates(regs, nav, stances, steering, tick);
         // After every building that fell or lost power this tick.
-        self.man_walls(regs, stats, nav, stances);
+        self.man_walls(regs, stats, nav, stances, terrain);
+        // On those still up there.
+        self.fling_corpses(regs, stats, nav, stances);
         // After every death of the tick so far (a fall off a wall hurts but
         // doesn't kill).
         self.structures.mend_by_the_dead(regs);
@@ -868,6 +885,21 @@ impl Conquest {
         true
     }
 
+    /// Whether `player`'s buildings of type `building` train regiments of
+    /// type `unit`: those it (or a building it grew from) trains, and in a
+    /// Siege an attacker's camps the siege kit and every other engine of
+    /// their faction too (see [`crate::siege_kit`]); nothing else trains
+    /// the kit.
+    pub(crate) fn trains(&self, player: PlayerId, building: BuildingId, unit: UnitId) -> bool {
+        let Some(u) = self.units.get(usize::from(unit)) else {
+            return false;
+        };
+        let grew_from =
+            |at: Option<BuildingId>| at.is_some_and(|at| self.structures.grew_from(building, at));
+        grew_from(u.trained_at)
+            || (u.engine.is_some() && self.structures.attacks(player) && grew_from(u.camp))
+    }
+
     /// Whether `player`'s building `h` could queue a regiment of type `unit`
     /// now, and if not, why.
     pub(crate) fn can_train(
@@ -879,11 +911,7 @@ impl Conquest {
     ) -> Result<(), Refusal> {
         let i = self.structures.owned(h, player).ok_or(Refusal::Unknown)?;
         let u = self.units.get(usize::from(unit)).ok_or(Refusal::Unknown)?;
-        let building = self.structures.kind_of(i);
-        if !u
-            .trained_at
-            .is_some_and(|at| self.structures.grew_from(building, at))
-        {
+        if !self.trains(player, self.structures.kind_of(i), unit) {
             return Err(Refusal::Unknown);
         }
         if !self.structures.finished(i) || !self.production.has_room(h) {

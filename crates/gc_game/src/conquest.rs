@@ -230,6 +230,12 @@ pub fn unit_of(u: &ConquestUnitRecord) -> ConquestUnit {
             .then(|| gc_sim::abilities::Kit::named(u.name()))
             .flatten()
             .map(|kit| gc_sim::abilities::HeroKit { kit, summons: None }),
+        engine: gc_sim::siege_kit::Engine::from_u8(u.piece()),
+        kit_twist: gc_sim::siege_kit::KitTwist::from_u8(u.twist()),
+        // What its kills raise and where it trains in a Siege the tables
+        // say by its faction's buildings (see `units_of`).
+        raises: None,
+        camp: None,
     }
 }
 
@@ -286,6 +292,25 @@ pub fn units_of(data: &GameData) -> Vec<ConquestUnit> {
                 cannot_bank: !has & drop_offs,
                 ..unit_of(u)
             };
+            // An engine is trained at its faction's camps in a Siege.
+            if c.engine.is_some() {
+                c.camp = (data.buildings.iter())
+                    .position(|b| {
+                        b.faction() == u.faction()
+                            && b.role() == gc_data::conquest::Role::Main
+                            && b.upgrades_from == gc_data::conquest::NONE
+                    })
+                    .map(|b| b as gc_sim::structures::BuildingId);
+            }
+            // A Corpse Flinger raises what its faction's Corpse Catapult
+            // raises.
+            if c.kit_twist == gc_sim::siege_kit::KitTwist::Raises {
+                c.raises = (data.buildings.iter())
+                    .find(|b| {
+                        b.faction() == u.faction() && b.quirk == gc_data::conquest::QUIRK_RAISES
+                    })
+                    .map(|b| b.trap_unit);
+            }
             // The unit type a hero's ability summons, by its name.
             if let Some(k) = &mut c.kit {
                 k.summons = k.kit.summons().and_then(|name| {

@@ -106,6 +106,7 @@ fn rosters_follow_the_design_rules() {
                     assert!(u.train_time > 0.0, "{at}: needs a cocoon time");
                     assert!(supply_range(u.class).contains(&u.supply), "{at}: supply");
                 }
+                From::Camp => panic!("{at}: only the siege kit is trained at a camp"),
                 From::Summoned(by) => {
                     assert!(!by.is_empty(), "{at}: summoned by nothing");
                     assert_eq!(u.tier, 0, "{at}: summoned units have tier 0");

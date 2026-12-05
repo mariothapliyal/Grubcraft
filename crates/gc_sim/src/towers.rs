@@ -112,7 +112,7 @@ pub const COLLECT_GRUB: u32 = 3;
 pub const RAISE_AT: u8 = 10;
 /// How many raisings' worth of kills a Corpse Catapult keeps while there
 /// is no room beside it to raise them.
-const RAISE_KEPT: u16 = 3;
+pub(crate) const RAISE_KEPT: u16 = 3;
 /// How long a raised regiment fights before it crumbles (30 s).
 pub const RAISED_TICKS: u16 = 30 * TICKS_PER_SECOND as u16;
 /// The most regiments behind its target a Prism Lance's bolt runs on

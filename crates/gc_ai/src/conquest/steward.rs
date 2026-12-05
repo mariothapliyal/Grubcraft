@@ -76,6 +76,11 @@ const COUNTER_SHIFT: f32 = 0.5;
 /// [`MAX_BREAKERS`].
 const PER_BREAKER: usize = 6;
 const MAX_BREAKERS: usize = 3;
+/// A Siege attacker's siege train, by piece (ram, siege tower,
+/// wall-breaker): one piece per [`PER_PIECE`] fighters, at most this many
+/// of each kind.
+const SIEGE_TRAIN: [usize; 3] = [2, 2, 2];
+const PER_PIECE: usize = 3;
 /// Marrow in store it stops sending more workers to the veins at.
 const MARROW_ENOUGH: u32 = 600;
 /// A node with less than this left counts as running out.
@@ -1591,10 +1596,25 @@ impl Steward {
         // What it has and has queued, by class, and its siege.
         let mut by_class = [0usize; 3];
         let mut breakers = 0;
-        let count = |u: UnitId, by_class: &mut [usize; 3], breakers: &mut usize| {
+        // A Siege's attacker brings a siege train of the kit's pieces, by
+        // kind: rams, towers, wall-breakers (docs/48, "The siege kit").
+        let mut pieces = [0usize; 3];
+        let besieger = siegework::side(s) == Some(true);
+        let (most, per) = if besieger {
+            (SIEGE_TRAIN.iter().sum(), PER_PIECE)
+        } else {
+            (MAX_BREAKERS, PER_BREAKER)
+        };
+        let count = |u: UnitId,
+                     by_class: &mut [usize; 3],
+                     breakers: &mut usize,
+                     pieces: &mut [usize; 3]| {
             let Some(k) = s.kit.unit(u).filter(|k| k.fighter) else {
                 return;
             };
+            if let Some(e) = k.unit.engine {
+                pieces[e.index()] += 1;
+            }
             if is_breaker(k) {
                 *breakers += 1;
             } else if let Some(info) = s.view.units.get(usize::from(u)) {
@@ -1602,11 +1622,18 @@ impl Steward {
             }
         };
         for r in &look.army {
-            count(r.unit, &mut by_class, &mut breakers);
+            count(r.unit, &mut by_class, &mut breakers, &mut pieces);
         }
         for m in &look.mine {
             for &u in p.queue_of(m.view.handle) {
-                count(u, &mut by_class, &mut breakers);
+                count(u, &mut by_class, &mut breakers, &mut pieces);
+            }
+        }
+        // And what it ordered that has yet to reach a queue (a piece
+        // counted twice for a moment only holds the next one back).
+        for &(_, u, _) in &self.busy {
+            if let Some(u) = u.filter(|_| besieger) {
+                count(u, &mut by_class, &mut breakers, &mut pieces);
             }
         }
         let (save_grub, save_marrow) = self.ledger.saving;
@@ -1615,20 +1642,31 @@ impl Steward {
             if self.queued(p, m.view.handle) >= QUEUE || self.spacing(s, m.view.handle) {
                 continue;
             }
-            let options: Vec<&KitUnit> = s
-                .kit
-                .trained_at(s.world, m.view.building)
+            // What the building trains: in a Siege an attacker's main
+            // building trains its faction's siege kit too.
+            let options: Vec<&KitUnit> = (s.kit.units.iter())
+                .filter(|u| s.world.trains(s.party, m.view.building, u.id))
                 .filter(|u| u.fighter && u.unit.tier <= look.tier)
                 .collect();
             if options.is_empty() {
                 continue;
             }
             let fighters: usize = by_class.iter().sum::<usize>() + breakers;
-            let want_breaker = breakers < MAX_BREAKERS && fighters >= PER_BREAKER * (breakers + 1);
+            let want_breaker = breakers < most && fighters >= per * (breakers + 1);
             let total = fighters.max(1) as f32;
             let deficit = |u: &&KitUnit| -> f32 {
+                // A besieger's pieces: the kind furthest short of its
+                // share of the train first, none past that share.
+                if let Some(e) = u.unit.engine.filter(|_| besieger) {
+                    let (have, want) = (pieces[e.index()], SIEGE_TRAIN[e.index()]);
+                    return if want_breaker && have < want {
+                        1.0 + (want - have) as f32 / 10.0
+                    } else {
+                        -1.0
+                    };
+                }
                 if is_breaker(u) {
-                    return if want_breaker { 1.0 } else { -1.0 };
+                    return if want_breaker && !besieger { 1.0 } else { -1.0 };
                 }
                 let Some(info) = s.view.units.get(usize::from(u.id)) else {
                     return -1.0;
@@ -1638,8 +1676,10 @@ impl Steward {
             };
             // The class it is shortest of first, the higher tier first
             // within a class; the first it can pay for (so Grub piling up
-            // while Marrow runs short still buys regiments).
+            // while Marrow runs short still buys regiments). A besieger
+            // trains no piece past its share of the siege train.
             let mut options = options;
+            options.retain(|u| !besieger || u.unit.engine.is_none() || deficit(u) > 0.0);
             options.sort_by(|a, b| {
                 deficit(b)
                     .total_cmp(&deficit(a))
@@ -1676,7 +1716,7 @@ impl Steward {
             bank.grub -= g;
             bank.marrow -= mr;
             bank.supply_used += u32::from(unit.unit.supply);
-            count(unit.id, &mut by_class, &mut breakers);
+            count(unit.id, &mut by_class, &mut breakers, &mut pieces);
             self.busy.push((m.view.handle, Some(unit.id), s.now));
             if s.plan.train_gap > 0 {
                 self.trained.retain(|&(h, _)| h != m.view.handle);

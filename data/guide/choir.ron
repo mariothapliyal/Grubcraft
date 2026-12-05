@@ -353,5 +353,20 @@
             tagline: "Hero of control: stuns, silences, shatters morale.",
             summary: "A control hero. Toll stuns a regiment, Silence switches off abilities in an area, Echo Step blinks him across the field, and Deafening Peal drops the morale of every enemy regiment in range at once. Time Peal for the moment your charge lands.",
         ),
+        (
+            name: "Resonance Spike",
+            tagline: "Ram: its blows ring half their force along a wall.",
+            summary: "A ram for gates. Attackers train it at their main building in a Siege. It harms only structures (x3 against Fortified), its blows spread half, not a third, to the wall tiles each side, and its roof halves damage from volleys. Escort it to a gate: a gate with defending foot in it is braced and takes a third less.",
+        ),
+        (
+            name: "Phase Arch",
+            tagline: "Siege tower: Choir foot phase onto the wall from it.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Its roof halves damage from volleys. Docked, Choir foot within 6 tiles phase up.",
+        ),
+        (
+            name: "Shatter Harp",
+            tagline: "Wall-breaker: batters towers and walls from long range.",
+            summary: "A wall-breaker. Attackers train it at their main building in a Siege. It shoots only buildings, from up to 44 tiles but never within 10 (it backs off first), and its blows spread a third along a wall. Batter the towers over a stretch first. It cannot fight, so guard it.",
+        ),
     ],
 )

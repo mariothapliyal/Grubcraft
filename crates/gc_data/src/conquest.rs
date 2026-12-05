@@ -21,7 +21,7 @@ pub const POWERS_PATH: &str = "data/powers";
 pub const BUILDING_SCHEMA: u32 = 16;
 /// Bump whenever [`ConquestUnitRecord`]'s layout or meaning changes (or
 /// [`crate::UNIT_SCHEMA`], whose record it holds).
-pub const CONQUEST_UNIT_SCHEMA: u32 = 8;
+pub const CONQUEST_UNIT_SCHEMA: u32 = 9;
 /// Bump whenever [`PowerRecord`]'s layout or meaning changes.
 pub const POWER_SCHEMA: u32 = 4;
 /// An index field that names nothing.
@@ -353,7 +353,34 @@ pub const UNIT_BUILDS_ONLY: u16 = 1 << 12;
 /// A hero (schema 8, docs/43-heroes.md): hired once at its building,
 /// levels up, and is revived when it falls.
 pub const UNIT_HERO: u16 = 1 << 13;
-const UNIT_FLAGS: u16 = (1 << 14) - 1;
+/// A piece of the siege kit (schema 9, docs/48-siege.md): trained only in a
+/// Siege, at an attacker's main building, and never in Conquest.
+pub const UNIT_SIEGE_KIT: u16 = 1 << 14;
+const UNIT_FLAGS: u16 = (1 << 15) - 1;
+
+/// [`ConquestUnitRecord::kit`]'s low byte: which siege engine a unit is
+/// (schema 9, docs/48-siege.md, "The siege kit").
+pub const PIECE_NONE: u8 = 0;
+/// A roofed ram that hits only buildings.
+pub const PIECE_RAM: u8 = 1;
+/// A siege tower that docks at a raised wall for foot to cross.
+pub const PIECE_TOWER: u8 = 2;
+/// A wall-breaker: artillery that hits only buildings, from afar.
+pub const PIECE_BREAKER: u8 = 3;
+const MAX_PIECE: u8 = PIECE_BREAKER;
+/// Its high byte: the faction twist of a kit piece.
+pub const KIT_TWIST_NONE: u8 = 0;
+/// Its blows spread half, not a third, along a wall (the Resonance Spike).
+pub const KIT_TWIST_SPREADS_HALF: u8 = 1;
+/// Its shots also hurt the defenders on the wall tile they hit, and raise
+/// the dead (the Corpse Flinger).
+pub const KIT_TWIST_RAISES: u8 = 2;
+/// Its hits leave acid (the Spitting Gorge).
+pub const KIT_TWIST_ACID: u8 = 3;
+/// It has no bridge: its faction's foot phase onto the walkway from near
+/// it (the Phase Arch).
+pub const KIT_TWIST_PHASES: u8 = 4;
+const MAX_KIT_TWIST: u8 = KIT_TWIST_PHASES;
 
 /// One unit a Conquest player can field: its battle stats exactly as a
 /// `data/units.ron` entry bakes, and how it is raised. The heroes come
@@ -400,7 +427,9 @@ pub struct ConquestUnitRecord {
     pub level_hp: u16,
     pub level_melee: u16,
     pub level_missile: u16,
-    pub reserved: u16,
+    /// A siege engine (schema 9): a `PIECE_*` in the low byte and a
+    /// `KIT_TWIST_*` in the high byte; 0 for any other unit.
+    pub kit: u16,
 }
 
 impl ConquestUnitRecord {
@@ -423,6 +452,21 @@ impl ConquestUnitRecord {
     /// Whether it is a hero.
     pub fn hero(&self) -> bool {
         self.flags & UNIT_HERO != 0
+    }
+
+    /// Which siege engine it is, a `PIECE_*`.
+    pub fn piece(&self) -> u8 {
+        self.kit.to_le_bytes()[0]
+    }
+
+    /// Its faction twist as a siege engine, a `KIT_TWIST_*`.
+    pub fn twist(&self) -> u8 {
+        self.kit.to_le_bytes()[1]
+    }
+
+    /// Whether it is a piece of the siege kit, trained only in a Siege.
+    pub fn siege_kit(&self) -> bool {
+        self.flags & UNIT_SIEGE_KIT != 0
     }
 
     /// Whether it shuttles cargo between a main building and a trade post
@@ -581,7 +625,10 @@ pub fn validate_power(
         POWER_SHIFT => usize::from(p.arg) < buildings,
         POWER_GRANT => p.arg > 0,
         POWER_SUMMON | POWER_RAISE | POWER_HIRE => units.get(usize::from(p.arg)).is_some_and(|u| {
-            u.trained_at == NONE && u.evolves_from == NONE && u.stats.faction == p.faction
+            u.trained_at == NONE
+                && u.evolves_from == NONE
+                && !u.siege_kit()
+                && u.stats.faction == p.faction
         }),
         _ => (1..=MAX_POWER_TILES).contains(&p.arg),
     };
@@ -828,8 +875,14 @@ pub fn validate_conquest_unit(
     {
         return Err("a hero grows only the damage it has");
     }
-    if u.reserved != 0 {
-        return Err("reserved is 0");
+    if u.piece() > MAX_PIECE || u.twist() > MAX_KIT_TWIST {
+        return Err("unknown siege piece or twist");
+    }
+    if u.twist() != KIT_TWIST_NONE && u.piece() == PIECE_NONE {
+        return Err("only a siege engine has a twist");
+    }
+    if u.siege_kit() && (u.piece() == PIECE_NONE || u.trained_at != NONE || u.train_ticks == 0) {
+        return Err("a siege kit piece is a siege engine, trained at a camp with a train time");
     }
     Ok(())
 }

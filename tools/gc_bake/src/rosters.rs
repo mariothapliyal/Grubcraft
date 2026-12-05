@@ -17,6 +17,10 @@ pub struct Roster {
     pub buildings: Vec<Building>,
     pub units: Vec<Unit>,
     pub heroes: Vec<Hero>,
+    /// The siege kit (docs/48-siege.md): engines trained only in a Siege,
+    /// at an attacker's camp (`from: Camp`), each with a `piece`.
+    #[serde(default)]
+    pub siege_kit: Vec<Unit>,
 }
 
 #[derive(Deserialize)]
@@ -238,6 +242,35 @@ pub struct Unit {
     pub gather_percent: u16,
     pub abilities: Vec<Ability>,
     pub stats: Stats,
+    /// A siege engine: which piece of the siege kit it is.
+    #[serde(default)]
+    pub piece: Option<Piece>,
+    /// A siege engine's faction twist.
+    #[serde(default)]
+    pub twist: Option<KitTwist>,
+}
+
+/// A piece of the siege kit (docs/48-siege.md, "The siege kit").
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Piece {
+    Ram,
+    Tower,
+    Breaker,
+}
+
+/// A siege engine's faction twist.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KitTwist {
+    /// Its blows spread half along a wall (the Resonance Spike).
+    SpreadsHalf,
+    /// Its shots also hurt defenders on the wall and raise the dead (the
+    /// Corpse Flinger).
+    Raises,
+    /// Its hits leave acid (the Spitting Gorge).
+    Acid,
+    /// No bridge: its faction's foot phase onto the walkway (the Phase
+    /// Arch).
+    Phases,
 }
 
 fn usual_speed() -> u16 {
@@ -361,6 +394,9 @@ pub enum From {
     Building(String),
     Evolves(String),
     Summoned(String),
+    /// A siege kit piece: trained at an attacker's main building in a
+    /// Siege.
+    Camp,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]

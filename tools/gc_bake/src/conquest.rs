@@ -97,6 +97,17 @@ pub(crate) fn bake_rosters(data_dir: &Path, units: &[UnitRecord]) -> Result<Tabl
             conquest_units += 1;
         }
     }
+    // The siege kit comes after the heroes, for the same reason
+    // (docs/48-siege.md).
+    for (file, r) in &loaded {
+        for u in &r.siege_kit {
+            if !unit_names.insert(u.stats.name.as_str()) {
+                return Err(invalid(file, &u.stats.name, "defined twice"));
+            }
+            index(file, &u.stats.name, conquest_units)?;
+            conquest_units += 1;
+        }
+    }
 
     let mut building_records = Vec::with_capacity(buildings);
     let mut unit_records = Vec::with_capacity(conquest_units);
@@ -129,6 +140,13 @@ pub(crate) fn bake_rosters(data_dir: &Path, units: &[UnitRecord]) -> Result<Tabl
             building_records.push(record);
         }
         for u in &r.units {
+            if matches!(u.from, rosters::From::Camp) {
+                return Err(invalid(
+                    file,
+                    &u.stats.name,
+                    "only a siege kit piece is from Camp",
+                ));
+            }
             let record = UnitContext {
                 file,
                 faction,
@@ -163,6 +181,31 @@ pub(crate) fn bake_rosters(data_dir: &Path, units: &[UnitRecord]) -> Result<Tabl
             let record = hero_record(file, Faction::from(r.faction), h, &building_at[i])?;
             cq::validate_conquest_unit(&record, buildings, conquest_units)
                 .map_err(|why| invalid(file, &h.stats.name, why))?;
+            unit_records.push(record);
+        }
+    }
+    for (i, (file, r)) in loaded.iter().enumerate() {
+        for u in &r.siege_kit {
+            if !matches!(u.from, rosters::From::Camp) || u.piece.is_none() {
+                return Err(invalid(
+                    file,
+                    &u.stats.name,
+                    "a siege kit piece has a piece and is from Camp",
+                ));
+            }
+            let mut record = UnitContext {
+                file,
+                faction: Faction::from(r.faction),
+                units,
+                building_at: &building_at[i],
+                unit_at: &unit_at[i],
+                starting: &r.starting_units,
+                evolutions_at: None,
+            }
+            .unit_record(u)?;
+            record.flags |= cq::UNIT_SIEGE_KIT;
+            cq::validate_conquest_unit(&record, buildings, conquest_units)
+                .map_err(|why| invalid(file, &u.stats.name, why))?;
             unit_records.push(record);
         }
     }
@@ -293,7 +336,7 @@ fn hero_record(
         level_hp: h.per_level.hp,
         level_melee: h.per_level.melee_damage,
         level_missile: h.per_level.missile_damage,
-        reserved: 0,
+        kit: 0,
     })
 }
 
@@ -480,6 +523,20 @@ impl UnitContext<'_> {
                 train_ticks()?,
             ),
             rosters::From::Summoned(_) => (cq::NONE, cq::NONE, 0),
+            rosters::From::Camp => (cq::NONE, cq::NONE, train_ticks()?),
+        };
+        let piece = match u.piece {
+            None => cq::PIECE_NONE,
+            Some(rosters::Piece::Ram) => cq::PIECE_RAM,
+            Some(rosters::Piece::Tower) => cq::PIECE_TOWER,
+            Some(rosters::Piece::Breaker) => cq::PIECE_BREAKER,
+        };
+        let twist = match u.twist {
+            None => cq::KIT_TWIST_NONE,
+            Some(rosters::KitTwist::SpreadsHalf) => cq::KIT_TWIST_SPREADS_HALF,
+            Some(rosters::KitTwist::Raises) => cq::KIT_TWIST_RAISES,
+            Some(rosters::KitTwist::Acid) => cq::KIT_TWIST_ACID,
+            Some(rosters::KitTwist::Phases) => cq::KIT_TWIST_PHASES,
         };
         let mut stats = unit_record(self.file, &u.stats, points)?;
         // A unit that drills in close order has the trait.
@@ -523,7 +580,7 @@ impl UnitContext<'_> {
             level_hp: 0,
             level_melee: 0,
             level_missile: 0,
-            reserved: 0,
+            kit: u16::from_le_bytes([piece, twist]),
         })
     }
 }

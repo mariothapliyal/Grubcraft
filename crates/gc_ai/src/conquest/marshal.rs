@@ -10,6 +10,7 @@
 //! as they do in a Field Battle.
 
 use gc_sim::economy::SUPPLY_LIMIT;
+use gc_sim::siege_kit::Engine;
 use gc_sim::structures::{Role, StructureHandle};
 use gc_sim::{MoraleState, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
@@ -117,6 +118,21 @@ const GIVEN_UP_REACH: f32 = 12.0;
 const CLIMB_REACH: f32 = 14.0;
 /// The share of those knocking a base down that may climb its walls.
 const CLIMBERS_SHARE: usize = 2;
+/// In a Siege, the fortifications within this many tiles of the ground an
+/// attacker fights for are what its siege kit's pieces go to work on.
+const WORKS_REACH: f32 = 45.0;
+/// How far from a docked siege tower foot are sent over it, in tiles.
+const FOLLOW_REACH: f32 = 30.0;
+/// How far a siege engine marching on a fortification may get ahead of the
+/// nearest of its army's other regiments, in tiles: it keeps behind their
+/// front (an engine hurts no regiment, so alone it is easy prey).
+const ESCORT_LEAD: f32 = 6.0;
+/// Within this many tiles of its fortification (or its range, if longer)
+/// an engine goes on to it whether its army is near or not.
+const ESCORT_FREE: f32 = 20.0;
+/// How near a siege engine goes to a fortification it has not seen yet,
+/// tiles: inside any unit's sight.
+const SIGHTING: f32 = 8.0;
 /// Enemies this near home are met from its raised walls, in tiles: up to
 /// [`WALL_MEN`] of its archers (or foot) man the stretch nearest them,
 /// within [`MAN_REACH`] of them.
@@ -404,10 +420,21 @@ impl Marshal {
             .filter(|r| !lent.contains(&r.handle))
             .collect();
         self.out.retain(|h| army.iter().any(|r| r.handle == *h));
-        if army.is_empty() {
+        // A besieger's siege engines hurt no regiment: they keep at the
+        // walls (see `siege_works`) and out of the Captain's battles.
+        let fighting: Vec<&Seen>;
+        let fighting = if s.besieging() {
+            fighting = (army.iter().copied())
+                .filter(|r| !siege_engine(s, r))
+                .collect();
+            &fighting
+        } else {
+            &army
+        };
+        if fighting.is_empty() {
             self.battle = None;
         } else {
-            self.battle(c, s, &army, &lent);
+            self.battle(c, s, fighting, &lent);
         }
         if s.now >= self.next_think {
             self.next_think = s.now + THINK_TICKS;
@@ -594,7 +621,9 @@ impl Marshal {
             });
         view.subset(&mut b.view, |r| {
             let fights = if r.owner == party {
-                free(r) && sent.as_ref().is_none_or(|h| h.contains(&r.handle))
+                free(r)
+                    && sent.as_ref().is_none_or(|h| h.contains(&r.handle))
+                    && !siege_engine(s, r)
             } else {
                 !s.kit.all_workers.contains(&r.unit)
             };
@@ -865,6 +894,13 @@ impl Marshal {
         {
             self.out.extend(waiting.iter().map(|r| r.handle));
             self.set_out_with += waiting.iter().map(|r| u32::from(r.models)).sum::<u32>();
+        } else if matches!(self.goal, Goal::Attack(_) | Goal::Heart(_)) {
+            // A besieger's engines set out for the walls as they come:
+            // they wait for no wave (see `siege_works`).
+            for r in waiting.iter().filter(|r| siege_engine(s, r)) {
+                self.out.push(r.handle);
+                self.set_out_with += u32::from(r.models);
+            }
         }
         self.man_walls(s, army, home);
         let (going, staying): (Vec<&Seen>, Vec<&Seen>) = army
@@ -1243,6 +1279,8 @@ impl Marshal {
     /// buildings, towers first, spread over the few nearest.
     /// On a raid, main buildings next.
     fn knock_down(&mut self, s: &Sense, going: &[&Seen], at: Vec2, raiding: bool) {
+        let rest = self.siege_works(s, going, at);
+        let going = &rest[..];
         let mut targets = spymaster::enemy_sighted(s);
         // Come to break a dam: its tiles over the river and nothing else.
         let water = |t: &Sighted| t.role == Role::Dam && s.terrain.water(t.at);
@@ -1300,15 +1338,7 @@ impl Marshal {
                 && s.world.climb_check(r.handle, tile).is_ok()
             {
                 climbers += 1;
-                if !self.climbing.iter().any(|c| c.0 == r.handle) {
-                    self.climbing.push((r.handle, s.now));
-                }
-                self.wants.push(Want {
-                    regiment: r.handle,
-                    act: Act::Climb(tile),
-                    priority: 2,
-                    group: 0,
-                });
+                self.send_up(s, r.handle, tile);
                 continue;
             }
             // Keep at one it has already been sent to while it stands; one
@@ -1391,6 +1421,186 @@ impl Marshal {
         !stuck
     }
 
+    /// A Siege attacker's siege kit at work on the fortifications within
+    /// [`WORKS_REACH`] of `at` (docs/48, "The siege kit"): each siege
+    /// tower goes to dock at the raised wall tile nearest it (one its
+    /// enemies man first) and keeps at it, and up to
+    /// [`gc_sim::siege_kit::TOWER_REGIMENTS`] foot near a docked one go over it; each ram
+    /// goes for the gate nearest it (else a wall, else a tower); each
+    /// wall-breaker for the tower
+    /// nearest it, else a wall (it stands off by itself). What of `going`
+    /// is left for the rest of the army's orders: all of it outside a
+    /// Siege, or for a defender.
+    fn siege_works<'a>(&mut self, s: &Sense, going: &[&'a Seen], at: Vec2) -> Vec<&'a Seen> {
+        if !s.besieging() || !going.iter().any(|r| siege_engine(s, r)) {
+            return going.to_vec();
+        }
+        // The works by the ground the army fights for, else by the first
+        // walled holding its side has still to take: slow engines set off
+        // for the walls while the army fights for open ground.
+        // A besieger knows the fortress it marches on, fog or no fog.
+        let fortified: Vec<Sighted> = (spymaster::enemy_structures(s, false).into_iter())
+            .filter(|t| matches!(t.role, Role::Wall | Role::Defence))
+            .collect();
+        let near = |p: Vec2| -> Vec<&Sighted> {
+            (fortified.iter())
+                .filter(|t| t.at.distance(p) <= WORKS_REACH)
+                .collect()
+        };
+        let ours = |p: Option<PlayerId>| p.is_some_and(|p| !s.view.rival(s.party, p));
+        let mut ahead: Vec<_> = (s.world.holdings().iter())
+            .filter(|h| !ours(h.holder))
+            .collect();
+        ahead.sort_by_key(|h| (h.last, h.act));
+        let works = std::iter::once(at)
+            .chain(ahead.iter().map(|h| v2(h.at)))
+            .map(near)
+            .find(|w| !w.is_empty())
+            .unwrap_or_default();
+        if works.is_empty() {
+            return going.to_vec();
+        }
+        let manned = enemy_walls_held(s);
+        let nearest = |from: Vec2, keep: &dyn Fn(&Sighted) -> bool| {
+            (works.iter().copied())
+                .filter(|t| keep(t))
+                .min_by(|a, b| a.at.distance(from).total_cmp(&b.at.distance(from)))
+        };
+        let mut rest = Vec::with_capacity(going.len());
+        let mut docked = Vec::new();
+        let escorts: Vec<Vec2> = (going.iter())
+            .filter(|r| !siege_engine(s, r))
+            .map(|r| r.pos)
+            .collect();
+        for &r in going {
+            let engine = s.kit.unit(r.unit).and_then(|k| k.unit.engine);
+            let target = match engine {
+                None => {
+                    rest.push(r);
+                    continue;
+                }
+                Some(Engine::Tower) => match s.world.dock_of(r.handle) {
+                    // Sent to a tile already: it keeps at it, wherever the
+                    // army's fight has moved on to.
+                    Some((tile, done)) => {
+                        let at = works.iter().copied().find(|t| t.handle == tile);
+                        if done {
+                            docked.push((r.handle, tile, at.map_or(r.pos, |t| t.at)));
+                        }
+                        let Some(at) = at else {
+                            continue;
+                        };
+                        Some(at)
+                    }
+                    // A raised wall tile: one seen that it may dock at,
+                    // its enemies on it first; else an unseen wall to go
+                    // and look at.
+                    None => {
+                        let may =
+                            |t: &Sighted| t.seen && s.world.climb_check(r.handle, t.handle).is_ok();
+                        let held = |t: &Sighted| manned.iter().any(|m| m.1 == t.handle) && may(t);
+                        let unseen = |t: &Sighted| !t.seen && t.role == Role::Wall;
+                        nearest(r.pos, &held)
+                            .or_else(|| nearest(r.pos, &may))
+                            .or_else(|| nearest(r.pos, &unseen))
+                    }
+                },
+                Some(Engine::Ram) => nearest(r.pos, &|t| t.gate)
+                    .or_else(|| nearest(r.pos, &|t| t.role == Role::Wall))
+                    .or_else(|| nearest(r.pos, &|_| true)),
+                Some(Engine::Breaker) => nearest(r.pos, &|t| t.role == Role::Defence)
+                    .or_else(|| nearest(r.pos, &|t| t.role == Role::Wall)),
+            };
+            // It keeps behind its army's front on the way; one not seen yet
+            // is gone up to till it is.
+            // A wall-breaker shoots from within its range.
+            let free = (s.world.units().get(usize::from(r.unit)))
+                .map_or(0.0, |u| crate::perception::fx(u.range) - 2.0)
+                .max(ESCORT_FREE);
+            let behind = |t: &Sighted| {
+                let gap = r.pos.distance(t.at);
+                let front = (escorts.iter())
+                    .map(|p| p.distance(t.at))
+                    .min_by(f32::total_cmp)?;
+                (gap > free && gap < front - ESCORT_LEAD)
+                    .then(|| t.at + (r.pos - t.at).normalize_or_zero() * (front - ESCORT_LEAD))
+            };
+            let act = target.map(|t| match (engine, behind(t)) {
+                (_, Some(to)) => Act::Move {
+                    to: s.terrain.clamp(to, 2.0),
+                    facing: None,
+                    pace: 0.0,
+                    hunt: false,
+                },
+                _ if !t.seen => Act::Move {
+                    to: s
+                        .terrain
+                        .clamp(t.at + (r.pos - t.at).normalize_or_zero() * SIGHTING, 2.0),
+                    facing: None,
+                    pace: 0.0,
+                    hunt: false,
+                },
+                (Some(Engine::Tower), _) => Act::Climb(t.handle),
+                _ => Act::Siege(t.handle),
+            });
+            match act {
+                Some(act) if !r.engaged => {
+                    // One whose job has stopped (a dock dropped, a siege
+                    // given up) may be sent again.
+                    let stopped = match act {
+                        Act::Climb(_) => s.world.dock_of(r.handle).is_none(),
+                        Act::Siege(_) => s.world.siege_target(r.handle).is_none(),
+                        _ => false,
+                    };
+                    if stopped {
+                        self.orders.forget_landed(r.handle, s.now);
+                    }
+                    self.wants.push(Want {
+                        regiment: r.handle,
+                        act,
+                        priority: 2,
+                        group: 0,
+                    });
+                }
+                Some(_) => {}
+                None => rest.push(r),
+            }
+        }
+        // Foot over each docked tower while it has room, those already sent
+        // to it first, then the nearest.
+        for (tower, tile, by) in docked {
+            let mut foot: Vec<&Seen> = (rest.iter().copied())
+                .filter(|r| !r.engaged && r.pos.distance(by) <= FOLLOW_REACH)
+                .filter(|r| s.world.climb_check(r.handle, tile).is_ok())
+                .filter(|r| self.may_go_up(s, r.handle))
+                .collect();
+            let fresh = |r: &Seen| self.orders.last(r.handle) != Some(Act::Climb(tile));
+            foot.sort_by(|a, b| {
+                (fresh(a).cmp(&fresh(b)))
+                    .then_with(|| a.pos.distance(by).total_cmp(&b.pos.distance(by)))
+            });
+            foot.truncate(usize::from(s.world.dock_room(tower)));
+            for r in foot {
+                self.send_up(s, r.handle, tile);
+                rest.retain(|o| o.handle != r.handle);
+            }
+        }
+        rest
+    }
+
+    /// Send regiment `h` up onto wall tile `tile`, noting when it set off.
+    fn send_up(&mut self, s: &Sense, h: RegimentHandle, tile: StructureHandle) {
+        if !self.climbing.iter().any(|c| c.0 == h) {
+            self.climbing.push((h, s.now));
+        }
+        self.wants.push(Want {
+            regiment: h,
+            act: Act::Climb(tile),
+            priority: 2,
+            group: 0,
+        });
+    }
+
     /// Whether regiment `h` is one it keeps on its walls.
     fn mans(&self, h: RegimentHandle) -> bool {
         self.manning.iter().any(|m| m.0 == h)
@@ -1440,6 +1650,8 @@ impl Marshal {
     /// Stand on the Heart: the few nearest it close round its middle, the
     /// rest in a ring further out facing away from it.
     fn hold_heart(&mut self, s: &Sense, going: &[&Seen], at: Vec2) {
+        let rest = self.siege_works(s, going, at);
+        let going = &rest[..];
         // Holders keep their places; the nearest others fill any gaps.
         self.holders
             .retain(|h| going.iter().any(|r| r.handle == *h));
@@ -1742,6 +1954,13 @@ fn lone_alarm(s: &Sense, holder: Option<(bool, u32)>) -> bool {
 
 fn we_hold_heart(s: &Sense) -> bool {
     heart_held_by_enemy(s) == Some(false)
+}
+
+/// Whether `r` is a siege engine of a Siege's attacker (see
+/// [`Marshal::siege_works`]): it hurts no regiment, so it keeps out of
+/// battles.
+fn siege_engine(s: &Sense, r: &Seen) -> bool {
+    s.kit.unit(r.unit).is_some_and(|k| k.unit.engine.is_some()) && s.besieging()
 }
 
 /// Where each enemy regiment it sees on a wall stands, with the first

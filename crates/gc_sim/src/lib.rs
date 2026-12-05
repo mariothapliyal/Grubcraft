@@ -78,6 +78,7 @@ pub mod scenario;
 pub mod shrines;
 pub mod siege;
 mod siege_beats;
+pub mod siege_kit;
 #[cfg(test)]
 mod siege_tests;
 pub mod sites;
@@ -173,7 +174,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 123;
+pub const SIM_VERSION: u32 = 124;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -2074,6 +2075,26 @@ impl World {
         c.climb_check(i, &self.regiments, h).map(|_| ())
     }
 
+    /// The wall tile siege tower `r` is sent to, and whether it has docked
+    /// there (see [`siege_kit`]), if it is sent to one.
+    pub fn dock_of(&self, r: RegimentHandle) -> Option<(StructureHandle, bool)> {
+        let c = self.conquest.as_ref()?;
+        (c.manning.docks.iter())
+            .find(|d| d.tower == r)
+            .map(|d| (d.tile, d.phase == manning::DockPhase::Docked))
+    }
+
+    /// How many more regiments may go over siege tower `r`: none till it
+    /// has docked (see [`siege_kit::TOWER_REGIMENTS`]).
+    pub fn dock_room(&self, r: RegimentHandle) -> u8 {
+        let Some(c) = self.conquest.as_ref() else {
+            return 0;
+        };
+        (c.manning.docks.iter())
+            .find(|d| d.tower == r && d.phase == manning::DockPhase::Docked)
+            .map_or(0, |d| siege_kit::TOWER_REGIMENTS.saturating_sub(d.over))
+    }
+
     /// Whether `player`'s regiments may assault building `h`: an enemy's,
     /// and in fog of war only one their side has seen.
     fn may_assault(&self, player: PlayerId, h: StructureHandle) -> bool {
@@ -2131,6 +2152,15 @@ impl World {
             .as_ref()
             .ok_or(Refusal::NoBuildings)?
             .may_lay(player, building)
+    }
+
+    /// Whether `player`'s buildings of type `building` train regiments of
+    /// type `unit` (in a Siege an attacker's camps train the siege kit, see
+    /// [`siege_kit`]).
+    pub fn trains(&self, player: PlayerId, building: BuildingId, unit: UnitId) -> bool {
+        self.conquest
+            .as_ref()
+            .is_some_and(|c| c.trains(player, building, unit))
     }
 
     /// Whether `player`'s building `h` could queue a regiment of type `unit`
@@ -2526,6 +2556,7 @@ impl World {
                 self.judge.throne().map_or(0, verdict::Throne::out_mask),
                 self.sky.air(),
                 &self.steering,
+                &self.terrain,
                 self.tick,
             );
             if self.tick.is_multiple_of(towns::SURVEY_TICKS) {

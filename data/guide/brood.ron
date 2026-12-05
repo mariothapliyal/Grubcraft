@@ -396,5 +396,20 @@
             tagline: "Hero controller: takes over regiments, sows confusion.",
             summary: "A fragile controller. Mind-Spore takes over a small enemy or creep regiment for a time, Confusion Cloud makes enemies fight each other, and Hive Sight lets every Pustule reveal the ground around it. Puppet Army turns every routing enemy against its own side.",
         ),
+        (
+            name: "Butting Grub",
+            tagline: "Ram: breaks gates, armoured against volleys.",
+            summary: "A ram for gates. Attackers train it at their main building in a Siege. It harms only structures (x3 against Fortified), its blows spread a third to the wall tiles each side, and its roof halves damage from volleys. Escort it to a gate: a gate with defending foot in it is braced and takes a third less.",
+        ),
+        (
+            name: "Climbing Hulk",
+            tagline: "Siege tower: docks on a raised wall and puts foot on it.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Its roof halves damage from volleys.",
+        ),
+        (
+            name: "Spitting Gorge",
+            tagline: "Wall-breaker: spits acid onto towers and walls.",
+            summary: "A wall-breaker. Attackers train it at their main building in a Siege. It shoots only buildings, from up to 44 tiles but never within 10 (it backs off first), and its blows spread a third along a wall. Batter the towers over a stretch first. It cannot fight, so guard it. Its spit leaves acid for 6 s that eats at enemies in it.",
+        ),
     ],
 )

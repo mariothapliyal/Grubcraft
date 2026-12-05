@@ -35,6 +35,11 @@ use crate::economy::Resource;
 use crate::gates::GateMode;
 use crate::nav::{CELLS_PER_TILE, CLEARANCE, Door, Nav};
 use crate::regiments::{Order, RegimentHandle, Regiments};
+use crate::siege_kit::{
+    BRACE_TILES, BRACED_PERCENT, BREACH_RUBBLE_TILES, BREAKER_MIN_TILES, Engine, KitTwist,
+    SPREAD_HALF_PERCENT, SPREAD_PERCENT, SPREAD_TILES,
+};
+use crate::veins::foot_reaches;
 use crate::verdict::Mains;
 use crate::{PlayerId, StateHasher, TICKS_PER_SECOND, UnitId, UnitStats};
 
@@ -769,6 +774,12 @@ impl Approach {
     /// Order regiment slot `r` to stand just off the nearest point of the
     /// footprint, facing the building.
     pub(crate) fn walk(&self, regs: &mut Regiments, r: usize) {
+        self.stand_off(regs, r, self.half + Fx::ONE);
+    }
+
+    /// Order regiment slot `r` back to stand `gap` off the nearest point of
+    /// the footprint, facing the building (a wall-breaker too near it).
+    pub(crate) fn stand_off(&self, regs: &mut Regiments, r: usize, gap: Fx) {
         let here = regs.position[r];
         let out = if self.near == here {
             here - self.centre
@@ -776,7 +787,7 @@ impl Approach {
             here - self.near
         }
         .normalized();
-        let stand = self.near + out * (self.half + Fx::ONE);
+        let stand = self.near + out * gap;
         let h = regs.handle(r);
         regs.order(
             h,
@@ -927,6 +938,9 @@ pub struct Structures {
     /// off for it, and how many times in a row that brought it no nearer.
     siege_gap: Vec<Fx>,
     siege_stalls: Vec<u8>,
+    /// By regiment slot: soldiers a Corpse Flinger's shots have killed on
+    /// the walls toward its next raising (see [`crate::siege_kit`]).
+    pub(crate) flung: Vec<u8>,
     /// Buildings brought down in the last tick, for the events.
     pub(crate) fallen: Vec<StructureHandle>,
     /// The ground those left, each as its footprint, for the rubble.
@@ -1078,6 +1092,7 @@ impl Structures {
             siege_clock: vec![0; regiments],
             siege_gap: vec![Fx::ZERO; regiments],
             siege_stalls: vec![0; regiments],
+            flung: vec![0; regiments],
             fallen: Vec::with_capacity(n),
             rubble: Vec::with_capacity(8),
             decks: Vec::with_capacity(n),
@@ -1165,6 +1180,18 @@ impl Structures {
                 .is_some_and(|m| m & 1 == 1)
         };
         owner == player || (sharing(owner) && sharing(player))
+    }
+
+    /// Whether these are a Siege's works (its supply capped by holdings),
+    /// where the siege kit's rules hold (see [`crate::siege_kit`]).
+    pub(crate) fn in_siege(&self) -> bool {
+        self.siege_supply.is_some()
+    }
+
+    /// Whether `player` is a Siege's attacker: in a Siege, and not one of
+    /// the defenders sharing the works.
+    pub(crate) fn attacks(&self, player: PlayerId) -> bool {
+        self.in_siege() && self.shared & crate::events::owner_bit(player) == 0
     }
 
     /// Share the works of the players in `mask` among them (a Siege's
@@ -1941,6 +1968,10 @@ impl Structures {
         regs.halt(r);
         self.work[r] = work;
         self.siege[r] = Some(target);
+        // A Corpse Flinger's kills stay with it, not with the slot.
+        if self.siege_gen[r] != regs.generation[r] {
+            self.flung[r] = 0;
+        }
         self.siege_gen[r] = regs.generation[r];
         self.siege_clock[r] = 0;
         self.siege_gap[r] = Fx::MAX;
@@ -1989,6 +2020,7 @@ impl Structures {
                 self.build(s, 1);
             }
         }
+        let in_siege = self.in_siege();
         for r in 0..self.siege.len() {
             let Some(target) = self.siege_of(regs, r) else {
                 // No order, or the building or the regiment is gone.
@@ -2014,6 +2046,7 @@ impl Structures {
             }
             let s = target.index as usize;
             let unit = &units[regs.unit[r] as usize];
+            let kind = kinds.get(usize::from(regs.unit[r]));
             let way = Approach::of(regs, unit, r, self.footprint(s));
             let building = self.work[r] == Work::Build;
             let attacking = self.work[r] == Work::Attack;
@@ -2023,6 +2056,24 @@ impl Structures {
             } else {
                 way.reach()
             };
+            // In a Siege a wall-breaker can't hit a building this near: it
+            // backs off to shoot (see `siege_kit`).
+            let breaker_engine = kind.is_some_and(|k| k.engine == Some(Engine::Breaker));
+            // One whose sight (night, fog) cuts its reach inside that can't
+            // shoot at all: it waits out of the way rather than going in and
+            // backing off again.
+            let too_near = Fx::from_int(BREAKER_MIN_TILES);
+            let stand = too_near + Fx::from_int(2);
+            let blind = reach < stand;
+            if attacking && breaker_engine && in_siege && (way.gap < too_near || blind) {
+                if regs.target[r].is_none() {
+                    if way.gap < too_near {
+                        way.stand_off(regs, r, stand);
+                    }
+                    self.siege_clock[r] = RETRY_TICKS;
+                }
+                continue;
+            }
             if way.gap > reach {
                 // Close in, unless already on the way.
                 if regs.target[r].is_none() {
@@ -2077,19 +2128,31 @@ impl Structures {
             if self.siege_clock[r] > 0 {
                 continue;
             }
-            let breaker = kinds
-                .get(usize::from(regs.unit[r]))
-                .map_or(Breaker::Regiment, |k| k.breaker);
-            self.blow(regs, unit, breaker, r, s);
+            let breaker = kind.map_or(Breaker::Regiment, |k| k.breaker);
+            let dealt = self.blow(regs, kinds, unit, breaker, r, s);
             self.struck.push((target, regs.handle(r)));
             if self.hp[s] > 0 {
                 // A wall still standing answers the blow.
                 self.twist_blow(regs, r, s, unit.range > Fx::ZERO);
             }
+            // A Spitting Gorge's hits leave acid (see `siege_kit`).
+            if in_siege && kind.is_some_and(|k| k.kit_twist == KitTwist::Acid) {
+                let at = nearest_point(self.footprint(s), regs.position[r]);
+                self.lay_pool(regs.owner[r], true, at);
+            }
+            // In a Siege an engine's blow on a wall spreads along it (see
+            // `siege_kit`).
+            if in_siege && matches!(breaker, Breaker::Siege | Breaker::Artillery) {
+                let half = kind.is_some_and(|k| k.kit_twist == KitTwist::SpreadsHalf);
+                let percent = if half {
+                    SPREAD_HALF_PERCENT
+                } else {
+                    SPREAD_PERCENT
+                };
+                self.spread_blow(s, dealt * percent / 100, nav, regs);
+            }
             if self.hp[s] == 0 {
-                self.fell(s);
-                self.rubble.push(self.footprint(s));
-                self.remove(s, nav, regs);
+                self.bring_down(s, nav, regs);
                 self.siege[r] = None;
             }
         }
@@ -2181,9 +2244,77 @@ impl Structures {
         self.siege_clock[r] = RETRY_TICKS;
     }
 
+    /// Building slot `s` falls to blows: down it comes, leaving rubble (in a
+    /// Siege a wall's or gate's spreads round the breach, see
+    /// [`crate::siege_kit`]).
+    fn bring_down(&mut self, s: usize, nav: &mut Nav, regs: &Regiments) {
+        self.fell(s);
+        let [x, y, w, d] = self.footprint(s);
+        let breach = self.in_siege() && self.wall_piece(s);
+        let n = if breach { BREACH_RUBBLE_TILES } else { 0 };
+        self.rubble.push([x - n, y - n, w + 2 * n, d + 2 * n]);
+        self.remove(s, nav, regs);
+    }
+
+    /// `damage` (scaled) spreads from wall slot `s`, struck by an engine,
+    /// to each wall tile of its side touching it, at most two, nearest
+    /// first (see [`crate::siege_kit`]); one it leaves at none falls.
+    fn spread_blow(&mut self, s: usize, damage: u64, nav: &mut Nav, regs: &Regiments) {
+        if damage == 0 || self.stats_of(s).role != Role::Wall {
+            return;
+        }
+        let (foot, owner, centre) = (self.footprint(s), self.owner_of(s), self.centre(s));
+        let mut near: Vec<(i64, usize)> = self
+            .standing()
+            .filter(|&j| {
+                j != s
+                    && self.stats_of(j).role == Role::Wall
+                    && self.shares(self.owner_of(j), owner)
+                    && foot_reaches(self.footprint(j), foot, 0)
+            })
+            .map(|j| ((self.centre(j) - centre).length_sq_raw() as i64, j))
+            .collect();
+        near.sort_unstable();
+        for (_, j) in near.into_iter().take(SPREAD_TILES) {
+            self.hp[j] = self.hp[j].saturating_sub(u32::try_from(damage).unwrap_or(u32::MAX));
+            if self.hp[j] == 0 {
+                self.bring_down(j, nav, regs);
+            }
+        }
+    }
+
+    /// Whether gate slot `s` is braced: shut to its enemies, with a foot
+    /// regiment of its side (one that mans walls) standing in its gateway,
+    /// steady and on the ground (see [`crate::siege_kit`]).
+    fn braced(&self, regs: &Regiments, kinds: &[ConquestUnit], s: usize) -> bool {
+        if !self.is_gate(s) || self.gate_door[s].others {
+            return false;
+        }
+        let (foot, owner) = (self.footprint(s), self.owner_of(s));
+        (0..regs.alive.len()).any(|r| {
+            regs.alive[r]
+                && !regs.on_wall[r]
+                && !regs.morale_state[r].broken()
+                && self.shares(owner, regs.owner[r])
+                && kinds
+                    .get(usize::from(regs.unit[r]))
+                    .is_some_and(|k| k.mans_walls)
+                && crate::veins::within(foot, regs.position[r], BRACE_TILES)
+        })
+    }
+
     /// Regiment slot `r` (of type `unit`) strikes building slot `s`: a
-    /// volley each reload, or its front rank's blows once a second.
-    fn blow(&mut self, regs: &Regiments, unit: &UnitStats, breaker: Breaker, r: usize, s: usize) {
+    /// volley each reload, or its front rank's blows once a second. The
+    /// blow's damage (scaled), even past what the building had left.
+    fn blow(
+        &mut self,
+        regs: &Regiments,
+        kinds: &[ConquestUnit],
+        unit: &UnitStats,
+        breaker: Breaker,
+        r: usize,
+        s: usize,
+    ) -> u64 {
         let (base, every) = if unit.range > Fx::ZERO {
             (
                 u64::from(regs.models[r]) * u64::from(unit.missile_damage) * u64::from(HP_SCALE),
@@ -2206,7 +2337,12 @@ impl Structures {
         if breaker == Breaker::Regiment && self.towns.inside_at(self.owner[s], self.centre(s)) {
             damage = damage * crate::towns::SHELTERED_PERCENT / 100;
         }
+        // In a Siege a gate braced from behind stands up better.
+        if self.in_siege() && self.braced(regs, kinds, s) {
+            damage = damage * BRACED_PERCENT / 100;
+        }
         self.hp[s] = self.hp[s].saturating_sub(u32::try_from(damage).unwrap_or(u32::MAX));
+        damage
     }
 
     pub(crate) fn hash_into(&self, regs: &Regiments, h: &mut StateHasher) {
@@ -2277,6 +2413,10 @@ impl Structures {
                     h.u8(self.siege_stalls[r]);
                 }
                 None => h.u8(0),
+            }
+            // Kept past its siege (only a Corpse Flinger's is ever set).
+            if self.flung[r] > 0 {
+                h.u8(self.flung[r]);
             }
         }
     }

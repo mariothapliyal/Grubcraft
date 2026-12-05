@@ -38,20 +38,49 @@ fn both_tables_read_back() {
             assert!(data.conquest_units.iter().any(|u| u.faction() == faction));
         }
         // Factions in `Faction` order, each one's entries together; the
-        // heroes after every other unit, in the same order.
+        // heroes after every other unit, in the same order, then the siege
+        // kit (docs/48-siege.md), so neither moved a unit's place.
         assert!(data.buildings.is_sorted_by_key(|b| b.faction));
         let first_hero = data
             .conquest_units
             .iter()
             .position(gc_data::ConquestUnitRecord::hero)
             .unwrap();
-        let (units, heroes) = data.conquest_units.split_at(first_hero);
+        let first_kit = data
+            .conquest_units
+            .iter()
+            .position(gc_data::ConquestUnitRecord::siege_kit)
+            .unwrap();
+        let (units, rest) = data.conquest_units.split_at(first_hero);
+        let (heroes, kit) = rest.split_at(first_kit - first_hero);
         assert!(
-            units.iter().all(|u| !u.hero()) && heroes.iter().all(gc_data::ConquestUnitRecord::hero)
+            units.iter().all(|u| !u.hero() && !u.siege_kit())
+                && heroes.iter().all(gc_data::ConquestUnitRecord::hero)
+                && kit.iter().all(gc_data::ConquestUnitRecord::siege_kit)
         );
         assert!(units.is_sorted_by_key(|u| u.stats.faction));
         assert!(heroes.is_sorted_by_key(|u| u.stats.faction));
+        assert!(kit.is_sorted_by_key(|u| u.stats.faction));
         assert_eq!(heroes.len(), 12);
+        // Three engines a faction, but the Clans' ram is their Battering Ram.
+        assert_eq!(kit.len(), 11);
+        for faction in Faction::ALL {
+            let pieces: Vec<u8> = (data.conquest_units.iter())
+                .filter(|u| u.faction() == faction && u.piece() != gc_data::conquest::PIECE_NONE)
+                .map(gc_data::ConquestUnitRecord::piece)
+                .collect();
+            for piece in [
+                gc_data::conquest::PIECE_RAM,
+                gc_data::conquest::PIECE_TOWER,
+                gc_data::conquest::PIECE_BREAKER,
+            ] {
+                assert_eq!(
+                    pieces.iter().filter(|&&p| p == piece).count(),
+                    1,
+                    "{faction:?}"
+                );
+            }
+        }
     });
 }
 
