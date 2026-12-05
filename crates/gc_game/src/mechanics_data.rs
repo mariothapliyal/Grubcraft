@@ -1336,9 +1336,8 @@ fn siege_entry() -> GuideEntry {
         "M5",
         "The attackers (team 1) face the defenders (every other team), both paid from a war chest \
          instead of gathering. Take holdings for supply and pay, then hold the keep before the clock \
-         runs out. Attackers build a siege kit at their main building: rams for gates, towers that \
-         dock on raised walls, and wall-breakers that batter from range. Where a map has ramp sites \
-         (the Crown Mesa), attackers build a siege ramp up the cliff.",
+         runs out. Attackers build rams, siege towers and wall-breakers at their main building, and \
+         siege ramps up the cliffs at a map's ramp sites.",
         f,
         "Upkeep and supply",
     )

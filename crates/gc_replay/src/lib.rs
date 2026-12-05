@@ -71,6 +71,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
 /// - 75: a Siege's ramp sites (read as none; docs/48 stage 3b);
+/// - 74: a unit's siege kit piece and twist (read as none; docs/48 stage
+///   3a);
 /// - 73: a Siege's story beats (each holding's kind, beacons and their
 ///   relief armies, hidden ways and dams; read as plain ground and none);
 /// - 72: a Siege (the Conquest setup's [`SiegeRecord`], read as none;

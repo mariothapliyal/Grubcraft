@@ -21,7 +21,7 @@ use gc_sim::structures::StructureView;
 use glam::Vec2;
 
 /// The kit's models, found by name. `None` from [`RampKit::new`] when any
-/// piece is missing, and the ramp is drawn as boxes.
+/// piece is missing (a test holds every faction's ramp to a whole kit).
 #[derive(Clone, Copy, Debug)]
 pub struct RampKit {
     decks: [usize; 2],

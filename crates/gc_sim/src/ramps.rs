@@ -144,6 +144,11 @@ impl Structures {
         self.ramp_tiles = self.ramp_sites.iter().map(RampSetup::tiles).collect();
     }
 
+    /// Whether footprint `foot` covers a tile of a ramp site.
+    pub(crate) fn on_ramp_site(&self, foot: [i32; 4]) -> bool {
+        (self.ramp_tiles.iter().flatten()).any(|&(x, y)| overlaps(foot, [x, y, 1, 1]))
+    }
+
     /// The ramp site whose tiles cover `tile`, if any.
     fn ramp_site_at(&self, tile: (i32, i32)) -> Option<&RampSetup> {
         (self.ramp_sites.iter().zip(&self.ramp_tiles))

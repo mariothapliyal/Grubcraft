@@ -477,6 +477,7 @@ pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
         ways,
         dams: dams.into_iter().map(|(_, d)| d).collect(),
         ramps: (def.ramp_sites.iter())
+            .take(gc_sim::ramps::MAX_RAMPS)
             .map(|r| LayoutRamp {
                 foot: r.foot,
                 top: r.top,

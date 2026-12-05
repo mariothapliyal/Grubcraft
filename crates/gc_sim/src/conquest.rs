@@ -526,9 +526,13 @@ impl Conquest {
                 return Err(Refusal::Guarded);
             }
         }
-        if (self.structures.buildings().get(usize::from(building)))
-            .is_some_and(BuildingStats::is_deck)
-        {
+        let stats = self.structures.buildings().get(usize::from(building));
+        // A ramp is laid only along a ramp site, whole (see `ramps`), never
+        // a tile at a time.
+        if stats.is_some_and(BuildingStats::is_ramp) {
+            return Err(Refusal::Rough);
+        }
+        if stats.is_some_and(BuildingStats::is_deck) {
             // Over the water, where nothing else may stand.
             return nav.deck_footing(tile.0, tile.1);
         }
@@ -558,8 +562,10 @@ impl Conquest {
         {
             return Err(Refusal::Built);
         }
-        // Stakes and traps are walked through, so the grid doesn't show them.
-        if self.structures.walked_in(foot) {
+        // Stakes and traps are walked through, so the grid doesn't show
+        // them; nor does it a finished ramp's tiles: a ramp site is the
+        // ramps' alone.
+        if self.structures.walked_in(foot) || self.structures.on_ramp_site(foot) {
             return Err(Refusal::Built);
         }
         Ok(())

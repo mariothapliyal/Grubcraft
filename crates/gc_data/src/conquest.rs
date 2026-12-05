@@ -18,7 +18,7 @@ pub const CONQUEST_UNITS_PATH: &str = "data/conquest_units";
 /// Pack path of the faction powers table (the faction meters' abilities).
 pub const POWERS_PATH: &str = "data/powers";
 /// Bump whenever [`BuildingRecord`]'s layout or meaning changes.
-pub const BUILDING_SCHEMA: u32 = 16;
+pub const BUILDING_SCHEMA: u32 = 17;
 /// Bump whenever [`ConquestUnitRecord`]'s layout or meaning changes (or
 /// [`crate::UNIT_SCHEMA`], whose record it holds).
 pub const CONQUEST_UNIT_SCHEMA: u32 = 9;
@@ -58,6 +58,8 @@ pub enum Role {
     /// A drawn dam across a river (see `gc_sim::rivers::dams`). Added in
     /// building schema 16 (FORMAT 71).
     Dam = 13,
+    /// A drawn siege ramp up a cliff at a Siege's ramp site (see
+    /// `gc_sim::ramps`). Added in building schema 17 (FORMAT 75).
     Ramp = 14,
 }
 
