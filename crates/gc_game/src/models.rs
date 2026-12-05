@@ -774,11 +774,13 @@ mod tests {
                 u.name()
             );
         }
-        // The siege kit's engines, in their stand-ins until theirs land.
-        for (engine, worn) in crate::creeps::KIT_STAND_INS {
+        // The siege kit's engines wear their own models (docs/49).
+        for u in data.conquest_units.iter().filter(|u| u.siege_kit()) {
+            let m = models.by_name(u.name()).map(|i| &models.models[i]);
             assert!(
-                models.by_name(worn).is_some(),
-                "no model for {engine} to wear"
+                m.is_some_and(|m| !m.is_still()),
+                "no model for {}",
+                u.name()
             );
         }
     }

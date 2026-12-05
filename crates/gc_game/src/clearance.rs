@@ -102,8 +102,7 @@ fn widest_body(data: &gc_data::GameData, models: &Models<'_>) -> (f32, String) {
     (data.conquest_units.iter())
         .filter(|u| u.flags & UNIT_FLYING == 0 && u.class() != Class::Air)
         .map(|u| {
-            // The model the game draws for it: a siege kit piece without
-            // one of its own wears its stand-in.
+            // The model the game draws for it (a creep may borrow one).
             let across = models
                 .by_name(crate::creeps::model_name(u.name()))
                 .map_or_else(
