@@ -46,6 +46,12 @@ impl Sighted {
         self.attack.map_or(0.0, |a| fx(a.range))
     }
 
+    /// Whether it is a tower that shoots as far as `p`, with `margin`
+    /// tiles to spare.
+    pub fn reaches(&self, p: Vec2, margin: f32) -> bool {
+        self.attack.is_some() && self.at.distance(p) <= self.range() + margin
+    }
+
     /// Hit points a second its volleys take, at the sim's volley pace.
     pub fn dps(&self) -> f32 {
         self.attack.map_or(0.0, |a| {
@@ -222,13 +228,14 @@ pub fn guess(s: &Sense, r: &Seen) -> (Vec2, f32) {
 /// sight of went), so it strikes a base whose army is away.
 pub fn defenders<'a>(s: &'a Sense, owner: u8, at: Vec2) -> impl Iterator<Item = &'a Seen> + 'a {
     let opportunist = s.plan.opportunist;
-    army_of(s, owner).filter(move |r| {
-        if !opportunist {
-            return true;
-        }
-        let (near, off) = guess(s, r);
-        near.distance(at) - off <= DEFENDERS_REACH
-    })
+    army_of(s, owner).filter(move |r| !opportunist || may_be_within(s, r, at, DEFENDERS_REACH))
+}
+
+/// Whether regiment `r` may be within `reach` tiles of `at`, where it
+/// guesses it is if out of sight (see [`guess`]).
+pub fn may_be_within(s: &Sense, r: &Seen, at: Vec2, reach: f32) -> bool {
+    let (near, off) = guess(s, r);
+    near.distance(at) - off <= reach
 }
 
 /// How a fight between `ours` and `theirs` would go, from -1 (a rout of
@@ -256,7 +263,7 @@ pub fn odds_at<'a>(
     let ours = Force::of(s.view, ours);
     let mut theirs = Force::of(s.view, theirs);
     for t in seen {
-        if t.attack.is_some() && t.at.distance(at) <= t.range() + TOWER_FIGHT {
+        if t.reaches(at, TOWER_FIGHT) {
             theirs = theirs.with_tower(t.dps(), t.range(), t.hp as f32);
         }
     }
