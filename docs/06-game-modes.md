@@ -88,7 +88,7 @@ After a Conquest match, the post-game screen lists its biggest battles (by model
 
 A war over one piece of land. The defenders hold it, the attackers come to take it, and both sides start rich. Where Conquest is about building an economy, Siege is about armies, works and ground: the money comes from a war chest, not from workers.
 
-*Built (2026-12-05, [48 · Siege](48-siege.md) stages 1a and 1b, and the story maps): Play > Host > Mode: Siege. The list offers every Conquest lobby map, where a fortress siege is laid on the land (the defenders' keep stands inside a wall 16 tiles out, with a gate on each side and a Gatehouse facing the attackers' camp), and then the five story maps: The Gullet, Deepwall, The Crown Mesa, Marrowmere and The Ribwall. A new Siege starts on The Gullet. Each story map lays its own walls, gates, towers, halls, bases and holdings from its map file, and keeps its own size, start hour and hour pace.*
+*Built (2026-12-05, [48 · Siege](48-siege.md) stages 1a and 1b, and the story maps; 2026-12-06, stage 6, the fortress builder): Play > Host > Mode: Siege. The list offers every Conquest lobby map, where a fortress siege is laid on the land. The lobby's Fortress setting picks an Outpost, a Castle (the default) or a Citadel, with rings of wall laid on the land and a Gatehouse facing the attackers' camp (see stage 6 of [48 · Siege](48-siege.md)). The list then offers the five story maps: The Gullet, Deepwall, The Crown Mesa, Marrowmere and The Ribwall. A new Siege starts on The Gullet. Each story map lays its own walls, gates, towers, halls, bases and holdings from its map file, and keeps its own size, start hour and hour pace.*
 
 ### Teams
 Team 1 in the lobby is the Attackers, and every other team is the Defenders. Any split works, from 1v1 to 3v3 and uneven ones such as 1v2 or 2v3, up to six players. Computer players can take either side. Defenders share their works: any defender can man, open and mend any defender's walls and gates.
@@ -98,7 +98,7 @@ Both sides start at tier 2 with a base, workers and a first army. Nobody gathers
 
 ### Victory
 - **Attackers:** hold the keep for 120 seconds. A contest pauses the count rather than resetting it.
-- **Defenders:** hold until the Siege clock runs out. The clock is the lobby's Short, Standard or Long setting (the map's own clock at 3/4, 1 or 3/2; the fortress siege's is 30 minutes).
+- **Defenders:** hold until the Siege clock runs out. The clock is the lobby's Short, Standard or Long setting (the map's own clock at 3/4, 1 or 3/2; the fortress siege's is 20, 30 or 40 minutes for an Outpost, Castle or Citadel).
 - Annihilation (no main buildings left) ends the match either way.
 - On a story map the keep is the map's last objective, and the clock is the same setting.
 
@@ -108,7 +108,7 @@ A defender who holds the beacon behind the keep can light it once, with the Ligh
 ### Computer players
 Computer players play either side. Their armies gather at the front: an attacker's at the forward camp nearest the ground it fights for next, a defender's at its line. An attacker brings a siege train (rams, a siege tower and wall-breakers, with the siege kit and ramps of [48](48-siege.md)), stands out of the towers' reach until its engines are up and then storms, takes the holdings act by act, and turns back for ground the defenders retake. Once its front is far from home it puts up a forward camp (a hall and two barracks by the holding nearest the fight), so its new regiments and those refilling have least far to walk. Attackers on the same side set out together once each army has gathered, storm together, share one siege train, and gather on ground they take before going for the next. A defender leaves act 1 to its forts, falls back from lost ground to its inner acts rather than dying in a breach, retakes ground only when the fight looks winnable, and always fights for the keep. It sallies with its riders against siege engines and workers nobody guards.
 
-Not built yet: AI that follows a map's written routes, defender sectors and breach plugging, the story maps' opening flights and story lines, wet weather from a map's rain setting, presentation extras and the fortress builder. The full design is in [48 · Siege](48-siege.md).
+Not built yet: AI that follows a map's written routes, defender sectors and breach plugging, the story maps' opening flights and story lines, wet weather from a map's rain setting and presentation extras. The full design is in [48 · Siege](48-siege.md).
 
 ## Campaign (planned)
 

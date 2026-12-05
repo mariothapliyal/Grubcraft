@@ -144,6 +144,34 @@ impl SiegeClock {
     }
 }
 
+/// The fortress laid on a Siege map without its own works (docs/48, stage 6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SiegeFortress {
+    /// One ring of wall round the keep.
+    Outpost,
+    /// A bailey wall round a walled keep.
+    #[default]
+    Castle,
+    /// A town wall, a bailey wall and the keep's.
+    Citadel,
+}
+
+impl SiegeFortress {
+    pub const ALL: [SiegeFortress; 3] = [
+        SiegeFortress::Outpost,
+        SiegeFortress::Castle,
+        SiegeFortress::Citadel,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SiegeFortress::Outpost => "Outpost",
+            SiegeFortress::Castle => "Castle",
+            SiegeFortress::Citadel => "Citadel",
+        }
+    }
+}
+
 /// How fast a Conquest match runs (docs/04-economy.md, "Tempo").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tempo {
@@ -571,7 +599,7 @@ pub fn map_blurb(mode: GameMode, choice: usize) -> Option<&'static str> {
         GameMode::Siege => match story_map(choice) {
             Some(k) => Some(SIEGE_STORY_BLURBS[k]),
             None if choice < CONQUEST_MAPS.len() => Some(
-                "Any side sizes. A walled fortress is laid on this land, with a beacon behind the keep.",
+                "Any side sizes. A fortress is laid on this land, as big as the Fortress setting picks, with a beacon behind the keep.",
             ),
             None => None,
         },
@@ -787,6 +815,9 @@ pub struct LobbySettings {
     pub gut_fog: FogSetting,
     /// Siege only: how long the clock runs, of the map's own.
     pub siege_clock: SiegeClock,
+    /// Siege only: the size of the fortress laid on a map without its own
+    /// works.
+    pub siege_fortress: SiegeFortress,
     /// Siege only: play the map twice, the sides swapped, and the side
     /// whose attack took the keep faster wins (docs/48, "Play both sides").
     pub play_both: bool,
@@ -813,6 +844,7 @@ impl Default for LobbySettings {
             titan_events: true,
             gut_fog: FogSetting::Off,
             siege_clock: SiegeClock::Standard,
+            siege_fortress: SiegeFortress::Castle,
             play_both: false,
             first_round: None,
         }
@@ -1388,6 +1420,12 @@ mod tests {
         s.siege_clock = SiegeClock::Long;
         s.keep_rounds_from(&old);
         assert_eq!((s.round(), s.first_round), (1, None));
+        // So does another fortress.
+        s.begin_round_two(one);
+        let old = s.clone();
+        s.siege_fortress = SiegeFortress::Citadel;
+        s.keep_rounds_from(&old);
+        assert_eq!(s.first_round, None);
         s.begin_round_two(RoundOne { keep: None, ..one });
         assert_eq!(s.first_round.map(|r| r.keep), Some(None));
         let old = s.clone();

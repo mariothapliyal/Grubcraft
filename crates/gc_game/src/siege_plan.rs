@@ -3,12 +3,15 @@
 //! [`SiegeRecord`] and opening orders every machine makes alike from the
 //! lobby's settings, the map and the game data.
 //!
-//! A story map writes its own layout; until a map has one, a fortress is
-//! laid on its land ([`fortress`]): a walled square round the start
-//! farthest from the attackers' camp, gates on every side, towers at the
-//! corners and by the main gate, a forward post on the way in, the gate
-//! itself to take, the keep to hold, and a beacon behind the keep whose
-//! relief army comes in at the map's edge behind the attackers' camp.
+//! A story map writes its own layout; on any other map a fortress of the
+//! lobby's size is laid on its land by the fortress builder
+//! ([`crate::fortress`]): rings of wall round the start farthest from the
+//! attackers' camp, laid on the land as the computer players lay theirs.
+//! Where no ring can be laid, the plain [`square`] is laid instead: a
+//! walled square, gates on every side, towers at the corners and by the
+//! main gate, a forward post on the way in, the gate itself to take, the
+//! keep to hold, and a beacon behind the keep whose relief army comes in
+//! at the map's edge behind the attackers' camp.
 
 use gc_data::conquest::{Class, NONE};
 use gc_data::{Faction, GameData};
@@ -23,7 +26,7 @@ use gc_sim::siege::{
 };
 use gc_sim::structures::{BuildingId, GATE, GROWN, LINE, NEEDS_POWER, POWERS_FIELD, Role, VEINS};
 use gc_sim::{Command, MAX_PARTIES, PlayerCommand, PlayerId, TICKS_PER_SECOND, Victories, World};
-use gc_ui::lobby::{ATTACKING_TEAM, MatchStart, SiegeClock};
+use gc_ui::lobby::{ATTACKING_TEAM, MatchStart, SiegeClock, SiegeFortress};
 
 use crate::buildings::Table;
 
@@ -32,14 +35,14 @@ pub const FORTRESS_CLOCK_SECS: u32 = 30 * 60;
 /// Half the side of a fortress's wall square, tiles.
 const RING: i32 = 16;
 /// How far apart the attackers' camps stand, tiles.
-const CAMP_SPACING: i32 = 14;
+pub(crate) const CAMP_SPACING: i32 = 14;
 /// Regiments each side's first army has (and how many of them are siege
 /// engines, for an attacker whose faction has one at tier 2).
 const FIRST_ARMY: usize = 8;
 /// Regiments in each defender's relief army.
 const RELIEF_ARMY: usize = 6;
 /// A relief army comes in this far inside the map's edge, tiles.
-const EDGE_MARGIN: i32 = 10;
+pub(crate) const EDGE_MARGIN: i32 = 10;
 /// A story map's holding this near a hidden way's hut is the hut, tiles.
 const HUT_REACH: i32 = 6;
 
@@ -204,12 +207,25 @@ pub struct LayoutRamp {
     pub top: (i32, i32),
 }
 
-/// The layout of a Siege on `map` for `roles`: a story map's own
-/// ([`story`]), or a fortress on its land.
-pub fn layout(map: &Map, roles: &Roles) -> Layout {
+/// The layout of a Siege on `map` (made into `world`) for `roles`: a
+/// story map's own ([`story`]), or a fortress of `size` on its land
+/// ([`crate::fortress`], asking where player and wall `wall` could stand,
+/// else the plain [`square`]).
+pub fn layout(
+    map: &Map,
+    world: &World,
+    roles: &Roles,
+    size: SiegeFortress,
+    wall: Option<(PlayerId, BuildingId)>,
+) -> Layout {
     match &map.siege {
         Some(def) => story(map.tiles as i32, def, roles),
-        None => fortress(map, roles),
+        None => {
+            crate::fortress::fortress(map, world, roles, size, wall).unwrap_or_else(|| Layout {
+                clock_secs: crate::fortress::clock_secs(size),
+                ..square(map, roles)
+            })
+        }
     }
 }
 
@@ -486,8 +502,9 @@ pub fn story(n: i32, def: &gc_map::def::SiegeDef, roles: &Roles) -> Layout {
     }
 }
 
-/// A fortress on `map`'s land (see the module docs).
-pub fn fortress(map: &Map, roles: &Roles) -> Layout {
+/// The plain square fortress on `map`'s land (see the module docs), where
+/// the fortress builder can't lay its rings.
+pub fn square(map: &Map, roles: &Roles) -> Layout {
     let n = map.tiles as i32;
     let starts = map.starts();
     let camp = starts.first().copied().unwrap_or((n / 4, n / 4));
@@ -900,9 +917,33 @@ pub fn plan(
     sorted.sort_by_key(|w| order(w));
     let mut halls: Vec<(PlayerId, (i32, i32))> = Vec::new();
     for w in sorted {
-        let Some(owner) = owner_of(w, roles) else {
+        let Some(mut owner) = owner_of(w, roles) else {
             continue;
         };
+        // A gate held by a side without one (the Choir walks through its
+        // own walls, and no one else does) goes to the next of its side
+        // whose gate stands on its own (not on veins or power the wall's
+        // owner's anchors don't give), so its allies have a way out.
+        if matches!(w.kind, WorkKind::Gate | WorkKind::Gatehouse)
+            && kits
+                .get(usize::from(owner))
+                .is_some_and(|k| k.gate.is_none())
+        {
+            let fed = GROWN | NEEDS_POWER;
+            let gated = |p: PlayerId| {
+                (kits.get(usize::from(p)).and_then(|k| k.gate))
+                    .is_some_and(|g| table.stats[usize::from(g)].flags & fed == 0)
+            };
+            let side = match w.side {
+                Side::Attackers => &roles.attackers,
+                Side::Defenders => &roles.defenders,
+            };
+            let from = usize::from(w.seat);
+            owner = (0..side.len())
+                .map(|k| side[(from + k) % side.len()])
+                .find(|&p| gated(p))
+                .unwrap_or(owner);
+        }
         let Some(kit) = kits.get(usize::from(owner)) else {
             continue;
         };
@@ -1135,10 +1176,36 @@ pub fn begin(
     map: &Map,
     factions: &[Faction],
     roles: &Roles,
+    (clock, size): (SiegeClock, SiegeFortress),
+) -> Option<SiegeRecord> {
+    let wall = defender_wall(rules.0, factions, roles);
+    let layout = layout(map, world, roles, size, wall);
+    begin_laid(rules, world, factions, roles, &layout, clock)
+}
+
+/// [`begin`] with its layout already worked out.
+pub fn begin_laid(
+    rules: (&Table, &GameData),
+    world: &mut World,
+    factions: &[Faction],
+    roles: &Roles,
+    layout: &Layout,
     clock: SiegeClock,
 ) -> Option<SiegeRecord> {
-    let record = plan(rules, world, factions, roles, &layout(map, roles), clock);
+    let record = plan(rules, world, factions, roles, layout, clock);
     world.siege(&record.setup()).then_some(record)
+}
+
+/// The first defender and its first wall: what the fortress builder asks
+/// where a wall can stand.
+pub(crate) fn defender_wall(
+    table: &Table,
+    factions: &[Faction],
+    roles: &Roles,
+) -> Option<(PlayerId, BuildingId)> {
+    let &d = roles.defenders.first()?;
+    let f = factions.get(usize::from(d))?;
+    Some((d, *Kit::of(table, *f).walls.first()?))
 }
 
 /// A Conquest plan made a Siege's: everyone starts with the war chest's
@@ -1293,6 +1360,51 @@ pub(crate) fn headless_setup<'a>(
     attackers: usize,
     seed: u64,
 ) -> (crate::headless::Headless<'a>, ConquestRecord, World, Roles) {
+    headless_fortress(
+        real,
+        choice,
+        factions,
+        attackers,
+        seed,
+        SiegeFortress::Castle,
+    )
+}
+
+/// [`headless_setup`] with a fortress of `fortress` (on a map without its
+/// own works).
+#[cfg(test)]
+pub(crate) fn headless_fortress<'a>(
+    real: &'a crate::headless::Real,
+    choice: usize,
+    factions: &[Faction],
+    attackers: usize,
+    seed: u64,
+    fortress: SiegeFortress,
+) -> (crate::headless::Headless<'a>, ConquestRecord, World, Roles) {
+    let (game, mut plan, mut world, roles) =
+        headless_world(real, choice, factions, attackers, seed);
+    let record = begin(
+        (&real.table, &real.data),
+        &mut world,
+        &game.map,
+        factions,
+        &roles,
+        (SiegeClock::Standard, fortress),
+    );
+    plan.siege = Some(record.expect("the Siege setup refused"));
+    (game, plan, world, roles)
+}
+
+/// The world of a Siege on map `choice` before its layout is laid (see
+/// [`headless_fortress`]).
+#[cfg(test)]
+pub(crate) fn headless_world<'a>(
+    real: &'a crate::headless::Real,
+    choice: usize,
+    factions: &[Faction],
+    attackers: usize,
+    seed: u64,
+) -> (crate::headless::Headless<'a>, ConquestRecord, World, Roles) {
     let roles = Roles {
         attackers: (0..attackers as PlayerId).collect(),
         defenders: (attackers as PlayerId..factions.len() as PlayerId).collect(),
@@ -1312,17 +1424,8 @@ pub(crate) fn headless_setup<'a>(
         game = game.with_sky(sky);
     }
     let base = game.plan(gc_ui::lobby::Tempo::Standard, Victories::BOTH);
-    let mut plan = conquest_plan(base, factions.len());
-    let mut world = game.world(&plan);
-    let record = begin(
-        (&real.table, &real.data),
-        &mut world,
-        &game.map,
-        factions,
-        &roles,
-        SiegeClock::Standard,
-    );
-    plan.siege = Some(record.expect("the Siege setup refused"));
+    let plan = conquest_plan(base, factions.len());
+    let world = game.world(&plan);
     (game, plan, world, roles)
 }
 
@@ -1336,7 +1439,29 @@ pub(crate) fn headless<'a>(
     attackers: usize,
     seed: u64,
 ) -> (crate::headless::Headless<'a>, World, Roles) {
-    let (game, _, mut world, roles) = headless_setup(real, choice, factions, attackers, seed);
+    headless_sized(
+        real,
+        choice,
+        factions,
+        attackers,
+        seed,
+        SiegeFortress::Castle,
+    )
+}
+
+/// [`headless`] with a fortress of `fortress` (on a map without its own
+/// works).
+#[cfg(test)]
+pub(crate) fn headless_sized<'a>(
+    real: &'a crate::headless::Real,
+    choice: usize,
+    factions: &[Faction],
+    attackers: usize,
+    seed: u64,
+    fortress: SiegeFortress,
+) -> (crate::headless::Headless<'a>, World, Roles) {
+    let (game, _, mut world, roles) =
+        headless_fortress(real, choice, factions, attackers, seed, fortress);
     let orders = opening(&real.data, &world, factions, &roles);
     let stats = world.tick(&orders);
     assert_eq!(

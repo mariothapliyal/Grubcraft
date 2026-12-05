@@ -10,9 +10,9 @@ use crate::hud::{MinimapTerrain, draw_terrain};
 use crate::lobby::{
     AI_LEVELS, Budget, COLORS, Faction, FogSetting, GameMode, LobbySettings, LocalNetwork,
     MAX_ARMY, MAX_PLAYERS, MapSize, MatchStart, NetEvent, Network, OnDrop, PLAYER_COLORS, Profile,
-    RosterUnit, SiegeClock, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting,
-    YearSetting, army_points, field_map_tiles, fresh_map_seed, map_code, maps_for, parse_map_code,
-    thousands,
+    RosterUnit, SiegeClock, SiegeFortress, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory,
+    WeatherSetting, YearSetting, army_points, field_map_tiles, fresh_map_seed, map_code, maps_for,
+    parse_map_code, thousands,
 };
 use crate::settings::{
     FRAME_CAPS, GraphicsPreset, GraphicsStatus, LOOK_SPEEDS, Settings, UI_SCALES,
@@ -725,8 +725,12 @@ impl<N: Network> Menu<N> {
         let k = (ui.screen.1 as f32 / 720.0).clamp(0.72, 1.0);
         let sp = |n: i32| (n as f32 * k).round() as i32;
         // Six host rows (map, map code, mode, tempo, victory, password),
-        // then the Host and Back buttons, which keep a fixed pixel size.
-        let panel = centered(ui.screen, 880, sp(64 + 74 + 6 * 48 + 8) + 124);
+        // then the Host and Back buttons, which keep a fixed pixel size. A
+        // Siege on a map without its own works has a seventh, its Fortress.
+        let fortress =
+            self.host.mode == GameMode::Siege && crate::lobby::story_map(self.host.map).is_none();
+        let rows = 6 + i32::from(fortress);
+        let panel = centered(ui.screen, 880, sp(64 + 74 + rows * 48 + 8) + 124);
         ui.panel(panel);
         ui.header(
             panel,
@@ -799,6 +803,17 @@ impl<N: Network> Menu<N> {
                 .unwrap_or(0);
             if ui.stepper(s.next(sp(36)), "Siege clock", &mut at, &names) {
                 self.host.siege_clock = SiegeClock::ALL[at];
+            }
+            // The fortress is laid on a map without its own works.
+            if fortress {
+                let names = SiegeFortress::ALL.map(SiegeFortress::name);
+                let mut at = SiegeFortress::ALL
+                    .iter()
+                    .position(|&f| f == self.host.siege_fortress)
+                    .unwrap_or(0);
+                if ui.stepper(s.next(sp(36)), "Fortress", &mut at, &names) {
+                    self.host.siege_fortress = SiegeFortress::ALL[at];
+                }
             }
             let mut both = usize::from(self.host.play_both);
             if ui.stepper(s.next(sp(36)), "Play both sides", &mut both, &["Off", "On"]) {
@@ -1084,6 +1099,11 @@ impl<N: Network> Menu<N> {
             (footer(172, 0), footer(24 + 148 + 140 + 12, 320))
         };
         let (titan_r, fog_r) = (half(0, 1), half(1, 1));
+        // A Siege has no Army or Victory there: the room after Leave holds
+        // the Fortress, on a map without its own works.
+        let fortress_r = footer(172, 140);
+        let fortress =
+            settings.mode == GameMode::Siege && crate::lobby::story_map(settings.map).is_none();
         const CHAMPIONS: &str = "Champions before AI battles";
         let mut changed = false;
         if lobby.is_host {
@@ -1145,6 +1165,17 @@ impl<N: Network> Menu<N> {
             if ui.stepper(slot_rect(3), "On drop", &mut on_drop, &drop_names) {
                 settings.on_drop = OnDrop::ALL[on_drop];
                 changed = true;
+            }
+            if fortress {
+                let names = SiegeFortress::ALL.map(SiegeFortress::name);
+                let mut at = SiegeFortress::ALL
+                    .iter()
+                    .position(|&f| f == settings.siege_fortress)
+                    .unwrap_or(0);
+                if ui.stepper(fortress_r, "Fortress", &mut at, &names) {
+                    settings.siege_fortress = SiegeFortress::ALL[at];
+                    changed = true;
+                }
             }
             if settings.mode == GameMode::Conquest {
                 let names: Vec<&str> = Victory::ALL.iter().map(|v| v.name()).collect();
@@ -1229,6 +1260,10 @@ impl<N: Network> Menu<N> {
             if settings.mode == GameMode::Conquest {
                 let text = format!("Victory: {}", settings.victory.name());
                 ui.label_centered(victory_r, 1, theme::INK, &text);
+            }
+            if fortress {
+                let text = format!("Fortress: {}", settings.siege_fortress.name());
+                ui.label_centered(fortress_r, 1, theme::INK, &text);
             }
             if sized {
                 let text = format!("Size: {}", settings.map_size.name());
