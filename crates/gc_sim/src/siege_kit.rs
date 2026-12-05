@@ -28,6 +28,7 @@
 //!
 //! [`ConquestUnit::engine`]: crate::ConquestUnit::engine
 
+use alloc::vec::Vec;
 use gc_fixed::{Fx, FxVec2};
 
 use crate::terrain::Terrain;
@@ -183,10 +184,12 @@ impl crate::conquest::Conquest {
         regs: &mut crate::regiments::Regiments,
         units: &[crate::UnitStats],
         nav: &crate::nav::Nav,
+        stances: &crate::stances::Stances,
     ) {
         if !self.structures.in_siege() {
             return;
         }
+        let mut hit: Vec<(usize, u16)> = Vec::new();
         for k in 0..self.structures.struck.len() {
             let (wall, by) = self.structures.struck[k];
             let Some(r) = regs.resolve(by) else {
@@ -203,24 +206,30 @@ impl crate::conquest::Conquest {
                 continue;
             };
             let foot = self.structures.footprint(struck);
+            let owner = regs.owner[r];
+            // Only its enemies: its own side's climbers up there are spared.
             let mut killed = 0u16;
             for t in 0..self.structures.slots() {
                 let s = &self.structures;
                 if !s.stands(t) || !s.wall_piece(t) || !foot_reaches(s.footprint(t), foot, 0) {
                     continue;
                 }
-                let Some((j, on_it)) = self.manning.men_on(s.handle(t), regs) else {
-                    continue;
-                };
-                killed += crate::combat::hurt(regs, units, nav, j, u32::from(on_it) * FLINGER_HP);
-                if regs.models[j] == 0 {
-                    regs.despawn(regs.handle(j));
+                hit.clear();
+                hit.extend(
+                    (self.manning.men_on(s.handle(t), regs))
+                        .filter(|&(j, _)| stances.hostile(owner, regs.owner[j])),
+                );
+                for &(j, on_it) in &hit {
+                    killed +=
+                        crate::combat::hurt(regs, units, nav, j, u32::from(on_it) * FLINGER_HP);
+                    if regs.models[j] == 0 {
+                        regs.despawn(regs.handle(j));
+                    }
                 }
             }
             let tally = &mut self.structures.flung[r];
             let kept = (u16::from(RAISE_AT) * crate::towers::RAISE_KEPT) as u8;
             *tally = tally.saturating_add(killed.min(255) as u8).min(kept);
-            let owner = regs.owner[r];
             while self.structures.flung[r] >= RAISE_AT
                 && crate::powers::raise_beside(
                     &self.structures,

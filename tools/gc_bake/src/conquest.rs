@@ -140,6 +140,13 @@ pub(crate) fn bake_rosters(data_dir: &Path, units: &[UnitRecord]) -> Result<Tabl
             building_records.push(record);
         }
         for u in &r.units {
+            if matches!(u.from, rosters::From::Camp) {
+                return Err(invalid(
+                    file,
+                    &u.stats.name,
+                    "only a siege kit piece is from Camp",
+                ));
+            }
             let record = UnitContext {
                 file,
                 faction,

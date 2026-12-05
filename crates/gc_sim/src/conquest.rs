@@ -387,7 +387,7 @@ impl Conquest {
         // After every building that fell or lost power this tick.
         self.man_walls(regs, stats, nav, stances, terrain);
         // On those still up there.
-        self.fling_corpses(regs, stats, nav);
+        self.fling_corpses(regs, stats, nav, stances);
         // After every death of the tick so far (a fall off a wall hurts but
         // doesn't kill).
         self.structures.mend_by_the_dead(regs);

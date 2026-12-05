@@ -577,13 +577,17 @@ fn a_corpse_flinger_kills_on_the_wall_and_raises_the_dead() {
     let ours_before = w.regiments.iter().filter(|r| r.owner == A).count();
     let whole = regiment_hp(&w, defenders);
     attack(&mut w, flinger, (30, WALL_Y));
-    run(&mut w, 60);
+    // The raised crumble after a while: watch for them all along.
+    let mut rose = false;
+    for _ in 0..60 * TICKS_PER_SECOND {
+        w.tick(&[]);
+        rose |= w.regiments.iter().filter(|r| r.owner == A).count() > ours_before;
+    }
     assert!(
         regiment_hp(&w, defenders) < whole,
         "the shots hurt no one on the wall"
     );
-    let ours = w.regiments.iter().filter(|r| r.owner == A).count();
-    assert!(ours > ours_before, "no dead rose");
+    assert!(rose, "no dead rose");
 }
 
 #[test]

@@ -10,7 +10,7 @@
 //! as they do in a Field Battle.
 
 use gc_sim::economy::SUPPLY_LIMIT;
-use gc_sim::siege_kit::{Engine, TOWER_REGIMENTS};
+use gc_sim::siege_kit::Engine;
 use gc_sim::structures::{Role, StructureHandle};
 use gc_sim::{MoraleState, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
@@ -890,12 +890,10 @@ impl Marshal {
         } else if matches!(self.goal, Goal::Attack(_) | Goal::Heart(_)) {
             // A besieger's engines set out for the walls as they come:
             // they wait for no wave (see `siege_works`).
-            self.out.extend(
-                waiting
-                    .iter()
-                    .filter(|r| siege_engine(s, r))
-                    .map(|r| r.handle),
-            );
+            for r in waiting.iter().filter(|r| siege_engine(s, r)) {
+                self.out.push(r.handle);
+                self.set_out_with += u32::from(r.models);
+            }
         }
         self.man_walls(s, army, home);
         let (going, staying): (Vec<&Seen>, Vec<&Seen>) = army
@@ -1420,7 +1418,7 @@ impl Marshal {
     /// [`WORKS_REACH`] of `at` (docs/48, "The siege kit"): each siege
     /// tower goes to dock at the raised wall tile nearest it (one its
     /// enemies man first) and keeps at it, and up to
-    /// [`TOWER_REGIMENTS`] foot near a docked one go over it; each ram
+    /// [`gc_sim::siege_kit::TOWER_REGIMENTS`] foot near a docked one go over it; each ram
     /// goes for the gate nearest it (else a wall, else a tower); each
     /// wall-breaker for the tower
     /// nearest it, else a wall (it stands off by itself). What of `going`
@@ -1470,27 +1468,32 @@ impl Marshal {
                     rest.push(r);
                     continue;
                 }
-                Some(Engine::Tower) => {
-                    let dock = s.world.dock_of(r.handle);
-                    let docked_at =
-                        dock.and_then(|(tile, _)| works.iter().copied().find(|t| t.handle == tile));
-                    if let Some((tile, true)) = dock {
-                        docked.push((tile, docked_at.map_or(r.pos, |t| t.at)));
+                Some(Engine::Tower) => match s.world.dock_of(r.handle) {
+                    // Sent to a tile already: it keeps at it, wherever the
+                    // army's fight has moved on to.
+                    Some((tile, done)) => {
+                        let at = works.iter().copied().find(|t| t.handle == tile);
+                        if done {
+                            docked.push((r.handle, tile, at.map_or(r.pos, |t| t.at)));
+                        }
+                        let Some(at) = at else {
+                            continue;
+                        };
+                        Some(at)
                     }
                     // A raised wall tile: one seen that it may dock at,
                     // its enemies on it first; else an unseen wall to go
                     // and look at.
-                    let may =
-                        |t: &Sighted| t.seen && s.world.climb_check(r.handle, t.handle).is_ok();
-                    let held = |t: &Sighted| manned.iter().any(|m| m.1 == t.handle) && may(t);
-                    let unseen = |t: &Sighted| !t.seen && t.role == Role::Wall;
-                    match dock {
-                        Some(_) => docked_at,
-                        None => nearest(r.pos, &held)
+                    None => {
+                        let may =
+                            |t: &Sighted| t.seen && s.world.climb_check(r.handle, t.handle).is_ok();
+                        let held = |t: &Sighted| manned.iter().any(|m| m.1 == t.handle) && may(t);
+                        let unseen = |t: &Sighted| !t.seen && t.role == Role::Wall;
+                        nearest(r.pos, &held)
                             .or_else(|| nearest(r.pos, &may))
-                            .or_else(|| nearest(r.pos, &unseen)),
+                            .or_else(|| nearest(r.pos, &unseen))
                     }
-                }
+                },
                 Some(Engine::Ram) => nearest(r.pos, &|t| t.gate)
                     .or_else(|| nearest(r.pos, &|t| t.role == Role::Wall))
                     .or_else(|| nearest(r.pos, &|_| true)),
@@ -1511,27 +1514,43 @@ impl Marshal {
                 _ => Act::Siege(t.handle),
             });
             match act {
-                Some(act) if !r.engaged => self.wants.push(Want {
-                    regiment: r.handle,
-                    act,
-                    priority: 2,
-                    group: 0,
-                }),
+                Some(act) if !r.engaged => {
+                    // One whose job has stopped (a dock dropped, a siege
+                    // given up) may be sent again.
+                    let stopped = match act {
+                        Act::Climb(_) => s.world.dock_of(r.handle).is_none(),
+                        Act::Siege(_) => s.world.siege_target(r.handle).is_none(),
+                        _ => false,
+                    };
+                    if stopped {
+                        self.orders.forget_landed(r.handle, s.now);
+                    }
+                    self.wants.push(Want {
+                        regiment: r.handle,
+                        act,
+                        priority: 2,
+                        group: 0,
+                    });
+                }
                 Some(_) => {}
                 None => rest.push(r),
             }
         }
-        // Foot over each docked tower, the nearest first.
-        for (tile, by) in docked {
+        // Foot over each docked tower while it has room, those already sent
+        // to it first, then the nearest.
+        for (tower, tile, by) in docked {
             let mut foot: Vec<&Seen> = (rest.iter().copied())
                 .filter(|r| !r.engaged && r.pos.distance(by) <= FOLLOW_REACH)
                 .filter(|r| s.world.climb_check(r.handle, tile).is_ok())
+                .filter(|r| self.may_go_up(s, r.handle))
                 .collect();
-            foot.sort_by(|a, b| a.pos.distance(by).total_cmp(&b.pos.distance(by)));
-            for r in foot.into_iter().take(usize::from(TOWER_REGIMENTS)) {
-                if !self.may_go_up(s, r.handle) {
-                    continue;
-                }
+            let fresh = |r: &Seen| self.orders.last(r.handle) != Some(Act::Climb(tile));
+            foot.sort_by(|a, b| {
+                (fresh(a).cmp(&fresh(b)))
+                    .then_with(|| a.pos.distance(by).total_cmp(&b.pos.distance(by)))
+            });
+            foot.truncate(usize::from(s.world.dock_room(tower)));
+            for r in foot {
                 self.send_up(s, r.handle, tile);
                 rest.retain(|o| o.handle != r.handle);
             }

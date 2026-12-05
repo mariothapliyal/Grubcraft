@@ -2084,6 +2084,17 @@ impl World {
             .map(|d| (d.tile, d.phase == manning::DockPhase::Docked))
     }
 
+    /// How many more regiments may go over siege tower `r`: none till it
+    /// has docked (see [`siege_kit::TOWER_REGIMENTS`]).
+    pub fn dock_room(&self, r: RegimentHandle) -> u8 {
+        let Some(c) = self.conquest.as_ref() else {
+            return 0;
+        };
+        (c.manning.docks.iter())
+            .find(|d| d.tower == r && d.phase == manning::DockPhase::Docked)
+            .map_or(0, |d| siege_kit::TOWER_REGIMENTS.saturating_sub(d.over))
+    }
+
     /// Whether `player`'s regiments may assault building `h`: an enemy's,
     /// and in fog of war only one their side has seen.
     fn may_assault(&self, player: PlayerId, h: StructureHandle) -> bool {

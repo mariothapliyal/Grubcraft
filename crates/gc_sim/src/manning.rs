@@ -179,11 +179,15 @@ impl Manning {
             .find(|&j| regs.fights_party(stances, me, j))
     }
 
-    /// The regiment slot standing on wall slot handle `t` and how many of
+    /// Each regiment slot standing on wall slot handle `t` and how many of
     /// its soldiers stand on that piece (they spread over the pieces they
-    /// hold by their room), if one does.
-    pub(crate) fn men_on(&self, t: StructureHandle, regs: &Regiments) -> Option<(usize, u16)> {
-        self.holds.iter().find_map(|o| {
+    /// hold by their room).
+    pub(crate) fn men_on<'a>(
+        &'a self,
+        t: StructureHandle,
+        regs: &'a Regiments,
+    ) -> impl Iterator<Item = (usize, u16)> + 'a {
+        self.holds.iter().filter_map(move |o| {
             let held = usize::from(o.held);
             let f = o.tiles[..held].iter().position(|&h| h == t)?;
             let r = regs.resolve(o.regiment)?;

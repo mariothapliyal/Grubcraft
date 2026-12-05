@@ -1968,6 +1968,10 @@ impl Structures {
         regs.halt(r);
         self.work[r] = work;
         self.siege[r] = Some(target);
+        // A Corpse Flinger's kills stay with it, not with the slot.
+        if self.siege_gen[r] != regs.generation[r] {
+            self.flung[r] = 0;
+        }
         self.siege_gen[r] = regs.generation[r];
         self.siege_clock[r] = 0;
         self.siege_gap[r] = Fx::MAX;
@@ -2055,10 +2059,17 @@ impl Structures {
             // In a Siege a wall-breaker can't hit a building this near: it
             // backs off to shoot (see `siege_kit`).
             let breaker_engine = kind.is_some_and(|k| k.engine == Some(Engine::Breaker));
+            // One whose sight (night, fog) cuts its reach inside that can't
+            // shoot at all: it waits out of the way rather than going in and
+            // backing off again.
             let too_near = Fx::from_int(BREAKER_MIN_TILES);
-            if attacking && breaker_engine && in_siege && way.gap < too_near {
+            let stand = too_near + Fx::from_int(2);
+            let blind = reach < stand;
+            if attacking && breaker_engine && in_siege && (way.gap < too_near || blind) {
                 if regs.target[r].is_none() {
-                    way.stand_off(regs, r, too_near + Fx::from_int(2));
+                    if way.gap < too_near {
+                        way.stand_off(regs, r, stand);
+                    }
                     self.siege_clock[r] = RETRY_TICKS;
                 }
                 continue;
@@ -2400,10 +2411,10 @@ impl Structures {
                     h.u16(self.siege_clock[r]);
                     h.i32(self.siege_gap[r].raw());
                     h.u8(self.siege_stalls[r]);
-                    h.u8(self.flung[r]);
                 }
                 None => h.u8(0),
             }
+            h.u8(self.flung[r]);
         }
     }
 }
