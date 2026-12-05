@@ -33,7 +33,7 @@ use glam::Vec2;
 use super::Sense;
 use super::kit::{EconomyStyle, KitBuilding, KitUnit};
 use super::strategy::{Early, Fortify};
-use super::{placing, sovereign, spymaster};
+use super::{marshal, placing, sovereign, spymaster};
 use crate::orders::Hands as Clicks;
 use crate::perception::{Class, Seen, to_fx, to_fx_vec, v2};
 
@@ -1814,10 +1814,11 @@ impl Steward {
         }
         // Before a timing push it arms for it.
         let pushing_soon = s.push_phase() == sovereign::PushPhase::Arming;
-        // At the supply limit there is nothing more to arm with.
+        // At the supply limit (a Siege's own cap) there is nothing more to
+        // arm with.
         if s.world
             .bank(s.party)
-            .is_some_and(|b| b.supply_used + ARMED_SLACK >= SUPPLY_LIMIT)
+            .is_some_and(|b| b.supply_used + ARMED_SLACK >= marshal::supply_ceiling(s, b))
         {
             return false;
         }

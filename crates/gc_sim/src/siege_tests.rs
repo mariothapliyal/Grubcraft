@@ -12,9 +12,10 @@ use crate::gates::GateMode;
 use crate::nav::CELLS_PER_TILE;
 use crate::scenario::DRILL_UNITS;
 use crate::siege::{
-    ADD_SECS, BOUND_SUPPLY, BeaconSetup, CHEST_GRUB_PER_MIN, CHEST_MARROW_PER_MIN, HUT_HOLD_SECS,
-    HoldingKind, HoldingSetup, KEEP_HOLD_SECS, LineSetup, PAY_SECS, ROAD_POINTS, ReliefSetup,
-    SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP, WaySetup, WorkSetup,
+    ADD_SECS, ATTACKER_PERCENT, BOUND_SUPPLY, BeaconSetup, CHEST_GRUB_PER_MIN,
+    CHEST_MARROW_PER_MIN, HUT_HOLD_SECS, HoldingKind, HoldingSetup, KEEP_HOLD_SECS, LineSetup,
+    PAY_SECS, ROAD_POINTS, ReliefSetup, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS,
+    TOWER_CAP, WaySetup, WorkSetup,
 };
 use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, StructureView, Trap, WallTwist};
 use crate::test_util::{order, spawn};
@@ -177,7 +178,7 @@ fn world_with(ground: crate::Ground, beats: &Beats) -> World {
     assert!(w.siege(&SiegeSetup {
         attackers: 1 << A,
         clock_ticks: CLOCK_SECS * TICKS_PER_SECOND,
-        attacker_percent: 130,
+        attacker_percent: ATTACKER_PERCENT,
         holdings: &holdings,
         works: &works,
         lines: &[
@@ -324,9 +325,10 @@ fn an_attacker_may_lay_a_forward_camp_by_a_holding_it_holds() {
 }
 
 /// An attacker's supply cap for a defender's `cap`: the test worlds'
-/// attackers take 130% (Mario, 2026-12-06: the cap matches the chest).
+/// attackers take the mode's share (Mario, 2026-12-06: the cap matches the
+/// chest).
 fn attackers(cap: u32) -> u32 {
-    cap * 130 / 100
+    cap * ATTACKER_PERCENT / 100
 }
 
 #[test]

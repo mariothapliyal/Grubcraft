@@ -9,7 +9,7 @@ use gc_ai::Difficulty;
 use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
 use gc_platform::tagged_alloc::{self, Tag};
 use gc_sim::events::Event;
-use gc_sim::siege::{ATTACKER_PERCENT, SUPPLY_BASE, SUPPLY_MAX};
+use gc_sim::siege::{SUPPLY_BASE, SUPPLY_MAX};
 use gc_sim::{PlayerId, TICKS_PER_SECOND, Win, World};
 use gc_ui::lobby::SiegeFortress;
 
@@ -146,12 +146,12 @@ pub(super) fn play_sized(
             let mut used = [0; 2];
             for p in 0..factions.len() as PlayerId {
                 let Some(b) = world.bank(p) else { continue };
-                let most = if attacking(p) {
-                    SUPPLY_MAX * ATTACKER_PERCENT / 100
-                } else {
-                    SUPPLY_MAX
+                let share = match world.siege_view() {
+                    Some(v) if v.attacks(p) => v.attacker_percent,
+                    _ => 100,
                 };
-                out.capped &= (SUPPLY_BASE..=most).contains(&b.supply_cap);
+                let caps = SUPPLY_BASE * share / 100..=SUPPLY_MAX * share / 100;
+                out.capped &= caps.contains(&b.supply_cap);
                 used[usize::from(!attacking(p))] += b.supply_used;
             }
             for (peak, u) in out.peak.iter_mut().zip(used) {

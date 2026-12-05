@@ -1220,7 +1220,7 @@ fn siege_entry() -> GuideEntry {
         &mut f,
         "Attackers' supply",
         format!(
-            "{}% of that ({} up to {}), as their chest",
+            "{}% of that ({} up to {}; more where a story map says so)",
             siege::ATTACKER_PERCENT,
             siege::SUPPLY_BASE * siege::ATTACKER_PERCENT / 100,
             siege::SUPPLY_MAX * siege::ATTACKER_PERCENT / 100

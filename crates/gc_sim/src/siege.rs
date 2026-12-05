@@ -335,6 +335,8 @@ pub struct SiegeView {
     pub clock_end: Option<u32>,
     /// How long the attackers have held the last objective, ticks.
     pub keep_held: u32,
+    /// The attackers' share of the chest and the supply cap, percent.
+    pub attacker_percent: u32,
 }
 
 impl SiegeView {
@@ -440,12 +442,18 @@ impl Siege {
         let held = self.held();
         core::array::from_fn(|p| {
             let cap = (SUPPLY_BASE + SUPPLY_PER_HOLDING * held[p]).min(SUPPLY_MAX);
-            if self.attacks(p as PlayerId) {
-                cap * self.attacker_percent / 100
-            } else {
-                cap
-            }
+            cap * self.share(p as PlayerId) / 100
         })
+    }
+
+    /// Player `p`'s share of the chest and of the supply cap, percent:
+    /// `attacker_percent` for an attacker, 100 for a defender.
+    fn share(&self, p: PlayerId) -> u32 {
+        if self.attacks(p) {
+            self.attacker_percent
+        } else {
+            100
+        }
     }
 
     /// Whether `p` may lay a main building at `at`: only an attacker, near
@@ -473,11 +481,7 @@ impl Siege {
 
     /// What player `p` is paid each [`PAY_SECS`]: (Grub, Marrow).
     pub(crate) fn pay(&self, p: PlayerId, held: u32) -> (u32, u32) {
-        let share = if self.attacks(p) {
-            self.attacker_percent
-        } else {
-            100
-        };
+        let share = self.share(p);
         let grub = CHEST_GRUB_PER_MIN * share / 100 + HOLDING_GRUB_PER_MIN * held;
         let marrow = CHEST_MARROW_PER_MIN * share / 100 + HOLDING_MARROW_PER_MIN * held;
         (grub * PAY_SECS / 60, marrow * PAY_SECS / 60)
@@ -489,6 +493,7 @@ impl Siege {
             defenders: self.defenders,
             clock_end: (self.clock_end > 0).then_some(self.clock_end),
             keep_held: self.keep_held,
+            attacker_percent: self.attacker_percent,
         }
     }
 
