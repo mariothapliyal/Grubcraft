@@ -70,7 +70,7 @@ impl Structures {
         let stats = self.stats_of(i);
         if stats.walked_through() {
             false
-        } else if stats.is_deck() {
+        } else if stats.builds_out() {
             !self.finished(i)
         } else {
             true
@@ -96,6 +96,10 @@ impl Structures {
         let barricade = match self.stats_of(i).role {
             Role::Bridge | Role::Dam => {
                 self.decks.push((foot, on));
+                return;
+            }
+            Role::Ramp => {
+                self.ramps.push((foot, on));
                 return;
             }
             Role::Stakes => false,

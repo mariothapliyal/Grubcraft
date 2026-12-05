@@ -30,6 +30,7 @@ const HALL: u16 = 0;
 const TOWER: u16 = 1;
 const GATEWAY: u16 = 2;
 const WALL: u16 = 3;
+const RAMP: u16 = 4;
 /// The attacker.
 const A: u8 = 0;
 /// The defenders.
@@ -86,6 +87,7 @@ struct Beats<'a> {
     beacons: &'a [BeaconSetup],
     relief: &'a [ReliefSetup],
     ways: &'a [WaySetup],
+    ramps: &'a [crate::ramps::RampSetup],
 }
 
 /// [`world`] on `ground`, with `beats`.
@@ -114,6 +116,10 @@ fn world_with(ground: crate::Ground, beats: &Beats) -> World {
         building(Role::Defence, 2, 2, 0),
         building(Role::Wall, 3, 1, GATE),
         building(Role::Wall, 1, 1, LINE),
+        BuildingStats {
+            cost_grub: 10,
+            ..building(Role::Ramp, 1, 1, LINE)
+        },
     ];
     let worker = ConquestUnit {
         worker: true,
@@ -195,6 +201,7 @@ fn world_with(ground: crate::Ground, beats: &Beats) -> World {
         relief: beats.relief,
         ways: beats.ways,
         dams: &[],
+        ramps: beats.ramps,
     }));
     w
 }
@@ -240,6 +247,7 @@ fn the_maps_works_are_laid_finished_at_their_hit_points() {
         relief: &[],
         ways: &[],
         dams: &[],
+        ramps: &[],
     };
     assert!(!w.siege(&again), "only once");
 }
@@ -537,6 +545,7 @@ fn beats_world() -> World {
             beacons: &beacons,
             relief: &relief,
             ways: &ways,
+            ramps: &[],
         },
     )
 }
@@ -623,4 +632,125 @@ fn an_unlit_beacon_whose_ground_the_attackers_hold_cant_be_lit() {
     assert_eq!(w.holdings()[2].holder, Some(A));
     assert!(!w.may_light(D1, 0));
     assert!(!order(&mut w, D1, Command::LightBeacon { beacon: 0 }));
+}
+
+/// A ramp site west to east across open ground, clear of the works.
+const RAMP_SITE: crate::ramps::RampSetup = crate::ramps::RampSetup {
+    foot: (30, 40),
+    top: (40, 40),
+};
+
+fn ramp_world() -> World {
+    world_with(
+        crate::Ground::FLAT,
+        &Beats {
+            ramps: &[RAMP_SITE],
+            ..Beats::default()
+        },
+    )
+}
+
+fn ramp_tiles(w: &World) -> Vec<crate::structures::StructureView> {
+    (w.structures().unwrap().iter())
+        .filter(|v| v.building == RAMP)
+        .collect()
+}
+
+fn draw_ramp(w: &mut World, player: u8, worker: crate::RegimentHandle) -> bool {
+    order(
+        w,
+        player,
+        Command::BuildWall {
+            regiment: Some(worker),
+            building: RAMP,
+            from: (31, 41),
+            to: (39, 39),
+        },
+    )
+}
+
+#[test]
+fn a_ramp_site_is_shut_until_the_attackers_build_a_ramp_up_it_from_the_foot() {
+    let mut w = ramp_world();
+    let mut log = Vec::new();
+    let middle = at((35, 40)) + FxVec2::new(gc_fixed::Fx::HALF, gc_fixed::Fx::HALF);
+    assert!(!w.nav.standable(A, middle), "shut to the attackers");
+    assert!(!w.nav.standable(D1, middle), "and to everyone");
+    let theirs = spawn(&mut w, D1, WORKERS, 28, 46);
+    assert!(!draw_ramp(&mut w, D1, theirs), "only attackers build ramps");
+    let worker = spawn(&mut w, A, WORKERS, 28, 40);
+    let paid = grub(&w, A);
+    assert!(
+        !order(
+            &mut w,
+            A,
+            Command::BuildWall {
+                regiment: Some(worker),
+                building: RAMP,
+                from: (31, 50),
+                to: (39, 50),
+            },
+        ),
+        "only at a ramp site"
+    );
+    assert!(draw_ramp(&mut w, A, worker), "drawn near its foot and top");
+    let tiles = ramp_tiles(&w);
+    let band = RAMP_SITE.tiles();
+    assert_eq!(tiles.len(), band.len(), "laid whole");
+    assert!(band.iter().all(|&(_, y)| (38..=42).contains(&y)), "5 wide");
+    assert_eq!(paid - grub(&w, A), 10 * band.len() as u32);
+    // It goes up from the foot: the first tile finished is on the foot row.
+    let foot = RAMP_SITE.foot_row(&band);
+    let mut first = None;
+    for _ in 0..60 * TICKS_PER_SECOND {
+        w.tick(&[]);
+        if let Some(v) = ramp_tiles(&w).into_iter().find(|v| v.finished()) {
+            first = Some(v.tile);
+            break;
+        }
+    }
+    assert!(foot.contains(&first.expect("a tile finished")), "{first:?}");
+    run(&mut w, 300, &mut log);
+    assert!(ramp_tiles(&w).iter().all(|v| v.finished()), "built up");
+    assert!(w.nav.standable(A, middle), "open now");
+    assert!(w.nav.standable(D1, middle), "to everyone");
+}
+
+#[test]
+fn those_on_a_ramp_tile_that_falls_drop_to_its_foot_hurt() {
+    let mut w = ramp_world();
+    let mut log = Vec::new();
+    let worker = spawn(&mut w, A, WORKERS, 28, 40);
+    assert!(draw_ramp(&mut w, A, worker));
+    run(&mut w, 360, &mut log);
+    assert!(ramp_tiles(&w).iter().all(|v| v.finished()));
+    let on = spawn(&mut w, A, SOLDIERS, 37, 40);
+    let v = |w: &World| w.regiments.iter().find(|r| r.handle == on).unwrap();
+    let hp = |w: &World| -> u32 {
+        (w.regiments.model_hp(on).unwrap().iter())
+            .map(|&h| u32::from(h))
+            .sum()
+    };
+    let before = hp(&w);
+    let under = (v(&w).position.x.floor_int(), v(&w).position.y.floor_int());
+    let gone = (ramp_tiles(&w).into_iter())
+        .find(|t| t.tile == under)
+        .expect("standing on the ramp");
+    assert!(order(
+        &mut w,
+        A,
+        Command::RemoveStructure {
+            structure: gone.handle
+        }
+    ));
+    let r = v(&w);
+    assert!(hp(&w) < before, "hurt");
+    assert!(r.disorder > 0);
+    assert!(
+        (r.position - RAMP_SITE.foot_point()).length() < gc_fixed::Fx::from_int(6),
+        "at the foot: {:?}",
+        r.position
+    );
+    let shut = at(under) + FxVec2::new(gc_fixed::Fx::HALF, gc_fixed::Fx::HALF);
+    assert!(!w.nav.standable(A, shut), "its ground shut again");
 }

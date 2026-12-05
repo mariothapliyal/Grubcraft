@@ -273,6 +273,7 @@ pub fn stats_of(b: &BuildingRecord) -> BuildingStats {
             record::Role::Barricade => Role::Barricade,
             record::Role::Trap => Role::Trap,
             record::Role::Dam => Role::Dam,
+            record::Role::Ramp => Role::Ramp,
         },
         tier: b.tier,
         upgrades_from: (b.upgrades_from != record::NONE).then_some(b.upgrades_from),

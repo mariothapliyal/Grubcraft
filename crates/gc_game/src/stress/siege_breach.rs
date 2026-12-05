@@ -77,6 +77,7 @@ fn run(real: &Real, report: &mut Report) {
         relief: &[],
         ways: &[],
         dams: &[],
+        ramps: &[],
     });
     report.check("the Siege is laid with its wall", laid);
     let whole = standing(&world, stone).len();

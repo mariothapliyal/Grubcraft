@@ -454,6 +454,18 @@
             flags: [Line],
             effect: "Rubble and bone courses laid straight across a river three or four tiles deep. Finished bank to bank, it holds the river back into a reservoir that drowns the fords and low ground above it; open its spillway to send a flood down the river below. Break it and the whole reservoir comes down at once.",
         ),
+        (
+            name: "Bone Ramp",
+            role: Ramp,
+            tier: 1,
+            cost: (grub: 5, marrow: 0),
+            build_time: 4.0,
+            hp: 400,
+            armour: Structure,
+            footprint: (1, 1),
+            flags: [Line],
+            effect: "Bones and grave earth stacked in coffin cribs up a cliff at a Siege map's ramp site, five tiles wide and built a tile at a time from the foot up. Only the attackers build it. Finished, a column three abreast or a monster walks up it; break a tile and those on it fall to the foot, hurt.",
+        ),
     ],
     units: [
         (

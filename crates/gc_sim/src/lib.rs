@@ -70,6 +70,7 @@ pub mod powers;
 mod prisoner_tests;
 pub mod prisoners;
 pub mod production;
+pub mod ramps;
 mod regiments;
 pub mod reinforce;
 pub mod relations;
@@ -2593,6 +2594,15 @@ impl World {
                 &mut self.regiments,
                 &self.units,
             );
+            let mut ramped = core::mem::take(&mut conquest.structures.ramps);
+            ramps::settle_ramps(
+                &mut ramped,
+                &conquest.structures,
+                &mut self.nav,
+                &mut self.regiments,
+                &self.units,
+            );
+            conquest.structures.ramps = ramped;
             fieldworks::stakes_bite(
                 &mut conquest.structures,
                 &mut self.regiments,

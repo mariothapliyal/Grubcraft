@@ -167,7 +167,7 @@ impl Structures {
     pub(crate) fn next_wall_tile(&self, owner: PlayerId, i: usize) -> Option<usize> {
         let [x, y, _, _] = self.footprint(i);
         let role = self.stats_of(i).role;
-        let bridge = self.is_deck(i);
+        let bridge = self.stats_of(i).builds_out();
         self.standing()
             .filter(|&j| {
                 j != i
@@ -307,6 +307,13 @@ impl Laying {
     ) -> impl Fn((i32, i32)) -> ([i16; 4], bool) + 'a {
         let curve = self.path.curve();
         let bridge = self.stats.is_deck();
+        // A ramp's builders start on the row across its foot.
+        let foot = if self.stats.is_ramp() {
+            curve.band_ends(&curve.band(self.width))[0].clone()
+        } else {
+            Vec::new()
+        };
+        let ramp = self.stats.is_ramp();
         move |t| {
             let mut line = curve.chord(t);
             // A bridge tile on the higher side of the way it was drawn
@@ -314,6 +321,9 @@ impl Laying {
             // two lanes of a bridge drawn straight always have).
             if bridge && curve.higher_side(t) {
                 line = [line[2], line[3], line[0], line[1]];
+            }
+            if ramp {
+                return (line, foot.contains(&t));
             }
             (line, !terrain.tile_under_water(t.0, t.1))
         }
@@ -428,6 +438,9 @@ impl Conquest {
         }
         if b.is_deck() {
             return self.bridge_line(player, b, line, nav, terrain);
+        }
+        if b.is_ramp() {
+            return self.ramp_line(player, b, line);
         }
         let tiles = if line.old {
             // The old order keeps its old length.
@@ -545,7 +558,7 @@ impl Conquest {
         // something grows on wait as plans (see [`crate::blueprints`]),
         // the worker clearing and building them in turn; the rest (rock,
         // water, a building in the way) is left out.
-        if stats.is_deck() && laying.tiles.iter().any(|t| t.fits.is_err()) {
+        if stats.builds_out() && laying.tiles.iter().any(|t| t.fits.is_err()) {
             return false;
         }
         let waits = worker.is_some_and(|r| self.is_builder(r, regs)) && stats.role == Role::Wall;
@@ -619,7 +632,7 @@ impl Conquest {
             c.x.abs().max(c.y.abs())
         };
         let mut first = if gap(&b) < gap(&a) { b } else { a };
-        if stats.is_deck() && !s.reachable_deck(first.index as usize) {
+        if stats.builds_out() && !s.reachable_deck(first.index as usize) {
             first = if first == a { b } else { a };
         }
         self.structures.send(regs, r, first, Work::Build);

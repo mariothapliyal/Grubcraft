@@ -58,10 +58,11 @@ pub enum Role {
     /// A drawn dam across a river (see `gc_sim::rivers::dams`). Added in
     /// building schema 16 (FORMAT 71).
     Dam = 13,
+    Ramp = 14,
 }
 
 impl Role {
-    pub const ALL: [Role; 14] = [
+    pub const ALL: [Role; 15] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -76,6 +77,7 @@ impl Role {
         Role::Barricade,
         Role::Trap,
         Role::Dam,
+        Role::Ramp,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -676,21 +678,27 @@ pub fn validate_building(b: &BuildingRecord, count: usize) -> Result<(), &'stati
     if b.flags & BUILDING_LINE != 0 && (b.width, b.depth) != (1, 1) {
         return Err("a wall drawn as a line has a one-tile footprint");
     }
-    if [Role::Bridge, Role::Dam, Role::Stakes, Role::Barricade]
-        .iter()
-        .any(|&r| b.role == r as u8)
+    if [
+        Role::Bridge,
+        Role::Dam,
+        Role::Ramp,
+        Role::Stakes,
+        Role::Barricade,
+    ]
+    .iter()
+    .any(|&r| b.role == r as u8)
         && (b.flags != BUILDING_LINE || b.twist != TWIST_NONE)
     {
-        return Err("a bridge, dam or field work is drawn as a line, and is nothing more");
+        return Err("a bridge, dam, ramp or field work is drawn as a line, and is nothing more");
     }
-    // A bridge goes up levels (braced, then reinforced piers); a dam or a
-    // field work doesn't.
-    if [Role::Dam, Role::Stakes, Role::Barricade]
+    // A bridge goes up levels (braced, then reinforced piers); a dam, a
+    // ramp or a field work doesn't.
+    if [Role::Dam, Role::Ramp, Role::Stakes, Role::Barricade]
         .iter()
         .any(|&r| b.role == r as u8)
         && b.upgrades_from != NONE
     {
-        return Err("a dam or field work has no levels");
+        return Err("a dam, ramp or field work has no levels");
     }
     if b.trap > TRAP_NEST || (b.role == Role::Trap as u8) != (b.trap != TRAP_NONE) {
         return Err("a trap, and only a trap, has a known trap kind");

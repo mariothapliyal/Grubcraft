@@ -78,7 +78,7 @@ pub fn siege(def: &MapDef, s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Repor
     }
     camp(s, r);
     routes(s, &land, r);
-    ramps(s, map, r);
+    ramps(s, map, walk, r);
     beats(s, &land, r);
     let acts: Vec<usize> = (1..=3)
         .map(|a| s.holdings.iter().filter(|h| h.act == a).count())
@@ -568,7 +568,7 @@ fn nearest_open(map: &Map, walk: &[bool], p: Pos) -> Option<Pos> {
     best.map(|(_, q)| q)
 }
 
-fn ramps(s: &SiegeDef, map: &Map, r: &mut Report) {
+fn ramps(s: &SiegeDef, map: &Map, walk: &[bool], r: &mut Report) {
     for ramp in &s.ramp_sites {
         let name = format!("ramp site '{}'", ramp.label);
         if !map.in_bounds(ramp.foot) || !map.in_bounds(ramp.top) {
@@ -583,6 +583,17 @@ fn ramps(s: &SiegeDef, map: &Map, r: &mut Report) {
             r.err(format!(
                 "{name} doesn't climb: its top is no higher than its foot"
             ));
+        }
+        // The game builds the ramp on the band the map wrote, and shuts it
+        // until then: a regiment must be able to stand anywhere up its
+        // middle three tiles across, foot to top (the outer tiles touch the
+        // cliffs at its sides).
+        let site = gc_sim::ramps::RampSetup {
+            foot: (ramp.foot.0 as i16, ramp.foot.1 as i16),
+            top: (ramp.top.0 as i16, ramp.top.1 as i16),
+        };
+        if let Some(q) = site.band(3).into_iter().find(|&q| !open(map, walk, q)) {
+            r.err(format!("{name} has ground no regiment climbs at {q:?}"));
         }
     }
 }

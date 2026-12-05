@@ -133,6 +133,7 @@ fn run(real: &Real, report: &mut Report) {
             width: 3,
             owner: DEFENDER,
         }],
+        ramps: &[],
     });
     report.check("the Siege is laid with its beats", laid);
     report.check(
