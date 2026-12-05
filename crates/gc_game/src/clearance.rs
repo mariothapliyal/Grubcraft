@@ -429,3 +429,156 @@ fn the_measures_find_a_doorway_and_a_deck() {
         dam(&walkway)
     );
 }
+
+/// The open width of a gate's doorway, in tiles (docs/26, "How gates are
+/// drawn"): the narrowest way a siege engine must pass.
+const GATE_OPEN: f32 = 2.84;
+/// A siege tower's boarding platform must clear a level-3 wall's end posts
+/// (2.9 tiles), so its model stands at least this high.
+const TOWER_MIN_HEIGHT: f32 = 3.3;
+/// A siege ramp is this many tiles wide (docs/48), a deck tile's span across.
+const RAMP_WIDTH: f32 = 5.0;
+/// A ramp deck's top above its plane (docs/49).
+const RAMP_DECK_TOP: f32 = 0.30;
+/// How far above that a deck's plates, lashings or fascines may stand.
+const DECK_SLACK: f32 = 0.1;
+/// How far below it the face over the middle of a finished deck may lie (a
+/// groove between plates).
+const DECK_SLACK_LOW: f32 = 0.15;
+/// The footprint a tower look or chunk is drawn inside, in tiles on a side (docs/49; a tower is an ordinary regiment, so this only bounds the models).
+const TOWER_SLOT: f32 = 3.0;
+/// Columns abreast a siege ramp must take (docs/48: "a column three abreast
+/// or a monster").
+const RAMP_ABREAST: f32 = 3.0;
+
+/// A model's extent across (x) and up (y) at full detail, in tiles.
+fn extent(models: &Models<'_>, m: usize) -> (f32, f32) {
+    let r = &models.models[m];
+    let first = r.first_vertex as usize;
+    let vs = &models.vertices[first..first + r.vertex_count as usize];
+    let at = |axis: usize| {
+        vs.iter()
+            .map(move |v| f32::from(v.pos[axis]) / POSITION_SCALE)
+    };
+    let (lo, hi) = at(1).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+    let x = at(0).fold(0.0_f32, |a, x| a.max(x.abs()));
+    (x * 2.0, hi - lo)
+}
+
+/// The siege kit (docs/48, docs/49) against the passages it must use: the
+/// engines go through a gate and a breach of three tiles, a siege tower
+/// stands taller than the highest wall, and a ramp's deck takes a column
+/// three abreast and the widest body between its kerbs.
+#[test]
+fn the_siege_kit_fits_its_passages() {
+    use crate::siege_kit as kit;
+    let data = crate::data::load();
+    let models = crate::models::load().expect("model pack");
+    let (body, body_unit) = widest_body(&data, &models);
+    let (column, column_unit) = widest_column(&data);
+    let room = body + 2.0 * MARGIN;
+    let needed = room.max(RAMP_ABREAST * column / COLUMN_FILES);
+    println!(
+        "widest walking body: {body_unit} {body:.2}; widest column {column_unit} {column:.2} \
+         ({COLUMN_FILES} abreast)"
+    );
+    let mut problems = Vec::new();
+    let find = |name: &str, problems: &mut Vec<String>| {
+        let m = models.by_name(name);
+        if m.is_none() {
+            problems.push(format!("{name}: no model"));
+        }
+        m
+    };
+    for name in kit::units() {
+        let Some(m) = find(name, &mut problems) else {
+            continue;
+        };
+        let (across, up) = extent(&models, m);
+        println!("{name}: {across:.2} across, {up:.2} high");
+        if across > GATE_OPEN - 2.0 * MARGIN {
+            problems.push(format!("{name}: {across:.2} wide won't pass a gate"));
+        }
+        if kit::KITS.iter().any(|k| k.tower == name) && up < TOWER_MIN_HEIGHT {
+            problems.push(format!("{name}: {up:.2} high, under a level-3 wall"));
+        }
+    }
+    for k in &kit::KITS {
+        println!("{}'s kit:", k.faction);
+        // Assembly looks and chunks stay within the engine's own footprint.
+        for part in kit::tower_parts(k.tower) {
+            let Some(m) = find(&part, &mut problems) else {
+                continue;
+            };
+            let (across, _) = extent(&models, m);
+            // A tower's look footprint is TOWER_SLOT tiles square; the finished
+            // look and the chunks keep within it (0.45 past each edge, as
+            // a finished building), the looks going up with their
+            // scaffolding and camp clutter (0.6 past each edge).
+            let over = if part.ends_with("Whole") || part.contains("Chunk") {
+                0.45
+            } else {
+                0.6
+            };
+            if across > TOWER_SLOT + 2.0 * over {
+                problems.push(format!("{part}: {across:.2} across"));
+            }
+        }
+        for suffix in kit::RAMP_PIECES {
+            let name = kit::piece(k.ramp, suffix);
+            let Some(m) = find(&name, &mut problems) else {
+                continue;
+            };
+            let tris = triangles(&models, m);
+            if suffix.starts_with("Deck") || suffix.is_empty() {
+                // The deck's floor is the spec's, not the face over the
+                // middle: a broken or burnt deck has a hole there, and a
+                // finished one has plates and grooves.
+                let top = floor(&tris, FLOOR_BELOW);
+                let free = gaps(
+                    blocked(&tris, 0, RAMP_DECK_TOP + BAND.0, RAMP_DECK_TOP + BAND.1),
+                    -RAMP_WIDTH / 2.0,
+                    RAMP_WIDTH / 2.0,
+                )
+                .iter()
+                .map(|(a, b)| b - a)
+                .fold(0.0, f32::max);
+                println!("{name}: deck at {top:.2}, {free:.2} free of {RAMP_WIDTH}");
+                // A finished deck's face is at the spec's height; a broken or
+                // burnt one may have a hole over the middle (floor 0).
+                let damaged = suffix.contains("Broken") || suffix.is_empty();
+                if top > RAMP_DECK_TOP + DECK_SLACK
+                    || (!damaged && (top - RAMP_DECK_TOP).abs() > DECK_SLACK_LOW)
+                {
+                    problems.push(format!("{name}: deck at {top:.2}, not {RAMP_DECK_TOP}"));
+                }
+                if free < needed.min(RAMP_WIDTH) - MARGIN {
+                    problems.push(format!("{name}: {free:.2} free, needs {needed:.2}"));
+                }
+            } else if suffix.starts_with("Kerb") {
+                // The kerb stands outside the lane, never in it.
+                let free = gaps(
+                    blocked(&tris, 0, RAMP_DECK_TOP + BAND.0, RAMP_DECK_TOP + BAND.1),
+                    -RAMP_WIDTH / 2.0,
+                    RAMP_WIDTH / 2.0,
+                )
+                .iter()
+                .map(|(a, b)| b - a)
+                .fold(0.0, f32::max);
+                println!("{name}: {free:.2} of the lane free");
+                // Kerbs stand on both sides: what they leave must still
+                // take what the ramp is for.
+                let left = RAMP_WIDTH - 2.0 * (RAMP_WIDTH - free);
+                if left < needed {
+                    problems.push(format!(
+                        "{name}: leaves {left:.2} of the lane, needs {needed:.2}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "the siege kit fails the clearance check: {problems:#?}"
+    );
+}

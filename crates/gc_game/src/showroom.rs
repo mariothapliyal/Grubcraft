@@ -208,10 +208,11 @@ pub fn choose(spec: &str, models: &gc_assets::model::Models) -> Result<Vec<usize
     names
         .into_iter()
         .map(|n| {
+            let want = n.to_lowercase();
             models
                 .models
                 .iter()
-                .position(|m| m.name().eq_ignore_ascii_case(n))
+                .position(|m| m.name().to_lowercase() == want)
                 .ok_or_else(|| n.to_string())
         })
         .collect()

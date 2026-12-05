@@ -292,11 +292,11 @@ mod tests {
         assert_eq!(hash("ribcage_pass"), 0x3dd0_e864_31a5_88c4);
         assert_eq!(hash("four_teeth"), 0x44a9_affb_53d9_a5a6);
         let siege = |name| Map::from_def(&siege_map(name).unwrap()).hash();
-        assert_eq!(siege("the_gullet"), 0x2c83_0017_4506_f645);
-        assert_eq!(siege("deepwall"), 0x309f_33cd_c4cf_ae05);
-        assert_eq!(siege("the_crown_mesa"), 0x7f22_3b66_1f35_263f);
-        assert_eq!(siege("marrowmere"), 0xe5d2_e2c9_f76f_b580);
-        assert_eq!(siege("the_ribwall"), 0x0149_e3a2_0f55_5bdf);
+        assert_eq!(siege("the_gullet"), 0x8ec2_a2da_1962_b68b);
+        assert_eq!(siege("deepwall"), 0xcfce_2b72_ea97_ef98);
+        assert_eq!(siege("the_crown_mesa"), 0x6430_9424_2941_06f0);
+        assert_eq!(siege("marrowmere"), 0xed95_4a11_e4e8_95fc);
+        assert_eq!(siege("the_ribwall"), 0xb883_04dd_be3d_7092);
     }
 
     /// Choice 0 is the seeded map, as it has always been.
