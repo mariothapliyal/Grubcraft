@@ -134,15 +134,98 @@ pub fn way_line(open: bool) -> &'static str {
     }
 }
 
-/// The news of a beacon lit, with `left` ticks until its relief. The
-/// attackers hear that the defenders lit it.
-pub fn beacon_lit_news(attacker: bool, left: u32) -> String {
+/// The news of a beacon lit, with `left` ticks until its relief, or
+/// (`dawn`) with its relief waiting for the dawn hour instead of a delay.
+/// The attackers hear that the defenders lit it.
+pub fn beacon_lit_news(attacker: bool, left: u32, dawn: bool) -> String {
     let clock = crate::company_ui::clock(left);
-    if attacker {
-        format!("The defenders lit a beacon. Their relief comes in {clock}.")
-    } else {
-        format!("The beacon is lit. Relief comes in {clock}.")
+    match (attacker, dawn) {
+        (true, false) => format!("The defenders lit a beacon. Their relief comes in {clock}."),
+        (true, true) => "The defenders lit a beacon. Their relief comes at dawn.".to_string(),
+        (false, false) => format!("The beacon is lit. Relief comes in {clock}."),
+        (false, true) => "The beacon is lit. Relief at dawn.".to_string(),
     }
+}
+
+/// The news of a wall stretch felled.
+pub fn breach_news(attacker: bool) -> &'static str {
+    if attacker {
+        "Breach! The wall is open."
+    } else {
+        "Breach! They are through the wall."
+    }
+}
+
+/// The news of a gate or gatehouse destroyed.
+pub fn gate_news(attacker: bool) -> &'static str {
+    if attacker {
+        "The gate is down."
+    } else {
+        "Our gate is down!"
+    }
+}
+
+/// News lines said together: joined with a full stop, unless a line already
+/// ends in one (or in "!" or "?").
+pub fn join_news(lines: &[&str]) -> String {
+    let mut said = String::new();
+    for line in lines {
+        if !said.is_empty() {
+            said.push_str(if said.ends_with(['.', '!', '?']) {
+                " "
+            } else {
+                ". "
+            });
+        }
+        said.push_str(line);
+    }
+    said
+}
+
+/// How close in tiles, and how soon in ticks, a second wall or gate falling
+/// counts as the same breach: a wall-breaker felling several tiles makes one
+/// sound and one line.
+pub const BREACH_RADIUS: f32 = 20.0;
+pub const BREACH_GAP_TICKS: u32 = 8 * TICKS_PER_SECOND;
+
+/// The breaches and gates told lately, so a run of falling tiles is told once.
+#[derive(Default)]
+pub struct Breaches {
+    /// What was told: whether it was a gate, the tick, and where.
+    told: Vec<(bool, u32, Vec2)>,
+}
+
+impl Breaches {
+    /// Whether a wall (`gate` false) or gate falling at `at` on `tick` is
+    /// news: not when one of its kind was told within [`BREACH_GAP_TICKS`]
+    /// and [`BREACH_RADIUS`] tiles. Telling it notes it.
+    pub fn admit(&mut self, gate: bool, tick: u32, at: Vec2) -> bool {
+        self.told
+            .retain(|&(_, t, _)| tick.saturating_sub(t) < BREACH_GAP_TICKS);
+        if self
+            .told
+            .iter()
+            .any(|&(g, _, p)| g == gate && p.distance(at) < BREACH_RADIUS)
+        {
+            return false;
+        }
+        self.told.push((gate, tick, at));
+        true
+    }
+}
+
+/// The act the siege has reached, 1 to 3, for its music: one past the
+/// highest act among the ground holdings the attackers hold (`attacks` says
+/// who they are), the last objective counting as act 3, and none above 3.
+/// A hut raises nothing and does not count: it pays and shakes nobody.
+pub fn siege_act(holdings: &[Holding], attacks: impl Fn(PlayerId) -> bool) -> u8 {
+    let reached = holdings
+        .iter()
+        .filter(|h| h.kind.is_ground() && h.holder.is_some_and(&attacks))
+        .map(|h| if h.last { 3 } else { h.act })
+        .max()
+        .unwrap_or(0);
+    (reached + 1).min(3)
 }
 
 /// The news of a relief army come: `regiments` of it.
@@ -402,8 +485,11 @@ impl Running {
                         from.is_some(),
                     ));
                 }
-                Event::BeaconLit { comes, .. } => {
-                    lines.push(beacon_lit_news(attacker, comes.saturating_sub(now)));
+                Event::BeaconLit { beacon, comes, .. } => {
+                    // A beacon whose relief waits for the dawn hour says so.
+                    let dawn = (self.world.siege_beacons().get(usize::from(beacon)))
+                        .is_some_and(|b| b.setup.hour.is_some());
+                    lines.push(beacon_lit_news(attacker, comes.saturating_sub(now), dawn));
                 }
                 Event::ReliefCame { regiments, .. } => {
                     lines.push(relief_news(attacker, regiments));
@@ -526,15 +612,105 @@ mod tests {
     }
 
     #[test]
+    fn a_breach_and_a_gate_are_news_to_each_side() {
+        assert_eq!(breach_news(true), "Breach! The wall is open.");
+        assert_eq!(breach_news(false), "Breach! They are through the wall.");
+        assert_eq!(gate_news(true), "The gate is down.");
+        assert_eq!(gate_news(false), "Our gate is down!");
+    }
+
+    #[test]
+    fn news_lines_are_joined_without_doubling_a_full_stop() {
+        assert_eq!(join_news(&[]), "");
+        assert_eq!(join_news(&["You took Act 1"]), "You took Act 1");
+        assert_eq!(
+            join_news(&[
+                "You took Act 1",
+                gate_news(false),
+                "Relief has come: 4 regiments"
+            ]),
+            "You took Act 1. Our gate is down! Relief has come: 4 regiments"
+        );
+        assert_eq!(
+            join_news(&[
+                breach_news(true),
+                "The beacon is lit. Relief at dawn.",
+                "Rain"
+            ]),
+            "Breach! The wall is open. The beacon is lit. Relief at dawn. Rain"
+        );
+    }
+
+    #[test]
+    fn a_run_of_falling_walls_is_one_breach() {
+        let mut told = Breaches::default();
+        let at = Vec2::new(100.0, 100.0);
+        assert!(told.admit(false, 1000, at));
+        // The next tiles of the same stretch, a moment later: not again.
+        assert!(!told.admit(false, 1010, at + Vec2::new(2.0, 0.0)));
+        assert!(!told.admit(
+            false,
+            1000 + BREACH_GAP_TICKS - 1,
+            at + Vec2::new(10.0, 8.0)
+        ));
+        // A gate is its own news, even beside the breach.
+        assert!(told.admit(true, 1020, at));
+        assert!(!told.admit(true, 1030, at));
+        // Far along the wall, or long after, is another breach.
+        assert!(told.admit(false, 1040, at + Vec2::new(40.0, 0.0)));
+        assert!(told.admit(false, 1000 + BREACH_GAP_TICKS, at));
+    }
+
+    #[test]
+    fn the_siege_music_acts_follow_the_ground_the_attackers_hold() {
+        let attackers = |p: PlayerId| p == 0;
+        let mut hs = [
+            holding(1, false),
+            holding(2, false),
+            holding(3, true),
+            holding(2, false),
+        ];
+        assert_eq!(siege_act(&hs, attackers), 1, "the approach");
+        hs[0].holder = Some(0);
+        assert_eq!(siege_act(&hs, attackers), 2, "act 1 taken: the outer works");
+        // Ground the defenders hold counts for nothing.
+        hs[1].holder = Some(1);
+        assert_eq!(siege_act(&hs, attackers), 2);
+        hs[1].holder = Some(0);
+        assert_eq!(siege_act(&hs, attackers), 3, "act 2 taken: the last stand");
+        hs[2].holder = Some(0);
+        assert_eq!(siege_act(&hs, attackers), 3, "never past act 3");
+        // The last objective is act 3 whatever its number, and a hut or a
+        // lost holding raises nothing.
+        let mut hs = [holding(1, false), holding(1, true), holding(2, false)];
+        hs[1].holder = Some(0);
+        assert_eq!(siege_act(&hs, attackers), 3);
+        hs[1].holder = None;
+        hs[2].kind = HoldingKind::Hut { way: 0 };
+        hs[2].holder = Some(0);
+        assert_eq!(siege_act(&hs, attackers), 1);
+        assert_eq!(siege_act(&[], attackers), 1);
+    }
+
+    #[test]
     fn the_beat_news_has_each_sides_view() {
         let six = TICKS_PER_SECOND * 360;
         assert_eq!(
-            beacon_lit_news(false, six),
+            beacon_lit_news(false, six, false),
             "The beacon is lit. Relief comes in 6:00."
         );
         assert_eq!(
-            beacon_lit_news(true, six),
+            beacon_lit_news(true, six, false),
             "The defenders lit a beacon. Their relief comes in 6:00."
+        );
+        // A relief that waits for the dawn hour says so, not a delay.
+        assert_eq!(
+            beacon_lit_news(false, six, true),
+            "The beacon is lit. Relief at dawn."
+        );
+        assert_eq!(
+            beacon_lit_news(true, six, true),
+            "The defenders lit a beacon. Their relief comes at dawn."
         );
         assert_eq!(relief_news(false, 4), "Relief has come: 4 regiments");
         assert_eq!(relief_news(false, 1), "Relief has come: 1 regiment");

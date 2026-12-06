@@ -297,7 +297,7 @@ impl Mixer {
             Command::MusicVolume(v) => self.set_music_volume(f32::from(v) / 255.0),
             Command::MasterVolume(v) => self.master = f32::from(v) / 255.0,
             Command::BusVolume(bus, v) => self.buses[bus as usize] = f32::from(v) / 255.0,
-            Command::MusicTheme(v) => self.set_music_theme(v.min(SoundId::MENU_THEME)),
+            Command::MusicTheme(v) => self.set_music_theme(SoundId::valid_theme(v)),
             Command::StopEffects => {
                 for v in &mut self.voices {
                     v.active = false;

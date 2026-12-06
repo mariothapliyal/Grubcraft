@@ -1296,6 +1296,8 @@ struct Running {
     arrows: field::Arrows,
     /// Blows on buildings, shots at them, and buildings coming down.
     siege: siege::Siege,
+    /// The breaches and gates lately told, so a run of falling walls is one.
+    breaches: siege_ui::Breaches,
     /// How far open each gate's door leaves are drawn.
     gate_swings: buildings::GateSwings,
     /// Fallen standards, crows and grime (see [`aftermath`]).
@@ -2535,6 +2537,7 @@ impl App {
             ambient: ambient::Ambient::new(opts.fell_demo, opts.hamlet_demo),
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
+            breaches: siege_ui::Breaches::default(),
             gate_swings: buildings::GateSwings::default(),
             aftermath: aftermath::Aftermath::default(),
             ruin_clock: 0.0,
@@ -8799,6 +8802,12 @@ impl Running {
         if !self.match_started {
             return gc_audio::SoundId::MENU_THEME;
         }
+        // A Siege plays the theme of its act: it grows as the attackers take
+        // the ground.
+        if let Some(view) = self.world.siege_view() {
+            let act = siege_ui::siege_act(self.world.holdings(), |p| view.attacks(p));
+            return gc_audio::SoundId::siege_theme(act);
+        }
         let side = self.sandbox.side;
         match self.theme_of_side {
             Some((of, theme)) if of == side => theme,
@@ -9462,10 +9471,37 @@ impl Running {
                     let look = self.siege.look(structure);
                     let friendly = look.is_some_and(|l| !self.world.hostile(side, l.owner));
                     if self.reveal_all || friendly || shown.contains(&structure) {
+                        // A defender's wall or gate felled in a Siege: a
+                        // breach or a gate down, told once for a run of them.
+                        let mut works = None;
                         if let Some(l) = look {
                             self.cinema
                                 .blow(l.centre(), focus, distance, cinema::BUILDING_FELL);
                             self.director.note(l.centre(), director::BUILDING_FELL);
+                            let gate = l.part == ambient::town::Part::Gate;
+                            let wall = l.role == gc_sim::structures::Role::Wall;
+                            if (gate || wall)
+                                && !old_news
+                                && let Some(view) = self.world.siege_view()
+                                && view.defends(l.owner)
+                            {
+                                works = Some((gate, l.centre(), view.attacks(side)));
+                            }
+                        }
+                        if let Some((gate, at, attacker)) = works
+                            && self.breaches.admit(gate, self.world.tick_count(), at)
+                        {
+                            news.push(if gate {
+                                siege_ui::gate_news(attacker)
+                            } else {
+                                siege_ui::breach_news(attacker)
+                            });
+                            let sound = if gate {
+                                siege::Sound::GateDown
+                            } else {
+                                siege::Sound::Breach
+                            };
+                            self.siege.cue(sound, at);
                         }
                         self.siege.fallen(structure);
                     } else {
@@ -9731,7 +9767,7 @@ impl Running {
         news.extend(company_lines.iter().map(String::as_str));
         // Said together, so none hides another from the same tick.
         if !news.is_empty() {
-            self.say(news.join(". "));
+            self.say(siege_ui::join_news(&news));
         }
         for b in self.world.blows() {
             self.puppets.struck(b);

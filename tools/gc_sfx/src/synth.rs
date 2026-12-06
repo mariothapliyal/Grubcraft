@@ -4,6 +4,7 @@ use crate::det::Det;
 use gc_audio::SoundId;
 use std::f32::consts::TAU;
 
+mod siege;
 mod themes;
 
 pub const SFX_RATE: u32 = 22_050;
@@ -103,6 +104,26 @@ pub fn all() -> Vec<Rendered> {
     clips.push(music(SoundId::MusicConcordCalm, themes::concord_calm()));
     clips.push(music(SoundId::MusicConcordBattle, themes::concord_battle()));
     clips.push(music(SoundId::MusicMenu, themes::menu()));
+    // The Siege: its news and its breaches, then its theme in three acts,
+    // set at levels that rise with the acts, so the music builds as the siege does.
+    clips.push(sfx(SoundId::Breach, 0.9, siege::breach()));
+    clips.push(sfx(SoundId::GateDown, 0.9, siege::gate_down()));
+    clips.push(sfx(SoundId::HoldingTaken, 0.8, siege::holding_taken()));
+    clips.push(sfx(SoundId::HoldingLost, 0.8, siege::holding_lost()));
+    clips.push(sfx(SoundId::BeaconLit, 0.8, siege::beacon_lit()));
+    clips.push(sfx(SoundId::ReliefHorns, 0.75, siege::relief_horns()));
+    let act = |id, peak: f32, buf: Buf| Rendered {
+        id,
+        rate: MUSIC_RATE,
+        looped: true,
+        pcm: buf.finish(peak, false),
+    };
+    clips.push(act(SoundId::MusicSiege1Calm, 0.40, siege::act1_calm()));
+    clips.push(act(SoundId::MusicSiege1Battle, 0.52, siege::act1_battle()));
+    clips.push(act(SoundId::MusicSiege2Calm, 0.53, siege::act2_calm()));
+    clips.push(act(SoundId::MusicSiege2Battle, 0.9, siege::act2_battle()));
+    clips.push(act(SoundId::MusicSiege3Calm, 0.9, siege::act3_calm()));
+    clips.push(act(SoundId::MusicSiege3Battle, 0.9, siege::act3_battle()));
     clips
 }
 
@@ -1817,6 +1838,9 @@ mod tests {
                     SoundId::MusicConcordCalm | SoundId::MusicConcordBattle => {
                         themes::CONCORD.seconds()
                     }
+                    SoundId::MusicSiege1Calm | SoundId::MusicSiege1Battle => siege::ACT1.seconds(),
+                    SoundId::MusicSiege2Calm | SoundId::MusicSiege2Battle => siege::ACT2.seconds(),
+                    SoundId::MusicSiege3Calm | SoundId::MusicSiege3Battle => siege::ACT3.seconds(),
                     _ => themes::MENU.seconds(),
                 };
                 assert!((seconds - want).abs() < 0.01, "{:?}", c.id);
@@ -1833,7 +1857,8 @@ mod tests {
     #[test]
     fn music_layers_are_the_same_length() {
         let clips = bank();
-        for theme in 0..SoundId::MENU_THEME {
+        let themes = (0..SoundId::MENU_THEME).chain((1..=3).map(SoundId::siege_theme));
+        for theme in themes {
             let (calm, battle) = SoundId::theme(theme);
             assert_eq!(
                 clips[calm as usize].pcm.len(),
