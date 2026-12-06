@@ -346,6 +346,10 @@ pub enum Sound {
     Chime,
     /// A hidden trap goes off.
     Sprung,
+    /// A stretch of a fortress wall is felled (see `siege_ui::Breaches`).
+    Breach,
+    /// A gate or gatehouse is destroyed.
+    GateDown,
 }
 
 /// A soldier at a building's wall on screen: where he stands, the way he
@@ -714,6 +718,13 @@ impl Siege {
             }
             WallTwist::None => {}
         }
+    }
+
+    /// A sound of the siege's own, told by the game (a breach, a gate down),
+    /// heard where it happened.
+    pub fn cue(&mut self, sound: Sound, at: Vec2) {
+        // Told once in a while, so never crowded out by the blows of a frame.
+        self.noises.push(Noise { sound, at });
     }
 
     fn noise(&mut self, sound: Sound, at: Vec2) {

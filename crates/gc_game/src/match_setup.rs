@@ -502,6 +502,7 @@ impl Running {
             ambient,
             arrows,
             siege,
+            breaches,
             gate_swings,
             aftermath,
             ruin_clock,
@@ -691,6 +692,7 @@ impl Running {
         ambient.town.clear();
         *arrows = field::Arrows::new(field::MAX_STUCK);
         siege.clear();
+        *breaches = Default::default();
         *gate_swings = Default::default();
         aftermath.clear();
         *ruin_clock = 0.0;
