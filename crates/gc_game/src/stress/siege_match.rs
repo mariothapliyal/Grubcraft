@@ -146,7 +146,12 @@ pub(super) fn play_sized(
             let mut used = [0; 2];
             for p in 0..factions.len() as PlayerId {
                 let Some(b) = world.bank(p) else { continue };
-                out.capped &= (SUPPLY_BASE..=SUPPLY_MAX).contains(&b.supply_cap);
+                let share = match world.siege_view() {
+                    Some(v) if v.attacks(p) => v.attacker_percent,
+                    _ => 100,
+                };
+                let caps = SUPPLY_BASE * share / 100..=SUPPLY_MAX * share / 100;
+                out.capped &= caps.contains(&b.supply_cap);
                 used[usize::from(!attacking(p))] += b.supply_used;
             }
             for (peak, u) in out.peak.iter_mut().zip(used) {

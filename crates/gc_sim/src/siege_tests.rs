@@ -12,9 +12,10 @@ use crate::gates::GateMode;
 use crate::nav::CELLS_PER_TILE;
 use crate::scenario::DRILL_UNITS;
 use crate::siege::{
-    ADD_SECS, BOUND_SUPPLY, BeaconSetup, CHEST_GRUB_PER_MIN, CHEST_MARROW_PER_MIN, HUT_HOLD_SECS,
-    HoldingKind, HoldingSetup, KEEP_HOLD_SECS, LineSetup, PAY_SECS, ROAD_POINTS, ReliefSetup,
-    SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP, WaySetup, WorkSetup,
+    ADD_SECS, ATTACKER_PERCENT, BOUND_SUPPLY, BeaconSetup, CHEST_GRUB_PER_MIN,
+    CHEST_MARROW_PER_MIN, HUT_HOLD_SECS, HoldingKind, HoldingSetup, KEEP_HOLD_SECS, LineSetup,
+    PAY_SECS, ROAD_POINTS, ReliefSetup, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS,
+    TOWER_CAP, WaySetup, WorkSetup,
 };
 use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, StructureView, Trap, WallTwist};
 use crate::test_util::{order, spawn};
@@ -177,7 +178,7 @@ fn world_with(ground: crate::Ground, beats: &Beats) -> World {
     assert!(w.siege(&SiegeSetup {
         attackers: 1 << A,
         clock_ticks: CLOCK_SECS * TICKS_PER_SECOND,
-        attacker_percent: 130,
+        attacker_percent: ATTACKER_PERCENT,
         holdings: &holdings,
         works: &works,
         lines: &[
@@ -323,6 +324,13 @@ fn an_attacker_may_lay_a_forward_camp_by_a_holding_it_holds() {
     assert!(order(&mut w, A, build));
 }
 
+/// An attacker's supply cap for a defender's `cap`: the test worlds'
+/// attackers take the mode's share (Mario, 2026-12-06: the cap matches the
+/// chest).
+fn attackers(cap: u32) -> u32 {
+    cap * ATTACKER_PERCENT / 100
+}
+
 #[test]
 fn taking_a_holding_shakes_the_defenders_adds_time_and_raises_supply() {
     let mut w = world();
@@ -330,7 +338,7 @@ fn taking_a_holding_shakes_the_defenders_adds_time_and_raises_supply() {
     let defender = spawn(&mut w, D2, SOLDIERS, 30, 100);
     let morale = |w: &World| w.regiments.get(defender).unwrap().morale_points;
     let clock = w.siege_view().unwrap().clock_end.unwrap();
-    assert_eq!(w.bank(A).unwrap().supply_cap, SUPPLY_BASE);
+    assert_eq!(w.bank(A).unwrap().supply_cap, attackers(SUPPLY_BASE));
     assert_eq!(
         w.bank(D1).unwrap().supply_cap,
         SUPPLY_BASE + SUPPLY_PER_HOLDING
@@ -356,7 +364,7 @@ fn taking_a_holding_shakes_the_defenders_adds_time_and_raises_supply() {
     );
     assert_eq!(
         w.bank(A).unwrap().supply_cap,
-        SUPPLY_BASE + SUPPLY_PER_HOLDING
+        attackers(SUPPLY_BASE + SUPPLY_PER_HOLDING)
     );
     assert_eq!(w.bank(D1).unwrap().supply_cap, SUPPLY_BASE);
 }
@@ -559,7 +567,7 @@ fn a_hut_pays_nothing_and_its_way_stays_shut_until_the_attackers_hold_it() {
     assert!(!w.nav.standable(D1, way), "and to everyone");
     assert_eq!(
         w.bank(A).unwrap().supply_cap,
-        SUPPLY_BASE,
+        attackers(SUPPLY_BASE),
         "nobody holds the hut yet"
     );
     spawn(&mut w, A, SOLDIERS, HUT.0 + 2, HUT.1);
@@ -567,7 +575,7 @@ fn a_hut_pays_nothing_and_its_way_stays_shut_until_the_attackers_hold_it() {
     assert_eq!(w.holdings()[3].holder, Some(A));
     assert_eq!(
         w.bank(A).unwrap().supply_cap,
-        SUPPLY_BASE,
+        attackers(SUPPLY_BASE),
         "a hut raises no supply"
     );
     assert_eq!(

@@ -2238,7 +2238,7 @@ fn near_limit(s: &Sense) -> bool {
 
 /// The most supply it can ever field: [`SUPPLY_LIMIT`], or in a Siege its
 /// own cap, which its holdings raise past that.
-fn supply_ceiling(s: &Sense, b: gc_sim::economy::Bank) -> u32 {
+pub(super) fn supply_ceiling(s: &Sense, b: gc_sim::economy::Bank) -> u32 {
     if s.world.siege_view().is_some() {
         b.supply_cap
     } else {

@@ -13,8 +13,9 @@
 //!   standing regiments within [`TAKE_TILES`] for [`TAKE_SECS`] seconds,
 //!   with no hostile regiment as near; regiments up on a walkway don't
 //!   count. A holding raises its holder's supply cap by
-//!   [`SUPPLY_PER_HOLDING`] (from [`SUPPLY_BASE`] up to [`SUPPLY_MAX`];
-//!   housing doesn't count in a Siege). When the attackers take one, every
+//!   [`SUPPLY_PER_HOLDING`] (from [`SUPPLY_BASE`] up to [`SUPPLY_MAX`],
+//!   an attacker's cap times [`SiegeSetup::attacker_percent`] as its chest
+//!   is; housing doesn't count in a Siege). When the attackers take one, every
 //!   defending regiment loses [`LOST_GROUND_MORALE`] morale, and the first
 //!   time they take one that adds time the clock runs [`ADD_SECS`] longer.
 //! - **The last objective.** Attackers holding it (taken, then held) for
@@ -271,7 +272,8 @@ pub struct SiegeSetup<'a> {
     pub attackers: u8,
     /// The clock, in ticks from the start of the battle; 0 for none.
     pub clock_ticks: u32,
-    /// The attackers' share of the chest, in percent of the defenders'.
+    /// The attackers' share of the chest and of the supply cap, in percent
+    /// of the defenders'.
     pub attacker_percent: u32,
     pub holdings: &'a [HoldingSetup],
     /// Laid first, so walls run up to the gates and towers.
@@ -334,6 +336,8 @@ pub struct SiegeView {
     pub clock_end: Option<u32>,
     /// How long the attackers have held the last objective, ticks.
     pub keep_held: u32,
+    /// The attackers' share of the chest and the supply cap, percent.
+    pub attacker_percent: u32,
 }
 
 impl SiegeView {
@@ -431,10 +435,26 @@ impl Siege {
         held
     }
 
-    /// Each player's supply cap now.
+    /// Each player's supply cap now: from [`SUPPLY_BASE`] up to
+    /// [`SUPPLY_MAX`] by holdings held, and an attacker's that times
+    /// `attacker_percent`, as its war chest is (Mario, 2026-12-06: else
+    /// both sides sit at the same cap and the bigger chest buys nothing).
     pub(crate) fn supply_caps(&self) -> [u32; MAX_PARTIES] {
         let held = self.held();
-        core::array::from_fn(|p| (SUPPLY_BASE + SUPPLY_PER_HOLDING * held[p]).min(SUPPLY_MAX))
+        core::array::from_fn(|p| {
+            let cap = (SUPPLY_BASE + SUPPLY_PER_HOLDING * held[p]).min(SUPPLY_MAX);
+            cap * self.share(p as PlayerId) / 100
+        })
+    }
+
+    /// Player `p`'s share of the chest and of the supply cap, percent:
+    /// `attacker_percent` for an attacker, 100 for a defender.
+    fn share(&self, p: PlayerId) -> u32 {
+        if self.attacks(p) {
+            self.attacker_percent
+        } else {
+            100
+        }
     }
 
     /// Whether `p` may lay a main building at `at`: only an attacker, near
@@ -462,11 +482,7 @@ impl Siege {
 
     /// What player `p` is paid each [`PAY_SECS`]: (Grub, Marrow).
     pub(crate) fn pay(&self, p: PlayerId, held: u32) -> (u32, u32) {
-        let share = if self.attacks(p) {
-            self.attacker_percent
-        } else {
-            100
-        };
+        let share = self.share(p);
         let grub = CHEST_GRUB_PER_MIN * share / 100 + HOLDING_GRUB_PER_MIN * held;
         let marrow = CHEST_MARROW_PER_MIN * share / 100 + HOLDING_MARROW_PER_MIN * held;
         (grub * PAY_SECS / 60, marrow * PAY_SECS / 60)
@@ -478,6 +494,7 @@ impl Siege {
             defenders: self.defenders,
             clock_end: (self.clock_end > 0).then_some(self.clock_end),
             keep_held: self.keep_held,
+            attacker_percent: self.attacker_percent,
         }
     }
 
