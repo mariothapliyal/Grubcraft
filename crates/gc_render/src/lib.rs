@@ -1348,7 +1348,10 @@ impl Renderer {
         let terrain_pipeline = terrain(Target::Color(hdr_target, "fs_terrain"));
         let terrain_shadow_pipeline = terrain(Target::Shadow);
         let kept_ground = (options.keep_ground
-            && downlevel.contains(wgpu::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE))
+            && adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE))
         .then(|| {
             let layouts = kept_ground::KeptGround::layouts(&device);
             let with = |second: &wgpu::BindGroupLayout, fs| {

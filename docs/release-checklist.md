@@ -24,6 +24,7 @@ Do this from the downloaded zip on a machine with no repo checkout. Not from `ta
 
 - The zip holds a `Grubcraft` folder with `grubcraft.exe`, `grubcraft.pdb` and `Read me.txt`.
 - SmartScreen shows. More info, then Run anyway, starts the game.
+- Try it once on a PC without the Visual C++ Redistributable (a fresh Windows install or a Windows Sandbox): the game must start there too.
 - The firewall question appears when hosting. Allow on Private networks.
 - The main menu, a battle with AI, and sound all work.
 
