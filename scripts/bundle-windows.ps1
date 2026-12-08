@@ -12,9 +12,15 @@ Set-Location (Join-Path $PSScriptRoot '..')
 # proc-macros. Added to RUSTFLAGS, not set in .cargo/config.toml, because
 # CI's RUSTFLAGS would override the config file.
 $target = 'x86_64-pc-windows-msvc'
-$env:RUSTFLAGS = "$env:RUSTFLAGS -C target-feature=+crt-static".Trim()
-cargo build --release -p gc_game --target $target
-if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+$rustflags = $env:RUSTFLAGS
+try {
+    $env:RUSTFLAGS = "$rustflags -C target-feature=+crt-static".Trim()
+    cargo build --release -p gc_game --target $target
+    if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+} finally {
+    # Later cargo runs in the same terminal keep their own flags.
+    $env:RUSTFLAGS = $rustflags
+}
 $out = "target/$target/release"
 python scripts/check-windows-imports.py "$out/grubcraft.exe"
 if ($LASTEXITCODE -ne 0) { throw 'grubcraft.exe needs DLLs a plain Windows PC lacks' }

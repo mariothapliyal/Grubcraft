@@ -13020,6 +13020,7 @@ fn wheel_rows(rest: &mut f32, delta: &MouseScrollDelta) -> i32 {
 }
 
 fn main() {
+    gc_platform::diag::attach_terminal();
     let opts = parse_args();
     if let Some(dir) = gc_ui::settings::app_dir() {
         gc_platform::diag::init(&dir);

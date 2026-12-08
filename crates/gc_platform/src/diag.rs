@@ -111,18 +111,57 @@ pub fn alert(text: &str) {
         return;
     }
     let mut body = text.to_string();
-    if let Some(state) = STATE.get() {
+    if let Some(state) = STATE.get()
+        && state.log.try_lock().is_ok_and(|log| log.is_some())
+    {
         let _ = write!(
             body,
-            "\n\nDetails are in {}",
+            "\n\nDetails are in {} (grubcraft.1.log once the game has started again).",
             log_file(&state.dir).display()
         );
     }
     message_box(&body);
 }
 
+/// Let a released Windows exe started from a terminal print there (usage
+/// text, argument errors, `--frames` stats): with no console window of its
+/// own it has no stderr unless it borrows the terminal's. Pipes a launcher
+/// gives it (the smoke run's) are kept. Call first thing in `main`.
+pub fn attach_terminal() {
+    #[cfg(windows)]
+    {
+        const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetStdHandle(which: u32) -> isize;
+            fn AttachConsole(process: u32) -> i32;
+        }
+        // SAFETY: plain Win32 calls with no pointers. A null or invalid
+        // handle means nothing was given; failing to attach (no terminal)
+        // leaves things as they were.
+        unsafe {
+            if matches!(GetStdHandle(STD_ERROR_HANDLE), 0 | -1) {
+                AttachConsole(ATTACH_PARENT_PROCESS);
+            }
+        }
+    }
+}
+
+/// On its own thread, so that the box's message loop never runs the game
+/// window's handlers while a caller on the main thread (a panic inside a
+/// window event) is still on the stack. The caller waits for the click.
 #[cfg(windows)]
 fn message_box(text: &str) {
+    let text = text.to_string();
+    let _ = std::thread::Builder::new()
+        .name("alert".into())
+        .spawn(move || message_box_here(&text))
+        .map(std::thread::JoinHandle::join);
+}
+
+#[cfg(windows)]
+fn message_box_here(text: &str) {
     const MB_ICONERROR: u32 = 0x10;
     const MB_SETFOREGROUND: u32 = 0x1_0000;
     #[link(name = "user32")]
@@ -218,7 +257,15 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
         Ok(path) => format!("The crash report is {}", path.display()),
         Err(e) => format!("Could not save a crash report: {e}"),
     };
-    alert(&format!("Grubcraft crashed: {message}\n\n{saved}"));
+    // One box: a second panic (another thread, while the first box waits)
+    // only logs, and the first one's abort ends the game.
+    static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let text = format!("Grubcraft crashed: {message}\n\n{saved}");
+    if SHOWN.swap(true, Ordering::AcqRel) {
+        log(format_args!("{text}"));
+    } else {
+        alert(&text);
+    }
 }
 
 struct CrashInfo<'a> {

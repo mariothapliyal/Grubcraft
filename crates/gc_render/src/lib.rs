@@ -812,9 +812,10 @@ struct OverlayGpu {
 /// driver offers it, so a Windows PC ran the game on Vulkan while CI's
 /// Windows smoke run only ever tested Direct3D 12 (on WARP). Windows now
 /// tries Direct3D 12 first and Vulkan only if that fails. `WGPU_BACKEND`
-/// (for example `vulkan`) picks one instead.
+/// (for example `vulkan`) picks one instead, if this build has it.
 fn backend_order() -> Vec<wgpu::Backends> {
-    if let Some(chosen) = wgpu::Backends::from_env() {
+    let chosen = wgpu::Backends::from_env().map(|b| b & wgpu::Backends::PRIMARY);
+    if let Some(chosen) = chosen.filter(|b| !b.is_empty()) {
         vec![chosen]
     } else if cfg!(windows) {
         vec![wgpu::Backends::DX12, wgpu::Backends::VULKAN]
@@ -823,48 +824,62 @@ fn backend_order() -> Vec<wgpu::Backends> {
     }
 }
 
-/// The first GPU, through the APIs of [`backend_order`], that can draw to
-/// the window and do what the renderer needs; else the last API's error.
+/// The first hardware GPU, through the APIs of [`backend_order`], that can
+/// draw to the window and do what the renderer needs. A software renderer
+/// (WARP, lavapipe) is taken only when no API offers a hardware one: a PC
+/// whose GPU has no usable Direct3D 12 still gets it through Vulkan. With
+/// none at all, the first API's error, which is the one that matters.
 async fn open_adapter(
     target: impl Into<wgpu::SurfaceTarget<'static>> + Clone,
 ) -> Result<(wgpu::Surface<'static>, wgpu::Adapter), InitError> {
+    let mut software = None;
     let mut failure = None;
     for backends in backend_order() {
-        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-        desc.backends = backends;
-        // FXC, the compiler CI's Windows smoke run tests, unless
-        // `WGPU_DX12_COMPILER` says otherwise. wgpu's default would pick up
-        // any dxcompiler.dll on the PATH, of whatever version.
-        desc.backend_options.dx12.shader_compiler =
-            wgpu::Dx12Compiler::from_env().unwrap_or(wgpu::Dx12Compiler::Fxc);
-        let instance = wgpu::Instance::new(desc);
-        let opened = async {
-            let surface = instance
-                .create_surface(target.clone())
-                .map_err(InitError::Surface)?;
-            let adapter = instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    // Integrated GPUs are the target and save laptop battery.
-                    power_preference: wgpu::PowerPreference::LowPower,
-                    compatible_surface: Some(&surface),
-                    force_fallback_adapter: false,
-                    apply_limit_buckets: false,
-                })
-                .await
-                .map_err(InitError::Adapter)?;
-            check_adapter(&adapter)?;
-            Ok((surface, adapter))
-        }
-        .await;
-        match opened {
-            Ok(found) => return Ok(found),
+        match try_backend(backends, target.clone()).await {
+            Ok((surface, adapter)) => {
+                if adapter.get_info().device_type != wgpu::DeviceType::Cpu {
+                    return Ok((surface, adapter));
+                }
+                logln!("grubcraft: only a software GPU through {backends:?}");
+                software.get_or_insert((surface, adapter));
+            }
             Err(e) => {
                 logln!("grubcraft: no GPU through {backends:?}: {e}");
-                failure = Some(e);
+                failure.get_or_insert(e);
             }
         }
     }
-    Err(failure.unwrap_or(InitError::Unsupported("find any graphics API")))
+    software.ok_or_else(|| failure.unwrap_or(InitError::Unsupported("find any graphics API")))
+}
+
+/// The preferred GPU through `backends` that passes [`check_adapter`].
+async fn try_backend(
+    backends: wgpu::Backends,
+    target: impl Into<wgpu::SurfaceTarget<'static>>,
+) -> Result<(wgpu::Surface<'static>, wgpu::Adapter), InitError> {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    desc.backends = backends;
+    // FXC, the compiler CI's Windows smoke run tests, unless
+    // `WGPU_DX12_COMPILER` says otherwise. wgpu's default would pick up any
+    // dxcompiler.dll on the PATH, of whatever version.
+    desc.backend_options.dx12.shader_compiler =
+        wgpu::Dx12Compiler::from_env().unwrap_or(wgpu::Dx12Compiler::Fxc);
+    let instance = wgpu::Instance::new(desc);
+    let surface = instance
+        .create_surface(target)
+        .map_err(InitError::Surface)?;
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            // Integrated GPUs are the target and save laptop battery.
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })
+        .await
+        .map_err(InitError::Adapter)?;
+    check_adapter(&adapter)?;
+    Ok((surface, adapter))
 }
 
 /// Soldiers are posed by a compute pass into buffers that the vertex
