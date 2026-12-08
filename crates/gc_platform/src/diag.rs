@@ -100,6 +100,53 @@ pub fn log(args: Arguments<'_>) {
     }
 }
 
+/// Tell the player why the game stopped, in a message box that names the
+/// log file. A double-clicked Windows exe has no console, so without this a
+/// failed start just vanishes. Logs the text too. Shows nothing on other
+/// systems, or with `GRUBCRAFT_NO_DIALOGS` set (the smoke run sets it, so a
+/// failure cannot sit waiting for a click).
+pub fn alert(text: &str) {
+    log(format_args!("{text}"));
+    if std::env::var_os("GRUBCRAFT_NO_DIALOGS").is_some() {
+        return;
+    }
+    let mut body = text.to_string();
+    if let Some(state) = STATE.get() {
+        let _ = write!(
+            body,
+            "\n\nDetails are in {}",
+            state.dir.join("logs").join("grubcraft.log").display()
+        );
+    }
+    message_box(&body);
+}
+
+#[cfg(windows)]
+fn message_box(text: &str) {
+    const MB_OK: u32 = 0x0;
+    const MB_ICONERROR: u32 = 0x10;
+    const MB_SETFOREGROUND: u32 = 0x1_0000;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(owner: isize, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (text, caption) = (wide(text), wide("Grubcraft"));
+    // SAFETY: both strings are NUL-terminated and outlive the call; no owner
+    // window, so the box is modal to nothing and safe from any thread.
+    unsafe {
+        MessageBoxW(
+            0,
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn message_box(_text: &str) {}
+
 /// `eprintln!` that also goes to the log file. Defined here so every crate
 /// can use it as `gc_platform::logln!`.
 #[macro_export]
@@ -164,8 +211,13 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
         "PANIC on thread {thread} at {location}: {message}"
     ));
     match write_report(&state.dir.join("crashes"), unix_time, &report) {
-        Ok(path) => logln!("crash report saved to {}", path.display()),
-        Err(e) => logln!("could not save a crash report: {e}"),
+        Ok(path) => alert(&format!(
+            "Grubcraft crashed: {message}\n\nThe crash report is {}",
+            path.display()
+        )),
+        Err(e) => alert(&format!(
+            "Grubcraft crashed: {message}\n\nCould not save a crash report: {e}"
+        )),
     }
 }
 

@@ -5,8 +5,9 @@ Starting the game
 -----------------
 1. Unzip the whole folder first. Do not run the game from inside the zip.
 2. Open the Grubcraft folder and double-click grubcraft.exe.
-Everything the game needs is inside grubcraft.exe. You can move the
-folder anywhere.
+Everything the game needs is inside grubcraft.exe, so nothing else needs
+installing. You can move the folder anywhere. The exe is big: the first
+start can take half a minute while Windows Defender scans it.
 
 "Windows protected your PC" (SmartScreen)
 -----------------------------------------
@@ -15,6 +16,11 @@ first time. This is normal.
 1. Click "More info".
 2. Click "Run anyway".
 Windows remembers your choice.
+
+If instead Windows says "Smart App Control blocked an app", there is no
+"Run anyway": Smart App Control blocks every app that is not signed by a
+known publisher. Turn it off in Windows Security > App & browser control >
+Smart App Control settings.
 
 Allow Grubcraft through the firewall
 ------------------------------------
@@ -57,7 +63,8 @@ finds games on the same Wi-Fi.
 
 If the game crashes or won't start
 ----------------------------------
-Grubcraft keeps a log and writes a crash report. Send the newest files
+If the game cannot start or crashes, a message box says why and where
+the log is. Grubcraft keeps a log and writes a crash report. Send the newest files
 from these folders to whoever gave you the game:
   %APPDATA%\Grubcraft (paste that into the Explorer address bar)
     crashes   (one text file per crash)

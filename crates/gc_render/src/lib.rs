@@ -808,10 +808,92 @@ struct OverlayGpu {
     gpu_bytes: u64,
 }
 
+/// Graphics APIs to try, in order. wgpu alone takes Vulkan first wherever a
+/// driver offers it, so a Windows PC ran the game on Vulkan while CI's
+/// Windows smoke run only ever tested Direct3D 12 (on WARP). Windows now
+/// tries Direct3D 12 first and Vulkan only if that fails. `WGPU_BACKEND`
+/// (for example `vulkan`) picks one instead.
+fn backend_order() -> Vec<wgpu::Backends> {
+    if let Some(chosen) = wgpu::Backends::from_env() {
+        vec![chosen]
+    } else if cfg!(windows) {
+        vec![wgpu::Backends::DX12, wgpu::Backends::VULKAN]
+    } else {
+        vec![wgpu::Backends::PRIMARY]
+    }
+}
+
+/// The first GPU, through the APIs of [`backend_order`], that can draw to
+/// the window and do what the renderer needs; else the last API's error.
+async fn open_adapter(
+    target: impl Into<wgpu::SurfaceTarget<'static>> + Clone,
+) -> Result<(wgpu::Surface<'static>, wgpu::Adapter), InitError> {
+    let mut failure = None;
+    for backends in backend_order() {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        desc.backends = backends;
+        // FXC, the compiler CI's Windows smoke run tests, unless
+        // `WGPU_DX12_COMPILER` says otherwise. wgpu's default would pick up
+        // any dxcompiler.dll on the PATH, of whatever version.
+        desc.backend_options.dx12.shader_compiler =
+            wgpu::Dx12Compiler::from_env().unwrap_or(wgpu::Dx12Compiler::Fxc);
+        let instance = wgpu::Instance::new(desc);
+        let opened = async {
+            let surface = instance
+                .create_surface(target.clone())
+                .map_err(InitError::Surface)?;
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    // Integrated GPUs are the target and save laptop battery.
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    compatible_surface: Some(&surface),
+                    force_fallback_adapter: false,
+                    apply_limit_buckets: false,
+                })
+                .await
+                .map_err(InitError::Adapter)?;
+            check_adapter(&adapter)?;
+            Ok((surface, adapter))
+        }
+        .await;
+        match opened {
+            Ok(found) => return Ok(found),
+            Err(e) => {
+                logln!("grubcraft: no GPU through {backends:?}: {e}");
+                failure = Some(e);
+            }
+        }
+    }
+    Err(failure.unwrap_or(InitError::Unsupported("find any graphics API")))
+}
+
+/// Soldiers are posed by a compute pass into buffers that the vertex
+/// shaders read. Vulkan, Metal and Direct3D 12 all can.
+fn check_adapter(adapter: &wgpu::Adapter) -> Result<(), InitError> {
+    let downlevel = adapter.get_downlevel_capabilities().flags;
+    for (flag, what) in [
+        (wgpu::DownlevelFlags::COMPUTE_SHADERS, "run compute shaders"),
+        (
+            wgpu::DownlevelFlags::VERTEX_STORAGE,
+            "read storage buffers in vertex shaders",
+        ),
+    ] {
+        if !downlevel.contains(flag) {
+            return Err(InitError::Unsupported(what));
+        }
+    }
+    if adapter.limits().max_storage_buffers_per_shader_stage < soldiers::POSE_STORAGE_BUFFERS {
+        return Err(InitError::Unsupported(
+            "bind the eight storage buffers soldier posing needs",
+        ));
+    }
+    Ok(())
+}
+
 impl Renderer {
     /// Create the renderer for a window (or any surface target).
     pub async fn new(
-        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        target: impl Into<wgpu::SurfaceTarget<'static>> + Clone,
         window_width: u32,
         window_height: u32,
         options: RendererOptions,
@@ -822,41 +904,7 @@ impl Renderer {
             ..options
         };
         let (width, height) = scaled(window_width, window_height, options.render_scale);
-        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-        desc.backends = wgpu::Backends::PRIMARY;
-        let instance = wgpu::Instance::new(desc);
-        let surface = instance
-            .create_surface(target)
-            .map_err(InitError::Surface)?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                // Integrated GPUs are the target and save laptop battery.
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(InitError::Adapter)?;
-        // Soldiers are posed by a compute pass into buffers that the vertex
-        // shaders read. Vulkan, Metal and Direct3D 12 all can.
-        let downlevel = adapter.get_downlevel_capabilities().flags;
-        for (flag, what) in [
-            (wgpu::DownlevelFlags::COMPUTE_SHADERS, "run compute shaders"),
-            (
-                wgpu::DownlevelFlags::VERTEX_STORAGE,
-                "read storage buffers in vertex shaders",
-            ),
-        ] {
-            if !downlevel.contains(flag) {
-                return Err(InitError::Unsupported(what));
-            }
-        }
-        if adapter.limits().max_storage_buffers_per_shader_stage < soldiers::POSE_STORAGE_BUFFERS {
-            return Err(InitError::Unsupported(
-                "bind the eight storage buffers soldier posing needs",
-            ));
-        }
+        let (surface, adapter) = open_adapter(target).await?;
         // The HDR image at 4 bytes a pixel where the GPU can draw into that
         // format (Apple, most desktop GPUs), else 8.
         let small_hdr = adapter
