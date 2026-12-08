@@ -430,8 +430,10 @@ A crash on a friend's machine has to leave something to read, because stderr is 
 - Memory reported from `task_info` physical footprint (what Activity Monitor shows).
 
 ### Windows (10 and 11, x64)
-- DirectX 12 backend, Vulkan fallback.
+- DirectX 12 backend (FXC shader compiler), Vulkan fallback. The renderer asks for Direct3D 12 first itself (`gc_render::backend_order`): wgpu on its own takes Vulkan first wherever a driver has it, so until December 2026 real Windows PCs ran on Vulkan while the CI smoke run only tested Direct3D 12. `WGPU_BACKEND` and `WGPU_DX12_COMPILER` override.
 - Single `.exe` (the packs are inside it; a separate `grubcraft.pak` is a target). Windows Firewall asks once when hosting; we document "allow on private networks".
+- The C runtime is linked into the exe (`+crt-static`, set by `scripts/bundle-windows.ps1`), so it needs no Visual C++ Redistributable. Until December 2026 it imported `VCRUNTIME140.dll`, which GitHub's runners have and many PCs do not, so the game could not start there while CI stayed green. `scripts/check-windows-imports.py` fails the build if the exe imports any Visual C++ or UCRT DLL.
+- Release builds open no console window (`windows_subsystem = "windows"`). A failed start or a crash shows a message box naming the log (`gc_platform::diag::alert`); `GRUBCRAFT_NO_DIALOGS` turns the box off, as the smoke run does.
 - Unsigned builds show a SmartScreen warning on first run ("More info → Run anyway").
 - Memory reported from the process working set and commit size.
 

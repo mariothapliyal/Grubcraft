@@ -162,6 +162,12 @@
 //! effect at the camera's focus in slow motion, and `--fx-still` freezes them
 //! at several ages, to look at them.
 
+// A released Windows exe opens no console window beside the game. Its log
+// lines still reach a pipe the launcher gives it (the smoke run reads them)
+// and always reach the log file; a failed start shows a message box
+// (`gc_platform::diag::alert`).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod aftermath;
 mod ambient;
 mod army_shape;
@@ -2789,7 +2795,7 @@ impl ApplicationHandler for App {
             return;
         }
         if let Err(e) = self.start(event_loop) {
-            logln!("grubcraft: failed to start: {e}");
+            gc_platform::diag::alert(&format!("Grubcraft could not start: {e}"));
             event_loop.exit();
         }
     }
@@ -13014,6 +13020,7 @@ fn wheel_rows(rest: &mut f32, delta: &MouseScrollDelta) -> i32 {
 }
 
 fn main() {
+    gc_platform::diag::attach_terminal();
     let opts = parse_args();
     if let Some(dir) = gc_ui::settings::app_dir() {
         gc_platform::diag::init(&dir);
@@ -13023,7 +13030,7 @@ fn main() {
     let event_loop = match EventLoop::new() {
         Ok(el) => el,
         Err(e) => {
-            logln!("grubcraft: cannot open a window: {e}");
+            gc_platform::diag::alert(&format!("Grubcraft could not open a window: {e}"));
             std::process::exit(1);
         }
     };
@@ -13034,7 +13041,7 @@ fn main() {
     };
     app.memory_timeline.mark("process start");
     if let Err(e) = event_loop.run_app(&mut app) {
-        logln!("grubcraft: {e}");
+        gc_platform::diag::alert(&format!("Grubcraft stopped: {e}"));
         std::process::exit(1);
     }
 }

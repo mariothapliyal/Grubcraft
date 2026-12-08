@@ -46,7 +46,7 @@ pub fn init(dir: &Path) {
     let logs = dir.join("logs");
     if fs::create_dir_all(&logs).is_ok() {
         rotate(&logs);
-        log = File::create(logs.join("grubcraft.log")).ok();
+        log = File::create(log_file(dir)).ok();
     }
     let state = State {
         dir: dir.to_path_buf(),
@@ -100,6 +100,91 @@ pub fn log(args: Arguments<'_>) {
     }
 }
 
+/// Tell the player why the game stopped, in a message box that names the
+/// log file. A double-clicked Windows exe has no console, so without this a
+/// failed start just vanishes. Logs the text too. Shows nothing on other
+/// systems, or with `GRUBCRAFT_NO_DIALOGS` set (the smoke run sets it, so a
+/// failure cannot sit waiting for a click).
+pub fn alert(text: &str) {
+    log(format_args!("{text}"));
+    if std::env::var_os("GRUBCRAFT_NO_DIALOGS").is_some() {
+        return;
+    }
+    let mut body = text.to_string();
+    if let Some(state) = STATE.get()
+        && state.log.try_lock().is_ok_and(|log| log.is_some())
+    {
+        let _ = write!(
+            body,
+            "\n\nDetails are in {} (grubcraft.1.log once the game has started again).",
+            log_file(&state.dir).display()
+        );
+    }
+    message_box(&body);
+}
+
+/// Let a released Windows exe started from a terminal print there (usage
+/// text, argument errors, `--frames` stats): with no console window of its
+/// own it has no stderr unless it borrows the terminal's. Pipes a launcher
+/// gives it (the smoke run's) are kept. Call first thing in `main`.
+pub fn attach_terminal() {
+    #[cfg(windows)]
+    {
+        const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetStdHandle(which: u32) -> isize;
+            fn AttachConsole(process: u32) -> i32;
+        }
+        // SAFETY: plain Win32 calls with no pointers. A null or invalid
+        // handle means nothing was given; failing to attach (no terminal)
+        // leaves things as they were.
+        unsafe {
+            if matches!(GetStdHandle(STD_ERROR_HANDLE), 0 | -1) {
+                AttachConsole(ATTACH_PARENT_PROCESS);
+            }
+        }
+    }
+}
+
+/// On its own thread, so that the box's message loop never runs the game
+/// window's handlers while a caller on the main thread (a panic inside a
+/// window event) is still on the stack. The caller waits for the click.
+#[cfg(windows)]
+fn message_box(text: &str) {
+    let text = text.to_string();
+    let _ = std::thread::Builder::new()
+        .name("alert".into())
+        .spawn(move || message_box_here(&text))
+        .map(std::thread::JoinHandle::join);
+}
+
+#[cfg(windows)]
+fn message_box_here(text: &str) {
+    const MB_ICONERROR: u32 = 0x10;
+    const MB_SETFOREGROUND: u32 = 0x1_0000;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(owner: isize, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (text, caption) = (wide(text), wide("Grubcraft"));
+    // SAFETY: both strings are NUL-terminated and outlive the call; no owner
+    // window, so the box is modal to nothing and safe from any thread.
+    unsafe {
+        MessageBoxW(
+            0,
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_ICONERROR | MB_SETFOREGROUND,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn message_box(_text: &str) {}
+
 /// `eprintln!` that also goes to the log file. Defined here so every crate
 /// can use it as `gc_platform::logln!`.
 #[macro_export]
@@ -107,6 +192,11 @@ macro_rules! logln {
     ($($arg:tt)*) => {
         $crate::diag::log(::std::format_args!($($arg)*))
     };
+}
+
+/// This run's log file in the game's folder `dir`.
+fn log_file(dir: &Path) -> PathBuf {
+    dir.join("logs").join("grubcraft.log")
 }
 
 /// Shift `grubcraft.log` to `grubcraft.1.log`, and so on, dropping the
@@ -158,14 +248,23 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
         context: &context,
         tick: TICK.load(Ordering::Relaxed),
         unix_time,
-        log_file: &state.dir.join("logs").join("grubcraft.log"),
+        log_file: &log_file(&state.dir),
     });
     log(format_args!(
         "PANIC on thread {thread} at {location}: {message}"
     ));
-    match write_report(&state.dir.join("crashes"), unix_time, &report) {
-        Ok(path) => logln!("crash report saved to {}", path.display()),
-        Err(e) => logln!("could not save a crash report: {e}"),
+    let saved = match write_report(&state.dir.join("crashes"), unix_time, &report) {
+        Ok(path) => format!("The crash report is {}", path.display()),
+        Err(e) => format!("Could not save a crash report: {e}"),
+    };
+    // One box: a second panic (another thread, while the first box waits)
+    // only logs, and the first one's abort ends the game.
+    static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let text = format!("Grubcraft crashed: {message}\n\n{saved}");
+    if SHOWN.swap(true, Ordering::AcqRel) {
+        log(format_args!("{text}"));
+    } else {
+        alert(&text);
     }
 }
 

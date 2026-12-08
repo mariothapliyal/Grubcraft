@@ -64,7 +64,12 @@ def main():
     binary = pathlib.Path(args[0]).resolve()
     frames = args[1] if len(args) == 2 else "300"
     app_dir = pathlib.Path(tempfile.mkdtemp(prefix="grubcraft-smoke-"))
-    env = dict(os.environ, GRUBCRAFT_SETTINGS=str(app_dir / "settings.ron"))
+    # No message boxes: a failure must end the run, not wait for a click.
+    env = dict(
+        os.environ,
+        GRUBCRAFT_SETTINGS=str(app_dir / "settings.ron"),
+        GRUBCRAFT_NO_DIALOGS="1",
+    )
     # Shadows and glow are left out only because a software GPU draws them
     # very slowly; everything else is what a player runs.
     cmd = [str(binary), "--frames", str(int(frames) + HIDDEN_FRAMES), "--no-audio"]
