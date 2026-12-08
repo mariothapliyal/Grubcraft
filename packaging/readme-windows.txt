@@ -63,8 +63,7 @@ finds games on the same Wi-Fi.
 
 If the game crashes or won't start
 ----------------------------------
-If the game cannot start or crashes, a message box says why and where
-the log is. Grubcraft keeps a log and writes a crash report. Send the newest files
+A message box says what went wrong and where the log is. Grubcraft keeps a log and writes a crash report. Send the newest files
 from these folders to whoever gave you the game:
   %APPDATA%\Grubcraft (paste that into the Explorer address bar)
     crashes   (one text file per crash)

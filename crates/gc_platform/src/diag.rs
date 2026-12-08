@@ -46,7 +46,7 @@ pub fn init(dir: &Path) {
     let logs = dir.join("logs");
     if fs::create_dir_all(&logs).is_ok() {
         rotate(&logs);
-        log = File::create(logs.join("grubcraft.log")).ok();
+        log = File::create(log_file(dir)).ok();
     }
     let state = State {
         dir: dir.to_path_buf(),
@@ -115,7 +115,7 @@ pub fn alert(text: &str) {
         let _ = write!(
             body,
             "\n\nDetails are in {}",
-            state.dir.join("logs").join("grubcraft.log").display()
+            log_file(&state.dir).display()
         );
     }
     message_box(&body);
@@ -123,7 +123,6 @@ pub fn alert(text: &str) {
 
 #[cfg(windows)]
 fn message_box(text: &str) {
-    const MB_OK: u32 = 0x0;
     const MB_ICONERROR: u32 = 0x10;
     const MB_SETFOREGROUND: u32 = 0x1_0000;
     #[link(name = "user32")]
@@ -139,7 +138,7 @@ fn message_box(text: &str) {
             0,
             text.as_ptr(),
             caption.as_ptr(),
-            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            MB_ICONERROR | MB_SETFOREGROUND,
         );
     }
 }
@@ -154,6 +153,11 @@ macro_rules! logln {
     ($($arg:tt)*) => {
         $crate::diag::log(::std::format_args!($($arg)*))
     };
+}
+
+/// This run's log file in the game's folder `dir`.
+fn log_file(dir: &Path) -> PathBuf {
+    dir.join("logs").join("grubcraft.log")
 }
 
 /// Shift `grubcraft.log` to `grubcraft.1.log`, and so on, dropping the
@@ -205,20 +209,16 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
         context: &context,
         tick: TICK.load(Ordering::Relaxed),
         unix_time,
-        log_file: &state.dir.join("logs").join("grubcraft.log"),
+        log_file: &log_file(&state.dir),
     });
     log(format_args!(
         "PANIC on thread {thread} at {location}: {message}"
     ));
-    match write_report(&state.dir.join("crashes"), unix_time, &report) {
-        Ok(path) => alert(&format!(
-            "Grubcraft crashed: {message}\n\nThe crash report is {}",
-            path.display()
-        )),
-        Err(e) => alert(&format!(
-            "Grubcraft crashed: {message}\n\nCould not save a crash report: {e}"
-        )),
-    }
+    let saved = match write_report(&state.dir.join("crashes"), unix_time, &report) {
+        Ok(path) => format!("The crash report is {}", path.display()),
+        Err(e) => format!("Could not save a crash report: {e}"),
+    };
+    alert(&format!("Grubcraft crashed: {message}\n\n{saved}"));
 }
 
 struct CrashInfo<'a> {

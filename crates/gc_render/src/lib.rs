@@ -905,6 +905,7 @@ impl Renderer {
         };
         let (width, height) = scaled(window_width, window_height, options.render_scale);
         let (surface, adapter) = open_adapter(target).await?;
+        let downlevel = adapter.get_downlevel_capabilities().flags;
         // The HDR image at 4 bytes a pixel where the GPU can draw into that
         // format (Apple, most desktop GPUs), else 8.
         let small_hdr = adapter
@@ -1348,10 +1349,7 @@ impl Renderer {
         let terrain_pipeline = terrain(Target::Color(hdr_target, "fs_terrain"));
         let terrain_shadow_pipeline = terrain(Target::Shadow);
         let kept_ground = (options.keep_ground
-            && adapter
-                .get_downlevel_capabilities()
-                .flags
-                .contains(wgpu::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE))
+            && downlevel.contains(wgpu::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE))
         .then(|| {
             let layouts = kept_ground::KeptGround::layouts(&device);
             let with = |second: &wgpu::BindGroupLayout, fs| {
