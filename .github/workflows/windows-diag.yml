@@ -9,8 +9,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-2022]
-        quality: [Balanced, Ultra]
+        os: [windows-latest]
+        quality: [Balanced]
+        api: [fxc, dxc, vulkan]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Fetch the released zip
@@ -20,6 +21,34 @@ jobs:
         run: |
           gh release download latest -R ${{ github.repository }} -p Grubcraft-Windows.zip
           Expand-Archive Grubcraft-Windows.zip -DestinationPath rel
+      - name: DXC next to the exe
+        if: matrix.api == 'dxc'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.8.2505 -R microsoft/DirectXShaderCompiler -p 'dxc_*.zip' -O dxc.zip
+          Expand-Archive dxc.zip -DestinationPath dxc
+          Get-ChildItem -Recurse dxc -Filter *.dll | Select-Object FullName
+          Copy-Item dxc/bin/x64/dxcompiler.dll, dxc/bin/x64/dxil.dll rel/Grubcraft/
+          "WGPU_DX12_COMPILER=dxc" >> $env:GITHUB_ENV
+      - name: Vulkan loader and lavapipe
+        if: matrix.api == 'vulkan'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 26.0.3 -R pal1000/mesa-dist-win -p '*release-msvc.7z' -O mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          Get-ChildItem -Recurse mesa/x64 | Select-Object Name
+          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip -OutFile vkrt.zip
+          Expand-Archive vkrt.zip -DestinationPath vkrt
+          $loader = Get-ChildItem -Recurse vkrt -Filter vulkan-1.dll | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
+          Copy-Item $loader.FullName rel/Grubcraft/
+          $icd = (Resolve-Path mesa/x64/lvp_icd.x86_64.json).Path
+          "VK_DRIVER_FILES=$icd" >> $env:GITHUB_ENV
+          "VK_ICD_FILENAMES=$icd" >> $env:GITHUB_ENV
+          "WGPU_BACKEND=vulkan" >> $env:GITHUB_ENV
       - name: Run the menu, as a player starts it
         shell: pwsh
         run: |
@@ -46,5 +75,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: diag-${{ matrix.os }}-${{ matrix.quality }}
+          name: diag-${{ matrix.api }}
           path: shot-*.png
