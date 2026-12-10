@@ -10,8 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        quality: [Balanced]
-        api: [vulkan]
+        quality: [Ultra]
+        api: [dxc]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Fetch the released zip
@@ -28,6 +28,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download v1.8.2505 -R microsoft/DirectXShaderCompiler -p 'dxc_*.zip' -O dxc.zip
+          gh release view v1.8.2505 -R microsoft/DirectXShaderCompiler --json assets --jq '.assets[] | [.name, .url, .digest] | @tsv'
+          Get-FileHash dxc.zip -Algorithm SHA256
           Expand-Archive dxc.zip -DestinationPath dxc
           Get-ChildItem -Recurse dxc -Filter *.dll | Select-Object FullName
           Copy-Item dxc/bin/x64/dxcompiler.dll, dxc/bin/x64/dxil.dll rel/Grubcraft/
@@ -72,5 +74,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: diag-${{ matrix.api }}
+          name: diag-${{ matrix.api }}-${{ matrix.quality }}
           path: shot-*.png
