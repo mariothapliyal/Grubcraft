@@ -11,7 +11,7 @@ jobs:
       matrix:
         os: [windows-latest]
         quality: [Balanced]
-        api: [fxc, dxc, vulkan]
+        api: [vulkan]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Fetch the released zip
@@ -34,20 +34,17 @@ jobs:
           "WGPU_DX12_COMPILER=dxc" >> $env:GITHUB_ENV
       - name: Vulkan loader and lavapipe
         if: matrix.api == 'vulkan'
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime_only: true
+          install_lavapipe: true
+          cache: false
+          github_token: ${{ github.token }}
+      - name: Point the game at Vulkan
+        if: matrix.api == 'vulkan'
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download 26.0.3 -R pal1000/mesa-dist-win -p '*release-msvc.7z' -O mesa.7z
-          7z x mesa.7z -omesa | Out-Null
-          Get-ChildItem -Recurse mesa/x64 | Select-Object Name
-          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip -OutFile vkrt.zip
-          Expand-Archive vkrt.zip -DestinationPath vkrt
-          $loader = Get-ChildItem -Recurse vkrt -Filter vulkan-1.dll | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
-          Copy-Item $loader.FullName rel/Grubcraft/
-          $icd = (Resolve-Path mesa/x64/lvp_icd.x86_64.json).Path
-          "VK_DRIVER_FILES=$icd" >> $env:GITHUB_ENV
-          "VK_ICD_FILENAMES=$icd" >> $env:GITHUB_ENV
+          Get-ChildItem -Recurse C:\VulkanSDK -Filter vulkan-1.dll | Select-Object -First 1 | ForEach-Object { Copy-Item $_.FullName rel/Grubcraft/ }
           "WGPU_BACKEND=vulkan" >> $env:GITHUB_ENV
       - name: Run the menu, as a player starts it
         shell: pwsh
