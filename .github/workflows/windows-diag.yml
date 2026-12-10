@@ -4,36 +4,25 @@ on:
     branches: [claude/windows-black-diag]
 permissions:
   contents: read
+  actions: read
 jobs:
   menu:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
-        quality: [Ultra]
-        api: [dxc]
-    runs-on: ${{ matrix.os }}
+        api: [vulkan, dx12]
+    runs-on: windows-latest
     steps:
-      - name: Fetch the released zip
+      - uses: actions/checkout@v4
+      - name: Fetch the PR's zip
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download latest -R ${{ github.repository }} -p Grubcraft-Windows.zip
-          Expand-Archive Grubcraft-Windows.zip -DestinationPath rel
-      - name: DXC next to the exe
-        if: matrix.api == 'dxc'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v1.8.2505 -R microsoft/DirectXShaderCompiler -p 'dxc_*.zip' -O dxc.zip
-          gh release view v1.8.2505 -R microsoft/DirectXShaderCompiler --json assets --jq '.assets[] | [.name, .url, .digest] | @tsv'
-          Get-FileHash dxc.zip -Algorithm SHA256
-          Expand-Archive dxc.zip -DestinationPath dxc
-          Get-ChildItem -Recurse dxc -Filter *.dll | Select-Object FullName
-          Copy-Item dxc/bin/x64/dxcompiler.dll, dxc/bin/x64/dxil.dll rel/Grubcraft/
-          "WGPU_DX12_COMPILER=dxc" >> $env:GITHUB_ENV
+          $run = (Get-Content .github/diag-run.txt).Trim()
+          gh run download $run -R ${{ github.repository }} -n Grubcraft-Windows -D dl
+          Expand-Archive dl/Grubcraft-Windows.zip -DestinationPath rel
+          Get-ChildItem rel/Grubcraft
       - name: Vulkan loader and lavapipe
         if: matrix.api == 'vulkan'
         uses: jakoch/install-vulkan-sdk-action@v1
@@ -42,37 +31,28 @@ jobs:
           install_lavapipe: true
           cache: false
           github_token: ${{ github.token }}
-      - name: Point the game at Vulkan
+      - name: Vulkan loader beside the exe
         if: matrix.api == 'vulkan'
         shell: pwsh
-        run: |
-          Get-ChildItem -Recurse C:\VulkanSDK -Filter vulkan-1.dll | Select-Object -First 1 | ForEach-Object { Copy-Item $_.FullName rel/Grubcraft/ }
-          "WGPU_BACKEND=vulkan" >> $env:GITHUB_ENV
-      - name: Run the menu, as a player starts it
+        run: Get-ChildItem -Recurse C:\VulkanSDK -Filter vulkan-1.dll -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { Copy-Item $_.FullName rel/Grubcraft/ }
+      - name: Double-click start, screenshots every 10 s
         shell: pwsh
         run: |
-          $app = Join-Path $env:RUNNER_TEMP 'gc'
-          New-Item -ItemType Directory -Force $app | Out-Null
-          $env:GRUBCRAFT_SETTINGS = Join-Path $app 'settings.ron'
-          $env:GRUBCRAFT_NO_DIALOGS = '1'
-          $p = Start-Process rel/Grubcraft/grubcraft.exe -ArgumentList '--menu','--frames','240','--no-audio','--quality','${{ matrix.quality }}' -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
+          $app = Join-Path $env:APPDATA 'Grubcraft'
+          $p = Start-Process rel/Grubcraft/grubcraft.exe -PassThru
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-          foreach ($i in 1..6) {
-            Start-Sleep 20
+          foreach ($i in 1..12) {
+            Start-Sleep 10
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("shot-$i.png")
+            $bmp.Save(("shot-{0:d2}.png" -f ($i * 10)))
             if ($p.HasExited) { break }
           }
-          if (-not $p.WaitForExit(600000)) { $p.Kill() }
-          "exit code: $($p.ExitCode)"
-          Get-Content out.txt, err.txt
-          "--- log ---"
+          if (-not $p.HasExited) { $p.Kill() }
           Get-Content (Join-Path $app 'logs/grubcraft.log')
-          Get-ChildItem (Join-Path $app 'crashes') -ErrorAction SilentlyContinue | Get-Content
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: diag-${{ matrix.api }}-${{ matrix.quality }}
+          name: shots-${{ matrix.api }}
           path: shot-*.png
