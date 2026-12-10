@@ -5,7 +5,8 @@ Starting the game
 -----------------
 1. Unzip the whole folder first. Do not run the game from inside the zip.
 2. Open the Grubcraft folder and double-click grubcraft.exe.
-Everything the game needs is inside grubcraft.exe, so nothing else needs
+Keep the files in the Grubcraft folder together: grubcraft.exe holds the
+game, and dxcompiler.dll and dxil.dll help it start fast. Nothing needs
 installing. You can move the folder anywhere. The exe is big: the first
 start can take half a minute while Windows Defender scans it.
 
