@@ -1,6 +1,7 @@
 # Build the Windows package: target/Grubcraft-Windows.zip, holding a
-# Grubcraft folder with grubcraft.exe, grubcraft.pdb and "Read me.txt".
-# The exe embeds the game data, models and sounds, so it needs no other files.
+# Grubcraft folder with grubcraft.exe, grubcraft.pdb, Microsoft's DXC shader
+# compiler (dxcompiler.dll, dxil.dll) and "Read me.txt". The exe embeds the
+# game data, models and sounds.
 # Run from anywhere on Windows: ./scripts/bundle-windows.ps1
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -31,6 +32,24 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Path $dir | Out-Null
 
 Copy-Item "$out/grubcraft.exe" $dir
+# Microsoft's DXC shader compiler beside the exe, for Direct3D 12 (wgpu's
+# built-in FXC is far slower: docs/10-architecture.md, Windows). Pinned by
+# version and checksum.
+$dxcZip = 'target/dxc_2025_05_24.zip'
+if (-not (Test-Path $dxcZip)) {
+    Invoke-WebRequest 'https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505/dxc_2025_05_24.zip' -OutFile $dxcZip
+}
+if ((Get-FileHash $dxcZip -Algorithm SHA256).Hash -ne '81380F3ECA156D902D6404FD6DF9F4B0886F576FF3E18B2CC10D3075FFC9D119') {
+    Remove-Item $dxcZip
+    throw 'the DXC download does not match its checksum'
+}
+$dxc = 'target/dxc'
+if (Test-Path $dxc) { Remove-Item -Recurse -Force $dxc }
+Expand-Archive $dxcZip -DestinationPath $dxc
+Copy-Item "$dxc/bin/x64/dxcompiler.dll", "$dxc/bin/x64/dxil.dll" $dir
+# Its licence files go with it (CREDITS.md).
+New-Item -ItemType Directory -Path (Join-Path $dir 'licences/dxc') | Out-Null
+Get-ChildItem $dxc -File | Copy-Item -Destination (Join-Path $dir 'licences/dxc')
 # The pdb lets a crash report name the functions on the player's machine.
 Copy-Item "$out/grubcraft.pdb" $dir
 # Notepad on older Windows wants CRLF line endings.

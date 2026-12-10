@@ -19,6 +19,7 @@ Every third-party crate the game uses, why, and what it costs. Policy: see [10 Â
 | `x25519-dalek` 2 (`static_secrets`, `zeroize`) | `gc_net` | Key exchange when a player joins (`crypt.rs`) | A fresh key pair for each connection |
 | `getrandom` 0.3 | `gc_net` | Random bytes for each new key pair (`crypt.rs`) | Reads the system's random source |
 | `lz4_flex` 0.14 (`std`, `safe-encode`, `safe-decode`; no frame format) | `gc_replay` (which the game uses for its replays) | Compresses replay files, as [11 Â· Networking](11-networking.md#save-load-and-replays) planned. Pure Rust, no `unsafe` with these features. The game records and plays replays with it |
+| DXC 1.8.2505 (`dxcompiler.dll`, `dxil.dll`; not a crate) | `gc_render` on Windows | Microsoft's shader compiler for Direct3D 12, shipped beside `grubcraft.exe` in the Windows zip. wgpu's built-in FXC is far slower ([10](10-architecture.md#windows-10-and-11-x64)) | About 20 MB in the zip. Downloaded by `scripts/bundle-windows.ps1`, pinned by SHA-256. Its licence files ship in `licences/dxc`. Used only from beside the exe; without it the game uses FXC |
 | `tracy-client` 0.18 | `gc_game` (`profile` feature only) | Frame and tick profiling with Tracy | Off by default; when on, builds Tracy's C++ client. Not in normal builds |
 
 ## Build time only (baker)

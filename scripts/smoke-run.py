@@ -37,6 +37,14 @@ HIDDEN_FRAMES = int(os.environ.get("SMOKE_HIDDEN_FRAMES", "600"))
 HIDDEN_GROWTH_LIMIT_MB = 32  # over the second half
 # A hidden frame waits a 60th of a second; well under that is spinning.
 HIDDEN_FRAME_MIN_S = 0.012
+# SMOKE_FIRST_FRAME_S fails a run whose first frame comes later than that
+# many seconds after the log starts: the window is black until then. In
+# December 2026 a Windows build sat black for two minutes building shaders
+# with FXC and every check passed (docs/10-architecture.md, Windows).
+FIRST_FRAME_LIMIT_S = float(os.environ.get("SMOKE_FIRST_FRAME_S", "0"))
+# SMOKE_LOG_SAYS fails a run whose log lacks that text (CI checks which
+# graphics API and shader compiler the Windows zip ended up using).
+LOG_SAYS = os.environ.get("SMOKE_LOG_SAYS", "")
 
 
 def log_path(app_dir):
@@ -99,6 +107,18 @@ def main():
     for word in ("PANIC", "GPU device lost", "GPU error"):
         if word in log_text or word in run.stderr:
             problems.append(f"the log says {word!r}")
+    if LOG_SAYS and LOG_SAYS not in log_text:
+        problems.append(f"the log never says {LOG_SAYS!r}")
+    first = re.search(r"\[\s*([\d.]+)\] memory at frame 1:", log_text)
+    if first:
+        print(f"first frame {float(first.group(1)):.1f} s after start")
+    if FIRST_FRAME_LIMIT_S and not first:
+        problems.append("the log never shows a first frame")
+    elif FIRST_FRAME_LIMIT_S and float(first.group(1)) > FIRST_FRAME_LIMIT_S:
+        problems.append(
+            f"first frame {float(first.group(1)):.0f} s after start, limit "
+            f"{FIRST_FRAME_LIMIT_S:.0f} s: the window is black that long"
+        )
     crashes = list((app_dir / "crashes").glob("*")) if (app_dir / "crashes").exists() else []
     if crashes:
         problems.append(f"crash report written: {crashes[0].name}")
