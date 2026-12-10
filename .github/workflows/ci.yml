@@ -257,12 +257,12 @@ jobs:
       # draws a frame of today's battle in about three seconds, so it draws
       # 120 frames, not 300, to stay inside the 15-minute limit. The runner
       # has no Vulkan, so this is Direct3D 12, and it must have used the DXC
-      # beside the exe: with FXC the window stayed black for two minutes
-      # (December 2026), hence the first-frame limit too.
+      # beside the exe, and draw its first frame in time (with FXC the window
+      # stayed black for two minutes: docs/10-architecture.md, Windows).
       - name: Smoke run of the zip (Direct3D 12, WARP)
         shell: pwsh
         env:
-          SMOKE_LOG_SAYS: DynamicDxc
+          SMOKE_LOG_SAYS: using Direct3D 12 (DXC)
           SMOKE_FIRST_FRAME_S: '100'
         run: |
           Expand-Archive target/Grubcraft-Windows.zip -DestinationPath target/smoke
@@ -280,10 +280,10 @@ jobs:
       - name: Smoke run of the zip (Vulkan, lavapipe, main menu)
         shell: pwsh
         env:
-          SMOKE_LOG_SAYS: via Vulkan
+          SMOKE_LOG_SAYS: using Vulkan
           SMOKE_FIRST_FRAME_S: '45'
           SMOKE_HIDDEN_FRAMES: '0'
         run: |
           # A player's GPU driver puts the Vulkan loader in System32.
-          Get-ChildItem -Recurse C:\VulkanSDK -Filter vulkan-1.dll | Select-Object -First 1 | ForEach-Object { Copy-Item $_.FullName target/smoke/Grubcraft/ }
+          Get-ChildItem -Recurse C:\VulkanSDK -Filter vulkan-1.dll -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { Copy-Item $_.FullName target/smoke/Grubcraft/ }
           python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 60 menu

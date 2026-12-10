@@ -817,22 +817,19 @@ struct OverlayGpu {
 /// path the Linux CI tests every shader on. `WGPU_BACKEND` (for example
 /// `dx12`) picks one instead, if this build has it.
 fn backend_order() -> Vec<(wgpu::Backends, wgpu::Dx12Compiler)> {
-    let compiler = dx12_compiler();
-    let chosen = wgpu::Backends::from_env().map(|b| b & wgpu::Backends::PRIMARY);
+    use wgpu::{Backends, Dx12Compiler::Fxc};
+    let chosen = Backends::from_env().map(|b| b & Backends::PRIMARY);
     if let Some(chosen) = chosen.filter(|b| !b.is_empty()) {
-        vec![(chosen, compiler)]
+        vec![(chosen, dx12_compiler())]
     } else if cfg!(windows) {
-        let fxc_too = !matches!(compiler, wgpu::Dx12Compiler::Fxc);
-        let mut order = vec![
-            (wgpu::Backends::VULKAN, wgpu::Dx12Compiler::Fxc),
-            (wgpu::Backends::DX12, compiler),
-        ];
-        if fxc_too {
-            order.push((wgpu::Backends::DX12, wgpu::Dx12Compiler::Fxc));
-        }
-        order
+        let compiler = dx12_compiler();
+        let fxc_too = (!matches!(compiler, Fxc)).then_some((Backends::DX12, Fxc));
+        [(Backends::VULKAN, Fxc), (Backends::DX12, compiler)]
+            .into_iter()
+            .chain(fxc_too)
+            .collect()
     } else {
-        vec![(wgpu::Backends::PRIMARY, compiler)]
+        vec![(Backends::PRIMARY, Fxc)]
     }
 }
 
@@ -847,19 +844,23 @@ async fn open_adapter(
     let mut software = None;
     let mut failure = None;
     for (backends, compiler) in backend_order() {
-        let label = if backends == wgpu::Backends::DX12 {
-            format!("{backends:?} ({compiler:?})")
-        } else {
-            format!("{backends:?}")
+        let label = match (backends, &compiler) {
+            (wgpu::Backends::VULKAN, _) => "Vulkan".to_string(),
+            (wgpu::Backends::DX12, wgpu::Dx12Compiler::Fxc) => "Direct3D 12 (FXC)".into(),
+            (wgpu::Backends::DX12, _) => "Direct3D 12 (DXC)".into(),
+            _ => format!("{backends:?}"),
         };
         match try_backend(backends, compiler, target.clone()).await {
             Ok((surface, adapter)) => {
                 if adapter.get_info().device_type != wgpu::DeviceType::Cpu {
-                    logln!("grubcraft: GPU through {label}");
+                    logln!("grubcraft: using {label}");
                     return Ok((surface, adapter));
                 }
                 logln!("grubcraft: only a software GPU through {label}");
-                software.get_or_insert((surface, adapter));
+                if software.is_none() {
+                    logln!("grubcraft: using {label} unless a hardware GPU turns up");
+                    software = Some((surface, adapter));
+                }
             }
             Err(e) => {
                 logln!("grubcraft: no GPU through {label}: {e}");
@@ -871,10 +872,9 @@ async fn open_adapter(
 }
 
 /// The Direct3D 12 shader compiler: `WGPU_DX12_COMPILER` if set, else the
-/// `dxcompiler.dll` the Windows zip carries beside the exe, else FXC.
-/// FXC took 100 to 200 s to build the game's pipelines on a clean Windows
-/// machine; DXC took 11 s. Only the DLL beside the exe is used, never one elsewhere on the
-/// PATH, whose version nobody tested.
+/// `dxcompiler.dll` the Windows zip carries beside the exe, else FXC (slow:
+/// see [`backend_order`]). Only the DLL beside the exe is used, never one
+/// elsewhere on the PATH, whose version nobody tested.
 fn dx12_compiler() -> wgpu::Dx12Compiler {
     if let Some(chosen) = wgpu::Dx12Compiler::from_env() {
         return chosen;
@@ -884,9 +884,12 @@ fn dx12_compiler() -> wgpu::Dx12Compiler {
         .and_then(|exe| Some(exe.parent()?.join("dxcompiler.dll")))
         .filter(|dll| dll.is_file());
     match beside_exe {
-        Some(dll) => wgpu::Dx12Compiler::DynamicDxc {
-            dxc_path: dll.to_string_lossy().into_owned(),
-        },
+        Some(dll) => {
+            logln!("grubcraft: DXC for Direct3D 12: {}", dll.display());
+            wgpu::Dx12Compiler::DynamicDxc {
+                dxc_path: dll.to_string_lossy().into_owned(),
+            }
+        }
         None => wgpu::Dx12Compiler::Fxc,
     }
 }

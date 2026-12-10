@@ -32,9 +32,9 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Path $dir | Out-Null
 
 Copy-Item "$out/grubcraft.exe" $dir
-# Microsoft's DXC shader compiler beside the exe: Direct3D 12 builds the
-# game's pipelines with it in seconds, where the built-in FXC left the window
-# black for two minutes (December 2026). Pinned by version and checksum.
+# Microsoft's DXC shader compiler beside the exe, for Direct3D 12 (wgpu's
+# built-in FXC is far slower: docs/10-architecture.md, Windows). Pinned by
+# version and checksum.
 $dxcZip = 'target/dxc_2025_05_24.zip'
 if (-not (Test-Path $dxcZip)) {
     Invoke-WebRequest 'https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505/dxc_2025_05_24.zip' -OutFile $dxcZip
@@ -47,13 +47,9 @@ $dxc = 'target/dxc'
 if (Test-Path $dxc) { Remove-Item -Recurse -Force $dxc }
 Expand-Archive $dxcZip -DestinationPath $dxc
 Copy-Item "$dxc/bin/x64/dxcompiler.dll", "$dxc/bin/x64/dxil.dll" $dir
-# Only shown: if DXC will not load on a PC, the game still has Vulkan and
-# then Direct3D 12 with FXC (gc_render::backend_order).
-python scripts/check-windows-imports.py (Join-Path $dir 'dxcompiler.dll')
-$global:LASTEXITCODE = 0
 # Its licence files go with it (CREDITS.md).
 New-Item -ItemType Directory -Path (Join-Path $dir 'licences/dxc') | Out-Null
-Get-ChildItem $dxc -File | Where-Object Name -NotLike '*.zip' | Copy-Item -Destination (Join-Path $dir 'licences/dxc')
+Get-ChildItem $dxc -File | Copy-Item -Destination (Join-Path $dir 'licences/dxc')
 # The pdb lets a crash report name the functions on the player's machine.
 Copy-Item "$out/grubcraft.pdb" $dir
 # Notepad on older Windows wants CRLF line endings.

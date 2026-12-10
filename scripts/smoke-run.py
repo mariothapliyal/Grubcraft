@@ -110,12 +110,14 @@ def main():
     if LOG_SAYS and LOG_SAYS not in log_text:
         problems.append(f"the log never says {LOG_SAYS!r}")
     first = re.search(r"\[\s*([\d.]+)\] memory at frame 1:", log_text)
-    first_s = float(first.group(1)) if first else None
-    if first_s is not None:
-        print(f"first frame {first_s:.1f} s after start")
-    if FIRST_FRAME_LIMIT_S and (first_s is None or first_s > FIRST_FRAME_LIMIT_S):
+    if first:
+        print(f"first frame {float(first.group(1)):.1f} s after start")
+    if FIRST_FRAME_LIMIT_S and not first:
+        problems.append("the log never shows a first frame")
+    elif FIRST_FRAME_LIMIT_S and float(first.group(1)) > FIRST_FRAME_LIMIT_S:
         problems.append(
-            f"first frame at {first_s} s, limit {FIRST_FRAME_LIMIT_S:.0f} s: the window is black that long"
+            f"first frame {float(first.group(1)):.0f} s after start, limit "
+            f"{FIRST_FRAME_LIMIT_S:.0f} s: the window is black that long"
         )
     crashes = list((app_dir / "crashes").glob("*")) if (app_dir / "crashes").exists() else []
     if crashes:
