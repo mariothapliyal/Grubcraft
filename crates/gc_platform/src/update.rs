@@ -1,12 +1,10 @@
 //! Updating the installed game in place from a published zip (docs/10,
 //! Updates).
 //!
-//! The Latest workflow publishes every green build of `main` as the
-//! "latest" prerelease, with a small `build.txt` beside the zips: the
-//! commit, its time, and each zip's size and SHA-256 ([`Release::parse`]).
-//! The game reads that file, and when it names a newer commit than its own,
-//! downloads its zip, checks it, unpacks it beside the install and swaps the
-//! new files in. The running copy keeps going on the old files (both systems
+//! The game (`gc_game::updater`) decides what to install and where from;
+//! this is the mechanism: download a zip ([`download`]), check it
+//! ([`verify`]), unpack it beside the install and swap the new files in
+//! ([`Install::apply`]). The running copy keeps going on the old files (both systems
 //! let a running program's files be renamed), and the game then starts the
 //! new copy and quits. The next start clears away the old files
 //! ([`Install::clean_up`]).
@@ -33,122 +31,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Where the "latest" prerelease's files can be downloaded.
-pub const LATEST_URL: &str = "https://github.com/mariothapliyal/grubcraft/releases/download/latest";
-
-/// The file beside the zips that describes the build ([`Release::parse`]).
-pub const BUILD_FILE: &str = "build.txt";
-
-/// The zip this system installs from, or `None` where the game does not
-/// update itself (Linux is a development machine only).
-pub fn zip_name() -> Option<&'static str> {
-    if cfg!(target_os = "macos") {
-        Some("Grubcraft-macOS.zip")
-    } else if cfg!(windows) {
-        Some("Grubcraft-Windows.zip")
-    } else {
-        None
-    }
-}
-
-/// One zip of a release, as `build.txt` lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Asset {
-    pub name: String,
-    pub size: u64,
-    /// Lower-case hex.
-    pub sha256: String,
-}
-
-/// A published build, from its `build.txt`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Release {
-    /// The full commit hash.
-    pub commit: String,
-    /// The commit's time, seconds since 1970.
-    pub time: u64,
-    pub assets: Vec<Asset>,
-}
-
-impl Release {
-    /// Read a `build.txt`: one fact a line,
-    ///
-    /// ```text
-    /// commit 2363838...
-    /// time 1765370000
-    /// file Grubcraft-macOS.zip 459644336 <sha256>
-    /// file Grubcraft-Windows.zip 241781526 <sha256>
-    /// ```
-    ///
-    /// Unknown lines are skipped, so later builds can add some. `None`
-    /// without a commit and a time.
-    pub fn parse(text: &str) -> Option<Release> {
-        let (mut commit, mut time, mut assets) = (None, None, Vec::new());
-        for line in text.lines() {
-            let mut words = line.split_whitespace();
-            match (words.next(), words.next(), words.next(), words.next()) {
-                (Some("commit"), Some(c), None, None) if is_hex(c) => {
-                    commit = Some(c.to_ascii_lowercase());
-                }
-                (Some("time"), Some(t), None, None) => time = t.parse().ok(),
-                (Some("file"), Some(name), Some(size), Some(sum))
-                    if words.next().is_none() && sum.len() == 64 && is_hex(sum) =>
-                {
-                    if let Ok(size) = size.parse() {
-                        assets.push(Asset {
-                            name: name.to_string(),
-                            size,
-                            sha256: sum.to_ascii_lowercase(),
-                        });
-                    }
-                }
-                _ => {}
-            }
-        }
-        Some(Release {
-            commit: commit?,
-            time: time?,
-            assets,
-        })
-    }
-
-    /// The zip called `name`.
-    pub fn asset(&self, name: &str) -> Option<&Asset> {
-        self.assets.iter().find(|a| a.name == name)
-    }
-
-    /// The first seven digits of the commit, as the game shows its own.
-    pub fn short_commit(&self) -> &str {
-        &self.commit[..self.commit.len().min(7)]
-    }
-
-    /// Whether this release replaces a build of `commit` (short or full)
-    /// made at `time`: a different commit made later. A build of a pull
-    /// request's own merge commit is replaced once main moves past it.
-    pub fn is_newer_than(&self, commit: &str, time: u64) -> bool {
-        let commit = commit.to_ascii_lowercase();
-        let same = !commit.is_empty() && self.commit.starts_with(&commit);
-        !same && self.time > time
-    }
-}
-
-fn is_hex(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 /// `curl`, by its full path where the system has one, so no other `curl`
 /// earlier on the PATH is picked up.
 fn curl() -> Command {
     tool(if cfg!(target_os = "macos") {
         PathBuf::from("/usr/bin/curl")
-    } else if cfg!(windows) {
-        system32("curl.exe")
     } else {
-        PathBuf::from("curl")
+        system32("curl.exe")
     })
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn system32(name: &str) -> PathBuf {
     let root =
         std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
@@ -259,8 +151,9 @@ fn curl_error(stderr: &[u8]) -> String {
 }
 
 /// The SHA-256 of the file at `path`, in lower-case hex.
-pub fn sha256_file(path: &Path) -> io::Result<String> {
+fn sha256_file(path: &Path) -> io::Result<String> {
     use sha2::{Digest, Sha256};
+    use std::fmt::Write;
     let mut file = fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
@@ -271,22 +164,26 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
         }
         hash.update(&buf[..n]);
     }
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    let mut hex = String::with_capacity(64);
+    for b in hash.finalize() {
+        let _ = write!(hex, "{b:02x}");
+    }
+    Ok(hex)
 }
 
-/// Check a downloaded zip against what `build.txt` says of it.
-pub fn verify(zip: &Path, asset: &Asset) -> Result<(), String> {
-    let size = fs::metadata(zip)
+/// Check a downloaded zip: its size in bytes and its SHA-256 (lower-case
+/// hex).
+pub fn verify(zip: &Path, size: u64, sha256: &str) -> Result<(), String> {
+    let got = fs::metadata(zip)
         .map_err(|e| format!("the download is missing: {e}"))?
         .len();
-    if size != asset.size {
+    if got != size {
         return Err(format!(
-            "the download is {size} bytes, not the {} it should be",
-            asset.size
+            "the download is {got} bytes, not the {size} it should be"
         ));
     }
     let sum = sha256_file(zip).map_err(|e| format!("could not read the download: {e}"))?;
-    if sum != asset.sha256 {
+    if sum != sha256 {
         return Err("the download does not match its checksum".into());
     }
     Ok(())
@@ -300,15 +197,11 @@ fn unpack(zip: &Path, into: &Path) -> Result<(), String> {
         let mut c = tool("/usr/bin/ditto");
         c.arg("-x").arg("-k").arg(zip).arg(into);
         c
-    } else if cfg!(windows) {
+    } else {
         // Windows 10's own tar (bsdtar) reads zips; Git's GNU tar can't, so
         // the full path.
         let mut c = tool(system32("tar.exe"));
         c.arg("-x").arg("-f").arg(zip).arg("-C").arg(into);
-        c
-    } else {
-        let mut c = tool("unzip");
-        c.arg("-q").arg(zip).arg("-d").arg(into);
         c
     };
     let out = command
@@ -332,7 +225,7 @@ pub enum Layout {
 }
 
 /// The installed game, found from the running executable.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Install {
     /// `Grubcraft.app` (the bundle) or the folder holding `grubcraft.exe`.
     pub root: PathBuf,
@@ -367,7 +260,7 @@ impl Install {
 
     /// The install holding `exe`: on the Mac (`mac`) the bundle around it,
     /// elsewhere its folder.
-    pub fn of_exe(exe: &Path, mac: bool) -> Result<Install, String> {
+    fn of_exe(exe: &Path, mac: bool) -> Result<Install, String> {
         if mac {
             let bundle = exe
                 .parent()
@@ -444,7 +337,8 @@ impl Install {
                 let old = swap_files(&new, &self.root).map_err(|e| denied(&e, &self.root))?;
                 let list: String = old.iter().map(|p| format!("{}\n", p.display())).collect();
                 // Losing the list only leaves the old files behind.
-                let _ = fs::write(self.root.join(FOLDER_OLD_LIST), list);
+                let _ =
+                    crate::fsutil::write_atomic(&self.root.join(FOLDER_OLD_LIST), list.as_bytes());
                 Ok(())
             }
         }
@@ -466,46 +360,54 @@ impl Install {
 
     /// Remove what an earlier update left: the old bundle or the old files,
     /// and any unpacked update. Whatever is still in use (the previous copy
-    /// may still be closing) is left for the next start. True when nothing
-    /// is left.
-    pub fn clean_up(&self) -> bool {
-        let gone = |p: &Path| !p.exists();
+    /// may still be closing) is left for the next try. True when nothing is
+    /// left.
+    fn clean_up(&self) -> bool {
         let stage = self.stage();
         let _ = fs::remove_dir_all(&stage);
-        let mut clean = gone(&stage);
+        let stage_gone = !stage.exists();
         match self.layout {
             Layout::Bundle => {
                 let old = self.home().join(MAC_OLD);
                 let _ = fs::remove_dir_all(&old);
-                clean &= gone(&old);
+                stage_gone && !old.exists()
             }
             Layout::Folder => {
                 let list_path = self.root.join(FOLDER_OLD_LIST);
                 let Ok(list) = fs::read_to_string(&list_path) else {
-                    return clean;
+                    return stage_gone;
                 };
-                let left: Vec<&str> = list
-                    .lines()
-                    .filter(|line| {
-                        let p = Path::new(line);
-                        // Only files the update renamed, inside the folder.
-                        let ours =
-                            p.starts_with(&self.root) && p.extension().is_some_and(|e| e == "old");
-                        if ours {
-                            let _ = fs::remove_file(p);
-                        }
-                        ours && p.exists()
-                    })
-                    .collect();
+                let mut left = String::new();
+                for line in list.lines() {
+                    let old = Path::new(line);
+                    // Only files the update renamed, inside the folder.
+                    if !old.starts_with(&self.root) || old.extension().is_none_or(|e| e != "old") {
+                        continue;
+                    }
+                    let _ = fs::remove_file(old);
+                    if old.exists() {
+                        left.push_str(line);
+                        left.push('\n');
+                    }
+                }
                 if left.is_empty() {
                     let _ = fs::remove_file(&list_path);
                 } else {
-                    let _ = fs::write(&list_path, left.join("\n") + "\n");
-                    clean = false;
+                    let _ = crate::fsutil::write_atomic(&list_path, left.as_bytes());
                 }
+                stage_gone && left.is_empty()
             }
         }
-        clean
+    }
+
+    /// [`Install::clean_up`], tried for half a minute: just after an update
+    /// the previous copy may still hold its files. Blocks; call it on a
+    /// thread.
+    pub fn clean_up_after_update(&self) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while !self.clean_up() && Instant::now() < until {
+            std::thread::sleep(Duration::from_secs(2));
+        }
     }
 }
 
@@ -600,11 +502,9 @@ fn swap_files(new: &Path, root: &Path) -> io::Result<Vec<PathBuf>> {
         Ok(()) => Ok(done.into_iter().filter_map(|(_, old)| old).collect()),
         Err(e) => {
             for (dest, old) in done.into_iter().rev() {
+                let _ = fs::remove_file(&dest);
                 if let Some(old) = old {
-                    let _ = fs::remove_file(&dest);
                     let _ = fs::rename(&old, &dest);
-                } else {
-                    let _ = fs::remove_file(&dest);
                 }
             }
             Err(e)
@@ -612,20 +512,9 @@ fn swap_files(new: &Path, root: &Path) -> io::Result<Vec<PathBuf>> {
     }
 }
 
-/// Try [`Install::clean_up`] a few times over `patience`: just after an
-/// update the previous copy may still hold its files.
-pub fn clean_up_patiently(install: &Install, patience: Duration) {
-    let until = Instant::now() + patience;
-    while !install.clean_up() && Instant::now() < until {
-        std::thread::sleep(Duration::from_secs(2));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const SUM: &str = "81380f3eca156d902d6404fd6df9f4b0886f576ff3e18b2cc10d3075ffc9d119";
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gc-update-{name}-{}", std::process::id()));
@@ -641,44 +530,6 @@ mod tests {
 
     fn read(path: &Path) -> String {
         fs::read_to_string(path).unwrap()
-    }
-
-    #[test]
-    fn reads_the_build_file() {
-        let text = format!(
-            "commit 2363838FBB3438DE415B3DA38A669C0843B4F67\ntime 1765370000\n\
-             file Grubcraft-macOS.zip 459644336 {SUM}\nsomething new 1 2\n\
-             file Broken.zip lots {SUM}\nfile Short.zip 3 abc\n"
-        );
-        let r = Release::parse(&text).unwrap();
-        assert_eq!(r.commit, "2363838fbb3438de415b3da38a669c0843b4f67");
-        assert_eq!(r.short_commit(), "2363838");
-        assert_eq!(r.time, 1_765_370_000);
-        assert_eq!(r.assets.len(), 1);
-        let mac = r.asset("Grubcraft-macOS.zip").unwrap();
-        assert_eq!((mac.size, mac.sha256.as_str()), (459_644_336, SUM));
-        assert!(r.asset("Grubcraft-Windows.zip").is_none());
-        // Without a commit or a time it is no build file.
-        assert!(Release::parse("time 5\n").is_none());
-        assert!(Release::parse("commit abc\n").is_none());
-        assert!(Release::parse("<html>Not Found</html>").is_none());
-    }
-
-    #[test]
-    fn only_a_later_other_commit_is_newer() {
-        let r = Release {
-            commit: "2363838fbb3438de".into(),
-            time: 1000,
-            assets: Vec::new(),
-        };
-        assert!(r.is_newer_than("ad2d8ac", 900));
-        // The same commit, short or full, any case.
-        assert!(!r.is_newer_than("2363838", 900));
-        assert!(!r.is_newer_than("2363838FBB3438DE", 900));
-        // A build made after it (a pull request's build, or main moving on
-        // before the release caught up) is not replaced by it.
-        assert!(!r.is_newer_than("ad2d8ac", 1000));
-        assert!(!r.is_newer_than("ad2d8ac", 1200));
     }
 
     #[test]
@@ -795,22 +646,10 @@ mod tests {
         fs::write(&zip, b"abc").unwrap();
         let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         assert_eq!(sha256_file(&zip).unwrap(), sum);
-        let good = Asset {
-            name: "x.zip".into(),
-            size: 3,
-            sha256: sum.into(),
-        };
-        assert!(verify(&zip, &good).is_ok());
-        let short = Asset {
-            size: 4,
-            ..good.clone()
-        };
-        assert!(verify(&zip, &short).unwrap_err().contains("bytes"));
-        let wrong = Asset {
-            sha256: SUM.into(),
-            ..good
-        };
-        assert!(verify(&zip, &wrong).unwrap_err().contains("checksum"));
+        assert!(verify(&zip, 3, sum).is_ok());
+        assert!(verify(&zip, 4, sum).unwrap_err().contains("bytes"));
+        let other = "81380f3eca156d902d6404fd6df9f4b0886f576ff3e18b2cc10d3075ffc9d119";
+        assert!(verify(&zip, 3, other).unwrap_err().contains("checksum"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

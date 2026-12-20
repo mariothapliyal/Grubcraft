@@ -20,29 +20,20 @@ fn main() {
         }
     };
     // The build's commit, so players can tell builds apart in the lobby
-    // (the version gate compares the sim version instead).
-    let commit = std::process::Command::new("git")
-        .args(["rev-parse", "--short=7", "HEAD"])
+    // (the version gate compares the sim version instead), and its time, so
+    // the updater can tell a newer build from an older one (src/updater.rs).
+    let head = std::process::Command::new("git")
+        .args(["log", "-1", "--abbrev=7", "--format=%h %ct", "HEAD"])
         .current_dir(&manifest_dir)
         .output()
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "local".into());
+        .unwrap_or_default();
+    let mut head = head.split_whitespace();
+    let commit = head.next().unwrap_or("local");
+    let commit_time: u64 = head.next().and_then(|t| t.parse().ok()).unwrap_or(0);
     println!("cargo:rustc-env=GRUBCRAFT_COMMIT={commit}");
-    // The commit's time, so the updater can tell a newer build from an older
-    // one (src/updater.rs); 0 when unknown.
-    let commit_time = std::process::Command::new("git")
-        .args(["log", "-1", "--format=%ct", "HEAD"])
-        .current_dir(&manifest_dir)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0);
     println!("cargo:rustc-env=GRUBCRAFT_COMMIT_TIME={commit_time}");
     // The bundle scripts set GRUBCRAFT_UPDATES=latest: only the zips players
     // download update themselves, never a development build.

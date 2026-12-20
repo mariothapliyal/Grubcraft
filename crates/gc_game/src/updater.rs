@@ -1,29 +1,145 @@
-//! The game updating itself from the "latest" release (docs/10, Updates):
-//! a check at start (and again on the main menu after a while), the main
-//! menu's Update button, then a download, check and swap on a thread
-//! (`gc_platform::update`), and a restart into the new copy.
+//! The game updating itself from the "latest" release (docs/10, Updates).
 //!
-//! Only the zips players download update themselves: the bundle scripts
-//! build with `GRUBCRAFT_UPDATES=latest`. Development builds, and Linux,
-//! never do.
+//! The Latest workflow publishes every green build of `main` as the
+//! "latest" prerelease, with a small `build.txt` beside the zips: the
+//! commit, its time, and each zip's size and SHA-256 ([`Release::parse`]).
+//! The main menu reads it (at start, then again after a while), and when it
+//! names a newer build than this one offers Update. That downloads, checks
+//! and swaps in the zip on a thread (`gc_platform::update`); Restart now
+//! starts the new copy and quits.
+//!
+//! Only the zips players download update themselves (`FOLLOWS`).
+//! Development builds, and Linux, never do.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gc_platform::logln;
-use gc_platform::update::{self, Install, Release};
+use gc_platform::update::{self, Install};
 use gc_ui::menu::UpdateNote;
 
 /// How long after a check the main menu checks again.
 const RECHECK: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// Where the updater is.
+/// The repository whose releases the game updates from.
+const RELEASES: &str = "https://github.com/mariothapliyal/grubcraft/releases/download";
+
+/// The file beside the zips that describes the build ([`Release::parse`]).
+const BUILD_FILE: &str = "build.txt";
+
+/// The release this build follows: the bundle scripts build with
+/// `GRUBCRAFT_UPDATES=latest`, the rolling prerelease of `main`. Empty in
+/// development builds, which never update.
+const FOLLOWS: &str = env!("GRUBCRAFT_UPDATES");
+
+/// The address of `file` in the release this build follows.
+fn url(file: &str) -> String {
+    format!("{RELEASES}/{FOLLOWS}/{file}")
+}
+
+/// The zip this system installs from, or `None` where the game does not
+/// update itself (Linux is a development machine only).
+fn zip_name() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        Some("Grubcraft-macOS.zip")
+    } else if cfg!(windows) {
+        Some("Grubcraft-Windows.zip")
+    } else {
+        None
+    }
+}
+
+/// One zip of a release, as `build.txt` lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+struct Asset {
+    name: String,
+    size: u64,
+    /// Lower-case hex.
+    sha256: String,
+}
+
+/// A published build, from its `build.txt`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Release {
+    /// The full commit hash.
+    commit: String,
+    /// The commit's time, seconds since 1970.
+    time: u64,
+    assets: Vec<Asset>,
+}
+
+impl Release {
+    /// Read a `build.txt`: one fact a line,
+    ///
+    /// ```text
+    /// commit 2363838...
+    /// time 1765370000
+    /// file Grubcraft-macOS.zip 459644336 <sha256>
+    /// file Grubcraft-Windows.zip 241781526 <sha256>
+    /// ```
+    ///
+    /// Unknown lines are skipped, so later builds can add some. `None`
+    /// without a commit and a time.
+    fn parse(text: &str) -> Option<Release> {
+        let (mut commit, mut time, mut assets) = (None, None, Vec::new());
+        for line in text.lines() {
+            let mut words = line.split_whitespace();
+            match (words.next(), words.next(), words.next(), words.next()) {
+                (Some("commit"), Some(c), None, None) if is_hex(c) => {
+                    commit = Some(c.to_ascii_lowercase());
+                }
+                (Some("time"), Some(t), None, None) => time = t.parse().ok(),
+                (Some("file"), Some(name), Some(size), Some(sum))
+                    if words.next().is_none() && sum.len() == 64 && is_hex(sum) =>
+                {
+                    if let Ok(size) = size.parse() {
+                        assets.push(Asset {
+                            name: name.to_string(),
+                            size,
+                            sha256: sum.to_ascii_lowercase(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(Release {
+            commit: commit?,
+            time: time?,
+            assets,
+        })
+    }
+
+    /// The zip called `name`.
+    fn asset(&self, name: &str) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.name == name)
+    }
+
+    /// The first seven digits of the commit, as the game shows its own.
+    fn short_commit(&self) -> &str {
+        &self.commit[..self.commit.len().min(7)]
+    }
+
+    /// Whether this release replaces a build of `commit` (short or full)
+    /// made at `time`: a different commit made later. A build of a pull
+    /// request's own merge commit is replaced once main moves past it.
+    fn is_newer_than(&self, commit: &str, time: u64) -> bool {
+        let commit = commit.to_ascii_lowercase();
+        let same = !commit.is_empty() && self.commit.starts_with(&commit);
+        !same && self.time > time
+    }
+}
+
+fn is_hex(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Where the updater is.
+#[derive(Debug)]
 enum Phase {
-    /// No check yet, or the last found nothing (or failed quietly).
+    /// Nothing to offer: no check yet, nothing newer, or the check failed
+    /// (offline, most likely; said in the log only).
     Idle,
-    Checking,
     /// A newer build is published.
     Available(Release),
     /// Downloading: bytes so far, of the whole.
@@ -31,151 +147,150 @@ enum Phase {
     /// Checking the download and swapping it in.
     Installing,
     /// Swapped in: the next start is the new build.
-    Installed(Install),
+    Installed,
     /// The update failed, and why (in words for the player).
     Failed(String),
 }
 
 pub struct Updater {
+    /// Off in development builds, on Linux, and with `check_for_updates`
+    /// off in the settings.
+    on: bool,
     phase: Arc<Mutex<Phase>>,
     last_check: Option<Instant>,
 }
 
-/// Whether this build updates itself: a downloadable zip's build with a
+/// Whether this build can update itself: a downloadable zip's build with a
 /// known commit, on a system with a published zip.
-pub fn enabled() -> bool {
-    !env!("GRUBCRAFT_UPDATES").is_empty()
-        && env!("GRUBCRAFT_COMMIT") != "local"
-        && update::zip_name().is_some()
+fn can_update() -> bool {
+    !FOLLOWS.is_empty() && env!("GRUBCRAFT_COMMIT") != "local" && zip_name().is_some()
 }
 
 fn build_time() -> u64 {
     env!("GRUBCRAFT_COMMIT_TIME").parse().unwrap_or(0)
 }
 
+fn set(phase: &Mutex<Phase>, to: Phase) {
+    if let Ok(mut p) = phase.lock() {
+        *p = to;
+    }
+}
+
+/// Look for a newer build than this one.
+fn check() -> Result<Option<Release>, String> {
+    let text = update::fetch_text(&url(BUILD_FILE))?;
+    let release = Release::parse(&text).ok_or("the build file is unreadable")?;
+    if release.is_newer_than(env!("GRUBCRAFT_COMMIT"), build_time()) {
+        logln!(
+            "grubcraft: update: {} is newer than this build",
+            release.short_commit()
+        );
+        Ok(Some(release))
+    } else {
+        logln!(
+            "grubcraft: update: up to date (latest is {})",
+            release.short_commit()
+        );
+        Ok(None)
+    }
+}
+
+/// Download, check and swap in `asset`, reporting progress in `phase`.
+fn install(asset: &Asset, phase: &Mutex<Phase>) -> Result<(), String> {
+    let install = Install::current()?;
+    let zip = gc_ui::settings::app_dir()
+        .ok_or("no folder to download into")?
+        .join("updates")
+        .join(&asset.name);
+    let url = url(&asset.name);
+    logln!("grubcraft: update: downloading {url} to {}", zip.display());
+    update::download(&url, &zip, &mut |done| {
+        set(phase, Phase::Downloading(done, asset.size));
+    })?;
+    set(phase, Phase::Installing);
+    let applied =
+        update::verify(&zip, asset.size, &asset.sha256).and_then(|()| install.apply(&zip));
+    let _ = std::fs::remove_file(&zip);
+    applied?;
+    logln!("grubcraft: update: installed in {}", install.root.display());
+    Ok(())
+}
+
 impl Updater {
-    pub fn new() -> Updater {
+    /// An updater, `wanted` by the settings (`check_for_updates`).
+    pub fn new(wanted: bool) -> Updater {
         Updater {
+            on: wanted && can_update(),
             phase: Arc::new(Mutex::new(Phase::Idle)),
             last_check: None,
         }
     }
 
-    fn phase(&self) -> Phase {
-        self.phase.lock().map_or(Phase::Idle, |p| p.clone())
-    }
-
-    fn set(phase: &Mutex<Phase>, to: Phase) {
-        if let Ok(mut p) = phase.lock() {
-            *p = to;
-        }
-    }
-
     /// Look for a newer build on a thread, if none was looked for in a
-    /// while and nothing else is under way.
+    /// while and no update is under way. Call it every menu frame.
     pub fn check_if_due(&mut self) {
-        if !enabled()
-            || self.last_check.is_some_and(|t| t.elapsed() < RECHECK)
-            || !matches!(self.phase(), Phase::Idle | Phase::Available(_))
+        if !self.on || self.last_check.is_some_and(|t| t.elapsed() < RECHECK) {
+            return;
+        }
+        if !self
+            .phase
+            .lock()
+            .is_ok_and(|p| matches!(*p, Phase::Idle | Phase::Available(_) | Phase::Failed(_)))
         {
             return;
         }
         self.last_check = Some(Instant::now());
-        Self::set(&self.phase, Phase::Checking);
         let phase = Arc::clone(&self.phase);
-        let started = std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name("update check".into())
             .spawn(move || {
-                let url = format!("{}/{}", update::LATEST_URL, update::BUILD_FILE);
-                let found = update::fetch_text(&url).and_then(|text| {
-                    Release::parse(&text).ok_or_else(|| "the build file is unreadable".into())
-                });
-                let next = match found {
-                    Ok(r) if r.is_newer_than(env!("GRUBCRAFT_COMMIT"), build_time()) => {
-                        logln!(
-                            "grubcraft: update: {} is newer than this build",
-                            r.short_commit()
-                        );
-                        Phase::Available(r)
-                    }
-                    Ok(r) => {
-                        logln!(
-                            "grubcraft: update: up to date (latest is {})",
-                            r.short_commit()
-                        );
-                        Phase::Idle
-                    }
+                let next = match check() {
+                    Ok(Some(release)) => Phase::Available(release),
+                    Ok(None) => Phase::Idle,
                     Err(e) => {
-                        // Offline, most likely: say nothing on the menu.
                         logln!("grubcraft: update check: {e}");
                         Phase::Idle
                     }
                 };
-                Self::set(&phase, next);
+                set(&phase, next);
             });
-        if started.is_err() {
-            Self::set(&self.phase, Phase::Idle);
-        }
     }
 
     /// The main menu's Update button: download, check and swap in the
-    /// newer build on a thread.
+    /// newer build on a thread. After a failure (Try again), check first.
     pub fn install(&mut self) {
-        let release = match self.phase() {
-            Phase::Available(r) => r,
-            // "Try again" after a failure: check first.
+        let Ok(mut p) = self.phase.lock() else { return };
+        let asset = match &*p {
+            Phase::Available(r) => zip_name().and_then(|n| r.asset(n)).cloned(),
             Phase::Failed(_) => {
+                drop(p);
                 self.last_check = None;
-                Self::set(&self.phase, Phase::Idle);
                 self.check_if_due();
                 return;
             }
             _ => return,
         };
-        let Some(asset) = update::zip_name().and_then(|n| release.asset(n)).cloned() else {
-            Self::set(
-                &self.phase,
-                Phase::Failed("this build has no download for this system".into()),
-            );
+        let Some(asset) = asset else {
+            *p = Phase::Failed("this build has no download for this system".into());
             return;
         };
-        Self::set(&self.phase, Phase::Downloading(0, asset.size));
+        *p = Phase::Downloading(0, asset.size);
+        drop(p);
         let phase = Arc::clone(&self.phase);
         let started = std::thread::Builder::new()
             .name("update".into())
             .spawn(move || {
-                let result = (|| {
-                    let install = Install::current()?;
-                    let zip = download_path(&asset.name)?;
-                    let url = format!("{}/{}", update::LATEST_URL, asset.name);
-                    logln!("grubcraft: update: downloading {url} to {}", zip.display());
-                    update::download(&url, &zip, &mut |done| {
-                        Self::set(&phase, Phase::Downloading(done, asset.size));
-                    })?;
-                    Self::set(&phase, Phase::Installing);
-                    let applied = update::verify(&zip, &asset).and_then(|()| install.apply(&zip));
-                    let _ = std::fs::remove_file(&zip);
-                    applied?;
-                    logln!(
-                        "grubcraft: update: {} installed in {}",
-                        release.short_commit(),
-                        install.root.display()
-                    );
-                    Ok::<_, String>(install)
-                })();
-                Self::set(
-                    &phase,
-                    match result {
-                        Ok(install) => Phase::Installed(install),
-                        Err(e) => {
-                            logln!("grubcraft: update failed: {e}");
-                            Phase::Failed(e)
-                        }
-                    },
-                );
+                let next = match install(&asset, &phase) {
+                    Ok(()) => Phase::Installed,
+                    Err(e) => {
+                        logln!("grubcraft: update failed: {e}");
+                        Phase::Failed(e)
+                    }
+                };
+                set(&phase, next);
             });
         if started.is_err() {
-            Self::set(
+            set(
                 &self.phase,
                 Phase::Failed("could not start the download".into()),
             );
@@ -184,14 +299,18 @@ impl Updater {
 
     /// Start the new build. True when it started and this copy should quit.
     pub fn restart(&self) -> bool {
-        let Phase::Installed(install) = self.phase() else {
+        if !self
+            .phase
+            .lock()
+            .is_ok_and(|p| matches!(*p, Phase::Installed))
+        {
             return false;
-        };
-        match install.relaunch() {
+        }
+        match Install::current().and_then(|install| install.relaunch()) {
             Ok(()) => true,
             Err(e) => {
                 logln!("grubcraft: update: {e}");
-                Self::set(
+                set(
                     &self.phase,
                     Phase::Failed(format!("{e}. Start Grubcraft again by hand")),
                 );
@@ -202,32 +321,26 @@ impl Updater {
 
     /// What the main menu shows.
     pub fn note(&self) -> Option<UpdateNote> {
-        Some(match self.phase() {
-            Phase::Idle | Phase::Checking => return None,
+        let p = self.phase.lock().ok()?;
+        Some(match &*p {
+            Phase::Idle => return None,
             Phase::Available(r) => UpdateNote::Available(format!(
                 "A newer build is out: main @ {}, {}",
                 r.short_commit(),
                 age(r.time)
             )),
             Phase::Downloading(done, total) => {
-                let percent = (done.saturating_mul(100) / total.max(1)).min(100);
+                let percent = (done.saturating_mul(100) / (*total).max(1)).min(100);
                 UpdateNote::Busy(format!(
                     "Downloading the update: {percent}% of {} MB",
                     total.div_ceil(1_000_000)
                 ))
             }
             Phase::Installing => UpdateNote::Busy("Checking and installing the update...".into()),
-            Phase::Installed(_) => UpdateNote::Ready,
+            Phase::Installed => UpdateNote::Ready("The update is installed.".into()),
             Phase::Failed(e) => UpdateNote::Failed(format!("Update failed: {e}")),
         })
     }
-}
-
-/// Where a zip is downloaded: the game's own folder of settings and logs.
-fn download_path(name: &str) -> Result<PathBuf, String> {
-    gc_ui::settings::app_dir()
-        .map(|d| d.join("updates").join(name))
-        .ok_or_else(|| "no folder to download into".into())
 }
 
 /// How long ago `time` was, roughly ("made 3 hours ago").
@@ -244,14 +357,14 @@ fn age(time: u64) -> String {
 /// Clear away what the last update left (the old files), on a thread: the
 /// copy that installed this one may still be closing.
 pub fn clean_up_after_update() {
-    if !enabled() {
+    if !can_update() {
         return;
     }
     let _ = std::thread::Builder::new()
         .name("update clean-up".into())
         .spawn(|| {
             if let Ok(install) = Install::current() {
-                update::clean_up_patiently(&install, Duration::from_secs(30));
+                install.clean_up_after_update();
             }
         });
 }
@@ -259,12 +372,8 @@ pub fn clean_up_after_update() {
 /// `grubcraft --apply-update <zip>`: swap the zip into this install and
 /// quit, as the Update button does after its download (CI runs this on
 /// the zip it built, on the Mac and Windows). Returns the exit code.
-pub fn apply_from_command_line(zip: &str) -> i32 {
-    let result = Install::current().and_then(|install| {
-        install.apply(std::path::Path::new(zip))?;
-        Ok(install)
-    });
-    match result {
+pub fn apply_from_command_line(zip: &std::path::Path) -> i32 {
+    match Install::current().and_then(|install| install.apply(zip).map(|()| install)) {
         Ok(install) => {
             eprintln!("update applied to {}", install.root.display());
             0
@@ -280,6 +389,46 @@ pub fn apply_from_command_line(zip: &str) -> i32 {
 mod tests {
     use super::*;
 
+    const SUM: &str = "81380f3eca156d902d6404fd6df9f4b0886f576ff3e18b2cc10d3075ffc9d119";
+
+    #[test]
+    fn reads_the_build_file() {
+        let text = format!(
+            "commit 2363838FBB3438DE415B3DA38A669C0843B4F67\ntime 1765370000\n\
+             file Grubcraft-macOS.zip 459644336 {SUM}\nsomething new 1 2\n\
+             file Broken.zip lots {SUM}\nfile Short.zip 3 abc\n"
+        );
+        let r = Release::parse(&text).unwrap();
+        assert_eq!(r.commit, "2363838fbb3438de415b3da38a669c0843b4f67");
+        assert_eq!(r.short_commit(), "2363838");
+        assert_eq!(r.time, 1_765_370_000);
+        assert_eq!(r.assets.len(), 1);
+        let mac = r.asset("Grubcraft-macOS.zip").unwrap();
+        assert_eq!((mac.size, mac.sha256.as_str()), (459_644_336, SUM));
+        assert!(r.asset("Grubcraft-Windows.zip").is_none());
+        // Without a commit or a time it is no build file.
+        assert!(Release::parse("time 5\n").is_none());
+        assert!(Release::parse("commit abc\n").is_none());
+        assert!(Release::parse("<html>Not Found</html>").is_none());
+    }
+
+    #[test]
+    fn only_a_later_other_commit_is_newer() {
+        let r = Release {
+            commit: "2363838fbb3438de".into(),
+            time: 1000,
+            assets: Vec::new(),
+        };
+        assert!(r.is_newer_than("ad2d8ac", 900));
+        // The same commit, short or full, any case.
+        assert!(!r.is_newer_than("2363838", 900));
+        assert!(!r.is_newer_than("2363838FBB3438DE", 900));
+        // A build made after it (a pull request's build, or main moving on
+        // before the release caught up) is not replaced by it.
+        assert!(!r.is_newer_than("ad2d8ac", 1000));
+        assert!(!r.is_newer_than("ad2d8ac", 1200));
+    }
+
     #[test]
     fn says_how_old_a_build_is() {
         let now = gc_platform::diag::unix_now();
@@ -291,16 +440,16 @@ mod tests {
 
     #[test]
     fn shows_progress_and_failures() {
-        let u = Updater::new();
+        let u = Updater::new(true);
         assert_eq!(u.note(), None);
-        Updater::set(&u.phase, Phase::Downloading(230_000_000, 460_000_000));
+        set(&u.phase, Phase::Downloading(230_000_000, 460_000_000));
         assert_eq!(
             u.note(),
             Some(UpdateNote::Busy(
                 "Downloading the update: 50% of 460 MB".into()
             ))
         );
-        Updater::set(&u.phase, Phase::Failed("the download failed".into()));
+        set(&u.phase, Phase::Failed("the download failed".into()));
         assert_eq!(
             u.note(),
             Some(UpdateNote::Failed(

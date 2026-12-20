@@ -765,6 +765,9 @@ struct Options {
     /// Panic once the game has started, to check that a crash report is
     /// written (`--crash-test`).
     crash_test: bool,
+    /// Swap this downloaded zip into the install and quit, as the main
+    /// menu's Update does (`--apply-update ZIP`; CI tests the swap with it).
+    apply_update: Option<std::path::PathBuf>,
     /// Draw every soldier at this level of detail (`--lod N`).
     lod: Option<usize>,
     /// Stand these models in a row to look at (`--showroom`), doing this
@@ -837,6 +840,7 @@ impl Options {
             join: None,
             password: String::new(),
             crash_test: false,
+            apply_update: None,
             lod: None,
             showroom: None,
             watch: None,
@@ -1045,6 +1049,10 @@ fn parse_args() -> Options {
                 opts.join = Some(value);
                 true
             }
+            "--apply-update" => {
+                opts.apply_update = Some(value.into());
+                true
+            }
             "--password" => {
                 opts.password = value;
                 true
@@ -1209,7 +1217,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 fn usage() -> ! {
     eprintln!(
         "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--ultra-detail on|off] [--ultra-shadows on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
-         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo]"
+         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo] [--apply-update ZIP]"
     );
     std::process::exit(2);
 }
@@ -2477,6 +2485,7 @@ impl App {
             data_hash: game_data.short_hash(),
             map_hash: battle_map_hash,
         });
+        let updater = updater::Updater::new(settings.check_for_updates);
         let mut menu = Menu::new(lan, settings, settings_path, &online::version());
         menu.set_roster(roster);
         menu.set_host_map_seed(opts.seed);
@@ -2674,7 +2683,7 @@ impl App {
             ui_quads: Vec::with_capacity(512),
             hud: hud_state,
             menu_open: show_menu,
-            updater: updater::Updater::new(),
+            updater,
             match_started: !show_menu,
             theme_of_side: None,
             online: None,
@@ -7679,12 +7688,8 @@ impl Running {
             }
             return;
         }
-        if self.menu.settings().check_for_updates {
-            self.updater.check_if_due();
-            self.menu.set_update(self.updater.note());
-        } else {
-            self.menu.set_update(None);
-        }
+        self.updater.check_if_due();
+        self.menu.set_update(self.updater.note());
         let action = self.menu.frame(&mut self.ui);
         self.map_previews.poll(&mut self.menu);
         self.ui.end_frame();
@@ -13038,14 +13043,7 @@ fn main() {
         gc_platform::diag::init(&dir);
     }
     gc_platform::diag::set_context("build", online::version());
-    // `--apply-update <zip>` swaps a downloaded zip in and quits (CI tests
-    // the swap with it).
-    let args: Vec<String> = std::env::args().collect();
-    if let Some(at) = args.iter().position(|a| a == "--apply-update") {
-        let Some(zip) = args.get(at + 1) else {
-            eprintln!("--apply-update needs the zip");
-            std::process::exit(2);
-        };
+    if let Some(zip) = &opts.apply_update {
         std::process::exit(updater::apply_from_command_line(zip));
     }
     updater::clean_up_after_update();

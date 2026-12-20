@@ -114,8 +114,8 @@ pub enum UpdateNote {
     Available(String),
     /// Downloading or installing: the line says how far along.
     Busy(String),
-    /// Installed; a restart starts it.
-    Ready,
+    /// Installed, as the line says; a restart starts it.
+    Ready(String),
     /// The last try failed, and why.
     Failed(String),
 }
@@ -305,8 +305,8 @@ fn update_strip(ui: &mut Ui, main: Rect, note: &UpdateNote) -> Option<MenuAction
             Some(("Update", MenuAction::Update)),
         ),
         UpdateNote::Busy(text) => (text.as_str(), theme::INK_MUTED, None),
-        UpdateNote::Ready => (
-            "The update is installed.",
+        UpdateNote::Ready(text) => (
+            text.as_str(),
             theme::GOOD_INK,
             Some(("Restart now", MenuAction::RestartForUpdate)),
         ),
@@ -325,13 +325,11 @@ fn update_strip(ui: &mut Ui, main: Rect, note: &UpdateNote) -> Option<MenuAction
         UPDATE_STRIP_H,
     );
     ui.panel(strip);
-    let button_w = button
-        .as_ref()
-        .map_or(0, |(label, _)| text_width(label, 1) + 32);
-    let room = strip.w - 24 - if button_w > 0 { button_w + 12 } else { 0 };
+    let button_w = button.as_ref().map(|(label, _)| text_width(label, 1) + 32);
+    let room = strip.w - 24 - button_w.map_or(0, |b| b + 12);
     let line = fit(text, (room / CELL_W).max(8) as usize);
     ui.label(strip.x + 12, strip.y + 15, 1, ink, &line);
-    let (label, action) = button?;
+    let ((label, action), button_w) = button.zip(button_w)?;
     let r = Rect::new(strip.x + strip.w - 8 - button_w, strip.y + 7, button_w, 30);
     ui.button(r, label, ButtonStyle::Normal, true)
         .then_some(action)
@@ -653,18 +651,21 @@ impl<N: Network> Menu<N> {
         let (w, h) = ui.screen;
         let surrender = self.in_match && self.surrender != SurrenderItem::Hidden;
         let count = 8 + i32::from(self.in_match) + i32::from(surrender);
-        // Room under the panel for the update line (offered between matches).
-        let update = self.update.clone().filter(|_| !self.in_match);
-        let below = if update.is_some() {
-            UPDATE_STRIP_H + 12
-        } else {
-            0
+        // The update line goes under the panel, between matches. The panel
+        // makes room for it only in a window too short to fit it below, so
+        // the buttons don't move when the line appears in most windows.
+        let show_update = self.update.is_some() && !self.in_match;
+        let layout = |below: i32| {
+            // Up to 66 pixels for each button and its gap, less in a short window.
+            let step = ((h - below - 104 - 12 - 48) / count).clamp(40, 66);
+            let panel = centered((w, h - below), 460, 104 + count * step + 12);
+            (step, panel)
         };
-        // Up to 66 pixels for each button and its gap, less in a short window.
-        let step = ((h - below - 104 - 12 - 48) / count).clamp(40, 66);
+        let (mut step, mut panel) = layout(0);
+        if show_update && panel.y + panel.h + 12 + UPDATE_STRIP_H > h - 32 {
+            (step, panel) = layout(UPDATE_STRIP_H + 12);
+        }
         let (button_h, gap) = (step - step / 5, step / 5);
-        let total = 104 + count * step + 12;
-        let panel = centered((w, h - below), 460, total);
         ui.panel(panel);
         // The game's name, hung from the top of the cloth.
         let title = "GRUBCRAFT";
@@ -734,7 +735,8 @@ impl<N: Network> Menu<N> {
         if ui.button(stack.next(button_h), quit, ButtonStyle::Normal, true) {
             action = MenuAction::Quit;
         }
-        if let Some(note) = &update
+        if show_update
+            && let Some(note) = &self.update
             && let Some(asked) = update_strip(ui, panel, note)
         {
             action = asked;
@@ -2845,7 +2847,8 @@ mod tests {
             action_of_click(&mut h, "Try again"),
             MenuAction::Update
         ));
-        h.menu.set_update(Some(UpdateNote::Ready));
+        h.menu
+            .set_update(Some(UpdateNote::Ready("The update is installed.".into())));
         h.frame(UiInput::default());
         assert!(matches!(
             action_of_click(&mut h, "Restart now"),
