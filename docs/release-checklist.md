@@ -14,7 +14,7 @@ How to cut a release and what to test before telling friends.
 
 Everyone in a LAN game must run the same build. Send all friends the same release.
 
-The newest build from `main` is always on the Releases page too, as the prerelease called "latest" (made by the Latest workflow after all of CI passes on each push to `main`). Use it for quick tests; use a versioned release when everyone needs the same build.
+The newest build from `main` is always on the Releases page too, as the prerelease called "latest" (made by the Latest workflow after all of CI passes on each push to `main`). It holds the two zips, `SHA256SUMS` and `build.txt` (the commit, its time and each zip's size and SHA-256, which the game reads to offer updates; builds from "latest" update themselves, versioned releases do not). Use it for quick tests; use a versioned release when everyone needs the same build.
 
 ## What to test
 
@@ -35,6 +35,7 @@ Do this from the downloaded zip on a machine with no repo checkout. Not from `ta
 - Right-click, Open, confirm starts the game. Try it on both an Apple Silicon and an Intel Mac if you can.
 - The local network question appears. Allow it.
 - The main menu, a battle with AI, and sound all work.
+- Updates (Mac or Windows): on a machine with an older downloaded build of the "latest" prerelease, the main menu offers the update. Click Update, then Restart now; the new build starts and the version text at the bottom left shows the new commit.
 
 ### LAN battle (one Mac and one Windows PC, same Wi-Fi)
 

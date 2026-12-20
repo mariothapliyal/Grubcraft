@@ -10,6 +10,13 @@ VERSION=$(cargo metadata --no-deps --format-version 1 \
   | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="gc_game"))')
 
 export MACOSX_DEPLOYMENT_TARGET=12.0
+# The zip players download updates itself from the "latest" release
+# (gc_game/src/updater.rs); development builds never do. A versioned
+# release (a v* tag) stays on its version, so friends keep matching builds.
+case "${GITHUB_REF:-}" in
+  refs/tags/*) export GRUBCRAFT_UPDATES= ;;
+  *) export GRUBCRAFT_UPDATES=latest ;;
+esac
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
   cargo build --release -p gc_game --target "$target"
 done

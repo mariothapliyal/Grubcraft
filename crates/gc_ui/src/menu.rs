@@ -100,7 +100,24 @@ pub enum MenuAction {
     /// Put this text on the system clipboard (the lobby's Copy button),
     /// then tell the menu whether that worked ([`Menu::copied`]).
     Copy(String),
+    /// The main menu's Update button (or Try again after a failed update).
+    Update,
+    /// Restart now, into the update just installed.
+    RestartForUpdate,
     Quit,
+}
+
+/// What the main menu says of updates (the game's updater fills it in).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateNote {
+    /// A newer build can be installed; the line says which.
+    Available(String),
+    /// Downloading or installing: the line says how far along.
+    Busy(String),
+    /// Installed, as the line says; a restart starts it.
+    Ready(String),
+    /// The last try failed, and why.
+    Failed(String),
 }
 
 /// The in-match menu's Surrender item.
@@ -250,6 +267,8 @@ pub struct Menu<N: Network = LocalNetwork> {
     primer_faction: Faction,
     /// What the game says of the graphics it draws (the Settings screen).
     graphics: GraphicsStatus,
+    /// The main menu's update line, when there is news.
+    update: Option<UpdateNote>,
 }
 
 /// Vertical flow of equally wide rows.
@@ -270,6 +289,50 @@ impl Stack {
     fn skip(&mut self, h: i32) {
         self.y += h;
     }
+}
+
+/// The height of the main menu's update line.
+const UPDATE_STRIP_H: i32 = 44;
+
+/// The main menu's update line, on a strip of cloth under its panel (`main`):
+/// what the updater says, with Update, Restart now or Try again beside it.
+/// The action of a clicked button.
+fn update_strip(ui: &mut Ui, main: Rect, note: &UpdateNote) -> Option<MenuAction> {
+    let (text, ink, button) = match note {
+        UpdateNote::Available(text) => (
+            text.as_str(),
+            theme::INK,
+            Some(("Update", MenuAction::Update)),
+        ),
+        UpdateNote::Busy(text) => (text.as_str(), theme::INK_MUTED, None),
+        UpdateNote::Ready(text) => (
+            text.as_str(),
+            theme::GOOD_INK,
+            Some(("Restart now", MenuAction::RestartForUpdate)),
+        ),
+        UpdateNote::Failed(text) => (
+            text.as_str(),
+            theme::BAD_INK,
+            Some(("Try again", MenuAction::Update)),
+        ),
+    };
+    let w = ui.screen.0;
+    let strip_w = (main.w + 240).min(w - 24);
+    let strip = Rect::new(
+        (w - strip_w) / 2,
+        main.y + main.h + 12,
+        strip_w,
+        UPDATE_STRIP_H,
+    );
+    ui.panel(strip);
+    let button_w = button.as_ref().map(|(label, _)| text_width(label, 1) + 32);
+    let room = strip.w - 24 - button_w.map_or(0, |b| b + 12);
+    let line = fit(text, (room / CELL_W).max(8) as usize);
+    ui.label(strip.x + 12, strip.y + 15, 1, ink, &line);
+    let ((label, action), button_w) = button.zip(button_w)?;
+    let r = Rect::new(strip.x + strip.w - 8 - button_w, strip.y + 7, button_w, 30);
+    ui.button(r, label, ButtonStyle::Normal, true)
+        .then_some(action)
 }
 
 fn centered(screen: (i32, i32), w: i32, h: i32) -> Rect {
@@ -314,6 +377,7 @@ impl<N: Network> Menu<N> {
             preview: None,
             primer_faction: Faction::EmberClans,
             graphics: GraphicsStatus::default(),
+            update: None,
         }
     }
 
@@ -435,6 +499,12 @@ impl<N: Network> Menu<N> {
     /// and what the governor has switched off. Set whenever it changes.
     pub fn set_graphics_status(&mut self, status: GraphicsStatus) {
         self.graphics = status;
+    }
+
+    /// The main menu's update line: `None` when there is no news. Set every
+    /// frame the menu is open.
+    pub fn set_update(&mut self, note: Option<UpdateNote>) {
+        self.update = note;
     }
 
     /// Whether a match is running behind the menu, which adds Resume.
@@ -581,11 +651,21 @@ impl<N: Network> Menu<N> {
         let (w, h) = ui.screen;
         let surrender = self.in_match && self.surrender != SurrenderItem::Hidden;
         let count = 8 + i32::from(self.in_match) + i32::from(surrender);
-        // Up to 66 pixels for each button and its gap, less in a short window.
-        let step = ((h - 104 - 12 - 48) / count).clamp(40, 66);
+        // The update line goes under the panel, between matches. The panel
+        // makes room for it only in a window too short to fit it below, so
+        // the buttons don't move when the line appears in most windows.
+        let show_update = self.update.is_some() && !self.in_match;
+        let layout = |below: i32| {
+            // Up to 66 pixels for each button and its gap, less in a short window.
+            let step = ((h - below - 104 - 12 - 48) / count).clamp(40, 66);
+            let panel = centered((w, h - below), 460, 104 + count * step + 12);
+            (step, panel)
+        };
+        let (mut step, mut panel) = layout(0);
+        if show_update && panel.y + panel.h + 12 + UPDATE_STRIP_H > h - 32 {
+            (step, panel) = layout(UPDATE_STRIP_H + 12);
+        }
         let (button_h, gap) = (step - step / 5, step / 5);
-        let total = 104 + count * step + 12;
-        let panel = centered(ui.screen, 460, total);
         ui.panel(panel);
         // The game's name, hung from the top of the cloth.
         let title = "GRUBCRAFT";
@@ -654,6 +734,12 @@ impl<N: Network> Menu<N> {
         };
         if ui.button(stack.next(button_h), quit, ButtonStyle::Normal, true) {
             action = MenuAction::Quit;
+        }
+        if show_update
+            && let Some(note) = &self.update
+            && let Some(asked) = update_strip(ui, panel, note)
+        {
+            action = asked;
         }
         let version = format!("Grubcraft {}", self.version);
         ui.label(12, h - 24, 1, theme::MUTED, &version);
@@ -2721,6 +2807,74 @@ mod tests {
         h.menu.set_surrender(SurrenderItem::Ready);
         h.frame(UiInput::default());
         assert!(!h.has("Surrender"), "not outside a match");
+    }
+
+    /// The action of the very frame that clicks `t`.
+    fn action_of_click(h: &mut Harness, t: &str) -> MenuAction {
+        let (x, y) = h.text_pos(t);
+        h.frame(UiInput {
+            mouse: (x, y),
+            pressed: true,
+            released: true,
+            ..Default::default()
+        });
+        let action = std::mem::replace(&mut h.last, MenuAction::None);
+        h.frame(UiInput::default());
+        action
+    }
+
+    #[test]
+    fn the_main_menu_offers_updates_between_matches() {
+        let mut h = Harness::new();
+        assert!(!h.has("Update"), "no news, no line");
+        h.menu.set_update(Some(UpdateNote::Available(
+            "A newer build is out: main @ abc1234".into(),
+        )));
+        h.frame(UiInput::default());
+        assert!(h.has("main @ abc1234"));
+        assert!(matches!(
+            action_of_click(&mut h, "Update"),
+            MenuAction::Update
+        ));
+        h.menu
+            .set_update(Some(UpdateNote::Busy("Downloading the update: 40%".into())));
+        h.frame(UiInput::default());
+        assert!(h.has("40%") && !h.has("Try again") && !h.has("Restart now"));
+        h.menu
+            .set_update(Some(UpdateNote::Failed("Update failed: offline".into())));
+        h.frame(UiInput::default());
+        assert!(matches!(
+            action_of_click(&mut h, "Try again"),
+            MenuAction::Update
+        ));
+        h.menu
+            .set_update(Some(UpdateNote::Ready("The update is installed.".into())));
+        h.frame(UiInput::default());
+        assert!(matches!(
+            action_of_click(&mut h, "Restart now"),
+            MenuAction::RestartForUpdate
+        ));
+        // Never over a match.
+        h.menu.set_in_match(true);
+        h.frame(UiInput::default());
+        assert!(!h.has("Restart now"));
+        // Clear of the menu's buttons, and on screen, in a short window too.
+        for height in [760, 560] {
+            h.menu.set_in_match(false);
+            h.ui.begin_frame(UiInput::default(), (1024, height));
+            h.menu.frame(&mut h.ui);
+            h.ui.end_frame();
+            let (_, restart) = h.text_pos("Restart now");
+            let (_, quit) = h.text_pos(if cfg!(target_os = "macos") {
+                "Quit"
+            } else {
+                "Exit"
+            });
+            assert!(
+                restart > quit + 20 && restart < height - 40,
+                "{height}: {restart} {quit}"
+            );
+        }
     }
 
     /// Click `t` and say whether that very click's frame asked to surrender.

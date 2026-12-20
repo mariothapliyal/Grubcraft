@@ -201,6 +201,9 @@ pub struct Settings {
     /// the Play screen's Rejoin button after a crash or restart; empty for
     /// none. The password is never saved.
     pub last_game: String,
+    /// Look for a newer build of the game on the main menu and offer to
+    /// install it (downloaded zips only). A file-only setting.
+    pub check_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -235,6 +238,7 @@ impl Default for Settings {
             guard_toggle: false,
             sprint_toggle: false,
             last_game: String::new(),
+            check_for_updates: true,
         }
     }
 }

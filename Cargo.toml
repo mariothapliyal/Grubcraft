@@ -55,6 +55,7 @@ glam = "0.34"
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 pollster = "1.0"
 ron = "0.10"
+sha2 = { version = "0.10", default-features = false }
 serde = { version = "1", features = ["derive"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "dx12", "vulkan"] }
 winit = "0.30"

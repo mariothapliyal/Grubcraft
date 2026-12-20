@@ -300,6 +300,7 @@ mod sounds;
 #[cfg(test)]
 mod titan_golden;
 mod titan_ui;
+mod updater;
 mod viewer;
 mod wall_kit;
 mod wall_lines;
@@ -764,6 +765,9 @@ struct Options {
     /// Panic once the game has started, to check that a crash report is
     /// written (`--crash-test`).
     crash_test: bool,
+    /// Swap this downloaded zip into the install and quit, as the main
+    /// menu's Update does (`--apply-update ZIP`; CI tests the swap with it).
+    apply_update: Option<std::path::PathBuf>,
     /// Draw every soldier at this level of detail (`--lod N`).
     lod: Option<usize>,
     /// Stand these models in a row to look at (`--showroom`), doing this
@@ -836,6 +840,7 @@ impl Options {
             join: None,
             password: String::new(),
             crash_test: false,
+            apply_update: None,
             lod: None,
             showroom: None,
             watch: None,
@@ -1044,6 +1049,10 @@ fn parse_args() -> Options {
                 opts.join = Some(value);
                 true
             }
+            "--apply-update" => {
+                opts.apply_update = Some(value.into());
+                true
+            }
             "--password" => {
                 opts.password = value;
                 true
@@ -1208,7 +1217,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 fn usage() -> ! {
     eprintln!(
         "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--ultra-detail on|off] [--ultra-shadows on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
-         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo]"
+         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo] [--apply-update ZIP]"
     );
     std::process::exit(2);
 }
@@ -1527,6 +1536,8 @@ struct Running {
     /// Menus: the screens, the immediate-mode UI they draw with, and the
     /// mouse and keys collected since the last frame.
     menu: Menu<Lan>,
+    /// Looks for a newer build and installs it (the main menu's Update).
+    updater: updater::Updater,
     ui: Ui,
     ui_input: UiInput,
     ui_quads: Vec<UiQuad>,
@@ -2474,6 +2485,7 @@ impl App {
             data_hash: game_data.short_hash(),
             map_hash: battle_map_hash,
         });
+        let updater = updater::Updater::new(settings.check_for_updates);
         let mut menu = Menu::new(lan, settings, settings_path, &online::version());
         menu.set_roster(roster);
         menu.set_host_map_seed(opts.seed);
@@ -2671,6 +2683,7 @@ impl App {
             ui_quads: Vec::with_capacity(512),
             hud: hud_state,
             menu_open: show_menu,
+            updater,
             match_started: !show_menu,
             theme_of_side: None,
             online: None,
@@ -2787,6 +2800,8 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(r) = self.running.as_mut() {
             r.save_recording();
+            // Never quit halfway through swapping in an update.
+            r.updater.shut_down();
         }
     }
 
@@ -7675,6 +7690,8 @@ impl Running {
             }
             return;
         }
+        self.updater.check_if_due();
+        self.menu.set_update(self.updater.note());
         let action = self.menu.frame(&mut self.ui);
         self.map_previews.poll(&mut self.menu);
         self.ui.end_frame();
@@ -7690,6 +7707,8 @@ impl Running {
             MenuAction::Resume => self.close_menu(),
             MenuAction::Surrender => self.surrender_now(),
             MenuAction::Quit => self.quit = true,
+            MenuAction::Update => self.updater.install(),
+            MenuAction::RestartForUpdate => self.quit = self.updater.restart(),
             MenuAction::StartSandbox => self.start_match(MatchKind::Sandbox { roster: false }),
             MenuAction::OpenViewer => self.open_viewer("start"),
             MenuAction::OpenGuide => self.open_guide(),
@@ -13026,6 +13045,10 @@ fn main() {
         gc_platform::diag::init(&dir);
     }
     gc_platform::diag::set_context("build", online::version());
+    if let Some(zip) = &opts.apply_update {
+        std::process::exit(updater::apply_from_command_line(zip));
+    }
+    updater::clean_up_after_update();
     profile::start();
     let event_loop = match EventLoop::new() {
         Ok(el) => el,
