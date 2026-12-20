@@ -29,6 +29,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// `curl`, by its full path where the system has one, so no other `curl`
@@ -95,8 +96,13 @@ pub fn fetch_text(url: &str) -> Result<String, String> {
 }
 
 /// Download `url` to `to`, calling `progress` with the bytes so far a few
-/// times a second.
-pub fn download(url: &str, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
+/// times a second. Setting `stop` ends the download (and fails it).
+pub fn download(
+    url: &str,
+    to: &Path,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), String> {
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
     }
@@ -120,6 +126,12 @@ pub fn download(url: &str, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if stop.load(Ordering::Relaxed) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(to);
+                return Err("the download was stopped".into());
+            }
             Ok(None) => {
                 progress(fs::metadata(to).map_or(0, |m| m.len()));
                 std::thread::sleep(Duration::from_millis(250));

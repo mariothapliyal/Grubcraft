@@ -438,8 +438,8 @@ A crash on a friend's machine has to leave something to read, because stderr is 
 - Memory reported from the process working set and commit size.
 
 ### Updates
-- Only the zips the bundle scripts build (`GRUBCRAFT_UPDATES=latest`, set by `scripts/bundle-macos.sh` and `scripts/bundle-windows.ps1`) update themselves. Development builds and Linux never do.
-- The Latest workflow uploads `build.txt` beside the zips to the "latest" prerelease: the commit, its time, and each zip's size and SHA-256. The game reads it when the main menu shows, and again every two hours.
+- Only the zips the bundle scripts build (`GRUBCRAFT_UPDATES=latest`, set by `scripts/bundle-macos.sh` and `scripts/bundle-windows.ps1`) update themselves. Development builds, versioned releases (built from a `v*` tag, so friends on one release keep matching builds) and Linux never do.
+- The Latest workflow uploads `build.txt` beside the zips to the "latest" prerelease: the commit, its time, and each zip's size and SHA-256. It is uploaded after the zips. The game reads it when the main menu shows, and again every two hours; Update reads it once more before downloading, since "latest" is replaced on every push to `main`. Closing the game stops a download and waits for a swap under way.
 - A build made from a later commit than the running one shows a line under the main menu's buttons, with an Update button. Update downloads the zip with `curl`, checks its size and SHA-256, unpacks it (`ditto` on the Mac, `tar` on Windows) and swaps it in. Restart now starts the new copy. The line never shows during a match.
 - Mac: the whole `Grubcraft.app` is swapped; the old one stays as `.Grubcraft-old.app` until the next start. If the app runs from a translocated copy, the game asks the player to move it into Applications first.
 - Windows: the files of the Grubcraft folder are replaced one by one, each old file renamed to `<name>.old` (all or nothing) and listed in `.update-old.txt` for removal on the next start. The folder must be writable, so not Program Files.

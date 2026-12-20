@@ -18,8 +18,9 @@ $updates = $env:GRUBCRAFT_UPDATES
 try {
     $env:RUSTFLAGS = "$rustflags -C target-feature=+crt-static".Trim()
     # The zip players download updates itself from the "latest" release
-    # (gc_game/src/updater.rs); development builds never do.
-    $env:GRUBCRAFT_UPDATES = 'latest'
+    # (gc_game/src/updater.rs); development builds never do. A versioned
+    # release (a v* tag) stays on its version, so friends keep matching builds.
+    $env:GRUBCRAFT_UPDATES = if ("$env:GITHUB_REF".StartsWith('refs/tags/')) { '' } else { 'latest' }
     cargo build --release -p gc_game --target $target
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 } finally {

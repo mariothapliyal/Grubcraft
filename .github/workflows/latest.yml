@@ -67,8 +67,11 @@ jobs:
           # Remove the old release and its tag. Nothing to remove the first time.
           gh release delete latest --cleanup-tag --yes || true
           gh release create latest \
-            Grubcraft-macOS.zip Grubcraft-Windows.zip SHA256SUMS build.txt \
+            Grubcraft-macOS.zip Grubcraft-Windows.zip SHA256SUMS \
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Grubcraft latest (main @ $short)" \
             --notes "The newest build from main, commit $short. On a Mac, right-click the app and choose Open the first time you run it."
+          # Last, once the zips are up: the game offers a build as soon as
+          # its build.txt is there.
+          gh release upload latest build.txt

@@ -11,7 +11,9 @@
 //! Only the zips players download update themselves (`FOLLOWS`).
 //! Development builds, and Linux, never do.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use gc_platform::logln;
@@ -158,6 +160,10 @@ pub struct Updater {
     on: bool,
     phase: Arc<Mutex<Phase>>,
     last_check: Option<Instant>,
+    /// Tells the install thread the game is closing.
+    stop: Arc<AtomicBool>,
+    /// The install thread, waited for when the game closes.
+    worker: Option<JoinHandle<()>>,
 }
 
 /// Whether this build can update itself: a downloadable zip's build with a
@@ -195,25 +201,47 @@ fn check() -> Result<Option<Release>, String> {
     }
 }
 
-/// Download, check and swap in `asset`, reporting progress in `phase`.
-fn install(asset: &Asset, phase: &Mutex<Phase>) -> Result<(), String> {
+/// Download, check and swap in the newest build, reporting progress in
+/// `phase`. It reads `build.txt` again first: "latest" is replaced on every
+/// push to main, so what the menu offered may be gone by now. `stop` (the
+/// game is closing) ends the download; a swap under way always finishes.
+fn install(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
     let install = Install::current()?;
+    let release = check()?.ok_or("this build is already the newest")?;
+    let asset = zip_name()
+        .and_then(|n| release.asset(n))
+        .ok_or("this build has no download for this system")?;
     let zip = gc_ui::settings::app_dir()
         .ok_or("no folder to download into")?
         .join("updates")
         .join(&asset.name);
     let url = url(&asset.name);
     logln!("grubcraft: update: downloading {url} to {}", zip.display());
-    update::download(&url, &zip, &mut |done| {
+    set(phase, Phase::Downloading(0, asset.size));
+    update::download(&url, &zip, stop, &mut |done| {
         set(phase, Phase::Downloading(done, asset.size));
     })?;
     set(phase, Phase::Installing);
-    let applied =
-        update::verify(&zip, asset.size, &asset.sha256).and_then(|()| install.apply(&zip));
+    let applied = update::verify(&zip, asset.size, &asset.sha256).and_then(|()| {
+        if stop.load(Ordering::Relaxed) {
+            return Err("the game closed".into());
+        }
+        install.apply(&zip)
+    });
     let _ = std::fs::remove_file(&zip);
     applied?;
-    logln!("grubcraft: update: installed in {}", install.root.display());
+    logln!(
+        "grubcraft: update: {} installed in {}",
+        release.short_commit(),
+        install.root.display()
+    );
     Ok(())
+}
+
+/// Whether the updater is waiting on the player (or on nothing), so a
+/// check may start or report: not while an update is under way.
+fn waiting(phase: &Phase) -> bool {
+    matches!(phase, Phase::Idle | Phase::Available(_) | Phase::Failed(_))
 }
 
 impl Updater {
@@ -223,19 +251,17 @@ impl Updater {
             on: wanted && can_update(),
             phase: Arc::new(Mutex::new(Phase::Idle)),
             last_check: None,
+            stop: Arc::new(AtomicBool::new(false)),
+            worker: None,
         }
     }
 
     /// Look for a newer build on a thread, if none was looked for in a
     /// while and no update is under way. Call it every menu frame.
     pub fn check_if_due(&mut self) {
-        if !self.on || self.last_check.is_some_and(|t| t.elapsed() < RECHECK) {
-            return;
-        }
-        if !self
-            .phase
-            .lock()
-            .is_ok_and(|p| matches!(*p, Phase::Idle | Phase::Available(_) | Phase::Failed(_)))
+        if !self.on
+            || self.last_check.is_some_and(|t| t.elapsed() < RECHECK)
+            || !self.phase.lock().is_ok_and(|p| waiting(&p))
         {
             return;
         }
@@ -252,16 +278,21 @@ impl Updater {
                         Phase::Idle
                     }
                 };
-                set(&phase, next);
+                // The player may have clicked Update meanwhile: keep that.
+                if let Ok(mut p) = phase.lock()
+                    && waiting(&p)
+                {
+                    *p = next;
+                }
             });
     }
 
     /// The main menu's Update button: download, check and swap in the
-    /// newer build on a thread. After a failure (Try again), check first.
+    /// newest build on a thread. After a failure (Try again), check first.
     pub fn install(&mut self) {
         let Ok(mut p) = self.phase.lock() else { return };
-        let asset = match &*p {
-            Phase::Available(r) => zip_name().and_then(|n| r.asset(n)).cloned(),
+        match &*p {
+            Phase::Available(_) => *p = Phase::Downloading(0, 0),
             Phase::Failed(_) => {
                 drop(p);
                 self.last_check = None;
@@ -269,18 +300,14 @@ impl Updater {
                 return;
             }
             _ => return,
-        };
-        let Some(asset) = asset else {
-            *p = Phase::Failed("this build has no download for this system".into());
-            return;
-        };
-        *p = Phase::Downloading(0, asset.size);
+        }
         drop(p);
         let phase = Arc::clone(&self.phase);
+        let stop = Arc::clone(&self.stop);
         let started = std::thread::Builder::new()
             .name("update".into())
             .spawn(move || {
-                let next = match install(&asset, &phase) {
+                let next = match install(&phase, &stop) {
                     Ok(()) => Phase::Installed,
                     Err(e) => {
                         logln!("grubcraft: update failed: {e}");
@@ -289,11 +316,21 @@ impl Updater {
                 };
                 set(&phase, next);
             });
-        if started.is_err() {
-            set(
+        match started {
+            Ok(worker) => self.worker = Some(worker),
+            Err(_) => set(
                 &self.phase,
                 Phase::Failed("could not start the download".into()),
-            );
+            ),
+        }
+    }
+
+    /// The game is closing: stop a download, and wait for a swap under way
+    /// to finish, so the game is never left half updated.
+    pub fn shut_down(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
         }
     }
 
@@ -329,8 +366,9 @@ impl Updater {
                 r.short_commit(),
                 age(r.time)
             )),
+            Phase::Downloading(_, 0) => UpdateNote::Busy("Starting the download...".into()),
             Phase::Downloading(done, total) => {
-                let percent = (done.saturating_mul(100) / (*total).max(1)).min(100);
+                let percent = (done.saturating_mul(100) / total).min(100);
                 UpdateNote::Busy(format!(
                     "Downloading the update: {percent}% of {} MB",
                     total.div_ceil(1_000_000)

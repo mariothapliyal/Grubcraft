@@ -14,7 +14,7 @@ How to cut a release and what to test before telling friends.
 
 Everyone in a LAN game must run the same build. Send all friends the same release.
 
-The newest build from `main` is always on the Releases page too, as the prerelease called "latest" (made by the Latest workflow after all of CI passes on each push to `main`). It holds the two zips, `SHA256SUMS` and `build.txt` (the commit, its time and each zip's size and SHA-256, which the game reads to offer updates). Use it for quick tests; use a versioned release when everyone needs the same build.
+The newest build from `main` is always on the Releases page too, as the prerelease called "latest" (made by the Latest workflow after all of CI passes on each push to `main`). It holds the two zips, `SHA256SUMS` and `build.txt` (the commit, its time and each zip's size and SHA-256, which the game reads to offer updates; builds from "latest" update themselves, versioned releases do not). Use it for quick tests; use a versioned release when everyone needs the same build.
 
 ## What to test
 

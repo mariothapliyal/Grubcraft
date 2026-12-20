@@ -2800,6 +2800,8 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(r) = self.running.as_mut() {
             r.save_recording();
+            // Never quit halfway through swapping in an update.
+            r.updater.shut_down();
         }
     }
 
