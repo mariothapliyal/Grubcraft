@@ -238,6 +238,19 @@ jobs:
         run: |
           python3 scripts/smoke-run.py target/Grubcraft.app/Contents/MacOS/grubcraft 60 menu
           python3 scripts/smoke-run.py target/Grubcraft.app/Contents/MacOS/grubcraft 120
+      # The Update button's swap (gc_platform::update), run by the app on a
+      # copy of itself with the zip it was built into: the running bundle is
+      # set aside and the zip's takes its place, still signed, and starts.
+      - name: Update a copy of the app from the zip
+        run: |
+          dir="$RUNNER_TEMP/update-test"
+          rm -rf "$dir" && mkdir -p "$dir"
+          ditto target/Grubcraft.app "$dir/Grubcraft.app"
+          "$dir/Grubcraft.app/Contents/MacOS/grubcraft" --apply-update "$PWD/target/Grubcraft-macOS.zip"
+          test -d "$dir/.Grubcraft-old.app"
+          test ! -e "$dir/.Grubcraft-update"
+          codesign --verify --deep --strict "$dir/Grubcraft.app"
+          python3 scripts/smoke-run.py "$dir/Grubcraft.app/Contents/MacOS/grubcraft" 60 menu
 
   windows-exe:
     name: Windows build
@@ -267,6 +280,19 @@ jobs:
         run: |
           Expand-Archive target/Grubcraft-Windows.zip -DestinationPath target/smoke
           python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 120
+      # The Update button's swap (gc_platform::update): the running exe
+      # renames itself and its DLLs aside and moves the zip's files in. The
+      # Vulkan run below then starts the swapped-in folder.
+      - name: Update the folder from the zip
+        shell: pwsh
+        run: |
+          $zip = (Resolve-Path target/Grubcraft-Windows.zip).Path
+          $p = Start-Process target/smoke/Grubcraft/grubcraft.exe -ArgumentList '--apply-update', "`"$zip`"" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "the update failed ($($p.ExitCode))" }
+          foreach ($f in 'grubcraft.exe.old', 'dxcompiler.dll.old', 'dxil.dll.old', '.update-old.txt') {
+            if (-not (Test-Path "target/smoke/Grubcraft/$f")) { throw "$f is missing after the update" }
+          }
+          if (Test-Path target/smoke/Grubcraft/.update) { throw 'the unpacked update was left behind' }
       # Then as a player with a Vulkan driver starts it, from the main menu:
       # the game takes Vulkan first on Windows. Mesa's lavapipe stands in for
       # the GPU; it reached the first frame in 11 s on this runner.

@@ -1,6 +1,6 @@
 [package]
 name = "gc_platform"
-description = "Per-OS glue: the clipboard, tagged memory accounting and process memory stats"
+description = "Per-OS glue: the clipboard, tagged memory accounting, process memory stats and self-updates"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,3 +9,6 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+sha2.workspace = true

@@ -32,6 +32,23 @@ fn main() {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "local".into());
     println!("cargo:rustc-env=GRUBCRAFT_COMMIT={commit}");
+    // The commit's time, so the updater can tell a newer build from an older
+    // one (src/updater.rs); 0 when unknown.
+    let commit_time = std::process::Command::new("git")
+        .args(["log", "-1", "--format=%ct", "HEAD"])
+        .current_dir(&manifest_dir)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    println!("cargo:rustc-env=GRUBCRAFT_COMMIT_TIME={commit_time}");
+    // The bundle scripts set GRUBCRAFT_UPDATES=latest: only the zips players
+    // download update themselves, never a development build.
+    println!("cargo:rerun-if-env-changed=GRUBCRAFT_UPDATES");
+    let updates = std::env::var("GRUBCRAFT_UPDATES").unwrap_or_default();
+    println!("cargo:rustc-env=GRUBCRAFT_UPDATES={updates}");
     let git_head = manifest_dir.join("../../.git/HEAD");
     if git_head.exists() {
         println!("cargo:rerun-if-changed={}", git_head.display());

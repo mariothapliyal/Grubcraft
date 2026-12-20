@@ -54,13 +54,24 @@ Joining a game
 3. Click Join.
 
 Everyone must run the same version of Grubcraft. If the lobby says the
-versions differ, get the same zip from the same person.
+versions differ, get the same zip from the same person, or update from the
+main menu (below) to bring everyone to the newest build.
 
 Playing over the internet: everyone installs Tailscale (tailscale.com)
 and signs in. The host shares their computer with the others from the
 Tailscale admin page (Share). Friends then type the lobby's Tailscale code
 (or the host's address starting with 100.) into Join. The game list only
 finds games on the same Wi-Fi.
+
+Updating
+--------
+Grubcraft can update itself. Keep the Grubcraft folder somewhere you can
+write to, such as your Desktop, Documents or a games folder (not Program
+Files). When a newer build is out, a line appears under the buttons in the
+main menu. Click Update, wait for it to download, then click Restart now.
+The game starts again on the new build.
+If the update fails, the line says why; Try again tries once more.
+To stop the game checking, set check_for_updates to false in settings.ron.
 
 If the game crashes or won't start
 ----------------------------------

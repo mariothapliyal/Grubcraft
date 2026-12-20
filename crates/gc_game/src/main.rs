@@ -300,6 +300,7 @@ mod sounds;
 #[cfg(test)]
 mod titan_golden;
 mod titan_ui;
+mod updater;
 mod viewer;
 mod wall_kit;
 mod wall_lines;
@@ -1527,6 +1528,8 @@ struct Running {
     /// Menus: the screens, the immediate-mode UI they draw with, and the
     /// mouse and keys collected since the last frame.
     menu: Menu<Lan>,
+    /// Looks for a newer build and installs it (the main menu's Update).
+    updater: updater::Updater,
     ui: Ui,
     ui_input: UiInput,
     ui_quads: Vec<UiQuad>,
@@ -2671,6 +2674,7 @@ impl App {
             ui_quads: Vec::with_capacity(512),
             hud: hud_state,
             menu_open: show_menu,
+            updater: updater::Updater::new(),
             match_started: !show_menu,
             theme_of_side: None,
             online: None,
@@ -7675,6 +7679,12 @@ impl Running {
             }
             return;
         }
+        if self.menu.settings().check_for_updates {
+            self.updater.check_if_due();
+            self.menu.set_update(self.updater.note());
+        } else {
+            self.menu.set_update(None);
+        }
         let action = self.menu.frame(&mut self.ui);
         self.map_previews.poll(&mut self.menu);
         self.ui.end_frame();
@@ -7690,6 +7700,8 @@ impl Running {
             MenuAction::Resume => self.close_menu(),
             MenuAction::Surrender => self.surrender_now(),
             MenuAction::Quit => self.quit = true,
+            MenuAction::Update => self.updater.install(),
+            MenuAction::RestartForUpdate => self.quit = self.updater.restart(),
             MenuAction::StartSandbox => self.start_match(MatchKind::Sandbox { roster: false }),
             MenuAction::OpenViewer => self.open_viewer("start"),
             MenuAction::OpenGuide => self.open_guide(),
@@ -13026,6 +13038,17 @@ fn main() {
         gc_platform::diag::init(&dir);
     }
     gc_platform::diag::set_context("build", online::version());
+    // `--apply-update <zip>` swaps a downloaded zip in and quits (CI tests
+    // the swap with it).
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(at) = args.iter().position(|a| a == "--apply-update") {
+        let Some(zip) = args.get(at + 1) else {
+            eprintln!("--apply-update needs the zip");
+            std::process::exit(2);
+        };
+        std::process::exit(updater::apply_from_command_line(zip));
+    }
+    updater::clean_up_after_update();
     profile::start();
     let event_loop = match EventLoop::new() {
         Ok(el) => el,

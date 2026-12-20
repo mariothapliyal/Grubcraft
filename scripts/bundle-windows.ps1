@@ -14,13 +14,18 @@ Set-Location (Join-Path $PSScriptRoot '..')
 # CI's RUSTFLAGS would override the config file.
 $target = 'x86_64-pc-windows-msvc'
 $rustflags = $env:RUSTFLAGS
+$updates = $env:GRUBCRAFT_UPDATES
 try {
     $env:RUSTFLAGS = "$rustflags -C target-feature=+crt-static".Trim()
+    # The zip players download updates itself from the "latest" release
+    # (gc_game/src/updater.rs); development builds never do.
+    $env:GRUBCRAFT_UPDATES = 'latest'
     cargo build --release -p gc_game --target $target
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 } finally {
     # Later cargo runs in the same terminal keep their own flags.
     $env:RUSTFLAGS = $rustflags
+    $env:GRUBCRAFT_UPDATES = $updates
 }
 $out = "target/$target/release"
 python scripts/check-windows-imports.py "$out/grubcraft.exe"
