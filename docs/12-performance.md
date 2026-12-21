@@ -170,7 +170,7 @@ Before, the six-player match was over the big-map 48 MB heap budget and spent 88
 
 `cargo test --release -p gc_game presentation_bench -- --ignored --nocapture` times the CPU half of the picture in the grand battle, with no window or GPU: `field-8000pt-2v2` is played on from tick 600 for 300 ticks, three frames a tick, and each frame advances the puppets and builds the draw lists of the living and the dead as the game does, the camera held over the thickest of the fight. Scenery, buildings and effects are not in it, the ground is flat, and nothing is fogged. It then puts the draw lists through the skinning budget without a GPU (`gc_render::measure_budget`) and prints the frame that asked for the most vertices.
 
-Cloud build container, 2026-12-21, before and after figures off screen were posed only for a shadow that reaches the view, the dead gave way first over budget and men nobody can see stopped being animated (before: the parent commit with the same scene, its budget rule copied into the benchmark):
+Cloud build container, 2026-12-21, before and after figures off screen were posed only for a shadow that reaches the view, the dead gave way first over budget and men nobody can see stopped being animated (before: commit 55b7732 with the same scene, its budget rule copied into the benchmark):
 
 | Camera distance | ms a frame, mean (p99) | figures asked | vertices asked | vertices posed | figures left out |
 |---|---|---|---|---|---|

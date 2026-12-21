@@ -474,7 +474,7 @@ impl Cull {
             max_height,
             shadows::SHADOW_RANGE,
         );
-        let sweep = sweep.then(|| Sweep {
+        let sweep = sweep.then_some(Sweep {
             toward_sun,
             floor: floor - FLOOR_MARGIN,
             soft: texel * SOFT_TEXELS,

@@ -90,7 +90,7 @@ fn play(distance: f32) -> Run {
 /// The regiment with the most men around it: where the camera is held.
 fn thickest(world: &gc_sim::World) -> Vec2 {
     let regiments: Vec<(Vec2, u32)> = (world.regiments.iter())
-        .map(|r| (from_fx_vec(r.position), r.models as u32))
+        .map(|r| (from_fx_vec(r.position), u32::from(r.models)))
         .collect();
     let near = |at: Vec2| -> u32 {
         (regiments.iter())

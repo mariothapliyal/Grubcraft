@@ -1934,7 +1934,7 @@ impl Art {
                     first: self.soldiers.len() as u32,
                     count: b.len() as u32,
                     shadowless: false,
-                    on_screen: k / LODS % 2 == 0,
+                    on_screen: (k / LODS).is_multiple_of(2),
                     figure,
                     far: far / b.len() as f32,
                 });
