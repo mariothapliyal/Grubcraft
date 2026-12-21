@@ -321,10 +321,18 @@ impl HudState {
         self.readout = None;
     }
 
-    /// Forget any half-finished click, e.g. when a menu opens over the bar.
+    /// Forget any half-finished click and the armed order, e.g. when a menu
+    /// opens over the bar.
     pub fn reset(&mut self) {
-        self.hud = Hud::default();
+        self.release_buttons();
         self.armed = None;
+    }
+
+    /// Let go of the mouse buttons, e.g. when the cursor leaves the window,
+    /// where their release is never heard. An armed order stays armed: the
+    /// mouse touches the edge all the time, scrolling there.
+    pub fn release_buttons(&mut self) {
+        self.hud = Hud::default();
         self.input = HudInput::default();
         self.left_held = false;
         self.right_held = false;
@@ -3095,6 +3103,23 @@ fn view_outline(view_proj: glam::Mat4, plane: f32, map: f32) -> [[f32; 2]; 4] {
 mod tests {
     use super::*;
     use crate::camera::RtsCamera;
+
+    /// The mouse leaving the window lets go of its buttons and keeps the
+    /// armed order; a menu opening drops both.
+    #[test]
+    fn an_armed_order_outlives_the_mouse_leaving_the_window() {
+        let mut hud = HudState {
+            armed: Some(Armed::Attack),
+            left_held: true,
+            right_held: true,
+            ..HudState::default()
+        };
+        hud.release_buttons();
+        assert!(matches!(hud.armed, Some(Armed::Attack)));
+        assert!(!hud.left_held && !hud.right_held);
+        hud.reset();
+        assert!(hud.armed.is_none());
+    }
 
     #[test]
     fn a_revive_timer_counts_whole_seconds_up_and_says_when_it_is_not_running() {

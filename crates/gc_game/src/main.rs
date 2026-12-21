@@ -2929,7 +2929,7 @@ impl ApplicationHandler for App {
                     o.ping_press = None;
                 }
                 // A button let go outside the window never reports it.
-                r.hud.reset();
+                r.hud.release_buttons();
             }
             WindowEvent::ModifiersChanged(m) => {
                 r.input.alt = m.state().alt_key();
@@ -2939,7 +2939,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorLeft { .. } => {
                 r.input.cursor = None;
-                r.hud.reset();
+                r.hud.release_buttons();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if let (Some(prev), Some(_)) = (r.input.cursor, r.input.middle_down) {
