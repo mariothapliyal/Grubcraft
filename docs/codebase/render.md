@@ -1,0 +1,216 @@
+# Map: the renderer (`render`)
+
+Everything that turns a frame's lists into pixels: `crates/gc_render` (Rust plus WGSL). The game
+crate decides what is worth drawing and at which level of detail (`gc_game/src/main.rs`,
+`gc_game/src/scenery.rs`); this crate uploads it, poses it and draws it. Nothing here feeds the
+simulation, so floats, clocks and random numbers are fine. Written at commit 4827c14 from reading
+only; nothing was run.
+
+## The short version
+
+1. `gc_game` asks `Renderer::cull(view_proj)` for a `Cull` and builds lists: `SoldierInstance` +
+   `SoldierBatch`, `SceneryInstance` + `SceneryBatch`, `BoxInstance`, particles, lights, UI quads.
+2. `Renderer::render(FrameParams)` uploads them, records one command encoder, submits once.
+3. A compute pass poses every soldier once (bones, then vertices) into storage buffers. The shadow
+   pass and the world pass both read those buffers.
+4. The sun's depth map is drawn, then the world into a multisampled HDR image, then the glow
+   chain, then one "screen" pass that grades the picture and draws the UI.
+
+Buildings, walls, siege engines, birds and corpses are all "soldiers" to this crate.
+
+## Files
+
+| File | What it is for |
+|---|---|
+| `lib.rs` | `Renderer` (owner of everything), `Globals` uniform, `Cull`, `RenderOptions`, `RenderStats`, terrain chunks and their levels, render targets, the kept shadow map, the order of the passes |
+| `soldiers.rs` | `SoldiersGpu` and `ModelGpu`: model upload (`level_vertices`), the per-frame plan (`prepare`), jobs, the pose and skin dispatches, soldier pipelines, contact patches, vertex and bone budgets |
+| `soldiers_ultra.rs` | Ultra's 512 px detail classes, per-unit class maps, its own textured pipeline |
+| `scenery.rs` | Instanced trees, rocks and grass. `Part` picks which batches a pass draws |
+| `scenery_ultra.rs` | Ultra bark, leaf and stone kits, spliced into `scenery.wgsl` |
+| `ground_ultra.rs` | Ultra ground and cliff texture arrays, spliced over `ground_material` |
+| `shadows.rs` | Fits the sun's square to the view (`sun_view_proj`), and Ultra's near square |
+| `shadow_ultra.rs` | Splices contact-hardening shadows and light shafts into the world text |
+| `settle.rs` | `Settle` and `Use {None, Keep, Kept}`: when something may be kept between frames |
+| `kept_ground.rs` | The ground's material per pixel, kept while the camera is still |
+| `contact.rs` | 512 x 512 field of what stands near the ground, for soft darkening (High, Ultra) |
+| `trample.rs` | Lasting marks on the ground: a wrap-around 128-tile map, stamps, slow fading, a CPU ledger |
+| `ecology.rs`, `water_data.rs` | One texel a tile, worked out on the CPU at `set_terrain` |
+| `rock.rs`, `surface.rs`, `detail.rs` | Ground, cliff and scenery textures; `rock.rs` also assembles the world shader text (`world_source_for`) and holds `RELIEF_MAX` |
+| `look.rs` | `Look` (all colours and light numbers), presets, the day cycle, weather and land blends, the F10 knobs |
+| `looks.rs` | `OtherLooks`: the pipelines of the other quality text, made when the tier changes |
+| `variant.rs` | Picks lines of WGSL by `//#if high`, `//#else`, `//#endif` |
+| `quality.rs` | `Tier`, the quality lanes in `Globals`, the governor's `SHED_ORDER` |
+| `post.rs`, `grade_lut.rs` | Glow chain, composite, the 32-cubed grade table |
+| `particles.rs`, `particle_atlas.rs` | A 32,768 slot ring drawn with closed-form motion, and its painted atlas |
+| `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
+| `lights.rs` | Point lights (24, or 40 on Ultra), a uniform array, no shadows |
+| `overlay.rs`, `debug_font.rs` | UI quads, dev text |
+| `timing.rs` | `GpuTimer`: timestamps, read back a few frames later |
+| `upload.rs` | Staged uploads in 32 MB steps |
+
+Shaders (`src/shaders`): `world.wgsl` holds terrain, water, soldiers, boxes, sky, posing, skinning
+and all shared light, fog and noise functions. `scenery.wgsl` and `particles.wgsl` are appended to
+the same text, so they can call those functions. `world_ultra`, `scenery_ultra`, `soldier_ultra`
+and `shadow_ultra` are pieces spliced in for Ultra. `post`, `trample`, `contact` and `overlay`
+stand alone.
+
+## Quality tiers
+
+`Tier::Standard` serves Battery and Balanced, then `High`, then `Ultra`. Standard is the floor and
+its shader text must not change by accident: `the_standard_text_has_none_of_the_high_looks`
+guards it. High and Standard are two texts of one file; both sets of pipelines can exist at once,
+one of them in `OtherLooks`. Ultra splices more text in and adds packs loaded from disk.
+
+The governor (`quality.rs`) sheds Ultra and High looks one step at a time when the GPU is late:
+shafts first, then the near shadow map, then soft shadow edges, then smaller things. Balanced can
+lower the world's resolution. A new expensive look needs a step in `SHED_ORDER` and a lane to
+switch it off.
+
+## A frame, pass by pass
+
+| # | Pass | Target | When |
+|---|---|---|---|
+| 1 | "skin soldiers": `cs_pose` (a workgroup per soldier), `cs_skin` (a thread per vertex) | storage buffers | every frame with soldiers |
+| 2 | contact field | 512² R8 | High and up, when scenery or the square changed |
+| 3 | ground marks | trample map, RGBA8 | High and up, when there are stamps, scrolls or fading |
+| 4 | sun shadow | 2048² Depth16 | every frame. Moving camera: all casters, cleared. Still camera: copy of the kept map, then only what moves |
+| 5 | sun shadow near | 2048² Depth16 | Ultra, every frame |
+| 6 | kept ground clear | two RGBA32Uint, screen size | the frame the ground is kept |
+| 7 | world | HDR (RG11B10 or RGBA16F), 4x MSAA, Depth32 | every frame |
+| 8 | glow: down then up | up to 6 halved levels | every frame |
+| 9 | screen: composite, UI, dev text | the window | every frame |
+
+Inside the world pass: scenery, soldiers, terrain, boxes, contact patches, sky, particles. The
+ground comes after what stands on it so its dear pixels fail the depth test. There is no depth
+pre-pass and no indirect drawing. The multisampled colour and depth are `TRANSIENT`, cleared and
+discarded, which on Apple GPUs means they never touch memory. Everything under the match's bottom
+bar is cut off by a scissor (`set_covered`).
+
+## Soldiers end to end
+
+- `gc_game::Art` buckets instances by model and level. `LodView::place` asks `Cull::sees`, then
+  picks the level by how many pixels tall the figure is (`LOD_PIXELS`: 100, 40, 16).
+- `Art::finish` lays the buckets out in model order, one `SoldierBatch` each, the placement ghost
+  first. Buildings come after all units because their packs are joined after `models.pak`.
+- `SoldiersGpu::prepare` turns batches into runs. If the frame needs more than `SKIN_VERTICES`
+  (4 Mi) or `PALETTE_BONES` (1 Mi) it first makes the finest runs coarser, then leaves figures out
+  **from the last run back**. `RenderStats::dropped` counts them; only the dev overlay shows it.
+- Each run becomes a `Job`. `cs_pose` blends two animation rows, adds look-at, foot planting and
+  leaning, and writes 3x4 bone matrices to the palette. `cs_skin` writes 24 bytes a vertex: world
+  position, then packed normal and tangent.
+- `vs_soldier_textured` and `vs_soldier_depth` find a vertex through `skin_origin[instance] +
+  vertex_index`. There is no skinning in any vertex shader.
+- `level_vertices` gives every level its own compact vertex list, holding the vertices of its mesh
+  and of its shadow mesh (never finer than level 2).
+
+## Terrain
+
+- No vertex buffer. `vs_terrain` works out each corner from the vertex index and reads the height
+  texture. Chunks are 32 tiles a side with 4 levels; each instance carries its own level and its
+  four neighbours', and the shader drops edge vertices onto the coarser neighbour's line.
+- `ground_material` decides what the ground is (colour, normal, roughness, wetness, grass).
+  `light_ground` lights it and draws water over it. The split exists so the first half can be kept.
+- `height_at` is four texel loads and a mix. `river_at` is four more.
+
+## What is kept between frames
+
+- **Shadow map of what holds still** (`StillKey`): terrain and scenery that does not sway. Used
+  only once the camera has held still for a frame.
+- **Kept ground** (`GroundKey`): 32 bytes a pixel. `fs_terrain_keep` writes it,
+  `fs_terrain_kept` reads it and checks a tag and the distance, falling back to the full shader.
+- **Contact field**, **ecology map**, **water data**, **trample map**.
+
+If you add an input to a shader whose output is kept, add it to the key, or the picture goes stale
+until the camera moves.
+
+## Invariants
+
+- `MODEL_SCHEMA` (`gc_assets::model`) must match the packs. A change to `ModelVertex` or
+  `ModelRecord` bumps it and re-bakes every pack.
+- Rust structs mirrored by hand in WGSL: `Globals`, `NearShadow`, the marks and post uniforms,
+  `Job`, `SoldierInstance` (64 bytes), `SceneryInstance` (28), `BoxInstance` (36), `UiQuad` (16).
+  Layout tests catch size changes, not swapped fields. Append, do not insert.
+- Constants mirrored in WGSL: penumbra numbers, `FALL_SCALE`, `FLOW_SCALE`, the trample window,
+  `POSE_ROW`, `POSE_GROUP`, workgroup sizes, `INSTANCE_WORDS`.
+- Batches must not share instances (`prepare` asserts it): each instance has one origin.
+- At most `MAX_JOBS` (1,023) runs a frame. `set_models` checks models x levels against it.
+- The posing passes already bind 8 storage buffers, the portable limit. New per-soldier data has
+  to go in an existing buffer.
+- Shadow squares slide by whole texels and never turn, so shadow edges do not crawl. The sun only
+  steps 12 times a game hour for the same reason.
+- Shader derivatives must stay in uniform control flow. Two struct shapes are avoided on purpose:
+  barriers after early returns (the Windows software driver) and constant structs (Metal).
+- Every frame must submit even when hidden, or readbacks and fences stall.
+- Standard may not get slower (docs/12). High and Ultra answer to the governor.
+
+## Where to make common changes
+
+| To change | Go to |
+|---|---|
+| A colour, sun angle, fog, grade | `look.rs`: a preset or `LandAir`. Try it live with F10 first |
+| What ground looks like | `ground_material` in `world.wgsl`; `world_ultra.wgsl` for Ultra. Update `GroundKey` if it reads something new |
+| Water | `water_standard` (Standard), `water_rebuilt` (High and up), `water_data.rs` for baked maps |
+| A new effect | a recipe in `effects.rs`, a cell in `particle_atlas.rs`, a call from `gc_game` |
+| A new lasting mark | a stamp kind in `trample.rs` and its look in `world.wgsl` |
+| When a level of detail switches | `LOD_PIXELS` in `gc_game/src/main.rs`; scenery's `lod_for` in `gc_game/src/scenery.rs` |
+| What is drawn at all | `Cull` in `lib.rs`; callers use `sees`, `on_screen` or `in_view` |
+| A per-figure flag | `SoldierInstance::flags`, `models::pose_flags`, `instance_tip` and friends in WGSL |
+| A new costly look | a tier check, a lane in `quality.rs`, a place in `SHED_ORDER`, a line in docs/12 |
+| A new pass | `Renderer::render`, plus a `GpuTimer` name so `--gpu-times` shows it |
+
+## Gotchas
+
+- **`Cull::sees` is generous.** It is true for anything in the sun's whole square, which covers
+  several times the ground the camera shows. Scenery batches know whether they are `on_screen`;
+  soldier batches do not, so soldiers only the sun can see are drawn in the world pass too.
+- **Figures behind the camera get level 0**, because `lod_for` clamps depth to 1 tile.
+- **The vertex budget is shared.** Units, corpses, buildings and walls all draw from it, and
+  buildings are last in line. See `findings-render.md`.
+- **docs/10's budget line is old.** It says about 6,000 soldiers and 8,192 corpses fit; that was
+  true of five early models. Today a level 3 figure averages about 1,800 vertices.
+- **A building's bounding sphere comes from its height alone** (`LodView::place`). Low wide pieces
+  such as siege ramp decks reach past it. The sun's square hides the mistake today.
+- **All timings in the docs come from a software renderer** (lavapipe). It has no tile memory and
+  no real memory bus, so vertex and bandwidth costs look smaller, and MSAA larger, than on a Mac.
+- **Changing tier in a running game makes pipelines on the main thread** (`refresh_other`), which
+  its own comment calls a hitch of seconds.
+- **Scenery and particle modules re-parse the whole world text.** An error in `world.wgsl` shows up
+  in all three.
+- **Naga adds checks.** Buffer and texture reads get clamps, and loops get counters, on Metal and
+  DX12. The WGSL you read is not quite what runs.
+- `RenderStats` triangle counts include off-screen soldiers that were clipped.
+
+## Tests and what they guard
+
+| Test (all in `gc_render` unless said) | Guards |
+|---|---|
+| `shaders_validate` | every text variant parses and validates |
+| `the_standard_text_has_none_of_the_high_looks` | the low tier stays as it was |
+| `globals_layout_is_stable`, `the_near_shadow_uniform_matches_its_shader_struct`, `the_grade_uniform_matches_the_shaders` | Rust and WGSL structs |
+| instance size tests | vertex layouts |
+| chunk level and crack tests in `lib.rs` | no gaps between terrain levels |
+| `level_vertices` tests in `soldiers.rs` | each level holds just what its meshes use |
+| rig tests | posing on the CPU agrees with the tables |
+| shadow fit tests in `shadows.rs` | the square covers the view and slides by texels |
+| `settle.rs` tests | keep, use and drop in the right frames |
+| shed order tests in `quality.rs` | the governor's ladder |
+| trample tests (seam, clear rectangles, ledger, fading stripes) | the wrap-around map |
+| `the_world_shader_reads_the_same_square_and_cap`, `the_shader_agrees_with_the_function` | the contact field |
+| `the_sun_holds_still_for_five_minutes_of_the_clock_at_a_time`, `every_preset_has_a_sun_above_the_horizon` | what the kept shadow map relies on |
+| `marks_do_not_change_the_particles`, `standard_makes_the_plain_fire_and_nothing_new`, `high_fire_covers_no_more_screen_than_standards` | effects per tier |
+
+Nothing tests how many vertices a battle needs, or that no figure was left out.
+
+## Looking at it while it runs
+
+- `--gpu-times` (with `--frames N`, which stops after N frames) prints time per pass.
+  `--hidden-frames N` leaves the last N undrawn, as a hidden window would.
+- `--look NAME`, `--lod N` (force a level), `--showroom`, `--no-shadows`, `--no-kept-ground`,
+  `--ultra-relief off`, `--ultra-shadows on|off`.
+- `GC_STILL_AT`, `GC_PLAY_FROM`, `GC_HOLD_CAMERA` fix the camera and the moment for comparisons.
+  `GC_SHADOW_NEAR_MARK` tints Ultra's near square.
+- F9 steps through the looks, F10 opens the look panel, F11 (or backquote) shows the dev overlay,
+  which prints soldiers posed,
+  triangles, draw calls and "NOT DRAWN: over capacity".
+- Before a push: `scripts/pre-pr-check.sh`. Screenshots of real matches come from
+  `.github/workflows/batch.yml`.
