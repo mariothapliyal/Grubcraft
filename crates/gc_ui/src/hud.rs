@@ -367,7 +367,8 @@ pub struct StatusStrip<'a> {
 /// One key and what it does, for the Marshal's Scroll.
 pub type HelpKey = (&'static str, &'static str);
 
-/// The keys of the Marshal's Scroll, in groups. The scroll reads this.
+/// The keys of the Marshal's Scroll, in groups. The scroll reads this through
+/// [`help_groups`].
 pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
     (
         "Orders",
@@ -439,12 +440,42 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
     ),
 ];
 
+/// The keys of the View group that only work where the sandbox's tools do.
+const SANDBOX_VIEW_KEYS: [&str; 5] = ["G", "F9", "F12", "F10", "L"];
+
+/// The groups to list: in a match, without the Sandbox group and the other
+/// keys that do nothing there, so the Scroll never offers them. Pause and the
+/// pace keys still work there, so they move to the View group.
+fn help_groups(sandbox_tools: bool) -> Vec<(&'static str, Vec<HelpKey>)> {
+    let mut groups: Vec<(&str, Vec<HelpKey>)> = HELP_GROUPS
+        .iter()
+        .map(|&(name, keys)| (name, keys.to_vec()))
+        .collect();
+    if !sandbox_tools {
+        let (_, sandbox) = groups.pop().unwrap_or_default();
+        if let Some((_, view)) = groups.last_mut() {
+            view.retain(|(k, _)| !SANDBOX_VIEW_KEYS.contains(k));
+            for key in view.iter_mut().filter(|(k, _)| *k == "C  M  N") {
+                *key = ("M  N", "Mute; music");
+            }
+            view.extend(
+                sandbox
+                    .into_iter()
+                    .filter(|(k, _)| ["P", "- ="].contains(k)),
+            );
+        }
+    }
+    groups
+}
+
 /// The Marshal's Scroll, when it is open.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HelpScroll<'a> {
     /// Live lines under the keys: what the computer players are doing, the
     /// formation, what is being placed.
     pub notes: &'a [String],
+    /// List the sandbox's tools and the developer's keys too.
+    pub sandbox_tools: bool,
 }
 
 pub struct HudData<'a> {
@@ -2003,7 +2034,8 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     const PAD: i32 = 18;
     const ROW: i32 = 18;
     const GAP: i32 = 22;
-    let widths: Vec<(i32, i32)> = HELP_GROUPS
+    let groups = help_groups(scroll.sandbox_tools);
+    let widths: Vec<(i32, i32)> = groups
         .iter()
         .map(|(_, keys)| {
             let k = keys
@@ -2027,7 +2059,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         .find(|&c| {
             let rows_w = (0..c)
                 .map(|i| {
-                    (i..HELP_GROUPS.len())
+                    (i..groups.len())
                         .step_by(c)
                         .map(|g| col_w[g])
                         .max()
@@ -2039,7 +2071,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         .unwrap_or(1);
     let column_w: Vec<i32> = (0..columns)
         .map(|i| {
-            (i..HELP_GROUPS.len())
+            (i..groups.len())
                 .step_by(columns)
                 .map(|g| col_w[g])
                 .max()
@@ -2057,9 +2089,9 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     // The tallest column decides the height: its groups stacked.
     let heights: Vec<i32> = (0..columns)
         .map(|i| {
-            (i..HELP_GROUPS.len())
+            (i..groups.len())
                 .step_by(columns)
-                .map(|g| 24 + HELP_GROUPS[g].1.len() as i32 * ROW)
+                .map(|g| 24 + groups[g].1.len() as i32 * ROW)
                 .sum()
         })
         .collect();
@@ -2103,8 +2135,8 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     let mut col_x = x0;
     for (c, cw) in column_w.iter().enumerate() {
         let mut cy = y;
-        for g in (c..HELP_GROUPS.len()).step_by(columns) {
-            let (name, keys) = HELP_GROUPS[g];
+        for g in (c..groups.len()).step_by(columns) {
+            let (name, keys) = &groups[g];
             draw.text_bold(col_x, cy, 1, theme::WOAD, name);
             draw.rect(Rect::new(col_x, cy + 17, *cw, 1), theme::INK);
             cy += 24;
@@ -3441,7 +3473,10 @@ mod tests {
                 grid: &grid,
                 status: StatusStrip::default(),
                 selection: None,
-                help: Some(HelpScroll { notes }),
+                help: Some(HelpScroll {
+                    notes,
+                    sandbox_tools: true,
+                }),
                 hero: None,
                 minimap: MinimapData {
                     map_tiles: 256.0,
@@ -3492,6 +3527,28 @@ mod tests {
     }
 
     #[test]
+    fn a_match_lists_no_sandbox_or_developer_key() {
+        let keys = |tools| {
+            help_groups(tools)
+                .into_iter()
+                .flat_map(|(_, keys)| keys)
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
+        };
+        let (all, in_match) = (keys(true), keys(false));
+        for key in [
+            "Tab", "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C  M  N",
+        ] {
+            assert!(all.contains(&key), "{key}");
+            assert!(!in_match.contains(&key), "{key}");
+        }
+        // The clock and sound keys still work against the computer.
+        for key in ["P", "- =", "M  N", "F11"] {
+            assert!(in_match.contains(&key), "{key}");
+        }
+    }
+
+    #[test]
     fn help_lists_every_key_once_per_group_and_fits_a_720p_field() {
         for (name, keys) in HELP_GROUPS {
             let mut seen = std::collections::HashSet::new();
@@ -3508,7 +3565,10 @@ mod tests {
             grid: &grid,
             status: StatusStrip::default(),
             selection: None,
-            help: Some(HelpScroll::default()),
+            help: Some(HelpScroll {
+                sandbox_tools: true,
+                ..HelpScroll::default()
+            }),
             hero: None,
             minimap: MinimapData {
                 map_tiles: 256.0,

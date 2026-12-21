@@ -154,7 +154,7 @@ A jump inside a replay (`Watching::jump_to`) and a rejoin catch-up both run many
 - `sees` and `fog.sees_tile` need the `reveal` flag. About 25 places build that test by hand.
 - `LAST_MAP` keeps the last map made, so a second start on the same map is quick. The first start is the slow one.
 - The host's frame loop closes everyone's turns. A long frame on the host holds every player.
-- Tab switches sides in any offline match, not only in the sandbox.
+- Tab and the other sandbox and developer keys work only where `sandbox_tools_on` says: the sandbox, the drill and replays. A new tool key goes in `sandbox_tool` and in the Marshal's Scroll (`HELP_GROUPS`).
 - `World` cannot be cloned. `fork_region` copies the soldiers of one area for a rehearsal and drops the economy, camps and heroes.
 
 ## Tests and what they guard

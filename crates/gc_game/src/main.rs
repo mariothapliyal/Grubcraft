@@ -2086,6 +2086,40 @@ impl Watching {
     }
 }
 
+/// Whether `code` is one of the sandbox's tools or a developer's key that
+/// [`sandbox_tools_on`] rules on. The credits (C), Shift+V and Shift+H share
+/// their keys with battle orders, so they ask it where they are handled.
+fn sandbox_tool(code: KeyCode, shift: bool, conquest: bool) -> bool {
+    match code {
+        KeyCode::Tab
+        | KeyCode::KeyI
+        | KeyCode::KeyK
+        | KeyCode::KeyT
+        | KeyCode::KeyL
+        | KeyCode::KeyG
+        | KeyCode::Delete
+        | KeyCode::Backspace
+        | KeyCode::BracketLeft
+        | KeyCode::BracketRight
+        | KeyCode::F9
+        | KeyCode::F10
+        | KeyCode::F12 => true,
+        // In Conquest B opens the workers' build menu instead.
+        KeyCode::KeyB => !conquest,
+        // Shift+R reloads the data; plain R is the grid's Formation.
+        KeyCode::KeyR => shift,
+        _ => false,
+    }
+}
+
+/// Whether the sandbox's tools and the developer's keys work: in the sandbox
+/// (and the drill) and while watching a replay, never in a match against the
+/// computer or over the network. There they would show the enemy's side and
+/// plans, or put troops down from nowhere.
+fn sandbox_tools_on(online: bool, watching: bool, conquest: bool, battle: bool) -> bool {
+    !online && (watching || !(conquest || battle))
+}
+
 /// What P leaves `paused` as offline. A replay played to its end stays
 /// paused: there is nothing left to play, and the frame loop would only
 /// pause it again a tick later.
@@ -3000,17 +3034,18 @@ impl ApplicationHandler for App {
                     }
                     let grid_key =
                         down && !event.repeat && !r.input.shift && !r.input.command && !r.input.alt;
-                    // The sandbox's clock and side keys would change this
-                    // machine's game and nobody else's; its editing tools
-                    // also change what a replay plays.
-                    let clock_or_side = matches!(
+                    // The sandbox's clock keys would change this machine's
+                    // game and nobody else's; its editing tools also change
+                    // what a replay plays. Its other tools, the developer's
+                    // among them, would be cheating in a match.
+                    let clock = matches!(
                         code,
                         KeyCode::Minus
                             | KeyCode::NumpadSubtract
                             | KeyCode::Equal
                             | KeyCode::NumpadAdd
-                            | KeyCode::Tab
                     );
+                    let tool = sandbox_tool(code, r.input.shift, r.conquest_match());
                     // In Conquest B opens the workers' build menu instead.
                     let edit_tool = matches!(
                         code,
@@ -3039,15 +3074,17 @@ impl ApplicationHandler for App {
                         }
                         return;
                     }
-                    let off = if r.online.is_some() && (clock_or_side || edit_tool) {
+                    let off = if r.online.is_some() && (clock || tool) {
                         Some("That sandbox tool is off in a network battle.")
                     } else if r.watching.is_some() && (edit_tool || code == KeyCode::KeyF) {
                         Some("That is off while you watch a replay.")
                     } else if r.showroom.is_some() && code == KeyCode::KeyT {
                         // The showroom shows no panel to tune in.
                         Some("The stats panel is off in the showroom.")
-                    } else if r.conquest_match() && edit_tool {
+                    } else if r.conquest_match() && tool && !r.sandbox_tools() {
                         Some("That sandbox tool is off in Conquest.")
+                    } else if tool && !r.sandbox_tools() {
+                        Some("That sandbox tool is off in a match.")
                     } else {
                         None
                     };
@@ -3202,12 +3239,12 @@ impl ApplicationHandler for App {
                             r.input.arrows = [false; 4];
                             r.sandbox.dirty = true;
                         }
-                        KeyCode::KeyC if down && !event.repeat => {
+                        KeyCode::KeyC if down && !event.repeat && r.sandbox_tools() => {
                             r.sandbox.page.toggle(SandboxPage::Credits);
                             r.sandbox.dirty = true;
                         }
                         KeyCode::KeyH
-                            if down && !event.repeat && r.input.shift && r.online.is_none() =>
+                            if down && !event.repeat && r.input.shift && r.sandbox_tools() =>
                         {
                             r.hud.toggle_hero_preview();
                         }
@@ -3223,14 +3260,9 @@ impl ApplicationHandler for App {
                         KeyCode::KeyG if down && !event.repeat => {
                             r.show_blocked = !r.show_blocked;
                         }
-                        // Seeing through the woods is for the sandbox only
-                        // (Shift+V: V is Fall back).
+                        // Seeing through the woods (Shift+V: V is Fall back).
                         KeyCode::KeyV
-                            if down
-                                && !event.repeat
-                                && r.input.shift
-                                && (r.battle.is_none() || r.watching.is_some())
-                                && r.online.is_none() =>
+                            if down && !event.repeat && r.input.shift && r.sandbox_tools() =>
                         {
                             r.reveal_all = !r.reveal_all;
                             r.sandbox.dirty = true;
@@ -8301,8 +8333,14 @@ impl Running {
         self.hud.placer = kind.is_sandbox();
         self.hud.place_tab = u8::from(roster);
         self.hud.place_faction = 0;
-        // Seeing through the woods stays in the sandbox.
+        // Seeing through the woods stays in the sandbox, and the developer's
+        // views are switched off with it.
         self.reveal_all &= kind.is_sandbox();
+        self.lens = false;
+        self.show_blocked = false;
+        if self.atmosphere.panel_open() {
+            self.atmosphere.toggle_panel();
+        }
         self.fog.reset();
         self.camp_memory.reset();
         self.hamlet_memory.reset();
@@ -8419,6 +8457,16 @@ impl Running {
             self.puppets
                 .set_kills(art.clips.kills_of(&self.units.models));
         }
+    }
+
+    /// Whether the sandbox's tools work here (see [`sandbox_tools_on`]).
+    fn sandbox_tools(&self) -> bool {
+        sandbox_tools_on(
+            self.online.is_some(),
+            self.watching.is_some(),
+            self.conquest_match(),
+            self.battle.is_some(),
+        )
     }
 
     /// Whether this is a Conquest match, with its economy, workers, HUD and
@@ -12482,7 +12530,6 @@ impl Running {
                 "{} over the network, {commanding}",
                 self.mode_name()
             ));
-            minds(&mut lines);
             lines.push(self.formation_line());
             lines.push(self.army_shape_line());
             return lines;
@@ -12493,6 +12540,12 @@ impl Running {
             "SANDBOX"
         };
         lines.push(format!("{mode}, {commanding}"));
+        // Against the computer its plans stay its own.
+        if !self.sandbox_tools() {
+            lines.push(self.formation_line());
+            lines.push(self.army_shape_line());
+            return lines;
+        }
         minds(&mut lines);
         lines.push(match self.minds.get(sb.side) {
             None => "I: hand this side to the computer".to_string(),
@@ -13154,6 +13207,34 @@ mod lod_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_tools_work_in_the_sandbox_and_replays_only() {
+        // (online, watching, conquest, battle)
+        let sandbox = sandbox_tools_on(false, false, false, false);
+        let replay = sandbox_tools_on(false, true, true, true);
+        let conquest = sandbox_tools_on(false, false, true, true);
+        let field_battle = sandbox_tools_on(false, false, false, true);
+        let online = sandbox_tools_on(true, false, false, true);
+        assert!(sandbox && replay);
+        assert!(!conquest && !field_battle && !online);
+        for code in [
+            KeyCode::Tab,
+            KeyCode::KeyL,
+            KeyCode::KeyI,
+            KeyCode::F10,
+            KeyCode::KeyB,
+        ] {
+            assert!(sandbox_tool(code, false, false), "{code:?}");
+        }
+        // Orders, the clock and the workers' build menu are no tools.
+        assert!(!sandbox_tool(KeyCode::KeyB, false, true));
+        assert!(!sandbox_tool(KeyCode::KeyR, false, false));
+        assert!(sandbox_tool(KeyCode::KeyR, true, false));
+        for code in [KeyCode::KeyQ, KeyCode::KeyP, KeyCode::Minus, KeyCode::KeyC] {
+            assert!(!sandbox_tool(code, false, false), "{code:?}");
+        }
+    }
 
     /// `--viewer` opens over the main menu, so it refuses every flag that
     /// starts a match or a scene in one (a match would leave the camera on

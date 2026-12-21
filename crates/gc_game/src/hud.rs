@@ -1014,6 +1014,7 @@ impl Running {
         let place_view = place.as_ref().map(PlaceText::view);
         let placing = self.sandbox.placing && !self.sandbox.building_tool;
         let mode = self.mode_label();
+        let sandbox_tools = self.sandbox_tools();
         let side_name = party_name(&self.parties, side);
         let speed = format!("{}x", crate::SPEEDS[self.speed]);
         let gauge = self.river_watch.chip();
@@ -1569,7 +1570,10 @@ impl Running {
                 shapes: &shape_chips,
                 ..*s
             }),
-            help: hud.help.then_some(HelpScroll { notes: &help_notes }),
+            help: hud.help.then_some(HelpScroll {
+                notes: &help_notes,
+                sandbox_tools,
+            }),
             picker: place_view.as_ref().map(|v| v.picker(hud.placer, placing)),
             handover: handover.as_ref().map(|(label, tip, lit)| HandOverButton {
                 label,
@@ -2199,9 +2203,9 @@ impl Running {
     }
 
     /// Whether the Place panel and button are on offer: wherever B puts down
-    /// regiments (the sandbox and offline Field Battles).
+    /// regiments, which is the sandbox only.
     pub fn can_place(&self) -> bool {
-        !self.conquest_match() && self.online.is_none() && self.watching.is_none()
+        self.sandbox_tools() && self.watching.is_none()
     }
 
     /// The Place button, or B turning placing on: open or close the panel.
