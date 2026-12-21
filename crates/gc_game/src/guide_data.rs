@@ -1540,6 +1540,74 @@ mod tests {
         eprintln!("unit abilities: {built} built, {planned} planned");
     }
 
+    /// Abilities the design dropped (docs/44-hero-abilities.md), which no
+    /// roster has and no summary may name.
+    const DROPPED: [&str; 24] = [
+        "Command Aura",
+        "Challenge",
+        "Wind Cut",
+        "Wanderer",
+        "Ward Talisman",
+        "Divination",
+        "Royal Jelly",
+        "Pheromone Trail",
+        "Gorge eats",
+        "Grow makes",
+        "Mind-Spore",
+        "Hive Sight",
+        "Retune",
+        "Harmony",
+        "Mirror Shield",
+        "Lens ",
+        "Silence",
+        "Echo Step",
+        "Hostile Takeover",
+        "Bribe",
+        "Corpse Explosion",
+        "Last Rites",
+        "Lien",
+        "Collateral",
+    ];
+
+    /// A hero's summary names both of its abilities and no other: not
+    /// another hero's or troop's, nor a dropped one.
+    #[test]
+    fn a_heros_summary_names_only_its_own_abilities() {
+        let rs = rosters();
+        let all: Vec<&str> = rs
+            .iter()
+            .flat_map(|r| {
+                (r.units.iter().flat_map(|u| &u.abilities))
+                    .chain(r.heroes.iter().flat_map(|h| &h.abilities))
+            })
+            .map(|a| a.name.as_str())
+            // "Build", "Root" and such are plain words too.
+            .filter(|n| n.contains(' '))
+            .collect();
+        let d = load();
+        for (f, r) in d.factions.iter().zip(&rs) {
+            for h in &r.heroes {
+                let e = f.troops.iter().find(|e| e.name == h.stats.name).unwrap();
+                let own: Vec<&str> = h.abilities.iter().map(|a| a.name.as_str()).collect();
+                for name in &own {
+                    let last = name.rsplit(' ').next().unwrap();
+                    assert!(
+                        e.summary.contains(name) || e.summary.contains(last),
+                        "{}: the summary leaves out {name}",
+                        e.name
+                    );
+                }
+                // A summoned unit may carry its summoner's ability name.
+                let mut others = all.iter().filter(|n| !own.contains(n));
+                let stray = others
+                    .find(|n| e.summary.contains(**n))
+                    .copied()
+                    .or_else(|| DROPPED.into_iter().find(|n| e.summary.contains(n)));
+                assert_eq!(stray, None, "{}: {}", e.name, e.summary);
+            }
+        }
+    }
+
     /// Every Mechanics entry draws inside the real Guide at the smallest
     /// window and at a big one, and scrolling to the end of its card
     /// reaches its last line.
