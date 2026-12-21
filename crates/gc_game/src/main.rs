@@ -3091,8 +3091,6 @@ impl ApplicationHandler for App {
                     } else if r.showroom.is_some() && code == KeyCode::KeyT {
                         // The showroom shows no panel to tune in.
                         Some("The stats panel is off in the showroom.")
-                    } else if r.conquest_match() && tool && !r.sandbox_tools() {
-                        Some("That sandbox tool is off in Conquest.")
                     } else if tool && !r.sandbox_tools() {
                         Some("That sandbox tool is off in a match.")
                     } else {
@@ -12553,15 +12551,6 @@ impl Running {
             party_name(&self.parties, sb.side),
             sb.side + 1
         );
-        let minds = |lines: &mut Vec<String>| {
-            for m in self.minds.iter() {
-                lines.push(format!(
-                    "{}: {}",
-                    party_name(&self.parties, m.party()),
-                    m.summary()
-                ));
-            }
-        };
         if let Some(w) = &self.watching {
             lines.push(format!("Replay of {}, following {}", w.title, commanding));
             lines.push(if self.reveal_all {
@@ -12571,28 +12560,26 @@ impl Running {
             });
             return lines;
         }
-        if self.online.is_some() {
-            lines.push(format!(
-                "{} over the network, {commanding}",
-                self.mode_name()
-            ));
-            lines.push(self.formation_line());
-            lines.push(self.army_shape_line());
-            return lines;
-        }
-        let mode = if self.battle.is_some() {
-            self.mode_name()
-        } else {
-            "SANDBOX"
-        };
-        lines.push(format!("{mode}, {commanding}"));
-        // Against the computer its plans stay its own.
+        // In a match the computer's plans stay its own.
         if !self.sandbox_tools() {
+            let network = if self.online.is_some() {
+                " over the network"
+            } else {
+                ""
+            };
+            lines.push(format!("{}{network}, {commanding}", self.mode_name()));
             lines.push(self.formation_line());
             lines.push(self.army_shape_line());
             return lines;
         }
-        minds(&mut lines);
+        lines.push(format!("SANDBOX, {commanding}"));
+        for m in self.minds.iter() {
+            lines.push(format!(
+                "{}: {}",
+                party_name(&self.parties, m.party()),
+                m.summary()
+            ));
+        }
         lines.push(match self.minds.get(sb.side) {
             None => "I: hand this side to the computer".to_string(),
             Some(m) => {
@@ -12624,13 +12611,11 @@ impl Running {
         }
         lines.push(self.formation_line());
         lines.push(self.army_shape_line());
-        if self.battle.is_none() {
-            lines.push(if self.reveal_all {
-                "Woods: Shift+V hides what this side can't see (now showing everything)".to_string()
-            } else {
-                "Woods: Shift+V shows regiments hidden from this side".to_string()
-            });
-        }
+        lines.push(if self.reveal_all {
+            "Woods: Shift+V hides what this side can't see (now showing everything)".to_string()
+        } else {
+            "Woods: Shift+V shows regiments hidden from this side".to_string()
+        });
         lines
     }
 

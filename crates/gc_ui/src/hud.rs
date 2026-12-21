@@ -372,8 +372,8 @@ pub struct StatusStrip<'a> {
 /// One key and what it does, for the Marshal's Scroll.
 pub type HelpKey = (&'static str, &'static str);
 
-/// The keys of the Marshal's Scroll, in groups. The scroll reads this through
-/// [`help_groups`].
+/// The keys of the Marshal's Scroll, in groups. The last group's only work
+/// where the sandbox's tools do (see [`help_groups`]).
 pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
     (
         "Orders",
@@ -411,12 +411,9 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ("Y", "Ride a regiment"),
             ("F6", "Hero's eye: WASD; hold Q wheel; E"),
             ("F8", "Director camera"),
-            ("G", "Show blocked ground"),
-            ("F9", "Change the light"),
-            ("F12", "Change the weather"),
-            ("F10", "Tune the light"),
-            ("L", "AI lens"),
-            ("C  M  N", "Credits; mute; music"),
+            ("P", "Pause"),
+            ("- =", "Slower, faster (offline)"),
+            ("M  N", "Mute; music"),
             ("F11", "Dev overlay"),
             ("H or F1", "This scroll"),
             ("U, J", "Guide; match report"),
@@ -430,8 +427,6 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         &[
             ("Tab", "Next side"),
             ("I", "Computer plays side"),
-            ("P", "Pause"),
-            ("- =", "Slower, faster"),
             ("B", "Place panel: Field types or any faction"),
             ("[ ]", "Choose the type"),
             ("K", "Place buildings"),
@@ -441,36 +436,20 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ("Shift+R", "Reload Field types"),
             ("Shift+V", "Show hidden"),
             ("Shift+H", "Hero preview"),
+            ("G", "Show blocked ground"),
+            ("L", "AI lens"),
+            ("F9", "Change the light"),
+            ("F12", "Change the weather"),
+            ("F10", "Tune the light"),
+            ("C", "Credits"),
         ],
     ),
 ];
 
-/// The keys of the View group that only work where the sandbox's tools do.
-const SANDBOX_VIEW_KEYS: [&str; 5] = ["G", "F9", "F12", "F10", "L"];
-
-/// The groups to list: in a match, without the Sandbox group and the other
-/// keys that do nothing there, so the Scroll never offers them. Pause and the
-/// pace keys still work there, so they move to the View group.
-fn help_groups(sandbox_tools: bool) -> Vec<(&'static str, Vec<HelpKey>)> {
-    let mut groups: Vec<(&str, Vec<HelpKey>)> = HELP_GROUPS
-        .iter()
-        .map(|&(name, keys)| (name, keys.to_vec()))
-        .collect();
-    if !sandbox_tools {
-        let (_, sandbox) = groups.pop().unwrap_or_default();
-        if let Some((_, view)) = groups.last_mut() {
-            view.retain(|(k, _)| !SANDBOX_VIEW_KEYS.contains(k));
-            for key in view.iter_mut().filter(|(k, _)| *k == "C  M  N") {
-                *key = ("M  N", "Mute; music");
-            }
-            view.extend(
-                sandbox
-                    .into_iter()
-                    .filter(|(k, _)| ["P", "- ="].contains(k)),
-            );
-        }
-    }
-    groups
+/// The groups to list: in a match, all but the Sandbox's, whose keys do
+/// nothing there.
+fn help_groups(sandbox_tools: bool) -> &'static [(&'static str, &'static [HelpKey])] {
+    &HELP_GROUPS[..HELP_GROUPS.len() - usize::from(!sandbox_tools)]
 }
 
 /// The Marshal's Scroll, when it is open.
@@ -2164,7 +2143,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     for (c, cw) in column_w.iter().enumerate() {
         let mut cy = y;
         for g in (c..groups.len()).step_by(columns) {
-            let (name, keys) = &groups[g];
+            let (name, keys) = groups[g];
             draw.text_bold(col_x, cy, 1, theme::WOAD, name);
             draw.rect(Rect::new(col_x, cy + 17, *cw, 1), theme::INK);
             cy += 24;
@@ -3560,16 +3539,15 @@ mod tests {
 
     #[test]
     fn a_match_lists_no_sandbox_or_developer_key() {
-        let keys = |tools| {
-            help_groups(tools)
-                .into_iter()
-                .flat_map(|(_, keys)| keys)
-                .map(|(k, _)| k)
-                .collect::<Vec<_>>()
+        let keys = |tools| -> Vec<&str> {
+            (help_groups(tools).iter())
+                .flat_map(|(_, keys)| *keys)
+                .map(|&(k, _)| k)
+                .collect()
         };
         let (all, in_match) = (keys(true), keys(false));
         for key in [
-            "Tab", "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C  M  N",
+            "Tab", "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C", "Shift+V",
         ] {
             assert!(all.contains(&key), "{key}");
             assert!(!in_match.contains(&key), "{key}");

@@ -111,7 +111,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 
 Battle keys are matched by physical key (`KeyCode`) in six files: `main.rs` (most, with `GRID_CODES` for the twelve slots), `take_command.rs` (`person_key`), `wall_tool.rs` (`wall_key`), `match_kit.rs` (`chat_key`), `faction_powers.rs` (`KEY_CODES`) and `post_game.rs`. The names shown to the player are separate text: `GRID_KEYS`, `POWER_KEYS`, `HELP_GROUPS`, the tooltips, the coach's steps and the guide. A test ties `GRID_CODES` to `GRID_KEYS`; nothing ties the rest.
 
-The order of the checks matters: text entry, chat, first person, turning a building being placed, the sandbox tools that are off in this kind of match, the wall tool, the build menu and building card, faction powers, then the battle grid and everything else.
+The order of the checks matters: text entry, chat, first person, turning a building being placed, the wall tool, the sandbox tools that are off in this kind of match, the build menu and building card, faction powers, then the battle grid and everything else.
 
 ## Gotchas
 
@@ -119,10 +119,10 @@ The order of the checks matters: text entry, chat, first person, turning a build
 - The overlay box is the "dev overlay", but the player's news goes through it.
 - `minimap_terrain` runs once when a map is loaded. Floods, fires, dams and fog do not change it.
 - `TopBar` items are drawn left to right until one does not fit. The status strip and the chips on the right are laid out first, so a new chip can push an economy item off a narrow window.
-- `Selection` and `Card` count health as soldiers left. Only a hero alone gets hit points (`hero_hp`).
+- `Selection`, `Card` and `HoverCard` take their health bar from hit points (`hp`, from `World::health_of`), which the breaking point marked on it is a percent of too. The words beside it count soldiers, or hit points for a single body.
 - Units that never rout have a morale stat of 0, so `morale_points` is 0 for them.
 - A replay is watched with the same HUD. Every action must check `watching`.
-- `Tab`, `L`, `G`, `F9` to `F12` and `C` are developer or sandbox keys that still work in ordinary offline matches.
+- `Tab`, `L`, `G`, `F9`, `F10`, `F12` and `C` (credits) are sandbox or developer keys: `sandbox_tools_on` in `main.rs` keeps them to the sandbox and replays, and `HELP_GROUPS` lists them in its last group, which a match leaves out.
 - The overlay box, with the last message in it, is hidden while the menu, the match report or the showroom is open.
 - Grid labels are the first word of a name (`conquest_card::short`).
 - The Guide's "See also" rows are plain text. They do not open the entry they name.

@@ -2234,19 +2234,9 @@ impl Running {
         self.sandbox.dirty = true;
     }
 
-    /// Whether the Place panel offers its tabs: in the sandbox, which can run
-    /// on either unit table. (A Field Battle has the Field types only.)
-    fn place_tabs_on(&self) -> bool {
-        self.battle.is_none()
-    }
-
     /// The tab showing: 0 the Field types, 1 all factions.
     fn place_tab(&self) -> usize {
-        if self.place_tabs_on() {
-            usize::from(self.hud.place_tab.min(1))
-        } else {
-            0
-        }
+        usize::from(self.hud.place_tab.min(1))
     }
 
     /// The faction chosen on the roster tab.
@@ -2345,7 +2335,7 @@ impl Running {
 
     /// A tab of the Place panel: show that table's troops.
     fn place_tab_to(&mut self, tab: usize) {
-        if self.can_place() && self.place_tabs_on() {
+        if self.can_place() {
             self.hud.place_tab = tab.min(1) as u8;
             self.sandbox.dirty = true;
             self.ui_sound(sounds::UiSound::Select);
@@ -2388,9 +2378,6 @@ impl Running {
             return;
         };
         if want_roster != self.play.roster_table() {
-            if !self.place_tabs_on() {
-                return;
-            }
             self.restart_sandbox(want_roster);
         }
         if unit >= self.units.stats.len() {
@@ -2446,11 +2433,7 @@ impl Running {
         Some(PlaceText {
             body: Some(body),
             sides,
-            tabs: if self.place_tabs_on() {
-                &PLACE_TABS
-            } else {
-                &[]
-            },
+            tabs: &PLACE_TABS,
             tab,
             chip: usize::from(self.hud.place_faction),
             current,
