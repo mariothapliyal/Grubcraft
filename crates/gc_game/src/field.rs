@@ -247,11 +247,18 @@ impl Arrows {
         }
     }
 
-    /// Append the arrows `cull` sees as two boxes each, a shaft and its
+    /// Append the arrows `cull` sees, and the viewer's side sees where
+    /// they stand (`seen`), as two boxes each, a shaft and its
     /// fletching leaning back toward the archers, until `out` holds `limit`.
     /// The newest go first, so when room runs short the oldest are the
     /// ones left out.
-    pub fn push(&self, cull: &Cull, limit: usize, out: &mut Vec<BoxInstance>) {
+    pub fn push(
+        &self,
+        cull: &Cull,
+        seen: impl Fn(Vec2) -> bool,
+        limit: usize,
+        out: &mut Vec<BoxInstance>,
+    ) {
         // Once the ring has wrapped, those before `next` are the newest.
         let (wrapped, rest) = self.stuck.split_at(self.next);
         for a in wrapped.iter().rev().chain(rest.iter().rev()) {
@@ -259,7 +266,7 @@ impl Arrows {
                 return;
             }
             let at = Vec3::new(a.pos.x, a.ground + a.base + SHAFT[1] * 0.5, a.pos.y);
-            if !cull.sees(at, SHAFT[1] + LEAN) {
+            if !cull.sees(at, SHAFT[1] + LEAN) || !seen(a.pos) {
                 continue;
             }
             // No two alike: a little taller or shorter, steeper or slanted.
@@ -407,7 +414,7 @@ mod tests {
         assert_eq!(xs, [2.0, 3.0, 4.0]);
         // Short of room, the newest are drawn and the oldest left out.
         let mut out = Vec::new();
-        a.push(&Cull::EVERYTHING, 4, &mut out);
+        a.push(&Cull::EVERYTHING, |_| true, 4, &mut out);
         let drawn: Vec<f32> = out.iter().step_by(2).map(|b| b.pos[0]).collect();
         assert_eq!(drawn, [4.0, 3.0]);
     }
@@ -420,7 +427,7 @@ mod tests {
         }
         a.stick(Vec2::new(9.0, 9.0), Vec2::NEG_Y, 1.0, IN_BODY);
         let mut out = Vec::new();
-        a.push(&Cull::EVERYTHING, usize::MAX, &mut out);
+        a.push(&Cull::EVERYTHING, |_| true, usize::MAX, &mut out);
         assert_eq!(out.len(), 12);
         // Partly buried: the shaft starts below the ground, the fletching
         // above the shaft's top and leaning back toward the archers (the
@@ -432,7 +439,16 @@ mod tests {
         assert!(out[0].lift > out[2].lift + 0.1);
         // Short of room, it stops early and never splits an arrow.
         out.clear();
-        a.push(&Cull::EVERYTHING, 5, &mut out);
+        a.push(&Cull::EVERYTHING, |_| true, 5, &mut out);
         assert_eq!(out.len(), 4);
+    }
+    #[test]
+    fn an_arrow_stuck_out_of_sight_is_not_drawn() {
+        let mut a = Arrows::new(4);
+        a.stick(Vec2::new(2.0, 2.0), Vec2::X, 0.0, 0.0);
+        a.stick(Vec2::new(9.0, 2.0), Vec2::X, 0.0, 0.0);
+        let mut out = Vec::new();
+        a.push(&Cull::EVERYTHING, |p| p.x < 5.0, usize::MAX, &mut out);
+        assert_eq!(out.len(), 2, "one arrow, a shaft and its fletching");
     }
 }

@@ -56,6 +56,11 @@ impl FogView {
         if self.last.is_none() {
             return true;
         }
+        // The grid holds the answer for every tile on the map, and whatever
+        // lies in the fog is asked about one at a time.
+        if let Some(lit) = self.canvas.lit(tile) {
+            return lit;
+        }
         let centre = Vec2::new(tile.0 as f32 + 0.5, tile.1 as f32 + 0.5);
         self.sight
             .iter()
@@ -95,6 +100,12 @@ impl FogView {
 }
 
 impl Canvas {
+    /// Whether `tile` was in sight when last painted; `None` off the grid.
+    fn lit(&self, (x, y): (i32, i32)) -> Option<bool> {
+        let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
+        (x < self.tiles && y < self.tiles).then(|| self.grid[y * self.tiles + x] == 255)
+    }
+
     /// Fill `grid` for a map `tiles` across and the circles `side` has in
     /// sight (centre and radius, in tiles), and remember what they cover.
     fn paint(
@@ -161,6 +172,18 @@ mod tests {
         let lit: Vec<usize> = (0..64).filter(|&i| f.grid[i] == 255).collect();
         assert_eq!(lit, vec![27, 28, 35, 36]);
         assert_eq!(f.grid[0], UNEXPLORED);
+    }
+
+    #[test]
+    fn a_tile_is_lit_only_while_in_sight() {
+        let mut f = Canvas::default();
+        assert_eq!(f.lit((0, 0)), None, "nothing painted yet");
+        f.paint(8, 0, [(Vec2::new(4.0, 4.0), 1.0)]);
+        assert_eq!((f.lit((3, 3)), f.lit((0, 0))), (Some(true), Some(false)));
+        assert_eq!((f.lit((-1, 3)), f.lit((8, 3))), (None, None));
+        // Seen before is not seen now.
+        f.paint(8, 0, []);
+        assert_eq!(f.lit((3, 3)), Some(false));
     }
 
     #[test]

@@ -6457,9 +6457,13 @@ impl Running {
             self.push_siege(&cull);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
                 let hm = &self.heightmap;
+                let (reveal, fog) = (self.reveal_all, &self.fog);
                 self.aftermath.crows(
                     |p| hm.drawn_height(p.x, p.y),
-                    |at, radius| cull.sees(at, radius),
+                    |at, radius| {
+                        let tile = (at.x.floor() as i32, at.z.floor() as i32);
+                        cull.sees(at, radius) && (reveal || fog.sees_tile(tile))
+                    },
                     &mut self.instances,
                     gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
                 );
@@ -6489,8 +6493,13 @@ impl Running {
         // Last, with what room is left: the field's oldest arrows are the
         // least missed.
         if !self.commander && !viewing {
-            self.arrows
-                .push(&cull, gc_render::MAX_BOX_INSTANCES, &mut self.instances);
+            let (reveal, fog) = (self.reveal_all, &self.fog);
+            self.arrows.push(
+                &cull,
+                |p| reveal || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)),
+                gc_render::MAX_BOX_INSTANCES,
+                &mut self.instances,
+            );
         }
 
         if self.guide.is_some() {
@@ -7282,6 +7291,7 @@ impl Running {
         let listener = self.active_camera().listener();
         if let Some(sounds) = &mut self.sounds {
             let (world, viewer, reveal) = (&self.world, self.sandbox.side, self.reveal_all);
+            let fog = &self.fog;
             let watching = &self.watching;
             let units = &self.units;
             tagged_alloc::scope(Tag::Audio, || {
@@ -7296,6 +7306,7 @@ impl Running {
                             || (world.structures().and_then(|s| s.get(h)))
                                 .is_some_and(|v| v.seen_by(viewer))
                     },
+                    |p| reveal || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)),
                     |unit| {
                         let i = usize::from(unit);
                         Some(sounds::Voice {
@@ -9262,7 +9273,12 @@ impl Running {
             .as_ref()
             .map_or(0, |a| a.buckets.iter().map(Vec::len).sum::<usize>());
         let mut room = gc_render::MAX_SOLDIER_INSTANCES.saturating_sub(living);
+        let (reveal, fog) = (self.reveal_all, &self.fog);
         for c in self.puppets.corpses() {
+            // The dead are seen where the living would be.
+            if !(reveal || fog.sees_tile((c.pos.x.floor() as i32, c.pos.y.floor() as i32))) {
+                continue;
+            }
             let [r, g, b] = color_of(&self.parties, c.owner);
             let ground = self.heightmap.height_at(c.pos.x, c.pos.y);
             let model = self.units.models.get(c.unit as usize).copied().flatten();
@@ -9973,18 +9989,21 @@ impl Running {
         );
     }
 
-    /// Sparks and wounds for the blows soldiers landed on each other since
-    /// the last frame, those the camera sees (the fog hides the rest, as it
-    /// hides all particles), at most [`BLOWS_SHOWN`] a frame.
+    /// Sparks, wounds and the sound of the blows soldiers landed on each
+    /// other since the last frame, those the camera and the viewer's side
+    /// see, at most [`BLOWS_SHOWN`] a frame.
     fn show_blows(&mut self, cull: &gc_render::Cull) {
         self.effects.set_full_blood(self.menu.settings().full_blood);
         let hm = &self.heightmap;
         // A rejoining player catching up sees the blows but doesn't hear them.
         let heard = !(self.online.is_some() && self.menu.net().catching_up());
         let mut sounded = 0;
+        let (reveal, fog) = (self.reveal_all, &self.fog);
         let on_screen = self.puppets.drain_impacts().filter_map(|i| {
             let at = glam::Vec3::new(i.pos.x, hm.height_at(i.pos.x, i.pos.y), i.pos.y);
-            cull.in_view(at, 1.0).then_some((i, at))
+            // A fight in the fog is neither seen nor heard.
+            let tile = (i.pos.x.floor() as i32, i.pos.y.floor() as i32);
+            (cull.in_view(at, 1.0) && (reveal || fog.sees_tile(tile))).then_some((i, at))
         });
         for (i, at) in on_screen.take(BLOWS_SHOWN) {
             let unit = usize::from(i.victim);
@@ -10055,6 +10074,9 @@ impl Running {
     /// decides what they hit. Those that come down stay (`leave_marks`).
     fn push_arrows(&mut self, now: f32) {
         let terrain = self.world.terrain();
+        // An arrow is drawn while it flies over ground in sight.
+        let (reveal, fog) = (self.reveal_all, &self.fog);
+        let seen = |p: Vec2| reveal || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32));
         for v in self.world.volleys() {
             // A tower's arrows leave from the top of its model and come down
             // to the usual height by the end of the flight.
@@ -10080,6 +10102,9 @@ impl Running {
             // A tower's bolt or blast is one round, straight at its aim.
             if v.kind != TowerShot::Arrows {
                 let at = flight.from.lerp(flight.aim, flown);
+                if !seen(at) {
+                    continue;
+                }
                 let lift = lifted(flown) + flight.arc(v.kind, flown);
                 if v.kind == TowerShot::Bolt {
                     self.instances.push(BoxInstance {
@@ -10109,8 +10134,12 @@ impl Running {
                 // A caught arrow stops in the branches over the archers or
                 // over its target, and hangs there until the volley lands.
                 let t = flown.min(flight.stop(k));
+                let at = flight.at(k, t);
+                if !seen(at) {
+                    continue;
+                }
                 self.instances.push(BoxInstance {
-                    pos: flight.at(k, t).to_array(),
+                    pos: at.to_array(),
                     facing: flight.dir.to_array(),
                     size: field::ARROW_SIZE,
                     color: field::ARROW_COLOR,
@@ -10892,7 +10921,13 @@ impl Running {
                 move |tile| reveal || fog.sees_tile(tile),
             )
         };
-        let fallen = self.aftermath.standards(|p| ground_of(map, p));
+        let fallen = {
+            let (reveal, fog) = (self.reveal_all, &self.fog);
+            let standards = self.aftermath.standards(|p| ground_of(map, p));
+            standards.filter(move |e| {
+                reveal || fog.sees_tile((e.at.x.floor() as i32, e.at.z.floor() as i32))
+            })
+        };
         let carried = self.aftermath.trophies(
             |h| {
                 let r = world.regiments.get(h)?;
@@ -11579,9 +11614,13 @@ impl Running {
             && self.viewer.is_none()
         {
             let mut birds = Vec::new();
+            let (reveal, fog) = (self.reveal_all, &self.fog);
             self.aftermath.birds(
                 |p| ground(p.x, p.y),
-                |at, radius| art.view.cull.sees(at, radius),
+                |at, radius| {
+                    let tile = (at.x.floor() as i32, at.z.floor() as i32);
+                    art.view.cull.sees(at, radius) && (reveal || fog.sees_tile(tile))
+                },
                 &mut birds,
                 usize::MAX,
             );
