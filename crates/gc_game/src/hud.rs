@@ -586,6 +586,7 @@ impl Running {
     fn selection_info(&self, side: PlayerId) -> Option<(String, Selection<'static>)> {
         let mut n = 0u16;
         let (mut models, mut max_models, mut morale) = (0u32, 0u32, 0u32);
+        let (mut hp, mut breakable) = ((0u32, 0u32), 0u32);
         let (mut break_at, mut rank) = (0, 0);
         let mut state = CardState::Steady;
         let (mut unit, mut same, mut icon, mut same_icon) = (None, true, Icon::Sword, true);
@@ -628,7 +629,13 @@ impl Running {
             general |= led == Some(h);
             models += u32::from(r.models);
             max_models += u32::from(stats.models);
-            morale += u32::from(r.morale_points);
+            let (left, full) = health(&self.world, h);
+            hp = (hp.0 + left, hp.1 + full);
+            // Those that never break have no morale to average in.
+            if !never_routs(&self.world, &self.units.stats, h) {
+                morale += u32::from(r.morale_points);
+                breakable += 1;
+            }
             (break_at, rank) = (r.break_at, r.rank);
             // The worst of them: routing over wavering over steady.
             state = state.max(card_state(r.morale));
@@ -647,7 +654,9 @@ impl Running {
             regiments: n,
             models,
             max_models,
-            morale: (morale / u32::from(n)) as u8,
+            hp,
+            morale: (morale / breakable.max(1)) as u8,
+            never_routs: breakable == 0,
             break_at: if n == 1 { break_at } else { 0 },
             rank: if n == 1 { rank } else { 0 },
             state,
@@ -663,10 +672,6 @@ impl Running {
             queued: if n == 1 { queued } else { 0 },
             why,
             shapes: &[],
-            // A hero alone: its hit points.
-            hero_hp: first
-                .filter(|&h| n == 1 && self.world.hero_of(h).is_some())
-                .and_then(|h| self.world.health_of(h)),
         };
         Some((name, selection))
     }
@@ -1224,7 +1229,9 @@ impl Running {
                 color: crate::color_of(&self.parties, r.owner),
                 models: r.models,
                 max_models: self.units.stats[r.unit as usize].models,
+                hp: health(&self.world, h),
                 morale: r.morale_points,
+                never_routs: never_routs(&self.world, &self.units.stats, h),
                 break_at: r.break_at,
                 rank: r.rank,
                 state: card_state(r.morale),
@@ -1545,6 +1552,8 @@ impl Running {
                 enemy,
                 models: r.models,
                 max_models: stats.models,
+                hp: health(&self.world, h),
+                never_routs: never_routs(&self.world, &self.units.stats, h),
                 order: order_of(f.doing),
                 waiting: f.waiting.map(wait_of),
                 queued: r.queued,
@@ -3097,6 +3106,22 @@ fn view_outline(view_proj: glam::Mat4, plane: f32, map: f32) -> [[f32; 2]; 4] {
         };
         [hit.x.clamp(0.0, map), hit.z.clamp(0.0, map)]
     })
+}
+
+/// Regiment `h`'s hit points left and at full strength.
+fn health(world: &gc_sim::World, h: gc_sim::RegimentHandle) -> (u32, u32) {
+    world.health_of(h).unwrap_or_default()
+}
+
+/// Whether regiment `h` never breaks: a hero, or a troop with no morale to
+/// lose (the simulation's morale 0).
+fn never_routs(
+    world: &gc_sim::World,
+    stats: &[gc_sim::UnitStats],
+    h: gc_sim::RegimentHandle,
+) -> bool {
+    world.hero_of(h).is_some()
+        || (world.regiments.get(h)).is_some_and(|r| stats[r.unit as usize].morale == 0)
 }
 
 #[cfg(test)]
