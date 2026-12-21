@@ -645,6 +645,11 @@ pub struct Looks {
     /// By model, the top of a still model (a building's look) in tiles
     /// above its floor, or `None` for a rigged soldier.
     tops: Vec<Option<f32>>,
+    /// By model, how far a still model reaches from its origin, in tiles:
+    /// the radius of a sphere that holds all of it however it is turned or
+    /// tipped, so a low wide piece is not taken for a small one (0 for a
+    /// rigged soldier).
+    reach: Vec<f32>,
     /// By model, how far a still model's walls reach from its middle
     /// across and along the map, in tiles: the eaves and roof left out.
     walls: Vec<Option<Vec2>>,
@@ -730,6 +735,16 @@ impl Looks {
                 (Some(f32::from(top) / scale), Some(half / scale))
             })
             .unzip();
+        let reach = (models.models.iter())
+            .map(|m| {
+                let first = m.first_vertex as usize;
+                let vertices = &models.vertices[first..first + m.vertex_count as usize];
+                let far = (vertices.iter().filter(|_| m.is_still()))
+                    .map(|v| Vec3::from(v.pos.map(f32::from)).length_squared())
+                    .fold(0.0, f32::max);
+                far.sqrt() / scale
+            })
+            .collect();
         let wall_kits: Vec<_> = (table.names.iter())
             .map(|name| crate::wall_kit::WallKit::for_wall(models, name))
             .collect();
@@ -755,6 +770,7 @@ impl Looks {
                 })
                 .collect(),
             tops,
+            reach,
             walls,
             kit: crate::bridge_kit::BridgeKit::new(models),
             bridges: table.stats.iter().map(BuildingStats::is_bridge).collect(),
@@ -820,6 +836,12 @@ impl Looks {
     /// foundation is low, the finished building tall.
     pub fn top(&self, model: usize) -> f32 {
         self.tops.get(model).copied().flatten().unwrap_or(0.0)
+    }
+
+    /// The radius round its origin that holds all of still model `model`,
+    /// in tiles.
+    pub fn reach(&self, model: usize) -> f32 {
+        self.reach.get(model).copied().unwrap_or(0.0)
     }
 
     /// The model a building type shows once finished, which its ghost takes
@@ -3758,6 +3780,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The sphere the game culls a still model by holds every one of its
+    /// vertices, and it matters: some pieces are far wider than a sphere
+    /// sized by their height (half way up, height + 0.75) would hold.
+    #[test]
+    fn a_still_models_reach_holds_all_of_it() {
+        let table = Table::new(&crate::data::load());
+        let models = crate::models::load().unwrap();
+        let looks = Looks::new(&table, &models);
+        let mut wider = 0;
+        for (i, m) in models.models.iter().enumerate() {
+            if !m.is_still() {
+                assert_eq!(looks.reach(i), 0.0);
+                continue;
+            }
+            let first = m.first_vertex as usize;
+            let by_height = Vec3::Y * (looks.top(i) * 0.5);
+            let mut out = false;
+            for v in &models.vertices[first..first + m.vertex_count as usize] {
+                let at = Vec3::from(v.pos.map(f32::from)) / gc_assets::model::POSITION_SCALE;
+                assert!(at.length() <= looks.reach(i) + 1e-4, "{}", m.name());
+                out |= at.distance(by_height) > looks.top(i) + 0.75;
+            }
+            wider += u32::from(out);
+        }
+        assert!(wider > 0, "no still model is wider than its height");
     }
 
     /// Every building model in the pack dresses a building (or one of its

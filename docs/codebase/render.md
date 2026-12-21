@@ -168,8 +168,9 @@ until the camera moves.
   buildings are last in line. See `findings-render.md`.
 - **docs/10's budget line is old.** It says about 6,000 soldiers and 8,192 corpses fit; that was
   true of five early models. Today a level 3 figure averages about 1,800 vertices.
-- **A building's bounding sphere comes from its height alone** (`LodView::place`). Low wide pieces
-  such as siege ramp decks reach past it. The sun's square hides the mistake today.
+- **Still models are culled by their own reach** (`buildings::Looks::reach`, the farthest vertex
+  from the origin), not by their height: low wide pieces such as siege ramp decks are far wider
+  than tall. Soldiers are culled by their height plus `FEET_SHIFT_ROOM`.
 - **All timings in the docs come from a software renderer** (lavapipe). It has no tile memory and
   no real memory bus, so vertex and bandwidth costs look smaller, and MSAA larger, than on a Mac.
 - **Changing tier in a running game makes pipelines on the main thread** (`refresh_other`), which

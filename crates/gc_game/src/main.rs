@@ -1760,6 +1760,13 @@ impl LodView {
             )
             .then(|| self.lod(height, pos))
     }
+
+    /// [`LodView::place`] for a still model (a wall, a building, an engine)
+    /// standing `height` tall at `pos`, all of it within `reach` of there
+    /// ([`buildings::Looks::reach`]): many are far wider than they are tall.
+    fn place_still(&self, reach: f32, height: f32, pos: glam::Vec3) -> Option<usize> {
+        self.cull.sees(pos, reach).then(|| self.lod(height, pos))
+    }
 }
 
 /// How far beyond its height a soldier's model may reach from his position,
@@ -1783,6 +1790,13 @@ impl Art {
             cull,
             force: self.view.force,
         };
+    }
+
+    /// Where the still model `model` standing at `at` is to be drawn, if
+    /// anywhere (see [`LodView::place_still`]).
+    fn place_still(&self, model: usize, at: glam::Vec3) -> Option<usize> {
+        let (reach, height) = (self.looks.reach(model), self.looks.top(model));
+        self.view.place_still(reach, height, at)
     }
 
     /// Gather the buckets into one instance list with a batch per bucket.
@@ -11788,10 +11802,9 @@ impl Running {
             && let Some(model) = art.looks.finished(view.building)
         {
             let (centre, top, lift) = buildings::model_spot(&view, &ground);
-            let height = art.looks.top(model);
             let at = Vec3::new(centre.x, top, centre.y);
             let still = art.clips.pose(model, Action::Idle, time);
-            if let (Some(lod), Some(pose)) = (art.view.place(height, at), still) {
+            if let (Some(lod), Some(pose)) = (art.place_still(model, at), still) {
                 let ghost = SoldierInstance {
                     pos: centre.to_array(),
                     facing: art.looks.facing(&view).to_array(),
@@ -11806,10 +11819,9 @@ impl Running {
             }
         }
         for fall in self.siege.sinking() {
-            let height = art.looks.top(fall.model);
             let at = Vec3::new(fall.pos.x, ground(fall.pos.x, fall.pos.y), fall.pos.y);
             let still = art.clips.pose(fall.model, Action::Idle, time);
-            if let (Some(lod), Some(pose)) = (art.view.place(height, at), still) {
+            if let (Some(lod), Some(pose)) = (art.place_still(fall.model, at), still) {
                 let [r, g, b] = fall.colour;
                 let mut flags = models::pose_flags(pose, 0, false);
                 if fall.tip > 0.0 {
@@ -11930,7 +11942,7 @@ impl Running {
                     let lift = ground(p.at.x, p.at.y) + p.lift + rise - ground(pos.x, pos.y);
                     let at = Vec3::new(pos.x, ground(pos.x, pos.y) + lift, pos.y);
                     let (Some(lod), Some(pose)) = (
-                        art.view.place(art.looks.top(p.model), at),
+                        art.place_still(p.model, at),
                         art.clips.pose(p.model, Action::Idle, time),
                     ) else {
                         continue;
@@ -11958,7 +11970,8 @@ impl Running {
                 let mut push = |model: usize, pos: Vec2, facing: Vec2, lift: f32| {
                     let at = Vec3::new(pos.x, ground(pos.x, pos.y) + lift, pos.y);
                     let (Some(lod), Some(pose)) = (
-                        art.view.place(art.looks.top(model), at),
+                        art.view
+                            .place_still(art.looks.reach(model), art.looks.top(model), at),
                         art.clips.pose(model, Action::Idle, time),
                     ) else {
                         return;
