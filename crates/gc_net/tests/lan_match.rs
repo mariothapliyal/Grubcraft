@@ -579,6 +579,39 @@ fn a_rejoiner_has_time_to_load_too() {
     assert!(!notice(&events, "Alex lost connection."), "{events:?}");
 }
 
+/// A joiner's words are passed on to everyone, so a long reason for not
+/// loading is cut short, and one sent after loading is ignored.
+#[test]
+fn an_oversized_word_from_a_joiner_does_not_stop_the_match() {
+    // As long as a message holds: the notice made of it would not fit one.
+    let long = "é".repeat(545);
+    let mut m = Match::unloaded(
+        &MemoryNet::new(SEED),
+        &["Alex", "Sam"],
+        &[],
+        OnDrop::CarryOn,
+    );
+    m.lans[0].loaded(Ok(()));
+    m.lans[2].loaded(Ok(()));
+    m.lans[1].loaded(Err(long.clone()));
+    m.run(&[1], 50, Match::turns(50));
+    assert_eq!(m.ticks()[0], 50);
+    assert_eq!(m.ticks()[2], 50);
+    let events = m.lans[2].match_events();
+    let told = events.iter().find_map(|e| match e {
+        MatchEvent::Notice(t) if t.starts_with("Alex could not start: ") => Some(t),
+        _ => None,
+    });
+    assert!(told.unwrap().len() < 250, "{events:?}");
+
+    // Once loaded, the same message changes nothing.
+    let mut m = Match::start(&["Alex", "Sam"], &[], OnDrop::CarryOn);
+    m.run(&[], 30, Match::turns(30));
+    m.lans[1].loaded(Err(long));
+    m.run(&[], 80, Match::turns(50));
+    assert_eq!(m.ticks(), [80; 3]);
+}
+
 #[test]
 fn carry_on_plays_through_a_drop() {
     let mut m = Match::start(&["Alex"], &[2], OnDrop::CarryOn);

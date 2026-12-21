@@ -23,7 +23,8 @@ use crate::kit::{
 use crate::link::Link;
 use crate::net::{Net, Socket, Udp};
 use crate::proto::{
-    Beacon, Kind, LobbyWire, MAX_PACKET, Msg, NOBODY, PROTOCOL, header, read_header, short_name,
+    Beacon, Kind, LobbyWire, MAX_MESSAGE, MAX_PACKET, Msg, NOBODY, PROTOCOL, header, read_header,
+    short_name,
 };
 use crate::wire::{Reader, Writer, command_size};
 
@@ -90,6 +91,15 @@ const GUESS_WINDOW: Duration = Duration::from_secs(60);
 /// Commands per turn bundle are capped so a bundle fits a packet; the rest
 /// go in the next turn.
 const MAX_BUNDLE_BYTES: usize = 900;
+/// The largest command a joiner may send: it has to fit a turn's message on
+/// its own, whatever goes round it.
+const MAX_COMMAND_BYTES: usize = MAX_MESSAGE - 16;
+/// The most of a joiner's reason for not loading that the others are told.
+const MAX_WHY_BYTES: usize = 200;
+/// The most packets, and socket errors in a row, one [`Lan::pump`] takes: a
+/// socket that keeps failing, or a flood, must not hold the frame.
+const MAX_PUMP_PACKETS: usize = 4096;
+const MAX_PUMP_ERRORS: usize = 32;
 /// Most commands one joiner may have waiting for a turn; more are dropped.
 /// A group order is one command per regiment, so this holds 16 orders to a
 /// whole army, more than anyone gives while a match is paused for a player.
@@ -794,16 +804,21 @@ impl Lan {
     /// Call once a frame.
     pub fn pump(&mut self, now: Instant) {
         let mut buf = [0u8; 2048];
-        while let Some(socket) = &self.socket {
+        let (mut packets, mut errors) = (0, 0);
+        while let Some(socket) = &self.socket
+            && packets < MAX_PUMP_PACKETS
+            && errors < MAX_PUMP_ERRORS
+        {
             match socket.recv_from(&mut buf) {
                 Ok((n, from)) => {
+                    (packets, errors) = (packets + 1, 0);
                     let packet = buf[..n].to_vec();
                     self.on_packet(&packet, from, now);
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 // ICMP "port unreachable" from a peer that left shows up as
                 // an error on some systems; silence handles it.
-                Err(_) => {}
+                Err(_) => errors += 1,
             }
         }
         self.check_silence(now);
@@ -1164,11 +1179,17 @@ impl Lan {
                 }
             }
             Msg::Loaded { error } => {
-                let Some(g) = &mut h.game else { return };
-                let _ = g;
+                // Only from a player still loading: afterwards it could end
+                // their part in a match under way at will.
+                if h.game.is_none() || h.peers[index].player.is_none() || h.peers[index].loaded {
+                    return;
+                }
                 match error {
                     None => h.peers[index].loaded = true,
                     Some(why) => {
+                        // Every player is told, so it must fit a message.
+                        let cut = (0..=MAX_WHY_BYTES).rev().find(|&i| why.is_char_boundary(i));
+                        let why = &why[..cut.unwrap_or_default()];
                         let text = format!("{} could not start: {why}", h.peers[index].name);
                         self.peer_gone(index, text, now);
                     }
@@ -1186,6 +1207,7 @@ impl Lan {
                     for c in commands
                         .into_iter()
                         .filter(|c| c.command.is_player_order())
+                        .filter(|c| command_size(c) <= MAX_COMMAND_BYTES)
                         // A catching-up client steers a world seconds
                         // behind; its steering would fight the mind that
                         // covers the side (docs/46 section 8).
