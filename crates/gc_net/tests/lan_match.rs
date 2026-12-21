@@ -87,6 +87,28 @@ impl Match {
         on_drop: OnDrop,
         teams: &[u8],
     ) -> Match {
+        let (mut lans, mine, players) = Match::started(net, names, ai, on_drop, teams);
+        for l in &mut lans {
+            l.loaded(Ok(()));
+        }
+        Match::playing(net, lans, mine, players)
+    }
+
+    /// As [`Match::on`], with no machine yet saying it has loaded.
+    fn unloaded(net: &MemoryNet, names: &[&str], ai: &[usize], on_drop: OnDrop) -> Match {
+        let (lans, mine, players) = Match::started(net, names, ai, on_drop, &[]);
+        Match::playing(net, lans, mine, players)
+    }
+
+    /// The lobby filled and the match started: the machines, each one's
+    /// players and how many the drill fields.
+    fn started(
+        net: &MemoryNet,
+        names: &[&str],
+        ai: &[usize],
+        on_drop: OnDrop,
+        teams: &[u8],
+    ) -> (Vec<Lan>, Vec<Vec<u8>>, u8) {
         let mut host = lan(net);
         host.host(
             &profile("Mario"),
@@ -130,12 +152,9 @@ impl Match {
             }
             assert_eq!(l.host_map().unwrap().map_hash, 7);
         }
-        for l in &mut lans {
-            l.loaded(Ok(()));
-        }
         // The drill fields four players unless the match has more.
         let players = start.players.len().max(4) as u8;
-        Match::playing(net, lans, mine, players)
+        (lans, mine, players)
     }
 
     fn start(names: &[&str], ai: &[usize], on_drop: OnDrop) -> Match {
@@ -482,6 +501,45 @@ fn the_match_waits_for_a_player_who_drops() {
             .any(|e| matches!(e, MatchEvent::Desync { .. }))
     );
     assert_eq!(m.desyncs(), []);
+}
+
+/// A machine building a big map sends nothing for a long while: neither side
+/// gives up on the other until the time allowed for loading is over.
+#[test]
+fn a_slow_loader_is_not_dropped() {
+    for on_drop in [OnDrop::CarryOn, OnDrop::Wait] {
+        let mut m = Match::unloaded(&MemoryNet::new(SEED), &["Alex"], &[], on_drop);
+        // Alex says nothing while the host is ready.
+        m.lans[0].loaded(Ok(()));
+        m.run(&[1], 1, Duration::from_secs(20));
+        assert_eq!(m.ticks()[0], 0, "the host started without Alex");
+        assert!(
+            m.lans[0].waiting().unwrap().contains("Alex"),
+            "{:?}",
+            m.lans[0].waiting()
+        );
+        m.lans[1].loaded(Ok(()));
+        m.run(&[], 20, Match::turns(20));
+        assert_eq!(m.ticks(), [20; 2], "{on_drop:?}");
+    }
+
+    // The host is the slow one, and Alex waits for it.
+    let mut m = Match::unloaded(&MemoryNet::new(SEED), &["Alex"], &[], OnDrop::CarryOn);
+    m.lans[1].loaded(Ok(()));
+    m.run(&[0], 1, Duration::from_secs(20));
+    m.lans[0].loaded(Ok(()));
+    m.run(&[], 20, Match::turns(20));
+    assert_eq!(m.ticks(), [20; 2]);
+
+    // Past the limit the host plays on without them.
+    let mut m = Match::unloaded(&MemoryNet::new(SEED), &["Alex"], &[], OnDrop::CarryOn);
+    m.lans[0].loaded(Ok(()));
+    m.run(&[1], 1, gc_net::LOAD_TIMEOUT + Duration::from_secs(1));
+    let events = m.lans[0].match_events();
+    assert!(
+        notice(&events, "Alex took too long to load.") || notice(&events, "Alex lost connection."),
+        "{events:?}"
+    );
 }
 
 #[test]

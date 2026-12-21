@@ -1574,7 +1574,14 @@ impl Lan {
                     if p.gone || p.slot.is_none() {
                         continue;
                     }
-                    let quiet = now - p.link.last_heard > PLAYER_TIMEOUT;
+                    // A machine building its world sends nothing: it
+                    // has the longer limit until it says it has loaded.
+                    let limit = if p.player.is_some() && !p.loaded {
+                        LOAD_TIMEOUT
+                    } else {
+                        PLAYER_TIMEOUT
+                    };
+                    let quiet = now - p.link.last_heard > limit;
                     if !(wait && p.player.is_some()) {
                         if quiet {
                             silent.push(i);
@@ -2522,11 +2529,22 @@ fn host_turn(h: &mut Host, now: Instant, length: Duration) -> Option<Vec<PlayerC
     g.history.get(g.handed as usize - 1).cloned()
 }
 
-/// How long a joiner waits on a silent host before giving up.
+/// How long a joiner waits on a silent host before giving up. Until the
+/// first turn arrives the host may still be building its world, which takes
+/// it off the network, so it has as long as anyone has to load.
 fn client_timeout(c: &Client) -> Duration {
-    match &c.game {
-        Some(g) if g.on_drop == OnDrop::Wait => RECONNECT_WAIT,
-        _ => HOST_TIMEOUT,
+    let Some(g) = &c.game else {
+        return HOST_TIMEOUT;
+    };
+    let limit = if g.on_drop == OnDrop::Wait {
+        RECONNECT_WAIT
+    } else {
+        HOST_TIMEOUT
+    };
+    if g.next_turn == 0 && g.ready.is_empty() {
+        limit.max(LOAD_TIMEOUT)
+    } else {
+        limit
     }
 }
 
