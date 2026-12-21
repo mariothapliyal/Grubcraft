@@ -579,6 +579,32 @@ fn a_rejoiner_has_time_to_load_too() {
     assert!(!notice(&events, "Alex lost connection."), "{events:?}");
 }
 
+/// A machine that is loading has a minute before it is given up on, but a
+/// game that closed while loading does not hold its player's place that long.
+#[test]
+fn a_game_closed_while_loading_can_rejoin_at_once() {
+    let quiet = gc_net::PLAYER_TIMEOUT + Duration::from_millis(500);
+    // As the match starts.
+    let mut m = Match::unloaded(&MemoryNet::new(SEED), &["Alex"], &[], OnDrop::CarryOn);
+    m.lans[0].loaded(Ok(()));
+    m.run(&[1], 1, quiet);
+    m.restart_unloaded(1, "Alex");
+    m.lans[1].loaded(Ok(()));
+    m.run(&[], 30, Match::turns(30));
+    assert_eq!(m.ticks(), [30; 2]);
+
+    // And while loading a rejoin.
+    m.run(&[1], u32::MAX, quiet);
+    m.restart_unloaded(1, "Alex");
+    m.run(&[1], u32::MAX, quiet);
+    m.restart_unloaded(1, "Alex");
+    m.lans[1].loaded(Ok(()));
+    let target = m.ticks()[0] + 30;
+    m.run(&[], target, Match::turns(target));
+    assert_eq!(m.ticks(), [target; 2]);
+    assert!(m.same_worlds());
+}
+
 /// A joiner's words are passed on to everyone, so a long reason for not
 /// loading is cut short, and one sent after loading is ignored.
 #[test]

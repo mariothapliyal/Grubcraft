@@ -215,6 +215,15 @@ impl Peer {
     fn active(&self) -> bool {
         !self.gone && self.lost_at.is_none()
     }
+
+    /// Whether their place in the match is theirs alone at `now`. A machine
+    /// still loading has [`LOAD_TIMEOUT`] before the match goes on without
+    /// it, but one that went quiet may have crashed or been closed: its
+    /// player can come back at once, not a minute later.
+    fn holds_place(&self, now: Instant) -> bool {
+        let quiet = now.saturating_duration_since(self.link.last_heard) > PLAYER_TIMEOUT;
+        self.active() && (self.loaded || !quiet)
+    }
 }
 
 struct HostGame {
@@ -508,11 +517,12 @@ impl Lan {
                 let g = c.game.as_ref()?;
                 let quiet = now.saturating_duration_since(c.link.last_heard);
                 if quiet > Duration::from_secs(1) {
-                    let left = client_timeout(c).saturating_sub(quiet);
-                    return Some(format!(
-                        "Lost contact with the host, trying to reconnect ({} s)",
-                        left.as_secs()
-                    ));
+                    let left = client_timeout(c).saturating_sub(quiet).as_secs();
+                    return Some(if g.no_turn_yet() {
+                        format!("Waiting for the host to load ({left} s)")
+                    } else {
+                        format!("Lost contact with the host, trying to reconnect ({left} s)")
+                    });
                 }
                 if let Some((who, until)) = &g.wait {
                     let left = until.saturating_duration_since(now);
@@ -521,7 +531,7 @@ impl Lan {
                         left.as_secs()
                     ));
                 }
-                (g.next_turn == 0 && g.ready.is_empty())
+                g.no_turn_yet()
                     .then(|| "Waiting for the other players...".to_string())
             }
             Role::Idle => None,
@@ -991,7 +1001,7 @@ impl Lan {
             Some(i) if h.peers[i].their_key == theirs => h.peers[i].host_key,
             // A new key from someone already in: a restarted game on the
             // same port. They can join again once their old place is freed.
-            Some(i) if h.peers[i].slot.is_some() && h.peers[i].active() => return,
+            Some(i) if h.peers[i].slot.is_some() && h.peers[i].holds_place(now) => return,
             _ => {
                 match known {
                     // A lost player's place stays theirs (and the match
@@ -1461,7 +1471,7 @@ impl Lan {
             s.kind == SlotKind::Human
                 && named
                 && g.ips.get(i) == Some(&Some(ip))
-                && !(h.peers.iter()).any(|p| p.active() && p.player == Some(i as PlayerId))
+                && !(h.peers.iter()).any(|p| p.holds_place(now) && p.player == Some(i as PlayerId))
         }) else {
             return false;
         };
@@ -2564,7 +2574,7 @@ fn client_timeout(c: &Client) -> Duration {
     } else {
         HOST_TIMEOUT
     };
-    if g.next_turn == 0 && g.ready.is_empty() {
+    if g.no_turn_yet() {
         limit.max(LOAD_TIMEOUT)
     } else {
         limit
@@ -2592,6 +2602,12 @@ fn due_packets(link: &mut Link, now: Instant, all: bool, keepalive: Duration) ->
 }
 
 impl ClientGame {
+    /// Nothing has come from the host since the match's start: it may still
+    /// be building its world.
+    fn no_turn_yet(&self) -> bool {
+        self.next_turn == 0 && self.ready.is_empty()
+    }
+
     /// Far more turns waiting than a slow or uneven network accounts for
     /// (a rejoin, or this machine stalled): catch up as fast as it can.
     fn behind(&self) -> bool {
