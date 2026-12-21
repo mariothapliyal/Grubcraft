@@ -151,9 +151,9 @@ scare anything, so wildlife cannot give an ambush away.
 - `reveal_all` (sandbox, replays) switches all sight tests off; keep the `reveal ||` in front.
 - Catching up online: effects, sounds and news of old ticks are skipped (`catching_up`).
 - Room is shared. Boxes stop at `MAX_BOX_INSTANCES`, soldiers at `MAX_SOLDIER_INSTANCES`, and all
-  skinned bodies share `SKIN_VERTICES` and `PALETTE_BONES`. Over the skin budget `SoldiersGpu::prepare`
-  makes runs coarser, then cuts from the last run back. Buckets are ordered by model index, units
-  before buildings, so buildings go first.
+  skinned bodies share `SKIN_VERTICES` and `PALETTE_BONES`. Over the skin budget `budget::fit` in
+  `gc_render` coarsens and then thins the shadow-only, the dead, the living and last the buildings,
+  farthest first.
 - Instance and shader layouts must match: `SoldierInstance` and `INSTANCE_WORDS` in `world.wgsl`.
 - `SoundId` numbers, `Bed` order and faction order (`SoundId::cry`) are fixed; append only.
 - Kinds, acts, weapons, sides and masks are bytes in the packs (`gc_assets::anim`, `model`). Append only,

@@ -221,5 +221,5 @@ A moving camera never stores the ground and draws it with the same shader and dr
 - Half-resolution particles and fog composited at full resolution.
 - Variable-rate simulation for far-away or idle regiments (sim-safe only if deterministic).
 - Delta-compressed snapshots against the previous keyframe for faster rejoin.
-- Apple-specific: memoryless MSAA attachments if exposed through `wgpu`, letting 4× MSAA cost no memory on tile-based GPUs.
+- Built: the multisampled colour and depth are transient, so on tile-based GPUs (Apple) 4× MSAA costs no memory.
 - Texture streaming by mip level for the terrain material array on the largest maps.

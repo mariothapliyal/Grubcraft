@@ -43,6 +43,7 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `post.rs`, `grade_lut.rs` | Glow chain, composite, the 32-cubed grade table |
 | `particles.rs`, `particle_atlas.rs` | A 32,768 slot ring drawn with closed-form motion, and its painted atlas |
 | `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
+| `budget.rs` | Who is coarsened and left out when the soldiers pass the skinning budget |
 | `lights.rs` | Point lights (24, or 40 on Ultra), a uniform array, no shadows |
 | `overlay.rs`, `debug_font.rs` | UI quads, dev text |
 | `timing.rs` | `GpuTimer`: timestamps, read back a few frames later |
@@ -91,11 +92,13 @@ bar is cut off by a scissor (`set_covered`).
 - `gc_game::Art` buckets instances by model, level and whether on screen. `LodView::place` asks
   `Cull::shown`, then picks the level by how many pixels tall the figure is (`LOD_PIXELS`: 100,
   40, 16).
-- `Art::finish` lays the buckets out in model order, one `SoldierBatch` each, the placement ghost
-  first. Buildings come after all units because their packs are joined after `models.pak`.
+- `Art::finish` lays the buckets out as the ghost, then still models, the living and the dead, one
+  `SoldierBatch` each, with what it is and how far off it is.
 - `SoldiersGpu::prepare` turns batches into runs. If the frame needs more than `SKIN_VERTICES`
-  (4 Mi) or `PALETTE_BONES` (1 Mi) it first makes the finest runs coarser, then leaves figures out
-  **from the last run back**. `RenderStats::dropped` counts them; only the dev overlay shows it.
+  (4 Mi) or `PALETTE_BONES` (1 Mi), `budget::fit` (plain data, unit tested) coarsens and then thins:
+  shadow-only figures first, then the dead, the living, and still models last, the farthest first. A
+  thinned run keeps every n-th figure, uploaded over its range. `RenderStats::dropped` counts them,
+  the dev overlay shows it and the game logs it once a match.
 - Each run becomes a `Job`. `cs_pose` blends two animation rows, adds look-at, foot planting and
   leaning, and writes 3x4 bone matrices to the palette. `cs_skin` writes 24 bytes a vertex: world
   position, then packed normal and tangent.
@@ -168,9 +171,7 @@ until the camera moves.
 - **`lod_for` clamps depth to 1 tile**, so a figure beside or behind the eye would measure as huge.
   `LodView` picks the level of a shadow-only figure by distance, at `SHADOW_MIN_LOD` or coarser.
 - **The vertex budget is shared.** Units, corpses, buildings and walls all draw from it, and
-  buildings are last in line. See `findings-render.md`.
-- **docs/10's budget line is old.** It says about 6,000 soldiers and 8,192 corpses fit; that was
-  true of five early models. Today a level 3 figure averages about 1,800 vertices.
+  `budget::fit` says who gives way. See `docs/next-level/render.md`.
 - **Still models are culled by their own reach** (`buildings::Looks::reach`, the farthest vertex
   from the origin), not by their height: low wide pieces such as siege ramp decks are far wider
   than tall. Soldiers are culled by their height plus `FEET_SHIFT_ROOM`.
@@ -203,7 +204,7 @@ until the camera moves.
 | `the_sun_holds_still_for_five_minutes_of_the_clock_at_a_time`, `every_preset_has_a_sun_above_the_horizon` | what the kept shadow map relies on |
 | `marks_do_not_change_the_particles`, `standard_makes_the_plain_fire_and_nothing_new`, `high_fire_covers_no_more_screen_than_standards` | effects per tier |
 
-Nothing tests how many vertices a battle needs, or that no figure was left out.
+`budget.rs` tests who gives way; nothing asserts a given battle leaves no figure out.
 
 ## Looking at it while it runs
 

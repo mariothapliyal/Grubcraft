@@ -9,6 +9,7 @@
 
 use std::mem::offset_of;
 
+use crate::budget::{self, Figure, Load};
 use crate::detail::{DetailGpu, upload_bc7_layers};
 use crate::upload::Uploader;
 use bytemuck::{Pod, Zeroable};
@@ -26,8 +27,9 @@ pub const MAX_SOLDIER_INSTANCES: usize = 65_536;
 
 /// Vertices the skinning pass can pose in a frame, all soldiers together:
 /// 24 bytes each (position, normal and tangent), 96 MB in all, though the
-/// buffers only grow as far as frames need. A frame that needs more draws the surplus at coarser levels of detail, then leaves it
-/// out (and counts it in `RenderStats::dropped`).
+/// buffers only grow as far as frames need. A frame that needs more draws
+/// the surplus at coarser levels of detail, then leaves it out
+/// (`budget::fit` says who gives way; counted in `RenderStats::dropped`).
 pub const SKIN_VERTICES: usize = 4 << 20;
 /// Vertices the skinned buffers start with; they grow to the next power of
 /// two when a frame needs more (never shrinking), up to `SKIN_VERTICES`.
@@ -231,7 +233,7 @@ const _: () = assert!(size_of::<SoldierInstance>() == 64);
 pub(crate) const INSTANCE_BYTES: u64 = size_of::<SoldierInstance>() as u64;
 
 /// A run of instances drawn with one model at one level of detail.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SoldierBatch {
     pub model: u16,
     /// Level of detail: 0 is full, up to `LODS - 1` for the fewest
@@ -244,6 +246,10 @@ pub struct SoldierBatch {
     /// The camera sees these. When not, only their shadows are seen: they
     /// are drawn into the sun's map and nowhere else.
     pub on_screen: bool,
+    /// What they are, for who gives way when the frame is too full.
+    pub figure: Figure,
+    /// How far from the eye they are, about (tiles), for the same.
+    pub far: f32,
 }
 
 /// One model at one level of detail, as the GPU holds it: the vertices both
@@ -340,6 +346,21 @@ struct Draw {
 /// the camera sees.
 fn drawn_in(d: &Draw, shadow: bool) -> bool {
     if shadow { !d.shadowless } else { d.on_screen }
+}
+
+/// A batch as [`SoldiersGpu::prepare`] plans it, beside its [`Load`].
+pub(crate) struct Run {
+    first: u32,
+    /// Instances uploaded for it, before any thinning.
+    full: usize,
+    /// The level of detail the caller asked for, before the budget bumped
+    /// the run to a coarser one.
+    asked: usize,
+    levels: [Level; LODS],
+    textured: bool,
+    fit: u32,
+    shadowless: bool,
+    on_screen: bool,
 }
 
 pub(crate) struct ModelGpu {
@@ -660,6 +681,12 @@ pub(crate) struct SoldiersGpu {
     /// Scratch for what `prepare` uploads.
     jobs: Vec<[u32; 8]>,
     origins: Vec<u32>,
+    /// The frame's runs and what the budget knows of them, its sorting
+    /// scratch and the instances kept of a thinned run, all reused.
+    runs: Vec<Run>,
+    loads: Vec<Load>,
+    order: Vec<u32>,
+    thinned: Vec<SoldierInstance>,
     /// Vertices the skinning pass poses this frame.
     threads: u32,
     /// Soldiers the pose pass poses this frame (a workgroup each).
@@ -944,6 +971,10 @@ pub(crate) fn make(
         draws: Vec::new(),
         jobs: Vec::new(),
         origins: Vec::new(),
+        runs: Vec::new(),
+        loads: Vec::new(),
+        order: Vec::new(),
+        thinned: Vec::new(),
         threads: 0,
         posed: 0,
     }
@@ -991,20 +1022,20 @@ impl SoldiersGpu {
         }
     }
 
-    /// Plan the frame's soldiers: the first `count` uploaded instances by
-    /// `batches`, each at its level of detail. Gives every soldier a place
-    /// for its skinned vertices and uploads where they are. A frame that
-    /// would pose more than [`SKIN_VERTICES`] first draws the finest levels
-    /// (wherever they are) at the next coarser level, and only when all are
-    /// at the coarsest cuts soldiers, from the last batch back. Returns how
-    /// many were left out.
+    /// Plan the frame's soldiers: `instances`, as uploaded, by `batches`,
+    /// each at its level of detail. Gives every soldier a place for its
+    /// skinned vertices and uploads where they are. A frame that would pose
+    /// more than [`SKIN_VERTICES`] draws some coarser and then leaves some
+    /// out, as [`budget::fit`] orders it; a thinned run's kept figures are
+    /// uploaded over its range. Returns how many were left out.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        count: usize,
+        instances: &[SoldierInstance],
         batches: &[SoldierBatch],
     ) -> usize {
+        let count = instances.len();
         self.draws.clear();
         self.jobs.clear();
         self.threads = 0;
@@ -1015,22 +1046,9 @@ impl SoldiersGpu {
         self.origins.clear();
         self.origins.resize(count, 0);
         // The runs to draw, in the batches' order (which keeps the pipeline
-        // switches the caller chose).
-        struct Run {
-            first: u32,
-            n: usize,
-            lod: usize,
-            /// The level of detail the caller asked for, before the budget
-            /// bumped the run to a coarser one.
-            asked: usize,
-            levels: [Level; LODS],
-            textured: bool,
-            bones: usize,
-            fit: u32,
-            shadowless: bool,
-            on_screen: bool,
-        }
-        let mut runs = Vec::with_capacity(batches.len());
+        // switches the caller chose), and what the budget knows of each.
+        self.runs.clear();
+        self.loads.clear();
         for b in batches {
             let Some(&ModelInfo {
                 levels,
@@ -1046,23 +1064,31 @@ impl SoldiersGpu {
             if b.first >= end || levels.iter().any(|l| l.len == 0) {
                 continue;
             }
-            runs.push(Run {
+            let asked = (b.lod as usize).min(LODS - 1);
+            self.runs.push(Run {
                 first: b.first,
-                n: (end - b.first) as usize,
-                lod: (b.lod as usize).min(LODS - 1),
-                asked: (b.lod as usize).min(LODS - 1),
+                full: (end - b.first) as usize,
+                asked,
                 levels,
                 textured,
-                bones: bones as usize,
                 fit,
                 shadowless: b.shadowless,
                 on_screen: b.on_screen,
+            });
+            self.loads.push(Load {
+                figure: b.figure,
+                on_screen: b.on_screen,
+                far: b.far,
+                lod: asked,
+                n: (end - b.first) as usize,
+                len: levels.map(|l| l.len as usize),
+                bones: bones as usize,
             });
         }
         // Each instance has one origin, so runs must not share instances.
         debug_assert!(
             {
-                let mut spans: Vec<_> = runs.iter().map(|r| (r.first, r.n)).collect();
+                let mut spans: Vec<_> = self.runs.iter().map(|r| (r.first, r.full)).collect();
                 spans.sort_unstable();
                 spans
                     .windows(2)
@@ -1070,53 +1096,47 @@ impl SoldiersGpu {
             },
             "soldier batches overlap"
         );
-        let need = |r: &Run| r.levels[r.lod].len as usize * r.n;
-        let mut total: usize = runs.iter().map(need).sum();
-        for lod in 0..LODS - 1 {
-            for r in runs.iter_mut().filter(|r| r.lod == lod) {
-                if total <= SKIN_VERTICES {
-                    break;
-                }
-                total -= need(r);
-                r.lod += 1;
-                total += need(r);
+        let mut left_out = budget::fit(
+            &mut self.loads,
+            &mut self.order,
+            SKIN_VERTICES,
+            PALETTE_BONES,
+        );
+        for (run, load) in self.runs.iter().zip(&self.loads) {
+            if load.n == 0 || load.n == run.full {
+                continue;
             }
-        }
-        // Then cut soldiers from the back until both the vertices and the
-        // bone matrices fit.
-        let mut bones: usize = runs.iter().map(|r| r.bones * r.n).sum();
-        let mut left_out = 0;
-        for r in runs.iter_mut().rev() {
-            if total <= SKIN_VERTICES && bones <= PALETTE_BONES {
-                break;
-            }
-            let len = r.levels[r.lod].len as usize;
-            let cut = (total.saturating_sub(SKIN_VERTICES).div_ceil(len))
-                .max(bones.saturating_sub(PALETTE_BONES).div_ceil(r.bones))
-                .min(r.n);
-            r.n -= cut;
-            total -= cut * len;
-            bones -= cut * r.bones;
-            left_out += cut;
+            let from = run.first as usize;
+            self.thinned.clear();
+            self.thinned
+                .extend((0..load.n).map(|j| instances[from + budget::spread(j, load.n, run.full)]));
+            queue.write_buffer(
+                &self.instances,
+                u64::from(run.first) * INSTANCE_BYTES,
+                bytemuck::cast_slice(&self.thinned),
+            );
         }
         // A job per run, as many as the pack's models and levels can make
         // (`set_models` checks that the shader's table holds them).
-        debug_assert!(runs.len() <= MAX_JOBS, "more soldier batches than jobs");
+        debug_assert!(
+            self.runs.len() <= MAX_JOBS,
+            "more soldier batches than jobs"
+        );
         let (mut slots, mut palette, mut posed, mut top) = (0, 0, 0, 0);
-        for (k, r) in runs.iter().enumerate() {
+        for (k, (r, load)) in self.runs.iter().zip(&self.loads).enumerate() {
             if k >= MAX_JOBS {
-                left_out += r.n;
+                left_out += load.n;
                 continue;
             }
-            if r.n == 0 {
+            if load.n == 0 {
                 continue;
             }
-            let level = r.levels[r.lod];
+            let level = r.levels[load.lod];
             // Soldier `i` of the run has its vertices from `slots + i *
             // len`, in the order of the level's. The shaders find them by
             // adding the vertex index, which counts from the start of the
             // shared vertex buffer.
-            for i in 0..r.n {
+            for i in 0..load.n {
                 self.origins[r.first as usize + i] =
                     (slots as u32 + i as u32 * level.len).wrapping_sub(level.first);
             }
@@ -1126,13 +1146,13 @@ impl SoldiersGpu {
                 level.len,
                 slots as u32,
                 palette as u32,
-                r.bones as u32,
+                load.bones as u32,
                 r.fit,
                 posed as u32,
             ]);
             self.draws.push(Draw {
                 first: r.first,
-                end: r.first + r.n as u32,
+                end: r.first + load.n as u32,
                 asked: r.asked,
                 mesh: level.mesh,
                 shadow_mesh: level.shadow_mesh,
@@ -1140,10 +1160,10 @@ impl SoldiersGpu {
                 shadowless: r.shadowless,
                 on_screen: r.on_screen,
             });
-            slots += r.n * level.len as usize;
-            palette += r.n * r.bones;
-            posed += r.n;
-            top = top.max(r.first as usize + r.n);
+            slots += load.n * level.len as usize;
+            palette += load.n * load.bones;
+            posed += load.n;
+            top = top.max(r.first as usize + load.n);
         }
         self.threads = slots as u32;
         self.posed = posed as u32;

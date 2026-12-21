@@ -12,6 +12,7 @@
 
 use gc_platform::logln;
 
+mod budget;
 mod contact;
 mod debug_font;
 mod detail;
@@ -99,6 +100,7 @@ pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
 pub use water_data::flow_vector;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
+pub use budget::Figure;
 use scenery::Part;
 pub use scenery::{MAX_SCENERY_INSTANCES, SceneryBatch, SceneryInstance, surface_kind};
 pub use soldiers::{
@@ -3544,7 +3546,7 @@ impl Renderer {
         // skinning pass puts their vertices.
         dropped += self
             .soldiers
-            .prepare(&self.device, &self.queue, soldiers.len(), batches);
+            .prepare(&self.device, &self.queue, soldiers, batches);
         let (mut soldiers_drawn, mut triangles, mut scenery_drawn) = (0, 0, 0);
 
         // The overlay draws in the composite pass, which a bare frame skips.

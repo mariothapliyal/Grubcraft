@@ -320,7 +320,7 @@ use gc_net::Lan;
 use gc_platform::logln;
 use gc_platform::tagged_alloc::{self, Tag, TaggedAlloc};
 use gc_render::{
-    BoxInstance, FrameParams, HitStyle, Renderer, RendererOptions, SHADOW_MIN_LOD, Shown,
+    BoxInstance, Figure, FrameParams, HitStyle, Renderer, RendererOptions, SHADOW_MIN_LOD, Shown,
     SoldierBatch, SoldierInstance, Terrain, UiQuad,
 };
 use gc_sim::arrange::{Army, Shape};
@@ -1304,6 +1304,9 @@ struct Running {
     alpha: f32,
     instances: Vec<BoxInstance>,
     puppets: Puppets,
+    /// Whether this match has already logged that a frame left something
+    /// out for want of room.
+    said_left_out: bool,
     /// Particles collected this frame (dust, sparks, smoke), handed to the
     /// renderer just before it draws.
     effects: effects::Field,
@@ -1802,8 +1805,11 @@ struct Spot {
 }
 
 /// Buckets a model has: one per level of detail for those on screen, and as
-/// many for those only their shadows show.
-const BUCKETS: usize = 2 * LODS;
+/// many for those only their shadows show; then as many again for its dead,
+/// who give way first when the frame is too full.
+const BUCKETS: usize = 4 * LODS;
+/// Where a model's dead begin among its buckets.
+const DEAD: usize = 2 * LODS;
 
 /// The bucket of `model` at `spot`.
 fn bucket_of(model: usize, spot: Spot) -> usize {
@@ -1841,11 +1847,12 @@ impl Art {
         self.view.place_still(reach, height, at)
     }
 
-    /// Gather the buckets into one instance list with a batch per bucket.
+    /// Gather the buckets into one instance list with a batch per bucket:
+    /// the ghost, then buildings and walls, the living and the dead, as a
+    /// full instance buffer drops from the back.
     fn finish(&mut self) {
         self.soldiers.clear();
         self.batches.clear();
-        // The ghost first, as a full frame drops soldiers from the back.
         if let Some((k, ghost)) = self.ghost {
             self.batches.push(SoldierBatch {
                 model: (k / BUCKETS) as u16,
@@ -1854,22 +1861,38 @@ impl Art {
                 count: 1,
                 shadowless: true,
                 on_screen: true,
+                figure: Figure::Still,
+                far: 0.0,
             });
             self.soldiers.push(ghost);
         }
-        for (k, b) in self.buckets.iter().enumerate() {
-            if b.is_empty() {
-                continue;
+        let eye = Vec2::new(self.view.eye.x, self.view.eye.z);
+        for figure in [Figure::Still, Figure::Living, Figure::Dead] {
+            for (k, b) in self.buckets.iter().enumerate() {
+                let model = k / BUCKETS;
+                let of = if k % BUCKETS >= DEAD {
+                    Figure::Dead
+                } else if self.looks.is_still(model) {
+                    Figure::Still
+                } else {
+                    Figure::Living
+                };
+                if b.is_empty() || of != figure {
+                    continue;
+                }
+                let far: f32 = b.iter().map(|s| eye.distance(Vec2::from(s.pos))).sum();
+                self.batches.push(SoldierBatch {
+                    model: model as u16,
+                    lod: (k % LODS) as u8,
+                    first: self.soldiers.len() as u32,
+                    count: b.len() as u32,
+                    shadowless: false,
+                    on_screen: k / LODS % 2 == 0,
+                    figure,
+                    far: far / b.len() as f32,
+                });
+                self.soldiers.extend_from_slice(b);
             }
-            self.batches.push(SoldierBatch {
-                model: (k / BUCKETS) as u16,
-                lod: (k % LODS) as u8,
-                first: self.soldiers.len() as u32,
-                count: b.len() as u32,
-                shadowless: false,
-                on_screen: k / LODS % 2 == 0,
-            });
-            self.soldiers.extend_from_slice(b);
         }
     }
 }
@@ -2605,6 +2628,7 @@ impl App {
             alpha: 1.0,
             instances: Vec::with_capacity(gc_render::MAX_BOX_INSTANCES),
             puppets: Puppets::new(capacities.regiments as usize, MAX_CORPSES),
+            said_left_out: false,
             effects: effects::Field::new(opts.fx),
             lights: lights::Lights::default(),
             haze: haze::Haze::default(),
@@ -7237,6 +7261,14 @@ impl Running {
             self.choose_resolution();
             self.tell_graphics_status();
         }
+        let left_out = self.renderer.stats().dropped;
+        if left_out > 0 && !self.said_left_out {
+            self.said_left_out = true;
+            eprintln!(
+                "grubcraft: a frame had no room for {left_out} figures, boxes or plants, so they \
+                 were not drawn (the overlay counts them; said once a match)"
+            );
+        }
         profile::frame_mark();
         // The panel names the selection's formation, which orders, routs and
         // control groups change.
@@ -8472,6 +8504,7 @@ impl Running {
     /// New puppets for a new match, with the matched kills of the unit types
     /// it plays with.
     fn fresh_puppets(&mut self) {
+        self.said_left_out = false;
         self.puppets = Puppets::new(self.capacities.regiments as usize, MAX_CORPSES);
         if let Some(art) = &self.art {
             self.puppets
@@ -9301,7 +9334,7 @@ impl Running {
                             look.tone,
                             if c.yielded { 0.0 } else { aftermath::DEAD_DIRT },
                         );
-                        art.buckets[bucket_of(model, spot)].push(SoldierInstance {
+                        art.buckets[bucket_of(model, spot) + DEAD].push(SoldierInstance {
                             pos: c.pos.to_array(),
                             facing: c.facing.to_array(),
                             frames: pose.rows,
