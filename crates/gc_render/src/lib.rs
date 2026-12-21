@@ -104,8 +104,9 @@ pub use budget::Figure;
 use scenery::Part;
 pub use scenery::{MAX_SCENERY_INSTANCES, SceneryBatch, SceneryInstance, surface_kind};
 pub use soldiers::{
-    FEET_AS_POSED, GHOST_HIGHLIGHT, LAYER_ADDITIVE, MAX_SOLDIER_INSTANCES, POSE_LAYERS, PoseLayer,
-    SHADOW_MIN_LOD, SoldierBatch, SoldierInstance, TONE_NEUTRAL, pitch_bytes,
+    Budgeted, FEET_AS_POSED, GHOST_HIGHLIGHT, LAYER_ADDITIVE, MAX_SOLDIER_INSTANCES, POSE_LAYERS,
+    PoseLayer, SHADOW_MIN_LOD, SoldierBatch, SoldierInstance, TONE_NEUTRAL, measure_budget,
+    pitch_bytes,
 };
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 use shadows::{SHADOW_BIAS, SHADOW_FORMAT, SHADOW_SIZE};
@@ -452,6 +453,33 @@ impl Cull {
                 sweep,
             }),
         }
+    }
+
+    /// The cull a renderer would make, without one, for measuring: a camera
+    /// seen through `view_proj` under a sun toward `toward_sun`, on a map
+    /// `map_size` tiles across whose ground lies between `floor` and
+    /// `max_height`. Without `sweep`, the old test.
+    pub fn measuring(
+        view_proj: Mat4,
+        toward_sun: Vec3,
+        map_size: f32,
+        floor: f32,
+        max_height: f32,
+        sweep: bool,
+    ) -> Cull {
+        let (sun, texel) = shadows::sun_view_proj(
+            view_proj,
+            toward_sun,
+            map_size,
+            max_height,
+            shadows::SHADOW_RANGE,
+        );
+        let sweep = sweep.then(|| Sweep {
+            toward_sun,
+            floor: floor - FLOOR_MARGIN,
+            soft: texel * SOFT_TEXELS,
+        });
+        Cull::new(view_proj, view_proj, Some((sun, sweep)))
     }
 
     /// Whether a sphere of `radius` around `center` touches the camera's

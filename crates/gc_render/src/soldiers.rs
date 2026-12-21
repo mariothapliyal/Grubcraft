@@ -405,6 +405,45 @@ pub(crate) struct ModelGpu {
     split: u32,
 }
 
+/// What a frame's soldiers would cost to pose ([`measure_budget`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Budgeted {
+    /// Figures and vertices asked for, before the budget.
+    pub figures: usize,
+    pub asked: usize,
+    /// Vertices posed once the budget has had its say, and figures left out.
+    pub posed: usize,
+    pub left_out: usize,
+}
+
+/// What [`SoldiersGpu::prepare`] would make of `batches` of the pack
+/// `models`, worked out without a GPU, for benchmarks.
+pub fn measure_budget(models: &Models<'_>, batches: &[SoldierBatch]) -> Budgeted {
+    let levels = level_vertices(models).models;
+    let mut out = Budgeted::default();
+    let mut loads: Vec<Load> = batches
+        .iter()
+        .filter_map(|b| {
+            let record = models.models.get(b.model as usize)?;
+            Some(Load {
+                figure: b.figure,
+                on_screen: b.on_screen,
+                far: b.far,
+                lod: (b.lod as usize).min(LODS - 1),
+                n: b.count as usize,
+                len: levels[b.model as usize].map(|l| l.len as usize),
+                bones: record.bones as usize,
+            })
+        })
+        .collect();
+    let vertices = |loads: &[Load]| loads.iter().map(|l| l.len[l.lod] * l.n).sum();
+    out.figures = loads.iter().map(|l| l.n).sum();
+    out.asked = vertices(&loads);
+    out.left_out = budget::fit(&mut loads, &mut Vec::new(), SKIN_VERTICES, PALETTE_BONES);
+    out.posed = vertices(&loads);
+    out
+}
+
 /// What the planner needs of a model.
 #[derive(Clone, Copy, Debug)]
 pub struct ModelInfo {

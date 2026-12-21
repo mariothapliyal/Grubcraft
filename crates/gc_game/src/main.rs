@@ -231,6 +231,8 @@ mod person_feel;
 mod person_hud;
 mod person_ranged;
 mod post_game;
+#[cfg(test)]
+mod presentation_bench;
 mod ramp_kit;
 mod steer_input;
 mod steer_predict;
@@ -1829,6 +1831,45 @@ const OPEN_LOOK_TILES: i32 = 16;
 const FEET_SHIFT_ROOM: f32 = 0.75;
 
 impl Art {
+    /// The art of the model pack `models`, dressing the buildings of
+    /// `buildings`, with every soldier at level `force` if given.
+    fn new(
+        models: &gc_assets::model::Models<'_>,
+        buildings: &buildings::Table,
+        force: Option<usize>,
+    ) -> Art {
+        Art {
+            clips: models::Clips::new(models),
+            looks: buildings::Looks::new(buildings, models),
+            heights: models.models.iter().map(|m| m.height).collect(),
+            fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
+            dove: models.by_name("Dove"),
+            crow: models.by_name("Crow"),
+            folk: ambient::villagers::Kind::ALL
+                .map(|k| models.by_name(k.model()))
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .and_then(|v| v.try_into().ok()),
+            cart: models.by_name("Oxcart"),
+            insects: ambient::insects::Kind::ALL
+                .map(|k| models.by_name(k.model()))
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .and_then(|v| v.try_into().ok()),
+            view: LodView {
+                eye: glam::Vec3::ZERO,
+                forward: glam::Vec3::NEG_Z,
+                pixel_scale: 0.0,
+                cull: gc_render::Cull::EVERYTHING,
+                force,
+            },
+            buckets: vec![Vec::new(); models.models.len() * BUCKETS],
+            ghost: None,
+            soldiers: Vec::with_capacity(gc_render::MAX_SOLDIER_INSTANCES),
+            batches: Vec::with_capacity(models.models.len() * BUCKETS),
+        }
+    }
+
     /// Empty the buckets for a frame seen from `eye` looking along `forward`,
     /// where `pixel_scale` is the camera's (`RtsCamera::pixel_scale` for a
     /// viewport of the window's height).
@@ -1941,6 +1982,71 @@ fn formation_hint(f: Formation) -> String {
             "{WEDGE_RANKS} deep: charges hit half again as hard and plough deeper; {WEDGE_DEFENCE} less defence in a standing fight"
         ),
     }
+}
+
+/// What the puppets are told of regiment `r`, drawn at `pos` facing
+/// `facing` with `under_trees` of its block's points in the woods.
+fn block_of(
+    r: &gc_sim::RegimentView,
+    stats: &UnitStats,
+    pos: Vec2,
+    facing: Vec2,
+    under_trees: i32,
+) -> Block {
+    let (file_spacing, rank_spacing) = stats.spacing(r.formation);
+    Block {
+        handle: r.handle,
+        unit: r.unit,
+        centre: pos,
+        facing,
+        files: r.files,
+        models: r.models,
+        file_spacing: fx_to_f32(file_spacing),
+        rank_spacing: fx_to_f32(rank_spacing),
+        speed: fx_to_f32(stats.speed),
+        engaged: r.engaged,
+        routing: r.morale.broken(),
+        disorder: f32::from(r.disorder) / f32::from(gc_sim::combat::DISORDER_TICKS),
+        wooded: under_trees as f32 / gc_sim::terrain::BLOCK_POINTS as f32,
+        charge: r.charge,
+        ploughed: (f32::from(r.ploughed) / puppets::DENT_EASE_TICKS).min(1.0),
+        ploughed_by: r.ploughed_by,
+        general: r.general,
+        fighter: fighter_of(stats, r),
+    }
+}
+
+/// Where soldiers of `owner`'s block centred at `centre`, its men within
+/// `extent` of it, may stand: ground in plain sight of the centre (not up a
+/// cliff or down a ravine beside it), unless the centre itself is off firm
+/// ground (wading out of a flood), when any firm ground will do. On open
+/// ground one look answers for every man of the block.
+fn firm_ground(
+    nav: &gc_sim::nav::Nav,
+    owner: PlayerId,
+    centre: Vec2,
+    extent: f32,
+) -> impl Fn(Vec2) -> bool {
+    let tiles = (extent.ceil() as i32 + 1).min(OPEN_LOOK_TILES);
+    let at = fx_vec(centre);
+    // Nothing within `tiles` of the centre is blocked.
+    let open = nav.open_around(owner, at, tiles);
+    let sighted = open || nav.standable(owner, at);
+    // Short by a tile, as the look is by whole cells.
+    let near = (tiles - 1) as f32;
+    move |p: Vec2| {
+        (open && p.distance_squared(centre) <= near * near) || {
+            let p = fx_vec(p);
+            nav.standable(owner, p) && (!sighted || nav.clear_line(owner, at, p))
+        }
+    }
+}
+
+/// Whether the camera, or the sun by their shadows, can see any of the men
+/// of a block at `pos` standing `up` high, its men within `extent` of it,
+/// with [`WATCH_MARGIN`] to spare.
+fn in_sight(cull: &gc_render::Cull, pos: Vec2, up: f32, extent: f32) -> bool {
+    cull.sees(Vec3::new(pos.x, up + 1.0, pos.y), extent + WATCH_MARGIN)
 }
 
 /// How a regiment's soldiers fight, for choosing what their blows do on
@@ -2415,36 +2521,8 @@ impl App {
             .map(roster::hero_type)
             .chain(std::iter::repeat_n(gc_ai::army::HeroType::No, creep_count))
             .collect();
-        let art = models.map(|models| Art {
-            clips: models::Clips::new(&models),
-            looks: buildings::Looks::new(&buildings::Table::new(&game_data), &models),
-            heights: models.models.iter().map(|m| m.height).collect(),
-            fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
-            dove: models.by_name("Dove"),
-            crow: models.by_name("Crow"),
-            folk: ambient::villagers::Kind::ALL
-                .map(|k| models.by_name(k.model()))
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .and_then(|v| v.try_into().ok()),
-            cart: models.by_name("Oxcart"),
-            insects: ambient::insects::Kind::ALL
-                .map(|k| models.by_name(k.model()))
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .and_then(|v| v.try_into().ok()),
-            view: LodView {
-                eye: glam::Vec3::ZERO,
-                forward: glam::Vec3::NEG_Z,
-                pixel_scale: 0.0,
-                cull: gc_render::Cull::EVERYTHING,
-                force: opts.lod,
-            },
-            buckets: vec![Vec::new(); models.models.len() * BUCKETS],
-            ghost: None,
-            soldiers: Vec::with_capacity(gc_render::MAX_SOLDIER_INSTANCES),
-            batches: Vec::with_capacity(models.models.len() * BUCKETS),
-        });
+        let art =
+            models.map(|models| Art::new(&models, &buildings::Table::new(&game_data), opts.lod));
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full
@@ -5905,25 +5983,7 @@ impl Running {
         // the plateau beside a column marching under it, nor down into the
         // ravine below, nor behind a wall the block stands beside.
         let nav = self.world.nav();
-        let firm = |owner, centre: Vec2, extent: f32| {
-            // Ground in plain sight of the block's centre (not up a cliff
-            // or down a ravine beside it), unless the centre itself is off
-            // firm ground (wading out of a flood): then any firm ground.
-            // On open ground one look answers for every man of the block:
-            // nothing within `tiles` of the centre is blocked.
-            let tiles = (extent.ceil() as i32 + 1).min(OPEN_LOOK_TILES);
-            let at = fx_vec(centre);
-            let open = nav.open_around(owner, at, tiles);
-            let sighted = open || nav.standable(owner, at);
-            // Short by a tile, as the look is by whole cells.
-            let near = (tiles - 1) as f32;
-            move |p: Vec2| {
-                (open && p.distance_squared(centre) <= near * near) || {
-                    let p = fx_vec(p);
-                    nav.standable(owner, p) && (!sighted || nav.clear_line(owner, at, p))
-                }
-            }
-        };
+        let firm = |owner, centre: Vec2, extent: f32| firm_ground(nav, owner, centre, extent);
         // Soldiers on a finished bridge stand on its deck, as high as it is
         // drawn there. Most maps have none, and then this is one test of
         // an empty list.
@@ -6000,26 +6060,7 @@ impl Running {
                     lift: up,
                 });
             }
-            let block = Block {
-                handle: r.handle,
-                unit: r.unit,
-                centre: pos,
-                facing,
-                files: r.files,
-                models: r.models,
-                file_spacing,
-                rank_spacing,
-                speed: fx_to_f32(stats.speed),
-                engaged: r.engaged,
-                routing: r.morale.broken(),
-                disorder: f32::from(r.disorder) / f32::from(gc_sim::combat::DISORDER_TICKS),
-                wooded: under_trees as f32 / gc_sim::terrain::BLOCK_POINTS as f32,
-                charge: r.charge,
-                ploughed: (f32::from(r.ploughed) / puppets::DENT_EASE_TICKS).min(1.0),
-                ploughed_by: r.ploughed_by,
-                general: r.general,
-                fighter: fighter_of(stats, &r),
-            };
+            let block = block_of(&r, stats, pos, facing, under_trees);
             self.puppets.faced_about(r.handle, r.abouts);
             self.puppets.set_bodies(
                 r.handle,
@@ -6055,12 +6096,8 @@ impl Running {
             let watched = seen
                 && !self.commander
                 && (embodied == Some(r.handle) || {
-                    let lift = self.puppets.wall_top(r.handle) + 1.0;
                     let ground = self.heightmap.height_at(pos.x, pos.y);
-                    cull.sees(
-                        Vec3::new(pos.x, ground + lift, pos.y),
-                        extent + WATCH_MARGIN,
-                    )
+                    in_sight(&cull, pos, ground + self.puppets.wall_top(r.handle), extent)
                 });
             self.puppets.set_watched(r.handle, watched);
             // How workers clear a tile, and where its trees should fall from
