@@ -370,7 +370,7 @@ impl Running {
         let side = self.sandbox.side;
         let structure = self.picked_structure();
         if let Action::Lay(b) = action
-            && nothing_to_research(&self.buildings, &self.data.conquest_units, b)
+            && nothing_to_research(&self.buildings, self.data.conquest_units, b)
         {
             return Some("Nothing to research here yet");
         }
@@ -1565,7 +1565,7 @@ mod tests {
         let idle: Vec<&str> = gc_data::Faction::ALL
             .into_iter()
             .flat_map(|f| table.buildable(f))
-            .filter(|&b| nothing_to_research(&table, &data.conquest_units, b))
+            .filter(|&b| nothing_to_research(&table, data.conquest_units, b))
             .map(|b| table.name(b))
             .collect();
         assert_eq!(idle, ["Forge", "Harmonics Lab"]);
