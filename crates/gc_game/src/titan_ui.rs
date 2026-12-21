@@ -161,8 +161,7 @@ impl Running {
     /// Whether the viewer sees the ground at `at` now (who holds a Shrine,
     /// and who is taking it, shows only then).
     fn sees(&self, at: gc_fixed::FxVec2) -> bool {
-        let p = from_fx_vec(at);
-        self.reveal_all || self.fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32))
+        self.reveal_all || self.fog.sees_at(from_fx_vec(at))
     }
 
     fn holder_of(&self, holder: Option<PlayerId>) -> Holder {

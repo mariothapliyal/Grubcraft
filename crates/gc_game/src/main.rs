@@ -6435,6 +6435,7 @@ impl Running {
             );
         }
         self.keep_arrows_in_the_fallen();
+        self.look_over_the_field();
         if !self.commander && !viewing {
             self.push_corpses(&cull);
         }
@@ -6463,8 +6464,7 @@ impl Running {
                 self.aftermath.crows(
                     |p| hm.drawn_height(p.x, p.y),
                     |at, radius| {
-                        let tile = (at.x.floor() as i32, at.z.floor() as i32);
-                        cull.sees(at, radius) && (reveal || fog.sees_tile(tile))
+                        cull.sees(at, radius) && (reveal || fog.sees_at(Vec2::new(at.x, at.z)))
                     },
                     &mut self.instances,
                     gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
@@ -6495,10 +6495,9 @@ impl Running {
         // Last, with what room is left: the field's oldest arrows are the
         // least missed.
         if !self.commander && !viewing {
-            let (reveal, fog) = (self.reveal_all, &self.fog);
             self.arrows.push(
                 &cull,
-                |p| reveal || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)),
+                self.fogged_viewer(),
                 gc_render::MAX_BOX_INSTANCES,
                 &mut self.instances,
             );
@@ -7308,7 +7307,7 @@ impl Running {
                             || (world.structures().and_then(|s| s.get(h)))
                                 .is_some_and(|v| v.seen_by(viewer))
                     },
-                    |p| reveal || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)),
+                    |p| reveal || fog.sees_at(p),
                     |unit| {
                         let i = usize::from(unit);
                         Some(sounds::Voice {
@@ -9261,6 +9260,26 @@ impl Running {
         }
     }
 
+    /// The side whose fog the field is drawn through; `None` when everything
+    /// shows.
+    fn fogged_viewer(&self) -> Option<PlayerId> {
+        (!self.reveal_all && self.world.fog()).then_some(self.sandbox.side)
+    }
+
+    /// The viewer's side remembers the bodies, spent arrows and torn
+    /// standards it can see now, so they are still there when the fog closes
+    /// over them. Before the fog's own update, which may close it; not while
+    /// the fog still stands as another side, or nobody, saw it.
+    fn look_over_the_field(&mut self) {
+        let fog = &self.fog;
+        let Some(side) = self.fogged_viewer().filter(|&s| fog.side() == Some(s)) else {
+            return;
+        };
+        self.puppets.look(side, |at| fog.sees_at(at));
+        self.arrows.look(side, |at| fog.sees_at(at));
+        self.aftermath.look(side, |at| fog.sees_at(at));
+    }
+
     /// The fallen lie where they fell for the whole battle: in the death pose
     /// of their model, or flat in a darker shade of their team's colour
     /// (as a plain box) without one, or when far away. Only those the camera
@@ -9275,10 +9294,9 @@ impl Running {
             .as_ref()
             .map_or(0, |a| a.buckets.iter().map(Vec::len).sum::<usize>());
         let mut room = gc_render::MAX_SOLDIER_INSTANCES.saturating_sub(living);
-        let (reveal, fog) = (self.reveal_all, &self.fog);
+        let viewer = self.fogged_viewer();
         for c in self.puppets.corpses() {
-            // The dead are seen where the living would be.
-            if !(reveal || fog.sees_tile((c.pos.x.floor() as i32, c.pos.y.floor() as i32))) {
+            if !viewer.is_none_or(|side| c.seen.by(side)) {
                 continue;
             }
             let [r, g, b] = color_of(&self.parties, c.owner);
@@ -10004,8 +10022,7 @@ impl Running {
         let on_screen = self.puppets.drain_impacts().filter_map(|i| {
             let at = glam::Vec3::new(i.pos.x, hm.height_at(i.pos.x, i.pos.y), i.pos.y);
             // A fight in the fog is neither seen nor heard.
-            let tile = (i.pos.x.floor() as i32, i.pos.y.floor() as i32);
-            (cull.in_view(at, 1.0) && (reveal || fog.sees_tile(tile))).then_some((i, at))
+            (cull.in_view(at, 1.0) && (reveal || fog.sees_at(i.pos))).then_some((i, at))
         });
         for (i, at) in on_screen.take(BLOWS_SHOWN) {
             let unit = usize::from(i.victim);
@@ -10078,7 +10095,7 @@ impl Running {
         let terrain = self.world.terrain();
         // An arrow is drawn while it flies over ground in sight.
         let (reveal, fog) = (self.reveal_all, &self.fog);
-        let seen = |p: Vec2| reveal || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32));
+        let seen = |p: Vec2| reveal || fog.sees_at(p);
         for v in self.world.volleys() {
             // A tower's arrows leave from the top of its model and come down
             // to the usual height by the end of the flight.
@@ -10923,13 +10940,9 @@ impl Running {
                 move |tile| reveal || fog.sees_tile(tile),
             )
         };
-        let fallen = {
-            let (reveal, fog) = (self.reveal_all, &self.fog);
-            let standards = self.aftermath.standards(|p| ground_of(map, p));
-            standards.filter(move |e| {
-                reveal || fog.sees_tile((e.at.x.floor() as i32, e.at.z.floor() as i32))
-            })
-        };
+        let fallen = self
+            .aftermath
+            .standards(self.fogged_viewer(), |p| ground_of(map, p));
         let carried = self.aftermath.trophies(
             |h| {
                 let r = world.regiments.get(h)?;
@@ -11620,8 +11633,7 @@ impl Running {
             self.aftermath.birds(
                 |p| ground(p.x, p.y),
                 |at, radius| {
-                    let tile = (at.x.floor() as i32, at.z.floor() as i32);
-                    art.view.cull.sees(at, radius) && (reveal || fog.sees_tile(tile))
+                    art.view.cull.sees(at, radius) && (reveal || fog.sees_at(Vec2::new(at.x, at.z)))
                 },
                 &mut birds,
                 usize::MAX,

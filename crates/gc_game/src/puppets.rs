@@ -21,11 +21,12 @@
 
 use gc_sim::combat::{Blow, CHARGE_TICKS, Outcome, hit_percent};
 use gc_sim::formation::MAX_MODELS;
-use gc_sim::{Challenge, General, Mass, RegimentHandle, TICKS_PER_SECOND};
+use gc_sim::{Challenge, General, Mass, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 
+use crate::fog::SeenBy;
 use crate::models::down_depth;
 
 const SLOTS: usize = MAX_MODELS as usize;
@@ -814,8 +815,8 @@ fn kill_swing(f: f32) -> f32 {
     (f * Act::Kill.seconds() / SWING_SECONDS).min(HELD)
 }
 
-/// A soldier lying where he fell, as the puppets keep him: 28 bytes, so a
-/// field of 32,768 of them is 896 KB.
+/// A soldier lying where he fell, as the puppets keep him: 32 bytes, so a
+/// field of 32,768 of them is 1 MB.
 #[derive(Clone, Copy, Debug)]
 struct Fallen {
     pos: Vec2,
@@ -833,6 +834,7 @@ struct Fallen {
     look: u8,
     /// The matched kill he fell to, if any.
     pair: Option<u16>,
+    seen: SeenBy,
 }
 
 const RECOIL_SHIFT: u32 = 4;
@@ -932,6 +934,8 @@ pub struct Corpse {
     /// He gave himself up and was not killed: he stands, then sinks away.
     /// Not a body: no crows, no dirt, not counted among the dead.
     pub yielded: bool,
+    /// The sides that have seen him lie there (see [`Puppets::look`]).
+    pub seen: SeenBy,
 }
 
 /// An arrow that has just killed a soldier and stays in his body: where it
@@ -1584,6 +1588,7 @@ impl Puppets {
                 owner: self.player[r],
                 look: self.looks[base + k],
                 pair: None,
+                seen: SeenBy::default(),
             };
             self.lay(fallen);
             self.lodge(h, k, &fallen);
@@ -1617,6 +1622,7 @@ impl Puppets {
                 owner: self.player[r],
                 look: self.looks[base + k],
                 pair: None,
+                seen: SeenBy::default(),
             };
             self.sinking.push((man, self.time + YIELD_STAND_SECONDS));
         }
@@ -2775,6 +2781,7 @@ impl Puppets {
                 },
                 look: self.looks[victim],
                 pair: paired,
+                seen: SeenBy::default(),
             };
             self.lay(fallen);
             // Men already looking at one man keep to him.
@@ -2858,6 +2865,7 @@ impl Puppets {
                 kill: f.pair,
                 lying: f.lying(),
                 yielded: -age > NEVER_FALLS_SECONDS / 2.0,
+                seen: f.seen,
             }
         };
         self.corpses.iter().map(move |f| corpse(f, 0.0)).chain(
@@ -2865,6 +2873,15 @@ impl Puppets {
                 corpse(f, ((self.time - from) / CORPSE_SINK_SECONDS).max(0.0))
             }),
         )
+    }
+
+    /// `side` looks over the field: it remembers every fallen soldier lying
+    /// where `in_sight`. Call it once a frame.
+    pub fn look(&mut self, side: PlayerId, in_sight: impl Fn(Vec2) -> bool) {
+        let sinking = self.sinking.iter_mut().map(|(f, _)| f);
+        for f in self.corpses.iter_mut().chain(sinking) {
+            f.seen.look(side, || in_sight(f.pos));
+        }
     }
 
     /// How many fallen soldiers are on the field, sinking ones included.
@@ -3350,6 +3367,12 @@ mod tests {
             assert!(front.iter().any(|f| f.distance(c.pos) < 0.3), "{c:?}");
             assert_eq!((c.owner, c.sink), (2, 0.0));
         }
+
+        // A side remembers those it has seen, wherever it looks after.
+        p.look(1, |at| at == corpses[0].pos);
+        p.look(1, |_| false);
+        assert_eq!(p.corpses().filter(|c| c.seen.by(1)).count(), 1);
+        assert!(!p.corpses().any(|c| c.seen.by(0)));
 
         // The fallen stay as long as the battle lasts, however long that is.
         p.advance(3600.0);

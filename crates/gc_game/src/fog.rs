@@ -30,6 +30,33 @@ pub struct FogView {
     last: Option<(Instant, PlayerId)>,
 }
 
+/// `side`'s bit in the marks of who has seen what.
+fn bit(side: PlayerId) -> u8 {
+    1 << side.min(7)
+}
+
+/// Which sides have seen something a fight left lying (a body, a spent
+/// arrow, a torn standard), a bit each. Once seen it is remembered, as
+/// buildings are: your dead don't vanish when the last regiment that stood
+/// among them falls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SeenBy(u8);
+
+impl SeenBy {
+    /// Look at it for `side`; `in_sight` says whether the side sees the spot
+    /// now, and is only asked while it has not seen the thing yet.
+    pub fn look(&mut self, side: PlayerId, in_sight: impl FnOnce() -> bool) {
+        if !self.by(side) && in_sight() {
+            self.0 |= bit(side);
+        }
+    }
+
+    /// Whether `side` has seen it.
+    pub fn by(self, side: PlayerId) -> bool {
+        self.0 & bit(side) != 0
+    }
+}
+
 /// The grid and what has been seen on it.
 #[derive(Default)]
 struct Canvas {
@@ -65,6 +92,17 @@ impl FogView {
         self.sight
             .iter()
             .any(|&(c, r)| crate::from_fx_vec(c).distance(centre) <= crate::fx_to_f32(r))
+    }
+
+    /// The side the fog was last drawn for; `None` when it is not drawn.
+    pub fn side(&self) -> Option<PlayerId> {
+        self.last.map(|(_, side)| side)
+    }
+
+    /// Whether the viewer sees the ground at `at`, in tiles, now (see
+    /// [`FogView::sees_tile`]).
+    pub fn sees_at(&self, at: Vec2) -> bool {
+        self.sees_tile((at.x.floor() as i32, at.y.floor() as i32))
     }
 
     /// Draw the ground for `side` if the match is in fog and it is
@@ -133,7 +171,7 @@ impl Canvas {
                 self.grid[row + xs.start..row + xs.end].fill(255);
             }
         }
-        let bit = 1u8 << side.min(7);
+        let bit = bit(side);
         for (cell, seen) in self.grid.iter_mut().zip(&mut self.explored) {
             if *cell == 255 {
                 *seen |= bit;
@@ -184,6 +222,18 @@ mod tests {
         // Seen before is not seen now.
         f.paint(8, 0, []);
         assert_eq!(f.lit((3, 3)), Some(false));
+    }
+
+    #[test]
+    fn what_lies_on_the_field_is_remembered_by_each_side_that_saw_it() {
+        let mut body = SeenBy::default();
+        body.look(0, || false);
+        assert!(!body.by(0));
+        body.look(0, || true);
+        body.look(0, || unreachable!("already seen"));
+        assert!(body.by(0) && !body.by(1));
+        body.look(1, || true);
+        assert!(body.by(0) && body.by(1));
     }
 
     #[test]
