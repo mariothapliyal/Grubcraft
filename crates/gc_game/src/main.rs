@@ -8346,6 +8346,9 @@ impl Running {
         self.hamlet_memory.reset();
         self.parley = None;
         self.parley_cache = None;
+        // Its deadline counts on the puppets' clock, which starts over, and
+        // the Execute it confirms belonged to the last match.
+        self.execute_armed = None;
         self.rob = None;
         self.company = None;
         self.hired_names.clear();
