@@ -1462,7 +1462,8 @@ impl Lan {
         peer.player = Some(player as PlayerId);
         peer.name.clone_from(&g.start.players[player].name);
         peer.drop_at = None;
-        peer.loaded = true;
+        // It builds its world first, and says when it has.
+        peer.loaded = false;
         peer.catch_up_to = Some(g.history.len() as u32);
         peer.link.send(&g.start_msg(player as PlayerId));
         for (turn, commands) in g.history.iter().enumerate() {

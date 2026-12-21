@@ -258,6 +258,20 @@ impl Match {
         heard
     }
 
+    /// As [`Match::restart`], with the new `Lan` still building its world.
+    fn restart_unloaded(&mut self, i: usize, name: &str) {
+        let net = self.net.clone();
+        let mut again = lan(&net);
+        join(&net, &mut again, name, &mut self.lans[0]).unwrap();
+        let old = std::mem::replace(&mut self.lans[i], again);
+        net.cut(old.port().unwrap(), true);
+        std::mem::forget(old);
+        let (mut worlds, mut recorders) = machines(1);
+        self.worlds[i] = worlds.pop().unwrap();
+        self.recorders[i] = recorders.pop().unwrap();
+        self.drills[i] = drill(4);
+    }
+
     /// Long enough to play `turns` turns with time to spare.
     fn turns(turns: u32) -> Duration {
         TURN * turns * 2 + Duration::from_secs(2)
@@ -540,6 +554,29 @@ fn a_slow_loader_is_not_dropped() {
         notice(&events, "Alex took too long to load.") || notice(&events, "Alex lost connection."),
         "{events:?}"
     );
+}
+
+#[test]
+fn a_rejoiner_has_time_to_load_too() {
+    let mut m = Match::start(&["Alex"], &[], OnDrop::CarryOn);
+    m.run(&[], 30, Match::turns(30));
+    // Alex's game closes; the host notices and carries on.
+    let quiet = gc_net::PLAYER_TIMEOUT + Duration::from_millis(500);
+    m.run(&[1], u32::MAX, quiet);
+    m.lans[0].match_events();
+    m.restart_unloaded(1, "Alex");
+    // Ten seconds of the host alone: Alex's packets wait in the socket.
+    pass(
+        &m.net.clone(),
+        &mut [&mut m.lans[0]],
+        Duration::from_secs(10),
+    );
+    m.lans[1].loaded(Ok(()));
+    let target = m.ticks()[0] + 30;
+    m.run(&[], target, Match::turns(target));
+    assert_eq!(m.ticks(), [target; 2]);
+    let events = m.lans[0].match_events();
+    assert!(!notice(&events, "Alex lost connection."), "{events:?}");
 }
 
 #[test]
