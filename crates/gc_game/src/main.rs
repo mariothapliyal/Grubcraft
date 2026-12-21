@@ -2928,8 +2928,11 @@ impl ApplicationHandler for App {
                 if let Some(o) = &mut r.online {
                     o.ping_press = None;
                 }
-                // A button let go outside the window never reports it.
+                // A button let go outside the window never reports it, so a
+                // drag under way ends there, with nothing ordered.
                 r.hud.release_buttons();
+                r.input.clear_from = None;
+                r.input.left_down = None;
             }
             WindowEvent::ModifiersChanged(m) => {
                 r.input.alt = m.state().alt_key();
@@ -3074,6 +3077,13 @@ impl ApplicationHandler for App {
                         }
                         return;
                     }
+                    // The wall tool owns B (blueprints), O (the ring), [ and ]
+                    // (a bridge's or dam's width) and Enter while it is armed,
+                    // ahead of the sandbox's tools and their refusals, the
+                    // build menu's B and the army shape's O.
+                    if grid_key && r.wall_key(code) {
+                        return;
+                    }
                     let off = if r.online.is_some() && (clock || tool) {
                         Some("That sandbox tool is off in a network battle.")
                     } else if r.watching.is_some() && (edit_tool || code == KeyCode::KeyF) {
@@ -3092,18 +3102,6 @@ impl ApplicationHandler for App {
                         if down && !event.repeat {
                             r.say(why.into());
                         }
-                        return;
-                    }
-                    // The wall tool owns B (blueprints), O (the ring) and Enter
-                    // while it is armed, ahead of the build menu's B and the
-                    // army shape's O.
-                    if down
-                        && !event.repeat
-                        && !r.input.shift
-                        && !r.input.command
-                        && !r.input.alt
-                        && r.wall_key(code)
-                    {
                         return;
                     }
                     // A building's card or the build menu owns the grid's keys;
@@ -3597,8 +3595,14 @@ impl Running {
     }
 
     fn mouse_button(&mut self, state: ElementState, button: MouseButton) {
-        // The click that gave the window its focus back is not a blow.
-        if self.input.refocus.swallows(Instant::now(), state, button) && self.in_person() {
+        // The click that gave the window its focus back is not a blow, nor
+        // where an armed order is to go.
+        let returning = self.input.refocus.swallows(Instant::now(), state, button);
+        let aimed = button == MouseButton::Left
+            && self.hud.armed.is_some()
+            && !self.hud_wants_mouse()
+            && !self.hud.left_captured();
+        if returning && (aimed || self.in_person()) {
             return;
         }
         // With the mouse grabbed for looking, a click only finishes an armed
