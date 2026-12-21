@@ -1109,6 +1109,54 @@ impl Duel {
     }
 }
 
+/// What a man's slot gives him: the small differences between men that
+/// never change, hashed once when the regiment is first seen rather than
+/// for every man every frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct SlotConst {
+    /// How far he stands off his place, before the block's scatter.
+    jitter: Vec2,
+    /// His share of the pace and pull toward his place.
+    pace: f32,
+    /// Where he is in the round of lunges, sways, wandering, looking about
+    /// and shouting, so no two men move together.
+    lunge: f32,
+    sway: f32,
+    wander: f32,
+    drift: f32,
+    look_about: f32,
+    shout: f32,
+    /// How far from his slot he closes on his man.
+    leash: f32,
+    /// Whether he is one of those who shout while they wait.
+    shouts: bool,
+    /// Keeps his animations out of step.
+    phase: f32,
+    /// How late he looks at a comrade falling.
+    late: f32,
+}
+
+impl SlotConst {
+    fn of(h: RegimentHandle, k: usize) -> SlotConst {
+        let hash = |salt| unit_hash(h, k, salt);
+        let tau = core::f32::consts::TAU;
+        SlotConst {
+            jitter: jitter(h, k),
+            pace: 0.9 + 0.2 * hash(1),
+            lunge: hash(4),
+            sway: hash(6) * tau,
+            wander: hash(7) * tau,
+            drift: 0.5 + hash(8),
+            look_about: hash(9) * tau,
+            shout: hash(15),
+            leash: DUEL_LEASH + LEASH_BOLD * hash(13),
+            shouts: hash(14) < 0.5,
+            phase: hash(5),
+            late: FALL_GLANCE_LATE * hash(16),
+        }
+    }
+}
+
 /// Puppet state for every regiment slot in the pool: `MAX_MODELS` soldiers
 /// per regiment, by pool index. Allocated once.
 pub struct Puppets {
@@ -1206,6 +1254,16 @@ pub struct Puppets {
     last_fall: Vec<(Vec2, f32)>,
     /// Per puppet, where he looks (see [`Soldier::head`]), eased.
     glance: Vec<Head>,
+    /// Per puppet slot, what never changes about the man in it.
+    consts: Vec<SlotConst>,
+    /// Per regiment, whether anyone can see its men this frame
+    /// ([`Puppets::set_watched`]), and whether no one could at its last
+    /// update.
+    watched: Vec<bool>,
+    away: Vec<bool>,
+    /// Per regiment, whether its men may hold partners, to clear them only
+    /// once when it stops fighting.
+    paired: Vec<bool>,
     /// Per regiment, the slot its general stands in, or `NO_GENERAL`.
     general: Vec<u8>,
     /// Per regiment, how many times it had faced about when last seen
@@ -1272,6 +1330,10 @@ impl Puppets {
             body: vec![Vec2::ZERO; regiment_capacity * SLOTS],
             last_fall: vec![(Vec2::ZERO, f32::NEG_INFINITY); regiment_capacity],
             glance: vec![Head::default(); regiment_capacity * SLOTS],
+            consts: vec![SlotConst::default(); regiment_capacity * SLOTS],
+            watched: vec![true; regiment_capacity],
+            away: vec![false; regiment_capacity],
+            paired: vec![false; regiment_capacity],
             general: vec![NO_GENERAL; regiment_capacity],
             abouts: vec![0; regiment_capacity],
             brandish: vec![f32::NEG_INFINITY; regiment_capacity * SLOTS],
@@ -1350,6 +1412,40 @@ impl Puppets {
                 }
             }
         }
+    }
+
+    /// Whether anyone can see regiment `handle`'s men: it is not hidden,
+    /// the camera or their shadows reach them, and they are drawn as men.
+    /// Unwatched, its updates only keep each man at his place, keeping pace
+    /// with the block, and let the fallen fall; watched again, its men are
+    /// put where they would be, walking. Call it every frame before the
+    /// regiment's update.
+    pub fn set_watched(&mut self, handle: RegimentHandle, watched: bool) {
+        if let Some(w) = self.watched.get_mut(handle.index as usize) {
+            *w = watched;
+        }
+    }
+
+    /// How far from its centre the men of `block` may be: its ranks and
+    /// files as they may spread, or where any of its men stands now if that
+    /// is farther (a champion out between the lines, men along a wall or
+    /// still closing up after it changed shape).
+    pub fn extent(&self, block: &Block) -> f32 {
+        let files = block.files.clamp(1, block.models.max(1));
+        let ranks = block.models.div_ceil(files).max(1);
+        let size = Vec2::new(
+            f32::from(files) * block.file_spacing,
+            f32::from(ranks) * block.rank_spacing,
+        );
+        let spread = size.length() / 2.0 * (1.0 + DISORDER_SPREAD + WOODS_SPREAD);
+        let r = block.handle.index as usize;
+        if self.owner[r] != Some(block.handle) {
+            return spread;
+        }
+        let men = usize::from(self.models[r]).min(SLOTS);
+        (self.pos[r * SLOTS..r * SLOTS + men].iter())
+            .map(|p| p.distance(block.centre))
+            .fold(spread, f32::max)
     }
 
     /// Put regiment `handle`'s soldiers on `slots` from now on (soldier `k`
@@ -1508,6 +1604,7 @@ impl Puppets {
             _ if striker != NONE && self.owner[r] == Some(b.target) => {
                 let target = (r * SLOTS + b.target_slot as usize) as u32;
                 self.partner[striker as usize] = target;
+                self.paired[s] = true;
                 let told = &mut self.told[striker as usize];
                 // Two blows before his next swing: it shows the wound, if
                 // either drew blood on that man.
@@ -1676,8 +1773,10 @@ impl Puppets {
         for r in 0..self.owner.len() {
             if self.live(r) && self.engaged[r] {
                 fighting.push(r as u32);
-            } else {
+                self.paired[r] = true;
+            } else if self.paired[r] {
                 self.partner[r * SLOTS..(r + 1) * SLOTS].fill(NONE);
+                self.paired[r] = false;
             }
         }
         // First the pairs that hold, so everyone choosing a new man knows
@@ -2194,11 +2293,18 @@ impl Puppets {
             self.brandish[r * SLOTS..(r + 1) * SLOTS].fill(f32::NEG_INFINITY);
             for k in 0..SLOTS {
                 self.looks[r * SLOTS + k] = look_of(block.handle, k);
+                self.consts[r * SLOTS + k] = SlotConst::of(block.handle, k);
             }
         } else {
             self.fall(block, owner, models);
         }
         self.shot[r] = 0;
+        let watched = self.watched[r];
+        // Coming back into sight: place them as if they were first seen,
+        // but walking.
+        let back_in_sight = !fresh && watched && self.away[r];
+        let placed = fresh || back_in_sight;
+        self.away[r] = !watched;
         self.unit[r] = block.unit;
         self.charge[r] = block.charge;
         self.ploughed_by[r] = block.ploughed_by.filter(|_| block.ploughed > 0.0);
@@ -2250,6 +2356,7 @@ impl Puppets {
         for k in 0..models {
             let i = r * SLOTS + k;
             let rank = f32::from(k as u16 / files);
+            let man = self.consts[i];
             // On a wall each man stands on his tile, and climbs to its top.
             let held =
                 (!self.wall[r].is_empty()).then(|| wall_stand(&self.wall[r], k, models, right));
@@ -2260,7 +2367,7 @@ impl Puppets {
                 block.file_spacing,
                 block.rank_spacing,
             ) * spread
-                + jitter(block.handle, k) * scatter;
+                + man.jitter * scatter;
             if pressing {
                 // The ranks behind press in on the fighting ones.
                 local.y -= rank * PRESS * block.rank_spacing;
@@ -2277,9 +2384,8 @@ impl Puppets {
             let mut slot = block.centre + right * local.x + back * local.y + self.body[i];
             if mess > 0.0 {
                 // Jostled about: each soldier wanders round his slot.
-                let p = unit_hash(block.handle, k, 7) * tau;
-                let wander = Vec2::from_angle(self.time * DISORDER_RATE * tau + p);
-                slot += wander * (DISORDER_DRIFT * mess * (0.5 + unit_hash(block.handle, k, 8)));
+                let wander = Vec2::from_angle(self.time * DISORDER_RATE * tau + man.wander);
+                slot += wander * (DISORDER_DRIFT * mess * man.drift);
             }
             let slot = match held {
                 Some((spot, _)) => spot,
@@ -2288,7 +2394,7 @@ impl Puppets {
             // Up to the top of the wall or ladder, or onto a bridge's deck.
             let up = held.map_or_else(|| self.ladder[r].max(deck(slot)), |(_, lift)| lift);
             let climb = CLIMB_RATE * dt.max(0.0);
-            self.lift[i] = if fresh {
+            self.lift[i] = if placed || !watched {
                 up
             } else {
                 self.lift[i] + (up - self.lift[i]).clamp(-climb, climb)
@@ -2300,6 +2406,13 @@ impl Puppets {
             let champion = champion_here
                 .filter(|&(_, _, c)| c == i)
                 .map(|(d, side, _)| (d, side));
+            if !watched {
+                self.pos[i] = champion.map_or(slot, |(d, side)| self.stance(&d, side));
+                self.vel[i] = self.drift[r].clamp_length_max(block.speed * CATCH_UP);
+                self.facing[i] = block.facing;
+                self.glance[i] = Head::default();
+                continue;
+            }
             let j = self.partner[i];
             // A champion's moves come from the rolled duel.
             let duel = champion.map(|(d, side)| d.moves(side, block.fighter.shield));
@@ -2354,19 +2467,24 @@ impl Puppets {
                         self.duel_gap(j as usize / SLOTS, block)
                     };
                     let spot = f + (self.pos[i] - f).normalize_or(back) * gap;
-                    let leash = DUEL_LEASH + LEASH_BOLD * unit_hash(block.handle, k, 13);
-                    slot + (spot - slot).clamp_length_max(leash)
+                    slot + (spot - slot).clamp_length_max(man.leash)
                 }
                 (None, None) => slot,
             };
-            if fresh {
+            if placed {
                 self.pos[i] = target;
-                self.vel[i] = Vec2::ZERO;
-                self.facing[i] = block.facing;
+                (self.vel[i], self.facing[i]) = if back_in_sight {
+                    let going = self.drift[r].clamp_length_max(block.speed * CATCH_UP);
+                    let face =
+                        foe.map_or(block.facing, |f| (f - target).normalize_or(block.facing));
+                    (going, face)
+                } else {
+                    (Vec2::ZERO, block.facing)
+                };
             } else if dt > 0.0 {
                 let to = target - self.pos[i];
                 let dist = to.length();
-                let pace = 0.9 + 0.2 * unit_hash(block.handle, k, 1);
+                let pace = man.pace;
                 let top = if champion.is_some() {
                     CHAMPION_RUN
                 } else {
@@ -2411,7 +2529,7 @@ impl Puppets {
                 };
                 // Out of order, men look this way and that for their place.
                 let look = if mess > 0.0 && foe.is_none() {
-                    let p = unit_hash(block.handle, k, 9) * tau;
+                    let p = man.look_about;
                     let turn = (self.time * DISORDER_LOOK_RATE + p).sin() * DISORDER_LOOK * mess;
                     Vec2::from_angle(turn).rotate(look)
                 } else {
@@ -2425,13 +2543,11 @@ impl Puppets {
             let striking = block.engaged && k < band && champion.is_none();
             let waiting = pressing && !striking && champion.is_none();
             // About half the men waiting their turn shout now and then.
-            let shout = (self.time / SHOUT_EVERY + unit_hash(block.handle, k, 15)).fract();
-            let shouting = (waiting
-                && speed < 0.15
-                && unit_hash(block.handle, k, 14) < 0.5
-                && shout * SHOUT_EVERY < SHOUT_SECONDS)
-                .then_some(shout * SHOUT_EVERY);
-            let phase = unit_hash(block.handle, k, 5);
+            let shout = (self.time / SHOUT_EVERY + man.shout).fract();
+            let shouting =
+                (waiting && speed < 0.15 && man.shouts && shout * SHOUT_EVERY < SHOUT_SECONDS)
+                    .then_some(shout * SHOUT_EVERY);
+            let phase = man.phase;
             let dueling = foe.is_some() && striking && j != NONE;
             let beat = dueling.then(|| Self::beat(i, j as usize, self.time));
             let swing = match duel {
@@ -2476,8 +2592,7 @@ impl Puppets {
                 // to swing as the other gives ground.
                 pos += facing * DUEL_STEP * (beat.fract() * tau).sin();
             } else if striking && fight.is_none() {
-                let lunge = unit_hash(block.handle, k, 4);
-                let swing = ((self.time * LUNGE_RATE + lunge) * tau).sin();
+                let swing = ((self.time * LUNGE_RATE + man.lunge) * tau).sin();
                 pos += facing * LUNGE * swing.max(0.0);
             } else if speed < 0.15
                 && !block.routing
@@ -2487,7 +2602,7 @@ impl Puppets {
             {
                 // At rest: shift weight and glance about; restlessly, waiting
                 // to fight.
-                let p = unit_hash(block.handle, k, 6) * tau;
+                let p = man.sway;
                 let sway_by = if waiting { SWAY * RESTLESS } else { SWAY };
                 let sway = (self.time * 0.9 + p).sin() + 0.5 * (self.time * 2.3 + p * 1.7).sin();
                 pos += right * sway_by * sway;
@@ -2498,12 +2613,11 @@ impl Puppets {
             // toward it; and on top he flinches from a blow he takes.
             let (at, fell) = self.last_fall[r];
             let goal = if fight.is_none() && !fresh {
-                let late = FALL_GLANCE_LATE * unit_hash(block.handle, k, 16);
-                fall_glance(pos, facing, at, self.time - fell, late)
+                fall_glance(pos, facing, at, self.time - fell, man.late)
             } else {
                 Head::default()
             };
-            let ease = if fresh {
+            let ease = if placed {
                 1.0
             } else {
                 (GLANCE_EASE * dt).min(1.0)
@@ -3229,6 +3343,94 @@ mod tests {
             general: None,
             fighter: Fighter::default(),
         }
+    }
+
+    /// The men of `block` as an update hands them out.
+    fn handed(p: &mut Puppets, block: &Block) -> Vec<Soldier> {
+        let mut men = Vec::new();
+        p.update(block, 0, 0.016, |s| men.push(s));
+        men
+    }
+
+    #[test]
+    fn a_block_out_of_sight_keeps_count_and_is_in_place_when_seen_again() {
+        let mut p = Puppets::new(2, 64);
+        let mut b = block(1, Vec2::new(20.0, 20.0), Vec2::NEG_Y, false);
+        assert_eq!(handed(&mut p, &b).len(), 8);
+        // Out of sight it marches on and loses three men.
+        p.set_watched(b.handle, false);
+        for step in 0..300 {
+            p.advance(0.016);
+            b.centre.x += b.speed * 0.016;
+            if step % 100 == 50 {
+                b.models -= 1;
+            }
+            assert!(handed(&mut p, &b).is_empty());
+        }
+        assert_eq!(p.corpse_count(), 3);
+        // They fell where the block stood at the time, not where it started
+        // or where it is now.
+        for (c, from) in p.corpses().zip([0.0, 100.0, 200.0]) {
+            let marched = 20.0 + b.speed * 0.016 * (from + 50.0);
+            assert!((c.pos.x - marched).abs() < 2.0, "{} {marched}", c.pos.x);
+        }
+        // Seen again: all the men left, none outside the block, walking.
+        p.set_watched(b.handle, true);
+        p.advance(0.016);
+        b.centre.x += b.speed * 0.016;
+        let men = handed(&mut p, &b);
+        assert_eq!(men.len(), 5);
+        for (k, s) in men.iter().enumerate() {
+            let slot = slot_offset(k as u16, b.files, b.models, 1.0, 1.0);
+            // Facing -y, a block's right is +x and its rear +y.
+            let at = b.centre + slot;
+            assert!(s.pos.distance(at) < 0.25, "{k}: {} for {at}", s.pos);
+            assert!((s.speed - b.speed).abs() < 0.2, "{}", s.speed);
+        }
+        // And nobody jumps on the frames after.
+        let mut last: Vec<Vec2> = men.iter().map(|s| s.pos).collect();
+        for _ in 0..30 {
+            p.advance(0.016);
+            b.centre.x += b.speed * 0.016;
+            for (s, l) in handed(&mut p, &b).iter().zip(&mut last) {
+                assert!(s.pos.distance(*l) < 3.0 * b.speed * 0.016, "{}", s.pos);
+                *l = s.pos;
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_first_met_out_of_sight_stands_in_its_places() {
+        let mut p = Puppets::new(1, 8);
+        let b = block(0, Vec2::new(5.0, 5.0), Vec2::NEG_Y, false);
+        p.set_watched(b.handle, false);
+        assert!(handed(&mut p, &b).is_empty());
+        assert!(p.extent(&b) < 8.0);
+        for k in 0..8 {
+            assert!(p.pos[k].distance(b.centre) < 3.0, "{}", p.pos[k]);
+        }
+        // Wiped out unseen, they lie where they stood.
+        p.wiped(b.handle);
+        assert_eq!(p.corpse_count(), 8);
+    }
+
+    #[test]
+    fn partners_are_cleared_once_the_fighting_stops() {
+        let mut p = Puppets::new(2, 8);
+        let mut a = block(0, Vec2::ZERO, Vec2::NEG_Y, true);
+        let b = block(1, Vec2::new(0.0, -2.0), Vec2::Y, true);
+        for _ in 0..3 {
+            p.advance(0.016);
+            p.pair(|x, y| x != y);
+            p.update(&a, 0, 0.016, |_| {});
+            p.update(&b, 1, 0.016, |_| {});
+        }
+        assert!(p.partner[..SLOTS].iter().any(|&j| j != NONE));
+        a.engaged = false;
+        p.update(&a, 0, 0.016, |_| {});
+        p.pair(|x, y| x != y);
+        assert!(p.partner.iter().take(SLOTS).all(|&j| j == NONE));
+        assert!(!p.paired[0]);
     }
 
     #[test]

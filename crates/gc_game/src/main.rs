@@ -1817,6 +1817,12 @@ fn bucket_of(model: usize, spot: Spot) -> usize {
     model * BUCKETS + cast_only + spot.lod
 }
 
+/// How far past a regiment's men (tiles) the view is looked for before its
+/// puppets are left unwatched, so they are whole again before they show.
+const WATCH_MARGIN: f32 = 3.0;
+/// The farthest [`gc_sim::nav::Nav::open_around`] looks, in tiles.
+const OPEN_LOOK_TILES: i32 = 16;
+
 /// How far beyond its height a soldier's model may reach from his position,
 /// being drawn forward onto his feet ([`gc_assets::model::Models::feet_shift`],
 /// at most 0.74 tiles).
@@ -5899,15 +5905,23 @@ impl Running {
         // the plateau beside a column marching under it, nor down into the
         // ravine below, nor behind a wall the block stands beside.
         let nav = self.world.nav();
-        let firm = |owner, centre: Vec2| {
+        let firm = |owner, centre: Vec2, extent: f32| {
             // Ground in plain sight of the block's centre (not up a cliff
             // or down a ravine beside it), unless the centre itself is off
             // firm ground (wading out of a flood): then any firm ground.
-            let centre = fx_vec(centre);
-            let sighted = nav.standable(owner, centre);
+            // On open ground one look answers for every man of the block:
+            // nothing within `tiles` of the centre is blocked.
+            let tiles = (extent.ceil() as i32 + 1).min(OPEN_LOOK_TILES);
+            let at = fx_vec(centre);
+            let open = nav.open_around(owner, at, tiles);
+            let sighted = open || nav.standable(owner, at);
+            // Short by a tile, as the look is by whole cells.
+            let near = (tiles - 1) as f32;
             move |p: Vec2| {
-                let p = fx_vec(p);
-                nav.standable(owner, p) && (!sighted || nav.clear_line(owner, centre, p))
+                (open && p.distance_squared(centre) <= near * near) || {
+                    let p = fx_vec(p);
+                    nav.standable(owner, p) && (!sighted || nav.clear_line(owner, at, p))
+                }
             }
         };
         // Soldiers on a finished bridge stand on its deck, as high as it is
@@ -6033,6 +6047,22 @@ impl Running {
                 let slots = self.manned_slots(r.handle);
                 self.puppets.stand_on_wall(r.handle, slots.into_iter());
             }
+            // Men nobody can see only keep their places (and fall): those
+            // hidden, out of sight of camera and sun, or under a Commander
+            // View block. The hero whose eye the view is at keeps his
+            // puppets whole, or the foe before him loses his partner.
+            let extent = self.puppets.extent(&block);
+            let watched = seen
+                && !self.commander
+                && (embodied == Some(r.handle) || {
+                    let lift = self.puppets.wall_top(r.handle) + 1.0;
+                    let ground = self.heightmap.height_at(pos.x, pos.y);
+                    cull.sees(
+                        Vec3::new(pos.x, ground + lift, pos.y),
+                        extent + WATCH_MARGIN,
+                    )
+                });
+            self.puppets.set_watched(r.handle, watched);
             // How workers clear a tile, and where its trees should fall from
             // (the regiment's centre, when the viewer sees it; else straight
             // as they stood), whether or not they are on screen.
@@ -6059,7 +6089,7 @@ impl Running {
                     &block,
                     r.owner,
                     game_dt.as_secs_f32(),
-                    firm(r.owner, block.centre),
+                    firm(r.owner, block.centre, extent),
                     deck,
                     |_| {},
                 );
@@ -6163,7 +6193,7 @@ impl Running {
                     &block,
                     r.owner,
                     game_dt.as_secs_f32(),
-                    firm(r.owner, block.centre),
+                    firm(r.owner, block.centre, extent),
                     deck,
                     |_| {},
                 );
@@ -6187,7 +6217,7 @@ impl Running {
                     &block,
                     r.owner,
                     game_dt.as_secs_f32(),
-                    firm(r.owner, block.centre),
+                    firm(r.owner, block.centre, extent),
                     deck,
                     |_| {},
                 );
@@ -6309,7 +6339,7 @@ impl Running {
                     &block,
                     r.owner,
                     game_dt.as_secs_f32(),
-                    firm(r.owner, block.centre),
+                    firm(r.owner, block.centre, extent),
                     deck,
                     |s| {
                         let mut s = s;
@@ -6457,7 +6487,7 @@ impl Running {
                 &block,
                 r.owner,
                 game_dt.as_secs_f32(),
-                firm(r.owner, block.centre),
+                firm(r.owner, block.centre, extent),
                 deck,
                 |s| {
                     if cocooned {

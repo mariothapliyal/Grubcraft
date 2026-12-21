@@ -41,8 +41,10 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 6. `push_scenery` gives `Scenery` its extras (gathering spots, morale banners, fallen standards, felled
    trees, wood piles, hamlets, stumps) and asks it for the frame's trees, rocks and grass.
 7. For each regiment: `Aftermath::tend` (grime), build a `Block`, then `Puppets::update_on` with a
-   closure that turns each `Soldier` into a `SoldierInstance`. Four paths: unseen (updated, not drawn),
-   Commander View (one block and a flag), the embodied hero (not drawn), and drawn men. Models missing
+   closure that turns each `Soldier` into a `SoldierInstance`. First `set_watched`: a regiment that
+   is hidden, out of the camera's and the sun's sight (its men's extent grown by `WATCH_MARGIN`) or
+   drawn as a Commander View block is only kept in place. The embodied hero is always watched and
+   never drawn. Models missing
    from the pack fall back to boxes; cocooned regiments are drawn as sacs.
 8. `push_corpses`, then `Art::finish` joins the buckets into one instance list with one batch each.
 9. `push_arrows`, `push_siege`, routes, army standards, and last the stuck arrows (`Arrows::push`),
@@ -59,6 +61,10 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
   glance. `Block` is what the frame tells it about a regiment; `Soldier` is what it tells the frame.
   - `pair`: men of the fighting ranks pick the nearest foe across the line and keep him while he is in
     reach. `strike` plays out the blows and queues `Impact`s for `drain_impacts`.
+  - `set_watched`: unwatched, `update_on` still lets the fallen fall and keeps every man at his
+    slot (the champion at his stance) with the block's velocity, and calls nobody back; watched
+    again, its men are placed as when first seen, but walking. The per-man constants (`SlotConst`)
+    are hashed once a regiment.
   - `update_on`: spring toward the slot, turn, step, lunge, shout, glance. `firm` and `deck` say where
     a man may stand and how high.
   - `fall`: when a regiment's count drops, picks who dies (the man the sim's blow named, else one with
@@ -141,8 +147,8 @@ scare anything, so wildlife cannot give an ambush away.
 
 ## Invariants
 
-- Presentation never writes to `World`. `update_on` for an unseen regiment must still run `fall`, or its
-  dead are lost from the field.
+- Presentation never writes to `World`. `update_on` for an unwatched regiment must still run `fall` and
+  keep positions, as corpses, pairing, the champions' duel, `wiped` and `surrendered` read them.
 - Same place, same look: choose variety from a hash of the tile, building or soldier slot, never from
   a running random number, or a wall changes when you look away. `mix` in `puppets.rs` is the usual hash.
 - Do not show what the viewer may not know. Use `World::sees` for regiments, `shown_to` for buildings,
