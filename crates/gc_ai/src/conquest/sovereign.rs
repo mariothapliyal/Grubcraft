@@ -9,6 +9,7 @@ use gc_sim::TICKS_PER_SECOND;
 use gc_sim::structures::Role;
 
 use super::Sense;
+use super::beat::Beat;
 use super::spymaster;
 use crate::personality::Personality;
 
@@ -66,7 +67,7 @@ pub enum Why {
 
 #[derive(Default)]
 pub struct Sovereign {
-    next_think: u32,
+    beat: Beat,
     /// The enemy it goes for first, and why.
     pub focus: Option<(u8, Why)>,
     /// Enemies whose soldiers came at its buildings, and when last.
@@ -84,10 +85,10 @@ impl Sovereign {
         name: impl Fn(u8) -> String,
     ) -> Vec<String> {
         let mut notes = Vec::new();
-        if s.now < self.next_think {
+        if !self.beat.due(s.party, s.now, THINK_TICKS) {
             return notes;
         }
-        self.next_think = s.now + THINK_TICKS;
+        self.beat.done(s.now, THINK_TICKS);
         self.plan_push(s, persona, &mut notes);
         let focus = if s.plan.gangs_up {
             self.remember_grudges(s, persona);

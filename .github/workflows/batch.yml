@@ -117,6 +117,33 @@ jobs:
           path: target/balance/
           retention-days: 30
 
+  minds:
+    # What the computer players cost a frame (docs/12-performance.md,
+    # "Computer players"): 20 minutes of six Generals in still and in living
+    # weather, and two whom a river cuts off, so every search runs. The worst
+    # tick is about 10 ms; the ceiling is far enough over it that a busy
+    # runner doesn't fail it, and a search gone wild (hundreds) does.
+    name: Computer players' thinking time
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MATCH_CEILING: '60'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+        with:
+          alsa: 'true'
+      - name: Six Generals, still weather
+        run: MATCH_PLAYERS=6 cargo test --release -p gc_game match_speed -- --ignored --nocapture
+      - name: Six Generals, the living world
+        if: ${{ !cancelled() }}
+        run: MATCH_PLAYERS=6 MATCH_LIVING=1 cargo test --release -p gc_game match_speed -- --ignored --nocapture
+      - name: Two Generals cut off by a river
+        if: ${{ !cancelled() }}
+        run: MATCH_PLAYERS=2 MATCH_LAND=river cargo test --release -p gc_game match_speed -- --ignored --nocapture
+
   screenshots:
     # The real game against a General on a software GPU, with screenshots
     # through the match (scripts/match-shots.py), for the playtest thread

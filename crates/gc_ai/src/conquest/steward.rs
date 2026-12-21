@@ -31,9 +31,11 @@ use gc_sim::{BuildingId, Command, RegimentHandle, Resource, TICKS_PER_SECOND, Tr
 use glam::Vec2;
 
 use super::Sense;
+use super::beat::Beat;
 use super::kit::{EconomyStyle, KitBuilding, KitUnit};
 use super::strategy::{Early, Fortify};
 use super::{marshal, placing, sovereign, spymaster};
+use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
 use crate::perception::{Class, Seen, to_fx, to_fx_vec, v2};
 
@@ -152,7 +154,7 @@ pub struct Ledger {
 
 #[derive(Clone, Debug, Default)]
 pub struct Steward {
-    next_think: u32,
+    beat: Beat,
     /// The Envoy's next think, its worker out trading, and its last gift
     /// (see `envoy`).
     next_envoy: u32,
@@ -309,10 +311,10 @@ impl Steward {
         rally: Option<Vec2>,
         front: Option<Vec2>,
     ) -> Option<String> {
-        if s.now < self.next_think {
+        if !self.beat.due(s.party, s.now, THINK_TICKS) {
             return None;
         }
-        self.next_think = s.now + THINK_TICKS;
+        self.beat.done(s.now, THINK_TICKS);
         let look = self.look(s)?;
         if self.home.is_none() {
             self.home = look
@@ -1248,9 +1250,9 @@ impl Steward {
             give_up_forward(self);
             return;
         }
-        let Some(tile) =
+        let Some(tile) = timed(Planner::Placing, || {
             placing::spot_for(s.world, s.party, b.id, &b.stats, near, &self.lanes(s, look))
-        else {
+        }) else {
             // Nowhere fits: look again in a while, not every think.
             self.next_lay = s.now + LAY_TICKS;
             give_up_forward(self);

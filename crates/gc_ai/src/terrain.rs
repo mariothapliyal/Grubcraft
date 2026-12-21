@@ -10,6 +10,10 @@
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE, CLEARANCE, FORD, OPEN};
 use gc_sim::{Cover, Growth};
 use glam::Vec2;
+use std::sync::OnceLock;
+
+use crate::grounds::Grounds;
+pub use crate::grounds::Piece;
 
 /// The eight steps from a tile to its neighbours.
 const STEPS: [(i32, i32); 8] = [
@@ -72,6 +76,9 @@ pub struct Terrain {
     wet_tiles: Vec<WetTile>,
     /// The ford tiles the water has shut, as (column, row).
     shut: Vec<(i32, i32)>,
+    /// Which ground is joined to which, once something asks and until
+    /// `cost` changes.
+    grounds: OnceLock<Grounds>,
 }
 
 /// What the rivers are doing, as far as where a mind may wade goes
@@ -148,6 +155,7 @@ impl Terrain {
             water: Water::default(),
             wet_tiles: Vec::new(),
             shut: Vec::new(),
+            grounds: OnceLock::new(),
         }
     }
 
@@ -175,6 +183,7 @@ impl Terrain {
             water: Water::default(),
             wet_tiles: Vec::new(),
             shut: Vec::new(),
+            grounds: OnceLock::new(),
         };
         t.measure_clearance();
         t
@@ -271,10 +280,7 @@ impl Terrain {
     /// The soft tiles are read again when rain soaks or dries any.
     pub fn follow(&mut self, ground: &gc_sim::Terrain) {
         self.frozen = ground.frozen();
-        if self.soaked != Some(soft_stamp(ground)) {
-            self.soaked = Some(soft_stamp(ground));
-            self.read_soft(ground);
-        }
+        self.read_soft(ground);
         if self.seen == ground.changes() {
             return;
         }
@@ -414,6 +420,7 @@ impl Terrain {
             *c = cost;
         }
         if changed {
+            self.grounds.take();
             self.reclear(w.t);
         }
     }
@@ -433,15 +440,36 @@ impl Terrain {
             || self.frozen != ground.frozen()
     }
 
-    /// Read which tiles are soft from the simulation's ground.
+    /// Read which tiles are soft from the simulation's ground, if any may
+    /// have changed: all of them at first and when rubble moves, else only
+    /// those the rain has soaked, or let dry, since the last look.
     fn read_soft(&mut self, ground: &gc_sim::Terrain) {
+        let now = soft_stamp(ground);
+        let was = self.soaked.replace(now);
+        if was == Some(now) {
+            return;
+        }
         let n = self.map_tiles as i32;
-        self.soft.clear();
-        let centre = |t: i32| {
-            crate::perception::to_fx_vec(Vec2::new((t % n) as f32 + 0.5, (t / n) as f32 + 0.5))
+        let soft = |x: i32, y: i32| {
+            ground.soft(crate::perception::to_fx_vec(Vec2::new(
+                x as f32 + 0.5,
+                y as f32 + 0.5,
+            )))
         };
-        if (0..n * n).any(|t| ground.soft(centre(t))) {
-            self.soft.extend((0..n * n).map(|t| ground.soft(centre(t))));
+        if let Some((before, moves)) = was
+            && moves == now.1
+        {
+            self.soft.resize((n * n) as usize, false);
+            let (from, to) = (before.min(now.0) as usize, before.max(now.0) as usize);
+            for (x, y) in ground.soak_order().take(to).skip(from) {
+                self.soft[(y * n + x) as usize] = soft(x, y);
+            }
+            return;
+        }
+        self.soft.clear();
+        self.soft.extend((0..n * n).map(|t| soft(t % n, t / n)));
+        if !self.soft.contains(&true) {
+            self.soft.clear();
         }
     }
 
@@ -455,6 +483,7 @@ impl Terrain {
     }
 
     fn set_tile(&mut self, t: usize, cost: u8) {
+        self.grounds.take();
         let ((x, y), side) = (self.tile_cell(t), self.side);
         for cy in y..y + CELLS_PER_TILE {
             let row = (cy * side + x) as usize;
@@ -465,6 +494,7 @@ impl Terrain {
     /// Tile `t`'s ground as it is under the thicket, and the clearance
     /// [`CLEARANCE`] cells round it, which is all that can change.
     fn restore_tile(&mut self, t: usize) {
+        self.grounds.take();
         let ((x, y), side) = (self.tile_cell(t), self.side);
         for cy in y..y + CELLS_PER_TILE {
             let row = (cy * side + x) as usize..(cy * side + x + CELLS_PER_TILE) as usize;
@@ -595,47 +625,34 @@ impl Terrain {
     /// the ground's own way (buildings aside): reaching any of them needs
     /// a bridge. Never on an open plane.
     pub fn cut_off(&self, home: Vec2, others: impl IntoIterator<Item = Vec2>) -> bool {
-        let Some(seen) = self.ground_of(home) else {
+        let Some(ours) = self.ground_near(home) else {
             return false;
         };
         others
             .into_iter()
-            .all(|p| self.open_near(p).is_none_or(|c| !seen[c]))
+            .all(|p| self.ground_near(p) != Some(ours))
     }
 
-    /// The open ground joined to the open cell nearest `home`, cell by
-    /// cell, as the ground's own way goes (see [`Terrain::cut_off`]); `None`
-    /// on an open plane or with no open ground near `home`.
-    pub fn ground_of(&self, home: Vec2) -> Option<Vec<bool>> {
-        if self.side == 0 {
-            return None;
-        }
-        let start = self.open_near(home)?;
-        let side = self.side as usize;
-        let mut seen = vec![false; self.cost.len()];
-        let mut todo = vec![start];
-        seen[start] = true;
-        while let Some(c) = todo.pop() {
-            let (x, y) = (c % side, c / side);
-            let next = [
-                (x > 0).then(|| c - 1),
-                (x + 1 < side).then(|| c + 1),
-                (y > 0).then(|| c - side),
-                (y + 1 < side).then(|| c + side),
-            ];
-            for n in next.into_iter().flatten() {
-                if !seen[n] && self.cost[n] != BLOCKED {
-                    seen[n] = true;
-                    todo.push(n);
-                }
-            }
-        }
-        Some(seen)
+    /// The piece of ground the open cell nearest `p` is on, as the ground's
+    /// own way goes (see [`Terrain::cut_off`]); `None` on an open plane or
+    /// with no open ground near `p`.
+    pub fn ground_near(&self, p: Vec2) -> Option<Piece> {
+        let c = self.open_near(p)?;
+        self.grounds().at(c)
     }
 
-    /// Whether `p` is on the ground `joined` (from [`Terrain::ground_of`]).
-    pub fn is_joined(&self, joined: &[bool], p: Vec2) -> bool {
-        self.cell(p).is_none_or(|c| joined[c])
+    /// Whether `p` itself is on `ground` (anywhere is, on an open plane).
+    pub fn is_on(&self, ground: Piece, p: Vec2) -> bool {
+        (self.cell(p)).is_none_or(|c| self.grounds().at(c) == Some(ground))
+    }
+
+    /// How many cells `ground` has.
+    pub fn ground_size(&self, ground: Piece) -> u32 {
+        self.grounds().cells(ground)
+    }
+
+    fn grounds(&self) -> &Grounds {
+        (self.grounds).get_or_init(|| Grounds::of(&self.cost, self.side as usize))
     }
 
     /// The open cell nearest `p` within 4 tiles, if any (any cell on an
@@ -688,25 +705,23 @@ impl Terrain {
         // where it can't be), read at its first cell as the walkable grid
         // has it; thicket at what it costs to clear.
         const NO_WAY: u32 = u32::MAX;
-        let step: Vec<u32> = (0..self.growth.len())
-            .map(|t| {
-                let (x, y) = self.tile_cell(t);
-                let c = (y * self.side + x) as usize;
-                if thicket(t) {
-                    match self.under[c] {
-                        // Rock or deep water under it: clearing opens no way.
-                        BLOCKED => NO_WAY,
-                        u => 10 * per_thicket + 10 * u32::from(u.max(OPEN)),
-                    }
-                } else {
-                    match self.cost[c] {
-                        BLOCKED => NO_WAY,
-                        FORD if self.frozen => 10,
-                        c => 10 * u32::from(c),
-                    }
+        let step = |t: usize| {
+            let (x, y) = self.tile_cell(t);
+            let c = (y * self.side + x) as usize;
+            if thicket(t) {
+                match self.under[c] {
+                    // Rock or deep water under it: clearing opens no way.
+                    BLOCKED => NO_WAY,
+                    u => 10 * per_thicket + 10 * u32::from(u.max(OPEN)),
                 }
-            })
-            .collect();
+            } else {
+                match self.cost[c] {
+                    BLOCKED => NO_WAY,
+                    FORD if self.frozen => 10,
+                    c => 10 * u32::from(c),
+                }
+            }
+        };
         // A*, guessing what is left as open ground the shortest way (no
         // step costs less).
         let (gx, gy) = (goal as i32 % n, goal as i32 / n);
@@ -733,15 +748,15 @@ impl Terrain {
                     continue;
                 }
                 let u = (ny * n + nx) as usize;
-                let c = step[u];
+                let c = step(u);
                 if c == NO_WAY {
                     continue;
                 }
                 // Diagonals cost 1.4 times, and don't squeeze between two
                 // tiles that can't be stepped on.
                 let c = if dx != 0 && dy != 0 {
-                    if step[(y * n + nx) as usize] == NO_WAY
-                        || step[(ny * n + x) as usize] == NO_WAY
+                    if step((y * n + nx) as usize) == NO_WAY
+                        || step((ny * n + x) as usize) == NO_WAY
                     {
                         continue;
                     }

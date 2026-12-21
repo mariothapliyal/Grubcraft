@@ -195,7 +195,7 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | Step | State | Pull request |
 |---|---|---|
 | Read the whole codebase, write the area pages and this plan | done 2026-12-22 | this one |
-| 1a. Computer players stop freezing the match | next | |
+| 1a. Computer players stop freezing the match | built 2026-12-22: worst tick with six Generals 623 ms to 9.8 ms | PR_1A |
 | 1b. Draw the men you can see | planned | |
 | 1c. Bugs you would trip over | planned | |
 | 1d. The Guide tells the truth | planned | |

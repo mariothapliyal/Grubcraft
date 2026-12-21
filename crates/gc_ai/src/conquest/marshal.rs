@@ -16,6 +16,7 @@ use gc_sim::{MoraleState, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 use std::cell::OnceCell;
 
+use super::beat::Beat;
 use super::creeper::Creeper;
 use super::pilgrim::Pilgrim;
 use super::raider::Raider;
@@ -260,8 +261,8 @@ struct Battle {
 }
 
 pub struct Marshal {
-    next_think: u32,
-    next_look: u32,
+    think: Beat,
+    look: Beat,
     pub goal: Goal,
     /// Where new regiments gather.
     pub rally: Option<Vec2>,
@@ -355,8 +356,8 @@ pub struct Marshal {
 impl Marshal {
     pub fn new(party: PlayerId, reaction_ticks: u32, orders_per_minute: u32) -> Marshal {
         Marshal {
-            next_think: 0,
-            next_look: 0,
+            think: Beat::default(),
+            look: Beat::default(),
             goal: Goal::Gather,
             rally: None,
             out: Vec::new(),
@@ -416,14 +417,15 @@ impl Marshal {
     ) {
         let party = s.party;
         let view = s.view;
-        let due = s.now >= self.next_look
-            || s.now >= self.next_think
+        let thinks = self.think.due(party, s.now, THINK_TICKS);
+        let due = self.look.due(party, s.now, LOOK_TICKS)
+            || thinks
             || self.battle.as_ref().is_some_and(|b| s.now >= b.next_think);
         if !due {
             self.orders.release(s.now, out);
             return;
         }
-        self.next_look = s.now + LOOK_TICKS;
+        self.look.done(s.now, LOOK_TICKS);
         if self.rally.is_none()
             && let Some(home) = home
         {
@@ -434,7 +436,7 @@ impl Marshal {
             .iter()
             .filter(|r| r.owner == party && s.kit.is_fighter(r.unit) && !r.broken())
             .collect();
-        if s.now >= self.next_think {
+        if thinks {
             // In a Siege the army gathers at the front (see `siege_rally`).
             if let Some(home) = home.filter(|_| s.world.siege_view().is_some()) {
                 self.rally = Some(siege_rally(s).unwrap_or_else(|| rally_point(s, home)));
@@ -500,8 +502,9 @@ impl Marshal {
         } else {
             self.battle(c, s, fighting, &lent);
         }
-        if s.now >= self.next_think {
-            self.next_think = s.now + THINK_TICKS;
+        // (A battle just over makes it due at once.)
+        if self.think.due(party, s.now, THINK_TICKS) {
+            self.think.done(s.now, THINK_TICKS);
             self.wants.clear();
             self.decide(c, s, &army, home);
             // The Captain has those in the battle (in a lull too: the army
@@ -640,7 +643,7 @@ impl Marshal {
             c.journal
                 .note(s.now, "No enemy near: marching on".to_string());
             self.battle = None;
-            self.next_think = 0;
+            self.think.hurry();
             return;
         }
         // Nobody to fight for a moment: it waits to see if they come back.

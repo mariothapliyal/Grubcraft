@@ -200,7 +200,6 @@ pub(crate) mod tests {
     use gc_ai::conquest::opening;
     use gc_sim::economy::Bank;
     use gc_sim::{PlayerId, TICKS_PER_SECOND, Verdict, Victories, Win, World};
-    use gc_ui::lobby::Tempo;
 
     use crate::headless::{Headless, Real};
 
@@ -605,30 +604,12 @@ pub(crate) mod tests {
         let journal = trace == "2";
         let trace = journal || trace == "1";
         let real = Real::load();
-        let defaults = gc_ui::lobby::LobbySettings::default();
         // AI_LIVING=1: the lobby's living world too, Titan Events and the
         // Conquest weather through the seasons (floods and all), as a real
         // match is played; else none of it, as the checks are pinned to.
         let living = std::env::var("AI_LIVING").is_ok_and(|v| v == "1");
-        let mut game = Headless::new(&real, map, factions, seed);
-        let conquest = gc_ui::lobby::LobbySettings {
-            mode: gc_ui::lobby::GameMode::Conquest,
-            ..defaults.clone()
-        };
-        if living {
-            let sky = gc_match::battle::sky_of(&conquest, seed, &game.map);
-            game = game.with_sky(sky);
-        }
+        let (game, plan) = Headless::new(&real, map, factions, seed).planned(living);
         let (data, units) = (&real.data, &real.units);
-        let victories = conquest::victories(defaults.victory);
-        let plan = match living {
-            true => game.plan_with(
-                Tempo::Standard,
-                victories,
-                conquest::LandOptions::of(&conquest),
-            ),
-            false => game.plan(Tempo::Standard, victories),
-        };
         assert!(plan.victories.any() && plan.victories != Victories::default());
         let mut world = game.world(&plan);
         let mut minds = game.minds();
@@ -943,9 +924,14 @@ pub(crate) mod tests {
     /// How fast a real Conquest match runs with 2, 4 and 6 computer
     /// players on a Large Wilds map (docs/12-performance.md, "Match
     /// speed"): the simulation's and the minds' time a tick, and their
-    /// heaps. `MATCH_MINUTES` (default 20) and `MATCH_PLAYERS` (default
-    /// "2,4,6") change the run, and `MATCH_LEVEL` the minds' level
-    /// (default General, the one that walls and gates its towns).
+    /// heaps, and what the minds' slowest ticks went on. `MATCH_MINUTES`
+    /// (default 20) and `MATCH_PLAYERS` (default "2,4,6") change the run,
+    /// and `MATCH_LEVEL` the minds' level (default General, the one that
+    /// walls and gates its towns). `MATCH_LAND=river` plays on Ribcage Pass
+    /// with a river cutting its two starts off, so the minds look for
+    /// bridges; `MATCH_LIVING=1` with the lobby's weather, seasons and
+    /// Titan Events. `MATCH_CEILING=60` fails a run in which the minds took
+    /// more milliseconds than that on any tick.
     ///
     /// `MATCH_MINUTES=20 cargo test --release -p gc_game match_speed -- --ignored --nocapture`
     #[test]
@@ -967,6 +953,9 @@ pub(crate) mod tests {
             .ok()
             .and_then(|v| level_named(&v))
             .unwrap_or(Difficulty::General);
+        let river = std::env::var("MATCH_LAND").is_ok_and(|v| v == "river");
+        let living = std::env::var("MATCH_LIVING").is_ok_and(|v| v == "1");
+        let ceiling = env_number("MATCH_CEILING", u64::MAX) as f64;
         let real = Real::load();
         let pct = |v: &mut Vec<f64>, q: f64| {
             v.sort_by(f64::total_cmp);
@@ -979,10 +968,12 @@ pub(crate) mod tests {
         );
         for n in counts {
             let factions = &all[..n];
-            let map = conquest::make_map(wilds, large, 2);
-            let game = Headless::new(&real, map, factions, 2);
-            let defaults = gc_ui::lobby::LobbySettings::default();
-            let plan = game.plan(Tempo::Standard, conquest::victories(defaults.victory));
+            let map = if river {
+                crate::wall_survey::river_across_ribcage()
+            } else {
+                conquest::make_map(wilds, large, 2)
+            };
+            let (game, plan) = Headless::new(&real, map, factions, 2).planned(living);
             let mut world = tagged_alloc::scope(Tag::Sim, || game.world(&plan));
             let mut minds = tagged_alloc::scope(Tag::Ai, || {
                 let mut minds = game.minds();
@@ -999,6 +990,9 @@ pub(crate) mod tests {
             let (mut sim_heap, mut ai_heap, mut regts) = (0, 0, 0);
             let mut cmds = Vec::new();
             let mut marks = Vec::new();
+            // The slowest ticks of the minds: when, how long, and whose
+            // thinking it was.
+            let mut slow: Vec<(f64, u32, String)> = Vec::new();
             while world.verdict().is_none() && world.tick_count() < end {
                 cmds.clear();
                 let t0 = Instant::now();
@@ -1009,6 +1003,11 @@ pub(crate) mod tests {
                 let (a, s) = ((t1 - t0).as_secs_f64() * 1e3, (t2 - t1).as_secs_f64() * 1e3);
                 ai.push(a);
                 sim.push(s);
+                if slow.len() < SLOW_TICKS || a > slow[SLOW_TICKS - 1].0 {
+                    slow.push((a, world.tick_count(), planners(&minds)));
+                    slow.sort_by(|x, y| y.0.total_cmp(&x.0));
+                    slow.truncate(SLOW_TICKS);
+                }
                 both.push(a + s);
                 sim_heap = sim_heap.max(tagged_alloc::live_bytes(Tag::Sim));
                 ai_heap = ai_heap.max(tagged_alloc::live_bytes(Tag::Ai));
@@ -1045,10 +1044,40 @@ pub(crate) mod tests {
                 over(&ai),
                 over(&both)
             );
+            for (ms, tick, who) in &slow {
+                let s = tick / TICKS_PER_SECOND;
+                println!("         {ms:>7.2} ms at {}:{:02}: {who}", s / 60, s % 60);
+            }
+            assert!(
+                am <= ceiling,
+                "the minds took {am:.1} ms on one tick, over {ceiling:.0}"
+            );
             // Drop the minds' and the world's heap before the next size.
             drop(minds);
             drop(world);
         }
+    }
+
+    /// How many of the minds' slowest ticks [`match_speed`] names.
+    const SLOW_TICKS: usize = 10;
+
+    /// What the minds' last tick went on: each player's three slowest
+    /// planners, those over a tenth of a millisecond.
+    fn planners(minds: &gc_ai::Minds) -> String {
+        let of = |costs: &gc_ai::cost::Costs| {
+            (costs.slowest().into_iter())
+                .take(3)
+                .map(|(p, t)| (p, t.as_secs_f64() * 1e3))
+                .filter(|&(_, ms)| ms > 0.1)
+                .map(|(p, ms)| format!("{} {ms:.1}", p.name()))
+                .collect::<Vec<_>>()
+        };
+        let each: Vec<String> = (minds.costs().iter())
+            .map(|(player, costs)| (player, of(costs)))
+            .filter(|(_, parts)| !parts.is_empty())
+            .map(|(player, parts)| format!("P{} {}", player + 1, parts.join(", ")))
+            .collect();
+        each.join("; ")
     }
 
     /// When computer players reach the second tier and hire a hero, and

@@ -26,6 +26,19 @@ fn spell(kind: WeatherKind) -> [Spell; 1] {
     }]
 }
 
+/// Heavy rain for [`RAIN_TICKS`], then clear skies.
+fn rain_then_clear() -> [Spell; 2] {
+    let [rain] = spell(WeatherKind::Rain);
+    let [clear] = spell(WeatherKind::Clear);
+    [
+        rain,
+        Spell {
+            at: RAIN_TICKS,
+            ..clear
+        },
+    ]
+}
+
 fn world<'a>(ground: Ground<'a>, nav: &'a [u8], tiles: u32, spells: &'a [Spell]) -> World {
     World::new(&MatchSetup {
         seed: 1,
@@ -106,6 +119,46 @@ fn the_minds_ground_follows_the_mud_the_rain_soaks() {
     let mut dry = Terrain::new(&nav, n);
     dry.follow(world(map.ground(), &nav, n, &spells).terrain());
     assert!(line.footing(&minds, 0.0) < line.footing(&dry, 0.0));
+}
+
+#[test]
+fn the_minds_ground_matches_the_mud_tile_by_tile_as_it_soaks_and_dries() {
+    let map = FieldMap {
+        choice: GROWN,
+        tiles: 192,
+        seed: 1,
+        ring: 0,
+    }
+    .make();
+    let nav = map.sim_nav_costs();
+    let spells = rain_then_clear();
+    let n = map.tiles;
+    let mut w = world(map.ground(), &nav, n, &spells);
+    let mut minds = Terrain::new(&nav, n);
+    let (mut most, mut looks, mut dried) = (0, 0, 0);
+    for t in 0..3 * RAIN_TICKS {
+        w.tick(&[]);
+        if !minds.stale(w.terrain()) {
+            continue;
+        }
+        minds.follow(w.terrain());
+        looks += 1;
+        let soaked = w.terrain().soaked();
+        dried += u32::from(soaked < most);
+        most = most.max(soaked);
+        // Every tile now and then, as a full read is slow.
+        if looks % 16 == 0 || soaked == 0 {
+            for (x, y) in (0..n * n).map(|i| (i % n, i / n)) {
+                let at = centre(x, y);
+                let truly = w.terrain().soft(gc_ai::perception::to_fx_vec(at));
+                assert_eq!(minds.soft(at), truly, "tile {x}, {y} at tick {t}");
+            }
+        }
+    }
+    assert!(
+        most > 0 && dried > 0,
+        "it soaked ({most}) and dried ({dried})"
+    );
 }
 
 fn centre(x: u32, y: u32) -> Vec2 {

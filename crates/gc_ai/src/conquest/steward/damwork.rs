@@ -21,6 +21,7 @@ use super::engineer::{Order, banks, tile_mid};
 use super::riverwork::ARMY_REGIMENTS;
 use super::{Look, Steward};
 use crate::conquest::Sense;
+use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
 use crate::river::{RiverUse, below_dam};
 
@@ -159,7 +160,9 @@ impl Steward {
             }
         }
         sites.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let (line, tiles) = sites.iter().find_map(|&(_, st)| dam_line(s, b.id, st))?;
+        let (line, tiles) = timed(Planner::Dam, || {
+            sites.iter().find_map(|&(_, st)| dam_line(s, b.id, st))
+        })?;
         let price = (
             u32::from(b.stats.cost_grub) * tiles,
             u32::from(b.stats.cost_marrow) * tiles,

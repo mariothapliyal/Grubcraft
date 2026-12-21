@@ -28,11 +28,13 @@ pub mod army;
 pub mod captain;
 pub mod casting;
 pub mod conquest;
+pub mod cost;
 pub mod deployment;
 pub mod difficulty;
 pub mod estimator;
 pub mod firing;
 pub mod ground;
+mod grounds;
 pub mod journal;
 pub mod lens;
 pub mod orders;
@@ -686,6 +688,8 @@ pub struct Minds {
     terrain: Arc<Terrain>,
     minds: Vec<Mind>,
     live: bool,
+    /// What each mind's last tick cost (see [`cost`]).
+    costs: Vec<(PlayerId, cost::Costs)>,
 }
 
 impl Minds {
@@ -701,6 +705,7 @@ impl Minds {
             terrain,
             minds: Vec::new(),
             live: false,
+            costs: Vec::new(),
         }
     }
 
@@ -749,9 +754,15 @@ impl Minds {
         &self.view
     }
 
+    /// What each mind spent on its last tick, planner by planner.
+    pub fn costs(&self) -> &[(PlayerId, cost::Costs)] {
+        &self.costs
+    }
+
     /// Look at `world` and append every mind's orders for its next tick
     /// to `out`.
     pub fn tick(&mut self, world: &World, out: &mut Vec<PlayerCommand>) {
+        self.costs.clear();
         // The computer players keep the standard deployment and are ready
         // from the start; they think once the battle begins.
         if self.minds.is_empty() || world.deploying() {
@@ -772,15 +783,17 @@ impl Minds {
         // Regiments hidden in cover or fog of war are hidden from the
         // computer players too (docs/20-ambushes.md).
         let fair = world.terrain().has_cover() || world.fog();
+        cost::take();
         for m in &mut self.minds {
             if fair {
                 let mut sight = std::mem::take(&mut m.sight);
-                sight.capture_for(world, m.party);
+                cost::timed(cost::Planner::Sight, || sight.capture_for(world, m.party));
                 m.tick(&sight, &self.terrain, world, out);
                 m.sight = sight;
             } else {
                 m.tick(&self.view, &self.terrain, world, out);
             }
+            self.costs.push((m.party, cost::take()));
         }
     }
 }
