@@ -36,9 +36,12 @@ pub const SKIN_VERTICES: usize = 4 << 20;
 const SKIN_START: usize = 256 << 10;
 /// Threads in a workgroup of `cs_skin` (`cs_pose` has one per bone).
 const SKIN_GROUP: u32 = 128;
-/// Runs of soldiers one skinning pass can be told of (`Jobs` in world.wgsl):
-/// one per model and level of detail, buildings included.
-pub(crate) const MAX_JOBS: usize = 1023;
+/// Runs of soldiers one skinning pass can be told of (`Jobs` in world.wgsl).
+/// The game makes up to sixteen a model (four levels of detail, on and off
+/// screen, living and dead), buildings included, so this holds every one of
+/// some 500 models at once, in a table of 256 KB. Past it runs are left
+/// out, the last first.
+pub(crate) const MAX_JOBS: usize = 8191;
 /// Storage buffers the posing and skinning passes bind: the model vertices
 /// (two halves), the jobs, the skinned positions and shading, the instances,
 /// the palette and the anim tables.
@@ -1155,8 +1158,8 @@ impl SoldiersGpu {
                 bytemuck::cast_slice(&self.thinned),
             );
         }
-        // A job per run, as many as the pack's models and levels can make
-        // (`set_models` checks that the shader's table holds them).
+        // A job per run, as many as the pack's models can make (see
+        // `MAX_JOBS`).
         debug_assert!(
             self.runs.len() <= MAX_JOBS,
             "more soldier batches than jobs"
