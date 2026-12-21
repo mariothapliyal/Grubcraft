@@ -70,7 +70,7 @@ Faction code is spread by rule: `honor.rs`, `larvae.rs`, `evolve.rs`, `chords.rs
 
 Every roster has the same skeleton: a cheap tier 1 line, a tier 1 shooter (the Brood evolves its own at tier 2), a tier 2 heavy, a tier 2 rider or fast unit, artillery, a tier 3 monster, a "flyer", a ram, a tower, a siege engine and three heroes.
 
-**The simulation knows numbers, not classes.** `gc_sim::UnitStats` holds speed, turn rate, soldiers, hit points, files, spacing, melee attack, defence and damage, charge bonus, range, missile damage, reload, accuracy, morale, mass, reach, swing room, shield and discipline. There is no class, no flying, no per-unit sight and no per-unit ability. The class tables in the Guide (Spear v Cavalry x1.5 and so on) are not used by the battle. Class matters in three places only: rams and artillery do more to buildings (`Breaker`), which regiments man walls, and what computer players pick.
+**The simulation knows numbers, not classes.** `gc_sim::UnitStats` holds speed, turn rate, soldiers, hit points, files, spacing, melee attack, defence and damage, charge bonus, range, missile damage, reload, accuracy, morale, mass, reach, swing room, shield and discipline. There is no class, no flying, no per-unit sight and no per-unit ability. The class counters of docs/05 (Spear v Cavalry x1.5 and so on) are planned; the Guide no longer shows them. Class matters in three places only: rams and artillery do more to buildings (`Breaker`), which regiments man walls, and what computer players pick.
 
 What does decide a fight:
 - **To hit:** 50 + attack - defence, kept between 10 and 90 per cent.
@@ -131,7 +131,7 @@ The defender starts with a finished fortress, the attacker with a war chest and 
 - **World and politics:** gifts, trades, rescued caravans and sacks move a hamlet's liking, which sets its prices, its mercenaries and whether its garrison attacks you.
 - **After the match:** `gc_match::chronicle` samples income and army value and groups deaths into battles; the post-game screen shows them, plays them back and restages them.
 
-Weak links, for whoever plans next: Shrines and the Heart meet only at the end; roster abilities of ordinary troops exist only as text; the Forge and the Harmonics Lab research nothing; the class counters shown to players are not in the battle.
+Weak links, for whoever plans next: Shrines and the Heart meet only at the end; most roster abilities of ordinary troops are planned, not built (the Guide and Unit viewer say so; `built: Some(Rule)` in the rosters marks the rest); the Forge and the Harmonics Lab research nothing and the build menu greys them; the class counters of docs/05 are not in the battle.
 
 ## 12. Rules that must stay true
 
@@ -163,11 +163,11 @@ Weak links, for whoever plans next: Shrines and the Heart meet only at the end; 
 - `gc_sim/tests` and the `*_tests.rs` files: rules in small worlds.
 - `gc_ai/tests/versus.rs`, `estimator.rs`, `drills.rs`: level against level, and the estimator against the sim.
 - Batch runs (`.github/workflows/batch.yml`): the faction tournament, the Field Battle table, full map sweep, match screenshots.
-- `guide_data.rs` tests check that each roster entry has a card and that numbers on the card come from the roster. They do not check that an ability exists in the game.
+- `guide_data.rs` tests check that each roster entry has a card and that numbers on the card come from the roster. An ability marked `built` in a roster must have a rule behind it (a test lists them).
 
 ## 15. Traps for a newcomer
 
-- A roster `abilities:` entry is a sentence, not code. Search `gc_sim` for the effect before you believe it.
+- A roster `abilities:` entry is a sentence, not code, unless it says `built: Some(Rule)`. Search `gc_sim` for the effect before you mark one.
 - `docs/03`, `05`, `17` mix design and built rules. The code, `docs/quick-reference.md` and the "Built" notes come first, in that order.
 - "Flyers" (War Kite, Drone-Moths, Skyglass, Lantern Wraiths) walk and are stopped by cliffs and rivers.
 - Two functions are called `battle_map`. The one in `gc_map/src/battle.rs` makes 448-region battlefields and nothing in the game calls it.

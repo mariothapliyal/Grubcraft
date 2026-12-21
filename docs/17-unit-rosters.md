@@ -22,6 +22,8 @@ Abilities are listed as **Name** · kind · cooldown · range · radius · durat
 
 ## Classes and counters
 
+*The counters are planned, not built: no rule applies them, and the Guide does not show them. Class changes only the damage done to buildings. Unit abilities below are design unless the roster marks them `built: Some(Rule)`; [quick reference, section 8](quick-reference.md#8-built-vs-not-yet-built) lists which. The Guide and Unit viewer show the rest as Planned.*
+
 Every unit has one **class**. Class drives soft counters (the [counters table](05-combat.md#counters-soft-rock-paper-scissors) in 05) and the supply rule.
 
 | Class | What it is | Supply |
@@ -629,7 +631,7 @@ What the engine thread would need to add for these rosters to work in the game. 
 <a id="guide-data"></a>
 ## Guide data
 
-The in-game Guide ([08 · UI/UX](08-ui-ux.md#guide)) shows the numbers of this file's rosters and a paragraph of prose for each entry. Prose lives in `data/guide/`, one RON file per faction in the same order as `Faction::ALL` (`ember_clans.ron`, `brood.ron`, `choir.ron`, `carrion_concord.ron`) plus `classes.ron`. Nothing a roster says is written twice: costs, hit points, abilities and `effect` texts are read from `data/rosters/*.ron` when the game starts (`crates/gc_game/src/guide_data.rs`, which joins them into the Guide's view models).
+The in-game Guide ([08 · UI/UX](08-ui-ux.md#guide)) shows the numbers of this file's rosters and a paragraph of prose for each entry. Prose lives in `data/guide/`, one RON file per faction in the same order as `Faction::ALL` (`ember_clans.ron`, `brood.ron`, `choir.ron`, `carrion_concord.ron`). Nothing a roster says is written twice: costs, hit points, abilities and `effect` texts are read from `data/rosters/*.ron` when the game starts (`crates/gc_game/src/guide_data.rs`, which joins them into the Guide's view models).
 
 ```ron
 (
@@ -653,6 +655,7 @@ The in-game Guide ([08 · UI/UX](08-ui-ux.md#guide)) shows the numbers of this f
 - **Tips.** Every building has two or three `tips`: an `icon` (one of the HUD's pixel icons, by its `gc_ui::Icon` name, e.g. Grub, Marrow, Supply, Hammer, Heart, Flag, Alarm, Sword, Spear, Bow, Hold, Formation, Move, Attack, Skill, Charge, Brace, Run, Book) and a `text` that says succinctly how to use the building to your advantage (where to put it, what to pair it with, what to watch for). They are second person, imperative and printable ASCII; the game shows them while a building is being placed, behind the info button on a selected building and on its Guide card ([08 · UI/UX](08-ui-ux.md#guide)). A test fails a building with fewer than two or more than three tips, or a tip over 100 characters.
 - **Blurbs.** Every building has one `blurb`, a single plain sentence of at most 120 characters that a worker's build-menu button and an upgrade button show as their tooltip: what the building does, what it unlocks or trains, and when to build it. It names nothing the roster or the summary does not say. A test fails a building with no blurb or one over 120 characters.
 - **Units.** `tagline` is the one-line benefit shown wherever the unit appears as something a building trains, hires or evolves into. A unit's own Upgrades tab lists its evolutions and its roster abilities (the roster's `effect` is the benefit line).
-- **Class counters.** `classes.ron` holds the damage multipliers of [Classes and counters](#classes-and-counters) as `(attacker, target, multiplier)` rows. A troop's "Strong against" is every class it deals more than x1.0 to, and its "Weak against" every class that deals it more than x1.0 or that it deals less than x1.0 to. Heroes take and deal x1.0.
+- **Built or planned.** A unit or hero ability the simulation does carries `built: Some(Rule)` in its roster; the Guide tags the rest "Planned" and the Unit viewer says "Planned, not in the game yet". A partly built one is marked built and its `effect` says what is planned. A `guide_data` test fails a built ability with no rule behind it, and one fails a hero summary that names an ability its hero lacks. The baked data does not carry the mark, so the data hash is unchanged.
+- **How it fights.** A regiment's card sums up its own numbers (reach, range, charge, buildings). There are no class counter lines.
 - **Rules, checked by `guide_data` tests.** Every building, unit and hero in the rosters has exactly one entry, and every entry names something in the roster. Summaries are at most 350 characters, taglines at most 80, text is printable ASCII (the font draws nothing else) with no stray spaces. Every tier upgrade has a note, and no note names something that does not exist. Adding a roster entry without prose fails `cargo test -p gc_game guide_data`.
 - **Hero hire cost.** Rosters have no field for it (the baker gives every hero the same price), so the Guide prints that price (200 Grub and 50 Marrow, 40 s, 5 supply) and the level, leadership and revive rules from [43 · Heroes](43-heroes.md). The abilities listed above have worked since H2 (2026-11-28).

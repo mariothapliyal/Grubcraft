@@ -275,8 +275,9 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 **Not built yet** (design only, or no code found)
 - Orders: double-click select by type; `Tab` sub-groups.
 - Choir Silence the Chord and Refraction.
-- unit abilities such as High Watch, Repossess and the Rocket Cart's minimum range that are roster designs only.
-- Research at Granary, Forge and Harmonics Lab (costs not designed yet).
+- Most troop abilities. **Built:** workers' Gather, Build, Construct, Mine, Grow Structure and Burrow In (the loads flow home; not the hiding); Brace and Pike Wall (stopping charges; not the +10 defence), Formation Discipline, Wedge, Metamorphosis, Undead, Trade Run, Strongbox, the summons' time limits, the siege kit, and both abilities of all twelve heroes. **Planned:** Fire Arrows, Kiai, Ride Down, Parthian Shot, Rocket Salvo (and the minimum range), Screaming Fire, Fire Pots, High Watch, Terror, Bound Chains, Swarm Instinct, Hunker, Digest, Mending Ooze, Acid, Tunnel, Ambush, Scything Arms, Root, Spines, Spore Bomb, Antennae, Larva Sac, Devour, Shatter, Refraction, Sonic Pulse, Phase Charge, Glint, Mobile Resonator, Tuning Fork, Sonic Beam, Audit, Unfeeling, Repossess, Dread Light, Interment, Stitched Together. Spirit Flame's burning is planned too. The rosters mark each built ability (`built: Some(Rule)`), and the Guide and Unit viewer show the rest as Planned.
+- Class counters (the multipliers of [05](05-combat.md#counters-soft-rock-paper-scissors)) and flying: War Kites, Drone-Moths, Skyglass and Lantern Wraiths walk.
+- Research at Granary, Forge and Harmonics Lab (costs not designed yet). The build menu greys the Forge and the Harmonics Lab ("Nothing to research here yet").
 - Tuners' repair (10 HP/s).
 - Hostile Takeover; allied resource trading (10% tax).
 - Regicide, score limit: no code found.
