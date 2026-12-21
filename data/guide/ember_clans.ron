@@ -152,13 +152,13 @@
         (
             name: "Watchtower",
             blurb: "Two archers that shoot ground and air. A cheap guard for seeps and approaches against lone raiders and scouts.",
-            summary: "Two archers that shoot ground and air: siege engines first, then whoever attacks your buildings, then the nearest. Right-click an enemy with it selected to pick its target. A cheap deterrent for seeps and approaches: it will not stop an army, but it punishes lone raiders and scouts. It is Fortified, so rams and fire still beat it.",
+            summary: "Two archers that shoot ground and air: siege engines first, then whoever attacks your buildings, then the nearest. Right-click an enemy with it selected to pick its target. A cheap deterrent for seeps and approaches: it will not stop an army, but it punishes lone raiders and scouts. It is Fortified, so rams still beat it.",
             notes: [
                 ("Fire-Arrow Watchtower", "Level 2 at tier 2, upgraded in place with V: 1.5 times the hit points, more damage a shot, 4 tiles more range and fire arrows that set woods and scrub alight."),
             ],
             tips: [
                 (icon: Alarm, text: "Place it at seeps and approaches to punish lone raiders and scouts, since it will not stop an army."),
-                (icon: Spear, text: "Guard it with spears, since rams and fire still beat it."),
+                (icon: Spear, text: "Guard it with spears, since rams still beat it."),
                 (icon: Bow, text: "Count on it to drive off scouts and small raiding parties."),
             ],
         ),
@@ -223,10 +223,10 @@
         ),
         (
             name: "Palisade",
-            blurb: "A wall you draw, built a tile at a time by a worker. Fire burns it and rams break it.",
-            summary: "A wall you draw: drag for a smooth curve, or click corner to corner; right-click to finish. Shift keeps it straight; O draws a ring; B plans a blueprint. A worker builds it a tile at a time, clearing trees and brush in its way last; rock, water and buildings are left out (red). Fire burns it and rams break it.",
+            blurb: "A wall you draw, built a tile at a time by a worker. Rams break it.",
+            summary: "A wall you draw: drag for a smooth curve, or click corner to corner; right-click to finish. Shift keeps it straight; O draws a ring; B plans a blueprint. A worker builds it a tile at a time, clearing trees and brush in its way last; rock, water and buildings are left out (red). Rams break it.",
             notes: [
-                ("Stone Wall", "Twice and a half as tough and no longer burns like logs. Raise the stretch facing the enemy first."),
+                ("Stone Wall", "Twice and a half as tough. Raise the stretch facing the enemy first."),
             ],
             tips: [
                 (icon: Alarm, text: "Close a choke point end to end, since regiments file through a gap just one tile wide."),
@@ -429,7 +429,7 @@
         (
             name: "Spectral Samurai",
             tagline: "Summoned samurai: last 60 s and never rout.",
-            summary: "Called by the Ancestral Return Edict at a Shrine or hero. They fight like Katana Samurai but never rout, cost no supply and fade after 60 seconds. They cannot be trained, so spend the Honor on a decisive fight rather than in advance.",
+            summary: "Called by the Ancestral Return Edict at a Shrine. They fight like Katana Samurai but never rout, cost no supply and fade after 60 seconds. They cannot be trained, so spend the Honor on a decisive fight rather than in advance.",
         ),
         (
             name: "Fire Spirit",

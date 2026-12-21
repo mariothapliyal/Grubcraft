@@ -142,7 +142,7 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
 | Rice Tax | 25 | 1 | 60 s | Instantly gain 300 Grub. [Economy] |
 | Forced March | 20 | 1 | 45 s | Selected regiments +30% speed for 30 s. [ModifyStat] |
 | Banner of the Ancestors | 35 | 2 | 90 s | Regiments within 12 tiles of the target point cannot rout for 20 s. [ApplyStatus] |
-| Ancestral Return | 80 | 3 | 180 s | Summon a Spectral Samurai regiment at a Shrine or hero for 60 s. [Summon] |
+| Ancestral Return | 80 | 3 | 180 s | Summon a Spectral Samurai regiment at a Shrine for 60 s. [Summon] |
 
 *Built (2026-10-17, faction depth stage 5a):* Rice Tax, Forced March and Banner of the Ancestors. They are baked from the roster's `meter.abilities` into `data/powers` like the Resonance ones, and each built one carries its `built` value in `data/rosters/ember_clans.ron`: `Grant(300)`, `March(30)` or `Steadfast`. Forced March lasts 30 s (600 ticks) and Banner of the Ancestors 20 s (400 ticks). Each needs a finished Ancestor Shrine; a Banner that would steady none of the caster's regiments is refused, and a routing regiment loses its march. Ancestral Return is built in stage 5b, below.
 
@@ -241,7 +241,7 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
   - **Terror** · aura · radius 10 — Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10. [ModifyMorale]
   - *Flags: terror.*
 - **Spawnlings**
-  - **Short-lived** · passive — Lasts 20 to 30 s; never routs. [Summon]
+  - **Short-lived** · passive — Lasts 30 s (20 s from a Larva Sac, planned); never routs. [Summon]
 
 ### Larvae (meter)
 
@@ -297,7 +297,7 @@ The Choir has no summoned units.
 ### Abilities
 
 - **Tuner**
-  - **Construct** · order — Builds Choir structures inside a Resonator's field and repairs them (10 hit points a second). Tuners do not gather. [Construct]
+  - **Construct** · order — Builds Choir structures inside a Resonator's field and repairs them (10 hit points a second by design; built at 8). Tuners do not gather. [Construct]
 - **Shardlings** (existing)
   - **Shatter** · passive — Each model that dies bursts for 3 damage to enemies within 1.5 tiles. [Damage, AreaPulse]
 - **Prism Lancers**

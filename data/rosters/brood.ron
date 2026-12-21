@@ -90,7 +90,7 @@
             supply: 32,
             flags: [Larvae, Veins],
             field: 15,
-            effect: "Tier 3: monsters, top upgrades and a third hero.",
+            effect: "Tier 3: monsters and a third hero.",
         ),
         (
             name: "Pustule",
@@ -849,7 +849,7 @@
                 (
                     name: "Short-lived",
                     kind: Passive,
-                    effect: "Lasts 20 to 30 s; never routs.",
+                    effect: "Lasts 30 s; never routs.",
                     primitives: [Summon],
                     built: Some(Rule),
                 ),

@@ -123,7 +123,7 @@
             supply: 28,
             flags: [PowersField],
             field: 8,
-            effect: "Tier 3: monsters, top upgrades and a third hero.",
+            effect: "Tier 3: monsters and a third hero.",
         ),
         (
             name: "Resonator",
@@ -437,7 +437,7 @@
                 (
                     name: "Construct",
                     kind: Order,
-                    effect: "Builds Choir structures inside a Resonator's field and repairs them (10 hit points a second). Tuners do not gather.",
+                    effect: "Builds Choir structures inside a Resonator's field and repairs them (8 hit points a second). Tuners do not gather.",
                     primitives: [Construct],
                     built: Some(Rule),
                 ),

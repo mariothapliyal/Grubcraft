@@ -202,8 +202,19 @@ struct RUnit {
     /// A caravan's pay: what marks it out as no fighter.
     #[serde(default)]
     trade: Option<serde::de::IgnoredAny>,
+    /// Which piece of the siege kit it is, if any.
+    #[serde(default)]
+    piece: Option<Piece>,
     abilities: Vec<Ability>,
     stats: Stats,
+}
+
+/// A piece of the siege kit (`gc_sim::siege_kit::Engine`).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece {
+    Ram,
+    Tower,
+    Breaker,
 }
 
 #[derive(Deserialize)]
@@ -645,6 +656,15 @@ fn how_it_fights(u: &RUnit) -> String {
     let s = &u.stats;
     if u.class == Class::Worker || u.trade.is_some() {
         return "Not a fighter: keep it out of the battle".into();
+    }
+    // An engine trained at a Siege's camp harms only buildings.
+    if let (From::Camp, Some(piece)) = (&u.from, u.piece) {
+        let range = s.ranged.as_ref().map_or(0.0, |r| r.range);
+        return match piece {
+            Piece::Ram => "Strikes only buildings, above all Fortified ones".into(),
+            Piece::Tower => "Strikes nobody: it docks at a raised wall and puts foot on it".into(),
+            Piece::Breaker => format!("Shoots only at buildings, from {} tiles", num(range)),
+        };
     }
     let mut out = Vec::new();
     match &s.ranged {
@@ -1457,7 +1477,11 @@ mod tests {
             }
             for u in r.units.iter().chain(&r.siege_kit) {
                 let e = f.troops.iter().find(|e| e.name == u.stats.name).unwrap();
-                assert!(!fact_of(&e.links, "How it fights").is_empty(), "{}", e.name);
+                let how = fact_of(&e.links, "How it fights");
+                assert!(!how.is_empty(), "{}", e.name);
+                // An engine of the siege camp fights no regiment.
+                let engine = matches!(u.from, From::Camp);
+                assert!(!engine || !how.contains("hand to hand"), "{how}");
             }
         }
     }

@@ -94,7 +94,7 @@ Towers shoot like a few archers on a roof. Each volley fires the listed number o
 |---|---|---|---|---|---|---|---|---|
 | Clan Hall | 1 | 400 / 0 | 120 s | 3,000 | Fortified | 5×5 | +12 | Main building. Trains Hands, takes Grub and Marrow, and reinforces regiments nearby. |
 | Castle Keep (upgrades Clan Hall) | 2 | 300 / 100 | 60 s | 3,800 | Fortified | 5×5 | +22 | Tier 2: samurai, cavalry, rocket carts, War Kites and a second hero. |
-| Daimyo's Citadel (upgrades Castle Keep) | 3 | 600 / 250 | 90 s | 4,600 | Fortified | 5×5 | +32 | Tier 3: monsters, top upgrades and a third hero. |
+| Daimyo's Citadel (upgrades Castle Keep) | 3 | 600 / 250 | 90 s | 4,600 | Fortified | 5×5 | +32 | Tier 3: monsters and a third hero. |
 | Outpost Hall | 1 | 250 / 0 | 80 s | 2,000 | Fortified | 4×4 | +6 | A cheaper hall for expansions: takes Grub and Marrow and reinforces, but trains nothing and cannot be upgraded. |
 | Farmstead | 1 | 80 / 0 | 25 s | 600 | Structure | 3×3 | +10 | Housing. |
 | Granary | 1 | 100 / 0 | 30 s | 800 | Structure | 3×3 |  | A Grub drop-off to build beside seeps, so Hands walk less. Researches the Clans' economy upgrades. |
@@ -110,7 +110,7 @@ Towers shoot like a few archers on a roof. Each volley fires the listed number o
 | Great Ballista Yagura (upgrades Ballista Yagura) | 2 | 105 / 50 | 30 s | 1,350 | Fortified | 2×2 |  | Level 2 of the Ballista Yagura: bolt tower, one heavy bolt every 5 s that runs down a single file of soldiers. Range 38, 1 × 52 damage every 5 s. |
 | Horoku Tower | 2 | 200 / 50 | 50 s | 900 | Fortified | 2×2 |  | Blast tower: lobs shots into the fullest enemy block in range, up to 1.75× harder when packed, half splashing on up to 4 regiments within 2 tiles. Can't hit anything within 8 tiles of it, and siege engines first. Its fire-pots leave burning ground (5×5 tiles, 8 s) and set woods and scrub alight. Range 36, 6 × 5 damage every 6 s. |
 | Great Horoku Tower (upgrades Horoku Tower) | 2 | 120 / 75 | 30 s | 1,350 | Fortified | 2×2 |  | Level 2 of the Horoku Tower: blast tower, six shots every 6 s; its fire-pots still leave burning ground and set woods alight. Range 40, 6 × 6 damage every 6 s. |
-| Palisade | 1 | 10 / 0 a tile | 4 s a tile | 250 a tile | Fortified | 1×1, drawn as a line | Line | A wall you draw at any angle, priced and built a tile at a time ([26](26-fortifications.md#drawn-walls)). Blocks movement; Fire Arrows burn it. |
+| Palisade | 1 | 10 / 0 a tile | 4 s a tile | 250 a tile | Fortified | 1×1, drawn as a line | Line | A wall you draw at any angle, priced and built a tile at a time ([26](26-fortifications.md#drawn-walls)). Blocks movement; rams break it (Fire Arrows are to burn it, planned). |
 | Gate | 1 | 60 / 0 | 20 s | 1,000 | Fortified | 1×3 | Gate | A wall segment that opens for your own and allied regiments. Laid on your Palisade, it replaces that stretch. |
 
 ## Brood
@@ -119,7 +119,7 @@ Towers shoot like a few archers on a roof. Each volley fires the listed number o
 |---|---|---|---|---|---|---|---|---|
 | Hive | 1 | 300 / 0 | 100 s | 2,600 | Living | 5×5 | +12 | Main building. Holds 3 larvae and spawns one every 12 s; every regiment hatches from a larva, Gnawers here and fighters at a Hatchery Pit. Root-veins spread 15 tiles from its edge (built: enough to reach its base's seeps and vein on every map). |
 | Great Hive (upgrades Hive) | 2 | 300 / 100 | 60 s | 3,400 | Living | 5×5 | +22 | Tier 2: evolutions, Drone-Moths, the Broodmother Bulk and a second hero. |
-| Throne Hive (upgrades Great Hive) | 3 | 600 / 250 | 90 s | 4,200 | Living | 5×5 | +32 | Tier 3: monsters, top upgrades and a third hero. |
+| Throne Hive (upgrades Great Hive) | 3 | 600 / 250 | 90 s | 4,200 | Living | 5×5 | +32 | Tier 3: monsters and a third hero. |
 | Pustule | 1 | 40 / 0 | 20 s | 400 | Living | 2×2 | +8 | Carries the root-veins 8 tiles further; kill it and every seep beyond stops delivering. |
 | Hatchery Pit | 1 | 120 / 0 | 40 s | 900 | Living | 3×3 |  | Production: where Skitterlings, Chitin Guard and Reclaimers hatch, from any larva. Holds 3 more larvae and spawns its own every 12 s. |
 | Chrysalis Chamber | 2 | 150 / 50 | 50 s | 1,100 | Living | 3×3 |  | Unlocks evolutions: tier-1 regiments cocoon where they stand into their tier-2 forms. |
@@ -141,7 +141,7 @@ Towers shoot like a few archers on a roof. Each volley fires the listed number o
 |---|---|---|---|---|---|---|---|---|
 | Spire | 1 | 400 / 0 | 110 s | 2,800 | Fortified | 4×4 | +8 | Main building. Builds Tuners and Conductors and powers buildings within 8 tiles. |
 | Cathedral (upgrades Spire) | 2 | 300 / 100 | 60 s | 3,600 | Fortified | 4×4 | +18 | Tier 2: Harmonic Walkers, Glass Striders, Skyglass, the Conductor and a second hero. |
-| Grand Organ (upgrades Cathedral) | 3 | 600 / 250 | 90 s | 4,400 | Fortified | 4×4 | +28 | Tier 3: monsters, top upgrades and a third hero. |
+| Grand Organ (upgrades Cathedral) | 3 | 600 / 250 | 90 s | 4,400 | Fortified | 4×4 | +28 | Tier 3: monsters and a third hero. |
 | Resonator | 1 | 175 / 0 | 25 s | 500 | Structure | 2×2 | +4 | Tunes its nearest free seep within 4 tiles (one seep a Resonator, about 109 Grub a minute) to make Grub with no workers, links with Resonators within 14 tiles into chords, and powers buildings within 6 tiles. |
 | Siphon | 1 | 175 / 0 | 30 s | 500 | Structure | 2×2 | +4 | A Resonator built against a Marrow vein (within 3 tiles of its edge): about 40 Marrow a minute from one vein. Links chords and powers buildings like a Resonator. |
 | Forge of Facets | 1 | 160 / 0 | 50 s | 1,300 | Structure | 4×4 |  | Builds every Choir regiment that walks. |
@@ -162,7 +162,7 @@ Towers shoot like a few archers on a roof. Each volley fires the listed number o
 |---|---|---|---|---|---|---|---|---|
 | Counting House | 1 | 400 / 0 | 120 s | 2,800 | Fortified | 5×5 | +12 | Main building. Trains Clerks and Caravans. Caravan routes start here, and Clerks bring Marrow here. |
 | Exchange (upgrades Counting House) | 2 | 300 / 100 | 60 s | 3,600 | Fortified | 5×5 | +22 | Tier 2: Gravewardens, Debt Collectors, Lantern Wraiths and a second hero. |
-| Grand Bourse (upgrades Exchange) | 3 | 600 / 250 | 90 s | 4,400 | Fortified | 5×5 | +32 | Tier 3: monsters, top upgrades and a third hero. |
+| Grand Bourse (upgrades Exchange) | 3 | 600 / 250 | 90 s | 4,400 | Fortified | 5×5 | +32 | Tier 3: monsters and a third hero. |
 | Waystation | 1 | 200 / 0 | 60 s | 1,200 | Structure | 4×4 |  | Your own trade post for caravan routes (half rate), and a Marrow drop-off for expansions. |
 | Tenement | 1 | 80 / 0 | 25 s | 650 | Structure | 3×3 | +10 | Housing. |
 | Reliquary | 1 | 75 / 0 | 20 s | 400 | Structure | 2×2 |  | Every model that dies within 12 tiles, on any side, pays 1 Tithe. Can be built anywhere you have vision. |

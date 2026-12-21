@@ -390,7 +390,7 @@
         (
             name: "Spawnlings",
             tagline: "Summoned swarm: short-lived and never rout.",
-            summary: "Hatched by Spawn Brood, Swarm Tide and Burrow Nests. A small, fast swarm that never routs and lasts 20 to 30 seconds. They cost no supply and cannot be trained; use them to pin enemies and soak arrows while your main force closes.",
+            summary: "Hatched by Spawn Brood and Swarm Tide. A small, fast swarm that never routs and lasts 30 seconds. They cost no supply and cannot be trained; use them to pin enemies and soak arrows while your main force closes.",
         ),
         (
             name: "The Queen-in-Waiting",

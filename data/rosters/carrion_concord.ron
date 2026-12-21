@@ -143,7 +143,7 @@
             supply: 32,
             // Grub comes by trade (caravans), so no DropOffGrub: Clerks mine Marrow only.
             flags: [DropOffMarrow],
-            effect: "Tier 3: monsters, top upgrades and a third hero.",
+            effect: "Tier 3: monsters and a third hero.",
         ),
         (
             name: "Waystation",
@@ -520,7 +520,7 @@
                 (
                     name: "Trade Run",
                     kind: Autocast,
-                    effect: "Shuttles between the Counting House and a trade post; each delivery pays 40 Grub plus 1.2 per tile of route (full rate at a hamlet or an ally, half at a Waystation; an ally also gains 20% of it). Another order stops the run.",
+                    effect: "Shuttles between the Counting House and a trade post; each delivery pays 37 Grub plus 1.1 per tile of route (full rate at a hamlet or an ally, half at a Waystation; an ally also gains 20% of it). Another order stops the run.",
                     primitives: [Economy],
                     built: Some(Rule),
                 ),

@@ -86,7 +86,7 @@
                 tier: 3,
                 cooldown: 180.0,
                 duration: 60.0,
-                effect: "Summon a Spectral Samurai regiment at a Shrine or hero for 60 s.",
+                effect: "Summon a Spectral Samurai regiment at a Shrine for 60 s.",
                 primitives: [Summon],
                 built: Some(Summon("Spectral Samurai")),
             ),
@@ -134,7 +134,7 @@
             footprint: (5, 5),
             supply: 32,
             flags: [DropOffGrub, DropOffMarrow],
-            effect: "Tier 3: monsters, top upgrades and a third hero.",
+            effect: "Tier 3: monsters and a third hero.",
         ),
         (
             name: "Outpost Hall",
@@ -327,7 +327,7 @@
             armour: Fortified,
             footprint: (1, 1),
             flags: [Line],
-            effect: "A wall you draw: drag it out at any angle, priced and built a tile at a time. Blocks movement; Fire Arrows burn it.",
+            effect: "A wall you draw: drag it out at any angle, priced and built a tile at a time. Blocks movement; rams break it.",
         ),
         (
             name: "Stone Wall",
