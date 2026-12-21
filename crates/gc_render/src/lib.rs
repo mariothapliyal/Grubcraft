@@ -103,7 +103,7 @@ use scenery::Part;
 pub use scenery::{MAX_SCENERY_INSTANCES, SceneryBatch, SceneryInstance, surface_kind};
 pub use soldiers::{
     FEET_AS_POSED, GHOST_HIGHLIGHT, LAYER_ADDITIVE, MAX_SOLDIER_INSTANCES, POSE_LAYERS, PoseLayer,
-    SoldierBatch, SoldierInstance, TONE_NEUTRAL, pitch_bytes,
+    SHADOW_MIN_LOD, SoldierBatch, SoldierInstance, TONE_NEUTRAL, pitch_bytes,
 };
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 use shadows::{SHADOW_BIAS, SHADOW_FORMAT, SHADOW_SIZE};
@@ -269,6 +269,11 @@ pub struct RendererOptions {
     /// and only light it again (see `kept_ground`): about a quarter of a
     /// still frame's work, for 32 bytes a pixel of the world's image.
     pub keep_ground: bool,
+    /// Keep a figure only the sun sees just when its shadow can reach the
+    /// view ([`Cull::shown`]), and draw it for the shadow alone. Off, every
+    /// figure in the sun's square is posed and drawn like one on screen. A
+    /// dev switch to compare in screenshots.
+    pub sweep_casters: bool,
     /// Ultra's relief from the textures' heights (parallax on the ground
     /// near the eye, cavity occlusion, rock relief; docs/31-surface-
     /// detail.md, "Ultra textures, stage 2"). A dev switch to compare in
@@ -316,6 +321,7 @@ impl Default for RendererOptions {
             glow: true,
             msaa: 4,
             keep_ground: true,
+            sweep_casters: true,
             ultra_relief: true,
             haze: true,
             ultra_detail: true,
@@ -356,15 +362,68 @@ pub struct RenderStats {
 }
 
 /// What a frame draws, for leaving out the soldiers nobody would see: the
-/// camera's view less what the interface covers, and, with shadows on, the
-/// sun's shadow map (a soldier outside the screen can still cast onto it).
-/// Also the camera's whole view, for sounds and effects that should start
-/// under the interface too (`in_view`).
+/// camera's view less what the interface covers, and, with shadows on, what
+/// can cast a shadow into it (a soldier outside the screen can still be
+/// seen by his shadow). Also the camera's whole view, for sounds and effects
+/// that should start under the interface too (`in_view`).
 #[derive(Clone, Copy, Debug)]
 pub struct Cull {
     camera: [Vec4; 6],
     view: [Vec4; 6],
-    sun: Option<[Vec4; 6]>,
+    sun: Option<SunCull>,
+}
+
+/// The sun's side of a [`Cull`].
+#[derive(Clone, Copy, Debug)]
+struct SunCull {
+    /// The sun's shadow map, past which nothing casts.
+    planes: [Vec4; 6],
+    /// Where shadows can land, if casters are tested against the view; none
+    /// to keep all the map holds (the old test).
+    sweep: Option<Sweep>,
+}
+
+/// How far a shadow can run: down the light to the lowest ground in view.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sweep {
+    /// Toward the sun (unit length).
+    pub toward_sun: Vec3,
+    /// The lowest ground a shadow could be seen on, in tiles.
+    pub floor: f32,
+    /// How far past a caster's own width its shadow's soft edge reaches.
+    pub soft: f32,
+}
+
+/// Where a figure is seen ([`Cull::shown`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// The camera sees it.
+    Screen,
+    /// Only its shadow is seen: it is posed and drawn into the sun's map
+    /// alone.
+    ShadowOnly,
+    /// Nothing of it is.
+    Hidden,
+}
+
+/// The least the sun stands above the horizon for a shadow's run, so a sun
+/// on it does not ask for an endless one.
+const MIN_SUN_HEIGHT: f32 = 0.02;
+
+impl Sweep {
+    /// Whether the shadow of a sphere of `radius` around `center` can touch
+    /// `planes`: the shadow runs from the sphere along the light down to the
+    /// floor, a capsule, and it is outside only when one plane has both ends
+    /// behind it.
+    fn reaches(&self, planes: &[Vec4; 6], center: Vec3, radius: f32) -> bool {
+        let radius = radius + self.soft;
+        let height = (center.y + radius - self.floor).max(0.0);
+        let end = center - self.toward_sun * (height / self.toward_sun.y.max(MIN_SUN_HEIGHT));
+        planes.iter().all(|p| {
+            let d = |at: Vec3| p.truncate().dot(at) + p.w;
+            d(center).max(d(end)) >= -radius
+        })
+    }
 }
 
 impl Cull {
@@ -375,17 +434,21 @@ impl Cull {
         sun: None,
     };
 
-    /// `camera` is what is drawn of `view`.
-    fn new(camera: Mat4, view: Mat4, sun: Option<Mat4>) -> Cull {
+    /// `camera` is what is drawn of `view`; `sun` the sun's map and, to test
+    /// casters against the view, how far their shadows run.
+    fn new(camera: Mat4, view: Mat4, sun: Option<(Mat4, Option<Sweep>)>) -> Cull {
         // A broken matrix (a window with no size yet) draws everything
         // rather than nothing.
-        if !camera.is_finite() || !view.is_finite() || sun.is_some_and(|m| !m.is_finite()) {
+        if !camera.is_finite() || !view.is_finite() || sun.is_some_and(|(m, _)| !m.is_finite()) {
             return Cull::EVERYTHING;
         }
         Cull {
             camera: unit_planes(frustum_planes(camera)),
             view: unit_planes(frustum_planes(view)),
-            sun: sun.map(|m| unit_planes(frustum_planes(m))),
+            sun: sun.map(|(m, sweep)| SunCull {
+                planes: unit_planes(frustum_planes(m)),
+                sweep,
+            }),
         }
     }
 
@@ -393,28 +456,43 @@ impl Cull {
     /// whole view, the part under the interface too: for sounds, and for
     /// effects that may rise into what is drawn.
     pub fn in_view(&self, center: Vec3, radius: f32) -> bool {
-        self.view
-            .iter()
-            .all(|p| p.truncate().dot(center) + p.w >= -radius)
+        inside(&self.view, center, radius)
     }
 
     /// Whether a sphere of `radius` around `center` touches the camera's
     /// view (not only the sun's).
     pub fn on_screen(&self, center: Vec3, radius: f32) -> bool {
-        self.camera
-            .iter()
-            .all(|p| p.truncate().dot(center) + p.w >= -radius)
+        inside(&self.camera, center, radius)
     }
 
-    /// Whether a sphere of `radius` around `center` touches what is drawn.
-    pub fn sees(&self, center: Vec3, radius: f32) -> bool {
-        let inside = |planes: &[Vec4; 6]| {
-            planes
-                .iter()
-                .all(|p| p.truncate().dot(center) + p.w >= -radius)
-        };
-        inside(&self.camera) || self.sun.as_ref().is_some_and(inside)
+    /// Where a caster within `radius` of `center` is seen. With the sweep
+    /// off (the old test) all the sun's map holds counts as on screen.
+    pub fn shown(&self, center: Vec3, radius: f32) -> Shown {
+        if self.on_screen(center, radius) {
+            return Shown::Screen;
+        }
+        match &self.sun {
+            Some(sun) if inside(&sun.planes, center, radius) => match &sun.sweep {
+                Some(s) if s.reaches(&self.camera, center, radius) => Shown::ShadowOnly,
+                Some(_) => Shown::Hidden,
+                None => Shown::Screen,
+            },
+            _ => Shown::Hidden,
+        }
     }
+
+    /// Whether a sphere of `radius` around `center` touches what is drawn,
+    /// or casts a shadow on it.
+    pub fn sees(&self, center: Vec3, radius: f32) -> bool {
+        self.shown(center, radius) != Shown::Hidden
+    }
+}
+
+/// Whether a sphere of `radius` around `center` touches what `planes` hold.
+fn inside(planes: &[Vec4; 6], center: Vec3, radius: f32) -> bool {
+    planes
+        .iter()
+        .all(|p| p.truncate().dot(center) + p.w >= -radius)
 }
 
 /// What Ultra's shadows read besides `Globals` (`NearShadow` in
@@ -527,6 +605,8 @@ struct TerrainGpu {
     /// The heightmap's samples, to stand the near map's square on the ground.
     heights: Vec<u16>,
     heights_side: u32,
+    /// The lowest ground of each chunk, in tiles ([`chunk_floors`]).
+    chunk_floors: Vec<f32>,
     tiles: u32,
     chunks_per_side: u32,
     max_height: f32,
@@ -2064,11 +2144,15 @@ impl Renderer {
     /// What a frame seen through `view_proj` will draw, for [`Cull::sees`].
     pub fn cull(&self, view_proj: Mat4) -> Cull {
         let seen = self.seen(view_proj);
-        let sun = self
-            .terrain
-            .as_ref()
-            .and_then(|t| self.sun_view(seen, t))
-            .map(|(m, _)| m);
+        let sun = self.terrain.as_ref().and_then(|t| {
+            let (m, texel) = self.sun_view(seen, t)?;
+            let sweep = self.options.sweep_casters.then(|| Sweep {
+                toward_sun: self.look.sun_dir(),
+                floor: t.floor_in_view(&frustum_planes(seen)) - FLOOR_MARGIN,
+                soft: texel * SOFT_TEXELS,
+            });
+            Some((m, sweep))
+        });
         Cull::new(seen, view_proj, sun)
     }
 
@@ -2583,6 +2667,7 @@ impl Renderer {
             near_bind_group,
             heights: t.heights.to_vec(),
             heights_side: t.size,
+            chunk_floors: chunk_floors(t, chunks_per_side),
             views,
             tiles,
             chunks_per_side,
@@ -4473,6 +4558,53 @@ fn unit_planes(planes: [Vec4; 6]) -> [Vec4; 6] {
     })
 }
 
+/// How far under the lowest ground in view a shadow may still be seen, in
+/// tiles: the ground's relief, and water's bed below a bank.
+const FLOOR_MARGIN: f32 = 1.0;
+/// Texels of the sun's map a shadow's soft edge can reach past its caster.
+const SOFT_TEXELS: f32 = 8.0;
+
+/// The lowest ground of each chunk of `t`, row by row, `chunks` a side.
+fn chunk_floors(t: &Terrain<'_>, chunks: u32) -> Vec<f32> {
+    let span = (CHUNK_TILES * t.samples_per_tile) as usize;
+    let side = t.size as usize;
+    let scale = t.max_height / 65535.0;
+    (0..chunks * chunks)
+        .map(|i| {
+            let (x, z) = ((i % chunks) as usize, (i / chunks) as usize);
+            // The samples along the far edges belong to both neighbours.
+            let rows = (z * span).min(side - 1)..=((z + 1) * span).min(side - 1);
+            let low = rows
+                .flat_map(|row| {
+                    let from = (x * span).min(side - 1);
+                    let to = ((x + 1) * span).min(side - 1);
+                    &t.heights[row * side + from..=row * side + to]
+                })
+                .min();
+            f32::from(low.copied().unwrap_or(0)) * scale
+        })
+        .collect()
+}
+
+impl TerrainGpu {
+    /// The lowest ground among the chunks `planes` hold, 0 if they hold
+    /// none.
+    fn floor_in_view(&self, planes: &[Vec4; 6]) -> f32 {
+        let size = CHUNK_TILES as f32;
+        let n = self.chunks_per_side;
+        let low = (self.chunk_floors.iter().enumerate())
+            .filter(|&(i, _)| {
+                let (x, z) = ((i as u32 % n) as f32, (i as u32 / n) as f32);
+                let min = Vec3::new(x * size, 0.0, z * size);
+                let max = min + Vec3::new(size, self.max_height + RELIEF_MAX, size);
+                aabb_visible(planes, min, max)
+            })
+            .map(|(_, &low)| low)
+            .fold(f32::INFINITY, f32::min);
+        if low.is_finite() { low } else { 0.0 }
+    }
+}
+
 fn aabb_visible(planes: &[Vec4; 6], min: Vec3, max: Vec3) -> bool {
     planes.iter().all(|p| {
         // The box corner furthest along the plane normal.
@@ -4744,13 +4876,84 @@ mod tests {
         let sun_view = look_at_mat4(Vec3::new(0.0, 50.0, 30.0), Vec3::ZERO, Vec3::Y);
         let sun_proj =
             glam::camera::rh::proj::directx::orthographic(-40.0, 40.0, -40.0, 40.0, 0.0, 200.0);
-        let cull = Cull::new(proj * view, proj * view, Some(sun_proj * sun_view));
+        let cull = Cull::new(proj * view, proj * view, Some((sun_proj * sun_view, None)));
         assert!(cull.sees(behind, 1.0));
         assert!(Cull::EVERYTHING.sees(behind, 0.0));
         assert!(
             Cull::new(Mat4::from_cols_array(&[f32::NAN; 16]), Mat4::IDENTITY, None)
                 .sees(behind, 0.0)
         );
+    }
+
+    /// The test by shadows: no caster whose shadow can be seen is left out,
+    /// for any camera and sun. A shadow point is found by stepping from a
+    /// point of the caster along the light down to the ground.
+    #[test]
+    fn a_shadow_that_reaches_the_view_is_never_left_out() {
+        use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
+        // A xorshift, so the cases are the same every run.
+        let mut seed = 0x2545_f491_u64;
+        let mut unit = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % 10_000) as f32 / 10_000.0
+        };
+        let (mut shadows, mut only_shadow, mut rejected) = (0, 0, 0);
+        for case in 0..60 {
+            let sun = LookPreset::ALL[case % LookPreset::ALL.len()]
+                .look()
+                .sun_dir();
+            let floor = unit() * 6.0;
+            let top = floor + unit() * 14.0;
+            let focus = Vec3::new(200.0 + unit() * 100.0, floor, 200.0 + unit() * 100.0);
+            let back = 14.0 + unit() * 200.0;
+            let pitch = 0.2 + unit() * 1.2;
+            let yaw = unit() * std::f32::consts::TAU;
+            let away = Vec3::new(
+                yaw.cos() * pitch.cos(),
+                pitch.sin(),
+                yaw.sin() * pitch.cos(),
+            );
+            let camera = perspective(0.61, 1.7, 1.0, 1080.0)
+                * look_at_mat4(focus + away * back, focus, Vec3::Y);
+            let (sun_map, texel) =
+                shadows::sun_view_proj(camera, sun, 512.0, top + 6.0, shadows::SHADOW_RANGE);
+            let sweep = Sweep {
+                toward_sun: sun,
+                floor,
+                soft: texel,
+            };
+            let cull = Cull::new(camera, camera, Some((sun_map, Some(sweep))));
+            let planes = unit_planes(frustum_planes(camera));
+            for _ in 0..600 {
+                let spread = back * 3.0;
+                let center = Vec3::new(
+                    focus.x + (unit() - 0.5) * spread,
+                    floor + unit() * (top - floor + 4.0),
+                    focus.z + (unit() - 0.5) * spread,
+                );
+                let radius = 0.5 + unit() * 3.0;
+                let shown = cull.shown(center, radius);
+                let in_map = inside(&unit_planes(frustum_planes(sun_map)), center, radius);
+                // Points of the caster, and where each one's shadow falls on
+                // ground at or above the floor.
+                let seen = (0..24).any(|k| {
+                    let dir = Vec3::new(unit() - 0.5, unit() - 0.5, unit() - 0.5);
+                    let q = center + dir.normalize_or_zero() * radius * (k % 2) as f32;
+                    let run = ((q.y - floor) / sun.y.max(MIN_SUN_HEIGHT)).max(0.0);
+                    (0..=40).any(|s| inside(&planes, q - sun * (run * s as f32 / 40.0), 0.0))
+                });
+                if seen && in_map {
+                    shadows += 1;
+                    assert_ne!(shown, Shown::Hidden, "case {case}: {center} r {radius}");
+                    only_shadow += usize::from(shown == Shown::ShadowOnly);
+                }
+                rejected += usize::from(in_map && shown == Shown::Hidden);
+            }
+        }
+        assert!(shadows > 500 && only_shadow > 50, "{shadows} {only_shadow}");
+        assert!(rejected > 1000, "the test rejects what it can: {rejected}");
     }
 
     /// Whether `block` of `module` reaches a barrier after a `return` (once

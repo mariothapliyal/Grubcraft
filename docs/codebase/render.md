@@ -88,8 +88,9 @@ bar is cut off by a scissor (`set_covered`).
 
 ## Soldiers end to end
 
-- `gc_game::Art` buckets instances by model and level. `LodView::place` asks `Cull::sees`, then
-  picks the level by how many pixels tall the figure is (`LOD_PIXELS`: 100, 40, 16).
+- `gc_game::Art` buckets instances by model, level and whether on screen. `LodView::place` asks
+  `Cull::shown`, then picks the level by how many pixels tall the figure is (`LOD_PIXELS`: 100,
+  40, 16).
 - `Art::finish` lays the buckets out in model order, one `SoldierBatch` each, the placement ghost
   first. Buildings come after all units because their packs are joined after `models.pak`.
 - `SoldiersGpu::prepare` turns batches into runs. If the frame needs more than `SKIN_VERTICES`
@@ -153,17 +154,19 @@ until the camera moves.
 | A new effect | a recipe in `effects.rs`, a cell in `particle_atlas.rs`, a call from `gc_game` |
 | A new lasting mark | a stamp kind in `trample.rs` and its look in `world.wgsl` |
 | When a level of detail switches | `LOD_PIXELS` in `gc_game/src/main.rs`; scenery's `lod_for` in `gc_game/src/scenery.rs` |
-| What is drawn at all | `Cull` in `lib.rs`; callers use `sees`, `on_screen` or `in_view` |
+| What is drawn at all | `Cull` in `lib.rs`; callers use `shown`, `sees`, `on_screen` or `in_view` |
 | A per-figure flag | `SoldierInstance::flags`, `models::pose_flags`, `instance_tip` and friends in WGSL |
 | A new costly look | a tier check, a lane in `quality.rs`, a place in `SHED_ORDER`, a line in docs/12 |
 | A new pass | `Renderer::render`, plus a `GpuTimer` name so `--gpu-times` shows it |
 
 ## Gotchas
 
-- **`Cull::sees` is generous.** It is true for anything in the sun's whole square, which covers
-  several times the ground the camera shows. Scenery batches know whether they are `on_screen`;
-  soldier batches do not, so soldiers only the sun can see are drawn in the world pass too.
-- **Figures behind the camera get level 0**, because `lod_for` clamps depth to 1 tile.
+- **A caster off screen is kept only for its shadow.** `Cull::shown` says `Screen`, `ShadowOnly`
+  (in the sun's map, and its sphere swept down the light to the lowest ground in view touches the
+  camera's planes) or `Hidden`; `sees` is anything but `Hidden`. Batches of both soldiers and
+  scenery carry `on_screen`, and the world and contact passes skip the others.
+- **`lod_for` clamps depth to 1 tile**, so a figure beside or behind the eye would measure as huge.
+  `LodView` picks the level of a shadow-only figure by distance, at `SHADOW_MIN_LOD` or coarser.
 - **The vertex budget is shared.** Units, corpses, buildings and walls all draw from it, and
   buildings are last in line. See `findings-render.md`.
 - **docs/10's budget line is old.** It says about 6,000 soldiers and 8,192 corpses fit; that was
@@ -179,7 +182,7 @@ until the camera moves.
   in all three.
 - **Naga adds checks.** Buffer and texture reads get clamps, and loops get counters, on Metal and
   DX12. The WGSL you read is not quite what runs.
-- `RenderStats` triangle counts include off-screen soldiers that were clipped.
+- `RenderStats` counts soldiers drawn in the world pass, so shadow-only figures are not in it.
 
 ## Tests and what they guard
 
@@ -206,7 +209,7 @@ Nothing tests how many vertices a battle needs, or that no figure was left out.
 
 - `--gpu-times` (with `--frames N`, which stops after N frames) prints time per pass.
   `--hidden-frames N` leaves the last N undrawn, as a hidden window would.
-- `--look NAME`, `--lod N` (force a level), `--showroom`, `--no-shadows`, `--no-kept-ground`,
+- `--look NAME`, `--lod N` (force a level), `--showroom`, `--no-shadows`, `--no-kept-ground`, `--no-caster-sweep`,
   `--ultra-relief off`, `--ultra-shadows on|off`.
 - `GC_STILL_AT`, `GC_PLAY_FROM`, `GC_HOLD_CAMERA` fix the camera and the moment for comparisons.
   `GC_SHADOW_NEAR_MARK` tints Ultra's near square.

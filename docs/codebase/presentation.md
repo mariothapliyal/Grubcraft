@@ -35,7 +35,8 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 3. `push_buildings` writes building boxes, bars, auras and marks into `self.instances`
    (`BoxInstance`, the cheap untextured cube used all over).
 4. `Puppets::advance`, `pair`, `champions`, `generals`: who fights whom, which blows land.
-5. `Art::begin` empties the per model, per level buckets and takes the camera and cull.
+5. `Art::begin` empties the per model, per level buckets (on screen apart from shadow only) and
+   takes the camera and cull.
    `push_building_models`, `push_crows`, `push_creatures` fill buckets.
 6. `push_scenery` gives `Scenery` its extras (gathering spots, morale banners, fallen standards, felled
    trees, wood piles, hamlets, stumps) and asks it for the frame's trees, rocks and grass.

@@ -17,8 +17,9 @@ use gc_assets::model::{
     BONE_TEXELS_PER_ROW, LAYERS_PER_MATERIAL, LODS, ModelVertex, Models, TEXTURE_MIPS, TEXTURE_SIZE,
 };
 
-/// The finest level of detail the shadow pass draws.
-const SHADOW_MIN_LOD: usize = 2;
+/// The finest level of detail the shadow pass draws, and the finest a figure
+/// seen only by its shadow is posed at.
+pub const SHADOW_MIN_LOD: usize = 2;
 
 /// Fixed capacity of the soldier instance buffer; never reallocated.
 pub const MAX_SOLDIER_INSTANCES: usize = 65_536;
@@ -240,6 +241,9 @@ pub struct SoldierBatch {
     pub count: u32,
     /// Casts no shadow and leaves no dark patch on the ground (a ghost).
     pub shadowless: bool,
+    /// The camera sees these. When not, only their shadows are seen: they
+    /// are drawn into the sun's map and nowhere else.
+    pub on_screen: bool,
 }
 
 /// One model at one level of detail, as the GPU holds it: the vertices both
@@ -329,6 +333,13 @@ struct Draw {
     shadow_mesh: [u32; 2],
     textured: bool,
     shadowless: bool,
+    on_screen: bool,
+}
+
+/// The passes `d` goes in: the sun's map takes what casts, the frame what
+/// the camera sees.
+fn drawn_in(d: &Draw, shadow: bool) -> bool {
+    if shadow { !d.shadowless } else { d.on_screen }
 }
 
 pub(crate) struct ModelGpu {
@@ -1017,6 +1028,7 @@ impl SoldiersGpu {
             bones: usize,
             fit: u32,
             shadowless: bool,
+            on_screen: bool,
         }
         let mut runs = Vec::with_capacity(batches.len());
         for b in batches {
@@ -1044,6 +1056,7 @@ impl SoldiersGpu {
                 bones: bones as usize,
                 fit,
                 shadowless: b.shadowless,
+                on_screen: b.on_screen,
             });
         }
         // Each instance has one origin, so runs must not share instances.
@@ -1125,6 +1138,7 @@ impl SoldiersGpu {
                 shadow_mesh: level.shadow_mesh,
                 textured: r.textured,
                 shadowless: r.shadowless,
+                on_screen: r.on_screen,
             });
             slots += r.n * level.len as usize;
             palette += r.n * r.bones;
@@ -1211,7 +1225,7 @@ impl SoldiersGpu {
             pass.set_vertex_buffer(1, self.instances.slice(..));
         }
         let mut kind_now = None;
-        for d in self.draws.iter().filter(|d| !(shadow && d.shadowless)) {
+        for d in self.draws.iter().filter(|d| drawn_in(d, shadow)) {
             let kind = (d.shadowless, d.textured);
             if !shadow && kind_now != Some(kind) {
                 let was_ultra = matches!(kind_now, Some((false, true))) && ultra.is_some();
@@ -1254,7 +1268,9 @@ impl SoldiersGpu {
         // Adjacent runs (the batches are usually laid out in instance
         // order) go in one call.
         let mut run = 0..0;
-        for d in (self.draws.iter()).filter(|d| d.asked <= CONTACT_MAX_LOD && !d.shadowless) {
+        for d in (self.draws.iter())
+            .filter(|d| d.asked <= CONTACT_MAX_LOD && !d.shadowless && d.on_screen)
+        {
             if d.first != run.end {
                 if !run.is_empty() {
                     pass.draw(0..4, run.clone());
