@@ -369,6 +369,11 @@ impl Running {
     ) -> Option<&'static str> {
         let side = self.sandbox.side;
         let structure = self.picked_structure();
+        if let Action::Lay(b) = action
+            && nothing_to_research(&self.buildings, &self.data.conquest_units, b)
+        {
+            return Some("Nothing to research here yet");
+        }
         match action {
             // A wall can be armed while broke, to plan blueprints.
             Action::Lay(b) => match self.world.may_lay(side, b) {
@@ -1369,6 +1374,19 @@ fn building_slots(
     slots
 }
 
+/// A research building nothing comes of: it unlocks no unit (the Brood's
+/// Chrysalis Chamber does), and no research is built. The build menu greys
+/// it, so nobody pays for one; a Siege's town plans still place theirs.
+fn nothing_to_research(
+    table: &buildings::Table,
+    units: &[ConquestUnitRecord],
+    building: BuildingId,
+) -> bool {
+    let tech = (table.stats.get(usize::from(building)))
+        .is_some_and(|s| s.role == gc_sim::structures::Role::Tech);
+    tech && units.iter().all(|u| u.unlocked_at != building)
+}
+
 /// The build menu on the grid: the buildings in order, one to a slot. With
 /// more than the grid has slots, the last slot flips between two pages
 /// (`second` says which is showing).
@@ -1538,6 +1556,19 @@ mod tests {
             let gates = menu.iter().filter(|&&b| table.is_gate(b)).count();
             assert_eq!(gates, usize::from(f != gc_data::Faction::Choir), "{f:?}");
         }
+    }
+
+    #[test]
+    fn only_the_forge_and_the_harmonics_lab_have_nothing_to_research() {
+        let data = crate::data::load();
+        let table = crate::buildings::Table::new(&data);
+        let idle: Vec<&str> = gc_data::Faction::ALL
+            .into_iter()
+            .flat_map(|f| table.buildable(f))
+            .filter(|&b| nothing_to_research(&table, &data.conquest_units, b))
+            .map(|b| table.name(b))
+            .collect();
+        assert_eq!(idle, ["Forge", "Harmonics Lab"]);
     }
 
     #[test]

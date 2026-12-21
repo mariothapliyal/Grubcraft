@@ -74,14 +74,14 @@
         ),
         (
             name: "Harmonics Lab",
-            blurb: "Nothing to research yet: Choir upgrades are not designed or built. Needs power. Plan one for later.",
-            summary: "Meant to research Choir upgrades. No upgrades are designed or built yet, so today it does nothing you can buy. Needs power. Plan one for when research arrives.",
+            blurb: "Nothing to research here yet, so it cannot be built. Choir upgrades are planned.",
+            summary: "Meant to research Choir upgrades. None are designed or built yet, so your Tuners cannot raise one: the build menu shows it greyed. Some Siege towns already stand one. It needs power.",
             notes: [
                 ("Research", "Upgrades are planned for the Harmonics Lab. No research, costs or times are designed or built yet, so nothing can be bought here today."),
             ],
             tips: [
-                (icon: Grub, text: "Skip it for now; no upgrades are built yet, so its 175 Grub is better spent on Resonators."),
-                (icon: Book, text: "Plan a spot inside a powered field now, so it is ready once research is added."),
+                (icon: Grub, text: "The build menu greys it until research is built."),
+                (icon: Book, text: "Spend the Grub on Resonators instead."),
             ],
         ),
         (

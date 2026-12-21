@@ -139,14 +139,14 @@
         ),
         (
             name: "Forge",
-            blurb: "Nothing to research yet: weapon and armour upgrades are not designed or built. Plan one for later.",
-            summary: "Meant to research weapon and armour upgrades. No upgrades are designed or built yet, so today it does nothing you can buy. Plan one after your first military building, ready for when research arrives.",
+            blurb: "Nothing to research here yet, so it cannot be built. Weapon and armour upgrades are planned.",
+            summary: "Meant to research weapon and armour upgrades. None are designed or built yet, so your Hands cannot raise one: the build menu shows it greyed. Some Siege towns already stand one.",
             notes: [
                 ("Research", "Weapon and armour upgrades are planned for the Forge. No research, costs or times are designed or built yet, so nothing can be bought here today."),
             ],
             tips: [
-                (icon: Book, text: "Build it after your first military building, but expect nothing to buy there until research arrives."),
-                (icon: Grub, text: "Spend early Grub on Hands and the Dojo instead, since the Forge does nothing you can buy yet."),
+                (icon: Book, text: "The build menu greys it until research is built."),
+                (icon: Grub, text: "Spend early Grub on Hands and the Dojo instead."),
             ],
         ),
         (
