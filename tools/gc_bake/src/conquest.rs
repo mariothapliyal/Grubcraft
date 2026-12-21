@@ -262,6 +262,7 @@ fn power_record(
         Some(Built::Raise(n)) => (cq::POWER_RAISE, summoned(n)?),
         Some(Built::Hire(n)) => (cq::POWER_HIRE, summoned(n)?),
         Some(Built::Foreclose) => (cq::POWER_FORECLOSE, 0),
+        Some(Built::Rule) => return Err(bad("Rule marks a unit or hero ability, not a meter's")),
     };
     let tiles = match effect {
         cq::POWER_RAISE | cq::POWER_HIRE | cq::POWER_FORECLOSE => {

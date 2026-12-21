@@ -481,12 +481,14 @@
                     kind: Passive,
                     effect: "Carries 5 Marrow per trip to a Counting House. Clerks mine Marrow only; Grub comes by trade.",
                     primitives: [Gather],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Build",
                     kind: Order,
                     effect: "Builds and repairs Concord structures (8 hit points a second).",
                     primitives: [Construct],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -520,12 +522,14 @@
                     kind: Autocast,
                     effect: "Shuttles between the Counting House and a trade post; each delivery pays 40 Grub plus 1.2 per tile of route (full rate at a hamlet or an ally, half at a Waystation; an ally also gains 20% of it). Another order stops the run.",
                     primitives: [Economy],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Strongbox",
                     kind: Passive,
                     effect: "When destroyed it drops half its cargo as a Grub pile anyone can collect.",
                     primitives: [Economy],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -560,12 +564,14 @@
                     kind: Passive,
                     effect: "Never routs; crumbles away from Reliquaries.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Pike Wall",
                     kind: Toggle,
-                    effect: "Holds position: cannot move, charges into its front get no charge bonus, +10 melee defence to the front.",
+                    effect: "Holds position: cannot move. A charge that comes head on stops dead on the points: it gets no bonus and its ranks are thrown into disorder. Planned: +10 melee defence to the front.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -640,6 +646,7 @@
                     kind: Passive,
                     effect: "Never routs; crumbles away from Reliquaries.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -714,6 +721,7 @@
                     kind: Passive,
                     effect: "Never routs; crumbles away from Reliquaries.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -757,6 +765,7 @@
                     kind: Passive,
                     effect: "x3.0 damage to Fortified structures.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -834,6 +843,7 @@
                     kind: Passive,
                     effect: "Never routs; temporary versions last 30 to 90 s, Indentured ones crumble instead.",
                     primitives: [Summon],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -865,8 +875,9 @@
                 (
                     name: "Hireling",
                     kind: Passive,
-                    effect: "Leaves after 120 s, or at once if the hamlet that supplied it is razed.",
+                    effect: "Leaves after 120 s. Planned: it also leaves at once if its hamlet is razed.",
                     primitives: [Summon],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -899,6 +910,7 @@
                     kind: Passive,
                     effect: "Earns 1/2/3% of banked Grub every minute, at most 15/30/45.",
                     primitives: [Economy],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Market Crash",
@@ -907,6 +919,7 @@
                     duration: 30.0,
                     effect: "Every enemy's Grub income -50% for 30 s.",
                     primitives: [Economy],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -938,6 +951,7 @@
                     radius: 8.0,
                     effect: "Raises a Bound Dead regiment from the corpses within 8 tiles (at least 4), 6/10/14 strong at most, for 45 s.",
                     primitives: [RaiseCorpses, Summon],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Mass Grave",
@@ -947,6 +961,7 @@
                     duration: 15.0,
                     effect: "A Bound Dead regiment rises from the corpses within 10 tiles (at least 4) for 60 s, and every soldier who dies within 10 tiles over 15 s joins it, up to full strength.",
                     primitives: [RaiseCorpses, Summon],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -979,6 +994,7 @@
                     duration: 3.0,
                     effect: "Drains 15/25/35 hit points a second from an enemy regiment within 8 tiles into the Usurer, for 3 s.",
                     primitives: [Damage, Heal],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Foreclosure",
@@ -987,6 +1003,7 @@
                     range: 10.0,
                     effect: "An enemy regiment within 10 tiles below half strength loses a third of its soldiers at once.",
                     primitives: [Damage],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1026,12 +1043,14 @@
                     kind: Passive,
                     effect: "In a Siege its blows only harm structures (x3.0 against Fortified), and spread a third to the wall tiles beside the one it strikes.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Covered Roof",
                     kind: Passive,
                     effect: "In a Siege it takes 50% less damage from ranged volleys.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1067,12 +1086,14 @@
                     kind: Passive,
                     effect: "Pushed to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in its last 6 tiles), it docks in 5 s; then up to 2 foot regiments go over it onto the walkway, 4 wide, at full damage, with no spear bonus against them.",
                     primitives: [Teleport],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Covered Roof",
                     kind: Passive,
                     effect: "In a Siege it takes 50% less damage from ranged volleys.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1109,12 +1130,14 @@
                     kind: Passive,
                     effect: "In a Siege it shoots only at structures, from up to 44 tiles, and cannot hit one within 10 tiles; its hits on a wall spread a third to the tiles beside.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Corpse Shot",
                     kind: Passive,
                     effect: "Its shots also hurt the defenders standing on the wall tile they hit, and every 10 it kills there rise inside the walls as Bone Pikes for 30 s.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (

@@ -417,14 +417,16 @@
                 (
                     name: "Burrow In",
                     kind: Order,
-                    effect: "Burrows into a seep (up to 5 per seep) and delivers Grub through the vein network; burrowed Gnawers are hidden and cannot be harmed except by Titan Events.",
+                    effect: "Burrows into a seep (up to 5 per seep) and delivers Grub through the vein network. Planned: hidden and safe while burrowed.",
                     primitives: [Burrow, Gather],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Grow Structure",
                     kind: Order,
                     effect: "The Gnawer is consumed to grow a Brood structure.",
                     primitives: [Construct],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -465,6 +467,7 @@
                     kind: Order,
                     effect: "Evolves into Spitters or Burrowers.",
                     primitives: [Transform],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -505,6 +508,7 @@
                     kind: Order,
                     effect: "Evolves into Mantid Reapers or Shellbacks.",
                     primitives: [Transform],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -847,6 +851,7 @@
                     kind: Passive,
                     effect: "Lasts 20 to 30 s; never routs.",
                     primitives: [Summon],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -880,6 +885,7 @@
                     cooldown: 40.0,
                     effect: "Hatches 1/2/3 Spawnlings regiments beside her for 30 s.",
                     primitives: [Summon],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Swarm Tide",
@@ -889,6 +895,7 @@
                     duration: 15.0,
                     effect: "Your regiments within 20 tiles gain +20 melee attack and lose no morale to casualties for 15 s; 4 Spawnlings regiments hatch.",
                     primitives: [ModifyStat, ModifyMorale, Summon],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -921,6 +928,7 @@
                     radius: 3.0,
                     effect: "Tunnels to a point within 16 tiles along open ground and erupts: 60/90/120 damage to each enemy regiment within 3 tiles, throwing them into disorder.",
                     primitives: [Burrow, Teleport, Damage],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Maw of the Titan",
@@ -930,6 +938,7 @@
                     radius: 5.0,
                     effect: "The ground opens: up to 12 soldiers die among the enemy regiments in the area, and monsters and heroes there take 200 damage.",
                     primitives: [Damage],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -962,6 +971,7 @@
                     radius: 5.0,
                     effect: "Enemy regiments inside are stunned and thrown into disorder for 4/5/6 s.",
                     primitives: [Control, ApplyStatus],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Puppet Army",
@@ -971,6 +981,7 @@
                     duration: 10.0,
                     effect: "Every routing enemy regiment within 20 tiles is stunned for 10 s, cut down where it stands.",
                     primitives: [Control],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1010,12 +1021,14 @@
                     kind: Passive,
                     effect: "In a Siege its blows only harm structures (x3.0 against Fortified), and spread a third to the wall tiles beside the one it strikes.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Covered Roof",
                     kind: Passive,
                     effect: "In a Siege it takes 50% less damage from ranged volleys.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1051,12 +1064,14 @@
                     kind: Passive,
                     effect: "Pushed to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in its last 6 tiles), it docks in 5 s; then up to 2 foot regiments go over it onto the walkway, 4 wide, at full damage, with no spear bonus against them.",
                     primitives: [Teleport],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Covered Roof",
                     kind: Passive,
                     effect: "In a Siege it takes 50% less damage from ranged volleys.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1093,12 +1108,14 @@
                     kind: Passive,
                     effect: "In a Siege it shoots only at structures, from up to 44 tiles, and cannot hit one within 10 tiles; its hits on a wall spread a third to the tiles beside.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Acid Spit",
                     kind: Passive,
                     effect: "Where its shots land they leave a pool of acid for 6 s that eats at any enemy standing in it.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (

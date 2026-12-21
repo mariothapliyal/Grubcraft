@@ -179,7 +179,7 @@
             armour: Structure,
             footprint: (3, 3),
             flags: [NeedsPower],
-            effect: "Researches upgrades.",
+            effect: "Research is planned. Nothing to research here yet.",
         ),
         (
             name: "Skyglass Loom",
@@ -204,7 +204,7 @@
             footprint: (2, 2),
             flags: [NeedsPower, AntiAir, Silences],
             attack: Some((range: 30.0, damage: 10, reload: 2.0, shots: 1)),
-            effect: "A beam that hits ground and air. Every 20 s it tolls, silencing enemy abilities within 10 tiles for 5 s.",
+            effect: "A beam that hits ground and air. Every 20 s it tolls, silencing enemy faction powers within 10 tiles for 5 s.",
         ),
         (
             name: "Great Bell Tower",
@@ -439,6 +439,7 @@
                     kind: Order,
                     effect: "Builds Choir structures inside a Resonator's field and repairs them (10 hit points a second). Tuners do not gather.",
                     primitives: [Construct],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -731,6 +732,7 @@
                     duration: 10.0,
                     effect: "Your and allied regiments within 12 tiles reload 15/25/35% faster and gain +10/15/20 melee attack for 10 s.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Symphony",
@@ -739,6 +741,7 @@
                     duration: 30.0,
                     effect: "For 30 s your chords' seeps yield twice the Grub, and Resonance charges twice as fast.",
                     primitives: [Economy],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -770,6 +773,7 @@
                     cooldown: 18.0,
                     effect: "Its next 3 volleys deal +50/100/150% damage.",
                     primitives: [SpawnVolley],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Prismatic Lance",
@@ -778,6 +782,7 @@
                     range: 40.0,
                     effect: "A 2-tile-wide line 40 tiles long: 250 damage shared by every enemy regiment and building on it, x1.5 against buildings.",
                     primitives: [Damage],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -811,6 +816,7 @@
                     range: 10.0,
                     effect: "Stuns an enemy regiment (no moving, striking or shooting) for 1.5/2.5/3.5 s.",
                     primitives: [Stun],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Deafening Peal",
@@ -819,6 +825,7 @@
                     radius: 14.0,
                     effect: "Every enemy regiment within 14 tiles loses 30 morale at once.",
                     primitives: [ModifyMorale, AreaPulse],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -859,18 +866,21 @@
                     kind: Passive,
                     effect: "In a Siege its blows only harm structures (x3.0 against Fortified), and spread a third to the wall tiles beside the one it strikes.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Covered Roof",
                     kind: Passive,
                     effect: "In a Siege it takes 50% less damage from ranged volleys.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Resonant Blows",
                     kind: Passive,
                     effect: "Its blows spread half their damage, not a third, to the wall tiles beside the one it strikes.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -907,18 +917,21 @@
                     kind: Passive,
                     effect: "Pushed to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in its last 6 tiles), it docks in 5 s; then up to 2 foot regiments go over it onto the walkway, 4 wide, at full damage, with no spear bonus against them.",
                     primitives: [Teleport],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Covered Roof",
                     kind: Passive,
                     effect: "In a Siege it takes 50% less damage from ranged volleys.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "No Bridge",
                     kind: Passive,
                     effect: "Docked, it lets Choir foot within 6 tiles phase straight onto the walkway, 4 wide, without climbing.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -954,6 +967,7 @@
                     kind: Passive,
                     effect: "In a Siege it shoots only at structures, from up to 44 tiles, and cannot hit one within 10 tiles; its hits on a wall spread a third to the tiles beside.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
