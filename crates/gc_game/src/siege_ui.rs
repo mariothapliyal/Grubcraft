@@ -199,11 +199,10 @@ impl Running {
     }
 
     /// The Siege panel: the clock, the viewer's side and each holding, at
-    /// the top right under the top bar. Nothing outside a Siege.
-    pub(crate) fn draw_siege_panel(&mut self, screen: (i32, i32)) {
-        let Some(view) = self.world.siege_view() else {
-            return;
-        };
+    /// the top right under the top bar, and where it is. Nothing outside a
+    /// Siege.
+    pub(crate) fn draw_siege_panel(&mut self, screen: (i32, i32)) -> Option<gc_ui::Rect> {
+        let view = self.world.siege_view()?;
         let side = self.sandbox.side;
         let holdings = self.world.holdings();
         let names = holding_names(holdings);
@@ -326,6 +325,7 @@ impl Running {
             y += line;
             draw.text_bold(x, y, scale, theme::MADDER, k);
         }
+        Some(panel)
     }
 
     /// A ring on the ground at each holding in its holder's colour (grey

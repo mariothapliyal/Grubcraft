@@ -26,7 +26,7 @@ use gc_ui::powers::{POWER_KEYS, PowerButton};
 use glam::{Vec2, Vec3};
 
 use crate::conquest_card::Action;
-use crate::{Running, from_fx_vec, fx_vec, sounds};
+use crate::{Running, from_fx_vec, fx_vec, overlay, sounds};
 use gc_map::{Kind, Map};
 use gc_match::battle::party_name;
 
@@ -1006,6 +1006,8 @@ impl Running {
             secs: v.left.as_secs_f32().ceil() as u32,
             voted: v.voted,
         });
+        let voting = vote_banner.is_some();
+        let field = gc_ui::hud::HudLayout::new(screen).field;
         let pause_banner = hold.as_ref().map(|h| PauseBanner {
             who: &h.who,
             secs: h.left.as_secs_f32().ceil() as u32,
@@ -1545,6 +1547,7 @@ impl Running {
             gc_ui::hud::draw_chevrons(&mut hud.draw, x + 1, y + 1, rank, gc_ui::ui::theme::INK);
             gc_ui::hud::draw_chevrons(&mut hud.draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
         }
+        let over_field = hud.draw.quads.len();
         // The regiment the mouse rests on: its card, after the delay.
         let hover_card = hover.and_then(|(h, enemy)| {
             let r = self.world.regiments.get(h)?;
@@ -1709,15 +1712,23 @@ impl Running {
         {
             draw_hint(&mut self.hud.draw, screen, &text, 0);
         }
-        self.draw_coach(screen);
-        self.draw_siege_panel(screen);
+        let card = self.draw_coach(screen);
+        let siege = self.draw_siege_panel(screen);
+        let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         // Under the top bar, and the faction's power buttons.
         let powers = if self.offered_powers().next().is_some() {
             gc_ui::powers::ROW_BOTTOM
         } else {
             0
         };
-        self.draw_news(screen, gc_ui::hud::TOP_BAR_HEIGHT + powers + 4);
+        let room = overlay::news_room(screen.0, card, siege.into_iter().chain(vote));
+        let before = self.hud.draw.quads.len();
+        self.draw_news(room, field.y + powers + 4);
+        // Moved in under the HUD's own quads, so the bar's tips and the cards
+        // by the cursor stay on top of it.
+        let quads = &mut self.hud.draw.quads;
+        let news = quads.len() - before;
+        quads[over_field..].rotate_right(news);
         upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,

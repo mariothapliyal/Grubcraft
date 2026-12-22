@@ -406,7 +406,7 @@ const TIP_YES: u32 = 120;
 const TIP_NO: u32 = 121;
 
 /// The vote banner's panel and its Yes and No buttons: the top right of
-/// the `field`, clear of the network lines at the top left.
+/// the `field`. The game keeps its news band clear of it.
 pub fn vote_rects(field: Rect) -> (Rect, Rect, Rect) {
     let w = 520.min(field.w - 2 * MARGIN).max(0);
     let panel = Rect::new(field.right() - MARGIN - w, field.y + MARGIN, w, 34);
