@@ -16,6 +16,7 @@
 use crate::alerts::{self, AlertData};
 use crate::conquest::{self, Block, CampDot, NodeDot, StructurePanel, TipsCard, TopBar};
 use crate::draw::{Color, DrawList, Rect, fit, mix, text_height, text_width, wrap};
+use crate::group_bar::{self, GroupBar};
 use crate::hero::{self, HeroPanel};
 use crate::icons::{self, Icon};
 use crate::match_kit::{self, KitData};
@@ -382,12 +383,12 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
     (
         "Orders",
         &[
-            ("L-click", "Select a regiment"),
-            ("L-drag", "Box select"),
+            ("L-click", "Select; twice or Ctrl: its type"),
+            ("L-drag", "Box select; Ctrl+A: whole army"),
+            ("Tab", "Next type selected (Shift: back)"),
             ("R-click", "March or attack; Alt: column; twice: run"),
             ("R-drag", "Line; Alt: deep; Ctrl: a road"),
-            ("Q", "Move, then click"),
-            ("W, A", "Attack, advance; Shift queues"),
+            ("Q, W, A", "Move, attack, advance; Shift queues"),
             ("S", "Workers clear land, then drag"),
             ("Wall", "Click twice to draw; Shift: 15 deg"),
             ("R or F", "Next formation (to Column, Wedge)"),
@@ -396,7 +397,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ("Z", "Brace spears; bows skirmish"),
             ("E, X", "Burn woods; torches at night"),
             ("S, D, V", "Hold; run; fall back"),
-            ("Ctrl+1-9", "Save a group"),
+            ("Ctrl+1-9", "Save a group (Alt: move into)"),
             ("1-9", "Recall a group"),
             ("Space", "Jump to alert"),
             ("R, Wheel", "Turn a building you place"),
@@ -410,8 +411,8 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ("Arrows", "Pan the camera"),
             ("Wheel", "Zoom"),
             ("Alt+Mid", "Rotate the view"),
-            (", .", "Turn the view"),
-            ("Home", "Reset rotation"),
+            (", . Home", "Turn the view; reset it"),
+            ("Shift+F2-5", "Saved view (Ctrl: save)"),
             ("Y", "Ride a regiment"),
             ("F6", "Hero's eye: WASD; hold Q wheel; E"),
             ("F8", "Director camera"),
@@ -429,7 +430,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
     (
         "Sandbox",
         &[
-            ("Tab", "Next side"),
+            ("Tab", "Next side (none selected)"),
             ("I", "Computer plays side"),
             ("B", "Place panel: Field types or any faction"),
             ("[ ]", "Choose the type"),
@@ -513,6 +514,8 @@ pub struct HudData<'a> {
     /// The Light the beacon button (a Siege, while a defender may light a
     /// beacon): `lit` when this player may light one now.
     pub beacon: Option<HandOverButton<'a>>,
+    /// The control-group bar and the whole-army button.
+    pub groups: GroupBar<'a>,
     /// The online match kit: chat, pings, the surrender vote and the pause
     /// banner. Default draws nothing.
     pub kit: KitData<'a>,
@@ -637,6 +640,10 @@ pub enum HudEvent {
     Dismiss,
     /// Light the Siege beacon the player may light.
     LightBeacon,
+    /// A control group's tab was clicked (its key, 0 to 9).
+    Group(usize),
+    /// The whole-army button was clicked.
+    Army,
     /// The surrender vote banner's Yes (`true`) or No was clicked.
     SurrenderVote(bool),
 }
@@ -1016,10 +1023,38 @@ impl Hud {
             &mut self.over,
             events,
         );
-        // The chat stands over the hero's panel, not on it.
+        // The group bar stands on the bar's left end, past a hero's panel.
+        let left = data.hero.map_or(0, |_| hero::PANEL_RIGHT);
+        let over_before = self.over.len();
+        let bar_tip = group_bar::draw(
+            draw,
+            (left, layout.bar.y, layout.field.right()),
+            input,
+            &mut self.press,
+            &data.groups,
+            &mut self.over,
+            events,
+        );
+        let bar_shown = self.over.len() > over_before;
+        if let Some(t) = bar_tip {
+            self.tip = Some(Tip {
+                id: t.id,
+                anchor: t.anchor,
+                name: t.name,
+                key: t.key,
+                text: t.text,
+                note: String::new(),
+            });
+        }
+        // The chat stands over the hero's panel and the group bar, not on them.
         let mut chat_field = layout.field;
-        if data.hero.is_some() {
-            let top = hero::panel_top(layout.bar.y);
+        if data.hero.is_some() || bar_shown {
+            let mut top = layout.bar.y;
+            if data.hero.is_some() {
+                top = hero::panel_top(layout.bar.y);
+            } else if bar_shown {
+                top -= group_bar::TAB_H + 16;
+            }
             chat_field.h = (top - chat_field.y).max(0);
         }
         let kit_tip = match_kit::draw(
@@ -2593,6 +2628,7 @@ mod tests {
                 alerts: extras.alerts,
                 idle_workers: None,
             },
+            groups: GroupBar::default(),
             kit: extras.kit,
             hero: extras.hero,
             top: extras.top,
@@ -2847,6 +2883,7 @@ mod tests {
                     ready,
                 }),
                 alerts: AlertData::default(),
+                groups: GroupBar::default(),
                 kit: KitData::default(),
                 hero: None,
                 top: None,
@@ -2905,6 +2942,7 @@ mod tests {
                     ready: false,
                 }),
                 alerts: AlertData::default(),
+                groups: GroupBar::default(),
                 kit: KitData::default(),
                 hero: None,
                 top: None,
@@ -2994,6 +3032,7 @@ mod tests {
             tray_title: "",
             deployment: None,
             alerts: AlertData::default(),
+            groups: GroupBar::default(),
             kit: KitData::default(),
             top: None,
             structure: None,
@@ -3636,6 +3675,7 @@ mod tests {
                     tray_title: "",
                     deployment: None,
                     alerts: AlertData::default(),
+                    groups: GroupBar::default(),
                     kit: KitData::default(),
                     top: None,
                     structure: None,
@@ -3707,6 +3747,7 @@ mod tests {
                 tray_title: "",
                 deployment: None,
                 alerts: AlertData::default(),
+                groups: GroupBar::default(),
                 kit: KitData::default(),
                 top: None,
                 structure: None,
@@ -3752,11 +3793,19 @@ mod tests {
         };
         let (all, in_match) = (keys(true), keys(false));
         for key in [
-            "Tab", "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C", "Shift+V",
+            "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C", "Shift+V",
         ] {
             assert!(all.contains(&key), "{key}");
             assert!(!in_match.contains(&key), "{key}");
         }
+        // Tab steps through a selection's types in a match; its next side
+        // is the sandbox's.
+        let side = |tools| {
+            (help_groups(tools).iter())
+                .flat_map(|(_, keys)| *keys)
+                .any(|(_, what)| what.starts_with("Next side"))
+        };
+        assert!(side(true) && !side(false));
         // The clock and sound keys still work against the computer.
         for key in ["P", "- =", "M  N", "F11"] {
             assert!(in_match.contains(&key), "{key}");
@@ -3798,6 +3847,7 @@ mod tests {
             tray_title: "",
             deployment: None,
             alerts: AlertData::default(),
+            groups: GroupBar::default(),
             kit: KitData::default(),
             top: None,
             structure: None,
@@ -3897,6 +3947,7 @@ mod tests {
             tray_title: "Selected",
             deployment: None,
             alerts: AlertData::default(),
+            groups: GroupBar::default(),
             kit: KitData::default(),
             top: None,
             structure: None,

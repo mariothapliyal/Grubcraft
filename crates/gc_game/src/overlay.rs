@@ -328,9 +328,8 @@ impl Running {
     /// The selection's formation: `None` with nothing selected, `Some(None)`
     /// when they stand in different ones.
     pub(crate) fn selection_formation(&self) -> Option<Option<Formation>> {
-        let mut formations = self
-            .selected
-            .regiments()
+        let focused = self.focused();
+        let mut formations = focused
             .iter()
             .filter_map(|&h| self.world.regiments.get(h))
             .map(|r| r.formation);

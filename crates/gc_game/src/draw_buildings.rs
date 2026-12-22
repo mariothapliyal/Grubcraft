@@ -214,7 +214,7 @@ impl Running {
             &self.wall_lines,
             &mut self.instances,
         );
-        if let Some(h) = self.picked_structure() {
+        for &h in self.selected.structures() {
             buildings::push_rim(&self.world, h, ground, &mut self.instances);
             let colour = color_of(parties, self.sandbox.side);
             buildings::push_rally(&self.world, h, colour, &mut self.instances);
@@ -345,7 +345,7 @@ impl Running {
     /// stage, shaken by the blows on it, the crews on tier upgrades, and
     /// fallen buildings sinking (after `Art::begin`).
     pub(crate) fn push_building_models(&mut self) {
-        let picked = self.picked_structure();
+        let picked = self.selected.structures().to_vec();
         let ghost = self.building_ghost_view();
         let (Some(art), Some(structures)) = (&mut self.art, self.world.structures()) else {
             return;
@@ -500,7 +500,7 @@ impl Running {
                 }
             }
             if !pieces.is_empty() {
-                let highlight = if picked == Some(s.handle) { 40 } else { 0 };
+                let highlight = if picked.contains(&s.handle) { 40 } else { 0 };
                 let (shake, rise) = self.siege.jolt(s.handle);
                 for p in &pieces {
                     // Shaken as one: every piece keeps the height it has
@@ -535,7 +535,7 @@ impl Running {
                 }
             } else if let Some(model) = art.looks.model_of(&s) {
                 let (shake, rise) = self.siege.jolt(s.handle);
-                let highlight = if picked == Some(s.handle) { 40 } else { 0 };
+                let highlight = if picked.contains(&s.handle) { 40 } else { 0 };
                 let along = !self.buildings.is_deck(s.building);
                 // A still model at `pos`, `lift` above the ground there.
                 let mut push = |model: usize, pos: Vec2, facing: Vec2, lift: f32| {

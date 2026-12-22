@@ -27,6 +27,7 @@ use glam::{Vec2, Vec3};
 
 use crate::conquest_card::Action;
 use crate::past::Winding;
+use crate::selection;
 use crate::{Running, from_fx_vec, fx_vec, overlay, sounds};
 use gc_map::{Kind, Map};
 use gc_match::battle::party_name;
@@ -596,7 +597,7 @@ impl Running {
             .generals()
             .find(|g| g.party == side && g.fell.is_none())
             .map(|g| g.regiment);
-        for &h in self.selected.regiments() {
+        for h in self.focused() {
             let Some(r) = self.world.regiments.get(h).filter(|r| r.owner == side) else {
                 continue;
             };
@@ -643,6 +644,11 @@ impl Running {
         let name = match unit {
             Some(u) if same => self.units.names[u as usize].clone(),
             _ => format!("{n} regiments"),
+        };
+        let name = if self.focused_type().is_some() {
+            format!("{name} ({n} of {})", self.selected.regiments().len())
+        } else {
+            name
         };
         let selection = Selection {
             name: "",
@@ -844,11 +850,9 @@ impl Running {
         self.drop_stale_power();
         self.drop_stale_cast();
         // A building stays selected while it stands and is ours.
-        if (self.selected.structure())
-            .is_some_and(|h| self.world.structures().and_then(|s| s.owner(h)) != Some(side))
-        {
-            self.selected.drop_structure();
-        }
+        let structures = self.world.structures();
+        self.selected
+            .retain_structures(|&h| structures.and_then(|s| s.owner(h)) == Some(side));
         let tick = self.world.tick_count();
         if self
             .hud
@@ -888,7 +892,8 @@ impl Running {
             self.hud.notes.clear();
         }
         let picked_structure = self.picked_structure();
-        if self.selected_workers().next().is_none() {
+        let focused = self.focused();
+        if !focused.iter().any(|&h| self.is_worker(h)) && self.conquest_match() {
             self.set_build_menu(false);
             if matches!(
                 self.hud.armed,
@@ -931,6 +936,9 @@ impl Running {
                 gc_ui::Rect::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
             });
 
+        let narrowed = self.focused_type().is_some();
+        let group_tabs = self.group_tabs();
+        let army_button = self.army_offered();
         let selection = (!self.selected.regiments().is_empty())
             .then(|| self.selection_info(side))
             .flatten();
@@ -1197,7 +1205,7 @@ impl Running {
                         f32::from(s.depth),
                     ],
                     color: crate::color_of(&self.parties, s.owner),
-                    selected: picked_structure == Some(s.handle),
+                    selected: self.selected.structures().contains(&s.handle),
                 }));
         }
         if let Some(heart) = self.world.heart() {
@@ -1240,7 +1248,7 @@ impl Running {
                 rank: r.rank,
                 state: card_state(r.morale),
                 engaged: r.engaged,
-                selected: picked(h),
+                selected: picked(h) && (!narrowed || focused.contains(&h)),
                 order: self
                     .world
                     .regiments
@@ -1255,7 +1263,7 @@ impl Running {
         let hero = if hud.hero_preview {
             Some(preview_hero(crate::color_of(&self.parties, side)))
         } else {
-            match self.selected.regiments() {
+            match focused.as_slice() {
                 &[h] => hero_panel(&self.world, h, &self.units.names, |p| {
                     crate::color_of(&self.parties, p)
                 }),
@@ -1286,13 +1294,13 @@ impl Running {
         grid[SLOT_ATTACK].state = ready(has_orders);
         grid[SLOT_ADVANCE].state = ready(has_orders);
         grid[SLOT_FORMATION].state = ready(has_orders);
-        let has_spears = self.selected.regiments().iter().any(|&h| {
+        let has_spears = focused.iter().any(|&h| {
             self.world
                 .regiments
                 .get(h)
                 .is_some_and(|r| self.units.stats[r.unit as usize].reach)
         });
-        let has_bows = self.selected.regiments().iter().any(|&h| {
+        let has_bows = focused.iter().any(|&h| {
             self.world
                 .regiments
                 .get(h)
@@ -1442,19 +1450,28 @@ impl Running {
             progress: 0,
         }; QUEUE_SLOTS];
         let mut queued = 0;
-        if let Some((h, p)) = picked_structure.zip(self.world.production()) {
-            for (i, &u) in p.queue_of(h).iter().take(QUEUE_SLOTS).enumerate() {
-                queue[i] = QueueItem {
-                    name: self
-                        .units
-                        .names
-                        .get(usize::from(u))
+        if let Some(p) = self.world.production() {
+            let buildings = self.selected.structures();
+            let lengths: Vec<usize> = buildings.iter().map(|&h| p.queue_of(h).len()).collect();
+            for (b, i) in selection::side_by_side(&lengths, QUEUE_SLOTS) {
+                let h = buildings[b];
+                queue[queued] = QueueItem {
+                    name: (self.units.names)
+                        .get(usize::from(p.queue_of(h)[i]))
                         .map_or("", String::as_str),
                     progress: self.world.queue_percent(h, i).unwrap_or(0),
                 };
-                queued = i + 1;
+                queued += 1;
             }
         }
+        let many = self.selected.structures().len();
+        let picked_name = picked_structure
+            .and_then(|h| self.world.structures()?.get(h))
+            .map(|s| match many {
+                0 | 1 => self.buildings.name(s.building).to_string(),
+                _ => format!("{many} x {}", self.buildings.name(s.building)),
+            })
+            .unwrap_or_default();
         // Tips: on the building being placed, else on the selected one when
         // its info button is on.
         let laying = match hud.armed {
@@ -1484,7 +1501,7 @@ impl Running {
                 let mine = s.owner == self.sandbox.side;
                 let mine_up = mine && s.finished();
                 StructurePanel {
-                    name: self.buildings.name(s.building),
+                    name: &picked_name,
                     color: crate::color_of(&self.parties, s.owner),
                     hp: s.hp,
                     max_hp: s.max_hp,
@@ -1591,6 +1608,10 @@ impl Running {
         }
         hud.events.clear();
         let data = HudData {
+            groups: gc_ui::group_bar::GroupBar {
+                army_button,
+                tabs: &group_tabs,
+            },
             grid: &grid,
             status,
             selection: selection.as_ref().map(|(name, s)| Selection {
@@ -1768,6 +1789,8 @@ impl Running {
                 self.ui_sound(sounds::UiSound::Select);
             }
             HudEvent::Command(slot) => self.grid_press(slot),
+            HudEvent::Group(n) => self.recall_group(n),
+            HudEvent::Army => self.select_whole_army(),
             HudEvent::Power(slot) => self.power_press(slot),
             HudEvent::Alert(id) if id >= PING_ALERT_BASE => {
                 let ping = self.online.as_ref().and_then(|o| {
@@ -2467,12 +2490,17 @@ impl Running {
         })
     }
 
+    /// Look at `p`: a short way glides there, a long one cuts.
     pub fn look_at(&mut self, p: Vec2) {
-        let focus = p.clamp(Vec2::ZERO, Vec2::splat(self.camera.map_size));
-        let height = self.heightmap.height_at(focus.x, focus.y);
-        let camera = self.camera_mut();
-        camera.focus = focus;
-        camera.focus_height = height;
+        let smooth = self.menu.settings().smooth_camera;
+        self.director.stop();
+        self.camera_mut();
+        if self.hands.glide.look_at(&mut self.camera, p, smooth) {
+            let height = self
+                .heightmap
+                .height_at(self.camera.focus.x, self.camera.focus.y);
+            self.camera.focus_height = height;
+        }
     }
 }
 
@@ -2672,7 +2700,7 @@ fn wait_of(w: gc_sim::Waiting) -> Wait {
 }
 
 /// The picture for a troop: a bow, a spear or a sword by how it fights.
-fn troop_icon(s: &gc_sim::UnitStats) -> Icon {
+pub(crate) fn troop_icon(s: &gc_sim::UnitStats) -> Icon {
     if s.range.raw() > 0 {
         Icon::Bow
     } else if s.reach {

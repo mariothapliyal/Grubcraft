@@ -112,6 +112,11 @@ impl RtsCamera {
         proj * view
     }
 
+    /// The world-space ray through a point of the screen.
+    pub fn ray_through(&self, ndc: Vec2) -> (Vec3, Vec3) {
+        unproject(self.view_proj().inverse(), ndc)
+    }
+
     /// The directions that are right and up on the screen.
     pub fn screen_axes(&self) -> (Vec3, Vec3) {
         let back = self.offset_dir();
@@ -154,6 +159,7 @@ impl RtsCamera {
     }
 
     /// Multiply the distance by `factor` (< 1 zooms in).
+    #[cfg(test)]
     pub fn zoom(&mut self, factor: f32) {
         if factor.is_finite() {
             self.set_distance(self.distance * factor);
@@ -207,6 +213,169 @@ impl RtsCamera {
         } else {
             self.home_yaw
         };
+    }
+}
+
+/// The time constants the bird's-eye view follows its goal with, in seconds.
+const PAN_EASE: f32 = 0.06;
+const ZOOM_EASE: f32 = 0.08;
+/// A jump further than this many view distances (about a screen) cuts.
+const GLIDE_REACH: f32 = 1.0;
+/// A ray flatter than this has no steady ground point to zoom about.
+const ANCHOR_MIN_FALL: f32 = 0.08;
+
+/// The ground point a zoom holds still, and where on screen it is held.
+#[derive(Clone, Copy, Debug)]
+struct Anchor {
+    /// Normalised device coordinates.
+    ndc: Vec2,
+    ground: Vec3,
+}
+
+/// The weight of the bird's-eye camera: where keys, edges, the wheel and
+/// jumps have asked the view to be, and the view following it. It holds
+/// nothing while the view is at rest, so whatever else sets the camera (the
+/// director, a saved match, the viewer) need only [`Glide::stop`] it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Glide {
+    focus: Option<Vec2>,
+    distance: Option<f32>,
+    anchor: Option<Anchor>,
+}
+
+/// One step of following a goal that moved at `speed` over the step, with
+/// time constant `tau`: exact for a steady speed, so the frame rate does not
+/// change where the view is. Returns the new place.
+fn follow(at: f32, from: f32, to: f32, speed: f32, tau: f32, dt: f32) -> f32 {
+    if tau <= 0.0 {
+        return to;
+    }
+    to - speed * tau + (at - from + speed * tau) * (-dt / tau).exp()
+}
+
+impl Glide {
+    /// Let go: the camera stays where it is.
+    pub fn stop(&mut self) {
+        *self = Glide::default();
+    }
+
+    /// Whether a zoom is still holding a point under the pointer.
+    #[cfg(test)]
+    pub fn holding(&self) -> bool {
+        self.anchor.is_some()
+    }
+
+    /// Where the zoom is going.
+    pub fn distance_goal(&self, cam: &RtsCamera) -> f32 {
+        self.distance.unwrap_or(cam.distance)
+    }
+
+    /// Move the view straight away by `delta` tiles (a drag), goal and all.
+    pub fn drag(&mut self, cam: &mut RtsCamera, dx: f32, dy: f32) {
+        let before = cam.focus;
+        cam.pan(dx, dy);
+        let moved = cam.focus - before;
+        if let Some(goal) = &mut self.focus {
+            *goal += moved;
+        }
+        if let Some(a) = &mut self.anchor {
+            a.ground += Vec3::new(moved.x, 0.0, moved.y);
+        }
+    }
+
+    /// Ask for a zoom to `factor` times the distance, holding `anchor` (a
+    /// point of the screen and the ground there) if one is given, else
+    /// about the middle.
+    pub fn zoom(&mut self, cam: &RtsCamera, factor: f32, anchor: Option<(Vec2, Vec3)>) {
+        if !factor.is_finite() {
+            return;
+        }
+        let to = (self.distance_goal(cam) * factor).clamp(MIN_DISTANCE, MAX_DISTANCE);
+        self.distance = Some(to);
+        self.anchor = anchor
+            .filter(|&(ndc, _)| cam.ray_through(ndc).1.y < -ANCHOR_MIN_FALL)
+            .map(|(ndc, ground)| Anchor { ndc, ground });
+        // The held point says where the focus goes.
+        if self.anchor.is_some() {
+            self.focus = None;
+        }
+    }
+
+    /// Look at `p`: glide there if it is less than a screen away, else cut.
+    /// Returns true for a cut.
+    pub fn look_at(&mut self, cam: &mut RtsCamera, p: Vec2, smooth: bool) -> bool {
+        let p = p.clamp(Vec2::ZERO, Vec2::splat(cam.map_size));
+        let cut = !smooth || p.distance(cam.focus) > cam.distance * GLIDE_REACH;
+        self.anchor = None;
+        if cut {
+            cam.focus = p;
+            self.focus = None;
+        } else {
+            self.focus = Some(p);
+        }
+        cut
+    }
+
+    /// Follow the goals for `dt` seconds while the keys and edges push at
+    /// `push` (screen fractions a second, right and up). With `smooth` off
+    /// the view is at its goal at once.
+    pub fn advance(&mut self, cam: &mut RtsCamera, push: Vec2, dt: f32, smooth: bool) {
+        let dt = dt.max(0.0);
+        let before = cam.focus;
+        if push != Vec2::ZERO || self.focus.is_some() {
+            let from = self.focus.unwrap_or(cam.focus);
+            let mut ahead = cam.clone();
+            ahead.focus = from;
+            ahead.pan(push.x * dt, push.y * dt);
+            let to = ahead.focus;
+            let speed = if dt > 0.0 {
+                (to - from) / dt
+            } else {
+                Vec2::ZERO
+            };
+            let tau = if smooth { PAN_EASE } else { 0.0 };
+            cam.focus = Vec2::new(
+                follow(cam.focus.x, from.x, to.x, speed.x, tau, dt),
+                follow(cam.focus.y, from.y, to.y, speed.y, tau, dt),
+            )
+            .clamp(Vec2::ZERO, Vec2::splat(cam.map_size));
+            let there = push == Vec2::ZERO && cam.focus.distance(to) < cam.distance * 1e-4;
+            if there {
+                cam.focus = to;
+            }
+            self.focus = (!there).then_some(to);
+        }
+        if let Some(a) = &mut self.anchor {
+            let moved = cam.focus - before;
+            a.ground += Vec3::new(moved.x, 0.0, moved.y);
+        }
+        if let Some(to) = self.distance {
+            let tau = if smooth { ZOOM_EASE } else { 0.0 };
+            // In proportion, so zooming in and out feel alike.
+            let at = follow(cam.distance.ln(), to.ln(), to.ln(), 0.0, tau, dt).exp();
+            let there = (at / to - 1.0).abs() < 1e-4;
+            cam.set_distance(if there { to } else { at });
+            self.distance = (!there).then_some(to);
+        }
+    }
+
+    /// Put the held ground point back under its place on screen: after
+    /// [`Glide::advance`] and the ground's height under the view are set.
+    /// `still` says the height has come to rest; a finished zoom then lets
+    /// go of the point.
+    pub fn settle(&mut self, cam: &mut RtsCamera, still: bool) {
+        let Some(a) = self.anchor else {
+            return;
+        };
+        let (origin, dir) = cam.ray_through(a.ndc);
+        if dir.y < -ANCHOR_MIN_FALL {
+            let hit = origin + dir * ((a.ground.y - origin.y) / dir.y);
+            let shift = Vec2::new(a.ground.x - hit.x, a.ground.z - hit.z);
+            cam.focus = (cam.focus + shift).clamp(Vec2::ZERO, Vec2::splat(cam.map_size));
+        }
+        if still && self.distance.is_none() {
+            self.anchor = None;
+        }
     }
 }
 
@@ -721,6 +890,94 @@ fn wrap_angle(a: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How far, in pixels of a 1280x720 window, `p` shows from `ndc`.
+    fn off_by(cam: &RtsCamera, p: Vec3, ndc: Vec2) -> f32 {
+        let clip = cam.view_proj() * p.extend(1.0);
+        ((clip.xy() / clip.w - ndc) * Vec2::new(640.0, 360.0)).length()
+    }
+
+    #[test]
+    fn zooming_holds_the_ground_under_the_pointer() {
+        for (ndc, factor) in [
+            (Vec2::new(0.6, 0.5), 0.5),
+            (Vec2::new(-0.8, -0.6), 0.4),
+            (Vec2::new(0.3, -0.2), 1.9),
+        ] {
+            let mut cam = RtsCamera::new(512.0, Vec2::splat(256.0));
+            cam.focus_height = 2.0;
+            cam.yaw = 0.3;
+            let (o, d) = cam.ray_through(ndc);
+            let ground = o + d * ((3.5 - o.y) / d.y);
+            let mut glide = Glide::default();
+            glide.zoom(&cam, factor, Some((ndc, ground)));
+            for frame in 0..90 {
+                glide.advance(&mut cam, Vec2::ZERO, 1.0 / 60.0, true);
+                // The ground under the view rises as it goes.
+                cam.focus_height += (4.0 - cam.focus_height) * 0.1;
+                let still = (cam.focus_height - 4.0).abs() < 0.01;
+                glide.settle(&mut cam, still);
+                let off = off_by(&cam, ground, ndc);
+                assert!(off < 1.0, "frame {frame}: {off} px");
+            }
+            assert!(!glide.holding());
+            assert!((cam.distance - DEFAULT_DISTANCE * factor).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn the_ease_does_not_depend_on_the_frame_rate() {
+        let run = |fps: u32| {
+            let mut cam = RtsCamera::new(512.0, Vec2::splat(256.0));
+            let mut glide = Glide::default();
+            glide.zoom(&cam, 0.5, None);
+            let mut seen = Vec::new();
+            // Half a second of a held key, then let go, sampled each sixth.
+            for frame in 0..fps {
+                let push = if frame < fps / 2 { Vec2::X } else { Vec2::ZERO };
+                // The pan's reach follows the distance, so hold it first.
+                glide.advance(&mut cam, push, 1.0 / fps as f32, true);
+                if (frame + 1) % (fps / 6) == 0 {
+                    seen.push((cam.focus, cam.distance));
+                }
+            }
+            seen
+        };
+        for (i, (a, b)) in run(30).iter().zip(run(144)).enumerate() {
+            assert!((a.1 - b.1).abs() < 0.01, "{i}: {} {}", a.1, b.1);
+        }
+        let pan = |fps: u32| {
+            let mut cam = RtsCamera::new(512.0, Vec2::splat(256.0));
+            let mut glide = Glide::default();
+            let mut seen = Vec::new();
+            for frame in 0..fps {
+                let push = if frame < fps / 2 { Vec2::X } else { Vec2::ZERO };
+                glide.advance(&mut cam, push, 1.0 / fps as f32, true);
+                if (frame + 1) % (fps / 6) == 0 {
+                    seen.push(cam.focus);
+                }
+            }
+            seen
+        };
+        for (i, (a, b)) in pan(30).iter().zip(pan(144)).enumerate() {
+            assert!(a.distance(b) < 0.01, "{i}: {a} {b}");
+        }
+    }
+
+    #[test]
+    fn a_short_jump_glides_and_a_long_one_cuts() {
+        let mut cam = RtsCamera::new(512.0, Vec2::splat(256.0));
+        let mut glide = Glide::default();
+        assert!(!glide.look_at(&mut cam, Vec2::new(300.0, 256.0), true));
+        assert_eq!(cam.focus, Vec2::splat(256.0));
+        glide.advance(&mut cam, Vec2::ZERO, 0.06, true);
+        assert!(cam.focus.x > 256.0 && cam.focus.x < 300.0);
+        glide.advance(&mut cam, Vec2::ZERO, 2.0, true);
+        assert_eq!(cam.focus, Vec2::new(300.0, 256.0));
+        assert!(glide.look_at(&mut cam, Vec2::new(20.0, 20.0), true));
+        assert_eq!(cam.focus, Vec2::new(20.0, 20.0));
+        assert!(glide.look_at(&mut cam, Vec2::new(30.0, 20.0), false));
+    }
 
     #[test]
     fn screen_axes_are_perpendicular_to_each_other_and_the_view() {

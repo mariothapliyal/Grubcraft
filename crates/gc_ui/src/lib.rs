@@ -13,6 +13,7 @@
 pub mod alerts;
 pub mod conquest;
 pub mod draw;
+pub mod group_bar;
 pub mod guide;
 pub mod hero;
 pub mod hud;

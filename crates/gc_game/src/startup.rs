@@ -456,6 +456,7 @@ impl App {
             columns: Vec::new(),
             last_group_key: None,
             last_right: None,
+            hands: Default::default(),
             attack_mark: None,
             attack_warn: None,
             parley: None,

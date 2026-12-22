@@ -511,6 +511,7 @@ impl Running {
             columns,
             last_group_key,
             last_right,
+            hands,
             attack_mark,
             attack_warn,
             parley,
@@ -696,6 +697,7 @@ impl Running {
         columns.clear();
         *last_group_key = None;
         *last_right = None;
+        *hands = Default::default();
         *attack_mark = None;
         *attack_warn = None;
         *parley = None;

@@ -22,7 +22,7 @@ use crate::sandbox_tools::sandbox_tool;
 use crate::startup::{App, GPU_TIMES_FROM};
 use crate::{
     DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, models,
-    replays, sounds, viewer,
+    replays, selection, sounds, viewer,
 };
 
 /// What P leaves `paused` as offline. A replay played to its end stays
@@ -155,14 +155,18 @@ impl ApplicationHandler for App {
                     if r.input.alt {
                         r.camera_mut().rotate(dx * 3.0);
                     } else {
-                        r.camera_mut().pan(-dx, dy);
+                        r.drag_view(-dx, dy);
                     }
                     r.input.middle_dragged = true;
                 }
                 r.input.cursor = Some(position);
             }
-            // Over the bar the wheel is not the camera's.
-            WindowEvent::MouseWheel { .. } if r.hud_wants_mouse() => {}
+            // Over the bar the wheel zooms about the middle; a trackpad's
+            // scroll there does not pan.
+            WindowEvent::MouseWheel {
+                delta: MouseScrollDelta::PixelDelta(_),
+                ..
+            } if r.hud_wants_mouse() => {}
             // While a building is being placed a mouse wheel turns it
             // instead; a trackpad still pans.
             WindowEvent::MouseWheel {
@@ -182,12 +186,12 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 match delta {
-                    MouseScrollDelta::LineDelta(_, y) => r.camera_mut().zoom(0.88f32.powf(y)),
+                    MouseScrollDelta::LineDelta(_, y) => r.zoom_at_pointer(0.88f32.powf(y)),
                     // Trackpads send pixel deltas: two-finger scroll pans, as in
                     // every Mac map app.
                     MouseScrollDelta::PixelDelta(p) => {
                         let size = r.window.inner_size();
-                        r.camera_mut().pan(
+                        r.drag_view(
                             -p.x as f32 / size.width as f32,
                             p.y as f32 / size.height as f32,
                         );
@@ -195,7 +199,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::PinchGesture { delta, .. } => {
-                r.camera_mut().zoom(1.0 - delta as f32);
+                r.zoom_at_pointer(1.0 - delta as f32);
             }
             WindowEvent::RotationGesture { delta, .. } => {
                 r.camera_mut().rotate(delta.to_radians());
@@ -240,6 +244,29 @@ impl ApplicationHandler for App {
                     }
                     let grid_key =
                         down && !event.repeat && !r.input.shift && !r.input.command && !r.input.alt;
+                    // Tab steps through the types selected; with nothing
+                    // selected it is the sandbox's next side.
+                    if code == KeyCode::Tab {
+                        if down && !event.repeat {
+                            r.tab_key(r.input.shift);
+                        }
+                        return;
+                    }
+                    // Saved views: Shift+F2 to F5 goes, with Ctrl it saves.
+                    if down
+                        && !event.repeat
+                        && r.input.shift
+                        && !r.input.alt
+                        && !r.in_person()
+                        && let Some(view) = faction_powers::key_slot(code)
+                    {
+                        if r.input.command {
+                            r.save_view(view);
+                        } else {
+                            r.go_to_view(view);
+                        }
+                        return;
+                    }
                     // The sandbox's clock keys would change this machine's
                     // game and nobody else's; its editing tools also change
                     // what a replay plays. Its other tools, the developer's
@@ -351,7 +378,6 @@ impl ApplicationHandler for App {
                             r.speed = (r.speed + 1).min(SPEEDS.len() - 1);
                             r.sandbox.dirty = true;
                         }
-                        KeyCode::Tab if down && !event.repeat => r.switch_side(),
                         KeyCode::KeyI if down && !event.repeat => r.cycle_mind(),
                         KeyCode::KeyB if down && !event.repeat && r.conquest_match() => {
                             r.set_build_menu(!r.hud.build_menu);
@@ -378,6 +404,17 @@ impl ApplicationHandler for App {
                         // Shift+R: the dev tool; plain R is the grid's Formation.
                         KeyCode::KeyR if down && !event.repeat && reload_key => r.reload_data(),
                         // The grid's keys leave Cmd/Ctrl/Alt chords to the system.
+                        // Ctrl+A: the whole army.
+                        KeyCode::KeyA
+                            if down
+                                && !event.repeat
+                                && r.input.command
+                                && !r.input.alt
+                                && !r.input.shift
+                                && r.watching.is_none() =>
+                        {
+                            r.select_whole_army();
+                        }
                         KeyCode::KeyQ if grid_key => r.battle_press(hud::SLOT_MOVE),
                         KeyCode::KeyW if grid_key => r.battle_press(hud::SLOT_ATTACK),
                         // A advances (attack-move); with a hero selected, A and S
@@ -688,6 +725,7 @@ impl Running {
                 self.input.left_down = None;
             }
             (MouseButton::Left, ElementState::Released) => {
+                let before = self.selected.structures().to_vec();
                 if self.input.shift {
                     self.selected.drop_structure();
                 } else {
@@ -697,7 +735,11 @@ impl Running {
                 self.rob = None;
                 self.company = None;
                 if let Some(rect) = self.selection_box() {
+                    self.hands.clicks.forget();
                     self.regiments_in_box(rect);
+                    let mut boxed = std::mem::take(&mut self.boxed);
+                    selection::fighters_first(&mut boxed, |h| self.is_worker(h));
+                    self.boxed = boxed;
                     for i in 0..self.boxed.len() {
                         let h = self.boxed[i];
                         self.selected.add(h);
@@ -730,14 +772,17 @@ impl Running {
                         None => self.own_regiment_at_cursor(reach),
                     };
                     match own {
-                        Some(h) => self.selected.toggle(h),
+                        Some(h) => self.click_troop(h),
                         None => {
+                            if building.is_none() {
+                                self.hands.clicks.forget();
+                            }
                             if let Some(k) = caravan {
                                 self.open_rob(k);
                             } else if let Some(k) = company {
                                 self.open_company(k);
                             } else if let Some(b) = building {
-                                self.selected.select_structure(b);
+                                self.click_building(b, before);
                             } else if let Some(k) = self.hamlet_under_cursor() {
                                 // Nothing of yours there: the hamlet's
                                 // garrison or green opens its parley panel.

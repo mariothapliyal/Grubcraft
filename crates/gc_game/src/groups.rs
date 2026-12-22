@@ -2,31 +2,29 @@
 
 use std::time::Instant;
 
+use crate::selection::{self, Picked};
+use crate::{DOUBLE_TAP, Running, army_label, buildings, sounds};
 use gc_audio::VoiceLine;
 use gc_match::battle;
 use gc_sim::RegimentHandle;
 use gc_sim::arrange::Army;
-use glam::Vec2;
-
-use crate::convert::from_fx_vec;
-use crate::selection::Picked;
-use crate::{DOUBLE_TAP, Running, army_label, buildings, sounds};
 
 impl Running {
-    /// Number keys: Ctrl/Cmd+n saves the selection as group n (with
-    /// Shift, locked as an army that keeps its shape between orders),
-    /// Alt+n sends the selection to join army n, n recalls it (Shift adds
-    /// it), and n twice quickly centres the camera on it.
+    /// Number keys: Ctrl/Cmd+n saves the selection as group n (with Alt,
+    /// moving it there and out of every other group; with Shift, locked as an
+    /// army that keeps its shape between orders), Alt+n sends the selection
+    /// to join army n, n recalls it (Shift adds it), and n twice quickly
+    /// centres the camera on it.
     pub(crate) fn control_group(&mut self, n: usize) {
         if self.input.command && self.input.shift {
             self.lock_army(n);
             return;
         }
         if self.input.command {
-            self.control_groups[n].clear();
-            self.control_groups[n].extend_from_slice(self.selected.regiments());
-            if self.armies[n].take().is_some() {
-                self.say(format!("Group {} saved: no longer an army.", army_label(n)));
+            if self.input.alt {
+                self.steal_into(n);
+            } else if !self.selected.is_nothing() {
+                self.save_group(n);
             }
             return;
         }
@@ -34,28 +32,86 @@ impl Running {
             self.join_army(n);
             return;
         }
+        self.recall_group(n);
+    }
+
+    /// Make the selection, regiments or buildings, group n.
+    fn save_group(&mut self, n: usize) {
+        self.control_groups[n].clear();
+        self.control_groups[n].extend_from_slice(self.selected.regiments());
+        self.hands.building_groups[n].clear();
+        self.hands.building_groups[n].extend_from_slice(self.selected.structures());
+        if self.armies[n].take().is_some() {
+            self.say(format!("Group {} saved: no longer an army.", army_label(n)));
+        }
+    }
+
+    /// Ctrl/Cmd+Alt+n: move the selection into group n and out of the rest.
+    fn steal_into(&mut self, n: usize) {
+        let regiments = self.selected.regiments().to_vec();
+        let buildings = self.selected.structures().to_vec();
+        if !regiments.is_empty() {
+            self.hands.building_groups[n].clear();
+        } else if !buildings.is_empty() {
+            self.control_groups[n].clear();
+            self.armies[n] = None;
+        }
+        let gained = selection::steal(&mut self.control_groups, n, &regiments);
+        selection::steal(&mut self.hands.building_groups, n, &buildings);
+        // Newcomers have no place in an army's shape, and one regiment left
+        // is no army.
+        if gained && self.armies[n].take().is_some() {
+            self.say(format!(
+                "Group {} changed: no longer an army.",
+                army_label(n)
+            ));
+        }
+        for (army, group) in self.armies.iter_mut().zip(&self.control_groups) {
+            if group.len() < 2 {
+                *army = None;
+            }
+        }
+    }
+
+    /// Select group n (Shift adds it), and centre on it when asked twice.
+    pub(crate) fn recall_group(&mut self, n: usize) {
         let (regiments, side) = (&self.world.regiments, self.sandbox.side);
         self.control_groups[n].retain(|&h| regiments.get(h).is_some_and(|r| r.owner == side));
-        if !self.input.shift {
-            self.selected.clear_regiments();
+        let structures = self.world.structures();
+        self.hands.building_groups[n]
+            .retain(|&h| structures.and_then(|s| s.owner(h)) == Some(side));
+        if self.hands.building_groups[n].is_empty() {
+            if !self.input.shift {
+                self.selected.clear_regiments();
+            }
+            for &h in &self.control_groups[n] {
+                self.selected.add(h);
+            }
+        } else {
+            let group = &self.hands.building_groups[n];
+            let kind = |h| structures.and_then(|s| s.get(h)).map(|s| s.building);
+            // Buildings of one type at a time.
+            let mut all =
+                if self.input.shift && self.selected.structure().and_then(kind) == kind(group[0]) {
+                    self.selected.structures().to_vec()
+                } else {
+                    Vec::new()
+                };
+            for &h in group {
+                if !all.contains(&h) {
+                    all.push(h);
+                }
+            }
+            self.selected.select_structures(all);
         }
-        for &h in &self.control_groups[n] {
-            self.selected.add(h);
-        }
-        if !self.selected.regiments().is_empty() {
+        if !self.selected.is_nothing() {
             self.ui_sound(sounds::UiSound::Select);
             self.voice_line(VoiceLine::Select);
         }
         let now = Instant::now();
         let double = matches!(self.last_group_key, Some((k, t)) if k == n && now - t < DOUBLE_TAP);
         self.last_group_key = Some((n, now));
-        if double && !self.control_groups[n].is_empty() {
-            let sum: Vec2 = self.control_groups[n]
-                .iter()
-                .filter_map(|&h| self.world.regiments.position(h))
-                .map(from_fx_vec)
-                .sum();
-            let centre = sum / self.control_groups[n].len() as f32;
+        if double && let Some(centre) = self.group_centre(n) {
             self.look_at(centre);
         }
     }
@@ -75,6 +131,7 @@ impl Running {
         };
         self.control_groups[n].clear();
         self.control_groups[n].extend_from_slice(self.selected.regiments());
+        self.hands.building_groups[n].clear();
         self.armies[n] = Some(army);
         self.ui_sound(sounds::UiSound::Select);
         self.say(format!(

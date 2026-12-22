@@ -9,10 +9,10 @@ use crate::hud::Armed;
 use crate::{Running, buildings, from_fx_vec, fx_vec, person_cast, steer_predict, viewer};
 
 impl Running {
-    /// The one selected regiment, when it is a hero of your side with a kit
+    /// The one regiment in focus, when it is a hero of your side with a kit
     /// of abilities.
     pub fn hero_selected(&self) -> Option<RegimentHandle> {
-        let &[h] = self.selected.regiments() else {
+        let &[h] = self.focused().as_slice() else {
             return None;
         };
         let hero = self.world.hero_of(h)?;
