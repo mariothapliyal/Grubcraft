@@ -127,7 +127,7 @@ fn draw(
             gc_fixed::Angle::of_vec(fx_vec(facing)),
             size,
         );
-        let block = block_of(&r, stats, pos, facing, under);
+        let block = block_of(&r, stats, pos, facing, under, stance_of(world, &r, stats));
         puppets.faced_about(r.handle, r.abouts);
         puppets.set_bodies(
             r.handle,
@@ -147,21 +147,25 @@ fn draw(
             dt,
             firm_ground(nav, r.owner, pos, extent),
             |_| 0.0,
-            |s| {
+            |s, motion| {
                 let Some(spot) = view.place(body, Vec3::new(s.pos.x, s.lift, s.pos.y)) else {
                     return;
                 };
                 let look = models::look(s.look);
                 let seconds = time * look.rate + s.phase * 4.0;
-                let pose = match s.fight {
-                    Some(fight) => Some(clips.fight(model, fight, seconds, s.look)),
-                    None => clips
-                        .pose(model, soldier_action(&s, &block, false), seconds)
-                        .map(|p| Some((p, false))),
+                let detail = spot.on_screen && spot.lod + 1 < LODS;
+                let told = motion::Told {
+                    dt,
+                    loops: seconds,
+                    coarse: !detail,
+                    ..Default::default()
                 };
-                let Some(Some((pose, flat))) = pose else {
+                let Some((show, flat)) = motion::compose(clips, model, &s, &block, &told, motion)
+                else {
                     return;
                 };
+                let pose = show.pose;
+                let layers = motion.show(time, show, clips.layered(model), detail);
                 let man = SoldierInstance {
                     pos: s.pos.to_array(),
                     facing: s.facing.to_array(),
@@ -170,6 +174,7 @@ fn draw(
                     color: [255, 255, 255, look.tone],
                     lift: s.lift,
                     scale: look.scale,
+                    layers,
                     ..Default::default()
                 };
                 buckets.push(model, spot, man);

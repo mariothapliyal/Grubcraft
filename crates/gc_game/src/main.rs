@@ -285,6 +285,7 @@ mod mechanics_data;
 #[cfg(test)]
 mod mercenaries_golden;
 mod models;
+mod motion;
 mod moves;
 mod online;
 #[cfg(test)]
@@ -368,7 +369,7 @@ use map_keys::{MapKey, make_map};
 use match_setup::{MatchKind, Play, Recording, Restaging, UnitTable, Watching};
 use models::Action;
 use options::{by_name, parse_args};
-use puppets::{Block, Fighter, Puppets, Soldier};
+use puppets::{Block, Fighter, Puppets, Stance};
 use selection::Picked;
 use startup::{App, HiddenCheck, MemoryTimeline, SKIPPED_FRAME_PAUSE};
 use watch::{firm_ground, in_sight};
@@ -452,8 +453,6 @@ const RUIN_CHECK: f32 = 1.0;
 /// number (the key it is on).
 const ARMY_POLE: [f32; 3] = [0.25, 7.0, 0.25];
 const ARMY_FLAG: [f32; 3] = [3.2, 2.0, 0.2];
-/// A regiment whose volley left this many ticks ago or less is shooting.
-const SHOOTING_TICKS: u32 = 24;
 /// Control group `n`'s name, as the HUD shows it: key 0 is group 10.
 fn army_label(n: usize) -> usize {
     (n + 9) % 10 + 1
@@ -872,7 +871,8 @@ struct Running {
     /// Soldiers have given way to one banner block per regiment (zoomed out).
     commander: bool,
     /// Regiments that loosed a volley lately, by pool index.
-    shooting: Vec<bool>,
+    /// Per regiment slot, when it last loosed ([`motion::Volleys`]).
+    volleys: Vec<motion::Volleys>,
     /// The match's regiment types.
     units: UnitTable,
     /// The regiment types not in play: the Conquest ones in a Field Battle
@@ -1169,6 +1169,7 @@ fn block_of(
     pos: Vec2,
     facing: Vec2,
     under_trees: i32,
+    stance: Stance,
 ) -> Block {
     let (file_spacing, rank_spacing) = stats.spacing(r.formation);
     Block {
@@ -1190,6 +1191,7 @@ fn block_of(
         ploughed_by: r.ploughed_by,
         general: r.general,
         fighter: fighter_of(stats, r),
+        stance,
     }
 }
 
@@ -1244,25 +1246,39 @@ fn attacker_of(
     })
 }
 
-/// What a soldier is doing out of a duel, from his puppet and his regiment.
-fn soldier_action(s: &Soldier, block: &Block, shooting: bool) -> Action {
-    if block.routing {
-        Action::Run
-    } else if s.shouting.is_some() {
-        Action::Cheer
-    } else if s.striking && s.phase > 0.6 {
-        // Behind the fighting line, some wait their turn.
-        Action::Idle
-    } else if s.striking {
-        swing(s.phase < 0.5)
-    } else if s.speed > block.speed * 1.25 + 0.3 {
-        Action::Run
-    } else if s.speed > 0.25 {
-        Action::Walk
-    } else if shooting {
-        Action::Shoot
+/// How near its foe, in tiles, a regiment on the attack levels its weapons
+/// for the charge.
+const CHARGE_SIGHT: f32 = 9.0;
+
+/// How regiment `r`'s state shows on its men.
+fn stance_of(world: &World, r: &gc_sim::RegimentView, stats: &UnitStats) -> Stance {
+    if r.morale.broken() {
+        return Stance::None;
+    }
+    if r.braced {
+        return Stance::Braced;
+    }
+    if r.formation == Formation::ShieldWall {
+        return Stance::Guarded;
+    }
+    let may_charge = r.moving
+        && !r.engaged
+        && !r.falling_back
+        && stats.range.raw() == 0
+        && stats.charge_bonus > 0
+        && r.formation.can_charge();
+    let closing = may_charge
+        && (world.regiments.foe_of(r.handle))
+            .and_then(|h| world.regiments.get(h))
+            .is_some_and(|foe| {
+                let way = from_fx_vec(foe.position) - from_fx_vec(r.position);
+                way.length() <= CHARGE_SIGHT
+                    && way.normalize_or_zero().dot(convert::angle_vec(r.facing)) > 0.7
+            });
+    if closing {
+        Stance::Charging
     } else {
-        Action::Idle
+        Stance::None
     }
 }
 
@@ -1959,7 +1975,8 @@ impl Running {
                     lift: up,
                 });
             }
-            let block = block_of(&r, stats, pos, facing, under_trees);
+            let stance = stance_of(&self.world, &r, stats);
+            let block = block_of(&r, stats, pos, facing, under_trees, stance);
             self.puppets.faced_about(r.handle, r.abouts);
             self.puppets.set_bodies(
                 r.handle,
@@ -2033,7 +2050,7 @@ impl Running {
                     game_dt.as_secs_f32(),
                     firm(r.owner, block.centre, extent),
                     deck,
-                    |_| {},
+                    |_, _| {},
                 );
                 continue;
             }
@@ -2137,7 +2154,7 @@ impl Running {
                     game_dt.as_secs_f32(),
                     firm(r.owner, block.centre, extent),
                     deck,
-                    |_| {},
+                    |_, _| {},
                 );
                 continue;
             }
@@ -2161,7 +2178,7 @@ impl Running {
                     game_dt.as_secs_f32(),
                     firm(r.owner, block.centre, extent),
                     deck,
-                    |_| {},
+                    |_, _| {},
                 );
                 continue;
             }
@@ -2253,8 +2270,13 @@ impl Running {
                 if let Some(w) = wall {
                     siege.untouch(r.handle, w.handle);
                 }
-                let shooting = self.shooting[r.handle.index as usize]
-                    || (wall.is_some() && !melee && siege.shooting(r.handle));
+                let at_walls = wall.is_some() && !melee && siege.shooting(r.handle);
+                // Where its volley is, while it stands shooting.
+                let keeps = !r.moving && !r.engaged && !block.routing;
+                let now_ticks = self.world.tick_count() as f32 - 1.0 + alpha;
+                let shot = (self.volleys[r.handle.index as usize]).shot(r.handle, now_ticks, keeps);
+                let shooting = shot.is_some() || at_walls;
+                let dt = game_dt.as_secs_f32();
                 // Builders at a building going up (or being mended) turn
                 // to it and swing their tools.
                 let site = (self.world.building_target(r.handle))
@@ -2283,7 +2305,7 @@ impl Running {
                     game_dt.as_secs_f32(),
                     firm(r.owner, block.centre, extent),
                     deck,
-                    |s| {
+                    |s, motion| {
                         let mut s = s;
                         if let Some(eye) = near_eye
                             && friendly
@@ -2346,28 +2368,29 @@ impl Running {
                             let target = Vec3::new(c.x, heightmap.height_at(c.x, c.y), c.y);
                             effects.chop(fx_dt, tool, facing, wood, clearing_style, target);
                         }
-                        let pose = match s.fight {
-                            Some(fight) => clips.fight(model, fight, seconds, s.look),
-                            None if working.is_some() || battering.is_some() => clips
-                                .pose(model, swing(s.phase < 0.5), seconds)
-                                .map(|p| (p, false)),
-                            None => {
-                                let action = soldier_action(&s, &block, shooting);
-                                // Giving ground: the walk played backwards; a
-                                // shout plays from its start.
-                                let seconds = if let Some(shout) = s.shouting {
-                                    shout
-                                } else if s.backing && action == Action::Walk {
-                                    -seconds
-                                } else {
-                                    seconds
-                                };
-                                clips.pose(model, action, seconds).map(|p| (p, false))
-                            }
+                        // The coarsest level, and men only their shadows
+                        // show, go without the blending.
+                        let detail = spot.on_screen && spot.lod + 1 < gc_assets::model::LODS;
+                        let volley = shot.and_then(|at| {
+                            let clip = clips.clip(model, Action::Shoot)?;
+                            let late = motion::VOLLEY_SPREAD * (2.0 * s.phase - 1.0);
+                            motion::shot_frame(at, late, clips.release(model), clip.seconds())
+                        });
+                        let told = motion::Told {
+                            dt,
+                            loops: seconds,
+                            working: working.is_some() || battering.is_some(),
+                            volley,
+                            shooting: at_walls,
+                            coarse: !detail,
                         };
-                        let Some((pose, flat)) = pose else {
+                        let Some((show, flat)) =
+                            motion::compose(clips, model, &s, &block, &told, motion)
+                        else {
                             return;
                         };
+                        let pose = show.pose;
+                        let layers = motion.show(time, show, clips.layered(model), detail);
                         // Knocked down, his feet go where the fall puts them.
                         let feet = match s.fight {
                             Some(puppets::Move::Down(f)) => {
@@ -2413,7 +2436,7 @@ impl Running {
                                 feet,
                                 look: turn,
                                 look_weight: turn_weight,
-                                ..Default::default()
+                                layers,
                             },
                         );
                     },
@@ -2435,7 +2458,7 @@ impl Running {
                 game_dt.as_secs_f32(),
                 firm(r.owner, block.centre, extent),
                 deck,
-                |s| {
+                |s, _| {
                     if cocooned {
                         instances.extend(cocoon::sac(
                             (s.pos, s.facing),

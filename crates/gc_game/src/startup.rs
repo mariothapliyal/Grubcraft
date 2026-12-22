@@ -425,7 +425,7 @@ impl App {
             wall_lines_key: 0,
             art,
             commander: false,
-            shooting: vec![false; capacities.regiments as usize],
+            volleys: vec![Default::default(); capacities.regiments as usize],
             units,
             other_units,
             play: Play::Field,

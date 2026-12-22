@@ -28,6 +28,9 @@ use std::f32::consts::FRAC_PI_2;
 
 use crate::fog::SeenBy;
 use crate::models::down_depth;
+use crate::motion::{FADE_REEL, Held, Motion};
+use gc_assets::anim::Mask;
+use gc_render::PoseLayer;
 
 const SLOTS: usize = MAX_MODELS as usize;
 /// How far a soldier may stand from its exact slot, in tiles, so ranks don't
@@ -125,8 +128,8 @@ const SHOUT_EVERY: f32 = 7.0;
 const DUEL_STEP: f32 = 0.16;
 const DUEL_RATE: f32 = 0.8;
 /// A swing takes this long, in seconds, and its blow lands this far into it.
-const SWING_SECONDS: f32 = 0.7;
-const BLOW_AT: f32 = gc_assets::anim::BLOW_AT;
+pub(crate) const SWING_SECONDS: f32 = 0.7;
+pub(crate) const BLOW_AT: f32 = gc_assets::anim::BLOW_AT;
 /// The same as fractions of a pair's round of blows.
 const SWING_ROUND: f32 = SWING_SECONDS * DUEL_RATE;
 const BLOW_ROUND: f32 = SWING_ROUND * BLOW_AT;
@@ -260,6 +263,34 @@ const CHAMPION_RUN: f32 = 5.5;
 /// The winning champion cheers this long before he walks back, in seconds.
 const CHEER_SECONDS: f32 = 2.5;
 
+/// How long a man takes to get into or out of a stance, and how much later
+/// each rank behind the front one starts, so it ripples back.
+const STANCE_EASE: f32 = 0.25;
+const STANCE_RANK_LATE: f32 = 0.07;
+
+/// How a regiment's state shows on its men out of a fight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stance {
+    #[default]
+    None,
+    /// In a shield wall: shields up.
+    Guarded,
+    /// Spears set against a charge.
+    Braced,
+    /// Closing on a foe it is about to charge: weapons levelled.
+    Charging,
+}
+
+/// The stance a man of rank `rank` shows `age` seconds after his regiment
+/// went from `was` to `now`, and how much of it (0 to 1).
+fn eased_stance(was: Stance, now: Stance, age: f32, rank: f32) -> (Stance, f32) {
+    let t = ((age - rank * STANCE_RANK_LATE) / STANCE_EASE).clamp(0.0, 1.0);
+    match (was, now) {
+        (_, Stance::None) if was != Stance::None => (was, 1.0 - t),
+        _ => (now, t),
+    }
+}
+
 /// One regiment as the renderer sees it this frame, already interpolated.
 #[derive(Clone, Copy, Debug)]
 pub struct Block {
@@ -297,6 +328,7 @@ pub struct Block {
     /// The slot its side's general stands in, if he rides with it.
     pub general: Option<u8>,
     pub fighter: Fighter,
+    pub stance: Stance,
 }
 
 /// A wall piece a manning regiment stands on: its centre, how high above
@@ -468,6 +500,8 @@ pub struct Soldier {
     /// detail near the camera: a flinch from a blow, or a look at a comrade
     /// falling beside him.
     pub head: Option<Head>,
+    /// His regiment's stance, and how far he is into it (0 to 1).
+    pub stance: (Stance, f32),
 }
 
 /// A turn of a soldier's upper body on top of his move.
@@ -819,6 +853,9 @@ fn kill_swing(f: f32) -> f32 {
 /// field of 32,768 of them is 1 MB.
 #[derive(Clone, Copy, Debug)]
 struct Fallen {
+    /// What he showed as he stood, to fade from, and when.
+    from: Held,
+    laid: f32,
     pos: Vec2,
     facing: Vec2,
     /// When he fell, in puppet time (later than now while he still stands,
@@ -905,6 +942,9 @@ impl Fallen {
 /// A soldier lying where he fell.
 #[derive(Clone, Copy, Debug)]
 pub struct Corpse {
+    /// His last pose as a man standing, fading into the fall: done before
+    /// the blow of a matched kill lands.
+    pub from: PoseLayer,
     pub pos: Vec2,
     pub facing: Vec2,
     /// Where he comes to rest, and facing which way, once his fall (and any
@@ -1260,6 +1300,10 @@ pub struct Puppets {
     glance: Vec<Head>,
     /// Per puppet slot, what never changes about the man in it.
     consts: Vec<SlotConst>,
+    /// Per puppet, what he last showed and his stride ([`Motion`]).
+    motion: Vec<Motion>,
+    /// Per regiment: its stance before this one, this one, and since when.
+    stance: Vec<(Stance, Stance, f32)>,
     /// Per regiment, whether anyone can see its men this frame
     /// ([`Puppets::set_watched`]), and whether no one could at its last
     /// update.
@@ -1335,6 +1379,8 @@ impl Puppets {
             last_fall: vec![(Vec2::ZERO, f32::NEG_INFINITY); regiment_capacity],
             glance: vec![Head::default(); regiment_capacity * SLOTS],
             consts: vec![SlotConst::default(); regiment_capacity * SLOTS],
+            motion: vec![Motion::default(); regiment_capacity * SLOTS],
+            stance: vec![(Stance::None, Stance::None, f32::NEG_INFINITY); regiment_capacity],
             watched: vec![true; regiment_capacity],
             away: vec![false; regiment_capacity],
             paired: vec![false; regiment_capacity],
@@ -1679,6 +1725,8 @@ impl Puppets {
         let base = r * SLOTS;
         for k in 0..(self.models[r] as usize).min(SLOTS) {
             let fallen = Fallen {
+                from: self.motion[base + k].held(self.time),
+                laid: self.time,
                 pos: self.pos[base + k],
                 facing: self.facing[base + k],
                 fell: self.time,
@@ -1713,6 +1761,8 @@ impl Puppets {
             }
             // Never falling: the blow he waits for never comes.
             let man = Fallen {
+                from: self.motion[base + k].held(self.time),
+                laid: self.time,
                 pos: self.pos[base + k],
                 facing: self.facing[base + k],
                 fell: self.time + NEVER_FALLS_SECONDS,
@@ -2265,7 +2315,8 @@ impl Puppets {
     /// regiment's player, to colour anyone who falls.
     #[cfg(test)]
     pub fn update(&mut self, block: &Block, owner: u8, dt: f32, out: impl FnMut(Soldier)) {
-        self.update_on(block, owner, dt, |_| true, |_| 0.0, out);
+        let mut out = out;
+        self.update_on(block, owner, dt, |_| true, |_| 0.0, |s, _| out(s));
     }
 
     /// [`Puppets::update`] on a map where soldiers may stand only where
@@ -2282,7 +2333,7 @@ impl Puppets {
         dt: f32,
         firm: impl Fn(Vec2) -> bool,
         deck: impl Fn(Vec2) -> f32,
-        mut out: impl FnMut(Soldier),
+        mut out: impl FnMut(Soldier, &mut Motion),
     ) {
         let r = block.handle.index as usize;
         let models = block.models.min(MAX_MODELS) as usize;
@@ -2301,11 +2352,16 @@ impl Puppets {
             for k in 0..SLOTS {
                 self.looks[r * SLOTS + k] = look_of(block.handle, k);
                 self.consts[r * SLOTS + k] = SlotConst::of(block.handle, k);
+                self.motion[r * SLOTS + k] = Motion::new(self.consts[r * SLOTS + k].phase);
             }
+            self.stance[r] = (Stance::None, block.stance, f32::NEG_INFINITY);
         } else {
             self.fall(block, owner, models);
         }
         self.shot[r] = 0;
+        if self.stance[r].1 != block.stance {
+            self.stance[r] = (self.stance[r].1, block.stance, self.time);
+        }
         let watched = self.watched[r];
         // Coming back into sight: place them as if they were first seen,
         // but walking.
@@ -2647,7 +2703,8 @@ impl Puppets {
                     yaw: g.yaw + jolt.yaw,
                     pitch: g.pitch + jolt.pitch,
                 });
-            out(Soldier {
+            let (was, now, since) = self.stance[r];
+            let soldier = Soldier {
                 pos,
                 facing,
                 speed,
@@ -2670,7 +2727,9 @@ impl Puppets {
                 },
                 lift: self.lift[i],
                 head,
-            });
+                stance: eased_stance(was, now, self.time - since, rank),
+            };
+            out(soldier, &mut self.motion[i]);
         }
     }
 
@@ -2889,6 +2948,8 @@ impl Puppets {
                 None => 0,
             };
             let fallen = Fallen {
+                from: self.motion[victim].held(self.time),
+                laid: self.time,
                 pos: self.pos[victim],
                 facing,
                 fell,
@@ -2922,6 +2983,7 @@ impl Puppets {
             self.reeling[victim] = self.reeling[last];
             self.reeling[last] = f32::NEG_INFINITY;
             self.looks[victim] = self.looks[last];
+            self.motion[victim] = self.motion[last];
             self.glance[victim] = self.glance[last];
             self.brandish[victim] = self.brandish[last];
             self.brandish[last] = f32::NEG_INFINITY;
@@ -2969,7 +3031,23 @@ impl Puppets {
             let age = self.time - f.fell;
             let (pos, facing, lift) = f.pose(age);
             let (rest, rest_facing, _) = f.pose(f32::INFINITY);
+            let fade = if f.pair.is_some() {
+                FADE_REEL.min(f.fell - f.laid)
+            } else {
+                FADE_REEL
+            };
+            // Long dead, as most of them are: nothing to fade.
+            let left = if self.time - f.laid < fade {
+                1.0 - (self.time - f.laid) / fade
+            } else {
+                0.0
+            };
             Corpse {
+                from: if left > 0.0 {
+                    f.from.layer(left, Mask::All)
+                } else {
+                    PoseLayer::default()
+                },
                 pos,
                 facing,
                 rest,
@@ -3238,6 +3316,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         };
         let mut first = Vec::new();
         p.update(&block, 0, 0.016, |s| first.push(s.pos));
@@ -3363,6 +3442,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         }
     }
 
@@ -3583,6 +3663,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         };
         let mut soldiers = Vec::new();
         p.update(&block, 2, 0.016, |s| soldiers.push(s.pos));
@@ -3655,6 +3736,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         };
         p.update(&block, 2, 0.016, |_| {});
         // Gone from the simulation before the puppets saw a casualty: all
@@ -3692,6 +3774,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         };
         p.update(&block, 1, 0.016, |_| {});
         // A volley from the east kills two of the three who fall; the third
@@ -5079,5 +5162,20 @@ mod tests {
             );
             assert_eq!(p.duel.unwrap().champion[0], x);
         }
+    }
+
+    #[test]
+    fn a_stance_ripples_back_through_the_ranks_and_lets_go() {
+        use Stance::{Guarded, None};
+        let front = eased_stance(None, Guarded, 0.1, 0.0);
+        let back = eased_stance(None, Guarded, 0.1, 2.0);
+        assert_eq!((front.0, back.0), (Guarded, Guarded));
+        assert!(front.1 > 0.0 && back.1 == 0.0, "{front:?} {back:?}");
+        assert_eq!(eased_stance(None, Guarded, 9.0, 3.0), (Guarded, 1.0));
+        // Letting go, the stance he was in fades out.
+        let going = eased_stance(Guarded, None, 0.1, 0.0);
+        assert_eq!(going.0, Guarded);
+        assert!((going.1 - 0.6).abs() < 1e-5, "{going:?}");
+        assert_eq!(eased_stance(Guarded, None, 9.0, 3.0).1, 0.0);
     }
 }
