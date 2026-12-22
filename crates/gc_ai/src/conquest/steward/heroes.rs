@@ -110,14 +110,13 @@ impl Steward {
         let reaction = s.reaction;
         self.cast
             .retain(|&(_, t)| s.now < t + reaction + CAST_AGAIN_TICKS);
-        let foes: Vec<&Seen> = (s.view.regiments.iter())
-            .filter(|r| s.view.rival(s.party, r.owner) && !r.broken())
-            .collect();
         for me in look.army.iter().filter(|r| !r.broken()) {
             if self.cast.iter().any(|&(h, _)| h == me.handle) {
                 continue;
             }
-            let Some(cast) = casting::cast_for(s.world, s.party, me, &foes) else {
+            let foe = |r: &Seen| s.view.rival(s.party, r.owner);
+            let Some(cast) = casting::cast_for(s.world, s.view, s.party, me, foe, s.casts_well)
+            else {
                 continue;
             };
             if clicks.give(s.now, cast) {

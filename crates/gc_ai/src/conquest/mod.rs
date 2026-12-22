@@ -72,6 +72,8 @@ pub struct Sense<'a> {
     pub caution: f32,
     /// What it does with the rivers (see [`crate::river`]).
     pub river: crate::river::RiverUse,
+    /// Casts its heroes' abilities where and when they do most.
+    pub casts_well: bool,
 }
 
 impl Sense<'_> {
@@ -274,6 +276,7 @@ impl Realm {
             push: None,
             caution: captain.persona.caution(),
             river: captain.knobs.river,
+            casts_well: captain.knobs.casts_well,
         };
         // A level that adapts reads its enemies' early builds and answers
         // the most pressing.

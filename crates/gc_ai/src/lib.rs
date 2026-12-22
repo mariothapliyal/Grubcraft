@@ -426,16 +426,15 @@ impl Mind {
         }
         let again = self.knobs.think_ticks + casting::CAST_AGAIN_TICKS;
         self.casts.retain(|&(_, t)| tick < t + again);
-        let foes: Vec<&perception::Seen> = (view.regiments.iter())
-            .filter(|r| view.hostile(self.party, r.owner) && !r.broken())
-            .collect();
         let mine = (view.regiments.iter())
             .filter(|r| r.owner == self.party && !r.broken() && world.hero_of(r.handle).is_some());
         for me in mine {
             if self.casts.iter().any(|&(h, _)| h == me.handle) {
                 continue;
             }
-            let Some(cast) = casting::cast_for(world, self.party, me, &foes) else {
+            let foe = |r: &perception::Seen| view.hostile(self.party, r.owner);
+            let wise = self.knobs.casts_well;
+            let Some(cast) = casting::cast_for(world, view, self.party, me, foe, wise) else {
                 continue;
             };
             if self.orders.give(tick, cast) {

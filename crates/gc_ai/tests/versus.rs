@@ -535,7 +535,7 @@ fn knob_study() {
     };
     let against = against();
     let only = std::env::var("AI_TUNE").ok();
-    let tunes: [Tune; 11] = [
+    let tunes: [Tune; 19] = [
         ("as is", |_| {}),
         ("reaction 0.8 s", |k| k.reaction_ticks = 16),
         ("45 orders a minute", |k| k.orders_per_minute = 45),
@@ -547,6 +547,27 @@ fn knob_study() {
         ("engages at 10", |k| k.engage_tiles = 10.0),
         ("slips 10%", |k| k.slip_percent = 10),
         ("hunt leash 55", |k| k.hunt_leash = 55.0),
+        ("relief", |k| k.relief = true),
+        ("finishing bloodied", |k| k.finish_bloodied = true),
+        ("second line 20%", |k| k.second_line = 20),
+        ("second line 34%", |k| k.second_line = 34),
+        ("relief and second line 20%", |k| {
+            k.relief = true;
+            k.second_line = 20;
+        }),
+        ("relief and second line 34%", |k| {
+            k.relief = true;
+            k.second_line = 34;
+        }),
+        ("relief and finishing", |k| {
+            k.relief = true;
+            k.finish_bloodied = true;
+        }),
+        ("all three", |k| {
+            k.relief = true;
+            k.second_line = 34;
+            k.finish_bloodied = true;
+        }),
     ];
     for (name, tune) in tunes {
         if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {

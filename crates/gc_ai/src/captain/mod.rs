@@ -242,6 +242,17 @@ const HAMMER_BACK: f32 = 3.0;
 /// shorter line weakens it more than the reserve helps (measured against
 /// the charge-straight-in opponent).
 const RESERVE_FROM: usize = 8;
+/// A second line is kept only behind a line this long.
+const SECOND_FROM: usize = 6;
+/// A regiment in melee with this little health to spare before it can
+/// break is tired, and one of the second line goes to help one with this
+/// little.
+const TIRED: f32 = 0.05;
+const TIRING: f32 = 0.2;
+/// One with this much to spare is fresh enough to relieve another.
+const FRESH: f32 = 0.15;
+/// A friend this near the enemy (tiles between blocks) has him.
+const HAS_HIM: f32 = 3.0;
 /// The reserve stands this far behind the line.
 const RESERVE_BACK: f32 = 7.0;
 /// A wavering regiment falls back this far behind its place.
@@ -388,6 +399,9 @@ pub struct Member {
     fell_back: bool,
     /// Where an archer is stepping back to, out of an enemy's reach.
     retreat_to: Option<Vec2>,
+    /// Relieved with little left before it breaks: it stays behind the
+    /// line until there is nobody fresher left to fight.
+    spent: bool,
     /// Shattered: will never take orders again.
     lost: bool,
     /// When horse last pulled out of a fight to charge again (see
@@ -875,6 +889,7 @@ impl Captain {
                 pulled_out: None,
                 restaging: false,
                 evading: None,
+                spent: false,
                 lost: false,
             });
             self.relayout = true;
@@ -959,6 +974,22 @@ impl Captain {
                 .copied()
                 .filter(|f| self.counts_against(f.owner)),
         );
+        // Towers shoot with their side where the lines will meet: at ours
+        // when the enemy is coming on, else at theirs.
+        let meet = if self.closing > 1.0 {
+            self.anchor
+        } else {
+            centroid(fighting)
+        };
+        let (mut mine, mut theirs) = (mine, theirs);
+        for t in view.towers.iter().filter(|t| t.covers(meet) > 0.0) {
+            let side = if view.hostile(ctx.party, t.owner) {
+                &mut theirs
+            } else {
+                &mut mine
+            };
+            *side = std::mem::take(side).with_tower(t.dps, t.reach, t.hp);
+        }
         // Whoever stands higher where the lines will meet fights downhill.
         let (mine, theirs) = match self.slope(ctx, fighting) {
             Ordering::Greater => (mine.downhill(), theirs),
@@ -972,7 +1003,6 @@ impl Captain {
         self.first_estimate.get_or_insert(est);
     }
 
-    /// Tiles between the front of the formation and the nearest enemy front.
     /// Tiles from the line's place (the anchor) to the nearest enemy front.
     fn front_gap(&self, fighting: &[&Seen]) -> f32 {
         self.front_gap_from(self.anchor, fighting)

@@ -34,6 +34,11 @@ pub struct Strategy {
     /// while the rest carries on with its attack; without it any raid
     /// brings the whole army home.
     pub guards: bool,
+    /// The Choir: puts Resonators where their chords cover its seeps.
+    pub chords: bool,
+    /// Reckons with the towers about a battle: where its line stands, and
+    /// how the fight will go.
+    pub minds_towers: bool,
     /// How near enemy fighters come to its workers before it sends them to
     /// safety, in tiles (0: it leaves them to it).
     pub shelter_from: u8,
@@ -218,6 +223,8 @@ impl Strategy {
                 weighs_odds: false,
                 draws_off: false,
                 powers: Powers::Never,
+                chords: false,
+                minds_towers: false,
                 shelter_from: 0,
                 guards: false,
                 counters: false,
@@ -239,6 +246,8 @@ impl Strategy {
                 weighs_odds: true,
                 draws_off: true,
                 powers: Powers::Homely,
+                chords: true,
+                minds_towers: true,
                 shelter_from: 7,
                 guards: false,
                 counters: false,
@@ -260,6 +269,8 @@ impl Strategy {
                 weighs_odds: true,
                 draws_off: true,
                 powers: Powers::All,
+                chords: true,
+                minds_towers: true,
                 shelter_from: 13,
                 guards: true,
                 counters: true,
@@ -281,6 +292,8 @@ impl Strategy {
                 weighs_odds: true,
                 draws_off: true,
                 powers: Powers::All,
+                chords: true,
+                minds_towers: true,
                 shelter_from: 13,
                 guards: true,
                 counters: true,

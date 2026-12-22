@@ -12,6 +12,7 @@
 //! build.
 
 mod bridgework;
+mod chords;
 mod companies;
 mod damwork;
 mod engineer;
@@ -1342,11 +1343,14 @@ impl Steward {
 
     /// Where to put housing: for the Brood, a Pustule carrying the veins
     /// towards the nearest seep they don't reach; for the Choir, a
-    /// Resonator by a seep it doesn't tune yet; else at home.
+    /// Resonator by a seep it doesn't tune yet, or where it makes the best
+    /// chord over those it does; else at home.
     fn housing_spot(&self, s: &Sense, look: &Look, b: &KitBuilding) -> Vec2 {
         let home = self.home.unwrap_or(Vec2::ZERO);
         let site = match s.kit.economy {
-            EconomyStyle::Tuned => b.stats.tunes.and_then(|(r, _)| self.tune_site(s, look, r)),
+            EconomyStyle::Tuned => (b.stats.tunes)
+                .and_then(|(r, _)| self.tune_site(s, look, r))
+                .or_else(|| self.chord_site(s, look, b).filter(|_| s.plan.chords)),
             EconomyStyle::Veins if b.stats.flags & VEINS != 0 => s.world.economy().and_then(|e| {
                 e.nodes()
                     .filter(|n| n.resource == Resource::Grub && n.left > LOW)

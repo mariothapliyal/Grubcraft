@@ -762,6 +762,11 @@ impl Marshal {
             };
             fights && r.pos.distance(at) <= BATTLE_REACH
         });
+        b.view.towers = if s.plan.minds_towers {
+            spymaster::towers_about(s, at, 0.5 * BATTLE_REACH)
+        } else {
+            Vec::new()
+        };
         self.battle_wants.clear();
         // Every army in a Conquest battle is about this one fight: the team
         // rules for a field of several armies (letting two others fight

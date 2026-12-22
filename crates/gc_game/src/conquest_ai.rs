@@ -339,6 +339,10 @@ pub(crate) mod tests {
         /// The Honor and Resonance powers it has used, a bit each by its
         /// number in the match's table.
         pub powers: u32,
+        /// The most Honor or Resonance it held, and the most its chords
+        /// added to a minute's tuning, in percent summed over its seeps.
+        pub meter: u32,
+        pub harmony: u32,
         /// Soldiers who turned for home from a lost fight, and those of
         /// them back at the rally point when it was over, over the match.
         pub turned_back: u32,
@@ -438,6 +442,8 @@ pub(crate) mod tests {
                 ransoms: self.ransoms.max(o.ransoms),
                 recruits: self.recruits.max(o.recruits),
                 powers: self.powers | o.powers,
+                meter: self.meter.max(o.meter),
+                harmony: self.harmony.max(o.harmony),
                 turned_back: self.turned_back.max(o.turned_back),
                 got_home: self.got_home.max(o.got_home),
             }
@@ -778,6 +784,9 @@ pub(crate) mod tests {
             }
             for (p, w) in works.iter_mut().enumerate() {
                 count_home(&world, &minds, p, &mut turned[p], w);
+                if world.tick_count().is_multiple_of(TICKS_PER_SECOND) {
+                    count_meter(&world, p as PlayerId, w);
+                }
             }
             world.tick(&cmds);
             for e in world.events() {
@@ -1288,6 +1297,8 @@ pub(crate) mod tests {
             "draws_off" => plan.draws_off = false,
             "powers" => plan.powers = Powers::Never,
             "shelter" => plan.shelter_from = 0,
+            "towers" => plan.minds_towers = false,
+            "chords" => plan.chords = false,
             "guards" => plan.guards = false,
             other => panic!("no habit called {other}"),
         }
@@ -2088,6 +2099,24 @@ pub(crate) mod tests {
         assert!(home * 2 >= turned, "{home} of {turned} got home");
     }
 
+    /// Keep the most of its meter and its chords' harmony `player` had.
+    fn count_meter(world: &World, player: PlayerId, w: &mut Works) {
+        if let Some(b) = world.bank(player) {
+            w.meter = w.meter.max(b.honor.max(b.resonance));
+        }
+        let harmony = (world.economy().into_iter().flat_map(gc_sim::Economy::nodes))
+            .filter(|n| {
+                n.tuner.is_some_and(|t| {
+                    world
+                        .structures()
+                        .is_some_and(|s| s.owner(t) == Some(player))
+                })
+            })
+            .map(|n| u32::from(n.harmony))
+            .sum();
+        w.harmony = w.harmony.max(harmony);
+    }
+
     /// The Clans spend their Honor and the Choir its Resonance: between
     /// them, over a few matches of Generals, every power the game has built
     /// is used.
@@ -2104,7 +2133,14 @@ pub(crate) mod tests {
         let mut used = 0;
         for seed in 1..=12 {
             let played = play(0, 0, &factions, &[Difficulty::General], seed, 40);
-            used |= played.sides[0].works.powers | played.sides[1].works.powers;
+            for (s, f) in played.sides.iter().zip(factions) {
+                let w = &s.works;
+                println!(
+                    "seed {seed} {f:?}: used {:b}, most meter {}, harmony {}",
+                    w.powers, w.meter, w.harmony
+                );
+                used |= w.powers;
+            }
             if used == built {
                 println!("all by seed {seed}");
                 return;

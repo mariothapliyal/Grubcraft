@@ -110,6 +110,11 @@ pub struct Seen {
     /// Soldiers standing, and at full strength.
     pub models: u16,
     pub full: u16,
+    /// Share of its full hit points left (its health bar), and the share it
+    /// must be down to before it can rout (the mark on that bar; 0 for one
+    /// that never routs).
+    pub health: f32,
+    pub break_at: f32,
     pub moving: bool,
     /// Not marching (it may be fighting): what formation discipline goes by.
     pub still: bool,
@@ -155,6 +160,11 @@ impl Seen {
     /// Shaken: wavering, or worse.
     pub fn shaken(&self) -> bool {
         self.morale != MoraleState::Steady
+    }
+
+    /// How much of its full health it can still lose before it can rout.
+    pub fn to_spare(&self) -> f32 {
+        self.health - self.break_at
     }
 
     /// Fraction of full strength still standing.
@@ -220,6 +230,24 @@ pub enum Side {
     Rear,
 }
 
+/// A tower as a side knows it: where it stands, how far from its middle it
+/// shoots, the hit points a second its volleys take, and those it has left.
+#[derive(Clone, Copy, Debug)]
+pub struct Tower {
+    pub owner: PlayerId,
+    pub at: Vec2,
+    pub reach: f32,
+    pub dps: f32,
+    pub hp: f32,
+}
+
+impl Tower {
+    /// How far inside its reach `p` is, in tiles (0 outside it).
+    pub fn covers(&self, p: Vec2) -> f32 {
+        (self.reach - self.at.distance(p)).max(0.0)
+    }
+}
+
 /// Everything the minds of a match read, captured from the world once per
 /// tick and shared by all of them.
 #[derive(Clone, Debug, Default)]
@@ -236,6 +264,10 @@ pub struct Perception {
     /// Every enemy seen and still on the field, as last seen, and the tick
     /// it was.
     memory: Vec<(Seen, u32)>,
+    /// In a Conquest army's battle, the towers that shoot at the ground
+    /// about it, either side's (none anywhere else: see
+    /// [`crate::conquest`]'s `towers_about`).
+    pub towers: Vec<Tower>,
     /// What the sky does to the fight now: `units` are read under it.
     pub air: Air,
     /// By pool index: an enemy hidden only by the dark ([`World::in_dark`]),
@@ -331,6 +363,7 @@ impl Perception {
             let stats = &self.units[r.unit as usize].stats;
             let (w, d) = stats.block_size_in(r.formation, r.files, r.models);
             self.by_index[r.handle.index as usize] = self.regiments.len() as u32;
+            let health = world.health_of(r.handle);
             self.regiments.push(Seen {
                 handle: r.handle,
                 owner: r.owner,
@@ -343,6 +376,12 @@ impl Perception {
                 formation: r.formation,
                 models: r.models,
                 full: stats.models,
+                health: health.map_or(1.0, |(left, full)| left as f32 / full.max(1) as f32),
+                break_at: if self.units[r.unit as usize].stalwart {
+                    0.0
+                } else {
+                    f32::from(r.break_at) / 100.0
+                },
                 moving: r.moving,
                 still: r.still,
                 engaged: r.engaged,
@@ -492,6 +531,7 @@ impl Perception {
             out.by_index[r.handle.index as usize] = out.regiments.len() as u32;
             out.regiments.push(*r);
         }
+        out.towers.clone_from(&self.towers);
         out.memory.clear();
         out.memory
             .extend(self.memory.iter().filter(|(m, _)| keep(m)).copied());

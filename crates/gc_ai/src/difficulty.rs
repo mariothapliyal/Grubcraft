@@ -56,6 +56,9 @@ impl Difficulty {
                 morale_targeting: false,
                 timed_hammer: false,
                 save_wavering: false,
+                relief: false,
+                second_line: 0,
+                finish_bloodied: false,
                 focus_fire: false,
                 ground: false,
                 read_ground: false,
@@ -66,6 +69,7 @@ impl Difficulty {
                 slip_gap_ticks: 10 * TICKS_PER_SECOND,
                 rehearse: false,
                 stances: false,
+                casts_well: false,
                 river: RiverUse::Reads,
             },
             Difficulty::Veteran => Knobs {
@@ -82,6 +86,9 @@ impl Difficulty {
                 // off. Only the Warlord, who rehearses, still times it.
                 timed_hammer: false,
                 save_wavering: true,
+                relief: false,
+                second_line: 0,
+                finish_bloodied: false,
                 focus_fire: true,
                 ground: true,
                 read_ground: true,
@@ -92,6 +99,7 @@ impl Difficulty {
                 slip_gap_ticks: 30 * TICKS_PER_SECOND,
                 rehearse: false,
                 stances: true,
+                casts_well: true,
                 river: RiverUse::Times,
             },
             Difficulty::General => Knobs {
@@ -113,6 +121,9 @@ impl Difficulty {
                 // off. Only the Warlord, who rehearses, still times it.
                 timed_hammer: false,
                 save_wavering: true,
+                relief: false,
+                second_line: 0,
+                finish_bloodied: false,
                 focus_fire: true,
                 ground: true,
                 read_ground: true,
@@ -123,6 +134,7 @@ impl Difficulty {
                 slip_gap_ticks: 90 * TICKS_PER_SECOND,
                 rehearse: false,
                 stances: true,
+                casts_well: true,
                 river: RiverUse::Uses,
             },
             Difficulty::Warlord => Knobs {
@@ -134,6 +146,9 @@ impl Difficulty {
                 morale_targeting: true,
                 timed_hammer: true,
                 save_wavering: true,
+                relief: false,
+                second_line: 0,
+                finish_bloodied: false,
                 focus_fire: true,
                 ground: true,
                 read_ground: true,
@@ -144,6 +159,7 @@ impl Difficulty {
                 slip_gap_ticks: 90 * TICKS_PER_SECOND,
                 rehearse: true,
                 stances: true,
+                casts_well: true,
                 river: RiverUse::Masters,
             },
         }
@@ -171,6 +187,14 @@ pub struct Knobs {
     pub timed_hammer: bool,
     /// Pulls wavering regiments out of the line before they break.
     pub save_wavering: bool,
+    /// Relieves a tired line: a regiment about to be able to break falls
+    /// back once a fresher one has its enemy (docs/18-ai.md, "Relief").
+    pub relief: bool,
+    /// Keeps this share of a line of [`SECOND_FROM`](crate::captain) or
+    /// more behind it as a second one, percent.
+    pub second_line: u8,
+    /// Goes for enemies bloodied enough to break.
+    pub finish_bloodied: bool,
     /// Several regiments gang up on one enemy to make local odds, each
     /// where there is room for it beside the others (rather than pushing
     /// into them, which throws both out of order).
@@ -207,6 +231,9 @@ pub struct Knobs {
     /// hammer and hunters run in, its cavalry charges in a wedge, and it
     /// marches far from the enemy in column (see [`crate::stances`]).
     pub stances: bool,
+    /// Its heroes cast where an ability takes in most, and keep the
+    /// ultimate for a moment worth it (see [`crate::casting`]).
+    pub casts_well: bool,
     /// What it does with the rivers' floods (see [`crate::river`]).
     pub river: RiverUse,
 }

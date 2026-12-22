@@ -4,12 +4,12 @@
 //! where it last saw them; it never knows of one it hasn't seen. The
 //! battle estimator then weighs that army against its own.
 
-use gc_sim::structures::{Role, StructureHandle, TowerAttack};
+use gc_sim::structures::{Role, StructureHandle, StructureView, TowerAttack};
 use glam::Vec2;
 
 use super::{Sense, steward};
 use crate::estimator::{Approach, Force, VOLLEY_PACE, estimate};
-use crate::perception::{Seen, TICKS, fx, v2};
+use crate::perception::{Seen, TICKS, Tower, fx, v2};
 use crate::personality::Faction;
 
 /// How a fight is taken to start, for weighing armies before one: the
@@ -95,12 +95,39 @@ pub fn enemy_sighted(s: &Sense) -> Vec<Sighted> {
 /// ones are known only as a Siege's fortress is (docs/48: an attacker
 /// knows the walls it marches on, as the map shows them).
 pub fn enemy_structures(s: &Sense, seen: bool) -> Vec<Sighted> {
+    sighted(s, |v| {
+        s.view.rival(s.party, v.owner) && (!seen || v.seen_by(s.party))
+    })
+}
+
+/// The towers it knows of, anyone's, that shoot at the ground within
+/// `about` tiles of `p`: its own side's, and those of its enemies'
+/// [`enemy_structures`] names (in a Siege, seen or not).
+pub fn towers_about(s: &Sense, p: Vec2, about: f32) -> Vec<Tower> {
+    let siege = s.world.siege_view().is_some();
+    sighted(s, |v| {
+        siege || v.seen_by(s.party) || !s.view.rival(s.party, v.owner)
+    })
+    .into_iter()
+    .filter(|t| t.reaches(p, about))
+    .map(|t| Tower {
+        owner: t.owner,
+        at: t.at,
+        reach: t.range(),
+        dps: t.dps(),
+        hp: t.hp as f32,
+    })
+    .collect()
+}
+
+/// The buildings `keep` keeps, as it reckons with them.
+fn sighted(s: &Sense, keep: impl Fn(&StructureView) -> bool) -> Vec<Sighted> {
     let Some(st) = s.world.structures() else {
         return Vec::new();
     };
     let table = st.buildings();
     st.iter()
-        .filter(|v| s.view.rival(s.party, v.owner) && (!seen || v.seen_by(s.party)))
+        .filter(keep)
         .filter_map(|v| {
             let b = table.get(usize::from(v.building))?;
             Some(Sighted {
