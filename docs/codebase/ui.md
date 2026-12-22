@@ -52,8 +52,9 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `lens.rs` | The AI lens, a developer view |
 | `input.rs` | The window event handler (`window_event`, which holds the battle keys), `mouse_button`, `menu_key`, `run_menu`, `run_guide`, `guide_event`, `viewer_event` |
 | `groups.rs`, `picking.rs` | Control groups, and box select (`regiments_in_box`) |
-| `overlay.rs` | `say`, `draw_news`, `tuner_text` and `show_overlay` |
-| `marks.rs`, `news.rs` | `leave_marks`, which turns events into news lines, and the news functions it calls |
+| `overlay.rs` | `post`, `tell`, `refuse`, `tuner_text` and `show_overlay` |
+| `objectives.rs`, `ledger.rs` | The banners' contents, and what the side has finished |
+| `marks.rs`, `news.rs` | `leave_marks`, which turns events into news, and the news functions it calls |
 
 ## One frame
 
@@ -63,7 +64,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 4. `run_hud` empties and refills the vectors in `HudState` (dots, blocks, nodes, cards, camps), builds `HudData<'_>` borrowing from them, clears `hud.draw`, draws the band box, order tabs and chevrons, then calls `Hud::frame(draw, screen, input, data)`. After that it draws extra pieces (hover card, world tooltips, the match kit, the coach's card).
 5. `Hud::frame` returns `HudEvent`s. `apply_hud_event` carries each one out. Orders go into `human_orders` as `PlayerCommand`s and take effect on a later tick, through the network when there is one.
 6. `upload_ui` copies the quads into `ui_quads` and calls `Renderer::set_ui`, which writes one instance buffer. The UI is one draw call.
-7. `draw_news` puts the news band at the top of the field, in the middle of the room the Siege panel, a surrender vote and the tutorial's card leave it (`overlay::news_room`): network status, victory news, the replay line and the last message. `run_hud` moves its quads in under the HUD's own, so tooltips cover it.
+7. `run_news` draws `gc_ui::news::Feed` (strips, log, objective banners, replay line, refusal) round the cards already drawn, and moves its quads under the HUD's own so tooltips cover it. The open log stays on top.
 8. Separately, when `sandbox.dirty` is set, `refresh_overlay` rebuilds the dev overlay's box at the top left, in the debug font: the stats tuner, the credits, the lens and light panels, and `F11`'s figures.
 
 Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, screen)`, `Menu::frame(&mut ui) -> MenuAction`, `Ui::end_frame`, `upload_ui`.
@@ -86,7 +87,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 
 ## Data flow for text
 
-- News: `Running::say(String)` puts one line in `sandbox.message` for `MESSAGE_TIME` and writes it to the log. There is one slot, so the next line replaces it. Places on the map get a `Note` through `HudState::note`, which becomes an edge badge.
+- News: `Running::post(News)` adds a strip and a log line, `tell` is a tool's note, `refuse` is the answer to something tried (its own line, never a strip). `gc_ui::alerts::AlertKind` gives news and edge badges one list of kinds, colours and pictures.
 - News lines are pure functions in the module that owns the system (`siege_ui::news_line`, `company_ui::news_line`, `titan_ui`, `site_marks`, `hamlet_marks`), with tests on the words.
 - Building and unit words for the Guide come from `data/guide/<faction>.ron`: `buildings` (name, summary, tips), `units` (name, tagline, summary, notes). `data/guide/classes.ron` holds which class is strong and weak against which. Numbers never go in these files; they are read from the rosters and simulation constants.
 - Mechanics entries are written in `mechanics_data.rs` with their numbers read from `gc_sim` constants.
@@ -123,7 +124,8 @@ The order of the checks matters: text entry, chat, first person, turning a build
 ## Gotchas
 
 - `run_hud`, the key handler and `Menu::lobby_screen` are very long functions (about 880, 520 and 600 lines). Read the comments before moving a block: several orders of drawing and matching are on purpose.
-- `say` shows a line in the news band, which `run_hud` and `run_person_hud` draw. Behind the menu, the Guide and the post-game report it does not show.
+- The feed draws only with the HUD. The first-person screen shows banners under its hint and the latest refusal or news in its status place. Behind the menu, the Guide and the post-game report neither shows.
+- `Feed` keeps its own `Press` and covered rectangles: `HudState::wants` asks it as well as `Hud`.
 - `minimap_terrain` runs once when a map is loaded. Floods, fires, dams and fog do not change it.
 - `TopBar` items are drawn left to right until one does not fit. The status strip and the chips on the right are laid out first, so a new chip can push an economy item off a narrow window.
 - `Selection`, `Card` and `HoverCard` take their health bar from hit points (`hp`, from `World::health_of`), which the breaking point marked on it is a percent of too. The words beside it count soldiers, or hit points for a single body.

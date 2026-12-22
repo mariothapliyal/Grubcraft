@@ -973,7 +973,7 @@ fn sites_entry() -> GuideEntry {
         "M4",
         "Grown maps scatter frontier sites between the starts: a ruined waystation, a lost caravan, a \
          Titan scar, a relic barrow, a hermit's hollow and a company's camp. Each pays off for the \
-         side that gets there first. The first time you see one, the minimap pings and a news line \
+         side that gets there first. The first time you see one, the minimap pings and the news \
          says so.",
         f,
         "Creep camps, Titan Events",

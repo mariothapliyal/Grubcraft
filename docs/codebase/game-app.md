@@ -19,11 +19,13 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 | `map_keys.rs` | `MapKey` and `make_map`, which hands a map's ground to the renderer; `LAST_MAP`; the looks a lobby's settings stand for. |
 | `scenes.rs` | `stage_siege`, `stage_wall_scene`, `stage_bridge_scene`, `stage_gate_march`: the scenes staged in the sandbox. |
 | `sandbox_tools.rs` | `sandbox_tool` and `sandbox_tools_on`; sides, placing (`placement`) and removing regiments and buildings; tuning (`tune`, `tune_key`) and lights (`light_key`). |
-| `overlay.rs` | `say` and `draw_news` (the news band), `show_overlay` (the dev overlay), `tuner_text`, the help notes and the window title's figures. |
+| `overlay.rs` | `post`, `tell` and `refuse` (the news feed and the refusal line), `show_overlay` (the dev overlay), `tuner_text`, the help notes and the window title's figures. |
 | `draw_buildings.rs` | `push_buildings`, `push_building_models`, `push_building_ghost`, graves and the reliquary's reach. |
 | `draw_field.rs` | Marks and rings, `push_army_standards`, `push_routes`, `push_corpses`, `show_blows`, `push_siege`, `push_arrows`. |
 | `draw_life.rs` | `push_scenery`, `wood_piles`, `push_crows`, `push_creatures`, and the hamlets and homes the walkers come from. |
-| `news.rs` | `camp_news`, `hamlet_news`, `weather_and_fire_news`: the news lines. |
+| `news.rs` | `camp_news`, `hamlet_news`, `weather_and_fire_news`: the news. |
+| `objectives.rs` | `objectives` (the banners), `tell_progress` (what the ledger found, and others' fortunes). |
+| `ledger.rs` | What this side has built, trained, raised and lost since the last tick, as plain data. |
 | `marks.rs` | `leave_marks`: what a tick leaves on the ground, and the news and sounds that go with it. |
 | `picking.rs` | What is under the cursor: `ground_along`, `enemy_under_cursor`, `regiment_containing_cursor`, `regiments_in_box`. |
 | `orders.rs` | `issue_march`, `issue_attack`, `issue_siege`, `plan_road`, `send_column`, `mark_order`, the previews, `columns_heed_orders`. |
@@ -182,7 +184,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 | Add a key | the `KeyCode` match in `window_event`, then `HELP_GROUPS`, then docs/08 and the quick reference |
 | Add a building or worker button | `conquest_card.rs` for what it says, `hud.rs` for what a click does |
 | Add an order | `Command` in gc_sim, both codecs, then `human_orders.push` in the handler |
-| Add a news line | next to the event in `leave_marks`, or the `*_news` functions, through `say` |
+| Add a news line | next to the event in `leave_marks`, or the `*_news` functions, as a `gc_ui::news::News` given to `Running::post` |
 | Add a per-match field | the field, `App::start` (`startup.rs`), **and** its line in `Running::forget_match` (`match_setup.rs`), which names every field and does not compile until the new one is named |
 | Add a setting | `gc_ui::settings`, the settings screen, then read `self.menu.settings()` where it is used. Most settings are read each frame. Volumes are pushed on `MenuAction::SettingsChanged` in `run_menu` |
 | Change what a match starts with | `Running::brief` (`match_setup.rs`) for what it is made from, `making::make` and `Setting` (`making.rs`) for how it is made, then `gc_replay` setup if it changes the world |
