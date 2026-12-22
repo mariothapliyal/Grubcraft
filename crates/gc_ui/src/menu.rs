@@ -15,7 +15,7 @@ use crate::lobby::{
     parse_map_code, thousands,
 };
 use crate::settings::{
-    FRAME_CAPS, GraphicsPreset, GraphicsStatus, LOOK_SPEEDS, Settings, UI_SCALES,
+    FRAME_CAPS, GraphicsPreset, GraphicsStatus, LOOK_SPEEDS, PAN_SPEEDS, Settings, UI_SCALES,
 };
 use crate::ui::{ButtonStyle, Ui, theme};
 
@@ -2272,8 +2272,8 @@ impl<N: Network> Menu<N> {
         ui.panel(panel);
         ui.header(panel, "Settings", "Changes are saved when you go back.");
         let col_w = (panel.w - 72) / 2;
-        let row = sp(34);
-        let gap = sp(6);
+        let row = sp(32);
+        let gap = sp(5);
         let top = panel.y + sp(60).max(52);
         let before = self.settings.clone();
         let status = self.graphics.clone();
@@ -2353,6 +2353,16 @@ impl<N: Network> Menu<N> {
             "Tilt-shift: soft top and bottom",
             &mut s.tilt_shift,
         );
+        ui.toggle(st.next(row), "Smooth camera", &mut s.smooth_camera);
+        let pnames: Vec<String> = PAN_SPEEDS.iter().map(|v| format!("{v}%")).collect();
+        let prefs: Vec<&str> = pnames.iter().map(String::as_str).collect();
+        let mut pi = PAN_SPEEDS
+            .iter()
+            .position(|&v| v == s.pan_speed)
+            .unwrap_or(2);
+        if ui.stepper(st.next(row), "Camera pan speed", &mut pi, &prefs) {
+            s.pan_speed = PAN_SPEEDS[pi];
+        }
 
         // Right column: audio and accessibility.
         let mut st = Stack {

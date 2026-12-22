@@ -666,7 +666,7 @@ impl Running {
         }
         self.close_menu();
         if let Some(why) = why {
-            self.say(why);
+            self.tell(why);
         }
     }
 

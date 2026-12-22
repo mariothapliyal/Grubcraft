@@ -23,6 +23,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `lobby` | The lobby model, match settings, map list, team colours, the network contract | `LobbySettings`, `Slot`, `MatchStart`, `Network`, `LocalNetwork`, `PLAYER_COLORS`, `MAPS` |
 | `settings` | The saved options and their file | `Settings`, `GraphicsPreset`, `GraphicsStatus` |
 | `hud` | The battle HUD: top bar, minimap, tray, command grid, tooltips, hover card, Marshal's Scroll | `Hud`, `HudData`, `HudInput`, `HudEvent`, `HudLayout`, `GridSlot`, `Card`, `Selection`, `MinimapData`, `HELP_GROUPS` |
+| `group_bar` | The control-group tabs and the whole-army button over the bar's left end; `row`, which first person's group tiles use too | `GroupBar`, `GroupTab`, `row` |
 | `conquest` | Economy items on the top bar, building card and queue, node and camp dots, tips card | `TopBar`, `StructurePanel`, `QueueItem`, `NodeDot`, `TipsCard` |
 | `alerts` | Edge badges for off-screen events, the idle worker button | `Alert`, `AlertKind`, `AlertData` |
 | `orders` | Words and pictures for what a regiment does and why it wavers | `Order`, `Wait`, `Orders`, `why` |

@@ -226,6 +226,7 @@ mod goldens;
 mod ground_look;
 mod groups;
 mod hamlet_marks;
+mod hands;
 mod haze;
 #[cfg(test)]
 mod headless;
@@ -896,6 +897,9 @@ struct Running {
     /// The regiments selected, or the building selected when no regiment is
     /// (Conquest).
     selected: Picked,
+    /// Double-clicks, the type in focus, buildings in control groups and the
+    /// camera's weight (`hands.rs`).
+    hands: hands::Hands,
     /// The idle worker F1 last picked, to go on from there.
     idle_from: Option<u32>,
     /// The formation F last ordered, for which selection and on which tick:

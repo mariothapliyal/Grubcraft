@@ -133,7 +133,8 @@ impl Running {
             }
             return Some(Card { slots, whole: true });
         }
-        let Some(worker) = self.selected_workers().next() else {
+        let focused = self.focused();
+        let Some(&worker) = focused.iter().find(|&&h| self.is_worker(h)) else {
             return self.evolve_card();
         };
         let faction = self.world.regiments.get(worker).and_then(|r| {
@@ -147,7 +148,7 @@ impl Running {
             slots[SLOT_CLEAR] = Some(Action::Clear);
             // Fell in and Raft sit on Brace's and the stakes' keys, so they
             // show only for workers alone, and only by a river.
-            if self.selection_all_workers() && self.world.flood().rivers().any() {
+            if focused.iter().all(|&h| self.is_worker(h)) && self.world.flood().rivers().any() {
                 slots[SLOT_FELL] = crate::conquest::clear_style(faction)
                     .fells
                     .then_some(Action::Fell);
@@ -185,7 +186,8 @@ impl Running {
         }
         let side = self.sandbox.side;
         let units = &self.data.conquest_units;
-        let from = (self.selected.regiments().iter())
+        let focused = self.focused();
+        let from = (focused.iter())
             .filter_map(|&h| self.world.regiments.get(h).filter(|r| r.owner == side))
             .map(|r| r.unit)
             .find(|&u| evolutions_of(units, u).next().is_some())?;
@@ -396,7 +398,9 @@ impl Running {
                 Err(Refusal::Price) if self.is_wall(b) => None,
                 r => r.err(),
             },
-            Action::Train(u) => structure.and_then(|h| self.world.can_train(side, h, u).err()),
+            Action::Train(u) => {
+                (self.train_target(u)).and_then(|h| self.world.can_train(side, h, u).err())
+            }
             Action::Upgrade(_) => structure.and_then(|h| self.world.can_upgrade(side, h).err()),
             Action::RaiseWall(_) => match raise {
                 Some(Err(e)) => Some(e),
@@ -680,9 +684,24 @@ impl Running {
         let Some(structure) = self.picked_structure() else {
             return true;
         };
+        if let Action::Train(unit) = action {
+            let now = std::time::Instant::now();
+            if let Some(structure) = self.train_target(unit) {
+                let length = self.queue_length(structure, now) + 1;
+                self.hands.promised.note(structure, length, now);
+                self.order(Command::Train { structure, unit });
+            }
+            return true;
+        }
+        if let Action::SetGate(mode) = action {
+            // Every gate selected takes the setting.
+            let structures = self.selected.structures().to_vec();
+            self.orders(
+                (structures.into_iter()).map(|structure| Command::SetGate { structure, mode }),
+            );
+            return true;
+        }
         self.order(match action {
-            Action::SetGate(mode) => Command::SetGate { structure, mode },
-            Action::Train(unit) => Command::Train { structure, unit },
             Action::Upgrade(_) => Command::Upgrade { structure },
             _ => Command::CallOff { structure },
         });
@@ -731,11 +750,17 @@ impl Running {
         raises && self.card_press(SLOT_LAST)
     }
 
-    /// The selected building takes the last regiment off its queue.
+    /// The selected building with the longest queue takes the last regiment
+    /// off it.
     pub fn untrain(&mut self) {
-        if let Some(structure) = self.picked_structure()
-            && self.watching.is_none()
-        {
+        if self.watching.is_some() {
+            return;
+        }
+        let buildings = self.selected.structures();
+        let now = std::time::Instant::now();
+        let longest =
+            crate::selection::longest_queue(buildings.iter().map(|&h| self.queue_length(h, now)));
+        if let Some(structure) = longest.map(|i| buildings[i]).or(self.picked_structure()) {
             self.order(Command::Untrain { structure });
         }
     }
@@ -924,7 +949,15 @@ impl Running {
             self.attack_mark = target.map(|h| (h, std::time::Instant::now()));
             self.ui_sound(sounds::UiSound::Attack);
         }
-        self.order(Command::FocusTower { structure, target });
+        let towers: Vec<StructureHandle> = (self.selected.structures().iter().copied())
+            .filter(|&h| {
+                let s = self.world.structures().and_then(|s| s.get(h));
+                s.is_some_and(|s| self.own_tower(&s))
+            })
+            .collect();
+        self.orders(
+            (towers.into_iter()).map(|structure| Command::FocusTower { structure, target }),
+        );
         true
     }
 
@@ -1098,13 +1131,18 @@ impl Running {
         if self.plan_right_click() {
             return true;
         }
-        if let Some(structure) = self.picked_structure() {
-            let kind = self.world.structures().and_then(|s| s.get(structure));
-            if kind.is_some_and(|s| self.trains(s.building).next().is_some()) {
-                self.order(Command::Rally {
+        if self.picked_structure().is_some() {
+            let rallying: Vec<StructureHandle> = (self.selected.structures().iter().copied())
+                .filter(|&h| {
+                    let s = self.world.structures().and_then(|s| s.get(h));
+                    s.is_some_and(|s| self.trains(s.building).next().is_some())
+                })
+                .collect();
+            if !rallying.is_empty() {
+                self.orders((rallying.into_iter()).map(|structure| Command::Rally {
                     structure,
                     at: fx_vec(at),
-                });
+                }));
             }
             return true;
         }

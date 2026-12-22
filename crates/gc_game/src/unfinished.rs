@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use gc_platform::logln;
 use gc_replay::{Info, Replay};
-use gc_sim::{Capacities, RegimentHandle, TICKS_PER_SECOND};
+use gc_sim::{Capacities, RegimentHandle, StructureHandle, TICKS_PER_SECOND};
 use gc_ui::lobby::{GameMode, MatchStart};
 use gc_ui::post_game::clock;
 use glam::Vec2;
@@ -34,6 +34,9 @@ pub(crate) struct Desk {
     yaw: f32,
     /// Control groups 0 to 9.
     groups: [Vec<RegimentHandle>; 10],
+    /// The groups that hold buildings instead. Saved after the rest, so a
+    /// desk that stops before them has none.
+    buildings: [Vec<StructureHandle>; 10],
 }
 
 impl Desk {
@@ -42,6 +45,13 @@ impl Desk {
             out.extend(v.to_le_bytes());
         }
         for group in &self.groups {
+            out.extend((group.len() as u32).to_le_bytes());
+            for h in group {
+                out.extend(h.index.to_le_bytes());
+                out.extend(h.generation.to_le_bytes());
+            }
+        }
+        for group in &self.buildings {
             out.extend((group.len() as u32).to_le_bytes());
             for h in group {
                 out.extend(h.index.to_le_bytes());
@@ -75,11 +85,23 @@ impl Desk {
                 });
             }
         }
+        let mut buildings: [Vec<StructureHandle>; 10] = Default::default();
+        if !from.is_empty() {
+            for group in &mut buildings {
+                for _ in 0..u32::from_le_bytes(take(from)?) {
+                    group.push(StructureHandle {
+                        index: u32::from_le_bytes(take(from)?),
+                        generation: u16::from_le_bytes(take(from)?),
+                    });
+                }
+            }
+        }
         Some(Desk {
             focus: Vec2::new(x, y),
             distance,
             yaw,
             groups,
+            buildings,
         })
     }
 }
@@ -284,6 +306,7 @@ impl Running {
             distance: camera.distance,
             yaw: camera.yaw,
             groups: self.control_groups.clone(),
+            buildings: self.hands.building_groups.clone(),
         };
         if let Some(rec) = &mut self.recording {
             let header = rec.recorder.header_mut();
@@ -298,9 +321,10 @@ impl Running {
         if desk.distance > 0.0 {
             self.camera.yaw = desk.yaw;
             self.camera.set_distance(desk.distance);
-            self.look_at(desk.focus);
+            self.cut_to(desk.focus);
         }
         self.control_groups = desk.groups;
+        self.hands.building_groups = desk.buildings;
     }
 }
 
@@ -354,6 +378,10 @@ pub(crate) mod tests {
                 generation: 1,
             },
         ];
+        desk.buildings[5] = vec![StructureHandle {
+            index: 90_000,
+            generation: 3,
+        }];
         desk
     }
 
@@ -369,6 +397,18 @@ pub(crate) mod tests {
         assert_eq!(laid, Desk::default());
         assert!(read(&bytes[..20]).is_none());
         assert!(read(&[]).is_none());
+    }
+
+    /// A desk saved without the groups' buildings ends after the regiments.
+    #[test]
+    fn an_older_desk_still_reads() {
+        let mut old = desk();
+        old.buildings = Default::default();
+        let mut bytes = pack(&gc_net::write_start(&start(), 77), &old);
+        // Ten empty counts are what the older form does not have.
+        bytes.truncate(bytes.len() - 10 * 4);
+        let (_, _, laid) = read(&bytes).expect("readable");
+        assert_eq!(laid, old);
     }
 
     /// This build, and a Conquest match five minutes in that it can go on

@@ -2,7 +2,7 @@
 //! regiment, the director, and the film's pace.
 
 use gc_sim::{MoraleState, PlayerCommand};
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 use crate::camera::{FollowCamera, RideTarget};
 use crate::convert::{drawn_pose, from_fx_vec, fx_to_f32, see_the_field};
@@ -60,6 +60,7 @@ impl Running {
             return;
         }
         self.leave_ride();
+        self.hands.glide.stop();
         self.director.start(&self.camera);
         self.tell(
             "Director camera on: it follows the fight. Move the view, or press F8, to take over."
@@ -74,6 +75,7 @@ impl Running {
         let Some(ride) = self.ride.take() else {
             return;
         };
+        self.hands.glide.stop();
         // The hero is told to stop where it stands (unless it is gone), and
         // nothing of first person may stay down behind it.
         if let Some(h) = self.steer_in.live_hero()
@@ -163,12 +165,14 @@ impl Running {
         // The showroom's camera stays on the models, whatever the window or
         // the player does.
         if let Some(room) = &self.showroom {
+            self.hands.glide.stop();
             let heightmap = &self.heightmap;
             room.aim(&mut self.camera, |p| heightmap.height_at(p.x, p.y));
             return;
         }
         // The unit viewer's camera orbits the model on show.
         if let Some(viewer) = &mut self.viewer {
+            self.hands.glide.stop();
             viewer.update(dt, &mut self.camera);
             return;
         }
@@ -228,9 +232,18 @@ impl Running {
                 dy -= 1.0;
             }
         }
-        if dx != 0.0 || dy != 0.0 {
-            self.camera_mut().pan(dx * dt * 1.2, dy * dt * 1.2);
+        let settings = self.menu.settings();
+        let (smooth, speed) = (settings.smooth_camera, settings.pan_speed_factor());
+        let push = Vec2::new(dx, dy) * 1.2 * speed;
+        if push != Vec2::ZERO {
+            // A move of the view is the player taking over.
+            self.director.stop();
+            self.camera_mut();
         }
+        if self.director.is_on() || self.menu_open || self.ride.is_some() {
+            self.hands.glide.stop();
+        }
+        self.hands.glide.advance(&mut self.camera, push, dt, smooth);
         // Riding with a regiment is a close view whatever the bird's-eye
         // camera's distance was: soldiers stay.
         let limit = if self.commander {
@@ -249,6 +262,69 @@ impl Running {
             .height_at(self.camera.focus.x, self.camera.focus.y);
         let k = 1.0 - (-dt * 6.0).exp();
         self.camera.focus_height += (ground - self.camera.focus_height) * k;
+        let still = (ground - self.camera.focus_height).abs() < 0.01;
+        self.hands.glide.settle(&mut self.camera, still);
+    }
+
+    /// The wheel or a pinch: zoom to `factor` times the distance, holding
+    /// the ground under the pointer. Over the bar, a panel or the sky it
+    /// zooms about the middle.
+    pub(crate) fn zoom_at_pointer(&mut self, factor: f32) {
+        self.director.stop();
+        self.camera_mut();
+        let ground = (!self.hud_wants_mouse())
+            .then(|| self.ground_under_cursor())
+            .flatten();
+        let anchor = self.input.cursor.zip(ground).map(|(c, p)| {
+            let size = self.window.inner_size();
+            let ndc = Vec2::new(
+                (c.x as f32 / size.width as f32) * 2.0 - 1.0,
+                1.0 - (c.y as f32 / size.height as f32) * 2.0,
+            );
+            let y = self.heightmap.surface_at(p.x, p.y);
+            (ndc, Vec3::new(p.x, y, p.y))
+        });
+        self.hands.glide.zoom(&self.camera, factor, anchor);
+    }
+
+    /// A drag or a two-finger scroll: the view moves with the hand, at once.
+    pub(crate) fn drag_view(&mut self, dx: f32, dy: f32) {
+        self.director.stop();
+        self.camera_mut();
+        self.hands.glide.drag(&mut self.camera, dx, dy);
+    }
+
+    /// Put the view on `p` at once, for setting a match out.
+    pub(crate) fn cut_to(&mut self, p: Vec2) {
+        self.hands.glide.stop();
+        let focus = p.clamp(Vec2::ZERO, Vec2::splat(self.camera.map_size));
+        let height = self.heightmap.height_at(focus.x, focus.y);
+        let camera = self.camera_mut();
+        camera.focus = focus;
+        camera.focus_height = height;
+    }
+
+    /// Ctrl+Shift+F2 to F5: keep this view as saved view `k`.
+    pub(crate) fn save_view(&mut self, k: usize) {
+        let (focus, distance) = self.view_focus();
+        self.hands.views[k] = Some((focus, distance, self.camera.yaw));
+        self.tell(format!("View saved. Shift+F{} comes back to it.", k + 2));
+    }
+
+    /// Shift+F2 to F5: go to saved view `k`.
+    pub(crate) fn go_to_view(&mut self, k: usize) {
+        let Some((focus, distance, yaw)) = self.hands.views[k] else {
+            self.refuse(format!(
+                "No view saved there: Ctrl+Shift+F{} saves one.",
+                k + 2
+            ));
+            return;
+        };
+        self.director.stop();
+        self.camera_mut().yaw = yaw;
+        self.look_at(focus);
+        let factor = distance / self.hands.glide.distance_goal(&self.camera);
+        self.hands.glide.zoom(&self.camera, factor, None);
     }
 
     /// How fast the director slows a replay for a big moment; a live match

@@ -189,6 +189,10 @@ pub struct Settings {
     pub larger_text: bool,
     pub reduced_shake: bool,
     pub hints: bool,
+    /// The bird's-eye camera eases into its pans and zooms.
+    pub smooth_camera: bool,
+    /// How fast keys and screen edges pan, percent of the standard speed.
+    pub pan_speed: u16,
     /// How many matches have been started with hints on offer, counted up
     /// to [`HINT_MATCHES`]: contextual hints show in the first few only.
     pub hint_matches: u8,
@@ -241,6 +245,8 @@ impl Default for Settings {
             larger_text: false,
             reduced_shake: false,
             hints: true,
+            smooth_camera: true,
+            pan_speed: 100,
             hint_matches: 0,
             take_command: false,
             look_speed: 100,
@@ -256,6 +262,8 @@ impl Default for Settings {
 
 /// The mouse look speeds the settings screen steps through, percent.
 pub const LOOK_SPEEDS: [u16; 6] = [50, 75, 100, 150, 200, 300];
+/// The camera pan speeds the settings screen steps through, percent.
+pub const PAN_SPEEDS: [u16; 6] = [50, 75, 100, 125, 150, 200];
 /// The first-person fields of view it offers, degrees (vertical).
 pub const EYE_FOVS: [u16; 5] = [60, 70, 75, 90, 100];
 
@@ -265,6 +273,14 @@ impl Settings {
         f32::from(
             self.look_speed
                 .clamp(LOOK_SPEEDS[0], LOOK_SPEEDS[LOOK_SPEEDS.len() - 1]),
+        ) / 100.0
+    }
+
+    /// Keyboard and edge pan speed as a multiplier.
+    pub fn pan_speed_factor(&self) -> f32 {
+        f32::from(
+            self.pan_speed
+                .clamp(PAN_SPEEDS[0], PAN_SPEEDS[PAN_SPEEDS.len() - 1]),
         ) / 100.0
     }
 
@@ -293,6 +309,9 @@ impl Settings {
             .take(64)
             .collect();
         self.ui_scale = self.ui_scale.clamp(75, 150);
+        self.pan_speed = self
+            .pan_speed
+            .clamp(PAN_SPEEDS[0], PAN_SPEEDS[PAN_SPEEDS.len() - 1]);
         for v in [
             &mut self.volume_master,
             &mut self.volume_music,
@@ -494,11 +513,14 @@ mod tests {
             guard_toggle: true,
             sprint_toggle: true,
             reduced_shake: true,
+            smooth_camera: false,
+            pan_speed: 150,
             ..Default::default()
         };
         s.save(&path).unwrap();
         let back = Settings::load(&path);
         assert!(back.guard_toggle && back.sprint_toggle && back.reduced_shake);
+        assert!(!back.smooth_camera && back.pan_speed == 150);
         assert_eq!(back, s);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         // A file from before them loads with both off.
