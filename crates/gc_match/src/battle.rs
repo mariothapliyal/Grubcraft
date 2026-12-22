@@ -16,7 +16,7 @@ use gc_sim::{
 use gc_ui::Settings;
 use gc_ui::lobby::{
     COLORS, GameMode, LobbySettings, MAX_ARMY, MatchStart, PLAYER_COLORS, Slot, SlotKind,
-    TimeOfDay, WeatherSetting,
+    TimeOfDay, WeatherSetting, cut_name,
 };
 use glam::Vec2;
 
@@ -138,10 +138,13 @@ pub fn party_name(parties: &[Party], side: PlayerId) -> String {
 }
 
 /// Who plays lobby slot `slot`: "Red (Mario)", in red, as their faction.
+/// The host of a network game sends the names, so a long one is cut here.
 pub fn party_of(slot: &Slot) -> Party {
     let (colour, color) = PLAYER_COLORS[usize::from(slot.color % COLORS)];
+    let mut name = slot.name.clone();
+    cut_name(&mut name);
     Party {
-        name: format!("{colour} ({})", slot.name),
+        name: format!("{colour} ({name})"),
         color,
         faction: Some(slot.faction),
     }
@@ -815,6 +818,21 @@ pub(crate) mod tests {
     use gc_sim::{Capacities, MatchSetup};
 
     pub(crate) const MAP: u32 = 256;
+
+    /// The names on a battlefield come from the host, which may send any.
+    #[test]
+    fn a_long_name_is_cut_as_the_lobby_cuts_it() {
+        let slot = |name: &str| Slot {
+            name: name.into(),
+            ..Slot::open(0)
+        };
+        assert!(party_of(&slot("Zoë")).name.ends_with("(Zoë)"));
+        // Two bytes a letter, and an odd one first: the cut falls inside one.
+        let long = party_of(&slot(&format!("a{}", "é".repeat(300)))).name;
+        assert!(long.ends_with(&format!("(a{})", "é".repeat(11))), "{long}");
+        // The network and the lobby cut at the same length.
+        assert_eq!(gc_ui::lobby::NAME_BYTES, gc_net::proto::MAX_NAME);
+    }
 
     /// A Siege on a story map runs the map's day (Deepwall: 7 pm, an hour
     /// every 100 s); Conquest on it, or a Siege elsewhere, the lobby's.

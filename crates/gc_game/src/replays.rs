@@ -15,6 +15,7 @@ use gc_platform::logln;
 use gc_replay::{EXTENSION, Header, Info, Player, Replay};
 use gc_sim::{Capacities, TICKS_PER_SECOND};
 use gc_ui::ReplayEntry;
+use gc_ui::lobby::{NAME_BYTES, cut_to};
 
 use gc_match::battle::Party;
 
@@ -113,16 +114,25 @@ pub fn players(parties: &[Party]) -> Vec<Player> {
         .collect()
 }
 
-/// The sides a replay recorded, or none for one recorded without them.
+/// Most bytes of a side's name in a replay: a player's name after the
+/// longest colour's ("Violet (Mario)").
+const SIDE_BYTES: usize = NAME_BYTES + 16;
+
+/// The sides a replay recorded, or none for one recorded without them. The
+/// file may come from anyone, so a name too long to show is cut.
 pub fn parties(header: &Header) -> Vec<Party> {
     header
         .players
         .iter()
-        .map(|p| Party {
-            name: p.name.clone(),
-            color: p.color,
-            // A number no faction has (a newer build's) reads as unknown.
-            faction: p.faction.and_then(gc_ai::Faction::from_u8),
+        .map(|p| {
+            let mut name = p.name.clone();
+            cut_to(&mut name, SIDE_BYTES);
+            Party {
+                name,
+                color: p.color,
+                // A number no faction has (a newer build's) reads as unknown.
+                faction: p.faction.and_then(gc_ai::Faction::from_u8),
+            }
         })
         .collect()
 }
@@ -352,6 +362,23 @@ mod tests {
         let back = parties(&Replay::load(&listed[1].path).unwrap().header);
         assert_eq!(back[0].faction, Some(gc_ai::Faction::Brood));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_long_name_in_a_replay_is_cut() {
+        let side = |name: &str| Player {
+            name: name.into(),
+            color: [1, 2, 3],
+            faction: None,
+        };
+        let longest = format!("Violet ({})", "é".repeat(NAME_BYTES / 2));
+        let header = Header {
+            players: vec![side(&longest), side(&"é".repeat(5_000))],
+            ..Header::default()
+        };
+        let back = parties(&header);
+        assert_eq!(back[0].name, longest);
+        assert_eq!(back[1].name, "é".repeat(SIDE_BYTES / 2));
     }
 
     #[test]

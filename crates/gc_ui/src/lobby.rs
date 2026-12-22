@@ -28,11 +28,16 @@ pub const NAME_BYTES: usize = 24;
 
 /// Cut `name` to [`NAME_BYTES`], between characters.
 pub fn cut_name(name: &mut String) {
-    let mut end = name.len().min(NAME_BYTES);
-    while !name.is_char_boundary(end) {
+    cut_to(name, NAME_BYTES);
+}
+
+/// Cut `text` to at most `bytes`, between characters.
+pub fn cut_to(text: &mut String, bytes: usize) {
+    let mut end = text.len().min(bytes);
+    while !text.is_char_boundary(end) {
         end -= 1;
     }
-    name.truncate(end);
+    text.truncate(end);
 }
 
 /// How many colours there are; colour indices wrap round [`PLAYER_COLORS`].
