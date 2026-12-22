@@ -216,8 +216,9 @@ Shift order is refused and an attack-move marches as a plain move.
 
 ## Gotchas
 
-- `Nav::goal` is documented as the target the route was found for. For a followed target it is
-  overwritten every tick (finding SIM-MOVE-1).
+- `Nav::goal` is where the regiment is going now; for a followed target (a chase) it moves every
+  tick. `Nav::found` is the target the route was found for, and `Nav::follow` compares the two to
+  decide when to look again.
 - `steer` returning `None` means "stand": waiting, idle and failed all look the same to the mover.
 - `lost` only marks the slot idle. The new search happens in the next tick's `plan`.
 - `Combat::own_place` scans the whole pool, so do not call it per regiment per tick.

@@ -977,9 +977,7 @@ impl Conquest {
     /// in the shape it had before it climbed and still where it was.
     fn let_go(&mut self, k: usize, regs: &mut Regiments) -> Option<usize> {
         let o = self.manning.holds.remove(k);
-        let Some(r) = regs.resolve(o.regiment) else {
-            return None;
-        };
+        let r = regs.resolve(o.regiment)?;
         if !regs.on_wall[r] {
             return None;
         }

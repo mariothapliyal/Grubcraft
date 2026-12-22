@@ -159,6 +159,7 @@ Simulation work, bundled, each bundle with its stress scenario, a computer playe
 - A chase never looks for a new way, so pursuers walk into the cliff their quarry went round.
 - An attack-move turns aside for enemies it can never reach.
 - A Choir regiment moved by Phase Shift still counts as standing on the wall it left.
+- Broken men run away from what they see, not home, though the design has always said home (SIM-CORE-6).
 
 ### 6b. Every troop gets its trick (SIM-CORE-1, SIM-CONQUEST-1, DESIGN-6)
 
@@ -206,4 +207,5 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 3a. Real type (UI-1, first two of three stages) | merged 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | #510 |
 | 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | merged 2026-12-23 | #510 |
 | 7. The art skips the compiler (INFRA-3, first step) | built 2026-12-23: a release build went from about 7 minutes and 10.5 GB of memory to under 4 minutes and 2 GB; the art is still in the executable | #511 |
+| 6a. Things that do not work as they should, and broken men who run for home (SIM-CORE-6) | built 2026-12-23: chases look for a new way, a whole army can attack-move, nobody marches at an enemy they cannot reach, a regiment phased off a wall is off it, a returned creep forgets your orders | #512 |
 | The rest of waves 2 to 7 | planned | |

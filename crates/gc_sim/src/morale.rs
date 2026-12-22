@@ -240,7 +240,9 @@ fn strength_percent(regs: &Regiments, stats: &UnitStats, i: usize) -> u32 {
     hp.iter().map(|&h| u32::from(h)).sum::<u32>() * 100 / full
 }
 
-/// Check every regiment whose turn it is this tick.
+/// Check every regiment whose turn it is this tick; `home` says where a
+/// slot's men run for once broken.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update(
     regs: &mut Regiments,
     combat: &Combat,
