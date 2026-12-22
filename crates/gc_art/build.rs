@@ -49,8 +49,7 @@ fn join_models(assets: &Path, out_dir: &Path) {
         then: impl FnOnce(&Models<'_>) -> Result<(), String>,
     ) -> Result<(), String> {
         // Tables are read in place, so the bytes must sit 16-byte aligned.
-        let mut store = vec![0u128; bytes.len().div_ceil(16)];
-        bytemuck::cast_slice_mut::<u128, u8>(&mut store)[..bytes.len()].copy_from_slice(bytes);
+        let store = gc_assets::aligned_copy(bytes);
         let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
         let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
         then(&Models::from_pack(&pack).map_err(|e| e.to_string())?)

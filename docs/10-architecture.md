@@ -8,7 +8,7 @@ This is the engineering plan for an RTS that is lightweight without looking or p
 2. **Simulate little, show a lot.** The deterministic simulation tracks hundreds of regiments; the screen shows thousands of soldiers. The expensive-looking part is presentation, which can be approximate.
 3. **Send inputs, not state.** Lockstep networking means bandwidth and replays scale with *player actions*, not army size.
 4. **Allocate once.** All gameplay memory is reserved at match load from fixed-capacity pools. Zero heap allocations per simulation tick, verified by tests.
-5. **Data on disk is data in memory.** Assets are stored in GPU-ready, zero-copy layouts, so loading is mostly copying bytes. *(Target: memory-mapping the packs so the operating system pages them in. Today both packs are compiled into the executable with `include_bytes!`; nothing is mapped.)*
+5. **Data on disk is data in memory.** Assets are stored in GPU-ready, zero-copy layouts, so loading is mostly copying bytes. *(Target: memory-mapping the packs so the operating system pages them in. Today every pack is embedded in the executable; nothing is mapped.)*
 6. **Own the stack, keep it small.** A small number of well-chosen libraries for windowing, GPU access and audio output; everything game-specific is ours and sized to fit.
 
 ## Stack
