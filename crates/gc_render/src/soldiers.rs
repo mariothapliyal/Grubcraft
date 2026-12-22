@@ -41,7 +41,7 @@ const SKIN_GROUP: u32 = 128;
 /// screen, living and dead), buildings included, so this holds every one of
 /// some 500 models at once, in a table of 256 KB. Past it runs are left
 /// out, the last first.
-pub(crate) const MAX_JOBS: usize = 8191;
+pub const MAX_JOBS: usize = 8191;
 /// Storage buffers the posing and skinning passes bind: the model vertices
 /// (two halves), the jobs, the skinned positions and shading, the instances,
 /// the palette and the anim tables.
@@ -356,14 +356,41 @@ pub(crate) struct Run {
     first: u32,
     /// Instances uploaded for it, before any thinning.
     full: usize,
-    /// The level of detail the caller asked for, before the budget bumped
-    /// the run to a coarser one.
-    asked: usize,
     levels: [Level; LODS],
     textured: bool,
     fit: u32,
     shadowless: bool,
     on_screen: bool,
+}
+
+/// What the budget knows of `n` figures of batch `b`, whose model has
+/// `levels` and `bones`.
+fn load_of(b: &SoldierBatch, n: usize, levels: &[Level; LODS], bones: u32) -> Load {
+    let asked = (b.lod as usize).min(LODS - 1);
+    Load {
+        figure: b.figure,
+        on_screen: b.on_screen,
+        far: b.far,
+        asked,
+        lod: asked,
+        n,
+        len: levels.map(|l| l.len as usize),
+        bones: bones as usize,
+    }
+}
+
+/// A number that is a figure's own from frame to frame, for choosing who is
+/// left out of a thinned run: a man's by his build, which he keeps for life
+/// (men of one build are told apart by where they stand), a building's by
+/// where it stands.
+fn steady_key(s: &SoldierInstance) -> (u32, u32) {
+    let mix = |v: u32| {
+        v.wrapping_mul(0x9E37_79B9)
+            .rotate_left(15)
+            .wrapping_mul(0x85EB_CA6B)
+    };
+    let [x, z] = s.pos.map(f32::to_bits);
+    (mix(s.scale.to_bits()), mix(x ^ mix(z)))
 }
 
 pub(crate) struct ModelGpu {
@@ -428,15 +455,8 @@ pub fn measure_budget(models: &Models<'_>, batches: &[SoldierBatch]) -> Budgeted
         .iter()
         .filter_map(|b| {
             let record = models.models.get(b.model as usize)?;
-            Some(Load {
-                figure: b.figure,
-                on_screen: b.on_screen,
-                far: b.far,
-                lod: (b.lod as usize).min(LODS - 1),
-                n: b.count as usize,
-                len: levels[b.model as usize].map(|l| l.len as usize),
-                bones: record.bones as usize,
-            })
+            let levels = &levels[b.model as usize];
+            Some(load_of(b, b.count as usize, levels, record.bones))
         })
         .collect();
     let vertices = |loads: &[Load]| loads.iter().map(|l| l.len[l.lod] * l.n).sum();
@@ -1106,26 +1126,17 @@ impl SoldiersGpu {
             if b.first >= end || levels.iter().any(|l| l.len == 0) {
                 continue;
             }
-            let asked = (b.lod as usize).min(LODS - 1);
+            let full = (end - b.first) as usize;
             self.runs.push(Run {
                 first: b.first,
-                full: (end - b.first) as usize,
-                asked,
+                full,
                 levels,
                 textured,
                 fit,
                 shadowless: b.shadowless,
                 on_screen: b.on_screen,
             });
-            self.loads.push(Load {
-                figure: b.figure,
-                on_screen: b.on_screen,
-                far: b.far,
-                lod: asked,
-                n: (end - b.first) as usize,
-                len: levels.map(|l| l.len as usize),
-                bones: bones as usize,
-            });
+            self.loads.push(load_of(b, full, &levels, bones));
         }
         // Each instance has one origin, so runs must not share instances.
         debug_assert!(
@@ -1151,7 +1162,8 @@ impl SoldiersGpu {
             let from = run.first as usize;
             self.thinned.clear();
             self.thinned
-                .extend((0..load.n).map(|j| instances[from + budget::spread(j, load.n, run.full)]));
+                .extend_from_slice(&instances[from..from + run.full]);
+            budget::thin(&mut self.thinned, load.n, steady_key);
             queue.write_buffer(
                 &self.instances,
                 u64::from(run.first) * INSTANCE_BYTES,
@@ -1195,7 +1207,7 @@ impl SoldiersGpu {
             self.draws.push(Draw {
                 first: r.first,
                 end: r.first + load.n as u32,
-                asked: r.asked,
+                asked: load.asked,
                 mesh: level.mesh,
                 shadow_mesh: level.shadow_mesh,
                 textured: r.textured,

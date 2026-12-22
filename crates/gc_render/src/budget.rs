@@ -4,13 +4,15 @@
 //! Figures are first drawn coarser and only then left out, and in both the
 //! dead give way before the living and the living before buildings and
 //! walls, the farthest first. A figure seen only by its shadow gives way
-//! before any on screen. Runs are thinned (every n-th figure left out) and
-//! not cut whole, so a regiment grows sparse rather than vanishing.
+//! before any on screen. Runs are thinned and not cut whole, so a regiment
+//! grows sparse rather than vanishing, and the same men are left out from
+//! one frame to the next, so nobody blinks.
 
 use gc_assets::model::LODS;
 
-/// What a batch of figures is, which says how readily it gives way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a batch of figures is, which says how readily it gives way: the last
+/// first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Figure {
     /// A building, wall, engine or other still model.
     Still,
@@ -25,6 +27,8 @@ pub(crate) struct Load {
     pub on_screen: bool,
     /// How far the run is from the eye, to take the farthest first.
     pub far: f32,
+    /// The level the caller asked for: the finer, the nearer the men are.
+    pub asked: usize,
     /// The level it is drawn at; [`fit`] may coarsen it.
     pub lod: usize,
     /// How many figures it has; [`fit`] may thin it.
@@ -92,11 +96,12 @@ pub(crate) fn fit(
 
     // Coarser first: nothing is left out while something can be drawn with
     // fewer vertices. Within a group the coarsest levels step down before
-    // the finer ones, so the nearest keep their detail longest.
+    // the finer ones, so the nearest keep their detail longest, and every
+    // run steps down once before any does twice.
     let mut from = 0;
-    while from < order.len() {
+    while from < order.len() && total.vertices > vertices {
         let to = groups(loads, from);
-        for lod in (0..LODS - 1).rev() {
+        for lod in (1..LODS).flat_map(|_| (0..LODS - 1).rev()) {
             for &i in &order[from..to] {
                 if total.vertices <= vertices {
                     break;
@@ -116,9 +121,12 @@ pub(crate) fn fit(
     let mut from = 0;
     while from < order.len() && !fits(total) {
         let to = groups(loads, from);
-        // Halve runs in turn while halving gives anything, then take what
-        // is left of this group before touching the next.
-        for halving in [true, false] {
+        // Halve the runs asked at the coarsest level, then those and the
+        // next finer, and so on to the nearest men; then halve them all in
+        // turn while halving gives anything, and take what is left of this
+        // group before touching the next.
+        let stages = (0..LODS).rev().map(|finest| (finest, true, false));
+        for (finest, halving, again) in stages.chain([(0, true, true), (0, false, false)]) {
             let mut took = true;
             while took && !fits(total) {
                 took = false;
@@ -127,6 +135,9 @@ pub(crate) fn fit(
                         break;
                     }
                     let l = &mut loads[i as usize];
+                    if l.asked < finest {
+                        continue;
+                    }
                     let need = (total.vertices.saturating_sub(vertices))
                         .div_ceil(l.len[l.lod].max(1))
                         .max((total.bones.saturating_sub(bones)).div_ceil(l.bones.max(1)));
@@ -135,7 +146,7 @@ pub(crate) fn fit(
                     total.vertices -= cut * l.len[l.lod];
                     total.bones -= cut * l.bones;
                     left_out += cut;
-                    took |= cut > 0;
+                    took |= again && cut > 0;
                 }
             }
         }
@@ -144,10 +155,15 @@ pub(crate) fn fit(
     left_out
 }
 
-/// The `j`th of the `keep` figures drawn from a run of `full`, spread evenly
-/// over it (`keep` at most `full`).
-pub(crate) fn spread(j: usize, keep: usize, full: usize) -> usize {
-    (j * full + full / 2) / keep
+/// Leave in `run` the `n` figures a thinned run draws: those of the lowest
+/// `key`, in no order. The key is each figure's own, so the same ones are
+/// drawn next frame, when others have joined the run or left it and `n` has
+/// moved a little.
+pub(crate) fn thin<T, K: Ord>(run: &mut Vec<T>, n: usize, key: impl FnMut(&T) -> K) {
+    if n < run.len() {
+        run.select_nth_unstable_by_key(n, key);
+        run.truncate(n);
+    }
 }
 
 #[cfg(test)]
@@ -159,6 +175,7 @@ mod tests {
             figure,
             on_screen: true,
             far,
+            asked: lod,
             lod,
             n,
             len: [800, 400, 200, 100],
@@ -258,13 +275,55 @@ mod tests {
     }
 
     #[test]
-    fn what_is_drawn_of_a_thinned_run_is_spread_over_it() {
-        for (keep, full) in [(1, 9), (5, 10), (7, 10), (10, 10), (3, 100)] {
-            let picks: Vec<usize> = (0..keep).map(|j| spread(j, keep, full)).collect();
-            assert!(picks.windows(2).all(|w| w[0] < w[1]), "{picks:?}");
-            assert!(*picks.last().unwrap() < full);
-            let most = full.div_ceil(keep);
-            assert!(picks.windows(2).all(|w| w[1] - w[0] <= most), "{picks:?}");
+    fn nobody_is_left_out_while_he_can_be_drawn_coarser() {
+        let mut loads = [
+            load(Figure::Living, 5.0, 0, 10),
+            load(Figure::Living, 30.0, 1, 10),
+        ];
+        // 12,000 asked, and 2,000 is the least they can be drawn with.
+        assert_eq!(run(&mut loads, 2_000), 0);
+        assert_eq!(loads.map(|l| l.lod), [3, 3]);
+    }
+
+    #[test]
+    fn the_nearest_men_are_the_last_to_be_thinned() {
+        let all = [
+            load(Figure::Living, 5.0, 0, 16),
+            load(Figure::Living, 30.0, 2, 160),
+            load(Figure::Living, 80.0, 3, 160),
+        ];
+        // All drawn at the last level, 100 vertices each: 33,600.
+        let counts = |vertices| {
+            let mut loads = all;
+            run(&mut loads, vertices);
+            assert!(posed(&loads) <= vertices);
+            loads.map(|l| l.n)
+        };
+        assert_eq!(counts(25_600), [16, 160, 80]);
+        assert_eq!(counts(13_600), [16, 80, 40]);
+        assert_eq!(counts(4_600), [16, 20, 10]);
+    }
+
+    #[test]
+    fn the_same_men_are_left_out_as_the_run_changes() {
+        let key = |man: &u32| man.wrapping_mul(0x9E37_79B9);
+        let drawn = |men: std::ops::Range<u32>, n| {
+            let mut run: Vec<u32> = men.collect();
+            thin(&mut run, n, key);
+            assert_eq!(run.len(), n);
+            run.sort_unstable();
+            run
+        };
+        let before = drawn(0..200, 100);
+        // Two men leave, three join, and there is room for four fewer.
+        let after = drawn(2..203, 96);
+        let stayed = after.iter().filter(|m| before.contains(m)).count();
+        assert!(stayed >= 93, "{stayed} of {}", after.len());
+        // They are spread over the run.
+        for quarter in 0..4 {
+            let of = before.iter().filter(|&&m| m / 50 == quarter).count();
+            assert!((20..=30).contains(&of), "{of} in quarter {quarter}");
         }
+        assert_eq!(drawn(0..5, 5).len(), 5);
     }
 }
