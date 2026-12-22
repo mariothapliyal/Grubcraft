@@ -106,7 +106,7 @@ impl Twin {
         minds: Minds,
         orders: Orders,
         keeping: Keeping,
-    ) -> Result<Twin, Minds> {
+    ) -> Result<Twin, Box<Minds>> {
         let (jobs, inbox) = channel();
         let (done, outbox) = channel();
         // The minds go over once the thread is there, so they are not lost
@@ -127,7 +127,7 @@ impl Twin {
             .run(back, &inbox)
         };
         let Ok(worker) = spawn_named(Tag::Sim, "match", run) else {
-            return Err(minds);
+            return Err(Box::new(minds));
         };
         // The thread waits for them, so this can't fail.
         let _ = seats.send(minds);
