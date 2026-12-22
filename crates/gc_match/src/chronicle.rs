@@ -107,7 +107,7 @@ struct Last {
 }
 
 /// The chronicle of one match. Feed it every tick with [`Chronicle::observe`].
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Chronicle {
     /// Players in the match (world parties after them are left out of the
     /// graphs).

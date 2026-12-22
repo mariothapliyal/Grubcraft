@@ -235,11 +235,13 @@ mod lights;
 mod map_keys;
 mod marks;
 mod match_setup;
+mod match_thread;
 mod news;
 mod options;
 mod orders;
 mod overlay;
 mod parley;
+mod past;
 mod person_cast;
 mod person_feel;
 mod person_hud;
@@ -788,8 +790,11 @@ struct Running {
     /// Orders the other sides about; None in an empty-field sandbox or a
     /// lobby battle.
     drill: Option<Drill>,
-    /// The computer players (lobby AI slots, and sides handed over with I).
+    /// The computer players (lobby AI slots, and sides handed over with I),
+    /// except while they are on the match's own `thread`.
     minds: Minds,
+    /// What plays the ticks.
+    thread: match_thread::MatchThread,
     /// Who plays each side, by party id.
     parties: Vec<Party>,
     /// A lobby Field Battle under way; None in the sandbox and the drill.
@@ -1400,6 +1405,9 @@ struct Stats {
     tick_time: Duration,
     tick_max: Duration,
     ticks: u32,
+    /// Time frames spent on ticks in this window: playing them, or waiting
+    /// for the match's thread.
+    tick_waited: Duration,
     /// Time the computer players spent thinking in this window.
     ai_time: Duration,
 }
@@ -1620,6 +1628,11 @@ impl Running {
         }
     }
 
+    /// How fast the match runs against the clock on the wall.
+    fn pace(&self) -> f32 {
+        SPEEDS[self.speed] * self.film_pace()
+    }
+
     fn frame(&mut self) {
         profile::zone!("frame");
         let now = Instant::now();
@@ -1655,121 +1668,12 @@ impl Running {
         let game_dt = if self.paused {
             Duration::ZERO
         } else {
-            dt.mul_f32(SPEEDS[self.speed] * self.film_pace())
+            dt.mul_f32(self.pace())
         };
-        // The sim stands still behind the menu, except in a network match,
-        // which runs on the host's clock.
-        if !self.menu_open && self.online.is_none() {
-            self.sim_clock += game_dt;
-            // A replay hurries through the deployment, where time stood still.
-            if self.watching.is_some() && self.world.deploying() {
-                self.sim_clock += game_dt * (DEPLOY_REPLAY_SPEED - 1);
-                self.sim_clock = self.sim_clock.min(TICK * MAX_TICKS_PER_FRAME);
-            }
-        }
-        let mut ticks_this_frame = if self.online.is_some() {
-            self.online_turns(now)
-        } else {
-            0
-        };
-        // Jump a replay being watched ahead, once (see `Watching::jump_to`).
-        if let Some(from) = self.watching.as_mut().and_then(|w| w.jump_to.take()) {
-            while self.world.tick_count() < from {
-                let tick = self.world.tick_count();
-                self.pending.clear();
-                if let Some(w) = &self.watching {
-                    self.pending.extend_from_slice(w.replay.commands_at(tick));
-                }
-                self.human_orders.clear();
-                self.step();
-                self.check_replay_divergence();
-                if self.paused {
-                    break;
-                }
-            }
-        }
-        let mut max_ticks = MAX_TICKS_PER_FRAME;
-        if let Some(until) = self.play_from.filter(|_| {
-            self.match_started
-                && !self.paused
-                && !self.menu_open
-                && self.watching.is_none()
-                && self.online.is_none()
-        }) {
-            let left = until.saturating_sub(self.world.tick_count());
-            max_ticks = left.min(PLAY_FROM_TICKS_PER_FRAME);
-            self.sim_clock = TICK * max_ticks;
-            if left <= PLAY_FROM_TICKS_PER_FRAME {
-                self.play_from = None;
-                if !self.hold_camera {
-                    self.director.start(&self.camera);
-                }
-            }
-        }
-        while self.sim_clock >= TICK && ticks_this_frame < max_ticks {
-            self.sim_clock -= TICK;
-            self.pending.clear();
-            let tick = self.world.tick_count();
-            if self.watching.as_ref().is_some_and(|w| w.over(tick)) {
-                self.sim_clock = Duration::ZERO;
-                self.paused = true;
-                self.sandbox.dirty = true;
-                self.post_game_soon();
-                break;
-            }
-            ticks_this_frame += 1;
-            // A replay plays its recorded orders and nobody else's.
-            if let Some(w) = &self.watching {
-                self.pending.extend_from_slice(w.replay.commands_at(tick));
-                self.human_orders.clear();
-                self.step();
-                self.check_replay_divergence();
-                continue;
-            }
-            if let Some(drill) = &mut self.drill {
-                drill.commands_for(&self.world, &mut self.pending);
-                // A side the computer plays takes its orders from its mind.
-                let minds = &self.minds;
-                self.pending.retain(|c| {
-                    matches!(c.command, gc_sim::Command::SpawnRegiment { .. })
-                        || minds.get(c.player).is_none()
-                });
-            }
-            let t_ai = Instant::now();
-            tagged_alloc::scope(Tag::Ai, || self.minds.tick(&self.world, &mut self.pending));
-            self.stats.ai_time += t_ai.elapsed();
-            self.columns_heed_orders();
-            self.person_tick(tick);
-            self.pending.append(&mut self.human_orders);
-            self.step();
-        }
-        // A slow frame at high speed can owe more ticks than one frame may
-        // run. Owe less than one: more would have the game run flat out for
-        // a long while after the slowdown (even through a pause), and draw
-        // past the newest tick.
-        self.sim_clock = self.sim_clock.min(TICK - Duration::from_nanos(1));
-        if ticks_this_frame > 0 {
-            if self.watching.is_none() && !self.columns.is_empty() {
-                self.watch_columns();
-            }
-            // Tuned stats take effect in the tick after they are sent.
-            self.units.stats.clone_from_slice(self.world.units());
-            self.judge_battle();
-            if self.recording.as_ref().is_some_and(|r| {
-                self.world.tick_count() >= r.saved_at.unwrap_or(0) + replays::SAVE_EVERY
-            }) {
-                self.save_recording();
-            }
-        }
+        self.play_match(now, game_dt);
         self.look_at_own_zone();
         self.update_post_game();
-        let alpha = match &self.online {
-            // Turns arrive on the host's clock: move smoothly towards the
-            // latest one.
-            Some(o) => (o.last_turn.elapsed().as_secs_f32() / TICK.as_secs_f32()).min(1.0),
-            None => self.sim_clock.as_secs_f32() / TICK.as_secs_f32(),
-        };
-        self.alpha = alpha;
+        let alpha = self.alpha;
         // Riding with a regiment: its camera follows where it is drawn now.
         self.update_ride(dt.as_secs_f32());
         self.sync_look_grab();
@@ -3314,6 +3218,7 @@ impl Running {
             self.stats.tick_time = Duration::ZERO;
             self.stats.tick_max = Duration::ZERO;
             self.stats.ticks = 0;
+            self.stats.tick_waited = Duration::ZERO;
             self.stats.ai_time = Duration::ZERO;
         }
     }

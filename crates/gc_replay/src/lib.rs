@@ -1318,13 +1318,26 @@ impl Replay {
     pub fn verify_to(
         &self,
         end: u32,
+        go_on: impl FnMut(&World) -> bool,
+    ) -> Result<Option<World>, Divergence> {
+        self.verify_on(self.new_world(), end, go_on)
+    }
+
+    /// [`Replay::verify_to`], going on from `world`: this recording's match
+    /// at one of its ticks.
+    pub fn verify_on(
+        &self,
+        mut world: World,
+        end: u32,
         mut go_on: impl FnMut(&World) -> bool,
     ) -> Result<Option<World>, Divergence> {
         let end = end.min(self.ticks);
-        let mut world = self.new_world();
+        let from = world.tick_count();
         let mut last_good = None;
-        let mut checkpoints = self.checkpoints.iter().peekable();
-        let mut turns = self.turns.iter().peekable();
+        let past = self.checkpoints.partition_point(|&(t, _)| t < from);
+        let mut checkpoints = self.checkpoints[past..].iter().peekable();
+        let past = self.turns.partition_point(|&(t, _)| t < from);
+        let mut turns = self.turns[past..].iter().peekable();
         loop {
             let tick = world.tick_count();
             while let Some(&&(t, expected)) = checkpoints.peek() {
@@ -3310,7 +3323,7 @@ mod tests {
             }
         }
         saver.save(rec.replay());
-        saver.finish();
+        drop(saver);
         assert_eq!(std::fs::read(&path).unwrap(), whole.encode());
         let _ = std::fs::remove_file(path);
     }

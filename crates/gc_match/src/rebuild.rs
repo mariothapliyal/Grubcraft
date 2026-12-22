@@ -48,9 +48,11 @@ impl std::fmt::Display for Failed {
 
 impl<N: Send + 'static> Rebuild<N> {
     /// Start playing `replay` to `tick` (or its end), calling `note` after
-    /// every tick with `notes` and the world.
+    /// every tick with `notes` and the world. It is played from its start,
+    /// or on from the world `from`, which must be of the same match.
     pub fn start(
         replay: Arc<Replay>,
+        from: Option<World>,
         tick: u32,
         mut notes: N,
         mut note: impl FnMut(&mut N, &World) + Send + 'static,
@@ -61,7 +63,8 @@ impl<N: Send + 'static> Rebuild<N> {
         let work = {
             let (replay, now, stop) = (replay.clone(), now.clone(), stop.clone());
             move || {
-                let world = replay.verify_to(to, |world| {
+                let from = from.unwrap_or_else(|| replay.new_world());
+                let world = replay.verify_on(from, to, |world| {
                     note(&mut notes, world);
                     now.store(world.tick_count(), Ordering::Relaxed);
                     !stop.load(Ordering::Relaxed)
@@ -174,7 +177,7 @@ mod tests {
     fn a_match_is_built_again_as_it_stood() {
         let (replay, world) = drill();
         let replay = Arc::new(replay);
-        let mut rebuild = Rebuild::start(replay.clone(), u32::MAX, Vec::new(), |seen, w| {
+        let mut rebuild = Rebuild::start(replay.clone(), None, u32::MAX, Vec::new(), |seen, w| {
             seen.push(w.tick_count());
         });
         let (back, seen) = wait(&mut rebuild).expect("the same match");
@@ -182,10 +185,15 @@ mod tests {
         assert_eq!(back.tick_count(), 200);
         assert_eq!(back.state_hash(), world.state_hash());
         // Part of the way.
-        let mut rebuild = Rebuild::start(replay, 90, (), |(), _| {});
+        let mut rebuild = Rebuild::start(replay.clone(), None, 90, (), |(), _| {});
         let (back, ()) = wait(&mut rebuild).expect("the same match");
         assert_eq!(back.tick_count(), 90);
         assert!(rebuild.progress() >= 1.0);
+        // And on from there.
+        let mut rebuild = Rebuild::start(replay, Some(back), 200, 0, |ticks, _| *ticks += 1);
+        let (back, ticks) = wait(&mut rebuild).expect("the same match");
+        assert_eq!(ticks, 110);
+        assert_eq!(back.state_hash(), world.state_hash());
     }
 
     #[test]
@@ -193,7 +201,7 @@ mod tests {
         let (mut replay, _) = drill();
         replay.checkpoints[3].1 ^= 1;
         let tick = replay.checkpoints[3].0;
-        let mut rebuild = Rebuild::start(Arc::new(replay), u32::MAX, (), |(), _| {});
+        let mut rebuild = Rebuild::start(Arc::new(replay), None, u32::MAX, (), |(), _| {});
         match wait(&mut rebuild) {
             Err(Failed::Differs(d)) => assert_eq!(d.tick, tick),
             other => panic!("{:?}", other.err()),

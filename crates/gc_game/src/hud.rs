@@ -26,6 +26,7 @@ use gc_ui::powers::{POWER_KEYS, PowerButton};
 use glam::{Vec2, Vec3};
 
 use crate::conquest_card::Action;
+use crate::past::Winding;
 use crate::{Running, from_fx_vec, fx_vec, overlay, sounds};
 use gc_map::{Kind, Map};
 use gc_match::battle::party_name;
@@ -961,8 +962,12 @@ impl Running {
         let in_net_match = self.online.as_ref().is_some_and(|o| o.ended.is_none());
         let (hold, vote, pauses_left, catch_up) = if in_net_match {
             let lan = self.menu.network();
-            let catch_up = (lan.rejoin_progress())
-                .map(|(done, total)| gc_ui::match_kit::CatchUpBanner { done, total });
+            let catch_up =
+                (lan.rejoin_progress()).map(|(done, total)| gc_ui::match_kit::CatchUpBanner {
+                    rejoining: true,
+                    done,
+                    total,
+                });
             (
                 lan.hold(),
                 lan.surrender_vote(),
@@ -970,7 +975,8 @@ impl Running {
                 catch_up,
             )
         } else {
-            (None, None, None, None)
+            let winding = (self.watching.as_ref()).and_then(|w| w.winding.as_ref());
+            (None, None, None, winding.map(Winding::banner))
         };
         if let Some(o) = &mut self.online {
             o.tidy_pings(now_ms);

@@ -9,6 +9,7 @@
 //! at that battle; Restage (a Conquest match's battles) fights it again on
 //! its own.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gc_match::battle::{Party, party_name};
@@ -524,11 +525,8 @@ impl Running {
         else {
             return;
         };
-        let replay = match &mut self.watching {
-            Some(w) if tick.min(w.replay.ticks) >= self.world.tick_count() => {
-                w.jump_to = Some(tick.min(w.replay.ticks));
-                None
-            }
+        let replay = match &self.watching {
+            Some(w) if tick.min(w.replay.ticks) >= self.world.tick_count() => None,
             Some(w) => Some(w.replay.clone()),
             None => match self.saved_recording() {
                 Some(r) => Some(r),
@@ -536,10 +534,9 @@ impl Running {
             },
         };
         if let Some(replay) = replay {
-            let target = tick.min(replay.ticks);
-            self.start_match(MatchKind::Replay(Box::new(replay)));
-            self.jump_replay_to(target);
+            self.start_match(MatchKind::Replay(replay));
         }
+        self.wind_replay(tick);
         self.paused = false;
         // The director would frame the armies and undo the look.
         self.director.stop();
@@ -549,7 +546,7 @@ impl Running {
     /// What has been played of this match so far (saved to disk too, as
     /// the menu's Watch would find it); `None` (having said why) if it
     /// can't be watched.
-    fn saved_recording(&mut self) -> Option<gc_replay::Replay> {
+    fn saved_recording(&mut self) -> Option<Arc<gc_replay::Replay>> {
         self.save_recording();
         let Some(replay) = self.recording.as_ref().map(|r| r.recorder.replay().clone()) else {
             self.say("This match was not recorded, so it cannot be watched.".into());
@@ -560,7 +557,7 @@ impl Running {
             self.say(why);
             return None;
         }
-        Some(replay)
+        Some(Arc::new(replay))
     }
 
     /// Whether this match's battles can be restaged: a Conquest match,
@@ -619,12 +616,6 @@ impl Running {
             clock(battle.first / TICKS_PER_SECOND),
             clock(at / TICKS_PER_SECOND)
         ));
-    }
-
-    fn jump_replay_to(&mut self, tick: u32) {
-        if let Some(w) = &mut self.watching {
-            w.jump_to = Some(tick);
-        }
     }
 }
 

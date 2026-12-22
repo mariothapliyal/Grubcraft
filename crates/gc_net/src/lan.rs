@@ -607,10 +607,10 @@ impl Lan {
         }
     }
 
-    /// The next turn to simulate, when one is due: its commands, in order.
-    /// Call until it returns `None` each frame (it paces itself to 20 turns a
-    /// second, catching up when behind).
-    pub fn next_turn(&mut self, now: Instant) -> Option<Vec<PlayerCommand>> {
+    /// The next turn to simulate, when one is due. Call until it returns
+    /// `None` each frame (it paces itself to 20 turns a second, catching up
+    /// when behind).
+    pub fn next_turn(&mut self, now: Instant) -> Option<Turn> {
         let length = TURN;
         let turn = match &mut self.role {
             Role::Host(h) => host_turn(h, now, length),
@@ -2530,7 +2530,18 @@ fn reconnect_left(peers: &[Peer], now: Instant) -> Duration {
         .unwrap_or_default()
 }
 
-fn host_turn(h: &mut Host, now: Instant, length: Duration) -> Option<Vec<PlayerCommand>> {
+/// One turn of a match, handed out to be simulated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turn {
+    /// Everyone's orders, in the order they are given.
+    pub orders: Vec<PlayerCommand>,
+    /// When it was due, a little before the frame that asked for it: what
+    /// is drawn moves by this clock, or marching would stutter with the
+    /// frames.
+    pub due: Instant,
+}
+
+fn host_turn(h: &mut Host, now: Instant, length: Duration) -> Option<Turn> {
     let g = h.game.as_mut()?;
     if !g.waiting_for.is_empty() || g.kit.hold.is_some() {
         return None;
@@ -2544,6 +2555,7 @@ fn host_turn(h: &mut Host, now: Instant, length: Duration) -> Option<Vec<PlayerC
         // A long hitch: carry on from now rather than rush everyone.
         g.go_at = now.checked_sub(length * g.handed);
     }
+    let due = g.go_at? + length * g.handed;
     g.handed += 1;
     if g.handed.is_multiple_of(DELAY_EVERY) {
         adapt_delay(h, length);
@@ -2559,7 +2571,8 @@ fn host_turn(h: &mut Host, now: Instant, length: Duration) -> Option<Vec<PlayerC
         close_turn(h, g.next_close);
     }
     let g = h.game.as_ref()?;
-    g.history.get(g.handed as usize - 1).cloned()
+    let orders = g.history.get(g.handed as usize - 1).cloned()?;
+    Some(Turn { orders, due })
 }
 
 /// How long a joiner waits on a silent host before giving up. Until the
@@ -2634,7 +2647,7 @@ impl ClientGame {
 /// longer than needed for [`SPARE_EVERY`] turns (so a network that got
 /// faster, or a stall caught up, doesn't keep this machine further behind
 /// the host than it needs to be: docs/11-networking.md, "Order lag").
-fn client_turn(g: &mut ClientGame, now: Instant, length: Duration) -> Option<Vec<PlayerCommand>> {
+fn client_turn(g: &mut ClientGame, now: Instant, length: Duration) -> Option<Turn> {
     if g.ready.is_empty() {
         // A turn due and none here: it is late, and the clock starts
         // again when it comes.
@@ -2662,7 +2675,7 @@ fn client_turn(g: &mut ClientGame, now: Instant, length: Duration) -> Option<Vec
         g.due = Some(base + step);
     }
     g.next_turn += 1;
-    let turn = g.ready.pop_front();
+    let orders = g.ready.pop_front()?;
     let waiting = g.ready.len() as u32;
     let extra = waiting.saturating_sub(g.spare_kept());
     if late || stalled {
@@ -2688,7 +2701,8 @@ fn client_turn(g: &mut ClientGame, now: Instant, length: Duration) -> Option<Vec
         };
         g.rejoining = (kept_up < CAUGHT_UP_TURNS).then_some(kept_up);
     }
-    turn
+    let due = if stalled { now } else { due.min(now) };
+    Some(Turn { orders, due })
 }
 
 impl Lan {

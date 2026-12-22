@@ -37,8 +37,14 @@ pub struct Saver {
     checkpoints: usize,
 }
 
+enum News {
+    Save(Gain),
+    /// Say when every save so far is on the disk.
+    Flush(Sender<()>),
+}
+
 /// What a recording has gained since the last save.
-struct News {
+struct Gain {
     header: Header,
     ticks: u32,
     turns: Vec<(u32, Vec<PlayerCommand>)>,
@@ -69,7 +75,7 @@ impl Saver {
     /// Save the recording as it stands: `replay` is the one the saver was
     /// made with, further on. Returns at once. Trouble goes in the log.
     pub fn save(&mut self, replay: &Replay) {
-        let news = News {
+        let gain = Gain {
             header: replay.header.clone(),
             ticks: replay.ticks,
             turns: replay.turns[self.turns..].to_vec(),
@@ -77,14 +83,22 @@ impl Saver {
         };
         self.turns = replay.turns.len();
         self.checkpoints = replay.checkpoints.len();
-        let told = (self.news.as_ref()).is_some_and(|to| to.send(news).is_ok());
+        let told = (self.news.as_ref()).is_some_and(|to| to.send(News::Save(gain)).is_ok());
         if !told {
             write(replay, &self.path);
         }
     }
 
     /// Wait for every save asked for to be on the disk, as dropping it does.
-    pub fn finish(self) {}
+    pub fn flush(&mut self) {
+        let (told, heard) = channel();
+        if let Some(news) = &self.news
+            && news.send(News::Flush(told)).is_ok()
+        {
+            // An error is the thread gone, and nothing left to wait for.
+            let _ = heard.recv();
+        }
+    }
 }
 
 impl Drop for Saver {
@@ -100,13 +114,26 @@ impl Drop for Saver {
 fn run(mut replay: Replay, path: &Path, inbox: &Receiver<News>) {
     while let Ok(first) = inbox.recv() {
         // Saves that piled up behind a slow disk are one save.
+        let (mut gained, mut waiting) = (false, Vec::new());
         for news in std::iter::once(first).chain(inbox.try_iter()) {
-            replay.header = news.header;
-            replay.ticks = news.ticks;
-            replay.turns.extend(news.turns);
-            replay.checkpoints.extend(news.checkpoints);
+            match news {
+                News::Save(gain) => {
+                    replay.header = gain.header;
+                    replay.ticks = gain.ticks;
+                    replay.turns.extend(gain.turns);
+                    replay.checkpoints.extend(gain.checkpoints);
+                    gained = true;
+                }
+                News::Flush(to) => waiting.push(to),
+            }
         }
-        write(&replay, path);
+        if gained {
+            write(&replay, path);
+        }
+        for to in waiting {
+            // Nobody waits any more if this fails.
+            let _ = to.send(());
+        }
     }
 }
 

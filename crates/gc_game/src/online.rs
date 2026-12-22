@@ -7,6 +7,7 @@
 //! switching sides, placing, tuning) are off because they would change one
 //! machine's game and not the others'.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gc_match::cover::Cover;
@@ -69,8 +70,13 @@ pub struct Online {
     pub report: Option<String>,
     /// Set when the match is over for this machine, with why.
     pub ended: Option<String>,
-    /// When the last turn was simulated, for smooth movement in between.
-    pub last_turn: Instant,
+    /// Turns that have come due and wait to be played.
+    pub turns: VecDeque<gc_net::Turn>,
+    /// When the turn being played was due.
+    pub playing: Option<Instant>,
+    /// When the turn on screen began, for smooth movement from one to the
+    /// next.
+    pub clock: TurnClock,
     /// The chat box (Enter, Shift+Enter) and the chat and ping lines so far.
     pub chat_box: ChatBox,
     pub lines: Vec<ChatLine>,
@@ -85,6 +91,62 @@ pub struct Online {
     pub cover: Cover,
 }
 
+/// When each turn of a network match is shown: as it comes due, not when a
+/// frame got round to playing it, or what marches would stutter with the
+/// frames. Turns the match's thread needs longer for are all shown a little
+/// later, rather than each when it happens to be done.
+#[derive(Debug)]
+pub struct TurnClock {
+    /// When the turn on screen began.
+    began: Instant,
+    /// How long after it is due a turn is shown.
+    late: Duration,
+    /// Whether the next turn's time has come and it wasn't ready.
+    held: bool,
+}
+
+impl TurnClock {
+    /// The latest a turn is shown for the thread's sake.
+    const LATEST: Duration = Duration::from_millis(40);
+    /// How much sooner each turn is shown than the last, while they are
+    /// ready in time.
+    const EASE: Duration = Duration::from_micros(100);
+
+    fn new(now: Instant) -> TurnClock {
+        TurnClock {
+            began: now,
+            late: Duration::ZERO,
+            held: false,
+        }
+    }
+
+    /// Whether it is time to show the turn that was `due` then.
+    pub fn begins(&self, due: Instant, now: Instant) -> bool {
+        now >= due + self.late
+    }
+
+    /// It is, but the turn isn't ready.
+    pub fn hold(&mut self) {
+        self.held = true;
+    }
+
+    /// The turn that was `due` then is on screen from `now`.
+    pub fn played(&mut self, due: Instant, now: Instant) {
+        self.late = if std::mem::take(&mut self.held) {
+            now.saturating_duration_since(due).min(Self::LATEST)
+        } else {
+            self.late.saturating_sub(Self::EASE)
+        };
+        self.began = (due + self.late).min(now);
+    }
+
+    /// How far into the turn on screen `now` is: at its end, once it has
+    /// been shown for a turn's length.
+    pub fn into_tick(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.began).min(gc_net::TURN)
+    }
+}
+
 impl Online {
     pub fn new(host: bool, start: MatchStart) -> Online {
         Online {
@@ -94,7 +156,9 @@ impl Online {
             reported_turn: None,
             report: None,
             ended: None,
-            last_turn: Instant::now(),
+            turns: VecDeque::new(),
+            playing: None,
+            clock: TurnClock::new(Instant::now()),
             chat_box: ChatBox::default(),
             lines: Vec::new(),
             pings: Vec::new(),

@@ -193,7 +193,7 @@ impl Machine {
             }
         }
         self.lan.submit(orders);
-        while let Some(turn) = self.lan.next_turn(now_net) {
+        while let Some(turn) = self.lan.next_turn(now_net).map(|t| t.orders) {
             if measuring {
                 // Frames come every 17 ms and turns every 50, so a gap of
                 // four frames or more missed a turn slot for each 50 ms

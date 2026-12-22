@@ -11,33 +11,221 @@ use gc_sim::{PlayerCommand, PlayerId};
 
 use crate::convert::{angle_vec, from_fx_vec};
 use crate::{
-    CATCH_UP_BUDGET, MAX_TICKS_PER_FRAME, Running, TICK, color_of, conquest_ai, profile, replays,
-    sounds,
+    CATCH_UP_BUDGET, DEPLOY_REPLAY_SPEED, MAX_TICKS_PER_FRAME, PLAY_FROM_TICKS_PER_FRAME, Running,
+    TICK, color_of, conquest_ai, profile, replays, sounds,
 };
 
+/// Turns of a network match taken from the host's clock before the one
+/// being played is done.
+const TURNS_AHEAD: usize = 3;
+
 impl Running {
-    /// Remember where every regiment stands, then simulate one tick with
-    /// the commands in `pending`.
-    pub(crate) fn step(&mut self) {
-        gc_platform::diag::set_tick(u64::from(self.world.tick_count()));
-        self.person_ack();
+    /// The ticks this frame plays, from wherever the match gets them: the
+    /// host's turns, the replay being watched, or this machine's own clock.
+    /// Returns how many there were.
+    pub(crate) fn play_match(&mut self, now: Instant, game_dt: Duration) -> u32 {
+        if self.winding() {
+            self.alpha = 1.0;
+            return 0;
+        }
+        let catching_up = self.catching_up();
+        let most = self.fast_forward();
+        self.seat_match(catching_up || most.is_some());
+        let ticks = if self.online.is_some() {
+            self.online_turns(now)
+        } else {
+            self.local_ticks(game_dt, most)
+        };
+        if ticks > 0 {
+            if self.watching.is_none() && !self.columns.is_empty() {
+                self.watch_columns();
+            }
+            // Tuned stats take effect in the tick after they are sent.
+            self.units.stats.clone_from_slice(self.world.units());
+            self.judge_battle();
+            if self.recording.as_ref().is_some_and(|r| {
+                self.world.tick_count() >= r.saved_at.unwrap_or(0) + replays::SAVE_EVERY
+            }) {
+                self.save_recording();
+            }
+        }
+        // Turns arrive on the host's clock, which stops with them.
+        let into_tick = match &self.online {
+            Some(o) => o.clock.into_tick(now),
+            None => self.sim_clock,
+        };
+        self.alpha = (into_tick.as_secs_f32() / TICK.as_secs_f32()).min(1.0);
+        ticks
+    }
+
+    /// Whether this machine is playing old turns of a network match to
+    /// catch up with the others: what happens in them is old news.
+    pub(crate) fn catching_up(&mut self) -> bool {
+        self.online.is_some() && self.menu.net().catching_up()
+    }
+
+    /// `GC_PLAY_FROM`, a dev knob: how many ticks to rush through this
+    /// frame, while the match has not come to where it is wanted from.
+    fn fast_forward(&mut self) -> Option<u32> {
+        let until = self.play_from.filter(|_| {
+            self.match_started
+                && !self.paused
+                && !self.menu_open
+                && self.watching.is_none()
+                && self.online.is_none()
+        })?;
+        let left = until.saturating_sub(self.world.tick_count());
+        if left <= PLAY_FROM_TICKS_PER_FRAME {
+            self.play_from = None;
+            if !self.hold_camera {
+                self.director.start(&self.camera);
+            }
+        }
+        Some(left.min(PLAY_FROM_TICKS_PER_FRAME))
+    }
+
+    /// The ticks that have come due by this machine's own clock, now
+    /// `game_dt` further on. With `rush`, so many of them whatever the clock
+    /// says.
+    fn local_ticks(&mut self, game_dt: Duration, rush: Option<u32>) -> u32 {
+        // The match stands still behind the menu.
+        let running = !self.menu_open && !game_dt.is_zero();
+        if running {
+            self.sim_clock += game_dt;
+            // A replay hurries through the deployment, where time stood still.
+            if self.watching.is_some() && self.world.deploying() {
+                self.sim_clock += game_dt * (DEPLOY_REPLAY_SPEED - 1);
+                self.sim_clock = self.sim_clock.min(TICK * MAX_TICKS_PER_FRAME);
+            }
+        }
+        if let Some(ticks) = rush {
+            self.sim_clock = TICK * ticks;
+        }
+        let most = rush.unwrap_or(MAX_TICKS_PER_FRAME);
+        let mut ticks = 0;
+        // How far past the last tick the clock may stand after this. A slow
+        // frame at high speed can owe more ticks than one frame may run.
+        // Owe less than one: more would have the game run flat out for a
+        // long while after the slowdown (even through a pause).
+        let mut owed = TICK;
+        while self.sim_clock >= TICK && ticks < most {
+            let tick = self.world.tick_count();
+            if !self.thread.asked() && self.watching.as_ref().is_some_and(|w| w.over(tick)) {
+                self.sim_clock = Duration::ZERO;
+                self.paused = true;
+                self.sandbox.dirty = true;
+                self.post_game_soon();
+                break;
+            }
+            if self.thread.running() {
+                if !self.thread.asked() {
+                    let orders = self.orders_due();
+                    self.thread.ask(orders);
+                }
+                // One not ready is shown a frame late rather than hold this
+                // frame up, unless the match falls a whole tick behind.
+                if !self.thread.ready() && self.sim_clock < TICK * 2 {
+                    owed = TICK * 2;
+                    break;
+                }
+                self.take_tick();
+            } else {
+                self.pending.clear();
+                if let Some(drill) = &mut self.drill {
+                    drill.commands_for(&self.world, &mut self.pending);
+                    // A side the computer plays takes its orders from its mind.
+                    let minds = &self.minds;
+                    self.pending.retain(|c| {
+                        matches!(c.command, gc_sim::Command::SpawnRegiment { .. })
+                            || minds.get(c.player).is_none()
+                    });
+                }
+                self.think();
+                let mut orders = self.orders_due();
+                self.pending.append(&mut orders);
+                self.step();
+            }
+            // (Nothing left if the replay just stopped itself.)
+            self.sim_clock = self.sim_clock.saturating_sub(TICK);
+            ticks += 1;
+        }
+        self.sim_clock = self.sim_clock.min(owed - Duration::from_nanos(1));
+        // Due by the next frame: play it meanwhile.
+        if running
+            && self.thread.running()
+            && !self.thread.asked()
+            && self.sim_clock + game_dt + self.thread.lead().mul_f32(self.pace()) >= TICK
+            && !(self.watching.as_ref()).is_some_and(|w| w.over(self.world.tick_count()))
+        {
+            let orders = self.orders_due();
+            self.thread.ask(orders);
+        }
+        ticks
+    }
+
+    /// The orders for the next tick but the computer players': the
+    /// person's, or in a replay everyone's.
+    fn orders_due(&mut self) -> Vec<PlayerCommand> {
+        let tick = self.world.tick_count();
+        // A replay plays its recorded orders and nobody else's.
+        if let Some(w) = &self.watching {
+            self.human_orders.clear();
+            return w.replay.commands_at(tick).to_vec();
+        }
+        self.columns_heed_orders();
+        self.person_tick(tick);
+        std::mem::take(&mut self.human_orders)
+    }
+
+    /// Put in `pending` what the computer players on this thread order for
+    /// the next tick. (Nobody, while the match has its own thread.)
+    fn think(&mut self) {
+        if let Some(mut given) = self.thread.given.take() {
+            self.pending.append(&mut given);
+            return;
+        }
+        let start = Instant::now();
+        tagged_alloc::scope(Tag::Ai, || self.minds.tick(&self.world, &mut self.pending));
+        self.stats.ai_time += start.elapsed();
+    }
+
+    /// Remember where every regiment stands, for drawing the way to where
+    /// the next tick has it.
+    pub(crate) fn remember_places(&mut self) {
         for r in self.world.regiments.iter() {
             self.prev_positions[r.handle.index as usize] =
                 Some((r.handle, from_fx_vec(r.position), angle_vec(r.facing)));
         }
-        let t0 = Instant::now();
+    }
+
+    /// Simulate one tick here, with the commands in `pending`.
+    pub(crate) fn step(&mut self) {
+        gc_platform::diag::set_tick(u64::from(self.world.tick_count()));
+        self.remember_places();
+        let start = Instant::now();
         profile::zone!("sim tick");
         tagged_alloc::scope(Tag::Sim, || match &mut self.recording {
             Some(rec) => rec.recorder.tick(&mut self.world, &self.pending),
             None => self.world.tick(&self.pending),
         });
+        let took = start.elapsed();
+        self.stats.tick_waited += took;
+        self.after_tick(took);
+    }
+
+    /// Tell everyone who watches the ticks, each tick once, of the one that
+    /// has just come to the front, played with the orders in `pending`. It
+    /// `took` that long, on whichever thread.
+    pub(crate) fn after_tick(&mut self, took: Duration) {
+        let start = Instant::now();
+        self.person_ack();
         // Every tick once, in a match, a replay and online alike.
         if self.battle.is_some() {
             self.chronicle.observe(&self.world);
         }
         // A rejoining player replays the match: the sounds still note what
         // happened but stay quiet, and old ambushes raise no alert.
-        let catching_up = self.online.is_some() && self.menu.net().catching_up();
+        let catching_up = self.catching_up();
         let listener = self.active_camera().listener();
         if let Some(sounds) = &mut self.sounds {
             let (world, viewer, reveal) = (&self.world, self.sandbox.side, self.reveal_all);
@@ -76,7 +264,18 @@ impl Running {
         }
         self.leave_marks();
         self.fell_scenery();
-        let took = t0.elapsed();
+        self.check_replay_divergence();
+        if self.online.is_some() {
+            let tick = self.world.tick_count();
+            if tick.is_multiple_of(gc_net::HASH_EVERY) {
+                // The recording hashes as often, so it pins a desync's tick.
+                let hash = (self.recording.as_ref())
+                    .and_then(|r| r.recorder.hash_now())
+                    .unwrap_or_else(|| self.world.state_hash());
+                self.menu.net().record_hash(tick, hash);
+            }
+        }
+        let took = took + start.elapsed();
         self.stats.tick_time += took;
         self.stats.tick_max = self.stats.tick_max.max(took);
         self.stats.ticks += 1;
@@ -237,58 +436,95 @@ impl Running {
         }
         let lan = self.menu.net();
         lan.submit(self.human_orders.drain(..));
-        let mut turns = 0;
+        if host {
+            self.cover_dropped();
+            let heard = self.thread.thoughts();
+            self.menu.net().submit(heard);
+        }
         // A player who rejoined replays the match so far as fast as a
         // frame's budget allows.
         let started = Instant::now();
-        while turns < MAX_TICKS_PER_FRAME
-            || (self.menu.net().catching_up() && started.elapsed() < CATCH_UP_BUDGET)
+        let mut turns = 0;
+        while (turns < MAX_TICKS_PER_FRAME
+            || (self.catching_up() && started.elapsed() < CATCH_UP_BUDGET))
+            && self.online_turn(now)
         {
-            let Some(commands) = self.menu.net().next_turn(now) else {
-                break;
-            };
-            self.pending = commands;
-            self.step();
-            let tick = self.world.tick_count();
-            if tick.is_multiple_of(gc_net::HASH_EVERY) {
-                // The recording hashes as often, so it pins a desync's tick.
-                let hash = (self.recording.as_ref())
-                    .and_then(|r| r.recorder.hash_now())
-                    .unwrap_or_else(|| self.world.state_hash());
-                self.menu.net().record_hash(tick, hash);
-            }
-            // The computer players think on the host only; their orders
-            // reach everyone through the turns like a human's.
-            if host {
-                self.pending.clear();
-                self.cover_dropped();
-                let t_ai = Instant::now();
-                tagged_alloc::scope(Tag::Ai, || self.minds.tick(&self.world, &mut self.pending));
-                self.stats.ai_time += t_ai.elapsed();
-                self.menu.net().submit(self.pending.drain(..));
-            }
             turns += 1;
         }
-        if turns > 0
-            && let Some(o) = &mut self.online
-        {
-            o.last_turn = now;
-        }
         turns
+    }
+
+    /// Play the next turn of a network match, if it is due and ready.
+    fn online_turn(&mut self, now: Instant) -> bool {
+        // They are taken as they come due even while one is being played:
+        // the host's machine closes everyone's turns as it takes its own.
+        while let Some(o) = &mut self.online
+            && o.turns.len() < TURNS_AHEAD
+            && let Some(turn) = self.menu.net().next_turn(now)
+        {
+            o.turns.push_back(turn);
+        }
+        let Some(o) = &mut self.online else {
+            return false;
+        };
+        if !self.thread.running() {
+            let Some(turn) = o.turns.pop_front() else {
+                return false;
+            };
+            o.clock.played(turn.due, now);
+            self.pending = turn.orders;
+            self.step();
+            // The computer players think on the host only; their orders
+            // reach everyone through the turns like a human's.
+            if self.online.as_ref().is_some_and(|o| o.host) {
+                self.pending.clear();
+                self.thread.given = None;
+                self.think();
+                self.thread.given = Some(Vec::new());
+                self.menu.net().submit(self.pending.drain(..));
+            }
+            return true;
+        }
+        let due = match o.playing {
+            Some(due) => due,
+            None => {
+                let Some(turn) = o.turns.pop_front() else {
+                    return false;
+                };
+                o.playing = Some(turn.due);
+                self.thread.ask(turn.orders);
+                self.thread.soon_ready();
+                turn.due
+            }
+        };
+        // With more of them waiting, this one is shown at once.
+        if o.turns.is_empty() {
+            if !o.clock.begins(due, now) {
+                return false;
+            }
+            if !self.thread.ready() && now.saturating_duration_since(due) < TICK * 2 {
+                o.clock.hold();
+                return false;
+            }
+        }
+        self.take_tick();
+        true
     }
 
     /// On the host of a network match: let the computer play the side of
     /// anyone who dropped out (lost the connection for good, left, or
     /// rejoined and is still catching up), and give it back once they are
-    /// here again (`gc_match::cover`). Everyone is told either way. Any
-    /// Ready for a side taken over while deploying goes in `pending`, the
-    /// orders for the next turn.
+    /// here again (`gc_match::cover`). Everyone is told either way.
     fn cover_dropped(&mut self) {
         let away = self.menu.net().uncommanded();
-        let Some(o) = &mut self.online else { return };
-        if away == o.cover.covering() {
+        let now_covered = |o: &crate::online::Online| away == o.cover.covering();
+        if self.online.as_ref().is_none_or(now_covered) {
             return;
         }
+        // The computer players change seats here.
+        self.come_back();
+        self.pending.clear();
+        let Some(o) = &mut self.online else { return };
         let start = &o.start;
         let conquest = start.settings.mode.has_buildings();
         let sides = conquest_ai::sides(start);
@@ -359,6 +595,8 @@ impl Running {
                 .net()
                 .announce(gc_match::cover::notice(change, &name));
         }
+        // Such as a Ready for a side taken over while deploying.
+        self.menu.net().submit(self.pending.drain(..));
     }
 
     /// Note when regiments loosed their volleys, for their soldiers' shots.
@@ -406,18 +644,22 @@ impl Running {
         ));
     }
 
-    /// Save the battle's recording as it stands.
+    /// Save the battle's recording as it stands. The match's saver writes
+    /// it, while the frames go on.
     pub(crate) fn save_recording(&mut self) {
         let tick = self.world.tick_count();
         let Some(rec) = self.recording.as_mut().filter(|r| r.saved_at != Some(tick)) else {
             return;
         };
         rec.saved_at = Some(tick);
-        if let Err(e) = replays::save(rec.recorder.replay(), &rec.path) {
-            logln!(
-                "grubcraft: could not save the replay {}: {e}",
-                rec.path.display()
-            );
+        rec.saver.save(rec.recorder.replay());
+    }
+
+    /// Save it, and wait for it to be on the disk.
+    pub(crate) fn save_recording_now(&mut self) {
+        self.save_recording();
+        if let Some(rec) = &mut self.recording {
+            rec.saver.flush();
         }
     }
 

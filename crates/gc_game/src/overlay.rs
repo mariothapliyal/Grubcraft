@@ -31,15 +31,14 @@ impl Running {
         let fps = self.stats.window_frames as f32 / secs;
         let frame_avg = secs * 1000.0 / frames as f32;
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-        let tick_avg = if self.stats.ticks > 0 {
-            ms(self.stats.tick_time) / f64::from(self.stats.ticks)
+        let ticks = f64::from(self.stats.ticks.max(1));
+        let tick_avg = ms(self.stats.tick_time) / ticks;
+        let ai_avg = ms(self.stats.ai_time) / ticks;
+        let waited_avg = ms(self.stats.tick_waited) / ticks;
+        let apart = if self.thread.running() {
+            " (own thread)"
         } else {
-            0.0
-        };
-        let ai_avg = if self.stats.ticks > 0 {
-            ms(self.stats.ai_time) / f64::from(self.stats.ticks)
-        } else {
-            0.0
+            ""
         };
         let rs = self.renderer.stats();
         let process = gc_platform::memory::process_memory()
@@ -80,7 +79,7 @@ impl Running {
         let text = format!(
             "GRUBCRAFT DEV OVERLAY                          ` or F11 hides\n\
              frame   {fps:5.0} fps   {frame_avg:6.2} ms avg   {:6.2} ms worst\n\
-             sim     tick {:<7} {tick_avg:6.3} ms avg   {:6.3} ms worst\n\
+             sim     tick {:<7} {tick_avg:6.3} ms avg   {:6.3} ms worst   {waited_avg:6.3} ms of it in the frame{apart}\n\
              routes  {} portals   {} waiting\n\
              ai      {} computer players   {ai_avg:6.3} ms a tick\n\
              render  {} draw calls   {}/{} chunks   {} boxes   {} soldiers   {}k triangles{dropped}\n\
@@ -95,7 +94,7 @@ impl Running {
             ms(self.stats.tick_max),
             self.world.nav().portal_count(),
             self.world.nav().queued(),
-            self.minds.iter().count(),
+            self.minds.iter().count() + self.thread.seated(),
             rs.draw_calls,
             rs.chunks_drawn,
             rs.chunks_total,

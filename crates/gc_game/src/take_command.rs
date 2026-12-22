@@ -891,7 +891,8 @@ impl Running {
             _ => None,
         });
         if let Some(seq) = acked {
-            self.predict.ack(self.sim_secs(0.0), seq);
+            // They were in it from its start.
+            self.predict.ack(self.sim_secs(-1.0), seq);
         }
     }
 

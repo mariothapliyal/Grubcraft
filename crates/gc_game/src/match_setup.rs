@@ -19,6 +19,7 @@ use glam::Vec2;
 use super::*;
 use crate::convert::from_fx_vec;
 use crate::map_keys::{MapKey, battle_map, blocked_marks, make_map, preset_of, set_terrain};
+use crate::past::Winding;
 use crate::puppets::Puppets;
 
 /// A table of regiment types as the game names, draws and prices them.
@@ -120,7 +121,7 @@ pub(crate) enum MatchKind {
     /// A Field Battle from the lobby.
     Battle(MatchStart),
     /// Watching a saved replay.
-    Replay(Box<gc_replay::Replay>),
+    Replay(Arc<gc_replay::Replay>),
     /// A battle of a Conquest match fought again on its own ("Restage this
     /// battle", docs/47-the-reach-lives.md, stage 5).
     Restage(Box<Restaging>),
@@ -130,7 +131,7 @@ pub(crate) enum MatchKind {
 /// set its armies out as they stood, the side this machine takes and where
 /// the battle was fought (in tiles).
 pub(crate) struct Restaging {
-    pub(crate) replay: gc_replay::Replay,
+    pub(crate) replay: Arc<gc_replay::Replay>,
     pub(crate) orders: Vec<gc_sim::PlayerCommand>,
     pub(crate) me: PlayerId,
     pub(crate) centre: Vec2,
@@ -154,24 +155,22 @@ impl MatchKind {
 /// The battle being recorded, and where it is saved.
 pub(crate) struct Recording {
     pub(crate) recorder: gc_replay::Recorder,
-    pub(crate) path: std::path::PathBuf,
+    pub(crate) saver: gc_replay::saver::Saver,
     /// The tick it was last saved at, if it has been.
     pub(crate) saved_at: Option<u32>,
 }
 
 /// A replay being watched.
 pub(crate) struct Watching {
-    pub(crate) replay: gc_replay::Replay,
+    pub(crate) replay: Arc<gc_replay::Replay>,
     pub(crate) title: String,
     /// The unit stats to go back to afterwards.
     stats_before: Vec<UnitStats>,
     /// The first tick whose state differs from the recording's, if any:
     /// the replay was made with other rules (docs/10-replays.md).
     pub(crate) diverged_at: Option<u32>,
-    /// A tick to jump ahead to at once, from `GC_WATCH_FROM=SECONDS` (a
-    /// developer's convenience for looking at a late moment of a long
-    /// match).
-    pub(crate) jump_to: Option<u32>,
+    /// While it is wound on to a later tick.
+    pub(crate) winding: Option<Winding>,
 }
 
 impl Watching {
@@ -441,58 +440,54 @@ impl Running {
         if kind.is_sandbox() {
             self.buildings.conquer(&mut self.world);
         }
-        // A restaged battle is recorded as any battle is.
-        if let MatchKind::Restage(r) = &kind {
-            let dir = replays::folder();
-            replays::prune(&dir, replays::KEEP - 1);
-            let recorder = gc_replay::Recorder::new(
-                &r.replay.setup(),
-                &self.world,
-                "A battle restaged from a Conquest match, played on this machine",
-            );
-            self.recording = Some(Recording {
-                recorder,
-                path: replays::new_path(&dir, replays::now(), "Restaged"),
-                saved_at: None,
-            });
-        }
-        // Every battle is recorded from its first tick.
-        if let MatchKind::Battle(start) = &kind {
-            let dir = replays::folder();
-            replays::prune(&dir, replays::KEEP - 1);
-            let mode = start.settings.mode.name();
-            let map = start.settings.map_name();
-            let place = if networked {
-                "over the network"
-            } else {
-                "on this machine"
-            };
-            let recorder = gc_replay::Recorder::new(
-                &setup,
-                &self.world,
-                format!("{mode} on {map}, played {place}"),
-            );
-            let recorder = match plan {
-                Some(plan) => recorder.conquest(plan),
-                None => recorder,
-            };
-            self.recording = Some(Recording {
+        // Every battle is recorded from its first tick, a restaged one too.
+        let recorded = match &kind {
+            MatchKind::Battle(start) => {
+                let mode = start.settings.mode.name();
+                let place = if networked {
+                    "over the network"
+                } else {
+                    "on this machine"
+                };
+                let note = format!("{mode} on {}, played {place}", start.settings.map_name());
+                let recorder = gc_replay::Recorder::new(&setup, &self.world, note);
+                let recorder = match plan {
+                    Some(plan) => recorder.conquest(plan),
+                    None => recorder,
+                };
                 // A network match hashes as often as the machines compare,
                 // and keeps each system's hashes for a desync report.
-                recorder: if networked {
-                    recorder
-                        .checkpoint_every(gc_net::HASH_EVERY)
-                        .with_system_trail()
+                Some(if networked {
+                    let recorder = recorder.checkpoint_every(gc_net::HASH_EVERY);
+                    (recorder.with_system_trail(), mode)
                 } else {
-                    recorder
-                },
-                path: replays::new_path(&dir, replays::now(), mode),
+                    (recorder, mode)
+                })
+            }
+            MatchKind::Restage(r) => {
+                let note = "A battle restaged from a Conquest match, played on this machine";
+                let recorder = gc_replay::Recorder::new(&r.replay.setup(), &self.world, note);
+                Some((recorder, "Restaged"))
+            }
+            MatchKind::Sandbox { .. } | MatchKind::Replay(_) => None,
+        };
+        self.recording = recorded.map(|(recorder, mode)| {
+            let dir = replays::folder();
+            replays::prune(&dir, replays::KEEP - 1);
+            let path = replays::new_path(&dir, replays::now(), mode);
+            Recording {
+                saver: gc_replay::saver::Saver::new(recorder.replay(), path),
+                recorder,
                 saved_at: None,
-            });
-        }
+            }
+        });
         self.minds = tagged_alloc::scope(Tag::Ai, || {
             Minds::new(terrain_view::ai_terrain(&self.heightmap, &nav)).live()
         });
+        self.thread.reset();
+        // Online they first think after the first turn, which sets out the
+        // armies.
+        self.thread.given = networked.then(Vec::new);
         self.matches += 1;
         self.drill = None;
         self.sandbox = Sandbox::new(kind.is_sandbox());
@@ -581,7 +576,7 @@ impl Running {
         match kind {
             MatchKind::Battle(setup) if conquest => self.set_out_conquest(&setup),
             MatchKind::Battle(setup) => self.set_out_battle(&setup),
-            MatchKind::Replay(r) => self.watch(*r, stats_before),
+            MatchKind::Replay(r) => self.watch(r, stats_before),
             MatchKind::Restage(r) => self.set_out_restage(*r),
             MatchKind::Sandbox { .. } => self.start_zoom(camera::DEFAULT_DISTANCE),
         }
@@ -952,7 +947,7 @@ impl Running {
 
     /// Set up watching `replay`: everyone's regiments in view, the sides
     /// named as they were, the camera over the armies.
-    fn watch(&mut self, replay: gc_replay::Replay, stats_before: Vec<UnitStats>) {
+    fn watch(&mut self, replay: Arc<gc_replay::Replay>, stats_before: Vec<UnitStats>) {
         let parties = replays::parties(&replay.header);
         if !parties.is_empty() {
             self.parties = parties;
@@ -985,17 +980,19 @@ impl Running {
         self.camera.focus = focus;
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
         self.start_zoom(120.0);
-        let replay_ticks = replay.ticks;
         self.watching = Some(Watching {
             title: replays::title(&replay.info()),
             replay,
             stats_before,
             diverged_at: None,
-            jump_to: std::env::var("GC_WATCH_FROM")
-                .ok()
-                .and_then(|v| v.parse::<u32>().ok())
-                .map(|s| s.saturating_mul(gc_sim::TICKS_PER_SECOND).min(replay_ticks)),
+            winding: None,
         });
+        // `GC_WATCH_FROM=SECONDS`: a developer's convenience for looking at
+        // a late moment of a long match.
+        let from = std::env::var("GC_WATCH_FROM").ok();
+        if let Some(s) = from.and_then(|v| v.parse::<u32>().ok()) {
+            self.wind_replay(s.saturating_mul(gc_sim::TICKS_PER_SECOND));
+        }
         // A replay is a film: the director frames it until the viewer moves.
         if !self.hold_camera {
             self.director.start(&self.camera);

@@ -26,6 +26,7 @@ use crate::map_keys::{
     battle_map, battle_map_hash, blocked_marks, make_drill, make_map, set_terrain, tier_of,
 };
 use crate::match_setup::{MatchKind, Play, UnitTable};
+use crate::match_thread::MatchThread;
 use crate::options::Options;
 use crate::puppets::Puppets;
 use crate::selection::Picked;
@@ -391,6 +392,7 @@ impl App {
             world,
             drill,
             minds,
+            thread: MatchThread::new(),
             parties: sandbox_parties(),
             battle: None,
             matches: 0,
@@ -481,6 +483,7 @@ impl App {
                 tick_time: Duration::ZERO,
                 tick_max: Duration::ZERO,
                 ticks: 0,
+                tick_waited: Duration::ZERO,
                 ai_time: Duration::ZERO,
             },
             overlay: opts.overlay,
@@ -601,7 +604,7 @@ impl App {
                 match gc_replay::Replay::load(path) {
                     Ok(replay) => {
                         match replays::unplayable(&replay.info(), &r.unit_types(), r.capacities) {
-                            None => r.start_match(MatchKind::Replay(Box::new(replay))),
+                            None => r.start_match(MatchKind::Replay(Arc::new(replay))),
                             Some(why) => {
                                 logln!("grubcraft: can't watch {}: {why}", path.display());
                                 // Main clears the message: tell it once the menu is open.

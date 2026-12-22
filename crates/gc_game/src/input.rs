@@ -1,7 +1,7 @@
 //! What the player does: window events, keys and the mouse, the main menu,
 //! the Guide and the unit viewer.
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use gc_audio::VoiceLine;
@@ -36,7 +36,7 @@ impl ApplicationHandler for App {
     /// However the game ends, the battle being recorded is saved.
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(r) = self.running.as_mut() {
-            r.save_recording();
+            r.save_recording_now();
             // Never quit halfway through swapping in an update.
             r.updater.shut_down();
         }
@@ -1011,7 +1011,7 @@ impl Running {
             }
             MenuAction::ListReplays => {
                 // A replay being saved now belongs in the list.
-                self.save_recording();
+                self.save_recording_now();
                 self.menu.replays_loading();
                 // One read at a time: asking again waits for the one under way.
                 if self.replay_list.is_none() {
@@ -1028,7 +1028,7 @@ impl Running {
                     match replays::unplayable(&r.info(), &self.unit_types(), self.capacities) {
                         None => {
                             logln!("grubcraft: watching {}", path.display());
-                            self.start_match(MatchKind::Replay(Box::new(r)));
+                            self.start_match(MatchKind::Replay(Arc::new(r)));
                         }
                         Some(why) => self.menu.tell(why),
                     }
