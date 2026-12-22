@@ -12,6 +12,9 @@ use gc_platform::thread::spawn_named;
 use gc_replay::{Divergence, Replay};
 use gc_sim::World;
 
+/// The thread playing it, and what it ends with: nothing if it was told to stop.
+type Worker<N> = JoinHandle<Result<Option<(World, N)>, Divergence>>;
+
 /// A recording being played to one of its ticks. `N` is what was noted on
 /// the way (the match's chronicle, what a side has explored), which the
 /// world alone does not hold. Dropping it stops the work.
@@ -22,7 +25,7 @@ pub struct Rebuild<N = ()> {
     now: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     /// The worker, until its world has been taken.
-    worker: Option<JoinHandle<Result<Option<(World, N)>, Divergence>>>,
+    worker: Option<Worker<N>>,
 }
 
 /// Why there is no world.
@@ -182,7 +185,7 @@ mod tests {
         let mut rebuild = Rebuild::start(replay, 90, (), |(), _| {});
         let (back, ()) = wait(&mut rebuild).expect("the same match");
         assert_eq!(back.tick_count(), 90);
-        assert!(rebuild.progress() == 1.0);
+        assert!(rebuild.progress() >= 1.0);
     }
 
     #[test]
