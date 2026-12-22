@@ -160,6 +160,9 @@ const SMOOTH_REACH: i32 = 48;
 /// route's search costs a part of the work and spreads the rest over the
 /// march instead of spending it all on the tick it was ordered.
 const FILL_PORTALS: usize = 16;
+/// Most cells a search inside one sector may have waiting (eight for each
+/// cell of the sector, and a few): what comes beyond that is left out.
+const SECTOR_HEAP: usize = (SECTOR * SECTOR) as usize * 8 + 8;
 /// Upper bound on cells in one route before smoothing.
 const CHAIN_CAPACITY: usize = 32_768;
 const NONE: u32 = u32::MAX;
@@ -677,6 +680,7 @@ impl Grid {
 }
 
 /// Scratch space for searches, reserved up front so ticks never allocate.
+#[derive(Clone)]
 struct Search {
     /// Search within one sector, indexed by cell within the sector.
     g: Vec<u32>,
@@ -687,6 +691,7 @@ struct Search {
     want: Vec<u32>,
     weights: Vec<u32>,
     stamp: u32,
+    /// [`SECTOR_HEAP`] entries at most.
     heap: BinaryHeap<Reverse<(u32, u32)>>,
     /// Search over the portal graph (two extra nodes: start and goal).
     node_g: Vec<u32>,
@@ -709,46 +714,12 @@ struct Search {
 
 /// A sector's links within it as [`Grid::sector_costs`] found them, and
 /// all they were found from: the sector's weights and its nodes' cells.
+#[derive(Clone)]
 struct Linked {
     sec: u32,
     weights: Vec<u32>,
     cells: Vec<u32>,
     costs: Vec<u32>,
-}
-
-/// With the same room reserved: a search stops where a heap or the chain is
-/// full, so a copy with less would find other ways.
-impl Clone for Search {
-    fn clone(&self) -> Search {
-        type Heap = BinaryHeap<Reverse<(u32, u32)>>;
-        let heap = |of: &Heap| {
-            let mut copy = Heap::with_capacity(of.capacity());
-            copy.extend(of.iter().copied());
-            copy
-        };
-        Search {
-            g: self.g.clone(),
-            parent: self.parent.clone(),
-            seen: self.seen.clone(),
-            want: self.want.clone(),
-            weights: self.weights.clone(),
-            stamp: self.stamp,
-            heap: heap(&self.heap),
-            node_g: self.node_g.clone(),
-            node_parent: self.node_parent.clone(),
-            node_seen: self.node_seen.clone(),
-            to_goal: self.to_goal.clone(),
-            node_stamp: self.node_stamp,
-            node_heap: heap(&self.node_heap),
-            links: self.links.clone(),
-            coarse: self.coarse.clone(),
-            chain: self.chain.clone(),
-            work: self.work,
-            // Kept only while a change lasts, and no copy is made in the
-            // middle of one.
-            linked: None,
-        }
-    }
 }
 
 impl Search {
@@ -808,7 +779,7 @@ impl Search {
             want: vec![0; cells],
             weights: vec![0; cells],
             stamp: 0,
-            heap: BinaryHeap::with_capacity(cells * 8 + 8),
+            heap: BinaryHeap::with_capacity(SECTOR_HEAP),
             node_g: vec![0; 2],
             node_parent: vec![NONE; 2],
             node_seen: vec![0; 2],
@@ -893,8 +864,7 @@ impl Search {
                 let nl = ((ny - y0) * SECTOR + (nx - x0)) as usize;
                 // As `grid.step_cost`, with this cell's weight found once.
                 let ng = g + if diagonal { 7 } else { 5 } * (here + grid.weight(n, berth));
-                if (self.seen[nl] != self.stamp || ng < self.g[nl])
-                    && self.heap.len() < self.heap.capacity()
+                if (self.seen[nl] != self.stamp || ng < self.g[nl]) && self.heap.len() < SECTOR_HEAP
                 {
                     self.seen[nl] = self.stamp;
                     self.g[nl] = ng;
@@ -988,8 +958,7 @@ impl Search {
                 }
                 let nl = (ny * SECTOR + nx) as usize;
                 let ng = g + if diagonal { 7 } else { 5 } * (here + self.weights[nl]);
-                if (self.seen[nl] != self.stamp || ng < self.g[nl])
-                    && self.heap.len() < self.heap.capacity()
+                if (self.seen[nl] != self.stamp || ng < self.g[nl]) && self.heap.len() < SECTOR_HEAP
                 {
                     self.seen[nl] = self.stamp;
                     self.g[nl] = ng;
