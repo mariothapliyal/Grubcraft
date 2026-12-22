@@ -310,6 +310,8 @@ pub struct Block {
     pub engaged: bool,
     /// Running away: the ranks come apart.
     pub routing: bool,
+    /// Ordered to run.
+    pub running: bool,
     /// Out of order from pushing through friends, 0 (in order) to 1 (fully
     /// disordered): the ranks break up, soldiers mill and look about.
     pub disorder: f32,
@@ -3309,6 +3311,7 @@ mod tests {
             speed: 3.0,
             engaged: false,
             routing: false,
+            running: false,
             disorder: 0.0,
             wooded: 0.0,
             charge: 0,
@@ -3435,6 +3438,7 @@ mod tests {
             speed: 3.0,
             engaged,
             routing: false,
+            running: false,
             disorder: 0.0,
             wooded: 0.0,
             charge: 0,
@@ -3656,6 +3660,7 @@ mod tests {
             speed: 3.0,
             engaged: true,
             routing: false,
+            running: false,
             disorder: 0.0,
             wooded: 0.0,
             charge: 0,
@@ -3729,6 +3734,7 @@ mod tests {
             speed: 3.0,
             engaged: true,
             routing: false,
+            running: false,
             disorder: 0.0,
             wooded: 0.0,
             charge: 0,
@@ -3767,6 +3773,7 @@ mod tests {
             speed: 3.0,
             engaged: false,
             routing: false,
+            running: false,
             disorder: 0.0,
             wooded: 0.0,
             charge: 0,

@@ -161,6 +161,7 @@ struct ModelClips {
     finishes: Vec<MoveClip>,
     gait: Gait,
     release: f32,
+    brace: f32,
     /// Whether its skeleton tells the legs from the upper body, so a move
     /// can be laid on one of them.
     layered: bool,
@@ -202,6 +203,10 @@ fn gait_of(models: &Models<'_>, model: usize) -> Gait {
         run: height * run,
     }
 }
+
+/// How much of its guard a model with a long weapon takes up to brace: half
+/// way from level to raised, the point slants up at a rider's chest.
+const POLE_BRACE: f32 = 0.45;
 
 /// How far through its shot clip each model looses, read off the clips'
 /// poses; 0.5 for any other.
@@ -545,6 +550,10 @@ impl Clips {
                     finishes: choices(Act::Finish),
                     gait: gait_of(models, m),
                     release: release_of(models.models[m].name()),
+                    brace: match weapon {
+                        Weapon::Spear | Weapon::Polearm => POLE_BRACE,
+                        _ => 1.0,
+                    },
                     layered: layered(models, m),
                 }
             })
@@ -737,6 +746,11 @@ impl Clips {
     /// How far through `model`'s shot clip it looses.
     pub fn release(&self, model: usize) -> f32 {
         self.by_model[model].release
+    }
+
+    /// How much of its guard `model` takes up when it is braced.
+    pub fn brace(&self, model: usize) -> f32 {
+        self.by_model[model].brace
     }
 
     /// How `model` covers ground.

@@ -29,6 +29,10 @@ const RUN_FROM: f32 = 1.3;
 const RUN_FULL: f32 = 2.3;
 const STRIDE_HEIGHT: f32 = 1.6;
 
+/// The most of a run that shows in a march at the regiment's own pace: a
+/// quick step, so that a run ordered, a charge and a rout look faster.
+pub const QUICK_STEP: f32 = 0.5;
+
 /// How much of a run shows in the gait of a man `height` tiles tall moving
 /// at `speed` tiles a second, 0 (walking) to 1 (running).
 pub fn run_share(speed: f32, height: f32) -> f32 {
@@ -239,6 +243,11 @@ pub fn compose(
     }
 
     let (stance, weight) = s.stance;
+    let weight = if stance == Stance::Braced {
+        weight * clips.brace(model)
+    } else {
+        weight
+    };
     if weight > 0.0 && !block.routing && arms.is_none() {
         let held = match stance {
             Stance::None => None,
@@ -316,7 +325,10 @@ fn gait(
     } else if s.backing {
         0.0
     } else {
-        run_share(s.speed, body.height)
+        // Hurrying to catch his place in the ranks up, a man runs too.
+        let hurries =
+            block.running || block.stance == Stance::Charging || s.speed > block.speed * 1.25 + 0.3;
+        run_share(s.speed, body.height).min(if hurries { 1.0 } else { QUICK_STEP })
     };
     let lerp = |a: f32, b: f32| a + (b - a) * share;
     let stride = lerp(body.walk, body.run);

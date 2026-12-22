@@ -623,6 +623,7 @@ impl Running {
     pub(crate) fn fresh_puppets(&mut self) {
         self.said_left_out = false;
         self.puppets = Puppets::new(self.capacities.regiments as usize, MAX_CORPSES);
+        self.volleys.fill(Default::default());
         if let Some(art) = &self.art {
             self.puppets
                 .set_kills(art.clips.kills_of(&self.units.models));
@@ -996,6 +997,8 @@ impl Running {
                 .map(|s| s.saturating_mul(gc_sim::TICKS_PER_SECOND).min(replay_ticks)),
         });
         // A replay is a film: the director frames it until the viewer moves.
-        self.director.start(&self.camera);
+        if !self.hold_camera {
+            self.director.start(&self.camera);
+        }
     }
 }

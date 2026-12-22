@@ -146,6 +146,7 @@ fn block() -> Block {
         speed: 3.0,
         engaged: false,
         routing: false,
+        running: false,
         disorder: 0.0,
         wooded: 0.0,
         charge: 0,
@@ -184,6 +185,55 @@ fn a_mans_doing_follows_his_state() {
     assert_eq!(does(&shouter, false).action, Some(Action::Cheer));
     let routing = Block { routing: true, ..b };
     assert_eq!(doing(&striker, &routing, false, false).action, None);
+}
+
+#[test]
+fn a_march_is_a_quick_step_and_a_run_a_run() {
+    let models = crate::models::load().expect("the model pack");
+    let clips = Clips::new(&models);
+    let yari = models.by_name("Yari Ashigaru").expect("the model");
+    let told = Told {
+        dt: FRAME,
+        ..Told::default()
+    };
+    let share = |speed: f32, block: &Block| {
+        let mut m = Motion::new(0.0);
+        let (show, _) = compose(&clips, yari, &man(speed), block, &told, &mut m).expect("a pose");
+        assert_eq!(show.key, key::GAIT);
+        let run = clips.clip(yari, Action::Run).unwrap();
+        let ran =
+            |p: Pose| (run.first_row..run.first_row + run.frames).contains(&u32::from(p.rows[0]));
+        match show.run {
+            None => f32::from(ran(show.pose)),
+            Some((over, w)) => {
+                if ran(over) {
+                    w
+                } else {
+                    1.0 - w
+                }
+            }
+        }
+    };
+    let marching = block();
+    assert_eq!(share(3.0, &marching), QUICK_STEP);
+    assert_eq!(share(0.8, &marching), 0.0);
+    // Ordered to run, at the charge, fleeing, or left behind by his rank.
+    let running = Block {
+        running: true,
+        ..marching
+    };
+    let charging = Block {
+        stance: Stance::Charging,
+        ..marching
+    };
+    let fleeing = Block {
+        routing: true,
+        ..marching
+    };
+    for hurried in [&running, &charging, &fleeing] {
+        assert_eq!(share(4.0, hurried), 1.0);
+    }
+    assert_eq!(share(4.5, &marching), 1.0);
 }
 
 #[test]

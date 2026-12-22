@@ -870,8 +870,7 @@ struct Running {
     art: Option<Art>,
     /// Soldiers have given way to one banner block per regiment (zoomed out).
     commander: bool,
-    /// Regiments that loosed a volley lately, by pool index.
-    /// Per regiment slot, when it last loosed ([`motion::Volleys`]).
+    /// When each regiment last loosed a volley, by pool index.
     volleys: Vec<motion::Volleys>,
     /// The match's regiment types.
     units: UnitTable,
@@ -1079,7 +1078,7 @@ struct Running {
     /// live match's first ticks up to this one as fast as the game can, then
     /// turn the director camera on, to measure a match's busy middle (or,
     /// with `GC_HOLD_CAMERA` set, leave the camera where it is, to measure
-    /// a still view of it).
+    /// a still view of it; a replay's too).
     play_from: Option<u32>,
     hold_camera: bool,
     /// `GC_STILL_AT` (a frame number, a dev knob): hold that frame on screen
@@ -1184,6 +1183,7 @@ fn block_of(
         speed: fx_to_f32(stats.speed),
         engaged: r.engaged,
         routing: r.morale.broken(),
+        running: r.running,
         disorder: f32::from(r.disorder) / f32::from(gc_sim::combat::DISORDER_TICKS),
         wooded: under_trees as f32 / gc_sim::terrain::BLOCK_POINTS as f32,
         charge: r.charge,
