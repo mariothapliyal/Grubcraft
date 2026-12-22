@@ -1,7 +1,6 @@
-//! A match built again from its recording, on a thread of its own: what
-//! "Continue" on the main menu goes on from, and what opening a recording
-//! at a battle waits for, while the window stays live and shows how far
-//! along it is.
+//! A recording played on to a later tick on a thread of its own, while the
+//! window stays live and shows how far along it is: how a replay being
+//! watched is wound on.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -19,9 +18,8 @@ type Worker<N> = JoinHandle<Result<Option<(World, N)>, Divergence>>;
 /// the way (the match's chronicle, what a side has explored), which the
 /// world alone does not hold. Dropping it stops the work.
 pub struct Rebuild<N = ()> {
-    replay: Arc<Replay>,
-    /// The tick it is played to.
-    to: u32,
+    /// The ticks it is played from and to.
+    ticks: (u32, u32),
     now: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     /// The worker, until its world has been taken.
@@ -58,10 +56,11 @@ impl<N: Send + 'static> Rebuild<N> {
         mut note: impl FnMut(&mut N, &World) + Send + 'static,
     ) -> Rebuild<N> {
         let to = tick.min(replay.ticks);
-        let now = Arc::new(AtomicU32::new(0));
+        let start = from.as_ref().map_or(0, World::tick_count);
+        let now = Arc::new(AtomicU32::new(start));
         let stop = Arc::new(AtomicBool::new(false));
         let work = {
-            let (replay, now, stop) = (replay.clone(), now.clone(), stop.clone());
+            let (now, stop) = (now.clone(), stop.clone());
             move || {
                 let from = from.unwrap_or_else(|| replay.new_world());
                 let world = replay.verify_on(from, to, |world| {
@@ -74,8 +73,7 @@ impl<N: Send + 'static> Rebuild<N> {
         };
         let worker = spawn_named(Tag::Sim, "rebuild", work).ok();
         Rebuild {
-            replay,
-            to,
+            ticks: (start, to),
             now,
             stop,
             worker,
@@ -84,17 +82,13 @@ impl<N: Send + 'static> Rebuild<N> {
 }
 
 impl<N> Rebuild<N> {
-    /// The recording it plays.
-    pub fn replay(&self) -> &Arc<Replay> {
-        &self.replay
-    }
-
     /// How far along it is, 0 to 1.
     pub fn progress(&self) -> f32 {
-        if self.to == 0 {
+        let (from, to) = self.ticks;
+        if to <= from {
             return 1.0;
         }
-        self.now.load(Ordering::Relaxed) as f32 / self.to as f32
+        (self.now.load(Ordering::Relaxed) - from) as f32 / (to - from) as f32
     }
 
     /// The world at the tick asked for, once it is there; `None` while it
@@ -119,7 +113,7 @@ impl<N> Drop for Rebuild<N> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gc_replay::Recorder;
     use gc_sim::scenario::{DRILL_UNITS, Drill, ribs_map};
@@ -127,7 +121,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     /// Ten seconds of the scripted drill, as a recording, and its world.
-    fn drill() -> (Replay, World) {
+    pub(crate) fn drill() -> (Replay, World) {
         let nav = ribs_map(64);
         let setup = MatchSetup {
             seed: 7,
@@ -189,9 +183,18 @@ mod tests {
         let (back, ()) = wait(&mut rebuild).expect("the same match");
         assert_eq!(back.tick_count(), 90);
         assert!(rebuild.progress() >= 1.0);
-        // And on from there.
-        let mut rebuild = Rebuild::start(replay, Some(back), 200, 0, |ticks, _| *ticks += 1);
+        // And on from there, counted from there.
+        let (go, going) = std::sync::mpsc::channel::<()>();
+        let mut rebuild = Rebuild::start(replay, Some(back), 200, 0, move |ticks, _| {
+            if *ticks == 0 {
+                going.recv().expect("told to go on");
+            }
+            *ticks += 1;
+        });
+        assert_eq!(rebuild.progress(), 0.0);
+        go.send(()).expect("it waits");
         let (back, ticks) = wait(&mut rebuild).expect("the same match");
+        assert!(rebuild.progress() >= 1.0);
         assert_eq!(ticks, 110);
         assert_eq!(back.state_hash(), world.state_hash());
     }

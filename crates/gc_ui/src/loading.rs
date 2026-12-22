@@ -10,7 +10,7 @@ use crate::ui::{ButtonStyle, Ui, theme};
 pub struct Seat {
     pub name: String,
     pub color: [u8; 3],
-    /// "Ember Clans", and a computer player's level: "Ember Clans, General".
+    /// "Ember Clans", or "Ember Clans, computer (General)".
     pub plays: String,
     pub team: u8,
 }

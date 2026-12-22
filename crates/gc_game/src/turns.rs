@@ -58,7 +58,7 @@ impl Running {
         }
         // Turns arrive on the host's clock, which stops with them.
         let into_tick = match &self.online {
-            Some(o) => o.clock.shown_for(now),
+            Some(o) => o.clock.so_far(now),
             None => self.sim_clock,
         };
         self.alpha = (into_tick.as_secs_f32() / TICK.as_secs_f32()).min(1.0);
@@ -368,6 +368,9 @@ impl Running {
     /// turn the host has sent that is due. Returns the turns simulated.
     pub(crate) fn online_turns(&mut self, now: Instant) -> u32 {
         let lan = self.menu.net();
+        if self.online.as_mut().is_some_and(|o| o.settled()) {
+            lan.loaded(Ok(()));
+        }
         lan.pump(now);
         let events = lan.match_events();
         let in_match = lan.in_match();
@@ -378,6 +381,8 @@ impl Running {
         let mut new_desync = None;
         let mut reopened = false;
         let mut notices = Vec::new();
+        // Whether the match ended for this machine just now.
+        let mut over = false;
         let tint = |player| {
             let [r, g, b] = color_of(&self.parties, player);
             [r, g, b, 255]
@@ -411,6 +416,7 @@ impl Running {
                 }
                 gc_net::MatchEvent::Ended(why) => {
                     logln!("grubcraft: {why}");
+                    over |= o.ended.is_none();
                     o.ended = Some(why);
                 }
                 gc_net::MatchEvent::Reopened => reopened = true,
@@ -440,11 +446,19 @@ impl Running {
             return 0;
         };
         if o.ended.is_none() && !in_match {
+            over = true;
             o.ended = Some("you left it.".into());
             self.sandbox.dirty = true;
         }
         if o.ended.is_some() {
             self.human_orders.clear();
+            if over {
+                // It can be gone on with from here, on this machine.
+                self.save_recording_now();
+                if self.menu_open {
+                    self.look_for_unfinished();
+                }
+            }
             return 0;
         }
         let host = o.host;
@@ -537,8 +551,8 @@ impl Running {
     /// here again (`gc_match::cover`). Everyone is told either way.
     fn cover_dropped(&mut self) {
         let away = self.menu.net().uncommanded();
-        let now_covered = |o: &crate::online::Online| away == o.cover.covering();
-        if self.online.as_ref().is_none_or(now_covered) {
+        let settled = |o: &crate::online::Online| o.cover.settled(&away, &self.world);
+        if self.online.as_ref().is_none_or(settled) {
             return;
         }
         // The computer players change seats here.

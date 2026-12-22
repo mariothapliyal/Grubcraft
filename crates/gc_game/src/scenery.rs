@@ -23,9 +23,9 @@ use gc_render::{
 use glam::{Vec2, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Load the embedded scenery pack (baked by `tools/gc_scenebake`) onto the GPU and index its models by
-/// name. An error means the committed pack is broken: the game runs
-/// without scenery.
+/// Load the embedded scenery pack (baked by `tools/gc_scenebake`) onto the
+/// GPU and index its models by name. An error means the committed pack is
+/// broken: the game runs without scenery.
 pub fn load(renderer: &mut gc_render::Renderer) -> Result<SceneryModels, String> {
     let pack = Pack::parse(gc_art::scenery()).map_err(|e| format!("embedded scenery pack: {e}"))?;
     let scenery = gc_assets::scenery::Scenery::from_pack(&pack)

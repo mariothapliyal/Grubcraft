@@ -329,7 +329,7 @@ impl HamletMark {
 /// rebuilding out of sight shows nothing), and one never seen shows as laid
 /// out. How a hamlet counts the viewer is the viewer's own business and is
 /// always live.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct HamletMemory {
     marks: Vec<HamletMark>,
 }

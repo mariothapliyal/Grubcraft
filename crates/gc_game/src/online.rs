@@ -89,6 +89,9 @@ pub struct Online {
     pub start: MatchStart,
     /// The sides the host's computer plays for people who dropped out.
     pub cover: Cover,
+    /// Frames left to draw before the others hear that this machine has its
+    /// world; `None` once they have.
+    settling: Option<u8>,
 }
 
 /// When each turn of a network match is shown: as it comes due, not when a
@@ -142,14 +145,37 @@ impl TurnClock {
 
     /// How far into the turn on screen `now` is: at its end, once it has
     /// been shown for a turn's length.
-    pub fn shown_for(&self, now: Instant) -> Duration {
+    pub fn so_far(&self, now: Instant) -> Duration {
         now.saturating_duration_since(self.began).min(gc_net::TURN)
     }
 }
 
 impl Online {
+    /// A new match's first frames can take seconds, while the graphics
+    /// driver gets ready, and nothing is sent meanwhile. The others have long
+    /// patience only with a machine that is still loading, so it says that
+    /// it has loaded after them.
+    const SETTLING: u8 = 3;
+
+    /// Whether to tell the others now that this machine has its world:
+    /// once, after [`Online::SETTLING`] frames. Ask once a frame.
+    pub fn settled(&mut self) -> bool {
+        match &mut self.settling {
+            Some(0) => {
+                self.settling = None;
+                true
+            }
+            Some(frames) => {
+                *frames -= 1;
+                false
+            }
+            None => false,
+        }
+    }
+
     pub fn new(host: bool, start: MatchStart) -> Online {
         Online {
+            settling: Some(Online::SETTLING),
             host,
             notice: None,
             desync: None,
@@ -265,6 +291,15 @@ impl Online {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machine_says_it_has_loaded_once_and_after_its_first_frames() {
+        let start = crate::unfinished::tests::start();
+        let mut online = Online::new(false, start);
+        let said: Vec<bool> = (0..8).map(|_| online.settled()).collect();
+        assert_eq!(said.iter().filter(|&&s| s).count(), 1);
+        assert!(said[usize::from(Online::SETTLING)]);
+    }
     use gc_map::map_hash;
 
     #[test]
@@ -321,16 +356,16 @@ mod tests {
         assert!(!clock.begins(due(1), due(1) - ms(1)));
         // In time: the turn begins when it is due, whenever the frame came.
         clock.played(due(1), due(1) + ms(4));
-        assert_eq!(clock.shown_for(due(1) + ms(4)), ms(4));
+        assert_eq!(clock.so_far(due(1) + ms(4)), ms(4));
         // The next is ready 9 ms late, and the one after is held as long
         // though it is ready at once.
         clock.hold();
         clock.played(due(2), due(2) + ms(9));
-        assert_eq!(clock.shown_for(due(2) + ms(9)), Duration::ZERO);
+        assert_eq!(clock.so_far(due(2) + ms(9)), Duration::ZERO);
         assert!(!clock.begins(due(3), due(3) + ms(8)));
         assert!(clock.begins(due(3), due(3) + ms(9)));
         clock.played(due(3), due(3) + ms(9));
-        assert!(clock.shown_for(due(3) + ms(9)) <= TurnClock::EASE);
+        assert!(clock.so_far(due(3) + ms(9)) <= TurnClock::EASE);
         // Kept up with long enough, turns are shown when they are due.
         for turn in 4..200 {
             assert!(clock.begins(due(turn), due(turn) + ms(9)));
@@ -342,7 +377,7 @@ mod tests {
         clock.hold();
         clock.played(due(200), due(204));
         assert!(clock.begins(due(205), due(205) + TurnClock::LATEST));
-        assert_eq!(clock.shown_for(due(300)), gc_net::TURN);
+        assert_eq!(clock.so_far(due(300)), gc_net::TURN);
     }
 
     #[test]

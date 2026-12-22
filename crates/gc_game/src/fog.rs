@@ -21,7 +21,7 @@ pub const UNEXPLORED: u8 = 51;
 /// The grid is redrawn this often.
 const EVERY: Duration = Duration::from_millis(250);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FogView {
     canvas: Canvas,
     /// `World::sight`'s circles, kept to save allocating.
@@ -58,7 +58,7 @@ impl SeenBy {
 }
 
 /// The grid and what has been seen on it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Canvas {
     /// Tiles a side; 0 before the first update.
     tiles: usize,

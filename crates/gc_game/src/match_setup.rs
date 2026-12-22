@@ -433,19 +433,22 @@ impl Running {
         }
     }
 
-    /// Tell the host this machine has its world, if its map came out the
-    /// same as the host's (`mine` is its fingerprint).
+    /// Leave a network match whose map came out differently from the host's
+    /// (`mine` is its fingerprint here). With the same map this machine is
+    /// ready once it has drawn a few frames ([`Online::settled`]).
+    ///
+    /// [`Online::settled`]: crate::online::Online::settled
     fn check_map(&mut self, mine: u64) {
         let lan = self.menu.net();
-        let result = match lan.host_map() {
-            Some(host) if host.map_hash != mine => Err(format!(
-                "the map came out differently on this machine (seed {}, map {:016x}, host's {:016x})",
-                host.seed, mine, host.map_hash
-            )),
-            _ => Ok(()),
+        let Some(host) = lan.host_map().filter(|host| host.map_hash != mine) else {
+            return;
         };
-        lan.loaded(result.clone());
-        if let (Err(why), Some(o)) = (result, &mut self.online) {
+        let why = format!(
+            "the map came out differently on this machine (seed {}, map {:016x}, host's {:016x})",
+            host.seed, mine, host.map_hash
+        );
+        lan.loaded(Err(why.clone()));
+        if let Some(o) = &mut self.online {
             o.ended = Some(why);
             self.menu.net().leave();
         }

@@ -131,7 +131,7 @@ pub fn camp_at(camps: &[CampView], p: Vec2) -> Option<usize> {
 /// the rings and the tooltip read this instead: a camp in sight copies the
 /// live view, one out of sight keeps what was last seen, and one never seen
 /// shows as it was laid out.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CampMemory {
     views: Vec<CampView>,
 }

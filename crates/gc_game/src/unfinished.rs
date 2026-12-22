@@ -132,9 +132,19 @@ impl Here {
         if !open || !same || replays::unplayable(info, &self.unit_types, self.capacity).is_some() {
             return None;
         }
-        let (start, ..) = read(&h.resume)?;
+        let (start, ..) = read(&h.resume).filter(|(start, ..)| self.fits(start, info))?;
         let mode = start.settings.mode.name();
         Some(format!("{mode}, {}", clock(info.ticks / TICKS_PER_SECOND)))
+    }
+
+    /// Whether `start` can be what the match of `info` began as: a side for
+    /// each player, the same kind of match, on the unit table every lobby
+    /// match has, and on a map this build makes the same.
+    fn fits(&self, start: &MatchStart, info: &Info) -> bool {
+        start.players.len() == info.teams.len()
+            && start.settings.mode.has_buildings() == info.conquest
+            && info.units == self.unit_types.conquest.len()
+            && info.header.map_maker == Some(gc_map::MAP_MAKER)
     }
 
     /// The newest match in `dir` that can be gone on with.
@@ -202,21 +212,27 @@ impl Shelf {
 }
 
 impl Running {
-    /// Find the match "Continue" goes on with.
-    pub(crate) fn look_for_unfinished(&mut self) {
-        let here = Here {
+    fn here(&self) -> Here {
+        Here {
             unit_types: self.unit_types(),
             capacity: self.capacities,
             data_hash: self.data_hash,
-        };
+        }
+    }
+
+    /// Find the match "Continue" goes on with.
+    pub(crate) fn look_for_unfinished(&mut self) {
+        let here = self.here();
         self.shelf.look(here);
     }
 
     /// Whether a match of this machine's is on, and undecided: that one is
-    /// resumed, not continued.
+    /// resumed, not continued. A network match that has ended for this
+    /// machine (the host left, say) can only be continued.
     fn at_play(&self) -> bool {
         self.match_started
             && self.recording.is_some()
+            && self.online.as_ref().is_none_or(|o| o.ended.is_none())
             && self.battle.as_ref().is_some_and(|b| b.outcome.is_none())
     }
 
@@ -232,10 +248,14 @@ impl Running {
         let Some(path) = self.shelf.found.as_ref().map(|f| f.path.clone()) else {
             return;
         };
+        // It may be the match on screen, played on since it was last saved.
+        self.save_recording_now();
+        let here = self.here();
         let loaded = Replay::load(&path).map_err(|e| e.to_string());
         let unfinished = loaded.and_then(|replay| {
-            let (start, roll, desk) =
-                read(&replay.header.resume).ok_or("it was saved by another version of the game")?;
+            let (start, roll, desk) = (here.label(&replay.info()))
+                .and_then(|_| read(&replay.header.resume))
+                .ok_or("it is over, or was saved by another version of the game")?;
             Ok(Unfinished {
                 start,
                 roll,
@@ -247,7 +267,9 @@ impl Running {
         match unfinished {
             Ok(u) => {
                 logln!("grubcraft: going on with {}", path.display());
-                self.start_match(MatchKind::Continue(Box::new(u)));
+                self.start_match_then(MatchKind::Continue(Box::new(u)), |r| {
+                    r.coach_new_match(false, false);
+                });
             }
             Err(why) => (self.menu).tell(format!("That match can't be continued: {why}")),
         }
@@ -255,10 +277,12 @@ impl Running {
 
     /// Have the recording carry what is on screen, before it is saved.
     pub(crate) fn note_desk(&mut self) {
+        // The unit viewer borrows the camera.
+        let camera = (self.viewer.as_ref()).map_or(&self.camera, |v| v.saved_camera());
         let desk = Desk {
-            focus: self.camera.focus,
-            distance: self.camera.distance,
-            yaw: self.camera.yaw,
+            focus: camera.focus,
+            distance: camera.distance,
+            yaw: camera.yaw,
             groups: self.control_groups.clone(),
         };
         if let Some(rec) = &mut self.recording {
@@ -287,7 +311,7 @@ pub(crate) fn packed(start: &MatchStart, roll: u64) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gc_sim::{Verdict, Win};
     use gc_ui::lobby::{LobbySettings, Slot, SlotKind};
@@ -309,7 +333,7 @@ mod tests {
         }
     }
 
-    fn start() -> MatchStart {
+    pub(crate) fn start() -> MatchStart {
         start_of(GameMode::Conquest)
     }
 
@@ -364,11 +388,13 @@ mod tests {
             ticks: 5 * 60 * TICKS_PER_SECOND,
             conquest: true,
             units: 1,
+            teams: vec![0, 1],
             ..Info::default()
         };
         open.header.unit_names = names;
         open.header.data_hash = 5;
         open.header.sim_version = Some(gc_sim::SIM_VERSION);
+        open.header.map_maker = Some(gc_map::MAP_MAKER);
         open.header.resume = packed(&start(), 1);
         (here, open)
     }
@@ -397,6 +423,13 @@ mod tests {
         assert!(no(|i| i.header.desync_tick = Some(40)));
         assert!(no(|i| i.header.resume.clear()));
         assert!(no(|i| i.ticks = 100));
+        // Its ground would be drawn from the recording, and the computer
+        // players would not know where anyone starts.
+        assert!(no(|i| i.header.map_maker = None));
+        // A header that doesn't belong to the match it is on.
+        assert!(no(|i| i.teams = vec![0, 1, 1]));
+        assert!(no(|i| i.conquest = false));
+        assert!(no(|i| i.units = 2));
     }
 
     #[test]
