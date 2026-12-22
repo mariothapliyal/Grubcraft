@@ -1444,8 +1444,9 @@ impl Puppets {
         }
         let men = usize::from(self.models[r]).min(SLOTS);
         (self.pos[r * SLOTS..r * SLOTS + men].iter())
-            .map(|p| p.distance(block.centre))
-            .fold(spread, f32::max)
+            .map(|p| p.distance_squared(block.centre))
+            .fold(spread * spread, f32::max)
+            .sqrt()
     }
 
     /// Put regiment `handle`'s soldiers on `slots` from now on (soldier `k`
@@ -2310,8 +2311,11 @@ impl Puppets {
         self.ploughed_by[r] = block.ploughed_by.filter(|_| block.ploughed > 0.0);
         self.fighter[r] = block.fighter;
         self.models[r] = models as u16;
-        self.drift[r] = if fresh || dt <= 0.0 {
+        self.drift[r] = if fresh {
             Vec2::ZERO
+        } else if dt <= 0.0 {
+            // Paused: men the camera comes to meanwhile are caught in stride.
+            self.drift[r]
         } else {
             let now = (block.centre - self.centre[r]) / dt;
             self.drift[r].lerp(now, (dt * 8.0).min(1.0))
@@ -3395,6 +3399,32 @@ mod tests {
             for (s, l) in handed(&mut p, &b).iter().zip(&mut last) {
                 assert!(s.pos.distance(*l) < 3.0 * b.speed * 0.016, "{}", s.pos);
                 *l = s.pos;
+            }
+        }
+    }
+
+    #[test]
+    fn men_first_looked_at_while_paused_are_caught_in_stride() {
+        let mut p = Puppets::new(2, 64);
+        let mut b = block(1, Vec2::new(20.0, 20.0), Vec2::NEG_Y, false);
+        p.set_watched(b.handle, false);
+        for _ in 0..120 {
+            p.advance(0.016);
+            b.centre.x += b.speed * 0.016;
+            assert!(handed(&mut p, &b).is_empty());
+        }
+        let still = |p: &mut Puppets| {
+            let mut men = Vec::new();
+            p.update(&b, 0, 0.0, |s| men.push(s));
+            men
+        };
+        assert!(still(&mut p).is_empty());
+        p.set_watched(b.handle, true);
+        for _ in 0..2 {
+            let men = still(&mut p);
+            assert_eq!(men.len(), 8);
+            for s in men {
+                assert!((s.speed - b.speed).abs() < 0.2, "{}", s.speed);
             }
         }
     }
