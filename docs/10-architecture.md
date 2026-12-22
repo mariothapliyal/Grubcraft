@@ -45,9 +45,11 @@ No general-purpose engine, no ECS framework, no async runtime, no scripting VM i
  └─────────────────────────────────────┘
 ```
 
-- About five threads total (six on a machine running AI players). No thread pool during play; match loading uses scoped threads to decode in parallel, then they exit.
+The diagram is the plan. Today the frame, the simulation, the minds and the network all run on one thread (the main thread); the threads that exist are small (see [game app](codebase/game-app.md)).
+
+- About five threads total (six on a machine running AI players), once the sim and net threads of the plan exist. No thread pool during play; match loading uses scoped threads to decode in parallel, then they exit.
 - The **main thread** must own the window on macOS. It runs input, UI, presentation and rendering.
-- The **sim thread** is single-threaded and deterministic. At the target scale a tick costs ~1 to 2 ms out of 50 ms, so parallelising the sim is unnecessary and would only add determinism risk.
+- The **sim thread** (planned, not built: the simulation runs on the main thread today) is single-threaded and deterministic. At the target scale a tick costs ~1 to 2 ms out of 50 ms, so parallelising the sim is unnecessary and would only add determinism risk.
 - Threads communicate through fixed-size lock-free ring buffers and a triple-buffered snapshot. No locks on hot paths.
 - *(Target)* An **AI thread** runs on the host (and in solo play) when the match has AI players or world parties with minds. It reads the latest snapshot and sends commands into the host's turn bundle exactly like a remote player, so it never slows the sim and cannot cause a desync; other machines don't run it. See [AI players and world parties](#ai-players-and-world-parties).
 - **Built so far (M1):** one thread. The sim ticks inside the main thread's frame loop (at most eight ticks per frame, so 4× speed keeps up at 30 fps) and the renderer interpolates between the last two ticks; the sim and net threads arrive with networking in M2. Computer players think on the main thread just before each tick (about 0.003 ms a tick for two of them). The Warlord's rehearsals (AI-2) run on worker threads, the cores less two (at least one), while the game goes on, and a live game never waits for them, so the AI still needs no thread of its own.
