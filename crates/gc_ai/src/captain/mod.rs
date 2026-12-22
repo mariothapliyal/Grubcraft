@@ -652,6 +652,15 @@ impl Captain {
         }
     }
 
+    /// It fights to the last where it is: no falling back to better odds
+    /// from here on.
+    pub fn stand_to_the_last(&mut self) {
+        self.withdrawals = WITHDRAWALS;
+        if self.posture == Posture::Withdraw {
+            self.posture = Posture::Hold;
+        }
+    }
+
     /// Follow `plan` from the next look: switch to its doctrine (if this
     /// army can fight that way) and wait or advance as it says.
     pub fn follow(&mut self, plan: Plan) {

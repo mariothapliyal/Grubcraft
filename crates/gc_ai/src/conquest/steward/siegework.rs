@@ -36,6 +36,15 @@ const RAMP_CLEAR: f32 = 12.0;
 /// Workers building a ramp at once (it goes up a tile at a time, and
 /// several on it share the work).
 const RAMP_BUILDERS: usize = 4;
+/// Workers with this far to go to a ramp, in tiles, set out for it from one
+/// place (no further apart than the second) this many together, or as many
+/// as it is short of, or once they have waited this long: a tower on the
+/// way shoots them one at a time, so it killed each that came alone and
+/// few of those that came together.
+const RAMP_FAR: f32 = 40.0;
+const RAMP_TOGETHER: f32 = 24.0;
+const RAMP_PARTY: usize = 3;
+const PARTY_WAIT: u32 = 60 * gc_sim::TICKS_PER_SECOND;
 
 /// A besieger's forward camp (docs/48, "Computer players"): once the
 /// ground its army gathers at is this far from every main building of
@@ -50,6 +59,9 @@ const FORWARD_PRODUCERS: usize = 2;
 const FORWARD_NEAR: f32 = 24.0;
 const FORWARD_CLEAR: f32 = 24.0;
 const FORWARD_BACK: f32 = 10.0;
+/// How far out of a tower's reach in clear air a building has to stand, in
+/// tiles: a tower added to reaches a little further.
+const TOWER_CLEAR: f32 = 4.0;
 
 /// In a Siege, whether its side attacks.
 pub(super) fn side(s: &Sense) -> Option<bool> {
@@ -62,6 +74,23 @@ pub(super) fn workers(attacker: bool) -> usize {
     } else {
         DEFENDER_WORKERS
     }
+}
+
+/// Whether an enemy tower shoots as far as `p` or nearly, on a clear day
+/// (fog and night shorten its reach for a while only): no place to put a
+/// building up, since every worker sent dies at it. A besieger knows the
+/// fortress it marches on, seen or not.
+pub(super) fn under_towers(s: &Sense, p: Vec2) -> bool {
+    s.world.structures().is_some_and(|st| {
+        st.iter().any(|v| {
+            s.view.rival(s.party, v.owner)
+                && (st.buildings().get(usize::from(v.building)))
+                    .and_then(|b| b.attack)
+                    .is_some_and(|a| {
+                        v2(v.centre()).distance(p) <= crate::perception::fx(a.range) + TOWER_CLEAR
+                    })
+        })
+    })
 }
 
 /// Whether it still has supply to arm with.
@@ -108,7 +137,6 @@ impl Steward {
         if foes_near {
             return None;
         }
-        let back = at + (home - at).normalize_or_zero() * FORWARD_BACK;
         let pick = match hall {
             // A main building only at a holding of its own (an ally's
             // won't found a camp), and then production once it stands; by
@@ -127,6 +155,14 @@ impl Steward {
             }
         };
         let (b, main) = pick?;
+        // Back towards home, or as near that way as is out of reach of the
+        // towers left standing about the ground; with nowhere such, none
+        // till they are down.
+        let way = (home - at).normalize_or(Vec2::Y) * FORWARD_BACK;
+        let back = [0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0]
+            .map(|turn: f32| at + Vec2::from_angle(turn.to_radians()).rotate(way))
+            .into_iter()
+            .find(|&p| !under_towers(s, p))?;
         // A main building must stand by the holding.
         let reach = if main {
             gc_sim::siege::FORWARD_CAMP_TILES as f32 - 1.0
@@ -226,10 +262,24 @@ impl Steward {
                 .filter_map(|w| s.world.building_target(w.handle))
                 .filter(|h| handles.contains(h))
                 .count();
-            for _ in on_ramps..RAMP_BUILDERS {
+            let short = RAMP_BUILDERS.saturating_sub(on_ramps);
+            let mut party = false;
+            for _ in 0..short {
                 let Some(w) = self.builder(s, look, m.at()) else {
                     return;
                 };
+                let from = s.view.get(w).map_or(m.at(), |w| w.pos);
+                if !party && from.distance(m.at()) > RAMP_FAR {
+                    let with = (look.workers.iter())
+                        .filter(|w| self.free(s, w) && w.pos.distance(from) <= RAMP_TOGETHER)
+                        .count();
+                    let since = *self.party_since.get_or_insert(s.now);
+                    if with < RAMP_PARTY.min(short) && s.now < since + PARTY_WAIT {
+                        return;
+                    }
+                    party = true;
+                    self.party_since = None;
+                }
                 let order = Command::Construct {
                     regiment: w,
                     structure: m.view.handle,
@@ -241,6 +291,7 @@ impl Steward {
             }
             return;
         }
+        self.party_since = None;
         // One ramp at a time for its side: none while an ally's goes up.
         let table = structures.buildings();
         let going_up = (structures.iter()).any(|v| {

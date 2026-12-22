@@ -87,7 +87,8 @@ impl Steward {
                     }
                     Err(_) => continue,
                 }
-                if bank.supply_used + u32::from(hero.unit.supply) > bank.supply_cap {
+                let used = bank.supply_used + self.supply_waiting(s, look);
+                if used + u32::from(hero.unit.supply) > bank.supply_cap {
                     return;
                 }
                 if clicks.give(
