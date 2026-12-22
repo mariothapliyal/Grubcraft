@@ -13,6 +13,7 @@ A change that makes the simulation do more work on purpose (or less) re-blesses
 the baseline in the same pull request, with the reason in the description.
 The counts also go to target/bench/instructions.json.
 """
+import concurrent.futures
 import json
 import pathlib
 import re
@@ -61,10 +62,13 @@ def main():
         sys.exit(__doc__)
     subprocess.run(["cargo", "build", "--release", "-p", "gc_bench"], cwd=ROOT, check=True)
     OUT.mkdir(parents=True, exist_ok=True)
-    current = {
-        name: {"args": args, "instructions": measure(name, args)}
-        for name, args in SCENARIOS.items()
-    }
+    # Side by side: a busy machine does not change a count.
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        counts = pool.map(measure, SCENARIOS, SCENARIOS.values())
+        current = {
+            name: {"args": args, "instructions": count}
+            for (name, args), count in zip(SCENARIOS.items(), counts)
+        }
     (OUT / "instructions.json").write_text(json.dumps(current, indent=2) + "\n")
     if bless:
         BASELINE.write_text(json.dumps(current, indent=2) + "\n")
