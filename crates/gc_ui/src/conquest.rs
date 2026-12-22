@@ -653,8 +653,9 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
 }
 
 /// The tips card with its foot over `foot` and its left edge at `left`,
-/// `field` being the screen between the bars. Its rectangle goes into `over` so clicks on it stay off the
-/// world; a close box (when `closable`) sends [`HudEvent::ToggleTips`].
+/// `field` being the screen between the bars. Its rectangle goes into `over`
+/// so clicks on it stay off the world; a close box (when `closable`) sends
+/// [`HudEvent::ToggleTips`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tips(
     draw: &mut DrawList,
