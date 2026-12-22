@@ -1938,6 +1938,40 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
     })
 }
 
+/// What a recording wants to know of the world after each tick. It goes
+/// where the ticks are played, on whatever thread that is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keeping {
+    /// Ticks between state hashes; 0 for none.
+    every: u32,
+    /// Each system's own hash beside them.
+    systems: bool,
+}
+
+/// What [`Keeping::look`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub tick: u32,
+    pub verdict: Option<Verdict>,
+    /// The state hash, on the ticks one is kept.
+    pub hash: Option<u64>,
+    systems: Option<Vec<u64>>,
+}
+
+impl Keeping {
+    /// Look at `world` right after a tick.
+    pub fn look(self, world: &World) -> Kept {
+        let tick = world.tick_count();
+        let due = self.every > 0 && tick.is_multiple_of(self.every);
+        Kept {
+            tick,
+            verdict: world.verdict(),
+            hash: due.then(|| world.state_hash()),
+            systems: (due && self.systems).then(|| world.system_hashes().to_vec()),
+        }
+    }
+}
+
 /// Records a match as it is played: create the world from the same setup,
 /// then run every tick through [`Recorder::tick`].
 pub struct Recorder {
@@ -2064,26 +2098,40 @@ impl Recorder {
     /// Advance `world` one tick with `commands`, recording them.
     pub fn tick(&mut self, world: &mut World, commands: &[PlayerCommand]) -> TickStats {
         debug_assert_eq!(world.tick_count(), self.replay.ticks);
+        let stats = world.tick(commands);
+        self.note(commands, self.keeping().look(world));
+        stats
+    }
+
+    /// What this recording keeps of the world after each tick, for whoever
+    /// plays the ticks in its place ([`Recorder::note`]).
+    pub fn keeping(&self) -> Keeping {
+        Keeping {
+            every: self.every,
+            systems: self.trail.is_some(),
+        }
+    }
+
+    /// Record a tick played elsewhere: its `commands`, and what
+    /// [`Keeping::look`] found right after it.
+    pub fn note(&mut self, commands: &[PlayerCommand], kept: Kept) {
+        debug_assert_eq!(kept.tick, self.replay.ticks + 1);
         if !commands.is_empty() {
             self.replay
                 .turns
                 .push((self.replay.ticks, commands.to_vec()));
         }
-        let stats = world.tick(commands);
         self.replay.ticks += 1;
-        self.replay.header.result = world.verdict();
-        if self.replay.ticks.is_multiple_of(self.every) {
-            self.replay
-                .checkpoints
-                .push((self.replay.ticks, world.state_hash()));
-            if let Some(trail) = &mut self.trail {
-                if trail.len() == SYSTEM_TRAIL {
-                    trail.pop_front();
-                }
-                trail.push_back((self.replay.ticks, world.system_hashes().to_vec()));
-            }
+        self.replay.header.result = kept.verdict;
+        if let Some(hash) = kept.hash {
+            self.replay.checkpoints.push((self.replay.ticks, hash));
         }
-        stats
+        if let (Some(trail), Some(systems)) = (&mut self.trail, kept.systems) {
+            if trail.len() == SYSTEM_TRAIL {
+                trail.pop_front();
+            }
+            trail.push_back((self.replay.ticks, systems));
+        }
     }
 
     /// Who is recording and on what (see [`Header`]).

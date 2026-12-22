@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::JoinHandle;
 
+use gc_platform::tagged_alloc::Tag;
+use gc_platform::thread::spawn_named;
 use gc_replay::{Divergence, Replay};
 use gc_sim::World;
 
@@ -55,10 +57,7 @@ impl Rebuild {
                 })
             }
         };
-        let worker = std::thread::Builder::new()
-            .name("rebuild".into())
-            .spawn(work)
-            .ok();
+        let worker = spawn_named(Tag::Sim, "rebuild", work).ok();
         Rebuild {
             replay,
             to,

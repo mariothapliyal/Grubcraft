@@ -873,6 +873,7 @@ dependencies = [
  "gc_fixed",
  "gc_map",
  "gc_net",
+ "gc_platform",
  "gc_replay",
  "gc_sim",
  "gc_ui",
