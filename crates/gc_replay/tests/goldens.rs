@@ -48,8 +48,8 @@ fn plays_by_copies(replay: &Replay) -> Result<(), u32> {
             let mut copy = world.clone();
             world.tick(commands);
             copy.tick(commands);
-            // No hash counts these.
-            if copy.events() != world.events() {
+            // What the screen is told of a tick, no hash counts.
+            if copy.events() != world.events() || copy.blows() != world.blows() {
                 return Err(tick + 1);
             }
             world = copy;
