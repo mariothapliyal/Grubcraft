@@ -238,7 +238,7 @@ pub struct Header {
     /// economy but on its map, so `map` names one of the lobby's Conquest
     /// maps. False for files from before format 70.
     pub restaged: bool,
-    /// The lobby the match was started from, as `gc_net::start` writes it
+    /// The lobby the match was started from, as `gc_net::write_start` has it
     /// (who sits where, at what level, and every setting), so the game can
     /// seat everyone again and go on with the match. Empty for a match that
     /// can't be gone on with, and for files from before format 76.
@@ -2040,11 +2040,20 @@ impl Recorder {
     }
 
     /// Go on recording the match `replay` holds from where it stops, into
-    /// the same recording. Hashes are kept every [`CHECKPOINT_EVERY`] ticks
-    /// from here, unless set.
+    /// the same recording. `replay` must have played out here as it was
+    /// recorded ([`Replay::verify`]). Hashes are kept every
+    /// [`CHECKPOINT_EVERY`] ticks from here, unless set.
     pub fn resume(mut replay: Replay) -> Recorder {
+        // The rest is played by this build's rules, and so was all before
+        // it, whichever build recorded it.
+        replay.header.sim_version = Some(gc_sim::SIM_VERSION);
         replay.header.desync_tick = None;
         replay.systems.clear();
+        // A file from elsewhere may hold orders and hashes for ticks it
+        // doesn't reach; the match writes its own.
+        let ticks = replay.ticks;
+        replay.turns.retain(|&(tick, _)| tick < ticks);
+        replay.checkpoints.retain(|&(tick, _)| tick <= ticks);
         Recorder {
             replay,
             every: CHECKPOINT_EVERY,
@@ -3331,13 +3340,21 @@ mod tests {
             rec.tick(&mut world, whole.commands_at(tick));
         }
         let saved = Replay::decode(&rec.finish().encode()).unwrap();
-        // The next evening.
-        let mut world = saved.verify().expect("the same match");
-        let mut rec = Recorder::resume(saved);
-        for tick in half..whole.ticks {
-            rec.tick(&mut world, whole.commands_at(tick));
+        // The next evening, from it and from one with orders and hashes for
+        // ticks it doesn't reach, which no recorder writes.
+        let mut odd = saved.clone();
+        odd.header.sim_version = Some(1);
+        odd.turns.push((half, whole.turns[0].1.clone()));
+        odd.turns.push((u32::MAX, whole.turns[0].1.clone()));
+        odd.checkpoints.push((half + 1, 5));
+        for saved in [saved, odd] {
+            let mut world = saved.verify().expect("the same match");
+            let mut rec = Recorder::resume(saved);
+            for tick in half..whole.ticks {
+                rec.tick(&mut world, whole.commands_at(tick));
+            }
+            assert_eq!(rec.finish(), whole);
         }
-        assert_eq!(rec.finish(), whole);
     }
 
     #[test]
