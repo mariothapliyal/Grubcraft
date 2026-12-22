@@ -513,7 +513,7 @@ pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
 
 // ---- formatting -----------------------------------------------------------
 
-/// Keep to what the 8x16 font can draw (printable ASCII).
+/// Keep to printable ASCII, which every face and the logs can show.
 fn ascii(s: &str) -> String {
     s.chars()
         .map(|c| match c {

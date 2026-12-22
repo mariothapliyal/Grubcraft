@@ -4,18 +4,19 @@ For a developer new to the area. Sizes are lines including tests, as of 2026-12-
 
 ## The shape of it
 
-- `crates/gc_ui` (about 21,800 lines) lays out and draws every menu, the battle HUD, the Guide, the lobby, the match report and the Place panel. It has no GPU code and knows nothing of the simulation. It depends only on `gc_data`, `gc_platform`, `ron` and `serde`.
+- `crates/gc_ui` (about 21,800 lines) lays out and draws every menu, the battle HUD, the Guide, the lobby, the match report and the Place panel. It has no GPU code and knows nothing of the simulation. It depends only on `gc_data`, `gc_platform`, `gc_type`, `ron` and `serde`.
+- `crates/gc_type` holds the two typefaces, their measures (`advance`, `width`, `line_height`, `baseline`) and their rasteriser.
 - `crates/gc_game/src` holds the glue: it reads the world, fills plain structs (`HudData`, `GuideData`, `PostGame` and so on), hands them to `gc_ui`, and turns the events that come back into simulation commands. Most of it is `impl Running` spread over many files.
-- `crates/gc_render` draws the result. `overlay.rs` and `shaders/overlay.wgsl` are one instanced pipeline used twice: once for the UI (`Renderer::set_ui`) and once for the overlay text (`Renderer::set_overlay`).
+- `crates/gc_render` draws the result. `ui_text.rs` and `shaders/ui.wgsl` draw the UI (`Renderer::set_ui`); `overlay.rs` and `shaders/overlay.wgsl` draw the developer overlay's text (`Renderer::set_overlay`).
 - `gc_net` depends on `gc_ui`, because the lobby model and the `Network` trait live in `gc_ui::lobby`. `gc_match` reads the lobby types and `PLAYER_COLORS` from there too.
 
-Everything on screen is a `Quad`: a solid rectangle, or one glyph of an 8 by 16 one-bit ASCII font (`gc_render::debug_font`, made from DejaVu Sans Mono by `scripts/gen_debug_font.py`). There are no textures in the UI pass. Icons, chevrons, banners and the minimap are runs of rectangles.
+Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face, size, character and a pen position to an eighth of a UI pixel (`gc_type::GlyphCode`). Body text (text scale 1) is Fira Sans Condensed 500 at 15 px in a 16 px line; titles (scale 2 and up) are Grenze 700 at 15 px a step. `gc_render` rasterises glyphs at their size on screen into a coverage atlas as they are first wanted. The developer overlay keeps the one-bit font of `gc_render::debug_font`. There are no pictures in the UI pass. Icons, chevrons, banners and the minimap are runs of rectangles.
 
 ## Modules in `gc_ui`
 
 | Module | What it is for | Key types |
 |---|---|---|
-| `draw` | The draw list, rectangles, text helpers | `DrawList`, `Quad`, `Rect`, `CELL_W`, `CELL_H`, `MAX_QUADS`, `fit`, `wrap`, `text_width` |
+| `draw` | The draw list, rectangles, text helpers | `DrawList`, `Quad`, `Rect`, `LINE_H`, `MAX_QUADS`, `fit`, `wrap`, `tail`, `text_width`, `typable` |
 | `ui` | The widget toolkit for menus, and the colours | `Ui`, `UiInput`, `Press`, `ButtonStyle`, `theme` |
 | `icons` | 12 by 12 bit pictures | `Icon`, `icon` |
 | `menu` | All menu screens | `Menu`, `Screen`, `MenuAction`, `Stack` (private) |
@@ -91,7 +92,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - `online` is `Some` only in a network match. Anything that would change this machine's game alone must check it.
 - The interface never changes the world. It only pushes `PlayerCommand`s. A UI change needs no replay re-bless.
 - `gc_ui` must not learn about `gc_sim`. When it needs a simulation idea (an order, a morale reason), it has its own type and the game maps to it. `the_uis_reason_bits_are_the_simulations` checks the one mapping done by bits.
-- Text must be printable ASCII. Anything else draws as a question mark. Tests check the guide files, the coach and the mechanics entries.
+- Text is measured in pixels (`text_width`, `fit`, `wrap`), never by counting characters. The faces have Latin, Latin-1, Latin Extended-A and a little punctuation (`scripts/subset_fonts.py`); anything else draws as a question mark, and typing drops it. The guide files, the coach and the mechanics entries are still held to ASCII by tests.
 - What fog hides must not be read. Use `World::sees`, `fog.sees_tile`, `buildings::shown_to` or the `*_memory` views, as the existing panels do.
 - The draw list holds at most `MAX_QUADS`. Past that, later quads are dropped without a word, so draw what matters most first.
 
@@ -105,7 +106,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - **Add an alert kind:** `AlertKind` in `alerts.rs` (letter and colour), then `HudState::note`.
 - **Change a colour:** `gc_ui::ui::theme`. Team colours: `PLAYER_COLORS`, which reach the field through `Party::color` and `color_of` in `main.rs`.
 - **Add a Guide entry:** the faction's file in `data/guide`, or `mechanics_data::entries`. Tests fail if a roster name has no entry or an entry names nothing.
-- **Change the font:** `scripts/gen_debug_font.py`, `debug_font.rs`, and every place that multiplies by `CELL_W`.
+- **Change the font:** the files in `crates/gc_type/fonts` (made by `scripts/subset_fonts.py`) and the sizes in `gc_ui::draw`.
 
 ## Keys
 

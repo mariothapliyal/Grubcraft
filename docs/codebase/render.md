@@ -45,15 +45,16 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
 | `budget.rs` | Who is coarsened and left out when the soldiers pass the skinning budget |
 | `lights.rs` | Point lights (24, or 40 on Ultra), a uniform array, no shadows |
-| `overlay.rs`, `debug_font.rs` | UI quads, dev text |
+| `ui_text.rs` | The UI pass: its quads, and the atlas of glyphs rasterised through `gc_type` |
+| `overlay.rs`, `debug_font.rs` | `UiQuad`, and the developer overlay's text |
 | `timing.rs` | `GpuTimer`: timestamps, read back a few frames later |
 | `upload.rs` | Staged uploads in 32 MB steps |
 
 Shaders (`src/shaders`): `world.wgsl` holds terrain, water, soldiers, boxes, sky, posing, skinning
 and all shared light, fog and noise functions. `scenery.wgsl` and `particles.wgsl` are appended to
 the same text, so they can call those functions. `world_ultra`, `scenery_ultra`, `soldier_ultra`
-and `shadow_ultra` are pieces spliced in for Ultra. `post`, `trample`, `contact` and `overlay`
-stand alone.
+and `shadow_ultra` are pieces spliced in for Ultra. `post`, `trample`, `contact`, `overlay`
+and `ui` stand alone.
 
 ## Quality tiers
 

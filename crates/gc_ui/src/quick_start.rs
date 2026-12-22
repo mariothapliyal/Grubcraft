@@ -89,7 +89,7 @@ fn draw_step(d: &mut DrawList, row: Rect, i: usize, step: &Step) {
     let badge = Rect::new(x, row.y + 8, 24, 24);
     d.rect(badge, theme::MADDER);
     d.text_centered(badge, 1, theme::LINEN, &(i + 1).to_string());
-    d.text_bold(badge.right() + 8, row.y + 12, 2, theme::INK, step.title);
+    d.text_bold(badge.right() + 8, row.y + 5, 2, theme::INK, step.title);
     let room = row.right() - x - 10;
     let lines = wrap(step.text, 1, room);
     for (k, line) in lines.iter().enumerate() {
