@@ -985,7 +985,7 @@ impl Running {
         });
         self.tell_minds();
         self.start_zoom(80.0);
-        self.look_at(self.own_place(me));
+        self.cut_to(self.own_place(me));
         self.lay_out(c.desk);
     }
 
@@ -1149,7 +1149,7 @@ impl Running {
             winding: None,
         });
         if let Some(centre) = from.and_then(|f| f.centre) {
-            self.look_at(centre);
+            self.cut_to(centre);
         } else if !self.hold_camera {
             // A replay is a film: the director frames it until the viewer
             // moves.

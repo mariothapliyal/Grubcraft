@@ -76,7 +76,7 @@ Smaller ones: map previews, the replay list, the search for a match to continue 
 | `Hud`, `armed`, `build_menu` | hud.rs | `Running::hud` | Half-finished clicks and the armed order or building. `reset()` forgets them. |
 | `Selection`, `Picked` | selection.rs | `Running::selected` | Nothing, some regiments, or buildings of one type. |
 | `Puppets` | puppets.rs | `Running::puppets` | One soldier's drawn position, pose and duel for every regiment slot, and the corpses. |
-| `RtsCamera`, `FollowCamera`, `ActiveCamera` | camera.rs | `Running::camera`, `Running::ride` | The bird's-eye camera, and the follow camera used by the ride and first person. `camera_mut()` also stops the director. |
+| `RtsCamera`, `FollowCamera`, `ActiveCamera` | camera.rs | `Running::camera`, `Running::ride` | The bird's-eye camera, and the follow camera used by the ride and first person. `camera_mut()` also stops the director and leaves a ride. |
 | `Fog`, `Aftermath`, `Scars`, `Land`, `Scenery` | own files | `Running` | What the player's side has seen, and slow-changing pictures of the ground. |
 | `Chronicle` | gc_match | `Running` | The match story for the post-game screen, built by `observe` each tick. |
 | `UnitTable` | match_setup.rs | two copies | Unit names, models and stats for the Field table and the roster table. |
@@ -139,7 +139,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 
 **Orders and selection**
 - `selection.rs`: `Picked` (regiments, or buildings of one type) and the plain rules: `Clicks`, `Focus`, `Promised`, shortest queue, stealing between groups.
-- `hands.rs`: the clicks, keys and group bar that use them. `focused()` is what the grid, panel and hero abilities are about; orders go to the whole selection.
+- `hands.rs`: the clicks, keys and group bar that use them. `focused()` is what the grid, panel, hero abilities, `Z` and `C` are about; other orders go to the whole selection.
 - `army_shape.rs`: the shape a group order takes. `road.rs`: the drawn road. `column.rs`: column of march and its watch.
 - `drawn_tool.rs`, `wall_tool.rs`, `ring_tool.rs`: walls and bridges drawn by dragging. `clearing.rs`: the clear-land box.
 - `hero_casts.rs`, `faction_powers.rs`: hero abilities and faction powers on the grid.

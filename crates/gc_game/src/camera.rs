@@ -39,7 +39,7 @@ pub struct RtsCamera {
     pub focus_height: f32,
     pub distance: f32,
     /// How steeply the camera looks down, in radians. The battlefield view
-    /// follows the zoom (`pitch_for`; zoom with `zoom` or `set_distance`);
+    /// follows the zoom (`pitch_for`; zoom with `set_distance`);
     /// the unit viewer sets it itself.
     pub pitch: f32,
     /// Rotation away from the default north-facing view, in radians.
@@ -156,14 +156,6 @@ impl RtsCamera {
         let scale = self.distance * 0.9;
         self.focus += (right * dx + forward * dy) * scale;
         self.focus = self.focus.clamp(Vec2::ZERO, Vec2::splat(self.map_size));
-    }
-
-    /// Multiply the distance by `factor` (< 1 zooms in).
-    #[cfg(test)]
-    pub fn zoom(&mut self, factor: f32) {
-        if factor.is_finite() {
-            self.set_distance(self.distance * factor);
-        }
     }
 
     pub fn rotate(&mut self, radians: f32) {
@@ -1013,11 +1005,11 @@ mod tests {
     fn zooming_in_tilts_the_view_toward_the_horizon() {
         let mut cam = RtsCamera::new(256.0, Vec2::ZERO);
         assert_eq!(cam.pitch, PITCH);
-        cam.zoom(1000.0);
+        cam.set_distance(cam.distance * 1000.0);
         assert_eq!(cam.pitch, PITCH);
         let mut last = cam.pitch;
         for _ in 0..40 {
-            cam.zoom(0.9);
+            cam.set_distance(cam.distance * 0.9);
             assert!(cam.pitch <= last + 1e-6);
             last = cam.pitch;
         }
@@ -1028,12 +1020,13 @@ mod tests {
     #[test]
     fn zoom_and_yaw_are_clamped() {
         let mut cam = RtsCamera::new(256.0, Vec2::ZERO);
-        cam.zoom(1000.0);
+        cam.set_distance(cam.distance * 1000.0);
         assert_eq!(cam.distance, MAX_DISTANCE);
         cam.rotate(10.0);
         assert_eq!(cam.yaw, MAX_YAW);
-        cam.zoom(f32::NAN);
-        assert_eq!(cam.distance, MAX_DISTANCE);
+        let mut glide = Glide::default();
+        glide.zoom(&cam, f32::NAN, None);
+        assert_eq!(glide.distance_goal(&cam), MAX_DISTANCE);
     }
 
     #[test]

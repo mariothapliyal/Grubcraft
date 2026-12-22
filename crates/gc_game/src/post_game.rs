@@ -534,8 +534,6 @@ impl Running {
             Some(w) if tick.min(w.replay.ticks) >= self.world.tick_count() => {
                 self.wind_replay(tick);
                 self.paused = false;
-                // The director would frame the armies and undo the look.
-                self.director.stop();
                 self.look_at(centre);
                 return;
             }

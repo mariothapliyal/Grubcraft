@@ -237,7 +237,6 @@ impl Running {
         let push = Vec2::new(dx, dy) * 1.2 * speed;
         if push != Vec2::ZERO {
             // A move of the view is the player taking over.
-            self.director.stop();
             self.camera_mut();
         }
         if self.director.is_on() || self.menu_open || self.ride.is_some() {
@@ -270,7 +269,6 @@ impl Running {
     /// the ground under the pointer. Over the bar, a panel or the sky it
     /// zooms about the middle.
     pub(crate) fn zoom_at_pointer(&mut self, factor: f32) {
-        self.director.stop();
         self.camera_mut();
         let ground = (!self.hud_wants_mouse())
             .then(|| self.ground_under_cursor())
@@ -289,7 +287,6 @@ impl Running {
 
     /// A drag or a two-finger scroll: the view moves with the hand, at once.
     pub(crate) fn drag_view(&mut self, dx: f32, dy: f32) {
-        self.director.stop();
         self.camera_mut();
         self.hands.glide.drag(&mut self.camera, dx, dy);
     }
@@ -320,7 +317,6 @@ impl Running {
             ));
             return;
         };
-        self.director.stop();
         self.camera_mut().yaw = yaw;
         self.look_at(focus);
         let factor = distance / self.hands.glide.distance_goal(&self.camera);

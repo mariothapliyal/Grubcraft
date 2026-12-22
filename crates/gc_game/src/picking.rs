@@ -35,9 +35,10 @@ impl Running {
         }
     }
 
-    /// The bird's-eye camera, for moving the view: any move of it hands the
-    /// view back from a ride first.
+    /// The bird's-eye camera, for moving the view: any move of it takes the
+    /// view back from the director and from a ride first.
     pub(crate) fn camera_mut(&mut self) -> &mut RtsCamera {
+        self.director.stop();
         // A hero's eye is not the bird's-eye camera's to take.
         if !self.in_person() {
             self.leave_ride();
