@@ -199,11 +199,11 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 1b. Draw the men you can see | merged 2026-12-22: far armies thin out instead of vanishing, men off screen are not animated | #509 |
 | 1c. Bugs you would trip over | merged 2026-12-22 | #509 |
 | 1d. The Guide tells the truth | merged 2026-12-22 | #509 |
-| 2a. Split `main.rs` | built 2026-12-23: 13,292 lines to 3,400 and nineteen files, each a pure move | #510 |
-| 2b. Twin worlds | built 2026-12-23: the match plays on a thread of its own, a replay jump plays on a thread, and every golden plays through a twin in CI | next |
-| 2c. Save and continue | built 2026-12-23: offline, Continue goes on from the newest unfinished match (the online lobby for it is left) | next |
-| 2d. Loading that moves | built 2026-12-23: every match is made behind a loading screen with a tip and Cancel where it can be called off | next |
-| 3a. Real type (UI-1, first two of three stages) | built 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | #510 |
-| 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | built 2026-12-23 | #510 |
-| 7. The art skips the compiler (INFRA-3, first step) | built 2026-12-23: a release build went from about 7 minutes and 10.5 GB of memory to under 4 minutes and 2 GB; the art is still in the executable | next |
+| 2a. Split `main.rs` | merged 2026-12-23: 13,292 lines to 3,400 and nineteen files, each a pure move | #510 |
+| 2b. Twin worlds | built 2026-12-23: the match plays on a thread of its own, a replay jump plays on a thread, and every golden plays through a twin in CI | #511 |
+| 2c. Save and continue | built 2026-12-23: offline, Continue goes on from the newest unfinished match (the online lobby for it is left) | #511 |
+| 2d. Loading that moves | built 2026-12-23: every match is made behind a loading screen with a tip and Cancel where it can be called off | #511 |
+| 3a. Real type (UI-1, first two of three stages) | merged 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | #510 |
+| 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | merged 2026-12-23 | #510 |
+| 7. The art skips the compiler (INFRA-3, first step) | built 2026-12-23: a release build went from about 7 minutes and 10.5 GB of memory to under 4 minutes and 2 GB; the art is still in the executable | #511 |
 | The rest of waves 2 to 7 | planned | |
