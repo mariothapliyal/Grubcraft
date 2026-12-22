@@ -884,7 +884,7 @@ mod tests {
             battle::set_out(
                 start,
                 &real.units,
-                &units.iter().map(|u| u.faction()).collect::<Vec<_>>(),
+                &(units.iter().map(gc_data::ConquestUnitRecord::faction)).collect::<Vec<_>>(),
                 &units
                     .iter()
                     .map(|u| u32::from(u.stats.points))

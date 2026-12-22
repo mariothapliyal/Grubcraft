@@ -110,7 +110,7 @@ impl Running {
             past.chronicle = self.chronicle.clone();
         }
         let from = Some(self.world.clone());
-        let rebuild = Rebuild::start(replay, from, tick, past, |past, world| past.note(world));
+        let rebuild = Rebuild::start(replay, from, tick, past, Past::note);
         if let Some(w) = &mut self.watching {
             w.winding = Some(Winding { rebuild });
         }
