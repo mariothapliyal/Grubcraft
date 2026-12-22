@@ -3,10 +3,11 @@
 //! size they will be on screen, into a one-byte atlas.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
-use gc_type::{Face, GlyphCode};
+use gc_type::GlyphCode;
 
 use crate::UiQuad;
 
@@ -29,14 +30,37 @@ struct Instance {
     color: [u8; 4],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Key {
-    face: Face,
-    ch: char,
-    /// Screen pixels to the em, in quarters.
-    quarters: u16,
-    /// The pen's quarter of a pixel.
-    sub: u8,
+/// One glyph's pixels, as one number: its [`GlyphCode`] with the pen's
+/// quarter of a pixel in place of its eighth, then its screen pixels to the
+/// em, in quarters.
+fn key(code: GlyphCode, sub: u8, quarters: u16) -> u64 {
+    let code = GlyphCode {
+        eighth: sub,
+        ..code
+    };
+    u64::from(code.pack()) | u64::from(quarters) << 32
+}
+
+/// Hashes the atlas's keys, a few thousand a frame. They are the game's own
+/// numbers, so nobody can pick ones that collide.
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    fn write_u64(&mut self, v: u64) {
+        let h = (self.0 ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = h ^ h >> 32;
+    }
 }
 
 /// Where a glyph's pixels are, and where they go from its pen on the
@@ -56,7 +80,7 @@ struct Full;
 struct Atlas {
     side: u32,
     texels: Vec<u8>,
-    slots: HashMap<Key, Slot>,
+    slots: HashMap<u64, Slot, BuildHasherDefault<KeyHasher>>,
     x: u32,
     y: u32,
     row: u32,
@@ -69,7 +93,7 @@ impl Atlas {
         Atlas {
             side,
             texels: vec![0; (side * side) as usize],
-            slots: HashMap::new(),
+            slots: HashMap::default(),
             x: 0,
             y: 0,
             row: 0,
@@ -83,13 +107,16 @@ impl Atlas {
         (self.x, self.y, self.row) = (0, 0, 0);
     }
 
-    fn slot(&mut self, key: Key) -> Result<Slot, Full> {
+    /// The glyph of `code` at `quarters` of a pixel to the em, with its pen
+    /// `sub` of [`SUBPIXELS`] past a whole pixel.
+    fn slot(&mut self, code: GlyphCode, sub: u8, quarters: u16) -> Result<Slot, Full> {
+        let key = key(code, sub, quarters);
         if let Some(&slot) = self.slots.get(&key) {
             return Ok(slot);
         }
-        let px = f32::from(key.quarters) / 4.0;
-        let shift = f32::from(key.sub) / SUBPIXELS as f32;
-        let slot = match gc_type::rasterize(key.face, key.ch, px, shift) {
+        let px = f32::from(quarters) / 4.0;
+        let shift = f32::from(sub) / SUBPIXELS as f32;
+        let slot = match gc_type::rasterize(code.face, code.ch, px, shift) {
             Some(b) => self.place(&b)?,
             None => Slot::default(),
         };
@@ -124,11 +151,17 @@ impl Atlas {
     /// One quad as an instance at `scale` screen pixels to a UI pixel.
     /// `None` for one with nothing to draw.
     fn instance(&mut self, q: &UiQuad, scale: f32) -> Result<Option<Instance>, Full> {
+        // Nothing here is negative, so a cast rounds down.
+        let round = |v: f32| (v + 0.5) as i32;
         let pos = q.pos.map(f32::from);
         if q.glyph == SOLID {
+            // Edges on whole pixels, and at least one across: a thin line
+            // must not fall between two of them below 100%.
+            let from = pos.map(|v| round(v * scale));
+            let to = [0, 1].map(|i| round((pos[i] + f32::from(q.size[i])) * scale));
             return Ok(Some(Instance {
-                pos: pos.map(|v| v * scale),
-                size: q.size.map(|v| f32::from(v) * scale),
+                pos: from.map(|v| v as f32),
+                size: [0, 1].map(|i| (to[i] - from[i]).max(1) as f32),
                 uv: [0; 2],
                 glyph: 0,
                 color: q.color,
@@ -137,22 +170,17 @@ impl Atlas {
         let Some(code) = GlyphCode::unpack(q.glyph) else {
             return Ok(None);
         };
-        let size = f32::from(code.size);
         // The pen goes to a quarter of a screen pixel across and a whole one
         // down, so strokes stay sharp at any UI scale.
         let pen = pos[0] + f32::from(code.eighth) * gc_type::STEP;
-        let pen = (pen * scale * SUBPIXELS as f32).round() as i32;
-        let baseline = ((pos[1] + gc_type::baseline(code.face, size)) * scale).round();
-        let slot = self.slot(Key {
-            face: code.face,
-            ch: code.ch,
-            quarters: (size * scale * 4.0).round().clamp(1.0, 4096.0) as u16,
-            sub: pen.rem_euclid(SUBPIXELS) as u8,
-        })?;
+        let pen = round(pen * scale * SUBPIXELS as f32);
+        let baseline = round((pos[1] + gc_type::baseline(code.face, code.size)) * scale);
+        let quarters = round(f32::from(code.size) * scale * 4.0).clamp(1, 4096) as u16;
+        let slot = self.slot(code, pen.rem_euclid(SUBPIXELS) as u8, quarters)?;
         Ok((slot.size[0] > 0).then(|| Instance {
             pos: [
                 (pen.div_euclid(SUBPIXELS) + slot.offset[0]) as f32,
-                baseline + slot.offset[1] as f32,
+                (baseline + slot.offset[1]) as f32,
             ],
             size: slot.size.map(f32::from),
             uv: slot.at,
@@ -408,6 +436,7 @@ impl UiPass {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gc_type::Face;
 
     fn glyph(ch: char, x: u16) -> UiQuad {
         UiQuad {
@@ -487,5 +516,27 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].pos, [6.0, 12.0]);
         assert_eq!(out[0].size, [15.0, 30.0]);
+    }
+
+    #[test]
+    fn thin_lines_show_at_every_place_and_scale() {
+        let mut atlas = Atlas::new(64);
+        let mut out = Vec::new();
+        for scale in [0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 2.0] {
+            for x in 0..40 {
+                // A line, and what stands against its right edge.
+                let line = |x, w| UiQuad {
+                    pos: [x, 3],
+                    size: [w, 9],
+                    glyph: SOLID,
+                    color: [1; 4],
+                };
+                atlas.build(&[line(x, 2), line(x + 2, 7)], scale, &mut out);
+                assert!(out[0].size[0] >= 1.0 && out[0].pos[0].fract() == 0.0);
+                assert_eq!(out[0].pos[0] + out[0].size[0], out[1].pos[0], "{scale} {x}");
+                atlas.build(&[line(x, 1)], scale, &mut out);
+                assert!(out[0].size[0] >= 1.0, "{scale} {x}");
+            }
+        }
     }
 }

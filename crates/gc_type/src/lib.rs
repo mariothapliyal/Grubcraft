@@ -28,43 +28,67 @@ pub enum Face {
     Body,
 }
 
+/// Characters below this are found in a table: Latin, which is nearly all
+/// text. The few above it are in a map.
+const FLAT: usize = 0x180;
+
+/// A glyph, and its advance in font units.
+type Glyph = (GlyphId, u16);
+
 struct Font {
     face: ttf_parser::Face<'static>,
-    /// Character to glyph and advance in font units.
-    chars: HashMap<char, (GlyphId, u16)>,
+    latin: [Option<Glyph>; FLAT],
+    others: HashMap<char, Glyph>,
+    /// Drawn for a character the face lacks: its `?`.
+    missing: Glyph,
+    /// Font units to the em, and up to the top of a capital.
+    em: f32,
+    capital: f32,
 }
 
 impl Font {
     fn parse(data: &'static [u8]) -> Option<Font> {
         let face = ttf_parser::Face::parse(data, 0).ok()?;
-        let mut chars = HashMap::new();
+        let mut latin = [None; FLAT];
+        let mut others = HashMap::new();
         for table in face.tables().cmap?.subtables {
             if !table.is_unicode() {
                 continue;
             }
             table.codepoints(|code| {
                 if let Some(ch) = char::from_u32(code)
-                    && let Some(glyph) = table.glyph_index(code)
-                    && let Some(advance) = face.glyph_hor_advance(glyph)
+                    && let Some(id) = table.glyph_index(code)
+                    && let Some(advance) = face.glyph_hor_advance(id)
                 {
-                    chars.insert(ch, (glyph, advance));
+                    match latin.get_mut(code as usize) {
+                        Some(slot) => *slot = Some((id, advance)),
+                        None => {
+                            others.insert(ch, (id, advance));
+                        }
+                    }
                 }
             });
         }
-        Some(Font { face, chars })
+        Some(Font {
+            latin,
+            others,
+            missing: latin['?' as usize]?,
+            em: f32::from(face.units_per_em()),
+            capital: f32::from(face.capital_height()?),
+            face,
+        })
+    }
+
+    fn own(&self, ch: char) -> Option<Glyph> {
+        match self.latin.get(ch as usize) {
+            Some(&glyph) => glyph,
+            None => self.others.get(&ch).copied(),
+        }
     }
 
     /// The glyph for `ch`, or for `?` when the face has none.
-    fn glyph(&self, ch: char) -> Option<(GlyphId, u16)> {
-        self.chars
-            .get(&ch)
-            .or_else(|| self.chars.get(&'?'))
-            .copied()
-    }
-
-    /// Pixels per font unit at `size_px` to the em.
-    fn scale(&self, size_px: f32) -> f32 {
-        size_px / f32::from(self.face.units_per_em())
+    fn glyph(&self, ch: char) -> Glyph {
+        self.own(ch).unwrap_or(self.missing)
     }
 }
 
@@ -81,7 +105,7 @@ fn font(face: Face) -> Option<&'static Font> {
 
 /// Whether the face can draw `ch`.
 pub fn has(face: Face, ch: char) -> bool {
-    font(face).is_some_and(|f| f.chars.contains_key(&ch))
+    font(face).is_some_and(|f| f.own(ch).is_some())
 }
 
 /// Whether a typed or pasted character may go into a name, an address or a
@@ -91,45 +115,38 @@ pub fn typable(ch: char) -> bool {
     !ch.is_control() && ch != '\u{ad}' && has(Face::Body, ch)
 }
 
-/// How far the pen moves for `ch` at `size_px` to the em, to the nearest
-/// [`STEP`]. A character the face lacks takes the room of its `?`.
-pub fn advance(face: Face, size_px: f32, ch: char) -> f32 {
-    font(face)
-        .and_then(|f| Some((f.glyph(ch)?.1, f.scale(size_px))))
-        .map_or(0.0, |(units, scale)| {
-            (f32::from(units) * scale / STEP).round() * STEP
-        })
+/// Set a line of text at `size` pixels to the em: for each character, what
+/// is drawn for it (itself, or `?` when the face lacks it) and how far the
+/// pen then moves, in [`STEP`]s to the nearest.
+pub fn set(face: Face, size: u8, text: &str) -> impl DoubleEndedIterator<Item = (char, i32)> {
+    let font = font(face);
+    let steps = font.map_or(0.0, |f| f32::from(size) / (f.em * STEP));
+    text.chars().map(move |ch| {
+        let own = font.and_then(|f| f.own(ch));
+        let units = own.or(font.map(|f| f.missing)).map_or(0, |g| g.1);
+        let ch = if own.is_some() { ch } else { '?' };
+        (ch, (f32::from(units) * steps + 0.5) as i32)
+    })
 }
 
-/// The width of a line of text: its characters' advances, added.
-pub fn width(face: Face, size_px: f32, text: &str) -> f32 {
-    text.chars().map(|c| advance(face, size_px, c)).sum()
+/// The width of a line of text in [`STEP`]s.
+pub fn width(face: Face, size: u8, text: &str) -> i32 {
+    set(face, size, text).map(|(_, steps)| steps).sum()
 }
 
-/// From the baseline up to the top of the tallest characters.
-pub fn ascent(face: Face, size_px: f32) -> f32 {
-    font(face).map_or(size_px, |f| f32::from(f.face.ascender()) * f.scale(size_px))
+/// How far the pen moves for one character, in [`STEP`]s.
+pub fn advance(face: Face, size: u8, ch: char) -> i32 {
+    width(face, size, ch.encode_utf8(&mut [0; 4]))
 }
 
-/// The line the interface gives text of this size: the rows it was designed
-/// with are 16 pixels for 15-pixel body text and 32 for a 30-pixel title,
-/// which is tighter than the faces' own spacing.
-pub fn line_height(face: Face, size_px: f32) -> f32 {
-    let ratio = match face {
-        Face::Title => 32.0 / 30.0,
-        Face::Body => 16.0 / 15.0,
-    };
-    (size_px * ratio).round()
-}
-
-/// Where the baseline lies below the top of a line: capitals sit centred in
-/// it, which is what centres a label in its button.
-pub fn baseline(face: Face, size_px: f32) -> f32 {
-    let cap = font(face).map_or(size_px * 0.65, |f| {
-        let units = f.face.capital_height().unwrap_or(650);
-        f32::from(units) * f.scale(size_px)
-    });
-    (line_height(face, size_px) + cap) * 0.5
+/// Where the baseline lies below the top of a line, in pixels: capitals sit
+/// centred in it, which is what centres a label in its button. A line is 16
+/// pixels for 15-pixel body text and 32 for a 30-pixel title, which is
+/// tighter than the faces' own spacing.
+pub fn baseline(face: Face, size: u8) -> f32 {
+    let line = (u16::from(size) * 16 + 7) / 15;
+    let capital = font(face).map_or(0.65, |f| f.capital / f.em);
+    (f32::from(line) + capital * f32::from(size)) * 0.5
 }
 
 /// One glyph's pixels.
@@ -147,9 +164,9 @@ pub struct Bitmap {
 /// pen. `None` for a character with no ink, such as a space.
 pub fn rasterize(face: Face, ch: char, px: f32, shift: f32) -> Option<Bitmap> {
     let f = font(face)?;
-    let (glyph, _) = f.glyph(ch)?;
+    let (glyph, _) = f.glyph(ch);
     let bounds = f.face.glyph_bounding_box(glyph)?;
-    let scale = f.scale(px);
+    let scale = px / f.em;
     let left = (f32::from(bounds.x_min) * scale + shift).floor();
     let right = (f32::from(bounds.x_max) * scale + shift).ceil();
     let top = (-f32::from(bounds.y_max) * scale).floor();
@@ -307,34 +324,42 @@ mod tests {
     #[test]
     fn the_digits_are_all_one_width() {
         for face in FACES {
-            for size in [15.0, 30.0, 45.0] {
+            for size in [15, 30, 45] {
                 let zero = advance(face, size, '0');
-                assert!(zero > 0.0);
+                assert!(zero > 0);
                 for d in '1'..='9' {
-                    assert!((advance(face, size, d) - zero).abs() < 1e-6, "{face:?} {d}");
+                    assert_eq!(advance(face, size, d), zero, "{face:?} {d}");
                 }
             }
         }
     }
 
     #[test]
-    fn a_width_is_the_sum_of_its_advances() {
+    fn body_text_is_narrow_and_proportional() {
+        let wide = |ch| advance(Face::Body, 15, ch) as f32 * STEP;
+        assert!(wide('i') < wide('W'));
         let text = "Watchtower 175";
+        let width: f32 = text.chars().map(wide).sum();
+        assert!(width < 7.5 * text.len() as f32, "{width}");
+    }
+
+    #[test]
+    fn the_table_and_the_map_agree_with_the_file() {
         for face in FACES {
-            let sum: f32 = text.chars().map(|c| advance(face, 15.0, c)).sum();
-            assert!((width(face, 15.0, text) - sum).abs() < 1e-6);
-            // Proportional: the body text is narrower than the old 8 pixels
-            // a character.
-            assert!(sum < 8.0 * text.len() as f32);
-            assert!(advance(face, 15.0, 'i') < advance(face, 15.0, 'W'));
+            let f = font(face).expect("a font");
+            assert!(f.others.contains_key(&'\u{2026}'));
+            for ch in ['A', '\u{e9}', '\u{17f}', '\u{2014}', '\u{2026}'] {
+                assert_eq!(f.own(ch).map(|g| g.0), f.face.glyph_index(ch), "{ch:?}");
+            }
         }
     }
 
     #[test]
     fn a_character_outside_the_face_takes_the_room_of_a_question_mark() {
         assert!(!has(Face::Body, '\u{4e2d}'));
-        assert!(
-            (advance(Face::Body, 15.0, '\u{4e2d}') - advance(Face::Body, 15.0, '?')).abs() < 1e-6
+        assert_eq!(
+            advance(Face::Body, 15, '\u{4e2d}'),
+            advance(Face::Body, 15, '?')
         );
         assert!(typable('\u{e9}') && typable('\u{142}'));
         assert!(!typable('\u{4e2d}') && !typable('\n') && !typable('\u{ad}'));

@@ -1398,7 +1398,7 @@ mod tests {
                 let Some(b) = gc_type::rasterize(g.face, g.ch, size, shift) else {
                     continue;
                 };
-                let base = y0 as i32 + gc_type::baseline(g.face, size).round() as i32;
+                let base = y0 as i32 + gc_type::baseline(g.face, g.size).round() as i32;
                 for (i, &cover) in b.coverage.iter().enumerate() {
                     let gx = x0 as i32 + b.left + (i as u32 % b.width) as i32;
                     let gy = base + b.top + (i as u32 / b.width) as i32;

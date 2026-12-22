@@ -107,11 +107,12 @@ pub fn face_of(scale: i32) -> (Face, u8) {
 /// The pen's movement for one character, in eighths of a UI pixel.
 fn steps(ch: char, scale: i32) -> i32 {
     let (face, size) = face_of(scale);
-    (gc_type::advance(face, f32::from(size), ch) / STEP) as i32
+    gc_type::advance(face, size, ch)
 }
 
 fn steps_of(text: &str, scale: i32) -> i32 {
-    text.chars().map(|c| steps(c, scale)).sum()
+    let (face, size) = face_of(scale);
+    gc_type::width(face, size, text)
 }
 
 /// Width in pixels of `text` at integer text `scale`, rounded up.
@@ -265,16 +266,17 @@ impl DrawList {
     /// [`DrawList::text`] with the pen given in eighths of a pixel.
     fn text_from(&mut self, mut pen: i32, y: i32, scale: i32, color: Color, text: &str) {
         let (face, size) = face_of(scale);
-        for ch in text.chars() {
+        let height = clamp16(text_height(scale));
+        for (ch, steps) in gc_type::set(face, size, text) {
             let at = pen;
-            pen = pen.saturating_add(steps(ch, scale));
+            pen = pen.saturating_add(steps);
             if ch.is_whitespace() || at < 0 || y < 0 {
                 continue;
             }
             let code = GlyphCode {
                 face,
                 size,
-                ch: if gc_type::has(face, ch) { ch } else { '?' },
+                ch,
                 eighth: (at % STEPS) as u8,
             };
             // The quad is the room the glyph takes, so neighbours meet and
@@ -282,7 +284,7 @@ impl DrawList {
             let left = at / STEPS;
             self.push(Quad {
                 pos: [clamp16(left), clamp16(y)],
-                size: [clamp16(pen / STEPS - left), clamp16(text_height(scale))],
+                size: [clamp16(pen / STEPS - left), height],
                 glyph: code.pack(),
                 color,
             });
