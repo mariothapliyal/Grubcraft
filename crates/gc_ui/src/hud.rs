@@ -416,6 +416,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         "View",
         &[
             ("Arrows", "Pan the camera"),
+            ("Minimap", "L: look; R: order; +: big"),
             ("Wheel", "Zoom"),
             ("Alt+Mid", "Rotate the view"),
             (", . Home", "Turn the view; reset it"),

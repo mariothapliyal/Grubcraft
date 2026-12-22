@@ -10,7 +10,7 @@ For a developer new to the area. Sizes are lines including tests, as of 2026-12-
 - `crates/gc_render` draws the result. `ui_text.rs` and `shaders/ui.wgsl` draw the UI (`Renderer::set_ui`); `overlay.rs` and `shaders/overlay.wgsl` draw the developer overlay's text (`Renderer::set_overlay`).
 - `gc_net` depends on `gc_ui`, because the lobby model and the `Network` trait live in `gc_ui::lobby`. `gc_match` reads the lobby types and `PLAYER_COLORS` from there too.
 
-Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face, size, character and a pen position to an eighth of a UI pixel (`gc_type::GlyphCode`). Body text (text scale 1) is Fira Sans Condensed 500 at 15 px in a 16 px line; titles (scale 2 and up) are Grenze 700 at 15 px a step. `gc_render` rasterises glyphs at their size on screen into a coverage atlas as they are first wanted. The developer overlay keeps the one-bit font of `gc_render::debug_font`. There are no pictures in the UI pass. Icons, chevrons, banners and the minimap are runs of rectangles.
+Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face, size, character and a pen position to an eighth of a UI pixel (`gc_type::GlyphCode`). Body text (text scale 1) is Fira Sans Condensed 500 at 15 px in a 16 px line; titles (scale 2 and up) are Grenze 700 at 15 px a step. `gc_render` rasterises glyphs at their size on screen into a coverage atlas as they are first wanted. The developer overlay keeps the one-bit font of `gc_render::debug_font`. A quad can also be a picture: a 96 pixel cell of the portrait atlas (`DrawList::portrait`; no atlas is loaded yet) or the live picture, 512 by 512, which is the minimap or a map preview (`DrawList::picture` with a `MapPicture`, uploaded when its id changes). One frame has one live picture. It is all still one draw call. Icons, chevrons and banners are runs of rectangles.
 
 ## Modules in `gc_ui`
 
@@ -102,7 +102,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - `gc_ui` must not learn about `gc_sim`. When it needs a simulation idea (an order, a morale reason), it has its own type and the game maps to it. `the_uis_reason_bits_are_the_simulations` checks the one mapping done by bits.
 - Text is measured in pixels (`text_width`, `fit`, `wrap`), never by counting characters. The faces have Latin, Latin-1, Latin Extended-A and a little punctuation (`scripts/subset_fonts.py`); anything else draws as a question mark, and typing drops it. The guide files, the coach and the mechanics entries are still held to ASCII by tests.
 - What fog hides must not be read. Use `World::sees`, `fog.sees_tile`, `buildings::shown_to` or the `*_memory` views, as the existing panels do.
-- The draw list holds at most `MAX_QUADS`. Past that, later quads are dropped without a word, so draw what matters most first.
+- The draw list holds at most `MAX_QUADS`. Past that, later quads are dropped, counted in `DrawList::dropped` and logged once, so draw what matters most first.
 
 ## Where to make common changes
 
@@ -127,7 +127,8 @@ The order of the checks matters: text entry, chat, first person, turning a build
 - `run_hud`, the key handler and `Menu::lobby_screen` are very long functions (about 880, 520 and 600 lines). Read the comments before moving a block: several orders of drawing and matching are on purpose.
 - The feed draws only with the HUD. The first-person screen shows banners under its hint and the latest refusal or news in its status place. Behind the menu, the Guide and the post-game report neither shows.
 - `Feed` keeps its own `Press` and covered rectangles: `HudState::wants` asks it as well as `Hud`.
-- `minimap_terrain` runs once when a map is loaded. Floods, fires, dams and fog do not change it.
+- `MapGround` (`gc_game/src/map_picture.rs`) samples the ground once when a map is loaded. `Running::draw_map` lays floods, ice, dams, fires, fog and marks over it every 200 ms, on the main thread; F11 shows what it took.
+- A click on the minimap sets `hud.map_aim`, which makes `cursor_ray` point straight down at that spot, so every order picks its target as it does on the field.
 - `TopBar` items are drawn left to right until one does not fit. The status strip and the chips on the right are laid out first, so a new chip can push an economy item off a narrow window.
 - `Selection`, `Card` and `HoverCard` take their health bar from hit points (`hp`, from `World::health_of`), which the breaking point marked on it is a percent of too. The words beside it count soldiers, or hit points for a single body.
 - Units that never rout have a morale stat of 0, so `morale_points` is 0 for them.
@@ -144,14 +145,14 @@ All of them run without a window or a GPU. They draw into a `DrawList` and look 
 | What | Guarded by |
 |---|---|
 | Click rule, widgets, focus | `ui.rs` tests, `hud_buttons_fire_on_release_over_the_same_button`, `a_grid_button_fires_on_release_not_press` |
-| HUD layout at 1280 by 760, minimap clicks, tooltips, top bar items | the 49 tests in `gc_ui/src/hud.rs` |
+| HUD layout at 1280 by 760, minimap clicks, tooltips, top bar items | the tests in `gc_ui/src/hud.rs` |
 | Every menu screen has its banner, Back button and hint; host, join and surrender flows | the 53 tests in `menu.rs`, driven by a small harness that clicks buttons by their text |
 | Text stays inside its panel | tests in `guide.rs`, `post_game.rs`, `placer.rs`, `settings.rs`, `coach.rs`, `person_hud.rs` |
 | Settings survive a bad file, an old file and hand edits | `settings.rs` tests |
 | Guide text covers every building and unit, and its numbers match | `guide_data.rs` and `mechanics_data.rs` tests |
 | News wording | tests in each system's `_ui` or `_marks` file |
 | Tutorial steps and hint timing | `coach.rs` tests |
-| Quad limit | `draws_dots_and_stays_under_the_quad_cap` (400 dots, 30 cards and an 8-cell minimap; a real one has 48 to 80), `six_players_over_a_long_match_stay_under_the_quad_limit` (the report only) |
+| Quad limit | the large-map test in `gc_ui/src/hud.rs` (40 cards, far under half the limit), `six_players_over_a_long_match_stay_under_the_quad_limit` (the report only) |
 
 Not guarded by any test: a full late-game HUD against the quad limit, key text against the key handler outside the grid, contrast, `run_hud` itself, and anything in `parley.rs` in `gc_game`.
 
