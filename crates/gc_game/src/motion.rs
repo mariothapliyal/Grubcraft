@@ -7,6 +7,7 @@
 
 use gc_assets::anim::Mask;
 use gc_render::{POSE_LAYERS, PoseLayer};
+use gc_sim::{RegimentHandle, TICKS_PER_SECOND};
 
 use crate::models::{Action, Clips, Pose};
 use crate::puppets::{Block, Move, Soldier, Stance};
@@ -30,6 +31,8 @@ const STILL: f32 = 0.15;
 /// holds his weapon levelled.
 const GUARD_DEPTH: f32 = 0.25;
 const LEVELLED: f32 = 0.2;
+/// The most a man's volley comes early or late, in seconds.
+pub const VOLLEY_SPREAD: f32 = 0.15;
 
 /// Names of the moves, for telling when one changes. A swing's carries its
 /// blow's number, so each blow fades in from the last.
@@ -63,7 +66,8 @@ pub struct Doing {
 }
 
 /// What a man out of a duel is doing, from his puppet and his regiment.
-/// `walking`: he walked last frame. `shot`: he is shooting.
+/// `walking`: he walked last frame. `shot`: his volley is being drawn or
+/// loosed.
 pub fn doing(s: &Soldier, block: &Block, walking: bool, shot: bool) -> Doing {
     let moving = s.speed > if walking { STILL } else { WALKING };
     let action = if block.routing {
@@ -95,7 +99,9 @@ pub struct Told {
     pub loops: f32,
     /// Swinging at a wall, a tree or a building site.
     pub working: bool,
-    /// His regiment loosed lately, or shoots at a wall.
+    /// Where he is in his volley's shot, 0 to 1 of the clip.
+    pub volley: Option<f32>,
+    /// Shooting at a wall, round and round.
     pub shooting: bool,
     /// Seen at the coarsest level, or not at all: one pose does, with
     /// nothing laid over it.
@@ -168,7 +174,7 @@ pub fn compose(
         return Some((show, false));
     }
 
-    let act = doing(s, block, walking, told.shooting);
+    let act = doing(s, block, walking, told.volley.is_some() || told.shooting);
     let arms = if told.working {
         let action = if s.phase < 0.5 {
             Action::Attack
@@ -179,6 +185,13 @@ pub fn compose(
     } else {
         match act.action {
             None => None,
+            Some(Action::Shoot) => {
+                let pose = match told.volley {
+                    Some(at) => clips.at(model, Action::Shoot, at)?,
+                    None => loop_of(Action::Shoot)?,
+                };
+                Some((key::SHOOT, pose))
+            }
             // A shout plays from its start.
             Some(Action::Cheer) => Some((
                 key::CHEER,
@@ -460,6 +473,69 @@ impl Motion {
         }
         layers
     }
+}
+
+/// How late a volley may be before its men give up their draw, in seconds.
+const VOLLEY_LATE: f32 = 0.3;
+
+/// When a regiment's last volley left and the time between its volleys, so
+/// that the next draw can end on its launch.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Volleys {
+    handle: Option<RegimentHandle>,
+    last: u32,
+    every: u32,
+}
+
+impl Volleys {
+    /// Regiment `handle`, which reloads in `reload` ticks, loosed at `tick`.
+    /// Told of the same volley again, or an older one, this does nothing.
+    pub fn loosed(&mut self, handle: RegimentHandle, tick: u32, reload: u32) {
+        let same = self.handle == Some(handle);
+        if same && tick <= self.last {
+            return;
+        }
+        // The pace it has been keeping, when that looks like its reload:
+        // haste and the like change it.
+        let gap = tick - if same { self.last } else { 0 };
+        let steady = same && gap * 5 >= reload * 3 && gap * 2 <= reload * 3;
+        *self = Volleys {
+            handle: Some(handle),
+            last: tick,
+            every: if steady { gap } else { reload },
+        };
+    }
+
+    /// Where `handle` is in its shooting at `now` (in ticks): seconds since
+    /// the launch it follows through, or (negative) until the one it draws
+    /// for, expected only while it `keeps` shooting. `None` when it has
+    /// loosed nothing yet.
+    pub fn shot(&self, handle: RegimentHandle, now: f32, keeps: bool) -> Option<f32> {
+        if self.handle != Some(handle) {
+            return None;
+        }
+        let second = TICKS_PER_SECOND as f32;
+        let since = (now - self.last as f32) / second;
+        let every = self.every as f32 / second;
+        // `now` trails the newest tick by up to one.
+        if since < -0.1 {
+            None
+        } else if since <= every * 0.5 {
+            Some(since.max(0.0))
+        } else if keeps && since <= every + VOLLEY_LATE {
+            Some((since - every).min(0.0))
+        } else {
+            None
+        }
+    }
+}
+
+/// How far through his shot clip (`seconds` long, loosing `release` of the
+/// way through) a man is, `shot` seconds after the launch and `late` seconds
+/// behind his regiment; `None` before he starts and once he is done.
+pub fn shot_frame(shot: f32, late: f32, release: f32, seconds: f32) -> Option<f32> {
+    let at = release + (shot - late) / seconds.max(0.1);
+    (0.0..=1.0).contains(&at).then_some(at)
 }
 
 #[cfg(test)]

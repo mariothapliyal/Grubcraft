@@ -157,6 +157,30 @@ fn a_mans_doing_follows_his_state() {
     assert_eq!(doing(&striker, &routing, false, false).action, None);
 }
 
+#[test]
+fn a_draw_ends_on_the_next_launch() {
+    let h = block().handle;
+    let mut v = Volleys::default();
+    assert_eq!(v.shot(h, 100.0, true), None);
+    v.loosed(h, 100, 80);
+    assert_eq!(v.shot(h, 100.0, true), Some(0.0));
+    assert_eq!(v.shot(h, 110.0, false), Some(0.5));
+    // Drawing for the launch at 180, a second ahead.
+    assert_eq!(v.shot(h, 160.0, true), Some(-1.0));
+    assert_eq!(v.shot(h, 160.0, false), None);
+    // A little late: held drawn; much later: given up.
+    assert_eq!(v.shot(h, 183.0, true), Some(0.0));
+    assert_eq!(v.shot(h, 200.0, true), None);
+    // Inspired, it keeps a quicker pace.
+    v.loosed(h, 164, 80);
+    assert_eq!(v.shot(h, 208.0, true), Some(-1.0));
+
+    // The release falls on the launch.
+    assert_eq!(shot_frame(0.0, 0.0, 0.7, 2.0), Some(0.7));
+    assert!((shot_frame(-1.0, 0.0, 0.7, 2.0).unwrap() - 0.2).abs() < 1e-5);
+    assert_eq!(shot_frame(-2.0, 0.0, 0.7, 2.0), None);
+}
+
 /// Each joint's rotation as `cs_pose` blends it (see world.wgsl).
 fn joints_of(models: &Models<'_>, model: usize, base: Pose, layers: &[PoseLayer]) -> Vec<Quat> {
     let anim = &models.anim;

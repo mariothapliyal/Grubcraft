@@ -453,8 +453,6 @@ const RUIN_CHECK: f32 = 1.0;
 /// number (the key it is on).
 const ARMY_POLE: [f32; 3] = [0.25, 7.0, 0.25];
 const ARMY_FLAG: [f32; 3] = [3.2, 2.0, 0.2];
-/// A regiment whose volley left this many ticks ago or less is shooting.
-const SHOOTING_TICKS: u32 = 24;
 /// Control group `n`'s name, as the HUD shows it: key 0 is group 10.
 fn army_label(n: usize) -> usize {
     (n + 9) % 10 + 1
@@ -873,7 +871,8 @@ struct Running {
     /// Soldiers have given way to one banner block per regiment (zoomed out).
     commander: bool,
     /// Regiments that loosed a volley lately, by pool index.
-    shooting: Vec<bool>,
+    /// Per regiment slot, when it last loosed ([`motion::Volleys`]).
+    volleys: Vec<motion::Volleys>,
     /// The match's regiment types.
     units: UnitTable,
     /// The regiment types not in play: the Conquest ones in a Field Battle
@@ -2271,8 +2270,12 @@ impl Running {
                 if let Some(w) = wall {
                     siege.untouch(r.handle, w.handle);
                 }
-                let shooting = self.shooting[r.handle.index as usize]
-                    || (wall.is_some() && !melee && siege.shooting(r.handle));
+                let at_walls = wall.is_some() && !melee && siege.shooting(r.handle);
+                // Where its volley is, while it stands shooting.
+                let keeps = !r.moving && !r.engaged && !block.routing;
+                let now_ticks = self.world.tick_count() as f32 - 1.0 + alpha;
+                let shot = (self.volleys[r.handle.index as usize]).shot(r.handle, now_ticks, keeps);
+                let shooting = shot.is_some() || at_walls;
                 // Builders at a building going up (or being mended) turn
                 // to it and swing their tools.
                 let site = (self.world.building_target(r.handle))
@@ -2367,10 +2370,16 @@ impl Running {
                         // The coarsest level, and men only their shadows
                         // show, go without the blending.
                         let detail = spot.on_screen && spot.lod + 1 < gc_assets::model::LODS;
+                        let volley = shot.and_then(|at| {
+                            let clip = clips.clip(model, Action::Shoot)?;
+                            let late = motion::VOLLEY_SPREAD * (2.0 * s.phase - 1.0);
+                            motion::shot_frame(at, late, clips.release(model), clip.seconds())
+                        });
                         let told = motion::Told {
                             loops: seconds,
                             working: working.is_some() || battering.is_some(),
-                            shooting,
+                            volley,
+                            shooting: at_walls,
                             coarse: !detail,
                         };
                         let Some((show, flat)) =

@@ -159,9 +159,26 @@ struct ModelClips {
     lying: Vec<Option<glam::Vec2>>,
     staggers: Vec<MoveClip>,
     finishes: Vec<MoveClip>,
+    release: f32,
     /// Whether its skeleton tells the legs from the upper body, so a move
     /// can be laid on one of them.
     layered: bool,
+}
+
+/// How far through its shot clip each model looses, read off the clips'
+/// poses; 0.5 for any other.
+fn release_of(name: &str) -> f32 {
+    match name {
+        // The bow is held at full draw, then let go.
+        "Yumi Ashigaru" | "Yabusame Riders" => 0.73,
+        // A gun or a lance of light kicks at once.
+        "Crossbow Auditors" | "Prism Lancers" | "The Refractor" => 0.15,
+        "Ishibiya" => 0.83,
+        "Shellbacks" | "Monolith" => 0.6,
+        "Lantern Wraiths" | "Broodmother Bulk" | "Fire Spirit" | "Spitters" | "Skyglass" => 0.55,
+        "War Kite" | "Mausoleum Engine" => 0.45,
+        _ => 0.5,
+    }
 }
 
 /// Whether `model`'s skeleton has both legs and an upper body to mask.
@@ -488,6 +505,7 @@ impl Clips {
                     dies,
                     staggers: choices(Act::Stagger),
                     finishes: choices(Act::Finish),
+                    release: release_of(models.models[m].name()),
                     layered: layered(models, m),
                 }
             })
@@ -675,6 +693,11 @@ impl Clips {
         let own = self.by_model.get(model)?;
         let k = by_look(u32::from(look), DEATH_SALT) as usize % own.lying.len().max(1);
         *own.lying.get(k)?
+    }
+
+    /// How far through `model`'s shot clip it looses.
+    pub fn release(&self, model: usize) -> f32 {
+        self.by_model[model].release
     }
 
     /// Whether moves can be laid on `model`'s legs or upper body alone.

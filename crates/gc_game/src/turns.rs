@@ -11,8 +11,8 @@ use gc_sim::{PlayerCommand, PlayerId};
 
 use crate::convert::{angle_vec, from_fx_vec};
 use crate::{
-    CATCH_UP_BUDGET, MAX_TICKS_PER_FRAME, Running, SHOOTING_TICKS, TICK, color_of, conquest_ai,
-    profile, replays, sounds,
+    CATCH_UP_BUDGET, MAX_TICKS_PER_FRAME, Running, TICK, color_of, conquest_ai, profile, replays,
+    sounds,
 };
 
 impl Running {
@@ -361,22 +361,21 @@ impl Running {
         }
     }
 
-    /// Note which regiments loosed a volley lately, so their soldiers play
-    /// the shooting animation.
+    /// Note when regiments loosed their volleys, for their soldiers' shots.
     pub(crate) fn mark_shooting(&mut self) {
-        self.shooting.fill(false);
-        let now = self.world.tick_count();
         for v in self.world.volleys() {
-            if v.launch_tick + SHOOTING_TICKS < now {
-                continue;
-            }
             // Gone, or its slot taken by another regiment, is not shooting.
             if let Some(r) = v
                 .shooter
                 .regiment()
                 .and_then(|h| self.world.regiments.get(h))
+                && let Some(stats) = self.units.stats.get(usize::from(r.unit))
             {
-                self.shooting[r.handle.index as usize] = true;
+                self.volleys[r.handle.index as usize].loosed(
+                    r.handle,
+                    v.launch_tick,
+                    u32::from(stats.reload_ticks),
+                );
             }
         }
     }
