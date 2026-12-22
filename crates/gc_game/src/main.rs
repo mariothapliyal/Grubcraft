@@ -7541,7 +7541,7 @@ impl Running {
         {
             self.ui_input
                 .typed
-                .extend(text.chars().filter(|c| (' '..='~').contains(c)));
+                .extend(text.chars().filter(|&c| gc_ui::draw::typable(c)));
         }
         // Paste (Cmd+V on a Mac, Ctrl+V elsewhere, by the key's letter so
         // any layout works) types the clipboard's first line into the

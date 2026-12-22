@@ -124,10 +124,10 @@ const HINT: [&str; 11] = [
 /// on the move is held back (the sim refuses shots on the move).
 const STAND_STILL: &str = person_ranged::STAND_OR_CROUCH;
 
-/// The hint's phrases packed into rows no wider than `max_chars` letters
+/// The hint's phrases packed into rows no wider than `room` pixels
 /// (a phrase is never split; one wider than a row gets a row of its own),
 /// with `notice` first on a row of its own.
-fn hint_rows(max_chars: usize, notice: Option<&str>) -> Vec<String> {
+fn hint_rows(room: i32, notice: Option<&str>) -> Vec<String> {
     let mut rows: Vec<String> = notice.map(str::to_string).into_iter().collect();
     let first = rows.len();
     for phrase in HINT {
@@ -136,7 +136,7 @@ fn hint_rows(max_chars: usize, notice: Option<&str>) -> Vec<String> {
             continue;
         }
         match rows.last_mut() {
-            Some(row) if row.chars().count() + 4 + phrase.chars().count() <= max_chars => {
+            Some(row) if gc_ui::draw::text_width(&format!("{row}    {phrase}"), 1) <= room => {
                 row.push_str("    ");
                 row.push_str(phrase);
             }
@@ -146,10 +146,10 @@ fn hint_rows(max_chars: usize, notice: Option<&str>) -> Vec<String> {
     rows
 }
 
-/// How many letters a hint row may have on a UI screen `screen_w` wide, with
-/// `pad` inside the panel and a margin of 4 at each edge.
-fn hint_chars(screen_w: i32, pad: i32) -> usize {
-    ((screen_w - 2 * pad - 8).max(0) / gc_ui::draw::CELL_W) as usize
+/// How wide a hint row may be on a UI screen `screen_w` wide, with `pad`
+/// inside the panel and a margin of 4 at each edge.
+fn hint_room(screen_w: i32, pad: i32) -> i32 {
+    (screen_w - 2 * pad - 8).max(0)
 }
 
 /// Whether a mouse event is first person's: a press with the mouse grabbed
@@ -1274,7 +1274,7 @@ impl Running {
         let pad = 8;
         let gap = 4;
         let notice = (self.steer_in.stand_still_hint()).then_some(STAND_STILL);
-        let lines = hint_rows(hint_chars(screen.0, pad), notice);
+        let lines = hint_rows(hint_room(screen.0, pad), notice);
         let w = lines
             .iter()
             .map(|t| gc_ui::draw::text_width(t, 1))
@@ -1656,7 +1656,7 @@ mod tests {
         assert!((scale - 1.875).abs() < 1e-4, "the largest scale is {scale}");
         let screen_w = (1280.0 / scale) as i32;
         let pad = 8;
-        let rows = hint_rows(hint_chars(screen_w, pad), None);
+        let rows = hint_rows(hint_room(screen_w, pad), None);
         for row in &rows {
             let w = gc_ui::draw::text_width(row, 1) + 2 * pad;
             assert!(w <= screen_w, "{row:?} is {w} wide in a {screen_w} screen");
@@ -1666,10 +1666,10 @@ mod tests {
         assert_eq!(joined, HINT.join("    "));
         assert!(rows.len() >= 2, "it does wrap here");
         // And at the standard scale it still sits in a line or two.
-        assert!(hint_rows(hint_chars(1280, pad), None).len() <= 2);
+        assert!(hint_rows(hint_room(1280, pad), None).len() <= 2);
         // A held-back shot's notice goes first, on a row of its own, and
         // the rest still fits.
-        let with = hint_rows(hint_chars(screen_w, pad), Some(STAND_STILL));
+        let with = hint_rows(hint_room(screen_w, pad), Some(STAND_STILL));
         assert_eq!(with[0], STAND_STILL);
         assert_eq!(with[1..], rows[..]);
         for row in &with {

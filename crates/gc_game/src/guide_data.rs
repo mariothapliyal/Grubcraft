@@ -1657,7 +1657,7 @@ mod tests {
                     ui.end_frame();
                     for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
                         assert!(
-                            i32::from(q.pos[0]) + 8 <= screen.0
+                            i32::from(q.pos[0]) + i32::from(q.size[0]) <= screen.0
                                 && i32::from(q.pos[1]) + 16 <= screen.1,
                             "{}: a glyph runs off the {screen:?} screen",
                             data.mechanics[i].name
@@ -1668,7 +1668,7 @@ mod tests {
                     glyphs.sort_by_key(|q| (q.pos[1], q.pos[0]));
                     text = glyphs
                         .iter()
-                        .map(|q| char::from(b' ' + q.glyph as u8))
+                        .filter_map(|q| q.ch())
                         .collect();
                     let before = g.scroll();
                     // The wheel over the middle of the card.
