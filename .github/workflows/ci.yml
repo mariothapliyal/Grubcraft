@@ -121,6 +121,11 @@ jobs:
         run: cargo test --release -p gc_sim --test determinism
       - name: Golden replays in release mode
         run: cargo run --release -p gc_replay -- verify replays
+      # Each golden whole, with the match on its own thread as the game plays
+      # it. The debug run above plays only the start of each.
+      - name: Golden replays through a twin
+        if: runner.os == 'Linux'
+        run: cargo test --release -p gc_match twin
       - name: Maps are valid and fair
         run: cargo run --release -p gc_mapcheck -- check
       # One Warlord battle played twice must match. The 72-battle Warlord

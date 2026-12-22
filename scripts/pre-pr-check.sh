@@ -113,6 +113,8 @@ step "Determinism in release mode"
 run cargo test --release -p gc_sim --test determinism
 step "Golden replays"
 run cargo run -q --release -p gc_replay -- verify replays
+step "Golden replays through a twin (the match on its own thread)"
+run cargo test --release -p gc_match twin
 step "Maps are valid and fair"
 run cargo run -q --release -p gc_mapcheck -- check
 
