@@ -1313,12 +1313,12 @@ impl Replay {
     }
 
     /// Play the replay to `end` (or its last tick) and compare every
-    /// checkpoint on the way. `go_on` is asked before each tick, with its
-    /// number; `None` once it says no.
+    /// checkpoint on the way. `go_on` is shown the world after each tick;
+    /// `None` once it says no.
     pub fn verify_to(
         &self,
         end: u32,
-        mut go_on: impl FnMut(u32) -> bool,
+        mut go_on: impl FnMut(&World) -> bool,
     ) -> Result<Option<World>, Divergence> {
         let end = end.min(self.ticks);
         let mut world = self.new_world();
@@ -1346,9 +1346,6 @@ impl Replay {
             if tick >= end {
                 return Ok(Some(world));
             }
-            if !go_on(tick) {
-                return Ok(None);
-            }
             let commands = match turns.peek() {
                 Some((t, c)) if *t == tick => {
                     turns.next();
@@ -1357,6 +1354,9 @@ impl Replay {
                 _ => &[],
             };
             world.tick(commands);
+            if !go_on(&world) {
+                return Ok(None);
+            }
         }
     }
 

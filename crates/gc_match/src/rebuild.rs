@@ -12,16 +12,17 @@ use gc_platform::thread::spawn_named;
 use gc_replay::{Divergence, Replay};
 use gc_sim::World;
 
-/// A recording being played to one of its ticks. Dropping it stops the
-/// work.
-pub struct Rebuild {
+/// A recording being played to one of its ticks. `N` is what was noted on
+/// the way (the match's chronicle, what a side has explored), which the
+/// world alone does not hold. Dropping it stops the work.
+pub struct Rebuild<N = ()> {
     replay: Arc<Replay>,
     /// The tick it is played to.
     to: u32,
     now: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     /// The worker, until its world has been taken.
-    worker: Option<JoinHandle<Result<Option<World>, Divergence>>>,
+    worker: Option<JoinHandle<Result<Option<(World, N)>, Divergence>>>,
 }
 
 /// Why there is no world.
@@ -42,19 +43,27 @@ impl std::fmt::Display for Failed {
     }
 }
 
-impl Rebuild {
-    /// Start playing `replay` to `tick` (or its end).
-    pub fn start(replay: Arc<Replay>, tick: u32) -> Rebuild {
+impl<N: Send + 'static> Rebuild<N> {
+    /// Start playing `replay` to `tick` (or its end), calling `note` after
+    /// every tick with `notes` and the world.
+    pub fn start(
+        replay: Arc<Replay>,
+        tick: u32,
+        mut notes: N,
+        mut note: impl FnMut(&mut N, &World) + Send + 'static,
+    ) -> Rebuild<N> {
         let to = tick.min(replay.ticks);
         let now = Arc::new(AtomicU32::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let work = {
             let (replay, now, stop) = (replay.clone(), now.clone(), stop.clone());
             move || {
-                replay.verify_to(to, |tick| {
-                    now.store(tick, Ordering::Relaxed);
+                let world = replay.verify_to(to, |world| {
+                    note(&mut notes, world);
+                    now.store(world.tick_count(), Ordering::Relaxed);
                     !stop.load(Ordering::Relaxed)
-                })
+                })?;
+                Ok(world.map(|world| (world, notes)))
             }
         };
         let worker = spawn_named(Tag::Sim, "rebuild", work).ok();
@@ -66,7 +75,9 @@ impl Rebuild {
             worker,
         }
     }
+}
 
+impl<N> Rebuild<N> {
     /// The recording it plays.
     pub fn replay(&self) -> &Arc<Replay> {
         &self.replay
@@ -82,20 +93,20 @@ impl Rebuild {
 
     /// The world at the tick asked for, once it is there; `None` while it
     /// is still being played. Ask no more after the answer.
-    pub fn poll(&mut self) -> Option<Result<World, Failed>> {
+    pub fn poll(&mut self) -> Option<Result<(World, N), Failed>> {
         if self.worker.as_ref().is_some_and(|w| !w.is_finished()) {
             return None;
         }
         let done = self.worker.take().and_then(|w| w.join().ok());
         Some(match done {
-            Some(Ok(Some(world))) => Ok(world),
+            Some(Ok(Some(done))) => Ok(done),
             Some(Err(d)) => Err(Failed::Differs(d)),
             Some(Ok(None)) | None => Err(Failed::Broke),
         })
     }
 }
 
-impl Drop for Rebuild {
+impl<N> Drop for Rebuild<N> {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -145,7 +156,7 @@ mod tests {
         (rec.finish(), world)
     }
 
-    fn wait(rebuild: &mut Rebuild) -> Result<World, Failed> {
+    fn wait<N>(rebuild: &mut Rebuild<N>) -> Result<(World, N), Failed> {
         let start = Instant::now();
         loop {
             if let Some(done) = rebuild.poll() {
@@ -160,14 +171,18 @@ mod tests {
     fn a_match_is_built_again_as_it_stood() {
         let (replay, world) = drill();
         let replay = Arc::new(replay);
-        let mut rebuild = Rebuild::start(replay.clone(), u32::MAX);
-        let back = wait(&mut rebuild).expect("the same match");
+        let mut rebuild = Rebuild::start(replay.clone(), u32::MAX, Vec::new(), |seen, w| {
+            seen.push(w.tick_count());
+        });
+        let (back, seen) = wait(&mut rebuild).expect("the same match");
+        assert!(seen.into_iter().eq(1..=200), "every tick is noted once");
         assert_eq!(back.tick_count(), 200);
         assert_eq!(back.state_hash(), world.state_hash());
         // Part of the way.
-        let mut rebuild = Rebuild::start(replay.clone(), 90);
-        assert_eq!(wait(&mut rebuild).expect("the same").tick_count(), 90);
-        assert!(rebuild.progress() > 0.9);
+        let mut rebuild = Rebuild::start(replay, 90, (), |(), _| {});
+        let (back, ()) = wait(&mut rebuild).expect("the same match");
+        assert_eq!(back.tick_count(), 90);
+        assert!(rebuild.progress() == 1.0);
     }
 
     #[test]
@@ -175,7 +190,7 @@ mod tests {
         let (mut replay, _) = drill();
         replay.checkpoints[3].1 ^= 1;
         let tick = replay.checkpoints[3].0;
-        let mut rebuild = Rebuild::start(Arc::new(replay), u32::MAX);
+        let mut rebuild = Rebuild::start(Arc::new(replay), u32::MAX, (), |(), _| {});
         match wait(&mut rebuild) {
             Err(Failed::Differs(d)) => assert_eq!(d.tick, tick),
             other => panic!("{:?}", other.err()),
