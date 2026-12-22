@@ -2276,6 +2276,7 @@ impl Running {
                 let now_ticks = self.world.tick_count() as f32 - 1.0 + alpha;
                 let shot = (self.volleys[r.handle.index as usize]).shot(r.handle, now_ticks, keeps);
                 let shooting = shot.is_some() || at_walls;
+                let dt = game_dt.as_secs_f32();
                 // Builders at a building going up (or being mended) turn
                 // to it and swing their tools.
                 let site = (self.world.building_target(r.handle))
@@ -2376,6 +2377,7 @@ impl Running {
                             motion::shot_frame(at, late, clips.release(model), clip.seconds())
                         });
                         let told = motion::Told {
+                            dt,
                             loops: seconds,
                             working: working.is_some() || battering.is_some(),
                             volley,

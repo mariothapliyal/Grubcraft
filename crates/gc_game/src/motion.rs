@@ -1,4 +1,5 @@
-//! How one of a soldier's moves gives way to the next (docs/28-soldier-combat.md, "What is built").
+//! How one of a soldier's moves gives way to the next, and how his feet
+//! keep pace with the ground (docs/28-soldier-combat.md, "What is built").
 //!
 //! The puppets keep a [`Motion`] for every slot, which goes with the man when
 //! he steps into a gap. When his move changes, the pose he last showed is
@@ -19,6 +20,21 @@ pub const FADE_REEL: f32 = 0.08;
 /// A man not drawn for longer than this, in seconds, is met again without a
 /// fade: what he last showed is long gone.
 const UNSEEN: f32 = 0.1;
+
+/// The fastest a walk or run cycles, against the pace it was made at.
+pub const CADENCE_CAP: f32 = 1.6;
+/// The speeds, in tiles a second for a man of [`STRIDE_HEIGHT`] tiles,
+/// between which a walk gives way to a run.
+const RUN_FROM: f32 = 1.3;
+const RUN_FULL: f32 = 2.3;
+const STRIDE_HEIGHT: f32 = 1.6;
+
+/// How much of a run shows in the gait of a man `height` tiles tall moving
+/// at `speed` tiles a second, 0 (walking) to 1 (running).
+pub fn run_share(speed: f32, height: f32) -> f32 {
+    let at = speed * STRIDE_HEIGHT / height.max(0.1);
+    ((at - RUN_FROM) / (RUN_FULL - RUN_FROM)).clamp(0.0, 1.0)
+}
 
 /// A man moving faster than this, in tiles a second, is walking: below it he
 /// stands, and doesn't tread. One already walking keeps on down to
@@ -95,6 +111,8 @@ pub fn doing(s: &Soldier, block: &Block, walking: bool, shot: bool) -> Doing {
 /// What a frame tells [`compose`] about one man beyond his puppet.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Told {
+    /// The frame's step of puppet time, in seconds.
+    pub dt: f32,
     /// How far into his loops he is, out of step with his neighbours.
     pub loops: f32,
     /// Swinging at a wall, a tree or a building site.
@@ -124,6 +142,7 @@ pub fn compose(
             rows: [0; 2],
             blend: 0.0,
         },
+        run: None,
         upper: None,
         fade: FADE,
     };
@@ -163,9 +182,9 @@ pub fn compose(
             Move::Swing { .. } | Move::Cheer | Move::Parry(_) | Move::Block(_)
         );
         if moving && fight == Move::Guard {
-            gait(clips, model, s, block, told, &mut show);
+            gait(clips, model, s, block, told, motion, &mut show);
         } else if moving && arms && layered {
-            gait(clips, model, s, block, told, &mut show);
+            gait(clips, model, s, block, told, motion, &mut show);
             show.upper = Some((name, pose, 1.0));
         } else {
             (show.key, show.pose) = (name, pose);
@@ -202,7 +221,7 @@ pub fn compose(
     };
     let legs = act.moving || block.routing;
     if legs {
-        gait(clips, model, s, block, told, &mut show);
+        gait(clips, model, s, block, told, motion, &mut show);
         if let Some((name, pose)) = arms
             && layered
         {
@@ -211,7 +230,7 @@ pub fn compose(
             && act.action != Some(Action::Shoot)
         {
             // Bone rows can't split a body: the blow takes the whole of it.
-            (show.key, show.pose) = (name, pose);
+            (show.key, show.pose, show.run) = (name, pose, None);
         }
     } else if let Some((name, pose)) = arms {
         (show.key, show.pose) = (name, pose);
@@ -276,22 +295,42 @@ fn fighting(
     Some((name, pose, flat))
 }
 
-/// His legs' walk or run.
-fn gait(clips: &Clips, model: usize, s: &Soldier, block: &Block, told: &Told, show: &mut Show) {
-    let action = if block.routing || s.speed > block.speed * 1.25 + 0.3 {
-        Action::Run
-    } else {
-        Action::Walk
+/// His legs' walk or run: both cycle at the same place in the stride, which
+/// moves on by the ground he covers.
+fn gait(
+    clips: &Clips,
+    model: usize,
+    s: &Soldier,
+    block: &Block,
+    told: &Told,
+    motion: &mut Motion,
+    show: &mut Show,
+) {
+    let Some(walk) = clips.clip(model, Action::Walk) else {
+        return;
     };
-    // Giving ground: the walk played backwards.
-    let loops = if s.backing && action == Action::Walk {
-        -told.loops
+    let run = clips.clip(model, Action::Run).unwrap_or(walk);
+    let body = clips.gait(model);
+    let share = if block.routing {
+        1.0
+    } else if s.backing {
+        0.0
     } else {
-        told.loops
+        run_share(s.speed, body.height)
     };
-    if let Some(pose) = clips.pose(model, action, loops) {
-        (show.key, show.pose) = (key::GAIT, pose);
-    }
+    let lerp = |a: f32, b: f32| a + (b - a) * share;
+    let stride = lerp(body.walk, body.run);
+    let most = CADENCE_CAP / lerp(walk.seconds(), run.seconds()) * told.dt;
+    let way = if s.backing { -1.0 } else { 1.0 };
+    let phase = motion.stride(way * s.speed * told.dt, stride, most);
+    let (main, other, over) = if share <= 0.5 {
+        (walk, run, share)
+    } else {
+        (run, walk, 1.0 - share)
+    };
+    show.key = key::GAIT;
+    show.pose = main.looping(phase * main.seconds());
+    show.run = (over > 0.0 && !told.coarse).then(|| (other.looping(phase * other.seconds()), over));
 }
 
 /// A pose as last shown, with how much of it showed.
@@ -338,6 +377,8 @@ pub struct Show {
     /// Names the whole-body move: a change of it fades.
     pub key: u8,
     pub pose: Pose,
+    /// The other gait mixed into the walk or run, and how much of it.
+    pub run: Option<(Pose, f32)>,
     /// A move for the upper body alone: its name, pose and how much of it
     /// shows. One eased in by its weight needs no fade of its own.
     pub upper: Option<(u8, Pose, f32)>,
@@ -345,7 +386,7 @@ pub struct Show {
     pub fade: f32,
 }
 
-/// What one man last showed.
+/// What one man last showed, and where he is in his stride.
 #[derive(Clone, Copy, Debug)]
 pub struct Motion {
     base: Held,
@@ -359,6 +400,8 @@ pub struct Motion {
     /// When he was last drawn.
     drawn: f32,
     keys: [u8; 2],
+    /// How far through his stride he is, in cycles, 0 to 1.
+    phase: f32,
 }
 
 impl Default for Motion {
@@ -372,11 +415,37 @@ impl Default for Motion {
             fade: 0.0,
             drawn: f32::NEG_INFINITY,
             keys: [0; 2],
+            phase: 0.0,
         }
     }
 }
 
 impl Motion {
+    /// A man newly in this slot, `phase` of the way through his stride so
+    /// that no two walk in step.
+    pub fn new(phase: f32) -> Motion {
+        Motion {
+            phase,
+            ..Motion::default()
+        }
+    }
+
+    /// Walk `distance` tiles (negative: backwards) in a gait that covers
+    /// `stride` tiles a cycle, but no faster than `most` cycles this frame;
+    /// returns how far through the cycle he now is.
+    pub fn stride(&mut self, distance: f32, stride: f32, most: f32) -> f32 {
+        let cycles = (distance / stride.max(0.01)).clamp(-most, most);
+        // `most` is well under a cycle, so one step of wrapping does; a
+        // long step falls back to the general way.
+        let phase = self.phase + cycles;
+        self.phase = if (0.0..1.0).contains(&phase) {
+            phase
+        } else {
+            phase.rem_euclid(1.0)
+        };
+        self.phase
+    }
+
     /// The pose he last showed, if he was drawn a moment ago.
     pub fn held(&self, now: f32) -> Held {
         if now - self.drawn > UNSEEN {
@@ -458,6 +527,11 @@ impl Motion {
                 n += 1;
             }
         };
+        if upper.is_none()
+            && let Some((pose, share)) = show.run
+        {
+            push(Held::of(pose, share).layer(share, Mask::All));
+        }
         if let Some((_, pose, weight)) = upper {
             push(Held::of(pose, weight).layer(weight, Mask::Upper));
         }

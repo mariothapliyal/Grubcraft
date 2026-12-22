@@ -15,6 +15,7 @@ fn show(key: u8, row: u16) -> Show {
     Show {
         key,
         pose: pose(row),
+        run: None,
         upper: None,
         fade: FADE,
     }
@@ -24,7 +25,7 @@ const FRAME: f32 = 1.0 / 60.0;
 
 #[test]
 fn a_change_of_move_fades_the_old_pose_out() {
-    let mut m = Motion::default();
+    let mut m = Motion::new(0.0);
     assert_eq!(m.show(0.0, show(1, 10), true, true)[0].weight, 0);
     let mut last = 256;
     let mut t = 0.0;
@@ -44,14 +45,14 @@ fn a_change_of_move_fades_the_old_pose_out() {
 
 #[test]
 fn a_man_not_drawn_for_a_while_snaps() {
-    let mut m = Motion::default();
+    let mut m = Motion::new(0.0);
     m.show(0.0, show(1, 10), true, true);
     assert_eq!(m.show(1.0, show(2, 20), true, true)[0].weight, 0);
 }
 
 #[test]
 fn the_coarsest_level_gets_no_layers() {
-    let mut m = Motion::default();
+    let mut m = Motion::new(0.0);
     m.show(0.0, show(1, 10), true, false);
     let layers = m.show(FRAME, show(2, 20), true, false);
     assert!(layers.iter().all(|l| l.weight == 0));
@@ -59,7 +60,7 @@ fn the_coarsest_level_gets_no_layers() {
 
 #[test]
 fn a_blow_on_the_move_leaves_the_legs_walking() {
-    let mut m = Motion::default();
+    let mut m = Motion::new(0.0);
     m.show(0.0, show(2, 10), true, true);
     let swinging = Show {
         upper: Some((64, pose(30), 1.0)),
@@ -73,13 +74,41 @@ fn a_blow_on_the_move_leaves_the_legs_walking() {
     assert_eq!(layers[1].frames, [10, 10]);
     assert_eq!(layers[2].weight, 0);
 
-    let mut rows = Motion::default();
+    let mut rows = Motion::new(0.0);
     rows.show(0.0, show(2, 10), false, true);
     let layers = rows.show(FRAME, swinging, false, true);
     assert!(
         layers.iter().all(|l| l.weight == 0),
         "bone rows can't split"
     );
+}
+
+#[test]
+fn a_stride_advances_by_the_ground_covered() {
+    let mut m = Motion::new(0.3);
+    let (stride, speed) = (1.44, 1.7);
+    let (mut phase, mut cycles) = (0.3, 0.0);
+    for _ in 0..600 {
+        let next = m.stride(speed * FRAME, stride, 1.0);
+        cycles += (next - phase).rem_euclid(1.0);
+        phase = next;
+    }
+    assert!((cycles * stride - speed * 10.0).abs() < 0.01, "{cycles}");
+    // No faster than the cap, and backwards when he backs.
+    let at = m.stride(5.0, 1.0, 0.1);
+    assert!(((at - phase).rem_euclid(1.0) - 0.1).abs() < 1e-5);
+    let back = m.stride(-0.05, 1.0, 0.1);
+    assert!(((at - back).rem_euclid(1.0) - 0.05).abs() < 1e-5);
+}
+
+#[test]
+fn a_walk_gives_way_to_a_run_with_speed() {
+    assert_eq!(run_share(0.8, 1.6), 0.0);
+    assert_eq!(run_share(3.0, 1.6), 1.0);
+    let half = run_share(1.8, 1.6);
+    assert!((0.4..0.6).contains(&half), "{half}");
+    // A small man runs sooner.
+    assert!(run_share(1.8, 1.0) > half);
 }
 
 fn man(speed: f32) -> Soldier {
@@ -227,7 +256,7 @@ fn no_joint_jumps_as_a_walk_gives_way_to_a_blow() {
     let worst = |fade: bool| {
         let mut worst = 0.0f32;
         for start in 0..16 {
-            let mut m = Motion::default();
+            let mut m = Motion::new(0.0);
             let mut before: Option<Vec<Quat>> = None;
             for frame in 0..40 {
                 let t = frame as f32 * FRAME;

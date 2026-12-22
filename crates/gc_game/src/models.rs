@@ -159,10 +159,48 @@ struct ModelClips {
     lying: Vec<Option<glam::Vec2>>,
     staggers: Vec<MoveClip>,
     finishes: Vec<MoveClip>,
+    gait: Gait,
     release: f32,
     /// Whether its skeleton tells the legs from the upper body, so a move
     /// can be laid on one of them.
     layered: bool,
+}
+
+/// How a model covers ground: its height, and the tiles one cycle of its
+/// walk and of its run carry it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gait {
+    pub height: f32,
+    pub walk: f32,
+    pub run: f32,
+}
+
+/// The ground one cycle of a walk and of a run covers, in heights of the
+/// model, by its rig: a man's, then the rigs that move otherwise (a rider
+/// and horse; creatures, engines and beasts with no human legs).
+const MAN_STRIDE: (f32, f32) = (0.9, 1.9);
+const MOUNT_STRIDE: (f32, f32) = (1.2, 2.4);
+const SCUTTLE_STRIDE: (f32, f32) = (0.8, 1.4);
+
+fn gait_of(models: &Models<'_>, model: usize) -> Gait {
+    let height = models.models[model].height;
+    let anim = &models.anim;
+    let rig = anim.fit(model).map(|fit| {
+        let joints = anim.joints_of(fit.skeleton as usize);
+        let feet = joints.iter().any(|j| j.role == Role::FootL as u8);
+        let name = &anim.skeletons[fit.skeleton as usize].name;
+        (feet, name.starts_with(b"H_"))
+    });
+    let (walk, run) = match rig {
+        Some((true, true)) => MOUNT_STRIDE,
+        Some((true, false)) => MAN_STRIDE,
+        _ => SCUTTLE_STRIDE,
+    };
+    Gait {
+        height,
+        walk: height * walk,
+        run: height * run,
+    }
 }
 
 /// How far through its shot clip each model looses, read off the clips'
@@ -505,6 +543,7 @@ impl Clips {
                     dies,
                     staggers: choices(Act::Stagger),
                     finishes: choices(Act::Finish),
+                    gait: gait_of(models, m),
                     release: release_of(models.models[m].name()),
                     layered: layered(models, m),
                 }
@@ -698,6 +737,11 @@ impl Clips {
     /// How far through `model`'s shot clip it looses.
     pub fn release(&self, model: usize) -> f32 {
         self.by_model[model].release
+    }
+
+    /// How `model` covers ground.
+    pub fn gait(&self, model: usize) -> Gait {
+        self.by_model[model].gait
     }
 
     /// Whether moves can be laid on `model`'s legs or upper body alone.

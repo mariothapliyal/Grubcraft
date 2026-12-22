@@ -1300,7 +1300,7 @@ pub struct Puppets {
     glance: Vec<Head>,
     /// Per puppet slot, what never changes about the man in it.
     consts: Vec<SlotConst>,
-    /// Per puppet, what he last showed ([`Motion`]).
+    /// Per puppet, what he last showed and his stride ([`Motion`]).
     motion: Vec<Motion>,
     /// Per regiment: its stance before this one, this one, and since when.
     stance: Vec<(Stance, Stance, f32)>,
@@ -2352,7 +2352,7 @@ impl Puppets {
             for k in 0..SLOTS {
                 self.looks[r * SLOTS + k] = look_of(block.handle, k);
                 self.consts[r * SLOTS + k] = SlotConst::of(block.handle, k);
-                self.motion[r * SLOTS + k] = Motion::default();
+                self.motion[r * SLOTS + k] = Motion::new(self.consts[r * SLOTS + k].phase);
             }
             self.stance[r] = (Stance::None, block.stance, f32::NEG_INFINITY);
         } else {

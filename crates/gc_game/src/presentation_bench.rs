@@ -155,6 +155,7 @@ fn draw(
                 let seconds = time * look.rate + s.phase * 4.0;
                 let detail = spot.on_screen && spot.lod + 1 < LODS;
                 let told = motion::Told {
+                    dt,
                     loops: seconds,
                     coarse: !detail,
                     ..Default::default()
