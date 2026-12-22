@@ -21,33 +21,30 @@ use crate::chronicle::Battle;
 /// are copied too: an army standing by is part of the battle.
 pub const STANDING_BY_TILES: f32 = 12.0;
 
-/// The world of `replay` played to `tick` (or its end).
-pub fn world_at(replay: &Replay, tick: u32) -> World {
-    let mut world = replay.new_world();
-    let end = tick.min(replay.ticks);
-    while world.tick_count() < end {
-        let now = world.tick_count();
-        world.tick(replay.commands_at(now));
-    }
-    world
-}
-
 /// The moment to restage `battle` of the match `replay` recorded, and the
 /// orders that set its armies out as they stood then ([`copy_battle`]): of
 /// each second from when Watch opens it to its last death, the one when
 /// the players' regiments that fought it had the most soldiers on the
 /// field near it (an army that came late is in the fight then). Ties go to
-/// the earliest. One pass over the recording.
-pub fn fullest(replay: &Replay, battle: &Battle) -> (u32, Vec<PlayerCommand>) {
-    let from = battle.watch_from();
-    let mut world = world_at(replay, from);
+/// the earliest. One pass over the recording, on which `go_on` is asked
+/// at every tick; `None` once it says no.
+pub fn fullest(
+    replay: &Replay,
+    battle: &Battle,
+    mut go_on: impl FnMut(u32) -> bool,
+) -> Option<(u32, Vec<PlayerCommand>)> {
+    let from = battle.watch_from().min(replay.ticks);
+    let mut world = replay.new_world();
     let near = battle.reach + STANDING_BY_TILES;
     let players = replay.teams.len();
     let (mut best, mut most, mut orders) = (from, 0u32, Vec::new());
     let second = gc_sim::TICKS_PER_SECOND;
     loop {
         let now = world.tick_count();
-        if (now - from).is_multiple_of(second) {
+        if !go_on(now) {
+            return None;
+        }
+        if now >= from && (now - from).is_multiple_of(second) {
             let soldiers = (world.regiments.iter())
                 .filter(|r| battle.regiments.contains(&r.handle))
                 .filter(|r| v2(r.position).distance(battle.centre) <= near)
@@ -59,7 +56,7 @@ pub fn fullest(replay: &Replay, battle: &Battle) -> (u32, Vec<PlayerCommand>) {
             }
         }
         if now >= battle.last.min(replay.ticks) {
-            return (best, orders);
+            return Some((best, orders));
         }
         world.tick(replay.commands_at(now));
     }

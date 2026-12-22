@@ -150,7 +150,10 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
     };
     let (at, mut world, orders) = restage_golden::restaged(source, &battle);
     report.metric("restaged from", super::clock(Some(at)));
-    let then = restage::world_at(source, at);
+    let then = source.verify_on(source.new_world(), at, |_| true);
+    let then = then
+        .expect("it plays out as recorded")
+        .expect("not stopped");
     let sides = restage::sides(&orders);
     report.metric("regiments copied", orders.len());
     report.check("both sides' regiments are copied", sides == [0, 1]);

@@ -148,18 +148,31 @@ pub fn cover_mind(
     i: PlayerId,
     roll: u64,
 ) -> Mind {
-    let i = usize::from(i);
-    mind_for(
+    mind_at(
         data,
         table,
         map,
-        i,
         sides,
+        i,
         gc_match::cover::COVER_LEVEL,
-        temper(roll, i),
         roll,
-        None,
     )
+}
+
+/// The same mind at `level`, which with a match's own roll is the one that
+/// played the side from the start.
+pub fn mind_at(
+    data: &GameData,
+    table: &Table,
+    map: &Map,
+    sides: &[(Faction, u8)],
+    i: PlayerId,
+    level: Difficulty,
+    roll: u64,
+) -> Mind {
+    let i = usize::from(i);
+    let temper = temper(roll, i);
+    mind_for(data, table, map, i, sides, level, temper, roll, None)
 }
 
 /// The Conquest mind for player `i` of `sides` (each player's faction and

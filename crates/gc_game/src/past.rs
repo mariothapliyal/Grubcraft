@@ -5,11 +5,8 @@
 //! (`gc_match::rebuild`). [`Past`] is what the frame gathers as the ticks
 //! go by and the world itself does not hold; it is gathered there too.
 
-use std::sync::Arc;
-
 use gc_match::chronicle::Chronicle;
 use gc_match::rebuild::Rebuild;
-use gc_replay::Replay;
 use gc_sim::events::Event;
 use gc_sim::{PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitId, World};
 use gc_ui::match_kit::CatchUpBanner;
@@ -112,22 +109,11 @@ impl Running {
         if self.world.tick_count() > 0 {
             past.chronicle = self.chronicle.clone();
         }
-        let rebuild = self.rebuild(replay, Some(self.world.clone()), tick, past);
+        let from = Some(self.world.clone());
+        let rebuild = Rebuild::start(replay, from, tick, past, |past, world| past.note(world));
         if let Some(w) = &mut self.watching {
             w.winding = Some(Winding { rebuild });
         }
-    }
-
-    /// Have `replay` played on to `tick` from the world `from`, or from its
-    /// start.
-    pub(crate) fn rebuild(
-        &self,
-        replay: Arc<Replay>,
-        from: Option<World>,
-        tick: u32,
-        past: Past,
-    ) -> Rebuild<Past> {
-        Rebuild::start(replay, from, tick, past, |past, world| past.note(world))
     }
 
     /// Whether a replay is being wound on, and so stands still. When it has
@@ -144,15 +130,15 @@ impl Running {
         };
         w.winding = None;
         match done {
-            Ok((world, past)) => self.go_on_from(world, past),
+            Ok((world, past)) => self.jump_to(world, past),
             Err(why) => self.say(format!("The replay can't be wound on to there: {why}.")),
         }
         false
     }
 
-    /// Go on with the match on screen from `world`, one of its ticks, with
+    /// Go on with the match on screen from `world`, a later tick of it, with
     /// `past` what was seen of it on the way there.
-    pub(crate) fn go_on_from(&mut self, world: World, past: Past) {
+    fn jump_to(&mut self, world: World, past: Past) {
         self.thread.reset();
         self.world = world;
         self.sim_clock = Duration::ZERO;
@@ -161,6 +147,11 @@ impl Running {
         self.siege.clear();
         self.arrows = field::Arrows::new(field::MAX_STUCK);
         self.aftermath.clear();
+        self.take_in(past);
+    }
+
+    /// Know what was seen of the match up to the tick its world is at.
+    pub(crate) fn take_in(&mut self, past: Past) {
         self.units.stats.clone_from_slice(self.world.units());
         self.chronicle = past.chronicle;
         self.fog = past.fog;

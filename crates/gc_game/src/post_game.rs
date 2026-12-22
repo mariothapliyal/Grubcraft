@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 
 use gc_match::battle::{Party, party_name};
 use gc_match::chronicle::{Battle, Chronicle, Deeds};
-use gc_match::restage;
 use gc_sim::{PlayerId, TICKS_PER_SECOND, Verdict, Win};
 use gc_ui::Screen;
 use gc_ui::post_game::{
@@ -23,6 +22,7 @@ use gc_ui::post_game::{
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+use crate::match_setup::WatchFrom;
 use crate::{MatchKind, Restaging, Running, color_of, hud, replays};
 
 /// How long after a match is decided the screen opens by itself.
@@ -526,21 +526,24 @@ impl Running {
             return;
         };
         let replay = match &self.watching {
-            Some(w) if tick.min(w.replay.ticks) >= self.world.tick_count() => None,
+            Some(w) if tick.min(w.replay.ticks) >= self.world.tick_count() => {
+                self.wind_replay(tick);
+                self.paused = false;
+                // The director would frame the armies and undo the look.
+                self.director.stop();
+                self.look_at(centre);
+                return;
+            }
             Some(w) => Some(w.replay.clone()),
-            None => match self.saved_recording() {
-                Some(r) => Some(r),
-                None => return,
-            },
+            None => self.saved_recording(),
         };
         if let Some(replay) = replay {
-            self.start_match(MatchKind::Replay(replay));
+            let from = Some(WatchFrom {
+                tick,
+                centre: Some(centre),
+            });
+            self.start_match(MatchKind::Replay { replay, from });
         }
-        self.wind_replay(tick);
-        self.paused = false;
-        // The director would frame the armies and undo the look.
-        self.director.stop();
-        self.look_at(centre);
     }
 
     /// What has been played of this match so far (saved to disk too, as
@@ -569,7 +572,7 @@ impl Running {
         }
     }
 
-    /// Fight battle `i` of the list shown again on its own: the match
+    /// Fight battle `i` of the list shown again on its own: the match is
     /// played back to the second the battle had most soldiers in it, the
     /// players' regiments that fought it or stood by copied as they stood,
     /// and a fresh battle on the same map with only those armies. This
@@ -590,32 +593,11 @@ impl Running {
             self.say("Only a Conquest match's battles can be restaged.".into());
             return;
         }
-        let (at, orders) = restage::fullest(&replay, &battle);
-        let sides = restage::sides(&orders);
-        if sides.len() < 2 {
-            self.say(
-                "Only one side's regiments were in that battle: there is nothing to restage."
-                    .into(),
-            );
-            return;
-        }
-        let mine = self.sandbox.side;
-        let me = if sides.contains(&mine) {
-            mine
-        } else {
-            sides[0]
-        };
         self.start_match(MatchKind::Restage(Box::new(Restaging {
             replay,
-            orders,
-            me,
-            centre: battle.centre,
+            battle,
+            side: self.sandbox.side,
         })));
-        self.say(format!(
-            "The battle of {} restaged: every regiment as it stood at {}.",
-            clock(battle.first / TICKS_PER_SECOND),
-            clock(at / TICKS_PER_SECOND)
-        ));
     }
 }
 

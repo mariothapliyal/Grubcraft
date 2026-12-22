@@ -71,7 +71,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
-/// - 76: the header's lobby, for going on with a match (read as none);
+/// - 76: what the game goes on with a match from (read as none);
 /// - 75: a Siege's ramp sites (read as none; docs/48 stage 3b);
 /// - 74: a unit's siege kit piece and twist (read as none; docs/48 stage
 ///   3a);
@@ -238,11 +238,11 @@ pub struct Header {
     /// economy but on its map, so `map` names one of the lobby's Conquest
     /// maps. False for files from before format 70.
     pub restaged: bool,
-    /// The lobby the match was started from, as `gc_net::write_start` has it
-    /// (who sits where, at what level, and every setting), so the game can
-    /// seat everyone again and go on with the match. Empty for a match that
-    /// can't be gone on with, and for files from before format 76.
-    pub lobby: Vec<u8>,
+    /// What the game needs besides the recording to go on with the match
+    /// (who sits where, at what level, and what the player had on screen),
+    /// in bytes of its own. Empty for a match that can't be gone on with,
+    /// and for files from before format 76.
+    pub resume: Vec<u8>,
 }
 
 /// What the replay list needs of a file, which format 10 keeps in a block
@@ -1424,7 +1424,7 @@ impl Replay {
         }
         w.var(h.map_maker.map_or(0, |v| u64::from(v) + 1));
         w.u8(u8::from(h.restaged));
-        w.bytes(&h.lobby);
+        w.bytes(&h.resume);
         w.u64(self.seed);
         w.var(u64::from(self.regiments));
         w.var(u64::from(self.map_tiles));
@@ -1931,7 +1931,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
         None
     };
     let restaged = format >= 70 && r.u8()? != 0;
-    let lobby = if format >= 76 {
+    let resume = if format >= 76 {
         r.bytes()?.to_vec()
     } else {
         Vec::new()
@@ -1948,7 +1948,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
         unit_names,
         map_maker,
         restaged,
-        lobby,
+        resume,
     })
 }
 
@@ -2229,7 +2229,7 @@ mod tests {
             unit_names: vec!["Spears".into(), "Bows".into()],
             map_maker: None,
             restaged: false,
-            lobby: Vec::new(),
+            resume: Vec::new(),
         };
         let mut drill = Drill::new(7);
         drill.regiments_per_player = 6;
@@ -3002,7 +3002,7 @@ mod tests {
         let empty = replay.legacy_body();
         // The empty header: no build, data hash 0, no players, nobody, no
         // desync, no sim version, no result, no map choice, no unit names, no
-        // map maker, not restaged, no lobby.
+        // map maker, not restaged, nothing to go on from.
         let header_len = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1;
         body.extend_from_slice(&empty[body.len() + header_len..]);
         // Nor, from format 8 down, the system trail's count.
@@ -3025,7 +3025,7 @@ mod tests {
         let mut w = Writer::default();
         w.bytes(replay.note.as_bytes());
         let at = w.buf.len() + 1 + 8 + 1 + 1 + 1;
-        // Every format older than 76 has no lobby, older than 70 no restaged
+        // Every format older than 76 has no resume, older than 70 no restaged
         // flag, older than 58 no map maker, older than 15 no unit names, and
         // older than 11 no map choice (after the sim version and result).
         assert_eq!(body.remove(at + 6), 0);
@@ -3132,7 +3132,7 @@ mod tests {
             .position(|w| w == tail.buf)
             .unwrap()
             - 1;
-        assert_eq!(info.remove(at), 0, "lobby");
+        assert_eq!(info.remove(at), 0, "resume");
         assert_eq!(info.remove(at - 1), 0, "restaged");
         assert_eq!(info.remove(at - 2), 0, "map maker");
         assert_eq!(info.remove(at - 3), 0, "unit names");
@@ -3329,12 +3329,12 @@ mod tests {
     }
 
     #[test]
-    fn the_lobby_round_trips() {
+    fn what_a_match_goes_on_from_round_trips() {
         let mut replay = record();
-        replay.header.lobby = vec![62, 5, 0, 9];
+        replay.header.resume = vec![62, 5, 0, 9];
         let back = Replay::decode(&replay.encode()).unwrap();
         assert_eq!(back, replay);
-        let path = temp("lobby", &replay.encode());
+        let path = temp("resume", &replay.encode());
         assert_eq!(Replay::read_header(&path).unwrap(), replay.info());
         let _ = std::fs::remove_file(path);
     }
@@ -3401,7 +3401,7 @@ mod tests {
         let len = u32::from_le_bytes(new[6..10].try_into().unwrap()) as usize;
         let mut info = new[10..10 + len].to_vec();
         // Format 58 adds one byte (0 for none) after the unit names, format
-        // 70 one more (not restaged) and format 76 one more (no lobby) just
+        // 70 one more (not restaged) and format 76 one more (no resume) just
         // before the seed.
         let mut tail = Writer::default();
         tail.u64(replay.seed);

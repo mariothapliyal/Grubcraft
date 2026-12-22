@@ -68,7 +68,7 @@ pub fn source(
 /// The moment to restage battle `battle` of the match `replay` recorded,
 /// the orders that set it out again, and the world they go into.
 pub fn restaged(replay: &Replay, battle: &Battle) -> (u32, World, Vec<PlayerCommand>) {
-    let (at, orders) = restage::fullest(replay, battle);
+    let (at, orders) = restage::fullest(replay, battle, |_| true).expect("never stopped");
     let world = restage::new_world(replay).expect("a Conquest match");
     (at, world, orders)
 }

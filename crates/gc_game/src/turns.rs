@@ -24,6 +24,11 @@ impl Running {
     /// host's turns, the replay being watched, or this machine's own clock.
     /// Returns how many there were.
     pub(crate) fn play_match(&mut self, now: Instant, game_dt: Duration) -> u32 {
+        if self.loading.is_some() {
+            // The others hear from this machine while it makes its match.
+            self.menu.net().pump(now);
+            return 0;
+        }
         if self.winding() {
             self.alpha = 1.0;
             return 0;
@@ -648,6 +653,7 @@ impl Running {
     /// it, while the frames go on.
     pub(crate) fn save_recording(&mut self) {
         let tick = self.world.tick_count();
+        self.note_desk();
         let Some(rec) = self.recording.as_mut().filter(|r| r.saved_at != Some(tick)) else {
             return;
         };

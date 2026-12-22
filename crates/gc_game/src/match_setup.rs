@@ -4,21 +4,21 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gc_ai::Minds;
-use gc_map::{FieldMap, Map};
+use gc_map::FieldMap;
 use gc_match::battle::{Battle, Party, party_name};
 use gc_match::{battle, terrain_view};
 use gc_platform::tagged_alloc::Tag;
 use gc_platform::{logln, tagged_alloc};
 use gc_sim::structures::Breaker;
-use gc_sim::{MatchSetup, PlayerId, UnitStats, World};
+use gc_sim::{PlayerId, UnitStats};
 use gc_ui::Network;
-use gc_ui::lobby::{GameMode, MatchStart};
+use gc_ui::lobby::{GameMode, MatchStart, SlotKind};
 use glam::Vec2;
 
 use super::*;
 use crate::convert::from_fx_vec;
-use crate::map_keys::{MapKey, battle_map, blocked_marks, make_map, preset_of, set_terrain};
+use crate::making::{Brief, Land, Made, Restaged};
+use crate::map_keys::{MapKey, battle_map, preset_of};
 use crate::past::Winding;
 use crate::puppets::Puppets;
 
@@ -118,37 +118,88 @@ pub(crate) enum MatchKind {
     /// An empty field, nobody moving unless ordered; on the Conquest roster
     /// table (troops of every faction) when `roster`.
     Sandbox { roster: bool },
-    /// A Field Battle from the lobby.
+    /// A match from the lobby.
     Battle(MatchStart),
-    /// Watching a saved replay.
-    Replay(Arc<gc_replay::Replay>),
+    /// A match of this machine's taken up again where its recording stops.
+    Continue(Box<Unfinished>),
+    /// Watching a saved replay, from its start or a later moment.
+    Replay {
+        replay: Arc<gc_replay::Replay>,
+        from: Option<WatchFrom>,
+    },
     /// A battle of a Conquest match fought again on its own ("Restage this
     /// battle", docs/47-the-reach-lives.md, stage 5).
     Restage(Box<Restaging>),
 }
 
-/// A battle to restage: the Conquest match's recording, the orders that
-/// set its armies out as they stood, the side this machine takes and where
-/// the battle was fought (in tiles).
+/// A saved match that was not played to its end.
+pub(crate) struct Unfinished {
+    pub(crate) start: MatchStart,
+    /// What the computer players' tempers were rolled with.
+    pub(crate) roll: u64,
+    pub(crate) desk: unfinished::Desk,
+    pub(crate) replay: Arc<gc_replay::Replay>,
+    /// Its recording's file, which goes on with it.
+    pub(crate) path: std::path::PathBuf,
+}
+
+/// Where in a replay to begin.
+pub(crate) struct WatchFrom {
+    pub(crate) tick: u32,
+    /// The place to look at, in tiles.
+    pub(crate) centre: Option<Vec2>,
+}
+
+/// A battle to restage: the Conquest match's recording, the battle, and the
+/// side this machine takes if it fought there.
 pub(crate) struct Restaging {
     pub(crate) replay: Arc<gc_replay::Replay>,
-    pub(crate) orders: Vec<gc_sim::PlayerCommand>,
-    pub(crate) me: PlayerId,
-    pub(crate) centre: Vec2,
+    pub(crate) battle: gc_match::chronicle::Battle,
+    pub(crate) side: PlayerId,
 }
 
 impl MatchKind {
-    fn is_sandbox(&self) -> bool {
-        matches!(self, MatchKind::Sandbox { .. })
+    /// The lobby's start it is played from.
+    pub(crate) fn start(&self) -> Option<&MatchStart> {
+        match self {
+            MatchKind::Battle(start) => Some(start),
+            MatchKind::Continue(c) => Some(&c.start),
+            _ => None,
+        }
     }
 
-    /// The recording a replay plays, or a restaged battle came from.
-    fn recording(&self) -> Option<&gc_replay::Replay> {
+    /// The recording whose ground it is played on.
+    pub(crate) fn recording(&self) -> Option<&gc_replay::Replay> {
         match self {
-            MatchKind::Replay(r) => Some(r),
+            MatchKind::Replay { replay, .. } => Some(replay),
             MatchKind::Restage(r) => Some(&r.replay),
+            MatchKind::Continue(c) => Some(&c.replay),
             MatchKind::Sandbox { .. } | MatchKind::Battle(_) => None,
         }
+    }
+}
+
+/// The table a match from the lobby is played on.
+fn play_of(start: &MatchStart) -> Play {
+    if start.settings.mode.has_buildings() {
+        Play::Conquest
+    } else {
+        Play::FieldBattle
+    }
+}
+
+/// The lobby map `r` was played on.
+fn recorded_map(r: &gc_replay::Replay) -> MapKey {
+    let choice = r.header.map.map_or(0, usize::from);
+    // A restaged battle was played on its Conquest match's map.
+    if r.conquest.is_some() || r.header.restaged {
+        MapKey::Conquest {
+            choice,
+            tiles: gc_ui::lobby::conquest_map_tiles(choice, r.map_tiles),
+            seed: gc_ui::lobby::conquest_map_seed(choice, r.seed),
+        }
+    } else {
+        MapKey::Field(FieldMap::new(choice, r.map_tiles, r.seed, r.teams.len()))
     }
 }
 
@@ -158,6 +209,26 @@ pub(crate) struct Recording {
     pub(crate) saver: gc_replay::saver::Saver,
     /// The tick it was last saved at, if it has been.
     pub(crate) saved_at: Option<u32>,
+}
+
+impl Recording {
+    /// Record a match that is about to begin, in a file of its own named
+    /// for the time and its `mode`.
+    pub(crate) fn new(recorder: gc_replay::Recorder, mode: &str) -> Recording {
+        let dir = replays::folder();
+        replays::prune(&dir, replays::KEEP - 1);
+        let path = replays::new_path(&dir, replays::now(), mode);
+        Recording::into_file(recorder, path)
+    }
+
+    /// Go on recording into the file at `path`.
+    pub(crate) fn into_file(recorder: gc_replay::Recorder, path: std::path::PathBuf) -> Recording {
+        Recording {
+            saver: gc_replay::saver::Saver::new(recorder.replay(), path),
+            saved_at: Some(recorder.replay().ticks).filter(|&t| t > 0),
+            recorder,
+        }
+    }
 }
 
 /// A replay being watched.
@@ -181,52 +252,88 @@ impl Watching {
 }
 
 impl Running {
-    /// Begin a match from a fresh world: the empty-field sandbox or a Field
-    /// Battle from the lobby.
-    pub(crate) fn start_match(&mut self, kind: MatchKind) {
-        self.camera.face(Vec2::NEG_Y);
-        self.restart_match(kind);
-        self.match_started = true;
-        self.menu.set_in_match(true);
-        self.close_menu();
-    }
-
-    pub(crate) fn restart_match(&mut self, kind: MatchKind) {
-        self.siege_start = match &kind {
-            MatchKind::Battle(start) if start.settings.mode == GameMode::Siege => {
-                Some(start.clone())
-            }
-            _ => None,
-        };
+    /// What the match `kind` is made from, as the game stands.
+    pub(crate) fn brief(&self, kind: MatchKind) -> Brief {
         // A Siege is played between two sides, the attacking team and
         // everyone else (docs/48), on every machine alike.
-        let kind = match kind {
-            MatchKind::Battle(start) if start.settings.mode == GameMode::Siege => {
-                MatchKind::Battle(siege_plan::sided(&start))
+        let siege_start = (kind.start())
+            .filter(|s| s.settings.mode == GameMode::Siege)
+            .cloned();
+        let kind = match (kind, &siege_start) {
+            (MatchKind::Battle(_), Some(start)) => MatchKind::Battle(siege_plan::sided(start)),
+            (MatchKind::Continue(mut c), Some(start)) => {
+                c.start = siege_plan::sided(start);
+                MatchKind::Continue(c)
             }
-            kind => kind,
+            (kind, _) => kind,
         };
+        let play = match &kind {
+            MatchKind::Battle(start) => play_of(start),
+            MatchKind::Continue(c) => play_of(&c.start),
+            MatchKind::Replay { replay, .. } if replay.conquest.is_some() => Play::Conquest,
+            // A Field Battle plays on the roster table, and so does a replay
+            // of one recorded since it has.
+            MatchKind::Replay { replay, .. }
+                if replay.header.unit_names != self.unit_names(true) =>
+            {
+                Play::Field
+            }
+            MatchKind::Replay { .. } | MatchKind::Restage(_) => Play::FieldBattle,
+            // The sandbox may run on the roster table, though it is no
+            // Conquest.
+            MatchKind::Sandbox { roster: true } => Play::SandboxRoster,
+            MatchKind::Sandbox { roster: false } => Play::Field,
+        };
+        let networked = matches!(&kind, MatchKind::Battle(start) if start.seed.is_some());
+        let table = self.table_of(play);
+        let units = match &self.watching {
+            // A network match plays with the game data as built (whatever
+            // the sandbox tuned stays in the sandbox).
+            _ if networked => &table.data_stats,
+            // A replay played with its own; what was tuned before comes back.
+            Some(w) if std::ptr::eq(table, &self.units) => &w.stats_before,
+            _ => &table.stats,
+        };
+        // A lobby match plays on the map the lobby picked, its world seeded
+        // with the lobby's map seed (the same on every machine). A replay is
+        // shown on the map it was played on, made again from its choice (and
+        // a Field Battle's size and seed). A described map opened with
+        // `--map` is for looking round in the sandbox; the first battle or
+        // replay leaves it.
+        let (seed, key) = match (&kind, kind.recording()) {
+            (MatchKind::Battle(start), _) => (
+                start.settings.map_seed,
+                Some(battle_map(&start.settings, start.players.len())),
+            ),
+            (_, Some(r)) => (r.seed, Some(recorded_map(r))),
+            (_, None) => (self.seed, None),
+        };
+        Brief {
+            play,
+            networked,
+            units: units.clone(),
+            seed,
+            map: self.heightmap.clone(),
+            map_key: self.map_key,
+            new_map: key.filter(|_| key != self.map_key),
+            // The showroom took the field's trees away.
+            redraw: self.showroom.is_some(),
+            capacities: self.capacities,
+            buildings: self.buildings.clone(),
+            data: self.data,
+            scenery: self.scenery_models.clone(),
+            siege_start,
+            kind,
+        }
+    }
+
+    /// Put the match `made` on screen in place of the one there.
+    pub(crate) fn install(&mut self, made: Made) {
         // The regiment we rode with belongs to the last world: nothing may
         // be sent for it (no closing Stop or Guard) into the new one.
         self.steer_in.reset();
-        self.person_buttons_reset();
         self.leave_ride();
-        self.fx.reset_match();
-        // A match started from the showroom's menu leaves it, and the field
-        // gets its trees back.
-        if self.showroom.take().is_some() {
-            self.scenery = tagged_alloc::scope(Tag::Render, || {
-                scenery::Scenery::new(&self.heightmap, self.seed, &self.scenery_models)
-            });
-            self.renderer.set_canopy(&self.scenery.canopy());
-        }
-        // The last battle's recording is done.
-        self.save_recording();
-        self.recording = None;
-        // The last match's weather and fires are no news in this one.
-        self.sky_news = sky_news::SkyNews::default();
-        self.debris_told = None;
-        self.jam_told = None;
+        self.showroom = None;
         // A replay played with its own unit table; what was tuned before
         // comes back.
         if let Some(w) = self.watching.take() {
@@ -234,84 +341,45 @@ impl Running {
             // The replay lifted the fog itself; a sandbox does not inherit that.
             self.reveal_all = false;
         }
-        // Conquest plays with its own regiment types.
-        let conquest = match &kind {
-            MatchKind::Battle(setup) => setup.settings.mode.has_buildings(),
-            MatchKind::Replay(r) => r.conquest.is_some(),
-            MatchKind::Sandbox { .. } | MatchKind::Restage(_) => false,
-        };
-        // The sandbox may run on the roster table, though it is no Conquest;
-        // a Field Battle always does, and so does a replay of one recorded
-        // since.
-        let roster = match &kind {
-            MatchKind::Sandbox { roster } => *roster,
-            MatchKind::Battle(_) | MatchKind::Restage(_) => true,
-            MatchKind::Replay(r) => r.header.unit_names == self.unit_names(true),
-        };
-        self.use_play(if conquest {
-            Play::Conquest
-        } else if matches!(kind, MatchKind::Sandbox { .. }) {
-            if roster {
-                Play::SandboxRoster
-            } else {
-                Play::Field
-            }
-        } else if roster {
-            Play::FieldBattle
-        } else {
-            Play::Field
-        });
-        let mut stats_before = Vec::new();
-        // A network match plays on the host's map, with the game data as
-        // built (whatever the sandbox tuned stays in the sandbox).
-        let networked = matches!(&kind, MatchKind::Battle(setup) if setup.seed.is_some());
-        if !networked && self.menu.net().in_match() {
-            // Starting something else leaves the network match.
-            self.menu.net().leave();
-        }
+        self.forget_match();
+        let Made {
+            kind,
+            play,
+            networked,
+            seed,
+            map,
+            map_key,
+            land,
+            map_hash,
+            map_note,
+            world,
+            recording,
+            minds,
+            past,
+            restaged,
+            siege_start,
+        } = made;
+
+        self.use_play(play);
         if networked {
             self.units.stats.clone_from(&self.units.data_stats);
         }
-        // A lobby match plays on the map the lobby picked, its world seeded
-        // with the lobby's map seed (the same on every machine). A replay is
-        // shown on the map it was played on, made again from its choice (and
-        // a Field Battle's size and seed), and plays on the map it stored. A
-        // described map opened with `--map` is for looking round in the
-        // sandbox; the first battle or replay leaves it.
-        let key = match &kind {
-            MatchKind::Battle(setup) => Some((
-                battle_map(&setup.settings, setup.players.len()),
-                setup.settings.map_seed,
-            )),
-            MatchKind::Replay(_) | MatchKind::Restage(_) => {
-                let r = kind
-                    .recording()
-                    .expect("a replay or a restaged battle has one");
-                let choice = r.header.map.map_or(0, usize::from);
-                // A restaged battle plays on its Conquest match's map.
-                let key = if r.conquest.is_some() || r.header.restaged {
-                    MapKey::Conquest {
-                        choice,
-                        tiles: gc_ui::lobby::conquest_map_tiles(choice, r.map_tiles),
-                        seed: gc_ui::lobby::conquest_map_seed(choice, r.seed),
-                    }
-                } else {
-                    MapKey::Field(FieldMap::new(choice, r.map_tiles, r.seed, r.teams.len()))
-                };
-                Some((key, r.seed))
-            }
-            MatchKind::Sandbox { .. } => None,
-        };
-        if let Some((key, seed)) = key {
-            self.seed = seed;
-            if self.map_key != Some(key) {
-                self.use_map(key);
-            }
+        self.seed = seed;
+        self.map_key = map_key;
+        self.heightmap = map;
+        match land {
+            Some(land) => self.show_land(land),
+            // A new match on the same map has all its trees again.
+            None => self.scenery.regrow(),
         }
-        let mut map_note = None;
-        if let MatchKind::Replay(r) = &kind {
-            stats_before = std::mem::replace(&mut self.units.stats, r.units.clone());
-        }
+        self.world = world;
+        self.recording = recording;
+        self.minds = minds;
+        self.thread.reset();
+        // Online they first think after the first turn, which sets out the
+        // armies.
+        self.thread.given = networked.then(Vec::new);
+        self.siege_start = siege_start;
         self.online = match &kind {
             MatchKind::Battle(start) if networked => Some(online::Online::new(
                 self.menu.net().is_host(),
@@ -319,289 +387,359 @@ impl Running {
             )),
             _ => None,
         };
-        let mut nav = tagged_alloc::scope(Tag::Map, || self.heightmap.sim_nav_costs());
-        // A restaged battle too plays on its recording's ground.
-        if let Some(r) = kind.recording() {
-            let (shown, stored) = (self.heightmap.ground(), r.setup().ground);
-            // A replay whose map this build makes differently (another map
-            // maker's, most often) is drawn from the ground it stored, so
-            // the soldiers walk on the ground you see.
-            let differs = r.map_tiles != self.heightmap.tiles
-                || stored.heights != shown.heights
-                || stored.water_level != shown.water_level
-                || stored.cover != shown.cover
-                || (!stored.growth.is_empty() && stored.growth != shown.growth)
-                || stored.water_levels != shown.water_levels;
-            if differs {
-                let map = Arc::new(Map::from_ground(r.map_tiles, &stored));
-                if let Some(key) = self.map_key.take() {
-                    self.show_map(key, map);
-                    self.blocked_marks = blocked_marks(&r.nav, r.map_tiles);
-                }
-                nav.clone_from(&r.nav);
-                let older = r.header.map_maker.is_none_or(|m| m < gc_map::MAP_MAKER);
-                map_note = Some(if older {
-                    "This replay was recorded on an older map maker: its ground is drawn as it was played, without the land's colours."
-                } else {
-                    "This replay's map is made differently here: its ground is drawn as it was played, without the land's colours."
-                });
-            }
-        }
-        let (teams, champions): (Vec<u8>, bool) = match &kind {
-            MatchKind::Battle(setup) => (
-                setup.players.iter().map(|s| s.team).collect(),
-                battle::champions_allowed(setup),
-            ),
-            MatchKind::Restage(r) => (r.replay.teams.clone(), false),
-            MatchKind::Sandbox { .. } | MatchKind::Replay(_) => (Vec::new(), false),
-        };
-        // The sky: the lobby's, or the replay's own; the sandbox's stands
-        // still.
-        let sky = match &kind {
-            MatchKind::Battle(start) => battle::sky_of(&start.settings, self.seed, &self.heightmap),
-            MatchKind::Replay(r) => r.sky.clone(),
-            MatchKind::Restage(r) => r.replay.sky.clone(),
-            MatchKind::Sandbox { .. } => gc_replay::SkyRecord::default(),
-        };
-        let setup = MatchSetup {
-            seed: self.seed,
-            capacities: self.capacities,
-            units: &self.units.stats,
-            map_tiles: self.heightmap.tiles,
-            nav: &nav,
-            teams: &teams,
-            ground: self.heightmap.ground(),
-            champions,
-            sky: sky.sky(),
-            generals: true,
-        };
-        // A lobby Conquest match: what every machine makes its world with,
-        // from the lobby's settings and the game data.
-        let plan = match &kind {
-            MatchKind::Battle(start) if conquest => {
-                let plan = conquest::plan_with(
-                    &self.buildings,
-                    &self.data,
-                    &self.heightmap,
-                    &conquest::factions(start),
-                    start.settings.tempo,
-                    conquest::victories(start.settings.victory),
-                    self.seed,
-                    conquest::LandOptions::of(&start.settings),
-                );
-                Some(if start.settings.mode == GameMode::Siege {
-                    siege_plan::conquest_plan(plan, start.players.len())
-                } else {
-                    plan
-                })
-            }
-            _ => None,
-        };
-        // A restaged battle is set up from its recording (ground, unit and
-        // hero tables), as the headless restage is.
-        self.world = tagged_alloc::scope(Tag::Sim, || match &kind {
-            MatchKind::Replay(r) => r.new_world(),
-            MatchKind::Restage(r) => {
-                gc_match::restage::new_world(&r.replay).unwrap_or_else(|| World::new(&setup))
-            }
-            _ => World::new(&setup),
-        });
-        // A new match on the same map has all its trees again.
-        self.scenery.regrow();
-        self.ambient.felling.reset();
-        // Before the recorder, which hashes the world as it starts.
-        let mut plan = plan;
-        if let Some(plan) = &mut plan {
-            let done = self.world.conquest(&plan.setup());
-            debug_assert!(done, "conquest() on a world that has already begun");
-            // A Siege's works are laid where they fit on the new world.
-            if let MatchKind::Battle(start) = &kind
-                && start.settings.mode == GameMode::Siege
-            {
-                plan.siege = siege_plan::begin(
-                    (&self.buildings, &self.data),
-                    &mut self.world,
-                    &self.heightmap,
-                    &conquest::factions(start),
-                    &siege_plan::Roles::of(start),
-                    (start.settings.siege_clock, start.settings.siege_fortress),
-                );
-                debug_assert!(plan.siege.is_some(), "siege() refused on a new world");
-            }
-        } else if roster && !matches!(kind, MatchKind::Replay(_) | MatchKind::Restage(_)) {
-            // A Field Battle on the roster table has its heroes, and so
-            // does the sandbox on it (a replay or a restaged battle brings
-            // its own).
-            let done = self.world.field_roster(&conquest::units_of(&self.data));
-            debug_assert!(done, "field_roster() on a world that has already begun");
-        }
-        // The sandbox has buildings to try. It is never recorded (only
-        // `Battle` below makes a recorder).
-        if kind.is_sandbox() {
-            self.buildings.conquer(&mut self.world);
-        }
-        // Every battle is recorded from its first tick, a restaged one too.
-        let recorded = match &kind {
-            MatchKind::Battle(start) => {
-                let mode = start.settings.mode.name();
-                let place = if networked {
-                    "over the network"
-                } else {
-                    "on this machine"
-                };
-                let note = format!("{mode} on {}, played {place}", start.settings.map_name());
-                let recorder = gc_replay::Recorder::new(&setup, &self.world, note);
-                let recorder = match plan {
-                    Some(plan) => recorder.conquest(plan),
-                    None => recorder,
-                };
-                // A network match hashes as often as the machines compare,
-                // and keeps each system's hashes for a desync report.
-                Some(if networked {
-                    let recorder = recorder.checkpoint_every(gc_net::HASH_EVERY);
-                    (recorder.with_system_trail(), mode)
-                } else {
-                    (recorder, mode)
-                })
-            }
-            MatchKind::Restage(r) => {
-                let note = "A battle restaged from a Conquest match, played on this machine";
-                let recorder = gc_replay::Recorder::new(&r.replay.setup(), &self.world, note);
-                Some((recorder, "Restaged"))
-            }
-            MatchKind::Sandbox { .. } | MatchKind::Replay(_) => None,
-        };
-        self.recording = recorded.map(|(recorder, mode)| {
-            let dir = replays::folder();
-            replays::prune(&dir, replays::KEEP - 1);
-            let path = replays::new_path(&dir, replays::now(), mode);
-            Recording {
-                saver: gc_replay::saver::Saver::new(recorder.replay(), path),
-                recorder,
-                saved_at: None,
-            }
-        });
-        self.minds = tagged_alloc::scope(Tag::Ai, || {
-            Minds::new(terrain_view::ai_terrain(&self.heightmap, &nav)).live()
-        });
-        self.thread.reset();
-        // Online they first think after the first turn, which sets out the
-        // armies.
-        self.thread.given = networked.then(Vec::new);
+
         self.matches += 1;
-        self.drill = None;
-        self.sandbox = Sandbox::new(kind.is_sandbox());
-        self.hud.placer = kind.is_sandbox();
-        self.hud.place_tab = u8::from(roster);
+        let sandbox = matches!(kind, MatchKind::Sandbox { .. });
+        self.sandbox = Sandbox::new(sandbox);
+        self.hud.placer = sandbox;
+        self.hud.place_tab = u8::from(play.roster_table());
         self.hud.place_faction = 0;
         // Seeing through the woods stays in the sandbox, and the developer's
         // views are switched off with it.
-        self.reveal_all &= kind.is_sandbox();
-        self.lens = false;
-        self.show_blocked = false;
-        if self.atmosphere.panel_open() {
-            self.atmosphere.toggle_panel();
-        }
-        self.fog.reset();
-        self.camp_memory.reset();
-        self.hamlet_memory.reset();
-        self.parley = None;
-        self.parley_cache = None;
-        // Its deadline counts on the puppets' clock, which starts over, and
-        // the Execute it confirms belonged to the last match.
-        self.execute_armed = None;
-        self.rob = None;
-        self.company = None;
-        self.hired_names.clear();
-        self.attack_warn = None;
-        self.river_watch.reset();
-        self.river_picture.reset();
-        self.cinema.reset();
-        self.director.stop();
-        self.was_deploying = false;
-        self.land.reset();
+        self.reveal_all &= sandbox;
         // The lobby's time of day lights the match, unless `--look` says.
-        let time_of_day = match &kind {
-            MatchKind::Battle(start) => start.settings.time_of_day,
-            MatchKind::Sandbox { .. } | MatchKind::Replay(_) | MatchKind::Restage(_) => {
-                Default::default()
-            }
-        };
-        self.atmosphere.start(preset_of(time_of_day));
-        self.scars.reset();
-        self.parties = sandbox_parties();
-        self.battle = None;
-        self.speed = NORMAL_SPEED;
-        self.paused = false;
-        self.prev_positions.iter_mut().for_each(|p| *p = None);
-        self.pending.clear();
-        self.human_orders.clear();
-        self.selected.clear();
-        self.idle_from = None;
-        self.hud.forget_readout();
-        self.boxed.clear();
-        self.control_groups = Default::default();
-        self.armies = Default::default();
-        self.columns.clear();
-        self.road_preview = None;
-        self.last_group_key = None;
-        self.wheel.cancel();
-        // Regiment handles are reissued: a leftover pick or cool-down from
-        // the last match would match the new match's regiments.
-        self.formation_pick = None;
-        self.shown_formation = None;
-        self.theme_of_side = None;
+        let time_of_day = kind.start().map(|s| s.settings.time_of_day);
+        self.atmosphere
+            .start(preset_of(time_of_day.unwrap_or_default()));
         if let Some(sounds) = &mut self.sounds {
             sounds.new_match(self.heightmap.clone());
         }
-        self.attack_mark = None;
-        self.zone_look = None;
-        self.sim_clock = Duration::ZERO;
         self.fresh_puppets();
-        self.effects.clear();
-        self.lights.clear();
-        self.haze.clear();
-        self.renderer.clear_particles();
-        self.arrows = field::Arrows::new(field::MAX_STUCK);
-        self.siege.clear();
-        self.aftermath.clear();
-        self.ruin_clock = 0.0;
-        self.ambient.walkers.clear();
-        self.ambient.wildlife.clear();
-        self.ambient.birds.clear();
-        self.ambient.villagers.clear();
-        self.ambient.town.clear();
         self.ambient.hamlets = ambient::Hamlets::new(&self.heightmap);
         self.ambient.caravans = ambient::Caravans::new(&self.heightmap, &self.ambient.hamlets);
         match kind {
-            MatchKind::Battle(setup) if conquest => self.set_out_conquest(&setup),
-            MatchKind::Battle(setup) => self.set_out_battle(&setup),
-            MatchKind::Replay(r) => self.watch(r, stats_before),
-            MatchKind::Restage(r) => self.set_out_restage(*r),
+            MatchKind::Battle(start) if play == Play::Conquest => self.set_out_conquest(&start),
+            MatchKind::Battle(start) => self.set_out_battle(&start),
+            MatchKind::Continue(c) => self.take_up(*c),
+            MatchKind::Replay { replay, from } => self.watch(replay, from),
+            MatchKind::Restage(r) => {
+                if let Some(restaged) = restaged {
+                    self.set_out_restage(&r, restaged);
+                }
+            }
             MatchKind::Sandbox { .. } => self.start_zoom(camera::DEFAULT_DISTANCE),
         }
         self.new_chronicle();
+        if let Some(past) = past {
+            self.take_in(past);
+        }
         if let Some(note) = map_note {
             self.say(note.into());
         }
-        if self.online.is_some() {
-            // A joiner checks its map came out the same as the host's
-            // before saying it is ready.
-            let mine = gc_map::map_hash(&nav, &self.heightmap.ground());
-            let lan = self.menu.net();
-            let result = match lan.host_map() {
-                Some(host) if host.map_hash != mine => Err(format!(
-                    "the map came out differently on this machine (seed {}, map {:016x}, host's {:016x})",
-                    host.seed, mine, host.map_hash
-                )),
-                _ => Ok(()),
-            };
-            lan.loaded(result.clone());
-            if let (Err(why), Some(o)) = (result, &mut self.online) {
-                o.ended = Some(why);
-                self.menu.net().leave();
-            }
+        if let Some(mine) = map_hash {
+            self.check_map(mine);
         }
+    }
+
+    /// Tell the host this machine has its world, if its map came out the
+    /// same as the host's (`mine` is its fingerprint).
+    fn check_map(&mut self, mine: u64) {
+        let lan = self.menu.net();
+        let result = match lan.host_map() {
+            Some(host) if host.map_hash != mine => Err(format!(
+                "the map came out differently on this machine (seed {}, map {:016x}, host's {:016x})",
+                host.seed, mine, host.map_hash
+            )),
+            _ => Ok(()),
+        };
+        lan.loaded(result.clone());
+        if let (Err(why), Some(o)) = (result, &mut self.online) {
+            o.ended = Some(why);
+            self.menu.net().leave();
+        }
+    }
+
+    /// Forget the last match: what was picked, ordered, seen and marked in
+    /// it. Every field of the game is named here, so that a new one can't
+    /// be left out unnoticed.
+    fn forget_match(&mut self) {
+        self.person_buttons_reset();
+        self.new_chronicle();
+        if self.atmosphere.panel_open() {
+            self.atmosphere.toggle_panel();
+        }
+        let Running {
+            cinema,
+            was_deploying,
+            director,
+            person_free,
+            wheel,
+            predict,
+            person_t,
+            person_lead,
+            fx,
+            drill,
+            parties,
+            battle,
+            pending,
+            human_orders,
+            execute_armed,
+            zone_look,
+            prev_positions,
+            alpha,
+            said_left_out,
+            effects,
+            lights,
+            haze,
+            ambient,
+            arrows,
+            siege,
+            gate_swings,
+            aftermath,
+            ruin_clock,
+            decks_key,
+            dam_layout,
+            ramp_rows,
+            wall_lines_key,
+            volleys,
+            selected,
+            idle_from,
+            formation_pick,
+            shown_formation,
+            group,
+            group_commands,
+            last_brigade,
+            boxed,
+            control_groups,
+            armies,
+            army_plan,
+            road,
+            road_on,
+            road_preview,
+            columns,
+            last_group_key,
+            last_right,
+            attack_mark,
+            attack_warn,
+            parley,
+            parley_cache,
+            rob,
+            company,
+            hired_names,
+            hamlet_memory,
+            order_marks,
+            sim_clock,
+            speed,
+            paused,
+            lens,
+            show_blocked,
+            fog,
+            camp_memory,
+            river_watch,
+            river_picture,
+            land,
+            scars,
+            theme_of_side,
+            sky_news,
+            debris_told,
+            jam_told,
+            renderer,
+            hud,
+
+            // The new match's own, put in place by `install`.
+            heightmap: _,
+            map_key: _,
+            world: _,
+            minds: _,
+            thread: _,
+            matches: _,
+            puppets: _,
+            units: _,
+            other_units: _,
+            play: _,
+            sandbox: _,
+            blocked_marks: _,
+            scenery: _,
+            showroom: _,
+            chronicle: _,
+            post_game: _,
+            post_game_targets: _,
+            post_game_due: _,
+            post_game_auto: _,
+            siege_start: _,
+            reveal_all: _,
+            seed: _,
+            match_started: _,
+            online: _,
+            recording: _,
+            watching: _,
+            loading: _,
+            shelf: _,
+            ride: _,
+            look_grabbed: _,
+            steer_in: _,
+            person_down: _,
+            atmosphere: _,
+
+            // Kept from match to match: the window, the player's settings
+            // and tools, the art, and room kept from frame to frame.
+            window: _,
+            start_distance: _,
+            camera: _,
+            person_clock: _,
+            instances: _,
+            siege_scene: _,
+            gate_scene: _,
+            wall_scene: _,
+            bridge_scene: _,
+            decks: _,
+            wall_lines: _,
+            wall_anchors: _,
+            art: _,
+            commander: _,
+            buildings: _,
+            data: _,
+            army_shapes: _,
+            last_frame: _,
+            started: _,
+            input: _,
+            stats: _,
+            memory_timeline: _,
+            hidden_check: _,
+            resume_at: _,
+            frame_due: _,
+            fullscreen: _,
+            refresh: _,
+            overlay: _,
+            opts_gpu_times: _,
+            quality_override: _,
+            auto_resolution: _,
+            governor: _,
+            governed_preset: _,
+            no_governor: _,
+            caps: _,
+            graphics_told: _,
+            occluders: _,
+            scenery_models: _,
+            viewer: _,
+            viewer_scroll: _,
+            guide: _,
+            guide_scroll: _,
+            turn_scroll: _,
+            tip_book: _,
+            blurb_book: _,
+            data_label: _,
+            capacities: _,
+            menu: _,
+            updater: _,
+            ui: _,
+            ui_input: _,
+            ui_quads: _,
+            menu_open: _,
+            play_from: _,
+            hold_camera: _,
+            still_at: _,
+            fell_at: _,
+            coach: _,
+            data_hash: _,
+            quit: _,
+            sounds: _,
+            replay_list: _,
+            map_previews: _,
+        } = self;
+        cinema.reset();
+        *was_deploying = false;
+        director.stop();
+        *person_free = false;
+        wheel.cancel();
+        predict.reset();
+        *person_t = None;
+        *person_lead = Vec2::ZERO;
+        fx.reset_match();
+        *drill = None;
+        *parties = sandbox_parties();
+        *battle = None;
+        pending.clear();
+        human_orders.clear();
+        *execute_armed = None;
+        *zone_look = None;
+        prev_positions.fill(None);
+        *alpha = 0.0;
+        *said_left_out = false;
+        effects.clear();
+        lights.clear();
+        haze.clear();
+        ambient.felling.reset();
+        ambient.walkers.clear();
+        ambient.wildlife.clear();
+        ambient.birds.clear();
+        ambient.villagers.clear();
+        ambient.town.clear();
+        *arrows = field::Arrows::new(field::MAX_STUCK);
+        siege.clear();
+        *gate_swings = Default::default();
+        aftermath.clear();
+        *ruin_clock = 0.0;
+        *decks_key = (0, 0);
+        *dam_layout = Default::default();
+        *ramp_rows = Default::default();
+        *wall_lines_key = 0;
+        volleys.fill(Default::default());
+        selected.clear();
+        *idle_from = None;
+        // Regiment handles are given out again: a leftover pick or cool-down
+        // would match the new match's regiments.
+        *formation_pick = None;
+        *shown_formation = None;
+        group.clear();
+        group_commands.clear();
+        *last_brigade = 0;
+        boxed.clear();
+        *control_groups = Default::default();
+        *armies = Default::default();
+        *army_plan = None;
+        road.clear();
+        *road_on = false;
+        *road_preview = None;
+        columns.clear();
+        *last_group_key = None;
+        *last_right = None;
+        *attack_mark = None;
+        *attack_warn = None;
+        *parley = None;
+        *parley_cache = None;
+        *rob = None;
+        *company = None;
+        hired_names.clear();
+        hamlet_memory.reset();
+        order_marks.clear();
+        *sim_clock = Duration::ZERO;
+        *speed = NORMAL_SPEED;
+        *paused = false;
+        *lens = false;
+        *show_blocked = false;
+        fog.reset();
+        camp_memory.reset();
+        river_watch.reset();
+        river_picture.reset();
+        land.reset();
+        scars.reset();
+        *theme_of_side = None;
+        // The last match's weather and fires are no news in this one.
+        *sky_news = Default::default();
+        *debris_told = None;
+        *jam_told = None;
+        renderer.clear_particles();
+        hud.forget_readout();
+    }
+
+    /// Draw the ground, the minimap and the scenery of the map that has just
+    /// become the match's.
+    fn show_land(&mut self, land: Land) {
+        logln!(
+            "grubcraft: switching to {} (seed {:x}, {} tiles)",
+            self.map_key.map_or("a replay's own ground", MapKey::name),
+            self.seed,
+            self.heightmap.tiles
+        );
+        tagged_alloc::scope(Tag::Render, || {
+            land.ground.show(&self.heightmap, &mut self.renderer);
+            self.renderer.set_canopy(&land.canopy);
+        });
+        self.hud.terrain = land.minimap;
+        self.camera.map_size = self.heightmap.tiles as f32;
+        self.blocked_marks = land.blocked;
+        self.scenery = land.scenery;
     }
 
     /// What the panel calls a lobby match.
@@ -659,52 +797,13 @@ impl Running {
         }
     }
 
-    /// Make the lobby map `key` names and put it on screen.
-    fn use_map(&mut self, key: MapKey) {
-        self.map_key = Some(key);
-        self.show_map(key, make_map(key));
-    }
-
-    /// Draw `map` as the ground, the minimap and the scenery (`key` seeds
-    /// the trees). [`Game::use_map`] gives it the map `key` makes; a replay
-    /// recorded on an older map maker gives it the map drawn from its
-    /// stored ground, and then leaves `map_key` unset so the next match
-    /// makes its own map again.
-    fn show_map(&mut self, key: MapKey, map: Arc<Map>) {
-        self.heightmap = map;
-        self.decks_key = (0, 0);
-        self.dam_layout = dam_kit::DamLayout::default();
-        self.ramp_rows = ramp_kit::RampRows::default();
-        self.wall_lines_key = 0;
-        logln!(
-            "grubcraft: switching to {} (seed {:x}, {} tiles)",
-            key.name(),
-            self.seed,
-            self.heightmap.tiles
-        );
-        let hm = &self.heightmap;
-        tagged_alloc::scope(Tag::Render, || {
-            set_terrain(&mut self.renderer, hm);
-        });
-        // The renderer's land is bare again.
-        self.land.reset();
-        self.scars.reset();
-        self.river_picture.reset();
-        self.river_watch.reset();
-        self.hud.set_terrain(hm);
-        self.camera.map_size = hm.tiles as f32;
-        let nav = hm.sim_nav_costs();
-        self.blocked_marks = blocked_marks(&nav, hm.tiles);
-        // A Conquest map's trees are the same in every match on it, and on
-        // every machine; a Field Battle map's follow its seed.
-        let trees = match key {
-            MapKey::Field(k) => k.seed,
-            MapKey::Conquest { choice, seed, .. } => seed ^ choice as u64,
-        };
-        self.scenery = tagged_alloc::scope(Tag::Render, || {
-            scenery::Scenery::new(&self.heightmap, trees, &self.scenery_models)
-        });
-        self.renderer.set_canopy(&self.scenery.canopy());
+    /// The regiment types a match of `play` is played with.
+    fn table_of(&self, play: Play) -> &UnitTable {
+        if play.roster_table() == self.play.roster_table() {
+            &self.units
+        } else {
+            &self.other_units
+        }
     }
 
     /// Move the camera out to `default` tiles from the ground, or to where
@@ -754,7 +853,7 @@ impl Running {
                 &self.units.points,
                 &self.units.heroes,
                 &terrain_view::field_starts(&self.heightmap, setup.players.len()),
-                self.seed ^ self.matches.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                self.roll(),
                 self.online.as_ref().is_none_or(|o| o.host),
                 &mut self.minds,
                 &mut self.human_orders,
@@ -767,7 +866,8 @@ impl Running {
                 party_name(&set.parties, m.party())
             );
         }
-        self.seat(set.parties, set.me, setup);
+        self.seat(set.parties, set.me);
+        self.note_match(setup);
         // Look over your army towards the enemy.
         let focus = set.my_start + set.my_forward * 18.0;
         self.camera.focus = focus;
@@ -806,9 +906,14 @@ impl Running {
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
     }
 
-    /// Seat `parties` for a lobby match, this machine playing `me`, and
-    /// note them in the recording.
-    fn seat(&mut self, parties: Vec<Party>, me: PlayerId, setup: &MatchStart) {
+    /// What the computer players' tempers are rolled with.
+    fn roll(&self) -> u64 {
+        self.seed ^ self.matches.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
+
+    /// Seat `parties` for a match, this machine playing `me`, and note them
+    /// in the recording.
+    fn seat(&mut self, parties: Vec<Party>, me: PlayerId) {
         self.parties = parties;
         self.sandbox.side = me;
         self.battle = Some(Battle::new(Some(me)));
@@ -819,10 +924,78 @@ impl Running {
             header.data_hash = self.data_hash;
             header.players = replays::players(&self.parties);
             header.recorded_by = Some(me);
-            header.map = Some(setup.settings.map as u8);
             header.map_maker = Some(gc_map::MAP_MAKER);
             header.unit_names = unit_names;
         }
+    }
+
+    /// Note in the recording the lobby the match came from, for its map to
+    /// be made again and the match to be continued.
+    fn note_match(&mut self, setup: &MatchStart) {
+        let roll = self.roll();
+        let start = self.siege_start.as_ref().unwrap_or(setup);
+        if let Some(rec) = &mut self.recording {
+            let header = rec.recorder.header_mut();
+            header.map = Some(setup.settings.map as u8);
+            header.resume = unfinished::packed(start, roll);
+        }
+    }
+
+    /// Take up a match where its recording stopped: this machine's player
+    /// has their side again, and the computer players theirs, as they were.
+    /// Whoever else played it over the network, the computer stands in for.
+    fn take_up(&mut self, c: Unfinished) {
+        let start = &c.start;
+        let players = &start.players;
+        let me = start.local_player.min(players.len().saturating_sub(1)) as PlayerId;
+        self.seat(players.iter().map(battle::party_of).collect(), me);
+        tagged_alloc::scope(Tag::Ai, || {
+            for (i, slot) in players.iter().enumerate() {
+                let i = i as PlayerId;
+                if i == me {
+                    continue;
+                }
+                let level = match slot.kind {
+                    SlotKind::Ai => gc_ai::Difficulty::from_index(usize::from(slot.ai_level)),
+                    _ => gc_match::cover::COVER_LEVEL,
+                };
+                self.minds.add(if self.play == Play::Conquest {
+                    conquest_ai::mind_at(
+                        &self.data,
+                        &self.buildings,
+                        &self.heightmap,
+                        &conquest_ai::sides(start),
+                        i,
+                        level,
+                        c.roll,
+                    )
+                } else {
+                    battle::field_mind(i, slot.faction, level, c.roll)
+                });
+            }
+        });
+        self.start_zoom(80.0);
+        self.look_at(self.own_place(me));
+        self.lay_out(c.desk);
+    }
+
+    /// Where `side`'s main building stands, or else its first regiment.
+    fn own_place(&self, side: PlayerId) -> Vec2 {
+        let hall = self.world.structures().and_then(|s| {
+            let main = |v: &gc_sim::structures::StructureView| {
+                (s.buildings().get(usize::from(v.building)))
+                    .is_some_and(|b| b.role == gc_sim::structures::Role::Main)
+            };
+            s.iter().find(|v| v.owner == side && main(v))
+        });
+        let troops = || {
+            let mut all = self.world.regiments.iter();
+            all.find(|r| r.owner == side)
+                .map(|r| from_fx_vec(r.position))
+        };
+        (hall.map(|v| from_fx_vec(v.centre())))
+            .or_else(troops)
+            .unwrap_or(Vec2::splat(self.heightmap.tiles as f32 / 2.0))
     }
 
     /// Seat every side of a lobby Conquest match and, on the host (or
@@ -833,11 +1006,8 @@ impl Running {
         let me = setup
             .local_player
             .min(setup.players.len().saturating_sub(1)) as PlayerId;
-        self.seat(
-            setup.players.iter().map(battle::party_of).collect(),
-            me,
-            setup,
-        );
+        self.seat(setup.players.iter().map(battle::party_of).collect(), me);
+        self.note_match(setup);
         let siege = setup.settings.mode == GameMode::Siege;
         if self.online.as_ref().is_none_or(|o| o.host) {
             self.human_orders.extend(if siege {
@@ -856,7 +1026,7 @@ impl Running {
                     &conquest::factions(setup),
                 )
             });
-            let roll = self.seed ^ self.matches.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let roll = self.roll();
             tagged_alloc::scope(Tag::Ai, || {
                 conquest_ai::seat(
                     setup,
@@ -877,22 +1047,11 @@ impl Running {
         }
         // Look over your start; in a Siege, your hall, which stands at
         // the keep or the attackers' camp rather than a start.
-        let hall = siege
-            .then(|| self.world.structures())
-            .flatten()
-            .and_then(|s| {
-                let main = |v: &gc_sim::structures::StructureView| {
-                    (s.buildings().get(usize::from(v.building)))
-                        .is_some_and(|b| b.role == gc_sim::structures::Role::Main)
-                };
-                s.iter().find(|v| v.owner == me && main(v))
-            })
-            .map(|v| from_fx_vec(v.centre()));
-        let focus = hall.or_else(|| {
-            (conquest::player_starts(&self.heightmap, setup.players.len()).get(usize::from(me)))
-                .map(|&(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5))
-        });
-        let focus = focus.unwrap_or(Vec2::splat(self.heightmap.tiles as f32 / 2.0));
+        let start = (conquest::player_starts(&self.heightmap, setup.players.len()))
+            .get(usize::from(me))
+            .filter(|_| !siege)
+            .map(|&(x, y)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+        let focus = start.unwrap_or_else(|| self.own_place(me));
         self.camera.focus = focus;
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
         self.start_zoom(80.0);
@@ -902,30 +1061,25 @@ impl Running {
     /// Conquest match, this machine taking `me` and computer players the
     /// rest, and set its armies out as they stood (the first turn's
     /// `SpawnCopy` orders).
-    fn set_out_restage(&mut self, r: Restaging) {
+    fn set_out_restage(&mut self, r: &Restaging, restaged: Restaged) {
+        let Restaged { at, orders, me } = restaged;
         let parties = replays::parties(&r.replay.header);
-        self.parties = if parties.is_empty() {
-            sandbox_parties()
-        } else {
-            parties
-        };
-        self.sandbox.side = r.me;
-        self.battle = Some(Battle::new(Some(r.me)));
-        let unit_names = self.units.names.clone();
+        self.seat(
+            if parties.is_empty() {
+                sandbox_parties()
+            } else {
+                parties
+            },
+            me,
+        );
         if let Some(rec) = &mut self.recording {
             let header = rec.recorder.header_mut();
-            header.build = online::version();
-            header.data_hash = self.data_hash;
-            header.players = replays::players(&self.parties);
-            header.recorded_by = Some(r.me);
             header.map = r.replay.header.map;
-            header.map_maker = Some(gc_map::MAP_MAKER);
-            header.unit_names = unit_names;
             header.restaged = true;
         }
-        let roll = self.seed ^ self.matches.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        for side in gc_match::restage::sides(&r.orders) {
-            if side == r.me {
+        let roll = self.roll();
+        for side in gc_match::restage::sides(&orders) {
+            if side == me {
                 continue;
             }
             let faction = (self.parties.get(usize::from(side)))
@@ -939,15 +1093,22 @@ impl Running {
             );
             self.minds.add(mind);
         }
-        self.human_orders.extend_from_slice(&r.orders);
-        self.camera.focus = r.centre;
-        self.camera.focus_height = self.heightmap.height_at(r.centre.x, r.centre.y);
+        self.human_orders.extend(orders);
+        let centre = r.battle.centre;
+        self.camera.focus = centre;
+        self.camera.focus_height = self.heightmap.height_at(centre.x, centre.y);
         self.start_zoom(90.0);
+        self.say(format!(
+            "The battle of {} restaged: every regiment as it stood at {}.",
+            gc_ui::post_game::clock(r.battle.first / gc_sim::TICKS_PER_SECOND),
+            gc_ui::post_game::clock(at / gc_sim::TICKS_PER_SECOND)
+        ));
     }
 
     /// Set up watching `replay`: everyone's regiments in view, the sides
     /// named as they were, the camera over the armies.
-    fn watch(&mut self, replay: Arc<gc_replay::Replay>, stats_before: Vec<UnitStats>) {
+    fn watch(&mut self, replay: Arc<gc_replay::Replay>, from: Option<WatchFrom>) {
+        let stats_before = std::mem::replace(&mut self.units.stats, replay.units.clone());
         let parties = replays::parties(&replay.header);
         if !parties.is_empty() {
             self.parties = parties;
@@ -987,14 +1148,11 @@ impl Running {
             diverged_at: None,
             winding: None,
         });
-        // `GC_WATCH_FROM=SECONDS`: a developer's convenience for looking at
-        // a late moment of a long match.
-        let from = std::env::var("GC_WATCH_FROM").ok();
-        if let Some(s) = from.and_then(|v| v.parse::<u32>().ok()) {
-            self.wind_replay(s.saturating_mul(gc_sim::TICKS_PER_SECOND));
-        }
-        // A replay is a film: the director frames it until the viewer moves.
-        if !self.hold_camera {
+        if let Some(centre) = from.and_then(|f| f.centre) {
+            self.look_at(centre);
+        } else if !self.hold_camera {
+            // A replay is a film: the director frames it until the viewer
+            // moves.
             self.director.start(&self.camera);
         }
     }

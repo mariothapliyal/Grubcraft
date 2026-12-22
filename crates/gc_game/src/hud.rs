@@ -231,7 +231,7 @@ pub struct HudState {
     right_held: bool,
     /// Indices of the selected regiments, sorted; scratch for each frame.
     picked: Vec<u32>,
-    terrain: MinimapTerrain,
+    pub(crate) terrain: MinimapTerrain,
     dots: Vec<Dot>,
     nodes: Vec<NodeDot>,
     blocks: Vec<Block>,
@@ -273,10 +273,6 @@ pub struct HudState {
 const EXECUTE_CONFIRM_SECONDS: f32 = 3.0;
 
 impl HudState {
-    pub fn set_terrain(&mut self, hm: &Map) {
-        self.terrain = minimap_terrain(hm);
-    }
-
     pub fn press_left(&mut self) {
         self.input.left_pressed = true;
         self.left_held = true;
@@ -2386,7 +2382,7 @@ impl Running {
     /// tables number their troops differently, so one world cannot hold both.
     fn restart_sandbox(&mut self, roster: bool) {
         let (side, faction) = (self.sandbox.side, self.hud.place_faction);
-        self.restart_match(MatchKind::Sandbox { roster });
+        self.start_match_now(MatchKind::Sandbox { roster });
         self.sandbox.side = side;
         self.hud.place_faction = faction;
         self.say(if roster {

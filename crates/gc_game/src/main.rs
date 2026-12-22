@@ -232,6 +232,8 @@ mod headless;
 mod input;
 mod land;
 mod lights;
+mod load_tips;
+mod making;
 mod map_keys;
 mod marks;
 mod match_setup;
@@ -328,6 +330,7 @@ mod sounds;
 #[cfg(test)]
 mod titan_golden;
 mod titan_ui;
+mod unfinished;
 mod updater;
 mod viewer;
 mod wall_kit;
@@ -886,7 +889,7 @@ struct Running {
     /// Which regiment types are in play, and whether it is Conquest.
     play: Play,
     /// The building types, for Conquest worlds.
-    buildings: buildings::Table,
+    buildings: Arc<buildings::Table>,
     /// The game data as built, which Conquest matches are set up from.
     data: gc_data::GameData<'static>,
     sandbox: Sandbox,
@@ -1069,6 +1072,10 @@ struct Running {
     /// The in-battle bar: minimap and army tray.
     hud: hud::HudState,
     menu_open: bool,
+    /// The match being made, with the loading screen up in the menu's place.
+    loading: Option<making::Loading>,
+    /// The unfinished match the main menu offers to go on with.
+    shelf: unfinished::Shelf,
     /// Whether a match has started (the sim is frozen until then).
     match_started: bool,
     /// The music theme of the side being played, and whose it is: worked out
@@ -1670,6 +1677,7 @@ impl Running {
         } else {
             dt.mul_f32(self.pace())
         };
+        self.poll_loading();
         self.play_match(now, game_dt);
         self.look_at_own_zone();
         self.update_post_game();
@@ -1708,8 +1716,8 @@ impl Running {
         }
         self.push_order_marks();
         // The unit viewer shows one model on a bare field: none of the
-        // battlefield is drawn behind it.
-        let viewing = self.viewer.is_some();
+        // battlefield is drawn behind it, nor behind the loading screen.
+        let viewing = self.viewer.is_some() || self.loading.is_some();
         if !viewing {
             self.settle_wall_lines();
             self.push_placement_ghost();
@@ -2450,7 +2458,10 @@ impl Running {
             );
         }
 
-        if self.guide.is_some() {
+        if self.loading.is_some() {
+            self.hud.forget_hover();
+            self.run_loading();
+        } else if self.guide.is_some() {
             self.hud.forget_hover();
             self.run_guide();
         } else if self.post_game.is_some() && !self.menu_open {

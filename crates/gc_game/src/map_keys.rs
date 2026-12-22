@@ -31,6 +31,16 @@ pub(crate) enum MapKey {
 }
 
 impl MapKey {
+    /// What its trees are seeded with. A Conquest map's are the same in
+    /// every match on it, and on every machine; a Field Battle map's follow
+    /// its seed.
+    pub(crate) fn trees(self) -> u64 {
+        match self {
+            MapKey::Field(k) => k.seed,
+            MapKey::Conquest { choice, seed, .. } => seed ^ choice as u64,
+        }
+    }
+
     pub(crate) fn make(self) -> Map {
         match self {
             MapKey::Field(key) => key.make(),
@@ -167,23 +177,44 @@ pub(crate) fn print_memory(renderer: &Renderer) {
     }
 }
 
-/// Hand the renderer the ground to draw: its heights, and the grass's colour
-/// by land.
-pub(crate) fn set_terrain(renderer: &mut gc_render::Renderer, map: &Map) {
-    let (tint_side, tint) = terrain_view::ground_tint(map);
-    renderer.set_terrain(&Terrain {
-        size: map.side(),
-        samples_per_tile: gc_map::SAMPLES_PER_TILE,
-        max_height: map.max_height(),
-        water_level: map.water_level(),
-        water_levels: &map.tile_water_levels(),
-        heights: &map.samples,
-        cliff: &map.cliff_cells(),
-        tint: &tint,
-        tint_side,
-        look: &ground_look::ground_look(map),
-        flow: &map.flow,
-    });
+/// What the renderer draws the ground with besides the map itself: the
+/// grass's colour by land, the bare rock, the water.
+pub(crate) struct Ground {
+    tint_side: u32,
+    tint: Vec<[u8; 4]>,
+    water_levels: Vec<f32>,
+    cliff: Vec<u8>,
+    look: Vec<[u8; 4]>,
+}
+
+impl Ground {
+    pub(crate) fn of(map: &Map) -> Ground {
+        let (tint_side, tint) = terrain_view::ground_tint(map);
+        Ground {
+            tint_side,
+            tint,
+            water_levels: map.tile_water_levels(),
+            cliff: map.cliff_cells(),
+            look: ground_look::ground_look(map),
+        }
+    }
+
+    /// Hand it to `renderer`, with the heights of `map`, which it is of.
+    pub(crate) fn show(&self, map: &Map, renderer: &mut Renderer) {
+        renderer.set_terrain(&Terrain {
+            size: map.side(),
+            samples_per_tile: gc_map::SAMPLES_PER_TILE,
+            max_height: map.max_height(),
+            water_level: map.water_level(),
+            water_levels: &self.water_levels,
+            heights: &map.samples,
+            cliff: &self.cliff,
+            tint: &self.tint,
+            tint_side: self.tint_side,
+            look: &self.look,
+            flow: &map.flow,
+        });
+    }
 }
 
 /// A small square over every cell of ground no regiment can cross.
