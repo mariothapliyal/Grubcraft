@@ -242,21 +242,26 @@ impl Focus {
 
     /// Tab (`back`: Shift+Tab): step from the whole selection through each
     /// of its types in turn and round to the whole again. A selection of one
-    /// type has no focus.
+    /// type has no focus. Returns whether there was a type to step to.
     pub fn step(
         &mut self,
         selected: &[RegimentHandle],
         unit_of: impl Fn(RegimentHandle) -> Option<UnitId>,
         back: bool,
-    ) {
+    ) -> bool {
         let mut types: Vec<UnitId> = selected.iter().filter_map(|&h| unit_of(h)).collect();
         types.sort_unstable();
         types.dedup();
+        if types.len() < 2 {
+            self.0 = None;
+            return false;
+        }
         let at = (self.of(selected, unit_of)).and_then(|u| types.iter().position(|&t| t == u));
         // Place 0 is the whole selection.
         let places = types.len() + 1;
         let next = (at.map_or(0, |i| i + 1) + if back { places - 1 } else { 1 }) % places;
-        self.0 = (types.len() > 1 && next > 0).then(|| (types[next - 1], selected.to_vec()));
+        self.0 = (next > 0).then(|| (types[next - 1], selected.to_vec()));
+        true
     }
 
     /// The regiments the grid, the panel and the hero's abilities are about:
@@ -475,7 +480,7 @@ mod tests {
         let all = [regiment(1), regiment(2), regiment(3)];
         let mut focus = Focus::default();
         assert_eq!(focus.of(&all, unit), None);
-        focus.step(&all, unit, false);
+        assert!(focus.step(&all, unit, false));
         assert_eq!(focus.of(&all, unit), Some(3));
         focus.step(&all, unit, false);
         assert_eq!(focus.regiments(&all, unit), [regiment(1), regiment(2)]);
@@ -488,8 +493,9 @@ mod tests {
         assert_eq!(focus.of(&all[2..], unit), None);
         assert_eq!(focus.of(&[regiment(1), regiment(9)], unit), None);
         // One type has nothing to step through.
-        focus.step(&all[..2], unit, false);
+        assert!(!focus.step(&all[..2], unit, false));
         assert_eq!(focus.of(&all[..2], unit), None);
+        assert!(!focus.step(&[], unit, false));
     }
 
     #[test]

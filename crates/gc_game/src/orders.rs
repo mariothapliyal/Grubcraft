@@ -687,6 +687,7 @@ impl Running {
     /// wall when any of them carry shields. Regiments without shields form
     /// Tight instead of a shield wall.
     pub(crate) fn cycle_formation(&mut self) {
+        let focused = self.focused();
         let regiments = &self.world.regiments;
         let units = self.world.units();
         let tick = self.world.tick_count();
@@ -707,14 +708,20 @@ impl Running {
         let shielded = |r: &gc_sim::RegimentView| units[r.unit as usize].shield;
         // Cycle on from what F just ordered for this selection (its orders
         // may not have landed yet), else from where it stands now: a shield
-        // regiment's formation, since the rest stand in Tight for its wall.
+        // regiment's formation, since the rest stand in Tight for its wall;
+        // of the type in focus, as the grid shows.
         let current = match &self.formation_pick {
             Some((selection, f, at))
                 if **selection == *self.selected.regiments() && tick < at + 40 =>
             {
                 *f
             }
-            _ => ready().find(shielded).unwrap_or(first).formation,
+            _ => {
+                let shown = || ready().filter(|r| focused.contains(&r.handle));
+                (shown().find(shielded).or_else(|| shown().next()))
+                    .unwrap_or(first)
+                    .formation
+            }
         };
         let wedges = |r: &gc_sim::RegimentView| units[r.unit as usize].can_wedge();
         let next = match current {
@@ -811,15 +818,15 @@ impl Running {
         });
     }
 
-    /// Z: set the selection's spears and pikes against a charge, or, if
-    /// they all stand braced already, lift them. Only regiments with long
-    /// weapons out of the fight can brace. The selection's regiments that
-    /// shoot skirmish instead (see [`Self::toggle_skirmish`]).
+    /// Z: set the selection's spears and pikes (those of the type in focus,
+    /// if one is) against a charge, or, if they all stand braced already,
+    /// lift them. Only regiments with long weapons out of the fight can
+    /// brace. Those that shoot skirmish instead (see
+    /// [`Self::toggle_skirmish`]).
     pub(crate) fn toggle_brace(&mut self) {
         let units = self.world.units();
         let spears: Vec<_> = self
-            .selected
-            .regiments()
+            .focused()
             .iter()
             .filter_map(|&h| self.world.regiments.get(h))
             .filter(|r| units[r.unit as usize].reach && !r.morale.broken())
@@ -866,14 +873,13 @@ impl Running {
         });
     }
 
-    /// Z for the selection's regiments that shoot: keep away from melee
+    /// Z for the regiments that shoot, as [`Self::toggle_brace`]: keep away from melee
     /// (they step back and shoot again), or, if they all do already, stop.
     /// Returns whether there were any.
     pub(crate) fn toggle_skirmish(&mut self) -> bool {
         let units = self.world.units();
         let bows: Vec<_> = self
-            .selected
-            .regiments()
+            .focused()
             .iter()
             .filter_map(|&h| self.world.regiments.get(h))
             .filter(|r| units[r.unit as usize].can_skirmish() && !r.morale.broken())
@@ -1026,11 +1032,10 @@ impl Running {
         });
     }
 
-    /// The selected regiments that may plant stakes now, each with the
-    /// stakes of its faction's to plant.
+    /// The selected regiments (those of the type in focus, if one is) that
+    /// may plant stakes now, each with the stakes of its faction's to plant.
     pub(crate) fn plantable(&self) -> Vec<(RegimentHandle, gc_sim::BuildingId)> {
-        self.selected
-            .regiments()
+        self.focused()
             .iter()
             .filter_map(|&h| {
                 let unit = self.world.regiments.get(h)?.unit;

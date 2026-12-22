@@ -25,8 +25,7 @@ use crate::{
 /// their keys with battle orders, so they ask it where they are handled.
 pub(crate) fn sandbox_tool(code: KeyCode, shift: bool, conquest: bool) -> bool {
     match code {
-        KeyCode::Tab
-        | KeyCode::KeyI
+        KeyCode::KeyI
         | KeyCode::KeyK
         | KeyCode::KeyT
         | KeyCode::KeyL
@@ -494,20 +493,21 @@ mod tests {
         let online = sandbox_tools_on(true, false, false, true);
         assert!(sandbox && replay);
         assert!(!conquest && !field_battle && !online);
-        for code in [
-            KeyCode::Tab,
-            KeyCode::KeyL,
-            KeyCode::KeyI,
-            KeyCode::F10,
-            KeyCode::KeyB,
-        ] {
+        for code in [KeyCode::KeyL, KeyCode::KeyI, KeyCode::F10, KeyCode::KeyB] {
             assert!(sandbox_tool(code, false, false), "{code:?}");
         }
-        // Orders, the clock and the workers' build menu are no tools.
+        // Orders, the clock, the workers' build menu and Tab (which steps
+        // through the types selected in any match) are no tools.
         assert!(!sandbox_tool(KeyCode::KeyB, false, true));
         assert!(!sandbox_tool(KeyCode::KeyR, false, false));
         assert!(sandbox_tool(KeyCode::KeyR, true, false));
-        for code in [KeyCode::KeyQ, KeyCode::KeyP, KeyCode::Minus, KeyCode::KeyC] {
+        for code in [
+            KeyCode::KeyQ,
+            KeyCode::KeyP,
+            KeyCode::Minus,
+            KeyCode::KeyC,
+            KeyCode::Tab,
+        ] {
             assert!(!sandbox_tool(code, false, false), "{code:?}");
         }
     }

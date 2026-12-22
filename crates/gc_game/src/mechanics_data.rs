@@ -1459,7 +1459,7 @@ fn controls_entry() -> GuideEntry {
     fact(
         &mut f,
         "Tab",
-        "Steps through the types selected (Shift back): grid and hero abilities follow, orders go to all",
+        "Steps through the types selected (Shift back). The grid, Z, C and abilities are theirs; other orders go to all",
     );
     fact(
         &mut f,
