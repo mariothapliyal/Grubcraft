@@ -9,7 +9,7 @@ Every third-party crate the game uses, why, and what it costs. Policy: see [10 Â
 | `wgpu` 30 | `gc_render` | One GPU API over Metal (Mac), DirectX 12 (Windows) and Vulkan | The largest dependency. Built with only the `metal`, `dx12`, `vulkan`, `wgsl` backends/frontends; GL and WebGPU are off |
 | `winit` 0.30 | `gc_game` | Windows, input, Mac trackpad gestures | 0.31 is still in beta; move when it's stable |
 | `glam` 0.34 | `gc_render`, `gc_game`, `gc_ai`, `gc_map`, `gc_match` | Vector/matrix maths for rendering, the camera, the computer players' tactics and the map's drawing views (floats, never in the sim) | Small, SIMD |
-| `ttf-parser` 0.25 (`std` only) | `gc_type` | Reads the interface's two faces: which characters they have, their widths and their outlines | Pure Rust, forbids `unsafe`, no dependencies. Variable fonts and layout tables are off |
+| `skrifa` 0.50 (`std` only) | `gc_type` | Reads the interface's two faces: which characters they have, their widths and their outlines | Google Fonts' own reader, kept up to date (`ttf-parser`, the smaller choice, is no longer maintained). Pure Rust. Brings `read-fonts`, `font-types` and `yoke`; hinting is not used |
 | `ab_glyph_rasterizer` 0.1 | `gc_type` | Turns a glyph's outline into antialiased coverage | Tiny, no dependencies, a little `unsafe` for SIMD. Already in the lock file through `winit`'s Linux window frames |
 | `bytemuck` 1 | `gc_render`, `gc_game`, `gc_assets`, `gc_data` | Safe casting of instance data to GPU bytes | Tiny |
 | `pollster` 1 | `gc_game` | Blocks on wgpu's async setup calls; avoids an async runtime | Tiny |
