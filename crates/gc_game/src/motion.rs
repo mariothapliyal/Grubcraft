@@ -313,8 +313,8 @@ fn gait(
         (run, walk, 1.0 - share)
     };
     show.key = key::GAIT;
-    show.pose = main.looping(phase * main.seconds());
-    show.run = (over > 0.0 && !told.coarse).then(|| (other.looping(phase * other.seconds()), over));
+    show.pose = main.round(phase);
+    show.run = (over > 0.0 && !told.coarse).then(|| (other.round(phase), over));
     Some(())
 }
 
@@ -561,8 +561,12 @@ impl Motion {
         } else {
             goal
         };
+        if self.guard <= 0.0 {
+            self.stance = Stance::None;
+            return None;
+        }
         let clip = clips.clip(model, action).filter(|c| c.act != Act::Idle)?;
-        (self.guard > 0.0).then(|| (name, clip.at(depth), self.guard))
+        Some((name, clip.at(depth), self.guard))
     }
 
     /// Walk `distance` tiles (negative: backwards) in a gait that covers
@@ -638,10 +642,19 @@ impl Motion {
             }
             self.arms = fade;
         }
-        let body = self.from.base.part() * self.body.left(now);
-        let (arms, old) = (self.arms.left(now), self.from.upper.part());
+        let (body, arms) = (self.body.left(now), self.arms.left(now));
+        let base = Held::of(show.pose, 1.0);
+        // One plain move, as most men play: nothing to lay on it.
+        if show.run.is_none() && upper.is_none() && body == 0.0 && arms == 0.0 {
+            self.shown = Shown {
+                base,
+                ..Shown::default()
+            };
+            return layers;
+        }
+        let (body, old) = (body * self.from.base.part(), self.from.upper.part());
         self.shown = Shown {
-            base: Held::of(show.pose, 1.0),
+            base,
             run: show.run.map_or(Held::default(), |(p, w)| Held::of(p, w)),
             // Out of nothing it fades in, over legs and arms that walk on;
             // under another upper body's move it is there from the first.

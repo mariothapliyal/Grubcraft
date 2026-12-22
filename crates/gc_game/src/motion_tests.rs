@@ -116,6 +116,23 @@ fn a_stride_advances_by_the_ground_covered() {
 }
 
 #[test]
+fn a_stride_goes_round_its_clip_as_a_loop_does() {
+    let models = crate::models::load().expect("the model pack");
+    let clips = Clips::new(&models);
+    let yari = models.by_name("Yari Ashigaru").expect("the model");
+    let walk = clips.clip(yari, Action::Walk).expect("a walk");
+    let frame = |p: Pose| f32::from(p.rows[0]) - walk.first_row as f32 + p.blend;
+    for k in 0..64 {
+        let phase = (k as f32 + 0.5) / 64.0;
+        let (a, b) = (walk.round(phase), walk.looping(phase * walk.seconds()));
+        assert!((frame(a) - frame(b)).abs() < 1e-3, "{phase}: {a:?} {b:?}");
+    }
+    // Rounded up to the very end, he is back at the first frame.
+    let end = walk.round(1.0);
+    assert_eq!((end.rows[1], end.blend), (walk.first_row as u16, 1.0));
+}
+
+#[test]
 fn a_walk_gives_way_to_a_run_with_speed() {
     assert_eq!(run_share(0.8, 1.6), 0.0);
     assert_eq!(run_share(3.0, 1.6), 1.0);
