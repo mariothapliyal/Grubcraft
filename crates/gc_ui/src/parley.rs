@@ -6,7 +6,7 @@
 //! own. Like the rest of this crate it knows nothing of the simulation: the
 //! game fills a [`ParleyPanel`] with words and numbers each frame.
 
-use crate::draw::{CELL_H, CELL_W, Color, DrawList, Rect, fit, mix, wrap};
+use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, wrap};
 use crate::ui::theme;
 
 /// What the panel shows for one hamlet.
@@ -33,8 +33,8 @@ pub struct ParleyPanel {
     pub warning: Option<String>,
 }
 
-/// Where the bars start, in characters from the column's left edge.
-const BAR_AT: i32 = 8;
+/// Where the bars start, in pixels from the column's left edge.
+const BAR_AT: i32 = 64;
 const BAR_H: i32 = 10;
 
 fn ink_muted() -> Color {
@@ -60,7 +60,7 @@ fn labelled_bar(
     v: i32,
 ) {
     draw.text(x, y, 1, ink_muted(), label);
-    let track = Rect::new(x + BAR_AT * CELL_W, y + (CELL_H - BAR_H) / 2, w, BAR_H);
+    let track = Rect::new(x + BAR_AT, y + (LINE_H - BAR_H) / 2, w, BAR_H);
     draw.rect(track.inset(-1), theme::INK);
     let empty = mix(theme::LINEN, theme::INK, 0.15);
     if lo == 0 {
@@ -81,10 +81,10 @@ fn labelled_bar(
 /// Draw the panel in `r` (the army tray's whole box).
 pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
     let inner = r.inset(8);
-    if inner.w < 120 || inner.h < CELL_H * 3 {
+    if inner.w < 120 || inner.h < LINE_H * 3 {
         return;
     }
-    let line = CELL_H + 2;
+    let line = LINE_H + 2;
     let mut y = inner.y - 2;
     let head = format!("{}  -  {}", p.title, p.kind);
     draw.text_bold(inner.x, y, 1, theme::MADDER, &head);
@@ -92,8 +92,7 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
     if !p.met {
         draw.text(inner.x, y, 1, theme::INK, "Not yet met");
         let hint = "Walk a unit up to the green to meet them. Then you can trade and give gifts.";
-        let chars = (inner.w / CELL_W).max(10) as usize;
-        for l in wrap(hint, chars).iter().take(3) {
+        for l in wrap(hint, 1, inner.w.max(80)).iter().take(3) {
             y += line;
             draw.text(inner.x, y, 1, ink_muted(), l);
         }
@@ -103,37 +102,29 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
     // right.
     let two = inner.w >= 420;
     let left_w = if two { inner.w * 11 / 20 } else { inner.w };
-    let chars = (left_w / CELL_W).max(10) as usize;
     let top = y;
     draw.text(inner.x, y, 1, ink_muted(), "Counts you");
     let [r8, g8, b8] = p.stance_color;
-    draw.text_bold(
-        inner.x + BAR_AT * CELL_W,
-        y,
-        1,
-        [r8, g8, b8, 255],
-        &p.stance,
-    );
+    draw.text_bold(inner.x + BAR_AT, y, 1, [r8, g8, b8, 255], &p.stance);
     y += line;
-    let bar_w = (left_w - BAR_AT * CELL_W - 5 * CELL_W).clamp(40, 160);
+    let bar_w = (left_w - BAR_AT - 40).clamp(40, 160);
     labelled_bar(draw, (inner.x, y, bar_w), "Liking", (-100, 100), p.liking);
     y += line;
     labelled_bar(draw, (inner.x, y, bar_w), "Trust", (0, 100), p.trust);
     y += line;
     for reason in p.reasons.iter().take(2) {
-        draw.text(inner.x, y, 1, theme::INK, &fit(reason, chars));
+        draw.text(inner.x, y, 1, theme::INK, &fit(reason, 1, left_w.max(80)));
         y += line;
     }
     if two {
         let x = inner.x + left_w + 12;
         let col = Rect::new(x, top, inner.right() - x, inner.bottom() - top);
-        let chars = (col.w / CELL_W).max(10) as usize;
         let mut cy = col.y;
         draw.text_bold(col.x, cy, 1, theme::WOAD, "Market");
         cy += line;
         for q in &p.quotes {
-            for l in wrap(q, chars) {
-                if cy + CELL_H > inner.bottom() {
+            for l in wrap(q, 1, col.w.max(80)) {
+                if cy + LINE_H > inner.bottom() {
                     break;
                 }
                 draw.text(col.x, cy, 1, theme::INK, &l);
@@ -142,16 +133,15 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
         }
     } else {
         for q in p.quotes.iter().take(2) {
-            if y + CELL_H > inner.bottom() {
+            if y + LINE_H > inner.bottom() {
                 break;
             }
-            draw.text(inner.x, y, 1, theme::INK, &fit(q, chars));
+            draw.text(inner.x, y, 1, theme::INK, &fit(q, 1, left_w.max(80)));
             y += line;
         }
     }
     if let Some(w) = &p.warning {
-        let chars = (inner.w / CELL_W).max(10) as usize;
-        let lines = wrap(w, chars);
+        let lines = wrap(w, 1, inner.w.max(80));
         let h = lines.len() as i32 * line + 6;
         let band = Rect::new(inner.x - 4, inner.bottom() - h, inner.w + 8, h);
         draw.rect(band, mix(theme::LINEN, [255, 250, 230, 255], 0.45));

@@ -6,7 +6,7 @@
 //! this draws the row and reports which one was clicked. A button that is
 //! [`SlotState::Blocked`] is dim but still clicks, so the game can say why.
 
-use crate::draw::{CELL_W, DrawList, Rect, fit};
+use crate::draw::{DrawList, Rect, fit, text_width};
 use crate::hud::{HudEvent, HudInput, SlotState, WIDGET_POWER, muted_ink, slot_colors};
 use crate::ui::{Press, theme};
 
@@ -79,11 +79,15 @@ pub(crate) fn draw(
             theme::MADDER
         };
         draw.text(inner.x, inner.y, 1, key_color, key);
-        let x = inner.x + (key.len() as i32 + 1) * CELL_W;
-        let chars = ((inner.right() - x) / CELL_W).max(1) as usize;
-        draw.text(x, inner.y, 1, text, &fit(b.name, chars));
-        let chars = (inner.w / CELL_W).max(1) as usize;
-        draw.text(inner.x, inner.y + 16, 1, muted_ink(), &fit(b.detail, chars));
+        let x = inner.x + text_width(key, 1) + 8;
+        draw.text(x, inner.y, 1, text, &fit(b.name, 1, inner.right() - x));
+        draw.text(
+            inner.x,
+            inner.y + 16,
+            1,
+            muted_ink(),
+            &fit(b.detail, 1, inner.w),
+        );
         over.push(r);
     }
 }

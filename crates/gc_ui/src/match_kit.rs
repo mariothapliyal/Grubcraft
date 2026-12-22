@@ -9,7 +9,7 @@
 //! little state machine ([`ChatBox`]) the game feeds with keys, so it is
 //! tested here too.
 
-use crate::draw::{CELL_H, CELL_W, Color, DrawList, Rect, fit, mix, text_width, wrap};
+use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, tail, text_width, typable, wrap};
 use crate::hud::{HudEvent, HudInput, SlotState, WIDGET_KIT, muted_ink, slot_colors};
 use crate::ui::{Press, theme};
 
@@ -35,7 +35,9 @@ const WHEEL_X: i32 = 84;
 const WHEEL_Y: i32 = 46;
 
 const MARGIN: i32 = 8;
-const ROW: i32 = CELL_H + 2;
+const ROW: i32 = LINE_H + 2;
+/// Room a player's name has before a chat line or on a ping.
+const NAME_W: i32 = 120;
 const BOX_H: i32 = 26;
 /// Text laid on the battlefield sits on a dark plate to stay readable.
 const PLATE: Color = [20, 12, 6, 150];
@@ -255,7 +257,7 @@ impl ChatBox {
         };
         match key {
             ChatKey::Char(c) => {
-                if (' '..='~').contains(&c) && text.chars().count() < MAX_CHAT {
+                if typable(c) && text.chars().count() < MAX_CHAT {
                     text.push(c);
                 }
                 ChatAction::None
@@ -476,7 +478,7 @@ fn header(line: &ChatLine) -> (&'static str, String) {
         LineKind::All => "[All] ",
         LineKind::Ping => "",
     };
-    (tag, format!("{}: ", fit(&line.from, 16)))
+    (tag, format!("{}: ", fit(&line.from, 1, NAME_W)))
 }
 
 /// Draw the kit, report clicks, note in `over` each rectangle that takes
@@ -554,11 +556,11 @@ fn ping_marker(draw: &mut DrawList, field: Rect, p: &PingMark, at: [f32; 2], now
         let w = 14 - row;
         draw.rect(Rect::new(cx + 2, cy - 34 + row, w, 1), faded(color, solid));
     }
-    let label = format!("{}: {}", fit(p.from, 16), p.choice.label());
+    let label = format!("{}: {}", fit(p.from, 1, NAME_W), p.choice.label());
     let w = text_width(&label, 1) + 10;
-    let plate = Rect::new(cx - w / 2, cy - 34 - CELL_H - 8, w, CELL_H + 4);
+    let plate = Rect::new(cx - w / 2, cy - 34 - LINE_H - 8, w, LINE_H + 4);
     draw.rect(plate, faded(PLATE, solid));
-    let name = format!("{}: ", fit(p.from, 16));
+    let name = format!("{}: ", fit(p.from, 1, NAME_W));
     let x = plate.x + 5;
     draw.text(x, plate.y + 2, 1, faded(bright(p.color), solid), &name);
     draw.text(
@@ -603,7 +605,7 @@ fn chat_log(draw: &mut DrawList, field: Rect, kit: &KitData, now_ms: u64) {
         return;
     }
     let width = chat_box_rect(field).w;
-    let max_chars = ((width - 12) / CELL_W).max(8) as usize;
+    let room = (width - 12).max(64);
     // Each line wrapped; the oldest are dropped if the lot would be tall.
     let mut rows: Vec<(Vec<String>, &ChatLine, f32)> = lines
         .iter()
@@ -611,7 +613,7 @@ fn chat_log(draw: &mut DrawList, field: Rect, kit: &KitData, now_ms: u64) {
             let (tag, who) = header(l);
             let head = tag.len() + who.len();
             let whole = format!("{tag}{who}{}", l.text);
-            let mut wrapped = wrap(&whole, max_chars);
+            let mut wrapped = wrap(&whole, 1, room);
             // The header always opens the first row, even when wrapped
             // before the words after it.
             if wrapped
@@ -675,7 +677,7 @@ fn chat_box(draw: &mut DrawList, field: Rect, b: &ChatBox, now_ms: u64) {
     draw.boxed(r, theme::FIELD_CLOTH, 2);
     let who = if b.team() { "[Team] " } else { "[All] " };
     let who_color = if b.team() { theme::WOAD } else { theme::MADDER };
-    draw.text_bold(r.x + 8, r.y + (r.h - CELL_H) / 2, 1, who_color, who);
+    draw.text_bold(r.x + 8, r.y + (r.h - LINE_H) / 2, 1, who_color, who);
     let hint = "Enter send  Tab team/all  Esc cancel";
     let hint_w = text_width(hint, 1) + 12;
     let show_hint = r.w > 2 * hint_w + 80;
@@ -685,19 +687,20 @@ fn chat_box(draw: &mut DrawList, field: Rect, b: &ChatBox, now_ms: u64) {
         r.right() - 8
     };
     if show_hint {
-        draw.text(right + 4, r.y + (r.h - CELL_H) / 2, 1, muted_ink(), hint);
+        draw.text(right + 4, r.y + (r.h - LINE_H) / 2, 1, muted_ink(), hint);
     }
     let x0 = r.x + 8 + text_width(who, 1);
-    let room = ((right - x0 - CELL_W) / CELL_W).max(1) as usize;
+    // With room left for the caret.
+    let room = right - x0 - 8;
     // Long lines show their end, where the caret is.
     let text = b.text();
     let count = text.chars().count();
-    let shown: String = text.chars().skip(count.saturating_sub(room)).collect();
-    let y = r.y + (r.h - CELL_H) / 2;
-    draw.text(x0, y, 1, theme::INK, &shown);
+    let shown = tail(text, 1, room);
+    let y = r.y + (r.h - LINE_H) / 2;
+    draw.text(x0, y, 1, theme::INK, shown);
     if (now_ms / 500).is_multiple_of(2) {
-        let cx = x0 + text_width(&shown, 1);
-        draw.rect(Rect::new(cx, y + 1, 2, CELL_H - 2), theme::INK);
+        let cx = x0 + text_width(shown, 1);
+        draw.rect(Rect::new(cx, y + 1, 2, LINE_H - 2), theme::INK);
     }
     if count > MAX_CHAT - 20 {
         let n = format!("{count}/{MAX_CHAT}");
@@ -738,10 +741,10 @@ fn vote_banner(
     } else {
         yes.x - panel.x - 16
     };
-    let text = fit(&text, (room / CELL_W).max(4) as usize);
+    let text = fit(&text, 1, room.max(32));
     draw.text_bold(
         panel.x + 10,
-        panel.y + (panel.h - CELL_H) / 2,
+        panel.y + (panel.h - LINE_H) / 2,
         1,
         theme::INK,
         &text,
@@ -794,8 +797,8 @@ fn vote_banner(
 /// "Rejoining: catching up, 60%" with a bar, in the middle of the field.
 fn catch_up_banner(draw: &mut DrawList, field: Rect, c: &CatchUpBanner) {
     let lines = catch_up_lines(c);
-    let chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1) as i32;
-    let w = (chars * CELL_W + 48).min(field.w);
+    let widest = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
+    let w = (widest + 48).min(field.w);
     let h = 2 * ROW + 24 + 18;
     let r = Rect::new(
         field.x + (field.w - w) / 2,
@@ -819,8 +822,8 @@ fn catch_up_banner(draw: &mut DrawList, field: Rect, c: &CatchUpBanner) {
 /// "Paused by Ana: 47 s" in the middle of the field.
 fn pause_banner(draw: &mut DrawList, field: Rect, p: &PauseBanner) {
     let lines = pause_lines(p);
-    let chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1) as i32;
-    let w = (chars * CELL_W + 48).min(field.w);
+    let widest = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
+    let w = (widest + 48).min(field.w);
     let h = lines.len() as i32 * ROW + 24;
     let r = Rect::new(
         field.x + (field.w - w) / 2,
@@ -903,13 +906,16 @@ mod tests {
         let mut s = String::new();
         let mut last: Option<(u16, u16)> = None;
         for q in d.quads.iter().filter(|q| q.glyph != SOLID) {
-            if let Some((x, y)) = last
-                && (q.pos[1] != y || q.pos[0] > x + CELL_W as u16)
+            let Some(ch) = q.ch() else {
+                continue;
+            };
+            if let Some((end, y)) = last
+                && (q.pos[1] != y || q.pos[0] > end + 1)
             {
                 s.push(' ');
             }
-            s.push((q.glyph as u8 + 32) as char);
-            last = Some((q.pos[0], q.pos[1]));
+            s.push(ch);
+            last = Some((q.pos[0] + q.size[0], q.pos[1]));
         }
         s
     }
@@ -984,7 +990,7 @@ mod tests {
         assert_eq!(b.text(), "hello!");
         // Control characters and what the font can't show are not typed.
         b.key(ChatKey::Char('\u{7}'));
-        b.key(ChatKey::Char('é'));
+        b.key(ChatKey::Char('\u{4e2d}'));
         assert_eq!(b.text(), "hello!");
         assert_eq!(
             b.key(ChatKey::Enter),
@@ -1104,12 +1110,7 @@ mod tests {
             "the log keeps to the left half"
         );
         // The name is tinted by the player's colour (brightened a little).
-        let name_glyph = r
-            .draw
-            .quads
-            .iter()
-            .find(|q| q.glyph == u32::from(b'A' - 32))
-            .unwrap();
+        let name_glyph = r.draw.quads.iter().find(|q| q.ch() == Some('A')).unwrap();
         assert!(name_glyph.color[0] > name_glyph.color[2], "reddish");
         // After ten seconds they are gone.
         let r = run(&kit, &mut Press::default(), at_ms(LINE_LIFE_MS + 5_000));
@@ -1164,7 +1165,7 @@ mod tests {
             .draw
             .quads
             .iter()
-            .filter(|q| q.glyph == u32::from(b'o' - 32))
+            .filter(|q| q.ch() == Some('o'))
             .map(|q| i32::from(q.pos[1]))
             .min()
             .unwrap();

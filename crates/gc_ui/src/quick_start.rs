@@ -6,7 +6,7 @@
 //! rectangles and the HUD's pixel icons on a 160 by 88 grid scaled to fit.
 
 use crate::conquest::{GRUB_NODE, MARROW_NODE};
-use crate::draw::{CELL_H, CELL_W, Color, DrawList, Rect, fit, wrap};
+use crate::draw::{Color, DrawList, LINE_H, Rect, fit, wrap};
 use crate::hud::rgb;
 use crate::icons::{self, Icon};
 use crate::ui::theme;
@@ -64,7 +64,7 @@ pub(crate) fn draw(draw: &mut DrawList, area: Rect) {
     draw.boxed(area, theme::FIELD_CLOTH, 2);
     let inner = area.inset(10);
     draw.text_bold(inner.x, inner.y, 2, theme::MADDER, "Quick start");
-    let top = inner.y + 2 * CELL_H + 6;
+    let top = inner.y + 2 * LINE_H + 6;
     let n = STEPS.len() as i32;
     let row_h = ((inner.bottom() - top - (n - 1) * GAP) / n).clamp(40, ART_H + 12);
     for (i, step) in STEPS.iter().enumerate() {
@@ -89,15 +89,15 @@ fn draw_step(d: &mut DrawList, row: Rect, i: usize, step: &Step) {
     let badge = Rect::new(x, row.y + 8, 24, 24);
     d.rect(badge, theme::MADDER);
     d.text_centered(badge, 1, theme::LINEN, &(i + 1).to_string());
-    d.text_bold(badge.right() + 8, row.y + 12, 2, theme::INK, step.title);
-    let chars = ((row.right() - x - 10) / CELL_W).max(1) as usize;
-    let lines = wrap(step.text, chars);
+    d.text_bold(badge.right() + 8, row.y + 5, 2, theme::INK, step.title);
+    let room = row.right() - x - 10;
+    let lines = wrap(step.text, 1, room);
     for (k, line) in lines.iter().enumerate() {
-        let y = row.y + 12 + 2 * CELL_H + 4 + k as i32 * CELL_H;
-        if y + CELL_H > row.bottom() - 2 {
+        let y = row.y + 12 + 2 * LINE_H + 4 + k as i32 * LINE_H;
+        if y + LINE_H > row.bottom() - 2 {
             break;
         }
-        d.text(x, y, 1, theme::INK, &fit(line, chars));
+        d.text(x, y, 1, theme::INK, &fit(line, 1, room));
     }
 }
 
@@ -303,15 +303,15 @@ mod tests {
         // spans list and card, 1192 by 552.
         let area = Rect::new(44, 100, 1192, 552);
         let inner = area.inset(10);
-        let top = inner.y + 2 * CELL_H + 6;
+        let top = inner.y + 2 * LINE_H + 6;
         let n = STEPS.len() as i32;
         let row_h = ((inner.bottom() - top - (n - 1) * GAP) / n).clamp(40, ART_H + 12);
         let side = row_h - 12;
         let x = 8 + side * ART_W / ART_H + 14;
-        let chars = ((inner.w - x - 10) / CELL_W).max(1) as usize;
-        let room = (row_h - 12 - 2 * CELL_H - 4 - 2) / CELL_H;
+        let width = inner.w - x - 10;
+        let room = (row_h - 12 - 2 * LINE_H - 4 - 2) / LINE_H;
         for s in &STEPS {
-            let lines = wrap(s.text, chars).len() as i32;
+            let lines = wrap(s.text, 1, width).len() as i32;
             assert!(lines <= room, "{}: {lines} lines, room for {room}", s.title);
         }
     }

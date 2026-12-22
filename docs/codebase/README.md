@@ -14,7 +14,7 @@ These pages say how the code works **today**. The numbered design documents next
 | [Game application](game-app.md) | The window, the frame, the match life cycle, input, camera, `main.rs` | `gc_game` |
 | [Presentation](presentation.md) | How soldiers, dead, scenery, buildings, effects and sound are made each frame | `gc_game`, `gc_audio` |
 | [Renderer](render.md) | Every pass, buffers, shaders, quality tiers | `gc_render` |
-| [Interface](ui.md) | The panel toolkit, HUD, menus, lobby, Guide | `gc_ui`, `gc_game` |
+| [Interface](ui.md) | The panel toolkit, HUD, menus, lobby, Guide | `gc_ui`, `gc_type`, `gc_game` |
 | [Everything around it](infra.md) | Network play, replays, maps, packs, the updater, bakers, CI, scripts | `gc_net`, `gc_replay`, `gc_map`, `gc_match`, `gc_assets`, `gc_platform`, `tools/*` |
 
 ## The whole thing in one page

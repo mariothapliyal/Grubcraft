@@ -268,15 +268,16 @@ impl Settings {
         self.player_name = self
             .player_name
             .chars()
-            .filter(|c| (' '..='~').contains(c))
+            .filter(|&c| crate::draw::typable(c))
             .take(16)
             .collect();
+        crate::lobby::cut_name(&mut self.player_name);
         if self.player_name.trim().is_empty() {
             self.player_name = "Player".into();
         }
         self.player_color %= crate::lobby::COLORS;
         self.last_game = (self.last_game.trim().chars())
-            .filter(|c| (' '..='~').contains(c))
+            .filter(|&c| crate::draw::typable(c))
             .take(64)
             .collect();
         self.ui_scale = self.ui_scale.clamp(75, 150);

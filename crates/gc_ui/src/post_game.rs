@@ -14,7 +14,7 @@
 //! overlap it. Escape is "Back to the field".
 
 pub use crate::conquest::clock;
-use crate::draw::{CELL_H, CELL_W, Rect, fit, mix, text_width, wrap};
+use crate::draw::{LINE_H, Rect, fit, mix, text_width, wrap};
 use crate::hud::rgb;
 use crate::ui::{ButtonStyle, Press, Ui, theme};
 
@@ -269,21 +269,21 @@ impl PostGameScreen {
             .rect(Rect::new(0, 0, ui.screen.0, ui.screen.1), theme::SCRIM);
         ui.panel(l.panel);
         // Room for the banner: the panel less the length text on the right.
-        let room = ((l.panel.w - 48 - 160 - 40) / 16).max(4) as usize;
+        let room = (l.panel.w - 48 - 160 - 40).max(64);
         ui.banner(
             l.panel.x + 24,
             l.panel.y - 10,
             2,
-            &fit(&self.data.headline, room),
+            &fit(&self.data.headline, 2, room),
         );
         let length = format!("Match length {}", clock(self.data.length_secs));
-        let room = ((l.panel.w - 48) / 3) as usize;
+        let room = (l.panel.w - 48) / 3;
         ui.label_right(
             l.panel.right() - 24,
             l.panel.y + 14,
             1,
             theme::INK_MUTED,
-            &fit(&length, room / CELL_W as usize),
+            &fit(&length, 1, room),
         );
 
         for (i, r) in l.tabs.iter().enumerate() {
@@ -322,13 +322,12 @@ impl PostGameScreen {
     fn chart(&self, ui: &mut Ui, area: Rect) {
         let d = &self.data;
         ui.draw.boxed(area, theme::FIELD_CLOTH, 2);
-        let chars = ((area.w - 16) / CELL_W).max(1) as usize;
         ui.label(
             area.x + 8,
             area.y + 5,
             1,
             theme::INK_MUTED,
-            &fit(GRAPH_CAPTIONS[self.tab], chars),
+            &fit(GRAPH_CAPTIONS[self.tab], 1, area.w - 16),
         );
         let series = &d.graphs[self.tab];
         let peak = series.iter().flatten().copied().max().unwrap_or(0).max(1);
@@ -364,7 +363,7 @@ impl PostGameScreen {
             plot.y - 4,
             1,
             theme::INK,
-            &fit(&peak_text, (left_margin / CELL_W).max(1) as usize),
+            &fit(&peak_text, 1, left_margin),
         );
         ui.label_right(plot.x - 4, plot.bottom() - 12, 1, theme::INK, "0");
         let minutes = total / 60;
@@ -436,15 +435,15 @@ impl PostGameScreen {
     /// A swatch and name for each player, in lines as wide as the chart.
     fn legend(&self, ui: &mut Ui, area: Rect) {
         let (mut x, mut y) = (area.x, area.y);
-        let max_chars = ((area.w - 20) / CELL_W).max(4) as usize;
+        let name_room = (area.w - 20).clamp(32, 128);
         for p in &self.data.players {
-            let name = fit(&p.name, max_chars.min(16));
+            let name = fit(&p.name, 1, name_room);
             let w = 14 + text_width(&name, 1) + 14;
             if x > area.x && x + w > area.right() {
                 x = area.x;
-                y += CELL_H + 2;
+                y += LINE_H + 2;
             }
-            if y + CELL_H > area.bottom() {
+            if y + LINE_H > area.bottom() {
                 break;
             }
             ui.draw.rect(Rect::new(x, y + 3, 10, 10), theme::INK);
@@ -464,7 +463,6 @@ impl PostGameScreen {
             "Biggest battles",
         );
         let mut event = None;
-        let chars = |w: i32| (w / CELL_W).max(1) as usize;
         if self.data.battles.is_empty() {
             let r = Rect::new(l.battles.x, l.battles.y + 24, l.battles.w, 40);
             ui.draw.boxed(r, theme::FIELD_CLOTH, 2);
@@ -474,7 +472,7 @@ impl PostGameScreen {
                 r.y + 12,
                 1,
                 theme::INK_MUTED,
-                &fit(line, chars(r.w - 16)),
+                &fit(line, 1, r.w - 16),
             );
         }
         // Buttons keep their ids when fewer than MAX_BATTLES rows show.
@@ -482,18 +480,24 @@ impl PostGameScreen {
         for (i, r) in l.rows.iter().enumerate() {
             let b = &self.data.battles[i];
             ui.draw.boxed(r.row, theme::FIELD_CLOTH, 2);
-            let tw = chars(r.text.w);
-            ui.label(r.text.x, r.text.y, 1, theme::INK, &fit(&b.headline(), tw));
-            let lines = wrap(&b.losses_text(), tw);
+            let tw = r.text.w;
+            ui.label(
+                r.text.x,
+                r.text.y,
+                1,
+                theme::INK,
+                &fit(&b.headline(), 1, tw),
+            );
+            let lines = wrap(&b.losses_text(), 1, tw);
             for (k, line) in lines.iter().take(2).enumerate() {
                 let line = if k == 1 && lines.len() > 2 {
-                    fit(&format!("{line} ..."), tw)
+                    fit(&format!("{line} ..."), 1, tw)
                 } else {
                     line.clone()
                 };
                 ui.label(
                     r.text.x,
-                    r.text.y + (CELL_H + 1) * (k as i32 + 1),
+                    r.text.y + (LINE_H + 1) * (k as i32 + 1),
                     1,
                     theme::INK_MUTED,
                     &line,
@@ -516,14 +520,13 @@ impl PostGameScreen {
 
     /// The deadliest regiment and the funny stat.
     fn stats(&self, ui: &mut Ui, area: Rect) {
-        let chars = (area.w / CELL_W).max(1) as usize;
         // Play both sides: the rounds take the room of the two stats.
         if let Some(rounds) = &self.data.rounds {
             ui.draw
                 .text_bold(area.x, area.y, 1, theme::MADDER, "Both sides");
             for (k, line) in rounds.lines.iter().take(3).enumerate() {
-                let y = area.y + CELL_H + 4 + k as i32 * (CELL_H + 4);
-                ui.label(area.x, y, 1, theme::INK, &fit(line, chars));
+                let y = area.y + LINE_H + 4 + k as i32 * (LINE_H + 4);
+                ui.label(area.x, y, 1, theme::INK, &fit(line, 1, area.w));
             }
             return;
         }
@@ -542,7 +545,7 @@ impl PostGameScreen {
         for (k, (title, text)) in stats.into_iter().enumerate() {
             let y = area.y + k as i32 * (STATS_H / 2);
             ui.draw.text_bold(area.x, y, 1, theme::MADDER, title);
-            ui.label(area.x, y + CELL_H + 2, 1, theme::INK, &fit(text, chars));
+            ui.label(area.x, y + LINE_H + 2, 1, theme::INK, &fit(text, 1, area.w));
         }
     }
 }
@@ -642,8 +645,8 @@ mod tests {
         let mut out: Vec<Quad> = Vec::new();
         for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
             let again = out.iter().any(|o| {
-                o.glyph == q.glyph
-                    && o.size == q.size
+                o.ch() == q.ch()
+                    && o.size[1] == q.size[1]
                     && (i32::from(o.pos[0]) - i32::from(q.pos[0])).abs() <= 1
                     && (i32::from(o.pos[1]) - i32::from(q.pos[1])).abs() <= 1
             });
@@ -660,14 +663,17 @@ mod tests {
         let mut out = String::new();
         let mut last = (u16::MAX, 0u16);
         for q in g {
-            let ch = char::from(b' ' + q.glyph as u8);
+            let Some(ch) = q.ch() else {
+                continue;
+            };
+            // A space has no quad: a gap after the last glyph's end is one.
             if q.pos[1] != last.0 {
                 out.push('\n');
-            } else if q.pos[0] > last.1 + q.size[0] {
+            } else if q.pos[0] > last.1 + 1 {
                 out.push(' ');
             }
             out.push(ch);
-            last = (q.pos[1], q.pos[0]);
+            last = (q.pos[1], q.pos[0] + q.size[0]);
         }
         out
     }

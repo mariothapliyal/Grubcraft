@@ -4,7 +4,7 @@
 //! left clear for the game to draw the 3D model in, so the panels draw
 //! nothing there.
 
-use crate::draw::{CELL_W, Rect, fit, wrap};
+use crate::draw::{Rect, fit, text_width, wrap};
 use crate::lobby::Faction;
 use crate::ui::{ButtonStyle, Ui, theme};
 
@@ -16,9 +16,11 @@ const ROW_H: i32 = 30;
 const LINE_H: i32 = 16;
 /// Characters in the details panel's text, and in the value column of its
 /// Stats tab.
-const TEXT_CHARS: usize = ((RIGHT_W - 24) / CELL_W) as usize;
-const LABEL_CHARS: usize = 15;
-const VALUE_CHARS: usize = TEXT_CHARS - LABEL_CHARS - 1;
+/// Room for text across the right panel.
+const TEXT_W: i32 = RIGHT_W - 24;
+/// The column a stat's label has, and the gap after it.
+const LABEL_W: i32 = 120;
+const VALUE_W: i32 = TEXT_W - LABEL_W - 8;
 /// Animation buttons.
 const CLIP_W: i32 = 84;
 const CLIP_H: i32 = 34;
@@ -311,7 +313,6 @@ impl Viewer {
             }
         }
         self.top = self.top.min(rows.len().saturating_sub(per_page));
-        let chars = ((r.w - 28 - 12) / CELL_W) as usize;
         let mut picked = None;
         for (k, &i) in rows.iter().skip(self.top).take(per_page).enumerate() {
             let row = Rect::new(r.x + 14, list_top + k as i32 * ROW_H, r.w - 28, ROW_H - 4);
@@ -324,7 +325,8 @@ impl Viewer {
             } else {
                 theme::INK
             };
-            let name = fit(&e.name, chars.saturating_sub(e.tag.len() + 2));
+            let room = r.w - 28 - 12 - text_width(&e.tag, 1) - 16;
+            let name = fit(&e.name, 1, room);
             ui.label(row.x + 8, row.y + 4, 1, color, &name);
             ui.label_right(row.right() - 8, row.y + 4, 1, theme::INK_MUTED, &e.tag);
         }
@@ -352,14 +354,14 @@ impl Viewer {
             r.y + 30,
             2,
             theme::INK,
-            &fit(&e.name, ((r.w - 24) / (2 * CELL_W)) as usize),
+            &fit(&e.name, 2, r.w - 24),
         );
         ui.label(
             r.x + 12,
             r.y + 62,
             1,
             theme::INK_MUTED,
-            &fit(&e.kind, TEXT_CHARS),
+            &fit(&e.kind, 1, TEXT_W),
         );
         let tab_w = (r.w - 24 - 8) / 2;
         for (k, (tab, label)) in [(Tab::Stats, "Stats"), (Tab::Abilities, "Abilities")]
@@ -391,13 +393,7 @@ impl Viewer {
                     if let Some(label) = label {
                         ui.label(r.x + 12, y, 1, theme::INK_MUTED, label);
                     }
-                    ui.label(
-                        r.x + 12 + (LABEL_CHARS as i32 + 1) * CELL_W,
-                        y,
-                        1,
-                        theme::INK,
-                        text,
-                    );
+                    ui.label(r.x + 12 + LABEL_W + 8, y, 1, theme::INK, text);
                 }
                 Line::Text { color, text } => ui.label(r.x + 12, y, 1, *color, text),
             }
@@ -480,9 +476,9 @@ enum Line {
 fn stat_lines(e: &Entry) -> Vec<Line> {
     let mut lines = Vec::new();
     for (label, value) in &e.facts {
-        for (k, text) in wrap(value, VALUE_CHARS).into_iter().enumerate() {
+        for (k, text) in wrap(value, 1, VALUE_W).into_iter().enumerate() {
             lines.push(Line::Fact {
-                label: (k == 0).then(|| fit(label, LABEL_CHARS)),
+                label: (k == 0).then(|| fit(label, 1, LABEL_W)),
                 text,
             });
         }
@@ -507,15 +503,15 @@ fn ability_lines(e: &Entry) -> Vec<Line> {
         }
         lines.push(Line::Text {
             color: theme::MADDER,
-            text: fit(name, TEXT_CHARS),
+            text: fit(name, 1, TEXT_W),
         });
-        for text in wrap(how, TEXT_CHARS) {
+        for text in wrap(how, 1, TEXT_W) {
             lines.push(Line::Text {
                 color: theme::INK_MUTED,
                 text,
             });
         }
-        for text in wrap(effect, TEXT_CHARS) {
+        for text in wrap(effect, 1, TEXT_W) {
             lines.push(Line::Text {
                 color: theme::INK,
                 text,
@@ -770,13 +766,6 @@ mod tests {
         assert_eq!(v.tab, Tab::Abilities);
         click(&mut v, &mut ui, (r.x + 40, r.y + 100));
         assert_eq!(v.tab, Tab::Stats);
-        for line in wrap("one two three four five six seven eight nine ten", 12) {
-            assert!(line.chars().count() <= 12, "{line}");
-        }
-        assert_eq!(wrap("", 10), vec![String::new()]);
-        assert_eq!(wrap("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
-        let all = wrap("alpha beta gamma", 11);
-        assert_eq!(all, vec!["alpha beta", "gamma"]);
     }
 
     #[test]

@@ -513,7 +513,7 @@ pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
 
 // ---- formatting -----------------------------------------------------------
 
-/// Keep to what the 8x16 font can draw (printable ASCII).
+/// Keep to printable ASCII, which every face and the logs can show.
 fn ascii(s: &str) -> String {
     s.chars()
         .map(|c| match c {
@@ -1657,7 +1657,7 @@ mod tests {
                     ui.end_frame();
                     for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
                         assert!(
-                            i32::from(q.pos[0]) + 8 <= screen.0
+                            i32::from(q.pos[0]) + i32::from(q.size[0]) <= screen.0
                                 && i32::from(q.pos[1]) + 16 <= screen.1,
                             "{}: a glyph runs off the {screen:?} screen",
                             data.mechanics[i].name
@@ -1666,10 +1666,7 @@ mod tests {
                     let mut glyphs: Vec<_> =
                         ui.draw.quads.iter().filter(|q| q.glyph != SOLID).collect();
                     glyphs.sort_by_key(|q| (q.pos[1], q.pos[0]));
-                    text = glyphs
-                        .iter()
-                        .map(|q| char::from(b' ' + q.glyph as u8))
-                        .collect();
+                    text = glyphs.iter().filter_map(|q| q.ch()).collect();
                     let before = g.scroll();
                     // The wheel over the middle of the card.
                     g.wheel(screen, (screen.0 * 3 / 4, screen.1 / 2), 5);

@@ -6,7 +6,7 @@
 //! (keys A and S), which the game fills from [`HeroPanel::abilities`].
 //! Drawn above the bar's left end, over the battlefield.
 
-use crate::draw::{CELL_W, DrawList, Rect, fit, mix, text_width};
+use crate::draw::{DrawList, Rect, fit, mix, text_width};
 use crate::hud::{
     GRID_KEYS, HERO_ABILITIES, HERO_SLOT_FIRST, dim_ink, draw_portrait, health_color, ink_meter,
     linen_light, muted_ink,
@@ -206,10 +206,9 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
 
     let x = portrait.right() + 6;
     let w = r.right() - 10 - x;
-    let chars = (w / CELL_W).max(1) as usize;
-    draw.text_bold(x, r.y + 9, 1, theme::INK, &fit(hero.name, chars));
+    draw.text_bold(x, r.y + 9, 1, theme::INK, &fit(hero.name, 1, w));
     let sub = format!("Lv {} {}", hero.level, hero.role);
-    draw.text(x, r.y + 25, 1, muted_ink(), &fit(&sub, chars));
+    draw.text(x, r.y + 25, 1, muted_ink(), &fit(&sub, 1, w));
     let hp_frac = hero.hp as f32 / hero.max_hp.max(1) as f32;
     ink_meter(
         draw,
@@ -228,7 +227,7 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
         XP_COLOR,
         theme::LINEN_DK,
     );
-    draw.text(x, r.y + 58, 1, muted_ink(), &fit(&hp, chars));
+    draw.text(x, r.y + 58, 1, muted_ink(), &fit(&hp, 1, w));
 
     // Ranks and cooldowns, then the three item slots.
     let row_y = r.bottom() - 10 - ROW_H;
@@ -367,12 +366,11 @@ mod tests {
         let (mut d, mut over) = (DrawList::default(), Vec::new());
         draw(&mut d, 592, &h, &mut over);
         // "1:24" is four glyphs, drawn.
-        let glyph = |c: char| u32::from(c as u8 - b' ');
-        let t: Vec<u32> = "1:24".chars().map(glyph).collect();
+        let t: Vec<Option<char>> = "1:24".chars().map(Some).collect();
         assert!(
             d.quads
                 .windows(4)
-                .any(|w| w.iter().map(|q| q.glyph).eq(t.iter().copied()))
+                .any(|w| w.iter().map(crate::draw::Quad::ch).eq(t.iter().copied()))
         );
     }
 
@@ -383,12 +381,11 @@ mod tests {
         h.revive_secs = Some(NO_REVIVE);
         let (mut d, mut over) = (DrawList::default(), Vec::new());
         draw(&mut d, 592, &h, &mut over);
-        let glyph = |c: char| u32::from(c as u8 - b' ');
         let has = |text: &str| {
-            let t: Vec<u32> = text.chars().map(glyph).collect();
+            let t: Vec<Option<char>> = text.chars().map(Some).collect();
             d.quads
                 .windows(t.len())
-                .any(|w| w.iter().map(|q| q.glyph).eq(t.iter().copied()))
+                .any(|w| w.iter().map(crate::draw::Quad::ch).eq(t.iter().copied()))
         };
         assert!(
             has("--:--"),
@@ -405,12 +402,11 @@ mod tests {
         let (mut d, mut over) = (DrawList::default(), Vec::new());
         draw(&mut d, 592, &h, &mut over);
         // "3m", not "130s": two glyphs of the text are at most 16px wide.
-        let glyph = |c: char| u32::from(c as u8 - b' ');
-        let t = [glyph('3'), glyph('m')];
+        let t = [Some('3'), Some('m')];
         assert!(
             d.quads
                 .windows(2)
-                .any(|w| w[0].glyph == t[0] && w[1].glyph == t[1])
+                .any(|w| w[0].ch() == t[0] && w[1].ch() == t[1])
         );
     }
 

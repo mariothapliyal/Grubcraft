@@ -9,6 +9,8 @@ Every third-party crate the game uses, why, and what it costs. Policy: see [10 Â
 | `wgpu` 30 | `gc_render` | One GPU API over Metal (Mac), DirectX 12 (Windows) and Vulkan | The largest dependency. Built with only the `metal`, `dx12`, `vulkan`, `wgsl` backends/frontends; GL and WebGPU are off |
 | `winit` 0.30 | `gc_game` | Windows, input, Mac trackpad gestures | 0.31 is still in beta; move when it's stable |
 | `glam` 0.34 | `gc_render`, `gc_game`, `gc_ai`, `gc_map`, `gc_match` | Vector/matrix maths for rendering, the camera, the computer players' tactics and the map's drawing views (floats, never in the sim) | Small, SIMD |
+| `ttf-parser` 0.25 (`std` only) | `gc_type` | Reads the interface's two faces: which characters they have, their widths and their outlines | Pure Rust, forbids `unsafe`, no dependencies. Variable fonts and layout tables are off |
+| `ab_glyph_rasterizer` 0.1 | `gc_type` | Turns a glyph's outline into antialiased coverage | Tiny, no dependencies, a little `unsafe` for SIMD. Already in the lock file through `winit`'s Linux window frames |
 | `bytemuck` 1 | `gc_render`, `gc_game`, `gc_assets`, `gc_data` | Safe casting of instance data to GPU bytes | Tiny |
 | `pollster` 1 | `gc_game` | Blocks on wgpu's async setup calls; avoids an async runtime | Tiny |
 | `xxhash-rust` 0.8 (`xxh3` only) | `gc_sim`, `gc_assets` | Fast, well-distributed per-tick state hashes for desync detection; asset ids | Pure Rust, `no_std` |
@@ -55,6 +57,8 @@ These run in `gc_bake` and in `gc_game`'s build script (and in the game itself o
 |---|---|---|
 | Soldier models (`assets/models.pak`) | Soldiers on the field | CC0: the Yari Ashigaru and the Ember Clans models made for Grubcraft on Quaternius's Farmer (the archer's bow clips from Quaternius's Ranger, the Onmyoji's casting clips from Quaternius's Wizard, the riders' horses Quaternius's Horse and Horse_White), the Carrion Concord and Brood models made for Grubcraft (the Brood's on their own insect rigs), Quaternius (Alien, Orc Skull) and CDmir (Alien Bug, baker test only); listed in `CREDITS.md` and on the in-game credits screen |
 | Sound effects and music loops (`assets/audio/sounds.gcsnd`) | Game audio | Synthesised by `tools/gc_sfx`; original work, no third-party licence. Except the 16 battle cries, layered from CC0 recordings and one CC-BY 3.0 clip (credited on the credits screen); sources in `assets/audio/README.md` |
+| Grenze 700, cut to Latin (`crates/gc_type/fonts/grenze-700.ttf`) | Titles in menus and the HUD | SIL Open Font License 1.1, text beside it (`grenze-OFL.txt`). Copyright 2019 The Grenze Project Authors. No reserved font name. Made by `scripts/subset_fonts.py` from `@fontsource/grenze` |
+| Fira Sans Condensed 500, cut to Latin (`crates/gc_type/fonts/fira-sans-condensed-500.ttf`) | All other interface text | SIL Open Font License 1.1, text beside it (`fira-sans-condensed-OFL.txt`). Digitized data copyright 2012-2016 The Mozilla Foundation and Telefonica S.A. No reserved font name. Made by `scripts/subset_fonts.py` from `@fontsource/fira-sans-condensed` |
 | Glyphs rasterised from DejaVu Sans Mono (`crates/gc_render/src/debug_font.rs`) | Dev overlay text | Bitstream Vera / DejaVu licence: free to use, modify and redistribute, including embedded; the fonts' names may not be reused for modified versions. Copyright (c) 2003 Bitstream, Inc. (Bitstream Vera); DejaVu changes are in the public domain |
 
 ## Deliberately not used

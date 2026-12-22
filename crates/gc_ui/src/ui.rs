@@ -4,7 +4,7 @@
 //! length changes under the player (games found on the network) calls
 //! `reserve_ids` for the rows it does not draw.
 
-use crate::draw::{Color, DrawList, Rect, fit, text_width};
+use crate::draw::{Color, DrawList, Rect, fit, tail, text_width, typable};
 
 pub mod theme {
     use crate::draw::Color;
@@ -294,9 +294,9 @@ impl Ui {
         let banner = self.banner(panel.x + 24, panel.y - 8, 2, title);
         if !hint.is_empty() {
             let x = banner.right() + 20;
-            let room = ((panel.right() - 24 - x) / 8).max(0) as usize;
+            let room = panel.right() - 24 - x;
             self.draw
-                .text(x, panel.y + 12, 1, theme::INK_MUTED, &fit(hint, room));
+                .text(x, panel.y + 12, 1, theme::INK_MUTED, &fit(hint, 1, room));
         }
         banner
     }
@@ -369,7 +369,7 @@ impl Ui {
             self.draw.border(face.inset(2), 2, theme::WELD);
         }
         let scale = if r.h >= 44 { 2 } else { 1 };
-        let label = fit(label, ((r.w - 12) / (8 * scale)).max(1) as usize);
+        let label = fit(label, scale, r.w - 12);
         let text_r = if down {
             Rect::new(r.x + 1, r.y + 2, r.w, r.h)
         } else {
@@ -511,16 +511,15 @@ impl Ui {
         }
         let mid = Rect::new(r.x + arrow, r.y, r.w - 2 * arrow, r.h);
         let value = options[*index];
-        let chars = (mid.w / 8).max(1) as usize;
         let ty = mid.y + (mid.h - 16) / 2;
         let lab = format!("{label}: ");
         // A long value drops its label rather than be cut short.
-        if label.is_empty() || lab.len() + value.chars().count() > chars {
-            let text = fit(value, chars);
+        if label.is_empty() || text_width(&lab, 1) + text_width(value, 1) > mid.w {
+            let text = fit(value, 1, mid.w);
             self.draw.text_centered(mid, 1, theme::INK, &text);
         } else {
             // The label in the muted ink, the value in the strong one.
-            let total = fit(&format!("{lab}{value}"), chars);
+            let total = fit(&format!("{lab}{value}"), 1, mid.w);
             let x = mid.x + (mid.w - text_width(&total, 1)) / 2;
             let split = lab.chars().count().min(total.chars().count());
             let (a, b): (String, String) = (
@@ -542,8 +541,8 @@ impl Ui {
         true
     }
 
-    /// A one-line text box. Printable ASCII only. True when the text
-    /// changed.
+    /// A one-line text box for anything the body face can show. True when
+    /// the text changed.
     pub fn text_field(
         &mut self,
         r: Rect,
@@ -592,7 +591,7 @@ impl Ui {
         let mut submitted = false;
         if focused {
             for ch in self.input.typed.chars() {
-                if (' '..='~').contains(&ch) && value.chars().count() < max_chars {
+                if typable(ch) && value.chars().count() < max_chars {
                     value.push(ch);
                     changed = true;
                 }
@@ -622,23 +621,22 @@ impl Ui {
             self.draw.border(r.inset(2), 1, theme::WOAD);
         }
         let y = r.y + (r.h - 16) / 2;
-        let visible = (r.w - 20) / 8;
+        let visible = r.w - 20;
         if value.is_empty() && !focused {
             self.draw.text(
                 r.x + 10,
                 y,
                 1,
                 theme::PLACEHOLDER,
-                &fit(placeholder, visible.max(1) as usize),
+                &fit(placeholder, 1, visible),
             );
         } else {
             // Show the tail so the cursor end is always visible.
-            let count = value.chars().count() as i32;
-            let skip = (count - (visible - 1)).max(0) as usize;
-            let shown: String = value.chars().skip(skip).collect();
-            self.draw.text(r.x + 10, y, 1, theme::INK, &shown);
+            // With room left for the cursor itself.
+            let shown = tail(value, 1, visible - 2);
+            self.draw.text(r.x + 10, y, 1, theme::INK, shown);
             if focused {
-                let cursor_x = r.x + 10 + shown.chars().count() as i32 * 8;
+                let cursor_x = r.x + 10 + text_width(shown, 1);
                 self.draw.rect(Rect::new(cursor_x, y, 2, 16), theme::MADDER);
             }
         }
@@ -921,13 +919,14 @@ mod tests {
         assert!(ui.text_focused());
         ui.begin_frame(
             UiInput {
-                typed: "abc\u{e9}".into(),
+                typed: "abc\u{e9}\u{4e2d}\n".into(),
                 ..Default::default()
             },
             (800, 600),
         );
         assert!(ui.text_field(r, &mut s, 8, "hint"));
-        assert_eq!(s, "abc");
+        assert_eq!(s, "abc\u{e9}");
+        s.pop();
         ui.begin_frame(
             UiInput {
                 backspace: true,
