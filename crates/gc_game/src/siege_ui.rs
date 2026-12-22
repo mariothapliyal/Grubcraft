@@ -403,11 +403,10 @@ impl Running {
                         view.attacks(by),
                         from.is_some(),
                     );
-                    let at = (self.world.holdings().get(usize::from(holding)))
-                        .map(|h| from_fx_vec(h.at));
-                    lines.push(
-                        at.map_or_else(|| told(line.clone()), |at| told(line.clone()).at(at)),
-                    );
+                    let mut news = told(line);
+                    news.at = (self.world.holdings().get(usize::from(holding)))
+                        .map(|h| from_fx_vec(h.at).to_array());
+                    lines.push(news);
                 }
                 Event::BeaconLit { comes, .. } => {
                     lines.push(told(beacon_lit_news(attacker, comes.saturating_sub(now))));

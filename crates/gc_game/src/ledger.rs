@@ -14,8 +14,9 @@ pub(crate) struct Building {
     /// Its building type.
     pub kind: u16,
     pub finished: bool,
-    /// An upgrade is going on, and it is a main building's.
+    /// An upgrade is going on.
     pub upgrading: bool,
+    /// It is a main building, whose upgrades are told as tiers.
     pub main: bool,
     /// Its training queue, the one in training first.
     pub queue: Vec<u16>,

@@ -13,6 +13,7 @@ use crate::convert::from_fx_vec;
 use crate::{Running, buildings, ledger};
 
 /// Keys of the banners, the same from frame to frame.
+const RESULT: u32 = 0;
 const ENDED: u32 = 1;
 const WAITING: u32 = 2;
 const OUT: u32 = 3;
@@ -50,6 +51,13 @@ fn banner(key: u32, urgency: u8, kind: AlertKind, text: impl Into<String>) -> Ob
     }
 }
 
+/// The banner's words for an online match that has stopped here for `why`,
+/// which may be a whole sentence.
+fn ended_words(why: &str) -> String {
+    let why = why.trim_end_matches('.');
+    format!("The match is over here: {why}. Esc: menu")
+}
+
 /// The banner's words for who holds the Titan's Heart.
 fn heart_words(mine: bool, ally: bool, holder: &str) -> String {
     let who = match (mine, ally) {
@@ -77,18 +85,19 @@ impl Running {
         let mut out = Vec::new();
         if let Some(o) = &self.online {
             if let Some(why) = &o.ended {
-                out.push(banner(
-                    ENDED,
-                    0,
-                    AlertKind::Player,
-                    format!("The match is over here: {why}. Esc: menu"),
-                ));
+                out.push(banner(ENDED, 0, AlertKind::Player, ended_words(why)));
             } else if let Some(mut w) = self.menu.network().waiting() {
                 if o.host && w.starts_with("Paused") {
                     w.push_str(". P: carry on without them");
                 }
                 out.push(banner(WAITING, 1, AlertKind::Player, w));
             }
+        }
+        // A replay's own line says that it is over.
+        if self.watching.is_none()
+            && let Some(outcome) = self.battle.as_ref().and_then(|b| b.outcome.as_deref())
+        {
+            out.push(banner(RESULT, 2, AlertKind::Player, outcome));
         }
         let world = &self.world;
         if world.verdict().is_some() {
@@ -205,8 +214,9 @@ impl Running {
         }
     }
 
-    /// The side's buildings, queues, heroes and regiments, in a match with
-    /// an economy that is being played.
+    /// The side's buildings (but walls, bridges and the like, which go up a
+    /// tile at a time), queues, heroes and regiments, in a match with an
+    /// economy that is being played.
     fn holdings_snapshot(&self) -> Option<ledger::Snapshot> {
         let world = &self.world;
         let side = self.sandbox.side;
@@ -216,7 +226,7 @@ impl Running {
             (self.buildings.stats.get(usize::from(kind))).is_some_and(|b| b.role == Role::Main)
         };
         let buildings = (structures.iter())
-            .filter(|s| s.owner == side)
+            .filter(|s| s.owner == side && !self.buildings.is_wall(s.building))
             .map(|s| {
                 let at = buildings::centre_of(s.tile, s.width, s.depth);
                 ledger::Building {
@@ -277,9 +287,9 @@ impl Running {
             if heart_open && !seen.heart_open {
                 let hold = gc_ai::lens::clock(HEART_HOLD_TICKS);
                 let text = format!("The Titan's Heart can be held: hold it for {hold} to win");
-                let at = world.heart().map(|h| from_fx_vec(h.at));
-                let line = News::new(AlertKind::Titan, text);
-                news.push(at.map_or(line.clone(), |at| line.at(at)));
+                let mut opened = News::new(AlertKind::Titan, text);
+                opened.at = world.heart().map(|h| from_fx_vec(h.at).to_array());
+                news.push(opened);
             }
             for p in players.filter(|&p| Some(p) != me) {
                 let bit = 1u8 << p;
@@ -321,6 +331,14 @@ mod tests {
             "Red holds the Titan's Heart"
         );
         assert_eq!(heart_words(true, true, "Red"), "You hold the Titan's Heart");
+        assert_eq!(
+            ended_words("Lost connection to the host."),
+            "The match is over here: Lost connection to the host. Esc: menu"
+        );
+        assert_eq!(
+            ended_words("the host left"),
+            "The match is over here: the host left. Esc: menu"
+        );
         assert_eq!(
             trained_words("Yari Ashigaru", 3, false),
             "3 Yari Ashigaru regiments ready"

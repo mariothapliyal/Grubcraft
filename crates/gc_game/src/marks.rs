@@ -314,11 +314,18 @@ impl Running {
                 }
                 // Only a side's own town is told of.
                 Event::Town { player, walled } if player == self.sandbox.side => {
-                    town = Some(if walled {
-                        "Your walls close round your hall: a Walled Town. Buildings inside take a quarter less from regiments, and your troops inside stand firmer and mend"
+                    let (kind, line) = if walled {
+                        (
+                            AlertKind::Built,
+                            "Your walls close round your hall: a Walled Town. Buildings inside take a quarter less from regiments, and your troops inside stand firmer and mend",
+                        )
                     } else {
-                        "Your town's ring is breached: the Walled Town is lost until it is closed again"
-                    });
+                        (
+                            AlertKind::Attack,
+                            "Your town's ring is breached: the Walled Town is lost until it is closed again",
+                        )
+                    };
+                    town = Some(News::new(kind, line));
                 }
                 Event::FlashFlood { stage } => weather.push(match stage {
                     gc_sim::rivers::Stage::Coming => {
@@ -435,17 +442,16 @@ impl Running {
                 "{n} prisoners taken, and {m} of yours gave themselves up"
             )),
         };
-        let mut news: Vec<News> = (weather.into_iter())
-            .map(|w| News::new(AlertKind::Weather, w))
-            .collect();
-        news.extend(town.map(|t| News::new(AlertKind::Built, t)));
         // Kept up while catching up online, but what happened then is old
         // news.
         let mut sky = Vec::new();
         self.weather_and_fire_news(&mut sky);
         // A camp cleared, and an item the viewer's hero took.
         let camp_news = self.camp_news();
+        let mut news: Vec<News> = Vec::new();
         if !old_news {
+            news.extend((weather.into_iter()).map(|w| News::new(AlertKind::Weather, w)));
+            news.extend(town);
             news.extend(prisoners.map(|p| News::new(AlertKind::Rout, p)));
             news.extend(executed.map(|e| News::new(AlertKind::Player, e)));
             news.append(&mut dam_lines);

@@ -731,7 +731,12 @@ impl Running {
         };
         let mut news = Vec::new();
         let decided = battle.judge(&self.world, &self.parties);
-        if decided && let Some(outcome) = &battle.outcome {
+        // A banner stands for the result of a match played (see
+        // `Running::objectives`); a replay tells it once.
+        if decided
+            && self.watching.is_some()
+            && let Some(outcome) = &battle.outcome
+        {
             news.push(News::new(AlertKind::Player, outcome.as_str()));
         }
         if battle.herald(&self.world, &self.parties, &self.units.names)
