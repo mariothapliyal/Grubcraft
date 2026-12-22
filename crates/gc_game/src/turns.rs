@@ -522,8 +522,8 @@ impl Running {
     /// here again (`gc_match::cover`). Everyone is told either way.
     fn cover_dropped(&mut self) {
         let away = self.menu.net().uncommanded();
-        let now_covered = |o: &crate::online::Online| away == o.cover.covering();
-        if self.online.as_ref().is_none_or(now_covered) {
+        let settled = |o: &crate::online::Online| o.cover.settled(&away, &self.world);
+        if self.online.as_ref().is_none_or(settled) {
             return;
         }
         // The computer players change seats here.

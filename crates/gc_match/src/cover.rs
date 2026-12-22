@@ -50,6 +50,12 @@ impl Cover {
         &self.covering
     }
 
+    /// Whether [`Cover::follow`] would leave every seat as it is.
+    pub fn settled(&self, away: &[PlayerId], world: &World) -> bool {
+        away.iter().all(|&p| self.covers(p) || is_done(world, p))
+            && self.covering.iter().all(|p| away.contains(p))
+    }
+
     /// Follow `away` (the places nobody commands, from
     /// `gc_net::Lan::uncommanded`): seat a mind made by `seat` in each
     /// new one and take the mind out of each side whose player is back.
@@ -75,9 +81,8 @@ impl Cover {
         });
         for &p in away {
             // A side a computer player already holds (the lobby's) is left
-            // be, and so is one that is beaten or has surrendered.
-            if self.covers(p) || minds.get(p).is_some() || world.is_out(p) || world.has_conceded(p)
-            {
+            // be too.
+            if self.covers(p) || minds.get(p).is_some() || is_done(world, p) {
                 continue;
             }
             minds.add(seat(p));
@@ -93,6 +98,12 @@ impl Cover {
         self.covering.sort_unstable();
         changes
     }
+}
+
+/// Whether `player`'s side is beaten or has surrendered: nobody needs to
+/// play it.
+fn is_done(world: &World, player: PlayerId) -> bool {
+    world.is_out(player) || world.has_conceded(player)
 }
 
 /// The Field Battle mind that plays `player`'s side of `setup` for them, of
@@ -111,5 +122,37 @@ pub fn notice(change: Change, name: &str) -> String {
             COVER_LEVEL.name()
         ),
         Change::Gave(_) => format!("{name} has caught up and commands their side again."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_ai::terrain::Terrain;
+
+    #[test]
+    fn nothing_is_left_to_do_for_someone_who_surrendered_and_left() {
+        // Two sides against two.
+        let (_, mut world) = crate::rebuild::tests::drill();
+        world.tick(&[PlayerCommand {
+            player: 1,
+            command: Command::Concede,
+        }]);
+        assert!(world.has_conceded(1));
+        let mut cover = Cover::default();
+        let mut minds = Minds::new(Terrain::open(64));
+        let mut follow = |cover: &mut Cover, away: &[PlayerId]| {
+            let seat = |p| crate::battle::field_mind(p, gc_ai::Faction::ALL[0], COVER_LEVEL, 1);
+            let changes = cover.follow(away, &world, &mut minds, &mut Vec::new(), seat);
+            assert!(cover.settled(away, &world), "it would be asked for ever");
+            changes
+        };
+        assert!(cover.settled(&[], &world));
+        assert!(cover.settled(&[1], &world), "surrendered");
+        assert!(!cover.settled(&[1, 2], &world));
+        assert_eq!(follow(&mut cover, &[1, 2]), [Change::Took(2)]);
+        assert_eq!(cover.covering(), [2]);
+        assert!(!cover.settled(&[1], &world), "2 is back");
+        assert_eq!(follow(&mut cover, &[1]), [Change::Gave(2)]);
     }
 }
