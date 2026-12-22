@@ -58,6 +58,12 @@ fn ended_words(why: &str) -> String {
     format!("The match is over here: {why}. Esc: menu")
 }
 
+/// A battle's outcome as one sentence: it sets its first word apart with
+/// two spaces, which wrapped text loses.
+pub(crate) fn result_words(outcome: &str) -> String {
+    outcome.replacen("  ", ": ", 1)
+}
+
 /// The banner's words for who holds the Titan's Heart.
 fn heart_words(mine: bool, ally: bool, holder: &str) -> String {
     let who = match (mine, ally) {
@@ -87,7 +93,7 @@ impl Running {
             if let Some(why) = &o.ended {
                 out.push(banner(ENDED, 0, AlertKind::Player, ended_words(why)));
             } else if let Some(mut w) = self.menu.network().waiting() {
-                if o.host && w.starts_with("Paused") {
+                if o.host && self.menu.network().paused_for_player() {
                     w.push_str(". P: carry on without them");
                 }
                 out.push(banner(WAITING, 1, AlertKind::Player, w));
@@ -97,7 +103,7 @@ impl Running {
         if self.watching.is_none()
             && let Some(outcome) = self.battle.as_ref().and_then(|b| b.outcome.as_deref())
         {
-            out.push(banner(RESULT, 2, AlertKind::Player, outcome));
+            out.push(banner(RESULT, 2, AlertKind::Player, result_words(outcome)));
         }
         let world = &self.world;
         if world.verdict().is_some() {
@@ -331,6 +337,10 @@ mod tests {
             "Red holds the Titan's Heart"
         );
         assert_eq!(heart_words(true, true, "Red"), "You hold the Titan's Heart");
+        assert_eq!(
+            result_words("DEFEAT  Red holds the field after 7:06"),
+            "DEFEAT: Red holds the field after 7:06"
+        );
         assert_eq!(
             ended_words("Lost connection to the host."),
             "The match is over here: Lost connection to the host. Esc: menu"

@@ -947,7 +947,10 @@ mod tests {
             let mut feed = Feed::default();
             let (draw, _) = frame(&mut feed, view, HudInput::default());
             let strip = feed.over[0];
-            assert!(strip.x >= 0 && strip.intersect(panel).is_none(), "{strip:?}");
+            assert!(
+                strip.x >= 0 && strip.intersect(panel).is_none(),
+                "{strip:?}"
+            );
             let drawn = draw.quads.iter().filter(|q| q.ch().is_some());
             let said = drawn
                 .filter(|q| strip.contains(i32::from(q.pos[0]), i32::from(q.pos[1])))

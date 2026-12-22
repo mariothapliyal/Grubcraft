@@ -737,7 +737,8 @@ impl Running {
             && self.watching.is_some()
             && let Some(outcome) = &battle.outcome
         {
-            news.push(News::new(AlertKind::Player, outcome.as_str()));
+            let said = crate::objectives::result_words(outcome);
+            news.push(News::new(AlertKind::Player, said));
         }
         if battle.herald(&self.world, &self.parties, &self.units.names)
             && let Some(said) = &battle.champions
