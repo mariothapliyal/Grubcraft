@@ -70,6 +70,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 76: the header's lobby, for going on with a match (read as none);
 /// - 75: a Siege's ramp sites (read as none; docs/48 stage 3b);
 /// - 74: a unit's siege kit piece and twist (read as none; docs/48 stage
 ///   3a);
@@ -158,7 +159,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 75;
+pub const FORMAT: u16 = 76;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -236,6 +237,11 @@ pub struct Header {
     /// economy but on its map, so `map` names one of the lobby's Conquest
     /// maps. False for files from before format 70.
     pub restaged: bool,
+    /// The lobby the match was started from, as `gc_net::start` writes it
+    /// (who sits where, at what level, and every setting), so the game can
+    /// seat everyone again and go on with the match. Empty for a match that
+    /// can't be gone on with, and for files from before format 76.
+    pub lobby: Vec<u8>,
 }
 
 /// What the replay list needs of a file, which format 10 keeps in a block
@@ -1301,6 +1307,19 @@ impl Replay {
     /// Play the whole replay and compare every checkpoint. Returns the
     /// final world when all of them match.
     pub fn verify(&self) -> Result<World, Divergence> {
+        let world = self.verify_to(self.ticks, |_| true)?;
+        Ok(world.expect("nothing stopped it"))
+    }
+
+    /// Play the replay to `end` (or its last tick) and compare every
+    /// checkpoint on the way. `go_on` is asked before each tick, with its
+    /// number; `None` once it says no.
+    pub fn verify_to(
+        &self,
+        end: u32,
+        mut go_on: impl FnMut(u32) -> bool,
+    ) -> Result<Option<World>, Divergence> {
+        let end = end.min(self.ticks);
         let mut world = self.new_world();
         let mut last_good = None;
         let mut checkpoints = self.checkpoints.iter().peekable();
@@ -1323,8 +1342,11 @@ impl Replay {
                 }
                 last_good = Some(t);
             }
-            if tick >= self.ticks {
-                return Ok(world);
+            if tick >= end {
+                return Ok(Some(world));
+            }
+            if !go_on(tick) {
+                return Ok(None);
             }
             let commands = match turns.peek() {
                 Some((t, c)) if *t == tick => {
@@ -1388,6 +1410,7 @@ impl Replay {
         }
         w.var(h.map_maker.map_or(0, |v| u64::from(v) + 1));
         w.u8(u8::from(h.restaged));
+        w.bytes(&h.lobby);
         w.u64(self.seed);
         w.var(u64::from(self.regiments));
         w.var(u64::from(self.map_tiles));
@@ -1894,6 +1917,11 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
         None
     };
     let restaged = format >= 70 && r.u8()? != 0;
+    let lobby = if format >= 76 {
+        r.bytes()?.to_vec()
+    } else {
+        Vec::new()
+    };
     Some(Header {
         build,
         data_hash,
@@ -1906,6 +1934,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
         unit_names,
         map_maker,
         restaged,
+        lobby,
     })
 }
 
@@ -1970,6 +1999,19 @@ impl Recorder {
                 checkpoints: vec![(0, world.state_hash())],
                 systems: Vec::new(),
             },
+            every: CHECKPOINT_EVERY,
+            trail: None,
+        }
+    }
+
+    /// Go on recording the match `replay` holds from where it stops, into
+    /// the same recording. Hashes are kept every [`CHECKPOINT_EVERY`] ticks
+    /// from here, unless set.
+    pub fn resume(mut replay: Replay) -> Recorder {
+        replay.header.desync_tick = None;
+        replay.systems.clear();
+        Recorder {
+            replay,
             every: CHECKPOINT_EVERY,
             trail: None,
         }
@@ -2116,6 +2158,7 @@ mod tests {
             unit_names: vec!["Spears".into(), "Bows".into()],
             map_maker: None,
             restaged: false,
+            lobby: Vec::new(),
         };
         let mut drill = Drill::new(7);
         drill.regiments_per_player = 6;
@@ -2888,8 +2931,8 @@ mod tests {
         let empty = replay.legacy_body();
         // The empty header: no build, data hash 0, no players, nobody, no
         // desync, no sim version, no result, no map choice, no unit names, no
-        // map maker, not restaged.
-        let header_len = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1;
+        // map maker, not restaged, no lobby.
+        let header_len = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1;
         body.extend_from_slice(&empty[body.len() + header_len..]);
         // Nor, from format 8 down, the system trail's count.
         assert_eq!(body.pop(), Some(0));
@@ -2911,9 +2954,10 @@ mod tests {
         let mut w = Writer::default();
         w.bytes(replay.note.as_bytes());
         let at = w.buf.len() + 1 + 8 + 1 + 1 + 1;
-        // Every format older than 70 has no restaged flag, older than 58 no
-        // map maker, older than 15 no unit names, and older than 11 no map
-        // choice (after the sim version and result).
+        // Every format older than 76 has no lobby, older than 70 no restaged
+        // flag, older than 58 no map maker, older than 15 no unit names, and
+        // older than 11 no map choice (after the sim version and result).
+        assert_eq!(body.remove(at + 6), 0);
         assert_eq!(body.remove(at + 5), 0);
         assert_eq!(body.remove(at + 4), 0);
         assert_eq!(body.remove(at + 3), 0);
@@ -3017,9 +3061,10 @@ mod tests {
             .position(|w| w == tail.buf)
             .unwrap()
             - 1;
-        assert_eq!(info.remove(at), 0, "restaged");
-        assert_eq!(info.remove(at - 1), 0, "map maker");
-        assert_eq!(info.remove(at - 2), 0, "unit names");
+        assert_eq!(info.remove(at), 0, "lobby");
+        assert_eq!(info.remove(at - 1), 0, "restaged");
+        assert_eq!(info.remove(at - 2), 0, "map maker");
+        assert_eq!(info.remove(at - 3), 0, "unit names");
         info
     }
 
@@ -3191,6 +3236,40 @@ mod tests {
     }
 
     #[test]
+    fn the_lobby_round_trips() {
+        let mut replay = record();
+        replay.header.lobby = vec![62, 5, 0, 9];
+        let back = Replay::decode(&replay.encode()).unwrap();
+        assert_eq!(back, replay);
+        let path = temp("lobby", &replay.encode());
+        assert_eq!(Replay::read_header(&path).unwrap(), replay.info());
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A recorder that goes on from a saved recording writes the very file
+    /// an unbroken one does.
+    #[test]
+    fn a_resumed_recording_is_the_unbroken_one() {
+        let whole = record();
+        let half = whole.ticks / 2 + 7;
+        // The save: the first half, as it was on disk.
+        let mut world = whole.new_world();
+        let mut rec = Recorder::new(&whole.setup(), &world, whole.note.clone());
+        *rec.header_mut() = whole.header.clone();
+        for tick in 0..half {
+            rec.tick(&mut world, whole.commands_at(tick));
+        }
+        let saved = Replay::decode(&rec.finish().encode()).unwrap();
+        // The next evening.
+        let mut world = saved.verify().expect("the same match");
+        let mut rec = Recorder::resume(saved);
+        for tick in half..whole.ticks {
+            rec.tick(&mut world, whole.commands_at(tick));
+        }
+        assert_eq!(rec.finish(), whole);
+    }
+
+    #[test]
     fn the_restaged_flag_round_trips() {
         let mut replay = record();
         replay.header.restaged = true;
@@ -3220,8 +3299,9 @@ mod tests {
         let new = replay.encode();
         let len = u32::from_le_bytes(new[6..10].try_into().unwrap()) as usize;
         let mut info = new[10..10 + len].to_vec();
-        // Format 58 adds one byte (0 for none) after the unit names, and
-        // format 70 one more (not restaged) just before the seed.
+        // Format 58 adds one byte (0 for none) after the unit names, format
+        // 70 one more (not restaged) and format 76 one more (no lobby) just
+        // before the seed.
         let mut tail = Writer::default();
         tail.u64(replay.seed);
         tail.var(u64::from(replay.regiments));
@@ -3233,6 +3313,7 @@ mod tests {
             - 1;
         assert_eq!(info.remove(at), 0);
         assert_eq!(info.remove(at - 1), 0);
+        assert_eq!(info.remove(at - 2), 0);
         let mut old = MAGIC.to_vec();
         old.extend_from_slice(&57u16.to_le_bytes());
         old.extend_from_slice(&(info.len() as u32).to_le_bytes());
