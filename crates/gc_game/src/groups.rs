@@ -26,7 +26,7 @@ impl Running {
             self.control_groups[n].clear();
             self.control_groups[n].extend_from_slice(self.selected.regiments());
             if self.armies[n].take().is_some() {
-                self.say(format!("Group {} saved: no longer an army.", army_label(n)));
+                self.tell(format!("Group {} saved: no longer an army.", army_label(n)));
             }
             return;
         }
@@ -65,19 +65,19 @@ impl Running {
     /// refusal leaves group n as it was.
     fn lock_army(&mut self, n: usize) {
         if self.watching.is_some() {
-            self.say("That is off while you watch a replay.".into());
+            self.refuse("That is off while you watch a replay.".into());
             return;
         }
         self.fill_group();
         let Some(army) = Army::lock(&self.group) else {
-            self.say("Select two or more regiments to make an army.".into());
+            self.refuse("Select two or more regiments to make an army.".into());
             return;
         };
         self.control_groups[n].clear();
         self.control_groups[n].extend_from_slice(self.selected.regiments());
         self.armies[n] = Some(army);
         self.ui_sound(sounds::UiSound::Select);
-        self.say(format!(
+        self.tell(format!(
             "Army {}: its {} regiments keep this shape on every group order. Alt+{n} sends others to join it.",
             army_label(n),
             self.selected.regiments().len()
@@ -107,11 +107,11 @@ impl Running {
     /// now (a free place of its kind, or behind), and the army keeps them.
     fn join_army(&mut self, n: usize) {
         if self.watching.is_some() {
-            self.say("That is off while you watch a replay.".into());
+            self.refuse("That is off while you watch a replay.".into());
             return;
         }
         let Some(mut army) = self.armies[n].clone() else {
-            self.say(format!(
+            self.refuse(format!(
                 "Group {} is not an army: Ctrl+Shift+{n} makes the selection one.",
                 army_label(n)
             ));
@@ -124,7 +124,7 @@ impl Running {
             .filter(|&h| regiments.get(h).is_some_and(|r| r.owner == side))
             .collect();
         if newcomers.is_empty() {
-            self.say(format!(
+            self.refuse(format!(
                 "Select regiments to send to army {}.",
                 army_label(n)
             ));
@@ -153,7 +153,7 @@ impl Running {
         };
         self.group_commands.clear();
         if !army.join(&mut self.group, brigade, &mut self.group_commands) {
-            self.say(format!(
+            self.refuse(format!(
                 "Army {} is out of its shape: order it as a whole once, then send others to join it.",
                 army_label(n)
             ));
@@ -165,7 +165,7 @@ impl Running {
         let k = newcomers.len();
         self.selected = Picked::from(newcomers);
         self.send_planned(false, false, false);
-        self.say(format!(
+        self.tell(format!(
             "Sent {k} {} to join army {}.",
             buildings::plural(k, "regiment", "regiments"),
             army_label(n)

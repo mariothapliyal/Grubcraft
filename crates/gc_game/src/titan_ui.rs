@@ -9,6 +9,7 @@ use gc_sim::events::Event;
 use gc_sim::shrines::{AURA_TILES, CAPTURE_SECS, CAPTURE_TILES, Shrine};
 use gc_sim::titan::{BLOODSEEP_GRUB, SEEP_TILES};
 use gc_sim::{PlayerId, TICKS_PER_SECOND};
+use gc_ui::news::News;
 use glam::Vec2;
 
 use crate::camp_marks::{nearest, push_dashed_ring};
@@ -316,8 +317,9 @@ impl Running {
 
     /// The news of the last tick's Titan Events, with an edge alert where
     /// a Tremor's beacon stands.
-    pub fn titan_news(&mut self) -> Vec<String> {
-        let mut lines = Vec::new();
+    pub fn titan_news(&mut self) -> Vec<News> {
+        let mut lines: Vec<News> = Vec::new();
+        let told = |line: &str| News::new(gc_ui::alerts::AlertKind::Titan, line);
         let side = self.sandbox.side;
         let (world, hud, fog) = (&self.world, &mut self.hud, &self.fog);
         let all = self.reveal_all;
@@ -326,22 +328,22 @@ impl Running {
             match e {
                 Event::TremorBeacon { at, .. } => {
                     hud.note(gc_ui::alerts::AlertKind::Titan, from_fx_vec(at), tick);
-                    lines.push(beacon_line().to_string());
+                    lines.push(told(beacon_line()).at(from_fx_vec(at)));
                 }
-                Event::BloodseepOpened { .. } => lines.push(opened_line().to_string()),
+                Event::BloodseepOpened { .. } => lines.push(told(opened_line())),
                 Event::MarrowBloom { at, .. } => {
                     let p = from_fx_vec(at);
                     if all || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)) {
-                        lines.push(bloom_line().to_string());
+                        lines.push(told(bloom_line()).at(p));
                     }
                 }
-                Event::Heartbeat { .. } => lines.push(heartbeat_line().to_string()),
+                Event::Heartbeat { .. } => lines.push(told(heartbeat_line())),
                 Event::HermitTold { player, .. } if player == side => {
-                    lines.push(hermit_line().to_string());
+                    lines.push(told(hermit_line()));
                 }
                 Event::ShrineTaken { by, from, .. } => {
                     if let Some(l) = shrine_line(by == side, from == Some(side)) {
-                        lines.push(l.to_string());
+                        lines.push(told(l));
                     }
                 }
                 _ => {}

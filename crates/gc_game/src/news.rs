@@ -1,6 +1,8 @@
-//! News for the message line: camps, hamlets, weather and fire.
+//! News for the feed: camps, hamlets, weather and fire.
 
 use gc_match::battle::party_name;
+use gc_ui::alerts::AlertKind;
+use gc_ui::news::News;
 
 use crate::convert::{from_fx_vec, fx_to_f32};
 use crate::{Running, camp_marks, hamlet_marks};
@@ -9,7 +11,7 @@ impl Running {
     /// The news of the last tick's creep camps cleared (the loot, when it
     /// was the viewer's side, and an alert badge where; who did it, when the
     /// camp is in sight) and of items the viewer's heroes took.
-    pub(crate) fn camp_news(&mut self) -> Vec<String> {
+    pub(crate) fn camp_news(&mut self) -> Vec<News> {
         let side = self.sandbox.side;
         let tick = self.world.tick_count();
         let mut lines = Vec::new();
@@ -20,13 +22,15 @@ impl Running {
                     let loot = self.world.camps().nth(usize::from(camp));
                     let (grub, marrow) = loot.map_or((0, 0), |v| (v.grub, v.marrow));
                     if by == Some(side) {
-                        self.hud.note(gc_ui::alerts::AlertKind::Camp, at, tick);
-                        lines.push(camp_marks::cleared_line(true, "", grub, marrow));
+                        self.hud.note(AlertKind::Camp, at, tick);
+                        let line = camp_marks::cleared_line(true, "", grub, marrow);
+                        lines.push(News::new(AlertKind::Camp, line).at(at));
                     } else if let Some(by) = by
                         && (self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)))
                     {
                         let who = party_name(&self.parties, by);
-                        lines.push(camp_marks::cleared_line(false, &who, grub, marrow));
+                        let line = camp_marks::cleared_line(false, &who, grub, marrow);
+                        lines.push(News::new(AlertKind::Camp, line).at(at));
                     }
                 }
                 gc_sim::events::Event::ItemTaken {
@@ -35,10 +39,9 @@ impl Running {
                     let name = (self.world.regiments.get(hero))
                         .and_then(|r| self.units.names.get(usize::from(r.unit)));
                     if let (Some(card), Some(name)) = (camp_marks::item_card(item), name) {
-                        lines.push(camp_marks::took_line(
-                            name.trim_start_matches("The "),
-                            card.name,
-                        ));
+                        let line =
+                            camp_marks::took_line(name.trim_start_matches("The "), card.name);
+                        lines.push(News::new(AlertKind::Hero, line));
                     }
                 }
                 _ => {}
@@ -51,7 +54,7 @@ impl Running {
     /// know: a hamlet they met, one that now counts them differently (one
     /// they have met), a sack they did or can see, and a hamlet they know
     /// raising a guard again.
-    pub(crate) fn hamlet_news(&mut self) -> Vec<String> {
+    pub(crate) fn hamlet_news(&mut self) -> Vec<News> {
         let side = self.sandbox.side;
         let mut lines = Vec::new();
         for &e in self.world.events() {
@@ -67,7 +70,8 @@ impl Running {
                     let k = usize::from(hamlet);
                     if let Some(view) = self.world.hamlets().nth(k) {
                         let name = hamlet_marks::hamlet_name(k, view.kind);
-                        lines.push(hamlet_marks::hired_line(kind, name));
+                        let line = hamlet_marks::hired_line(kind, name);
+                        lines.push(News::new(AlertKind::Site, line).at(from_fx_vec(view.at)));
                     }
                     if let Some(unit) = self.hired_unit_name(regiment) {
                         let regs = &self.world.regiments;
@@ -78,17 +82,15 @@ impl Running {
                 }
                 Event::UpkeepUnpaid { owner, regiment } if owner == side => {
                     let unit = self.hired_unit_name(regiment);
-                    lines.push(hamlet_marks::unpaid_line(
-                        unit.as_deref().unwrap_or("A mercenary"),
-                    ));
+                    let line = hamlet_marks::unpaid_line(unit.as_deref().unwrap_or("A mercenary"));
+                    lines.push(News::new(AlertKind::Site, line));
                     continue;
                 }
                 Event::MercenaryLeft { owner, regiment } if owner == side => {
                     let at = self.hired_names.iter().position(|(h, _)| *h == regiment);
                     let unit = at.map(|i| self.hired_names.swap_remove(i).1);
-                    lines.push(hamlet_marks::left_line(
-                        unit.as_deref().unwrap_or("A mercenary"),
-                    ));
+                    let line = hamlet_marks::left_line(unit.as_deref().unwrap_or("A mercenary"));
+                    lines.push(News::new(AlertKind::Site, line));
                     continue;
                 }
                 _ => {}
@@ -108,12 +110,14 @@ impl Running {
             };
             let name = hamlet_marks::hamlet_name(k, view.kind);
             let met = view.known >> side & 1 != 0;
+            let village = from_fx_vec(view.at);
+            let told = |line: String| News::new(AlertKind::Site, line).at(village);
             match e {
                 Event::HamletMet { players, .. } if players >> side & 1 != 0 => {
-                    lines.push(hamlet_marks::met_line(name, view.kind));
+                    lines.push(told(hamlet_marks::met_line(name, view.kind).into()));
                 }
                 Event::HamletStance { player, stance, .. } if player == side && met => {
-                    lines.push(hamlet_marks::stance_line(name, stance));
+                    lines.push(told(hamlet_marks::stance_line(name, stance).into()));
                 }
                 Event::HamletSacked {
                     by,
@@ -124,16 +128,18 @@ impl Running {
                 } => {
                     let at = from_fx_vec(at);
                     if by == side {
-                        lines.push(hamlet_marks::sacked_line(true, "", name, grub, marrow));
+                        let line = hamlet_marks::sacked_line(true, "", name, grub, marrow);
+                        lines.push(told(line));
                     } else if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
                         let who = party_name(&self.parties, by);
-                        lines.push(hamlet_marks::sacked_line(false, &who, name, grub, marrow));
+                        let line = hamlet_marks::sacked_line(false, &who, name, grub, marrow);
+                        lines.push(told(line));
                     }
                 }
                 Event::HamletRaised { at, .. } if met => {
                     let at = from_fx_vec(at);
                     if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
-                        lines.push(hamlet_marks::raised_line(name));
+                        lines.push(told(hamlet_marks::raised_line(name).into()));
                     }
                 }
                 _ => {}

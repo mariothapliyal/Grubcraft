@@ -1,0 +1,333 @@
+//! What the news panels are told from the world: what decides the match
+//! (the banners), what this side has finished (`ledger.rs`) and the turns
+//! of the other players' fortunes.
+
+use gc_match::battle::party_name;
+use gc_sim::siege::KEEP_HOLD_SECS;
+use gc_sim::structures::Role;
+use gc_sim::{EXILE_TICKS, HEART_HOLD_TICKS, PlayerId, TICKS_PER_SECOND};
+use gc_ui::alerts::AlertKind;
+use gc_ui::news::{News, Objective};
+
+use crate::convert::from_fx_vec;
+use crate::{Running, buildings, ledger};
+
+/// Keys of the banners, the same from frame to frame.
+const ENDED: u32 = 1;
+const WAITING: u32 = 2;
+const OUT: u32 = 3;
+const EXILE: u32 = 4;
+const HEART: u32 = 5;
+const KEEP: u32 = 6;
+const CLOCK: u32 = 7;
+
+/// What has already been said of the match's rulings.
+#[derive(Default)]
+pub(crate) struct ThroneSeen {
+    /// The tick last looked at.
+    tick: Option<u32>,
+    exiled: u8,
+    out: u8,
+    heart_open: bool,
+}
+
+fn secs(ticks: u32) -> u32 {
+    ticks.div_ceil(TICKS_PER_SECOND)
+}
+
+/// How full a bar is, in thousandths.
+fn thousandths(part: u32, of: u32) -> u16 {
+    (u64::from(part.min(of)) * 1000 / u64::from(of.max(1))) as u16
+}
+
+fn banner(key: u32, urgency: u8, kind: AlertKind, text: impl Into<String>) -> Objective {
+    Objective {
+        key,
+        urgency,
+        kind: Some(kind),
+        text: text.into(),
+        ..Objective::default()
+    }
+}
+
+/// The banner's words for who holds the Titan's Heart.
+fn heart_words(mine: bool, ally: bool, holder: &str) -> String {
+    let who = match (mine, ally) {
+        (true, _) => "You hold".to_string(),
+        (_, true) => "Your side holds".to_string(),
+        _ => format!("{holder} holds"),
+    };
+    format!("{who} the Titan's Heart")
+}
+
+/// The news line for regiments out of training.
+fn trained_words(name: &str, count: u32, single: bool) -> String {
+    match (count, single) {
+        (1, true) => format!("{name} ready"),
+        (1, false) => format!("{name} regiment ready"),
+        (n, true) => format!("{n} {name} ready"),
+        (n, false) => format!("{n} {name} regiments ready"),
+    }
+}
+
+impl Running {
+    /// The banners for what decides the match, as the viewer's side hears
+    /// it, and for a network match that stands still.
+    pub(crate) fn objectives(&self) -> Vec<Objective> {
+        let mut out = Vec::new();
+        if let Some(o) = &self.online {
+            if let Some(why) = &o.ended {
+                out.push(banner(
+                    ENDED,
+                    0,
+                    AlertKind::Player,
+                    format!("The match is over here: {why}. Esc: menu"),
+                ));
+            } else if let Some(mut w) = self.menu.network().waiting() {
+                if o.host && w.starts_with("Paused") {
+                    w.push_str(". P: carry on without them");
+                }
+                out.push(banner(WAITING, 1, AlertKind::Player, w));
+            }
+        }
+        let world = &self.world;
+        if world.verdict().is_some() {
+            return out;
+        }
+        let now = world.tick_count();
+        let side = self.sandbox.side;
+        let me = self.watching.is_none().then_some(side);
+        if me.is_some_and(|me| world.is_out(me)) {
+            out.push(Objective {
+                out: true,
+                ..banner(
+                    OUT,
+                    2,
+                    AlertKind::Player,
+                    "You are out: your regiments and buildings have left the field",
+                )
+            });
+        }
+        if let Some(until) = me.and_then(|me| world.exiled(me)) {
+            let left = until.saturating_sub(now);
+            out.push(Objective {
+                left_secs: Some(secs(left)),
+                bar: Some(thousandths(left, EXILE_TICKS)),
+                ..banner(
+                    EXILE,
+                    3,
+                    AlertKind::Built,
+                    "Your last main building is down: lay one or you are out",
+                )
+            });
+        }
+        if let Some((holder, since)) = world.heart().and_then(|h| h.held) {
+            let held = now.saturating_sub(since);
+            let ally = me.is_some_and(|me| !world.hostile(me, holder));
+            let text = heart_words(me == Some(holder), ally, &party_name(&self.parties, holder));
+            out.push(Objective {
+                left_secs: Some(secs(HEART_HOLD_TICKS.saturating_sub(held))),
+                bar: Some(thousandths(held, HEART_HOLD_TICKS)),
+                ..banner(HEART, 4, AlertKind::Titan, text)
+            });
+        }
+        if let Some(view) = world.siege_view() {
+            let attacks = me.is_some_and(|me| view.attacks(me));
+            let holds = (world.holdings().iter())
+                .any(|h| h.last && h.holder.is_some_and(|p| view.attacks(p)));
+            let keep_of = KEEP_HOLD_SECS * TICKS_PER_SECOND;
+            if holds && view.keep_held > 0 {
+                let text = if attacks {
+                    "Your side holds the keep"
+                } else {
+                    "The attackers hold the keep"
+                };
+                out.push(Objective {
+                    left_secs: Some(secs(keep_of.saturating_sub(view.keep_held))),
+                    bar: Some(thousandths(view.keep_held, keep_of)),
+                    ..banner(KEEP, 5, AlertKind::Siege, text)
+                });
+            }
+            if let Some(end) = view.clock_end {
+                let text = if attacks {
+                    "Take the keep before the clock runs out"
+                } else if me.is_some_and(|me| view.defends(me)) {
+                    "Hold out until the clock runs out"
+                } else {
+                    "The Siege clock"
+                };
+                out.push(Objective {
+                    left_secs: Some(secs(end.saturating_sub(world.battle_ticks()))),
+                    ..banner(CLOCK, 6, AlertKind::Siege, text)
+                });
+            }
+        }
+        out
+    }
+
+    /// Once a tick: what this side finished and lost, and what became of the
+    /// others. Says nothing while catching up.
+    pub(crate) fn tell_progress(&mut self, catching_up: bool) {
+        self.tell_throne(catching_up);
+        let Some(now) = self.holdings_snapshot() else {
+            return;
+        };
+        let tick = now.tick;
+        for entry in self.hud.ledger.take(now, catching_up) {
+            let name = |u: u16| self.units.names.get(usize::from(u)).map_or("", |n| n);
+            let single =
+                |u: u16| (self.units.stats.get(usize::from(u))).is_some_and(|s| s.models == 1);
+            let (kind, text, at) = match entry {
+                ledger::Entry::Built { kind, at } => (
+                    AlertKind::Built,
+                    format!("{} built", self.buildings.name(kind)),
+                    at,
+                ),
+                ledger::Entry::Trained { unit, count, at } => (
+                    AlertKind::Trained,
+                    trained_words(name(unit), count, single(unit)),
+                    at,
+                ),
+                ledger::Entry::TierUp { tier, at } => (
+                    AlertKind::Built,
+                    format!("Your hall has reached tier {tier}"),
+                    at,
+                ),
+                ledger::Entry::HeroFell { unit, at } => {
+                    (AlertKind::Hero, format!("{} has fallen", name(unit)), at)
+                }
+                ledger::Entry::HeroBack { unit, at } => {
+                    (AlertKind::Hero, format!("{} is back", name(unit)), at)
+                }
+            };
+            self.hud.note(kind, at.into(), tick);
+            self.post(News::new(kind, text).at(at));
+        }
+    }
+
+    /// The side's buildings, queues, heroes and regiments, in a match with
+    /// an economy that is being played.
+    fn holdings_snapshot(&self) -> Option<ledger::Snapshot> {
+        let world = &self.world;
+        let side = self.sandbox.side;
+        let structures = world.structures()?;
+        let production = world.production()?;
+        let main = |kind: u16| {
+            (self.buildings.stats.get(usize::from(kind))).is_some_and(|b| b.role == Role::Main)
+        };
+        let buildings = (structures.iter())
+            .filter(|s| s.owner == side)
+            .map(|s| {
+                let at = buildings::centre_of(s.tile, s.width, s.depth);
+                ledger::Building {
+                    key: u64::from(s.handle.index) << 32 | u64::from(s.handle.generation),
+                    kind: s.building,
+                    finished: s.finished(),
+                    upgrading: s.upgrading.is_some(),
+                    main: main(s.building),
+                    queue: production.queue_of(s.handle).to_vec(),
+                    at: at.to_array(),
+                }
+            })
+            .collect();
+        let heroes = (world.heroes())
+            .filter(|h| h.owner == side)
+            .map(|h| ledger::Hero {
+                unit: h.unit,
+                dead: h.dead(),
+                at: from_fx_vec(h.at).to_array(),
+            })
+            .collect();
+        let regiments = (world.regiments.iter())
+            .filter(|r| r.owner == side)
+            .map(|r| ledger::Regiment {
+                key: u64::from(r.handle.index) << 32 | u64::from(r.handle.generation),
+                unit: r.unit,
+                at: from_fx_vec(r.position).to_array(),
+            })
+            .collect();
+        Some(ledger::Snapshot {
+            tick: world.tick_count(),
+            side,
+            tier: structures.tier_of(side),
+            buildings,
+            heroes,
+            regiments,
+        })
+    }
+
+    /// News of the Heart opening and of other players losing their halls or
+    /// going out.
+    fn tell_throne(&mut self, catching_up: bool) {
+        let world = &self.world;
+        let now = world.tick_count();
+        let me = self.watching.is_none().then_some(self.sandbox.side);
+        let players = 0..self.parties.len().min(8) as PlayerId;
+        let exiled = (players.clone())
+            .filter(|&p| world.exiled(p).is_some())
+            .fold(0u8, |m, p| m | 1 << p);
+        let out = (players.clone())
+            .filter(|&p| world.is_out(p))
+            .fold(0u8, |m, p| m | 1 << p);
+        let heart_open = world.heart().is_some_and(|h| h.open);
+        let seen = &self.hud.throne;
+        let follows = seen.tick.is_some_and(|t| t + 1 == now);
+        let mut news = Vec::new();
+        if follows && !catching_up && world.verdict().is_none() {
+            if heart_open && !seen.heart_open {
+                let hold = gc_ai::lens::clock(HEART_HOLD_TICKS);
+                let text = format!("The Titan's Heart can be held: hold it for {hold} to win");
+                let at = world.heart().map(|h| from_fx_vec(h.at));
+                let line = News::new(AlertKind::Titan, text);
+                news.push(at.map_or(line.clone(), |at| line.at(at)));
+            }
+            for p in players.filter(|&p| Some(p) != me) {
+                let bit = 1u8 << p;
+                let name = party_name(&self.parties, p);
+                if out & bit != 0 && seen.out & bit == 0 {
+                    news.push(News::new(AlertKind::Player, format!("{name} is out")));
+                } else if exiled & bit != 0
+                    && seen.exiled & bit == 0
+                    && let Some(until) = world.exiled(p)
+                {
+                    let left = gc_ai::lens::clock(until.saturating_sub(now));
+                    news.push(News::new(
+                        AlertKind::Player,
+                        format!("{name} has {left} to lay a main building or is out"),
+                    ));
+                }
+            }
+        }
+        self.hud.throne = ThroneSeen {
+            tick: Some(now),
+            exiled,
+            out,
+            heart_open,
+        };
+        for n in news {
+            self.post(n);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_read_plainly() {
+        assert_eq!(
+            heart_words(false, false, "Red"),
+            "Red holds the Titan's Heart"
+        );
+        assert_eq!(heart_words(true, true, "Red"), "You hold the Titan's Heart");
+        assert_eq!(
+            trained_words("Yari Ashigaru", 3, false),
+            "3 Yari Ashigaru regiments ready"
+        );
+        assert_eq!(trained_words("Mokuro", 1, true), "Mokuro ready");
+        assert_eq!(secs(1), 1);
+        assert_eq!(thousandths(30, 60), 500);
+        assert_eq!(thousandths(90, 60), 1000);
+    }
+}

@@ -20,14 +20,18 @@ use gc_ui::hud::{
     Selection, ShapeChip, SlotState, StatusStrip,
 };
 use gc_ui::match_kit::{KitData, PauseBanner, PingMark, VoteBanner, Wheel};
+use gc_ui::news::{Feed, NewsEvent, NewsView};
 use gc_ui::orders::{self, Order as UiOrder, Orders, Wait};
 use gc_ui::placer::{PlaceLater, PlacePicker, PlaceRow, PlaceSide};
 use gc_ui::powers::{POWER_KEYS, PowerButton};
+use gc_ui::ui::theme;
 use glam::{Vec2, Vec3};
 
 use crate::conquest_card::Action;
+use crate::ledger::Ledger;
+use crate::objectives::ThroneSeen;
 use crate::past::Winding;
-use crate::{Running, from_fx_vec, fx_vec, overlay, sounds};
+use crate::{Running, from_fx_vec, fx_vec, sounds};
 use gc_map::{Kind, Map};
 use gc_match::battle::party_name;
 
@@ -189,6 +193,11 @@ struct Readout {
 /// Everything the HUD keeps between frames.
 #[derive(Default)]
 pub struct HudState {
+    /// The news feed, the objective banners and the refusal line.
+    pub(crate) news: Feed,
+    /// What this side has finished, to tell of the next.
+    pub(crate) ledger: Ledger,
+    pub(crate) throne: ThroneSeen,
     hud: Hud,
     pub draw: DrawList,
     /// Mouse events collected since the last frame (position is filled in
@@ -340,11 +349,20 @@ impl HudState {
     /// waits its full delay again when the HUD comes back.
     pub fn forget_hover(&mut self) {
         self.hud.forget_hover();
+        self.news.hide();
         self.hover_own = None;
     }
 
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
-        self.hud.wants(screen, mouse)
+        self.hud.wants(screen, mouse) || self.news.wants(mouse)
+    }
+
+    /// A new match: none of the last one's news, nor anything to compare
+    /// this one's holdings with.
+    pub fn forget_news(&mut self) {
+        self.news = Feed::default();
+        self.ledger = Ledger::default();
+        self.throne = ThroneSeen::default();
     }
 
     /// Remember that `kind` happened at `at` (tiles). A repeat of one that
@@ -371,7 +389,11 @@ impl HudState {
             return;
         }
         if self.notes.len() >= MAX_NOTES {
-            self.notes.remove(0);
+            // A thing finished gives way before a danger does.
+            let spare = (self.notes.iter())
+                .position(|n| matches!(n.kind, AlertKind::Built | AlertKind::Trained))
+                .unwrap_or(0);
+            self.notes.remove(spare);
         }
         self.next_note += 1;
         self.notes.push(Note {
@@ -1037,7 +1059,9 @@ impl Running {
         let gauge = self.river_watch.chip();
         let sky = sky_word(&self.world, gauge);
         let season = season_word(&self.world);
+        let net = self.net_chip();
         let status = StatusStrip {
+            net: net.as_ref().map(|(text, color)| (text.as_str(), *color)),
             mode,
             side: &side_name,
             side_color: crate::color_of(&self.parties, side),
@@ -1702,7 +1726,7 @@ impl Running {
         self.hud.power_names = power_names;
         self.hud.power_details = power_details;
         // What to click for a power being aimed, else the ride's way out.
-        if let Some(text) = (self.power_hint())
+        let hint = (self.power_hint())
             .or_else(|| self.rumour_hint())
             .or_else(|| self.ride_hint())
             .or_else(|| self.place_hint())
@@ -1710,27 +1734,23 @@ impl Running {
             .or_else(|| self.wall_hint())
             .or_else(|| self.plans_hint())
             .or_else(|| self.man_hint())
-            .or_else(|| self.climb_hint())
-        {
-            draw_hint(&mut self.hud.draw, screen, &text, 0);
+            .or_else(|| self.climb_hint());
+        if let Some(text) = &hint {
+            draw_hint(&mut self.hud.draw, screen, text, 0);
         }
         let card = self.draw_coach(screen);
         let siege = self.draw_siege_panel(screen);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
-        // Under the top bar, and the faction's power buttons.
-        let powers = if self.offered_powers().next().is_some() {
-            gc_ui::powers::ROW_BOTTOM
-        } else {
-            0
-        };
-        let room = overlay::news_room(screen.0, card, siege.into_iter().chain(vote));
-        let before = self.hud.draw.quads.len();
-        self.draw_news(room, field.y + powers + 4);
-        // Moved in under the HUD's own quads, so the bar's tips and the cards
-        // by the cursor stay on top of it.
-        let quads = &mut self.hud.draw.quads;
-        let news = quads.len() - before;
-        quads[over_field..].rotate_right(news);
+        let hinted = hint.is_some();
+        let mut avoid: Vec<gc_ui::Rect> = self.hud.hud.covered().to_vec();
+        avoid.extend(card.into_iter().chain(siege).chain(vote));
+        self.run_news(
+            screen,
+            input,
+            &avoid,
+            if hinted { 40 } else { 0 },
+            over_field,
+        );
         upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,
@@ -1743,6 +1763,88 @@ impl Running {
             self.apply_hud_event(*e);
         }
         self.hud.events = events;
+    }
+
+    /// Draw the news feed, the banners and the refusal line, under the HUD's
+    /// own quads from `over_field` on so that tooltips and cards stay on top
+    /// (the open log goes over them), and carry out what was clicked.
+    fn run_news(
+        &mut self,
+        screen: (i32, i32),
+        input: HudInput,
+        avoid: &[gc_ui::Rect],
+        refusal_lift: i32,
+        over_field: usize,
+    ) {
+        let objectives = self.objectives();
+        if self.hud.news.countdown(&objectives) && !self.catching_up() {
+            self.ui_sound(sounds::UiSound::Countdown);
+        }
+        let replay = self.replay_line();
+        let view = NewsView {
+            screen,
+            powers: self.offered_powers().count(),
+            avoid,
+            objectives: &objectives,
+            replay: replay.as_deref(),
+            refusal_lift,
+        };
+        let before = self.hud.draw.quads.len();
+        let mut events = Vec::new();
+        (self.hud.news).frame(&mut self.hud.draw, input, view, &mut events);
+        if !self.hud.news.log_open() {
+            let quads = &mut self.hud.draw.quads;
+            let n = quads.len() - before;
+            quads[over_field..].rotate_right(n);
+        }
+        for e in events {
+            match e {
+                NewsEvent::Jump([x, z]) => self.look_at(Vec2::new(x, z)),
+                NewsEvent::Report => self.open_post_game(),
+            }
+        }
+    }
+
+    /// The line about the replay on show.
+    pub(crate) fn replay_line(&self) -> Option<String> {
+        let w = self.watching.as_ref()?;
+        let tick = self.world.tick_count();
+        let clock = gc_ai::lens::clock;
+        let mut line = if w.over(tick) {
+            format!(
+                "Replay of {}, over at {}. J: report, Esc: menu",
+                w.title,
+                clock(tick)
+            )
+        } else {
+            format!(
+                "Replay of {}, {} of {}",
+                w.title,
+                clock(tick),
+                clock(w.replay.ticks)
+            )
+        };
+        if let Some(at) = w.diverged_at {
+            line.push_str(&format!(". Plays differently from {} on", clock(at)));
+        }
+        Some(line)
+    }
+
+    /// The top bar's word on the network: the delay orders wait, or that
+    /// this machine has fallen out of step.
+    fn net_chip(&self) -> Option<(String, gc_ui::Color)> {
+        let o = self.online.as_ref().filter(|o| o.ended.is_none())?;
+        if o.desync.is_some() {
+            return Some(("out of sync".into(), theme::MADDER));
+        }
+        let turns = self.menu.network().input_delay()?;
+        let ms = turns * gc_net::TURN.as_millis() as u32;
+        let color = match ms {
+            0..=150 => theme::WODE,
+            151..=300 => theme::WELD,
+            _ => theme::MADDER,
+        };
+        Some((format!("{ms} ms"), color))
     }
 
     fn apply_hud_event(&mut self, event: HudEvent) {
@@ -2081,7 +2183,7 @@ impl Running {
         } else {
             format!("Your army now answers to {}", party_name(&self.parties, to))
         };
-        self.say(msg);
+        self.tell(msg);
     }
 
     /// A battle grid slot: Move, Attack, Formation, Brace or Fall back.
@@ -2385,7 +2487,7 @@ impl Running {
         self.start_match_now(MatchKind::Sandbox { roster });
         self.sandbox.side = side;
         self.hud.place_faction = faction;
-        self.say(if roster {
+        self.tell(if roster {
             "Sandbox started again on the roster table: troops of every faction. The field is clear."
         } else {
             "Sandbox started again on the Field types. The field is clear."

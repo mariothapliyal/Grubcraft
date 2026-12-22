@@ -231,6 +231,7 @@ mod haze;
 mod headless;
 mod input;
 mod land;
+mod ledger;
 mod lights;
 mod load_tips;
 mod making;
@@ -239,6 +240,7 @@ mod marks;
 mod match_setup;
 mod match_thread;
 mod news;
+mod objectives;
 mod options;
 mod orders;
 mod overlay;
@@ -718,8 +720,6 @@ const ARROW_HEIGHT: f32 = 0.9;
 /// Game speeds the sandbox steps through with - and =, and the normal one.
 const SPEEDS: [f32; 6] = [0.1, 0.25, 0.5, 1.0, 2.0, 4.0];
 const NORMAL_SPEED: usize = 3;
-/// How long a sandbox message (such as the result of reloading data) shows.
-const MESSAGE_TIME: Duration = Duration::from_secs(5);
 /// Sides in the sandbox and the drill; Tab cycles through them.
 const PLAYERS: u8 = 4;
 const TEAM_NAMES: [&str; 4] = ["red", "violet", "cyan", "bone"];
@@ -1143,7 +1143,6 @@ impl Sandbox {
             building: 0,
             page: SandboxPage::Panel,
             row: 0,
-            message: None,
             dirty: true,
         }
     }
@@ -1314,7 +1313,6 @@ struct Sandbox {
     page: SandboxPage,
     /// The row chosen on the stats panel, kept from one opening to the next.
     row: usize,
-    message: Option<(String, Instant)>,
     /// The panel needs redrawing.
     dirty: bool,
 }
@@ -3203,15 +3201,6 @@ impl Running {
         self.stats.window_frames += 1;
         if self.stats.window_start.elapsed() >= Duration::from_millis(500) {
             self.window.set_title(&self.stats_line());
-            if self
-                .sandbox
-                .message
-                .as_ref()
-                .is_some_and(|(_, at)| at.elapsed() > MESSAGE_TIME)
-            {
-                self.sandbox.message = None;
-                self.sandbox.dirty = true;
-            }
             // The light panel's values ease as the air does.
             if self.atmosphere.panel_open() {
                 self.sandbox.dirty = true;

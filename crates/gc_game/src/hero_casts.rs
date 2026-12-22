@@ -47,20 +47,20 @@ impl Running {
             return;
         };
         if a.passive {
-            self.say(format!("{} works by itself", a.name));
+            self.refuse(format!("{} works by itself", a.name));
             return;
         }
         // In a Field Battle, an ability that moves Grub or raises the
         // Tithe's dead has nothing to work on.
         if self.world.can_cast(self.sandbox.side, h, slot) == Err(gc_sim::Refusal::NoBuildings) {
-            return self.say(format!("{} works only in Conquest", a.name));
+            return self.refuse(format!("{} works only in Conquest", a.name));
         }
         if a.aim == Aim::Hero {
             return self.send_cast(h, slot, CastTarget::Hero);
         }
         // A locked or cooling ability says so at once, before any aiming.
         if let Err(why) = self.world.can_cast(self.sandbox.side, h, slot) {
-            return self.say(buildings::why(why).into());
+            return self.refuse(buildings::why(why).into());
         }
         self.hud.armed = Some(Armed::Cast(slot));
         let what = if a.aim == Aim::Point {
@@ -68,7 +68,7 @@ impl Running {
         } else {
             "an enemy regiment"
         };
-        self.say(format!(
+        self.tell(format!(
             "{}: click {what} - Esc or right-click to cancel",
             a.name
         ));
@@ -101,7 +101,7 @@ impl Running {
                     Ok(t) => Some(t),
                     Err(say) => {
                         self.hud.armed = None;
-                        self.say(say);
+                        self.refuse(say);
                         return;
                     }
                 }
@@ -168,7 +168,7 @@ impl Running {
                 ability: slot,
                 target,
             }]),
-            Err(why) => self.say(buildings::why(why).into()),
+            Err(why) => self.refuse(buildings::why(why).into()),
         }
     }
 }

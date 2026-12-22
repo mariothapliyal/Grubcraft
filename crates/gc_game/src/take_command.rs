@@ -273,6 +273,16 @@ fn radians_of(a: Angle) -> f32 {
     f32::from(a.0) / 65536.0 * std::f32::consts::TAU
 }
 
+/// A linen line in the middle of the screen, `top` pixels down.
+fn draw_hint_at(draw: &mut gc_ui::DrawList, screen: (i32, i32), line: &str, top: i32) {
+    let line = gc_ui::draw::fit(line, 1, screen.0 - 32);
+    let w = gc_ui::draw::text_width(&line, 1) + 16;
+    let r = gc_ui::Rect::new((screen.0 - w) / 2, top, w, gc_ui::draw::LINE_H + 8);
+    draw.shadow(r, 3);
+    draw.boxed(r, theme::LINEN, 2);
+    draw.text_centered(r, 1, theme::INK, &line);
+}
+
 impl Running {
     /// Whether the view is at a hero's eye.
     pub fn in_person(&self) -> bool {
@@ -298,10 +308,10 @@ impl Running {
         // A client that rejoined and is still replaying the match is behind
         // the world its hero lives in (and the host's cover mind has it).
         if self.person_gated() {
-            return self.say(REJOIN_NOTICE.into());
+            return self.refuse(REJOIN_NOTICE.into());
         }
         if !self.menu.settings().take_command {
-            return self.say("Turn on Take command (preview) in Settings first.".into());
+            return self.refuse("Turn on Take command (preview) in Settings first.".into());
         }
         self.director.stop();
         if !self.match_started || self.menu_open || self.showroom.is_some() || self.viewer.is_some()
@@ -314,7 +324,7 @@ impl Running {
         let any = std::env::var_os("GC_TAKE_ANY_HERO")
             .and_then(|_| self.world.heroes().find_map(|hero| hero.regiment));
         let Some(h) = self.hero_selected().or(any) else {
-            return self.say("Select your hero first, then press F6.".into());
+            return self.refuse("Select your hero first, then press F6.".into());
         };
         let Some(r) = self.world.regiments.get(h) else {
             return;
@@ -351,7 +361,7 @@ impl Running {
         // The mode drops while this client replays the match it rejoined.
         if self.in_person() && self.person_gated() {
             self.leave_ride();
-            self.say(REJOIN_NOTICE.into());
+            self.tell(REJOIN_NOTICE.into());
         }
         // Nothing is steered while the match stands still (a pause, a wait
         // for a dropped player): the mouse is let go and with it every key
@@ -468,7 +478,7 @@ impl Running {
             && let Some(n) = wheel_digit(code)
         {
             if fresh && self.wheel.pick_group(n) {
-                self.say(format!("Wheel: group {} (release on a slice)", n));
+                self.tell(format!("Wheel: group {} (release on a slice)", n));
             }
             return true;
         }
@@ -556,7 +566,9 @@ impl Running {
             // Every other key is swallowed: no order may leave by accident.
             _ => {
                 if fresh {
-                    self.say("Orders: Tab frees the mouse. F6 steps out of first person.".into());
+                    self.refuse(
+                        "Orders: Tab frees the mouse. F6 steps out of first person.".into(),
+                    );
                 }
                 true
             }
@@ -569,7 +581,7 @@ impl Running {
         let sending = !self.person_blocked();
         match self.wheel.release(now, sending) {
             Release::Order { slice, group } => self.army_order(slice, group, slice.label(), now),
-            Release::Limited => self.say("One army order every half second".into()),
+            Release::Limited => self.refuse("One army order every half second".into()),
             Release::Idle | Release::Nothing | Release::Closed => {}
         }
     }
@@ -580,7 +592,7 @@ impl Running {
         let sending = !self.person_blocked();
         match self.wheel.permit(now, sending) {
             army_wheel::Permit::Go => self.army_order(Slice::FollowMe, None, "To me!", now),
-            army_wheel::Permit::Limited => self.say("One army order every half second".into()),
+            army_wheel::Permit::Limited => self.refuse("One army order every half second".into()),
             army_wheel::Permit::Closed => {}
         }
     }
@@ -636,14 +648,14 @@ impl Running {
                 Some(n) => format!("{call}: group {} holds no regiments", crate::army_label(n)),
                 None => format!("{call}: none of your regiments within 30 tiles"),
             };
-            return self.say(why);
+            return self.refuse(why);
         }
         // Where the crosshair points, for the two orders that need it.
         let point = (slice == Slice::AdvanceToMySight)
             .then(|| self.ground_under_cursor())
             .flatten();
         if slice == Slice::AdvanceToMySight && point.is_none() {
-            return self.say(person_hud::order_notice(Notice::NoGround, 0));
+            return self.refuse(person_hud::order_notice(Notice::NoGround, 0));
         }
         let foe = (slice == Slice::Charge)
             .then(|| self.enemy_under_cursor())
@@ -652,7 +664,7 @@ impl Running {
                 (self.world.regiments.get(h)).is_some_and(|r| stances.hostile(side, r.owner))
             });
         if slice == Slice::Charge && foe.is_none() {
-            return self.say(person_hud::order_notice(Notice::NoEnemy, 0));
+            return self.refuse(person_hud::order_notice(Notice::NoEnemy, 0));
         }
         let members = active.members;
         let n = members.len();
@@ -668,7 +680,7 @@ impl Running {
             Slice::FollowMe => {
                 self.issue_march(order(hero_at), false, false);
                 if self.human_orders.len() > before {
-                    self.say(person_hud::order_notice(Notice::Follows, n));
+                    self.tell(person_hud::order_notice(Notice::Follows, n));
                 }
             }
             Slice::RunToMe => {
@@ -677,14 +689,14 @@ impl Running {
                 // run() says why itself when it sends nothing.
                 self.run();
                 if self.human_orders.len() > marched {
-                    self.say(person_hud::order_notice(Notice::Runs, n));
+                    self.tell(person_hud::order_notice(Notice::Runs, n));
                 }
             }
             Slice::AdvanceToMySight => {
                 if let Some(p) = point {
                     self.issue_march(order(p), true, false);
                     if self.human_orders.len() > before {
-                        self.say(person_hud::order_notice(Notice::Advances, n));
+                        self.tell(person_hud::order_notice(Notice::Advances, n));
                     }
                 }
             }
@@ -692,7 +704,7 @@ impl Running {
                 if let Some(target) = foe {
                     self.issue_attack(target, false);
                     if self.human_orders.len() > before {
-                        self.say(person_hud::order_notice(Notice::Charges, n));
+                        self.tell(person_hud::order_notice(Notice::Charges, n));
                     }
                 }
             }
@@ -709,7 +721,7 @@ impl Running {
                     .collect();
                 self.selected = Picked::from(bows);
                 if !self.toggle_skirmish() {
-                    self.say("Skirmish: none of them shoot".into());
+                    self.refuse("Skirmish: none of them shoot".into());
                 }
             }
             Slice::Brace => {
@@ -1171,7 +1183,6 @@ impl Running {
             self.cinema
                 .blow(t.centre, t.centre, crate::camera::MIN_DISTANCE, FALL_SHAKE);
         }
-        self.say("Your hero has fallen".into());
     }
 
     /// A frame of the fall: the eye sinks with the body, and after the hold
@@ -1298,7 +1309,7 @@ impl Running {
                 .draw
                 .text((screen.0 - tw) / 2, y, 1, theme::INK, text);
         }
-        self.draw_news((0, screen.0), panel.bottom() + 6);
+        self.draw_first_person_banners(screen, panel.bottom() + 6);
         if let Some(h) = self.embodied() {
             // The wheel fills the middle of the screen: the marks under the
             // crosshair wait until it shuts (its order's notice follows).
@@ -1402,14 +1413,31 @@ impl Running {
         if self.steer_in.stand_still_hint() {
             return self.draw_alert_text(screen, STAND_STILL);
         }
-        let Some((message, at)) = &self.sandbox.message else {
-            return;
-        };
-        if at.elapsed() > crate::MESSAGE_TIME {
-            return;
+        let now = self.now_ms();
+        let message = (self.hud.news.refusal(now).map(str::to_string)).or_else(|| {
+            let newest = self.hud.news.strips(now).pop()?;
+            Some(newest.news.text.clone())
+        });
+        if let Some(message) = message {
+            self.draw_status_text(screen, &message);
         }
-        let message = message.clone();
-        self.draw_status_text(screen, &message);
+    }
+
+    /// The replay's line and what decides the match, under the hint.
+    fn draw_first_person_banners(&mut self, screen: (i32, i32), mut top: i32) {
+        let mut lines: Vec<String> = self.replay_line().into_iter().collect();
+        let objectives = self.objectives();
+        for o in self.hud.news.banners(&objectives) {
+            let time = o
+                .left_secs
+                .map(|s| format!("  {}:{:02}", s / 60, s % 60))
+                .unwrap_or_default();
+            lines.push(format!("{}{time}", o.text));
+        }
+        for line in lines {
+            draw_hint_at(&mut self.hud.draw, screen, &line, top);
+            top += gc_ui::draw::LINE_H + 12;
+        }
     }
 
     /// A warning line in the status place: red, so it is not read as a

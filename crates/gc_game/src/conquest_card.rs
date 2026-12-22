@@ -332,7 +332,7 @@ impl Running {
             return;
         }
         if !self.has_plans() {
-            return self.say("Your side has nothing planned.".into());
+            return self.refuse("Your side has nothing planned.".into());
         }
         let n = workers.len();
         self.orders(
@@ -340,7 +340,7 @@ impl Running {
                 .into_iter()
                 .map(|regiment| Command::WorkPlan { regiment }),
         );
-        self.say(format!(
+        self.tell(format!(
             "{n} {} set to your planned walls. Any other order stops {}.",
             buildings::plural(n, "worker", "workers"),
             buildings::plural(n, "it", "them"),
@@ -583,7 +583,7 @@ impl Running {
             return true;
         }
         if let Some(why) = self.blocked(action, self.wall_raise(action)) {
-            self.say(why.into());
+            self.refuse(why.into());
             return true;
         }
         match action {
@@ -605,7 +605,7 @@ impl Running {
                     self.hud.armed = None;
                 } else {
                     self.hud.armed = Some(armed);
-                    self.say(said.into());
+                    self.tell(said.into());
                 }
                 return true;
             }
@@ -623,7 +623,7 @@ impl Running {
                     self.hud.armed = None;
                 } else {
                     self.arm_wall(b);
-                    self.say(if self.buildings.is_dam(b) {
+                    self.tell(if self.buildings.is_dam(b) {
                         format!(
                             "Click or drag from one bank to the other: a {} goes straight across a river ([ ] width)",
                             self.buildings.name(b)
@@ -653,7 +653,7 @@ impl Running {
                     self.hud.armed = None;
                 } else {
                     self.hud.armed = Some(Armed::Lay(b));
-                    self.say(format!(
+                    self.tell(format!(
                         "Where should the {} go? R or the wheel turns it",
                         self.buildings.name(b)
                     ));
@@ -712,7 +712,7 @@ impl Running {
             regiment,
         });
         if by_hand && regiment.is_none() {
-            self.say("Paid: send a worker to raise it (right-click the wall).".into());
+            self.tell("Paid: send a worker to raise it (right-click the wall).".into());
         }
     }
 
@@ -747,7 +747,7 @@ impl Running {
             return;
         };
         if let Some(why) = why {
-            self.say(why.into());
+            self.refuse(why.into());
             return;
         }
         let turn = self.sandbox.building_turn;
@@ -831,7 +831,7 @@ impl Running {
     /// Open the selected dam's spillway, or shut it; say why if it won't.
     fn spillway_press(&mut self) {
         if let Some(why) = self.spillway_why() {
-            return self.say(why);
+            return self.refuse(why);
         }
         let Some(structure) = self.picked_structure() else {
             return;
@@ -1194,7 +1194,7 @@ impl Running {
                 from: (x0, y0),
                 to: (x1, y1),
             });
-            self.say("Dropped the planned wall.".into());
+            self.tell("Dropped the planned wall.".into());
             return true;
         }
         if !self.selection_all_workers() {

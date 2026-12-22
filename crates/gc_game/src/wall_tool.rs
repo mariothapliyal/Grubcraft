@@ -789,7 +789,7 @@ impl Running {
             } else {
                 ("Field works are", "drawn as lines")
             };
-            self.say(if code == KeyCode::KeyB {
+            self.refuse(if code == KeyCode::KeyB {
                 format!("{what} built by workers at once: no blueprints.")
             } else {
                 format!("{what} {lines}: no rings.")
@@ -809,7 +809,7 @@ impl Running {
                 (now + 1).min(last)
             };
             let w = self.hud.wall_mode.deck_width(dam);
-            self.say(format!(
+            self.tell(format!(
                 "{} width: {}, {w} tiles across. [ narrower, ] wider.",
                 if dam { "Dam" } else { "Bridge" },
                 self.hud.wall_mode.deck_width_name(dam)
@@ -818,7 +818,7 @@ impl Running {
         }
         if self.buildings.is_deck(building) && matches!(code, KeyCode::KeyB | KeyCode::KeyO) {
             let what = deck_word(self.buildings.is_dam(building));
-            self.say(if code == KeyCode::KeyB {
+            self.refuse(if code == KeyCode::KeyB {
                 format!("A {what} is built by workers at once: it has no blueprints.")
             } else {
                 format!("A {what} goes from bank to bank: no rings.")
@@ -828,11 +828,11 @@ impl Running {
         match code {
             KeyCode::KeyB => {
                 if self.buildings.is_grown(building) {
-                    self.say("A grown wall takes no worker, so it has no blueprints.".into());
+                    self.refuse("A grown wall takes no worker, so it has no blueprints.".into());
                 } else {
                     let on = !self.hud.wall_mode.blueprint;
                     self.hud.wall_mode.blueprint = on;
-                    self.say(if on {
+                    self.tell(if on {
                         "Blueprints: nothing is paid until a worker builds each tile. B goes back."
                             .into()
                     } else {
@@ -844,7 +844,7 @@ impl Running {
                 let on = self.hud.wall_mode.ring.is_none();
                 self.hud.wall_mode.ring = on.then(Vec::new);
                 self.hud.armed = Some(Armed::Wall(building, None));
-                self.say(if on {
+                self.tell(if on {
                     "Ring: click each corner, then the first one again (or Enter) to close it."
                         .into()
                 } else {
@@ -1103,10 +1103,10 @@ impl Running {
         let blueprint = self.hud.wall_mode.blueprint;
         let plan = match self.wall_check(building, blueprint, from, to) {
             Ok(plan) => plan,
-            Err(why) => return self.say(self.why_now(building, why).into()),
+            Err(why) => return self.refuse(self.why_now(building, why).into()),
         };
         if plan.is_empty() {
-            self.say(if blueprint {
+            self.refuse(if blueprint {
                 "Those tiles are already walled or planned.".into()
             } else {
                 "Your walls already stand there.".into()
@@ -1115,7 +1115,7 @@ impl Running {
         }
         let waits = self.wall_waits(building, blueprint);
         if let Err(why) = outcome(&plan, waits, self.buildings.builds_out(building)) {
-            return self.say(self.why_now(building, why).into());
+            return self.refuse(self.why_now(building, why).into());
         }
         if self.buildings.is_deck(building) {
             // Bridges and dams are always drawn lines, as wide as chosen.
@@ -1168,7 +1168,7 @@ impl Running {
     /// plan it as a blueprint). In ring mode it is a loop.
     fn finish_drag(&mut self, building: BuildingId, drag: &Drag) {
         let Some(path) = self.drag_path(drag) else {
-            return self.say("Drag a little further to draw it.".into());
+            return self.refuse("Drag a little further to draw it.".into());
         };
         let ring = self.hud.wall_mode.ring.is_some();
         let bridge = self.buildings.is_deck(building);
@@ -1188,10 +1188,10 @@ impl Running {
             self.world.line_plan(side, building, &line)
         };
         match plan {
-            Err(why) => return self.say(self.why_now(building, why).into()),
+            Err(why) => return self.refuse(self.why_now(building, why).into()),
             Ok(plan) => {
                 if plan.is_empty() {
-                    return self.say(if blueprint {
+                    return self.refuse(if blueprint {
                         "Those tiles are already walled or planned.".into()
                     } else {
                         "Your walls already stand there.".into()
@@ -1199,7 +1199,7 @@ impl Running {
                 }
                 let waits = self.wall_waits(building, blueprint);
                 if let Err(why) = outcome(&plan, waits, self.buildings.builds_out(building)) {
-                    return self.say(self.why_now(building, why).into());
+                    return self.refuse(self.why_now(building, why).into());
                 }
             }
         }
@@ -1255,7 +1255,7 @@ impl Running {
             return;
         };
         if corners.len() < 3 {
-            return self.say("A ring needs at least three corners.".into());
+            return self.refuse("A ring needs at least three corners.".into());
         }
         let blueprint = self.hud.wall_mode.blueprint;
         let pieces = self.ring_pieces(building, blueprint, &corners);
@@ -1265,10 +1265,10 @@ impl Running {
                 (true, _) => Refusal::Rough,
                 (false, Some(why)) => why,
                 (false, None) => {
-                    return self.say("Your walls already stand there.".into());
+                    return self.refuse("Your walls already stand there.".into());
                 }
             };
-            return self.say(buildings::why(why).into());
+            return self.refuse(buildings::why(why).into());
         }
         // A blueprint plans the tiles that wait as well.
         let tiles = ring_tool::laid_tiles(&pieces, blueprint).len();
@@ -1281,7 +1281,7 @@ impl Running {
                 .filter(|p| p.owner == side)
                 .count();
             if planned + tiles > MAX_PLANS {
-                return self.say(format!(
+                return self.refuse(format!(
                     "A side can plan at most {MAX_PLANS} tiles at once."
                 ));
             }
@@ -1289,7 +1289,7 @@ impl Running {
             let (grub, marrow) = wall_price(stats, tiles as u32);
             let bank = self.world.bank(self.sandbox.side);
             if bank.is_some_and(|b| b.grub < grub || b.marrow < marrow) {
-                return self.say(format!(
+                return self.refuse(format!(
                     "You can't afford the whole ring: it costs {}.",
                     buildings::price_text(grub, marrow)
                 ));
@@ -1304,7 +1304,7 @@ impl Running {
                 .find(|p| p.sendable())
                 .map_or(corners[0], |p| (p.line[0], p.line[1]));
             let Some(w) = self.nearest_worker(buildings::centre_of(first, 1, 1)) else {
-                return self.say("Select a worker to build the ring.".into());
+                return self.refuse("Select a worker to build the ring.".into());
             };
             Some(w)
         };
@@ -1317,7 +1317,7 @@ impl Running {
         if left_out > 0 {
             line.push_str(&format!(", {left_out} left out (red)"));
         }
-        self.say(line);
+        self.tell(line);
     }
 
     /// `why` in words, for a bridge when one is armed (the wall words for

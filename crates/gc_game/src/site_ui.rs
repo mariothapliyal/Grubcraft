@@ -11,6 +11,7 @@ use gc_sim::sites::{Site, SiteKind};
 use gc_sim::{Command, RegimentHandle};
 use gc_ui::hud::{GRID_SLOTS, SlotState};
 use gc_ui::icons::Icon;
+use gc_ui::news::News;
 use glam::Vec2;
 
 use crate::parley::{Answer, SLOT_BUY};
@@ -168,7 +169,7 @@ impl Running {
         }
         match self.world.rob_check(self.sandbox.side, site) {
             Ok(_) => self.orders([Command::Rob { site: site as u8 }]),
-            Err(why) => self.say(crate::hamlet_marks::refusal_words(why)),
+            Err(why) => self.refuse(crate::hamlet_marks::refusal_words(why)),
         }
         true
     }
@@ -177,8 +178,9 @@ impl Running {
     /// know: a site found by their side (with an edge alert where), what
     /// they took, claimed, rescued or robbed, and a caravan they had found
     /// going on its way.
-    pub fn site_news(&mut self) -> Vec<String> {
-        let mut lines = Vec::new();
+    pub fn site_news(&mut self) -> Vec<News> {
+        let mut lines: Vec<News> = Vec::new();
+        let told = |line: String| News::new(gc_ui::alerts::AlertKind::Site, line);
         if self.world.sites().is_empty() {
             return lines;
         }
@@ -190,26 +192,28 @@ impl Running {
                 Event::FirstSight { player, site, at } if player == side => {
                     if let Some(s) = world.sites().get(usize::from(site)) {
                         hud.note(gc_ui::alerts::AlertKind::Site, from_fx_vec(at), tick);
-                        lines.push(site_marks::found_line(s.setup.kind));
+                        lines.push(
+                            told(site_marks::found_line(s.setup.kind).into()).at(from_fx_vec(at)),
+                        );
                     }
                 }
                 Event::CacheTaken { player, .. } if player == side => {
-                    lines.push(site_marks::cache_line());
+                    lines.push(told(site_marks::cache_line().into()));
                 }
                 Event::ScarClaimed { player, .. } if player == side => {
-                    lines.push(site_marks::scar_line().to_string());
+                    lines.push(told(site_marks::scar_line().to_string()));
                 }
                 Event::CaravanRescued { player, .. } if player == side => {
-                    lines.push(site_marks::rescued_line());
+                    lines.push(told(site_marks::rescued_line().into()));
                 }
                 Event::CaravanRobbed { player, .. } if player == side => {
-                    lines.push(site_marks::robbed_line());
+                    lines.push(told(site_marks::robbed_line().into()));
                 }
                 Event::CaravanGone { at } => {
                     let known = (world.sites().iter())
                         .any(|s| s.setup.at == at && site_marks::shown(s, side, all));
                     if known {
-                        lines.push(site_marks::gone_line().to_string());
+                        lines.push(told(site_marks::gone_line().to_string()).at(from_fx_vec(at)));
                     }
                 }
                 _ => {}

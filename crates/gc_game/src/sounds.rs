@@ -176,6 +176,8 @@ pub enum UiSound {
     Select,
     Move,
     Attack,
+    /// A countdown that decides the match is running low.
+    Countdown,
 }
 
 /// What a regiment type sounds like: its faction and whether it charges
@@ -1669,6 +1671,7 @@ impl Sounds {
             UiSound::Select => SoundId::UiSelect,
             UiSound::Move => SoundId::UiMove,
             UiSound::Attack => SoundId::UiAttack,
+            UiSound::Countdown => SoundId::Charge,
         };
         self.emit(id, 0.8, 0.0, PRI_UI, 0.0, 1.0);
     }

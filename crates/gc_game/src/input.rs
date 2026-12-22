@@ -181,6 +181,9 @@ impl ApplicationHandler for App {
                 r.person_pull_back(notches);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if r.news_wheel(delta) {
+                    return;
+                }
                 match delta {
                     MouseScrollDelta::LineDelta(_, y) => r.camera_mut().zoom(0.88f32.powf(y)),
                     // Trackpads send pixel deltas: two-finger scroll pans, as in
@@ -301,7 +304,7 @@ impl ApplicationHandler for App {
                     };
                     if let Some(why) = off {
                         if down && !event.repeat {
-                            r.say(why.into());
+                            r.refuse(why.into());
                         }
                         return;
                     }
@@ -479,6 +482,9 @@ impl ApplicationHandler for App {
                             if let Some(s) = &mut r.sounds {
                                 s.toggle_music();
                             }
+                        }
+                        KeyCode::Escape if down && r.hud.news.log_open() => {
+                            r.hud.news.close_log();
                         }
                         KeyCode::Escape if down && r.hud.armed.is_some() => {
                             r.hud.armed = None;
@@ -882,6 +888,19 @@ impl Running {
     pub(crate) fn ui_scale(&self) -> f32 {
         let asked = self.window.scale_factor() as f32 * self.menu.settings().effective_ui_scale();
         gc_ui::settings::scale_for(asked, self.window.inner_size().into())
+    }
+
+    /// The wheel over the open news log scrolls it; false elsewhere.
+    fn news_wheel(&mut self, delta: MouseScrollDelta) -> bool {
+        if !(self.hud.news.log_open() && self.hud.news.wants(self.ui_cursor())) {
+            return false;
+        }
+        let steps = match delta {
+            MouseScrollDelta::LineDelta(_, y) => -y,
+            MouseScrollDelta::PixelDelta(p) => -p.y as f32 / 30.0,
+        };
+        self.hud.news.scroll(steps);
+        true
     }
 
     pub(crate) fn open_menu(&mut self) {

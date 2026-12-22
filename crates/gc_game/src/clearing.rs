@@ -174,7 +174,7 @@ impl Running {
         };
         self.input.clear_from = None;
         if !self.world.clearable([x, y, w, d]) {
-            self.say("Nothing grows or is jammed there to clear.".into());
+            self.refuse("Nothing grows or is jammed there to clear.".into());
             return;
         }
         // Sides are at most 16, so these fit.
@@ -211,7 +211,7 @@ impl Running {
         let side = self.sandbox.side;
         if !self.world.takes_raft(side, x, y) {
             let full = self.world.flood().rivers().share_used(side);
-            self.say(if full {
+            self.refuse(if full {
                 SHARE_USED.into()
             } else {
                 DUMP_WHERE.into()

@@ -426,7 +426,7 @@ impl Running {
             self.take_in(past);
         }
         if let Some(note) = map_note {
-            self.say(note.into());
+            self.tell(note.into());
         }
         if let Some(mine) = map_hash {
             self.check_map(mine);
@@ -639,6 +639,7 @@ impl Running {
             replay_list: _,
             map_previews: _,
         } = self;
+        hud.forget_news();
         cinema.reset();
         *was_deploying = false;
         director.stop();
@@ -1092,7 +1093,7 @@ impl Running {
         self.camera.focus = centre;
         self.camera.focus_height = self.heightmap.height_at(centre.x, centre.y);
         self.start_zoom(90.0);
-        self.say(format!(
+        self.tell(format!(
             "The battle of {} restaged: every regiment as it stood at {}.",
             gc_ui::post_game::clock(r.battle.first / gc_sim::TICKS_PER_SECOND),
             gc_ui::post_game::clock(at / gc_sim::TICKS_PER_SECOND)

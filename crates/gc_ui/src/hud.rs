@@ -371,6 +371,8 @@ pub struct StatusStrip<'a> {
     /// The season of a Conquest match with seasons, e.g. "Autumn:
     /// harvest"; empty without.
     pub season: &'a str,
+    /// A network match's word on the connection, and its colour.
+    pub net: Option<(&'a str, Color)>,
 }
 
 /// One key and what it does, for the Marshal's Scroll.
@@ -930,6 +932,11 @@ impl Hud {
         self.dragging
             || HudLayout::new(screen).bar.contains(mouse.0, mouse.1)
             || self.over.iter().any(|r| r.contains(mouse.0, mouse.1))
+    }
+
+    /// The panels drawn over the battlefield by the last [`Hud::frame`].
+    pub fn covered(&self) -> &[Rect] {
+        &self.over
     }
 
     /// Forget what the mouse rests on. Call it on frames the HUD is not
@@ -1543,6 +1550,9 @@ impl Hud {
                 &conquest::clock(secs),
                 theme::INK,
             );
+        }
+        if let Some((text, color)) = st.net {
+            chip(draw, &mut right, Icon::Flag, text, color);
         }
         if !st.season.is_empty() {
             chip(draw, &mut right, Icon::None, st.season, theme::INK);

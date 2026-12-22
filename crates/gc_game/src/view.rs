@@ -52,7 +52,7 @@ impl Running {
     pub(crate) fn toggle_director(&mut self) {
         if self.director.is_on() {
             self.director.stop();
-            self.say("Director camera off.".to_string());
+            self.tell("Director camera off.".to_string());
             return;
         }
         if !self.match_started || self.menu_open || self.showroom.is_some() || self.viewer.is_some()
@@ -61,7 +61,7 @@ impl Running {
         }
         self.leave_ride();
         self.director.start(&self.camera);
-        self.say(
+        self.tell(
             "Director camera on: it follows the fight. Move the view, or press F8, to take over."
                 .to_string(),
         );

@@ -79,7 +79,7 @@ impl Running {
     /// notes where; offline there is nobody to ping, and it says so.
     pub fn begin_ping(&mut self) {
         if self.online.as_ref().is_none_or(|o| o.ended.is_some()) {
-            self.say(OFFLINE_PINGS.into());
+            self.refuse(OFFLINE_PINGS.into());
             return;
         }
         let Some(at) = self.ground_under_cursor() else {

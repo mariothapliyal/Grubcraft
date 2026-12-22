@@ -341,7 +341,7 @@ impl Running {
             self.hud.armed = None;
         } else if let Some(hold) = self.power_hold(power) {
             let cooling = self.world.power_cooling(self.sandbox.side, power);
-            self.say(hold_message(hold, cooling, self.meter_name(power)));
+            self.refuse(hold_message(hold, cooling, self.meter_name(power)));
         } else if let Some(aim) = self.power_aim(power) {
             if aim.at_once() {
                 let commands = pressed(aim, power, self.selected.regiments());
@@ -350,7 +350,7 @@ impl Running {
                 }
             } else if let Some(text) = self.power_prompt(power) {
                 self.hud.armed = Some(Armed::Power(power));
-                self.say(text);
+                self.tell(text);
             }
         }
     }
@@ -427,7 +427,7 @@ impl Running {
                 // The sim refuses a summons with no room for the regiment
                 // (and the order would be lost in lockstep), so ask first.
                 if !self.world.can_summon_at(self.sandbox.side, power, shrine) {
-                    self.say(NO_ROOM.into());
+                    self.refuse(NO_ROOM.into());
                     return;
                 }
                 vec![Command::UsePower {
@@ -456,7 +456,7 @@ impl Running {
             _ => false,
         });
         if silenced {
-            self.say(SILENCED.into());
+            self.refuse(SILENCED.into());
         }
         silenced
     }

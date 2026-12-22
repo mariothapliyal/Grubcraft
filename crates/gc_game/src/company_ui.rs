@@ -16,6 +16,7 @@ use gc_sim::events::Event;
 use gc_sim::{Command, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use gc_ui::hud::SlotState;
 use gc_ui::icons::Icon;
+use gc_ui::news::News;
 use gc_ui::parley::ParleyPanel;
 
 use crate::Running;
@@ -326,7 +327,7 @@ impl Running {
         };
         match answer {
             Ok(_) => self.orders([command]),
-            Err(why) => self.say(company_refusal(why)),
+            Err(why) => self.refuse(company_refusal(why)),
         }
         true
     }
@@ -364,7 +365,7 @@ impl Running {
     }
 
     /// The news of the last tick's company events that concern the viewer.
-    pub fn company_news(&self) -> Vec<String> {
+    pub fn company_news(&self) -> Vec<News> {
         let side = self.sandbox.side;
         let who = |p| party_name(&self.parties, p);
         let company_of = |e: Event| match e {
@@ -377,7 +378,8 @@ impl Running {
         (self.world.events().iter().copied())
             .filter_map(|e| {
                 let c = self.world.companies().get(company_of(e)?)?;
-                news_line(e, c.setup.kind, side, who)
+                let line = news_line(e, c.setup.kind, side, who)?;
+                Some(News::new(gc_ui::alerts::AlertKind::Site, line))
             })
             .collect()
     }

@@ -9,6 +9,7 @@ use gc_sim::events::Event;
 use gc_sim::siege::{Holding, HoldingKind, KEEP_HOLD_SECS, TAKE_SECS, TAKE_TILES};
 use gc_sim::{PlayerId, TICKS_PER_SECOND};
 use gc_ui::draw::{text_height, text_width};
+use gc_ui::news::News;
 use gc_ui::ui::theme;
 use glam::Vec2;
 
@@ -369,7 +370,7 @@ impl Running {
     }
 
     /// The news of the last tick's holdings taken.
-    pub fn siege_news(&self) -> Vec<String> {
+    pub fn siege_news(&self) -> Vec<News> {
         let taken = |e: &Event| {
             matches!(
                 e,
@@ -387,28 +388,34 @@ impl Running {
         }
         let side = self.sandbox.side;
         let names = holding_names(self.world.holdings());
-        let mut lines = Vec::new();
+        let mut lines: Vec<News> = Vec::new();
+        let told = |line: String| News::new(gc_ui::alerts::AlertKind::Siege, line);
         let attacker = view.attacks(side);
         let now = self.world.tick_count();
         for &e in self.world.events() {
             match e {
                 Event::HoldingTaken { holding, by, from } => {
                     let name = names.get(usize::from(holding)).map_or("a holding", |n| n);
-                    lines.push(news_line(
+                    let line = news_line(
                         name,
                         by == side,
                         from == Some(side),
                         view.attacks(by),
                         from.is_some(),
-                    ));
+                    );
+                    let at = (self.world.holdings().get(usize::from(holding)))
+                        .map(|h| from_fx_vec(h.at));
+                    lines.push(
+                        at.map_or_else(|| told(line.clone()), |at| told(line.clone()).at(at)),
+                    );
                 }
                 Event::BeaconLit { comes, .. } => {
-                    lines.push(beacon_lit_news(attacker, comes.saturating_sub(now)));
+                    lines.push(told(beacon_lit_news(attacker, comes.saturating_sub(now))));
                 }
                 Event::ReliefCame { regiments, .. } => {
-                    lines.push(relief_news(attacker, regiments));
+                    lines.push(told(relief_news(attacker, regiments)));
                 }
-                Event::WayFound { .. } => lines.push(way_found_news(attacker)),
+                Event::WayFound { .. } => lines.push(told(way_found_news(attacker))),
                 _ => {}
             }
         }

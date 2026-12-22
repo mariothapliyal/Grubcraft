@@ -164,7 +164,7 @@ impl Running {
             return true;
         }
         self.attack_warn = Some((target, now));
-        self.say(ATTACK_WARNING.into());
+        self.refuse(ATTACK_WARNING.into());
         false
     }
 
@@ -396,7 +396,7 @@ impl Running {
                         buy,
                     },
                     Err(why) => {
-                        self.say(hamlet_marks::refusal_words(why));
+                        self.refuse(hamlet_marks::refusal_words(why));
                         return true;
                     }
                 }
@@ -407,7 +407,7 @@ impl Running {
                 // it if the hamlet has burnt meanwhile): no live answer.
                 let seen = (self.hamlet_memory.marks().get(k)).is_some_and(|m| m.in_sight);
                 if let (true, Err(why)) = (seen, self.world.gift_check(side, k, lots)) {
-                    self.say(hamlet_marks::refusal_words(why));
+                    self.refuse(hamlet_marks::refusal_words(why));
                     return true;
                 }
                 Command::Gift {
@@ -613,7 +613,7 @@ impl Running {
                     kind: hire as u8,
                 },
                 Err(why) => {
-                    self.say(hamlet_marks::refusal_words(why));
+                    self.refuse(hamlet_marks::refusal_words(why));
                     return true;
                 }
             }
@@ -628,7 +628,7 @@ impl Running {
                     slot: item as u8,
                 },
                 (_, Err(why)) => {
-                    self.say(hamlet_marks::refusal_words(why));
+                    self.refuse(hamlet_marks::refusal_words(why));
                     return true;
                 }
                 (None, Ok(_)) => return true,
@@ -653,9 +653,9 @@ impl Running {
         match self.rumour_quote(k, middle) {
             Ok(_) => {
                 self.hud.armed = Some(Armed::Rumour(k as u8));
-                self.say("Click the ground to look there.".into());
+                self.tell("Click the ground to look there.".into());
             }
-            Err(why) => self.say(hamlet_marks::refusal_words(why)),
+            Err(why) => self.refuse(hamlet_marks::refusal_words(why)),
         }
         true
     }
@@ -676,7 +676,7 @@ impl Running {
                 self.hud.armed = None;
             }
             Err(why) => {
-                self.say(hamlet_marks::refusal_words(why));
+                self.refuse(hamlet_marks::refusal_words(why));
                 if why != Refused::TooFar {
                     self.hud.armed = None;
                 }
@@ -795,7 +795,7 @@ impl Running {
             )
             .collect();
         if go.is_empty() {
-            self.say("A mercenary in a fight cannot be dismissed.".into());
+            self.refuse("A mercenary in a fight cannot be dismissed.".into());
         } else {
             self.orders(go);
         }

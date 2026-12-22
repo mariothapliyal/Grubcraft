@@ -5,6 +5,8 @@ use gc_match::battle::party_name;
 use gc_sim::MoraleState;
 use gc_sim::events::Event;
 use gc_sim::structures::TowerShot;
+use gc_ui::alerts::AlertKind;
+use gc_ui::news::News;
 use glam::Vec2;
 
 use crate::convert::{from_fx_vec, season_news};
@@ -12,6 +14,12 @@ use crate::{
     DEBRIS_NEWS_SECONDS, JAM_NEWS_SECONDS, Running, THUNDER_REACH, aftermath, attacker_of,
     band_word, buildings, cinema, color_of, director, lying_bodies, quiet_since,
 };
+
+/// A dam's line, at the dam.
+fn dam_news(at: (i32, i32), line: String) -> News {
+    let at = buildings::centre_of(at, 1, 1);
+    News::new(AlertKind::Dam, line).at(at)
+}
 
 impl Running {
     /// Put the marks of the tick just played on the field, as the
@@ -54,9 +62,12 @@ impl Running {
         // side, and the viewer's own (see `gc_sim::prisoners`).
         let (mut took, mut lost_men) = (0u32, 0u32);
         let mut executed: Option<String> = None;
-        // What the dams did this tick, told once each.
-        let mut dam_lines: Vec<String> = Vec::new();
-        let mut news = Vec::new();
+        // Why a hero of ours could not cast, and word of our town's ring.
+        let mut refused = None;
+        let mut town = None;
+        // What the dams did this tick, told once each, and where.
+        let mut dam_lines: Vec<News> = Vec::new();
+        let mut weather = Vec::new();
         let (focus, distance) = self.view_focus();
         // What happened while catching up online is old news.
         let old_news = self.online.is_some() && self.menu.net().catching_up();
@@ -239,12 +250,12 @@ impl Running {
                         self.siege.forget(sprung.structure);
                     }
                 }
-                Event::Flooded { closed } => news.push(if closed {
+                Event::Flooded { closed } => weather.push(if closed {
                     "The rivers are in flood: the fords can't be crossed"
                 } else {
                     "The rivers have gone down: the fords are open again"
                 }),
-                Event::Season { season } => news.push(season_news(season)),
+                Event::Season { season } => weather.push(season_news(season)),
                 // A hero's ability goes off with a burst where it was aimed,
                 // when that is seen.
                 Event::Cast { at, .. } => {
@@ -299,17 +310,17 @@ impl Running {
                 Event::CastRefused { hero, why, .. }
                     if self.world.regiments.owner(hero) == Some(self.sandbox.side) =>
                 {
-                    news.push(buildings::why(why));
+                    refused = Some(buildings::why(why));
                 }
                 // Only a side's own town is told of.
                 Event::Town { player, walled } if player == self.sandbox.side => {
-                    news.push(if walled {
+                    town = Some(if walled {
                         "Your walls close round your hall: a Walled Town. Buildings inside take a quarter less from regiments, and your troops inside stand firmer and mend"
                     } else {
                         "Your town's ring is breached: the Walled Town is lost until it is closed again"
                     });
                 }
-                Event::FlashFlood { stage } => news.push(match stage {
+                Event::FlashFlood { stage } => weather.push(match stage {
                     gc_sim::rivers::Stage::Coming => {
                         "A flash flood is coming down the river: get off the fords"
                     }
@@ -320,38 +331,38 @@ impl Running {
                         "The river has fallen: the fords are open again"
                     }
                 }),
-                Event::GreatFlood { band } => news.push(match band {
+                Event::GreatFlood { band } => weather.push(match band {
                     gc_sim::rivers::Band::Catastrophic => {
                         "A great storm has broken over the hills: a catastrophic flood is coming down the river. Get off the river and its banks"
                     }
                     _ => "A storm in the hills: a major flood is coming down the river. Keep off the fords and the low banks",
                 }),
-                Event::Spillway { band, .. } => {
+                Event::Spillway { band, at, .. } => {
                     let lead = band.lead_seconds().max(gc_sim::rivers::WARNING_SECONDS);
-                    dam_lines.push(format!(
+                    dam_lines.push(dam_news(at, format!(
                         "A spillway opens: a {} flood comes down in about {lead} s",
                         band_word(band)
-                    ));
+                    )));
                 }
-                Event::DamBurst { band, .. } => {
-                    dam_lines.push(match band {
+                Event::DamBurst { band, at, .. } => {
+                    let line = match band {
                         Some(band) => format!(
                             "A dam has burst: a {} flood is coming down now!",
                             band_word(band)
                         ),
                         None => "A dam has broken, but its reservoir was low".into(),
-                    });
+                    };
+                    dam_lines.push(dam_news(at, line));
                 }
-                Event::DamFull { player, .. } if player == self.sandbox.side => {
-                    dam_lines.push("Your dam's reservoir is full".into());
+                Event::DamFull { player, at } if player == self.sandbox.side => {
+                    dam_lines.push(dam_news(at, "Your dam's reservoir is full".into()));
                 }
-                Event::DamStrained { player, .. } if player == self.sandbox.side => {
-                    dam_lines.push(
-                        "Your full dam is straining at a weak tile: mend it or open the spillway"
-                            .into(),
-                    );
+                Event::DamStrained { player, at } if player == self.sandbox.side => {
+                    let line =
+                        "Your full dam is straining at a weak tile: mend it or open the spillway";
+                    dam_lines.push(dam_news(at, line.into()));
                 }
-                Event::SweptAway { regiments } => news.push(if regiments == 1 {
+                Event::SweptAway { regiments } => weather.push(if regiments == 1 {
                     "The flash flood swept a regiment out of the ford: some drowned, the rest washed up downstream"
                 } else {
                     "The flash flood swept regiments out of the fords: some drowned, the rest washed up downstream"
@@ -360,7 +371,7 @@ impl Running {
                     let ours = owners & gc_sim::events::owner_bit(self.sandbox.side) != 0;
                     let now = self.world.tick_count();
                     if ours && quiet_since(&mut self.debris_told, now, DEBRIS_NEWS_SECONDS) {
-                        news.push(
+                        weather.push(
                             "Logs coming down the river struck our troops in the water: they are hurt and in disorder",
                         );
                     }
@@ -369,12 +380,12 @@ impl Running {
                     let ours = owners & gc_sim::events::owner_bit(self.sandbox.side) != 0;
                     let now = self.world.tick_count();
                     if ours && quiet_since(&mut self.jam_told, now, JAM_NEWS_SECONDS) {
-                        news.push(
+                        weather.push(
                             "Debris has jammed against one of our bridges: send workers to Clear it before the river rises",
                         );
                     }
                 }
-                Event::Shallows { open } => news.push(if open {
+                Event::Shallows { open } => weather.push(if open {
                     "Low water: the shallows at the rivers' edges can be waded"
                 } else {
                     "The water is back up: the summer fords are deep again"
@@ -414,7 +425,7 @@ impl Running {
                 .look(self.world.flood().rivers(), |t| reveal || fog.sees_tile(t));
         }
         if let Some(w) = &watched {
-            news.push(w.as_str());
+            weather.push(w.as_str());
         }
         let prisoners = match (took, lost_men) {
             (0, 0) => None,
@@ -424,66 +435,40 @@ impl Running {
                 "{n} prisoners taken, and {m} of yours gave themselves up"
             )),
         };
-        if let (Some(p), false) = (&prisoners, old_news) {
-            news.push(p.as_str());
-        }
-        if let (Some(e), false) = (&executed, old_news) {
-            news.push(e.as_str());
-        }
-        if !old_news {
-            news.extend(dam_lines.iter().map(String::as_str));
-        }
+        let mut news: Vec<News> = (weather.into_iter())
+            .map(|w| News::new(AlertKind::Weather, w))
+            .collect();
+        news.extend(town.map(|t| News::new(AlertKind::Built, t)));
         // Kept up while catching up online, but what happened then is old
         // news.
         let mut sky = Vec::new();
         self.weather_and_fire_news(&mut sky);
-        if !old_news {
-            news.extend(sky);
-        }
         // A camp cleared, and an item the viewer's hero took.
-        let camp_lines = self.camp_news();
+        let camp_news = self.camp_news();
         if !old_news {
-            news.extend(camp_lines.iter().map(String::as_str));
+            news.extend(prisoners.map(|p| News::new(AlertKind::Rout, p)));
+            news.extend(executed.map(|e| News::new(AlertKind::Player, e)));
+            news.append(&mut dam_lines);
+            news.extend(sky.into_iter().map(|w| News::new(AlertKind::Weather, w)));
+            news.extend(camp_news);
+            // Hamlets met, turning on the viewer, sacked or raising a guard.
+            news.extend(self.hamlet_news());
+            // Frontier sites found, taken, rescued, robbed or left.
+            news.extend(self.site_news());
+            // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom,
+            // the Heart's beat, Shrines taken or lost.
+            news.extend(self.titan_news());
+            // A Siege's holdings changing hands.
+            news.extend(self.siege_news());
+            // Mercenary companies hired, unpaid, gone or turned.
+            news.extend(self.company_news());
         }
-        // Hamlets met, turning on the viewer, sacked or raising a guard.
-        let hamlet_lines = if old_news {
-            Vec::new()
-        } else {
-            self.hamlet_news()
-        };
-        news.extend(hamlet_lines.iter().map(String::as_str));
-        // Frontier sites found, taken, rescued, robbed or left.
-        let site_lines = if old_news {
-            Vec::new()
-        } else {
-            self.site_news()
-        };
-        news.extend(site_lines.iter().map(String::as_str));
-        // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom, the
-        // Heart's beat, Shrines taken or lost.
-        let titan_lines = if old_news {
-            Vec::new()
-        } else {
-            self.titan_news()
-        };
-        news.extend(titan_lines.iter().map(String::as_str));
-        // A Siege's holdings changing hands.
-        let siege_lines = if old_news {
-            Vec::new()
-        } else {
-            self.siege_news()
-        };
-        news.extend(siege_lines.iter().map(String::as_str));
-        // Mercenary companies hired, unpaid, gone or turned.
-        let company_lines = if old_news {
-            Vec::new()
-        } else {
-            self.company_news()
-        };
-        news.extend(company_lines.iter().map(String::as_str));
-        // Said together, so none hides another from the same tick.
-        if !news.is_empty() {
-            self.say(news.join(". "));
+        // Old news is not refused again either.
+        if let (Some(why), false) = (refused, old_news) {
+            self.refuse(why.to_string());
+        }
+        for n in news {
+            self.post(n);
         }
         for b in self.world.blows() {
             self.puppets.struck(b);
