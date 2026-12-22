@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
-use ttf_parser::{GlyphId, OutlineBuilder};
+use skrifa::instance::{LocationRef, Size};
+use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 static GRENZE: &[u8] = include_bytes!("../fonts/grenze-700.ttf");
 static FIRA: &[u8] = include_bytes!("../fonts/fira-sans-condensed-500.ttf");
@@ -33,10 +35,15 @@ pub enum Face {
 const FLAT: usize = 0x180;
 
 /// A glyph, and its advance in font units.
-type Glyph = (GlyphId, u16);
+type Glyph = (GlyphId, f32);
+
+/// What is read from a face is in font units, of its one weight.
+fn units() -> (Size, LocationRef<'static>) {
+    (Size::unscaled(), LocationRef::default())
+}
 
 struct Font {
-    face: ttf_parser::Face<'static>,
+    face: FontRef<'static>,
     latin: [Option<Glyph>; FLAT],
     others: HashMap<char, Glyph>,
     /// Drawn for a character the face lacks: its `?`.
@@ -48,33 +55,30 @@ struct Font {
 
 impl Font {
     fn parse(data: &'static [u8]) -> Option<Font> {
-        let face = ttf_parser::Face::parse(data, 0).ok()?;
+        let face = FontRef::new(data).ok()?;
+        let (size, weight) = units();
+        let glyphs = face.glyph_metrics(size, weight);
         let mut latin = [None; FLAT];
         let mut others = HashMap::new();
-        for table in face.tables().cmap?.subtables {
-            if !table.is_unicode() {
-                continue;
-            }
-            table.codepoints(|code| {
-                if let Some(ch) = char::from_u32(code)
-                    && let Some(id) = table.glyph_index(code)
-                    && let Some(advance) = face.glyph_hor_advance(id)
-                {
-                    match latin.get_mut(code as usize) {
-                        Some(slot) => *slot = Some((id, advance)),
-                        None => {
-                            others.insert(ch, (id, advance));
-                        }
+        for (code, id) in face.charmap().mappings() {
+            if let Some(ch) = char::from_u32(code)
+                && let Some(advance) = glyphs.advance_width(id)
+            {
+                match latin.get_mut(code as usize) {
+                    Some(slot) => *slot = Some((id, advance)),
+                    None => {
+                        others.insert(ch, (id, advance));
                     }
                 }
-            });
+            }
         }
+        let measures = face.metrics(size, weight);
         Some(Font {
             latin,
             others,
             missing: latin['?' as usize]?,
-            em: f32::from(face.units_per_em()),
-            capital: f32::from(face.capital_height()?),
+            em: f32::from(measures.units_per_em),
+            capital: measures.cap_height?,
             face,
         })
     }
@@ -123,9 +127,9 @@ pub fn set(face: Face, size: u8, text: &str) -> impl DoubleEndedIterator<Item = 
     let steps = font.map_or(0.0, |f| f32::from(size) / (f.em * STEP));
     text.chars().map(move |ch| {
         let own = font.and_then(|f| f.own(ch));
-        let units = own.or(font.map(|f| f.missing)).map_or(0, |g| g.1);
+        let units = own.or(font.map(|f| f.missing)).map_or(0.0, |g| g.1);
         let ch = if own.is_some() { ch } else { '?' };
-        (ch, (f32::from(units) * steps + 0.5) as i32)
+        (ch, (units * steps + 0.5) as i32)
     })
 }
 
@@ -165,12 +169,13 @@ pub struct Bitmap {
 pub fn rasterize(face: Face, ch: char, px: f32, shift: f32) -> Option<Bitmap> {
     let f = font(face)?;
     let (glyph, _) = f.glyph(ch);
-    let bounds = f.face.glyph_bounding_box(glyph)?;
+    let (size, weight) = units();
+    let bounds = f.face.glyph_metrics(size, weight).bounds(glyph)?;
     let scale = px / f.em;
-    let left = (f32::from(bounds.x_min) * scale + shift).floor();
-    let right = (f32::from(bounds.x_max) * scale + shift).ceil();
-    let top = (-f32::from(bounds.y_max) * scale).floor();
-    let bottom = (-f32::from(bounds.y_min) * scale).ceil();
+    let left = (bounds.x_min * scale + shift).floor();
+    let right = (bounds.x_max * scale + shift).ceil();
+    let top = (-bounds.y_max * scale).floor();
+    let bottom = (-bounds.y_min * scale).ceil();
     let (width, height) = ((right - left) as usize, (bottom - top) as usize);
     if width == 0 || height == 0 {
         return None;
@@ -183,7 +188,10 @@ pub fn rasterize(face: Face, ch: char, px: f32, shift: f32) -> Option<Bitmap> {
         start: point(0.0, 0.0),
         at: point(0.0, 0.0),
     };
-    f.face.outline_glyph(glyph, &mut pen)?;
+    let outline = f.face.outline_glyphs().get(glyph)?;
+    outline
+        .draw(DrawSettings::unhinted(size, weight), &mut pen)
+        .ok()?;
     let mut coverage = vec![0; width * height];
     pen.raster.for_each_pixel(|i, a| {
         if let Some(out) = coverage.get_mut(i) {
@@ -215,7 +223,7 @@ impl Pen {
     }
 }
 
-impl OutlineBuilder for Pen {
+impl OutlinePen for Pen {
     fn move_to(&mut self, x: f32, y: f32) {
         self.start = self.map(x, y);
         self.at = self.start;
@@ -349,7 +357,7 @@ mod tests {
             let f = font(face).expect("a font");
             assert!(f.others.contains_key(&'\u{2026}'));
             for ch in ['A', '\u{e9}', '\u{17f}', '\u{2014}', '\u{2026}'] {
-                assert_eq!(f.own(ch).map(|g| g.0), f.face.glyph_index(ch), "{ch:?}");
+                assert_eq!(f.own(ch).map(|g| g.0), f.face.charmap().map(ch), "{ch:?}");
             }
         }
     }

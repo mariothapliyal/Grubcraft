@@ -60,7 +60,7 @@ pollster = "1.0"
 ron = "0.10"
 sha2 = { version = "0.10", default-features = false }
 serde = { version = "1", features = ["derive"] }
-ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "dx12", "vulkan"] }
 winit = "0.30"
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
