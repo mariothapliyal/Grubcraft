@@ -3615,8 +3615,6 @@ impl World {
             .unwrap_or_default()
     }
 
-    /// The slot of `player`'s regiment `h`, if it is theirs and not
-    /// broken: one they can set to work.
     /// [`World::worker_of`] for an order that may name no worker: `None`
     /// when one is named but isn't `player`'s, `Some(None)` when none is.
     fn optional_worker(
@@ -3630,6 +3628,8 @@ impl World {
         }
     }
 
+    /// The slot of `player`'s regiment `h`, if it is theirs and not
+    /// broken: one they can set to work.
     fn worker_of(&self, player: PlayerId, h: RegimentHandle) -> Option<usize> {
         self.regiments.standing(h, player)
     }
@@ -4607,8 +4607,6 @@ impl World {
         self.sky.season(self.tick)
     }
 
-    /// The rivers' fords, and whether a flood has shut them (how far it
-    /// has raised the water is [`Terrain::rise`]).
     /// Whether this is a rehearsal's world (see [`World::fork_region`]):
     /// it sets no flood or flash flood going, and keeps the fords as it
     /// found them.
@@ -4616,6 +4614,8 @@ impl World {
         self.scratch
     }
 
+    /// The rivers' fords, and whether a flood has shut them (how far it
+    /// has raised the water is [`Terrain::rise`]).
     pub fn flood(&self) -> &flood::Flood {
         &self.flood
     }

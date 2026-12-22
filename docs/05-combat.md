@@ -273,9 +273,11 @@ Routing regiments are slower than their pursuers, so a rout is a real loss, but 
 - Ranged regiments fire **volleys**. Each volley rolls hits against the target area, so firing into a tight block hits more than firing at skirmishers in loose formation. A shield wall takes only 30% from volleys that land on its front. Since 2026-11-29 (option C stage 4, [28](28-soldier-combat.md#build-stages)) a volley falls on the men standing under it when it comes down: those within the target's block as it would stand where the volley was aimed, and a tile beyond each edge. Archers lead their target (built 2026-11-30, #461): a volley is aimed where the block will stand when it lands if it keeps moving as it did that tick, so a block that marches on takes all of it, as does one standing still, while one that halts, turns or changes pace has marched part way out from under it and takes only that share, and the scattered men of a rout or men pushed off their places in a melee are missed when they stand outside it. (Before, a volley hit the whole block unless its middle had walked more than its own radius and a tile away, and then nobody.)
 - Arcing fire (bows, acid, rockets) can shoot over friendly lines but is less accurate at long range. Direct fire (crossbows, beams) needs line of sight.
 - **No ammunition counter.** Ranged units have unlimited ammo; instead they are slow to reposition and terrible in melee.
-- Friendly fire is on for artillery only, so placing rocket carts and Broodmothers is a skill.
+- Friendly fire is on for artillery only, so placing rocket carts and Broodmothers is a skill. *Not built yet: no friendly-fire rule in `gc_sim` (the volley code falls on the men under the aim of the regiment it targets).*
 
 ## Air
+
+**Planned, not built.** The sim has no air rules yet: the Air class is in the rosters (Drone-Moths), and `gc_sim` has no code that flies units over terrain or limits what can hit them.
 
 - Air units fly over all terrain and ignore pathing and blocking.
 - They can only be hit by other air units, structures with anti-air, and ranged units flagged as anti-air (archers and beams can; artillery cannot).

@@ -50,7 +50,6 @@ pub(crate) fn fx_vec(v: Vec2) -> gc_fixed::FxVec2 {
     gc_fixed::FxVec2::new(to_fx(v.x), to_fx(v.y))
 }
 
-/// The number on a digit key, for control groups.
 /// A stable value in [-1, 1) per volley, arrow and axis.
 pub(crate) fn spread_hash(seed: u32, k: usize, axis: u32) -> f32 {
     let mut x = seed ^ (k as u32).wrapping_mul(0x85EB_CA6B) ^ axis.wrapping_mul(0xC2B2_AE35);
@@ -60,6 +59,7 @@ pub(crate) fn spread_hash(seed: u32, k: usize, axis: u32) -> f32 {
     (x >> 8) as f32 / (1u32 << 23) as f32 - 1.0
 }
 
+/// The number on a digit key, for control groups.
 pub(crate) fn digit(code: KeyCode) -> Option<usize> {
     const DIGITS: [KeyCode; 10] = [
         KeyCode::Digit0,
@@ -76,11 +76,6 @@ pub(crate) fn digit(code: KeyCode) -> Option<usize> {
     DIGITS.iter().position(|&d| d == code)
 }
 
-/// Where a regiment is drawn, and which way it faces: `alpha` of the way
-/// from its previous tick to the current one. A regiment with no record of
-/// the previous tick (just spawned, or the slot was reused) is drawn where
-/// it is. Picking, routes and the minimap use this too, so they agree with
-/// what the player sees.
 /// The standard a regiment in this morale state plants, if any.
 pub(crate) fn banner_model(m: MoraleState) -> Option<scenery::Model> {
     match m {
@@ -184,6 +179,11 @@ pub(crate) fn season_news(season: gc_sim::sky::Season) -> &'static str {
     }
 }
 
+/// Where a regiment is drawn, and which way it faces: `alpha` of the way
+/// from its previous tick to the current one. A regiment with no record of
+/// the previous tick (just spawned, or the slot was reused) is drawn where
+/// it is. Picking, routes and the minimap use this too, so they agree with
+/// what the player sees.
 fn pose_between(
     prev: Option<(RegimentHandle, Vec2, Vec2)>,
     handle: RegimentHandle,

@@ -88,7 +88,7 @@ The build tools need Blender's Python module (`pip install bpy` in a virtual env
 
 ## Known limits
 
-- **Every one is drawn in the game.** Conquest, the Field Battle army builder and the sandbox's All factions tab use each faction's whole roster, and the game finds each unit's model by its name (`UnitTable::of` in `crates/gc_game/src/main.rs`). The `--showroom all` view still shows every model side by side.
+- **Every one is drawn in the game.** Conquest, the Field Battle army builder and the sandbox's All factions tab use each faction's whole roster, and the game finds each unit's model by its name (`UnitTable::of` in `crates/gc_game/src/match_setup.rs`). The `--showroom all` view still shows every model side by side.
 - **Caravan and Debt Collectors use a skeletal horse.** Its bones and gaits come from `horse.py`, so any change to the horse changes both units.
 - **Ghost-cloth glow is a dim emissive map.** The glow on ghostly cloth comes from a dim emissive map (the map that says where a surface glows), so it is fainter than the mint light in the eyes and lanterns.
 - **Riders sit in a fixed seat.** The Debt Collectors' rider stays in one seat on the horse.

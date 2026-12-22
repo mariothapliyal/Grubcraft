@@ -172,7 +172,7 @@ Later (with the Spymaster's belief, AI-2 and AI-3):
 
 Woods and grass are the first step of fog of war. When the vision grid of [10 · Architecture](10-architecture.md#fog-of-war) arrives with Conquest:
 
-- **Sight ranges.** Each regiment sees out to its unit's `vision` (12 tiles for most, more for scouts and air). In Conquest anything outside every friendly regiment's sight is unseen, not only things in cover. In Field Battle the default stays "light fog": regiments in the open are seen, as now.
+- **Sight ranges.** In Conquest (fog of war) a party sees a regiment only while one of its own regiments is within 32 tiles of it, edge to edge (`SIGHT` in `gc_sim/src/vision.rs`), or one of its buildings is within that building's sight; cover still hides it within that. So anything outside every friendly regiment's sight is unseen, not only things in cover. In Field Battle the default stays "light fog": regiments in the open are seen, as now.
 - **Line of sight and dead ground.** Sight is blocked by ridges and rises, so a regiment behind a rib ridge or on a reverse slope is unseen until an enemy crests it: the oldest ambush in the book, and Grubcraft's maps are full of ribs.
 - **Cover stays a rule on top.** A regiment in sight but in cover is still hidden until spotted at the distances above; sight just decides who is close enough to look.
 - **Gut Fog** (map setting, [04](04-economy.md)) shrinks sight and spotting in lowlands while it lies.

@@ -150,7 +150,7 @@ Events are deterministic (seeded by the match seed) so they work with lockstep n
 
 ## Trading and raiding the Grubfolk
 
-*Not built yet (checked 2026-10-31), apart from hamlets as Concord caravan trade posts: no market, mercenaries, rumours or reputation.*
+*Built in M4 (see [47 · The Reach Lives](47-the-reach-lives.md)): hamlets with markets, trade, raids, rumours and reputation (`gc_sim/src/hamlets.rs`, `relations.rs`) and mercenary companies (`companies.rs`). This section was first written on 2026-10-31, when none of it was built.*
 
 Neutral **Grubfolk hamlets** sit near seeps across the map. Any faction can interact with them, the Concord most of all. Full detail in [07 · World and Maps](07-world-and-maps.md#grubfolk-hamlets).
 

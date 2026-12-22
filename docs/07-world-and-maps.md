@@ -95,7 +95,9 @@ Besides the militia hamlets hire out, a few **mercenary companies** roam each ma
 
 *As built (stage 3b):* none on a Small map, two on a Medium map and three on a Large one. The first company camps at the map's company camp, and the rest stand beside hamlets: towns first, then bazaars, then villages. The match seed gives each company one of the three kinds, shuffled. Rules, prices and the company card are in [47 · stage 3](47-the-reach-lives.md#stage-3--companies-and-the-frontier-sim-pr-3) and [08 · Mercenary companies](08-ui-ux.md#mercenary-companies-m4).
 
-## Frontier sites (planned, M4)
+## Frontier sites (M4)
+
+*As built (2026-12-03, docs/47 sim PR A): the ruined waystation, the lost caravan, the Titan scar and the relic barrow are in the sim.*
 
 Places hidden in the fog that only reward whoever goes looking: a ruined waystation's cache, a lost caravan to rescue or rob, a hermit who sells the next Tremor's location, a Titan scar that reveals the land around it, a company camp, a relic barrow. The map marks slots; the match seed picks what appears in each, so a map the group knows still surprises. The first sighting of a site, hamlet or company is a ledger event (*first contact*). Full list and rules in [19 · Campaign and Exploration](19-campaign.md#frontier-sites).
 

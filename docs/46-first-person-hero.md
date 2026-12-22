@@ -33,7 +33,7 @@ Heroes are built ([43](43-heroes.md), [44](44-hero-abilities.md)): a hero is a o
 
 **Entering and leaving.** Select the hero and press **F6**, or press the new **Take command** button on the hero panel, or double-click the portrait. From the ride (**Y**), **F6** steps in. **F6** is the only way out of first person (Esc does not leave it: the ride's "Esc leaves" rule is deliberately not copied, because Esc is the menu and the wheel's cancel). F6 is free today. The hero panel's F6 comment in `gc_game/src/hud.rs` is stale (the preview is Shift+H); PR A fixes it.
 
-**The whole key map** (every key `main.rs` handles today has a rule in first person; a stray key must never become an order):
+**The whole key map** (every key the window handler in `input.rs` (`window_event`) handles today has a rule in first person; a stray key must never become an order):
 
 | Input | In first person |
 |---|---|

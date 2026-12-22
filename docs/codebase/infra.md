@@ -92,7 +92,7 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
 - File: magic `GCRP`, `FORMAT` (75 now), an info block the replay list reads alone, then one LZ4 block.
 - `codec.rs` is the file's own command encoding. It has the same fields in the same order as `gc_net::wire`
   but its own tag numbers. Formats 2 to 75 all still load, so tags are only ever added.
-- `main.rs` is the command line: `info`, `verify`, `bless`, `pin`, `compare`.
+- `crates/gc_replay/src/main.rs` is the command line: `info`, `verify`, `bless`, `pin`, `compare`.
 - Desync reports are the same file, with each system's own hash for the last 256 checkpoints.
   `gc_replay compare A B` names the first tick and system that differ.
 - Playback speed, measured here: ten minutes of a small Conquest match in 1.45 s. A 20 minute match of six

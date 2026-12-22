@@ -8,7 +8,8 @@
 //! and the AI is free to use floating point and change between versions.
 //!
 //! A mind thinks in layers (docs/18-ai.md, "How a mind is put together").
-//! This crate has the battle layers so far:
+//! The battle layers come first, and the Conquest layers (`conquest`, with its
+//! Steward, Marshal and Sovereign) sit on top of them:
 //! - [`perception`]: what can be seen, copied from the world once per tick.
 //! - [`estimator`]: a quick model of who wins a fight, from the sim's rules.
 //! - [`ground`]: what the ground offers a line: cover for a flank, high

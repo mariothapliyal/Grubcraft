@@ -153,7 +153,7 @@ What a regiment is doing, and why it is shaken, shows in four places (`gc_ui::or
 ## Readability on the battlefield
 
 - **Regiment banner** above every regiment: faction colour, unit icon, small model-count bar, morale shown by banner state (upright, tilting when wavering, flat and white-flagged when routing).
-- **Team colour** is on banners, cloth and a ground ring when selected. Colour-blind palettes available.
+- **Team colour** is on banners, cloth and a ground ring when selected. Colour-blind palettes are a setting that is saved but not yet used.
 - **Silhouettes first:** every unit type is identifiable by outline at the furthest zoom before Commander View.
 - **Ground decals** show formation previews while dragging, attack ranges on hover, chord triangles, vein networks, ability areas.
 - **Combat text is off by default.** Damage numbers clutter battles. You read the battle through models falling and banners tilting.
@@ -215,7 +215,7 @@ Built with the match kit (`gc_ui::match_kit`, `gc_game/src/match_kit.rs`). Chat,
 
 - Graphics presets (Battery, Balanced, High and Ultra) plus individual options; a live memory/frame readout in the settings screen.
 - Resolution scale, UI scale (75% to 150%, held to what a small window has room for), frame cap, V-sync, fullscreen.
-- Full key rebinding; alternate grid layouts (e.g. AZERTY).
+- Not built yet: full key rebinding; alternate grid layouts (e.g. AZERTY).
 - Audio sliders: master, music, effects, unit voices, UI.
 - Accessibility: colour-blind team palettes, high-contrast banners, larger text, reduced screen shake, subtitles for unit barks.
 

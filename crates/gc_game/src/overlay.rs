@@ -317,7 +317,6 @@ impl Running {
         lines
     }
 
-    /// The selection's formation, for the panel.
     /// The selection's formation: `None` with nothing selected, `Some(None)`
     /// when they stand in different ones.
     pub(crate) fn selection_formation(&self) -> Option<Option<Formation>> {
