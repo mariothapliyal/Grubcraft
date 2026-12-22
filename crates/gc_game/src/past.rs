@@ -30,8 +30,8 @@ pub(crate) struct Past {
     hamlets: HamletMemory,
     /// The ground cleared of trees and scrub ([`Event::Cleared`]).
     cleared: Vec<Event>,
-    /// The mercenaries `side` hired and what they are, for the news when
-    /// they leave.
+    /// The mercenaries `side` hired on the way and what they are, for the
+    /// news when they leave.
     hired: Vec<(RegimentHandle, UnitId)>,
 }
 
@@ -105,10 +105,13 @@ impl Running {
         let Some(w) = &self.watching else { return };
         let replay = w.replay.clone();
         self.come_back();
-        let mut past = Past::new(self.parties.len(), self.heightmap.tiles, self.sandbox.side);
-        if self.world.tick_count() > 0 {
-            past.chronicle = self.chronicle.clone();
-        }
+        let past = Past {
+            chronicle: self.chronicle.clone(),
+            fog: self.fog.clone(),
+            camps: self.camp_memory.clone(),
+            hamlets: self.hamlet_memory.clone(),
+            ..Past::new(self.parties.len(), self.heightmap.tiles, self.sandbox.side)
+        };
         let from = Some(self.world.clone());
         let rebuild = Rebuild::start(replay, from, tick, past, Past::note);
         if let Some(w) = &mut self.watching {
@@ -157,12 +160,10 @@ impl Running {
         self.fog = past.fog;
         self.camp_memory = past.camps;
         self.hamlet_memory = past.hamlets;
-        self.hired_names = (past.hired.into_iter())
-            .filter_map(|(h, unit)| {
-                let name = self.units.names.get(usize::from(unit))?;
-                Some((h, name.trim_start_matches("The ").to_string()))
-            })
-            .collect();
+        (self.hired_names).extend(past.hired.into_iter().filter_map(|(h, unit)| {
+            let name = self.units.names.get(usize::from(unit))?;
+            Some((h, name.trim_start_matches("The ").to_string()))
+        }));
         for (tile, burnt) in cleared(&past.cleared) {
             self.scars.stumps_left(self.scenery.standing(tile), burnt);
             self.scenery.fell(std::iter::once(tile));
