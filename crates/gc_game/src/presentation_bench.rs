@@ -14,6 +14,7 @@ use glam::{Vec2, Vec3};
 
 use super::*;
 use crate::art::Spot;
+use crate::convert::angle_vec;
 
 /// Frames drawn a simulation tick (60 a second to the sim's 20).
 const FRAMES_PER_TICK: u32 = 3;
