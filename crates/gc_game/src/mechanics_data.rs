@@ -105,6 +105,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         siege_entry(),
         post_game_entry(),
         restage_entry(),
+        controls_entry(),
     ]
 }
 
@@ -1443,6 +1444,50 @@ fn restage_entry() -> GuideEntry {
     )
 }
 
+fn controls_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Whole type",
+        "Double-click or Ctrl+click a regiment or building: all of that type on screen. Shift adds",
+    );
+    fact(
+        &mut f,
+        "Army",
+        "A box with fighters leaves workers out. Ctrl+A or All takes every fighting regiment",
+    );
+    fact(
+        &mut f,
+        "Tab",
+        "Steps through the types selected (Shift back): grid and hero abilities follow, orders go to all",
+    );
+    fact(
+        &mut f,
+        "Buildings",
+        "Several of one type train in the shortest queue and share a rally point",
+    );
+    fact(
+        &mut f,
+        "Groups",
+        "Ctrl+number saves, the number recalls, twice goes there. Ctrl+Alt+number moves into it",
+    );
+    fact(
+        &mut f,
+        "Views",
+        "Ctrl+Shift+F2 to F5 saves a view, Shift+F2 to F5 returns. The wheel zooms on the pointer",
+    );
+    entry(
+        "Controls",
+        "Screen",
+        "Keys",
+        "The quick ways to pick and order an army. Filled control groups stand on tabs above the bar, \
+         with their health, a red edge while they fight and a lock on a standing army. Press H for \
+         every key.",
+        f,
+        "",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1482,6 +1527,7 @@ mod tests {
         "Siege",
         "Post-game report",
         "Restage",
+        "Controls",
     ];
 
     #[test]

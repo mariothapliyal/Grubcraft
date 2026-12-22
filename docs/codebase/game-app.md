@@ -28,7 +28,8 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 | `picking.rs` | What is under the cursor: `ground_along`, `enemy_under_cursor`, `regiment_containing_cursor`, `regiments_in_box`. |
 | `orders.rs` | `issue_march`, `issue_attack`, `issue_siege`, `plan_road`, `send_column`, `mark_order`, the previews, `columns_heed_orders`. |
 | `groups.rs` | Control groups and locked armies: `lock_army`, `join_army`. |
-| `view.rs` | `update_camera`, `toggle_ride`, `toggle_director`, `update_ride`, `film_pace`. |
+| `view.rs` | `update_camera`, `toggle_ride`, `toggle_director`, `update_ride`, `film_pace`, and the wheel, drag and saved views (`zoom_at_pointer`, `drag_view`, `cut_to`, `save_view`, `go_to_view`). |
+| `hands.rs` | `Hands` (double-clicks, the type in focus, buildings in control groups, the camera's glide, saved views), click-to-select-type, `tab_key`, `select_whole_army`, `train_target`, `group_tabs`. |
 | `match_setup.rs` | `UnitTable` and `UnitTable::of`, `Play`, `MatchKind`, `Unfinished`, `Recording`, `Watching`, `Running::brief` (what a match is made from), `install` (puts a made match on screen), `forget_match`, the `set_out_*` functions, `take_up` and `watch`. |
 | `turns.rs` | `Running::play_match` (the ticks this frame plays), `step` (one tick played here) and `after_tick` (its watchers), `online_turns` and `online_turn`, `check_replay_divergence`, `save_recording`, `judge_battle`, `cover_dropped`, `fast_forward`. |
 | `match_thread.rs` | `MatchThread` and `Running::seat_match`, `come_back`, `take_tick`: the match's second world and its thread. |
@@ -71,7 +72,7 @@ Smaller ones: map previews, the replay list, the search for a match to continue 
 | `Online` | online.rs | `Running::online` | This machine's view of a network match: chat, pings, desync, `last_turn`. |
 | `Menu` | gc_ui | `Running::menu` | Lobby and settings. It also owns the `Lan`: use `self.menu.net()`. |
 | `Hud`, `armed`, `build_menu` | hud.rs | `Running::hud` | Half-finished clicks and the armed order or building. `reset()` forgets them. |
-| `Selection`, `Picked` | selection.rs | `Running::selected` | Nothing, some regiments, or exactly one building. |
+| `Selection`, `Picked` | selection.rs | `Running::selected` | Nothing, some regiments, or buildings of one type. |
 | `Puppets` | puppets.rs | `Running::puppets` | One soldier's drawn position, pose and duel for every regiment slot, and the corpses. |
 | `RtsCamera`, `FollowCamera`, `ActiveCamera` | camera.rs | `Running::camera`, `Running::ride` | The bird's-eye camera, and the follow camera used by the ride and first person. `camera_mut()` also stops the director. |
 | `Fog`, `Aftermath`, `Scars`, `Land`, `Scenery` | own files | `Running` | What the player's side has seen, and slow-changing pictures of the ground. |
@@ -135,7 +136,8 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 - The minds themselves are in `gc_ai`. A dropped player's cover is `gc_match::cover`.
 
 **Orders and selection**
-- `selection.rs`: `Selection` and `Picked`.
+- `selection.rs`: `Picked` (regiments, or buildings of one type) and the plain rules: `Clicks`, `Focus`, `Promised`, shortest queue, stealing between groups.
+- `hands.rs`: the clicks, keys and group bar that use them. `focused()` is what the grid, panel and hero abilities are about; orders go to the whole selection.
 - `army_shape.rs`: the shape a group order takes. `road.rs`: the drawn road. `column.rs`: column of march and its watch.
 - `drawn_tool.rs`, `wall_tool.rs`, `ring_tool.rs`: walls and bridges drawn by dragging. `clearing.rs`: the clear-land box.
 - `hero_casts.rs`, `faction_powers.rs`: hero abilities and faction powers on the grid.
@@ -155,7 +157,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 - `army_wheel.rs`: the Warlord's wheel and "To me!".
 
 **Camera, clock and machine**
-- `camera.rs`: `RtsCamera`, `FollowCamera`, `ActiveCamera` and picking rays. `director.rs`: the automatic camera.
+- `camera.rs`: `RtsCamera`, `Glide` (the goal the bird's-eye view eases to: pans 60 ms, zooms 80 ms, the ground under the pointer held; empty at rest, so the director, the viewer and a saved match set the camera directly), `FollowCamera`, `ActiveCamera` and picking rays. `director.rs`: the automatic camera.
 - `resolution.rs`: `AutoResolution` and `Governor`. Both are fed GPU time only.
 - `replays.rs`: saving, naming and listing recordings. `updater.rs`: self-update. `map_preview.rs`: lobby pictures. `profile.rs`: Tracy zones.
 - `sounds.rs`: match events to sound, and the volume settings.
