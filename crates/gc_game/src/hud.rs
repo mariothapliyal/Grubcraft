@@ -2381,10 +2381,11 @@ impl Running {
     /// types, with the same side to command. The field is cleared: the two
     /// tables number their troops differently, so one world cannot hold both.
     fn restart_sandbox(&mut self, roster: bool) {
-        let (side, faction) = (self.sandbox.side, self.hud.place_faction);
+        let (side, faction, yaw) = (self.sandbox.side, self.hud.place_faction, self.camera.yaw);
         self.start_match_now(MatchKind::Sandbox { roster });
         self.sandbox.side = side;
         self.hud.place_faction = faction;
+        self.camera.yaw = yaw;
         self.say(if roster {
             "Sandbox started again on the roster table: troops of every faction. The field is clear."
         } else {
