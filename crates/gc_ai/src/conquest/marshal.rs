@@ -100,6 +100,12 @@ const HEART_RING: f32 = 3.5;
 const HEART_SCREEN: f32 = 11.0;
 /// Regiments in the Heart's inner ring.
 const HEART_HOLDERS: usize = 6;
+/// A raid worth up to this share of its army's supply, with the army this
+/// far off (tiles) on an attack, is left to a guard worth this many times
+/// the raiders.
+const GUARD_MOST: f32 = 0.25;
+const GUARD_FROM: f32 = 50.0;
+const GUARD_ODDS: f32 = 1.6;
 /// The priority of a besieger's marches to its ground and its stand-off,
 /// and of the places round the ground: above [`ROUTINE`], which waits on
 /// orders a long fight keeps spending.
@@ -257,6 +263,17 @@ impl Goal {
     }
 }
 
+/// What the army is about, for whoever helps it on its way (the Steward's
+/// faction powers).
+#[derive(Clone, Copy)]
+pub struct Errand<'a> {
+    pub goal: Goal,
+    /// Where the enemies of its battle are, while it is in one.
+    pub battle: Option<Vec2>,
+    /// The regiments out on it.
+    pub out: &'a [RegimentHandle],
+}
+
 /// A fight under way: a Captain and the look it fights on.
 struct Battle {
     captain: Captain,
@@ -282,6 +299,9 @@ pub struct Marshal {
     battle: Option<Battle>,
     /// How its fight is going, and since when it has been going home.
     withdrawal: Withdrawal,
+    /// The regiments seeing off a raid on its buildings while the rest of
+    /// the army carries on with its attack.
+    guard: Vec<RegimentHandle>,
     /// The regiments standing on the Titan's Heart: the Marshal keeps them
     /// there, out of the Captain's battle, which would draw them off it.
     holders: Vec<RegimentHandle>,
@@ -374,6 +394,7 @@ impl Marshal {
             scouted: Vec::new(),
             battle: None,
             withdrawal: Withdrawal::default(),
+            guard: Vec::new(),
             holders: Vec::new(),
             manning: Vec::new(),
             climbing: Vec::new(),
@@ -404,6 +425,17 @@ impl Marshal {
             belief: Vec::new(),
             odds: Vec::new(),
             wave: None,
+        }
+    }
+
+    /// What the army is about now.
+    pub fn errand(&self) -> Errand<'_> {
+        Errand {
+            goal: self.goal,
+            battle: (self.battle.as_ref())
+                .filter(|b| b.quiet_since.is_none())
+                .map(|b| b.at),
+            out: &self.out,
         }
     }
 
@@ -827,6 +859,26 @@ impl Marshal {
         let last_stand = last_stand(s).is_some();
         // Enemies at its buildings, and whether they keep the army home.
         let threat = threat_to_home(s, army, home).filter(|_| !last_stand);
+        // A raid while the army is off on an attack is a guard's to see
+        // off: the attack goes on.
+        let guarded = threat
+            .as_ref()
+            .is_some_and(|t| self.leaves_to_a_guard(s, t, have));
+        if let Some(t) = threat.as_ref().filter(|_| guarded) {
+            if self.guard.is_empty() {
+                c.journal.note(
+                    s.now,
+                    "Raiders at our buildings: sending a guard, the attack goes on".to_string(),
+                );
+            }
+            self.post_guard(s, army, t);
+        } else {
+            self.guard.clear();
+        }
+        let guard_to = threat.as_ref().filter(|_| guarded).map(|t| t.at);
+        let threat = threat
+            .filter(|t| t.serious && !guarded)
+            .map(|t| (t.at, t.at_home));
         // The Heart as this look weighs it (a raid leaves it be, see
         // `HeartNow::see`), worked out when first asked for.
         let seen_heart = OnceCell::new();
@@ -1096,6 +1148,7 @@ impl Marshal {
             .iter()
             .copied()
             .filter(|r| !self.out.contains(&r.handle) && !self.mending.contains(&r.handle))
+            .filter(|r| !self.guard.contains(&r.handle))
             .collect();
         if matches!(self.goal, Goal::Attack(_) | Goal::Heart(_) | Goal::Seep(_))
             && (last_stand
@@ -1120,8 +1173,16 @@ impl Marshal {
         if let Some(note) = self.sally(s, army, rally) {
             c.journal.note(s.now, note);
         }
+        if let Some(at) = guard_to {
+            let guard: Vec<&Seen> = (army.iter().copied())
+                .filter(|r| self.guard.contains(&r.handle) && !self.mans(r.handle))
+                .collect();
+            let face = (at - centroid(&guard)).normalize_or(Vec2::Y);
+            march_at(s, &guard, at, face, &mut self.wants, 5, true, PRESSING);
+        }
         let (going, staying): (Vec<&Seen>, Vec<&Seen>) = army
             .iter()
+            .filter(|r| !self.guard.contains(&r.handle))
             .filter(|r| !self.mans(r.handle) && !self.mending.contains(&r.handle))
             .filter(|r| !self.sallies.iter().any(|x| x.0 == r.handle))
             .partition(|r| self.out.contains(&r.handle));
@@ -1202,6 +1263,39 @@ impl Marshal {
                 } else {
                     self.knock_down(s, &going, at, s.now < self.raid_until);
                 }
+            }
+        }
+    }
+
+    /// Whether the raid `t` is small enough, and the army (worth `have`
+    /// supply) far enough off on an attack, for a guard to see it off.
+    fn leaves_to_a_guard(&self, s: &Sense, t: &Threat, have: f32) -> bool {
+        s.plan.guards
+            && matches!(self.goal, Goal::Attack(_) | Goal::Heart(_) | Goal::Seep(_))
+            && t.supply <= GUARD_MOST * have
+            && centroid_of(s.view, &self.out).is_some_and(|at| at.distance(t.at) >= GUARD_FROM)
+    }
+
+    /// Keep a guard worth [`GUARD_ODDS`] times the raiders on them: those
+    /// nearest, taken off the attack if need be.
+    fn post_guard(&mut self, s: &Sense, army: &[&Seen], t: &Threat) {
+        self.guard.retain(|h| army.iter().any(|r| r.handle == *h));
+        let posted = (army.iter().copied()).filter(|r| self.guard.contains(&r.handle));
+        let mut supply = s.kit.supply_of(posted);
+        let mut fresh: Vec<&Seen> = (army.iter().copied())
+            .filter(|r| !self.guard.contains(&r.handle) && !self.holders.contains(&r.handle))
+            .filter(|r| !r.engaged && r.strength() >= MEND_OUT_BELOW && !siege_engine(s, r))
+            .collect();
+        fresh.sort_by(|a, b| a.pos.distance(t.at).total_cmp(&b.pos.distance(t.at)));
+        for r in fresh {
+            if supply >= GUARD_ODDS * t.supply {
+                break;
+            }
+            supply += s.kit.supply_of([r]);
+            self.guard.push(r.handle);
+            if self.out.contains(&r.handle) {
+                self.out.retain(|h| *h != r.handle);
+                self.set_out_with = self.set_out_with.saturating_sub(u32::from(r.models));
             }
         }
     }
@@ -1291,7 +1385,7 @@ impl Marshal {
         }
         self.mending.extend(
             army.iter()
-                .filter(|r| !self.out.contains(&r.handle))
+                .filter(|r| !self.out.contains(&r.handle) && !self.guard.contains(&r.handle))
                 .filter(|r| was.contains(&r.handle) || r.strength() < MEND_BELOW)
                 // Somewhere this one can refill: the undead only by a
                 // finished Reliquary.
@@ -2801,11 +2895,22 @@ fn rally_point(s: &Sense, home: Vec2) -> Vec2 {
     s.terrain.clamp(p, 4.0)
 }
 
-/// The middle of the enemies it sees at its buildings, if they are a
-/// threat worth the whole army: at a main building, or a good part of the
-/// army's strength. A few passing by an outlying building are left to the
-/// buildings and the regiments at the rally point.
-fn threat_to_home(s: &Sense, army: &[&Seen], home: Option<Vec2>) -> Option<(Vec2, bool)> {
+/// Enemies at its buildings.
+struct Threat {
+    /// Their middle.
+    at: Vec2,
+    /// Some are at a building at home, not an outlying one.
+    at_home: bool,
+    /// Their supply.
+    supply: f32,
+    /// Worth the whole army: a good part of its strength. A few passing by
+    /// an outlying building are left to the buildings and the regiments at
+    /// the rally point.
+    serious: bool,
+}
+
+/// The enemies it sees at its buildings, if any.
+fn threat_to_home(s: &Sense, army: &[&Seen], home: Option<Vec2>) -> Option<Threat> {
     let st = s.world.structures()?;
     // Each of its buildings, and whether it is at home (an expansion
     // hall, even the Brood's Hive, is not).
@@ -2843,8 +2948,12 @@ fn threat_to_home(s: &Sense, army: &[&Seen], home: Option<Vec2>) -> Option<(Vec2
     let theirs: u32 = near.iter().map(|r| u32::from(r.models)).sum();
     let ours: u32 = army.iter().map(|r| u32::from(r.models)).sum();
     let share = if at_home { HOME_SHARE } else { THREAT_SHARE };
-    let serious = theirs as f32 >= share * ours as f32;
-    (!near.is_empty() && serious).then(|| (centroid(&near), at_home))
+    (!near.is_empty()).then(|| Threat {
+        at: centroid(&near),
+        at_home,
+        supply: s.kit.supply_of(near.iter().copied()),
+        serious: theirs as f32 >= share * ours as f32,
+    })
 }
 
 /// March `regiments` to `to` as brigade `brigade` (see

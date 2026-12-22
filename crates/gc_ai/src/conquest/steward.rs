@@ -19,8 +19,10 @@ mod envoy;
 mod frontier;
 mod heroes;
 mod meters;
+mod powers;
 mod ransom;
 mod riverwork;
+mod shelter;
 mod siegework;
 
 use gc_sim::economy::{GRUB_SLOTS, MARROW_SLOTS, SUPPLY_LIMIT};
@@ -178,6 +180,10 @@ pub struct Steward {
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
     sent: Vec<(RegimentHandle, u32)>,
+    /// Seeps with enemies at them a moment ago, and workers told to run
+    /// from them, each till a tick (see `shelter`).
+    shut: Vec<(u16, u32)>,
+    ran: Vec<(RegimentHandle, u32)>,
     /// The rally point each production building was last given.
     rallied: Vec<(StructureHandle, Vec2)>,
     pub ledger: Ledger,
@@ -313,6 +319,7 @@ impl Steward {
         clicks: &mut Clicks,
         rally: Option<Vec2>,
         front: Option<Vec2>,
+        army: &marshal::Errand,
     ) -> Option<String> {
         if !self.beat.due(s.party, s.now, THINK_TICKS) {
             return None;
@@ -363,6 +370,10 @@ impl Steward {
         } else {
             self.must_arm(s, &look)
         };
+        // (In a Siege nobody gathers, and the works want their menders.)
+        if !siege {
+            self.shelter(s, clicks, &look);
+        }
         // Heroes before the army, which would spend all there is.
         self.hire_heroes(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
@@ -415,6 +426,7 @@ impl Steward {
         self.evolve(s, clicks, &look, rally);
         // The Concord's Tithe works in a Siege too.
         self.contracts(s, clicks, &look);
+        self.powers(s, clicks, &look, army);
         if !siege {
             self.envoy(s, clicks, &look);
             self.frontier(s, clicks, &look);
@@ -547,7 +559,7 @@ impl Steward {
             let pick = look
                 .served
                 .iter()
-                .filter(|n| room(n) > 0)
+                .filter(|n| room(n) > 0 && !self.is_shut(n.0))
                 .min_by(|a, b| {
                     let key = |n: &(u16, Resource, Vec2, u32)| {
                         (n.1 == Resource::Grub, w.pos.distance(n.2) as i32)
@@ -558,7 +570,7 @@ impl Steward {
                 .or_else(|| {
                     look.served
                         .iter()
-                        .filter(|n| n.1 == Resource::Grub)
+                        .filter(|n| n.1 == Resource::Grub && !self.is_shut(n.0))
                         .min_by_key(|n| (at_node[usize::from(n.0)], w.pos.distance(n.2) as i32))
                 });
             let Some(&(node, ..)) = pick else { continue };

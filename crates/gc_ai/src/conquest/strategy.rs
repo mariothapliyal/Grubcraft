@@ -28,6 +28,15 @@ pub struct Strategy {
     /// (see [`super::withdraw`]); without it a beaten army fights on where
     /// it stands.
     pub draws_off: bool,
+    /// Which of its faction's Honor or Resonance powers it uses.
+    pub powers: Powers,
+    /// Answers a raid on its buildings with enough of its army to beat it,
+    /// while the rest carries on with its attack; without it any raid
+    /// brings the whole army home.
+    pub guards: bool,
+    /// How near enemy fighters come to its workers before it sends them to
+    /// safety, in tiles (0: it leaves them to it).
+    pub shelter_from: u8,
     /// Trains towards what does well against the enemy army it has seen.
     pub counters: bool,
     /// Counts only the enemies near the target, so it strikes a base
@@ -87,6 +96,19 @@ pub enum Fortify {
     /// Field works, a front wall with a gate (raised once it is rich),
     /// traps on the approach, and a bridge when water cuts it off.
     Full,
+}
+
+/// Which of the powers its faction's meter pays for a level uses (the
+/// Concord's contracts are every level's).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Powers {
+    /// None: its meter sits full.
+    #[default]
+    Never,
+    /// Those that help its economy and its marches.
+    Homely,
+    /// Those that save an army in a battle too.
+    All,
 }
 
 /// How a level scouts.
@@ -195,6 +217,9 @@ impl Strategy {
                 train_gap: RECRUIT_TRAIN_GAP,
                 weighs_odds: false,
                 draws_off: false,
+                powers: Powers::Never,
+                shelter_from: 0,
+                guards: false,
                 counters: false,
                 opportunist: false,
                 expand_percent: None,
@@ -213,6 +238,9 @@ impl Strategy {
                 train_gap: 0,
                 weighs_odds: true,
                 draws_off: true,
+                powers: Powers::Homely,
+                shelter_from: 7,
+                guards: false,
                 counters: false,
                 opportunist: false,
                 expand_percent: Some(100),
@@ -231,6 +259,9 @@ impl Strategy {
                 train_gap: 0,
                 weighs_odds: true,
                 draws_off: true,
+                powers: Powers::All,
+                shelter_from: 13,
+                guards: true,
                 counters: true,
                 opportunist: false,
                 expand_percent: Some(100),
@@ -249,6 +280,9 @@ impl Strategy {
                 train_gap: 0,
                 weighs_odds: true,
                 draws_off: true,
+                powers: Powers::All,
+                shelter_from: 13,
+                guards: true,
                 counters: true,
                 opportunist: true,
                 expand_percent: Some(70),

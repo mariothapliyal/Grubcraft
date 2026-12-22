@@ -211,6 +211,7 @@ pub(crate) fn mind_for(
 pub(crate) mod tests {
     use super::*;
     use gc_ai::conquest::opening;
+    use gc_ai::conquest::strategy::{Powers, Strategy};
     use gc_sim::economy::Bank;
     use gc_sim::{PlayerId, TICKS_PER_SECOND, Verdict, Victories, Win, World};
 
@@ -335,6 +336,13 @@ pub(crate) mod tests {
         pub prisoners: u32,
         pub ransoms: u32,
         pub recruits: u32,
+        /// The Honor and Resonance powers it has used, a bit each by its
+        /// number in the match's table.
+        pub powers: u32,
+        /// Soldiers who turned for home from a lost fight, and those of
+        /// them back at the rally point when it was over, over the match.
+        pub turned_back: u32,
+        pub got_home: u32,
     }
 
     impl Works {
@@ -429,7 +437,44 @@ pub(crate) mod tests {
                 prisoners: self.prisoners.max(o.prisoners),
                 ransoms: self.ransoms.max(o.ransoms),
                 recruits: self.recruits.max(o.recruits),
+                powers: self.powers | o.powers,
+                turned_back: self.turned_back.max(o.turned_back),
+                got_home: self.got_home.max(o.got_home),
             }
+        }
+    }
+
+    /// Tally side `p`'s armies going home from lost fights: `turned` keeps
+    /// the regiments that set out for home while they are on the way.
+    fn count_home(
+        world: &World,
+        minds: &gc_ai::Minds,
+        p: usize,
+        turned: &mut Vec<gc_sim::RegimentHandle>,
+        w: &mut Works,
+    ) {
+        let Some(m) = (minds.get(p as PlayerId))
+            .and_then(|m| m.realm())
+            .map(|r| &r.marshal)
+        else {
+            return;
+        };
+        let going = matches!(m.goal, gc_ai::conquest::marshal::Goal::Withdraw(_));
+        if going == !turned.is_empty() {
+            return;
+        }
+        let soldiers = |hs: &[gc_sim::RegimentHandle]| -> u32 {
+            (hs.iter().filter_map(|&h| world.regiments.get(h)))
+                .filter(|r| !r.morale.broken())
+                .map(|r| u32::from(r.models))
+                .sum()
+        };
+        if going {
+            turned.extend(m.errand().out);
+            w.turned_back += soldiers(turned);
+        } else {
+            w.got_home += soldiers(turned);
+            turned.clear();
         }
     }
 
@@ -644,6 +689,7 @@ pub(crate) mod tests {
         let mut cmds = Vec::new();
         let mut noted = vec![0u32; factions.len()];
         let mut works = vec![Works::default(); factions.len()];
+        let mut turned = vec![Vec::new(); factions.len()];
         let mut first_contact = None;
         let mut brigaded = vec![0; factions.len()];
         let mut tiered = vec![[None; 3]; factions.len()];
@@ -726,8 +772,12 @@ pub(crate) mod tests {
                     {
                         w.contracts += 1;
                     }
+                    gc_sim::Command::UsePower { power, .. } => w.powers |= 1 << power,
                     _ => {}
                 }
+            }
+            for (p, w) in works.iter_mut().enumerate() {
+                count_home(&world, &minds, p, &mut turned[p], w);
             }
             world.tick(&cmds);
             for e in world.events() {
@@ -1233,9 +1283,12 @@ pub(crate) mod tests {
     }
 
     /// Take `habit` out of how a commander plays.
-    fn drop_habit(plan: &mut gc_ai::conquest::strategy::Strategy, habit: &str) {
+    fn drop_habit(plan: &mut Strategy, habit: &str) {
         match habit {
             "draws_off" => plan.draws_off = false,
+            "powers" => plan.powers = Powers::Never,
+            "shelter" => plan.shelter_from = 0,
+            "guards" => plan.guards = false,
             other => panic!("no habit called {other}"),
         }
     }
@@ -2013,6 +2066,51 @@ pub(crate) mod tests {
         }
         assert!(evolved, "the Brood never evolved:\n{reports}");
         assert!(signed, "the Concord never signed contracts:\n{reports}");
+    }
+
+    /// A beaten army goes home while there is one to take home (docs/18,
+    /// "Marshal"): over a few matches of Generals, most of the soldiers
+    /// who turn back from a lost fight reach the rally point.
+    #[test]
+    #[ignore = "slow in debug builds: CI runs it with --release"]
+    fn ai_only_a_beaten_army_gets_home() {
+        let (mut turned, mut home) = (0, 0);
+        for seed in 1..=4 {
+            let f = Faction::ALL[seed as usize % 4];
+            let played = play(0, 0, &[f, f], &[Difficulty::General], seed, 30);
+            for side in &played.sides {
+                turned += side.works.turned_back;
+                home += side.works.got_home;
+            }
+        }
+        println!("{home} of {turned} got home");
+        assert!(turned >= 100, "only {turned} ever turned back");
+        assert!(home * 2 >= turned, "{home} of {turned} got home");
+    }
+
+    /// The Clans spend their Honor and the Choir its Resonance: between
+    /// them, over a few matches of Generals, every power the game has built
+    /// is used.
+    #[test]
+    #[ignore = "slow in debug builds: CI runs it with --release"]
+    fn ai_only_clans_and_choir_use_their_powers() {
+        let factions = [Faction::EmberClans, Faction::Choir];
+        let real = Real::load();
+        let built: u32 = (real.data.powers.iter().map(conquest::power_of).enumerate())
+            .filter(|(_, p)| matches!(p.meter, gc_sim::Meter::Honor | gc_sim::Meter::Resonance))
+            .filter(|(_, p)| p.effect != gc_sim::PowerEffect::NotBuilt)
+            .map(|(i, _)| 1 << i)
+            .sum();
+        let mut used = 0;
+        for seed in 1..=12 {
+            let played = play(0, 0, &factions, &[Difficulty::General], seed, 40);
+            used |= played.sides[0].works.powers | played.sides[1].works.powers;
+            if used == built {
+                println!("all by seed {seed}");
+                return;
+            }
+        }
+        panic!("used {used:b} of {built:b}");
     }
 
     /// Computer players hire heroes (docs/43): in one-on-ones of each

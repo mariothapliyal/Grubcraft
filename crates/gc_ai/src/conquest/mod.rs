@@ -316,7 +316,8 @@ impl Realm {
             _ => None,
         };
         let note = timed(Planner::Economy, || {
-            (self.steward).think(&sense, &mut self.clicks, self.marshal.rally, front)
+            let army = self.marshal.errand();
+            (self.steward).think(&sense, &mut self.clicks, self.marshal.rally, front, &army)
         });
         if let Some(note) = note {
             captain.journal.note(sense.now, note);
