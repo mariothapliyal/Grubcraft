@@ -1,0 +1,491 @@
+//! The UI pass: menus and the HUD as one instanced draw. Glyphs from
+//! `gc_type`'s faces are rasterised the first time they are wanted, at the
+//! size they will be on screen, into a one-byte atlas.
+
+use std::collections::HashMap;
+use std::num::NonZeroU64;
+
+use bytemuck::{Pod, Zeroable};
+use gc_type::{Face, GlyphCode};
+
+use crate::UiQuad;
+
+/// The atlas's side in texels to start with, and the most it grows to when
+/// one frame's text does not fit.
+const ATLAS: u32 = 1024;
+const MAX_ATLAS: u32 = 4096;
+/// Glyph pens are placed to this many parts of a screen pixel across.
+const SUBPIXELS: i32 = 4;
+const SOLID: u32 = u32::MAX;
+
+/// One instance as `ui.wgsl` reads it, in screen pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct Instance {
+    pos: [f32; 2],
+    size: [f32; 2],
+    uv: [u16; 2],
+    glyph: u32,
+    color: [u8; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Key {
+    face: Face,
+    ch: char,
+    /// Screen pixels to the em, in quarters.
+    quarters: u16,
+    /// The pen's quarter of a pixel.
+    sub: u8,
+}
+
+/// Where a glyph's pixels are, and where they go from its pen on the
+/// baseline. A blank glyph has no width.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Slot {
+    at: [u16; 2],
+    size: [u16; 2],
+    offset: [i32; 2],
+}
+
+/// The atlas had no room.
+#[derive(Debug)]
+struct Full;
+
+/// Glyphs packed in rows, left to right.
+struct Atlas {
+    side: u32,
+    texels: Vec<u8>,
+    slots: HashMap<Key, Slot>,
+    x: u32,
+    y: u32,
+    row: u32,
+    /// The rows written since the last upload: first and past the last.
+    dirty: Option<(u32, u32)>,
+}
+
+impl Atlas {
+    fn new(side: u32) -> Atlas {
+        Atlas {
+            side,
+            texels: vec![0; (side * side) as usize],
+            slots: HashMap::new(),
+            x: 0,
+            y: 0,
+            row: 0,
+            dirty: None,
+        }
+    }
+
+    /// Forget every glyph; new ones overwrite the old pixels.
+    fn clear(&mut self) {
+        self.slots.clear();
+        (self.x, self.y, self.row) = (0, 0, 0);
+    }
+
+    fn slot(&mut self, key: Key) -> Result<Slot, Full> {
+        if let Some(&slot) = self.slots.get(&key) {
+            return Ok(slot);
+        }
+        let px = f32::from(key.quarters) / 4.0;
+        let shift = f32::from(key.sub) / SUBPIXELS as f32;
+        let slot = match gc_type::rasterize(key.face, key.ch, px, shift) {
+            Some(b) => self.place(&b)?,
+            None => Slot::default(),
+        };
+        self.slots.insert(key, slot);
+        Ok(slot)
+    }
+
+    fn place(&mut self, b: &gc_type::Bitmap) -> Result<Slot, Full> {
+        if self.x + b.width > self.side {
+            (self.x, self.y, self.row) = (0, self.y + self.row, 0);
+        }
+        if b.width > self.side || self.y + b.height > self.side {
+            return Err(Full);
+        }
+        let (side, width) = (self.side as usize, b.width as usize);
+        for (row, pixels) in b.coverage.chunks_exact(width).enumerate() {
+            let start = (self.y as usize + row) * side + self.x as usize;
+            self.texels[start..start + width].copy_from_slice(pixels);
+        }
+        let slot = Slot {
+            at: [self.x as u16, self.y as u16],
+            size: [b.width as u16, b.height as u16],
+            offset: [b.left, b.top],
+        };
+        let (from, to) = self.dirty.unwrap_or((self.y, self.y));
+        self.dirty = Some((from.min(self.y), to.max(self.y + b.height)));
+        self.x += b.width;
+        self.row = self.row.max(b.height);
+        Ok(slot)
+    }
+
+    /// One quad as an instance at `scale` screen pixels to a UI pixel.
+    /// `None` for one with nothing to draw.
+    fn instance(&mut self, q: &UiQuad, scale: f32) -> Result<Option<Instance>, Full> {
+        let pos = q.pos.map(f32::from);
+        if q.glyph == SOLID {
+            return Ok(Some(Instance {
+                pos: pos.map(|v| v * scale),
+                size: q.size.map(|v| f32::from(v) * scale),
+                uv: [0; 2],
+                glyph: 0,
+                color: q.color,
+            }));
+        }
+        let Some(code) = GlyphCode::unpack(q.glyph) else {
+            return Ok(None);
+        };
+        let size = f32::from(code.size);
+        // The pen goes to a quarter of a screen pixel across and a whole one
+        // down, so strokes stay sharp at any UI scale.
+        let pen = pos[0] + f32::from(code.eighth) * gc_type::STEP;
+        let pen = (pen * scale * SUBPIXELS as f32).round() as i32;
+        let baseline = ((pos[1] + gc_type::baseline(code.face, size)) * scale).round();
+        let slot = self.slot(Key {
+            face: code.face,
+            ch: code.ch,
+            quarters: (size * scale * 4.0).round().clamp(1.0, 4096.0) as u16,
+            sub: pen.rem_euclid(SUBPIXELS) as u8,
+        })?;
+        Ok((slot.size[0] > 0).then(|| Instance {
+            pos: [
+                (pen.div_euclid(SUBPIXELS) + slot.offset[0]) as f32,
+                baseline + slot.offset[1] as f32,
+            ],
+            size: slot.size.map(f32::from),
+            uv: slot.at,
+            glyph: 1,
+            color: q.color,
+        }))
+    }
+
+    /// The instances for a frame's quads. A full atlas is cleared and filled
+    /// again with what this frame needs, and grown if even that is too much.
+    fn build(&mut self, quads: &[UiQuad], scale: f32, out: &mut Vec<Instance>) {
+        let mut cleared = false;
+        loop {
+            out.clear();
+            let mut full = false;
+            for q in quads {
+                match self.instance(q, scale) {
+                    Ok(Some(i)) => out.push(i),
+                    Ok(None) => {}
+                    Err(Full) => full = true,
+                }
+                if full && (!cleared || self.side < MAX_ATLAS) {
+                    break;
+                }
+            }
+            if !full {
+                return;
+            }
+            if !cleared {
+                self.clear();
+                cleared = true;
+            } else if self.side < MAX_ATLAS {
+                *self = Atlas::new(self.side * 2);
+            } else {
+                // At the largest size, draw what fitted.
+                return;
+            }
+        }
+    }
+}
+
+/// The GPU side of the UI pass.
+pub(crate) struct UiPass {
+    pub(crate) pipeline: wgpu::RenderPipeline,
+    pub(crate) bind_group: wgpu::BindGroup,
+    pub(crate) globals: wgpu::Buffer,
+    pub(crate) instances: wgpu::Buffer,
+    pub(crate) count: u32,
+    layout: wgpu::BindGroupLayout,
+    texture: wgpu::Texture,
+    atlas: Atlas,
+    scratch: Vec<Instance>,
+}
+
+fn atlas_texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ui glyphs"),
+        size: wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+fn bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    globals: &wgpu::Buffer,
+    texture: &wgpu::Texture,
+) -> wgpu::BindGroup {
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("ui"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+        ],
+    })
+}
+
+impl UiPass {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        capacity: usize,
+    ) -> UiPass {
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ui globals"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ui quads"),
+            size: (capacity * size_of::<Instance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ui"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(16),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let texture = atlas_texture(device, ATLAS);
+        let bind_group = bind(device, &layout, &globals, &texture);
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ui"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ui.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/ui.wgsl").into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ui"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_quad"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Instance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x2, 1 => Float32x2, 2 => Uint16x2, 3 => Uint32, 4 => Unorm8x4
+                    ],
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                cull_mode: None,
+                ..Default::default()
+            },
+            // Drawn over the finished frame, in the screen pass.
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_quad"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        UiPass {
+            pipeline,
+            bind_group,
+            globals,
+            instances,
+            count: 0,
+            layout,
+            texture,
+            atlas: Atlas::new(ATLAS),
+            scratch: Vec::new(),
+        }
+    }
+
+    pub(crate) fn gpu_bytes(&self) -> u64 {
+        u64::from(self.texture.width()) * u64::from(self.texture.height())
+            + self.globals.size()
+            + self.instances.size()
+    }
+
+    /// Take a frame's quads, to be drawn at `scale` screen pixels to a UI
+    /// pixel: rasterise what is new and upload it all.
+    pub(crate) fn set(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        quads: &[UiQuad],
+        scale: f32,
+    ) {
+        self.atlas.build(quads, scale, &mut self.scratch);
+        self.count = self.scratch.len() as u32;
+        if self.count > 0 {
+            queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.scratch));
+        }
+        let side = self.atlas.side;
+        if side != self.texture.width() {
+            self.texture = atlas_texture(device, side);
+            self.bind_group = bind(device, &self.layout, &self.globals, &self.texture);
+            self.atlas.dirty = Some((0, side));
+        }
+        let Some((from, to)) = self.atlas.dirty.take() else {
+            return;
+        };
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: from,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &self.atlas.texels[(from * side) as usize..(to * side) as usize],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(side),
+                rows_per_image: Some(to - from),
+            },
+            wgpu::Extent3d {
+                width: side,
+                height: to - from,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyph(ch: char, x: u16) -> UiQuad {
+        UiQuad {
+            pos: [x, 10],
+            size: [7, 16],
+            glyph: GlyphCode {
+                face: Face::Body,
+                size: 15,
+                ch,
+                eighth: 0,
+            }
+            .pack(),
+            color: [255; 4],
+        }
+    }
+
+    #[test]
+    fn the_same_glyph_twice_is_one_entry() {
+        let mut atlas = Atlas::new(256);
+        let mut out = Vec::new();
+        atlas.build(&[glyph('a', 0), glyph('a', 20)], 1.0, &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!(atlas.slots.len(), 1);
+        assert_eq!(out[0].uv, out[1].uv);
+        assert!((out[1].pos[0] - out[0].pos[0] - 20.0).abs() < 1e-3);
+        // Another screen size is another entry, with more pixels.
+        let small = out[0].size;
+        atlas.build(&[glyph('a', 0)], 2.0, &mut out);
+        assert_eq!(atlas.slots.len(), 2);
+        assert!(out[0].size[1] > small[1]);
+    }
+
+    #[test]
+    fn glyphs_land_on_whole_pixels_at_any_scale() {
+        let mut atlas = Atlas::new(512);
+        let mut out = Vec::new();
+        let quads: Vec<UiQuad> = ('a'..='j').zip(0..).map(|(c, i)| glyph(c, i * 7)).collect();
+        for scale in [0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 2.0] {
+            atlas.build(&quads, scale, &mut out);
+            assert_eq!(out.len(), quads.len());
+            for i in &out {
+                assert!(i.pos.iter().all(|v| v.fract().abs() < 1e-3), "{scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_atlas_is_cleared_and_filled_again() {
+        // Room for a handful of glyphs only.
+        let mut atlas = Atlas::new(32);
+        let mut out = Vec::new();
+        for (i, c) in ('A'..='Z').enumerate() {
+            atlas.build(&[glyph(c, 0)], 1.0, &mut out);
+            assert_eq!(out.len(), 1, "{c}");
+            assert!(atlas.slots.len() <= i + 1);
+        }
+        assert!(atlas.slots.len() < 26, "it has been cleared on the way");
+        assert_eq!(atlas.side, 32, "one glyph never needs a larger atlas");
+        // A frame that needs more than it holds makes it grow.
+        let many: Vec<UiQuad> = ('A'..='Z').map(|c| glyph(c, 0)).collect();
+        atlas.build(&many, 1.0, &mut out);
+        assert_eq!(out.len(), 26);
+        assert!(atlas.side > 32);
+    }
+
+    #[test]
+    fn rectangles_are_scaled_and_blanks_left_out() {
+        let mut atlas = Atlas::new(64);
+        let mut out = Vec::new();
+        let rect = UiQuad {
+            pos: [4, 8],
+            size: [10, 20],
+            glyph: SOLID,
+            color: [1; 4],
+        };
+        atlas.build(&[rect, glyph('\u{a0}', 0)], 1.5, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].pos, [6.0, 12.0]);
+        assert_eq!(out[0].size, [15.0, 30.0]);
+    }
+}

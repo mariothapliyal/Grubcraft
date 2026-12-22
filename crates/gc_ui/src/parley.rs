@@ -105,13 +105,7 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
     let top = y;
     draw.text(inner.x, y, 1, ink_muted(), "Counts you");
     let [r8, g8, b8] = p.stance_color;
-    draw.text_bold(
-        inner.x + BAR_AT,
-        y,
-        1,
-        [r8, g8, b8, 255],
-        &p.stance,
-    );
+    draw.text_bold(inner.x + BAR_AT, y, 1, [r8, g8, b8, 255], &p.stance);
     y += line;
     let bar_w = (left_w - BAR_AT - 40).clamp(40, 160);
     labelled_bar(draw, (inner.x, y, bar_w), "Liking", (-100, 100), p.liking);

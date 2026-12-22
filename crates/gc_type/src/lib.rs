@@ -56,7 +56,10 @@ impl Font {
 
     /// The glyph for `ch`, or for `?` when the face has none.
     fn glyph(&self, ch: char) -> Option<(GlyphId, u16)> {
-        self.chars.get(&ch).or_else(|| self.chars.get(&'?')).copied()
+        self.chars
+            .get(&ch)
+            .or_else(|| self.chars.get(&'?'))
+            .copied()
     }
 
     /// Pixels per font unit at `size_px` to the em.

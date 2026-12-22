@@ -81,7 +81,13 @@ pub(crate) fn draw(
         draw.text(inner.x, inner.y, 1, key_color, key);
         let x = inner.x + text_width(key, 1) + 8;
         draw.text(x, inner.y, 1, text, &fit(b.name, 1, inner.right() - x));
-        draw.text(inner.x, inner.y + 16, 1, muted_ink(), &fit(b.detail, 1, inner.w));
+        draw.text(
+            inner.x,
+            inner.y + 16,
+            1,
+            muted_ink(),
+            &fit(b.detail, 1, inner.w),
+        );
         over.push(r);
     }
 }

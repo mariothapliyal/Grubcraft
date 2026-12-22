@@ -2193,13 +2193,25 @@ fn deploy_panel(
         theme::MADDER,
         &fit("DEPLOYMENT", 1, inner.w),
     );
-    draw.text(inner.x, inner.y + 20, 1, theme::INK, &fit(&left, 1, inner.w));
+    draw.text(
+        inner.x,
+        inner.y + 20,
+        1,
+        theme::INK,
+        &fit(&left, 1, inner.w),
+    );
     let hint = if deploy.ready {
         "Waiting for the others."
     } else {
         "Right-drag to place."
     };
-    draw.text(inner.x, inner.y + 40, 1, muted_ink(), &fit(hint, 1, inner.w));
+    draw.text(
+        inner.x,
+        inner.y + 40,
+        1,
+        muted_ink(),
+        &fit(hint, 1, inner.w),
+    );
     let button = Rect::new(inner.x, inner.bottom() - 44, inner.w, 44);
     if deploy.ready {
         draw.boxed(button, theme::LINEN_DK, 2);
@@ -3348,9 +3360,11 @@ mod tests {
             "clear of the button"
         );
         // The key in brackets is drawn, in the tooltip's heading colour.
-        assert!(draw.quads.windows(3).any(|w| w[0].ch() == Some('[')
-            && w[1].ch() == Some('Q')
-            && w[2].ch() == Some(']')));
+        assert!(
+            draw.quads.windows(3).any(|w| w[0].ch() == Some('[')
+                && w[1].ch() == Some('Q')
+                && w[2].ch() == Some(']'))
+        );
         // Moving to another button starts the wait again.
         let other = (l.grid.x + l.grid.w - 10, l.grid.y + 10);
         hover(&mut hud, other, 5_000);

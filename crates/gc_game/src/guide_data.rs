@@ -1666,10 +1666,7 @@ mod tests {
                     let mut glyphs: Vec<_> =
                         ui.draw.quads.iter().filter(|q| q.glyph != SOLID).collect();
                     glyphs.sort_by_key(|q| (q.pos[1], q.pos[0]));
-                    text = glyphs
-                        .iter()
-                        .filter_map(|q| q.ch())
-                        .collect();
+                    text = glyphs.iter().filter_map(|q| q.ch()).collect();
                     let before = g.scroll();
                     // The wheel over the middle of the card.
                     g.wheel(screen, (screen.0 * 3 / 4, screen.1 / 2), 5);

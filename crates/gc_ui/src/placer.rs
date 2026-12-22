@@ -177,9 +177,8 @@ fn plan(field: Rect, p: &PlacePicker) -> Option<Plan> {
     let room = field.h - 2 * MARGIN;
     // Wrapped once; each tier only keeps fewer of the name lines.
     let wrapped_reason = wrap(p.reason, 1, text_w);
-    let wrapped_names: Vec<Vec<String>> = (p.later.iter())
-        .map(|g| wrap(g.names, 1, name_w))
-        .collect();
+    let wrapped_names: Vec<Vec<String>> =
+        (p.later.iter()).map(|g| wrap(g.names, 1, name_w)).collect();
     for tier in Tier::ALL {
         let reason = if tier.greyed() {
             wrapped_reason.clone()

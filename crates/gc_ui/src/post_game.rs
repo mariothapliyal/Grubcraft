@@ -481,7 +481,13 @@ impl PostGameScreen {
             let b = &self.data.battles[i];
             ui.draw.boxed(r.row, theme::FIELD_CLOTH, 2);
             let tw = r.text.w;
-            ui.label(r.text.x, r.text.y, 1, theme::INK, &fit(&b.headline(), 1, tw));
+            ui.label(
+                r.text.x,
+                r.text.y,
+                1,
+                theme::INK,
+                &fit(&b.headline(), 1, tw),
+            );
             let lines = wrap(&b.losses_text(), 1, tw);
             for (k, line) in lines.iter().take(2).enumerate() {
                 let line = if k == 1 && lines.len() > 2 {

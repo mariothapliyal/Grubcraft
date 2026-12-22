@@ -1110,12 +1110,7 @@ mod tests {
             "the log keeps to the left half"
         );
         // The name is tinted by the player's colour (brightened a little).
-        let name_glyph = r
-            .draw
-            .quads
-            .iter()
-            .find(|q| q.ch() == Some('A'))
-            .unwrap();
+        let name_glyph = r.draw.quads.iter().find(|q| q.ch() == Some('A')).unwrap();
         assert!(name_glyph.color[0] > name_glyph.color[2], "reddish");
         // After ten seconds they are gone.
         let r = run(&kit, &mut Press::default(), at_ms(LINE_LIFE_MS + 5_000));

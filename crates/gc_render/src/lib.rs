@@ -40,6 +40,7 @@ mod soldiers_ultra;
 mod surface;
 mod timing;
 mod trample;
+mod ui_text;
 mod upload;
 mod variant;
 mod water_data;
@@ -852,7 +853,7 @@ pub struct Renderer {
     cinema: Cinema,
     last_frame_time: Option<f32>,
     /// Menu and lobby screens, drawn under the dev overlay.
-    ui: OverlayGpu,
+    ui: ui_text::UiPass,
     /// Skip every frame as a hidden window does (see
     /// [`Renderer::pretend_hidden`]).
     hidden: bool,
@@ -1663,7 +1664,7 @@ impl Renderer {
         });
 
         let overlay = make_overlay(&device, &queue, format, MAX_OVERLAY_CHARS);
-        let ui = make_overlay(&device, &queue, format, MAX_UI_QUADS);
+        let ui = ui_text::UiPass::new(&device, format, MAX_UI_QUADS);
         let adapter_info = adapter.get_info();
         let timer = timing::GpuTimer::new(&device, &queue);
         let world_targets = make_world_targets(
@@ -2310,7 +2311,7 @@ impl Renderer {
             + self.trample.as_ref().map_or(0, trample::Trample::bytes)
             + self.post_targets.gpu_bytes
             + self.overlay.gpu_bytes
-            + self.ui.gpu_bytes
+            + self.ui.gpu_bytes()
             + self.scenery.model_bytes()
             + self
                 .soldiers
@@ -2387,14 +2388,9 @@ impl Renderer {
     /// per UI pixel (not rounded, so UI scales like 125% work). Call every
     /// frame the UI is up, and [`Renderer::clear_ui`] when it closes.
     pub fn set_ui(&mut self, quads: &[UiQuad], scale: f32) {
-        let u = &mut self.ui;
-        u.scale = (scale * self.options.render_scale).max(0.25);
+        let scale = (scale * self.options.render_scale).max(0.25);
         let quads = &quads[..quads.len().min(MAX_UI_QUADS)];
-        u.count = quads.len() as u32;
-        if !quads.is_empty() {
-            self.queue
-                .write_buffer(&u.instances, 0, bytemuck::cast_slice(quads));
-        }
+        self.ui.set(&self.device, &self.queue, quads, scale);
     }
 
     pub fn clear_ui(&mut self) {
@@ -3580,16 +3576,20 @@ impl Renderer {
         // The overlay draws in the composite pass, which a bare frame skips.
         let overlay_visible = !bare && self.overlay.count > 0;
         let ui_visible = !bare && self.ui.count > 0;
-        for (gpu, visible) in [(&self.overlay, overlay_visible), (&self.ui, ui_visible)] {
+        // The UI's quads are in screen pixels already, so it has no scale.
+        for (globals, scale, visible) in [
+            (&self.overlay.globals, self.overlay.scale, overlay_visible),
+            (&self.ui.globals, 1.0, ui_visible),
+        ] {
             if visible {
                 let screen = [
                     self.config.width as f32,
                     self.config.height as f32,
-                    gpu.scale,
+                    scale,
                     0.0,
                 ];
                 self.queue
-                    .write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&screen));
+                    .write_buffer(globals, 0, bytemuck::bytes_of(&screen));
             }
         }
 
@@ -5114,6 +5114,7 @@ mod tests {
         let post = |high| variant::select(include_str!("shaders/post.wgsl"), high);
         let mut sources = vec![
             include_str!("shaders/overlay.wgsl").to_string(),
+            include_str!("shaders/ui.wgsl").to_string(),
             // The ground marks' passes (one text, no variants).
             include_str!("shaders/trample.wgsl").to_string(),
         ];

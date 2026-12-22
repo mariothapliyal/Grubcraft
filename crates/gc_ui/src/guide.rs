@@ -851,13 +851,7 @@ fn draw_lines(ui: &mut Ui, area: Rect, lines: &[Line], scroll: usize) {
                 if let Some(label) = label {
                     ui.label(area.x, y, 1, theme::INK_MUTED, label);
                 }
-                ui.label(
-                    area.x + LABEL_W + 8,
-                    y,
-                    1,
-                    theme::INK,
-                    text,
-                );
+                ui.label(area.x + LABEL_W + 8, y, 1, theme::INK, text);
             }
             Line::Text(c, t) => ui.label(area.x, y, 1, *c, t),
             Line::Blank => {}

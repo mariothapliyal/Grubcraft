@@ -11,16 +11,18 @@ pub const MAX_OVERLAY_CHARS: usize = 4096;
 const SOLID: u32 = u32::MAX;
 const MARGIN: u16 = 8;
 
-/// One rectangle or glyph of screen-space UI (and of the dev overlay).
+/// One rectangle or glyph of screen-space UI, or of the dev overlay.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct UiQuad {
     /// Top-left corner, in UI pixels (times the draw scale on screen).
     pub pos: [u16; 2],
-    /// Size in UI pixels. A glyph's cell is stretched to fit.
+    /// Size in UI pixels: a glyph's advance by its line. The overlay
+    /// stretches a glyph's cell to fit.
     pub size: [u16; 2],
-    /// Index into the font strip (`code - 32`), or `u32::MAX` for a solid
-    /// rectangle.
+    /// `u32::MAX` for a solid rectangle. Otherwise a packed
+    /// `gc_type::GlyphCode` for [`crate::Renderer::set_ui`], and an index
+    /// into the debug font's strip (`code - 32`) in the overlay.
     pub glyph: u32,
     pub color: [u8; 4],
 }

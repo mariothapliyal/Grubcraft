@@ -983,13 +983,7 @@ impl<N: Network> Menu<N> {
                 if g.locked { "  (password)" } else { "" }
             );
             let ty = row.y + (row.h - 16) / 2;
-            ui.label(
-                row.x + 8,
-                ty,
-                1,
-                theme::INK,
-                &fit(&text, 1, row.w - 96),
-            );
+            ui.label(row.x + 8, ty, 1, theme::INK, &fit(&text, 1, row.w - 96));
             if !crate::lobby::plays_with(&g.version, &self.version) {
                 ui.label_right(row.right() - 8, ty, 1, theme::BAD_INK, &g.version);
             }
@@ -1500,7 +1494,13 @@ impl<N: Network> Menu<N> {
                 let note_x = new_r.right() + 12;
                 // The row's right end is the note's while it shows.
                 let end = code_r.right();
-                ui.label(note_x, text_y, 1, theme::BAD_INK, &fit(note, 1, end - note_x));
+                ui.label(
+                    note_x,
+                    text_y,
+                    1,
+                    theme::BAD_INK,
+                    &fit(note, 1, end - note_x),
+                );
             }
         } else {
             let code = map_code(settings.map_seed);

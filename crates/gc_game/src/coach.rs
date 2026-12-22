@@ -300,7 +300,13 @@ pub fn draw_card(draw: &mut DrawList, card: &Card) {
     let panel = Rect::new(x, y, w, h);
     draw.shadow(panel, 3);
     draw.boxed(panel, theme::LINEN, 2);
-    draw.text_bold(x + 12, y + 8, 1, theme::MADDER, &fit(&card.heading, 1, w - 24));
+    draw.text_bold(
+        x + 12,
+        y + 8,
+        1,
+        theme::MADDER,
+        &fit(&card.heading, 1, w - 24),
+    );
     for (k, line) in lines.iter().enumerate() {
         draw.text(
             x + 12,

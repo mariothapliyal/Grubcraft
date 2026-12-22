@@ -393,13 +393,7 @@ impl Viewer {
                     if let Some(label) = label {
                         ui.label(r.x + 12, y, 1, theme::INK_MUTED, label);
                     }
-                    ui.label(
-                        r.x + 12 + LABEL_W + 8,
-                        y,
-                        1,
-                        theme::INK,
-                        text,
-                    );
+                    ui.label(r.x + 12 + LABEL_W + 8, y, 1, theme::INK, text);
                 }
                 Line::Text { color, text } => ui.label(r.x + 12, y, 1, *color, text),
             }
