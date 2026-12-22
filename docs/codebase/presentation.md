@@ -75,12 +75,14 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
   `pose` (idle, walk, run, shoot, cheer), `fight` (guard, swing, parry, block, stagger, down, kills),
   `death`. `look` is the small per man difference in tone, speed and size. `KillPair` holds the matched
   kills that fit two models' sizes.
-- `motion.rs`: how one move gives way to the next and how feet keep pace. `compose` turns a
-  `Soldier` and its `Block` into what he shows (`doing` is the pure choice for a man out of a duel):
-  a man moving while he swings, shoots or shouts walks with his legs and acts with his upper body;
+- `motion.rs`: how one move gives way to the next and how feet keep pace. `pose_of` turns a
+  `Soldier` and its `Block` into his pose and the layers over it: `compose` chooses what he shows
+  (`doing` is the pure choice for a man out of a duel) and `Motion::show` fades it in. A man moving
+  while he swings, shoots or shouts walks with his legs and acts with his upper body;
   `Block::stance` (shield wall, brace, charging) puts a guard or a levelled weapon on the upper body,
-  eased in rank by rank. `Motion`, one per puppet slot, fades the old pose out over the new through
-  the pose layers and advances his stride by the ground covered. `Volleys` predicts a regiment's next
+  rank by rank. `Motion`, one per puppet slot, fades the old pose out over the new through the pose
+  layers (the whole body's move and the upper body's each on its own clock), eases him into a run
+  and into his stance, and advances his stride by the ground covered. `Volleys` predicts a regiment's next
   launch from its last one and its reload, so a shot's clip releases on it (`models.rs` has the
   release point of each model's shot and each rig's stride).
 - `moves.rs`: `MoveClip` and the picker. A want (act, weapon, side) falls back to plainer moves.
@@ -148,7 +150,7 @@ scare anything, so wildlife cannot give an ambush away.
 | `Art` | `Running`, `None` without a pack | (`art.rs`) clips, looks, each model's `Size`, buckets, the frame's `LodView` |
 | `SoldierInstance` | `gc_render` | 64 bytes; layout is read by word in `world.wgsl` |
 | `PoseLayer` | in the instance | up to three moves on top of the base move, with a joint mask |
-| `Motion` | `Puppets`, per slot | last pose shown, the fade and the stride; goes with a man into a gap |
+| `Motion` | `Puppets`, per slot | last pose shown, the fades, the stride and how far into a run and a stance he is; goes with a man into a gap |
 | `BoxInstance` | `Running::instances` | everything without a model, bounded by `MAX_BOX_INSTANCES` |
 | `Fallen`, `Corpse` | `Puppets` | stored record, and what it looks like now |
 | `scenery::Extra` | rebuilt per frame | anything that moves or stands on top of the fixed scenery |

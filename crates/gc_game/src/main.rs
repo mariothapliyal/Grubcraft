@@ -1269,9 +1269,9 @@ fn stance_of(world: &World, r: &gc_sim::RegimentView, stats: &UnitStats) -> Stan
         && r.formation.can_charge();
     let closing = may_charge
         && (world.regiments.foe_of(r.handle))
-            .and_then(|h| world.regiments.get(h))
+            .and_then(|h| world.regiments.position(h))
             .is_some_and(|foe| {
-                let way = from_fx_vec(foe.position) - from_fx_vec(r.position);
+                let way = from_fx_vec(foe) - from_fx_vec(r.position);
                 way.length() <= CHARGE_SIGHT
                     && way.normalize_or_zero().dot(convert::angle_vec(r.facing)) > 0.7
             });
@@ -2271,12 +2271,12 @@ impl Running {
                     siege.untouch(r.handle, w.handle);
                 }
                 let at_walls = wall.is_some() && !melee && siege.shooting(r.handle);
-                // Where its volley is, while it stands shooting.
+                // Where its volley is, while it stands shooting: none at
+                // walls, where its men shoot round and round.
                 let keeps = !r.moving && !r.engaged && !block.routing;
-                let now_ticks = self.world.tick_count() as f32 - 1.0 + alpha;
-                let shot = (self.volleys[r.handle.index as usize]).shot(r.handle, now_ticks, keeps);
+                let shot = (self.volleys[r.handle.index as usize].shot(r.handle, now, keeps))
+                    .filter(|_| !at_walls);
                 let shooting = shot.is_some() || at_walls;
-                let dt = game_dt.as_secs_f32();
                 // Builders at a building going up (or being mended) turn
                 // to it and swing their tools.
                 let site = (self.world.building_target(r.handle))
@@ -2368,29 +2368,25 @@ impl Running {
                             let target = Vec3::new(c.x, heightmap.height_at(c.x, c.y), c.y);
                             effects.chop(fx_dt, tool, facing, wood, clearing_style, target);
                         }
-                        // The coarsest level, and men only their shadows
-                        // show, go without the blending.
-                        let detail = spot.on_screen && spot.lod + 1 < gc_assets::model::LODS;
                         let volley = shot.and_then(|at| {
                             let clip = clips.clip(model, Action::Shoot)?;
                             let late = motion::VOLLEY_SPREAD * (2.0 * s.phase - 1.0);
                             motion::shot_frame(at, late, clips.release(model), clip.seconds())
                         });
                         let told = motion::Told {
-                            dt,
+                            now: time,
+                            dt: game_dt.as_secs_f32(),
                             loops: seconds,
                             working: working.is_some() || battering.is_some(),
                             volley,
                             shooting: at_walls,
-                            coarse: !detail,
+                            coarse: !spot.blends(),
                         };
-                        let Some((show, flat)) =
-                            motion::compose(clips, model, &s, &block, &told, motion)
+                        let Some((pose, layers, flat)) =
+                            motion::pose_of(clips, model, &s, &block, &told, motion)
                         else {
                             return;
                         };
-                        let pose = show.pose;
-                        let layers = motion.show(time, show, clips.layered(model), detail);
                         // Knocked down, his feet go where the fall puts them.
                         let feet = match s.fight {
                             Some(puppets::Move::Down(f)) => {

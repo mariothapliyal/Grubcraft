@@ -153,19 +153,18 @@ fn draw(
                 };
                 let look = models::look(s.look);
                 let seconds = time * look.rate + s.phase * 4.0;
-                let detail = spot.on_screen && spot.lod + 1 < LODS;
                 let told = motion::Told {
+                    now: time,
                     dt,
                     loops: seconds,
-                    coarse: !detail,
+                    coarse: !spot.blends(),
                     ..Default::default()
                 };
-                let Some((show, flat)) = motion::compose(clips, model, &s, &block, &told, motion)
+                let Some((pose, layers, flat)) =
+                    motion::pose_of(clips, model, &s, &block, &told, motion)
                 else {
                     return;
                 };
-                let pose = show.pose;
-                let layers = motion.show(time, show, clips.layered(model), detail);
                 let man = SoldierInstance {
                     pos: s.pos.to_array(),
                     facing: s.facing.to_array(),
@@ -193,8 +192,11 @@ fn draw(
         let Some(spot) = art.place(model, 1.0, at) else {
             continue;
         };
-        let lod = spot.lod + if age >= 0.0 { CORPSE_LOD_BIAS } else { 0 };
-        if lod >= LODS {
+        let spot = Spot {
+            lod: spot.lod + if age >= 0.0 { CORPSE_LOD_BIAS } else { 0 },
+            ..spot
+        };
+        if spot.lod >= LODS {
             continue;
         }
         let look = models::look(c.look);
@@ -206,9 +208,14 @@ fn draw(
             color: [255, 255, 255, look.tone],
             lift: c.lift,
             scale: look.scale,
+            layers: if spot.blends() {
+                c.from
+            } else {
+                Default::default()
+            },
             ..Default::default()
         };
-        (art.buckets).push_dead(model, Spot { lod, ..spot }, body);
+        (art.buckets).push_dead(model, spot, body);
     }
 }
 
