@@ -5,9 +5,11 @@
 //! thread keeps its own copy, made once, and each save only tells it what
 //! was played since the last.
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use gc_platform::logln;
 use gc_platform::tagged_alloc::Tag;
@@ -15,6 +17,12 @@ use gc_platform::thread::spawn_named;
 use gc_sim::PlayerCommand;
 
 use crate::{Header, Replay};
+
+/// How often a save is tried, and how long after one that failed the next
+/// is. On Windows a virus scanner or a backup may hold the file for a
+/// moment, and a match's last save has no later one to make up for it.
+const TRIES: u32 = 4;
+const TRY_AGAIN: Duration = Duration::from_millis(100);
 
 /// Writes one match's recording to its file. Dropping it waits for the last
 /// save to be on the disk.
@@ -53,7 +61,7 @@ impl Saver {
         }
     }
 
-    pub fn path(&self) -> &std::path::Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
@@ -68,19 +76,18 @@ impl Saver {
         };
         self.turns = replay.turns.len();
         self.checkpoints = replay.checkpoints.len();
-        let told =
-            (self.worker.is_some()) && (self.news.as_ref()).is_some_and(|to| to.send(news).is_ok());
+        let told = (self.news.as_ref()).is_some_and(|to| to.send(news).is_ok());
         if !told {
             write(replay, &self.path);
         }
     }
 
-    /// Wait for every save asked for to be on the disk.
-    pub fn finish(mut self) {
-        self.wait();
-    }
+    /// Wait for every save asked for to be on the disk, as dropping it does.
+    pub fn finish(self) {}
+}
 
-    fn wait(&mut self) {
+impl Drop for Saver {
+    fn drop(&mut self) {
         self.news = None;
         if let Some(worker) = self.worker.take() {
             // A panic there was reported there.
@@ -89,13 +96,7 @@ impl Saver {
     }
 }
 
-impl Drop for Saver {
-    fn drop(&mut self) {
-        self.wait();
-    }
-}
-
-fn run(mut replay: Replay, path: &std::path::Path, inbox: &Receiver<News>) {
+fn run(mut replay: Replay, path: &Path, inbox: &Receiver<News>) {
     while let Ok(first) = inbox.recv() {
         // Saves that piled up behind a slow disk are one save.
         for news in std::iter::once(first).chain(inbox.try_iter()) {
@@ -110,11 +111,49 @@ fn run(mut replay: Replay, path: &std::path::Path, inbox: &Receiver<News>) {
 
 /// Flushed to the disk, since no frame waits for it: after a power cut the
 /// match can still be gone on with.
-fn write(replay: &Replay, path: &std::path::Path) {
-    if let Err(e) = gc_platform::fsutil::write_durable(path, &replay.encode()) {
+fn write(replay: &Replay, path: &Path) {
+    let bytes = replay.encode();
+    let saved = keep_trying(TRY_AGAIN, || {
+        gc_platform::fsutil::write_durable(path, &bytes)
+    });
+    if let Err(e) = saved {
         logln!(
             "grubcraft: could not save the replay {}: {e}",
             path.display()
         );
+    }
+}
+
+/// Do `write` until it works, [`TRIES`] times at most and `wait` apart.
+fn keep_trying(wait: Duration, mut write: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for _ in 1..TRIES {
+        if write().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(wait);
+    }
+    write()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_that_fails_is_tried_again_but_not_for_ever() {
+        let tries = |fail: u32| {
+            let mut tried = 0;
+            let saved = keep_trying(Duration::ZERO, || {
+                tried += 1;
+                if tried <= fail {
+                    return Err(io::Error::other("held by a scanner"));
+                }
+                Ok(())
+            });
+            (saved.is_ok(), tried)
+        };
+        assert_eq!(tries(0), (true, 1));
+        assert_eq!(tries(TRIES - 1), (true, TRIES));
+        assert_eq!(tries(u32::MAX), (false, TRIES));
     }
 }
