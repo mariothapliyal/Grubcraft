@@ -131,7 +131,9 @@
 //! the sound card; `--no-shadows`, `--no-glow` and `--no-aa` turn off the sun's
 //! shadows, the glow around bright light and the anti-aliasing, and
 //! `--no-kept-ground` works the ground out afresh every frame even while the
-//! camera holds still (to measure what keeping it saves); `--ultra-relief on|off`
+//! camera holds still (to measure what keeping it saves); `--no-caster-sweep`
+//! poses and draws every soldier in the sun's square as one on screen, not only
+//! those whose shadow reaches the view (to compare); `--ultra-relief on|off`
 //! turns Ultra's relief from the textures' heights (parallax near the eye,
 //! cavity occlusion, rock relief) off to compare it in a screenshot (on by
 //! default, no effect below Ultra); `--ultra-detail on|off` the same for
@@ -172,6 +174,7 @@ mod aftermath;
 mod ambient;
 mod army_shape;
 mod army_wheel;
+mod art;
 mod atmosphere;
 #[cfg(test)]
 mod balance_gate;
@@ -229,6 +232,8 @@ mod person_feel;
 mod person_hud;
 mod person_ranged;
 mod post_game;
+#[cfg(test)]
+mod presentation_bench;
 mod ramp_kit;
 mod steer_input;
 mod steer_predict;
@@ -238,6 +243,7 @@ mod take_command;
 mod titan_plan;
 #[cfg(test)]
 mod wall_survey;
+mod watch;
 // The Guide's data (docs/08-ui-ux.md#guide).
 mod column;
 mod company_ui;
@@ -318,8 +324,7 @@ use gc_net::Lan;
 use gc_platform::logln;
 use gc_platform::tagged_alloc::{self, Tag, TaggedAlloc};
 use gc_render::{
-    BoxInstance, FrameParams, HitStyle, Renderer, RendererOptions, SoldierBatch, SoldierInstance,
-    Terrain, UiQuad,
+    BoxInstance, FrameParams, HitStyle, Renderer, RendererOptions, SoldierInstance, Terrain, UiQuad,
 };
 use gc_sim::arrange::{Army, Shape};
 use gc_sim::events::Event;
@@ -345,11 +350,13 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use art::{Art, Size, Spot};
 use camera::{ActiveCamera, FollowCamera, RideTarget, RtsCamera};
 use gc_map::{FieldMap, Map};
 use models::Action;
 use puppets::{Block, Fighter, Puppets, Soldier};
 use selection::Picked;
+use watch::{firm_ground, in_sight};
 
 #[global_allocator]
 static ALLOC: TaggedAlloc = TaggedAlloc;
@@ -414,12 +421,6 @@ fn general_colour([r, g, b]: [u8; 3], tone: u8) -> [u8; 4] {
     let light = |c: u8| (f32::from(c) + (255.0 - f32::from(c)) * GENERAL_LIGHT) as u8;
     [light(r), light(g), light(b), tone]
 }
-/// Soldiers drawn at least this many pixels tall use levels of detail 0, 1
-/// and 2; smaller ones the last.
-const LOD_PIXELS: [f32; LODS - 1] = [100.0, 40.0, 16.0];
-/// Screen pixels over which head turns and flinches fade in above the
-/// nearest level of detail.
-const HEAD_FADE_PIXELS: f32 = 30.0;
 /// Commander View: past this camera distance soldiers give way to one
 /// banner block per regiment, and come back below the second distance.
 const COMMANDER_IN: f32 = 175.0;
@@ -980,6 +981,10 @@ fn parse_args() -> Options {
             opts.render.keep_ground = false;
             continue;
         }
+        if flag == "--no-caster-sweep" {
+            opts.render.sweep_casters = false;
+            continue;
+        }
         if flag == "--ultra-relief" {
             // `on` or `off`; a value that is neither is a usage error.
             match args.next().as_deref() {
@@ -1216,7 +1221,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--ultra-relief on|off] [--ultra-detail on|off] [--ultra-shadows on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
+        "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--no-caster-sweep] [--ultra-relief on|off] [--ultra-detail on|off] [--ultra-shadows on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
          [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo] [--apply-update ZIP]"
     );
     std::process::exit(2);
@@ -1298,6 +1303,9 @@ struct Running {
     alpha: f32,
     instances: Vec<BoxInstance>,
     puppets: Puppets,
+    /// Whether this match has already logged that a frame left something
+    /// out for want of room.
+    said_left_out: bool,
     /// Particles collected this frame (dust, sparks, smoke), handed to the
     /// renderer just before it draws.
     effects: effects::Field,
@@ -1662,158 +1670,9 @@ struct Ride {
     camera: FollowCamera,
 }
 
-/// Soldier models and the lists that draw them, rebuilt every frame.
-struct Art {
-    clips: models::Clips,
-    /// Which models dress the buildings, stage by stage.
-    looks: buildings::Looks,
-    /// Each model's height, in tiles.
-    heights: Vec<f32>,
-    /// The wild animals' models, by `ambient::wildlife::Species`, each if
-    /// the pack has it (a pack without the goat or the hare shows only the
-    /// others).
-    fauna: [Option<usize>; ambient::wildlife::Species::ALL.len()],
-    /// The dove of the ambient birds, if the pack has it.
-    dove: Option<usize>,
-    /// The crow of the battlefield's aftermath, if the pack has it (else
-    /// the crows are boxes).
-    crow: Option<usize>,
-    /// The villagers' models, by `ambient::villagers::Kind`, if the pack
-    /// has them all.
-    folk: Option<[usize; 4]>,
-    /// The ox cart of the caravans between hamlets, if the pack has it.
-    cart: Option<usize>,
-    /// The insects' models, by `ambient::insects::Kind`, if the pack has
-    /// them all.
-    insects: Option<[usize; 3]>,
-    /// This frame's camera, for choosing levels of detail.
-    view: LodView,
-    /// Instances per model and level of detail (model * LODS + lod).
-    buckets: Vec<Vec<SoldierInstance>>,
-    /// This frame's ghost (the building being placed), by bucket: drawn in
-    /// a batch of its own that casts no shadow.
-    ghost: Option<(usize, SoldierInstance)>,
-    soldiers: Vec<SoldierInstance>,
-    batches: Vec<SoldierBatch>,
-}
-
-/// The level of detail for a model `height` tiles tall, `depth` tiles in
-/// front of the eye (`pixel_scale` is from `RtsCamera::pixel_scale`).
-fn lod_for(height: f32, depth: f32, pixel_scale: f32) -> usize {
-    let pixels = height * pixel_scale / depth.max(1.0);
-    LOD_PIXELS.iter().take_while(|&&p| pixels < p).count()
-}
-
 /// `angle` radians as a look's i8, where 127 is `full`.
 fn look_angle(angle: f32, full: f32) -> i8 {
     (angle / full * 127.0).round().clamp(-127.0, 127.0) as i8
-}
-
-/// How much of the detail kept for soldiers near the camera (head turns and
-/// flinches) shows on one `height` tiles tall at `depth`: none below the
-/// nearest level of detail, fading in over [`HEAD_FADE_PIXELS`] above it.
-fn head_detail(height: f32, depth: f32, pixel_scale: f32) -> f32 {
-    let pixels = height * pixel_scale / depth.max(1.0);
-    ((pixels - LOD_PIXELS[0]) / HEAD_FADE_PIXELS).clamp(0.0, 1.0)
-}
-
-/// What choosing a level of detail needs from a frame's camera.
-#[derive(Clone, Copy)]
-struct LodView {
-    eye: glam::Vec3,
-    forward: glam::Vec3,
-    pixel_scale: f32,
-    /// What the frame draws, for skipping soldiers nobody would see.
-    cull: gc_render::Cull,
-    /// Every soldier at this level, from `--lod`.
-    force: Option<usize>,
-}
-
-impl LodView {
-    /// The level for a model `height` tiles tall standing at `pos`: it
-    /// follows how tall the model shows on screen.
-    fn lod(&self, height: f32, pos: glam::Vec3) -> usize {
-        self.force.unwrap_or_else(|| {
-            lod_for(height, (pos - self.eye).dot(self.forward), self.pixel_scale)
-        })
-    }
-
-    /// How much near-camera detail shows on a model `height` tiles tall at
-    /// `pos` (see [`head_detail`]); all of it at a forced level (the
-    /// caller draws it at the nearest only).
-    fn detail(&self, height: f32, pos: glam::Vec3) -> f32 {
-        match self.force {
-            Some(_) => 1.0,
-            None => head_detail(height, (pos - self.eye).dot(self.forward), self.pixel_scale),
-        }
-    }
-
-    /// The level for a model `height` tiles tall standing at `pos`, or none
-    /// when it is worth no drawing: it is neither on screen nor casting a
-    /// shadow where one is drawn.
-    fn place(&self, height: f32, pos: glam::Vec3) -> Option<usize> {
-        // A soldier may be drawn forward of his position onto his feet.
-        self.cull
-            .sees(
-                pos + glam::Vec3::Y * (height * 0.5),
-                height + FEET_SHIFT_ROOM,
-            )
-            .then(|| self.lod(height, pos))
-    }
-}
-
-/// How far beyond its height a soldier's model may reach from his position,
-/// being drawn forward onto his feet ([`gc_assets::model::Models::feet_shift`],
-/// at most 0.74 tiles).
-const FEET_SHIFT_ROOM: f32 = 0.75;
-
-impl Art {
-    /// Empty the buckets for a frame seen from `eye` looking along `forward`,
-    /// where `pixel_scale` is the camera's (`RtsCamera::pixel_scale` for a
-    /// viewport of the window's height).
-    fn begin(&mut self, eye: Vec3, forward: Vec3, pixel_scale: f32, cull: gc_render::Cull) {
-        for b in &mut self.buckets {
-            b.clear();
-        }
-        self.ghost = None;
-        self.view = LodView {
-            eye,
-            forward,
-            pixel_scale,
-            cull,
-            force: self.view.force,
-        };
-    }
-
-    /// Gather the buckets into one instance list with a batch per bucket.
-    fn finish(&mut self) {
-        self.soldiers.clear();
-        self.batches.clear();
-        // The ghost first, as a full frame drops soldiers from the back.
-        if let Some((k, ghost)) = self.ghost {
-            self.batches.push(SoldierBatch {
-                model: (k / LODS) as u16,
-                lod: (k % LODS) as u8,
-                first: self.soldiers.len() as u32,
-                count: 1,
-                shadowless: true,
-            });
-            self.soldiers.push(ghost);
-        }
-        for (k, b) in self.buckets.iter().enumerate() {
-            if b.is_empty() {
-                continue;
-            }
-            self.batches.push(SoldierBatch {
-                model: (k / LODS) as u16,
-                lod: (k % LODS) as u8,
-                first: self.soldiers.len() as u32,
-                count: b.len() as u32,
-                shadowless: false,
-            });
-            self.soldiers.extend_from_slice(b);
-        }
-    }
 }
 
 impl Sandbox {
@@ -1853,6 +1712,38 @@ fn formation_hint(f: Formation) -> String {
         Formation::Wedge => format!(
             "{WEDGE_RANKS} deep: charges hit half again as hard and plough deeper; {WEDGE_DEFENCE} less defence in a standing fight"
         ),
+    }
+}
+
+/// What the puppets are told of regiment `r`, drawn at `pos` facing
+/// `facing` with `under_trees` of its block's points in the woods.
+fn block_of(
+    r: &gc_sim::RegimentView,
+    stats: &UnitStats,
+    pos: Vec2,
+    facing: Vec2,
+    under_trees: i32,
+) -> Block {
+    let (file_spacing, rank_spacing) = stats.spacing(r.formation);
+    Block {
+        handle: r.handle,
+        unit: r.unit,
+        centre: pos,
+        facing,
+        files: r.files,
+        models: r.models,
+        file_spacing: fx_to_f32(file_spacing),
+        rank_spacing: fx_to_f32(rank_spacing),
+        speed: fx_to_f32(stats.speed),
+        engaged: r.engaged,
+        routing: r.morale.broken(),
+        disorder: f32::from(r.disorder) / f32::from(gc_sim::combat::DISORDER_TICKS),
+        wooded: under_trees as f32 / gc_sim::terrain::BLOCK_POINTS as f32,
+        charge: r.charge,
+        ploughed: (f32::from(r.ploughed) / puppets::DENT_EASE_TICKS).min(1.0),
+        ploughed_by: r.ploughed_by,
+        general: r.general,
+        fighter: fighter_of(stats, r),
     }
 }
 
@@ -2362,36 +2253,8 @@ impl App {
             .map(roster::hero_type)
             .chain(std::iter::repeat_n(gc_ai::army::HeroType::No, creep_count))
             .collect();
-        let art = models.map(|models| Art {
-            clips: models::Clips::new(&models),
-            looks: buildings::Looks::new(&buildings::Table::new(&game_data), &models),
-            heights: models.models.iter().map(|m| m.height).collect(),
-            fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
-            dove: models.by_name("Dove"),
-            crow: models.by_name("Crow"),
-            folk: ambient::villagers::Kind::ALL
-                .map(|k| models.by_name(k.model()))
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .and_then(|v| v.try_into().ok()),
-            cart: models.by_name("Oxcart"),
-            insects: ambient::insects::Kind::ALL
-                .map(|k| models.by_name(k.model()))
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .and_then(|v| v.try_into().ok()),
-            view: LodView {
-                eye: glam::Vec3::ZERO,
-                forward: glam::Vec3::NEG_Z,
-                pixel_scale: 0.0,
-                cull: gc_render::Cull::EVERYTHING,
-                force: opts.lod,
-            },
-            buckets: vec![Vec::new(); models.models.len() * LODS],
-            ghost: None,
-            soldiers: Vec::with_capacity(gc_render::MAX_SOLDIER_INSTANCES),
-            batches: Vec::with_capacity(models.models.len() * LODS),
-        });
+        let art =
+            models.map(|models| Art::new(&models, &buildings::Table::new(&game_data), opts.lod));
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full
@@ -2463,7 +2326,7 @@ impl App {
             let models = opts.showroom.clone()?;
             Some(showroom::Showroom::new(
                 models,
-                &a.heights,
+                &a.heights(),
                 Vec2::splat(heightmap.tiles as f32 / 2.0),
                 opts.showroom_clip,
             ))
@@ -2581,6 +2444,7 @@ impl App {
             alpha: 1.0,
             instances: Vec::with_capacity(gc_render::MAX_BOX_INSTANCES),
             puppets: Puppets::new(capacities.regiments as usize, MAX_CORPSES),
+            said_left_out: false,
             effects: effects::Field::new(opts.fx),
             lights: lights::Lights::default(),
             haze: haze::Haze::default(),
@@ -5851,17 +5715,7 @@ impl Running {
         // the plateau beside a column marching under it, nor down into the
         // ravine below, nor behind a wall the block stands beside.
         let nav = self.world.nav();
-        let firm = |owner, centre: Vec2| {
-            // Ground in plain sight of the block's centre (not up a cliff
-            // or down a ravine beside it), unless the centre itself is off
-            // firm ground (wading out of a flood): then any firm ground.
-            let centre = fx_vec(centre);
-            let sighted = nav.standable(owner, centre);
-            move |p: Vec2| {
-                let p = fx_vec(p);
-                nav.standable(owner, p) && (!sighted || nav.clear_line(owner, centre, p))
-            }
-        };
+        let firm = |owner, centre: Vec2, extent: f32| firm_ground(nav, owner, centre, extent);
         // Soldiers on a finished bridge stand on its deck, as high as it is
         // drawn there. Most maps have none, and then this is one test of
         // an empty list.
@@ -5938,26 +5792,7 @@ impl Running {
                     lift: up,
                 });
             }
-            let block = Block {
-                handle: r.handle,
-                unit: r.unit,
-                centre: pos,
-                facing,
-                files: r.files,
-                models: r.models,
-                file_spacing,
-                rank_spacing,
-                speed: fx_to_f32(stats.speed),
-                engaged: r.engaged,
-                routing: r.morale.broken(),
-                disorder: f32::from(r.disorder) / f32::from(gc_sim::combat::DISORDER_TICKS),
-                wooded: under_trees as f32 / gc_sim::terrain::BLOCK_POINTS as f32,
-                charge: r.charge,
-                ploughed: (f32::from(r.ploughed) / puppets::DENT_EASE_TICKS).min(1.0),
-                ploughed_by: r.ploughed_by,
-                general: r.general,
-                fighter: fighter_of(stats, &r),
-            };
+            let block = block_of(&r, stats, pos, facing, under_trees);
             self.puppets.faced_about(r.handle, r.abouts);
             self.puppets.set_bodies(
                 r.handle,
@@ -5985,6 +5820,24 @@ impl Running {
                 let slots = self.manned_slots(r.handle);
                 self.puppets.stand_on_wall(r.handle, slots.into_iter());
             }
+            // Men nobody can see only keep their places (and fall): those
+            // hidden, out of sight of camera and sun, or under a Commander
+            // View block. The hero whose eye the view is at keeps his
+            // puppets whole, or the foe before him loses his partner.
+            let extent = self.puppets.extent(&block);
+            let watched = seen
+                && !self.commander
+                && (embodied == Some(r.handle) || {
+                    let ground = self.heightmap.height_at(pos.x, pos.y);
+                    let up = ground + self.puppets.wall_top(r.handle);
+                    let model = self.units.models.get(r.unit as usize).copied().flatten();
+                    let body = (model.zip(self.art.as_ref())).map_or(
+                        Size::soldier(SOLDIER_HEIGHT, SOLDIER_HEIGHT),
+                        |(model, art)| art.sizes[model],
+                    );
+                    in_sight(&cull, pos, up, extent, body)
+                });
+            self.puppets.set_watched(r.handle, watched);
             // How workers clear a tile, and where its trees should fall from
             // (the regiment's centre, when the viewer sees it; else straight
             // as they stood), whether or not they are on screen.
@@ -6011,7 +5864,7 @@ impl Running {
                     &block,
                     r.owner,
                     game_dt.as_secs_f32(),
-                    firm(r.owner, block.centre),
+                    firm(r.owner, block.centre, extent),
                     deck,
                     |_| {},
                 );
@@ -6115,7 +5968,7 @@ impl Running {
                     &block,
                     r.owner,
                     game_dt.as_secs_f32(),
-                    firm(r.owner, block.centre),
+                    firm(r.owner, block.centre, extent),
                     deck,
                     |_| {},
                 );
@@ -6139,7 +5992,7 @@ impl Running {
                     &block,
                     r.owner,
                     game_dt.as_secs_f32(),
-                    firm(r.owner, block.centre),
+                    firm(r.owner, block.centre, extent),
                     deck,
                     |_| {},
                 );
@@ -6148,7 +6001,7 @@ impl Running {
             let model =
                 (self.units.models.get(r.unit as usize).copied().flatten()).filter(|_| !cocooned);
             if let (Some(model), Some(art)) = (model, self.art.as_mut()) {
-                let (view, height) = (art.view, art.heights[model]);
+                let (view, body) = (art.view, art.sizes[model]);
                 let buckets = &mut art.buckets;
                 let heightmap = &self.heightmap;
                 let clips = &art.clips;
@@ -6261,7 +6114,7 @@ impl Running {
                     &block,
                     r.owner,
                     game_dt.as_secs_f32(),
-                    firm(r.owner, block.centre),
+                    firm(r.owner, block.centre, extent),
                     deck,
                     |s| {
                         let mut s = s;
@@ -6290,7 +6143,7 @@ impl Running {
                         }
                         let ground = heightmap.height_at(s.pos.x, s.pos.y);
                         let at = glam::Vec3::new(s.pos.x, ground + s.lift, s.pos.y);
-                        let Some(lod) = view.place(height, at) else {
+                        let Some(spot) = view.place(body, at) else {
                             return;
                         };
                         let toward = if s.backing { -s.facing } else { s.facing };
@@ -6298,7 +6151,7 @@ impl Running {
                         if torchlit && torch_bearer(s.phase) {
                             let hand = glam::Vec3::new(
                                 s.pos.x - s.facing.y * 0.12,
-                                ground + height * TORCH_HEIGHT,
+                                ground + body.height * TORCH_HEIGHT,
                                 s.pos.y + s.facing.x * 0.12,
                             );
                             effects.torch(hand, fx_dt * torch_flames);
@@ -6361,12 +6214,12 @@ impl Running {
                         // a tool or a stand on a wall top).
                         let (turn, turn_weight) = match s.head {
                             _ if s.stoop > 0.0 => ([0, FINISH_PITCH], s.stoop),
-                            Some(h) if lod == 0 && facing.dot(puppet_facing) > 0.99 => (
+                            Some(h) if spot.lod == 0 && facing.dot(puppet_facing) > 0.99 => (
                                 [
                                     look_angle(h.yaw, std::f32::consts::FRAC_PI_2),
                                     look_angle(h.pitch, std::f32::consts::FRAC_PI_4),
                                 ],
-                                view.detail(height, at),
+                                view.detail(body.height, at),
                             ),
                             _ => ([0, 0], 0.0),
                         };
@@ -6379,19 +6232,23 @@ impl Running {
                         } else {
                             ([wr, wg, wb, tone], look.scale)
                         };
-                        buckets[model * LODS + lod].push(SoldierInstance {
-                            pos: s.pos.to_array(),
-                            facing: facing.to_array(),
-                            frames: pose.rows,
-                            flags: models::pose_flags(pose, highlight, flat),
-                            color,
-                            lift: s.lift,
-                            scale,
-                            feet,
-                            look: turn,
-                            look_weight: turn_weight,
-                            ..Default::default()
-                        });
+                        buckets.push(
+                            model,
+                            spot,
+                            SoldierInstance {
+                                pos: s.pos.to_array(),
+                                facing: facing.to_array(),
+                                frames: pose.rows,
+                                flags: models::pose_flags(pose, highlight, flat),
+                                color,
+                                lift: s.lift,
+                                scale,
+                                feet,
+                                look: turn,
+                                look_weight: turn_weight,
+                                ..Default::default()
+                            },
+                        );
                     },
                 );
                 continue;
@@ -6409,7 +6266,7 @@ impl Running {
                 &block,
                 r.owner,
                 game_dt.as_secs_f32(),
-                firm(r.owner, block.centre),
+                firm(r.owner, block.centre, extent),
                 deck,
                 |s| {
                     if cocooned {
@@ -7220,6 +7077,14 @@ impl Running {
         } else {
             self.choose_resolution();
             self.tell_graphics_status();
+        }
+        let left_out = self.renderer.stats().dropped;
+        if left_out > 0 && !self.said_left_out {
+            self.said_left_out = true;
+            logln!(
+                "grubcraft: a frame had no room for {left_out} figures, boxes or plants, so they \
+                 were not drawn (the overlay counts them; said once a match)"
+            );
         }
         profile::frame_mark();
         // The panel names the selection's formation, which orders, routs and
@@ -8467,6 +8332,7 @@ impl Running {
     /// New puppets for a new match, with the matched kills of the unit types
     /// it plays with.
     fn fresh_puppets(&mut self) {
+        self.said_left_out = false;
         self.puppets = Puppets::new(self.capacities.regiments as usize, MAX_CORPSES);
         if let Some(art) = &self.art {
             self.puppets
@@ -9289,10 +9155,7 @@ impl Running {
     /// draw. The living take the renderer's room for soldiers first.
     fn push_corpses(&mut self, cull: &gc_render::Cull) {
         profile::zone!("corpses");
-        let living = self
-            .art
-            .as_ref()
-            .map_or(0, |a| a.buckets.iter().map(Vec::len).sum::<usize>());
+        let living = self.art.as_ref().map_or(0, |a| a.buckets.len());
         let mut room = gc_render::MAX_SOLDIER_INSTANCES.saturating_sub(living);
         let viewer = self.fogged_viewer();
         for c in self.puppets.corpses() {
@@ -9312,18 +9175,17 @@ impl Running {
                 let age = if c.lying { f32::INFINITY } else { c.age };
                 if let Some((pose, flat)) = art.clips.death(model, age, c.kill, c.look) {
                     let at = glam::Vec3::new(c.pos.x, ground, c.pos.y);
-                    let Some(lod) = art.view.place(art.heights[model], at) else {
+                    let Some(spot) = art.place(model, 1.0, at) else {
                         continue;
                     };
                     // Still standing, waiting for the blow, he is a man.
-                    let lod = lod
-                        + if age >= 0.0 && art.view.force.is_none() {
-                            CORPSE_LOD_BIAS
-                        } else {
-                            0
-                        };
+                    let lying = age >= 0.0 && art.view.force.is_none();
+                    let spot = Spot {
+                        lod: spot.lod + if lying { CORPSE_LOD_BIAS } else { 0 },
+                        ..spot
+                    };
                     // Out of soldier room, he is drawn as a box instead.
-                    if lod < LODS && room > 0 {
+                    if spot.lod < LODS && room > 0 {
                         room -= 1;
                         let look = models::look(c.look);
                         let ([wr, wg, wb], tone) = aftermath::worn(
@@ -9331,17 +9193,21 @@ impl Running {
                             look.tone,
                             if c.yielded { 0.0 } else { aftermath::DEAD_DIRT },
                         );
-                        art.buckets[model * LODS + lod].push(SoldierInstance {
-                            pos: c.pos.to_array(),
-                            facing: c.facing.to_array(),
-                            frames: pose.rows,
-                            flags: models::pose_flags(pose, 0, flat),
-                            color: [wr, wg, wb, tone],
-                            lift: c.lift - 0.5 * c.sink,
-                            scale: look.scale,
-                            feet: models::dying_feet(age),
-                            ..Default::default()
-                        });
+                        art.buckets.push_dead(
+                            model,
+                            spot,
+                            SoldierInstance {
+                                pos: c.pos.to_array(),
+                                facing: c.facing.to_array(),
+                                frames: pose.rows,
+                                flags: models::pose_flags(pose, 0, flat),
+                                color: [wr, wg, wb, tone],
+                                lift: c.lift - 0.5 * c.sink,
+                                scale: look.scale,
+                                feet: models::dying_feet(age),
+                                ..Default::default()
+                            },
+                        );
                         continue;
                     }
                     seen = true;
@@ -11640,7 +11506,7 @@ impl Running {
             );
             for b in birds {
                 let foot = Vec3::new(b.pos.x, ground(b.pos.x, b.pos.y) + b.lift, b.pos.y);
-                let Some(lod) = art.view.place(art.heights[crow] * CROW_SCALE, foot) else {
+                let Some(spot) = art.place(crow, CROW_SCALE, foot) else {
                     continue;
                 };
                 let (action, rate) = if b.aloft > 0.05 {
@@ -11651,16 +11517,20 @@ impl Running {
                 let Some(pose) = art.clips.pose(crow, action, (time + b.phase * 4.0) * rate) else {
                     continue;
                 };
-                art.buckets[crow * LODS + lod].push(SoldierInstance {
-                    pos: b.pos.to_array(),
-                    facing: b.facing.to_array(),
-                    frames: pose.rows,
-                    flags: models::pose_flags(pose, 0, false),
-                    color: [255, 255, 255, gc_render::TONE_NEUTRAL],
-                    lift: b.lift,
-                    scale: CROW_SCALE,
-                    ..Default::default()
-                });
+                art.buckets.push(
+                    crow,
+                    spot,
+                    SoldierInstance {
+                        pos: b.pos.to_array(),
+                        facing: b.facing.to_array(),
+                        frames: pose.rows,
+                        flags: models::pose_flags(pose, 0, false),
+                        color: [255, 255, 255, gc_render::TONE_NEUTRAL],
+                        lift: b.lift,
+                        scale: CROW_SCALE,
+                        ..Default::default()
+                    },
+                );
             }
         }
     }
@@ -11689,7 +11559,7 @@ impl Running {
                     continue;
                 }
                 let foot = Vec3::new(d.pos.x, ground(d.pos.x, d.pos.y) + d.lift, d.pos.y);
-                let Some(lod) = art.view.place(art.heights[model] * d.scale, foot) else {
+                let Some(spot) = art.place(model, d.scale, foot) else {
                     continue;
                 };
                 let (action, rate) = match d.doing {
@@ -11704,16 +11574,20 @@ impl Running {
                 else {
                     continue;
                 };
-                art.buckets[model * LODS + lod].push(SoldierInstance {
-                    pos: d.pos.to_array(),
-                    facing: d.facing.to_array(),
-                    frames: pose.rows,
-                    flags: models::pose_flags(pose, 0, false),
-                    color: [255, 255, 255, gc_render::TONE_NEUTRAL],
-                    lift: d.lift,
-                    scale: d.scale,
-                    ..Default::default()
-                });
+                art.buckets.push(
+                    model,
+                    spot,
+                    SoldierInstance {
+                        pos: d.pos.to_array(),
+                        facing: d.facing.to_array(),
+                        frames: pose.rows,
+                        flags: models::pose_flags(pose, 0, false),
+                        color: [255, 255, 255, gc_render::TONE_NEUTRAL],
+                        lift: d.lift,
+                        scale: d.scale,
+                        ..Default::default()
+                    },
+                );
             }
         }
         if let Some(bugs) = art.insects {
@@ -11725,7 +11599,7 @@ impl Running {
                 }
                 let model = bugs[i.kind.index()];
                 let foot = Vec3::new(i.pos.x, ground(i.pos.x, i.pos.y) + i.alt, i.pos.y);
-                let Some(lod) = art.view.place(art.heights[model] * i.scale, foot) else {
+                let Some(spot) = art.place(model, i.scale, foot) else {
                     continue;
                 };
                 let (action, rate) = if i.beating {
@@ -11736,16 +11610,20 @@ impl Running {
                 let Some(pose) = art.clips.pose(model, action, (time + i.phase) * rate) else {
                     continue;
                 };
-                art.buckets[model * LODS + lod].push(SoldierInstance {
-                    pos: i.pos.to_array(),
-                    facing: i.facing.to_array(),
-                    frames: pose.rows,
-                    flags: models::pose_flags(pose, 0, false),
-                    color: [255, 255, 255, gc_render::TONE_NEUTRAL],
-                    lift: i.alt,
-                    scale: i.scale,
-                    ..Default::default()
-                });
+                art.buckets.push(
+                    model,
+                    spot,
+                    SoldierInstance {
+                        pos: i.pos.to_array(),
+                        facing: i.facing.to_array(),
+                        frames: pose.rows,
+                        flags: models::pose_flags(pose, 0, false),
+                        color: [255, 255, 255, gc_render::TONE_NEUTRAL],
+                        lift: i.alt,
+                        scale: i.scale,
+                        ..Default::default()
+                    },
+                );
             }
         }
         if let Some(dove) = art.dove {
@@ -11757,7 +11635,7 @@ impl Running {
                 }
                 let base = ground(d.pos.x, d.pos.y);
                 let foot = Vec3::new(d.pos.x, base + d.alt, d.pos.y);
-                let Some(lod) = art.view.place(art.heights[dove] * d.scale, foot) else {
+                let Some(spot) = art.place(dove, d.scale, foot) else {
                     continue;
                 };
                 let (action, rate) = match d.doing {
@@ -11768,16 +11646,20 @@ impl Running {
                 let Some(pose) = art.clips.pose(dove, action, (time + d.phase * 4.0) * rate) else {
                     continue;
                 };
-                art.buckets[dove * LODS + lod].push(SoldierInstance {
-                    pos: d.pos.to_array(),
-                    facing: d.facing.to_array(),
-                    frames: pose.rows,
-                    flags: models::pose_flags(pose, 0, false),
-                    color: [255, 255, 255, gc_render::TONE_NEUTRAL],
-                    lift: d.alt,
-                    scale: d.scale,
-                    ..Default::default()
-                });
+                art.buckets.push(
+                    dove,
+                    spot,
+                    SoldierInstance {
+                        pos: d.pos.to_array(),
+                        facing: d.facing.to_array(),
+                        frames: pose.rows,
+                        flags: models::pose_flags(pose, 0, false),
+                        color: [255, 255, 255, gc_render::TONE_NEUTRAL],
+                        lift: d.alt,
+                        scale: d.scale,
+                        ..Default::default()
+                    },
+                );
             }
         }
         if let Some(folk) = art.folk {
@@ -11789,7 +11671,7 @@ impl Running {
                 }
                 let model = folk[v.kind.index()];
                 let foot = Vec3::new(v.pos.x, ground(v.pos.x, v.pos.y), v.pos.y);
-                let Some(lod) = art.view.place(art.heights[model], foot) else {
+                let Some(spot) = art.place(model, 1.0, foot) else {
                     continue;
                 };
                 let action = match v.doing {
@@ -11801,16 +11683,20 @@ impl Running {
                 let Some(pose) = art.clips.pose(model, action, time + v.phase) else {
                     continue;
                 };
-                art.buckets[model * LODS + lod].push(SoldierInstance {
-                    pos: v.pos.to_array(),
-                    facing: v.facing.to_array(),
-                    frames: pose.rows,
-                    flags: models::pose_flags(pose, 0, false),
-                    color: [255, 255, 255, gc_render::TONE_NEUTRAL],
-                    lift: 0.0,
-                    scale: 1.0,
-                    ..Default::default()
-                });
+                art.buckets.push(
+                    model,
+                    spot,
+                    SoldierInstance {
+                        pos: v.pos.to_array(),
+                        facing: v.facing.to_array(),
+                        frames: pose.rows,
+                        flags: models::pose_flags(pose, 0, false),
+                        color: [255, 255, 255, gc_render::TONE_NEUTRAL],
+                        lift: 0.0,
+                        scale: 1.0,
+                        ..Default::default()
+                    },
+                );
             }
         }
         {
@@ -11839,7 +11725,7 @@ impl Running {
                     continue;
                 }
                 let foot = Vec3::new(c.pos.x, ground(c.pos.x, c.pos.y), c.pos.y);
-                let Some(lod) = art.view.place(art.heights[model], foot) else {
+                let Some(spot) = art.place(model, 1.0, foot) else {
                     continue;
                 };
                 let (action, rate) = if c.moving {
@@ -11857,16 +11743,20 @@ impl Running {
                     let tilt = ambient::caravans::tilt_of(|p| ground(p.x, p.y), c.pos, c.facing);
                     [flags[2], flags[3]] = gc_render::pitch_bytes(tilt);
                 }
-                art.buckets[model * LODS + lod].push(SoldierInstance {
-                    pos: c.pos.to_array(),
-                    facing: c.facing.to_array(),
-                    frames: pose.rows,
-                    flags,
-                    color: [255, 255, 255, gc_render::TONE_NEUTRAL],
-                    lift: 0.0,
-                    scale: 1.0,
-                    ..Default::default()
-                });
+                art.buckets.push(
+                    model,
+                    spot,
+                    SoldierInstance {
+                        pos: c.pos.to_array(),
+                        facing: c.facing.to_array(),
+                        frames: pose.rows,
+                        flags,
+                        color: [255, 255, 255, gc_render::TONE_NEUTRAL],
+                        lift: 0.0,
+                        scale: 1.0,
+                        ..Default::default()
+                    },
+                );
             }
         }
     }
@@ -11892,10 +11782,9 @@ impl Running {
             && let Some(model) = art.looks.finished(view.building)
         {
             let (centre, top, lift) = buildings::model_spot(&view, &ground);
-            let height = art.looks.top(model);
             let at = Vec3::new(centre.x, top, centre.y);
             let still = art.clips.pose(model, Action::Idle, time);
-            if let (Some(lod), Some(pose)) = (art.view.place(height, at), still) {
+            if let (Some(spot), Some(pose)) = (art.place(model, 1.0, at), still) {
                 let ghost = SoldierInstance {
                     pos: centre.to_array(),
                     facing: art.looks.facing(&view).to_array(),
@@ -11906,14 +11795,16 @@ impl Running {
                     scale: 1.0,
                     ..Default::default()
                 };
-                art.ghost = Some((model * LODS + lod, ghost));
+                // Only its shadow in view: it casts none, so nothing to show.
+                if spot.on_screen {
+                    art.ghost = Some((model, spot.lod, ghost));
+                }
             }
         }
         for fall in self.siege.sinking() {
-            let height = art.looks.top(fall.model);
             let at = Vec3::new(fall.pos.x, ground(fall.pos.x, fall.pos.y), fall.pos.y);
             let still = art.clips.pose(fall.model, Action::Idle, time);
-            if let (Some(lod), Some(pose)) = (art.view.place(height, at), still) {
+            if let (Some(spot), Some(pose)) = (art.place(fall.model, 1.0, at), still) {
                 let [r, g, b] = fall.colour;
                 let mut flags = models::pose_flags(pose, 0, false);
                 if fall.tip > 0.0 {
@@ -11922,16 +11813,20 @@ impl Running {
                     flags[2] = (fall.tip * 255.0).round() as u8;
                     flags[3] = scenery::fall_of(scenery::turn_of(fall.facing), fall.way);
                 }
-                art.buckets[fall.model * LODS + lod].push(SoldierInstance {
-                    pos: fall.pos.to_array(),
-                    facing: fall.facing.to_array(),
-                    frames: pose.rows,
-                    flags,
-                    color: [r, g, b, gc_render::TONE_NEUTRAL],
-                    lift: fall.lift,
-                    scale: 1.0,
-                    ..Default::default()
-                });
+                art.buckets.push(
+                    fall.model,
+                    spot,
+                    SoldierInstance {
+                        pos: fall.pos.to_array(),
+                        facing: fall.facing.to_array(),
+                        frames: pose.rows,
+                        flags,
+                        color: [r, g, b, gc_render::TONE_NEUTRAL],
+                        lift: fall.lift,
+                        scale: 1.0,
+                        ..Default::default()
+                    },
+                );
             }
         }
         // The bridge tiles (so the timber kit rails only a deck's outer
@@ -12033,8 +11928,8 @@ impl Running {
                     let pos = p.at + shake;
                     let lift = ground(p.at.x, p.at.y) + p.lift + rise - ground(pos.x, pos.y);
                     let at = Vec3::new(pos.x, ground(pos.x, pos.y) + lift, pos.y);
-                    let (Some(lod), Some(pose)) = (
-                        art.view.place(art.looks.top(p.model), at),
+                    let (Some(spot), Some(pose)) = (
+                        art.place(p.model, 1.0, at),
                         art.clips.pose(p.model, Action::Idle, time),
                     ) else {
                         continue;
@@ -12043,16 +11938,20 @@ impl Running {
                     if p.pitch != 0.0 {
                         [flags[2], flags[3]] = gc_render::pitch_bytes(p.pitch);
                     }
-                    art.buckets[p.model * LODS + lod].push(SoldierInstance {
-                        pos: pos.to_array(),
-                        facing: p.facing.to_array(),
-                        frames: pose.rows,
-                        flags,
-                        color: [r, g, b, gc_render::TONE_NEUTRAL],
-                        lift,
-                        scale: 1.0,
-                        ..Default::default()
-                    });
+                    art.buckets.push(
+                        p.model,
+                        spot,
+                        SoldierInstance {
+                            pos: pos.to_array(),
+                            facing: p.facing.to_array(),
+                            frames: pose.rows,
+                            flags,
+                            color: [r, g, b, gc_render::TONE_NEUTRAL],
+                            lift,
+                            scale: 1.0,
+                            ..Default::default()
+                        },
+                    );
                 }
             } else if let Some(model) = art.looks.model_of(&s) {
                 let (shake, rise) = self.siege.jolt(s.handle);
@@ -12061,22 +11960,26 @@ impl Running {
                 // A still model at `pos`, `lift` above the ground there.
                 let mut push = |model: usize, pos: Vec2, facing: Vec2, lift: f32| {
                     let at = Vec3::new(pos.x, ground(pos.x, pos.y) + lift, pos.y);
-                    let (Some(lod), Some(pose)) = (
-                        art.view.place(art.looks.top(model), at),
+                    let (Some(spot), Some(pose)) = (
+                        art.view.place(art.sizes[model], at),
                         art.clips.pose(model, Action::Idle, time),
                     ) else {
                         return;
                     };
-                    art.buckets[model * LODS + lod].push(SoldierInstance {
-                        pos: pos.to_array(),
-                        facing: facing.to_array(),
-                        frames: pose.rows,
-                        flags: models::pose_flags(pose, highlight, false),
-                        color: [r, g, b, gc_render::TONE_NEUTRAL],
-                        lift,
-                        scale: 1.0,
-                        ..Default::default()
-                    });
+                    art.buckets.push(
+                        model,
+                        spot,
+                        SoldierInstance {
+                            pos: pos.to_array(),
+                            facing: facing.to_array(),
+                            frames: pose.rows,
+                            flags: models::pose_flags(pose, highlight, false),
+                            color: [r, g, b, gc_render::TONE_NEUTRAL],
+                            lift,
+                            scale: 1.0,
+                            ..Default::default()
+                        },
+                    );
                 };
                 let leaf = art.looks.leaf_shown(&s);
                 for (centre, facing, lift) in art.looks.spots(&s, model, along, &ground) {
@@ -12100,7 +12003,7 @@ impl Running {
                 .enumerate()
             {
                 let foot = Vec3::new(at.x, ground(at.x, at.y), at.y);
-                let Some(lod) = art.view.place(art.heights[worker], foot) else {
+                let Some(spot) = art.place(worker, 1.0, foot) else {
                     continue;
                 };
                 let Some(pose) = art
@@ -12109,22 +12012,26 @@ impl Running {
                 else {
                     continue;
                 };
-                art.buckets[worker * LODS + lod].push(SoldierInstance {
-                    pos: at.to_array(),
-                    facing: facing.to_array(),
-                    frames: pose.rows,
-                    flags: models::pose_flags(pose, 0, false),
-                    color: [r, g, b, gc_render::TONE_NEUTRAL],
-                    lift: 0.0,
-                    scale: 1.0,
-                    ..Default::default()
-                });
+                art.buckets.push(
+                    worker,
+                    spot,
+                    SoldierInstance {
+                        pos: at.to_array(),
+                        facing: facing.to_array(),
+                        frames: pose.rows,
+                        flags: models::pose_flags(pose, 0, false),
+                        color: [r, g, b, gc_render::TONE_NEUTRAL],
+                        lift: 0.0,
+                        scale: 1.0,
+                        ..Default::default()
+                    },
+                );
             }
         }
         for w in self.ambient.walkers.seen() {
             let [r, g, b] = color_of(&self.parties, w.owner);
             let foot = Vec3::new(w.pos.x, ground(w.pos.x, w.pos.y), w.pos.y);
-            let Some(lod) = art.view.place(art.heights[w.worker], foot) else {
+            let Some(spot) = art.place(w.worker, 1.0, foot) else {
                 continue;
             };
             let action = if w.walking {
@@ -12135,16 +12042,20 @@ impl Running {
             let Some(pose) = art.clips.pose(w.worker, action, time + w.phase * 4.0) else {
                 continue;
             };
-            art.buckets[w.worker * LODS + lod].push(SoldierInstance {
-                pos: w.pos.to_array(),
-                facing: w.facing.to_array(),
-                frames: pose.rows,
-                flags: models::pose_flags(pose, 0, false),
-                color: [r, g, b, gc_render::TONE_NEUTRAL],
-                lift: 0.0,
-                scale: 1.0,
-                ..Default::default()
-            });
+            art.buckets.push(
+                w.worker,
+                spot,
+                SoldierInstance {
+                    pos: w.pos.to_array(),
+                    facing: w.facing.to_array(),
+                    frames: pose.rows,
+                    flags: models::pose_flags(pose, 0, false),
+                    color: [r, g, b, gc_render::TONE_NEUTRAL],
+                    lift: 0.0,
+                    scale: 1.0,
+                    ..Default::default()
+                },
+            );
         }
     }
 
@@ -13169,53 +13080,6 @@ fn main() {
 mod lod_tests {
     use super::*;
 
-    /// A scale of 1 makes `height / distance` the pixel count directly.
-    fn lod_at_pixels(pixels: f32) -> usize {
-        lod_for(pixels, 1.0, 1.0)
-    }
-
-    #[test]
-    fn thresholds_pick_the_expected_level() {
-        assert_eq!(lod_at_pixels(500.0), 0);
-        assert_eq!(lod_at_pixels(100.0), 0);
-        assert_eq!(lod_at_pixels(99.9), 1);
-        assert_eq!(lod_at_pixels(40.0), 1);
-        assert_eq!(lod_at_pixels(39.9), 2);
-        assert_eq!(lod_at_pixels(16.0), 2);
-        assert_eq!(lod_at_pixels(15.0), 3);
-        assert_eq!(lod_at_pixels(0.0), 3);
-    }
-
-    #[test]
-    fn nearer_is_never_coarser() {
-        let mut last = 0;
-        for step in 0..2000 {
-            let distance = 0.5 + step as f32 * 0.5;
-            let lod = lod_for(2.0, distance, 1000.0);
-            assert!(lod >= last, "distance {distance}: {lod} after {last}");
-            assert!(lod < LODS);
-            last = lod;
-        }
-        assert_eq!(lod_for(2.0, 1.0, 1000.0), 0);
-        assert_eq!(last, LODS - 1);
-    }
-
-    #[test]
-    fn distance_below_one_counts_as_one() {
-        assert_eq!(lod_for(50.0, 0.0, 1.0), lod_for(50.0, 1.0, 1.0));
-        assert_eq!(lod_for(100.0, 0.25, 1.0), 0);
-        assert_eq!(lod_for(39.0, 0.001, 1.0), lod_for(39.0, 1.0, 1.0));
-    }
-
-    #[test]
-    fn head_turns_fade_in_above_the_nearest_level() {
-        assert_eq!(head_detail(LOD_PIXELS[0], 1.0, 1.0), 0.0);
-        assert_eq!(head_detail(LOD_PIXELS[0] - 1.0, 1.0, 1.0), 0.0);
-        let half = head_detail(LOD_PIXELS[0] + HEAD_FADE_PIXELS / 2.0, 1.0, 1.0);
-        assert!((half - 0.5).abs() < 1e-4);
-        assert_eq!(head_detail(LOD_PIXELS[0] + HEAD_FADE_PIXELS, 1.0, 1.0), 1.0);
-    }
-
     #[test]
     fn look_angles_fill_the_byte_and_stop_at_its_ends() {
         assert_eq!(
@@ -13223,27 +13087,6 @@ mod lod_tests {
             127
         );
         assert_eq!(look_angle(-9.0, 1.0), -127);
-    }
-
-    #[test]
-    fn soldiers_at_one_depth_share_a_level_across_the_screen() {
-        // At depth 20 a 2-tile model is exactly 100 px: level 0 on the
-        // screen's centre line and off to the side alike.
-        let view = LodView {
-            eye: glam::Vec3::ZERO,
-            forward: glam::Vec3::NEG_Z,
-            pixel_scale: 1000.0,
-            cull: gc_render::Cull::EVERYTHING,
-            force: None,
-        };
-        assert_eq!(view.lod(2.0, glam::Vec3::new(0.0, 0.0, -20.0)), 0);
-        assert_eq!(view.lod(2.0, glam::Vec3::new(12.0, -5.0, -20.0)), 0);
-        assert_eq!(view.lod(2.0, glam::Vec3::new(0.0, 0.0, -21.0)), 1);
-        let forced = LodView {
-            force: Some(3),
-            ..view
-        };
-        assert_eq!(forced.lod(2.0, glam::Vec3::new(0.0, 0.0, -1.0)), 3);
     }
 }
 

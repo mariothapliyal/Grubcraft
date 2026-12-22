@@ -323,7 +323,7 @@ impl Running {
         let height = (self.units.models.get(r.unit as usize).copied().flatten())
             .zip(self.art.as_ref())
             .map_or(EYE_FALLBACK, |(model, art)| {
-                art.heights[model] * EYE_OF_HEIGHT
+                art.sizes[model].height * EYE_OF_HEIGHT
             });
         let fov = f32::from(self.menu.settings().eye_fov);
         let camera = FollowCamera::in_person(target, height, fov, |p| self.ground_at(p));
