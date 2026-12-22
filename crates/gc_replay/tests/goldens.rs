@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use gc_replay::{Replay, pinned_table};
-use gc_sim::{Command, SIM_VERSION};
+use gc_sim::{Command, SIM_VERSION, World};
 
 /// Every golden replay, by file.
 fn goldens() -> Vec<(PathBuf, Replay)> {
@@ -27,12 +27,55 @@ fn goldens() -> Vec<(PathBuf, Replay)> {
         .collect()
 }
 
+/// Ticks between the copies in [`plays_by_copies`]: prime, so that over the
+/// goldens they are taken at every moment of a second.
+const COPY_EVERY: u32 = 97;
+
+/// Play `replay` against its recorded hashes, with the world giving way to
+/// a copy of itself on the way, first of all before the first tick. The
+/// first tick that didn't go as recorded, or that a copy didn't play like
+/// the world it was copied from.
+fn plays_by_copies(replay: &Replay) -> Result<(), u32> {
+    let recorded = |world: &World| match replay.checkpoint_at(world.tick_count()) {
+        Some(hash) if hash != world.state_hash() => Err(world.tick_count()),
+        _ => Ok(()),
+    };
+    let mut world = replay.new_world();
+    recorded(&world)?;
+    for tick in 0..replay.ticks {
+        let commands = replay.commands_at(tick);
+        if tick.is_multiple_of(COPY_EVERY) {
+            let mut copy = world.clone();
+            world.tick(commands);
+            copy.tick(commands);
+            // No hash counts these.
+            if copy.events() != world.events() {
+                return Err(tick + 1);
+            }
+            world = copy;
+        } else {
+            world.tick(commands);
+        }
+        recorded(&world)?;
+    }
+    Ok(())
+}
+
+/// Every golden plays as it was recorded, even by a chain of copies of its
+/// world: what a twin on another core, a replay's bookmarks and a match
+/// carried on all lean on.
 #[test]
 fn golden_replays_play_as_recorded() {
     let mut failures = Vec::new();
+    let mut strays = Vec::new();
     for (file, replay) in &goldens() {
-        if let Err(d) = replay.verify() {
-            failures.push(format!("{}: {d}", file.display()));
+        let Err(tick) = plays_by_copies(replay) else {
+            continue;
+        };
+        // Is it the rules, or only the copies?
+        match replay.verify() {
+            Err(d) => failures.push(format!("{}: {d}", file.display())),
+            Ok(_) => strays.push(format!("{}: by tick {tick}", file.display())),
         }
     }
     assert!(
@@ -41,41 +84,12 @@ fn golden_replays_play_as_recorded() {
          cargo run --release -p gc_replay -- bless replays):\n{}",
         failures.join("\n")
     );
-}
-
-/// A copy of a world, taken in the middle of a match of any kind, goes on
-/// exactly as the one it was copied from: what a twin on another core, a
-/// replay's bookmarks and a match carried on all lean on. Each golden is
-/// played with a copy beside it, taken afresh four times on the way.
-#[test]
-fn a_copied_world_goes_on_as_the_first() {
-    let goldens = goldens();
-    std::thread::scope(|s| {
-        for (file, replay) in &goldens {
-            s.spawn(move || {
-                let mut world = replay.new_world();
-                let mut twin = world.clone();
-                for tick in 0..replay.ticks {
-                    if tick % (replay.ticks / 4).max(1) == 0 {
-                        assert_eq!(twin.state_hash(), world.state_hash(), "{}", file.display());
-                        // The old copy is what goes on: a copy of a copy, by
-                        // the end.
-                        world = twin;
-                        twin = world.clone();
-                    }
-                    let commands = replay.commands_at(tick);
-                    world.tick(commands);
-                    twin.tick(commands);
-                    if tick % 50 == 0 {
-                        let (a, b) = (world.system_hashes(), twin.system_hashes());
-                        assert_eq!(a, b, "{} after tick {tick}", file.display());
-                    }
-                }
-                assert_eq!(twin.state_hash(), world.state_hash(), "{}", file.display());
-                assert_eq!(twin.events(), world.events(), "{}", file.display());
-            });
-        }
-    });
+    assert!(
+        strays.is_empty(),
+        "a copy of a world doesn't go on as the world itself (is there something a copy \
+         has less of, as `Room` in gc_sim keeps it from?):\n{}",
+        strays.join("\n")
+    );
 }
 
 /// Between them the goldens give every kind of command, so a change to how
