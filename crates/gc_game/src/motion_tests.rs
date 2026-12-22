@@ -62,7 +62,7 @@ fn a_blow_on_the_move_leaves_the_legs_walking() {
     let mut m = Motion::default();
     m.show(0.0, show(2, 10), true, true);
     let swinging = Show {
-        upper: Some((64, pose(30))),
+        upper: Some((64, pose(30), 1.0)),
         ..show(2, 11)
     };
     let layers = m.show(FRAME, swinging, true, true);
@@ -97,6 +97,7 @@ fn man(speed: f32) -> Soldier {
         stoop: 0.0,
         lift: 0.0,
         head: None,
+        stance: (Stance::None, 0.0),
     }
 }
 
@@ -123,6 +124,7 @@ fn block() -> Block {
         ploughed_by: None,
         general: None,
         fighter: Fighter::default(),
+        stance: Stance::None,
     }
 }
 

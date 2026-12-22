@@ -9,7 +9,7 @@ use gc_assets::anim::Mask;
 use gc_render::{POSE_LAYERS, PoseLayer};
 
 use crate::models::{Action, Clips, Pose};
-use crate::puppets::{Block, Move, Soldier};
+use crate::puppets::{Block, Move, Soldier, Stance};
 
 /// How long one move takes to give way to the next, in seconds.
 pub const FADE: f32 = 0.15;
@@ -24,6 +24,12 @@ const UNSEEN: f32 = 0.1;
 /// [`STILL`], so the walk doesn't flicker.
 const WALKING: f32 = 0.25;
 const STILL: f32 = 0.15;
+
+/// How far into its block clip a man in a shield wall or set against a
+/// charge holds his guard, and how far into his attack clip a charging man
+/// holds his weapon levelled.
+const GUARD_DEPTH: f32 = 0.25;
+const LEVELLED: f32 = 0.2;
 
 /// Names of the moves, for telling when one changes. A swing's carries its
 /// blow's number, so each blow fades in from the last.
@@ -41,6 +47,8 @@ mod key {
     pub const FINISH: u8 = 11;
     pub const KILL: u8 = 12;
     pub const KILLED: u8 = 13;
+    pub const GUARD_UP: u8 = 14;
+    pub const LEVELLED: u8 = 15;
     pub const SWING: u8 = 64;
 }
 
@@ -152,7 +160,7 @@ pub fn compose(
             gait(clips, model, s, block, told, &mut show);
         } else if moving && arms && layered {
             gait(clips, model, s, block, told, &mut show);
-            show.upper = Some((name, pose));
+            show.upper = Some((name, pose, 1.0));
         } else {
             (show.key, show.pose) = (name, pose);
             return Some((show, flat));
@@ -185,7 +193,7 @@ pub fn compose(
         if let Some((name, pose)) = arms
             && layered
         {
-            show.upper = Some((name, pose));
+            show.upper = Some((name, pose, 1.0));
         } else if let Some((name, pose)) = arms
             && act.action != Some(Action::Shoot)
         {
@@ -198,6 +206,25 @@ pub fn compose(
         show.pose = loop_of(Action::Idle)?;
     }
 
+    let (stance, weight) = s.stance;
+    if weight > 0.0 && !block.routing && arms.is_none() {
+        let held = match stance {
+            Stance::None => None,
+            Stance::Guarded | Stance::Braced => clips
+                .at(model, Action::Block, GUARD_DEPTH)
+                .map(|p| (key::GUARD_UP, p)),
+            Stance::Charging => clips
+                .at(model, Action::Attack, LEVELLED)
+                .map(|p| (key::LEVELLED, p)),
+        };
+        if let Some((name, pose)) = held {
+            if layered {
+                show.upper = Some((name, pose, weight));
+            } else if !legs && weight >= 0.5 {
+                (show.key, show.pose) = (name, pose);
+            }
+        }
+    }
     Some((show, false))
 }
 
@@ -298,8 +325,9 @@ pub struct Show {
     /// Names the whole-body move: a change of it fades.
     pub key: u8,
     pub pose: Pose,
-    /// A move for the upper body alone: its name and pose.
-    pub upper: Option<(u8, Pose)>,
+    /// A move for the upper body alone: its name, pose and how much of it
+    /// shows. One eased in by its weight needs no fade of its own.
+    pub upper: Option<(u8, Pose, f32)>,
     /// How long a change to this takes, in seconds (0 snaps).
     pub fade: f32,
 }
@@ -364,8 +392,8 @@ impl Motion {
         layered: bool,
         detail: bool,
     ) -> [PoseLayer; POSE_LAYERS] {
-        let upper = show.upper.filter(|_| layered);
-        let keys = [show.key, upper.map_or(0, |(k, _)| k)];
+        let upper = show.upper.filter(|&(_, _, w)| layered && byte(w) > 0);
+        let keys = [show.key, upper.map_or(0, |(k, ..)| k)];
         if !detail {
             // Keep only what the next frame asks of him: whether he walked.
             (self.drawn, self.keys, self.fade) = (now, keys, 0.0);
@@ -377,7 +405,9 @@ impl Motion {
             self.fade = 0.0;
         } else if keys != self.keys {
             let base = keys[0] != self.keys[0];
-            if show.fade > 0.0 {
+            // An upper body eased in by its own weight needs no fade.
+            let eased = !base && upper.is_some_and(|(_, _, w)| w < 1.0);
+            if !eased && show.fade > 0.0 {
                 // Fade from whichever of the two poses he mostly showed.
                 if self.fading(now) <= 0.5 {
                     self.from = self.base;
@@ -405,7 +435,7 @@ impl Motion {
         self.drawn = now;
         self.keys = keys;
         self.base = Held::of(show.pose, 1.0);
-        self.upper = upper.map_or(Held::default(), |(_, p)| Held::of(p, 1.0));
+        self.upper = upper.map_or(Held::default(), |(_, p, w)| Held::of(p, w));
 
         let mut layers = [PoseLayer::default(); POSE_LAYERS];
         let mut n = 0;
@@ -415,8 +445,8 @@ impl Motion {
                 n += 1;
             }
         };
-        if let Some((_, pose)) = upper {
-            push(Held::of(pose, 1.0).layer(1.0, Mask::Upper));
+        if let Some((_, pose, weight)) = upper {
+            push(Held::of(pose, weight).layer(weight, Mask::Upper));
         }
         let w = self.fading(now);
         if w > 0.0 {

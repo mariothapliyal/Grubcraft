@@ -127,7 +127,7 @@ fn draw(
             gc_fixed::Angle::of_vec(fx_vec(facing)),
             size,
         );
-        let block = block_of(&r, stats, pos, facing, under);
+        let block = block_of(&r, stats, pos, facing, under, stance_of(world, &r, stats));
         puppets.faced_about(r.handle, r.abouts);
         puppets.set_bodies(
             r.handle,

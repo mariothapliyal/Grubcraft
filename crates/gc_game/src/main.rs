@@ -369,7 +369,7 @@ use map_keys::{MapKey, make_map};
 use match_setup::{MatchKind, Play, Recording, Restaging, UnitTable, Watching};
 use models::Action;
 use options::{by_name, parse_args};
-use puppets::{Block, Fighter, Puppets};
+use puppets::{Block, Fighter, Puppets, Stance};
 use selection::Picked;
 use startup::{App, HiddenCheck, MemoryTimeline, SKIPPED_FRAME_PAUSE};
 use watch::{firm_ground, in_sight};
@@ -1170,6 +1170,7 @@ fn block_of(
     pos: Vec2,
     facing: Vec2,
     under_trees: i32,
+    stance: Stance,
 ) -> Block {
     let (file_spacing, rank_spacing) = stats.spacing(r.formation);
     Block {
@@ -1191,6 +1192,7 @@ fn block_of(
         ploughed_by: r.ploughed_by,
         general: r.general,
         fighter: fighter_of(stats, r),
+        stance,
     }
 }
 
@@ -1243,6 +1245,42 @@ fn attacker_of(
         frontage: fx_to_f32(frontage),
         seen,
     })
+}
+
+/// How near its foe, in tiles, a regiment on the attack levels its weapons
+/// for the charge.
+const CHARGE_SIGHT: f32 = 9.0;
+
+/// How regiment `r`'s state shows on its men.
+fn stance_of(world: &World, r: &gc_sim::RegimentView, stats: &UnitStats) -> Stance {
+    if r.morale.broken() {
+        return Stance::None;
+    }
+    if r.braced {
+        return Stance::Braced;
+    }
+    if r.formation == Formation::ShieldWall {
+        return Stance::Guarded;
+    }
+    let may_charge = r.moving
+        && !r.engaged
+        && !r.falling_back
+        && stats.range.raw() == 0
+        && stats.charge_bonus > 0
+        && r.formation.can_charge();
+    let closing = may_charge
+        && (world.regiments.foe_of(r.handle))
+            .and_then(|h| world.regiments.get(h))
+            .is_some_and(|foe| {
+                let way = from_fx_vec(foe.position) - from_fx_vec(r.position);
+                way.length() <= CHARGE_SIGHT
+                    && way.normalize_or_zero().dot(convert::angle_vec(r.facing)) > 0.7
+            });
+    if closing {
+        Stance::Charging
+    } else {
+        Stance::None
+    }
 }
 
 /// What the sandbox tools are doing.
@@ -1938,7 +1976,8 @@ impl Running {
                     lift: up,
                 });
             }
-            let block = block_of(&r, stats, pos, facing, under_trees);
+            let stance = stance_of(&self.world, &r, stats);
+            let block = block_of(&r, stats, pos, facing, under_trees, stance);
             self.puppets.faced_about(r.handle, r.abouts);
             self.puppets.set_bodies(
                 r.handle,

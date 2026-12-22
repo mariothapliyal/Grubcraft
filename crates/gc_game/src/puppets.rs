@@ -263,6 +263,34 @@ const CHAMPION_RUN: f32 = 5.5;
 /// The winning champion cheers this long before he walks back, in seconds.
 const CHEER_SECONDS: f32 = 2.5;
 
+/// How long a man takes to get into or out of a stance, and how much later
+/// each rank behind the front one starts, so it ripples back.
+const STANCE_EASE: f32 = 0.25;
+const STANCE_RANK_LATE: f32 = 0.07;
+
+/// How a regiment's state shows on its men out of a fight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stance {
+    #[default]
+    None,
+    /// In a shield wall: shields up.
+    Guarded,
+    /// Spears set against a charge.
+    Braced,
+    /// Closing on a foe it is about to charge: weapons levelled.
+    Charging,
+}
+
+/// The stance a man of rank `rank` shows `age` seconds after his regiment
+/// went from `was` to `now`, and how much of it (0 to 1).
+fn eased_stance(was: Stance, now: Stance, age: f32, rank: f32) -> (Stance, f32) {
+    let t = ((age - rank * STANCE_RANK_LATE) / STANCE_EASE).clamp(0.0, 1.0);
+    match (was, now) {
+        (_, Stance::None) if was != Stance::None => (was, 1.0 - t),
+        _ => (now, t),
+    }
+}
+
 /// One regiment as the renderer sees it this frame, already interpolated.
 #[derive(Clone, Copy, Debug)]
 pub struct Block {
@@ -300,6 +328,7 @@ pub struct Block {
     /// The slot its side's general stands in, if he rides with it.
     pub general: Option<u8>,
     pub fighter: Fighter,
+    pub stance: Stance,
 }
 
 /// A wall piece a manning regiment stands on: its centre, how high above
@@ -471,6 +500,8 @@ pub struct Soldier {
     /// detail near the camera: a flinch from a blow, or a look at a comrade
     /// falling beside him.
     pub head: Option<Head>,
+    /// His regiment's stance, and how far he is into it (0 to 1).
+    pub stance: (Stance, f32),
 }
 
 /// A turn of a soldier's upper body on top of his move.
@@ -1271,6 +1302,8 @@ pub struct Puppets {
     consts: Vec<SlotConst>,
     /// Per puppet, what he last showed ([`Motion`]).
     motion: Vec<Motion>,
+    /// Per regiment: its stance before this one, this one, and since when.
+    stance: Vec<(Stance, Stance, f32)>,
     /// Per regiment, whether anyone can see its men this frame
     /// ([`Puppets::set_watched`]), and whether no one could at its last
     /// update.
@@ -1347,6 +1380,7 @@ impl Puppets {
             glance: vec![Head::default(); regiment_capacity * SLOTS],
             consts: vec![SlotConst::default(); regiment_capacity * SLOTS],
             motion: vec![Motion::default(); regiment_capacity * SLOTS],
+            stance: vec![(Stance::None, Stance::None, f32::NEG_INFINITY); regiment_capacity],
             watched: vec![true; regiment_capacity],
             away: vec![false; regiment_capacity],
             paired: vec![false; regiment_capacity],
@@ -2320,10 +2354,14 @@ impl Puppets {
                 self.consts[r * SLOTS + k] = SlotConst::of(block.handle, k);
                 self.motion[r * SLOTS + k] = Motion::default();
             }
+            self.stance[r] = (Stance::None, block.stance, f32::NEG_INFINITY);
         } else {
             self.fall(block, owner, models);
         }
         self.shot[r] = 0;
+        if self.stance[r].1 != block.stance {
+            self.stance[r] = (self.stance[r].1, block.stance, self.time);
+        }
         let watched = self.watched[r];
         // Coming back into sight: place them as if they were first seen,
         // but walking.
@@ -2665,6 +2703,7 @@ impl Puppets {
                     yaw: g.yaw + jolt.yaw,
                     pitch: g.pitch + jolt.pitch,
                 });
+            let (was, now, since) = self.stance[r];
             let soldier = Soldier {
                 pos,
                 facing,
@@ -2688,6 +2727,7 @@ impl Puppets {
                 },
                 lift: self.lift[i],
                 head,
+                stance: eased_stance(was, now, self.time - since, rank),
             };
             out(soldier, &mut self.motion[i]);
         }
@@ -3276,6 +3316,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         };
         let mut first = Vec::new();
         p.update(&block, 0, 0.016, |s| first.push(s.pos));
@@ -3401,6 +3442,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         }
     }
 
@@ -3621,6 +3663,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         };
         let mut soldiers = Vec::new();
         p.update(&block, 2, 0.016, |s| soldiers.push(s.pos));
@@ -3693,6 +3736,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         };
         p.update(&block, 2, 0.016, |_| {});
         // Gone from the simulation before the puppets saw a casualty: all
@@ -3730,6 +3774,7 @@ mod tests {
             ploughed_by: None,
             general: None,
             fighter: Fighter::default(),
+            stance: Stance::None,
         };
         p.update(&block, 1, 0.016, |_| {});
         // A volley from the east kills two of the three who fall; the third
@@ -5117,5 +5162,20 @@ mod tests {
             );
             assert_eq!(p.duel.unwrap().champion[0], x);
         }
+    }
+
+    #[test]
+    fn a_stance_ripples_back_through_the_ranks_and_lets_go() {
+        use Stance::{Guarded, None};
+        let front = eased_stance(None, Guarded, 0.1, 0.0);
+        let back = eased_stance(None, Guarded, 0.1, 2.0);
+        assert_eq!((front.0, back.0), (Guarded, Guarded));
+        assert!(front.1 > 0.0 && back.1 == 0.0, "{front:?} {back:?}");
+        assert_eq!(eased_stance(None, Guarded, 9.0, 3.0), (Guarded, 1.0));
+        // Letting go, the stance he was in fades out.
+        let going = eased_stance(Guarded, None, 0.1, 0.0);
+        assert_eq!(going.0, Guarded);
+        assert!((going.1 - 0.6).abs() < 1e-5, "{going:?}");
+        assert_eq!(eased_stance(Guarded, None, 9.0, 3.0).1, 0.0);
     }
 }
