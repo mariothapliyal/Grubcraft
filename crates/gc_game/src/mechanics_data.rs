@@ -1484,7 +1484,7 @@ fn controls_entry() -> GuideEntry {
          with their health, a red edge while they fight and a lock on a standing army. Press H for \
          every key.",
         f,
-        "",
+        "Formations and frontage, Restage",
     )
 }
 
@@ -1503,7 +1503,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 23] = [
+    const WANTED: [&str; 24] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
