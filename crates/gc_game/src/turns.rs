@@ -374,6 +374,8 @@ impl Running {
         };
         let mut new_desync = None;
         let mut reopened = false;
+        // Whether the match ended for this machine just now.
+        let mut over = false;
         let tint = |player| {
             let [r, g, b] = color_of(&self.parties, player);
             [r, g, b, 255]
@@ -404,6 +406,7 @@ impl Running {
                 }
                 gc_net::MatchEvent::Ended(why) => {
                     logln!("grubcraft: {why}");
+                    over |= o.ended.is_none();
                     o.ended = Some(why);
                 }
                 gc_net::MatchEvent::Reopened => reopened = true,
@@ -425,11 +428,19 @@ impl Running {
             return 0;
         };
         if o.ended.is_none() && !in_match {
+            over = true;
             o.ended = Some("you left it.".into());
             self.sandbox.dirty = true;
         }
         if o.ended.is_some() {
             self.human_orders.clear();
+            if over {
+                // It can be gone on with from here, on this machine.
+                self.save_recording_now();
+                if self.menu_open {
+                    self.look_for_unfinished();
+                }
+            }
             return 0;
         }
         let host = o.host;

@@ -652,10 +652,16 @@ impl Running {
         if let Some(why) = &why {
             logln!("grubcraft: {why}");
         }
+        // The others would wait for this machine until its time was up.
+        if self.menu.net().in_match() {
+            self.menu.net().leave();
+        }
         if loading.from_menu || !self.match_started {
             if let Some(why) = why {
                 self.menu.tell(why);
             }
+            // The match that was on screen may be the one to continue now.
+            self.look_for_unfinished();
             return;
         }
         self.close_menu();
