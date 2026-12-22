@@ -65,7 +65,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 ## Units and scale
 
 - All layout is in UI pixels as `i32`. `Running::ui_screen` gives the window in UI pixels and the scale; `ui_cursor` gives the mouse in the same units.
-- Scale is the window's scale factor times the UI scale setting (75% to 150%) times 1.25 with Larger text (`Settings::effective_ui_scale`). It is not rounded.
+- Scale is the window's scale factor times the UI scale setting (75% to 150%) times 1.25 with Larger text (`Settings::effective_ui_scale`), held to what leaves the window `settings::MIN_SCREEN` (853 by 480 UI pixels), so no button is ever off a small window. It is not rounded.
 - The overlay box rounds its scale to a whole number and does not follow the UI scale setting.
 - Menus and panels must fit 1280 by 720. Many tests check it.
 - The bottom bar is `BAR_HEIGHT`, the top bar `TOP_BAR_HEIGHT`. The camera and the world pass read `hud_cover`, so the world under the opaque bar is not drawn.

@@ -139,6 +139,17 @@ pub struct GraphicsStatus {
 
 /// UI scale steps in percent, as docs/08-ui-ux.md#settings asks (75 to 150).
 pub const UI_SCALES: [u16; 6] = [75, 90, 100, 115, 125, 150];
+/// The least room, in UI pixels, that every screen fits in.
+pub const MIN_SCREEN: (u32, u32) = (853, 480);
+
+/// The scale to draw a window of `size` real pixels at when `asked` is
+/// wanted: no larger than leaves it [`MIN_SCREEN`], so no button is ever off
+/// the window, and never brought under the smallest step for that.
+pub fn scale_for(asked: f32, size: (u32, u32)) -> f32 {
+    let most = (size.0 as f32 / MIN_SCREEN.0 as f32).min(size.1 as f32 / MIN_SCREEN.1 as f32);
+    asked.min(most.max(f32::from(UI_SCALES[0]) / 100.0))
+}
+
 /// Frame caps; 0 means uncapped.
 pub const FRAME_CAPS: [u16; 4] = [30, 60, 120, 0];
 
@@ -257,7 +268,8 @@ impl Settings {
         ) / 100.0
     }
 
-    /// The UI scale to draw at, with Larger text counted in.
+    /// The UI scale asked for, with Larger text counted in ([`scale_for`]
+    /// holds it to what the window has room for).
     pub fn effective_ui_scale(&self) -> f32 {
         let base = f32::from(self.ui_scale.clamp(75, 150)) / 100.0;
         if self.larger_text { base * 1.25 } else { base }
@@ -360,6 +372,20 @@ pub fn settings_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scale_never_leaves_a_window_too_small_for_the_menus() {
+        // Room enough: as asked.
+        assert_eq!(scale_for(1.25, (1280, 720)), 1.25);
+        assert_eq!(scale_for(1.875, (1920, 1080)), 1.875);
+        assert_eq!(scale_for(0.75, (640, 360)), 0.75);
+        // The largest setting, or a display at 200%, in a small window.
+        assert_eq!(scale_for(1.875, (1280, 720)), 1.5);
+        assert_eq!(scale_for(2.0, (1280, 720)), 1.5);
+        // A sliver, or a window folded away, still has a scale.
+        assert_eq!(scale_for(1.0, (300, 200)), 0.75);
+        assert_eq!(scale_for(1.0, (0, 0)), 0.75);
+    }
 
     #[test]
     fn lower_graphics_presets_make_fewer_effects() {

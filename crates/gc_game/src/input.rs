@@ -878,9 +878,10 @@ impl Running {
     }
 
     /// UI pixels to physical pixels: the display's scale times the player's
-    /// UI scale setting.
+    /// UI scale setting, as far as the window has room for it.
     pub(crate) fn ui_scale(&self) -> f32 {
-        self.window.scale_factor() as f32 * self.menu.settings().effective_ui_scale()
+        let asked = self.window.scale_factor() as f32 * self.menu.settings().effective_ui_scale();
+        gc_ui::settings::scale_for(asked, self.window.inner_size().into())
     }
 
     pub(crate) fn open_menu(&mut self) {
