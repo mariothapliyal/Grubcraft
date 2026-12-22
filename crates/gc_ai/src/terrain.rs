@@ -59,9 +59,11 @@ pub struct Terrain {
     /// The simulation's ground digest when the minds last looked
     /// (`gc_sim::Terrain::changes`).
     seen: u64,
-    /// Which tiles are soft underfoot, row by row: bog, and mud the rain
-    /// has soaked. Empty when none is.
+    /// Which tiles are soft underfoot, row by row: bog, mud the rain has
+    /// soaked and rubble. Empty before the first look.
     soft: Vec<bool>,
+    /// The tiles of rubble among them, as the minds last read them.
+    rubble: Vec<usize>,
     /// The simulation's soaked count and rubble moves when the minds last
     /// read the soft tiles (`gc_sim::Terrain::soaked`, `rubble_moves`);
     /// `None` before the first look.
@@ -150,6 +152,7 @@ impl Terrain {
             under: Vec::new(),
             seen: 0,
             soft: Vec::new(),
+            rubble: Vec::new(),
             soaked: None,
             frozen: false,
             water: Water::default(),
@@ -178,6 +181,7 @@ impl Terrain {
             under: Vec::new(),
             seen: 0,
             soft: Vec::new(),
+            rubble: Vec::new(),
             soaked: None,
             frozen: false,
             water: Water::default(),
@@ -276,8 +280,8 @@ impl Terrain {
 
     /// Catch up with the simulation's ground, if it has changed since the
     /// last look: cleared tiles lose their cover, and cleared thicket can
-    /// be walked again.
-    /// The soft tiles are read again when rain soaks or dries any.
+    /// be walked again. Tiles gone soft or firm underfoot are read again
+    /// too (see [`Terrain::read_soft`]).
     pub fn follow(&mut self, ground: &gc_sim::Terrain) {
         self.frozen = ground.frozen();
         self.read_soft(ground);
@@ -440,36 +444,37 @@ impl Terrain {
             || self.frozen != ground.frozen()
     }
 
-    /// Read which tiles are soft from the simulation's ground, if any may
-    /// have changed: all of them at first and when rubble moves, else only
-    /// those the rain has soaked, or let dry, since the last look.
+    /// Read which tiles are soft from the simulation's ground: all of them
+    /// at first (some 5 ms on a Large map), then only those the rain has
+    /// soaked, or let dry, since the last look, and those that were rubble
+    /// then or are now.
     fn read_soft(&mut self, ground: &gc_sim::Terrain) {
         let now = soft_stamp(ground);
-        let was = self.soaked.replace(now);
-        if was == Some(now) {
-            return;
-        }
         let n = self.map_tiles as i32;
-        let soft = |x: i32, y: i32| {
+        let soft = |t: usize| {
+            let (x, y) = (t as i32 % n, t as i32 / n);
             ground.soft(crate::perception::to_fx_vec(Vec2::new(
                 x as f32 + 0.5,
                 y as f32 + 0.5,
             )))
         };
-        if let Some((before, moves)) = was
-            && moves == now.1
-        {
-            self.soft.resize((n * n) as usize, false);
-            let (from, to) = (before.min(now.0) as usize, before.max(now.0) as usize);
-            for (x, y) in ground.soak_order().take(to).skip(from) {
-                self.soft[(y * n + x) as usize] = soft(x, y);
-            }
+        let rubble = || ground.rubble().iter().map(|&(t, _)| t as usize).collect();
+        let Some((before, moves)) = self.soaked.replace(now) else {
+            self.rubble = rubble();
+            self.soft = (0..(n * n) as usize).map(soft).collect();
             return;
+        };
+        let (from, to) = (before.min(now.0) as usize, before.max(now.0) as usize);
+        let mut moved: Vec<usize> = (ground.soak_order().take(to).skip(from))
+            .map(|(x, y)| (y * n + x) as usize)
+            .collect();
+        if moves != now.1 {
+            moved.append(&mut self.rubble);
+            self.rubble = rubble();
+            moved.extend(&self.rubble);
         }
-        self.soft.clear();
-        self.soft.extend((0..n * n).map(|t| soft(t % n, t / n)));
-        if !self.soft.contains(&true) {
-            self.soft.clear();
+        for t in moved {
+            self.soft[t] = soft(t);
         }
     }
 

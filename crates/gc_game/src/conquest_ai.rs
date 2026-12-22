@@ -955,7 +955,10 @@ pub(crate) mod tests {
             .unwrap_or(Difficulty::General);
         let river = std::env::var("MATCH_LAND").is_ok_and(|v| v == "river");
         let living = std::env::var("MATCH_LIVING").is_ok_and(|v| v == "1");
-        let ceiling = env_number("MATCH_CEILING", u64::MAX) as f64;
+        // A ceiling that can't be read is an error, not no ceiling.
+        let ceiling = std::env::var("MATCH_CEILING").map_or(f64::INFINITY, |v| {
+            v.parse().expect("MATCH_CEILING is in milliseconds")
+        });
         let real = Real::load();
         let pct = |v: &mut Vec<f64>, q: f64| {
             v.sort_by(f64::total_cmp);
@@ -1686,6 +1689,49 @@ pub(crate) mod tests {
                 played.report()
             );
         }
+    }
+
+    /// A General sitting in for a player who dropped out leaves the bridge
+    /// they had drawn to do its work, and spends none of their Grub on a
+    /// second.
+    #[test]
+    #[ignore = "slow in debug builds: CI runs it with --release"]
+    fn ai_only_a_general_sitting_in_draws_no_second_bridge() {
+        const AWAY: PlayerId = 0;
+        let map = crate::wall_survey::river_across_ribcage();
+        let real = Real::load();
+        let f = Faction::EmberClans;
+        let (game, plan) = Headless::new(&real, map, &[f, f], 8).planned(false);
+        let mut world = game.world(&plan);
+        let mut minds = game.minds();
+        for i in 0..2 {
+            minds.add(game.mind(i, Difficulty::General, super::temper(8, i), None));
+        }
+        game.open(&mut world, World::tick);
+        let bridges = |world: &World| {
+            let s = world.structures().unwrap();
+            let is =
+                |b: u16| s.buildings()[usize::from(b)].role == gc_sim::structures::Role::Bridge;
+            (s.iter().filter(|v| v.owner == AWAY && is(v.building)))
+                .filter_map(|v| v.drawing)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        };
+        let mut cmds = Vec::new();
+        let mut play = |world: &mut World, minds: &mut gc_ai::Minds| {
+            cmds.clear();
+            minds.tick(world, &mut cmds);
+            world.tick(&cmds);
+        };
+        while bridges(&world) == 0 {
+            assert!(world.tick_count() < 20 * 60 * TICKS_PER_SECOND, "no bridge");
+            play(&mut world, &mut minds);
+        }
+        minds.add(game.cover_mind(AWAY, 8));
+        for _ in 0..4 * 60 * TICKS_PER_SECOND {
+            play(&mut world, &mut minds);
+        }
+        assert!(bridges(&world) <= 1, "it drew a second bridge");
     }
 
     /// Generals bridge to the far bank (docs/26-fortifications.md, stage

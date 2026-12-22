@@ -47,7 +47,7 @@ How often each part really thinks (20 ticks a second):
 | Sovereign | 60 ticks |
 | River works 10 s, dams 30 s, thicket 90 s, Warlord rehearsals 10 s | |
 
-The Conquest planners each keep a `Beat` (`conquest/beat.rs`) that starts at their party's place in the round, so six minds never all plan on one tick. The Field Captain and the rehearsals are offset by party too.
+The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's place in the round, counted from the match's start, so six minds never all plan on one tick, one seated in mid-match included. (The Engineer and the Steward's other slow planners run inside its think, so they keep its beat.) The Field Captain and the rehearsals are offset by party too.
 
 `gc_ai::cost` times the slow planners by name (`timed(Planner::Ring, || ...)`); `match_speed` prints the slowest ticks and whose they were. Wrap a new whole-map search in it.
 
@@ -95,7 +95,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) that starts at the
 - **Same seed, same match.** Tests replay matches and expect equal results. Use the mind's own `rng`, iterate in handle or party order, and never let wall-clock time decide anything outside `live` mode.
 - **Rehearsals:** in tests the answer is waited for at a fixed due tick. `Minds::live()` (the real game) takes a late answer late, so a slow machine does not stall. Any new background work should follow the same pattern.
 - **Scratch worlds** carry no Conquest state (no buildings, no economy). This is why a rehearsal cannot be used in Conquest today.
-- **Budgets:** 2 ms average a tick for each mind and 16 MB each (docs/12). Nothing checks them automatically.
+- **Budgets:** 2 ms average a tick for each mind and 16 MB each (docs/12). The six-hourly batch fails a match in which the minds took over 60 ms on any one tick (`MATCH_CEILING`); nothing checks the average or the memory.
 
 ## Orders: how a wish becomes a command
 
@@ -131,7 +131,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) that starts at the
 - `line_fits` on a bridge or dam costs about 50 us. It is fine once; a search that asks it hundreds of times has to spread them over its thinks, as the bridge's does (`Crossing`), and still act on the plan it has meanwhile, or the bank is taken before it is done.
 - Bridges are drawn whole or refused. Walls lay what fits.
 - `World` is not `Sync` (two `Cell` fields in `Combat`), so a mind cannot hold `&World` on another thread.
-- A `Mind`'s first look happens in the first two seconds of a match, when all computer players look at once. A mind seated by `cover` makes the same first look in mid-match.
+- A `Mind`'s planners each take their first look in the first three seconds of a match, on their party's beat. A mind seated by `cover` makes the same first looks in mid-match, over a side that may already have a bridge, a dam or a wall.
 
 ## Tests and what they guard
 
@@ -142,7 +142,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) that starts at the
 - `gc_game/src/conquest_ai.rs`: whole Conquest matches. CI runs the tests named `ai_only...` in release (the filter is the name, so the name matters). Hand-run measuring tools: `conquest_ai_watch` (trace one match), `conquest_arena` (level against level), `tier_survey` (tier and finish times), `match_speed` (cost a tick).
 - `gc_game/src/balance_gate.rs`: the balance tournament between factions, in the batch run and on PRs that touch balance paths. `field_balance.rs`: the Field Battle table on full rosters, by hand.
 - Unit tests sit beside the code in `strategy`, `ringwork`, `terrain`, `ground`, `orders`, `estimator`, `placing`, `scout`, `raider`, `fordwatch`, `engineer` and `meters`. The Marshal has four small ones; the Sovereign and the Spymaster have none.
-- Not guarded: time a tick, Conquest strength between levels, retreats, worker safety, troops in burning woods in Conquest.
+- Not guarded on a PR: time a tick (the batch holds the worst to a ceiling). Not guarded at all: Conquest strength between levels, retreats, worker safety, troops in burning woods in Conquest.
 
 ## Handy runs (release builds)
 

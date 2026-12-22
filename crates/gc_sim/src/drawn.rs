@@ -554,9 +554,10 @@ fn proj(s: &[Sample], k: usize, c: (i32, i32)) -> Proj {
     }
 }
 
-/// More than a band ever reaches past half its width, sub-units: where a
-/// segment slants, `within` takes in up to 159 more (1.5 tiles, times the
-/// square root of two less one), and a few for its whole numbers.
+/// More than a band a tile or more wide ever reaches past half its width,
+/// sub-units: where a segment slants, `within` takes in up to 159 more (1.5
+/// tiles, times the square root of two less one), and up to 75 again where
+/// the segment is a sub-unit or two long and its length is rounded down.
 const BAND_SPARE: i64 = SUB as i64;
 
 /// The box round a segment of the curve, in sub-units.
@@ -810,13 +811,16 @@ mod tests {
         };
         let mut drawn = 0;
         for _ in 0..400 {
-            // Legs of half a tile to 12 tiles, whichever way: far sharper
-            // bends than the sim lets anyone draw, and some corners.
+            // Legs of half a tile to 12 tiles, whichever way, or of a tile
+            // at most (whose curve doubles back in tiny segments): far
+            // sharper bends than the sim lets anyone draw, and some corners.
             let mut at = (200 + roll(40), 200 + roll(40));
+            let leg = [2, 24][roll(2) as usize];
             let n = 2 + roll(5) as usize;
             let pts: Vec<(i16, i16)> = (0..n)
                 .map(|_| {
-                    at = (at.0 + roll(49) - 24, at.1 + roll(49) - 24);
+                    let mut step = || roll(2 * leg + 1) - leg;
+                    at = (at.0 + step(), at.1 + step());
                     (at.0 as i16, at.1 as i16)
                 })
                 .collect();

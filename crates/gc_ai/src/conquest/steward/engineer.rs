@@ -766,6 +766,12 @@ impl Steward {
             tries,
             looked: s.now,
         };
+        // Its side has one, under way or standing: its own order went
+        // through, or it sits in for a player who had drawn one. (Its deck,
+        // not its drawing: a dam's is drawn as wide.)
+        if look.mine.iter().any(|m| m.stats.role == Role::Bridge) {
+            self.engineer.bridge = Bridge::Done;
+        }
         match self.engineer.bridge {
             Bridge::Done => return None,
             // Its first look.
@@ -776,24 +782,18 @@ impl Steward {
                 }
                 self.engineer.bridge = search_for(None, 0);
             }
-            // Wanted again after an order: that order may have gone through
-            // after all.
-            Bridge::Wanted { tries, .. } if tries > 0 && drew_bridge(s) => {
-                self.engineer.bridge = Bridge::Done;
-                return None;
-            }
             Bridge::Wanted { .. } => {}
-            // Ordered: done once the sim has drawn a bridge of its own, else
-            // a while later it looks again (keeping the old way where it
-            // finds none) and orders that. Not cut off any more, as another
-            // side's deck may have joined it, it still draws its own.
+            // Ordered, and nothing drawn: a while later it looks again
+            // (keeping the old way where it finds none) and orders that. Not
+            // cut off any more, as another side's deck may have joined it,
+            // it still draws its own.
             Bridge::Ordered {
                 path,
                 tiles,
                 sent,
                 tries,
             } => {
-                if drew_bridge(s) || tries >= BRIDGE_TRIES {
+                if tries >= BRIDGE_TRIES {
                     self.engineer.bridge = Bridge::Done;
                     return None;
                 }
@@ -862,19 +862,7 @@ impl Steward {
         };
         Some((order, Some(w)))
     }
-}
 
-/// Whether a bridge order of its own went through: the sim keeps every
-/// line drawn (a bridge is the only line wider than one tile), though its
-/// deck may not stand yet.
-fn drew_bridge(s: &Sense) -> bool {
-    let drawings = (0..).map_while(|id| s.world.drawing(id));
-    drawings
-        .into_iter()
-        .any(|d| d.owner == s.party && d.width > 1)
-}
-
-impl Steward {
     /// Where thicket stands on the cheapest way to the nearest enemy start
     /// (crossing it costed at [`PER_THICKET`]), send a spare worker to cut
     /// a path three tiles wide through the first few tiles of it. Every
