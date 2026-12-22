@@ -1,6 +1,7 @@
 //! Starting a match: the unit tables, the kinds of match, and building the
 //! world and everything drawn of it afresh.
 
+use crate::team_colors;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -916,6 +917,7 @@ impl Running {
     /// in the recording.
     fn seat(&mut self, parties: Vec<Party>, me: PlayerId) {
         self.parties = parties;
+        self.repaint_parties();
         self.sandbox.side = me;
         self.battle = Some(Battle::new(Some(me)));
         let unit_names = self.units.names.clone();
@@ -923,11 +925,17 @@ impl Running {
             let header = rec.recorder.header_mut();
             header.build = online::version();
             header.data_hash = self.data_hash;
-            header.players = replays::players(&self.parties);
+            header.players = replays::players(&team_colors::lobby_colors(&self.parties));
             header.recorded_by = Some(me);
             header.map_maker = Some(gc_map::MAP_MAKER);
             header.unit_names = unit_names;
         }
+    }
+
+    /// Show the sides in this machine's team palette.
+    pub(crate) fn repaint_parties(&mut self) {
+        let colorblind = self.menu.settings().colorblind_palette;
+        team_colors::repaint(&mut self.parties, colorblind);
     }
 
     /// Log which computer player plays which side.
@@ -1113,6 +1121,7 @@ impl Running {
         if !parties.is_empty() {
             self.parties = parties;
         }
+        self.repaint_parties();
         self.sandbox.placing = false;
         self.sandbox.side = replay.header.recorded_by.unwrap_or(0);
         self.battle = Some(Battle::new(None));

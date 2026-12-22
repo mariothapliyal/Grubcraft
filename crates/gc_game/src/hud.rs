@@ -1631,6 +1631,16 @@ impl Running {
             hud.hud.parley = panel.cloned();
         }
         hud.events.clear();
+        // The tutorial rings a button by what it says.
+        let coach_buttons: Vec<String> = match self.coach.tutorial {
+            Some(_) => (grid.iter())
+                .map(|s| match s.state {
+                    SlotState::Off => String::new(),
+                    _ => s.label.to_string(),
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         let data = HudData {
             groups: gc_ui::group_bar::GroupBar {
                 army_button,
@@ -1680,6 +1690,7 @@ impl Running {
             }),
             hero,
             minimap: MinimapData {
+                edged: self.menu.settings().high_contrast_banners,
                 map_tiles: map,
                 terrain: &hud.terrain,
                 dots: &hud.dots,
@@ -1759,7 +1770,7 @@ impl Running {
         if let Some(text) = &hint {
             draw_hint(&mut self.hud.draw, screen, text, 0);
         }
-        let card = self.draw_coach(screen);
+        let card = self.draw_coach(screen, coach_buttons);
         let siege = self.draw_siege_panel(screen);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let hinted = hint.is_some();
@@ -3207,7 +3218,7 @@ fn project_ahead(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> Option<[
 /// Where the ground point `p` appears on a screen of `screen` UI pixels, which
 /// may be far outside it. A point behind the camera lands on the opposite
 /// side of where it projects, so the arrow still points the right way.
-fn project(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> [f32; 2] {
+pub(crate) fn project(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> [f32; 2] {
     let clip = view_proj * p.extend(1.0);
     let ndc = if clip.w > 1e-4 {
         Vec2::new(clip.x, clip.y) / clip.w

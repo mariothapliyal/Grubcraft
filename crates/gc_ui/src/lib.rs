@@ -11,6 +11,8 @@
 //! one machine that the menu tests run on.
 
 pub mod alerts;
+#[cfg(test)]
+mod color_check;
 pub mod conquest;
 pub mod draw;
 pub mod group_bar;
@@ -30,6 +32,7 @@ pub mod post_game;
 pub mod powers;
 pub mod primers;
 pub mod quick_start;
+pub mod remember;
 pub mod settings;
 #[cfg(test)]
 mod text_check;

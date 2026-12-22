@@ -343,7 +343,10 @@ impl App {
         let updater = updater::Updater::new(settings.check_for_updates);
         let mut menu = Menu::new(lan, settings, settings_path, &online::version());
         menu.set_roster(roster);
-        menu.set_host_map_seed(opts.seed);
+        // (Only a seed asked for: the lobby otherwise keeps the last one.)
+        if opts.seed != gc_ui::lobby::DEFAULT_MAP_SEED {
+            menu.set_host_map_seed(opts.seed);
+        }
         let show_menu = opts.menu.unwrap_or(
             opts.frames.is_none()
                 && opts.battle.is_none()

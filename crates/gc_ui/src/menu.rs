@@ -9,15 +9,20 @@ use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
 use crate::hud::{MinimapTerrain, draw_terrain};
 use crate::lobby::{
     AI_LEVELS, Budget, COLORS, Faction, FogSetting, GameMode, LobbySettings, LocalNetwork,
-    MAX_ARMY, MAX_PLAYERS, MapSize, MatchStart, NetEvent, Network, OnDrop, PLAYER_COLORS, Profile,
-    RosterUnit, SiegeClock, SiegeFortress, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory,
-    WeatherSetting, YearSetting, army_points, field_map_tiles, fresh_map_seed, map_code, maps_for,
-    parse_map_code, thousands,
+    MAX_ARMY, MAX_PLAYERS, MapSize, MatchStart, NetEvent, Network, OnDrop, Profile, RosterUnit,
+    SiegeClock, SiegeFortress, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting,
+    YearSetting, army_points, field_map_tiles, fresh_map_seed, map_code, maps_for, parse_map_code,
+    team_color, thousands,
 };
-use crate::settings::{
-    FRAME_CAPS, GraphicsPreset, GraphicsStatus, LOOK_SPEEDS, PAN_SPEEDS, Settings, UI_SCALES,
-};
+use crate::remember::{HostMemory, hosted_default};
+use crate::settings::{GraphicsStatus, Settings};
 use crate::ui::{ButtonStyle, Ui, theme};
+
+mod settings_pages;
+mod skirmish;
+mod welcome;
+
+pub use settings_pages::{FILE_ONLY, Page, ROWS, Row};
 
 /// One team for each lobby slot.
 const TEAM_NAMES: [&str; MAX_PLAYERS] =
@@ -45,6 +50,9 @@ fn team_names(mode: GameMode) -> &'static [&'static str; MAX_PLAYERS] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Main,
+    /// A match against the computer, set up and started from one screen.
+    Skirmish,
+    /// Play with friends: host or join.
     Play,
     Lobby,
     /// The army builder, from the lobby.
@@ -63,7 +71,7 @@ pub enum Screen {
 pub struct ReplayEntry {
     /// "Field Battle: Red (Mario) v Blue (AI 2)".
     pub title: String,
-    /// "2026-10-15 21:50 UTC, 4:12 long".
+    /// "Today 6:09 pm, 4:12 long".
     pub detail: String,
     pub path: PathBuf,
     /// Why this build can't play it, if it can't.
@@ -172,6 +180,40 @@ fn both_sides_name(settings: &LobbySettings) -> &'static str {
     }
 }
 
+/// The match's rules in one line, for a guest.
+fn rules_summary(s: &LobbySettings) -> String {
+    let mut parts = vec![s.mode.name().to_string(), s.map_name().to_string()];
+    if s.has_map_size() {
+        parts.push(format!("{} map", s.map_size.name()));
+    }
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    match s.mode {
+        GameMode::Conquest => {
+            parts.push(format!("Tempo: {}", s.tempo.name()));
+            parts.push(format!("Victory: {}", s.victory.name()));
+            parts.push(format!("Seasons: {}", s.seasons.name()));
+            parts.push(format!("Titan Events: {}", on_off(s.titan_events)));
+            parts.push(format!("Gut Fog: {}", s.gut_fog.name()));
+        }
+        GameMode::FieldBattle => {
+            parts.push(format!("Points: {}", thousands(s.budget.points())));
+            parts.push(format!(
+                "Champions before AI battles: {}",
+                on_off(s.champions)
+            ));
+        }
+        GameMode::Siege => {
+            parts.push(format!("Clock: {}", s.siege_clock.name()));
+            if crate::lobby::story_map(s.map).is_none() {
+                parts.push(format!("Fortress: {}", s.siege_fortress.name()));
+            }
+            parts.push(format!("Play both sides: {}", both_sides_name(s)));
+        }
+    }
+    parts.push(format!("On drop: {}", s.on_drop.name()));
+    parts.join(" · ")
+}
+
 /// The map `settings` pick for `players` players.
 pub fn preview_key(settings: &LobbySettings, players: usize) -> MapPreviewKey {
     match settings.mode {
@@ -263,8 +305,12 @@ pub struct Menu<N: Network = LocalNetwork> {
     code_note: Option<&'static str>,
     /// The map picture the screen on show wants, if it shows one.
     wanted_preview: Option<MapPreviewKey>,
-    /// The latest picture the game made.
-    preview: Option<MapPreview>,
+    /// The latest pictures the game made, newest last.
+    previews: Vec<MapPreview>,
+    /// The first launch's card is over the main menu.
+    welcome: bool,
+    /// The Settings screen's open page.
+    page: Page,
     /// The faction whose primer the Primer screen shows.
     primer_faction: Faction,
     /// What the game says of the graphics it draws (the Settings screen).
@@ -294,6 +340,9 @@ impl Stack {
         self.y += h;
     }
 }
+
+/// The most map pictures kept: the Skirmish screen's grid and a few more.
+const PREVIEWS_KEPT: usize = 20;
 
 /// The height of the main menu's update line.
 const UPDATE_STRIP_H: i32 = 44;
@@ -367,13 +416,18 @@ impl<N: Network> Menu<N> {
         settings_path: Option<PathBuf>,
         version: &str,
     ) -> Menu<N> {
-        Menu {
+        // No settings file yet: this is the first launch. The file is written
+        // at once, so the card shows this one time.
+        let welcome = settings_path.as_ref().is_some_and(|p| !p.exists());
+        let host =
+            (settings.host.as_ref()).map_or_else(hosted_default, |memory| memory.rules.settings());
+        let mut menu = Menu {
             screen: Screen::Main,
             net,
             settings,
             settings_path,
             version: version.to_string(),
-            host: LobbySettings::default(),
+            host,
             host_password: String::new(),
             address: String::new(),
             join_password: String::new(),
@@ -393,12 +447,18 @@ impl<N: Network> Menu<N> {
             code_for: None,
             code_note: None,
             wanted_preview: None,
-            preview: None,
+            previews: Vec::new(),
+            welcome,
+            page: Page::default(),
             primer_faction: Faction::EmberClans,
             graphics: GraphicsStatus::default(),
             update: None,
             unfinished: None,
+        };
+        if welcome {
+            menu.save_settings();
         }
+        menu
     }
 
     /// Start the Host a game card on this map seed (`grubcraft --seed`).
@@ -426,11 +486,15 @@ impl<N: Network> Menu<N> {
         terrain: MinimapTerrain,
         starts: Vec<[f32; 2]>,
     ) {
-        self.preview = Some(MapPreview {
+        self.previews.retain(|p| p.key != key);
+        self.previews.push(MapPreview {
             key,
             terrain,
             starts,
         });
+        if self.previews.len() > PREVIEWS_KEPT {
+            self.previews.remove(0);
+        }
     }
 
     /// The key of the map picture now on screen, if a real one is (not the
@@ -441,9 +505,9 @@ impl<N: Network> Menu<N> {
 
     /// The map picture, if it is for the map now wanted.
     fn current_preview(&self) -> Option<&MapPreview> {
-        self.preview
-            .as_ref()
-            .filter(|p| Some(p.key) == self.wanted_preview)
+        self.previews
+            .iter()
+            .find(|p| Some(p.key) == self.wanted_preview)
     }
 
     /// The regiment types the army builder offers: the game's unit table,
@@ -664,7 +728,9 @@ impl<N: Network> Menu<N> {
             escape = false;
         }
         match self.screen {
+            Screen::Main if self.welcome && !self.in_match => self.welcome_card(ui, escape),
             Screen::Main => self.main_screen(ui, escape),
+            Screen::Skirmish => self.skirmish_screen(ui, escape),
             Screen::Play => self.play_screen(ui, escape),
             Screen::Lobby => self.lobby_screen(ui, escape),
             Screen::Army => self.army_screen(ui, escape),
@@ -678,7 +744,7 @@ impl<N: Network> Menu<N> {
     fn main_screen(&mut self, ui: &mut Ui, escape: bool) -> MenuAction {
         let (w, h) = ui.screen;
         let surrender = self.in_match && self.surrender != SurrenderItem::Hidden;
-        let count = 8
+        let count = 9
             + i32::from(self.in_match)
             + i32::from(surrender)
             + i32::from(self.unfinished.is_some());
@@ -688,7 +754,7 @@ impl<N: Network> Menu<N> {
         let show_update = self.update.is_some() && !self.in_match;
         let layout = |below: i32| {
             // Up to 66 pixels for each button and its gap, less in a short window.
-            let step = ((h - below - 104 - 12 - 48) / count).clamp(40, 66);
+            let step = ((h - below - 104 - 12 - 48) / count).clamp(36, 66);
             let panel = centered((w, h - below), 460, 104 + count * step + 12);
             (step, panel)
         };
@@ -736,7 +802,15 @@ impl<N: Network> Menu<N> {
         } else {
             ButtonStyle::Primary
         };
-        if ui.button(stack.next(button_h), "Play", primary, true) {
+        if ui.button(stack.next(button_h), "Skirmish", primary, true) {
+            self.go(ui, Screen::Skirmish);
+        }
+        if ui.button(
+            stack.next(button_h),
+            "Play with friends",
+            ButtonStyle::Normal,
+            true,
+        ) {
             self.go(ui, Screen::Play);
         }
         let sandbox = if self.in_match {
@@ -864,8 +938,8 @@ impl<N: Network> Menu<N> {
         ui.panel(panel);
         ui.header(
             panel,
-            "Play",
-            "Host a game for friends, or join one on your network.",
+            "Play with friends",
+            "Host a game, or join one on your network.",
         );
         let card_w = (panel.w - 72) / 2;
         let top = panel.y + sp(64);
@@ -980,7 +1054,14 @@ impl<N: Network> Menu<N> {
         if ui.button(host_btn, "Host", ButtonStyle::Primary, true) {
             let me = self.profile();
             match self.net.host(&me, self.host.clone(), &self.host_password) {
-                Ok(()) => self.go(ui, Screen::Lobby),
+                Ok(()) => {
+                    // The computer players of the last lobby take their
+                    // places again.
+                    if let Some(memory) = &self.settings.host {
+                        memory.seat(&mut self.net);
+                    }
+                    self.go(ui, Screen::Lobby);
+                }
                 Err(e) => self.message = Some((e.to_string(), true)),
             }
         }
@@ -1161,6 +1242,9 @@ impl<N: Network> Menu<N> {
             self.go(ui, Screen::Play);
             return MenuAction::None;
         };
+        if lobby.is_host {
+            self.remember_lobby();
+        }
         let k = (ui.screen.1 as f32 / 720.0).clamp(0.72, 1.0);
         let sp = |n: i32| (n as f32 * k).round() as i32;
         // Header and settings, the map's picture and code, one row per lobby
@@ -1199,7 +1283,10 @@ impl<N: Network> Menu<N> {
         // the header, between the title and the host's name, clear of them
         // (a shipped Conquest map has its own size, and no Size).
         let sized = settings.has_map_size();
-        let size_r = Rect::new(panel.x + 164, panel.y + 14, 270, sp(36));
+        const HEADING: &str = "Match rules";
+        ui.label(panel.x + 164, panel.y + 24, 1, theme::MADDER, HEADING);
+        let after = panel.x + 164 + text_width(HEADING, 1) + 12;
+        let size_r = Rect::new(after, panel.y + 14, 200, sp(36));
         // The footer, after Leave: a Field Battle has Army, then whether
         // champions may duel before a battle with a computer player. A
         // Conquest match has no Army, and which victories count and how
@@ -1363,50 +1450,15 @@ impl<N: Network> Menu<N> {
                 changed |= ui.toggle(champions_r, CHAMPIONS, &mut settings.champions);
             }
         } else {
-            for (i, text) in [
-                format!("Map: {}", settings.map_name()),
-                format!("Mode: {}", settings.mode.name()),
-                if settings.mode == GameMode::Siege {
-                    format!("Clock: {}", settings.siege_clock.name())
-                } else if settings.mode == GameMode::FieldBattle {
-                    format!("Points: {}", thousands(settings.budget.points()))
-                } else {
-                    format!("Tempo: {}", settings.tempo.name())
-                },
-                format!("On drop: {}", settings.on_drop.name()),
-            ]
-            .iter()
-            .enumerate()
+            // Guests read the rules as one summary.
+            let room = panel.w - 48;
+            let row = Rect::new(panel.x + 24, y, room, sp(36));
+            for (i, line) in wrap(&rules_summary(&settings), 1, room)
+                .iter()
+                .take(2)
+                .enumerate()
             {
-                ui.label_centered(slot_rect(i as i32), 1, theme::INK, text);
-            }
-            if settings.mode == GameMode::Conquest {
-                let text = format!("Victory: {}", settings.victory.name());
-                ui.label_centered(victory_r, 1, theme::INK, &text);
-            }
-            if fortress {
-                let text = format!("Fortress: {}", settings.siege_fortress.name());
-                ui.label_centered(fortress_r, 1, theme::INK, &text);
-            }
-            if sized {
-                let text = format!("Size: {}", settings.map_size.name());
-                ui.label_centered(size_r, 1, theme::INK, &text);
-            }
-            let text = if settings.mode == GameMode::Conquest {
-                format!("Seasons: {}", settings.seasons.name())
-            } else if settings.mode == GameMode::Siege {
-                format!("Play both sides: {}", both_sides_name(&settings))
-            } else {
-                let on = if settings.champions { "on" } else { "off" };
-                format!("{CHAMPIONS}: {on}")
-            };
-            ui.label_centered(champions_r, 1, theme::INK_MUTED, &text);
-            if settings.mode == GameMode::Conquest {
-                let on = if settings.titan_events { "On" } else { "Off" };
-                let text = format!("Titan Events: {on}");
-                ui.label_centered(titan_r, 1, theme::INK_MUTED, &text);
-                let text = format!("Gut Fog: {}", settings.gut_fog.name());
-                ui.label_centered(fog_r, 1, theme::INK_MUTED, &text);
+                ui.label(row.x, row.y + i as i32 * LINE_H + 2, 1, theme::INK, line);
             }
         }
 
@@ -1570,7 +1622,7 @@ impl<N: Network> Menu<N> {
             let is_me = i == lobby.local_slot;
             let swatch_sz = row_h - 16;
             let swatch = Rect::new(row.x + 8, row.y + 8, swatch_sz, swatch_sz);
-            let [r, g, b] = PLAYER_COLORS[usize::from(slot.color % COLORS)].1;
+            let [r, g, b] = team_color(slot.color, self.settings.colorblind_palette).1;
             let editable =
                 slot.occupied() && (is_me || (lobby.is_host && slot.kind == SlotKind::Ai));
             if !slot.occupied() {
@@ -1600,7 +1652,7 @@ impl<N: Network> Menu<N> {
                 text_y,
                 1,
                 theme::INK,
-                &fit(&format!("{}{you}", slot.name), 1, 136),
+                &fit(&format!("{}{you}", slot.name), 1, row.x + 242 - name_x),
             );
             let ctl_h = row_h - 16;
             let faction_r = Rect::new(row.x + 250, row.y + 8, 200, ctl_h);
@@ -1761,6 +1813,18 @@ impl<N: Network> Menu<N> {
             self.go(ui, Screen::Play);
         }
         action
+    }
+
+    /// Keep the hosted lobby's rules and computer players for next time.
+    fn remember_lobby(&mut self) {
+        let Some(memory) = self.net.lobby().map(HostMemory::of) else {
+            return;
+        };
+        if self.settings.host.as_ref() != Some(&memory) {
+            self.host = memory.rules.settings();
+            self.settings.host = Some(memory);
+            self.save_settings();
+        }
     }
 
     /// Spend the lobby's points budget on your faction's regiments
@@ -2264,196 +2328,6 @@ impl<N: Network> Menu<N> {
         }
         action
     }
-
-    fn settings_screen(&mut self, ui: &mut Ui, escape: bool) -> MenuAction {
-        let k = (ui.screen.1 as f32 / 720.0).clamp(0.62, 1.0);
-        let sp = |n: i32| (n as f32 * k).round() as i32;
-        let panel = centered(ui.screen, 880, sp(680));
-        ui.panel(panel);
-        ui.header(panel, "Settings", "Changes are saved when you go back.");
-        let col_w = (panel.w - 72) / 2;
-        let row = sp(32);
-        let gap = sp(5);
-        let top = panel.y + sp(60).max(52);
-        let before = self.settings.clone();
-        let status = self.graphics.clone();
-        let s = &mut self.settings;
-
-        // Left column: player and display.
-        let mut st = Stack {
-            x: panel.x + 24,
-            y: top,
-            w: col_w,
-            gap,
-        };
-        ui.section(st.x, st.y, st.w, "PLAYER");
-        st.skip(sp(22));
-        let mut name = std::mem::take(&mut s.player_name);
-        ui.text_field(st.next(row), &mut name, 16, "Your name");
-        crate::lobby::cut_name(&mut name);
-        s.player_name = name;
-        let sw = st.next(row);
-        ui.label(sw.x, sw.y + (sw.h - 16) / 2, 1, theme::INK, "Colour");
-        for (i, (_, [r, g, b])) in PLAYER_COLORS.iter().enumerate() {
-            let sq = Rect::new(sw.x + 150 + i as i32 * (row + 8), sw.y, row, row);
-            if ui.swatch(sq, [*r, *g, *b, 255], true) {
-                s.player_color = i as u8;
-            }
-            if s.player_color as usize == i {
-                ui.draw.border(sq.inset(-3), 3, theme::MADDER);
-            }
-        }
-        let fnames: Vec<&str> = Faction::ALL.iter().map(|f| f.name()).collect();
-        let mut fi = s.faction.index();
-        if ui.stepper(st.next(row), "Faction", &mut fi, &fnames) {
-            s.faction = Faction::ALL[fi];
-        }
-        st.skip(sp(10));
-        ui.section(st.x, st.y, st.w, "DISPLAY");
-        st.skip(sp(22));
-        let choices = GraphicsPreset::menu_choices(s.graphics, status.ultra_offered);
-        let gnames: Vec<&str> = choices.iter().map(|g| g.name()).collect();
-        let mut gi = choices.iter().position(|&g| g == s.graphics).unwrap_or(1);
-        if ui.stepper(st.next(row), "Graphics", &mut gi, &gnames) {
-            s.graphics = choices[gi];
-        }
-        let snames: Vec<String> = UI_SCALES.iter().map(|v| format!("{v}%")).collect();
-        let srefs: Vec<&str> = snames.iter().map(String::as_str).collect();
-        let mut si = UI_SCALES.iter().position(|&v| v == s.ui_scale).unwrap_or(2);
-        if ui.stepper(st.next(row), "UI scale", &mut si, &srefs) {
-            s.ui_scale = UI_SCALES[si];
-        }
-        ui.toggle(st.next(row), "Fullscreen", &mut s.fullscreen);
-        ui.toggle(st.next(row), "V-sync", &mut s.vsync);
-        let cnames: Vec<String> = FRAME_CAPS
-            .iter()
-            .map(|&c| {
-                if c == 0 {
-                    "No cap".to_string()
-                } else {
-                    format!("{c} fps")
-                }
-            })
-            .collect();
-        let crefs: Vec<&str> = cnames.iter().map(String::as_str).collect();
-        let mut ci = FRAME_CAPS
-            .iter()
-            .position(|&c| c == s.frame_cap)
-            .unwrap_or(1);
-        if ui.stepper(st.next(row), "Frame cap", &mut ci, &crefs) {
-            s.frame_cap = FRAME_CAPS[ci];
-        }
-        ui.toggle(
-            st.next(row),
-            "Clarity: plain light, no grain",
-            &mut s.clarity,
-        );
-        ui.toggle(
-            st.next(row),
-            "Tilt-shift: soft top and bottom",
-            &mut s.tilt_shift,
-        );
-        ui.toggle(st.next(row), "Smooth camera", &mut s.smooth_camera);
-        let pnames: Vec<String> = PAN_SPEEDS.iter().map(|v| format!("{v}%")).collect();
-        let prefs: Vec<&str> = pnames.iter().map(String::as_str).collect();
-        let mut pi = PAN_SPEEDS
-            .iter()
-            .position(|&v| v == s.pan_speed)
-            .unwrap_or(2);
-        if ui.stepper(st.next(row), "Camera pan speed", &mut pi, &prefs) {
-            s.pan_speed = PAN_SPEEDS[pi];
-        }
-
-        // Right column: audio and accessibility.
-        let mut st = Stack {
-            x: panel.x + 48 + col_w,
-            y: top,
-            w: col_w,
-            gap,
-        };
-        ui.section(st.x, st.y, st.w, "AUDIO");
-        st.skip(sp(22));
-        ui.slider(st.next(row), "Master", &mut s.volume_master);
-        ui.slider(st.next(row), "Music", &mut s.volume_music);
-        ui.slider(st.next(row), "Effects", &mut s.volume_effects);
-        ui.slider(st.next(row), "Unit voices", &mut s.volume_voices);
-        ui.slider(st.next(row), "Interface", &mut s.volume_ui);
-        st.skip(sp(10));
-        ui.section(st.x, st.y, st.w, "ACCESSIBILITY");
-        st.skip(sp(22));
-        ui.toggle(
-            st.next(row),
-            "Colour-blind team palette",
-            &mut s.colorblind_palette,
-        );
-        ui.toggle(
-            st.next(row),
-            "High-contrast banners",
-            &mut s.high_contrast_banners,
-        );
-        ui.toggle(st.next(row), "Larger text", &mut s.larger_text);
-        ui.toggle(st.next(row), "Reduced screen shake", &mut s.reduced_shake);
-        ui.toggle(st.next(row), "Contextual hints", &mut s.hints);
-        ui.toggle(
-            st.next(row),
-            "Full blood: heavier wounds",
-            &mut s.full_blood,
-        );
-        // One row: Off, or on with the mouse look speed (hero's eye, F6).
-        let mut names: Vec<String> = vec!["Off".into()];
-        names.extend(LOOK_SPEEDS.iter().map(|v| format!("{v}% look")));
-        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut li = if s.take_command {
-            1 + LOOK_SPEEDS
-                .iter()
-                .position(|&v| v == s.look_speed)
-                .unwrap_or(2)
-        } else {
-            0
-        };
-        if ui.stepper(st.next(row), "Hero view (F6)", &mut li, &refs) {
-            s.take_command = li > 0;
-            if li > 0 {
-                s.look_speed = LOOK_SPEEDS[li - 1];
-            }
-        }
-
-        // The notes stand beside the Back button, clear of the columns:
-        // what the preset costs, and under it what the governor has switched
-        // off, in the ink of a warning so it is not read as a description.
-        // The short one sits over the button.
-        let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
-        let note_x = back.right() + 16;
-        let room = panel.right() - 24 - note_x;
-        let cost = fit(self.settings.graphics.describe(), 1, room);
-        ui.label(note_x, back.y + 6, 1, theme::INK_MUTED, &cost);
-        if let Some(held) = &status.held {
-            let held = fit(held, 1, room);
-            ui.label(note_x, back.y + 22, 1, theme::INK, &held);
-        }
-        ui.label(
-            back.x,
-            back.y - 20,
-            1,
-            theme::INK_MUTED,
-            "Not working yet: palette, banners.",
-        );
-        let done = ui.button(back, "Back", ButtonStyle::Primary, true);
-        let changed = self.settings != before;
-        let mut action = if changed {
-            MenuAction::SettingsChanged
-        } else {
-            MenuAction::None
-        };
-        if done || escape {
-            self.save_settings();
-            self.go(ui, Screen::Main);
-        }
-        if changed && matches!(action, MenuAction::SettingsChanged) {
-            action = MenuAction::SettingsChanged;
-        }
-        action
-    }
 }
 
 /// Width of the lobby's "Time of day" stepper.
@@ -2589,6 +2463,8 @@ mod tests {
                 ui: Ui::new(),
                 last: MenuAction::None,
             };
+            // Most of these tests are of a Field Battle's lobby.
+            h.menu.host = LobbySettings::default();
             h.frame(UiInput::default());
             h
         }
@@ -2647,8 +2523,11 @@ mod tests {
     fn every_screen_has_a_title_banner_and_a_hint() {
         let mut h = Harness::new();
         assert!(h.has("GRUBCRAFT") && h.has("Command regiments"));
-        h.click("Play");
-        assert!(h.has("Play") && h.has("Host a game for friends"));
+        h.click("Play with friends");
+        assert!(h.has("Host a game, or join one"));
+        h.click("Back");
+        h.click("Skirmish");
+        assert!(h.has("against the computer") && h.has("Start"));
         h.click("Back");
         h.click("Replays");
         assert!(h.has("Every battle is saved"));
@@ -2817,10 +2696,146 @@ mod tests {
     }
 
     #[test]
-    fn enter_opens_play_from_the_main_menu() {
+    fn a_match_is_two_clicks_from_the_menu() {
+        let mut h = Harness::new();
+        h.click("Skirmish");
+        let start = match action_of_click(&mut h, "Start") {
+            MenuAction::StartMatch(start) => start,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(start.settings.mode, GameMode::Conquest);
+        assert_eq!(
+            (start.players.len(), start.local_player, start.seed),
+            (2, 0, None)
+        );
+        assert_eq!(start.players[0].kind, SlotKind::Human);
+        assert_eq!(start.players[1].kind, SlotKind::Ai);
+        assert_ne!(start.players[0].color, start.players[1].color);
+        assert_ne!(start.players[0].team, start.players[1].team);
+    }
+
+    #[test]
+    fn skirmish_remembers_its_choices_and_seats_them() {
+        let dir = std::env::temp_dir().join(format!("gc_ui_skirmish_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("settings.ron");
+        let mut h = Harness::new();
+        h.menu.settings_path = Some(path.clone());
+        h.click("Skirmish");
+        h.click("Choir");
+        h.click("Opponents: 1");
+        h.click("Allies: None");
+        h.click("Level: Veteran");
+        h.click("Marrowfen");
+        let start = match action_of_click(&mut h, "Start") {
+            MenuAction::StartMatch(start) => start,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(start.settings.map_name(), "Marrowfen");
+        assert_eq!(start.players[0].faction, Faction::Choir);
+        let teams: Vec<u8> = start.players.iter().map(|p| p.team).collect();
+        assert_eq!(teams, [0, 0, 1, 1]);
+        assert!(start.players[1..].iter().all(|p| p.ai_level == 2));
+        let saved = Settings::load(&path);
+        assert_eq!(saved.faction, Faction::Choir);
+        let k = saved.skirmish;
+        assert_eq!(
+            (k.opponents, k.allies, k.level, k.map.as_str()),
+            (2, 1, 2, "Marrowfen")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_hosted_lobby_opens_on_conquest_and_is_remembered() {
+        let mut h = Harness::new();
+        h.menu = Menu::new(LocalNetwork::new(), Settings::default(), None, "0.1.0");
+        h.frame(UiInput::default());
+        h.click("Play with friends");
+        h.click_last("Host");
+        assert_eq!(
+            h.menu.net.lobby().unwrap().settings.mode,
+            GameMode::Conquest
+        );
+        h.click("Add AI");
+        h.frame(UiInput::default());
+        let memory = h.menu.settings().host.clone().unwrap();
+        assert_eq!(memory.computers.len(), 1);
+        h.click("Leave");
+        h.click_last("Host");
+        assert_eq!(HostMemory::of(h.menu.net.lobby().unwrap()), memory);
+        // A launch later, from the saved settings.
+        let mut again = Menu::new(LocalNetwork::new(), h.menu.settings.clone(), None, "0.1.0");
+        let me = again.profile();
+        again.net.host(&me, again.host.clone(), "").unwrap();
+        again.settings.host.clone().unwrap().seat(&mut again.net);
+        assert_eq!(HostMemory::of(again.net.lobby().unwrap()), memory);
+    }
+
+    #[test]
+    fn the_first_launch_card_shows_once() {
+        let dir = std::env::temp_dir().join(format!("gc_ui_welcome_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("settings.ron");
+        let launch = || {
+            let mut h = Harness::new();
+            h.menu = Menu::new(
+                LocalNetwork::new(),
+                Settings::load(&path),
+                Some(path.clone()),
+                "0.1.0",
+            );
+            h.frame(UiInput::default());
+            h
+        };
+        let mut h = launch();
+        assert!(h.has("Learn to play (10 minutes)") && h.has("I know what I'm doing"));
+        assert!(!h.has("Replays"));
+        h.click("Play against the computer");
+        assert_eq!(h.menu.screen(), Screen::Skirmish);
+        h.click("Back");
+        assert!(h.has("Replays") && !h.has("Learn to play"));
+        // The next launch has a settings file, so there is no card.
+        let h = launch();
+        assert!(h.has("Replays") && !h.has("Learn to play"));
+        // Its first button starts the tutorial.
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut h = launch();
+        assert!(matches!(
+            action_of_click(&mut h, "Learn to play (10 minutes)"),
+            MenuAction::StartTutorial(_)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_menu_screen_stays_under_the_quad_limit() {
+        let mut h = Harness::new();
+        h.click("Skirmish");
+        // Pictures as busy as a real map's.
+        let busy = MinimapTerrain::from_fn(64, |u, v| {
+            let n = ((u * 64.0) as u32 * 7 + (v * 64.0) as u32 * 3) % 5;
+            [n as u8 * 40, 90, 60, 255]
+        });
+        for _ in 0..16 {
+            if let Some(key) = h.menu.wanted_map_preview() {
+                h.menu.set_map_preview(key, busy.clone(), Vec::new());
+            }
+            h.frame(UiInput::default());
+        }
+        assert!(
+            h.ui.draw.quads.len() < crate::draw::MAX_QUADS,
+            "{}",
+            h.ui.draw.quads.len()
+        );
+        assert!(h.has("Back"), "the last thing drawn is there");
+    }
+
+    #[test]
+    fn enter_opens_skirmish_from_the_main_menu() {
         let mut h = Harness::new();
         h.key(|i| i.enter = true);
-        assert_eq!(h.menu.screen(), Screen::Play);
+        assert_eq!(h.menu.screen(), Screen::Skirmish);
     }
 
     #[test]
@@ -3478,10 +3493,13 @@ mod tests {
         let mut h = Harness::new();
         h.menu.settings_path = Some(path.clone());
         h.click("Settings");
+        h.click("Interface");
         h.click("UI scale: 100%");
         assert!(h.menu.settings().ui_scale != 100);
+        h.click("Accessibility");
         h.click("Larger text");
         assert!(h.menu.settings().larger_text);
+        h.click("Graphics");
         // Clarity is off until asked for, and is saved too.
         assert!(!h.menu.settings().clarity);
         h.click("Clarity: plain light, no grain");
@@ -3506,6 +3524,7 @@ mod tests {
     fn typing_a_name_in_settings_updates_the_profile() {
         let mut h = Harness::new();
         h.click("Settings");
+        h.click("Interface");
         let (x, y) = h.text_pos("Player");
         h.click_at(x, y);
         // Clicking the text of the field itself: it is the prefilled name.
@@ -3763,12 +3782,14 @@ mod tests {
             Some(field(DEFAULT_MAP, 512, seed))
         );
         assert!(picture_quads(&h.ui.draw) > 0);
-        // A picture of some other map is not shown.
+        // A picture of some other map arriving does not replace it.
         h.menu
             .set_map_preview(field(1, 512, seed), MinimapTerrain::default(), Vec::new());
         h.frame(UiInput::default());
-        assert_eq!(h.menu.shown_map_preview(), None);
-        assert_eq!(picture_quads(&h.ui.draw), 0);
+        assert_eq!(
+            h.menu.shown_map_preview(),
+            Some(field(DEFAULT_MAP, 512, seed))
+        );
     }
 
     #[test]
@@ -4068,7 +4089,7 @@ mod tests {
         ui.end_frame();
         assert!(find_text(&ui.draw, "ABCD-EF01-2345-6789").is_some());
         assert!(find_text(&ui.draw, "Map code").is_some());
-        assert!(find_text(&ui.draw, "Map: Random: Ford").is_some());
+        assert!(find_text(&ui.draw, "Field Battle · Random: Ford").is_some());
         assert!(find_text(&ui.draw, "New map").is_none());
         assert!(find_text(&ui.draw, "Use").is_none());
         assert_eq!(

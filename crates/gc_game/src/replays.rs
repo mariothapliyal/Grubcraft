@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use gc_platform::localtime::{self, Civil};
 use gc_platform::logln;
 use gc_replay::{EXTENSION, Header, Info, Player, Replay};
 use gc_sim::{Capacities, TICKS_PER_SECOND};
@@ -40,6 +41,44 @@ pub fn desync_folder() -> PathBuf {
 /// Seconds since 1970 now.
 pub fn now() -> u64 {
     gc_platform::diag::unix_now()
+}
+
+/// When a replay was saved (`at`, seconds since 1970), as the list says it
+/// at `now`: "Today 6:09 pm", "Yesterday 9:00 am", "22 Dec, 4:47 pm", with
+/// the year for another year's, on the player's own clock. Where the system
+/// cannot say the local time, it is UTC and says so.
+fn when(at: u64, now: u64) -> String {
+    match (localtime::local(at), localtime::local(now)) {
+        (Some(then), Some(today)) => {
+            let yesterday = localtime::local(now.saturating_sub(86_400));
+            said(then, today, yesterday.unwrap_or(today))
+        }
+        _ => format!("{} UTC", date_time(at)),
+    }
+}
+
+/// [`when`] for dates already worked out.
+fn said(then: Civil, today: Civil, yesterday: Civil) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let hour = match then.hour % 12 {
+        0 => 12,
+        h => h,
+    };
+    let half = if then.hour < 12 { "am" } else { "pm" };
+    let clock = format!("{hour}:{:02} {half}", then.minute);
+    let same = |d: Civil| (d.year, d.month, d.day) == (then.year, then.month, then.day);
+    let month = MONTHS[usize::from(then.month.clamp(1, 12) - 1)];
+    if same(today) {
+        format!("Today {clock}")
+    } else if same(yesterday) {
+        format!("Yesterday {clock}")
+    } else if then.year == today.year {
+        format!("{} {month}, {clock}", then.day)
+    } else {
+        format!("{} {month} {}, {clock}", then.day, then.year)
+    }
 }
 
 /// `secs` since 1970 as "2026-10-15 21:50" (UTC).
@@ -231,9 +270,7 @@ pub fn list(
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(String::new(), |d| {
-                    format!("{} UTC, ", date_time(d.as_secs()))
-                });
+                .map_or(String::new(), |d| format!("{}, ", when(d.as_secs(), now())));
             match Replay::read_header(&path) {
                 Ok(r) => {
                     let mut detail = format!("{saved}{} long", gc_ai::lens::clock(r.ticks));
@@ -292,6 +329,24 @@ pub fn list_in_background(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_says_when_in_words() {
+        let at = |year, month, day, hour, minute| Civil {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+        };
+        let today = at(2026, 12, 23, 9, 0);
+        let yesterday = at(2026, 12, 22, 9, 0);
+        let say = |then| said(then, today, yesterday);
+        assert_eq!(say(at(2026, 12, 23, 0, 5)), "Today 12:05 am");
+        assert_eq!(say(at(2026, 12, 22, 18, 9)), "Yesterday 6:09 pm");
+        assert_eq!(say(at(2026, 12, 2, 16, 47)), "2 Dec, 4:47 pm");
+        assert_eq!(say(at(2025, 12, 22, 12, 0)), "22 Dec 2025, 12:00 pm");
+    }
 
     #[test]
     fn dates_read_as_people_write_them() {
