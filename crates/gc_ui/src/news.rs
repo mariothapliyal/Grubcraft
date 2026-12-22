@@ -606,7 +606,7 @@ fn powers_rect(field: Rect, buttons: usize) -> Option<Rect> {
         Rect::new(
             field.x,
             field.y,
-            powers::row_right(buttons),
+            powers::row_right(field, buttons),
             powers::ROW_BOTTOM,
         )
     })

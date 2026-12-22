@@ -33,17 +33,23 @@ pub struct PowerButton<'a> {
     pub state: SlotState,
 }
 
-/// Where a row of `n` buttons ends, from the field's left edge.
-pub(crate) fn row_right(n: usize) -> i32 {
-    INDENT + n as i32 * (BUTTON_W + GAP)
+/// How wide a button is: narrower where a full row would leave the `field`.
+fn button_width(field: Rect) -> i32 {
+    BUTTON_W.min((field.w - INDENT) / POWER_KEYS.len() as i32 - GAP)
+}
+
+/// Where a row of `n` buttons ends, from the `field`'s left edge.
+pub(crate) fn row_right(field: Rect, n: usize) -> i32 {
+    INDENT + n as i32 * (button_width(field) + GAP)
 }
 
 /// Where button `i` sits: a row from the `field`'s top-left corner.
 fn button_rect(field: Rect, i: usize) -> Rect {
+    let w = button_width(field);
     Rect::new(
-        field.x + INDENT + i as i32 * (BUTTON_W + GAP),
+        field.x + INDENT + i as i32 * (w + GAP),
         field.y + MARGIN,
-        BUTTON_W,
+        w,
         BUTTON_H,
     )
 }
@@ -146,6 +152,9 @@ mod tests {
         assert!(a.y >= FIELD.y && a.y == b.y);
         assert!(a.right() < b.x, "side by side with a gap");
         assert!(a.x > 0 && b.right() < FIELD.right());
+        // A full row fits the smallest screen too.
+        let small = Rect::new(0, 36, 853, 276);
+        assert!(button_rect(small, POWER_KEYS.len() - 1).right() < small.right());
     }
 
     #[test]
