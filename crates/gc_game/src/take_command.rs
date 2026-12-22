@@ -1297,6 +1297,7 @@ impl Running {
                 .draw
                 .text((screen.0 - tw) / 2, y, 1, theme::INK, text);
         }
+        self.draw_news(screen, panel.bottom() + 6);
         if let Some(h) = self.embodied() {
             // The wheel fills the middle of the screen: the marks under the
             // crosshair wait until it shuts (its order's notice follows).

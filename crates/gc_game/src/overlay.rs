@@ -8,6 +8,9 @@ use gc_match::battle::party_name;
 use gc_platform::tagged_alloc::Tag;
 use gc_platform::{logln, tagged_alloc};
 use gc_sim::Formation;
+use gc_ui::Rect;
+use gc_ui::draw::{DrawList, LINE_H, text_width, wrap};
+use gc_ui::ui::theme;
 
 use crate::convert::mb;
 use crate::{
@@ -16,7 +19,7 @@ use crate::{
 };
 
 impl Running {
-    /// Rebuild the overlay: the sandbox panel, and the dev overlay's text
+    /// Rebuild the overlay: the sandbox's tuner, and the dev overlay's text
     /// from the current stats window when it is on.
     pub(crate) fn refresh_overlay(&mut self) {
         if !self.overlay {
@@ -114,18 +117,18 @@ impl Running {
         self.show_overlay(Some(&text));
     }
 
-    /// Put the sandbox panel, then `dev` (the dev overlay's text), on screen.
+    /// Put the tuner or the credits, then `dev` (the dev overlay's text), on
+    /// screen.
     fn show_overlay(&mut self, dev: Option<&str>) {
-        // The menu covers the field, so the sandbox panel waits behind it.
+        // The menu covers the field, so the tuner waits behind it.
         let mut text = if self.menu_open {
             String::new()
         } else if self.sandbox.page == SandboxPage::Credits {
             credits::lines().join("\n")
         } else if self.showroom.is_some() || self.post_game.is_some() {
-            // The post-game report says who won, under where the panel sits.
             String::new()
         } else {
-            self.sandbox_panel()
+            self.tuner_text()
         };
         if self.lens && !self.menu_open {
             let lenses = lens::lenses(&self.minds);
@@ -163,42 +166,36 @@ impl Running {
         self.sandbox.dirty = false;
     }
 
-    /// Show a line in the sandbox panel for a few seconds.
+    /// Show a line in the news band for a few seconds.
     pub(crate) fn say(&mut self, message: String) {
         logln!("grubcraft: {message}");
         self.sandbox.message = Some((message, Instant::now()));
         self.sandbox.dirty = true;
     }
 
-    /// The overlay box's text: only what needs saying now (the network,
-    /// who won, the replay's end, the stats tuner and the last message).
-    /// The keys and the standing information are in the Marshal's Scroll
-    /// (`help_notes`).
-    fn sandbox_panel(&self) -> String {
-        let sb = &self.sandbox;
-        let unit = sb.unit as usize;
-        let name = &self.units.names[unit];
+    /// What needs saying now: the network, who won, the replay's end and the
+    /// last message. The keys and the standing information are in the
+    /// Marshal's Scroll (`help_notes`).
+    fn news_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(o) = &self.online {
             let lan = self.menu.network();
             lines.extend(o.lines(lan.status(), lan.waiting()));
-            lines.push(String::new());
         }
         if let Some(news) = self.battle_news() {
-            lines.push(news);
-            lines.push(String::new());
+            lines.extend(news.lines().map(str::to_string));
         }
         if let Some(w) = &self.watching {
             let tick = self.world.tick_count();
             lines.push(if w.over(tick) {
                 format!(
-                    "REPLAY  {}   over at {}   J: report   Esc: menu",
+                    "Replay of {}, over at {}. J: report, Esc: menu",
                     w.title,
                     gc_ai::lens::clock(tick)
                 )
             } else {
                 format!(
-                    "REPLAY  {}   {} of {}",
+                    "Replay of {}, {} of {}",
                     w.title,
                     gc_ai::lens::clock(tick),
                     gc_ai::lens::clock(w.replay.ticks)
@@ -206,33 +203,44 @@ impl Running {
             });
             if let Some(at) = w.diverged_at {
                 lines.push(format!(
-                    "plays differently from {} on: made with other rules",
+                    "Plays differently from {} on: made with other rules",
                     gc_ai::lens::clock(at)
                 ));
             }
         }
-        if self.tuning_shown() {
-            let on_field = self
-                .world
-                .regiments
-                .iter()
-                .filter(|r| r.unit == sb.unit)
-                .count();
-            lines.push(format!(
-                "TUNE {name} ({on_field} on the field)   Up/Down: pick   Left/Right: change   T: close"
-            ));
-            let stats = &self.units.stats[unit];
-            for (k, t) in sandbox::TUNABLES.iter().enumerate() {
-                let mark = if k == sb.row { '>' } else { ' ' };
-                lines.push(format!("{mark} {:<15} {}", t.label, (t.show)(stats)));
-            }
-            lines.push(String::new());
+        if let Some((message, _)) = &self.sandbox.message {
+            lines.extend(message.lines().map(str::to_string));
         }
-        if let Some((message, _)) = &sb.message {
-            lines.push(message.clone());
+        lines
+    }
+
+    /// The news in a band across the middle of the screen, `top` pixels down.
+    pub(crate) fn draw_news(&mut self, screen: (i32, i32), top: i32) {
+        let lines = self.news_lines();
+        news_band(&mut self.hud.draw, screen.0, top, &lines);
+    }
+
+    /// The sandbox's stats tuner, while it is open.
+    fn tuner_text(&self) -> String {
+        if !self.tuning_shown() {
+            return String::new();
         }
-        while lines.last().is_some_and(String::is_empty) {
-            lines.pop();
+        let sb = &self.sandbox;
+        let unit = sb.unit as usize;
+        let on_field = self
+            .world
+            .regiments
+            .iter()
+            .filter(|r| r.unit == sb.unit)
+            .count();
+        let mut lines = vec![format!(
+            "TUNE {} ({on_field} on the field)   Up/Down: pick   Left/Right: change   T: close",
+            self.units.names[unit]
+        )];
+        let stats = &self.units.stats[unit];
+        for (k, t) in sandbox::TUNABLES.iter().enumerate() {
+            let mark = if k == sb.row { '>' } else { ' ' };
+            lines.push(format!("{mark} {:<15} {}", t.label, (t.show)(stats)));
         }
         lines.join("\n")
     }
@@ -385,5 +393,52 @@ impl Running {
             format_args!("{:.1}", mb(tagged_alloc::total_live_bytes())),
             format_args!("{:.1}", mb(self.renderer.gpu_bytes() as usize)),
         )
+    }
+}
+
+/// `lines` wrapped and centred in a dark band `top` pixels down a screen
+/// `width` wide; nothing without any.
+fn news_band(draw: &mut DrawList, width: i32, top: i32, lines: &[String]) {
+    const PAD: i32 = 10;
+    let room = (width * 3 / 5).max(320).min(width - 2 * PAD);
+    let rows: Vec<String> = (lines.iter())
+        .flat_map(|l| wrap(l, 1, room - 2 * PAD))
+        .collect();
+    let Some(widest) = rows.iter().map(|r| text_width(r, 1)).max() else {
+        return;
+    };
+    let w = widest + 2 * PAD;
+    let step = LINE_H + 2;
+    let band = Rect::new((width - w) / 2, top, w, rows.len() as i32 * step + 8);
+    draw.rect(band, theme::SCRIM);
+    for (k, row) in rows.iter().enumerate() {
+        let line = Rect::new(band.x, band.y + 4 + k as i32 * step, w, step);
+        draw.text_centered(line, 1, theme::TEXT, row);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_news_band_holds_its_lines_on_any_screen() {
+        let long = "AMBUSH! Red's Yari Ashigaru burst out of hiding on your Skitterlings, \
+                    who had no idea they were being watched from the woods beside the ford"
+            .to_string();
+        for width in [853, 1280, 1920, 3840] {
+            let mut draw = DrawList::default();
+            news_band(&mut draw, width, 40, &[]);
+            assert!(draw.quads.is_empty(), "no news, no band");
+            news_band(&mut draw, width, 40, &[long.clone(), "Paused".into()]);
+            let band = draw.quads[0];
+            let right = |q: &gc_ui::draw::Quad| i32::from(q.pos[0]) + i32::from(q.size[0]);
+            let foot = |q: &gc_ui::draw::Quad| i32::from(q.pos[1]) + i32::from(q.size[1]);
+            assert!(right(&band) <= width);
+            for q in &draw.quads[1..] {
+                assert!(q.pos[0] >= band.pos[0] && right(q) <= right(&band));
+                assert!(q.pos[1] >= band.pos[1] && foot(q) <= foot(&band));
+            }
+        }
     }
 }

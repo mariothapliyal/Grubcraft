@@ -223,7 +223,7 @@ Built with the match kit (`gc_ui::match_kit`, `gc_game/src/match_kit.rs`). Chat,
 
 - Multiplayer pause: any player can pause up to 3 times per match, at most 60 s each; the player who paused resumes at once, anyone else after 10 s. See [network battles](#network-battles-chat-pings-surrender-pause).
 - Game speed is fixed in multiplayer (lobby choice of Normal or Fast). Solo modes allow slow-motion and fast-forward.
-- **Built so far (M1 step 7):** `P` pauses, `-` and `=` step through 0.1×, 0.25×, 0.5×, 1×, 2× and 4×. The sandbox panel in the top-left corner shows the speed, the side you command, the type you are placing and the keys; `T` opens a stats panel for that type (Up and Down pick a stat, Left and Right change it, `Shift` for ten steps) and `H` hides the panel. It is drawn with the dev overlay's text for now and moves to the `gc_ui` widgets once the menus land.
+- **Built so far (M1 step 7):** `P` pauses, `-` and `=` step through 0.1×, 0.25×, 0.5×, 1×, 2× and 4×. In the sandbox `T` opens a stats panel for the type you are placing (Up and Down pick a stat, Left and Right change it, `Shift` for ten steps), drawn with the dev overlay's text. Messages, the network's state, the verdict and the replay line show in a dark band at the top of the field, in the middle.
 
 ## Post-game
 

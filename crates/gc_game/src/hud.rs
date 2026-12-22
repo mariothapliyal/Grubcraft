@@ -1711,6 +1711,13 @@ impl Running {
         }
         self.draw_coach(screen);
         self.draw_siege_panel(screen);
+        // Under the top bar, and the faction's power buttons.
+        let powers = if self.offered_powers().next().is_some() {
+            gc_ui::powers::ROW_BOTTOM
+        } else {
+            0
+        };
+        self.draw_news(screen, gc_ui::hud::TOP_BAR_HEIGHT + powers + 4);
         upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,

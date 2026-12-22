@@ -50,7 +50,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `lens.rs` | The AI lens, a developer view |
 | `input.rs` | The window event handler (`window_event`, which holds the battle keys), `mouse_button`, `menu_key`, `run_menu`, `run_guide`, `guide_event`, `viewer_event` |
 | `groups.rs`, `picking.rs` | Control groups, and box select (`regiments_in_box`) |
-| `overlay.rs` | `say`, `sandbox_panel` and `show_overlay` |
+| `overlay.rs` | `say`, `draw_news`, `tuner_text` and `show_overlay` |
 | `marks.rs`, `news.rs` | `leave_marks`, which turns events into news lines, and the news functions it calls |
 
 ## One frame
@@ -61,7 +61,8 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 4. `run_hud` empties and refills the vectors in `HudState` (dots, blocks, nodes, cards, camps), builds `HudData<'_>` borrowing from them, clears `hud.draw`, draws the band box, order tabs and chevrons, then calls `Hud::frame(draw, screen, input, data)`. After that it draws extra pieces (hover card, world tooltips, the match kit, the coach's card).
 5. `Hud::frame` returns `HudEvent`s. `apply_hud_event` carries each one out. Orders go into `human_orders` as `PlayerCommand`s and take effect on a later tick, through the network when there is one.
 6. `upload_ui` copies the quads into `ui_quads` and calls `Renderer::set_ui`, which writes one instance buffer. The UI is one draw call.
-7. Separately, when `sandbox.dirty` is set, `refresh_overlay` rebuilds the overlay box at the top left: network status, victory news, the replay line, the tuner, and the last message.
+7. `draw_news` puts the news band at the top of the field, in the middle: network status, victory news, the replay line and the last message.
+8. Separately, when `sandbox.dirty` is set, `refresh_overlay` rebuilds the dev overlay's box at the top left, in the debug font: the stats tuner, the credits, the lens and light panels, and `F11`'s figures.
 
 Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, screen)`, `Menu::frame(&mut ui) -> MenuAction`, `Ui::end_frame`, `upload_ui`.
 

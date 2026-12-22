@@ -19,7 +19,7 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 | `map_keys.rs` | `MapKey` and `make_map`, which hands a map's ground to the renderer; `LAST_MAP`; the looks a lobby's settings stand for. |
 | `scenes.rs` | `stage_siege`, `stage_wall_scene`, `stage_bridge_scene`, `stage_gate_march`: the scenes staged in the sandbox. |
 | `sandbox_tools.rs` | `sandbox_tool` and `sandbox_tools_on`; sides, placing (`placement`) and removing regiments and buildings; tuning (`tune`, `tune_key`) and lights (`light_key`). |
-| `overlay.rs` | `say` (the message line), `show_overlay` (the dev overlay), `sandbox_panel`, the help notes and the window title's figures. |
+| `overlay.rs` | `say` and `draw_news` (the news band), `show_overlay` (the dev overlay), `tuner_text`, the help notes and the window title's figures. |
 | `draw_buildings.rs` | `push_buildings`, `push_building_models`, `push_building_ghost`, graves and the reliquary's reach. |
 | `draw_field.rs` | Marks and rings, `push_army_standards`, `push_routes`, `push_corpses`, `show_blows`, `push_siege`, `push_arrows`. |
 | `draw_life.rs` | `push_scenery`, `wood_piles`, `push_crows`, `push_creatures`, and the hamlets and homes the walkers come from. |
