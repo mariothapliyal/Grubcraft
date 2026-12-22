@@ -28,6 +28,9 @@ use std::f32::consts::FRAC_PI_2;
 
 use crate::fog::SeenBy;
 use crate::models::down_depth;
+use crate::motion::{FADE_REEL, Held, Motion};
+use gc_assets::anim::Mask;
+use gc_render::PoseLayer;
 
 const SLOTS: usize = MAX_MODELS as usize;
 /// How far a soldier may stand from its exact slot, in tiles, so ranks don't
@@ -125,8 +128,8 @@ const SHOUT_EVERY: f32 = 7.0;
 const DUEL_STEP: f32 = 0.16;
 const DUEL_RATE: f32 = 0.8;
 /// A swing takes this long, in seconds, and its blow lands this far into it.
-const SWING_SECONDS: f32 = 0.7;
-const BLOW_AT: f32 = gc_assets::anim::BLOW_AT;
+pub(crate) const SWING_SECONDS: f32 = 0.7;
+pub(crate) const BLOW_AT: f32 = gc_assets::anim::BLOW_AT;
 /// The same as fractions of a pair's round of blows.
 const SWING_ROUND: f32 = SWING_SECONDS * DUEL_RATE;
 const BLOW_ROUND: f32 = SWING_ROUND * BLOW_AT;
@@ -819,6 +822,9 @@ fn kill_swing(f: f32) -> f32 {
 /// field of 32,768 of them is 1 MB.
 #[derive(Clone, Copy, Debug)]
 struct Fallen {
+    /// What he showed as he stood, to fade from, and when.
+    from: Held,
+    laid: f32,
     pos: Vec2,
     facing: Vec2,
     /// When he fell, in puppet time (later than now while he still stands,
@@ -905,6 +911,9 @@ impl Fallen {
 /// A soldier lying where he fell.
 #[derive(Clone, Copy, Debug)]
 pub struct Corpse {
+    /// His last pose as a man standing, fading into the fall: done before
+    /// the blow of a matched kill lands.
+    pub from: PoseLayer,
     pub pos: Vec2,
     pub facing: Vec2,
     /// Where he comes to rest, and facing which way, once his fall (and any
@@ -1260,6 +1269,8 @@ pub struct Puppets {
     glance: Vec<Head>,
     /// Per puppet slot, what never changes about the man in it.
     consts: Vec<SlotConst>,
+    /// Per puppet, what he last showed ([`Motion`]).
+    motion: Vec<Motion>,
     /// Per regiment, whether anyone can see its men this frame
     /// ([`Puppets::set_watched`]), and whether no one could at its last
     /// update.
@@ -1335,6 +1346,7 @@ impl Puppets {
             last_fall: vec![(Vec2::ZERO, f32::NEG_INFINITY); regiment_capacity],
             glance: vec![Head::default(); regiment_capacity * SLOTS],
             consts: vec![SlotConst::default(); regiment_capacity * SLOTS],
+            motion: vec![Motion::default(); regiment_capacity * SLOTS],
             watched: vec![true; regiment_capacity],
             away: vec![false; regiment_capacity],
             paired: vec![false; regiment_capacity],
@@ -1679,6 +1691,8 @@ impl Puppets {
         let base = r * SLOTS;
         for k in 0..(self.models[r] as usize).min(SLOTS) {
             let fallen = Fallen {
+                from: self.motion[base + k].held(self.time),
+                laid: self.time,
                 pos: self.pos[base + k],
                 facing: self.facing[base + k],
                 fell: self.time,
@@ -1713,6 +1727,8 @@ impl Puppets {
             }
             // Never falling: the blow he waits for never comes.
             let man = Fallen {
+                from: self.motion[base + k].held(self.time),
+                laid: self.time,
                 pos: self.pos[base + k],
                 facing: self.facing[base + k],
                 fell: self.time + NEVER_FALLS_SECONDS,
@@ -2265,7 +2281,8 @@ impl Puppets {
     /// regiment's player, to colour anyone who falls.
     #[cfg(test)]
     pub fn update(&mut self, block: &Block, owner: u8, dt: f32, out: impl FnMut(Soldier)) {
-        self.update_on(block, owner, dt, |_| true, |_| 0.0, out);
+        let mut out = out;
+        self.update_on(block, owner, dt, |_| true, |_| 0.0, |s, _| out(s));
     }
 
     /// [`Puppets::update`] on a map where soldiers may stand only where
@@ -2282,7 +2299,7 @@ impl Puppets {
         dt: f32,
         firm: impl Fn(Vec2) -> bool,
         deck: impl Fn(Vec2) -> f32,
-        mut out: impl FnMut(Soldier),
+        mut out: impl FnMut(Soldier, &mut Motion),
     ) {
         let r = block.handle.index as usize;
         let models = block.models.min(MAX_MODELS) as usize;
@@ -2301,6 +2318,7 @@ impl Puppets {
             for k in 0..SLOTS {
                 self.looks[r * SLOTS + k] = look_of(block.handle, k);
                 self.consts[r * SLOTS + k] = SlotConst::of(block.handle, k);
+                self.motion[r * SLOTS + k] = Motion::default();
             }
         } else {
             self.fall(block, owner, models);
@@ -2647,7 +2665,7 @@ impl Puppets {
                     yaw: g.yaw + jolt.yaw,
                     pitch: g.pitch + jolt.pitch,
                 });
-            out(Soldier {
+            let soldier = Soldier {
                 pos,
                 facing,
                 speed,
@@ -2670,7 +2688,8 @@ impl Puppets {
                 },
                 lift: self.lift[i],
                 head,
-            });
+            };
+            out(soldier, &mut self.motion[i]);
         }
     }
 
@@ -2889,6 +2908,8 @@ impl Puppets {
                 None => 0,
             };
             let fallen = Fallen {
+                from: self.motion[victim].held(self.time),
+                laid: self.time,
                 pos: self.pos[victim],
                 facing,
                 fell,
@@ -2922,6 +2943,7 @@ impl Puppets {
             self.reeling[victim] = self.reeling[last];
             self.reeling[last] = f32::NEG_INFINITY;
             self.looks[victim] = self.looks[last];
+            self.motion[victim] = self.motion[last];
             self.glance[victim] = self.glance[last];
             self.brandish[victim] = self.brandish[last];
             self.brandish[last] = f32::NEG_INFINITY;
@@ -2969,7 +2991,23 @@ impl Puppets {
             let age = self.time - f.fell;
             let (pos, facing, lift) = f.pose(age);
             let (rest, rest_facing, _) = f.pose(f32::INFINITY);
+            let fade = if f.pair.is_some() {
+                FADE_REEL.min(f.fell - f.laid)
+            } else {
+                FADE_REEL
+            };
+            // Long dead, as most of them are: nothing to fade.
+            let left = if self.time - f.laid < fade {
+                1.0 - (self.time - f.laid) / fade
+            } else {
+                0.0
+            };
             Corpse {
+                from: if left > 0.0 {
+                    f.from.layer(left, Mask::All)
+                } else {
+                    PoseLayer::default()
+                },
                 pos,
                 facing,
                 rest,

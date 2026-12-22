@@ -3,7 +3,7 @@
 //! the build script and embedded in the executable, and the choice of
 //! which animation frame each soldier shows.
 
-use gc_assets::anim::{Act, JointPose, JointRecord, ROOT, Role, Weapon};
+use gc_assets::anim::{Act, JointPose, JointRecord, Mask, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
 use gc_assets::ground::Ground;
 use gc_assets::model::{ModelVertex, Models, POSITION_SCALE};
@@ -159,6 +159,20 @@ struct ModelClips {
     lying: Vec<Option<glam::Vec2>>,
     staggers: Vec<MoveClip>,
     finishes: Vec<MoveClip>,
+    /// Whether its skeleton tells the legs from the upper body, so a move
+    /// can be laid on one of them.
+    layered: bool,
+}
+
+/// Whether `model`'s skeleton has both legs and an upper body to mask.
+fn layered(models: &Models<'_>, model: usize) -> bool {
+    let anim = &models.anim;
+    anim.fit(model).is_some_and(|fit| {
+        let joints = anim.joints_of(fit.skeleton as usize);
+        [Mask::Legs, Mask::Upper]
+            .iter()
+            .all(|&m| joints.iter().any(|j| j.masks & (1 << m as u8) != 0))
+    })
 }
 
 /// The `k`th of `all`, round and round.
@@ -474,6 +488,7 @@ impl Clips {
                     dies,
                     staggers: choices(Act::Stagger),
                     finishes: choices(Act::Finish),
+                    layered: layered(models, m),
                 }
             })
             .collect();
@@ -660,6 +675,18 @@ impl Clips {
         let own = self.by_model.get(model)?;
         let k = by_look(u32::from(look), DEATH_SALT) as usize % own.lying.len().max(1);
         *own.lying.get(k)?
+    }
+
+    /// Whether moves can be laid on `model`'s legs or upper body alone.
+    pub fn layered(&self, model: usize) -> bool {
+        self.by_model.get(model).is_some_and(|m| m.layered)
+    }
+
+    /// How far through matched kill `pair` its blow lands, and how long it
+    /// lasts in seconds.
+    pub fn contact(&self, pair: u16) -> Option<(f32, f32)> {
+        let p = self.pairs.get(usize::from(pair))?;
+        Some((p.contact, p.kill.seconds()))
     }
 
     /// The move `model` plays for `action`.

@@ -285,6 +285,7 @@ mod mechanics_data;
 #[cfg(test)]
 mod mercenaries_golden;
 mod models;
+mod motion;
 mod moves;
 mod online;
 #[cfg(test)]
@@ -368,7 +369,7 @@ use map_keys::{MapKey, make_map};
 use match_setup::{MatchKind, Play, Recording, Restaging, UnitTable, Watching};
 use models::Action;
 use options::{by_name, parse_args};
-use puppets::{Block, Fighter, Puppets, Soldier};
+use puppets::{Block, Fighter, Puppets};
 use selection::Picked;
 use startup::{App, HiddenCheck, MemoryTimeline, SKIPPED_FRAME_PAUSE};
 use watch::{firm_ground, in_sight};
@@ -1244,28 +1245,6 @@ fn attacker_of(
     })
 }
 
-/// What a soldier is doing out of a duel, from his puppet and his regiment.
-fn soldier_action(s: &Soldier, block: &Block, shooting: bool) -> Action {
-    if block.routing {
-        Action::Run
-    } else if s.shouting.is_some() {
-        Action::Cheer
-    } else if s.striking && s.phase > 0.6 {
-        // Behind the fighting line, some wait their turn.
-        Action::Idle
-    } else if s.striking {
-        swing(s.phase < 0.5)
-    } else if s.speed > block.speed * 1.25 + 0.3 {
-        Action::Run
-    } else if s.speed > 0.25 {
-        Action::Walk
-    } else if shooting {
-        Action::Shoot
-    } else {
-        Action::Idle
-    }
-}
-
 /// What the sandbox tools are doing.
 struct Sandbox {
     /// The side you select and order (Tab).
@@ -2033,7 +2012,7 @@ impl Running {
                     game_dt.as_secs_f32(),
                     firm(r.owner, block.centre, extent),
                     deck,
-                    |_| {},
+                    |_, _| {},
                 );
                 continue;
             }
@@ -2137,7 +2116,7 @@ impl Running {
                     game_dt.as_secs_f32(),
                     firm(r.owner, block.centre, extent),
                     deck,
-                    |_| {},
+                    |_, _| {},
                 );
                 continue;
             }
@@ -2161,7 +2140,7 @@ impl Running {
                     game_dt.as_secs_f32(),
                     firm(r.owner, block.centre, extent),
                     deck,
-                    |_| {},
+                    |_, _| {},
                 );
                 continue;
             }
@@ -2283,7 +2262,7 @@ impl Running {
                     game_dt.as_secs_f32(),
                     firm(r.owner, block.centre, extent),
                     deck,
-                    |s| {
+                    |s, motion| {
                         let mut s = s;
                         if let Some(eye) = near_eye
                             && friendly
@@ -2346,28 +2325,22 @@ impl Running {
                             let target = Vec3::new(c.x, heightmap.height_at(c.x, c.y), c.y);
                             effects.chop(fx_dt, tool, facing, wood, clearing_style, target);
                         }
-                        let pose = match s.fight {
-                            Some(fight) => clips.fight(model, fight, seconds, s.look),
-                            None if working.is_some() || battering.is_some() => clips
-                                .pose(model, swing(s.phase < 0.5), seconds)
-                                .map(|p| (p, false)),
-                            None => {
-                                let action = soldier_action(&s, &block, shooting);
-                                // Giving ground: the walk played backwards; a
-                                // shout plays from its start.
-                                let seconds = if let Some(shout) = s.shouting {
-                                    shout
-                                } else if s.backing && action == Action::Walk {
-                                    -seconds
-                                } else {
-                                    seconds
-                                };
-                                clips.pose(model, action, seconds).map(|p| (p, false))
-                            }
+                        // The coarsest level, and men only their shadows
+                        // show, go without the blending.
+                        let detail = spot.on_screen && spot.lod + 1 < gc_assets::model::LODS;
+                        let told = motion::Told {
+                            loops: seconds,
+                            working: working.is_some() || battering.is_some(),
+                            shooting,
+                            coarse: !detail,
                         };
-                        let Some((pose, flat)) = pose else {
+                        let Some((show, flat)) =
+                            motion::compose(clips, model, &s, &block, &told, motion)
+                        else {
                             return;
                         };
+                        let pose = show.pose;
+                        let layers = motion.show(time, show, clips.layered(model), detail);
                         // Knocked down, his feet go where the fall puts them.
                         let feet = match s.fight {
                             Some(puppets::Move::Down(f)) => {
@@ -2413,7 +2386,7 @@ impl Running {
                                 feet,
                                 look: turn,
                                 look_weight: turn_weight,
-                                ..Default::default()
+                                layers,
                             },
                         );
                     },
@@ -2435,7 +2408,7 @@ impl Running {
                 game_dt.as_secs_f32(),
                 firm(r.owner, block.centre, extent),
                 deck,
-                |s| {
+                |s, _| {
                     if cocooned {
                         instances.extend(cocoon::sac(
                             (s.pos, s.facing),

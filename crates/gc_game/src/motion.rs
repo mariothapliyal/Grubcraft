@@ -1,0 +1,437 @@
+//! How one of a soldier's moves gives way to the next (docs/28-soldier-combat.md, "What is built").
+//!
+//! The puppets keep a [`Motion`] for every slot, which goes with the man when
+//! he steps into a gap. When his move changes, the pose he last showed is
+//! held still and faded out over the new move, through the pose layers of
+//! [`gc_render::SoldierInstance`]. None of it allocates.
+
+use gc_assets::anim::Mask;
+use gc_render::{POSE_LAYERS, PoseLayer};
+
+use crate::models::{Action, Clips, Pose};
+use crate::puppets::{Block, Move, Soldier};
+
+/// How long one move takes to give way to the next, in seconds.
+pub const FADE: f32 = 0.15;
+/// The same into a stagger or a knockdown, which strikes suddenly.
+pub const FADE_REEL: f32 = 0.08;
+/// A man not drawn for longer than this, in seconds, is met again without a
+/// fade: what he last showed is long gone.
+const UNSEEN: f32 = 0.1;
+
+/// A man moving faster than this, in tiles a second, is walking: below it he
+/// stands, and doesn't tread. One already walking keeps on down to
+/// [`STILL`], so the walk doesn't flicker.
+const WALKING: f32 = 0.25;
+const STILL: f32 = 0.15;
+
+/// Names of the moves, for telling when one changes. A swing's carries its
+/// blow's number, so each blow fades in from the last.
+mod key {
+    pub const IDLE: u8 = 1;
+    pub const GAIT: u8 = 2;
+    pub const ATTACK: u8 = 3;
+    pub const ATTACK2: u8 = 4;
+    pub const SHOOT: u8 = 5;
+    pub const CHEER: u8 = 6;
+    pub const PARRY: u8 = 7;
+    pub const BLOCK: u8 = 8;
+    pub const STAGGER: u8 = 9;
+    pub const DOWN: u8 = 10;
+    pub const FINISH: u8 = 11;
+    pub const KILL: u8 = 12;
+    pub const KILLED: u8 = 13;
+    pub const SWING: u8 = 64;
+}
+
+/// What a man out of a duel is doing with himself, apart from where his legs
+/// take him.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Doing {
+    /// His legs walk or run.
+    pub moving: bool,
+    /// What he swings, shoots or shouts meanwhile, if anything.
+    pub action: Option<Action>,
+}
+
+/// What a man out of a duel is doing, from his puppet and his regiment.
+/// `walking`: he walked last frame. `shot`: he is shooting.
+pub fn doing(s: &Soldier, block: &Block, walking: bool, shot: bool) -> Doing {
+    let moving = s.speed > if walking { STILL } else { WALKING };
+    let action = if block.routing {
+        None
+    } else if s.shouting.is_some() {
+        Some(Action::Cheer)
+    } else if s.striking && s.phase > 0.6 {
+        // Behind the fighting line, some wait their turn.
+        None
+    } else if s.striking {
+        // One of the two strikes, so neighbours swing out of step.
+        Some(if s.phase < 0.5 {
+            Action::Attack
+        } else {
+            Action::Attack2
+        })
+    } else if shot {
+        Some(Action::Shoot)
+    } else {
+        None
+    };
+    Doing { moving, action }
+}
+
+/// What a frame tells [`compose`] about one man beyond his puppet.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Told {
+    /// How far into his loops he is, out of step with his neighbours.
+    pub loops: f32,
+    /// Swinging at a wall, a tree or a building site.
+    pub working: bool,
+    /// His regiment loosed lately, or shoots at a wall.
+    pub shooting: bool,
+    /// Seen at the coarsest level, or not at all: one pose does, with
+    /// nothing laid over it.
+    pub coarse: bool,
+}
+
+/// The pose a man `height` tiles tall of `model` shows, with what moves ride
+/// on top of it, and whether he lies flat.
+pub fn compose(
+    clips: &Clips,
+    model: usize,
+    s: &Soldier,
+    block: &Block,
+    told: &Told,
+    motion: &mut Motion,
+) -> Option<(Show, bool)> {
+    let mut show = Show {
+        key: key::IDLE,
+        pose: Pose {
+            rows: [0; 2],
+            blend: 0.0,
+        },
+        upper: None,
+        fade: FADE,
+    };
+    let layered = clips.layered(model) && !told.coarse;
+    let walking = motion.keys[0] == key::GAIT;
+    let speed = s.speed;
+    let moving = speed > if walking { STILL } else { WALKING };
+    let loop_of = |action| clips.pose(model, action, told.loops);
+
+    if let Some(fight) = s.fight {
+        let (name, pose, flat) = fighting(clips, model, fight, told.loops, s.look)?;
+        // The blow's own frame is shown clean: the fade ends before it.
+        let limit = match fight {
+            Move::Swing { at, .. } => {
+                Some((crate::puppets::BLOW_AT - at) * crate::puppets::SWING_SECONDS)
+            }
+            Move::Finish { at, seed } => clips
+                .finisher(model, seed)
+                .map(|f| (crate::puppets::BLOW_AT - at) * f.strike.seconds()),
+            Move::Kill { pair, at } | Move::Killed { pair, at } => clips
+                .contact(pair)
+                .map(|(contact, seconds)| (contact - at) * seconds),
+            _ => None,
+        };
+        show.fade = match fight {
+            Move::Stagger(_) | Move::Down(_) => FADE_REEL,
+            Move::Kill { .. } | Move::Killed { .. } => FADE_REEL,
+            _ => FADE,
+        };
+        if let Some(limit) = limit {
+            show.fade = show.fade.min(limit.max(0.0));
+        }
+        // Moving while he swings or cheers, his legs keep walking. A guard
+        // is how he stands, so moving he just walks.
+        let arms = matches!(
+            fight,
+            Move::Swing { .. } | Move::Cheer | Move::Parry(_) | Move::Block(_)
+        );
+        if moving && fight == Move::Guard {
+            gait(clips, model, s, block, told, &mut show);
+        } else if moving && arms && layered {
+            gait(clips, model, s, block, told, &mut show);
+            show.upper = Some((name, pose));
+        } else {
+            (show.key, show.pose) = (name, pose);
+            return Some((show, flat));
+        }
+        return Some((show, false));
+    }
+
+    let act = doing(s, block, walking, told.shooting);
+    let arms = if told.working {
+        let action = if s.phase < 0.5 {
+            Action::Attack
+        } else {
+            Action::Attack2
+        };
+        Some((action_key(action), loop_of(action)?))
+    } else {
+        match act.action {
+            None => None,
+            // A shout plays from its start.
+            Some(Action::Cheer) => Some((
+                key::CHEER,
+                clips.pose(model, Action::Cheer, s.shouting.unwrap_or(told.loops))?,
+            )),
+            Some(action) => Some((action_key(action), loop_of(action)?)),
+        }
+    };
+    let legs = act.moving || block.routing;
+    if legs {
+        gait(clips, model, s, block, told, &mut show);
+        if let Some((name, pose)) = arms
+            && layered
+        {
+            show.upper = Some((name, pose));
+        } else if let Some((name, pose)) = arms
+            && act.action != Some(Action::Shoot)
+        {
+            // Bone rows can't split a body: the blow takes the whole of it.
+            (show.key, show.pose) = (name, pose);
+        }
+    } else if let Some((name, pose)) = arms {
+        (show.key, show.pose) = (name, pose);
+    } else {
+        show.pose = loop_of(Action::Idle)?;
+    }
+
+    Some((show, false))
+}
+
+fn action_key(action: Action) -> u8 {
+    match action {
+        Action::Attack => key::ATTACK,
+        Action::Attack2 => key::ATTACK2,
+        Action::Shoot => key::SHOOT,
+        Action::Cheer => key::CHEER,
+        Action::Block => key::BLOCK,
+        Action::Idle | Action::Walk | Action::Run | Action::Hit => key::IDLE,
+    }
+}
+
+/// A duel's move: its name, pose and whether he lies flat.
+fn fighting(
+    clips: &Clips,
+    model: usize,
+    fight: Move,
+    loops: f32,
+    look: u8,
+) -> Option<(u8, Pose, bool)> {
+    let name = match fight {
+        Move::Guard => key::IDLE,
+        Move::Cheer => key::CHEER,
+        Move::Swing { blow, .. } => key::SWING | (blow.unwrap_or(63) % 64) as u8,
+        Move::Finish { .. } => key::FINISH,
+        Move::Parry(_) => key::PARRY,
+        Move::Block(_) => key::BLOCK,
+        Move::Stagger(_) => key::STAGGER,
+        Move::Down(_) => key::DOWN,
+        Move::Kill { .. } => key::KILL,
+        Move::Killed { .. } => key::KILLED,
+    };
+    let (pose, flat) = clips.fight(model, fight, loops, look)?;
+    Some((name, pose, flat))
+}
+
+/// His legs' walk or run.
+fn gait(clips: &Clips, model: usize, s: &Soldier, block: &Block, told: &Told, show: &mut Show) {
+    let action = if block.routing || s.speed > block.speed * 1.25 + 0.3 {
+        Action::Run
+    } else {
+        Action::Walk
+    };
+    // Giving ground: the walk played backwards.
+    let loops = if s.backing && action == Action::Walk {
+        -told.loops
+    } else {
+        told.loops
+    };
+    if let Some(pose) = clips.pose(model, action, loops) {
+        (show.key, show.pose) = (key::GAIT, pose);
+    }
+}
+
+/// A pose as last shown, with how much of it showed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Held {
+    rows: [u16; 2],
+    blend: u8,
+    weight: u8,
+}
+
+impl Held {
+    fn of(pose: Pose, weight: f32) -> Held {
+        Held {
+            rows: pose.rows,
+            blend: (pose.blend * 255.0) as u8,
+            weight: byte(weight),
+        }
+    }
+
+    /// This pose as a layer showing `weight` of it on the joints `mask`
+    /// covers; none at all when nothing was held.
+    pub fn layer(self, weight: f32, mask: Mask) -> PoseLayer {
+        if self.weight == 0 {
+            return PoseLayer::default();
+        }
+        PoseLayer {
+            frames: self.rows,
+            blend: self.blend,
+            weight: byte(weight),
+            mask: mask as u8,
+            flags: 0,
+        }
+    }
+}
+
+fn byte(weight: f32) -> u8 {
+    // Rounds without a library call: this runs for every man every frame.
+    (weight.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+/// What a man shows this frame, before any fade.
+#[derive(Clone, Copy, Debug)]
+pub struct Show {
+    /// Names the whole-body move: a change of it fades.
+    pub key: u8,
+    pub pose: Pose,
+    /// A move for the upper body alone: its name and pose.
+    pub upper: Option<(u8, Pose)>,
+    /// How long a change to this takes, in seconds (0 snaps).
+    pub fade: f32,
+}
+
+/// What one man last showed.
+#[derive(Clone, Copy, Debug)]
+pub struct Motion {
+    base: Held,
+    upper: Held,
+    /// The pose fading out, and its upper body.
+    from: Held,
+    from_upper: Held,
+    /// When the fade began, and how long it lasts.
+    changed: f32,
+    fade: f32,
+    /// When he was last drawn.
+    drawn: f32,
+    keys: [u8; 2],
+}
+
+impl Default for Motion {
+    fn default() -> Motion {
+        Motion {
+            base: Held::default(),
+            upper: Held::default(),
+            from: Held::default(),
+            from_upper: Held::default(),
+            changed: 0.0,
+            fade: 0.0,
+            drawn: f32::NEG_INFINITY,
+            keys: [0; 2],
+        }
+    }
+}
+
+impl Motion {
+    /// The pose he last showed, if he was drawn a moment ago.
+    pub fn held(&self, now: f32) -> Held {
+        if now - self.drawn > UNSEEN {
+            Held::default()
+        } else {
+            self.base
+        }
+    }
+
+    /// How much of the faded pose still shows at `now`.
+    fn fading(&self, now: f32) -> f32 {
+        if self.fade <= 0.0 {
+            return 0.0;
+        }
+        (1.0 - (now - self.changed) / self.fade).clamp(0.0, 1.0)
+    }
+
+    /// Show `show` at `now`: the layers to play over its base pose. A model
+    /// that is not `layered` (posed from bone rows) plays whole-body layers
+    /// only, so it is given no upper body; `detail` off (the coarsest level)
+    /// gives none at all and keeps no pose to fade from.
+    pub fn show(
+        &mut self,
+        now: f32,
+        show: Show,
+        layered: bool,
+        detail: bool,
+    ) -> [PoseLayer; POSE_LAYERS] {
+        let upper = show.upper.filter(|_| layered);
+        let keys = [show.key, upper.map_or(0, |(k, _)| k)];
+        if !detail {
+            // Keep only what the next frame asks of him: whether he walked.
+            (self.drawn, self.keys, self.fade) = (now, keys, 0.0);
+            self.base = Held::default();
+            self.upper = Held::default();
+            return [PoseLayer::default(); POSE_LAYERS];
+        }
+        if now - self.drawn > UNSEEN || now < self.drawn {
+            self.fade = 0.0;
+        } else if keys != self.keys {
+            let base = keys[0] != self.keys[0];
+            if show.fade > 0.0 {
+                // Fade from whichever of the two poses he mostly showed.
+                if self.fading(now) <= 0.5 {
+                    self.from = self.base;
+                    self.from_upper = self.upper;
+                    if self.upper.weight < 128 {
+                        self.from_upper.weight = 0;
+                    }
+                    if !base {
+                        // The legs carry on: only the upper body fades,
+                        // from what it was.
+                        if self.from_upper.weight == 0 {
+                            self.from_upper = self.base;
+                        }
+                        self.from.weight = 0;
+                    }
+                } else if base && self.from.weight == 0 {
+                    self.from = self.base;
+                }
+                self.changed = now;
+                self.fade = show.fade;
+            } else if base {
+                self.fade = 0.0;
+            }
+        }
+        self.drawn = now;
+        self.keys = keys;
+        self.base = Held::of(show.pose, 1.0);
+        self.upper = upper.map_or(Held::default(), |(_, p)| Held::of(p, 1.0));
+
+        let mut layers = [PoseLayer::default(); POSE_LAYERS];
+        let mut n = 0;
+        let mut push = |layer: PoseLayer| {
+            if layer.weight > 0 && n < POSE_LAYERS {
+                layers[n] = layer;
+                n += 1;
+            }
+        };
+        if let Some((_, pose)) = upper {
+            push(Held::of(pose, 1.0).layer(1.0, Mask::Upper));
+        }
+        let w = self.fading(now);
+        if w > 0.0 {
+            let held_upper = layered && self.from_upper.weight > 0;
+            if self.from.weight > 0 {
+                push(self.from.layer(w, Mask::All));
+            }
+            if held_upper {
+                push(self.from_upper.layer(w, Mask::Upper));
+            }
+        }
+        layers
+    }
+}
+
+#[cfg(test)]
+#[path = "motion_tests.rs"]
+mod tests;
