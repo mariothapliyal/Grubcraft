@@ -652,15 +652,15 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
     }
 }
 
-/// The tips card above the tray's left end, `field` being the screen between
-/// the bars. Its rectangle goes into `over` so clicks on it stay off the
+/// The tips card with its foot over `foot` and its left edge at `left`,
+/// `field` being the screen between the bars. Its rectangle goes into `over` so clicks on it stay off the
 /// world; a close box (when `closable`) sends [`HudEvent::ToggleTips`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tips(
     draw: &mut DrawList,
     press: &mut Press,
     field: Rect,
-    tray: Rect,
+    (left, foot): (i32, i32),
     input: HudInput,
     card: &TipsCard,
     over: &mut Vec<Rect>,
@@ -677,7 +677,7 @@ pub(crate) fn draw_tips(
         .map(|w| (w.len() as i32 * LINE_H).max(ICON) + 8)
         .sum();
     let h = PAD + 22 + body + PAD - 4;
-    let r = Rect::new(tray.x, (tray.y - h - 8).max(field.y + 4), w, h);
+    let r = Rect::new(left, (foot - h - 8).max(field.y + 4), w, h);
     over.push(r);
     draw.shadow(r, 3);
     draw.boxed(r, linen_light(), 2);
@@ -798,7 +798,7 @@ mod tests {
             &mut draw,
             &mut press,
             field,
-            tray,
+            (tray.x, tray.y),
             input,
             &card,
             &mut over,

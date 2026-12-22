@@ -406,7 +406,7 @@ impl Running {
             && self.menu.settings().hints
             && let Some(text) = self.coach.hints.line(now, &snap)
         {
-            crate::hud::draw_hint(&mut self.hud.draw, screen, text, 1);
+            return Some(self.draw_hint(screen, text, 1));
         }
         None
     }

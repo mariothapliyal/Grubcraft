@@ -47,25 +47,30 @@ impl Running {
     }
 
     /// Ctrl/Cmd+Alt+n: move the selection into group n and out of the rest.
+    /// An army stays one: its next order gives the newcomers their places.
     fn steal_into(&mut self, n: usize) {
         let regiments = self.selected.regiments().to_vec();
         let buildings = self.selected.structures().to_vec();
+        // A group holds regiments, or buildings of one type.
         if !regiments.is_empty() {
             self.hands.building_groups[n].clear();
-        } else if !buildings.is_empty() {
+        } else if let Some(&first) = buildings.first() {
             self.control_groups[n].clear();
             self.armies[n] = None;
+            let kind = self.building_of(first);
+            if (self.hands.building_groups[n].iter()).any(|&h| self.building_of(h) != kind) {
+                self.hands.building_groups[n].clear();
+            }
         }
         let gained = selection::steal(&mut self.control_groups, n, &regiments);
         selection::steal(&mut self.hands.building_groups, n, &buildings);
-        // Newcomers have no place in an army's shape, and one regiment left
-        // is no army.
-        if gained && self.armies[n].take().is_some() {
+        if gained && self.armies[n].is_some() {
             self.tell(format!(
-                "Group {} changed: no longer an army.",
+                "Moved into army {}: they take their places on its next order.",
                 army_label(n)
             ));
         }
+        // One regiment left is no army.
         for (army, group) in self.armies.iter_mut().zip(&self.control_groups) {
             if group.len() < 2 {
                 *army = None;

@@ -19,7 +19,7 @@ use crate::draw::{Color, DrawList, Rect, fit, mix, text_height, text_width, wrap
 use crate::group_bar::{self, GroupBar};
 use crate::hero::{self, HeroPanel};
 use crate::icons::{self, Icon};
-use crate::match_kit::{self, KitData};
+use crate::match_kit::{self, KitData, KitTip};
 use crate::orders::{self, Order, Orders, Wait};
 use crate::placer::{self, PlacePicker};
 use crate::powers::{self, PowerButton};
@@ -564,6 +564,7 @@ const WIDGET_RECRUIT: u32 = 18 << 24;
 const WIDGET_EXECUTE: u32 = 19 << 24;
 const WIDGET_DISMISS: u32 = 20 << 24;
 const WIDGET_BEACON: u32 = 21 << 24;
+pub(crate) const WIDGET_GROUP: u32 = 22 << 24;
 /// The match kit's buttons (the surrender vote's Yes and No).
 pub(crate) const WIDGET_KIT: u32 = 16 << 24;
 
@@ -660,6 +661,10 @@ pub struct Hud {
     press: Press,
     /// The top bar, alert badges and buttons over the battlefield as last drawn.
     over: Vec<Rect>,
+    /// Which of `over` are alert badges.
+    badges: std::ops::Range<usize>,
+    /// The control-group bar as last drawn.
+    group_bar: Option<Rect>,
     /// The button the mouse rests on and since when (ms), for tooltips.
     hover: Option<(u32, u64)>,
     /// A tooltip to show once the mouse has rested long enough, this frame.
@@ -811,6 +816,19 @@ struct Tip {
     note: String,
 }
 
+impl From<KitTip> for Tip {
+    fn from(t: KitTip) -> Tip {
+        Tip {
+            id: t.id,
+            anchor: t.anchor,
+            name: t.name,
+            key: t.key,
+            text: t.text,
+            note: String::new(),
+        }
+    }
+}
+
 /// A button's background, edge and text colours: dim while it can't be
 /// used, lit under the mouse (`hot`) and weld yellow while it waits for a
 /// click.
@@ -941,9 +959,17 @@ impl Hud {
             || self.over.iter().any(|r| r.contains(mouse.0, mouse.1))
     }
 
-    /// The panels drawn over the battlefield by the last [`Hud::frame`].
-    pub fn covered(&self) -> &[Rect] {
-        &self.over
+    /// The panels drawn over the battlefield by the last [`Hud::frame`]:
+    /// all but the alert badges, which move about as the view does.
+    pub fn covered(&self) -> impl Iterator<Item = Rect> + '_ {
+        (self.over.iter().enumerate())
+            .filter(|(i, _)| !self.badges.contains(i))
+            .map(|(_, &r)| r)
+    }
+
+    /// The control-group bar, if the last [`Hud::frame`] had one.
+    pub fn group_bar(&self) -> Option<Rect> {
+        self.group_bar
     }
 
     /// Forget what the mouse rests on. Call it on frames the HUD is not
@@ -1021,49 +1047,45 @@ impl Hud {
             &mut self.over,
             events,
         );
-        alerts::draw(
-            draw,
-            layout.field,
-            input,
-            &mut self.press,
-            data.alerts,
-            &mut self.over,
-            events,
-        );
-        // The group bar stands on the bar's left end, past a hero's panel.
+        // The group bar stands on the bar's left end, past a hero's panel
+        // and short of the idle-worker button.
         let left = data.hero.map_or(0, |_| hero::PANEL_RIGHT);
-        let over_before = self.over.len();
-        let bar_tip = group_bar::draw(
+        let right = (data.alerts.idle_workers).map_or(layout.field.right(), |_| {
+            alerts::idle_button(layout.field).x
+        });
+        let (group_bar, bar_tip) = group_bar::draw(
             draw,
-            (left, layout.bar.y, layout.field.right()),
+            (left, layout.bar.y, right),
             input,
             &mut self.press,
             &data.groups,
             &mut self.over,
             events,
         );
-        let bar_shown = self.over.len() > over_before;
         if let Some(t) = bar_tip {
-            self.tip = Some(Tip {
-                id: t.id,
-                anchor: t.anchor,
-                name: t.name,
-                key: t.key,
-                text: t.text,
-                note: String::new(),
-            });
+            self.tip = Some(t.into());
         }
+        let first_badge = self.over.len();
+        alerts::draw(
+            draw,
+            layout.field,
+            group_bar,
+            input,
+            &mut self.press,
+            data.alerts,
+            &mut self.over,
+            events,
+        );
+        let idle_button = usize::from(data.alerts.idle_workers.is_some());
+        self.badges = first_badge..self.over.len() - idle_button;
         // The chat stands over the hero's panel and the group bar, not on them.
+        let over_bar = group_bar.map_or(layout.bar.y, |b| b.y);
+        self.group_bar = group_bar;
         let mut chat_field = layout.field;
-        if data.hero.is_some() || bar_shown {
-            let mut top = layout.bar.y;
-            if data.hero.is_some() {
-                top = hero::panel_top(layout.bar.y);
-            } else if bar_shown {
-                top -= group_bar::TAB_H + 16;
-            }
-            chat_field.h = (top - chat_field.y).max(0);
-        }
+        let top = data
+            .hero
+            .map_or(over_bar, |_| hero::panel_top(layout.bar.y));
+        chat_field.h = (top - chat_field.y).max(0);
         let kit_tip = match_kit::draw(
             draw,
             layout.field,
@@ -1076,14 +1098,7 @@ impl Hud {
             events,
         );
         if let Some(t) = kit_tip {
-            self.tip = Some(Tip {
-                id: t.id,
-                anchor: t.anchor,
-                name: t.name,
-                key: t.key,
-                text: t.text,
-                note: String::new(),
-            });
+            self.tip = Some(t.into());
         }
         let place_tip = (data.picker.as_ref()).and_then(|picker| {
             placer::draw(
@@ -1111,7 +1126,7 @@ impl Hud {
                 draw,
                 &mut self.press,
                 layout.field,
-                layout.tray,
+                (layout.tray.x, over_bar),
                 input,
                 card,
                 &mut self.over,
@@ -1886,7 +1901,7 @@ impl Hud {
         if data.structure.is_none()
             && let Some(sel) = data
                 .selection
-                .filter(|s| s.regiments > 1 && !s.shapes.is_empty())
+                .filter(|s| data.cards.len() > 1 && !s.shapes.is_empty())
         {
             let strip = Rect::new(inner.x, inner.y, inner.w, SHAPE_CHIP_H);
             self.shape_chips(draw, strip, input, sel.shapes, events);
@@ -3808,14 +3823,17 @@ mod tests {
             assert!(all.contains(&key), "{key}");
             assert!(!in_match.contains(&key), "{key}");
         }
-        // Tab steps through a selection's types in a match; its next side
-        // is the sandbox's.
-        let side = |tools| {
+        // Tab steps through a selection's types in a match, and nothing
+        // else; its next side is the sandbox's.
+        let tab = |tools| -> Vec<&str> {
             (help_groups(tools).iter())
                 .flat_map(|(_, keys)| *keys)
-                .any(|(_, what)| what.starts_with("Next side"))
+                .filter(|(k, _)| *k == "Tab")
+                .map(|&(_, what)| what)
+                .collect()
         };
-        assert!(side(true) && !side(false));
+        assert_eq!(tab(false), ["Next type selected (Shift: back)"]);
+        assert_eq!(tab(true).len(), 2);
         // The clock and sound keys still work against the computer.
         for key in ["P", "- =", "M  N", "F11"] {
             assert!(in_match.contains(&key), "{key}");
@@ -4277,6 +4295,13 @@ mod tests {
             &[],
             extras(army(&shapes)),
         );
+        assert_eq!(ev, vec![HudEvent::ArmyShape(2)]);
+        // Nor does Tab putting one regiment of the three in focus hide it.
+        let focused = Selection {
+            regiments: 1,
+            ..army(&shapes)
+        };
+        let (ev, _) = run_with(&mut Hud::default(), click, &cards, &[], extras(focused));
         assert_eq!(ev, vec![HudEvent::ArmyShape(2)]);
         // One regiment has no row: the same spot is not a chip.
         let one = Selection {

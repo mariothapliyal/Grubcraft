@@ -5,15 +5,15 @@
 //! docs/08-ui-ux.md#screen-layout-1080p-reference.
 
 use crate::draw::{DrawList, Rect, text_height, text_width};
-use crate::hud::{HudEvent, HudInput};
+use crate::hud::{HudEvent, HudInput, WIDGET_GROUP};
 use crate::icons::{Icon, icon};
+use crate::match_kit::KitTip;
 use crate::ui::{Press, theme};
 
 pub const TAB_W: i32 = 52;
 pub const TAB_H: i32 = 42;
 const GAP: i32 = 3;
 const MARGIN: i32 = 8;
-const WIDGET: u32 = 22 << 24;
 const TIP: u32 = 140;
 
 /// One filled control group.
@@ -41,15 +41,6 @@ pub struct GroupBar<'a> {
     pub army_button: bool,
     /// The filled groups in the order of the keys, 1 to 9 and then 0.
     pub tabs: &'a [GroupTab],
-}
-
-/// A tooltip one of the bar's buttons asks for.
-pub(crate) struct BarTip {
-    pub id: u32,
-    pub anchor: Rect,
-    pub name: String,
-    pub key: String,
-    pub text: String,
 }
 
 /// Up to `n` boxes of one size in a row, left to right from (`x`, `y`): as
@@ -81,8 +72,8 @@ fn lock(draw: &mut DrawList, x: i32, y: i32) {
 
 /// Draw the bar between `left` and `right`, standing on `foot`; report
 /// clicks, note in `over` what takes the mouse from the battlefield, and
-/// hand back the tooltip asked for.
-#[allow(clippy::too_many_arguments)]
+/// hand back where it stands, if there is any of it, and the tooltip asked
+/// for.
 pub(crate) fn draw(
     draw: &mut DrawList,
     (left, foot, right): (i32, i32, i32),
@@ -91,13 +82,13 @@ pub(crate) fn draw(
     bar: &GroupBar,
     over: &mut Vec<Rect>,
     events: &mut Vec<HudEvent>,
-) -> Option<BarTip> {
+) -> (Option<Rect>, Option<KitTip>) {
     let first = usize::from(bar.army_button);
     let boxes = rects(left, foot, right, first + bar.tabs.len());
     let mut tip = None;
     for (i, &r) in boxes.iter().enumerate() {
         let hot = r.contains(input.mouse.0, input.mouse.1);
-        let id = WIDGET + i.checked_sub(first).map_or(100, |t| bar.tabs[t].key) as u32;
+        let id = WIDGET_GROUP + i.checked_sub(first).map_or(100, |t| bar.tabs[t].key) as u32;
         let (clicked, _) =
             press.widget(id, r, input.mouse, input.left_pressed, input.left_released);
         over.push(r);
@@ -115,7 +106,7 @@ pub(crate) fn draw(
             draw.text(x, r.bottom() - text_height(1) - 2, 1, theme::INK, word);
             if hot {
                 draw.border(r, 2, theme::WELD);
-                tip = Some(BarTip {
+                tip = Some(KitTip {
                     id: TIP,
                     anchor: r,
                     name: "Whole army".into(),
@@ -166,7 +157,7 @@ pub(crate) fn draw(
                 text.push_str(" A standing army.");
             }
             text.push_str(" Click to select, twice to go there.");
-            tip = Some(BarTip {
+            tip = Some(KitTip {
                 id: TIP + 1 + tab.key as u32,
                 anchor: r,
                 name: format!("Group {number}"),
@@ -178,7 +169,9 @@ pub(crate) fn draw(
             events.push(HudEvent::Group(tab.key));
         }
     }
-    tip
+    let area =
+        (boxes.first().zip(boxes.last())).map(|(a, b)| Rect::new(a.x, a.y, b.right() - a.x, a.h));
+    (area, tip)
 }
 
 #[cfg(test)]
@@ -193,5 +186,32 @@ mod tests {
         assert!(all.iter().all(|r| r.bottom() == 532));
         assert_eq!(rects(0, 540, 200, 11).len(), 3);
         assert!(rects(0, 540, 40, 11).is_empty());
+    }
+
+    #[test]
+    fn an_alert_to_the_south_stands_above_the_bar() {
+        use crate::alerts::{self, Alert, AlertData, AlertKind};
+        let field = Rect::new(0, 36, 1280, 516);
+        let bar = Rect::new(8, 502, 700, TAB_H);
+        let mut over = Vec::new();
+        alerts::draw(
+            &mut DrawList::default(),
+            field,
+            Some(bar),
+            HudInput::default(),
+            &mut Press::default(),
+            AlertData {
+                alerts: &[Alert {
+                    id: 1,
+                    kind: AlertKind::Attack,
+                    at: [300.0, 2000.0],
+                    fresh: true,
+                }],
+                idle_workers: None,
+            },
+            &mut over,
+            &mut Vec::new(),
+        );
+        assert!(over.len() == 1 && over[0].bottom() < bar.y, "{over:?}");
     }
 }

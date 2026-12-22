@@ -25,6 +25,8 @@ const FADE_MS: u64 = 1_000;
 pub const REPEAT_MS: u64 = 3_000;
 /// Most strips at once.
 pub const STRIPS: usize = 4;
+/// Most lines of a strip; the log has all of a longer one.
+const STRIP_LINES: usize = 4;
 /// Lines the log keeps.
 pub const LOG_KEEP: usize = 50;
 /// How long a refusal shows.
@@ -151,8 +153,6 @@ pub struct NewsView<'a> {
     pub objectives: &'a [Objective],
     /// The line about the replay on show.
     pub replay: Option<&'a str>,
-    /// How far above the command bar the refusal stands, to clear a hint.
-    pub refusal_lift: i32,
 }
 
 /// The news kept, and the panels' own state.
@@ -188,7 +188,10 @@ impl Feed {
             }
         };
         if self.entries.len() >= LOG_KEEP {
-            self.entries.pop_front();
+            // What a tool said goes before what happened.
+            let note = |e: &Entry| e.news.kind == AlertKind::Note;
+            let oldest = self.entries.iter().position(note).unwrap_or(0);
+            self.entries.remove(oldest);
         }
         self.entries.push_back(Entry {
             id,
@@ -213,10 +216,13 @@ impl Feed {
             .map(|(text, _)| text.as_str())
     }
 
-    /// The strips showing at `now`, oldest first.
+    /// The strips showing at `now`, oldest first. Only the newest note has
+    /// one, so that no run of them pushes news away.
     pub fn strips(&self, now: u64) -> Vec<&Entry> {
+        let mut noted = false;
         let mut out: Vec<&Entry> = (self.entries.iter().rev())
             .filter(|e| e.solid(now) > 0.0)
+            .filter(|e| e.news.kind != AlertKind::Note || !std::mem::replace(&mut noted, true))
             .take(STRIPS)
             .collect();
         out.reverse();
@@ -300,7 +306,7 @@ impl Feed {
             self.draw_log(draw, field, column, input, events);
         }
         if let Some(text) = self.refusal(input.now_ms) {
-            draw_refusal(draw, view.screen, view.refusal_lift, text);
+            draw_refusal(draw, view.screen, view.avoid, text);
         }
         self.press.end_frame(input.left_released);
     }
@@ -572,13 +578,13 @@ impl Feed {
     }
 }
 
-/// A strip's words, on one line or two.
+/// A strip's words, on up to [`STRIP_LINES`] lines.
 fn strip_lines(e: &Entry, width: i32) -> Vec<String> {
     let counted = if e.count > 1 { COUNT_W } else { 0 };
     let room = width - EDGE_W - ICON - 4 * PAD - counted;
     let mut lines = wrap(&e.news.text, 1, room);
-    if lines.len() > 2 {
-        let rest = lines.split_off(1).join(" ");
+    if lines.len() > STRIP_LINES {
+        let rest = lines.split_off(STRIP_LINES - 1).join(" ");
         lines.push(fit(&rest, 1, room));
     }
     lines
@@ -635,14 +641,34 @@ fn feed_column(field: Rect, view: &NewsView, banners: Option<Rect>) -> Rect {
     if there.h > here.h { there } else { here }
 }
 
-fn draw_refusal(draw: &mut DrawList, screen: (i32, i32), lift: i32, text: &str) {
-    let bar_top = HudLayout::new(screen).bar.y;
-    let text = fit(text, 1, screen.0 - 40);
-    let w = text_width(&text, 1) + 24;
-    let h = LINE_H + 8;
-    let r = Rect::new((screen.0 - w) / 2, bar_top - h - 6 - lift, w, h);
+/// `r` moved up until it touches none of `avoid`, or where it is if that
+/// would take it above `top`.
+pub fn lifted_clear(r: Rect, avoid: &[Rect], top: i32) -> Rect {
+    let mut up = r;
+    while let Some(under) = avoid.iter().find(|a| a.intersect(up).is_some()) {
+        up.y = under.y - up.h - GAP;
+    }
+    if up.y < top { r } else { up }
+}
+
+/// Where the refusal of `lines` stands: over the command bar's middle, above
+/// whatever of `avoid` is there.
+fn refusal_rect(screen: (i32, i32), avoid: &[Rect], lines: &[String]) -> Rect {
+    let widest = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
+    let (w, h) = (widest + 24, lines.len() as i32 * LINE_H + 8);
+    let field = HudLayout::new(screen).field;
+    let home = Rect::new((screen.0 - w) / 2, field.bottom() - h - 6, w, h);
+    lifted_clear(home, avoid, field.y)
+}
+
+fn draw_refusal(draw: &mut DrawList, screen: (i32, i32), avoid: &[Rect], text: &str) {
+    let lines = wrap(text, 1, screen.0 - 64);
+    let r = refusal_rect(screen, avoid, &lines);
     panel(draw, r, 1.0);
-    draw.text_centered(r, 1, theme::BAD_INK, &text);
+    for (k, line) in lines.iter().enumerate() {
+        let row = Rect::new(r.x, r.y + 4 + k as i32 * LINE_H, r.w, LINE_H);
+        draw.text_centered(row, 1, theme::BAD_INK, line);
+    }
 }
 
 fn faded(c: Color, solid: f32) -> Color {
@@ -713,6 +739,43 @@ mod tests {
     }
 
     #[test]
+    fn notes_push_no_news_off_the_field_nor_out_of_the_log() {
+        let mut feed = Feed::default();
+        feed.push(news("The enemy has lit the beacon"), 0, 0);
+        for i in 0..80 {
+            feed.push(News::new(AlertKind::Note, format!("Note {i}")), 10, 0);
+        }
+        let shown: Vec<&str> = (feed.strips(20).iter())
+            .map(|e| e.news.text.as_str())
+            .collect();
+        assert_eq!(shown, ["The enemy has lit the beacon", "Note 79"]);
+        assert_eq!(feed.log().count(), LOG_KEEP);
+        assert_eq!(
+            feed.log().next().unwrap().news.text,
+            "The enemy has lit the beacon"
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_whole_and_clear_of_the_hint_and_the_group_bar() {
+        let long = "Army 10 is out of its shape: order it as a whole once, then send others to \
+                    join it. A drawn road can take 12 regiments now (others have orders queued)";
+        for screen in [(853, 480), (1280, 720)] {
+            let field = HudLayout::new(screen).field;
+            let groups = Rect::new(8, field.bottom() - 50, screen.0 / 2, 42);
+            let hint = Rect::new(screen.0 / 2 - 200, field.bottom() - 60, 400, 40);
+            let lines = wrap(long, 1, screen.0 - 64);
+            let free = refusal_rect(screen, &[], &lines);
+            assert_eq!(free.bottom(), field.bottom() - 6);
+            let r = refusal_rect(screen, &[groups, hint], &lines);
+            assert!(r.intersect(groups).is_none() && r.intersect(hint).is_none());
+            assert!(r.x >= 0 && r.right() <= screen.0 && r.y >= field.y);
+            // Nowhere to go: where it always is.
+            assert_eq!(refusal_rect(screen, &[field], &lines), free);
+        }
+    }
+
+    #[test]
     fn a_repeated_line_counts_up_for_three_seconds() {
         let mut feed = Feed::default();
         feed.push(news("A"), 0, 0);
@@ -756,7 +819,7 @@ mod tests {
             let field = HudLayout::new(screen).field;
             for r in &shown {
                 assert!(r.right() <= field.right() && r.bottom() <= field.bottom());
-                assert_eq!(r.h, 2 * LINE_H + 2 * PAD, "two lines");
+                assert_eq!(r.h, STRIP_LINES as i32 * LINE_H + 2 * PAD);
                 for q in draw.quads.iter().filter(|q| q.ch().is_some()) {
                     let (x, y) = (i32::from(q.pos[0]), i32::from(q.pos[1]));
                     if (r.y..r.bottom() - 4).contains(&y) && x >= r.x {

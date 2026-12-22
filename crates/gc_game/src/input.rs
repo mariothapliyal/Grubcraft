@@ -161,6 +161,7 @@ impl ApplicationHandler for App {
                 }
                 r.input.cursor = Some(position);
             }
+            WindowEvent::MouseWheel { delta, .. } if r.news_wheel(delta) => {}
             // Over the bar the wheel zooms about the middle; a trackpad's
             // scroll there does not pan.
             WindowEvent::MouseWheel {
@@ -184,23 +185,18 @@ impl ApplicationHandler for App {
                 };
                 r.person_pull_back(notches);
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                if r.news_wheel(delta) {
-                    return;
+            WindowEvent::MouseWheel { delta, .. } => match delta {
+                MouseScrollDelta::LineDelta(_, y) => r.zoom_at_pointer(0.88f32.powf(y)),
+                // Trackpads send pixel deltas: two-finger scroll pans, as in
+                // every Mac map app.
+                MouseScrollDelta::PixelDelta(p) => {
+                    let size = r.window.inner_size();
+                    r.drag_view(
+                        -p.x as f32 / size.width as f32,
+                        p.y as f32 / size.height as f32,
+                    );
                 }
-                match delta {
-                    MouseScrollDelta::LineDelta(_, y) => r.zoom_at_pointer(0.88f32.powf(y)),
-                    // Trackpads send pixel deltas: two-finger scroll pans, as in
-                    // every Mac map app.
-                    MouseScrollDelta::PixelDelta(p) => {
-                        let size = r.window.inner_size();
-                        r.drag_view(
-                            -p.x as f32 / size.width as f32,
-                            p.y as f32 / size.height as f32,
-                        );
-                    }
-                }
-            }
+            },
             WindowEvent::PinchGesture { delta, .. } => {
                 r.zoom_at_pointer(1.0 - delta as f32);
             }
@@ -250,7 +246,8 @@ impl ApplicationHandler for App {
                     // Tab steps through the types selected; with nothing
                     // selected it is the sandbox's next side.
                     if code == KeyCode::Tab {
-                        if down && !event.repeat {
+                        // Alt, Ctrl or Cmd with it is the system's.
+                        if down && !event.repeat && !r.input.alt && !r.input.command {
                             r.tab_key(r.input.shift);
                         }
                         return;
@@ -406,7 +403,6 @@ impl ApplicationHandler for App {
                         }
                         // Shift+R: the dev tool; plain R is the grid's Formation.
                         KeyCode::KeyR if down && !event.repeat && reload_key => r.reload_data(),
-                        // The grid's keys leave Cmd/Ctrl/Alt chords to the system.
                         // Ctrl+A: the whole army.
                         KeyCode::KeyA
                             if down
@@ -418,6 +414,7 @@ impl ApplicationHandler for App {
                         {
                             r.select_whole_army();
                         }
+                        // The grid's keys leave Cmd/Ctrl/Alt chords to the system.
                         KeyCode::KeyQ if grid_key => r.battle_press(hud::SLOT_MOVE),
                         KeyCode::KeyW if grid_key => r.battle_press(hud::SLOT_ATTACK),
                         // A advances (attack-move); with a hero selected, A and S

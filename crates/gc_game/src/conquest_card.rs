@@ -1311,7 +1311,11 @@ impl Running {
 }
 
 /// Whether regiment `h` is a worker.
-fn is_worker(regiments: &Regiments, units: &[ConquestUnitRecord], h: RegimentHandle) -> bool {
+pub(crate) fn is_worker(
+    regiments: &Regiments,
+    units: &[ConquestUnitRecord],
+    h: RegimentHandle,
+) -> bool {
     regiments.get(h).is_some_and(|r| {
         units
             .get(usize::from(r.unit))

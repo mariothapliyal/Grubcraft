@@ -9,12 +9,15 @@ use gc_audio::VoiceLine;
 use gc_sim::{RegimentHandle, StructureHandle, UnitId};
 use gc_ui::Icon;
 use gc_ui::group_bar::GroupTab;
+use gc_ui::hud::HudLayout;
 use glam::{Vec2, Vec3};
 
 use crate::camera::Glide;
 use crate::convert::drawn_position;
 use crate::selection::{Clicks, Focus, Kind, Picked, Promised};
-use crate::{DOUBLE_TAP, Running, army_label, buildings, person_hud, selection, sounds};
+use crate::{
+    DOUBLE_TAP, Running, army_label, buildings, conquest_card, person_hud, selection, sounds,
+};
 
 /// What these controls keep between frames; a new match starts it afresh.
 #[derive(Default)]
@@ -47,7 +50,7 @@ impl Running {
         (self.hands.focus).regiments(self.selected.regiments(), |h| self.unit_of(h))
     }
 
-    /// Tab, and Shift+Tab (`back`): the next type in the selection. With
+    /// Tab, and Shift+Tab (`back`): the next type in a mixed selection. With
     /// nothing selected it commands the next side, where the sandbox's tools
     /// work.
     pub(crate) fn tab_key(&mut self, back: bool) {
@@ -58,23 +61,23 @@ impl Running {
             return;
         }
         let regiments = &self.world.regiments;
-        self.hands.focus.step(
+        let stepped = self.hands.focus.step(
             self.selected.regiments(),
             |h| regiments.get(h).map(|r| r.unit),
             back,
         );
-        // What was armed belonged to the type that was in focus.
-        self.hud.armed = None;
-        self.set_build_menu(false);
-        self.sandbox.dirty = true;
+        if stepped {
+            // What was armed belonged to the type that was in focus.
+            self.hud.armed = None;
+            self.set_build_menu(false);
+            self.sandbox.dirty = true;
+        }
     }
 
     /// Whether `h` is a Conquest worker.
     pub(crate) fn is_worker(&self, h: RegimentHandle) -> bool {
         self.conquest_match()
-            && (self.world.regiments.get(h))
-                .and_then(|r| self.data.conquest_units.get(usize::from(r.unit)))
-                .is_some_and(gc_data::conquest::ConquestUnitRecord::worker)
+            && conquest_card::is_worker(&self.world.regiments, self.data.conquest_units, h)
     }
 
     /// Your regiments that fight: all but the workers.
@@ -105,26 +108,20 @@ impl Running {
 
     /// The part of the window the field shows in, in physical pixels.
     fn field_rect(&self) -> (Vec2, Vec2) {
-        let size = self.window.inner_size();
         let (screen, scale) = self.ui_screen();
-        let foot = gc_ui::hud::HudLayout::new(screen).bar.y as f32 * scale;
-        (Vec2::ZERO, Vec2::new(size.width as f32, foot))
+        let field = HudLayout::new(screen).field;
+        let corner = |x: i32, y: i32| Vec2::new(x as f32, y as f32) * scale;
+        (
+            corner(field.x, field.y),
+            corner(field.right(), field.bottom()),
+        )
     }
 
     /// Whether a point of the world shows on the field.
     fn on_screen(&self, p: Vec3) -> bool {
-        let (lo, hi) = self.field_rect();
-        let size = self.window.inner_size();
-        let clip = self.active_camera().view_proj() * p.extend(1.0);
-        if clip.w <= 0.0 {
-            return false;
-        }
-        let ndc = clip.truncate() / clip.w;
-        let at = Vec2::new(
-            (ndc.x * 0.5 + 0.5) * size.width as f32,
-            (0.5 - ndc.y * 0.5) * size.height as f32,
-        );
-        at.cmpge(lo).all() && at.cmple(hi).all()
+        let (screen, _) = self.ui_screen();
+        crate::hud::project_ahead(self.active_camera().view_proj(), p, screen)
+            .is_some_and(|[x, y]| HudLayout::new(screen).field.contains(x as i32, y as i32))
     }
 
     /// A click on your regiment `h`: it alone (Shift adds or removes it);
@@ -153,7 +150,7 @@ impl Running {
     }
 
     /// The building type of `h`.
-    fn building_of(&self, h: StructureHandle) -> Option<gc_sim::BuildingId> {
+    pub(crate) fn building_of(&self, h: StructureHandle) -> Option<gc_sim::BuildingId> {
         self.world.structures()?.get(h).map(|s| s.building)
     }
 

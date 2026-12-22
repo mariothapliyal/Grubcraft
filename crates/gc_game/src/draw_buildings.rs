@@ -345,8 +345,8 @@ impl Running {
     /// stage, shaken by the blows on it, the crews on tier upgrades, and
     /// fallen buildings sinking (after `Art::begin`).
     pub(crate) fn push_building_models(&mut self) {
-        let picked = self.selected.structures().to_vec();
         let ghost = self.building_ghost_view();
+        let picked = self.selected.structures();
         let (Some(art), Some(structures)) = (&mut self.art, self.world.structures()) else {
             return;
         };

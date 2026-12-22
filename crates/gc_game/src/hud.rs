@@ -20,7 +20,7 @@ use gc_ui::hud::{
     Selection, ShapeChip, SlotState, StatusStrip,
 };
 use gc_ui::match_kit::{KitData, PauseBanner, PingMark, VoteBanner, Wheel};
-use gc_ui::news::{Feed, NewsEvent, NewsView};
+use gc_ui::news::{Feed, NewsEvent, NewsView, Objective};
 use gc_ui::orders::{self, Order as UiOrder, Orders, Wait};
 use gc_ui::placer::{PlaceLater, PlacePicker, PlaceRow, PlaceSide};
 use gc_ui::powers::{POWER_KEYS, PowerButton};
@@ -105,6 +105,8 @@ pub const SLOT_TORCHES: usize = 9;
 /// Plant stakes (C), in Conquest.
 pub const SLOT_PLANT: usize = 10;
 pub const SLOT_FALL_BACK: usize = 11;
+/// Where the mouse is for panels that don't have it: off the screen.
+const NOWHERE: (i32, i32) = (-1, -1);
 const LABELS: [&str; GRID_SLOTS] = [
     "Move",
     "Attack",
@@ -181,6 +183,11 @@ struct Note {
     /// Sim ticks when it first happened and when it last did.
     born: u32,
     last: u32,
+}
+
+/// Whether `kind` tells of something finished at home rather than a danger.
+fn finished(kind: AlertKind) -> bool {
+    matches!(kind, AlertKind::Built | AlertKind::Trained)
 }
 
 #[derive(Clone, Copy)]
@@ -340,6 +347,7 @@ impl HudState {
     /// mouse touches the edge all the time, scrolling there.
     pub fn release_buttons(&mut self) {
         self.hud = Hud::default();
+        self.news.hide();
         self.input = HudInput::default();
         self.left_held = false;
         self.right_held = false;
@@ -390,11 +398,13 @@ impl HudState {
             return;
         }
         if self.notes.len() >= MAX_NOTES {
-            // A thing finished gives way before a danger does.
-            let spare = (self.notes.iter())
-                .position(|n| matches!(n.kind, AlertKind::Built | AlertKind::Trained))
-                .unwrap_or(0);
-            self.notes.remove(spare);
+            // A thing finished gives way to a danger, and never takes one's
+            // place.
+            let spare = self.notes.iter().position(|n| finished(n.kind));
+            if spare.is_none() && finished(kind) {
+                return;
+            }
+            self.notes.remove(spare.unwrap_or(0));
         }
         self.next_note += 1;
         self.notes.push(Note {
@@ -448,9 +458,11 @@ impl HudState {
         }
     }
 
-    /// The alert that happened most recently.
+    /// The danger that came most recently, else the thing finished last.
     fn latest_note(&self) -> Option<Note> {
-        self.notes.iter().max_by_key(|n| n.last).copied()
+        (self.notes.iter())
+            .max_by_key(|n| (!finished(n.kind), n.last))
+            .copied()
     }
 }
 
@@ -827,7 +839,7 @@ impl Running {
     /// The cursor in UI pixels; off-screen when the mouse has left the window.
     pub fn ui_cursor(&self) -> (i32, i32) {
         let scale = self.ui_scale();
-        self.input.cursor.map_or((-1, -1), |c| {
+        self.input.cursor.map_or(NOWHERE, |c| {
             ((c.x as f32 / scale) as i32, (c.y as f32 / scale) as i32)
         })
     }
@@ -915,7 +927,7 @@ impl Running {
         }
         let picked_structure = self.picked_structure();
         let focused = self.focused();
-        if !focused.iter().any(|&h| self.is_worker(h)) && self.conquest_match() {
+        if self.conquest_match() && !focused.iter().any(|&h| self.is_worker(h)) {
             self.set_build_menu(false);
             if matches!(
                 self.hud.armed,
@@ -1572,7 +1584,9 @@ impl Running {
             });
 
         let mut input = std::mem::take(&mut hud.input);
-        input.mouse = cursor;
+        // The open log lies over the HUD: what is under it has no mouse.
+        let log_has_mouse = hud.news.log_open() && hud.news.wants(cursor);
+        input.mouse = if log_has_mouse { NOWHERE } else { cursor };
         input.shift = self.input.shift;
         input.now_ms = now_ms;
         hud.draw.clear();
@@ -1756,22 +1770,18 @@ impl Running {
             .or_else(|| self.plans_hint())
             .or_else(|| self.man_hint())
             .or_else(|| self.climb_hint());
-        if let Some(text) = &hint {
-            draw_hint(&mut self.hud.draw, screen, text, 0);
-        }
-        let card = self.draw_coach(screen);
+        let hint = hint.map(|text| self.draw_hint(screen, &text, 0));
+        let coach = self.draw_coach(screen);
         let siege = self.draw_siege_panel(screen);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
-        let hinted = hint.is_some();
-        let mut avoid: Vec<gc_ui::Rect> = self.hud.hud.covered().to_vec();
-        avoid.extend(card.into_iter().chain(siege).chain(vote));
-        self.run_news(
-            screen,
-            input,
-            &avoid,
-            if hinted { 40 } else { 0 },
-            over_field,
-        );
+        let mut avoid: Vec<gc_ui::Rect> = self.hud.hud.covered().collect();
+        avoid.extend([hint, coach, siege, vote].into_iter().flatten());
+        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
+        let news_input = HudInput {
+            mouse: if hud_has_mouse { NOWHERE } else { cursor },
+            ..input
+        };
+        self.run_news(screen, news_input, &avoid, over_field);
         upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,
@@ -1794,13 +1804,10 @@ impl Running {
         screen: (i32, i32),
         input: HudInput,
         avoid: &[gc_ui::Rect],
-        refusal_lift: i32,
         over_field: usize,
     ) {
         let objectives = self.objectives();
-        if self.hud.news.countdown(&objectives) && !self.catching_up() {
-            self.ui_sound(sounds::UiSound::Countdown);
-        }
+        self.hear_countdown(&objectives);
         let replay = self.replay_line();
         let view = NewsView {
             screen,
@@ -1808,7 +1815,6 @@ impl Running {
             avoid,
             objectives: &objectives,
             replay: replay.as_deref(),
-            refusal_lift,
         };
         let before = self.hud.draw.quads.len();
         let mut events = Vec::new();
@@ -1824,6 +1830,37 @@ impl Running {
                 NewsEvent::Report => self.open_post_game(),
             }
         }
+    }
+
+    /// The sound of a banner's clock coming to 60, 30 and 10 seconds.
+    pub(crate) fn hear_countdown(&mut self, objectives: &[Objective]) {
+        if self.hud.news.countdown(objectives) && !self.catching_up() {
+            self.ui_sound(sounds::UiSound::Countdown);
+        }
+    }
+
+    /// A line of help, centred just above the bar and the control groups, on
+    /// two lines where the window is too narrow for one. `row` 0 is the line
+    /// just above the bar, 1 the one above that. Returns where it stands.
+    pub(crate) fn draw_hint(&mut self, screen: (i32, i32), text: &str, row: i32) -> gc_ui::Rect {
+        use gc_ui::draw::{text_width, wrap};
+        let (h, pad) = (gc_ui::draw::LINE_H, 8);
+        let lines = wrap(text, 1, screen.0 - 4 * pad);
+        let w = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0) + 2 * pad;
+        let tall = h * lines.len() as i32 + pad;
+        let x = (screen.0 - w) / 2;
+        let foot = (self.hud.hud.group_bar())
+            .filter(|bar| bar.x < x + w && bar.right() > x)
+            .map_or(screen.1 - gc_ui::hud::BAR_HEIGHT, |bar| bar.y);
+        let panel = gc_ui::Rect::new(x, foot - tall - 2 * pad - row * (h + 3 * pad), w, tall);
+        let draw = &mut self.hud.draw;
+        draw.shadow(panel, 3);
+        draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
+        for (i, line) in lines.iter().enumerate() {
+            let y = panel.y + pad / 2 + h * i as i32;
+            draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
+        }
+        panel
     }
 
     /// The line about the replay on show.
@@ -2596,7 +2633,6 @@ impl Running {
     /// Look at `p`: a short way glides there, a long one cuts.
     pub fn look_at(&mut self, p: Vec2) {
         let smooth = self.menu.settings().smooth_camera;
-        self.director.stop();
         self.camera_mut();
         if self.hands.glide.look_at(&mut self.camera, p, smooth) {
             let height = self
@@ -3017,29 +3053,6 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
     }
 }
 
-/// A line of help, centred just above the bar, on two lines where the window
-/// is too narrow for one.
-/// `row` 0 is the line just above the bar, 1 the one above that.
-pub(crate) fn draw_hint(draw: &mut DrawList, screen: (i32, i32), text: &str, row: i32) {
-    use gc_ui::draw::{text_width, wrap};
-    let (h, pad) = (gc_ui::draw::LINE_H, 8);
-    let lines = wrap(text, 1, screen.0 - 4 * pad);
-    let w = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
-    let tall = h * lines.len() as i32;
-    let panel = gc_ui::Rect::new(
-        (screen.0 - w) / 2 - pad,
-        screen.1 - gc_ui::hud::BAR_HEIGHT - tall - 3 * pad - row * (h + 3 * pad),
-        w + 2 * pad,
-        tall + pad,
-    );
-    draw.shadow(panel, 3);
-    draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
-    for (i, line) in lines.iter().enumerate() {
-        let y = panel.y + pad / 2 + h * i as i32;
-        draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
-    }
-}
-
 /// Seconds a revive has left from the ticks the front of its queue has, or
 /// the "not under way" mark when nothing counts down yet.
 pub(crate) fn revive_secs_of(ticks_left: Option<u32>) -> u32 {
@@ -3199,7 +3212,11 @@ fn preview_hero(color: [u8; 3]) -> HeroPanel<'static> {
 
 /// Where the world point `p` appears on a screen of `screen` UI pixels;
 /// `None` when it is behind the camera.
-fn project_ahead(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> Option<[f32; 2]> {
+pub(crate) fn project_ahead(
+    view_proj: glam::Mat4,
+    p: Vec3,
+    screen: (i32, i32),
+) -> Option<[f32; 2]> {
     let clip = view_proj * p.extend(1.0);
     (clip.w > 1e-4).then(|| to_screen(Vec2::new(clip.x, clip.y) / clip.w, screen))
 }
@@ -3450,5 +3467,18 @@ mod tests {
             h.latest_note().unwrap().at.x,
             (MAX_NOTES + 2) as f32 * 100.0
         );
+        // A thing finished neither takes a danger's place nor its jump.
+        h.note(AlertKind::Trained, Vec2::ZERO, 500);
+        h.note(AlertKind::Attack, Vec2::new(300.0, 300.0), 501);
+        h.note(AlertKind::Built, Vec2::ZERO, 502);
+        assert_eq!(h.latest_note().unwrap().kind, AlertKind::Attack);
+        assert_eq!(h.notes.len(), MAX_NOTES);
+        assert!(!h.notes.iter().any(|n| finished(n.kind)));
+        let mut h = HudState::default();
+        h.note(AlertKind::Built, Vec2::ZERO, 10);
+        assert_eq!(h.latest_note().unwrap().kind, AlertKind::Built);
+        h.note(AlertKind::Rout, Vec2::new(300.0, 300.0), 20);
+        h.note(AlertKind::Trained, Vec2::ZERO, 30);
+        assert_eq!(h.latest_note().unwrap().kind, AlertKind::Rout);
     }
 }

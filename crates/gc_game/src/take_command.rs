@@ -1427,6 +1427,7 @@ impl Running {
     fn draw_first_person_banners(&mut self, screen: (i32, i32), mut top: i32) {
         let mut lines: Vec<String> = self.replay_line().into_iter().collect();
         let objectives = self.objectives();
+        self.hear_countdown(&objectives);
         for o in self.hud.news.banners(&objectives) {
             let time = o
                 .left_secs

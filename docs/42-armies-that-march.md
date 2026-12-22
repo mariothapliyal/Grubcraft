@@ -960,6 +960,10 @@ the line standing, now all of it fights, and both sides lose more.
   group, and the next order to the army takes them with it. This is where
   reinforcements meet armies: a refilled or newly raised regiment is
   selected and sent with `Alt+number`.
+- **Move in.** `Ctrl+Alt+number` puts the selection in the group without
+  an order and takes it out of every other group. The army stays locked;
+  its next order as a whole gives the newcomers their places. An army
+  with fewer than two regiments left by it is a plain group.
 - **One standard.** Each army of the side you command shows one tall pole
   over its middle with a wide flag in your colour and as many pale bars
   across it as its group's number (ten for key 0, the HUD's group 10),

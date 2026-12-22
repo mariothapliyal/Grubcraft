@@ -193,7 +193,7 @@ pub struct AlertData<'a> {
 }
 
 /// Where the idle-worker button sits: the `field`'s bottom-right corner.
-fn idle_button(field: Rect) -> Rect {
+pub(crate) fn idle_button(field: Rect) -> Rect {
     Rect::new(
         field.right() - MARGIN - IDLE_W,
         (field.bottom() - MARGIN - IDLE_H).max(field.y),
@@ -205,10 +205,13 @@ fn idle_button(field: Rect) -> Rect {
 /// Draw the alert badges and the idle-worker button, report clicks, and note
 /// in `over` every rectangle that now takes the mouse from the battlefield.
 /// `field` is the screen between the bars (see
-/// [`HudLayout::field`](crate::hud::HudLayout::field)).
+/// [`HudLayout::field`](crate::hud::HudLayout::field)). A badge that would
+/// lie on `groups`, the control-group bar, stands above it.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     draw: &mut DrawList,
     field: Rect,
+    groups: Option<Rect>,
     input: HudInput,
     press: &mut Press,
     data: AlertData,
@@ -218,9 +221,12 @@ pub fn draw(
     // Badges can overlap; the one drawn last is on top and takes the click.
     let mut clicked = None;
     for a in data.alerts {
-        let Some((r, side)) = badge_for(a.at, field) else {
+        let Some((mut r, side)) = badge_for(a.at, field) else {
             continue;
         };
+        if let Some(bar) = groups.filter(|b| b.intersect(r).is_some()) {
+            r.y = bar.y - BADGE - ARROW * 2;
+        }
         let hot = r.contains(input.mouse.0, input.mouse.1);
         let (hit, _) = press.widget(
             WIDGET_ALERT + (a.id & 0xFF_FFFF),
@@ -315,6 +321,7 @@ mod tests {
         draw(
             &mut d,
             field(top),
+            None,
             input,
             &mut press,
             data,
