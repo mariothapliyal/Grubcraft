@@ -25,6 +25,7 @@ mod ransom;
 mod riverwork;
 mod shelter;
 mod siegework;
+mod watch;
 
 use gc_sim::economy::{GRUB_SLOTS, MARROW_SLOTS, SUPPLY_LIMIT};
 use gc_sim::structures::{
@@ -227,6 +228,8 @@ pub struct Steward {
     damwork: damwork::Damwork,
     /// Heroes it had cast an ability lately, and when.
     cast: Vec<(RegimentHandle, u32)>,
+    /// When it next looks to its towers and gates (see [`watch`]).
+    next_watch: u32,
     /// The tick it may next pay a ransom (see [`ransom`]).
     next_ransom: u32,
     /// When a besieger may next look for a spot at its forward camp (see
@@ -375,6 +378,7 @@ impl Steward {
         if !siege {
             self.shelter(s, clicks, &look);
         }
+        self.watch(s, clicks, &look);
         // Heroes before the army, which would spend all there is.
         self.hire_heroes(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
@@ -1173,6 +1177,14 @@ impl Steward {
                 .flatten()
                 .map(|b| (b, self.inner_spot(look)))
         };
+        // The Choir's first chord, once it can train: without one it has no
+        // Resonance for its powers.
+        let sing = || {
+            (s.plan.chords && production > 0 && !Steward::sings(s, look))
+                .then(|| s.kit.housing())
+                .flatten()
+                .and_then(|b| Some((b, self.chord_site(s, look, b)?)))
+        };
         // The opening's towers by the hall.
         let tower = || {
             let towers = look
@@ -1270,6 +1282,7 @@ impl Steward {
                 .or_else(tune)
                 .or_else(|| self.waystation(s, look))
                 .or_else(first)
+                .or_else(sing)
                 .or_else(tower)
                 .or_else(works)
                 .or_else(hatch)
@@ -1344,13 +1357,21 @@ impl Steward {
     /// Where to put housing: for the Brood, a Pustule carrying the veins
     /// towards the nearest seep they don't reach; for the Choir, a
     /// Resonator by a seep it doesn't tune yet, or where it makes the best
-    /// chord over those it does; else at home.
+    /// chord with those it has; else at home.
     fn housing_spot(&self, s: &Sense, look: &Look, b: &KitBuilding) -> Vec2 {
         let home = self.home.unwrap_or(Vec2::ZERO);
         let site = match s.kit.economy {
-            EconomyStyle::Tuned => (b.stats.tunes)
-                .and_then(|(r, _)| self.tune_site(s, look, r))
-                .or_else(|| self.chord_site(s, look, b).filter(|_| s.plan.chords)),
+            EconomyStyle::Tuned => {
+                let tune = || (b.stats.tunes).and_then(|(r, _)| self.tune_site(s, look, r));
+                let sing = || self.chord_site(s, look, b).filter(|_| s.plan.chords);
+                // Its first chord comes before another seep: until it has
+                // one it has no Resonance, and so no powers.
+                if Steward::sings(s, look) {
+                    tune().or_else(sing)
+                } else {
+                    sing().or_else(tune)
+                }
+            }
             EconomyStyle::Veins if b.stats.flags & VEINS != 0 => s.world.economy().and_then(|e| {
                 e.nodes()
                     .filter(|n| n.resource == Resource::Grub && n.left > LOW)

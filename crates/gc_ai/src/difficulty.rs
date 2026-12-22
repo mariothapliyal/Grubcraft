@@ -56,9 +56,6 @@ impl Difficulty {
                 morale_targeting: false,
                 timed_hammer: false,
                 save_wavering: false,
-                relief: false,
-                second_line: 0,
-                finish_bloodied: false,
                 focus_fire: false,
                 ground: false,
                 read_ground: false,
@@ -86,9 +83,6 @@ impl Difficulty {
                 // off. Only the Warlord, who rehearses, still times it.
                 timed_hammer: false,
                 save_wavering: true,
-                relief: false,
-                second_line: 0,
-                finish_bloodied: false,
                 focus_fire: true,
                 ground: true,
                 read_ground: true,
@@ -121,9 +115,6 @@ impl Difficulty {
                 // off. Only the Warlord, who rehearses, still times it.
                 timed_hammer: false,
                 save_wavering: true,
-                relief: false,
-                second_line: 0,
-                finish_bloodied: false,
                 focus_fire: true,
                 ground: true,
                 read_ground: true,
@@ -146,9 +137,6 @@ impl Difficulty {
                 morale_targeting: true,
                 timed_hammer: true,
                 save_wavering: true,
-                relief: false,
-                second_line: 0,
-                finish_bloodied: false,
                 focus_fire: true,
                 ground: true,
                 read_ground: true,
@@ -187,14 +175,6 @@ pub struct Knobs {
     pub timed_hammer: bool,
     /// Pulls wavering regiments out of the line before they break.
     pub save_wavering: bool,
-    /// Relieves a tired line: a regiment about to be able to break falls
-    /// back once a fresher one has its enemy (docs/18-ai.md, "Relief").
-    pub relief: bool,
-    /// Keeps this share of a line of [`SECOND_FROM`](crate::captain) or
-    /// more behind it as a second one, percent.
-    pub second_line: u8,
-    /// Goes for enemies bloodied enough to break.
-    pub finish_bloodied: bool,
     /// Several regiments gang up on one enemy to make local odds, each
     /// where there is room for it beside the others (rather than pushing
     /// into them, which throws both out of order).

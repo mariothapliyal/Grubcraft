@@ -156,19 +156,23 @@ impl Captain {
             let n = ambush::line_ambushers(line.len());
             shock = line.drain(..n).collect();
         }
-        // The reserve: line regiments from near the middle, if there are
-        // enough to spare them.
-        let keep = match ctx.knobs.second_line {
-            _ if self.doctrine == Doctrine::SkirmishScreen => 0,
-            share if share > 0 && line.len() >= SECOND_FROM => {
-                (line.len() * usize::from(share) / 100).max(1)
+        // The reserve: a line regiment from near the middle, if there are
+        // enough to spare one.
+        let mut reserve: Option<usize> = None;
+        if ctx.knobs.reserve
+            && line.len() >= RESERVE_FROM
+            && self.doctrine != Doctrine::SkirmishScreen
+        {
+            let existing = line
+                .iter()
+                .copied()
+                .find(|&k| self.members[k].home == Role::Reserve);
+            let pick = existing.or_else(|| line.iter().copied().min_by(by_middle));
+            if let Some(k) = pick {
+                line.retain(|&x| x != k);
+                reserve = Some(k);
             }
-            _ => usize::from(ctx.knobs.reserve && line.len() >= RESERVE_FROM),
-        };
-        // Those in reserve already stay there.
-        let front = |k: &usize| self.members[*k].home != Role::Reserve;
-        line.sort_by(|a, b| front(a).cmp(&front(b)).then(by_middle(a, b)));
-        let mut reserve: Vec<usize> = line.drain(..keep).collect();
+        }
 
         // The line, left to right as they stand now so nobody crosses.
         line.sort_by(by_lateral);
@@ -294,11 +298,8 @@ impl Captain {
             };
             self.assign(k, Role::Hammer, Vec2::new(cx, back));
         }
-        // The reserve, spread evenly behind the line.
-        reserve.sort_by(by_lateral);
-        for (i, &k) in reserve.iter().enumerate() {
-            let across = (i as f32 + 0.5) / reserve.len() as f32 - 0.5;
-            let slot = Vec2::new(across * total, line_depth + RESERVE_BACK + depth[k] * 0.5);
+        if let Some(k) = reserve {
+            let slot = Vec2::new(0.0, line_depth + RESERVE_BACK + depth[k] * 0.5);
             self.assign(k, Role::Reserve, slot);
         }
         self.lay_ambush(ctx);
@@ -307,7 +308,7 @@ impl Captain {
         let slowest = line
             .iter()
             .chain(&ranged)
-            .chain(&reserve)
+            .chain(reserve.iter())
             .filter_map(|&k| view.get(self.members[k].handle))
             .map(|r| view.pace(r))
             .fold(f32::MAX, f32::min);

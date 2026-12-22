@@ -71,17 +71,24 @@ const FLEE_FIRE: f32 = 8.0;
 /// The priority of marching out of a fire: before anything else.
 const FLEE_PRIORITY: u8 = u8::MAX;
 
-/// Each of `party`'s regiments that stands in burning woods, and isn't
-/// fighting, marches [`FLEE_FIRE`] tiles away from the fire's middle round
+/// Each of `party`'s regiments in `view` that is `whose` and stands in burning woods, and
+/// isn't fighting or on a wall, marches [`FLEE_FIRE`] tiles away from the fire's middle round
 /// it, before anything else it was to do (docs/32-changing-land.md,
 /// "Woods that burn").
-fn flee_fire(view: &Perception, world: &World, party: PlayerId, wants: &mut Vec<Want>) {
+fn flee_fire(
+    view: &Perception,
+    world: &World,
+    party: PlayerId,
+    whose: impl Fn(&perception::Seen) -> bool,
+    wants: &mut Vec<Want>,
+) {
     let fires = world.fires();
     if fires.is_empty() {
         return;
     }
-    for r in view.regiments.iter().filter(|r| r.owner == party) {
-        if !r.in_fire || r.engaged || r.broken() {
+    for r in (view.regiments.iter()).filter(|r| r.owner == party && whose(r)) {
+        let on_wall = || (world.regiments.get(r.handle)).is_some_and(|r| r.on_wall);
+        if !r.in_fire || r.engaged || r.broken() || on_wall() {
             continue;
         }
         // The middle of the fire near it: the rows in reach (the fires
@@ -379,8 +386,8 @@ impl Mind {
                 crests: &crests,
             };
             realm.tick(world, ctx, out);
-            // No fires of its own in Conquest: its realm doesn't march its
-            // troops out of one (docs/41, step 6).
+            // No fires of its own in Conquest: its workers and buildings
+            // stand about the field (docs/41, step 6).
             self.torches(view);
             self.stances(view);
             self.orders.release(view.tick, out);
@@ -405,7 +412,7 @@ impl Mind {
             };
             self.captain.think(&mut ctx, &mut self.wants);
             self.smoke_out(view, world);
-            flee_fire(view, world, self.party, &mut self.wants);
+            flee_fire(view, world, self.party, |_| true, &mut self.wants);
             self.orders.decide(view, &mut self.wants);
         }
         self.torches(view);

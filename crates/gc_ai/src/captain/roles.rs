@@ -42,14 +42,6 @@ impl Captain {
         } else {
             None
         };
-        // Spent regiments stay behind while anyone fresher is left to fight.
-        let fresher = self.members.iter().any(|m| {
-            !m.spent
-                && m.class != Class::Ranged
-                && view
-                    .get(m.handle)
-                    .is_some_and(|r| !r.broken() && r.to_spare() > TIRED)
-        });
         for k in 0..self.members.len() {
             let mut m = self.members[k];
             let Some(r) = view.get(m.handle) else {
@@ -60,25 +52,10 @@ impl Captain {
             }
             if r.engaged {
                 // Locked in melee: nothing an order can change, but horse
-                // whose charge is spent may pull out to charge again, and a
-                // tired regiment once a fresher one has its enemy. When the
-                // fight ends the role picks up from here.
+                // whose charge is spent may pull out to charge again. When
+                // the fight ends the role picks up from here.
                 m.evading = None;
-                if self.relieved(ctx, r, fighting) {
-                    m.spent = true;
-                    if !matches!(m.role, Role::Hunter | Role::Recover) {
-                        m.home = m.role;
-                    }
-                    m.role = Role::Recover;
-                    m.target = None;
-                    m.retreat_to = Some(self.place(ctx, m.slot + Vec2::new(0.0, RECOVER_BACK)));
-                    wants.push(Want {
-                        regiment: m.handle,
-                        act: Act::FallBack,
-                        priority: 4,
-                        group: 0,
-                    });
-                } else if m.role == Role::Hammer && m.striking {
+                if m.role == Role::Hammer && m.striking {
                     let target = m.target.and_then(|t| view.get(t));
                     if target.is_some_and(|t| self.cycles(ctx, &m, r, t)) {
                         m.pulled_out = Some(view.tick);
@@ -106,8 +83,7 @@ impl Captain {
                 // One place to fall back to, not a new one every look.
                 m.retreat_to = Some(self.place(ctx, m.slot + Vec2::new(0.0, RECOVER_BACK)));
             }
-            if m.role == Role::Recover && r.morale == MoraleState::Steady && !(m.spent && fresher) {
-                m.spent = false;
+            if m.role == Role::Recover && r.morale == MoraleState::Steady {
                 m.role = m.home;
                 m.retreat_to = None;
             }
@@ -167,26 +143,6 @@ impl Captain {
             }
             self.members[k] = m;
         }
-    }
-
-    /// Whether `r`, fighting, is tired and a fresher friend has the enemy
-    /// it fights, so it can fall back before it breaks.
-    fn relieved(&self, ctx: &Ctx, r: &Seen, fighting: &[&Seen]) -> bool {
-        if !ctx.knobs.relief || r.falling_back || r.to_spare() > TIRED {
-            return false;
-        }
-        let near = |a: &Seen, f: &Seen| gap_between(a, f) <= HAS_HIM;
-        fighting.iter().filter(|f| near(r, f)).any(|f| {
-            ctx.view.regiments.iter().any(|g| {
-                g.handle != r.handle
-                    && !ctx.view.hostile(ctx.party, g.owner)
-                    && ctx.view.unit(g).class != Class::Ranged
-                    && !g.broken()
-                    && !g.falling_back
-                    && g.to_spare() >= FRESH
-                    && near(g, f)
-            })
-        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -367,19 +323,6 @@ impl Captain {
             .and_then(|t| view.get(t))
             .filter(|t| !t.broken() && t.pos.distance(r.pos) < 45.0)
             .map(|t| t.handle);
-        // Or a friend tiring in its fight, to take it over.
-        let tiring = fighting.iter().filter(|f| {
-            ctx.knobs.relief
-                && f.engaged
-                && f.pos.distance(r.pos) < SUPPORT_TILES
-                && view.regiments.iter().any(|g| {
-                    g.owner == party
-                        && g.engaged
-                        && !g.broken()
-                        && g.to_spare() < TIRING
-                        && gap_between(g, f) <= HAS_HIM
-                })
-        });
         // A breach first; then a gap in the line with the enemy coming at
         // it, before helping anywhere else.
         let breach: Vec<&&Seen> = breach.collect();
@@ -388,11 +331,7 @@ impl Captain {
             _ => self.best_melee_target(
                 ctx,
                 r,
-                breach
-                    .into_iter()
-                    .chain(finish)
-                    .chain(support)
-                    .chain(tiring),
+                breach.into_iter().chain(finish).chain(support),
                 on,
                 keep,
             ),
@@ -921,11 +860,6 @@ impl Captain {
                 s += 1.0;
             }
             let wavering = f.morale == MoraleState::Wavering;
-            if knobs.finish_bloodied && f.to_spare() <= TIRED {
-                // It can break now: a blow in its flank or rear, or one
-                // more regiment on it, and it runs.
-                s += 1.5;
-            }
             if Some(f.handle) == self.focus {
                 s += 1.0;
             }
@@ -967,12 +901,14 @@ impl Captain {
                     -0.8
                 };
             }
-            // Two on one is the aim; a third is better spent elsewhere.
+            // Each to its own enemy, unless the odds above call for two on
+            // one: an enemy left alone goes for a flank. (Preferring to
+            // pair up lost more battles, docs/18.)
             let n = i32::from(count(on, f.handle)) - i32::from(keep == Some(f.handle));
             s += if knobs.focus_fire {
                 match n {
                     0 => 0.0,
-                    1 => 0.8,
+                    1 => -0.5,
                     2 => -0.6,
                     _ => -2.0,
                 }

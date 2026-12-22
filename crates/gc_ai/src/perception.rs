@@ -110,11 +110,8 @@ pub struct Seen {
     /// Soldiers standing, and at full strength.
     pub models: u16,
     pub full: u16,
-    /// Share of its full hit points left (its health bar), and the share it
-    /// must be down to before it can rout (the mark on that bar; 0 for one
-    /// that never routs).
+    /// Share of its full hit points left (its health bar).
     pub health: f32,
-    pub break_at: f32,
     pub moving: bool,
     /// Not marching (it may be fighting): what formation discipline goes by.
     pub still: bool,
@@ -160,11 +157,6 @@ impl Seen {
     /// Shaken: wavering, or worse.
     pub fn shaken(&self) -> bool {
         self.morale != MoraleState::Steady
-    }
-
-    /// How much of its full health it can still lose before it can rout.
-    pub fn to_spare(&self) -> f32 {
-        self.health - self.break_at
     }
 
     /// Fraction of full strength still standing.
@@ -377,11 +369,6 @@ impl Perception {
                 models: r.models,
                 full: stats.models,
                 health: health.map_or(1.0, |(left, full)| left as f32 / full.max(1) as f32),
-                break_at: if self.units[r.unit as usize].stalwart {
-                    0.0
-                } else {
-                    f32::from(r.break_at) / 100.0
-                },
                 moving: r.moving,
                 still: r.still,
                 engaged: r.engaged,

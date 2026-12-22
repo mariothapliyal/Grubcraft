@@ -1299,6 +1299,7 @@ pub(crate) mod tests {
             "shelter" => plan.shelter_from = 0,
             "towers" => plan.minds_towers = false,
             "chords" => plan.chords = false,
+            "watch" => plan.keeps_watch = false,
             "guards" => plan.guards = false,
             other => panic!("no habit called {other}"),
         }

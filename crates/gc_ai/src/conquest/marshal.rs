@@ -558,6 +558,10 @@ impl Marshal {
             for note in self.fordwatch.watch(s, c.crests, &mut self.wants) {
                 c.journal.note(s.now, note);
             }
+            // (The Captain's flee a fire in the battle.)
+            let battle = self.battle.as_ref();
+            let ours = |r: &Seen| battle.is_none_or(|b| b.view.get(r.handle).is_none());
+            crate::flee_fire(view, s.world, party, ours, &mut self.wants);
             self.orders.decide(view, &mut self.wants);
         }
         self.orders.release(s.now, out);
@@ -787,6 +791,7 @@ impl Marshal {
             crests: c.crests,
         };
         b.captain.think(&mut ctx, &mut self.battle_wants);
+        crate::flee_fire(&b.view, s.world, party, |_| true, &mut self.battle_wants);
         self.orders.decide(&b.view, &mut self.battle_wants);
     }
 

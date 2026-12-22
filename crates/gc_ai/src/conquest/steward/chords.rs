@@ -1,14 +1,14 @@
-//! Where the Choir's next Resonator goes once every seep near it is tuned
-//! (docs/18-ai.md, "Steward"): the corner that lets the ones it has sing
-//! best together.
+//! Where a Resonator lets the ones the Choir has sing best together
+//! (docs/18-ai.md, "Steward").
 //!
-//! Three buildings that link make a chord, and a tuned seep inside one
-//! yields 10 to 30 percent more, the more the larger the chord
-//! (docs/03-factions.md, "The Choir"). Before this its Resonators beyond
-//! the seeps went up behind the hall, in a clump whose chords covered no
-//! seep at all.
+//! Three buildings that link make a chord. A tuned seep inside one yields
+//! 10 to 30 percent more, the more the larger the chord, and the first few
+//! chords charge the Resonance its powers cost (docs/03-factions.md, "The
+//! Choir"). The seeps lie too far apart for the Resonators that tune them
+//! to link by themselves, so a corner is put up for it: the first as soon
+//! as two could sing with it, the rest once every seep near is tuned.
 
-use gc_sim::chords::{MAX_HARMONY, MIN_HARMONY};
+use gc_sim::chords::{MAX_CHARGING_CHORDS, MAX_HARMONY, MIN_HARMONY};
 use glam::Vec2;
 
 use super::super::Sense;
@@ -21,12 +21,21 @@ const STEP: f32 = 2.0;
 /// The least it asks of a corner, in percent of one seep's yield: less,
 /// and the building is safer at home.
 const WORTH: f32 = 12.0;
+/// What a chord that charges Resonance is worth, in the same measure.
+const CHARGES: f32 = 25.0;
 /// What a tile further from home costs, in the same measure.
 const FAR: f32 = 0.3;
 
 impl Steward {
+    /// Whether it has a chord at all, or a building going up that may make
+    /// one.
+    pub(super) fn sings(s: &Sense, look: &Look) -> bool {
+        s.world.chords().iter().any(|c| c.owner == s.party)
+            || (look.mine.iter()).any(|m| m.stats.links > 0 && !m.finished())
+    }
+
     /// The corner for a linking building `b` that adds the most to what
-    /// the seeps it tunes yield, if one is worth it.
+    /// the seeps it tunes yield and its Resonance, if one is worth it.
     pub(super) fn chord_site(&self, s: &Sense, look: &Look, b: &KitBuilding) -> Option<Vec2> {
         let reach = f32::from(b.stats.links);
         if reach <= 0.0 {
@@ -44,29 +53,38 @@ impl Steward {
             .filter(|m| m.stats.links > 0)
             .map(|m| (m.at(), f32::from(m.stats.links)))
             .collect();
-        if tuned.is_empty() || linkers.len() < 2 {
+        if linkers.len() < 2 {
             return None;
         }
-        // What each tuned seep gets now, with those going up finished.
+        // What each tuned seep gets now, with those going up finished, and
+        // how many chords there are.
         let mut now = vec![0.0f32; tuned.len()];
+        let mut chords = 0;
         for (i, &(a, ra)) in linkers.iter().enumerate() {
             for (j, &(b, rb)) in linkers.iter().enumerate().skip(i + 1) {
                 for &(c, rc) in &linkers[j + 1..] {
-                    sing([a, b, c], ra.min(rb).min(rc), &tuned, &mut now);
+                    chords += sing([a, b, c], ra.min(rb).min(rc), &tuned, &mut now);
                 }
             }
         }
+        // As many charge as two fewer than the buildings that link.
+        let charging = |chords: u32, linkers: usize| {
+            chords.min(linkers as u32 - 2).min(MAX_CHARGING_CHORDS) as f32
+        };
+        let charges = charging(chords, linkers.len());
         let gain = |p: Vec2| {
             let near: Vec<&(Vec2, f32)> = (linkers.iter())
                 .filter(|(a, r)| a.distance(p) <= r.min(reach) - 1.0)
                 .collect();
             let mut then = now.clone();
+            let mut more = chords;
             for (i, &&(a, ra)) in near.iter().enumerate() {
                 for &&(b, rb) in &near[i + 1..] {
-                    sing([a, b, p], ra.min(rb).min(reach), &tuned, &mut then);
+                    more += sing([a, b, p], ra.min(rb).min(reach), &tuned, &mut then);
                 }
             }
             then.iter().zip(&now).map(|(t, n)| t - n).sum::<f32>()
+                + CHARGES * (charging(more, linkers.len() + 1) - charges)
         };
         let mut best: Option<(f32, Vec2)> = None;
         // Every place that links with two of them is this near one.
@@ -95,12 +113,16 @@ impl Steward {
 
 /// Raise `yields` to what a chord with corners `t`, its links at most
 /// `reach`, gives each of `seeps` inside it (as `gc_sim::chords` does).
-fn sing(t: [Vec2; 3], reach: f32, seeps: &[Vec2], yields: &mut [f32]) {
+/// Returns how many chords that is: 1, or 0 if they don't make one.
+fn sing(t: [Vec2; 3], reach: f32, seeps: &[Vec2], yields: &mut [f32]) -> u32 {
     let [a, b, c] = t;
     if a.distance(b) > reach || b.distance(c) > reach || c.distance(a) > reach {
-        return;
+        return 0;
     }
     let twice = (b - a).perp_dot(c - a).abs();
+    if twice <= 0.0 {
+        return 0;
+    }
     let most = reach * reach * 0.866;
     let share = (twice / most).min(1.0);
     let harmony = f32::from(MIN_HARMONY) + share * f32::from(MAX_HARMONY - MIN_HARMONY);
@@ -110,10 +132,11 @@ fn sing(t: [Vec2; 3], reach: f32, seeps: &[Vec2], yields: &mut [f32]) {
             (c - b).perp_dot(*p - b),
             (a - c).perp_dot(*p - c),
         ];
-        if twice > 0.0 && (d.iter().all(|&v| v >= 0.0) || d.iter().all(|&v| v <= 0.0)) {
+        if d.iter().all(|&v| v >= 0.0) || d.iter().all(|&v| v <= 0.0) {
             *y = y.max(harmony);
         }
     }
+    1
 }
 
 #[cfg(test)]
@@ -125,12 +148,12 @@ mod tests {
         let seeps = [Vec2::new(6.0, 4.0), Vec2::new(-6.0, 4.0)];
         let mut y = [0.0; 2];
         let t = [Vec2::ZERO, Vec2::new(12.0, 0.0), Vec2::new(6.0, 10.4)];
-        sing(t, 14.0, &seeps, &mut y);
+        assert_eq!(sing(t, 14.0, &seeps, &mut y), 1);
         assert!(y[0] > 20.0 && y[0] < 30.0, "{y:?}");
         assert_eq!(y[1], 0.0);
         // Corners too far apart to link make none.
         let mut far = [0.0; 2];
-        sing(t.map(|p| p * 2.0), 14.0, &seeps, &mut far);
+        assert_eq!(sing(t.map(|p| p * 2.0), 14.0, &seeps, &mut far), 0);
         assert_eq!(far, [0.0; 2]);
     }
 }

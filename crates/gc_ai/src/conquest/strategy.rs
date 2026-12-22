@@ -34,6 +34,8 @@ pub struct Strategy {
     /// while the rest carries on with its attack; without it any raid
     /// brings the whole army home.
     pub guards: bool,
+    /// Points its towers together and locks its gates in an attack.
+    pub keeps_watch: bool,
     /// The Choir: puts Resonators where their chords cover its seeps.
     pub chords: bool,
     /// Reckons with the towers about a battle: where its line stands, and
@@ -223,6 +225,7 @@ impl Strategy {
                 weighs_odds: false,
                 draws_off: false,
                 powers: Powers::Never,
+                keeps_watch: false,
                 chords: false,
                 minds_towers: false,
                 shelter_from: 0,
@@ -246,6 +249,7 @@ impl Strategy {
                 weighs_odds: true,
                 draws_off: true,
                 powers: Powers::Homely,
+                keeps_watch: false,
                 chords: true,
                 minds_towers: true,
                 shelter_from: 7,
@@ -269,6 +273,7 @@ impl Strategy {
                 weighs_odds: true,
                 draws_off: true,
                 powers: Powers::All,
+                keeps_watch: true,
                 chords: true,
                 minds_towers: true,
                 shelter_from: 13,
@@ -292,6 +297,7 @@ impl Strategy {
                 weighs_odds: true,
                 draws_off: true,
                 powers: Powers::All,
+                keeps_watch: true,
                 chords: true,
                 minds_towers: true,
                 shelter_from: 13,
