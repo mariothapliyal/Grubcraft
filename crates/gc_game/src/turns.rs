@@ -58,7 +58,7 @@ impl Running {
         }
         // Turns arrive on the host's clock, which stops with them.
         let into_tick = match &self.online {
-            Some(o) => o.clock.into_tick(now),
+            Some(o) => o.clock.shown_for(now),
             None => self.sim_clock,
         };
         self.alpha = (into_tick.as_secs_f32() / TICK.as_secs_f32()).min(1.0);

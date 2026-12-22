@@ -114,10 +114,10 @@ impl Running {
             let told = |line: String| News::new(AlertKind::Site, line).at(village);
             match e {
                 Event::HamletMet { players, .. } if players >> side & 1 != 0 => {
-                    lines.push(told(hamlet_marks::met_line(name, view.kind).into()));
+                    lines.push(told(hamlet_marks::met_line(name, view.kind)));
                 }
                 Event::HamletStance { player, stance, .. } if player == side && met => {
-                    lines.push(told(hamlet_marks::stance_line(name, stance).into()));
+                    lines.push(told(hamlet_marks::stance_line(name, stance)));
                 }
                 Event::HamletSacked {
                     by,
@@ -139,7 +139,7 @@ impl Running {
                 Event::HamletRaised { at, .. } if met => {
                     let at = from_fx_vec(at);
                     if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
-                        lines.push(told(hamlet_marks::raised_line(name).into()));
+                        lines.push(told(hamlet_marks::raised_line(name)));
                     }
                 }
                 _ => {}

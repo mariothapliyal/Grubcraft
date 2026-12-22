@@ -192,22 +192,20 @@ impl Running {
                 Event::FirstSight { player, site, at } if player == side => {
                     if let Some(s) = world.sites().get(usize::from(site)) {
                         hud.note(gc_ui::alerts::AlertKind::Site, from_fx_vec(at), tick);
-                        lines.push(
-                            told(site_marks::found_line(s.setup.kind).into()).at(from_fx_vec(at)),
-                        );
+                        lines.push(told(site_marks::found_line(s.setup.kind)).at(from_fx_vec(at)));
                     }
                 }
                 Event::CacheTaken { player, .. } if player == side => {
-                    lines.push(told(site_marks::cache_line().into()));
+                    lines.push(told(site_marks::cache_line()));
                 }
                 Event::ScarClaimed { player, .. } if player == side => {
                     lines.push(told(site_marks::scar_line().to_string()));
                 }
                 Event::CaravanRescued { player, .. } if player == side => {
-                    lines.push(told(site_marks::rescued_line().into()));
+                    lines.push(told(site_marks::rescued_line()));
                 }
                 Event::CaravanRobbed { player, .. } if player == side => {
-                    lines.push(told(site_marks::robbed_line().into()));
+                    lines.push(told(site_marks::robbed_line()));
                 }
                 Event::CaravanGone { at } => {
                     let known = (world.sites().iter())
