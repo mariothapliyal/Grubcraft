@@ -370,6 +370,20 @@ fn routers_do_not_run_home_through_the_enemy() {
     }
 }
 
+/// An enemy who stands his ground on their way home does not keep them
+/// running for ever: they stay clear of him and rally there.
+#[test]
+fn routers_rally_with_the_enemy_standing_between_them_and_home() {
+    for y in [130, 170] {
+        let mut w = with_a_hall(98, y);
+        let (spears, skitters) = losing_fight(&mut w);
+        until(&mut w, skitters, MoraleState::Routing, 20 * 120).unwrap();
+        assert!(order(&mut w, 0, spears, 100, 100));
+        let rallied = until(&mut w, skitters, MoraleState::Wavering, 20 * 40);
+        assert!(rallied.is_some(), "{:?}", w.regiments.get(skitters));
+    }
+}
+
 /// In a Field Battle they make for the ground they deployed on.
 #[test]
 fn routers_in_a_field_battle_run_for_their_own_ground() {
