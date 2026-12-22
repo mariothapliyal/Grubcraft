@@ -27,9 +27,11 @@
 //! Below [`WAVER_BELOW`] points, and within [`WAVER_MARGIN`] of its
 //! breaking point, a regiment is *wavering* and deals less damage. At zero
 //! it *routs*: it breaks off, ignores orders and runs from
-//! the enemy, a little slower than it marches. Its rout shakes friends
+//! the enemy, a little slower than it marches, making for home as it goes
+//! (see [`Home`]). Its rout shakes friends
 //! nearby and heartens the enemies who broke it. After [`RALLY_SECONDS`]
-//! with no enemy near, it rallies, wavering. A regiment that routs again
+//! with no enemy near, or [`RALLY_SECONDS_LED`] by its general or one of
+//! its halls, it rallies, wavering. A regiment that routs again
 //! within [`SHATTER_SECONDS`] is *shattered*: it runs, then stands where it
 //! stops and never takes orders again; in Conquest it leaves the field
 //! then, and its supply is free again (see [`gone_home`]). Regiments whose
@@ -147,6 +149,8 @@ const ROUT_PACE_PERCENT: i32 = 90;
 const FLEE_TILES: i32 = 10;
 /// Seconds with no enemy within `RALLY_CLEAR_TILES` before routers rally.
 pub const RALLY_SECONDS: u32 = 10;
+/// The same for routers near their side's general, or by one of its halls.
+pub const RALLY_SECONDS_LED: u32 = 5;
 const RALLY_CLEAR_TILES: i32 = 20;
 /// Routing again within this many seconds of the last rout shatters a regiment.
 pub const SHATTER_SECONDS: u32 = 120;
@@ -171,6 +175,17 @@ impl MoraleState {
     pub fn broken(self) -> bool {
         matches!(self, MoraleState::Routing | MoraleState::Shattered)
     }
+}
+
+/// Where broken men run for: the nearest place their side's losses are made
+/// good in a Conquest, the ground they deployed on in a Field Battle.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Home {
+    pub at: FxVec2,
+    /// They are there: they run no further than the enemy makes them.
+    pub reached: bool,
+    /// Standing there they rally as fast as beside their general.
+    pub heartens: bool,
 }
 
 /// Starting (and highest) morale for a regiment of this unit, in tenths.
@@ -234,6 +249,7 @@ pub(crate) fn update(
     vision: &Vision,
     tick: u32,
     map_tiles: u32,
+    home: impl Fn(&Regiments, usize) -> Option<Home>,
 ) {
     for i in 0..regs.alive.len() {
         // Half a second out of step with the melee blows.
@@ -244,9 +260,21 @@ pub(crate) fn update(
         let stats = &units[regs.unit[i] as usize];
         if stats.morale != 0 {
             if regs.morale_state[i].broken() {
-                flee(regs, combat, stances, vision, i, map_tiles);
-            } else {
-                check(regs, combat, stances, vision, stats, i, tick, map_tiles);
+                let home = home(regs, i);
+                flee(regs, combat, stances, vision, i, map_tiles, home);
+            } else if check(regs, combat, stances, vision, stats, i, tick) {
+                let home = home(regs, i);
+                rout(
+                    regs,
+                    combat,
+                    stances,
+                    vision,
+                    i,
+                    tick,
+                    map_tiles,
+                    stats.files,
+                    home,
+                );
             }
         }
         regs.losses[i] = 0;
@@ -255,8 +283,8 @@ pub(crate) fn update(
     }
 }
 
-/// The once-a-second check for a regiment that is still in the fight.
-#[allow(clippy::too_many_arguments)]
+/// The once-a-second check for a regiment that is still in the fight:
+/// whether its nerve has gone, and it breaks (see [`rout`]).
 fn check(
     regs: &mut Regiments,
     combat: &Combat,
@@ -265,8 +293,7 @@ fn check(
     stats: &UnitStats,
     i: usize,
     tick: u32,
-    map_tiles: u32,
-) {
+) -> bool {
     let full = i32::from(regs.full_models[i].max(1));
     // Casualties already come at the battle's pace (see
     // `combat::BATTLE_PACE_PERCENT`); the steady drains in a fight are scaled
@@ -354,25 +381,16 @@ fn check(
     } else {
         why
     };
-    if morale > 0 {
-        regs.morale_state[i] =
-            if morale < WAVER_BELOW * SCALE && strength <= break_at + u32::from(WAVER_MARGIN) {
-                MoraleState::Wavering
-            } else {
-                MoraleState::Steady
-            };
-    } else {
-        rout(
-            regs,
-            combat,
-            stances,
-            vision,
-            i,
-            tick,
-            map_tiles,
-            stats.files,
-        );
+    if morale == 0 {
+        return true;
     }
+    regs.morale_state[i] =
+        if morale < WAVER_BELOW * SCALE && strength <= break_at + u32::from(WAVER_MARGIN) {
+            MoraleState::Wavering
+        } else {
+            MoraleState::Steady
+        };
+    false
 }
 
 /// Soldiers still fighting near regiment `i`: (its side's, the enemy's).
@@ -403,12 +421,12 @@ fn local_strength(
 /// Whether regiment `i` is shattered and has run [`RALLY_SECONDS`] with no
 /// enemy near: done with the war.
 pub(crate) fn gone_home(regs: &Regiments, i: usize) -> bool {
-    regs.morale_state[i] == MoraleState::Shattered && clear_long_enough(regs, i)
+    regs.morale_state[i] == MoraleState::Shattered && clear_for(regs, i, RALLY_SECONDS)
 }
 
-/// Whether broken regiment `i` has run [`RALLY_SECONDS`] with no enemy near.
-fn clear_long_enough(regs: &Regiments, i: usize) -> bool {
-    u32::from(regs.rout_clock[i]) >= RALLY_SECONDS * TICKS_PER_SECOND
+/// Whether broken regiment `i` has run `seconds` with no enemy near.
+fn clear_for(regs: &Regiments, i: usize, seconds: u32) -> bool {
+    u32::from(regs.rout_clock[i]) >= seconds * TICKS_PER_SECOND
 }
 
 /// Regiment `i` gains `points` of morale at once (a champion's win), or
@@ -523,6 +541,7 @@ fn rout(
     tick: u32,
     map_tiles: u32,
     files: u16,
+    home: Option<Home>,
 ) {
     let again = regs.last_rout[i] != 0
         && tick + 1 - regs.last_rout[i] <= SHATTER_SECONDS * TICKS_PER_SECOND;
@@ -589,12 +608,13 @@ fn rout(
             );
         }
     });
-    flee(regs, combat, stances, vision, i, map_tiles);
+    flee(regs, combat, stances, vision, i, map_tiles, home);
 }
 
-/// Steer a routing regiment away from the enemy, and rally (or, shattered,
-/// stand) once the enemy has been gone long enough. Enemies its side can't
-/// see don't count.
+/// Steer a routing regiment away from the enemy and towards `home`, and
+/// rally (or, shattered, stand) once the enemy has been gone long enough.
+/// Enemies its side can't see don't count.
+#[allow(clippy::too_many_arguments)]
 fn flee(
     regs: &mut Regiments,
     combat: &Combat,
@@ -602,6 +622,7 @@ fn flee(
     vision: &Vision,
     i: usize,
     map_tiles: u32,
+    home: Option<Home>,
 ) {
     let p = regs.position[i];
     let owner = regs.owner[i];
@@ -629,18 +650,39 @@ fn flee(
         regs.rout_clock[i] = 0;
     } else {
         regs.rout_clock[i] = regs.rout_clock[i].saturating_add(TICKS_PER_SECOND as u16);
-        if clear_long_enough(regs, i) {
+        let heartened = regs.led[i] || home.is_some_and(|h| h.reached && h.heartens);
+        let rallies = heartened
+            && regs.morale_state[i] == MoraleState::Routing
+            && clear_for(regs, i, RALLY_SECONDS_LED);
+        if rallies || clear_for(regs, i, RALLY_SECONDS) {
             regs.target[i] = None;
             rally_now(regs, i);
             return;
         }
+        // Nobody after them: straight home, by a way round what lies
+        // between.
+        if let Some(h) = home {
+            regs.target[i] = (!h.reached).then_some(h.at);
+            regs.target_facing[i] = None;
+            return;
+        }
     }
+    let homeward = home
+        .filter(|h| !h.reached && h.at != p)
+        .map(|h| Angle::of_vec(h.at - p).to_vec());
     let dir = if away != (0, 0) {
         let v = FxVec2::new(
             Fx::from_raw(away.0.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
             Fx::from_raw(away.1.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
         );
-        Angle::of_vec(v).to_vec()
+        let away = Angle::of_vec(v).to_vec();
+        homeward.map_or(away, |h| {
+            // Home lies past the enemy: round them, not into them. The way
+            // they run is never more than an eighth of a turn off straight
+            // away from them.
+            let into = (away.x * h.x + away.y * h.y).min(Fx::ZERO);
+            Angle::of_vec(away + h - away * into).to_vec()
+        })
     } else if let Some(t) = regs.target[i] {
         // Nobody close: keep running the way it was going.
         let d = t - p;
@@ -691,6 +733,7 @@ mod tests {
             w.tick,
             w.map_tiles,
             files,
+            None,
         );
         assert!(w.regiments.morale_state[i].broken());
         assert!(!w.regiments.braced[i], "still braced while running");

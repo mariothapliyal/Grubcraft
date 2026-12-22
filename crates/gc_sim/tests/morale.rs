@@ -191,6 +191,28 @@ fn routing_twice_shatters_a_regiment() {
     }
 }
 
+/// A plain main building.
+const HALL: gc_sim::structures::BuildingStats = gc_sim::structures::BuildingStats {
+    role: gc_sim::structures::Role::Main,
+    tier: 1,
+    upgrades_from: None,
+    cost_grub: 400,
+    cost_marrow: 0,
+    build_ticks: 500,
+    hp: 3000,
+    armour: gc_sim::structures::Armour::Fortified,
+    width: 5,
+    depth: 5,
+    supply: 15,
+    flags: 0,
+    attack: None,
+    field: 0,
+    tunes: None,
+    links: 0,
+    twist: gc_sim::structures::WallTwist::None,
+    trap: gc_sim::structures::Trap::None,
+};
+
 /// In Conquest a shattered regiment leaves the field once the enemy is
 /// gone, so it no longer takes up supply.
 #[test]
@@ -198,28 +220,8 @@ fn in_conquest_a_shattered_regiment_leaves_the_field() {
     // Conquest wants a map: all open ground.
     let side = 256 * gc_sim::nav::CELLS_PER_TILE as usize;
     let mut w = world_on(&tough_skitters(), &vec![1; side * side]);
-    let hall = gc_sim::structures::BuildingStats {
-        role: gc_sim::structures::Role::Main,
-        tier: 1,
-        upgrades_from: None,
-        cost_grub: 400,
-        cost_marrow: 0,
-        build_ticks: 500,
-        hp: 3000,
-        armour: gc_sim::structures::Armour::Fortified,
-        width: 5,
-        depth: 5,
-        supply: 15,
-        flags: 0,
-        attack: None,
-        field: 0,
-        tunes: None,
-        links: 0,
-        twist: gc_sim::structures::WallTwist::None,
-        trap: gc_sim::structures::Trap::None,
-    };
     assert!(w.conquest(&gc_sim::ConquestSetup {
-        buildings: &[hall],
+        buildings: &[HALL],
         ..gc_sim::ConquestSetup::default()
     }));
     let (spears, skitters) = shatter(&mut w);
@@ -299,4 +301,109 @@ fn routers_stay_on_the_map() {
             assert!(r.position.x >= Fx::ZERO, "{:?}", r.position);
         }
     }
+}
+
+/// How far regiment `h` is from (`x`, `y`), in tiles; `None` once gone.
+fn off(w: &World, h: RegimentHandle, x: i32, y: i32) -> Option<i32> {
+    let r = w.regiments.get(h)?;
+    Some((r.position - FxVec2::from_ints(x, y)).length().floor_int())
+}
+
+/// An open Conquest map with a hall of player 1's by (`x`, `y`).
+fn with_a_hall(x: i16, y: i16) -> World {
+    let side = 256 * gc_sim::nav::CELLS_PER_TILE as usize;
+    let mut w = world_on(&DRILL_UNITS, &vec![1; side * side]);
+    assert!(w.conquest(&gc_sim::ConquestSetup {
+        buildings: &[HALL],
+        ..gc_sim::ConquestSetup::default()
+    }));
+    let stats = w.tick(&[PlayerCommand {
+        player: 1,
+        command: Command::SpawnStructure {
+            building: 0,
+            tile: (x, y),
+            turn: 0,
+        },
+    }]);
+    assert_eq!(stats.commands_applied, 1);
+    w
+}
+
+/// Broken men make for their nearest hall, however far it is, and rally
+/// sooner beside it than out in the open.
+#[test]
+fn routers_run_home() {
+    for (x, y) in [(160, 90), (40, 90), (100, 40)] {
+        let mut w = with_a_hall(x, y);
+        let (spears, skitters) = losing_fight(&mut w);
+        until(&mut w, skitters, MoraleState::Routing, 20 * 120).unwrap();
+        let (x, y) = (i32::from(x), i32::from(y));
+        let before = off(&w, skitters, x, y).unwrap();
+        assert!(order(&mut w, 0, spears, 100, 160));
+        let rallied = until(&mut w, skitters, MoraleState::Wavering, 20 * 60);
+        assert!(rallied.is_some(), "{:?}", w.regiments.get(skitters));
+        let after = off(&w, skitters, x, y).unwrap();
+        assert!(
+            after + 15 < before,
+            "ran from {before} to {after} tiles off"
+        );
+    }
+}
+
+/// With the enemy between them and home they go round him, not into him.
+#[test]
+fn routers_do_not_run_home_through_the_enemy() {
+    let mut w = with_a_hall(98, 170);
+    let (spears, skitters) = losing_fight(&mut w);
+    until(&mut w, skitters, MoraleState::Routing, 20 * 120).unwrap();
+    let from = w.regiments.get(spears).unwrap().position;
+    let start = (w.regiments.get(skitters).unwrap().position - from).length();
+    assert!(order(&mut w, 0, spears, 100, 100));
+    let mut last = start;
+    for second in 1..=5 {
+        for _ in 0..20 {
+            w.tick(&[]);
+        }
+        let now = (w.regiments.get(skitters).unwrap().position - from).length();
+        assert!(now > last, "second {second}: {last:?} to {now:?} off");
+        last = now;
+    }
+}
+
+/// In a Field Battle they make for the ground they deployed on.
+#[test]
+fn routers_in_a_field_battle_run_for_their_own_ground() {
+    let mut w = world();
+    let zone = |x, y| Command::DeployZone {
+        center: FxVec2::from_ints(x, y),
+        radius: Fx::from_int(12),
+    };
+    let pc = |player, command| PlayerCommand { player, command };
+    w.tick(&[pc(0, zone(100, 160)), pc(1, zone(160, 97))]);
+    w.tick(&[pc(0, Command::Ready), pc(1, Command::Ready)]);
+    let (spears, skitters) = losing_fight(&mut w);
+    until(&mut w, skitters, MoraleState::Routing, 20 * 120).unwrap();
+    let before = off(&w, skitters, 160, 97).unwrap();
+    assert!(order(&mut w, 0, spears, 100, 160));
+    until(&mut w, skitters, MoraleState::Wavering, 20 * 60).unwrap();
+    let after = off(&w, skitters, 160, 97).unwrap();
+    assert!(
+        after + 15 < before,
+        "ran from {before} to {after} tiles off"
+    );
+}
+
+/// Out of the enemy's reach, men beside their hall rally twice as fast as
+/// men in the open.
+#[test]
+fn routers_rally_sooner_by_their_hall() {
+    let wait = |x, y| {
+        let mut w = with_a_hall(x, y);
+        let (spears, skitters) = losing_fight(&mut w);
+        until(&mut w, skitters, MoraleState::Routing, 20 * 120).unwrap();
+        assert!(order(&mut w, 0, spears, 100, 200));
+        until(&mut w, skitters, MoraleState::Wavering, 20 * 60).unwrap()
+    };
+    let (by_it, far) = (wait(98, 88), wait(98, 4));
+    assert!(by_it + 20 * 3 < far, "{by_it} ticks by it, {far} far off");
 }

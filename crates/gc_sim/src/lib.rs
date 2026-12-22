@@ -2714,6 +2714,10 @@ impl World {
             &self.vision,
             self.tick,
             self.map_tiles,
+            |regs, i| match &self.conquest {
+                Some(c) => c.home_of(regs, i),
+                None => self.deploy.home_of(regs, i),
+            },
         );
         self.take_prisoners();
         self.tend_prisoners();
