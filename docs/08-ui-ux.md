@@ -214,7 +214,7 @@ Built with the match kit (`gc_ui::match_kit`, `gc_game/src/match_kit.rs`). Chat,
 ## Settings
 
 - Graphics presets (Battery, Balanced, High and Ultra) plus individual options; a live memory/frame readout in the settings screen.
-- Resolution scale, UI scale (75% to 150%), frame cap, V-sync, fullscreen.
+- Resolution scale, UI scale (75% to 150%, held to what a small window has room for), frame cap, V-sync, fullscreen.
 - Full key rebinding; alternate grid layouts (e.g. AZERTY).
 - Audio sliders: master, music, effects, unit voices, UI.
 - Accessibility: colour-blind team palettes, high-contrast banners, larger text, reduced screen shake, subtitles for unit barks.

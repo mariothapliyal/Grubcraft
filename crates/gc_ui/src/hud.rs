@@ -1656,7 +1656,8 @@ impl Hud {
             );
             let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;
             let lines = if slot.detail.is_empty() {
-                label_lines(slot.label, inner.w)
+                // Clear of the border at both ends.
+                label_lines(slot.label, inner.w - 2)
             } else {
                 vec![fit(slot.label, 1, inner.w), fit(slot.detail, 1, inner.w)]
             };
@@ -2348,7 +2349,10 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
 
     // The portrait: a team-coloured square with the unit's initial, until
     // there is art for it.
-    let portrait = Rect::new(inner.x, inner.y, inner.w, inner.w.min(inner.h / 2));
+    // Under it go the name, two bars and the count.
+    let under = 1 + 16 + 8 + 7 + 14;
+    let side = inner.w.min(inner.h - under).max(0);
+    let portrait = Rect::new(inner.x, inner.y, inner.w, side);
     draw_portrait(draw, portrait, c.color, &c.name, 2);
     if c.engaged {
         draw.border(portrait, 2, theme::MADDER);
@@ -3208,7 +3212,7 @@ mod tests {
 
     #[test]
     fn every_name_shows_whole_on_a_grid_button() {
-        let cell = (GRID_WIDTH - 3 * GRID_GAP) / GRID_COLS as i32 - 6;
+        let cell = (GRID_WIDTH - 3 * GRID_GAP) / GRID_COLS as i32 - 8;
         for name in roster_names() {
             let lines = label_lines(&name, cell);
             assert!(lines.len() <= 2 && lines.iter().all(|l| text_width(l, 1) <= cell));
@@ -3222,6 +3226,7 @@ mod tests {
         }
         for (name, want) in [
             ("Granary", vec!["Granary"]),
+            ("Outpost Hall", vec!["Outpost", "Hall"]),
             ("Ember Workshop", vec!["Ember", "Workshop"]),
             ("Vault of Names", vec!["Vault of", "Names"]),
             ("Ember Rocket Cart", vec!["Ember", "Rocket Cart"]),
@@ -3234,7 +3239,7 @@ mod tests {
 
     #[test]
     fn a_name_with_no_room_keeps_its_main_word_and_never_ends_in_dots() {
-        // A cell at the largest scale on a 1280 pixel window.
+        // A narrower button than the smallest window has.
         let cell = 55;
         for (name, want) in [
             ("Watchtower", vec!["Watch-", "tower"]),
@@ -4606,6 +4611,7 @@ mod tests {
             };
             for (what, cards, extras) in [
                 ("an army", &cards[..], common()),
+                ("six regiments", &cards[..6], common()),
                 ("a hired regiment", &cards[..1], one),
                 ("a building and a hero", &[], hall),
             ] {

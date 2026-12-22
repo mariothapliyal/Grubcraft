@@ -73,7 +73,7 @@ pub(crate) fn text_keeps_to_its_place(what: &str, draw: &DrawList, screen: (i32,
         });
         if let Some(r) = boxed {
             assert!(
-                a.at.right() <= r.right() && a.at.bottom() <= r.bottom() + 2,
+                a.at.right() <= r.right() && a.at.bottom() <= r.bottom() + 1,
                 "{what} at {screen:?}: {:?} {:?} leaves {r:?}",
                 a.text,
                 a.at
