@@ -1,5 +1,5 @@
-// Menus and the HUD: solid rectangles and antialiased glyphs in screen
-// pixels, drawn from a one-byte coverage atlas.
+// Menus and the HUD: solid rectangles, antialiased glyphs drawn from a
+// one-byte coverage atlas, and pictures, all in screen pixels.
 
 struct UiGlobals {
     // Target width and height in pixels, unused, unused.
@@ -8,14 +8,20 @@ struct UiGlobals {
 
 @group(0) @binding(0) var<uniform> ug: UiGlobals;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var portraits: texture_2d<f32>;
+@group(0) @binding(3) var smooth_sampler: sampler;
+@group(1) @binding(0) var live: texture_2d<f32>;
+
+// A portrait cell's side in texels.
+const CELL: f32 = 96.0;
 
 struct QuadIn {
     // Top-left corner and size in screen pixels; whole pixels for a glyph.
     @location(0) pos: vec2<f32>,
     @location(1) size: vec2<f32>,
-    // Top-left texel of a glyph in the atlas.
+    // Top-left texel of a glyph or a portrait in its atlas.
     @location(2) uv: vec2<u32>,
-    // 1 for a glyph, 0 for a filled rectangle.
+    // 0 for a filled rectangle, 1 a glyph, 2 a portrait, 3 the live picture.
     @location(3) glyph: u32,
     @location(4) color: vec4<f32>,
 };
@@ -36,6 +42,11 @@ fn vs_quad(@builtin(vertex_index) vi: u32, q: QuadIn) -> QuadOut {
     var out: QuadOut;
     out.clip = vec4<f32>(px.x / ug.screen.x * 2.0 - 1.0, 1.0 - px.y / ug.screen.y * 2.0, 0.0, 1.0);
     out.texel = vec2<f32>(q.uv) + corner * q.size;
+    if q.glyph == 2u {
+        out.texel = vec2<f32>(q.uv) + clamp(corner * CELL, vec2<f32>(0.5), vec2<f32>(CELL - 0.5));
+    } else if q.glyph == 3u {
+        out.texel = corner;
+    }
     // Colours are authored in sRGB; the surface is sRGB, so write linear.
     out.color = vec4<f32>(pow(q.color.rgb, vec3<f32>(2.2)), q.color.a);
     out.light = dot(q.color.rgb, vec3<f32>(0.3, 0.6, 0.1));
@@ -47,6 +58,15 @@ fn vs_quad(@builtin(vertex_index) vi: u32, q: QuadIn) -> QuadOut {
 fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
     if in.glyph == 0u {
         return in.color;
+    }
+    // Pictures are sampled outside any branch on their pixels, with no mips,
+    // so sample the one level.
+    if in.glyph == 2u {
+        let size = vec2<f32>(textureDimensions(portraits));
+        return textureSampleLevel(portraits, smooth_sampler, in.texel / size, 0.0) * in.color;
+    }
+    if in.glyph == 3u {
+        return textureSampleLevel(live, smooth_sampler, in.texel, 0.0) * in.color;
     }
     let cover = textureLoad(atlas, vec2<i32>(floor(in.texel)), 0).r;
     // The surface blends in linear light, which would thin dark letters on

@@ -41,6 +41,7 @@ mod soldiers_ultra;
 mod surface;
 mod timing;
 mod trample;
+mod ui_pictures;
 mod ui_text;
 mod upload;
 mod variant;
@@ -100,6 +101,7 @@ pub use quality::{
 };
 pub use timing::GpuTimes;
 pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
+pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE};
 pub use water_data::flow_vector;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
@@ -2390,6 +2392,24 @@ impl Renderer {
         self.ui.set(&self.device, &self.queue, quads, scale);
     }
 
+    /// The picture the UI's live-picture quads show: [`PICTURE_SIDE`] a
+    /// side, straight RGBA, sRGB. `id` changes with the pixels: the one
+    /// last taken is not uploaded again.
+    pub fn set_ui_picture(&mut self, id: u64, rgba: &[u8]) {
+        self.ui.set_live(&self.queue, id, rgba);
+    }
+
+    /// The atlas the UI's portrait quads are cut from, a PNG of cells
+    /// [`PORTRAIT_SIDE`] a side. Returns false for a file it can't read.
+    pub fn set_ui_portraits(&mut self, png: &[u8]) -> bool {
+        let Some((size, rgba)) = ui_pictures::decode_rgba(png) else {
+            return false;
+        };
+        self.ui
+            .set_portraits(&self.device, &self.queue, size, &rgba);
+        true
+    }
+
     pub fn clear_ui(&mut self) {
         self.ui.count = 0;
     }
@@ -3897,6 +3917,7 @@ impl Renderer {
             if ui_visible {
                 pass.set_pipeline(&self.ui.pipeline);
                 pass.set_bind_group(0, &self.ui.bind_group, &[]);
+                pass.set_bind_group(1, self.ui.live_group(), &[]);
                 pass.set_vertex_buffer(0, self.ui.instances.slice(..));
                 pass.draw(0..4, 0..self.ui.count);
                 draw_calls += 1;

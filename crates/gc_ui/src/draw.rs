@@ -1,5 +1,8 @@
-//! A flat list of coloured rectangles and glyphs, in UI pixels, and the
-//! measures of the text they spell.
+//! A flat list of coloured rectangles, glyphs and pictures, in UI pixels,
+//! and the measures of the text they spell.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gc_type::{Face, GlyphCode, STEP};
 
@@ -18,6 +21,41 @@ const STEPS: i32 = (1.0 / STEP) as i32;
 pub const MAX_QUADS: usize = 8192;
 /// Marks a quad as a solid rectangle rather than a glyph.
 pub const SOLID: u32 = u32::MAX;
+/// Marks a quad that shows the live picture ([`MapPicture`]). It and the
+/// portrait codes hold character numbers no character has, so no glyph
+/// packs to them.
+pub const LIVE_PICTURE: u32 = 0x001F_FFFF;
+/// A quad showing cell `n` of the portrait atlas is `PORTRAIT + n`.
+pub const PORTRAIT: u32 = 0x001F_0000;
+/// Cells the portrait atlas can be numbered up to.
+pub const PORTRAIT_CELLS: u32 = LIVE_PICTURE - PORTRAIT;
+/// The side of a [`MapPicture`], in pixels.
+pub const PICTURE_SIDE: u32 = 512;
+
+/// A square picture made on the CPU (the minimap, a map's preview): straight
+/// RGBA, sRGB, [`PICTURE_SIDE`] a side, row by row from the north. `id`
+/// changes whenever the pixels do, so the renderer knows to take them again.
+#[derive(Clone, Debug)]
+pub struct MapPicture {
+    pub id: u64,
+    pub rgba: Arc<[u8]>,
+}
+
+impl MapPicture {
+    pub fn new(rgba: Vec<u8>) -> MapPicture {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        debug_assert_eq!(rgba.len(), (PICTURE_SIDE * PICTURE_SIDE * 4) as usize);
+        MapPicture {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            rgba: rgba.into(),
+        }
+    }
+
+    /// A picture of one colour.
+    pub fn plain(color: Color) -> MapPicture {
+        MapPicture::new(color.repeat((PICTURE_SIDE * PICTURE_SIDE) as usize))
+    }
+}
 
 pub type Color = [u8; 4];
 
@@ -214,6 +252,10 @@ pub fn wrap(text: &str, scale: i32, width: i32) -> Vec<String> {
 #[derive(Default)]
 pub struct DrawList {
     pub quads: Vec<Quad>,
+    /// The live picture this frame's [`LIVE_PICTURE`] quads show.
+    pub live: Option<MapPicture>,
+    /// Quads this frame had no room for.
+    pub dropped: usize,
 }
 
 fn clamp16(v: i32) -> u16 {
@@ -223,12 +265,45 @@ fn clamp16(v: i32) -> u16 {
 impl DrawList {
     pub fn clear(&mut self) {
         self.quads.clear();
+        self.live = None;
+        self.dropped = 0;
     }
 
     fn push(&mut self, q: Quad) {
         if self.quads.len() < MAX_QUADS {
             self.quads.push(q);
+        } else {
+            self.dropped += 1;
         }
+    }
+
+    /// The live picture filling `r`. One picture a frame: the last one
+    /// drawn is what every live quad shows.
+    pub fn picture(&mut self, r: Rect, picture: &MapPicture) {
+        if self.live.as_ref().is_none_or(|p| p.id != picture.id) {
+            self.live = Some(picture.clone());
+        }
+        self.image(r, LIVE_PICTURE, [255; 4]);
+    }
+
+    /// Cell `cell` of the portrait atlas filling `r`, tinted by `tint`
+    /// (white for as it is).
+    pub fn portrait(&mut self, r: Rect, cell: u16, tint: Color) {
+        self.image(r, PORTRAIT + u32::from(cell), tint);
+    }
+
+    /// A picture quad. One that starts off the left or top edge is left
+    /// out: its picture would be stretched into what shows.
+    fn image(&mut self, r: Rect, code: u32, color: Color) {
+        if r.w <= 0 || r.h <= 0 || r.x < 0 || r.y < 0 || color[3] == 0 {
+            return;
+        }
+        self.push(Quad {
+            pos: [clamp16(r.x), clamp16(r.y)],
+            size: [clamp16(r.w), clamp16(r.h)],
+            glyph: code,
+            color,
+        });
     }
 
     pub fn rect(&mut self, r: Rect, color: Color) {
@@ -510,5 +585,21 @@ mod tests {
             d.rect(Rect::new(0, 0, 1, 1), [1; 4]);
         }
         assert_eq!(d.quads.len(), MAX_QUADS);
+        assert_eq!(d.dropped, 10);
+        d.clear();
+        assert_eq!(d.dropped, 0);
+    }
+
+    #[test]
+    fn picture_codes_are_no_glyph_and_no_rectangle() {
+        for code in [LIVE_PICTURE, PORTRAIT, PORTRAIT + PORTRAIT_CELLS - 1] {
+            assert!(GlyphCode::unpack(code).is_none() && code != SOLID);
+        }
+        let mut d = DrawList::default();
+        let p = MapPicture::plain([1, 2, 3, 255]);
+        d.picture(Rect::new(4, 4, 100, 100), &p);
+        d.portrait(Rect::new(-1, 4, 10, 10), 3, [255; 4]);
+        assert_eq!(d.quads.len(), 1);
+        assert_eq!(d.live.map(|l| l.id), Some(p.id));
     }
 }

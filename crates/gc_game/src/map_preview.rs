@@ -9,18 +9,18 @@
 use std::sync::mpsc;
 
 use gc_platform::logln;
-use gc_ui::hud::MinimapTerrain;
+use gc_ui::draw::MapPicture;
 use gc_ui::menu::MapPreviewKey;
 use gc_ui::{Menu, Network};
 use glam::Vec2;
 
-use crate::hud::minimap_terrain;
+use crate::map_picture::MapGround;
 use crate::{MapKey, make_map};
 
 /// One map's picture, as the worker makes it.
 struct Made {
     key: MapPreviewKey,
-    terrain: MinimapTerrain,
+    picture: MapPicture,
     starts: Vec<[f32; 2]>,
 }
 
@@ -53,7 +53,7 @@ fn work(jobs: mpsc::Receiver<MapPreviewKey>, made: mpsc::Sender<Made>) {
         };
         let answer = Made {
             key,
-            terrain: minimap_terrain(&map),
+            picture: MapGround::new(&map).still,
             starts,
         };
         if made.send(answer).is_err() {
@@ -104,7 +104,7 @@ impl MapPreviews {
         }
         while let Ok(m) = self.made.try_recv() {
             if Some(m.key) == self.asked {
-                menu.set_map_preview(m.key, m.terrain, m.starts);
+                menu.set_map_preview(m.key, m.picture, m.starts);
             }
         }
     }

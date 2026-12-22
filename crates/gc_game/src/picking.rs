@@ -10,9 +10,17 @@ use crate::{
     RIDE_PICK_HEIGHT, RIDE_PICK_MARGIN, Running, buildings, camera, puppets,
 };
 
+/// The height a map click looks down from, above any ground.
+const MAP_AIM_HEIGHT: f32 = 100.0;
+
 impl Running {
     /// The ray through the mouse, from whichever camera is in use.
     pub(crate) fn cursor_ray(&self) -> Option<(Vec3, Vec3)> {
+        // A click on a map points straight down at its spot, so everything
+        // picked under the cursor is picked there.
+        if let Some(at) = self.hud.map_aim {
+            return Some((Vec3::new(at.x, MAP_AIM_HEIGHT, at.y), Vec3::NEG_Y));
+        }
         // A grabbed mouse looks through the middle of the screen.
         if self.look_grabbed {
             return Some(self.active_camera().ray(Vec2::ZERO));
