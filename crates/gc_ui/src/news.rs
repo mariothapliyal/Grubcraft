@@ -337,11 +337,21 @@ impl Feed {
         }
         let top = y;
         if let Some(line) = view.replay {
-            let text = fit(line, 1, field.w - 32);
-            let tw = text_width(&text, 1) + 24;
-            let r = Rect::new(field.x + (field.w - tw) / 2, y, tw, LINE_H + 6);
+            let middle = field.x + field.w / 2;
+            let beside = (view.avoid.iter())
+                .filter(|a| a.y < y + 2 * LINE_H && a.bottom() > y)
+                .map(|a| (a.x - middle).max(middle - a.right()));
+            // Half the room there is about the middle.
+            let half = beside.fold(field.w / 2, i32::min) - GAP;
+            let lines = wrap(line, 1, (2 * half - 24).max(w - 24));
+            let tw = (lines.iter()).map(|l| text_width(l, 1)).max().unwrap_or(0) + 24;
+            let tall = lines.len() as i32 * LINE_H + 6;
+            let r = Rect::new(middle - tw / 2, y, tw, tall);
             panel(draw, r, 1.0);
-            draw.text_centered(r, 1, theme::INK, &text);
+            for (k, line) in lines.iter().enumerate() {
+                let row = Rect::new(r.x, r.y + 3 + k as i32 * LINE_H, r.w, LINE_H);
+                draw.text_centered(row, 1, theme::INK, line);
+            }
             self.over.push(r);
             y = r.bottom() + GAP;
         }
@@ -919,6 +929,31 @@ mod tests {
             left_secs: Some(left),
             urgency: 1,
             out: false,
+        }
+    }
+
+    #[test]
+    fn the_replay_line_is_whole_and_clear_of_a_panel_beside_it() {
+        let line = "Replay of Red (Mario) and Green (Anna) v Blue (AI 3) and Violet (AI 4), 12:34 \
+                    of 45:67. Plays differently from 10:00 on";
+        for screen in [(853, 480), (1280, 720)] {
+            let field = HudLayout::new(screen).field;
+            let panel = Rect::new(field.right() - 170, field.y + 6, 162, 180);
+            let view = NewsView {
+                replay: Some(line),
+                avoid: &[panel],
+                ..view(screen)
+            };
+            let mut feed = Feed::default();
+            let (draw, _) = frame(&mut feed, view, HudInput::default());
+            let strip = feed.over[0];
+            assert!(strip.x >= 0 && strip.intersect(panel).is_none(), "{strip:?}");
+            let drawn = draw.quads.iter().filter(|q| q.ch().is_some());
+            let said = drawn
+                .filter(|q| strip.contains(i32::from(q.pos[0]), i32::from(q.pos[1])))
+                .count();
+            let words = line.chars().filter(|c| !c.is_whitespace()).count();
+            assert_eq!(said, words, "every letter");
         }
     }
 
