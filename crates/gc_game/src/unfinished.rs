@@ -311,7 +311,7 @@ pub(crate) fn packed(start: &MatchStart, roll: u64) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gc_sim::{Verdict, Win};
     use gc_ui::lobby::{LobbySettings, Slot, SlotKind};
@@ -333,7 +333,7 @@ mod tests {
         }
     }
 
-    fn start() -> MatchStart {
+    pub(crate) fn start() -> MatchStart {
         start_of(GameMode::Conquest)
     }
 

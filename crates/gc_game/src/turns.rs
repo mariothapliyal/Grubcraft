@@ -365,6 +365,9 @@ impl Running {
     /// turn the host has sent that is due. Returns the turns simulated.
     pub(crate) fn online_turns(&mut self, now: Instant) -> u32 {
         let lan = self.menu.net();
+        if self.online.as_mut().is_some_and(|o| o.settled()) {
+            lan.loaded(Ok(()));
+        }
         lan.pump(now);
         let events = lan.match_events();
         let in_match = lan.in_match();
