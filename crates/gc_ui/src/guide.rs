@@ -618,21 +618,21 @@ impl Guide {
         let room = l.card.w - 24;
         ui.label(
             l.card.x + 12 + 1,
-            l.card.y + 12,
+            l.card.y + 8,
             2,
             theme::INK,
             &fit(&e.name, 2, room),
         );
         ui.label(
             l.card.x + 12,
-            l.card.y + 12,
+            l.card.y + 8,
             2,
             theme::MADDER,
             &fit(&e.name, 2, room),
         );
         ui.label(
             l.card.x + 12,
-            l.card.y + 38,
+            l.card.y + 39,
             1,
             theme::INK_MUTED,
             &fit(&e.kind, 1, room),
@@ -1431,5 +1431,20 @@ mod tests {
         g.select_tab(GuideTab::Mechanics);
         idle(&mut g, &mut ui);
         std::fs::write(format!("{dir}/guide-mechanics.ppm"), render_ppm(&ui)).unwrap();
+    }
+
+    #[test]
+    fn text_keeps_to_its_place_at_every_scale() {
+        for screen in crate::text_check::screens() {
+            let mut g = Guide::new(data());
+            let mut ui = Ui::new();
+            for tab in GuideTab::ALL {
+                g.select_tab(tab);
+                ui.begin_frame(UiInput::default(), screen);
+                g.frame(&mut ui);
+                ui.end_frame();
+                crate::text_check::text_keeps_to_its_place(&format!("{tab:?}"), &ui.draw, screen);
+            }
+        }
     }
 }

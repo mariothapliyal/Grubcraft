@@ -14,16 +14,21 @@ const RIGHT_W: i32 = 360;
 const MARGIN: i32 = 12;
 const ROW_H: i32 = 30;
 const LINE_H: i32 = 16;
-/// Characters in the details panel's text, and in the value column of its
-/// Stats tab.
 /// Room for text across the right panel.
 const TEXT_W: i32 = RIGHT_W - 24;
-/// The column a stat's label has, and the gap after it.
+/// The column a stat's label has in the Stats tab.
 const LABEL_W: i32 = 120;
 const VALUE_W: i32 = TEXT_W - LABEL_W - 8;
 /// Animation buttons.
 const CLIP_W: i32 = 84;
 const CLIP_H: i32 = 34;
+/// What the mouse does, and the keys.
+const CONTROLS: [&str; 3] = [
+    "Drag to turn the model",
+    "Right-drag to move it",
+    "Wheel to zoom",
+];
+const KEYS: [&str; 2] = ["Home puts the view back", "Arrow keys change unit"];
 
 /// One unit or hero to look at.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +84,23 @@ pub fn layout(screen: (i32, i32)) -> Layout {
         right,
         bar: Rect::new(x, h - MARGIN - bar_h, (right.x - MARGIN - x).max(0), bar_h),
     }
+}
+
+/// `parts` with a gap between them, on as few lines of `width` pixels as
+/// they take, a part to a line at the least.
+fn rows(parts: &[&str], width: i32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for part in parts {
+        if let Some(last) = lines.last_mut() {
+            let longer = format!("{last}   {part}");
+            if text_width(&longer, 1) <= width {
+                *last = longer;
+                continue;
+            }
+        }
+        lines.push((*part).to_string());
+    }
+    lines
 }
 
 /// Whether a click or the wheel at `mouse` belongs to a panel or the clip
@@ -244,22 +266,17 @@ impl Viewer {
         self.right_panel(ui, l.right);
         self.clip_bar(ui, l.bar);
         // The controls, on a dark strip so they read over any sky.
-        ui.draw.rect(
-            Rect::new(l.bar.x, MARGIN, l.bar.w, 2 * LINE_H + 8),
-            theme::SCRIM,
-        );
-        ui.label_centered(
-            Rect::new(l.bar.x, MARGIN + 4, l.bar.w, LINE_H),
-            1,
-            theme::TEXT,
-            "Drag to turn the model   Right-drag to move it   Wheel to zoom",
-        );
-        ui.label_centered(
-            Rect::new(l.bar.x, MARGIN + 4 + LINE_H, l.bar.w, LINE_H),
-            1,
-            theme::MUTED,
-            "Home puts the view back   Arrow keys change unit",
-        );
+        let mut lines = rows(&CONTROLS, l.bar.w - 8);
+        let keys = lines.len();
+        lines.extend(rows(&KEYS, l.bar.w - 8));
+        let h = lines.len() as i32 * LINE_H;
+        ui.draw
+            .rect(Rect::new(l.bar.x, MARGIN, l.bar.w, h + 8), theme::SCRIM);
+        for (i, line) in lines.iter().enumerate() {
+            let y = MARGIN + 4 + i as i32 * LINE_H;
+            let ink = if i < keys { theme::TEXT } else { theme::MUTED };
+            ui.label_centered(Rect::new(l.bar.x, y, l.bar.w, LINE_H), 1, ink, line);
+        }
         if let Some(e) = self.selected()
             && e.clips.is_empty()
         {
@@ -784,6 +801,20 @@ mod tests {
             let l = layout(screen);
             assert!(l.bar.w > 150, "{screen:?}: room for the buttons");
             assert!(l.left.right() < l.right.x);
+        }
+    }
+
+    #[test]
+    fn text_keeps_to_its_place_at_every_scale() {
+        for screen in crate::text_check::screens() {
+            let mut entries = entries();
+            entries[0].name = "Boneyard Ballista Crew".into();
+            let mut v = Viewer::new(entries);
+            let mut ui = Ui::new();
+            ui.begin_frame(UiInput::default(), screen);
+            v.frame(&mut ui, false);
+            ui.end_frame();
+            crate::text_check::text_keeps_to_its_place("the viewer", &ui.draw, screen);
         }
     }
 }

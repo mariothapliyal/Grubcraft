@@ -1392,8 +1392,9 @@ impl<N: Network> Menu<N> {
             } else {
                 ui.label(x, strip.y + 4, 1, theme::INK, &fit(name, 1, name_room));
             }
-            // The orange dots on the picture, said once, if there is room.
-            if preview_side >= sp(88) {
+            // The orange dots on the picture, said once, if there is room
+            // over the map code's row.
+            if strip.y + 38 + 14 <= strip.bottom() - sp(36) {
                 let hint = if crate::lobby::story_map(settings.map).is_some()
                     && settings.mode == GameMode::Siege
                 {
@@ -2363,34 +2364,26 @@ impl<N: Network> Menu<N> {
             }
         }
 
-        // The notes sit where they always did, just above Back. When the
-        // governor has something to say it takes the second line, and the
-        // "not working yet" note moves beside the Back button, so nothing
-        // climbs into the steppers above.
-        let note_y = panel.bottom() - 52 - 36;
+        // The notes stand beside the Back button, clear of the columns:
+        // what the preset costs, and under it what the governor has switched
+        // off, in the ink of a warning so it is not read as a description.
+        // The short one sits over the button.
+        let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
+        let note_x = back.right() + 16;
+        let room = panel.right() - 24 - note_x;
+        let cost = fit(self.settings.graphics.describe(), 1, room);
+        ui.label(note_x, back.y + 6, 1, theme::INK_MUTED, &cost);
+        if let Some(held) = &status.held {
+            let held = fit(held, 1, room);
+            ui.label(note_x, back.y + 22, 1, theme::INK, &held);
+        }
         ui.label(
-            panel.x + 24,
-            note_y,
+            back.x,
+            back.y - 20,
             1,
             theme::INK_MUTED,
-            self.settings.graphics.describe(),
+            "Not working yet: palette, banners.",
         );
-        let unfinished = "Not working yet: palette, banners.";
-        if let Some(held) = &status.held {
-            // The honest line: what the governor has switched off, in the
-            // ink of a warning so it is not read as a description.
-            ui.label(panel.x + 24, note_y + 16, 1, theme::INK, held);
-            ui.label(
-                panel.x + 24 + 140 + 16,
-                panel.bottom() - 52 + 18,
-                1,
-                theme::INK_MUTED,
-                unfinished,
-            );
-        } else {
-            ui.label(panel.x + 24, note_y + 16, 1, theme::INK_MUTED, unfinished);
-        }
-        let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
         let done = ui.button(back, "Back", ButtonStyle::Primary, true);
         let changed = self.settings != before;
         let mut action = if changed {
@@ -4185,6 +4178,47 @@ mod tests {
                         "{screen:?} {size:?} {mode:?} overflows: {q:?}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn text_keeps_to_its_place_at_every_scale() {
+        for (screen, mode) in crate::text_check::screens().into_iter().flat_map(|s| {
+            [GameMode::FieldBattle, GameMode::Conquest, GameMode::Siege].map(|m| (s, m))
+        }) {
+            let mut h = Harness::new();
+            h.menu.settings.player_name = "Marshal Ana of t".into();
+            h.menu.set_graphics_status(crate::settings::GraphicsStatus {
+                ultra_offered: true,
+                held: Some(
+                    "Ultra is easing off to hold the frame rate: ground relief, rain rings and 3 more off.".into(),
+                ),
+            });
+            let settings = LobbySettings {
+                mode,
+                ..Default::default()
+            };
+            h.menu.net.host(&h.menu.profile(), settings, "").unwrap();
+            for i in 1..MAX_PLAYERS {
+                h.menu.net.edit_slot(i, SlotEdit::Kind(SlotKind::Ai));
+            }
+            for page in [
+                Screen::Main,
+                Screen::Play,
+                Screen::Lobby,
+                Screen::Army,
+                Screen::Replays,
+                Screen::Settings,
+                Screen::Learn,
+                Screen::Primer,
+            ] {
+                h.menu.show(page);
+                h.ui.begin_frame(UiInput::default(), screen);
+                h.menu.frame(&mut h.ui);
+                h.ui.end_frame();
+                let what = format!("{page:?} for {mode:?}");
+                crate::text_check::text_keeps_to_its_place(&what, &h.ui.draw, screen);
             }
         }
     }

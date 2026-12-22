@@ -176,6 +176,13 @@ fn panel_rect(bar_top: i32) -> Rect {
     Rect::new(MARGIN, bar_top - MARGIN - HEIGHT, WIDTH, HEIGHT)
 }
 
+/// Where the panel's top is over a bar that starts at `bar_top`: the bar's
+/// own top when the panel is not drawn (too short a screen).
+pub fn panel_top(bar_top: i32) -> i32 {
+    let y = panel_rect(bar_top).y;
+    if y < 0 { bar_top } else { y }
+}
+
 /// Draw the panel above a bar that starts at `bar_top`, and note its
 /// rectangle in `over` so a click on it is not the battlefield's.
 pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<Rect>) {

@@ -1016,9 +1016,16 @@ impl Hud {
             &mut self.over,
             events,
         );
+        // The chat stands over the hero's panel, not on it.
+        let mut chat_field = layout.field;
+        if data.hero.is_some() {
+            let top = hero::panel_top(layout.bar.y);
+            chat_field.h = (top - chat_field.y).max(0);
+        }
         let kit_tip = match_kit::draw(
             draw,
             layout.field,
+            chat_field,
             layout.minimap,
             input,
             &mut self.press,
@@ -2051,55 +2058,56 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         draw.text(x, y - 3, 1, muted_ink(), "Never routs");
         y += 16;
     }
-    // What they are doing, and what holds them up.
+    // What they are doing, what holds them up, and the rest a line each
+    // while the tray has room, what matters most first.
+    let mut line = |color: Color, bold: bool, icon: Option<Icon>, text: &str| {
+        if y + 14 > r.bottom() {
+            return;
+        }
+        let mut x = x;
+        if let Some(icon) = icon {
+            icons::icon(draw, Rect::new(x, y - 1, 14, 14), icon, color);
+            x += 18;
+        }
+        let text = fit(text, 1, r.right() - x);
+        if bold {
+            draw.text_bold(x, y, 1, color, &text);
+        } else {
+            draw.text(x, y, 1, color, &text);
+        }
+        y += 16;
+    };
     if let Some((icon, text)) = s.orders.shown(s.queued) {
         let ink = if s.state == CardState::Routing {
             theme::MADDER
         } else {
             theme::INK
         };
-        icons::icon(draw, Rect::new(x, y - 1, 14, 14), icon, ink);
-        draw.text_bold(x + 18, y, 1, ink, &fit(&text, 1, w - 18));
-        y += 16;
+        line(ink, true, Some(icon), &text);
     }
     if s.state != CardState::Steady
         && let Some(why) = orders::why_text(s.why)
     {
-        draw.text(x, y, 1, s.state.ink(), &fit(&why, 1, w));
-        y += 16;
-    }
-    if !s.formation.is_empty() {
-        draw.text(
-            x,
-            y,
-            1,
-            muted_ink(),
-            &fit(&format!("Formation: {}", s.formation), 1, w),
-        );
-        y += 16;
+        line(s.state.ink(), false, None, &why);
     }
     if s.general {
-        draw.text_bold(
-            x,
-            y,
-            1,
-            theme::MADDER,
-            &fit("Your general rides here: guard him", 1, w),
-        );
-        y += 16;
+        let text = "Your general rides here: guard him";
+        line(theme::MADDER, true, None, text);
     }
     if let Some(m) = s.mercenary {
         let (cost, warning) = mercenary_lines(m);
-        draw.text(x, y, 1, theme::INK, &fit(&cost, 1, w));
-        y += 16;
         if let Some(warning) = warning {
-            draw.text_bold(x, y, 1, theme::MADDER, &fit(warning, 1, w));
-            y += 16;
+            line(theme::MADDER, true, None, warning);
         }
+        line(theme::INK, false, None, &cost);
     }
-    // What the ground does to them, under it, where the tray has room.
-    if !s.ground.is_empty() && y + 14 <= r.bottom() {
-        draw.text(x, y, 1, muted_ink(), &fit(s.ground, 1, w));
+    if !s.formation.is_empty() {
+        let text = format!("Formation: {}", s.formation);
+        line(muted_ink(), false, None, &text);
+    }
+    // What the ground does to them, under it.
+    if !s.ground.is_empty() {
+        line(muted_ink(), false, None, s.ground);
     }
 }
 
@@ -2358,29 +2366,21 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
         draw.border(tab, 1, theme::INK);
         draw.text_centered(tab, 1, theme::INK, "!");
     }
-    let mut y = portrait.bottom() + 3;
+    let mut y = portrait.bottom() + 1;
     draw.text(inner.x, y, 1, theme::INK, &fit(&c.name, 1, inner.w));
-    y += 18;
+    y += 16;
 
-    // Model count, then morale.
+    // Health, then morale, then how many there are.
     let health = health_frac(c.hp);
-    ink_meter(
-        draw,
-        Rect::new(inner.x, y, inner.w, 8),
-        health,
-        health_color(health),
-    );
-    break_mark(draw, Rect::new(inner.x, y, inner.w, 8), c.break_at);
-    y += 10;
+    let bar = Rect::new(inner.x, y, inner.w, 7);
+    ink_meter(draw, bar, health, health_color(health));
+    break_mark(draw, bar, c.break_at);
+    y += 8;
     if !c.never_routs {
-        ink_meter(
-            draw,
-            Rect::new(inner.x, y, inner.w, 8),
-            f32::from(c.morale) / 100.0,
-            c.state.bar(),
-        );
+        let bar = Rect::new(inner.x, y, inner.w, 7);
+        ink_meter(draw, bar, f32::from(c.morale) / 100.0, c.state.bar());
     }
-    y += 10;
+    y += 7;
     if c.state == CardState::Routing {
         let label = Rect::new(portrait.x, portrait.bottom() - 18, portrait.w, 16);
         draw.rect(label, theme::INK);
@@ -2399,7 +2399,7 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     let count = c.models.to_string();
     draw.text(
         inner.right() - text_width(&count, 1),
-        y - 2,
+        y,
         1,
         muted_ink(),
         &count,
@@ -2546,6 +2546,17 @@ mod tests {
         dots: &[Dot],
         extras: Extras,
     ) -> (Vec<HudEvent>, DrawList) {
+        run_on(SCREEN, hud, input, cards, dots, extras)
+    }
+
+    fn run_on(
+        screen: (i32, i32),
+        hud: &mut Hud,
+        input: HudInput,
+        cards: &[Card],
+        dots: &[Dot],
+        extras: Extras,
+    ) -> (Vec<HudEvent>, DrawList) {
         let t = terrain();
         let grid: [GridSlot; GRID_SLOTS] = std::array::from_fn(|i| GridSlot {
             label: "Move",
@@ -2594,7 +2605,7 @@ mod tests {
         };
         let mut draw = DrawList::default();
         let mut events = Vec::new();
-        hud.frame(&mut draw, SCREEN, input, &data, &mut events);
+        hud.frame(&mut draw, screen, input, &data, &mut events);
         (events, draw)
     }
 
@@ -4512,5 +4523,96 @@ mod tests {
         let (events, _) = run_with(&mut hud, click, &[], &[], Extras::default());
         assert!(events.is_empty());
         assert!(!hud.wants(SCREEN, spot));
+    }
+
+    #[test]
+    fn text_keeps_to_its_place_at_every_scale() {
+        use crate::hero::{HeroAbility, HeroItem};
+        use crate::match_kit::{ChatLine, LineKind};
+        let cards: Vec<Card> = (0..30).map(card).collect();
+        let queue = ["Grave-Tide Wardens", "Undertaker", "Boar Riders"]
+            .map(|name| QueueItem { name, progress: 40 });
+        let chat: Vec<ChatLine> = (0..6)
+            .map(|_| ChatLine {
+                kind: LineKind::All,
+                from: "Marshal Ana of the Marrow".into(),
+                color: [200, 60, 50, 255],
+                text: "push the left ridge before their second wave comes through the ford".into(),
+                born_ms: 0,
+            })
+            .collect();
+        let powers = [
+            ("Banner of the Ancestors", "Needs 25 Honor"),
+            ("War Horn", "125 s"),
+        ]
+        .map(|(name, detail)| PowerButton {
+            name,
+            detail,
+            state: SlotState::Ready,
+        });
+        let ability = |short, rank| HeroAbility {
+            short,
+            rank,
+            max_rank: 3,
+            passive: false,
+            cooldown_secs: 88,
+            sweep: 0.0,
+        };
+        let hero = HeroPanel {
+            name: "The Queen-in-Waiting",
+            role: "Commander",
+            color: [200, 60, 50],
+            level: 3,
+            hp: 212,
+            max_hp: 340,
+            xp: 0.4,
+            abilities: [ability("Rally", 2), ability("Banner", 0)],
+            items: [Some(HeroItem::default()), None, None],
+            revive_secs: None,
+        };
+        // A hired regiment with everything there is to say about it.
+        let hired = Selection {
+            name: "Grave-Tide Wardens",
+            regiments: 1,
+            state: CardState::Wavering,
+            why: u16::MAX,
+            queued: 2,
+            formation: "Shield wall",
+            ground: "In the ford: slow, and no charge",
+            mercenary: Some(Mercenary {
+                upkeep: (40, 8),
+                unpaid: true,
+            }),
+            ..Selection::default()
+        };
+        let common = || Extras {
+            top: Some(TopBar::default()),
+            powers: &powers,
+            kit: KitData {
+                chat: &chat,
+                ..KitData::default()
+            },
+            ..Extras::default()
+        };
+        for screen in crate::text_check::screens() {
+            let one = Extras {
+                selection: Some(hired),
+                ..common()
+            };
+            let hall = Extras {
+                hero: Some(hero),
+                structure: panel(&queue).structure,
+                ..common()
+            };
+            for (what, cards, extras) in [
+                ("an army", &cards[..], common()),
+                ("a hired regiment", &cards[..1], one),
+                ("a building and a hero", &[], hall),
+            ] {
+                let input = HudInput::default();
+                let (_, d) = run_on(screen, &mut Hud::default(), input, cards, &[], extras);
+                crate::text_check::text_keeps_to_its_place(what, &d, screen);
+            }
+        }
     }
 }

@@ -483,12 +483,14 @@ fn header(line: &ChatLine) -> (&'static str, String) {
 
 /// Draw the kit, report clicks, note in `over` each rectangle that takes
 /// the mouse from the battlefield, and return the tooltip a hovered
-/// button wants. `field` is the screen between the bars, `minimap` the
-/// minimap's rectangle.
+/// button wants. `field` is the screen between the bars, `chat_field` the
+/// part of it whose bottom left the chat takes, `minimap` the minimap's
+/// rectangle.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     draw: &mut DrawList,
     field: Rect,
+    chat_field: Rect,
     minimap: Rect,
     input: HudInput,
     press: &mut Press,
@@ -502,7 +504,7 @@ pub(crate) fn draw(
         }
         minimap_mark(draw, minimap, kit.map_tiles, p, input.now_ms);
     }
-    chat_log(draw, field, kit, input.now_ms);
+    chat_log(draw, chat_field, kit, input.now_ms);
     if let Some(p) = &kit.pause {
         pause_banner(draw, field, p);
     } else if let Some(c) = &kit.catch_up {
@@ -513,8 +515,8 @@ pub(crate) fn draw(
         .as_ref()
         .and_then(|v| vote_banner(draw, field, input, press, v, over, events));
     if let Some(b) = kit.chat_box {
-        chat_box(draw, field, b, input.now_ms);
-        over.push(chat_box_rect(field));
+        chat_box(draw, chat_field, b, input.now_ms);
+        over.push(chat_box_rect(chat_field));
     }
     if let Some(w) = &kit.wheel
         && w.showing()
@@ -611,17 +613,7 @@ fn chat_log(draw: &mut DrawList, field: Rect, kit: &KitData, now_ms: u64) {
         .iter()
         .map(|&(l, solid)| {
             let (tag, who) = header(l);
-            let head = tag.len() + who.len();
-            let whole = format!("{tag}{who}{}", l.text);
-            let mut wrapped = wrap(&whole, 1, room);
-            // The header always opens the first row, even when wrapped
-            // before the words after it.
-            if wrapped
-                .first()
-                .is_none_or(|r| r.len() < head.min(whole.len()))
-            {
-                wrapped = vec![whole];
-            }
+            let wrapped = wrap(&format!("{tag}{who}{}", l.text), 1, room);
             (wrapped, l, solid)
         })
         .collect();
@@ -652,8 +644,13 @@ fn chat_log(draw: &mut DrawList, field: Rect, kit: &KitData, now_ms: u64) {
             let mut rest = row.as_str();
             if i == 0 {
                 // The tag, the name and the words, each in its colour.
+                // The row has lost the space after the name when the first
+                // word didn't fit beside it.
                 for (part, color) in [(tag, theme::WELD_HI), (who.as_str(), bright(line.color))] {
-                    if let Some(p) = rest.strip_prefix(part) {
+                    if let Some(p) = rest
+                        .strip_prefix(part)
+                        .or_else(|| rest.strip_prefix(part.trim_end()))
+                    {
                         draw.text(x, ty, 1, faded(color, *solid), part);
                         x += text_width(part, 1);
                         rest = p;
@@ -690,31 +687,29 @@ fn chat_box(draw: &mut DrawList, field: Rect, b: &ChatBox, now_ms: u64) {
         draw.text(right + 4, r.y + (r.h - LINE_H) / 2, 1, muted_ink(), hint);
     }
     let x0 = r.x + 8 + text_width(who, 1);
-    // With room left for the caret.
-    let room = right - x0 - 8;
-    // Long lines show their end, where the caret is.
-    let text = b.text();
-    let count = text.chars().count();
-    let shown = tail(text, 1, room);
     let y = r.y + (r.h - LINE_H) / 2;
+    let text = b.text();
+    // Near the limit, how much of it is used, after the words.
+    let count = text.chars().count();
+    let right = if count > MAX_CHAT - 20 {
+        let n = format!("{count}/{MAX_CHAT}");
+        let color = if count >= MAX_CHAT {
+            theme::BAD_INK
+        } else {
+            muted_ink()
+        };
+        let x = right - text_width(&n, 1) - 8;
+        draw.text(x, y, 1, color, &n);
+        x
+    } else {
+        right
+    };
+    // Long lines show their end, where the caret is, with room for it.
+    let shown = tail(text, 1, right - x0 - 8);
     draw.text(x0, y, 1, theme::INK, shown);
     if (now_ms / 500).is_multiple_of(2) {
         let cx = x0 + text_width(shown, 1);
         draw.rect(Rect::new(cx, y + 1, 2, LINE_H - 2), theme::INK);
-    }
-    if count > MAX_CHAT - 20 {
-        let n = format!("{count}/{MAX_CHAT}");
-        draw.text(
-            right - text_width(&n, 1) - 8,
-            y,
-            1,
-            if count >= MAX_CHAT {
-                theme::BAD_INK
-            } else {
-                muted_ink()
-            },
-            &n,
-        );
     }
 }
 
@@ -937,6 +932,7 @@ mod tests {
         r.tip = draw(
             &mut r.draw,
             FIELD,
+            FIELD,
             MAP,
             input,
             press,
@@ -1119,29 +1115,46 @@ mod tests {
 
     #[test]
     fn a_long_line_wraps_instead_of_running_off() {
-        let chat = [line(LineKind::Team, "Ana", &"word ".repeat(24), 0)];
+        // Words, and one word with no space to break at.
+        for text in ["word ".repeat(24), "w".repeat(MAX_CHAT)] {
+            let chat = [line(LineKind::Team, "Ana", &text, 0)];
+            let kit = KitData {
+                chat: &chat,
+                ..KitData::default()
+            };
+            let r = run(&kit, &mut Press::default(), at_ms(0));
+            let glyphs = || r.draw.quads.iter().filter(|q| q.glyph != SOLID);
+            let right = glyphs()
+                .map(|q| i32::from(q.pos[0]) + i32::from(q.size[0]))
+                .max()
+                .unwrap();
+            assert!(right <= chat_box_rect(FIELD).right(), "{right}");
+            let rows: std::collections::BTreeSet<_> = glyphs().map(|q| q.pos[1]).collect();
+            assert!(rows.len() >= 2, "{rows:?}");
+            // The name keeps its colour whatever follows it.
+            let name = glyphs().find(|q| q.ch() == Some('A')).unwrap();
+            assert!(name.color[0] > name.color[2], "reddish");
+        }
+    }
+
+    #[test]
+    fn a_full_chat_box_keeps_its_words_clear_of_the_count() {
+        let mut b = ChatBox::default();
+        b.open(false);
+        type_in(&mut b, &"w".repeat(MAX_CHAT));
         let kit = KitData {
-            chat: &chat,
+            chat_box: Some(&b),
             ..KitData::default()
         };
         let r = run(&kit, &mut Press::default(), at_ms(0));
-        let right = r
-            .draw
-            .quads
-            .iter()
-            .filter(|q| q.glyph != SOLID)
-            .map(|q| i32::from(q.pos[0]) + i32::from(q.size[0]))
-            .max()
-            .unwrap();
-        assert!(right <= FIELD.w / 2 + 40, "{right}");
-        let rows: std::collections::BTreeSet<_> = r
-            .draw
-            .quads
-            .iter()
-            .filter(|q| q.glyph != SOLID)
-            .map(|q| q.pos[1])
-            .collect();
-        assert!(rows.len() >= 2, "{rows:?}");
+        let ends = |ch: char| {
+            let of = r.draw.quads.iter().filter(move |q| q.ch() == Some(ch));
+            let right = of.clone().map(|q| q.pos[0] + q.size[0]).max().unwrap();
+            (of.map(|q| q.pos[0]).min().unwrap(), right)
+        };
+        // The caret stands between them.
+        let (words, count) = (ends('w').1, ends('1').0);
+        assert!(words + 2 <= count, "{words} {count}");
     }
 
     #[test]

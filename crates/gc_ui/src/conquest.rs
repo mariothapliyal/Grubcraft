@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, text_width, wrap};
 use crate::hud::{
     HudEvent, HudInput, WIDGET_QUEUE, WIDGET_TIPS, draw_portrait, health_color, ink_meter,
-    linen_light, muted_ink, rgb,
+    label_lines, linen_light, muted_ink, rgb,
 };
 use crate::icons::{self, Icon};
 use crate::lobby::thousands;
@@ -527,10 +527,21 @@ pub(crate) fn draw_structure(
             2,
         );
         let inner = rect.inset(4);
-        draw.text(inner.x, inner.y, 1, theme::INK, &fit(item.name, 1, inner.w));
-        if let Some(initial) = item.name.chars().next() {
-            let mid = Rect::new(inner.x, inner.y + 18, inner.w, (inner.h - 18 - 8).max(0));
-            draw.text_centered(mid, 2, muted_ink(), &initial.to_string());
+        // The name over the progress bar: on two lines where it needs them,
+        // and otherwise with its initial under it, where there is room.
+        let mut lines = label_lines(item.name, inner.w);
+        let under = Rect::new(inner.x, inner.y + 18, inner.w, inner.h - 18 - 8);
+        if lines.len() > 1 && under.h < 12 {
+            lines = vec![fit(item.name, 1, inner.w)];
+        }
+        for (k, line) in lines.iter().enumerate() {
+            draw.text(inner.x, inner.y + 14 * k as i32, 1, theme::INK, line);
+        }
+        if lines.len() == 1
+            && under.h >= 26
+            && let Some(initial) = item.name.chars().next()
+        {
+            draw.text_centered(under, 2, muted_ink(), &initial.to_string());
         }
         if i == 0 || item.progress > 0 {
             let bar = Rect::new(inner.x, inner.bottom() - 8, inner.w, 8);

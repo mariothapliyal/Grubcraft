@@ -2866,28 +2866,27 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
     }
 }
 
-/// A line of help, centred just above the bar.
+/// A line of help, centred just above the bar, on two lines where the window
+/// is too narrow for one.
 /// `row` 0 is the line just above the bar, 1 the one above that.
 pub(crate) fn draw_hint(draw: &mut DrawList, screen: (i32, i32), text: &str, row: i32) {
-    let scale = 1;
-    let w = gc_ui::draw::text_width(text, scale);
-    let h = gc_ui::draw::text_height(scale);
-    let pad = 8;
+    use gc_ui::draw::{text_width, wrap};
+    let (h, pad) = (gc_ui::draw::LINE_H, 8);
+    let lines = wrap(text, 1, screen.0 - 4 * pad);
+    let w = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
+    let tall = h * lines.len() as i32;
     let panel = gc_ui::Rect::new(
         (screen.0 - w) / 2 - pad,
-        screen.1 - gc_ui::hud::BAR_HEIGHT - h - 3 * pad - row * (h + 3 * pad),
+        screen.1 - gc_ui::hud::BAR_HEIGHT - tall - 3 * pad - row * (h + 3 * pad),
         w + 2 * pad,
-        h + pad,
+        tall + pad,
     );
     draw.shadow(panel, 3);
     draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
-    draw.text(
-        panel.x + pad,
-        panel.y + pad / 2,
-        scale,
-        gc_ui::ui::theme::INK,
-        text,
-    );
+    for (i, line) in lines.iter().enumerate() {
+        let y = panel.y + pad / 2 + h * i as i32;
+        draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
+    }
 }
 
 /// Seconds a revive has left from the ticks the front of its queue has, or

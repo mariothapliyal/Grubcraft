@@ -1035,4 +1035,17 @@ mod tests {
             PostGameEvent::MainMenu
         );
     }
+
+    #[test]
+    fn text_keeps_to_its_place_at_every_scale() {
+        let mut long = data();
+        long.players[0].name = "Violet (Marshal Ana of the Marrow)".into();
+        long.battles[0].losses[0].0 = long.players[0].name.clone();
+        for screen in crate::text_check::screens() {
+            let mut s = PostGameScreen::new(long.clone());
+            let mut ui = Ui::new();
+            frame(&mut s, &mut ui, screen, UiInput::default());
+            crate::text_check::text_keeps_to_its_place("the report", &ui.draw, screen);
+        }
+    }
 }
