@@ -887,7 +887,6 @@ impl Combat {
         }
     }
 
-    /// This combat for a world that tells no one what happens in it.
     /// A combat for a copy of this one's world: with the same workers and
     /// caravans (see [`Combat::set_civil`]).
     pub(crate) fn like(mut self, other: &Combat) -> Combat {
@@ -896,6 +895,7 @@ impl Combat {
         self
     }
 
+    /// This combat for a world that tells no one what happens in it.
     pub(crate) fn untold(self) -> Combat {
         Combat {
             landed: Vec::new(),

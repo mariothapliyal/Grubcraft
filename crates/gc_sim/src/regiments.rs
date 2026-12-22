@@ -2009,8 +2009,6 @@ impl Regiments {
         &mut self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize]
     }
 
-    /// How far soldier `k` of regiment `i` stands off his slot: nothing
-    /// while it sleeps (see [`crate::bodies`]).
     /// Note where every regiment stands at the start of a tick (see
     /// `was_at`).
     pub(crate) fn mark_positions(&mut self) {
@@ -2028,6 +2026,8 @@ impl Regiments {
         }
     }
 
+    /// How far soldier `k` of regiment `i` stands off his slot: nothing
+    /// while it sleeps (see [`crate::bodies`]).
     pub(crate) fn off_slot(&self, i: usize, k: u16) -> FxVec2 {
         if self.awake[i] == 0 {
             return FxVec2::ZERO;

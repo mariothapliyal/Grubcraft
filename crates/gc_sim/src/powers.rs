@@ -30,8 +30,8 @@
 //!   (the Clans' Spectral Samurai) takes the field beside one of the
 //!   caster's finished Shrines, facing away from it, for the duration. It
 //!   takes no supply, never routs, and vanishes when the time is up (see
-//!   [`Regiments::expire_summons`]). Heroes aren't in Conquest yet, so a
-//!   Shrine is the only place to call it.
+//!   [`Regiments::expire_summons`]). The summon is always made beside a
+//!   finished Shrine.
 //!
 //! The powers table, when each player last used each power and the group
 //! order being paid for are in the state hash; what a power left on a

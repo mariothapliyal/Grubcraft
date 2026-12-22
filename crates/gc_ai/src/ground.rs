@@ -8,9 +8,9 @@
 //!   An enemy can't get round an end anchored on it, so the line can only
 //!   be fought from the front and the open side.
 //! - **Rise:** how much higher does the line stand than the ground in
-//!   front of it? The simulation doesn't reward high ground yet (docs/05
-//!   plans +10% melee downhill and +15% range), so the AI only leans
-//!   towards it a little for now.
+//!   front of it? The simulation rewards high ground: a regiment at least half
+//!   a tile above its foe fights downhill (docs/05, terrain rules), so the AI
+//!   leans towards it.
 //!
 //! And two about the way to the enemy:
 //! - **Water:** is there a river or lake between the armies? Whoever
