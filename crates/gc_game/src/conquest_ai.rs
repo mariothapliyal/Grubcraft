@@ -630,7 +630,13 @@ pub(crate) mod tests {
             let level = levels[i.min(levels.len() - 1)];
             let temper = temper.unwrap_or_else(|| super::temper(seed, i));
             let opening = openings.get(i).copied().flatten();
-            minds.add(game.mind(i, level, temper, opening));
+            let mut mind = game.mind(i, level, temper, opening);
+            for habit in WITHOUT.with_borrow(|w| w.get(i).cloned().unwrap_or_default()) {
+                mind.realm_mut()
+                    .unwrap()
+                    .change_plan(|p| drop_habit(p, &habit));
+            }
+            minds.add(mind);
         }
         game.open(&mut world, World::tick);
         let end = max_minutes * 60 * TICKS_PER_SECOND;
@@ -1217,6 +1223,23 @@ pub(crate) mod tests {
         v.split(',').map(opening::find).collect()
     }
 
+    std::thread_local! {
+        /// The habits each seat of the next matches plays without, by name
+        /// (see [`drop_habit`]): the arena measures one against the same
+        /// commander without it.
+        static WITHOUT: std::cell::RefCell<Vec<Vec<String>>> = const {
+            std::cell::RefCell::new(Vec::new())
+        };
+    }
+
+    /// Take `habit` out of how a commander plays.
+    fn drop_habit(plan: &mut gc_ai::conquest::strategy::Strategy, habit: &str) {
+        match habit {
+            "draws_off" => plan.draws_off = false,
+            other => panic!("no habit called {other}"),
+        }
+    }
+
     /// A level by its name or its number.
     pub(crate) fn level_named(v: &str) -> Option<Difficulty> {
         let v = v.trim();
@@ -1349,11 +1372,16 @@ pub(crate) mod tests {
             openings_from_env("AI_OPEN_A"),
             openings_from_env("AI_OPEN_B"),
         );
+        // AI_B_WITHOUT names habits (comma-separated) B plays without.
+        let without: Vec<String> = std::env::var("AI_B_WITHOUT")
+            .map(|v| v.split(',').map(str::to_string).collect())
+            .unwrap_or_default();
         let games = env_number("AI_GAMES", 3);
+        let from = env_number("AI_FROM", 1);
         let (mut won, mut lost, mut drawn) = (0, 0, 0);
         for f in Faction::ALL {
             let (mut fw, mut fl) = (0, 0);
-            for seed in 1..=games {
+            for seed in from..from + games {
                 for a_side in 0..2u8 {
                     let levels = if a_side == 0 { [a, b] } else { [b, a] };
                     // The same game with the sides swapped.
@@ -1361,6 +1389,9 @@ pub(crate) mod tests {
                     let temper = Some(super::temper(roll, 0));
                     let (oa, ob) = (open_a[0], open_b[0]);
                     let openings = if a_side == 0 { [oa, ob] } else { [ob, oa] };
+                    let mut seats = vec![Vec::new(); 2];
+                    seats[usize::from(1 - a_side)].clone_from(&without);
+                    WITHOUT.set(seats);
                     let played = play_with((0, 0), &[f, f], &levels, roll, 45, temper, &openings);
                     match played.winner() {
                         Some(w) if w == a_side => (won, fw) = (won + 1, fw + 1),

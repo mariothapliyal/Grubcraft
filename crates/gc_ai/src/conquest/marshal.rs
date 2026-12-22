@@ -23,6 +23,7 @@ use super::raider::Raider;
 use super::scout::Scout;
 use super::sovereign::{self, PushPhase};
 use super::spymaster::{Sighted, WORKS_REACH, enemy_buildings, fights, friendly, unit_of};
+use super::withdraw::{self, Withdrawal};
 use super::{Sense, spymaster};
 use crate::captain::{Captain, Ctx};
 use crate::difficulty::Knobs;
@@ -210,6 +211,8 @@ fn seep_to_take(s: &Sense) -> Option<Vec2> {
 const FOG_AMBUSHER: u8 = 50;
 /// One out on an attack goes back to reinforce below this share.
 const MEND_OUT_BELOW: f32 = 0.5;
+/// What it notes when it gives up a fight before it has cost it the army.
+const DRAWING_OFF: &str = "This fight is lost: drawing off";
 /// An attack falls back once the army is down to this share of the
 /// soldiers it set out with.
 const FALL_BACK_SHARE: f32 = 0.35;
@@ -236,6 +239,9 @@ pub enum Goal {
     /// Contesting a Bloodseep a Tremor marks or has just opened (see
     /// [`seep_to_take`]).
     Seep(Vec2),
+    /// Beaten, and on its way home to the rally point (see
+    /// [`super::withdraw`]).
+    Withdraw(Vec2),
 }
 
 impl Goal {
@@ -246,6 +252,7 @@ impl Goal {
             Goal::Attack(_) => "attacking",
             Goal::Heart(_) => "holding the Heart",
             Goal::Seep(_) => "contesting a Bloodseep",
+            Goal::Withdraw(_) => "falling back",
         }
     }
 }
@@ -273,6 +280,8 @@ pub struct Marshal {
     /// Starts looked at and found empty, by index.
     scouted: Vec<usize>,
     battle: Option<Battle>,
+    /// How its fight is going, and since when it has been going home.
+    withdrawal: Withdrawal,
     /// The regiments standing on the Titan's Heart: the Marshal keeps them
     /// there, out of the Captain's battle, which would draw them off it.
     holders: Vec<RegimentHandle>,
@@ -364,6 +373,7 @@ impl Marshal {
             set_out_with: 0,
             scouted: Vec::new(),
             battle: None,
+            withdrawal: Withdrawal::default(),
             holders: Vec::new(),
             manning: Vec::new(),
             climbing: Vec::new(),
@@ -489,20 +499,15 @@ impl Marshal {
             .collect();
         self.out.retain(|h| army.iter().any(|r| r.handle == *h));
         // A besieger's siege engines hurt no regiment: they keep at the
-        // walls (see `siege_works`) and out of the Captain's battles.
-        let fighting: Vec<&Seen>;
-        let fighting = if s.besieging() {
-            fighting = (army.iter().copied())
-                .filter(|r| !siege_engine(s, r))
-                .collect();
-            &fighting
-        } else {
-            &army
-        };
+        // walls (see `siege_works`) and out of the Captain's battles. Nor
+        // does an army on its way home from a lost fight turn to fight.
+        let fighting: Vec<&Seen> = (army.iter().copied())
+            .filter(|r| !(s.besieging() && siege_engine(s, r)) && !self.leaving(r.handle))
+            .collect();
         if fighting.is_empty() {
             self.battle = None;
         } else {
-            self.battle(c, s, fighting, &lent);
+            self.battle(c, s, &fighting, &lent);
         }
         // (A battle just over makes it due at once.)
         if self.think.due(party, s.now, THINK_TICKS) {
@@ -568,6 +573,11 @@ impl Marshal {
             .chain(creepers)
             .chain(pilgrim)
             .collect()
+    }
+
+    /// Whether `h` is on its way home from a fight it lost.
+    fn leaving(&self, h: RegimentHandle) -> bool {
+        matches!(self.goal, Goal::Withdraw(_)) && self.out.contains(&h)
     }
 
     /// The fighters standing at the rally point with nothing to do: not
@@ -667,8 +677,14 @@ impl Marshal {
         let at = b.at;
         let holders = &self.holders;
         let manning = &self.manning;
+        // Nor those on their way home, nor one out of the fight and too cut
+        // up to be any use in it: that one goes to refill.
+        let out = matches!(self.goal, Goal::Withdraw(_)).then_some(&self.out);
+        let mending = &self.mending;
         let free = |r: &Seen| {
             s.kit.is_fighter(r.unit)
+                && !out.is_some_and(|out| out.contains(&r.handle))
+                && !(r.strength() < MEND_OUT_BELOW && !r.engaged && mending.contains(&r.handle))
                 && !holders.contains(&r.handle)
                 && !manning.iter().any(|m| m.0 == r.handle)
                 && !lent.contains(&r.handle)
@@ -920,9 +936,10 @@ impl Marshal {
                 if cost_too_much(&self.out, soldiers(&self.out), self.set_out_with) {
                     c.journal
                         .note(s.now, "Beaten at the Bloodseep: falling back".to_string());
-                    self.goal = Goal::Gather;
-                    self.out.clear();
-                    self.regroup_until = s.now + REGROUP_TICKS;
+                    self.fall_back(s, rally);
+                } else if self.fight_is_lost(s, army) {
+                    c.journal.note(s.now, DRAWING_OFF.to_string());
+                    self.fall_back(s, rally);
                 } else if seep_to_take(s) != Some(at) {
                     // Held long enough for the workers to come: home.
                     self.goal = Goal::Gather;
@@ -955,9 +972,15 @@ impl Marshal {
                     if matches!(self.goal, Goal::Heart(_)) {
                         self.heart_beaten = self.heart_beaten.saturating_add(1);
                     }
-                    self.goal = Goal::Gather;
-                    self.out.clear();
-                    self.regroup_until = s.now + REGROUP_TICKS;
+                    self.fall_back(s, rally);
+                } else if !(keeping || last_stand || heart_alarm(s, heart_holder(s)))
+                    && self.fight_is_lost(s, army)
+                {
+                    c.journal.note(s.now, DRAWING_OFF.to_string());
+                    if matches!(self.goal, Goal::Heart(_)) {
+                        self.heart_beaten = self.heart_beaten.saturating_add(1);
+                    }
+                    self.fall_back(s, rally);
                 } else if let Goal::Heart(at) = self.goal
                     && self.storming == Some(at)
                     && heart_now().to_take != Some(at)
@@ -1050,6 +1073,17 @@ impl Marshal {
                     }
                 }
             }
+            Goal::Withdraw(_) => {
+                // Those back at the rally point are the army again.
+                self.out
+                    .retain(|h| (s.view.get(*h)).is_some_and(|r| !withdraw::home(r, rally)));
+                self.goal = if self.out.is_empty() || self.withdrawal.over(s.now) {
+                    self.out.clear();
+                    Goal::Gather
+                } else {
+                    Goal::Withdraw(rally)
+                };
+            }
             Goal::Defend(_) => {}
         }
         // Those short of soldiers at home refill first, and neither wait at
@@ -1109,6 +1143,7 @@ impl Marshal {
         }
         match self.goal {
             Goal::Gather => {}
+            Goal::Withdraw(to) => withdraw::steer(s, &going, to, &mut self.wants),
             Goal::Defend(at) => {
                 let mid = centroid(&going);
                 march(
@@ -1171,6 +1206,42 @@ impl Marshal {
         }
     }
 
+    /// An attack is called off: those out on it go home, if its level
+    /// knows to (see [`withdraw`]), and nobody sets out again for a while.
+    fn fall_back(&mut self, s: &Sense, rally: Vec2) {
+        self.regroup_until = s.now + REGROUP_TICKS;
+        if s.plan.draws_off {
+            self.goal = Goal::Withdraw(rally);
+            self.withdrawal.start(s.now);
+        } else {
+            self.goal = Goal::Gather;
+            self.out.clear();
+        }
+    }
+
+    /// Whether the fight its army is in away from home is lost (see
+    /// [`Withdrawal::lost`]): its men and its allies' about it against the
+    /// enemies and the towers there.
+    fn fight_is_lost(&mut self, s: &Sense, army: &[&Seen]) -> bool {
+        let away = |at: Vec2| self.rally.is_none_or(|r| r.distance(at) > BATTLE_REACH);
+        let at = (self.battle.as_ref())
+            .filter(|b| s.plan.draws_off && b.quiet_since.is_none() && away(b.at))
+            .map(|b| b.at);
+        let Some(at) = at else {
+            self.withdrawal.at_ease();
+            return false;
+        };
+        let there = |r: &&Seen| !r.broken() && r.pos.distance(at) <= BATTLE_REACH;
+        let seen = spymaster::enemy_buildings(s);
+        let ours = (army.iter().copied())
+            .chain(s.view.regiments.iter().filter(|r| ally_fighter(s, r)))
+            .filter(there);
+        let theirs = (s.view.regiments.iter())
+            .filter(|r| is_foe(s, r) && s.kit.is_fighter(r.unit))
+            .filter(there);
+        self.withdrawal.lost(s, ours, theirs, at, &seen)
+    }
+
     /// Whether the Heart has become a stalemate to leave for a raid (see
     /// [`Marshal::decide`]): it has gone for the Heart a long while without
     /// holding it, or been beaten back from it `beaten_enough` times, and has
@@ -1179,7 +1250,7 @@ impl Marshal {
     /// happen, yet its window would start running out and the stalemate
     /// would be forgotten. It is weighed again once the defence is over.
     fn heart_stalemate(&self, now: u32, beaten_enough: impl FnOnce() -> u8) -> bool {
-        !matches!(self.goal, Goal::Defend(_))
+        !matches!(self.goal, Goal::Defend(_) | Goal::Withdraw(_))
             && now >= self.regroup_until
             && (self
                 .contesting_since
@@ -1204,7 +1275,7 @@ impl Marshal {
         // A badly cut-up regiment out on an attack, out of the fight and
         // steady (rallied, say), leaves it to refill: it would only be lost.
         // Its men no longer count for the attack, gone or set out with.
-        if !matches!(self.goal, Goal::Defend(_)) {
+        if !matches!(self.goal, Goal::Defend(_) | Goal::Withdraw(_)) {
             for r in army {
                 let spent = r.strength() < MEND_OUT_BELOW
                     && !r.engaged

@@ -24,6 +24,10 @@ pub struct Strategy {
     /// Weighs its army against the enemy's, as far as it knows it, before
     /// it sets out, and goes for the enemy it has the best odds against.
     pub weighs_odds: bool,
+    /// Draws its army off from a fight it is losing, and brings it home
+    /// (see [`super::withdraw`]); without it a beaten army fights on where
+    /// it stands.
+    pub draws_off: bool,
     /// Trains towards what does well against the enemy army it has seen.
     pub counters: bool,
     /// Counts only the enemies near the target, so it strikes a base
@@ -190,6 +194,7 @@ impl Strategy {
                 producers_per_tier: 1,
                 train_gap: RECRUIT_TRAIN_GAP,
                 weighs_odds: false,
+                draws_off: false,
                 counters: false,
                 opportunist: false,
                 expand_percent: None,
@@ -207,6 +212,7 @@ impl Strategy {
                 producers_per_tier: 2,
                 train_gap: 0,
                 weighs_odds: true,
+                draws_off: true,
                 counters: false,
                 opportunist: false,
                 expand_percent: Some(100),
@@ -224,6 +230,7 @@ impl Strategy {
                 producers_per_tier: 2,
                 train_gap: 0,
                 weighs_odds: true,
+                draws_off: true,
                 counters: true,
                 opportunist: false,
                 expand_percent: Some(100),
@@ -241,6 +248,7 @@ impl Strategy {
                 producers_per_tier: 3,
                 train_gap: 0,
                 weighs_odds: true,
+                draws_off: true,
                 counters: true,
                 opportunist: true,
                 expand_percent: Some(70),

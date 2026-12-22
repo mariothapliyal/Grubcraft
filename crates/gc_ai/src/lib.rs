@@ -290,6 +290,11 @@ impl Mind {
         self.realm.as_ref()
     }
 
+    /// [`Mind::realm`], to change how it plays (for tests and tuning).
+    pub fn realm_mut(&mut self) -> Option<&mut conquest::Realm> {
+        self.realm.as_mut()
+    }
+
     pub fn party(&self) -> PlayerId {
         self.party
     }

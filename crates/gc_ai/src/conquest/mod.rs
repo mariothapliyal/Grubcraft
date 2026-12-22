@@ -23,6 +23,7 @@ pub mod sovereign;
 pub mod spymaster;
 pub mod steward;
 pub mod strategy;
+mod withdraw;
 
 use std::sync::Arc;
 
@@ -224,6 +225,12 @@ impl Realm {
         }
     }
 
+    /// Change how it plays the long game (for the arena, to measure one
+    /// habit against a commander without it).
+    pub fn change_plan(&mut self, change: impl FnOnce(&mut Strategy)) {
+        change(&mut self.plan);
+    }
+
     /// The enemy build it answers at tick `now`, while it does.
     fn answering(&self, now: u32) -> Option<spymaster::Scouted> {
         if !self.plan.adapts || now >= strategy::ANSWER_UNTIL {
@@ -380,7 +387,8 @@ impl Realm {
             marshal::Goal::Attack(p)
             | marshal::Goal::Defend(p)
             | marshal::Goal::Heart(p)
-            | marshal::Goal::Seep(p) => {
+            | marshal::Goal::Seep(p)
+            | marshal::Goal::Withdraw(p) => {
                 format!(" at ({:.0}, {:.0})", p.x, p.y)
             }
             marshal::Goal::Gather => String::new(),
