@@ -166,6 +166,26 @@ impl<'a> Headless<'a> {
         )
     }
 
+    /// The lobby's own Conquest plan at the standard tempo; `living` adds
+    /// its living world, Titan Events and the weather through the seasons
+    /// (floods and all), as a real match is played.
+    pub fn planned(mut self, living: bool) -> (Self, ConquestRecord) {
+        let lobby = gc_ui::lobby::LobbySettings {
+            mode: gc_ui::lobby::GameMode::Conquest,
+            ..Default::default()
+        };
+        let victories = conquest::victories(lobby.victory);
+        if !living {
+            let plan = self.plan(Tempo::Standard, victories);
+            return (self, plan);
+        }
+        let sky = gc_match::battle::sky_of(&lobby, self.seed, &self.map);
+        self = self.with_sky(sky);
+        let land = conquest::LandOptions::of(&lobby);
+        let plan = self.plan_with(Tempo::Standard, victories, land);
+        (self, plan)
+    }
+
     /// A fresh Conquest world played to `plan`.
     pub fn world(&self, plan: &ConquestRecord) -> World {
         let mut world = World::new(&self.setup());

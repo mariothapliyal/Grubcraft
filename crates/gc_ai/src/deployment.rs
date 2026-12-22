@@ -14,7 +14,7 @@ use glam::Vec2;
 
 use crate::army::{GAP, Placement, ROW_GAP};
 use crate::perception::{Class, fx, right_of};
-use crate::terrain::Terrain;
+use crate::terrain::{Piece, Terrain};
 
 /// Tiles a regiment's block keeps from the edge of the map.
 const EDGE: f32 = 4.0;
@@ -180,7 +180,7 @@ impl Frame {
 /// going. Sampled every few tiles over the block.
 fn footing(
     terrain: &Terrain,
-    joined: Option<&[bool]>,
+    joined: Option<Piece>,
     p: Vec2,
     forward: Vec2,
     (width, depth): (f32, f32),
@@ -197,7 +197,7 @@ fn footing(
             if !terrain.walkable(q)
                 || !terrain.inside(q, EDGE)
                 || terrain.water(q)
-                || joined.is_some_and(|j| !terrain.is_joined(j, q))
+                || joined.is_some_and(|j| !terrain.is_on(j, q))
             {
                 return None;
             }
@@ -242,7 +242,7 @@ fn crowd(frame: Frame, a: (Vec2, Vec2), b: (Vec2, Vec2)) -> bool {
 /// Cost of `slots` in `frame`: misfits and rough ground, summed.
 fn cost_of(
     terrain: &Terrain,
-    joined: Option<&[bool]>,
+    joined: Option<Piece>,
     frame: Frame,
     slots: &[Slot],
     taken: &[Held],
@@ -276,8 +276,7 @@ pub fn deploy_clear_of(
     let held: Vec<Held> = taken.iter().map(|p| held_by(units, p)).collect();
     // Only ground joined to the start's own counts: an island is no place
     // for an army.
-    let joined = terrain.ground_of(centre);
-    let joined = joined.as_deref();
+    let joined = terrain.ground_near(centre);
     let layouts: Vec<Vec<Slot>> = (1..=MAX_RANKS).map(|r| layout(units, army, r)).collect();
 
     // Cheapest first try wins ties: the start as it is, then each rank
@@ -461,9 +460,9 @@ mod tests {
         });
         let centre = Vec2::new(40.0, 80.0);
         let placed = deploy(&DRILL_UNITS, &army(), centre, Vec2::X, &t);
-        let joined = t.ground_of(centre).unwrap();
+        let joined = t.ground_near(centre).unwrap();
         assert_placed(&t, &placed);
-        assert!(placed.iter().all(|p| t.is_joined(&joined, p.position)));
+        assert!(placed.iter().all(|p| t.is_on(joined, p.position)));
     }
 
     #[test]

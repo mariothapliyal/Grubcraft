@@ -6,6 +6,7 @@
 //! fight for the last objective if the attackers get onto it.
 
 use gc_ai::Difficulty;
+use gc_ai::conquest::kit::Kit;
 use gc_data::Faction::{Brood, CarrionConcord, EmberClans};
 use gc_fixed::FxVec2;
 use gc_sim::structures::{GATE, Role};
@@ -34,6 +35,12 @@ const BREACH_REACH: f32 = 24.0;
 /// How long after the wall's ground falls the defenders have to be back
 /// from it.
 const FALL_BACK: u32 = 90 * SECOND;
+/// Once the attackers stand on the last objective, the defenders have this
+/// long to turn for it; from then on, at some moment, most of their
+/// standing fighters have to be this near it, in tiles (the attackers'
+/// crowd on it keeps a few regiments off its middle).
+const TURN_BACK: u32 = 20 * SECOND;
+const COME_BACK: f32 = 24.0;
 
 fn run(real: &Real, report: &mut Report) {
     let (game, mut world, roles) = siege_plan::headless(
@@ -57,6 +64,7 @@ fn run(real: &Real, report: &mut Report) {
         .map(|h| v2(h.at))
         .collect();
     breach(&mut world, report, wall_at);
+    let kit = crate::conquest_ai::kit(&real.data, &real.table, &game.map, CarrionConcord);
 
     let mut minds = game.minds();
     for p in 0..=DEFENDER {
@@ -64,10 +72,10 @@ fn run(real: &Real, report: &mut Report) {
     }
     let mut fell = None;
     let mut back = None;
-    // When the attackers first stood on the last objective, and whether the
-    // defender came back at it after.
+    // When the attackers first stood on the last objective, and the most of
+    // the defender's standing fighters near it at once after, in percent.
     let mut last_lost = None;
-    let mut last_fought = false;
+    let mut last_near = None;
     let mut cmds = Vec::new();
     while world.verdict().is_none() && world.battle_ticks() < MINUTES * 60 * SECOND {
         cmds.clear();
@@ -82,8 +90,15 @@ fn run(real: &Real, report: &mut Report) {
         if last_lost.is_none() && l.holder.is_some_and(|p| ATTACKERS.contains(&p)) {
             last_lost = Some(now);
         }
-        last_fought |= last_lost.is_some()
-            && (l.holder == Some(DEFENDER) || l.taking.is_some_and(|(p, _)| p == DEFENDER));
+        if last_lost.is_some_and(|t| now >= t + TURN_BACK) && now.is_multiple_of(SECOND) {
+            let at = v2(l.at);
+            let (mut near, mut all) = (0, 0);
+            for p in fighters(&world, &kit, true) {
+                all += 1;
+                near += usize::from(p.distance(at) <= COME_BACK);
+            }
+            last_near = last_near.max((near * 100usize).checked_div(all));
+        }
         if let Some(t) = fell
             && back.is_none()
             && now.is_multiple_of(SECOND)
@@ -91,7 +106,7 @@ fn run(real: &Real, report: &mut Report) {
         {
             // Back from the breach: the defenders' fighters nearer their
             // inner acts than the wall's ground, most of them.
-            let (near_inner, all) = defenders_back(&world, wall_at, &inner);
+            let (near_inner, all) = defenders_back(&world, &kit, wall_at, &inner);
             if all > 0 && near_inner * 3 >= all * 2 {
                 back = Some(now);
             }
@@ -106,6 +121,12 @@ fn run(real: &Real, report: &mut Report) {
         "the attackers onto the last objective",
         super::seconds(last_lost),
     );
+    if let Some(last_near) = last_near {
+        report.metric(
+            "the most of the defenders back at it at once",
+            format!("{last_near}%"),
+        );
+    }
     report.metric(
         "verdict",
         format!(
@@ -124,7 +145,7 @@ fn run(real: &Real, report: &mut Report) {
     );
     report.check(
         "the defenders come back at the last objective if the attackers take it",
-        last_lost.is_none() || last_fought,
+        last_near.is_none_or(|n| n > 50),
     );
 }
 
@@ -160,21 +181,31 @@ fn breach(world: &mut World, report: &mut Report, wall: glam::Vec2) {
 
 /// Of the defenders' fighters, how many stand nearer one of `inner` than
 /// `wall`, and how many there are.
-fn defenders_back(world: &World, wall: glam::Vec2, inner: &[glam::Vec2]) -> (usize, usize) {
+fn defenders_back(
+    world: &World,
+    kit: &Kit,
+    wall: glam::Vec2,
+    inner: &[glam::Vec2],
+) -> (usize, usize) {
     let mut near = 0;
     let mut all = 0;
-    for r in world.regiments.iter() {
-        if r.owner != DEFENDER || r.models == 0 || world.is_worker(r.handle) {
-            continue;
-        }
+    for p in fighters(world, kit, false) {
         all += 1;
-        let p = v2(r.position);
         let to_inner = inner.iter().map(|i| i.distance(p)).fold(f32::MAX, f32::min);
         if to_inner < p.distance(wall) {
             near += 1;
         }
     }
     (near, all)
+}
+
+/// Where the defender's fighting regiments are (no worker, caravan or
+/// healer), only those `standing` (not broken) or all.
+fn fighters(world: &World, kit: &Kit, standing: bool) -> impl Iterator<Item = glam::Vec2> {
+    (world.regiments.iter())
+        .filter(|r| r.owner == DEFENDER && r.models > 0 && kit.is_fighter(r.unit))
+        .filter(move |r| !standing || !r.morale.broken())
+        .map(|r| v2(r.position))
 }
 
 fn v2(p: FxVec2) -> glam::Vec2 {

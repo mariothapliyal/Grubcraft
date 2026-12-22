@@ -31,10 +31,12 @@ use gc_sim::structures::{GATE, GROWN, NEEDS_POWER, Refusal, Role, StructureHandl
 use gc_sim::walls::WallTile;
 use gc_sim::{BuildingId, Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
+use std::cell::Cell;
 
 use super::{Look, Sense, Steward};
 use crate::conquest::placing;
 use crate::conquest::strategy::Fortify;
+use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
 use crate::ringwork::{self, Door, Ground, Piece, Site};
 
@@ -104,7 +106,7 @@ const TOWERS_ANYWAY: u32 = 15 * 60 * TICKS_PER_SECOND;
 const BRIDGE_LONGEST: i32 = 16;
 /// The least ground a bridge leads to, in the ground's cells: less is a
 /// rock or an islet in the stream.
-const FAR_GROUND: usize = 400;
+const FAR_GROUND: u32 = 400;
 /// How deep the ground a bridge lands on is, at least, tiles: shallower is
 /// a rock in the stream, which it bridges over or round.
 const BANK_DEPTH: i32 = 3;
@@ -129,18 +131,20 @@ enum Bridge {
     /// It hasn't looked for a crossing yet.
     #[default]
     Unlooked,
-    /// The crossing it means to draw and its tiles, ordered `tries` times
-    /// so far but not yet now; last looked for at `looked`.
-    Planned {
-        path: DrawnPath,
-        tiles: u32,
+    /// It means to draw one, over `plan` where it has one, ordered `tries`
+    /// times so far but not yet now. `search` is its look for a crossing,
+    /// while one is on: some of the way at each think, and meanwhile it
+    /// may still order the plan it has. The last look ended at `looked`.
+    Wanted {
+        plan: Option<(DrawnPath, u32)>,
+        search: Option<Crossing>,
         tries: u8,
         looked: u32,
     },
-    /// Ordered last at `sent`, `tries` times in all: an order the sim turned down (the Grub spent
-    /// meanwhile, its worker taken, another side's deck in the way) is sent
-    /// again, over the crossing found by a fresh look, [`BRIDGE_TRIES`]
-    /// times at most.
+    /// Ordered last at `sent`, `tries` times in all: an order the sim turned
+    /// down (the Grub spent meanwhile, its worker taken, another side's deck
+    /// in the way) is sent again, over the crossing a fresh look finds,
+    /// [`BRIDGE_TRIES`] times at most.
     Ordered {
         path: DrawnPath,
         tiles: u32,
@@ -419,7 +423,9 @@ impl Steward {
             }
         };
         if again {
-            let works = lay_works(s, look, home, &self.engineer.no_gate);
+            let works = timed(Planner::Ring, || {
+                lay_works(s, look, home, &self.engineer.no_gate)
+            });
             if works.is_none() && self.engineer.works.is_none() {
                 self.engineer.no_line_fits(s.now);
             }
@@ -748,64 +754,79 @@ impl Steward {
     }
 
     /// When water cuts it off from every enemy start, bridge the narrowest
-    /// crossing near the straight way to the nearest. It looks once, and
-    /// again before each order it sends again, since another side's deck
-    /// may stand by then where it meant to draw.
+    /// crossing near the straight way to the nearest. It looks once, over a
+    /// few thinks (see [`Crossing`]), and again after an order that came to
+    /// nothing or while its crossing is taken, since another side's deck may
+    /// stand by then where it meant to draw.
     fn bridge(&mut self, s: &Sense, look: &Look, home: Vec2, spare: u32) -> Option<Order> {
         let b = s.kit.works(Role::Bridge)?;
-        let target = super::super::nearest_other_start(s, home);
-        let crossing = || target.and_then(|t| narrowest_crossing(s, b.id, home, t));
-        let planned = |(path, tiles), tries| Bridge::Planned {
-            path,
-            tiles,
+        let search_for = |plan, tries| Bridge::Wanted {
+            plan,
+            search: Some(Crossing::default()),
             tries,
             looked: s.now,
         };
+        // Its side has one, under way or standing: its own order went
+        // through, or it sits in for a player who had drawn one. (Its deck,
+        // not its drawing: a dam's is drawn as wide.)
+        if look.mine.iter().any(|m| m.stats.role == Role::Bridge) {
+            self.engineer.bridge = Bridge::Done;
+        }
         match self.engineer.bridge {
             Bridge::Done => return None,
             // Its first look.
             Bridge::Unlooked => {
-                let cut_off = s.terrain.cut_off(home, super::super::other_starts(s, home));
-                let Some(found) = crossing().filter(|_| cut_off) else {
+                if !(s.terrain).cut_off(home, super::super::other_starts(s, home)) {
                     self.engineer.bridge = Bridge::Done;
                     return None;
-                };
-                self.engineer.bridge = planned(found, 0);
+                }
+                self.engineer.bridge = search_for(None, 0);
             }
-            // Planned again after an order: that order may have gone
-            // through after all.
-            Bridge::Planned { tries, .. } if tries > 0 && drew_bridge(s) => {
-                self.engineer.bridge = Bridge::Done;
-                return None;
-            }
-            Bridge::Planned { .. } => {}
-            // Ordered: done once the sim has drawn a bridge of its own, else
-            // a while later it looks again (keeping the old way where it
-            // finds none) and orders that. Not cut off any more, as another
-            // side's deck may have joined it, it still draws its own.
+            Bridge::Wanted { .. } => {}
+            // Ordered, and nothing drawn: a while later it looks again
+            // (keeping the old way where it finds none) and orders that. Not
+            // cut off any more, as another side's deck may have joined it,
+            // it still draws its own.
             Bridge::Ordered {
                 path,
                 tiles,
                 sent,
                 tries,
             } => {
-                if drew_bridge(s) || tries >= BRIDGE_TRIES {
+                if tries >= BRIDGE_TRIES {
                     self.engineer.bridge = Bridge::Done;
                     return None;
                 }
                 if s.now < sent + BRIDGE_RETRY {
                     return None;
                 }
-                self.engineer.bridge = planned(crossing().unwrap_or((path, tiles)), tries);
+                self.engineer.bridge = search_for(Some((path, tiles)), tries);
             }
         }
-        let Bridge::Planned {
-            path,
-            tiles,
+        let Bridge::Wanted {
+            plan,
+            search,
             tries,
             looked,
-        } = self.engineer.bridge
+        } = &mut self.engineer.bridge
         else {
+            return None;
+        };
+        if let Some(on) = search {
+            let target = super::super::nearest_other_start(s, home);
+            let ended = timed(Planner::Bridge, || {
+                target.is_none_or(|t| on.look(s, b.id, home, t))
+            });
+            if ended {
+                *plan = on.best.map(|(_, path, tiles)| (path, tiles)).or(*plan);
+                *search = None;
+                *looked = s.now;
+            }
+        }
+        let Some((path, tiles)) = *plan else {
+            if search.is_none() {
+                self.engineer.bridge = Bridge::Done;
+            }
             return None;
         };
         if spare < u32::from(b.stats.cost_grub) * tiles {
@@ -819,17 +840,18 @@ impl Steward {
         let whole = (s.world.line_fits(s.party, b.id, &line))
             .is_ok_and(|t| t.iter().all(|t| t.fits.is_ok()));
         if !whole {
-            if s.now >= looked + BRIDGE_RETRY {
-                self.engineer.bridge = planned(crossing().unwrap_or((path, tiles)), tries);
+            if search.is_none() && s.now >= *looked + BRIDGE_RETRY {
+                *search = Some(Crossing::default());
             }
             return None;
         }
+        let tries = *tries + 1;
         let w = self.builder_at(s, look, path.ends().0)?;
         self.engineer.bridge = Bridge::Ordered {
             path,
             tiles,
             sent: s.now,
-            tries: tries + 1,
+            tries,
         };
         // Standard width, so its army crosses a few files abreast.
         let order = Command::DrawLine {
@@ -840,19 +862,7 @@ impl Steward {
         };
         Some((order, Some(w)))
     }
-}
 
-/// Whether a bridge order of its own went through: the sim keeps every
-/// line drawn (a bridge is the only line wider than one tile), though its
-/// deck may not stand yet.
-fn drew_bridge(s: &Sense) -> bool {
-    let drawings = (0..).map_while(|id| s.world.drawing(id));
-    drawings
-        .into_iter()
-        .any(|d| d.owner == s.party && d.width > 1)
-}
-
-impl Steward {
     /// Where thicket stands on the cheapest way to the nearest enemy start
     /// (crossing it costed at [`PER_THICKET`]), send a spare worker to cut
     /// a path three tiles wide through the first few tiles of it. Every
@@ -866,7 +876,9 @@ impl Steward {
             return None;
         }
         let target = super::super::nearest_other_start(s, home)?;
-        let way = s.terrain.thicket_on_way(home, target, PER_THICKET);
+        let way = timed(Planner::Thicket, || {
+            s.terrain.thicket_on_way(home, target, PER_THICKET)
+        });
         let run = clear_run(&way, s.terrain.map_tiles() as i32)?;
         let ((x0, y0), (x1, y1)) = run;
         let at = Vec2::new((x0 + x1) as f32 * 0.5 + 0.5, (y0 + y1) as f32 * 0.5 + 0.5);
@@ -1200,71 +1212,85 @@ fn own_wall_at(look: &Look, tile: (i32, i32)) -> Option<StructureHandle> {
         .map(|m| m.view.handle)
 }
 
-/// The shortest bridge (from bank to bank) that fits over the water on
-/// the way from `home` to `target` and reaches ground cut off from
-/// home's: crossings straight along that way and along each axis, from
-/// points either side of it, each drawn straight or,
-/// where something stands in the way (a rock, a building on the bank),
-/// bent round it as a player would drag it (see [`bent_bridge`]); its path
-/// and tiles.
-fn narrowest_crossing(
-    s: &Sense,
-    bridge: BuildingId,
-    home: Vec2,
-    target: Vec2,
-) -> Option<(DrawnPath, u32)> {
-    let way = (target - home).try_normalize()?;
-    let side = Vec2::new(-way.y, way.x);
-    let len = home.distance(target);
-    let fits = |path: &DrawnPath| {
-        let line = gc_sim::walls::Line::drawn(*path, STANDARD);
-        let t = s.world.line_fits(s.party, bridge, &line).ok()?;
-        (!t.is_empty() && t.iter().all(|t| t.fits.is_ok())).then_some(t.len() as u32)
-    };
-    // A bridge must reach ground of some size that home's own isn't
-    // joined to: one over an inlet of its own bank, or out to a rock in
-    // the stream, takes it nowhere. Looked at (a flood fill of the far
-    // ground) only for a crossing that would be the best yet.
-    let far = |t: (i32, i32)| {
-        (s.terrain.ground_of(tile_mid(t))).is_some_and(|g| {
-            !s.terrain.is_joined(&g, home) && g.iter().filter(|&&c| c).count() >= FAR_GROUND
-        })
-    };
-    let mut best: Option<(i64, DrawnPath, u32)> = None;
-    for k in -6..=6 {
-        let start = home + side * (k as f32 * 3.0);
-        // Where this walk first meets water it can't wade.
-        let Some(wet) = (0..len as i32)
-            .map(|d| start + way * d as f32)
-            .find(|&p| s.terrain.water(p) && s.terrain.blocked(p))
-        else {
-            continue;
+/// The search for the shortest bridge (from bank to bank) that fits over
+/// the water on the way from `home` to a target and reaches ground cut off
+/// from home's: crossings straight along that way and along each axis, from
+/// points either side of it, each drawn straight or, where something stands
+/// in the way (a rock, a building on the bank), bent round it as a player
+/// would drag it (see [`bent_bridge`]). Asking the simulation whether a
+/// line fits is slow, and there may be hundreds to ask about, so it does
+/// some at a think and carries on at the next.
+#[derive(Clone, Copy, Debug, Default)]
+struct Crossing {
+    /// The crossings it has looked at, of [`CROSSINGS`].
+    looked: usize,
+    /// The shortest bridge so far: its length (in sub-units), path and
+    /// tiles.
+    best: Option<(i64, DrawnPath, u32)>,
+}
+
+/// Points it looks for a crossing from, tiles apart, either side of the
+/// straight way and on it.
+const CROSSING_STARTS: usize = 13;
+const CROSSING_EVERY: f32 = 3.0;
+/// The crossings a search looks at: three ways over from each point.
+const CROSSINGS: usize = 3 * CROSSING_STARTS;
+/// Lines a think asks the simulation about before it leaves the rest of
+/// the search to the next.
+const CROSSING_CHECKS: u32 = 64;
+
+impl Crossing {
+    /// Look on, for `bridge` from `home` toward `target`: whether every
+    /// crossing has been looked at.
+    fn look(&mut self, s: &Sense, bridge: BuildingId, home: Vec2, target: Vec2) -> bool {
+        let Some(way) = (target - home).try_normalize() else {
+            return true;
         };
-        let axes = [
-            way,
-            Vec2::new(way.x.signum(), 0.0),
-            Vec2::new(0.0, way.y.signum()),
-        ];
-        for dir in axes.into_iter().filter(|d| d.length() > 0.5) {
-            let dir = dir.normalize();
-            let Some((from, to)) = banks(s, wet, dir) else {
+        let side = Vec2::new(-way.y, way.x);
+        let len = home.distance(target);
+        let checks = Cell::new(0);
+        let fits = |path: &DrawnPath| {
+            checks.set(checks.get() + 1);
+            let line = gc_sim::walls::Line::drawn(*path, STANDARD);
+            let t = s.world.line_fits(s.party, bridge, &line).ok()?;
+            (!t.is_empty() && t.iter().all(|t| t.fits.is_ok())).then_some(t.len() as u32)
+        };
+        // A bridge must reach ground of some size that home's own isn't
+        // joined to: one over an inlet of its own bank, or out to a rock in
+        // the stream, takes it nowhere.
+        let far = |t: (i32, i32)| {
+            (s.terrain.ground_near(tile_mid(t))).is_some_and(|g| {
+                !s.terrain.is_on(g, home) && s.terrain.ground_size(g) >= FAR_GROUND
+            })
+        };
+        while self.looked < CROSSINGS && checks.get() < CROSSING_CHECKS {
+            let (k, axis) = (self.looked / 3, self.looked % 3);
+            self.looked += 1;
+            let off = k as f32 - (CROSSING_STARTS / 2) as f32;
+            let start = home + side * (off * CROSSING_EVERY);
+            // Where this walk first meets water it can't wade.
+            let wet = (0..len as i32)
+                .map(|d| start + way * d as f32)
+                .find(|&p| s.terrain.water(p) && s.terrain.blocked(p));
+            let dir = [
+                way,
+                Vec2::new(way.x.signum(), 0.0),
+                Vec2::new(0.0, way.y.signum()),
+            ][axis];
+            let Some((from, to)) = wet.and_then(|wet| banks(s, wet, dir)) else {
                 continue;
             };
             let n = (to.0 - from.0).abs().max((to.1 - from.1).abs());
-            // No bend makes a crossing shorter than its straight span.
-            let straight = DrawnPath::straight(from, to).length();
-            if n > BRIDGE_LONGEST || best.is_some_and(|(b, ..)| b <= straight) {
+            // Only a shorter one will do, and no bend makes a crossing
+            // shorter than its straight span.
+            let most = self.best.map_or(i64::MAX, |(length, ..)| length);
+            if n > BRIDGE_LONGEST || most <= DrawnPath::straight(from, to).length() || !far(to) {
                 continue;
             }
-            if let Some((length, path, tiles)) = bent_bridge(from, to, &fits)
-                && best.is_none_or(|(b, ..)| length < b)
-                && far(to)
-            {
-                best = Some((length, path, tiles));
-            }
+            self.best = bent_bridge(from, to, most, &fits).or(self.best);
         }
+        self.looked == CROSSINGS
     }
-    best.map(|(_, path, tiles)| (path, tiles))
 }
 
 /// How far a bridge's middle may bow out to one side to miss what stands
@@ -1280,10 +1306,11 @@ const BOW_POINTS_EVERY: f32 = 4.0;
 /// to [`BOW_MOST`]), else an S-bend (out to one side, then the other);
 /// never bent past what the sim allows (see [`DrawnPath::bends_gently`]),
 /// so the longer the bridge the further it can bow. `None` where none
-/// fits.
+/// shorter than `most` fits.
 fn bent_bridge(
     from: (i32, i32),
     to: (i32, i32),
+    most: i64,
     fits: &dyn Fn(&DrawnPath) -> Option<u32>,
 ) -> Option<(i64, DrawnPath, u32)> {
     let straight = DrawnPath::straight(from, to);
@@ -1318,9 +1345,12 @@ fn bent_bridge(
         .clone()
         .filter_map(|h| path(&|t| 4.0 * h * t * (1.0 - t)));
     let esses = sizes.filter_map(|h| path(&|t| h * (core::f32::consts::TAU * t).sin()));
-    (bows.chain(esses))
-        .filter_map(|p| Some((p.length(), p, fits(&p)?)))
-        .min_by_key(|&(length, ..)| length)
+    // The shortest first, so the first that fits is the one.
+    let mut ways: Vec<(i64, DrawnPath)> = (bows.chain(esses)).map(|p| (p.length(), p)).collect();
+    ways.sort_by_key(|&(length, _)| length);
+    (ways.into_iter())
+        .take_while(|&(length, _)| length < most)
+        .find_map(|(length, p)| Some((length, p, fits(&p)?)))
 }
 
 /// The last land tile before the water at `wet` going back along `dir`,
@@ -1376,14 +1406,16 @@ mod tests {
             let band = p.band(STANDARD);
             (!band.iter().any(rock)).then_some(band.len() as u32)
         };
-        let (_, path, tiles) = bent_bridge((20, 10), (20, 25), &fits).unwrap();
+        let (_, path, tiles) = bent_bridge((20, 10), (20, 25), i64::MAX, &fits).unwrap();
         assert!(path.points().len() > 2, "bent: {:?}", path.points());
         assert_eq!(path.ends(), ((20, 10), (20, 25)));
         assert!(path.bends_gently() && !path.band(STANDARD).iter().any(rock));
         assert_eq!(tiles as usize, path.band(STANDARD).len());
         // With nothing in the way it stays straight.
-        let (_, path, _) =
-            bent_bridge((20, 10), (20, 25), &|p| Some(p.points().len() as u32)).unwrap();
+        let (_, path, _) = bent_bridge((20, 10), (20, 25), i64::MAX, &|p| {
+            Some(p.points().len() as u32)
+        })
+        .unwrap();
         assert_eq!(path, DrawnPath::straight((20, 10), (20, 25)));
         // A rock too wide to bend round: none.
         let wide = |p: &DrawnPath| {
@@ -1393,7 +1425,7 @@ mod tests {
                 .any(|t| (17..=18).contains(&t.1) && (t.0 - 20).abs() <= 8))
             .then_some(1)
         };
-        assert!(bent_bridge((20, 10), (20, 25), &wide).is_none());
+        assert!(bent_bridge((20, 10), (20, 25), i64::MAX, &wide).is_none());
     }
 
     #[test]

@@ -47,13 +47,15 @@ How often each part really thinks (20 ticks a second):
 | Sovereign | 60 ticks |
 | River works 10 s, dams 30 s, thicket 90 s, Warlord rehearsals 10 s | |
 
-Only the Field Captain and the rehearsals are offset by party. The Conquest timers all start at zero.
+The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's place in the round, counted from the match's start, so six minds never all plan on one tick, one seated in mid-match included. (The Engineer and the Steward's other slow planners run inside its think, so they keep its beat.) The Field Captain and the rehearsals are offset by party too.
+
+`gc_ai::cost` times the slow planners by name (`timed(Planner::Ring, || ...)`); `match_speed` prints the slowest ticks and whose they were. Wrap a new whole-map search in it.
 
 ## Modules
 
 **Seeing**
 - `perception.rs`: `Perception` (regiments as `Seen`, camps, hostility, remembered enemies). It holds no buildings: Conquest code reads those from `world.structures()` through `spymaster` helpers that filter by `seen_by`. `subset` makes the small view a battle's Captain gets.
-- `terrain.rs`: the mind's own ground grid at two cells a tile, with costs, `BLOCKED` and `FORD`. Whole-map helpers live here (`ground_of`, `cut_off`, `thicket_on_way`) and are expensive on a Large map (1,280 by 1,280 cells).
+- `terrain.rs`: the mind's own ground grid at two cells a tile, with costs, `BLOCKED` and `FORD`. Whole-map helpers live here: `ground_near`, `is_on` and `cut_off` read the map's pieces of joined ground (`grounds.rs`), worked out once and again only after the ground changes, about 2 ms on a Large map (1,280 by 1,280 cells); `thicket_on_way` is a route search each time, about 4 ms.
 - `ground.rs`: scores places for a battle line (cover on the flanks, rise, shade). `river.rs`: flood crests against crossing time, and `RiverUse`, how much of the river a level plays.
 - `reading.rs`: guesses an enemy commander's plan by running "shadow" Captains and seeing which moves like him.
 
@@ -93,7 +95,7 @@ Only the Field Captain and the rehearsals are offset by party. The Conquest time
 - **Same seed, same match.** Tests replay matches and expect equal results. Use the mind's own `rng`, iterate in handle or party order, and never let wall-clock time decide anything outside `live` mode.
 - **Rehearsals:** in tests the answer is waited for at a fixed due tick. `Minds::live()` (the real game) takes a late answer late, so a slow machine does not stall. Any new background work should follow the same pattern.
 - **Scratch worlds** carry no Conquest state (no buildings, no economy). This is why a rehearsal cannot be used in Conquest today.
-- **Budgets:** 2 ms average a tick for each mind and 16 MB each (docs/12). Nothing checks them automatically.
+- **Budgets:** 2 ms average a tick for each mind and 16 MB each (docs/12). The six-hourly batch fails a match in which the minds took over 60 ms on any one tick (`MATCH_CEILING`); nothing checks the average or the memory.
 
 ## Orders: how a wish becomes a command
 
@@ -125,11 +127,11 @@ Only the Field Captain and the rehearsals are offset by party. The Conquest time
 - Conquest marches are plain moves on purpose, not attack-moves: troops that stop for everything on the way never arrive. `march` takes `hunt` for the few that should.
 - `Ledger::saving` is a single purse. Whatever saves first in the Steward's order (heroes, company, dam, building, tier) starves what comes later. Moving a call in `Steward::think` changes the balance of whole matches.
 - Conquest forces `team_play` off for the Captain. The "let two others fight first" rules are for Field Battles.
-- `Terrain::ground_of` on an open plane returns `None`, not "everything".
-- `line_fits` on a bridge or dam checks every tile of a bounding box against the whole curve. It is fine once, and very slow inside a search.
+- `Terrain::ground_near` on an open plane returns `None`, not "everything".
+- `line_fits` on a bridge or dam costs about 50 us. It is fine once; a search that asks it hundreds of times has to spread them over its thinks, as the bridge's does (`Crossing`), and still act on the plan it has meanwhile, or the bank is taken before it is done.
 - Bridges are drawn whole or refused. Walls lay what fits.
 - `World` is not `Sync` (two `Cell` fields in `Combat`), so a mind cannot hold `&World` on another thread.
-- A `Mind`'s first look happens in the first two seconds of a match, when all computer players look at once. A mind seated by `cover` makes the same first look in mid-match.
+- A `Mind`'s planners each take their first look in the first three seconds of a match, on their party's beat. A mind seated by `cover` makes the same first looks in mid-match, over a side that may already have a bridge, a dam or a wall.
 
 ## Tests and what they guard
 
@@ -140,7 +142,7 @@ Only the Field Captain and the rehearsals are offset by party. The Conquest time
 - `gc_game/src/conquest_ai.rs`: whole Conquest matches. CI runs the tests named `ai_only...` in release (the filter is the name, so the name matters). Hand-run measuring tools: `conquest_ai_watch` (trace one match), `conquest_arena` (level against level), `tier_survey` (tier and finish times), `match_speed` (cost a tick).
 - `gc_game/src/balance_gate.rs`: the balance tournament between factions, in the batch run and on PRs that touch balance paths. `field_balance.rs`: the Field Battle table on full rosters, by hand.
 - Unit tests sit beside the code in `strategy`, `ringwork`, `terrain`, `ground`, `orders`, `estimator`, `placing`, `scout`, `raider`, `fordwatch`, `engineer` and `meters`. The Marshal has four small ones; the Sovereign and the Spymaster have none.
-- Not guarded: time a tick, Conquest strength between levels, retreats, worker safety, troops in burning woods in Conquest.
+- Not guarded on a PR: time a tick (the batch holds the worst to a ceiling). Not guarded at all: Conquest strength between levels, retreats, worker safety, troops in burning woods in Conquest.
 
 ## Handy runs (release builds)
 

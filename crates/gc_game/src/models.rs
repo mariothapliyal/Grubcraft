@@ -3,11 +3,12 @@
 //! the build script and embedded in the executable, and the choice of
 //! which animation frame each soldier shows.
 
-use gc_assets::anim::{Act, ROOT, Role, Weapon};
+use gc_assets::anim::{Act, JointPose, JointRecord, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
 use gc_assets::ground::Ground;
-use gc_assets::model::Models;
+use gc_assets::model::{ModelVertex, Models, POSITION_SCALE};
 use gc_assets::{Aligned, Pack};
+use glam::{Mat4, Quat, Vec3};
 
 use crate::moves::{MoveClip, Moves, Want};
 use crate::puppets::{KillTiming, Kills, Move};
@@ -250,6 +251,117 @@ struct KillFor {
     id: u16,
 }
 
+/// A stored joint pose as a matrix, from the joint's space to its parent's.
+fn joint_matrix(p: &JointPose) -> Mat4 {
+    use gc_assets::model::f16_value;
+    let (lo, hi) = (
+        |w: u32| f16_value(w as u16),
+        |w: u32| f16_value((w >> 16) as u16),
+    );
+    let r = Quat::from_xyzw(lo(p[0]), hi(p[0]), lo(p[1]), hi(p[1]));
+    let t = Vec3::new(lo(p[2]), hi(p[2]), lo(p[3]));
+    Mat4::from_scale_rotation_translation(Vec3::splat(hi(p[3])), r, t)
+}
+
+/// Every how many frames of a clip [`posed_reach`] looks.
+const REACH_FRAMES: usize = 3;
+
+/// How far soldier `model` reaches, in tiles, from half way up its height
+/// over where it stands, in any of its own clips or the fight library's
+/// moves for its weapon: a moth that hovers, a pike held out and a man
+/// thrown by a kill reach well past their height. Each bone's vertices are
+/// taken as a ball round their middle, so it is a little generous. 0 for a
+/// model that is not posed from a skeleton.
+pub fn posed_reach(models: &Models<'_>, model: usize) -> f32 {
+    let anim = &models.anim;
+    let Some(fit) = anim.fit(model) else {
+        return 0.0;
+    };
+    let fix = |k: usize| {
+        let f = &anim.fixes[fit.first_fix as usize + k];
+        Mat4::from_cols_array_2d(&[
+            [f[0], f[4], f[8], 0.0],
+            [f[1], f[5], f[9], 0.0],
+            [f[2], f[6], f[10], 0.0],
+            [f[3], f[7], f[11], 1.0],
+        ])
+    };
+    let record = &models.models[model];
+    let first = record.first_vertex as usize;
+    let vertices = &models.vertices[first..first + record.vertex_count as usize];
+    let at = |v: &ModelVertex| Vec3::from(v.pos.map(f32::from)) / POSITION_SCALE;
+    let bones_of = |v: &ModelVertex| {
+        let held = |&(_, w): &(u8, u8)| w > 0;
+        (v.bones.into_iter().zip(v.weights).filter(held)).map(|(b, _)| usize::from(b))
+    };
+    let mut boxes = vec![(Vec3::INFINITY, Vec3::NEG_INFINITY); record.bones as usize];
+    for v in vertices {
+        for b in bones_of(v) {
+            boxes[b] = (boxes[b].0.min(at(v)), boxes[b].1.max(at(v)));
+        }
+    }
+    // Each bone's ball: its middle and its radius.
+    let mut balls: Vec<(Vec3, f32)> = (boxes.iter())
+        .map(|(lo, hi)| ((*lo + *hi) * 0.5, f32::NEG_INFINITY))
+        .collect();
+    for v in vertices {
+        for b in bones_of(v) {
+            balls[b].1 = balls[b].1.max(balls[b].0.distance(at(v)));
+        }
+    }
+    let middle = Vec3::Y * (record.height * 0.5);
+    let far = |b: usize, to: Mat4| match balls[b] {
+        // No vertex follows this bone.
+        (_, radius) if radius < 0.0 => 0.0,
+        (at, radius) => {
+            to.transform_point3(at).distance(middle) + radius * to.x_axis.truncate().length()
+        }
+    };
+    let skeleton = &anim.skeletons[fit.skeleton as usize];
+    let joints = anim.joints_of(fit.skeleton as usize);
+    let root = Mat4::from_translation(Vec3::Z * models.feet_shift(model)) * fix(0);
+    let posts: Vec<Mat4> = (0..joints.len()).map(|j| fix(1 + j)).collect();
+    // The last bone never moves.
+    let mut reach = far(joints.len(), Mat4::IDENTITY);
+    let mut placed: Vec<Option<Mat4>> = vec![None; joints.len()];
+    let own = (models.clips_of(model).iter()).map(|c| (c.first_row, c.frames));
+    let library = (anim.moves_of(fit.skeleton as usize))
+        .filter(|(_, m)| !m.additive() && [Weapon::Any, fit.weapon()].contains(&m.weapon()))
+        .map(|(_, m)| (m.first_row, m.frames));
+    for (first, frames) in own.chain(library) {
+        for row in (first..first + frames).step_by(REACH_FRAMES) {
+            let base = (skeleton.first_pose + row * skeleton.joints) as usize;
+            let poses = &anim.frames[base..base + joints.len()];
+            placed.fill(None);
+            for (j, &post) in posts.iter().enumerate() {
+                let to = place_joint(joints, poses, root, &mut placed, j);
+                reach = reach.max(far(j, to * post));
+            }
+        }
+    }
+    reach
+}
+
+/// Joint `j`'s matrix into the model's space, its parents' found first.
+fn place_joint(
+    joints: &[JointRecord],
+    poses: &[JointPose],
+    root: Mat4,
+    placed: &mut [Option<Mat4>],
+    j: usize,
+) -> Mat4 {
+    if let Some(done) = placed[j] {
+        return done;
+    }
+    let parent = match joints[j].parent {
+        ROOT => root,
+        p => place_joint(joints, poses, root, placed, usize::from(p)),
+    };
+    let to = parent * joint_matrix(&poses[j]);
+    placed[j] = Some(to);
+    to
+}
+
 /// Where `model`'s chest joint is in frame `row` of its skeleton's block,
 /// from the soldier's position, in tiles: `x` to his left, `y` ahead along
 /// his facing (model space's x and z). The joint's pose composed up to the
@@ -261,24 +373,14 @@ fn chest_at(
     row: u32,
     shift: f32,
 ) -> Option<glam::Vec2> {
-    use gc_assets::model::f16_value;
-    use glam::{Mat4, Quat, Vec3};
     let fit = anim.fit(model)?;
     let sk = anim.skeletons.get(fit.skeleton as usize)?;
     let joints = anim.joints_of(fit.skeleton as usize);
     let mut j = joints.iter().position(|j| j.role == Role::Chest as u8)?;
     let base = (sk.first_pose + row * sk.joints) as usize;
-    let (lo, hi) = (
-        |w: u32| f16_value(w as u16),
-        |w: u32| f16_value((w >> 16) as u16),
-    );
     let mut at = Vec3::ZERO;
     loop {
-        let p = anim.frames.get(base + j)?;
-        let r = Quat::from_xyzw(lo(p[0]), hi(p[0]), lo(p[1]), hi(p[1]));
-        let t = Vec3::new(lo(p[2]), hi(p[2]), lo(p[3]));
-        at =
-            Mat4::from_scale_rotation_translation(Vec3::splat(hi(p[3])), r, t).transform_point3(at);
+        at = joint_matrix(anim.frames.get(base + j)?).transform_point3(at);
         match joints.get(j)?.parent {
             ROOT => break,
             parent => j = usize::from(parent),
@@ -850,6 +952,28 @@ mod tests {
             if !made_for(m, stagger) {
                 assert_eq!(rows(stagger), old(m, old_candidates(Action::Hit)));
             }
+        }
+    }
+
+    /// The culling counts on a soldier's reach: it is past his height where
+    /// his clips take him past it, and never so wide that it hides nothing.
+    #[test]
+    fn a_soldiers_reach_holds_him_in_all_his_clips() {
+        let models = load().unwrap();
+        let by = |name| models.by_name(name).unwrap();
+        let reach = |name| posed_reach(&models, by(name));
+        // It hovers far above its own height.
+        let glass = &models.models[by("Skyglass")];
+        assert!(glass.height < 1.0 && reach("Skyglass") > 2.0);
+        let man = &models.models[by("Yari Ashigaru")];
+        let (tall, far) = (man.height, reach("Yari Ashigaru"));
+        assert!(far > 2.8 && far < 2.0 * tall, "{tall} {far}");
+        let is_still = gc_assets::model::ModelRecord::is_still;
+        let still = models.models.iter().position(is_still).unwrap();
+        assert_eq!(posed_reach(&models, still), 0.0);
+        for (m, record) in models.models.iter().enumerate() {
+            let far = posed_reach(&models, m);
+            assert!(far < 3.0 * record.height.max(1.5), "{m}: {far}");
         }
     }
 

@@ -9,6 +9,7 @@
 //! side sees (fog of war), and acts only through the commands a player's
 //! clicks would send, with its level's reaction time and attention.
 
+mod beat;
 pub mod creeper;
 pub mod fordwatch;
 pub mod kit;
@@ -28,10 +29,12 @@ use std::sync::Arc;
 use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle, World};
 use glam::Vec2;
 
+use crate::cost::{Planner, timed};
 use crate::difficulty::Knobs;
 use crate::orders::{Act, Hands, Want};
 use crate::perception::Perception;
 use crate::terrain::Terrain;
+use beat::Beat;
 use kit::Kit;
 use marshal::Marshal;
 use opening::Opening;
@@ -168,7 +171,7 @@ pub struct Realm {
     opening: &'static Opening,
     /// What it has made of its enemies' early builds.
     reads: Vec<spymaster::Scouted>,
-    next_read: u32,
+    read_beat: Beat,
     /// Since when it has had no regiment and no coin for a worker (see
     /// [`Realm::hopeless`]), and whether it has conceded (the sim hears of
     /// it a few ticks later on a network).
@@ -215,7 +218,7 @@ impl Realm {
             plan,
             opening,
             reads: Vec::new(),
-            next_read: 0,
+            read_beat: Beat::default(),
             hopeless_since: None,
             conceded: false,
         }
@@ -267,9 +270,12 @@ impl Realm {
         };
         // A level that adapts reads its enemies' early builds and answers
         // the most pressing.
-        if self.plan.adapts && sense.now >= self.next_read {
-            self.next_read = sense.now + READ_TICKS;
-            for r in spymaster::read_builds(&sense, &mut self.reads) {
+        if self.plan.adapts && self.read_beat.due(sense.party, sense.now, READ_TICKS) {
+            self.read_beat.done(sense.now, READ_TICKS);
+            let read = timed(Planner::Goals, || {
+                spymaster::read_builds(&sense, &mut self.reads)
+            });
+            for r in read {
                 captain.journal.note(
                     sense.now,
                     format!(
@@ -287,10 +293,11 @@ impl Realm {
             sense.plan = sense.plan.answer(Some(a.read), a.at);
         }
         let belief = &self.marshal.belief;
-        for note in self
-            .sovereign
-            .think(&sense, captain.persona, |o| enemy_name(belief, o))
-        {
+        let notes = timed(Planner::Goals, || {
+            self.sovereign
+                .think(&sense, captain.persona, |o| enemy_name(belief, o))
+        });
+        for note in notes {
             captain.journal.note(sense.now, note);
         }
         sense.focus = self.sovereign.focus.map(|(o, _)| o);
@@ -301,14 +308,17 @@ impl Realm {
             marshal::Goal::Attack(at) => Some(at),
             _ => None,
         };
-        if let Some(note) =
+        let note = timed(Planner::Economy, || {
             (self.steward).think(&sense, &mut self.clicks, self.marshal.rally, front)
-        {
+        });
+        if let Some(note) = note {
             captain.journal.note(sense.now, note);
         }
         self.clicks.release(sense.now, out);
         let home = self.steward.home;
-        self.marshal.tick(&mut captain, &sense, home, out);
+        timed(Planner::Army, || {
+            self.marshal.tick(&mut captain, &sense, home, out);
+        });
     }
 
     /// Whether it has given up: with no regiment left, not even a worker,

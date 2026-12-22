@@ -2,6 +2,22 @@
 
 Before and after numbers from each milestone's performance pass ([12 · Performance](12-performance.md#the-loop)). Newest first.
 
+## Computer players' thinking (2026-12-22)
+
+Every General looked for a bridge on its first think, all on the same tick, whether or not water cut it off, trying up to 1,287 shapes of deck and flood-filling the far bank for each. Now it looks only when cut off and spreads the look over its thinks; which ground joins which is worked out once and kept until the ground changes; mud and rubble are followed tile by tile as they come and go instead of the whole ground read again (5 ms each time on a Large map); the thicket search prices only the tiles it reaches; and each player's planners start at a place of their own in the round. No change to the simulation: every golden replay verifies unchanged. A drawn band (`Curve::band`: bridges, dams, ramps, and the player's own bridge tool) now looks only at the tiles and the stretches of curve near each other, with the same answer, which made asking whether a bridge fits about four times cheaper (200 to 55 us).
+
+Six General AIs, 20 minutes, Large Wilds (`match_speed`), cloud container:
+
+| | Before | After |
+|---|---|---|
+| Minds' worst tick | 623 ms | 9.8 ms |
+| Minds' p99 | 0.80 ms | 0.50 ms |
+| Minds' ticks over 16.7 ms | 12 | 0 |
+| The same in the living world: worst, ticks over 16.7 ms | not measured | 9.6 ms, 0 |
+| Two Generals cut off by a river: worst | not measured | 4.8 ms |
+
+They still bridge: with a river between two Generals, both built their bridge in 12 matches of 12 (seeds 1 to 12; 10 of 12 before).
+
 ## The kept ground (2026-11-27)
 
 What the ground is at each pixel (palette, grass and soil detail, habitats, rock, marks, lands, snow) is stored the frame after the camera, the land and the weather settle, and read back on the frames after; only its lighting, the water and the fog of war are worked out again. Six-player General battle, seed 3, lavapipe, 1280x760, three runs each against main at #435 (40 frames averaged; 100 for the runs 200 s in).

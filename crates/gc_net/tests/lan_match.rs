@@ -87,6 +87,28 @@ impl Match {
         on_drop: OnDrop,
         teams: &[u8],
     ) -> Match {
+        let (mut lans, mine, players) = Match::started(net, names, ai, on_drop, teams);
+        for l in &mut lans {
+            l.loaded(Ok(()));
+        }
+        Match::playing(net, lans, mine, players)
+    }
+
+    /// As [`Match::on`], with no machine yet saying it has loaded.
+    fn unloaded(net: &MemoryNet, names: &[&str], ai: &[usize], on_drop: OnDrop) -> Match {
+        let (lans, mine, players) = Match::started(net, names, ai, on_drop, &[]);
+        Match::playing(net, lans, mine, players)
+    }
+
+    /// The lobby filled and the match started: the machines, each one's
+    /// players and how many the drill fields.
+    fn started(
+        net: &MemoryNet,
+        names: &[&str],
+        ai: &[usize],
+        on_drop: OnDrop,
+        teams: &[u8],
+    ) -> (Vec<Lan>, Vec<Vec<u8>>, u8) {
         let mut host = lan(net);
         host.host(
             &profile("Mario"),
@@ -130,12 +152,9 @@ impl Match {
             }
             assert_eq!(l.host_map().unwrap().map_hash, 7);
         }
-        for l in &mut lans {
-            l.loaded(Ok(()));
-        }
         // The drill fields four players unless the match has more.
         let players = start.players.len().max(4) as u8;
-        Match::playing(net, lans, mine, players)
+        (lans, mine, players)
     }
 
     fn start(names: &[&str], ai: &[usize], on_drop: OnDrop) -> Match {
@@ -237,6 +256,20 @@ impl Match {
         self.recorders[i] = recorders.pop().unwrap();
         self.drills[i] = drill(4);
         heard
+    }
+
+    /// As [`Match::restart`], with the new `Lan` still building its world.
+    fn restart_unloaded(&mut self, i: usize, name: &str) {
+        let net = self.net.clone();
+        let mut again = lan(&net);
+        join(&net, &mut again, name, &mut self.lans[0]).unwrap();
+        let old = std::mem::replace(&mut self.lans[i], again);
+        net.cut(old.port().unwrap(), true);
+        std::mem::forget(old);
+        let (mut worlds, mut recorders) = machines(1);
+        self.worlds[i] = worlds.pop().unwrap();
+        self.recorders[i] = recorders.pop().unwrap();
+        self.drills[i] = drill(4);
     }
 
     /// Long enough to play `turns` turns with time to spare.
@@ -482,6 +515,127 @@ fn the_match_waits_for_a_player_who_drops() {
             .any(|e| matches!(e, MatchEvent::Desync { .. }))
     );
     assert_eq!(m.desyncs(), []);
+}
+
+/// A machine building a big map sends nothing for a long while: neither side
+/// gives up on the other until the time allowed for loading is over.
+#[test]
+fn a_slow_loader_is_not_dropped() {
+    for on_drop in [OnDrop::CarryOn, OnDrop::Wait] {
+        let mut m = Match::unloaded(&MemoryNet::new(SEED), &["Alex"], &[], on_drop);
+        // Alex says nothing while the host is ready.
+        m.lans[0].loaded(Ok(()));
+        m.run(&[1], 1, Duration::from_secs(20));
+        assert_eq!(m.ticks()[0], 0, "the host started without Alex");
+        assert!(
+            m.lans[0].waiting().unwrap().contains("Alex"),
+            "{:?}",
+            m.lans[0].waiting()
+        );
+        m.lans[1].loaded(Ok(()));
+        m.run(&[], 20, Match::turns(20));
+        assert_eq!(m.ticks(), [20; 2], "{on_drop:?}");
+    }
+
+    // The host is the slow one, and Alex waits for it.
+    let mut m = Match::unloaded(&MemoryNet::new(SEED), &["Alex"], &[], OnDrop::CarryOn);
+    m.lans[1].loaded(Ok(()));
+    m.run(&[0], 1, Duration::from_secs(20));
+    m.lans[0].loaded(Ok(()));
+    m.run(&[], 20, Match::turns(20));
+    assert_eq!(m.ticks(), [20; 2]);
+
+    // Past the limit the host plays on without them.
+    let mut m = Match::unloaded(&MemoryNet::new(SEED), &["Alex"], &[], OnDrop::CarryOn);
+    m.lans[0].loaded(Ok(()));
+    m.run(&[1], 1, gc_net::LOAD_TIMEOUT + Duration::from_secs(1));
+    let events = m.lans[0].match_events();
+    assert!(
+        notice(&events, "Alex took too long to load.") || notice(&events, "Alex lost connection."),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_rejoiner_has_time_to_load_too() {
+    let mut m = Match::start(&["Alex"], &[], OnDrop::CarryOn);
+    m.run(&[], 30, Match::turns(30));
+    // Alex's game closes; the host notices and carries on.
+    let quiet = gc_net::PLAYER_TIMEOUT + Duration::from_millis(500);
+    m.run(&[1], u32::MAX, quiet);
+    m.lans[0].match_events();
+    m.restart_unloaded(1, "Alex");
+    // Ten seconds of the host alone: Alex's packets wait in the socket.
+    pass(
+        &m.net.clone(),
+        &mut [&mut m.lans[0]],
+        Duration::from_secs(10),
+    );
+    m.lans[1].loaded(Ok(()));
+    let target = m.ticks()[0] + 30;
+    m.run(&[], target, Match::turns(target));
+    assert_eq!(m.ticks(), [target; 2]);
+    let events = m.lans[0].match_events();
+    assert!(!notice(&events, "Alex lost connection."), "{events:?}");
+}
+
+/// A machine that is loading has a minute before it is given up on, but a
+/// game that closed while loading does not hold its player's place that long.
+#[test]
+fn a_game_closed_while_loading_can_rejoin_at_once() {
+    let quiet = gc_net::PLAYER_TIMEOUT + Duration::from_millis(500);
+    // As the match starts.
+    let mut m = Match::unloaded(&MemoryNet::new(SEED), &["Alex"], &[], OnDrop::CarryOn);
+    m.lans[0].loaded(Ok(()));
+    m.run(&[1], 1, quiet);
+    m.restart_unloaded(1, "Alex");
+    m.lans[1].loaded(Ok(()));
+    m.run(&[], 30, Match::turns(30));
+    assert_eq!(m.ticks(), [30; 2]);
+
+    // And while loading a rejoin.
+    m.run(&[1], u32::MAX, quiet);
+    m.restart_unloaded(1, "Alex");
+    m.run(&[1], u32::MAX, quiet);
+    m.restart_unloaded(1, "Alex");
+    m.lans[1].loaded(Ok(()));
+    let target = m.ticks()[0] + 30;
+    m.run(&[], target, Match::turns(target));
+    assert_eq!(m.ticks(), [target; 2]);
+    assert!(m.same_worlds());
+}
+
+/// A joiner's words are passed on to everyone, so a long reason for not
+/// loading is cut short, and one sent after loading is ignored.
+#[test]
+fn an_oversized_word_from_a_joiner_does_not_stop_the_match() {
+    // As long as a message holds: the notice made of it would not fit one.
+    let long = "é".repeat(545);
+    let mut m = Match::unloaded(
+        &MemoryNet::new(SEED),
+        &["Alex", "Sam"],
+        &[],
+        OnDrop::CarryOn,
+    );
+    m.lans[0].loaded(Ok(()));
+    m.lans[2].loaded(Ok(()));
+    m.lans[1].loaded(Err(long.clone()));
+    m.run(&[1], 50, Match::turns(50));
+    assert_eq!(m.ticks()[0], 50);
+    assert_eq!(m.ticks()[2], 50);
+    let events = m.lans[2].match_events();
+    let told = events.iter().find_map(|e| match e {
+        MatchEvent::Notice(t) if t.starts_with("Alex could not start: ") => Some(t),
+        _ => None,
+    });
+    assert!(told.unwrap().len() < 250, "{events:?}");
+
+    // Once loaded, the same message changes nothing.
+    let mut m = Match::start(&["Alex", "Sam"], &[], OnDrop::CarryOn);
+    m.run(&[], 30, Match::turns(30));
+    m.lans[1].loaded(Err(long));
+    m.run(&[], 80, Match::turns(50));
+    assert_eq!(m.ticks(), [80; 3]);
 }
 
 #[test]

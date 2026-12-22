@@ -23,7 +23,8 @@ use crate::kit::{
 use crate::link::Link;
 use crate::net::{Net, Socket, Udp};
 use crate::proto::{
-    Beacon, Kind, LobbyWire, MAX_PACKET, Msg, NOBODY, PROTOCOL, header, read_header, short_name,
+    Beacon, Kind, LobbyWire, MAX_MESSAGE, MAX_PACKET, Msg, NOBODY, PROTOCOL, header, read_header,
+    short_name,
 };
 use crate::wire::{Reader, Writer, command_size};
 
@@ -90,6 +91,15 @@ const GUESS_WINDOW: Duration = Duration::from_secs(60);
 /// Commands per turn bundle are capped so a bundle fits a packet; the rest
 /// go in the next turn.
 const MAX_BUNDLE_BYTES: usize = 900;
+/// The largest command a joiner may send: it has to fit a turn's message on
+/// its own, whatever goes round it.
+const MAX_COMMAND_BYTES: usize = MAX_MESSAGE - 16;
+/// The most of a joiner's reason for not loading that the others are told.
+const MAX_WHY_BYTES: usize = 200;
+/// The most packets, and socket errors in a row, one [`Lan::pump`] takes: a
+/// socket that keeps failing, or a flood, must not hold the frame.
+const MAX_PUMP_PACKETS: usize = 4096;
+const MAX_PUMP_ERRORS: usize = 32;
 /// Most commands one joiner may have waiting for a turn; more are dropped.
 /// A group order is one command per regiment, so this holds 16 orders to a
 /// whole army, more than anyone gives while a match is paused for a player.
@@ -204,6 +214,15 @@ impl Peer {
     /// Connected: neither gone nor lost.
     fn active(&self) -> bool {
         !self.gone && self.lost_at.is_none()
+    }
+
+    /// Whether their place in the match is theirs alone at `now`. A machine
+    /// still loading has [`LOAD_TIMEOUT`] before the match goes on without
+    /// it, but one that went quiet may have crashed or been closed: its
+    /// player can come back at once, not a minute later.
+    fn holds_place(&self, now: Instant) -> bool {
+        let quiet = now.saturating_duration_since(self.link.last_heard) > PLAYER_TIMEOUT;
+        self.active() && (self.loaded || !quiet)
     }
 }
 
@@ -498,11 +517,12 @@ impl Lan {
                 let g = c.game.as_ref()?;
                 let quiet = now.saturating_duration_since(c.link.last_heard);
                 if quiet > Duration::from_secs(1) {
-                    let left = client_timeout(c).saturating_sub(quiet);
-                    return Some(format!(
-                        "Lost contact with the host, trying to reconnect ({} s)",
-                        left.as_secs()
-                    ));
+                    let left = client_timeout(c).saturating_sub(quiet).as_secs();
+                    return Some(if g.no_turn_yet() {
+                        format!("Waiting for the host to load ({left} s)")
+                    } else {
+                        format!("Lost contact with the host, trying to reconnect ({left} s)")
+                    });
                 }
                 if let Some((who, until)) = &g.wait {
                     let left = until.saturating_duration_since(now);
@@ -511,7 +531,7 @@ impl Lan {
                         left.as_secs()
                     ));
                 }
-                (g.next_turn == 0 && g.ready.is_empty())
+                g.no_turn_yet()
                     .then(|| "Waiting for the other players...".to_string())
             }
             Role::Idle => None,
@@ -794,16 +814,21 @@ impl Lan {
     /// Call once a frame.
     pub fn pump(&mut self, now: Instant) {
         let mut buf = [0u8; 2048];
-        while let Some(socket) = &self.socket {
+        let (mut packets, mut errors) = (0, 0);
+        while let Some(socket) = &self.socket
+            && packets < MAX_PUMP_PACKETS
+            && errors < MAX_PUMP_ERRORS
+        {
             match socket.recv_from(&mut buf) {
                 Ok((n, from)) => {
+                    (packets, errors) = (packets + 1, 0);
                     let packet = buf[..n].to_vec();
                     self.on_packet(&packet, from, now);
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 // ICMP "port unreachable" from a peer that left shows up as
                 // an error on some systems; silence handles it.
-                Err(_) => {}
+                Err(_) => errors += 1,
             }
         }
         self.check_silence(now);
@@ -976,7 +1001,7 @@ impl Lan {
             Some(i) if h.peers[i].their_key == theirs => h.peers[i].host_key,
             // A new key from someone already in: a restarted game on the
             // same port. They can join again once their old place is freed.
-            Some(i) if h.peers[i].slot.is_some() && h.peers[i].active() => return,
+            Some(i) if h.peers[i].slot.is_some() && h.peers[i].holds_place(now) => return,
             _ => {
                 match known {
                     // A lost player's place stays theirs (and the match
@@ -1164,11 +1189,17 @@ impl Lan {
                 }
             }
             Msg::Loaded { error } => {
-                let Some(g) = &mut h.game else { return };
-                let _ = g;
+                // Only from a player still loading: afterwards it could end
+                // their part in a match under way at will.
+                if h.game.is_none() || h.peers[index].player.is_none() || h.peers[index].loaded {
+                    return;
+                }
                 match error {
                     None => h.peers[index].loaded = true,
                     Some(why) => {
+                        // Every player is told, so it must fit a message.
+                        let cut = (0..=MAX_WHY_BYTES).rev().find(|&i| why.is_char_boundary(i));
+                        let why = &why[..cut.unwrap_or_default()];
                         let text = format!("{} could not start: {why}", h.peers[index].name);
                         self.peer_gone(index, text, now);
                     }
@@ -1186,6 +1217,7 @@ impl Lan {
                     for c in commands
                         .into_iter()
                         .filter(|c| c.command.is_player_order())
+                        .filter(|c| command_size(c) <= MAX_COMMAND_BYTES)
                         // A catching-up client steers a world seconds
                         // behind; its steering would fight the mind that
                         // covers the side (docs/46 section 8).
@@ -1439,7 +1471,7 @@ impl Lan {
             s.kind == SlotKind::Human
                 && named
                 && g.ips.get(i) == Some(&Some(ip))
-                && !(h.peers.iter()).any(|p| p.active() && p.player == Some(i as PlayerId))
+                && !(h.peers.iter()).any(|p| p.holds_place(now) && p.player == Some(i as PlayerId))
         }) else {
             return false;
         };
@@ -1462,7 +1494,8 @@ impl Lan {
         peer.player = Some(player as PlayerId);
         peer.name.clone_from(&g.start.players[player].name);
         peer.drop_at = None;
-        peer.loaded = true;
+        // It builds its world first, and says when it has.
+        peer.loaded = false;
         peer.catch_up_to = Some(g.history.len() as u32);
         peer.link.send(&g.start_msg(player as PlayerId));
         for (turn, commands) in g.history.iter().enumerate() {
@@ -1574,7 +1607,14 @@ impl Lan {
                     if p.gone || p.slot.is_none() {
                         continue;
                     }
-                    let quiet = now - p.link.last_heard > PLAYER_TIMEOUT;
+                    // A machine building its world sends nothing: it
+                    // has the longer limit until it says it has loaded.
+                    let limit = if p.player.is_some() && !p.loaded {
+                        LOAD_TIMEOUT
+                    } else {
+                        PLAYER_TIMEOUT
+                    };
+                    let quiet = now - p.link.last_heard > limit;
                     if !(wait && p.player.is_some()) {
                         if quiet {
                             silent.push(i);
@@ -2522,11 +2562,22 @@ fn host_turn(h: &mut Host, now: Instant, length: Duration) -> Option<Vec<PlayerC
     g.history.get(g.handed as usize - 1).cloned()
 }
 
-/// How long a joiner waits on a silent host before giving up.
+/// How long a joiner waits on a silent host before giving up. Until the
+/// first turn arrives the host may still be building its world, which takes
+/// it off the network, so it has as long as anyone has to load.
 fn client_timeout(c: &Client) -> Duration {
-    match &c.game {
-        Some(g) if g.on_drop == OnDrop::Wait => RECONNECT_WAIT,
-        _ => HOST_TIMEOUT,
+    let Some(g) = &c.game else {
+        return HOST_TIMEOUT;
+    };
+    let limit = if g.on_drop == OnDrop::Wait {
+        RECONNECT_WAIT
+    } else {
+        HOST_TIMEOUT
+    };
+    if g.no_turn_yet() {
+        limit.max(LOAD_TIMEOUT)
+    } else {
+        limit
     }
 }
 
@@ -2551,6 +2602,12 @@ fn due_packets(link: &mut Link, now: Instant, all: bool, keepalive: Duration) ->
 }
 
 impl ClientGame {
+    /// Nothing has come from the host since the match's start: it may still
+    /// be building its world.
+    fn no_turn_yet(&self) -> bool {
+        self.next_turn == 0 && self.ready.is_empty()
+    }
+
     /// Far more turns waiting than a slow or uneven network accounts for
     /// (a rejoin, or this machine stalled): catch up as fast as it can.
     fn behind(&self) -> bool {

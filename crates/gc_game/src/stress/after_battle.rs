@@ -206,9 +206,13 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
         "each hero comes at its level with its items",
         copied_heroes == stood_heroes,
     );
-    // Fought by two Generals: both sides lose soldiers, and it plays back.
+    // Fought by two Generals: both sides are hurt, and it plays back. (Hit
+    // points at their lowest, not only soldiers at the end: a side of a few
+    // big ones may lose none, and heal once it has won.)
     let mut minds = restage_golden::minds(source, &sides);
     let before: Vec<u32> = (0..2).map(|p| soldiers(&world, p)).collect();
+    let health_before: Vec<u32> = (0..2).map(|p| health(&world, p)).collect();
+    let mut lowest = health_before.clone();
     let mut cmds = Vec::new();
     let end = world.tick_count() + RESTAGED_MINUTES * 60 * TICKS_PER_SECOND;
     let mut replay_world = restage::new_world(source).expect("a Conquest match");
@@ -218,6 +222,9 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
         minds.tick(&world, &mut cmds);
         report.tick(&mut world, &cmds);
         replay_world.tick(&cmds);
+        for (p, low) in (0..).zip(&mut lowest) {
+            *low = health(&world, p).min(*low);
+        }
     }
     let after: Vec<u32> = (0..2).map(|p| soldiers(&world, p)).collect();
     report.metric(
@@ -227,9 +234,16 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
             before[0], before[1], after[0], after[1]
         ),
     );
+    report.metric(
+        "their hit points, before and at their lowest",
+        format!(
+            "{} v {} -> {} v {}",
+            health_before[0], health_before[1], lowest[0], lowest[1]
+        ),
+    );
     report.check(
-        "the restaged battle is fought: both sides lose soldiers",
-        after[0] < before[0] && after[1] < before[1],
+        "the restaged battle is fought: both sides are hurt and soldiers fall",
+        (0..2).all(|p| lowest[p] < health_before[p]) && (0..2).any(|p| after[p] < before[p]),
     );
     report.check(
         "the restaged battle plays the same again from its orders",
@@ -245,6 +259,15 @@ fn soldiers(world: &World, p: gc_sim::PlayerId) -> u32 {
     (world.regiments.iter())
         .filter(|r| r.owner == p)
         .map(|r| u32::from(r.models))
+        .sum()
+}
+
+/// The hit points all of player `p`'s regiments have left.
+fn health(world: &World, p: gc_sim::PlayerId) -> u32 {
+    (world.regiments.iter())
+        .filter(|r| r.owner == p)
+        .filter_map(|r| world.health_of(r.handle))
+        .map(|(left, _)| left)
         .sum()
 }
 

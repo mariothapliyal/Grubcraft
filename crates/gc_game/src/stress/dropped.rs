@@ -32,6 +32,9 @@ const SEED: u64 = 0xD0_0B5E;
 const MAP: usize = 0;
 const FACTIONS: [Faction; 2] = [Faction::EmberClans, Faction::EmberClans];
 const AWAY: PlayerId = 1;
+/// Ticks in which every planner of a mind just seated has had its first
+/// look: each waits for its place in its round, three seconds at most.
+const FIRST_LOOKS: u32 = 5 * TICKS_PER_SECOND;
 
 /// Side `p`'s buildings standing, regiments and soldiers.
 fn standing(world: &World, p: PlayerId) -> (usize, usize, usize) {
@@ -66,9 +69,11 @@ fn run(real: &Real, report: &mut Report) {
     let mut cover = Cover::default();
     let mut changes = Vec::new();
     let mut cmds = Vec::new();
-    // The slowest think of the tick the cover mind first looked (seating
-    // it and reading the town it takes over).
-    let mut first_look_ms = 0.0f64;
+    // When the cover mind was seated, and the slowest tick of the minds in
+    // its first seconds, by when each of its planners has looked at the town
+    // it takes over.
+    let mut seated = None;
+    let mut first_looks_ms = 0.0f64;
     // The away side's regiments and buildings seen so far, and those that
     // came new while the computer covered it (trained, or put up): its net
     // count can fall under attack whatever it makes.
@@ -83,11 +88,13 @@ fn run(real: &Real, report: &mut Report) {
             let began = Instant::now();
             let roll = SEED ^ u64::from(world.tick_count());
             let new = cover.follow(away, world, minds, &mut cmds, |p| game.cover_mind(p, roll));
-            let seated = new.iter().any(|c| matches!(c, Change::Took(_)));
+            if new.iter().any(|c| matches!(c, Change::Took(_))) {
+                seated = Some(world.tick_count());
+            }
             changes.extend(new);
             minds.tick(world, &mut cmds);
-            if seated {
-                first_look_ms = began.elapsed().as_secs_f64() * 1000.0;
+            if seated.is_some_and(|t| world.tick_count() < t + FIRST_LOOKS) {
+                first_looks_ms = first_looks_ms.max(began.elapsed().as_secs_f64() * 1000.0);
             }
             orders += cmds.iter().filter(|c| c.player == AWAY).count();
             report.tick(world, &cmds);
@@ -133,7 +140,10 @@ fn run(real: &Real, report: &mut Report) {
         "cover mind's orders / economy clicks",
         format!("{away_orders} / {clicks}"),
     );
-    report.metric("first look after seating", format!("{first_look_ms:.1} ms"));
+    report.metric(
+        "slowest tick of the minds in its first 5 seconds",
+        format!("{first_looks_ms:.1} ms"),
+    );
     report.check("nobody commands the side while it waits", idle == 0);
     report.check(
         "the computer took the side and gave it back",

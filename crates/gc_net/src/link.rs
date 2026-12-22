@@ -79,7 +79,12 @@ impl Link {
     /// Queue a message for reliable, in-order delivery.
     pub fn send(&mut self, msg: &Msg) {
         let bytes = msg.encode();
-        debug_assert!(bytes.len() <= MAX_MESSAGE, "{} bytes: {msg:?}", bytes.len());
+        // Delivery is in order, so a message that fits no packet would hold
+        // back every one after it for good: it is left out instead.
+        if bytes.len() > MAX_MESSAGE {
+            eprintln!("net: dropped a message of {} bytes", bytes.len());
+            return;
+        }
         self.out.push_back(bytes);
         self.fresh = true;
     }

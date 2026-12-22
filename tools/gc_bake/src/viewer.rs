@@ -93,7 +93,7 @@ fn unit_entry(faction: u8, u: &Unit) -> Entry {
         tag,
         flying: u.flags.contains(&Flag::Flying),
         facts,
-        abilities: u.abilities.iter().map(ability).collect(),
+        abilities: abilities(&u.abilities),
     }
 }
 
@@ -122,7 +122,7 @@ fn hero_entry(faction: u8, h: &Hero) -> Entry {
         tag: "hero".into(),
         flying: h.flags.contains(&Flag::Flying),
         facts,
-        abilities: h.abilities.iter().map(ability).collect(),
+        abilities: abilities(&h.abilities),
     }
 }
 
@@ -174,7 +174,11 @@ fn stat_facts(s: &Stats, flags: &[Flag]) -> Vec<(String, String)> {
     if s.mass != Mass::Medium {
         add("Mass", format!("{:?}", s.mass).to_lowercase());
     }
-    let mut traits: Vec<String> = flags.iter().map(|f| flag_name(*f).to_string()).collect();
+    let mut traits: Vec<String> = flags
+        .iter()
+        .filter_map(|&f| flag_name(f))
+        .map(str::to_string)
+        .collect();
     for (on, name) in [
         (s.reach, "long reach"),
         (s.swing_room, "needs room to swing"),
@@ -191,25 +195,39 @@ fn stat_facts(s: &Stats, flags: &[Flag]) -> Vec<(String, String)> {
     facts
 }
 
-fn flag_name(f: Flag) -> &'static str {
-    match f {
-        Flag::Flying => "flies",
-        Flag::AntiAir => "shoots at fliers",
+/// A roster flag in words, or `None` for one no rule uses yet (flying,
+/// anti-air, terror, detecting, friendly or direct fire): a trait row
+/// lists only what the battle does.
+fn flag_name(f: Flag) -> Option<&'static str> {
+    Some(match f {
         Flag::Crystal => "crystal",
         Flag::Undead => "undead",
         Flag::Burrows => "burrows",
-        Flag::SiegeOnly => "only hurts structures",
-        Flag::FriendlyFire => "friendly fire",
-        Flag::DirectFire => "direct fire",
-        Flag::Detector => "sees hidden units",
-        Flag::Terror => "causes terror",
         Flag::Hatches => "hatches from a larva",
         Flag::Consumed => "used up to grow buildings",
         Flag::BuildsOnly => "builds but does not gather",
-    }
+        Flag::Flying
+        | Flag::AntiAir
+        | Flag::SiegeOnly
+        | Flag::FriendlyFire
+        | Flag::DirectFire
+        | Flag::Detector
+        | Flag::Terror => return None,
+    })
+}
+
+/// The built abilities first, then the planned ones, each in file order.
+fn abilities(all: &[Ability]) -> Vec<(String, String, String)> {
+    let built = all.iter().filter(|a| a.built.is_some());
+    let planned = all.iter().filter(|a| a.built.is_none());
+    built.chain(planned).map(ability).collect()
 }
 
 fn ability(a: &Ability) -> (String, String, String) {
+    if a.built.is_none() {
+        let how = "Planned, not in the game yet".to_string();
+        return (a.name.clone(), how, a.effect.clone());
+    }
     let mut how = vec![format!("{:?}", a.kind)];
     if a.kind == Kind::Ultimate || a.cooldown > 0.0 {
         how.push(format!("{} s cooldown", a.cooldown));

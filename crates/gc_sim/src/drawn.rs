@@ -18,6 +18,7 @@
 //! ([`DrawnPath::bends_gently`]), so a bridge reads like a timber bridge and
 //! never zig-zags; a corner is a sharp bend on purpose (walls only).
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::StateHasher;
@@ -356,22 +357,22 @@ impl Curve {
     pub fn band(&self, width: u8) -> Vec<(i32, i32)> {
         let s = &self.samples;
         let half = i64::from(width) * i64::from(SUB) / 2;
-        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-        for p in s {
-            x0 = x0.min(p.x);
-            y0 = y0.min(p.y);
-            x1 = x1.max(p.x);
-            y1 = y1.max(p.y);
-        }
-        let reach = half as i32 + SUB;
-        let (tx0, ty0) = ((x0 - reach).div_euclid(SUB), (y0 - reach).div_euclid(SUB));
-        let (tx1, ty1) = ((x1 + reach).div_euclid(SUB), (y1 + reach).div_euclid(SUB));
+        let boxes: Vec<SegBox> = s.windows(2).map(|p| SegBox::new(&p[0], &p[1])).collect();
+        // Only tiles near a segment are worth looking at, and of a tile
+        // near one, only the segments near it: the one nearest it is among
+        // them, or it lies outside the band.
+        let reach = half + BAND_SPARE;
         let mut tiles: Vec<(usize, i32, i32)> = Vec::new();
-        for ty in ty0..=ty1 {
-            for tx in tx0..=tx1 {
-                if let Some(k) = within(s, centre_sub((tx, ty)), half) {
-                    tiles.push((k, ty, tx));
-                }
+        let mut near: Vec<(i64, usize)> = Vec::new();
+        for (tx, ty) in tiles_near(&boxes, reach as i32) {
+            let c = centre_sub((tx, ty));
+            near.clear();
+            near.extend((boxes.iter().enumerate()).filter_map(|(k, b)| {
+                let d = b.dist2(c);
+                (d <= reach * reach).then_some((d, k))
+            }));
+            if let Some(k) = within(s, &near, c, half) {
+                tiles.push((k, ty, tx));
             }
         }
         tiles.sort_unstable();
@@ -553,28 +554,86 @@ fn proj(s: &[Sample], k: usize, c: (i32, i32)) -> Proj {
     }
 }
 
-/// The square of the distance from `c` to the box round segment `k`: no
-/// more than its distance from the segment itself.
-fn box_dist(s: &[Sample], k: usize, c: (i32, i32)) -> i128 {
-    let (a, b) = (&s[k], &s[k + 1]);
-    let gap = |v: i32, lo: i32, hi: i32| i128::from((lo - v).max(v - hi).max(0));
-    let dx = gap(c.0, a.x.min(b.x), a.x.max(b.x));
-    let dy = gap(c.1, a.y.min(b.y), a.y.max(b.y));
-    dx * dx + dy * dy
+/// More than a band a tile or more wide ever reaches past half its width,
+/// sub-units: where a segment slants, `within` takes in up to 159 more (1.5
+/// tiles, times the square root of two less one), and up to 75 again where
+/// the segment is a sub-unit or two long and its length is rounded down.
+const BAND_SPARE: i64 = SUB as i64;
+
+/// The box round a segment of the curve, in sub-units.
+#[derive(Clone, Copy)]
+struct SegBox {
+    lo: (i32, i32),
+    hi: (i32, i32),
+}
+
+impl SegBox {
+    fn new(a: &Sample, b: &Sample) -> SegBox {
+        SegBox {
+            lo: (a.x.min(b.x), a.y.min(b.y)),
+            hi: (a.x.max(b.x), a.y.max(b.y)),
+        }
+    }
+
+    /// The square of the distance from `c` to the box: no more than its
+    /// distance from the segment itself.
+    fn dist2(&self, c: (i32, i32)) -> i64 {
+        let gap = |v: i32, lo: i32, hi: i32| i64::from((lo - v).max(v - hi).max(0));
+        let (dx, dy) = (
+            gap(c.0, self.lo.0, self.hi.0),
+            gap(c.1, self.lo.1, self.hi.1),
+        );
+        dx * dx + dy * dy
+    }
+}
+
+/// The tiles whose centres lie within `reach` sub-units of a box, each way
+/// (and some just outside), each once.
+fn tiles_near(boxes: &[SegBox], reach: i32) -> Vec<(i32, i32)> {
+    let span = |b: &SegBox| {
+        let t = |v: i32| v.div_euclid(SUB);
+        let (x0, y0) = (t(b.lo.0 - reach), t(b.lo.1 - reach));
+        [x0, y0, t(b.hi.0 + reach) + 1, t(b.hi.1 + reach) + 1]
+    };
+    let Some(all) = (boxes.iter().map(span)).reduce(|a, b| {
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    }) else {
+        return Vec::new();
+    };
+    let wide = (all[2] - all[0]) as usize;
+    let mut seen = vec![false; wide * (all[3] - all[1]) as usize];
+    for b in boxes {
+        let [x0, y0, x1, y1] = span(b);
+        for y in y0..y1 {
+            let row = (y - all[1]) as usize * wide;
+            seen[row + (x0 - all[0]) as usize..row + (x1 - all[0]) as usize].fill(true);
+        }
+    }
+    (seen.into_iter().enumerate())
+        .filter(|&(_, seen)| seen)
+        .map(|(k, _)| (all[0] + (k % wide) as i32, all[1] + (k / wide) as i32))
+        .collect()
 }
 
 /// The segment of the curve `s` nearest `c`, if `c` lies within the band
-/// `half` either side of it, or `None`. Where `c` lies square to a segment,
-/// the band runs from `half` on one side up to but not including `half` on
-/// the other (so a band two tiles wide on a line through tile centres is
-/// two tiles across, not one or three), and a little further where the
-/// segment slants; beyond a segment's ends, within `half` of the end.
-fn within(s: &[Sample], c: (i32, i32), half: i64) -> Option<usize> {
+/// `half` either side of it, or `None`; of the segments in `near`, each
+/// with the square of its box's distance from `c`, in order. Where `c` lies
+/// square to a segment, the band runs from `half` on one side up to but not
+/// including `half` on the other (so a band two tiles wide on a line through
+/// tile centres is two tiles across, not one or three), and a little further
+/// where the segment slants; beyond a segment's ends, within `half` of the
+/// end.
+fn within(s: &[Sample], near: &[(i64, usize)], c: (i32, i32), half: i64) -> Option<usize> {
     let h = i128::from(half);
     let mut best: Option<(Proj, usize)> = None;
-    for k in 0..s.len().saturating_sub(1) {
+    for &(box_dist, k) in near {
         // A segment whose box is already further off can't be nearer.
-        if best.is_some_and(|(b, _)| box_dist(s, k, c) * b.d > b.n) {
+        if best.is_some_and(|(b, _)| i128::from(box_dist) * b.d > b.n) {
             continue;
         }
         let p = proj(s, k, c);
@@ -721,6 +780,64 @@ mod tests {
                 "{from:?} {to:?}"
             );
         }
+    }
+
+    /// The band asked of every tile round the curve and every segment of it.
+    fn whole_band(c: &Curve, width: u8) -> Vec<(i32, i32)> {
+        let s = &c.samples;
+        let half = i64::from(width) * i64::from(SUB) / 2;
+        let all: Vec<(i64, usize)> = (0..s.len() - 1).map(|k| (0, k)).collect();
+        let span = |v: fn(&Sample) -> i32| {
+            let (lo, hi) = (s.iter().map(v).min(), s.iter().map(v).max());
+            lo.unwrap().div_euclid(SUB) - 6..hi.unwrap().div_euclid(SUB) + 7
+        };
+        let mut tiles = Vec::new();
+        for y in span(|p| p.y) {
+            for x in span(|p| p.x) {
+                let k = within(s, &all, centre_sub((x, y)), half);
+                tiles.extend(k.map(|k| (k, y, x)));
+            }
+        }
+        tiles.sort_unstable();
+        tiles.into_iter().map(|(_, y, x)| (x, y)).collect()
+    }
+
+    #[test]
+    fn a_band_looks_only_near_the_curve_and_misses_nothing() {
+        let mut seed = 7u32;
+        let mut roll = |n: i32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as i32 % n
+        };
+        let mut drawn = 0;
+        for _ in 0..400 {
+            // Legs of half a tile to 12 tiles, whichever way, or of a tile
+            // at most (whose curve doubles back in tiny segments): far
+            // sharper bends than the sim lets anyone draw, and some corners.
+            let mut at = (200 + roll(40), 200 + roll(40));
+            let leg = [2, 24][roll(2) as usize];
+            let n = 2 + roll(5) as usize;
+            let pts: Vec<(i16, i16)> = (0..n)
+                .map(|_| {
+                    let mut step = || roll(2 * leg + 1) - leg;
+                    at = (at.0 + step(), at.1 + step());
+                    (at.0 as i16, at.1 as i16)
+                })
+                .collect();
+            let corners = roll(8);
+            let Some(p) = DrawnPath::new(&pts, |k| corners >> (k % 3) & 1 == 1) else {
+                continue;
+            };
+            if p.check().is_err() {
+                continue;
+            }
+            drawn += 1;
+            let c = p.curve();
+            for width in [1, BRIDGE_WIDTHS[0], STANDARD, 9] {
+                assert_eq!(c.band(width), whole_band(&c, width), "{pts:?} {width}");
+            }
+        }
+        assert!(drawn > 200, "only {drawn} paths drawn");
     }
 
     #[test]

@@ -321,10 +321,18 @@ impl HudState {
         self.readout = None;
     }
 
-    /// Forget any half-finished click, e.g. when a menu opens over the bar.
+    /// Forget any half-finished click and the armed order, e.g. when a menu
+    /// opens over the bar.
     pub fn reset(&mut self) {
-        self.hud = Hud::default();
+        self.release_buttons();
         self.armed = None;
+    }
+
+    /// Let go of the mouse buttons, e.g. when the cursor leaves the window,
+    /// where their release is never heard. An armed order stays armed: the
+    /// mouse touches the edge all the time, scrolling there.
+    pub fn release_buttons(&mut self) {
+        self.hud = Hud::default();
         self.input = HudInput::default();
         self.left_held = false;
         self.right_held = false;
@@ -578,6 +586,7 @@ impl Running {
     fn selection_info(&self, side: PlayerId) -> Option<(String, Selection<'static>)> {
         let mut n = 0u16;
         let (mut models, mut max_models, mut morale) = (0u32, 0u32, 0u32);
+        let (mut hp, mut breakable) = ((0u32, 0u32), 0u32);
         let (mut break_at, mut rank) = (0, 0);
         let mut state = CardState::Steady;
         let (mut unit, mut same, mut icon, mut same_icon) = (None, true, Icon::Sword, true);
@@ -620,7 +629,13 @@ impl Running {
             general |= led == Some(h);
             models += u32::from(r.models);
             max_models += u32::from(stats.models);
-            morale += u32::from(r.morale_points);
+            let (left, full) = health(&self.world, h);
+            hp = (hp.0 + left, hp.1 + full);
+            // Those that never break have no morale to average in.
+            if !never_routs(&self.world, &self.units.stats, h) {
+                morale += u32::from(r.morale_points);
+                breakable += 1;
+            }
             (break_at, rank) = (r.break_at, r.rank);
             // The worst of them: routing over wavering over steady.
             state = state.max(card_state(r.morale));
@@ -639,7 +654,9 @@ impl Running {
             regiments: n,
             models,
             max_models,
-            morale: (morale / u32::from(n)) as u8,
+            hp,
+            morale: (morale / breakable.max(1)) as u8,
+            never_routs: breakable == 0,
             break_at: if n == 1 { break_at } else { 0 },
             rank: if n == 1 { rank } else { 0 },
             state,
@@ -655,10 +672,6 @@ impl Running {
             queued: if n == 1 { queued } else { 0 },
             why,
             shapes: &[],
-            // A hero alone: its hit points.
-            hero_hp: first
-                .filter(|&h| n == 1 && self.world.hero_of(h).is_some())
-                .and_then(|h| self.world.health_of(h)),
         };
         Some((name, selection))
     }
@@ -1014,6 +1027,7 @@ impl Running {
         let place_view = place.as_ref().map(PlaceText::view);
         let placing = self.sandbox.placing && !self.sandbox.building_tool;
         let mode = self.mode_label();
+        let sandbox_tools = self.sandbox_tools();
         let side_name = party_name(&self.parties, side);
         let speed = format!("{}x", crate::SPEEDS[self.speed]);
         let gauge = self.river_watch.chip();
@@ -1215,7 +1229,9 @@ impl Running {
                 color: crate::color_of(&self.parties, r.owner),
                 models: r.models,
                 max_models: self.units.stats[r.unit as usize].models,
+                hp: health(&self.world, h),
                 morale: r.morale_points,
+                never_routs: never_routs(&self.world, &self.units.stats, h),
                 break_at: r.break_at,
                 rank: r.rank,
                 state: card_state(r.morale),
@@ -1536,6 +1552,8 @@ impl Running {
                 enemy,
                 models: r.models,
                 max_models: stats.models,
+                hp: health(&self.world, h),
+                never_routs: never_routs(&self.world, &self.units.stats, h),
                 order: order_of(f.doing),
                 waiting: f.waiting.map(wait_of),
                 queued: r.queued,
@@ -1569,7 +1587,10 @@ impl Running {
                 shapes: &shape_chips,
                 ..*s
             }),
-            help: hud.help.then_some(HelpScroll { notes: &help_notes }),
+            help: hud.help.then_some(HelpScroll {
+                notes: &help_notes,
+                sandbox_tools,
+            }),
             picker: place_view.as_ref().map(|v| v.picker(hud.placer, placing)),
             handover: handover.as_ref().map(|(label, tip, lit)| HandOverButton {
                 label,
@@ -2199,9 +2220,9 @@ impl Running {
     }
 
     /// Whether the Place panel and button are on offer: wherever B puts down
-    /// regiments (the sandbox and offline Field Battles).
+    /// regiments, which is the sandbox only.
     pub fn can_place(&self) -> bool {
-        !self.conquest_match() && self.online.is_none() && self.watching.is_none()
+        self.sandbox_tools() && self.watching.is_none()
     }
 
     /// The Place button, or B turning placing on: open or close the panel.
@@ -2213,19 +2234,9 @@ impl Running {
         self.sandbox.dirty = true;
     }
 
-    /// Whether the Place panel offers its tabs: in the sandbox, which can run
-    /// on either unit table. (A Field Battle has the Field types only.)
-    fn place_tabs_on(&self) -> bool {
-        self.battle.is_none()
-    }
-
     /// The tab showing: 0 the Field types, 1 all factions.
     fn place_tab(&self) -> usize {
-        if self.place_tabs_on() {
-            usize::from(self.hud.place_tab.min(1))
-        } else {
-            0
-        }
+        usize::from(self.hud.place_tab.min(1))
     }
 
     /// The faction chosen on the roster tab.
@@ -2324,7 +2335,7 @@ impl Running {
 
     /// A tab of the Place panel: show that table's troops.
     fn place_tab_to(&mut self, tab: usize) {
-        if self.can_place() && self.place_tabs_on() {
+        if self.can_place() {
             self.hud.place_tab = tab.min(1) as u8;
             self.sandbox.dirty = true;
             self.ui_sound(sounds::UiSound::Select);
@@ -2367,9 +2378,6 @@ impl Running {
             return;
         };
         if want_roster != self.play.roster_table() {
-            if !self.place_tabs_on() {
-                return;
-            }
             self.restart_sandbox(want_roster);
         }
         if unit >= self.units.stats.len() {
@@ -2425,11 +2433,7 @@ impl Running {
         Some(PlaceText {
             body: Some(body),
             sides,
-            tabs: if self.place_tabs_on() {
-                &PLACE_TABS
-            } else {
-                &[]
-            },
+            tabs: &PLACE_TABS,
             tab,
             chip: usize::from(self.hud.place_faction),
             current,
@@ -3087,10 +3091,43 @@ fn view_outline(view_proj: glam::Mat4, plane: f32, map: f32) -> [[f32; 2]; 4] {
     })
 }
 
+/// Regiment `h`'s hit points left and at full strength.
+fn health(world: &gc_sim::World, h: gc_sim::RegimentHandle) -> (u32, u32) {
+    world.health_of(h).unwrap_or_default()
+}
+
+/// Whether regiment `h` never breaks: a hero, or a troop with no morale to
+/// lose (the simulation's morale 0).
+fn never_routs(
+    world: &gc_sim::World,
+    stats: &[gc_sim::UnitStats],
+    h: gc_sim::RegimentHandle,
+) -> bool {
+    world.hero_of(h).is_some()
+        || (world.regiments.get(h)).is_some_and(|r| stats[r.unit as usize].morale == 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::camera::RtsCamera;
+
+    /// The mouse leaving the window lets go of its buttons and keeps the
+    /// armed order; a menu opening drops both.
+    #[test]
+    fn an_armed_order_outlives_the_mouse_leaving_the_window() {
+        let mut hud = HudState {
+            armed: Some(Armed::Attack),
+            left_held: true,
+            right_held: true,
+            ..HudState::default()
+        };
+        hud.release_buttons();
+        assert!(matches!(hud.armed, Some(Armed::Attack)));
+        assert!(!hud.left_held && !hud.right_held);
+        hud.reset();
+        assert!(hud.armed.is_none());
+    }
 
     #[test]
     fn a_revive_timer_counts_whole_seconds_up_and_says_when_it_is_not_running() {

@@ -154,7 +154,7 @@ A jump inside a replay (`Watching::jump_to`) and a rejoin catch-up both run many
 - `sees` and `fog.sees_tile` need the `reveal` flag. About 25 places build that test by hand.
 - `LAST_MAP` keeps the last map made, so a second start on the same map is quick. The first start is the slow one.
 - The host's frame loop closes everyone's turns. A long frame on the host holds every player.
-- Tab switches sides in any offline match, not only in the sandbox.
+- Tab and the other sandbox and developer keys work only where `sandbox_tools_on` says: the sandbox, the drill and replays. A new tool key goes in `sandbox_tool` and in the Marshal's Scroll (`HELP_GROUPS`).
 - `World` cannot be cloned. `fork_region` copies the soldiers of one area for a rehearsal and drops the economy, camps and heroes.
 
 ## Tests and what they guard
@@ -168,7 +168,7 @@ A jump inside a replay (`Watching::jump_to`) and a rejoin catch-up both run many
 | `conquest_soak.rs` | Six computer players, 60 minutes, 640 tiles: tick time, memory, no stuck state. |
 | `balance_gate.rs`, `field_balance.rs` | The tournament and the Field Battle table. Batched, not run on each PR. |
 | `camp_tests.rs`, `river_ai.rs` | Camps on a real map, and minds keeping their bridges up. |
-| Unit tests in `main.rs` | Options, detail levels, conversion. Others sit in `camera`, `selection`, `resolution`, `steer_*`, `replays`, `map_preview`, `online`. |
+| Unit tests in `main.rs` | Options, conversion. Others sit in `art` (detail levels), `camera`, `selection`, `resolution`, `steer_*`, `replays`, `map_preview`, `online`. |
 | `gc_net/tests/lan_match.rs`, `order_lag.rs` | Whole lockstep matches over a fake network. None has a player who loads slowly. |
 
 What nothing guards: the CPU time of a frame, launch time, match-load time, the reset of fields between matches, and the input handler as a whole.

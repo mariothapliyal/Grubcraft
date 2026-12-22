@@ -273,3 +273,41 @@ fn falling_back_forgets_the_covered_end() {
     assert_eq!(c.covered, 0.0);
     assert!(c.relayout);
 }
+
+#[test]
+fn one_standing_to_the_last_never_falls_back() {
+    // Losing badly, with the enemy well off: it would step back for better
+    // odds, as it does without the order.
+    for to_the_last in [false, true] {
+        let mut view = field(Vec2::new(128.0, 160.0), Vec2::new(128.0, 80.0));
+        view.tick = 60 * TICKS_PER_SECOND;
+        let mut mind = Mind::new();
+        let mut c = Captain::new();
+        c.started = true;
+        c.posture = Posture::Hold;
+        c.forward = -Vec2::Y;
+        c.anchor = Vec2::new(128.0, 160.0);
+        c.estimate = Some(Estimate {
+            margin: -1.0,
+            ours_break: 1.0,
+            theirs_break: 60.0,
+            ours_lost: 1.0,
+            theirs_lost: 0.0,
+        });
+        if to_the_last {
+            c.stand_to_the_last();
+        }
+        for _ in 0..3 {
+            view.tick += WITHDRAW_AFTER_TICKS;
+            let (ours, fighting) = sides(&view);
+            c.choose_posture(&mut mind.ctx(&view), &ours, &fighting);
+            if !to_the_last && c.posture == Posture::Withdraw {
+                break;
+            }
+        }
+        assert_eq!(c.posture == Posture::Withdraw, !to_the_last);
+        // Told so halfway back, it turns and stands.
+        c.stand_to_the_last();
+        assert_ne!(c.posture, Posture::Withdraw);
+    }
+}

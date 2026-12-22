@@ -15,9 +15,10 @@
 use std::f32::consts::TAU;
 
 use gc_render::BoxInstance;
-use gc_sim::RegimentHandle;
+use gc_sim::{PlayerId, RegimentHandle};
 use glam::{Vec2, Vec3};
 
+use crate::fog::SeenBy;
 use crate::land::smooth;
 use crate::scenery::{self, Extra, Model};
 
@@ -115,6 +116,7 @@ struct Standard {
     tint: [u8; 3],
     /// Seconds since it fell.
     age: f32,
+    seen: SeenBy,
 }
 
 /// A standard taken from a wiped-out regiment, carried in the rear by the
@@ -277,6 +279,7 @@ impl Aftermath {
                     facing,
                     tint,
                     age: 0.0,
+                    seen: SeenBy::default(),
                 },
                 |s| s.age,
             );
@@ -437,12 +440,23 @@ impl Aftermath {
         self.flocks.retain(|f| f.age < FLOCK_SECONDS);
     }
 
-    /// The torn standards planted where regiments fell.
+    /// `side` looks over the field: it remembers every torn standard planted
+    /// where `in_sight`. Call it once a frame.
+    pub fn look(&mut self, side: PlayerId, in_sight: impl Fn(Vec2) -> bool) {
+        for s in &mut self.standards {
+            s.seen.look(side, || in_sight(s.at));
+        }
+    }
+
+    /// The torn standards planted where regiments fell that side `viewer`
+    /// has seen (`None`: every one).
     pub fn standards<'a>(
         &'a self,
+        viewer: Option<PlayerId>,
         ground: impl Fn(Vec2) -> f32 + 'a,
     ) -> impl Iterator<Item = Extra> + 'a {
-        self.standards.iter().map(move |s| Extra {
+        let known = move |s: &&Standard| viewer.is_none_or(|side| s.seen.by(side));
+        self.standards.iter().filter(known).map(move |s| Extra {
             model: Model::BannerShattered,
             at: Vec3::new(s.at.x, ground(s.at), s.at.y),
             turn: scenery::turn_of(s.facing),
@@ -748,16 +762,27 @@ mod tests {
     #[test]
     fn a_fallen_standard_is_planted_dimmed_and_gone_in_time() {
         let mut a = after_a_wipe_out();
-        let stood: Vec<_> = a.standards(flat).collect();
+        let stood: Vec<_> = a.standards(None, flat).collect();
         assert_eq!(stood.len(), 1);
         assert_eq!(stood[0].model, Model::BannerShattered);
         assert_eq!(stood[0].tint, [66, 13, 13]);
         assert_eq!(stood[0].scale, 1.0);
         a.advance(STANDARD_SECONDS - STANDARD_FADE / 2.0, std::iter::empty());
-        let fading: Vec<_> = a.standards(flat).collect();
+        let fading: Vec<_> = a.standards(None, flat).collect();
         assert!(fading[0].scale > 0.0 && fading[0].scale < 1.0);
         a.advance(STANDARD_FADE, std::iter::empty());
-        assert_eq!(a.standards(flat).count(), 0);
+        assert_eq!(a.standards(None, flat).count(), 0);
+    }
+
+    #[test]
+    fn a_fallen_standard_is_remembered_once_seen() {
+        let mut a = after_a_wipe_out();
+        a.look(1, |_| false);
+        assert_eq!(a.standards(Some(1), flat).count(), 0);
+        a.look(1, |at| at == Vec2::new(30.0, 30.0));
+        a.look(1, |_| false);
+        assert_eq!(a.standards(Some(1), flat).count(), 1);
+        assert_eq!(a.standards(Some(0), flat).count(), 0);
     }
 
     #[test]
@@ -769,7 +794,11 @@ mod tests {
         };
         let pose = |h: RegimentHandle| (h == handle(9)).then_some((Vec2::new(50.0, 40.0), Vec2::X));
         fell(&mut a, 1, [200, 40, 40]);
-        assert_eq!(a.standards(flat).count(), 0, "nothing is left on the field");
+        assert_eq!(
+            a.standards(None, flat).count(),
+            0,
+            "nothing is left on the field"
+        );
         let carried: Vec<_> = a.trophies(pose, flat).collect();
         assert_eq!(carried.len(), 1);
         assert_eq!(carried[0].model, Model::BannerShattered);
@@ -1085,11 +1114,11 @@ mod tests {
             None,
         );
         assert_eq!(
-            a.standards(flat).count(),
+            a.standards(None, flat).count(),
             2,
             "each where its regiment stood"
         );
-        let tints: Vec<_> = a.standards(flat).map(|s| s.tint).collect();
+        let tints: Vec<_> = a.standards(None, flat).map(|s| s.tint).collect();
         assert_ne!(tints[0], tints[1]);
         assert_eq!(a.flocks.len(), 1);
         assert!(crows_at(&a).len() >= before, "no crow vanishes");
@@ -1124,7 +1153,7 @@ mod tests {
         let mut a = Aftermath::default();
         a.tend(handle(5), true, true, 1.0);
         a.wiped(handle(5), Vec2::new(30.0, 30.0), Vec2::X, [90; 3], 40, None);
-        assert_eq!(a.standards(flat).count(), 0);
+        assert_eq!(a.standards(None, flat).count(), 0);
         assert!(a.flocks.is_empty());
     }
 

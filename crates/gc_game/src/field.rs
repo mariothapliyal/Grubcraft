@@ -10,10 +10,13 @@
 
 use gc_fixed::FxVec2;
 use gc_render::{BoxInstance, Cull};
+use gc_sim::PlayerId;
 use gc_sim::combat::MAX_VOLLEYS;
 use gc_sim::events::VolleyId;
 use gc_sim::structures::TowerShot;
 use glam::{Vec2, Vec3};
+
+use crate::fog::SeenBy;
 
 /// Arrows drawn per volley, and how far apart they fly, in tiles.
 pub const ARROWS_PER_VOLLEY: usize = 6;
@@ -37,7 +40,7 @@ pub const BLAST_FUSE_SIZE: [f32; 3] = [0.2, -0.2, 0.2];
 pub const BLAST_FUSE_COLOR: [u8; 4] = [255, 150, 50, 0];
 const BLAST_ARC: f32 = 0.6;
 /// Spent arrows kept on the field at once; when it is full the oldest
-/// vanish first. 24 bytes each, so 576 KB, and two boxes to draw.
+/// vanish first. 28 bytes each, so 672 KB, and two boxes to draw.
 pub const MAX_STUCK: usize = 24_576;
 
 /// The shaft: its width and length, in tiles, and how much of the length is
@@ -150,6 +153,7 @@ struct Stuck {
     ground: f32,
     /// How high it starts: 0 in the ground, `IN_BODY` in a body.
     base: f32,
+    seen: SeenBy,
 }
 
 /// Where a volley was loosed from, kept until it comes down: the
@@ -238,6 +242,7 @@ impl Arrows {
             dir,
             ground,
             base,
+            seen: SeenBy::default(),
         };
         if self.stuck.len() < self.capacity {
             self.stuck.push(arrow);
@@ -247,11 +252,25 @@ impl Arrows {
         }
     }
 
-    /// Append the arrows `cull` sees as two boxes each, a shaft and its
-    /// fletching leaning back toward the archers, until `out` holds `limit`.
-    /// The newest go first, so when room runs short the oldest are the
-    /// ones left out.
-    pub fn push(&self, cull: &Cull, limit: usize, out: &mut Vec<BoxInstance>) {
+    /// `side` looks over the field: it remembers every arrow stuck where
+    /// `in_sight`. Call it once a frame.
+    pub fn look(&mut self, side: PlayerId, in_sight: impl Fn(Vec2) -> bool) {
+        for a in &mut self.stuck {
+            a.seen.look(side, || in_sight(a.pos));
+        }
+    }
+
+    /// Append the arrows `cull` sees and side `viewer` has seen (`None`:
+    /// every arrow), as two boxes each, a shaft and its fletching leaning
+    /// back toward the archers, until `out` holds `limit`. The newest go
+    /// first, so when room runs short the oldest are the ones left out.
+    pub fn push(
+        &self,
+        cull: &Cull,
+        viewer: Option<PlayerId>,
+        limit: usize,
+        out: &mut Vec<BoxInstance>,
+    ) {
         // Once the ring has wrapped, those before `next` are the newest.
         let (wrapped, rest) = self.stuck.split_at(self.next);
         for a in wrapped.iter().rev().chain(rest.iter().rev()) {
@@ -259,7 +278,7 @@ impl Arrows {
                 return;
             }
             let at = Vec3::new(a.pos.x, a.ground + a.base + SHAFT[1] * 0.5, a.pos.y);
-            if !cull.sees(at, SHAFT[1] + LEAN) {
+            if !viewer.is_none_or(|side| a.seen.by(side)) || !cull.sees(at, SHAFT[1] + LEAN) {
                 continue;
             }
             // No two alike: a little taller or shorter, steeper or slanted.
@@ -407,7 +426,7 @@ mod tests {
         assert_eq!(xs, [2.0, 3.0, 4.0]);
         // Short of room, the newest are drawn and the oldest left out.
         let mut out = Vec::new();
-        a.push(&Cull::EVERYTHING, 4, &mut out);
+        a.push(&Cull::EVERYTHING, None, 4, &mut out);
         let drawn: Vec<f32> = out.iter().step_by(2).map(|b| b.pos[0]).collect();
         assert_eq!(drawn, [4.0, 3.0]);
     }
@@ -420,7 +439,7 @@ mod tests {
         }
         a.stick(Vec2::new(9.0, 9.0), Vec2::NEG_Y, 1.0, IN_BODY);
         let mut out = Vec::new();
-        a.push(&Cull::EVERYTHING, usize::MAX, &mut out);
+        a.push(&Cull::EVERYTHING, None, usize::MAX, &mut out);
         assert_eq!(out.len(), 12);
         // Partly buried: the shaft starts below the ground, the fletching
         // above the shaft's top and leaning back toward the archers (the
@@ -432,7 +451,27 @@ mod tests {
         assert!(out[0].lift > out[2].lift + 0.1);
         // Short of room, it stops early and never splits an arrow.
         out.clear();
-        a.push(&Cull::EVERYTHING, 5, &mut out);
+        a.push(&Cull::EVERYTHING, None, 5, &mut out);
         assert_eq!(out.len(), 4);
+    }
+
+    #[test]
+    fn an_arrow_is_drawn_once_its_viewer_has_seen_it() {
+        let mut a = Arrows::new(4);
+        a.stick(Vec2::new(2.0, 2.0), Vec2::X, 0.0, 0.0);
+        a.stick(Vec2::new(9.0, 2.0), Vec2::X, 0.0, 0.0);
+        let drawn = |a: &Arrows, viewer| {
+            let mut out = Vec::new();
+            a.push(&Cull::EVERYTHING, viewer, usize::MAX, &mut out);
+            out.len() / 2
+        };
+        assert_eq!(drawn(&a, Some(1)), 0);
+        a.look(1, |p| p.x < 5.0);
+        assert_eq!(drawn(&a, Some(1)), 1);
+        // The fog closes over it: it is remembered, by that side alone.
+        a.look(1, |_| false);
+        assert_eq!(drawn(&a, Some(1)), 1);
+        assert_eq!(drawn(&a, Some(0)), 0);
+        assert_eq!(drawn(&a, None), 2);
     }
 }

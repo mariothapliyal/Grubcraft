@@ -31,9 +31,11 @@ use gc_sim::{BuildingId, Command, RegimentHandle, Resource, TICKS_PER_SECOND, Tr
 use glam::Vec2;
 
 use super::Sense;
+use super::beat::Beat;
 use super::kit::{EconomyStyle, KitBuilding, KitUnit};
 use super::strategy::{Early, Fortify};
 use super::{marshal, placing, sovereign, spymaster};
+use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
 use crate::perception::{Class, Seen, to_fx, to_fx_vec, v2};
 
@@ -152,7 +154,7 @@ pub struct Ledger {
 
 #[derive(Clone, Debug, Default)]
 pub struct Steward {
-    next_think: u32,
+    beat: Beat,
     /// The Envoy's next think, its worker out trading, and its last gift
     /// (see `envoy`).
     next_envoy: u32,
@@ -223,6 +225,9 @@ pub struct Steward {
     /// When a besieger may next look for a spot at its forward camp (see
     /// `siegework`).
     next_forward: u32,
+    /// Since when workers have been waiting to set out for a ramp together
+    /// (see `siegework`).
+    party_since: Option<u32>,
 }
 
 /// One of its own buildings, with its type's stats.
@@ -309,10 +314,10 @@ impl Steward {
         rally: Option<Vec2>,
         front: Option<Vec2>,
     ) -> Option<String> {
-        if s.now < self.next_think {
+        if !self.beat.due(s.party, s.now, THINK_TICKS) {
             return None;
         }
-        self.next_think = s.now + THINK_TICKS;
+        self.beat.done(s.now, THINK_TICKS);
         let look = self.look(s)?;
         if self.home.is_none() {
             self.home = look
@@ -854,6 +859,7 @@ impl Steward {
                 .iter()
                 .any(|m| m.view.handle == h && m.stats.flags & LINE != 0)
         };
+        let besieger = siegework::side(s) == Some(true);
         let mut line_manned = self.busy.iter().any(|b| is_line(b.0))
             || look
                 .workers
@@ -874,7 +880,7 @@ impl Steward {
                 .workers
                 .iter()
                 .any(|w| s.world.building_target(w.handle) == Some(m.view.handle));
-            if building {
+            if building || besieger && siegework::under_towers(s, m.at()) {
                 continue;
             }
             let Some(w) = self.builder(s, look, m.at()) else {
@@ -910,15 +916,41 @@ impl Steward {
                 .count()
     }
 
+    /// For a besieger, the supply of all it has ordered and queued that
+    /// isn't under way yet (the bank counts only what is); 0 for others. It
+    /// orders only what there is supply for past that: one waiting for
+    /// supply holds up those behind it, and its workers train behind its
+    /// siege kit, so at its cap with its workers dead it built nothing
+    /// until enough of its army fell.
+    fn supply_waiting(&self, s: &Sense, look: &Look) -> u32 {
+        let Some(p) = (s.world.production()).filter(|_| siegework::side(s) == Some(true)) else {
+            return 0;
+        };
+        let queued = (look.mine.iter()).flat_map(|m| {
+            let h = m.view.handle;
+            (p.queue_of(h).iter().enumerate())
+                .filter(move |&(k, _)| p.ticks_left(h, k).is_none())
+                .map(|(_, &u)| u)
+        });
+        (queued.chain(self.busy.iter().filter_map(|b| b.1)))
+            .filter_map(|u| s.kit.unit(u))
+            .map(|k| u32::from(k.unit.supply))
+            .sum()
+    }
+
+    /// Whether worker `w` may be sent to build: not building or clearing
+    /// already, nor on its way to.
+    fn free(&self, s: &Sense, w: &Seen) -> bool {
+        !self.recently_sent(w.handle)
+            && s.world.building_target(w.handle).is_none()
+            && s.world.clearing_of(w.handle).is_none()
+            && !w.engaged
+    }
+
     /// The worker to send to build at `at`: the nearest one gathering
     /// Grub with nothing in its hands, else any not building.
     fn builder(&self, s: &Sense, look: &Look, at: Vec2) -> Option<RegimentHandle> {
-        let free = |w: &&&Seen| {
-            !self.recently_sent(w.handle)
-                && s.world.building_target(w.handle).is_none()
-                && s.world.clearing_of(w.handle).is_none()
-                && !w.engaged
-        };
+        let free = |w: &&&Seen| self.free(s, w);
         let near = |a: &&&Seen, b: &&&Seen| a.pos.distance(at).total_cmp(&b.pos.distance(at));
         let grub = |w: &&&Seen| {
             s.world.gathers_at(w.handle).is_some_and(|n| {
@@ -1248,9 +1280,9 @@ impl Steward {
             give_up_forward(self);
             return;
         }
-        let Some(tile) =
+        let Some(tile) = timed(Planner::Placing, || {
             placing::spot_for(s.world, s.party, b.id, &b.stats, near, &self.lanes(s, look))
-        else {
+        }) else {
             // Nowhere fits: look again in a while, not every think.
             self.next_lay = s.now + LAY_TICKS;
             give_up_forward(self);
@@ -1269,8 +1301,11 @@ impl Steward {
             tile.0 as f32 + f32::from(b.stats.width) / 2.0,
             tile.1 as f32 + f32::from(b.stats.depth) / 2.0,
         );
-        // A forward camp's building must stand by its holding.
-        if forward.is_some_and(|(_, _, (camp, reach))| foot_mid.distance(camp) > reach) {
+        // A forward camp's building must stand by its holding, out of reach
+        // of the enemy's towers.
+        if forward.is_some_and(|(_, _, (camp, reach))| {
+            foot_mid.distance(camp) > reach || siegework::under_towers(s, foot_mid)
+        }) {
             give_up_forward(self);
             return;
         }
@@ -1687,6 +1722,7 @@ impl Steward {
                 count(u, &mut by_class, &mut breakers, &mut pieces);
             }
         }
+        bank.supply_used += self.supply_waiting(s, look);
         let (save_grub, save_marrow) = self.ledger.saving;
         let mix = self.mix(s);
         // A besieger trains at the buildings nearest its front first (its

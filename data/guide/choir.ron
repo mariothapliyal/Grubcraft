@@ -5,7 +5,7 @@
         (
             name: "Spire",
             blurb: "Your starting base: trains Tuners and Conductors and powers buildings within 8 tiles. Build the rest around it.",
-            summary: "Your starting base. It builds Tuners and Conductors and powers buildings within 8 tiles; almost every other Choir building needs power, so build around it. Upgrade through the Cathedral and Grand Organ for walkers, cavalry, flyers and monsters. Workers clear woods and scrub (S) to make room; cleared ground is open.",
+            summary: "Your starting base. It builds Tuners and Conductors and powers buildings within 8 tiles; almost every other Choir building needs power, so build around it. Upgrade through the Cathedral and Grand Organ for walkers, cavalry, scouts and monsters. Workers clear woods and scrub (S) to make room; cleared ground is open.",
             notes: [
                 ("Cathedral", "The mid game: Harmonic Walkers, Glass Striders, the Skyglass Loom's Skyglass, the Conductor and a second hero. It costs Marrow, so build a Siphon first."),
             ],
@@ -68,29 +68,29 @@
             notes: [],
             tips: [
                 (icon: Hammer, text: "Raise it inside a powered field, since it needs power before it can train any regiment."),
-                (icon: Sword, text: "Train Shardlings as a cheap screen and stand Prism Lancers behind them to split their volleys."),
+                (icon: Sword, text: "Train Shardlings as a cheap screen and stand Prism Lancers behind them, out of harm."),
                 (icon: Marrow, text: "Bank Marrow for Harmonic Walkers and Glass Striders, which both cost Marrow to train here."),
             ],
         ),
         (
             name: "Harmonics Lab",
-            blurb: "Nothing to research yet: Choir upgrades are not designed or built. Needs power. Plan one for later.",
-            summary: "Meant to research Choir upgrades. No upgrades are designed or built yet, so today it does nothing you can buy. Needs power. Plan one for when research arrives.",
+            blurb: "Nothing to research here yet, so it cannot be built. Choir upgrades are planned.",
+            summary: "Meant to research Choir upgrades. None are designed or built yet, so your Tuners cannot raise one: the build menu shows it greyed. Some Siege towns already stand one. It needs power.",
             notes: [
                 ("Research", "Upgrades are planned for the Harmonics Lab. No research, costs or times are designed or built yet, so nothing can be bought here today."),
             ],
             tips: [
-                (icon: Grub, text: "Skip it for now; no upgrades are built yet, so its 175 Grub is better spent on Resonators."),
-                (icon: Book, text: "Plan a spot inside a powered field now, so it is ready once research is added."),
+                (icon: Grub, text: "The build menu greys it until research is built."),
+                (icon: Book, text: "Spend the Grub on Resonators instead."),
             ],
         ),
         (
             name: "Skyglass Loom",
-            blurb: "Builds Skyglass, the Choir's flyers, which hit air regiments hard. Tier 2, needs Marrow and power.",
-            summary: "Builds Skyglass, the Choir's flyers. Tier 2, needs Marrow and power. Build one to win the air, to hunt artillery and archers, or to counter enemy flyers: Skyglass deal extra damage to air regiments.",
+            blurb: "Builds Skyglass, the Choir's fast scouts. Tier 2, needs Marrow and power. They walk for now; flight is planned.",
+            summary: "Builds Skyglass, fast and fragile scouts. Tier 2, needs Marrow and power. They walk for now; flight is planned. Build one to find the enemy and to hunt artillery and archers that have no guard.",
             notes: [],
             tips: [
-                (icon: Alarm, text: "Build it when the enemy fields flyers, since Skyglass deal 50% more damage to air regiments."),
+                (icon: Alarm, text: "Build it when you need eyes and a fast raider against the enemy's workers."),
                 (icon: Marrow, text: "Keep spare Marrow for the Loom and each Skyglass, since both cost Marrow."),
                 (icon: Attack, text: "Send Skyglass after enemy artillery and workers, the targets they are built to raid."),
             ],
@@ -98,7 +98,7 @@
         (
             name: "Bell Tower",
             blurb: "A beam tower that hits ground and air. When enemies come near it silences their faction powers. Needs power.",
-            summary: "A beam tower that hits ground and air. When enemies come within 10 tiles it tolls (at most once every 20 seconds) and silences their faction powers there for 5 seconds, which shuts down hero spells and unit powers at your gates. Needs power, so keep it inside a field.",
+            summary: "A beam tower that hits ground and air. When enemies come within 10 tiles it tolls (at most once every 20 seconds) and silences their faction powers there for 5 seconds. Needs power, so keep it inside a field.",
             notes: [
                 ("Great Bell Tower", "Level 2 at tier 2, upgraded in place with V: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
             ],
@@ -316,53 +316,53 @@
         ),
         (
             name: "Shardlings",
-            tagline: "Crystal swarm infantry: each death bursts for damage.",
-            summary: "Fast crystal infantry. Shatter bursts each fallen model into shards that hurt enemies within 1.5 tiles, so crushing them costs the enemy. They run down archers and artillery but lose to heavy infantry. Cheap, so they screen your Prism Lancers.",
+            tagline: "Crystal swarm infantry: cheap and fast.",
+            summary: "Fast crystal infantry. They run down archers and artillery but lose to heavy infantry. Cheap, so they screen your Prism Lancers.",
         ),
         (
             name: "Prism Lancers",
-            tagline: "Beam ranged unit: volleys split through Crystal allies.",
-            summary: "Crystal archers who fire beams. A volley that passes through an allied Crystal regiment splits into two weaker volleys at the nearest enemies behind it, so stand them behind Shardlings. Good against infantry in the open; weak to cavalry and flyers.",
+            tagline: "Beam ranged unit: long volleys.",
+            summary: "Crystal archers who fire beams. Good against infantry in the open and weak to cavalry, so stand them behind Shardlings.",
         ),
         (
             name: "Harmonic Walkers",
-            tagline: "Heavy crystal infantry: Sonic Pulse knocks lines back.",
-            summary: "Armoured walkers. Sonic Pulse hits a cone: enemies are knocked back 3 tiles, lose morale and have their melee defence cut while they re-form. Use it to break a charge or open a line. Heavy infantry beat light units and spears; ranged fire and monsters beat them.",
+            tagline: "Heavy crystal infantry: your line.",
+            summary: "Armoured walkers that hold a line. Heavy infantry beat light units and spears; ranged fire and monsters beat them.",
         ),
         (
             name: "Glass Striders",
-            tagline: "Cavalry: Phase Charge blinks into contact.",
-            summary: "Fast crystal cavalry. Phase Charge blinks straight into an enemy regiment and counts as a full-speed charge. Strong against archers and artillery behind a screen; spears and braced lines stop them. Needs Marrow and power.",
+            tagline: "Cavalry: fast crystal riders.",
+            summary: "Fast crystal cavalry. Strong against archers and artillery behind a screen; spears and braced lines stop them. Needs Marrow and power.",
         ),
         (
             name: "Skyglass",
-            tagline: "Flyers: extra damage to other flyers.",
-            summary: "Fast crystal flyers. Glint adds 50% damage against air regiments, making them the Choir's answer to enemy flyers, and they raid artillery and workers. Archers and other air units are their enemies. Built at a Skyglass Loom.",
+            tagline: "Scouts and raiders: fast and fragile.",
+            summary: "Fast crystal scouts that raid artillery and workers. They walk for now; flight is planned. Built at a Skyglass Loom.",
         ),
         (
             name: "Conductor",
-            tagline: "Support: a mobile Resonator that heals Crystal regiments.",
-            summary: "A support unit built at the Spire. Mobile Resonator anchors it in 3 seconds, after which it links chords, powers structures and tunes a seep like a Resonator. Its Tuning Fork aura slowly heals Crystal regiments. Fragile, so keep it behind the line.",
+            tagline: "Support: a weak fighter for now.",
+            summary: "A support unit whose work is planned, not in the game yet. It fights poorly and costs Marrow, so there is no reason to build it today.",
         ),
         (
             name: "Monolith",
-            tagline: "Monster: sonic beam breaks buildings, terror aura.",
-            summary: "A slow tier-3 monster. Its Sonic Beam deals triple damage to structures at range, and its Terror Aura bleeds enemy morale within 10 tiles. Bring it to siege a base. Focused ranged fire and heroes bring it down. Built at the Forge of Facets.",
+            tagline: "Monster: slow and very hard to kill.",
+            summary: "A slow tier-3 monster that crushes what it reaches. Focused ranged fire and heroes bring it down. Built at the Forge of Facets.",
         ),
         (
             name: "The Maestro",
             tagline: "Hero of economy: boosts chords and army reload.",
-            summary: "An economy hero. Crescendo speeds reloading and adds melee attack, Retune moves a Resonator instantly, Harmony adds Grub to chords near him, and Symphony doubles your chords' Grub for a time. Keep him near your chords, not in the front.",
+            summary: "A support hero. Crescendo makes your and allied regiments near him reload faster and strike harder. Symphony doubles the Grub from your chords' seeps and your Resonance charge for a while. Keep him with the army for Crescendo.",
         ),
         (
             name: "The Refractor",
-            tagline: "Hero of damage: splits beams, reflects volleys.",
-            summary: "A damage hero. Split Beam sends his volleys at several targets, Mirror Shield reflects incoming volleys back, Lens lets a non-Crystal regiment refract beams, and Prismatic Lance cuts a line through everything in it. Pair with Prism Lancers.",
+            tagline: "Hero of damage: heavier beams and a long burning lance.",
+            summary: "A damage hero who shoots. Split Beam makes his next few volleys hit much harder, and Prismatic Lance cuts a long line through every enemy and building on it. Pair him with Prism Lancers.",
         ),
         (
             name: "The Hollow Bell",
-            tagline: "Hero of control: stuns, silences, shatters morale.",
-            summary: "A control hero. Toll stuns a regiment, Silence switches off abilities in an area, Echo Step blinks him across the field, and Deafening Peal drops the morale of every enemy regiment in range at once. Time Peal for the moment your charge lands.",
+            tagline: "Hero of control: stuns and shatters morale.",
+            summary: "A control hero. Toll stuns an enemy regiment, and Deafening Peal drops the morale of every enemy regiment around at once. Time the Peal for the moment your charge lands.",
         ),
         (
             name: "Resonance Spike",

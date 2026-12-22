@@ -199,8 +199,22 @@ struct RUnit {
     from: From,
     #[serde(default)]
     flags: Vec<Flag>,
+    /// A caravan's pay: what marks it out as no fighter.
+    #[serde(default)]
+    trade: Option<serde::de::IgnoredAny>,
+    /// Which piece of the siege kit it is, if any.
+    #[serde(default)]
+    piece: Option<Piece>,
     abilities: Vec<Ability>,
     stats: Stats,
+}
+
+/// A piece of the siege kit (`gc_sim::siege_kit::Engine`).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece {
+    Ram,
+    Tower,
+    Breaker,
 }
 
 #[derive(Deserialize)]
@@ -291,6 +305,15 @@ struct Ability {
     radius: f64,
     #[serde(default)]
     duration: f64,
+    /// Left out, the ability is planned: no rule does it yet.
+    #[serde(default)]
+    built: Option<Mark>,
+}
+
+/// A unit or hero ability's `built` mark (see `gc_bake::rosters::Built`).
+#[derive(Deserialize, Clone, Copy)]
+enum Mark {
+    Rule,
 }
 
 #[derive(Deserialize)]
@@ -415,28 +438,11 @@ pub struct UnitText {
     pub summary: String,
 }
 
-/// `data/guide/classes.ron`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClassFile {
-    classes: Vec<ClassText>,
-    multipliers: Vec<(String, String, f32)>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClassText {
-    name: String,
-    #[allow(dead_code)]
-    blurb: String,
-}
-
 /// The sources, as text: a roster and a guide file for each faction in
-/// [`Faction::ALL`] order, and the class table.
+/// [`Faction::ALL`] order.
 pub struct Sources<'a> {
     pub rosters: [&'a str; 4],
     pub guides: [&'a str; 4],
-    pub classes: &'a str,
 }
 
 /// Read a guide file.
@@ -458,7 +464,6 @@ pub const EMBEDDED: Sources<'static> = Sources {
         include_str!("../../../data/guide/choir.ron"),
         include_str!("../../../data/guide/carrion_concord.ron"),
     ],
-    classes: include_str!("../../../data/guide/classes.ron"),
 };
 
 /// The names on the faction buttons (the Choir is the Shard Choir in the
@@ -478,10 +483,8 @@ pub fn load() -> GuideData {
     build(&EMBEDDED).unwrap_or_else(|e| panic!("guide data: {e}"))
 }
 
-/// Join rosters, guide text and class table into a [`GuideData`].
+/// Join rosters and guide text into a [`GuideData`].
 pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
-    let classes: ClassFile =
-        ron::from_str(src.classes).map_err(|e| format!("data/guide/classes.ron: {e}"))?;
     let mut factions = Vec::new();
     let mut tiers = crate::mechanics_data::TierPrices::new();
     for (i, f) in Faction::ALL.into_iter().enumerate() {
@@ -500,7 +503,7 @@ pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
             roster.tier_price(2),
             roster.tier_price(3),
         ));
-        factions.push(faction_guide(f, &roster, &text, &classes));
+        factions.push(faction_guide(f, &roster, &text));
     }
     Ok(GuideData {
         factions,
@@ -625,23 +628,71 @@ fn building_flag_text(f: BuildingFlag, b: &RBuilding) -> Option<String> {
     })
 }
 
+/// A roster flag in words, or `None` for one no rule uses yet (flying,
+/// anti-air, terror, detecting, friendly or direct fire): a card lists only
+/// what the battle does.
 fn unit_flag_text(f: Flag) -> Option<&'static str> {
     Some(match f {
-        Flag::Flying => "Flies",
-        Flag::AntiAir => "Shoots air",
         Flag::Crystal => "Crystal",
         Flag::Undead => "Undead",
         Flag::Burrows => "Burrows",
-        Flag::SiegeOnly => "Harms only structures",
-        Flag::FriendlyFire => "Hits friends",
-        Flag::DirectFire => "Direct fire",
-        Flag::Detector => "Detects hidden units",
-        Flag::Terror => "Causes terror",
         Flag::Hatches => "Hatches from a larva",
         Flag::Consumed => "Used up by what it builds",
         Flag::BuildsOnly => "Builds, does not gather",
-        Flag::Other => return None,
+        Flag::Flying
+        | Flag::AntiAir
+        | Flag::SiegeOnly
+        | Flag::FriendlyFire
+        | Flag::DirectFire
+        | Flag::Detector
+        | Flag::Terror
+        | Flag::Other => return None,
     })
+}
+
+/// How a regiment fights, from the numbers the battle does use: reach,
+/// charge, range and what it does to buildings.
+fn how_it_fights(u: &RUnit) -> String {
+    let s = &u.stats;
+    if u.class == Class::Worker || u.trade.is_some() {
+        return "Not a fighter: keep it out of the battle".into();
+    }
+    // An engine trained at a Siege's camp harms only buildings.
+    if let (From::Camp, Some(piece)) = (&u.from, u.piece) {
+        let range = s.ranged.as_ref().map_or(0.0, |r| r.range);
+        return match piece {
+            Piece::Ram => "Strikes only buildings, above all Fortified ones".into(),
+            Piece::Tower => "Strikes nobody: it docks at a raised wall and puts foot on it".into(),
+            Piece::Breaker => format!("Shoots only at buildings, from {} tiles", num(range)),
+        };
+    }
+    let mut out = Vec::new();
+    match &s.ranged {
+        Some(r) => out.push(format!("Shoots from {} tiles", num(r.range))),
+        None => out.push("Fights hand to hand".into()),
+    }
+    if s.reach {
+        out.push("two ranks strike, and it can brace against a charge (Z)".into());
+    }
+    // As `UnitStats::can_wedge` counts riders: fast, with a real charge.
+    if s.speed >= 5.0 && s.charge_bonus >= 40 {
+        out.push("charges hard, so give it room to gallop".into());
+    } else if s.charge_bonus >= 30 {
+        out.push("hits harder on the charge".into());
+    }
+    out.push(
+        match u.class {
+            // `Breaker::percent`, the only thing a class changes.
+            Class::Siege => "breaks buildings, above all Fortified ones",
+            Class::Artillery => "good against buildings",
+            _ => "poor against Fortified buildings",
+        }
+        .into(),
+    );
+    if u.class == Class::Air {
+        out.push("walks on the ground for now (flight is planned)".into());
+    }
+    out.join("; ")
 }
 
 fn role_name(r: Role) -> &'static str {
@@ -793,7 +844,24 @@ fn ability_cost(a: &Ability) -> String {
     join(parts)
 }
 
+/// The ability cards of a troop: what works first, then what is planned.
+fn ability_cards(all: &[Ability], hero: bool) -> impl Iterator<Item = GuideUpgrade> + '_ {
+    let built = all.iter().filter(|a| a.built.is_some());
+    let planned = all.iter().filter(|a| a.built.is_none());
+    built.chain(planned).map(move |a| ability_upgrade(a, hero))
+}
+
 fn ability_upgrade(a: &Ability, hero: bool) -> GuideUpgrade {
+    if a.built.is_none() {
+        // As the Research card says it.
+        return GuideUpgrade {
+            name: a.name.clone(),
+            tag: "Planned".into(),
+            cost: "not in the game yet".into(),
+            benefit: a.effect.clone(),
+            facts: Facts::new(),
+        };
+    }
     let mut tag = kind_name(a.kind).to_string();
     if hero && a.kind == Kind::Ultimate {
         tag.push_str(" (level 6)");
@@ -817,65 +885,11 @@ fn ability_upgrade(a: &Ability, hero: bool) -> GuideUpgrade {
 
 // ---- the join -------------------------------------------------------------
 
-struct Counters {
-    /// (attacker, target) -> multiplier.
-    mult: HashMap<(String, String), f32>,
-}
-
-impl Counters {
-    fn new(f: &ClassFile) -> Counters {
-        Counters {
-            mult: f
-                .multipliers
-                .iter()
-                .map(|(a, t, m)| ((a.clone(), t.clone()), *m))
-                .collect(),
-        }
-    }
-
-    /// (strong against with multipliers, weak against), for class `c`.
-    fn lines(&self, all: &[ClassText], c: &str) -> (Vec<String>, Vec<String>) {
-        let mut strong: Vec<(&str, f32)> = Vec::new();
-        let mut weak: Vec<&str> = Vec::new();
-        for other in all.iter().map(|k| k.name.as_str()) {
-            if let Some(&m) = self.mult.get(&(c.to_string(), other.to_string())) {
-                if m > 1.0 {
-                    strong.push((other, m));
-                } else if m < 1.0 {
-                    weak.push(other);
-                }
-            }
-            if self
-                .mult
-                .get(&(other.to_string(), c.to_string()))
-                .is_some_and(|&m| m > 1.0)
-                && !weak.contains(&other)
-            {
-                weak.push(other);
-            }
-        }
-        strong.sort_by(|a, b| b.1.total_cmp(&a.1));
-        (
-            strong
-                .into_iter()
-                .map(|(n, m)| format!("{n} (x{})", num(f64::from(m))))
-                .collect(),
-            weak.into_iter().map(str::to_string).collect(),
-        )
-    }
-}
-
-fn faction_guide(f: Faction, r: &Roster, t: &GuideFile, classes: &ClassFile) -> FactionGuide {
-    let counters = Counters::new(classes);
+fn faction_guide(f: Faction, r: &Roster, t: &GuideFile) -> FactionGuide {
     let text_b: HashMap<&str, &BuildingText> =
         t.buildings.iter().map(|b| (b.name.as_str(), b)).collect();
     let text_u: HashMap<&str, &UnitText> = t.units.iter().map(|u| (u.name.as_str(), u)).collect();
-    let ctx = Ctx {
-        r,
-        text_u: &text_u,
-        counters: &counters,
-        classes,
-    };
+    let ctx = Ctx { r, text_u: &text_u };
     let buildings = r
         .buildings
         .iter()
@@ -894,8 +908,6 @@ fn faction_guide(f: Faction, r: &Roster, t: &GuideFile, classes: &ClassFile) -> 
 struct Ctx<'a> {
     r: &'a Roster,
     text_u: &'a HashMap<&'a str, &'a UnitText>,
-    counters: &'a Counters,
-    classes: &'a ClassFile,
 }
 
 impl Ctx<'_> {
@@ -1229,28 +1241,6 @@ impl Ctx<'_> {
         }
     }
 
-    fn class_links(&self, links: &mut Facts, class: &str) {
-        let (strong, weak) = self.counters.lines(&self.classes.classes, class);
-        fact(
-            links,
-            "Strong against",
-            if strong.is_empty() {
-                "no class in particular".to_string()
-            } else {
-                join(strong)
-            },
-        );
-        fact(
-            links,
-            "Weak against",
-            if weak.is_empty() {
-                "no class in particular".to_string()
-            } else {
-                join(weak)
-            },
-        );
-    }
-
     fn unit(&self, u: &RUnit) -> GuideEntry {
         let name = u.stats.name.clone();
         let summoned = matches!(u.from, From::Summoned(_));
@@ -1302,10 +1292,10 @@ impl Ctx<'_> {
                 join(kids.iter().map(|k| &k.stats.name)),
             );
         }
-        self.class_links(&mut links, class_name(u.class));
+        fact(&mut links, "How it fights", how_it_fights(u));
 
         let mut upgrades: Vec<GuideUpgrade> = kids.iter().map(|k| self.evolution(k)).collect();
-        upgrades.extend(u.abilities.iter().map(|a| ability_upgrade(a, false)));
+        upgrades.extend(ability_cards(&u.abilities, false));
 
         let tag = if summoned {
             "summon".to_string()
@@ -1366,12 +1356,6 @@ impl Ctx<'_> {
 
         let mut links = Facts::new();
         fact(&mut links, "Hired at", h.hired_at.clone());
-        fact(
-            &mut links,
-            "Against classes",
-            "Heroes take and deal x1.0 against every class",
-        );
-
         GuideEntry {
             kind: format!("Hero, {}", h.role.to_lowercase()),
             tag: "hero".into(),
@@ -1381,11 +1365,7 @@ impl Ctx<'_> {
                 .map_or_else(String::new, |t| ascii(&t.summary)),
             facts,
             links,
-            upgrades: h
-                .abilities
-                .iter()
-                .map(|a| ability_upgrade(a, true))
-                .collect(),
+            upgrades: ability_cards(&h.abilities, true).collect(),
             tips: Vec::new(),
             no_upgrades: "No abilities.".into(),
             name,
@@ -1480,73 +1460,176 @@ mod tests {
         assert_eq!(seen, Kit::ALL.len());
     }
 
-    /// Every troop's good-against and weak-against rows come from the class
-    /// table (`data/guide/classes.ron`): worked out again here, apart from
-    /// the Guide's own code, for every regiment of every faction.
+    /// No card promises a class multiplier (no rule applies one): every
+    /// regiment says how it fights from its own numbers instead.
     #[test]
-    fn every_troops_strong_and_weak_rows_come_from_the_class_table() {
-        let table: ClassFile = ron::from_str(EMBEDDED.classes).expect("classes parse");
-        let mult = |a: &str, t: &str| {
-            table
-                .multipliers
-                .iter()
-                .find(|(x, y, _)| x == a && y == t)
-                .map_or(1.0, |m| m.2)
-        };
-        let names: Vec<&str> = table.classes.iter().map(|c| c.name.as_str()).collect();
+    fn every_regiment_says_how_it_fights_and_no_card_promises_a_counter() {
         let d = load();
-        let mut checked = 0;
         for (f, r) in d.factions.iter().zip(rosters()) {
-            for u in r.units.iter().chain(&r.siege_kit) {
-                let e = f
-                    .troops
-                    .iter()
-                    .find(|e| e.name == u.stats.name)
-                    .unwrap_or_else(|| panic!("{} has no card", u.stats.name));
-                let class = class_name(u.class);
-                let strong: std::collections::BTreeSet<String> = names
-                    .iter()
-                    .filter(|t| mult(class, t) > 1.0)
-                    .map(|t| format!("{t} (x{})", num(f64::from(mult(class, t)))))
-                    .collect();
-                let weak: std::collections::BTreeSet<String> = names
-                    .iter()
-                    .filter(|t| mult(class, t) < 1.0 || mult(t, class) > 1.0)
-                    .map(ToString::to_string)
-                    .collect();
-                let split = |label: &str, none: &str| -> std::collections::BTreeSet<String> {
-                    let v = fact_of(&e.links, label);
-                    if v == none {
-                        return Default::default();
-                    }
-                    v.split(", ").map(str::to_string).collect()
-                };
-                let who = format!("{} ({class})", e.name);
-                assert_eq!(
-                    split("Strong against", "no class in particular"),
-                    strong,
-                    "{who}: Strong against"
-                );
-                assert_eq!(
-                    split("Weak against", "no class in particular"),
-                    weak,
-                    "{who}: Weak against"
-                );
-                checked += 1;
+            for e in f.buildings.iter().chain(&f.troops) {
+                for (l, v) in &e.links {
+                    assert!(
+                        l != "Strong against" && l != "Weak against" && !v.contains("(x"),
+                        "{}: {l}: {v}",
+                        e.name
+                    );
+                }
             }
-            // Heroes are in no class, and say so.
-            for h in &r.heroes {
-                let e = f.troops.iter().find(|e| e.name == h.stats.name).unwrap();
-                assert!(
-                    fact_of(&e.links, "Against classes").contains("x1.0"),
-                    "{}",
-                    e.name
-                );
-                checked += 1;
+            for u in r.units.iter().chain(&r.siege_kit) {
+                let e = f.troops.iter().find(|e| e.name == u.stats.name).unwrap();
+                let how = fact_of(&e.links, "How it fights");
+                assert!(!how.is_empty(), "{}", e.name);
+                // An engine of the siege camp fights no regiment.
+                let engine = matches!(u.from, From::Camp);
+                assert!(!engine || !how.contains("hand to hand"), "{how}");
             }
         }
-        let troops: usize = d.factions.iter().map(|f| f.troops.len()).sum();
-        assert_eq!(checked, troops, "every troop card was checked");
+    }
+
+    /// Whether a rule of the simulation does what the unit's ability
+    /// `name` says. A new `built` mark needs a line here.
+    fn has_a_rule(
+        name: &str,
+        u: &RUnit,
+        sim: &gc_sim::ConquestUnit,
+        stats: &gc_sim::UnitStats,
+        evolves: bool,
+    ) -> bool {
+        use gc_sim::siege_kit::{Engine, KitTwist};
+        use gc_sim::structures::Breaker;
+        match name {
+            "Gather" => sim.worker && sim.gather_percent > 0,
+            "Build" | "Construct" | "Mine" => sim.worker,
+            "Grow Structure" => sim.consumed,
+            // The loads flow home through the veins.
+            "Burrow In" => sim.burrows,
+            "Metamorphosis" => evolves,
+            "Trade Run" | "Strongbox" => sim.trades(),
+            "Brace" | "Pike Wall" => stats.reach,
+            "Formation Discipline" => stats.discipline,
+            "Wedge" => stats.can_wedge(),
+            "Undead" => sim.undead,
+            // A time limit, set by whatever calls them.
+            "Short-lived" | "Spectral" | "Spirit Flame" | "Hireling" => {
+                matches!(u.from, From::Summoned(_))
+            }
+            "Siege Engine" => sim.breaker == Breaker::Siege,
+            "Covered Roof" => sim.engine.is_some_and(Engine::roofed),
+            "Siege Tower" => sim.engine == Some(Engine::Tower),
+            "Wall-breaker" => sim.engine == Some(Engine::Breaker),
+            "Resonant Blows" => sim.kit_twist == KitTwist::SpreadsHalf,
+            "No Bridge" => sim.kit_twist == KitTwist::Phases,
+            "Acid Spit" => sim.kit_twist == KitTwist::Acid,
+            "Corpse Shot" => sim.kit_twist == KitTwist::Raises,
+            _ => false,
+        }
+    }
+
+    /// An ability marked `built` has a rule behind it, so the Guide can
+    /// state it as fact (heroes' are checked against their kit in
+    /// `every_heros_abilities_are_the_simulations`, and all are built).
+    #[test]
+    fn every_built_ability_has_a_rule_behind_it() {
+        let data = crate::data::load();
+        let sims = crate::conquest::units_of(&data);
+        let stats = crate::conquest::unit_stats(&data);
+        let (mut built, mut planned) = (0, 0);
+        for r in rosters() {
+            for u in r.units.iter().chain(&r.siege_kit) {
+                let id = (data.conquest_units.iter())
+                    .position(|c| c.name() == u.stats.name)
+                    .unwrap_or_else(|| panic!("{}", u.stats.name));
+                let evolves = sims.iter().any(|s| s.evolves_from == Some(id as u16))
+                    || matches!(u.from, From::Evolves(_));
+                for a in &u.abilities {
+                    if a.built.is_none() {
+                        planned += 1;
+                        continue;
+                    }
+                    built += 1;
+                    assert!(
+                        has_a_rule(&a.name, u, &sims[id], &stats[id], evolves),
+                        "{}: {} is marked built with no rule behind it",
+                        u.stats.name,
+                        a.name
+                    );
+                }
+            }
+            for h in &r.heroes {
+                for a in &h.abilities {
+                    assert!(a.built.is_some(), "{}: {}", h.stats.name, a.name);
+                }
+            }
+        }
+        eprintln!("unit abilities: {built} built, {planned} planned");
+    }
+
+    /// Abilities the design dropped (docs/44-hero-abilities.md), which no
+    /// roster has and no summary may name.
+    const DROPPED: [&str; 24] = [
+        "Command Aura",
+        "Challenge",
+        "Wind Cut",
+        "Wanderer",
+        "Ward Talisman",
+        "Divination",
+        "Royal Jelly",
+        "Pheromone Trail",
+        "Gorge eats",
+        "Grow makes",
+        "Mind-Spore",
+        "Hive Sight",
+        "Retune",
+        "Harmony",
+        "Mirror Shield",
+        "Lens ",
+        "Silence",
+        "Echo Step",
+        "Hostile Takeover",
+        "Bribe",
+        "Corpse Explosion",
+        "Last Rites",
+        "Lien",
+        "Collateral",
+    ];
+
+    /// A hero's summary names both of its abilities and no other: not
+    /// another hero's or troop's, nor a dropped one.
+    #[test]
+    fn a_heros_summary_names_only_its_own_abilities() {
+        let rs = rosters();
+        let all: Vec<&str> = rs
+            .iter()
+            .flat_map(|r| {
+                (r.units.iter().flat_map(|u| &u.abilities))
+                    .chain(r.heroes.iter().flat_map(|h| &h.abilities))
+            })
+            .map(|a| a.name.as_str())
+            // "Build", "Root" and such are plain words too.
+            .filter(|n| n.contains(' '))
+            .collect();
+        let d = load();
+        for (f, r) in d.factions.iter().zip(&rs) {
+            for h in &r.heroes {
+                let e = f.troops.iter().find(|e| e.name == h.stats.name).unwrap();
+                let own: Vec<&str> = h.abilities.iter().map(|a| a.name.as_str()).collect();
+                for name in &own {
+                    let last = name.rsplit(' ').next().unwrap();
+                    assert!(
+                        e.summary.contains(name) || e.summary.contains(last),
+                        "{}: the summary leaves out {name}",
+                        e.name
+                    );
+                }
+                // A summoned unit may carry its summoner's ability name.
+                let mut others = all.iter().filter(|n| !own.contains(n));
+                let stray = others
+                    .find(|n| e.summary.contains(**n))
+                    .copied()
+                    .or_else(|| DROPPED.into_iter().find(|n| e.summary.contains(n)));
+                assert_eq!(stray, None, "{}: {}", e.name, e.summary);
+            }
+        }
     }
 
     /// Every Mechanics entry draws inside the real Guide at the smallest
@@ -1910,8 +1993,7 @@ mod tests {
         );
         assert!(fact_of(&yari.facts, "Weapons").contains("Reach"));
         assert_eq!(fact_of(&yari.links, "Trained at"), "Dojo");
-        assert!(fact_of(&yari.links, "Strong against").starts_with("Cavalry (x1.5)"));
-        assert!(fact_of(&yari.links, "Weak against").contains("Ranged"));
+        assert!(fact_of(&yari.links, "How it fights").contains("brace against a charge"));
         assert!(
             yari.upgrades
                 .iter()
@@ -1956,7 +2038,7 @@ mod tests {
     #[test]
     fn a_missing_guide_entry_or_broken_file_is_an_error_not_a_panic() {
         let mut bad = Sources { ..EMBEDDED };
-        bad.classes = "(oops";
+        bad.guides[0] = "(oops";
         assert!(build(&bad).is_err());
         let mut swapped = Sources { ..EMBEDDED };
         swapped.guides = [
