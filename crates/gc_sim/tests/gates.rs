@@ -56,6 +56,7 @@ fn buildings() -> [BuildingStats; 4] {
     ]
 }
 
+const SOUTH: Angle = Angle(0x4000);
 const TILES: u32 = 64;
 
 /// An open map in Conquest with `teams`, walled right across along tile
@@ -320,6 +321,65 @@ fn an_enemy_routes_through_an_auto_gate_while_it_stands_open() {
         }
     }
     assert!(through, "the enemy found no way through the open gate");
+}
+
+#[test]
+fn a_chaser_stopped_by_the_wall_goes_after_its_quarry_once_it_comes_out() {
+    let (mut w, _) = walled(&[]);
+    let quarry = spawn(&mut w, 0, 18, 20, SOUTH);
+    let chaser = spawn(&mut w, 1, 18, 44, NORTH);
+    let after = Command::Attack {
+        regiment: chaser,
+        target: quarry,
+    };
+    assert!(order(&mut w, 1, after));
+    for _ in 0..12 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    let stopped = w.regiments.get(chaser).unwrap();
+    assert!(stopped.position.y > Fx::from_int(31) && !stopped.engaged);
+    // Out by its own gate, and off to the east.
+    move_to(&mut w, 0, quarry, 40, 44);
+    for _ in 0..40 * TICKS_PER_SECOND {
+        w.tick(&[]);
+        if w.regiments.get(chaser).unwrap().engaged {
+            return;
+        }
+    }
+    panic!("left standing: {:?}", w.regiments.get(chaser));
+}
+
+#[test]
+fn an_attack_move_leaves_a_foe_alone_once_the_gate_to_it_is_shut() {
+    // Party 0's regiment stands behind its gate as party 1's marches by.
+    let (mut w, gate) = walled(&[]);
+    assert!(set_gate(&mut w, 0, gate, GateMode::Open));
+    spawn(&mut w, 0, 31, 23, SOUTH);
+    let marcher = spawn(&mut w, 1, 31, 52, NORTH);
+    let march = Command::AttackMove {
+        regiment: marcher,
+        target: FxVec2::from_ints(31, 33),
+        facing: None,
+        files: 0,
+        pace: Fx::ZERO,
+        brigade: 0,
+    };
+    assert!(order(&mut w, 1, march));
+    let turned_aside = |w: &World| w.regiments.get(marcher).unwrap().diverted;
+    let mut ticks = 0;
+    while !turned_aside(&w) {
+        w.tick(&[]);
+        ticks += 1;
+        assert!(ticks < 60 * TICKS_PER_SECOND, "it never went for the foe");
+    }
+    assert!(set_gate(&mut w, 0, gate, GateMode::Locked));
+    for _ in 0..20 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    assert!(!turned_aside(&w));
+    let r = w.regiments.get(marcher).unwrap();
+    let left = r.position - FxVec2::from_ints(31, 33);
+    assert!(!r.moving && left.length() < Fx::from_int(3), "{r:?}");
 }
 
 #[test]

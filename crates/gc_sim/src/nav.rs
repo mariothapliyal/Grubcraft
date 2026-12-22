@@ -145,9 +145,18 @@ const SNAP_GOAL: i32 = 64;
 /// How far (cells) to look for ground that isn't steep for a regiment
 /// ordered onto a steep slope (see [`Nav::settle`]).
 const SNAP_STEEP: i32 = 24;
-/// A target that drifts less than this from the one a route was found for
-/// (a chased enemy moving) keeps the route instead of searching again.
+/// A target that jumps further than this in a tick is a new one: its route
+/// is searched for afresh. One that drifts further than this in all from
+/// where the route was found for (a chased enemy moving) has its route
+/// looked at again (see [`Nav::follow`]), and less than this keeps it.
 const RETARGET: Fx = Fx::from_int(3);
+/// Ticks between looks at whether a target has drifted (half a second),
+/// staggered by slot.
+const FOLLOW_EVERY: u32 = 10;
+/// How far (cells) from a regiment the ground another is to reach it from
+/// may be: past the cells kept clear of a wall it stands against, but not
+/// through the wall (see [`Nav::joined`]).
+const BESIDE: i32 = 3;
 /// How near (tiles, along each axis) a regiment waiting for a route must
 /// stand to one just given its route, and its target be to that one's,
 /// to be lent the route meanwhile (see [`Nav::lend`]).
@@ -1160,8 +1169,11 @@ pub struct Nav {
     parties: u8,
     search: Search,
     route: Vec<Route>,
-    /// The target the route was found for.
+    /// The target, as it is now.
     goal: Vec<FxVec2>,
+    /// The target the route was found for: `goal` drifts from it while a
+    /// chased enemy moves.
+    found: Vec<FxVec2>,
     /// `MAX_WAYPOINTS` per regiment.
     way: Vec<FxVec2>,
     way_len: Vec<u8>,
@@ -1299,6 +1311,7 @@ impl Nav {
             search,
             route: vec![Route::Idle; regiments],
             goal: vec![FxVec2::ZERO; regiments],
+            found: vec![FxVec2::ZERO; regiments],
             way: vec![FxVec2::ZERO; regiments * MAX_WAYPOINTS],
             way_len: vec![0; regiments],
             way_next: vec![0; regiments],
@@ -1709,7 +1722,9 @@ impl Nav {
     /// blocked ground where the ground allows: a target in plain sight is
     /// walked to straight only if the line keeps it (or as much as the
     /// regiment has where it stands and the target has).
-    pub(crate) fn plan(&mut self, regs: &mut Regiments, units: &[UnitStats]) {
+    ///
+    /// `tick` staggers the looks at targets that move ([`Nav::follow`]).
+    pub(crate) fn plan(&mut self, regs: &mut Regiments, units: &[UnitStats], tick: u32) {
         if self.grids.is_empty() {
             // Open plane: remember targets so the game can draw them.
             for i in 0..regs.alive.len() {
@@ -1719,8 +1734,6 @@ impl Nav {
             }
             return;
         }
-        let (grids, view) = (&self.grids, &self.view);
-        let grid_of = |owner: PlayerId| grid_for(grids, view, owner).expect("a map");
         self.search.work = core::mem::take(&mut self.owed);
         for i in 0..regs.alive.len() {
             // A regiment on a wall walks nowhere until it comes down (see
@@ -1734,29 +1747,28 @@ impl Nav {
             let near = self.route[i] != Route::Idle && d.x.abs() < RETARGET && d.y.abs() < RETARGET;
             if near {
                 match self.route[i] {
-                    Route::Direct | Route::Waiting | Route::Rerouting => self.goal[i] = t,
+                    // Keep aiming at the target unless the route ends
+                    // short of it (the target was on blocked ground).
                     Route::Waypoints if !self.partial[i] => {
-                        // Keep aiming at the target unless the route ends
-                        // short of it (the target was on blocked ground).
                         let last = i * MAX_WAYPOINTS + self.way_len[i] as usize - 1;
                         if self.way[last] == self.goal[i] {
                             self.way[last] = t;
                         }
-                        self.goal[i] = t;
                     }
+                    // Tried again once the target is somewhere else.
+                    Route::Failed => continue,
                     _ => {}
+                }
+                self.goal[i] = t;
+                if (tick + i as u32).is_multiple_of(FOLLOW_EVERY) {
+                    self.follow(i, regs, units);
                 }
                 continue;
             }
             self.goal[i] = t;
-            let grid = grid_of(regs.owner[i]);
-            let (from, to) = (grid.cell_at(regs.position[i]), grid.cell_at(t));
-            let need = grid.need(from, to, regs.berth(units, i));
+            self.found[i] = t;
             self.later.remove(i);
-            if grid.open_cell(from)
-                && grid.open_cell(to)
-                && grid.segment_within(regs.position[i], t, need, u8::MAX, &mut self.search.work)
-            {
+            if self.in_sight(i, t, regs, units) {
                 self.route[i] = Route::Direct;
             } else {
                 // Nothing to walk meanwhile: served ahead of those that
@@ -1796,6 +1808,7 @@ impl Nav {
                     self.way_next[i] = 0;
                     self.partial[i] = partial;
                     self.goal[i] = t;
+                    self.found[i] = t;
                     self.lend(i, regs, units);
                 }
                 None => {
@@ -1808,6 +1821,66 @@ impl Nav {
                 }
             }
         }
+    }
+
+    /// Whether slot `i`'s regiment can walk straight at `t`, keeping its
+    /// berth from blocked ground (or as much of it as it has where it
+    /// stands and `t` has).
+    fn in_sight(&mut self, i: usize, t: FxVec2, regs: &Regiments, units: &[UnitStats]) -> bool {
+        let grid = grid_for(&self.grids, &self.view, regs.owner[i]).expect("a map");
+        let here = regs.position[i];
+        let (from, to) = (grid.cell_at(here), grid.cell_at(t));
+        let need = grid.need(from, to, regs.berth(units, i));
+        grid.open_cell(from)
+            && grid.open_cell(to)
+            && grid.segment_within(here, t, need, u8::MAX, &mut self.search.work)
+    }
+
+    /// Slot `i`'s target moves (it is a chased enemy, say): once it has
+    /// drifted [`RETARGET`] from where the route was found for, or a
+    /// quarter of the way there if that is further, walk straight at it if
+    /// it is in plain sight, and else search again while walking on the way
+    /// it has (to where it was last in plain sight, for one that walked
+    /// straight at it).
+    fn follow(&mut self, i: usize, regs: &Regiments, units: &[UnitStats]) {
+        if !matches!(self.route[i], Route::Direct | Route::Waypoints) {
+            return;
+        }
+        let (t, was) = (self.goal[i], self.found[i]);
+        let far = |d: FxVec2| d.x.abs().max(d.y.abs());
+        if far(t - was) < RETARGET.max(far(t - regs.position[i]) / 4) {
+            return;
+        }
+        self.found[i] = t;
+        if self.in_sight(i, t, regs, units) {
+            self.route[i] = Route::Direct;
+            return;
+        }
+        if self.route[i] == Route::Direct {
+            self.way[i * MAX_WAYPOINTS] = was;
+            self.way_len[i] = 1;
+            self.way_next[i] = 0;
+        }
+        // Its end is not where the target is any more.
+        self.partial[i] = true;
+        self.reroute_now(i);
+    }
+
+    /// Whether `party`'s regiments can walk from `from` to beside one that
+    /// stands at `to`. True where that can't be told (no map, or no open
+    /// ground near `from`).
+    pub(crate) fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
+        let Some(grid) = self.grid_of(party) else {
+            return true;
+        };
+        let near = |p: FxVec2, area: Option<u32>, radius: i32| {
+            let c = grid.cell_at(p);
+            let here = grid.open_cell(c) && area.is_none_or(|a| grid.area.get(c as usize) == a);
+            here.then_some(c)
+                .or_else(|| grid.nearest_open(c, area, radius, &mut 0))
+        };
+        near(from, None, SNAP_START)
+            .is_none_or(|c| near(to, Some(grid.area.get(c as usize)), BESIDE).is_some())
     }
 
     /// Regiment slot `i` has just been given a route: lend it to those of
@@ -1870,6 +1943,7 @@ impl Nav {
             // Never its end: its own search puts it right first.
             self.partial[j] = true;
             self.goal[j] = t;
+            self.found[j] = t;
             self.route[j] = Route::Rerouting;
             self.later.push(j);
             false
@@ -2013,6 +2087,7 @@ impl Nav {
     pub(crate) fn copy_route(&mut self, from: &Nav, i: usize) {
         self.route[i] = from.route[i];
         self.goal[i] = from.goal[i];
+        self.found[i] = from.found[i];
         self.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS]
             .copy_from_slice(&from.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS]);
         self.way_len[i] = from.way_len[i];
@@ -2048,6 +2123,8 @@ impl Nav {
             }
             h.i32(self.goal[i].x.raw());
             h.i32(self.goal[i].y.raw());
+            h.i32(self.found[i].x.raw());
+            h.i32(self.found[i].y.raw());
             h.u8(self.way_len[i]);
             h.u8(self.way_next[i]);
             h.u8(u8::from(self.partial[i]));

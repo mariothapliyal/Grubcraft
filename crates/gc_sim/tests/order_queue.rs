@@ -239,6 +239,31 @@ fn an_attack_move_fights_what_it_meets_then_marches_on() {
 }
 
 #[test]
+fn a_whole_army_goes_on_one_attack_move() {
+    // As many as the largest field army has.
+    let mut w = world();
+    let army: Vec<_> = (0..70)
+        .map(|k| spawn(&mut w, 0, (20 + k % 14 * 16, 20 + k / 14 * 12)))
+        .collect();
+    let orders: Vec<_> = (army.iter())
+        .map(|&regiment| PlayerCommand {
+            player: 0,
+            command: Command::AttackMove {
+                regiment,
+                target: w.regiments.get(regiment).unwrap().position + FxVec2::from_ints(0, 90),
+                facing: None,
+                files: 0,
+                pace: Fx::ZERO,
+                brigade: 0,
+            },
+        })
+        .collect();
+    w.tick(&orders);
+    let hunting = army.iter().filter(|&&h| view(&w, h).hunting).count();
+    assert_eq!(hunting, army.len());
+}
+
+#[test]
 fn a_plain_move_marches_past_the_enemy() {
     let mut w = world();
     let r = spawn(&mut w, 0, (50, 50));
