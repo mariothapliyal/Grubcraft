@@ -653,7 +653,7 @@ fn feed_column(field: Rect, view: &NewsView, banners: Option<Rect>) -> Rect {
 
 /// `r` moved up until it touches none of `avoid`, or where it is if that
 /// would take it above `top`.
-pub fn lifted_clear(r: Rect, avoid: &[Rect], top: i32) -> Rect {
+fn lifted_clear(r: Rect, avoid: &[Rect], top: i32) -> Rect {
     let mut up = r;
     while let Some(under) = avoid.iter().find(|a| a.intersect(up).is_some()) {
         up.y = under.y - up.h - GAP;
