@@ -8,10 +8,12 @@
 use std::path::Path;
 use std::time::Instant;
 
+use gc_assets::model::LODS;
 use gc_render::{Budgeted, Cull, LookPreset, measure_budget};
 use glam::{Vec2, Vec3};
 
 use super::*;
+use crate::art::Spot;
 
 /// Frames drawn a simulation tick (60 a second to the sim's 20).
 const FRAMES_PER_TICK: u32 = 3;

@@ -1,0 +1,493 @@
+//! What a tick leaves behind it: marks on the ground, and the news and
+//! sounds that go with them.
+
+use gc_match::battle::party_name;
+use gc_sim::MoraleState;
+use gc_sim::events::Event;
+use gc_sim::structures::TowerShot;
+use glam::Vec2;
+
+use crate::convert::{from_fx_vec, season_news};
+use crate::{
+    DEBRIS_NEWS_SECONDS, JAM_NEWS_SECONDS, Running, THUNDER_REACH, aftermath, attacker_of,
+    band_word, buildings, cinema, color_of, director, lying_bodies, quiet_since,
+};
+
+impl Running {
+    /// Put the marks of the tick just played on the field, as the
+    /// simulation told it (so a viewer who skipped ticks, catching up or
+    /// seeking, leaves none for them): the arrows of a volley that came down
+    /// stay in the ground, and in the soldiers it killed; a regiment wiped
+    /// out leaves its last soldiers where they stood.
+    pub(crate) fn leave_marks(&mut self) {
+        let terrain = self.world.terrain();
+        let in_wood = |p| terrain.cover(p) == gc_sim::Cover::Wood;
+        let heightmap = &self.heightmap;
+        // Arrows that come down in the water are lost, and so are those that
+        // land on a building (the picture has no roof or wall to stick them
+        // in, and a shaft showing through a wall would look wrong).
+        // Only buildings the viewer is shown, so arrows don't trace hidden
+        // ones.
+        let world = &self.world;
+        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
+        let dry = |p: Vec2| {
+            let ground = heightmap.height_at(p.x, p.y);
+            (ground >= heightmap.water_at(p.x, p.y) && !buildings::covers(world, shown, p))
+                .then_some(ground)
+        };
+        // Where each volley came from, as the arrows in the air are drawn, so
+        // they come down where they were seen to. One pass over the volleys
+        // in a tick that loosed any.
+        if self
+            .world
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::Loosed { .. }))
+        {
+            for v in self.world.volleys() {
+                self.arrows.loosed(v.id, v.from, v.shots);
+            }
+        }
+        // Buildings whose blows this tick were shown.
+        let mut shown = Vec::new();
+        // Soldiers who gave themselves up this tick: taken by the viewer's
+        // side, and the viewer's own (see `gc_sim::prisoners`).
+        let (mut took, mut lost_men) = (0u32, 0u32);
+        let mut executed: Option<String> = None;
+        // What the dams did this tick, told once each.
+        let mut dam_lines: Vec<String> = Vec::new();
+        let mut news = Vec::new();
+        let (focus, distance) = self.view_focus();
+        // What happened while catching up online is old news.
+        let old_news = self.online.is_some() && self.menu.net().catching_up();
+        for e in self.world.events() {
+            // Dam news marks the dam on the map.
+            let side = self.sandbox.side;
+            let dam_at = match *e {
+                Event::Spillway { at, .. } | Event::DamBurst { at, .. } => Some(at),
+                Event::DamFull { player, at } | Event::DamStrained { player, at }
+                    if player == side =>
+                {
+                    Some(at)
+                }
+                _ => None,
+            };
+            if let Some(at) = dam_at
+                && !old_news
+            {
+                let tick = self.world.tick_count();
+                let at = buildings::centre_of(at, 1, 1);
+                self.hud.note(gc_ui::alerts::AlertKind::Dam, at, tick);
+            }
+            match *e {
+                Event::Landed {
+                    volley,
+                    target,
+                    at,
+                    lost,
+                    kind,
+                } => {
+                    if let Some(flight) = self.arrows.landed(volley, at, kind, in_wood, dry) {
+                        self.puppets.shot_down(target, flight.dir, lost);
+                        if self.reveal_all || self.world.sees(self.sandbox.side, target) {
+                            let p = from_fx_vec(at);
+                            let ground = self.heightmap.height_at(p.x, p.y);
+                            let spot = glam::Vec3::new(p.x, ground, p.y);
+                            match kind {
+                                TowerShot::Arrows => self.effects.arrows_landed(spot, lost.max(2)),
+                                TowerShot::Bolt => self.effects.bolt_landed(spot),
+                                TowerShot::Blast => self.effects.blast_landed(spot),
+                            }
+                        }
+                    }
+                }
+                Event::Losses { regiment, lost }
+                    if self.director.is_on() && self.world.regiments.get(regiment).is_some() =>
+                {
+                    let seen = self.reveal_all || self.world.sees(self.sandbox.side, regiment);
+                    if let (true, Some(r)) = (seen, self.world.regiments.get(regiment)) {
+                        self.director.note(
+                            from_fx_vec(r.position),
+                            f32::from(lost) * director::PER_LOSS,
+                        );
+                    }
+                }
+                Event::Morale {
+                    regiment,
+                    to: MoraleState::Routing,
+                    ..
+                } if self.director.is_on() => {
+                    let seen = self.reveal_all || self.world.sees(self.sandbox.side, regiment);
+                    if let (true, Some(r)) = (seen, self.world.regiments.get(regiment)) {
+                        self.director.note(from_fx_vec(r.position), director::ROUT);
+                    }
+                }
+                Event::Losses { regiment, .. } if self.world.regiments.get(regiment).is_none() => {
+                    let owner = self.puppets.wiped(regiment);
+                    // A viewer catching up on a match plays all of its
+                    // fights at once; they are not new.
+                    if let (Some(owner), Some((_, at, facing)), false) = (
+                        owner,
+                        self.prev_positions[regiment.index as usize].filter(|p| p.0 == regiment),
+                        self.online.is_some() && self.menu.net().catching_up(),
+                    ) {
+                        let dead = (self.puppets.corpses())
+                            .filter(|c| !c.yielded && c.pos.distance(at) <= aftermath::DEAD_RADIUS)
+                            .count();
+                        let tint = color_of(&self.parties, owner);
+                        // The nearest foe by takes the standard.
+                        let world = &self.world;
+                        let victor = (world.regiments.iter())
+                            .filter(|f| world.hostile(f.owner, owner) && !world.is_worker(f.handle))
+                            .map(|f| (f.handle, from_fx_vec(f.position).distance(at)))
+                            .filter(|&(_, d)| d <= aftermath::TAKE_RADIUS)
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                            .map(|(h, _)| h);
+                        self.aftermath
+                            .wiped(regiment, at, facing, tint, dead, victor);
+                        // The crows that come stand on the bodies.
+                        (self.aftermath).bodies(regiment, at, lying_bodies(&self.puppets));
+                    }
+                }
+                Event::Contact { regiment, foe } => {
+                    let seen = self.reveal_all || self.world.sees(self.sandbox.side, regiment);
+                    if let (true, Some(r), Some(f)) = (
+                        seen,
+                        self.world.regiments.get(regiment),
+                        self.world.regiments.get(foe),
+                    ) && r.charge > 0
+                        // Two regiments charging each other both report it:
+                        // one burst.
+                        && !(f.charge > 0 && foe.index < regiment.index)
+                    {
+                        let p = from_fx_vec(r.position).lerp(from_fx_vec(f.position), 0.5);
+                        let ground = self.heightmap.height_at(p.x, p.y);
+                        self.effects.charge_hit(glam::Vec3::new(p.x, ground, p.y));
+                        self.cinema.blow(p, focus, distance, cinema::CHARGE_HIT);
+                        self.director.note(p, director::CHARGE_HIT);
+                    }
+                }
+                Event::Ambush(a) => {
+                    // Your own regiments are always seen by you.
+                    let seen = self.reveal_all || self.world.sees(self.sandbox.side, a.victim);
+                    if let (true, Some(r)) = (seen, self.world.regiments.get(a.victim)) {
+                        let at = from_fx_vec(r.position);
+                        self.cinema.blow(at, focus, distance, cinema::AMBUSH);
+                        self.director.note(at, director::AMBUSH);
+                    }
+                }
+                Event::Struck { structure, by } => {
+                    let side = self.sandbox.side;
+                    let seen = self.reveal_all || self.world.sees(side, by);
+                    // A blow under fog on a building not your side's is
+                    // neither seen nor heard.
+                    let friendly = (self.siege.look(structure))
+                        .is_some_and(|l| !self.world.hostile(side, l.owner));
+                    let hm = &self.heightmap;
+                    let ground = |p: Vec2| hm.drawn_height(p.x, p.y);
+                    let a = attacker_of(&self.world, &self.units, by, seen, ground);
+                    if let Some(a) = a.filter(|_| seen || friendly) {
+                        self.siege.struck(structure, a);
+                        shown.push(structure);
+                    }
+                }
+                // A wall's twist is shown where the regiment it answered is
+                // seen, or for a wall of your side's.
+                Event::Twist {
+                    structure,
+                    twist,
+                    on,
+                } => {
+                    let side = self.sandbox.side;
+                    let friendly = (self.siege.look(structure))
+                        .is_some_and(|l| !self.world.hostile(side, l.owner));
+                    let on = on.and_then(|h| self.world.regiments.get(h));
+                    let seen = on.as_ref().is_some_and(|r| self.world.sees(side, r.handle));
+                    if seen || friendly || self.reveal_all {
+                        let front = on.map(|r| from_fx_vec(r.position));
+                        self.siege.twisted(structure, twist, front);
+                    }
+                }
+                // Nor is its fall, unless the blow that felled it was.
+                Event::Fallen { structure } => {
+                    let side = self.sandbox.side;
+                    let look = self.siege.look(structure);
+                    let friendly = look.is_some_and(|l| !self.world.hostile(side, l.owner));
+                    if self.reveal_all || friendly || shown.contains(&structure) {
+                        if let Some(l) = look {
+                            self.cinema
+                                .blow(l.centre(), focus, distance, cinema::BUILDING_FELL);
+                            self.director.note(l.centre(), director::BUILDING_FELL);
+                        }
+                        self.siege.fallen(structure);
+                    } else {
+                        self.siege.forget(structure);
+                    }
+                }
+                // A sprung trap bursts for its own side, and for anyone who
+                // sees the regiment that sprang it.
+                Event::Sprung(sprung) => {
+                    let side = self.sandbox.side;
+                    if self.reveal_all
+                        || !self.world.hostile(side, sprung.owner)
+                        || self.world.sees(side, sprung.on)
+                    {
+                        let at = buildings::centre_of(sprung.tile, 1, 1);
+                        let y = self.heightmap.drawn_height(at.x, at.y);
+                        self.siege.sprung(sprung.structure, at, y, sprung.trap);
+                    } else {
+                        self.siege.forget(sprung.structure);
+                    }
+                }
+                Event::Flooded { closed } => news.push(if closed {
+                    "The rivers are in flood: the fords can't be crossed"
+                } else {
+                    "The rivers have gone down: the fords are open again"
+                }),
+                Event::Season { season } => news.push(season_news(season)),
+                // A hero's ability goes off with a burst where it was aimed,
+                // when that is seen.
+                Event::Cast { at, .. } => {
+                    let p = from_fx_vec(at);
+                    if self.reveal_all || self.fog.sees_tile((p.x as i32, p.y as i32)) {
+                        let ground = self.heightmap.height_at(p.x, p.y);
+                        self.effects.cast(glam::Vec3::new(p.x, ground, p.y));
+                    }
+                }
+                Event::Surrendered {
+                    regiment,
+                    owner,
+                    captor,
+                    soldiers,
+                    at,
+                    ..
+                } => {
+                    let side = self.sandbox.side;
+                    if captor == side {
+                        took += u32::from(soldiers);
+                    } else if owner == side {
+                        lost_men += u32::from(soldiers);
+                    }
+                    // The men kneel and fade where they gave up.
+                    let seen = self.reveal_all
+                        || owner == side
+                        || {
+                            let p = from_fx_vec(at);
+                            self.fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32))
+                        };
+                    self.puppets.surrendered(regiment, seen);
+                }
+                Event::Executed {
+                    captor,
+                    owners,
+                    soldiers,
+                    ..
+                } => {
+                    let side = self.sandbox.side;
+                    if captor == side {
+                        executed = Some(format!(
+                            "{soldiers} prisoners put to death: their side will give no quarter now"
+                        ));
+                    } else if owners & gc_sim::events::owner_bit(side) != 0 {
+                        executed = Some(format!(
+                            "{} put {soldiers} prisoners to death: ours will never give themselves up to them",
+                            party_name(&self.parties, captor)
+                        ));
+                    }
+                }
+                // A hero of ours walked to cast and found it couldn't.
+                Event::CastRefused { hero, why, .. }
+                    if self.world.regiments.owner(hero) == Some(self.sandbox.side) =>
+                {
+                    news.push(buildings::why(why));
+                }
+                // Only a side's own town is told of.
+                Event::Town { player, walled } if player == self.sandbox.side => {
+                    news.push(if walled {
+                        "Your walls close round your hall: a Walled Town. Buildings inside take a quarter less from regiments, and your troops inside stand firmer and mend"
+                    } else {
+                        "Your town's ring is breached: the Walled Town is lost until it is closed again"
+                    });
+                }
+                Event::FlashFlood { stage } => news.push(match stage {
+                    gc_sim::rivers::Stage::Coming => {
+                        "A flash flood is coming down the river: get off the fords"
+                    }
+                    gc_sim::rivers::Stage::Here => {
+                        "The river is over its fords: they can't be crossed"
+                    }
+                    gc_sim::rivers::Stage::Gone => {
+                        "The river has fallen: the fords are open again"
+                    }
+                }),
+                Event::GreatFlood { band } => news.push(match band {
+                    gc_sim::rivers::Band::Catastrophic => {
+                        "A great storm has broken over the hills: a catastrophic flood is coming down the river. Get off the river and its banks"
+                    }
+                    _ => "A storm in the hills: a major flood is coming down the river. Keep off the fords and the low banks",
+                }),
+                Event::Spillway { band, .. } => {
+                    let lead = band.lead_seconds().max(gc_sim::rivers::WARNING_SECONDS);
+                    dam_lines.push(format!(
+                        "A spillway opens: a {} flood comes down in about {lead} s",
+                        band_word(band)
+                    ));
+                }
+                Event::DamBurst { band, .. } => {
+                    dam_lines.push(match band {
+                        Some(band) => format!(
+                            "A dam has burst: a {} flood is coming down now!",
+                            band_word(band)
+                        ),
+                        None => "A dam has broken, but its reservoir was low".into(),
+                    });
+                }
+                Event::DamFull { player, .. } if player == self.sandbox.side => {
+                    dam_lines.push("Your dam's reservoir is full".into());
+                }
+                Event::DamStrained { player, .. } if player == self.sandbox.side => {
+                    dam_lines.push(
+                        "Your full dam is straining at a weak tile: mend it or open the spillway"
+                            .into(),
+                    );
+                }
+                Event::SweptAway { regiments } => news.push(if regiments == 1 {
+                    "The flash flood swept a regiment out of the ford: some drowned, the rest washed up downstream"
+                } else {
+                    "The flash flood swept regiments out of the fords: some drowned, the rest washed up downstream"
+                }),
+                Event::DebrisStruck { owners } => {
+                    let ours = owners & gc_sim::events::owner_bit(self.sandbox.side) != 0;
+                    let now = self.world.tick_count();
+                    if ours && quiet_since(&mut self.debris_told, now, DEBRIS_NEWS_SECONDS) {
+                        news.push(
+                            "Logs coming down the river struck our troops in the water: they are hurt and in disorder",
+                        );
+                    }
+                }
+                Event::BridgeJammed { owners } => {
+                    let ours = owners & gc_sim::events::owner_bit(self.sandbox.side) != 0;
+                    let now = self.world.tick_count();
+                    if ours && quiet_since(&mut self.jam_told, now, JAM_NEWS_SECONDS) {
+                        news.push(
+                            "Debris has jammed against one of our bridges: send workers to Clear it before the river rises",
+                        );
+                    }
+                }
+                Event::Shallows { open } => news.push(if open {
+                    "Low water: the shallows at the rivers' edges can be waded"
+                } else {
+                    "The water is back up: the summer fords are deep again"
+                }),
+                // A storm's bolt flashes the sky and thunders as far as it
+                // is heard, and is drawn where it struck if that is seen.
+                Event::Lightning { x, y, caught } => {
+                    if caught {
+                        self.sky_news.struck(x, y, self.world.tick_count());
+                    }
+                    let at = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let far = at.distance(focus) / THUNDER_REACH;
+                    if far < 1.0 && !old_news {
+                        self.atmosphere.strike(far);
+                        if (self.reveal_all || self.fog.sees_tile((x, y)))
+                            && !self.menu.settings().clarity
+                            && self.viewer.is_none()
+                        {
+                            let ground = self.heightmap.height_at(at.x, at.y);
+                            self.effects
+                                .strike_at(glam::Vec3::new(at.x, ground, at.y), distance);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // The river watch looks once a second.
+        let mut watched = None;
+        if self
+            .world
+            .tick_count()
+            .is_multiple_of(gc_sim::TICKS_PER_SECOND)
+        {
+            let (fog, reveal) = (&self.fog, self.reveal_all);
+            watched = (self.river_watch)
+                .look(self.world.flood().rivers(), |t| reveal || fog.sees_tile(t));
+        }
+        if let Some(w) = &watched {
+            news.push(w.as_str());
+        }
+        let prisoners = match (took, lost_men) {
+            (0, 0) => None,
+            (n, 0) => Some(format!("{n} prisoners taken")),
+            (0, n) => Some(format!("{n} of your soldiers gave themselves up")),
+            (n, m) => Some(format!(
+                "{n} prisoners taken, and {m} of yours gave themselves up"
+            )),
+        };
+        if let (Some(p), false) = (&prisoners, old_news) {
+            news.push(p.as_str());
+        }
+        if let (Some(e), false) = (&executed, old_news) {
+            news.push(e.as_str());
+        }
+        if !old_news {
+            news.extend(dam_lines.iter().map(String::as_str));
+        }
+        // Kept up while catching up online, but what happened then is old
+        // news.
+        let mut sky = Vec::new();
+        self.weather_and_fire_news(&mut sky);
+        if !old_news {
+            news.extend(sky);
+        }
+        // A camp cleared, and an item the viewer's hero took.
+        let camp_lines = self.camp_news();
+        if !old_news {
+            news.extend(camp_lines.iter().map(String::as_str));
+        }
+        // Hamlets met, turning on the viewer, sacked or raising a guard.
+        let hamlet_lines = if old_news {
+            Vec::new()
+        } else {
+            self.hamlet_news()
+        };
+        news.extend(hamlet_lines.iter().map(String::as_str));
+        // Frontier sites found, taken, rescued, robbed or left.
+        let site_lines = if old_news {
+            Vec::new()
+        } else {
+            self.site_news()
+        };
+        news.extend(site_lines.iter().map(String::as_str));
+        // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom, the
+        // Heart's beat, Shrines taken or lost.
+        let titan_lines = if old_news {
+            Vec::new()
+        } else {
+            self.titan_news()
+        };
+        news.extend(titan_lines.iter().map(String::as_str));
+        // A Siege's holdings changing hands.
+        let siege_lines = if old_news {
+            Vec::new()
+        } else {
+            self.siege_news()
+        };
+        news.extend(siege_lines.iter().map(String::as_str));
+        // Mercenary companies hired, unpaid, gone or turned.
+        let company_lines = if old_news {
+            Vec::new()
+        } else {
+            self.company_news()
+        };
+        news.extend(company_lines.iter().map(String::as_str));
+        // Said together, so none hides another from the same tick.
+        if !news.is_empty() {
+            self.say(news.join(". "));
+        }
+        for b in self.world.blows() {
+            self.puppets.struck(b);
+        }
+        self.person_blows();
+    }
+}
