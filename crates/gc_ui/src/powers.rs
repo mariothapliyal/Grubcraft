@@ -14,7 +14,7 @@ use crate::ui::{Press, theme};
 pub const POWER_KEYS: [&str; 4] = ["F2", "F3", "F4", "F5"];
 /// Wide enough for "Banner of the Ancestors" beside its key.
 const BUTTON_W: i32 = 216;
-const BUTTON_H: i32 = 38;
+const BUTTON_H: i32 = 42;
 const GAP: i32 = 4;
 const MARGIN: i32 = 8;
 /// How far the row of buttons reaches down from the field's top, with a
@@ -69,9 +69,9 @@ pub(crate) fn draw(
             events.push(HudEvent::Power(i));
         }
         let (back, edge, text) = slot_colors(b.state, hot);
-        draw.boxed(r, back, 2);
-        let _ = edge;
-        let inner = r.inset(4);
+        draw.rect(r, back);
+        draw.border(r, 2, edge);
+        let inner = r.inset(5);
         let key = POWER_KEYS[i];
         let key_color = if b.state == SlotState::Off || b.state == SlotState::Blocked {
             muted_ink()
@@ -183,8 +183,11 @@ mod tests {
         assert!(ready.quads.len() > letters, "{}", ready.quads.len());
         let has = |d: &DrawList, c| d.quads.iter().any(|q| q.color == c);
         assert!(has(&armed, theme::WELD) && !has(&ready, theme::WELD));
-        let dim = slot_colors(SlotState::Blocked, false).2;
-        assert!(has(&blocked, dim) && !has(&ready, dim));
+        let (cloth, edge, _) = slot_colors(SlotState::Blocked, false);
+        for dim in [cloth, edge] {
+            assert!(has(&blocked, dim) && !has(&ready, dim));
+        }
+        assert!(has(&ready, theme::INK) && !has(&blocked, theme::INK));
     }
 
     #[test]

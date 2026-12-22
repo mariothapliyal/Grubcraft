@@ -1355,7 +1355,7 @@ impl Running {
         // Conquest's card goes over the battle grid, or takes all of it.
         if let Some((card, states)) = card {
             for (i, slot) in grid.iter_mut().enumerate() {
-                if card.slots[i].is_some() {
+                if let Some(action) = card.slots[i] {
                     let (icon, look) = card_look(card.slots[i]);
                     // A building's or its upgrade's own blurb, else the fixed line.
                     let blurb = match card.slots[i] {
@@ -1397,9 +1397,15 @@ impl Running {
                     {
                         tip = GATEHOUSE_TIP;
                     }
+                    let (price, detail) = if action.priced() {
+                        (card_details[i].as_str(), "")
+                    } else {
+                        ("", card_details[i].as_str())
+                    };
                     *slot = GridSlot {
                         label: &card_labels[i],
-                        detail: &card_details[i],
+                        detail,
+                        price,
                         state: states[i],
                         icon,
                         tip,

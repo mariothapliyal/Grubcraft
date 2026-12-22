@@ -251,10 +251,14 @@ pub enum SlotState {
 /// One button of the command grid.
 #[derive(Clone, Debug, Default)]
 pub struct GridSlot<'a> {
-    /// The button's readable name ("Formation"); at most 9 characters fit.
+    /// The button's readable name ("Formation", "Ember Workshop"). A long
+    /// one takes two lines (see [`label_lines`]), or is cut to one when
+    /// there is a `detail`.
     pub label: &'a str,
-    /// A second, smaller line, e.g. the current formation.
+    /// A second line, e.g. the current formation.
     pub detail: &'a str,
+    /// What it costs ("180/40"): in the top corner, in the picture's place.
+    pub price: &'a str,
     pub state: SlotState,
     /// The picture on the button.
     pub icon: Icon,
@@ -806,7 +810,7 @@ pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) 
         SlotState::Off | SlotState::Blocked => (
             mix(theme::LINEN, theme::LINEN_DK, 0.35),
             dim_ink(),
-            mix(theme::INK, theme::LINEN, 0.5),
+            muted_ink(),
         ),
         SlotState::Ready if hot => (
             mix(theme::LINEN_DK, theme::LINEN, 0.5),
@@ -816,6 +820,67 @@ pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) 
         SlotState::Ready => (theme::LINEN_DK, theme::INK, theme::INK),
         SlotState::Armed => (theme::WELD, theme::INK, theme::INK),
     }
+}
+
+/// A slot's name in at most two lines of `width` pixels: whole where it
+/// fits, breaking at a space or a hyphen, or else (without its "The") inside
+/// a word too long for a line. With no room for that either it loses what
+/// follows an "of" ("Sanctum of Echoes") or the words before its last
+/// ("Workshop" of "Ember Workshop"), as those say most of what it is.
+pub(crate) fn label_lines(name: &str, width: i32) -> Vec<String> {
+    let fits = |t: &str| text_width(t, 1) <= width;
+    // Of `name` cut in two at each of `cuts`, with `mark` at the end of the
+    // first line, the pair whose wider line is the narrowest.
+    let best = |name: &str, cuts: &mut dyn Iterator<Item = usize>, mark: &str| {
+        cuts.map(|at| {
+            let (a, b) = name.split_at(at);
+            [format!("{}{mark}", a.trim_end()), b.to_string()]
+        })
+        .filter(|lines| lines.iter().all(|l| fits(l)))
+        .min_by_key(|[a, b]| text_width(a, 1).max(text_width(b, 1)))
+        .map(Vec::from)
+    };
+    let mut name = name.trim();
+    loop {
+        if fits(name) {
+            return vec![name.to_string()];
+        }
+        let mut gaps = name.match_indices([' ', '-']).map(|(at, _)| at + 1);
+        if let Some(lines) = best(name, &mut gaps, "") {
+            return lines;
+        }
+        if let Some(rest) = name.strip_prefix("The ") {
+            name = rest;
+            continue;
+        }
+        let long = name.split([' ', '-']).find(|w| !fits(w));
+        if let Some((word, at)) = long.and_then(|w| Some((w, name.find(w)?)))
+            && let Some(lines) = best(name, &mut syllables(word).map(|i| at + i), "-")
+        {
+            return lines;
+        }
+        let head = name.split_once(" of ").map(|(head, _)| head);
+        match head.or_else(|| name.split_once([' ', '-']).map(|(_, rest)| rest)) {
+            Some(shorter) => name = shorter,
+            None => return vec![fit(name, 1, width)],
+        }
+    }
+}
+
+/// Where `word` may be broken by a hyphen: before a consonant (or a pair
+/// that sounds as one) with a vowel after it, not at either end.
+fn syllables(word: &str) -> impl Iterator<Item = usize> {
+    let vowel = |b: Option<&u8>| b.is_some_and(|b| b"aeiouy".contains(b));
+    (2..word.len().saturating_sub(2)).filter(move |&i| {
+        let rest = &word.as_bytes()[i..];
+        let pair = rest.get(1) == Some(&b'h') && b"cpstw".contains(&rest[0]);
+        let split_pair = rest[0] == b'h' && b"cpstw".contains(&word.as_bytes()[i - 1]);
+        let onset = if pair { 2 } else { 1 };
+        rest[0].is_ascii_lowercase()
+            && !vowel(rest.first())
+            && !split_pair
+            && vowel(rest.get(onset))
+    })
 }
 
 /// Ink faded into the linen: a disabled outline.
@@ -1562,9 +1627,8 @@ impl Hud {
                     text: slot.tip.to_string(),
                     note: match slot.state {
                         SlotState::Off => "Not available now".to_string(),
-                        SlotState::Blocked | SlotState::Ready | SlotState::Armed => {
-                            slot.detail.to_string()
-                        }
+                        _ if slot.price.is_empty() => slot.detail.to_string(),
+                        _ => slot.price.to_string(),
                     },
                 });
             }
@@ -1572,40 +1636,43 @@ impl Hud {
             if down && on {
                 back = mix(back, theme::INK, 0.18);
             }
-            draw.boxed(cell, back, 2);
+            draw.rect(cell, back);
+            draw.border(cell, 2, edge);
             let inner = cell.inset(3);
             let mut key = [0u8; 4];
-            let key_color = if on { theme::MADDER } else { edge };
             draw.text(
                 inner.x,
                 inner.y - 2,
                 1,
-                key_color,
+                if on { theme::MADDER } else { text },
                 GRID_KEYS[i].encode_utf8(&mut key),
             );
-            if slot.detail.is_empty() {
-                // Icon over name.
+            let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;
+            let lines = if slot.detail.is_empty() {
+                label_lines(slot.label, inner.w)
+            } else {
+                vec![fit(slot.label, 1, inner.w), fit(slot.detail, 1, inner.w)]
+            };
+            if slot.price.is_empty() && lines.len() == 1 {
+                // The picture over the name.
                 let room = Rect::new(inner.x, inner.y, inner.w, inner.h - 18);
                 let mid = Rect::new(room.x + (room.w - 24) / 2, room.y + 1, 24, room.h.min(24));
                 icons::icon(draw, mid, slot.icon, text);
-                let label = fit(slot.label, 1, inner.w);
-                let ly = inner.bottom() - 16;
-                let lx = inner.x + (inner.w - text_width(&label, 1)) / 2;
-                draw.text(lx, ly, 1, text, &label);
+                draw.text(middle(&lines[0]), inner.bottom() - 16, 1, text, &lines[0]);
+                continue;
+            }
+            // The price, or a small picture, across from the key; under it
+            // one line or two.
+            if slot.price.is_empty() {
+                let corner = Rect::new(inner.right() - 12, inner.y, 12, 12);
+                icons::icon(draw, corner, slot.icon, text);
             } else {
-                // A second line: a small icon in the corner.
-                icons::icon(
-                    draw,
-                    Rect::new(inner.right() - 12, inner.y, 12, 12),
-                    slot.icon,
-                    text,
-                );
-                let label = fit(slot.label, 1, inner.w);
-                let lx = inner.x + (inner.w - text_width(&label, 1)) / 2;
-                draw.text(lx, inner.y + 12, 1, text, &label);
-                let detail = fit(slot.detail, 1, inner.w);
-                let dx = inner.x + (inner.w - text_width(&detail, 1)) / 2;
-                draw.text(dx, inner.y + 26, 1, mix(text, theme::LINEN, 0.3), &detail);
+                let x = inner.right() - text_width(slot.price, 1);
+                draw.text(x, inner.y - 2, 1, text, slot.price);
+            }
+            let top = inner.y + if lines.len() == 1 { 19 } else { 12 };
+            for (k, line) in lines.iter().enumerate() {
+                draw.text(middle(line), top + 14 * k as i32, 1, text, line);
             }
         }
     }
@@ -3108,6 +3175,120 @@ mod tests {
         // A blocked one looks off but still reports, so the game can say why.
         let (ev, _) = run(&mut hud, at(2, 0), &[], &[]);
         assert_eq!(ev, vec![HudEvent::Command(2)]);
+    }
+
+    /// Every name a slot can carry, from the rosters: buildings, troops and
+    /// heroes.
+    fn roster_names() -> Vec<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rosters");
+        let mut names = Vec::new();
+        for file in std::fs::read_dir(dir).expect("rosters") {
+            let text = std::fs::read_to_string(file.expect("a roster").path()).expect("text");
+            // An entry of a list, not of something inside one.
+            names.extend((text.lines()).filter_map(|l| {
+                let l = (l.strip_prefix("            name: \""))
+                    .or_else(|| l.strip_prefix("                name: \""))?;
+                Some(l.split_once('"')?.0.to_string())
+            }));
+        }
+        assert!(names.len() > 100, "{}", names.len());
+        names
+    }
+
+    #[test]
+    fn every_name_shows_whole_on_a_grid_button() {
+        let cell = (GRID_WIDTH - 3 * GRID_GAP) / GRID_COLS as i32 - 6;
+        for name in roster_names() {
+            let lines = label_lines(&name, cell);
+            assert!(lines.len() <= 2 && lines.iter().all(|l| text_width(l, 1) <= cell));
+            let letters = |t: &str| t.replace([' ', '-'], "");
+            // The upgrades with a longer name than this are called by their
+            // tier on the grid, and a power has a wider button of its own.
+            let elsewhere = ["Great ", "Braced ", "Stone-Footed ", "Debt ", "Banner of"];
+            if !elsewhere.iter().any(|e| name.starts_with(e)) {
+                assert_eq!(letters(&lines.concat()), letters(&name), "{lines:?}");
+            }
+        }
+        for (name, want) in [
+            ("Granary", vec!["Granary"]),
+            ("Ember Workshop", vec!["Ember", "Workshop"]),
+            ("Vault of Names", vec!["Vault of", "Names"]),
+            ("Ember Rocket Cart", vec!["Ember", "Rocket Cart"]),
+            ("The Queen-in-Waiting", vec!["The Queen-", "in-Waiting"]),
+            ("Gravewardens", vec!["Grave-", "wardens"]),
+        ] {
+            assert_eq!(label_lines(name, cell), want);
+        }
+    }
+
+    #[test]
+    fn a_name_with_no_room_keeps_its_main_word_and_never_ends_in_dots() {
+        // A cell at the largest scale on a 1280 pixel window.
+        let cell = 55;
+        for (name, want) in [
+            ("Watchtower", vec!["Watch-", "tower"]),
+            ("Ember Workshop", vec!["Work-", "shop"]),
+            ("Sanctum of Echoes", vec!["Sanctum"]),
+            ("The Undertaker", vec!["Under-", "taker"]),
+        ] {
+            assert_eq!(label_lines(name, cell), want);
+        }
+        for name in roster_names() {
+            let lines = label_lines(&name, cell);
+            assert!(lines.iter().all(|l| !l.ends_with("..")), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_priced_button_has_key_price_and_name_apart() {
+        for state in [SlotState::Ready, SlotState::Blocked, SlotState::Off] {
+            let grid: [GridSlot; GRID_SLOTS] = std::array::from_fn(|_| GridSlot {
+                label: "Ember Workshop",
+                price: "1200/300",
+                state,
+                icon: Icon::Hammer,
+                ..GridSlot::default()
+            });
+            let mut hud = Hud::default();
+            let (mut d, layout) = (DrawList::default(), HudLayout::new(SCREEN));
+            hud.grid(&mut d, &layout, HudInput::default(), &grid, &mut Vec::new());
+            // The first cell's text, line by line.
+            let r = layout.grid;
+            let cell = Rect::new(r.x, r.y, (r.w - 9) / 4, (r.h - 8) / 3);
+            let mut lines: Vec<(u16, String, i32)> = Vec::new();
+            for q in &d.quads {
+                let (x, y) = (i32::from(q.pos[0]), i32::from(q.pos[1]));
+                let Some(ch) = q.ch().filter(|_| cell.contains(x, y)) else {
+                    continue;
+                };
+                let right = x + i32::from(q.size[0]);
+                assert!(right <= cell.right() - 2 && y + 16 <= cell.bottom());
+                match lines.iter_mut().find(|l| l.0 == q.pos[1]) {
+                    Some(l) => {
+                        assert!(x >= l.2, "{ch} is over what is before it");
+                        l.1.push(ch);
+                        l.2 = right;
+                    }
+                    None => lines.push((q.pos[1], ch.to_string(), right)),
+                }
+            }
+            let words: Vec<&str> = lines.iter().map(|l| l.1.as_str()).collect();
+            assert_eq!(words, ["Q1200/300", "Ember", "Workshop"]);
+        }
+    }
+
+    #[test]
+    fn text_on_a_greyed_button_is_readable() {
+        // The contrast ratio of two colours, as web pages are held to: 4.5
+        // for text, 3 for large text and pictures.
+        let light = |c: Color| {
+            let l = |v: u8| (f32::from(v) / 255.0).powf(2.2);
+            0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2]) + 0.05
+        };
+        let (back, _, text) = slot_colors(SlotState::Blocked, false);
+        let contrast = light(back) / light(text);
+        assert!(contrast > 4.4, "{contrast}");
+        assert_ne!(back, slot_colors(SlotState::Ready, false).0);
     }
 
     #[test]

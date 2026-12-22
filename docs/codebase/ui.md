@@ -5,7 +5,7 @@ For a developer new to the area. Sizes are lines including tests, as of 2026-12-
 ## The shape of it
 
 - `crates/gc_ui` (about 21,800 lines) lays out and draws every menu, the battle HUD, the Guide, the lobby, the match report and the Place panel. It has no GPU code and knows nothing of the simulation. It depends only on `gc_data`, `gc_platform`, `gc_type`, `ron` and `serde`.
-- `crates/gc_type` holds the two typefaces, their measures (`advance`, `width`, `line_height`, `baseline`) and their rasteriser.
+- `crates/gc_type` holds the two typefaces, their measures (`set`, `advance`, `width`, `baseline`) and their rasteriser.
 - `crates/gc_game/src` holds the glue: it reads the world, fills plain structs (`HudData`, `GuideData`, `PostGame` and so on), hands them to `gc_ui`, and turns the events that come back into simulation commands. Most of it is `impl Running` spread over many files.
 - `crates/gc_render` draws the result. `ui_text.rs` and `shaders/ui.wgsl` draw the UI (`Renderer::set_ui`); `overlay.rs` and `shaders/overlay.wgsl` draw the developer overlay's text (`Renderer::set_overlay`).
 - `gc_net` depends on `gc_ui`, because the lobby model and the `Network` trait live in `gc_ui::lobby`. `gc_match` reads the lobby types and `PLAYER_COLORS` from there too.
@@ -125,7 +125,7 @@ The order of the checks matters: text entry, chat, first person, turning a build
 - A replay is watched with the same HUD. Every action must check `watching`.
 - `Tab`, `L`, `G`, `F9`, `F10`, `F12` and `C` (credits) are sandbox or developer keys: `sandbox_tools_on` in `main.rs` keeps them to the sandbox and replays, and `HELP_GROUPS` lists them in its last group, which a match leaves out.
 - The overlay box, with the last message in it, is hidden while the menu, the match report or the showroom is open.
-- Grid labels are the first word of a name (`conquest_card::short`).
+- A grid slot's label is the whole name. `hud::label_lines` breaks it over two lines to fit the button, and shortens it only when two lines are not enough. A slot with a `price` has it at the top right, beside the key, in place of the picture.
 - The Guide's "See also" rows are plain text. They do not open the entry they name.
 
 ## Tests

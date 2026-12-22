@@ -290,10 +290,10 @@ pub struct Coach {
     pub hints_on: bool,
 }
 
-/// Draw the tutorial's card, under the top bar at the left.
+/// Draw the tutorial's card, under the power buttons at the left.
 pub fn draw_card(draw: &mut DrawList, card: &Card) {
     let x = 12;
-    let y = gc_ui::hud::TOP_BAR_HEIGHT + 48;
+    let y = gc_ui::hud::TOP_BAR_HEIGHT + gc_ui::powers::ROW_BOTTOM;
     let w = 360;
     let lines = wrap(card.text, 1, w - 24);
     let h = 12 + LINE_H + 6 + lines.len() as i32 * LINE_H + 8 + 10 + 16 + 6;
@@ -317,7 +317,7 @@ pub fn draw_card(draw: &mut DrawList, card: &Card) {
         );
     }
     // The progress bar, and the skip keys.
-    let bar_y = panel.bottom() - 16 - 10;
+    let bar_y = panel.bottom() - 6 - 16 - 10;
     let bar = Rect::new(x + 12, bar_y, w - 24, 6);
     draw.rect(bar, theme::LINEN_DK);
     let filled = bar.w * card.done as i32 / card.of.max(1) as i32;
