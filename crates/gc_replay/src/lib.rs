@@ -27,6 +27,7 @@
 //! whole body was the one compressed block. Both are written by [`codec`].
 
 pub mod codec;
+pub mod saver;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -3281,6 +3282,28 @@ mod tests {
         let mut replay = record();
         replay.header.map = Some(3);
         assert_eq!(Replay::decode(&replay.encode()).unwrap(), replay);
+    }
+
+    /// Saved bit by bit on the saver's thread, a recording's file is the
+    /// very one saving it whole makes.
+    #[test]
+    fn a_saver_writes_the_whole_recording_from_the_news() {
+        let whole = record();
+        let path = temp("saver", &[]);
+        let mut world = whole.new_world();
+        let mut rec = Recorder::new(&whole.setup(), &world, whole.note.clone());
+        let mut saver = saver::Saver::new(rec.replay(), path.clone());
+        *rec.header_mut() = whole.header.clone();
+        for tick in 0..whole.ticks {
+            rec.tick(&mut world, whole.commands_at(tick));
+            if tick % 250 == 0 {
+                saver.save(rec.replay());
+            }
+        }
+        saver.save(rec.replay());
+        saver.finish();
+        assert_eq!(std::fs::read(&path).unwrap(), whole.encode());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
