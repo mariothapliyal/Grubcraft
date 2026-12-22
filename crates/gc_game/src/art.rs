@@ -1,0 +1,458 @@
+//! The models a frame draws and the lists handed to the renderer: how big
+//! each model is, whether a figure is seen (or only its shadow), at which
+//! level of detail, and one batch per model, level and kind.
+
+use gc_assets::model::{LODS, Models};
+use gc_render::{Cull, Figure, SHADOW_MIN_LOD, Shown, SoldierBatch, SoldierInstance};
+use glam::{Vec2, Vec3};
+
+use crate::{ambient, buildings, models};
+
+/// Soldiers drawn at least this many pixels tall use levels of detail 0, 1
+/// and 2; smaller ones the last.
+const LOD_PIXELS: [f32; LODS - 1] = [100.0, 40.0, 16.0];
+/// Screen pixels over which head turns and flinches fade in above the
+/// nearest level of detail.
+const HEAD_FADE_PIXELS: f32 = 30.0;
+/// How far past what his moves reach (`models::posed_reach`) a soldier may
+/// be drawn, in tiles: men differ a little in build, and lean and set their
+/// feet to the ground.
+const REACH_ROOM: f32 = 0.25;
+
+/// How big a model is, for telling whether it is seen and at which level.
+#[derive(Clone, Copy, Debug)]
+pub struct Size {
+    /// Its height in tiles.
+    pub height: f32,
+    /// A sphere that holds all of it: how far its middle is above where the
+    /// model stands, and its radius.
+    pub middle: f32,
+    pub reach: f32,
+}
+
+impl Size {
+    /// A soldier `height` tall whose moves reach `reach` from half way up.
+    pub fn soldier(height: f32, reach: f32) -> Size {
+        Size {
+            height,
+            middle: height * 0.5,
+            reach: reach.max(height) + REACH_ROOM,
+        }
+    }
+
+    /// Model `model`'s. A still one (a wall, a building, an engine) is held
+    /// from where it stands, however it is turned or tipped over: many are
+    /// far wider than they are tall.
+    fn of(models: &Models<'_>, looks: &buildings::Looks, model: usize) -> Size {
+        let record = &models.models[model];
+        if record.is_still() {
+            Size {
+                height: looks.top(model),
+                middle: 0.0,
+                reach: looks.reach(model),
+            }
+        } else {
+            Size::soldier(record.height, models::posed_reach(models, model))
+        }
+    }
+
+    /// The same drawn `scale` times as big.
+    fn scaled(self, scale: f32) -> Size {
+        Size {
+            height: self.height * scale,
+            middle: self.middle * scale,
+            reach: self.reach * scale,
+        }
+    }
+}
+
+/// Soldier models and the lists that draw them, rebuilt every frame.
+pub struct Art {
+    pub clips: models::Clips,
+    /// Which models dress the buildings, stage by stage.
+    pub looks: buildings::Looks,
+    /// How big each model is.
+    pub sizes: Vec<Size>,
+    /// The wild animals' models, by `ambient::wildlife::Species`, each if
+    /// the pack has it (a pack without the goat or the hare shows only the
+    /// others).
+    pub fauna: [Option<usize>; ambient::wildlife::Species::ALL.len()],
+    /// The dove of the ambient birds, if the pack has it.
+    pub dove: Option<usize>,
+    /// The crow of the battlefield's aftermath, if the pack has it (else
+    /// the crows are boxes).
+    pub crow: Option<usize>,
+    /// The villagers' models, by `ambient::villagers::Kind`, if the pack
+    /// has them all.
+    pub folk: Option<[usize; 4]>,
+    /// The ox cart of the caravans between hamlets, if the pack has it.
+    pub cart: Option<usize>,
+    /// The insects' models, by `ambient::insects::Kind`, if the pack has
+    /// them all.
+    pub insects: Option<[usize; 3]>,
+    /// This frame's camera, for choosing levels of detail.
+    pub view: LodView,
+    pub buckets: Buckets,
+    /// This frame's ghost (the building being placed): its model and level,
+    /// drawn in a batch of its own that casts no shadow.
+    pub ghost: Option<(usize, usize, SoldierInstance)>,
+    /// Scratch for [`Art::finish`]: the buckets that hold anything.
+    full: Vec<(Figure, usize)>,
+    pub soldiers: Vec<SoldierInstance>,
+    pub batches: Vec<SoldierBatch>,
+}
+
+impl Art {
+    /// The art of the model pack `models`, dressing the buildings of
+    /// `buildings`, with every soldier at level `force` if given.
+    pub fn new(models: &Models<'_>, buildings: &buildings::Table, force: Option<usize>) -> Art {
+        let looks = buildings::Looks::new(buildings, models);
+        let count = models.models.len();
+        Art {
+            clips: models::Clips::new(models),
+            sizes: (0..count).map(|m| Size::of(models, &looks, m)).collect(),
+            looks,
+            fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
+            dove: models.by_name("Dove"),
+            crow: models.by_name("Crow"),
+            folk: ambient::villagers::Kind::ALL
+                .map(|k| models.by_name(k.model()))
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .and_then(|v| v.try_into().ok()),
+            cart: models.by_name("Oxcart"),
+            insects: ambient::insects::Kind::ALL
+                .map(|k| models.by_name(k.model()))
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .and_then(|v| v.try_into().ok()),
+            view: LodView {
+                eye: Vec3::ZERO,
+                forward: Vec3::NEG_Z,
+                pixel_scale: 0.0,
+                cull: Cull::EVERYTHING,
+                force,
+            },
+            buckets: Buckets(vec![Vec::new(); count * BUCKETS]),
+            ghost: None,
+            full: Vec::with_capacity(count * BUCKETS),
+            soldiers: Vec::with_capacity(gc_render::MAX_SOLDIER_INSTANCES),
+            batches: Vec::with_capacity(count * BUCKETS),
+        }
+    }
+
+    /// Empty the buckets for a frame seen from `eye` looking along `forward`,
+    /// where `pixel_scale` is the camera's (`RtsCamera::pixel_scale` for a
+    /// viewport of the window's height).
+    pub fn begin(&mut self, eye: Vec3, forward: Vec3, pixel_scale: f32, cull: Cull) {
+        self.buckets.0.iter_mut().for_each(Vec::clear);
+        self.ghost = None;
+        self.view = LodView {
+            eye,
+            forward,
+            pixel_scale,
+            cull,
+            force: self.view.force,
+        };
+    }
+
+    /// How tall each model is.
+    pub fn heights(&self) -> Vec<f32> {
+        self.sizes.iter().map(|s| s.height).collect()
+    }
+
+    /// Where `model` standing at `pos`, `scale` times its size, is drawn, or
+    /// none when it is worth no drawing (see [`LodView::place`]).
+    pub fn place(&self, model: usize, scale: f32, pos: Vec3) -> Option<Spot> {
+        self.view.place(self.sizes[model].scaled(scale), pos)
+    }
+
+    /// Gather the buckets into one instance list with a batch per bucket:
+    /// the ghost, then buildings and walls, the living and the dead, as a
+    /// full instance buffer drops from the back.
+    pub fn finish(&mut self) {
+        self.soldiers.clear();
+        self.batches.clear();
+        if let Some((model, lod, ghost)) = self.ghost {
+            self.batches.push(SoldierBatch {
+                model: model as u16,
+                lod: lod as u8,
+                first: 0,
+                count: 1,
+                shadowless: true,
+                on_screen: true,
+                figure: Figure::Still,
+                far: 0.0,
+            });
+            self.soldiers.push(ghost);
+        }
+        let looks = &self.looks;
+        let figure = |k: usize| match k % BUCKETS {
+            of if of >= DEAD => Figure::Dead,
+            _ if looks.is_still(k / BUCKETS) => Figure::Still,
+            _ => Figure::Living,
+        };
+        self.full.clear();
+        self.full.extend(
+            (self.buckets.0.iter().enumerate())
+                .filter(|(_, b)| !b.is_empty())
+                .map(|(k, _)| (figure(k), k)),
+        );
+        self.full.sort_unstable();
+        let eye = Vec2::new(self.view.eye.x, self.view.eye.z);
+        for &(figure, k) in &self.full {
+            let b = &self.buckets.0[k];
+            let far: f32 = b.iter().map(|s| eye.distance(Vec2::from(s.pos))).sum();
+            self.batches.push(SoldierBatch {
+                model: (k / BUCKETS) as u16,
+                lod: (k % LODS) as u8,
+                first: self.soldiers.len() as u32,
+                count: b.len() as u32,
+                shadowless: false,
+                on_screen: (k / LODS).is_multiple_of(2),
+                figure,
+                far: far / b.len() as f32,
+            });
+            self.soldiers.extend_from_slice(b);
+        }
+    }
+}
+
+/// Buckets a model has: one per level of detail for those on screen, and as
+/// many for those only their shadows show; then as many again for its dead,
+/// who give way first when the frame is too full.
+const BUCKETS: usize = 4 * LODS;
+/// Where a model's dead begin among its buckets.
+const DEAD: usize = 2 * LODS;
+
+/// The bucket of `model`, living, at `spot`.
+fn bucket_of(model: usize, spot: Spot) -> usize {
+    let cast_only = if spot.on_screen { 0 } else { LODS };
+    model * BUCKETS + cast_only + spot.lod
+}
+
+/// A frame's figures by model, level of detail, whether they are on screen
+/// and whether they are dead ([`BUCKETS`]).
+pub struct Buckets(Vec<Vec<SoldierInstance>>);
+
+impl Buckets {
+    /// Draw `figure`, a `model`, at `spot`.
+    pub fn push(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
+        self.0[bucket_of(model, spot)].push(figure);
+    }
+
+    /// Draw one of the fallen.
+    pub fn push_dead(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
+        self.0[bucket_of(model, spot) + DEAD].push(figure);
+    }
+
+    /// How many figures there are so far this frame.
+    pub fn len(&self) -> usize {
+        self.0.iter().map(Vec::len).sum()
+    }
+}
+
+/// Where [`LodView`] puts a figure: its level of detail, and whether the
+/// camera sees it or only its shadow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spot {
+    pub lod: usize,
+    pub on_screen: bool,
+}
+
+/// The level of detail for a model `height` tiles tall, `depth` tiles in
+/// front of the eye (`pixel_scale` is from `RtsCamera::pixel_scale`).
+fn lod_for(height: f32, depth: f32, pixel_scale: f32) -> usize {
+    let pixels = height * pixel_scale / depth.max(1.0);
+    LOD_PIXELS.iter().take_while(|&&p| pixels < p).count()
+}
+
+/// How much of the detail kept for soldiers near the camera (head turns and
+/// flinches) shows on one `height` tiles tall at `depth`: none below the
+/// nearest level of detail, fading in over [`HEAD_FADE_PIXELS`] above it.
+fn head_detail(height: f32, depth: f32, pixel_scale: f32) -> f32 {
+    let pixels = height * pixel_scale / depth.max(1.0);
+    ((pixels - LOD_PIXELS[0]) / HEAD_FADE_PIXELS).clamp(0.0, 1.0)
+}
+
+/// What choosing a level of detail needs from a frame's camera.
+#[derive(Clone, Copy)]
+pub struct LodView {
+    eye: Vec3,
+    forward: Vec3,
+    pixel_scale: f32,
+    /// What the frame draws, for skipping soldiers nobody would see.
+    pub cull: Cull,
+    /// Every soldier at this level, from `--lod`.
+    pub force: Option<usize>,
+}
+
+impl LodView {
+    /// The level for a model `height` tiles tall standing at `pos`: it
+    /// follows how tall the model shows on screen.
+    pub fn lod(&self, height: f32, pos: Vec3) -> usize {
+        self.force.unwrap_or_else(|| {
+            lod_for(height, (pos - self.eye).dot(self.forward), self.pixel_scale)
+        })
+    }
+
+    /// How much near-camera detail shows on a model `height` tiles tall at
+    /// `pos` (see [`head_detail`]); all of it at a forced level (the
+    /// caller draws it at the nearest only).
+    pub fn detail(&self, height: f32, pos: Vec3) -> f32 {
+        match self.force {
+            Some(_) => 1.0,
+            None => head_detail(height, (pos - self.eye).dot(self.forward), self.pixel_scale),
+        }
+    }
+
+    /// Where a model as big as `size` standing at `pos` is drawn, or none
+    /// when it is worth no drawing: it is neither on screen nor casting a
+    /// shadow into it.
+    pub fn place(&self, size: Size, pos: Vec3) -> Option<Spot> {
+        let height = size.height;
+        match self.cull.shown(pos + Vec3::Y * size.middle, size.reach) {
+            Shown::Screen => Some(Spot {
+                lod: self.lod(height, pos),
+                on_screen: true,
+            }),
+            // Only its shadow shows, and the sun's map draws nothing finer
+            // than [`SHADOW_MIN_LOD`]. It may stand beside or behind the eye,
+            // where its depth says nothing, so its distance picks the level.
+            Shown::ShadowOnly => Some(Spot {
+                lod: self.force.unwrap_or_else(|| {
+                    lod_for(height, pos.distance(self.eye), self.pixel_scale).max(SHADOW_MIN_LOD)
+                }),
+                on_screen: false,
+            }),
+            Shown::Hidden => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scale of 1 makes `height / distance` the pixel count directly.
+    fn lod_at_pixels(pixels: f32) -> usize {
+        lod_for(pixels, 1.0, 1.0)
+    }
+
+    #[test]
+    fn thresholds_pick_the_expected_level() {
+        assert_eq!(lod_at_pixels(500.0), 0);
+        assert_eq!(lod_at_pixels(100.0), 0);
+        assert_eq!(lod_at_pixels(99.9), 1);
+        assert_eq!(lod_at_pixels(40.0), 1);
+        assert_eq!(lod_at_pixels(39.9), 2);
+        assert_eq!(lod_at_pixels(16.0), 2);
+        assert_eq!(lod_at_pixels(15.0), 3);
+        assert_eq!(lod_at_pixels(0.0), 3);
+    }
+
+    #[test]
+    fn nearer_is_never_coarser() {
+        let mut last = 0;
+        for step in 0..2000 {
+            let distance = 0.5 + step as f32 * 0.5;
+            let lod = lod_for(2.0, distance, 1000.0);
+            assert!(lod >= last, "distance {distance}: {lod} after {last}");
+            assert!(lod < LODS);
+            last = lod;
+        }
+        assert_eq!(lod_for(2.0, 1.0, 1000.0), 0);
+        assert_eq!(last, LODS - 1);
+    }
+
+    #[test]
+    fn distance_below_one_counts_as_one() {
+        assert_eq!(lod_for(50.0, 0.0, 1.0), lod_for(50.0, 1.0, 1.0));
+        assert_eq!(lod_for(100.0, 0.25, 1.0), 0);
+        assert_eq!(lod_for(39.0, 0.001, 1.0), lod_for(39.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn head_turns_fade_in_above_the_nearest_level() {
+        assert_eq!(head_detail(LOD_PIXELS[0], 1.0, 1.0), 0.0);
+        assert_eq!(head_detail(LOD_PIXELS[0] - 1.0, 1.0, 1.0), 0.0);
+        let half = head_detail(LOD_PIXELS[0] + HEAD_FADE_PIXELS / 2.0, 1.0, 1.0);
+        assert!((half - 0.5).abs() < 1e-4);
+        assert_eq!(head_detail(LOD_PIXELS[0] + HEAD_FADE_PIXELS, 1.0, 1.0), 1.0);
+    }
+
+    #[test]
+    fn soldiers_at_one_depth_share_a_level_across_the_screen() {
+        // At depth 20 a 2-tile model is exactly 100 px: level 0 on the
+        // screen's centre line and off to the side alike.
+        let view = LodView {
+            eye: Vec3::ZERO,
+            forward: Vec3::NEG_Z,
+            pixel_scale: 1000.0,
+            cull: Cull::EVERYTHING,
+            force: None,
+        };
+        assert_eq!(view.lod(2.0, Vec3::new(0.0, 0.0, -20.0)), 0);
+        assert_eq!(view.lod(2.0, Vec3::new(12.0, -5.0, -20.0)), 0);
+        assert_eq!(view.lod(2.0, Vec3::new(0.0, 0.0, -21.0)), 1);
+        let forced = LodView {
+            force: Some(3),
+            ..view
+        };
+        assert_eq!(forced.lod(2.0, Vec3::new(0.0, 0.0, -1.0)), 3);
+    }
+
+    /// What is put in a bucket comes out as a batch of that model, level and
+    /// kind, the unit viewer's figures too: the still ones first, then the
+    /// living, then the dead.
+    #[test]
+    fn every_figure_is_drawn_as_the_model_it_was_put_down_as() {
+        let models = models::load().unwrap();
+        let table = buildings::Table::new(&crate::data::load());
+        let mut art = Art::new(&models, &table, None);
+        let still = (0..models.models.len())
+            .rfind(|&m| models.models[m].is_still())
+            .unwrap();
+        let man = models.by_name("Yari Ashigaru").unwrap();
+        let shown = crate::showroom::pose(&art.clips, man, None, 0.0).unwrap();
+        crate::showroom::stand(&mut art, man, Vec2::ONE, 0.0, 0.0, &shown, [9; 3]);
+        let (near, cast) = (
+            Spot {
+                lod: 1,
+                on_screen: true,
+            },
+            Spot {
+                lod: 3,
+                on_screen: false,
+            },
+        );
+        art.buckets.push_dead(man, cast, SoldierInstance::default());
+        art.buckets.push(still, near, SoldierInstance::default());
+        art.buckets.push(man, cast, SoldierInstance::default());
+        assert_eq!(art.buckets.len(), 4);
+        art.finish();
+        let got: Vec<_> = (art.batches.iter())
+            .map(|b| (usize::from(b.model), b.lod, b.on_screen, b.figure, b.first))
+            .collect();
+        let lod = art
+            .view
+            .lod(art.sizes[man].height, Vec3::new(1.0, 0.0, 1.0)) as u8;
+        assert_eq!(
+            got,
+            [
+                (still, 1, true, Figure::Still, 0),
+                (man, lod, true, Figure::Living, 1),
+                (man, 3, false, Figure::Living, 2),
+                (man, 3, false, Figure::Dead, 3),
+            ]
+        );
+    }
+
+    /// The table of skinning jobs holds a batch for every bucket the pack
+    /// can fill, and the ghost's.
+    #[test]
+    fn the_job_table_holds_every_bucket() {
+        let models = models::load().unwrap();
+        assert!(models.models.len() * BUCKETS < gc_render::MAX_JOBS);
+    }
+}

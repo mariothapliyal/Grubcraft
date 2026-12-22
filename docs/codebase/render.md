@@ -1,7 +1,7 @@
 # Map: the renderer (`render`)
 
 Everything that turns a frame's lists into pixels: `crates/gc_render` (Rust plus WGSL). The game
-crate decides what is worth drawing and at which level of detail (`gc_game/src/main.rs`,
+crate decides what is worth drawing and at which level of detail (`gc_game/src/art.rs`,
 `gc_game/src/scenery.rs`); this crate uploads it, poses it and draws it. Nothing here feeds the
 simulation, so floats, clocks and random numbers are fine. Written at commit 4827c14 from reading
 only; nothing was run.
@@ -89,16 +89,17 @@ bar is cut off by a scissor (`set_covered`).
 
 ## Soldiers end to end
 
-- `gc_game::Art` buckets instances by model, level and whether on screen. `LodView::place` asks
-  `Cull::shown`, then picks the level by how many pixels tall the figure is (`LOD_PIXELS`: 100,
-  40, 16).
+- `Art` (`gc_game/src/art.rs`) buckets instances by model, level, whether on screen and
+  whether dead. `LodView::place` asks `Cull::shown`, then picks the level by how many pixels tall
+  the figure is (`LOD_PIXELS`: 100, 40, 16).
 - `Art::finish` lays the buckets out as the ghost, then still models, the living and the dead, one
   `SoldierBatch` each, with what it is and how far off it is.
 - `SoldiersGpu::prepare` turns batches into runs. If the frame needs more than `SKIN_VERTICES`
   (4 Mi) or `PALETTE_BONES` (1 Mi), `budget::fit` (plain data, unit tested) coarsens and then thins:
-  shadow-only figures first, then the dead, the living, and still models last, the farthest first. A
-  thinned run keeps every n-th figure, uploaded over its range. `RenderStats::dropped` counts them,
-  the dev overlay shows it and the game logs it once a match.
+  shadow-only figures first, then the dead, the living, and still models last, the farthest first,
+  and the men nearest the eye last of the living. A thinned run keeps the same men from frame to
+  frame (`steady_key`), uploaded over its range. `RenderStats::dropped` counts them, the dev
+  overlay shows it and the game logs it once a match.
 - Each run becomes a `Job`. `cs_pose` blends two animation rows, adds look-at, foot planting and
   leaning, and writes 3x4 bone matrices to the palette. `cs_skin` writes 24 bytes a vertex: world
   position, then packed normal and tangent.
@@ -156,7 +157,7 @@ until the camera moves.
 | Water | `water_standard` (Standard), `water_rebuilt` (High and up), `water_data.rs` for baked maps |
 | A new effect | a recipe in `effects.rs`, a cell in `particle_atlas.rs`, a call from `gc_game` |
 | A new lasting mark | a stamp kind in `trample.rs` and its look in `world.wgsl` |
-| When a level of detail switches | `LOD_PIXELS` in `gc_game/src/main.rs`; scenery's `lod_for` in `gc_game/src/scenery.rs` |
+| When a level of detail switches | `LOD_PIXELS` in `gc_game/src/art.rs`; scenery's `lod_for` in `gc_game/src/scenery.rs` |
 | What is drawn at all | `Cull` in `lib.rs`; callers use `shown`, `sees`, `on_screen` or `in_view` |
 | A per-figure flag | `SoldierInstance::flags`, `models::pose_flags`, `instance_tip` and friends in WGSL |
 | A new costly look | a tier check, a lane in `quality.rs`, a place in `SHED_ORDER`, a line in docs/12 |
@@ -174,7 +175,8 @@ until the camera moves.
   `budget::fit` says who gives way. See `docs/next-level/render.md`.
 - **Still models are culled by their own reach** (`buildings::Looks::reach`, the farthest vertex
   from the origin), not by their height: low wide pieces such as siege ramp decks are far wider
-  than tall. Soldiers are culled by their height plus `FEET_SHIFT_ROOM`.
+  than tall. Soldiers are culled by how far any of their moves takes them (`models::posed_reach`):
+  the Skyglass hovers four times its height up.
 - **All timings in the docs come from a software renderer** (lavapipe). It has no tile memory and
   no real memory bus, so vertex and bandwidth costs look smaller, and MSAA larger, than on a Mac.
 - **Changing tier in a running game makes pipelines on the main thread** (`refresh_other`), which

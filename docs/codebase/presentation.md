@@ -42,10 +42,10 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
    trees, wood piles, hamlets, stumps) and asks it for the frame's trees, rocks and grass.
 7. For each regiment: `Aftermath::tend` (grime), build a `Block`, then `Puppets::update_on` with a
    closure that turns each `Soldier` into a `SoldierInstance`. First `set_watched`: a regiment that
-   is hidden, out of the camera's and the sun's sight (its men's extent grown by `WATCH_MARGIN`) or
-   drawn as a Commander View block is only kept in place. The embodied hero is always watched and
-   never drawn. Models missing
-   from the pack fall back to boxes; cocooned regiments are drawn as sacs.
+   is hidden, out of the camera's and the sun's sight (`watch::in_sight`: its men's extent grown by
+   a man's own size and `WATCH_MARGIN`) or drawn as a Commander View block is only kept in place.
+   The embodied hero is always watched and never drawn. Models missing from the pack fall back to
+   boxes; cocooned regiments are drawn as sacs.
 8. `push_corpses`, then `Art::finish` joins the buckets into one instance list with one batch each.
 9. `push_arrows`, `push_siege`, routes, army standards, and last the stuck arrows (`Arrows::push`),
    which take whatever box room is left.
@@ -137,7 +137,7 @@ scare anything, so wildlife cannot give an ambush away.
 |---|---|---|
 | `Puppets` | `Running` | remade on a new match or a seek |
 | `Block`, `Soldier` | built per frame | the interface between frame and puppets |
-| `Art` | `Running`, `None` without a pack | clips, looks, heights, buckets, the frame's `LodView` |
+| `Art` | `Running`, `None` without a pack | (`art.rs`) clips, looks, each model's `Size`, buckets, the frame's `LodView` |
 | `SoldierInstance` | `gc_render` | 64 bytes; layout is read by word in `world.wgsl` |
 | `PoseLayer` | in the instance | up to three moves on top of the base move, with a joint mask |
 | `BoxInstance` | `Running::instances` | everything without a model, bounded by `MAX_BOX_INSTANCES` |

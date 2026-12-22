@@ -130,12 +130,12 @@ fn draw(
             r.handle,
             (world.men_off_slot(r.handle)).map(|v| Vec2::new(fx_to_f32(v.x), fx_to_f32(v.y))),
         );
-        let extent = puppets.extent(&block);
-        puppets.set_watched(r.handle, in_sight(cull, pos, 0.0, extent));
         let Some(model) = units.models.get(r.unit as usize).copied().flatten() else {
             continue;
         };
-        let (view, height) = (art.view, art.heights[model]);
+        let (view, body) = (art.view, art.sizes[model]);
+        let extent = puppets.extent(&block);
+        puppets.set_watched(r.handle, in_sight(cull, pos, 0.0, extent, body));
         let (clips, buckets) = (&art.clips, &mut art.buckets);
         let time = puppets.time();
         puppets.update_on(
@@ -145,7 +145,7 @@ fn draw(
             firm_ground(nav, r.owner, pos, extent),
             |_| 0.0,
             |s| {
-                let Some(spot) = view.place(height, Vec3::new(s.pos.x, s.lift, s.pos.y)) else {
+                let Some(spot) = view.place(body, Vec3::new(s.pos.x, s.lift, s.pos.y)) else {
                     return;
                 };
                 let look = models::look(s.look);
@@ -159,7 +159,7 @@ fn draw(
                 let Some(Some((pose, flat))) = pose else {
                     return;
                 };
-                buckets[bucket_of(model, spot)].push(SoldierInstance {
+                let man = SoldierInstance {
                     pos: s.pos.to_array(),
                     facing: s.facing.to_array(),
                     frames: pose.rows,
@@ -168,7 +168,8 @@ fn draw(
                     lift: s.lift,
                     scale: look.scale,
                     ..Default::default()
-                });
+                };
+                buckets.push(model, spot, man);
             },
         );
     }
@@ -181,7 +182,7 @@ fn draw(
             continue;
         };
         let at = Vec3::new(c.pos.x, 0.0, c.pos.y);
-        let Some(spot) = art.view.place(art.heights[model], at) else {
+        let Some(spot) = art.place(model, 1.0, at) else {
             continue;
         };
         let lod = spot.lod + if age >= 0.0 { CORPSE_LOD_BIAS } else { 0 };
@@ -189,7 +190,7 @@ fn draw(
             continue;
         }
         let look = models::look(c.look);
-        art.buckets[bucket_of(model, Spot { lod, ..spot }) + DEAD].push(SoldierInstance {
+        let body = SoldierInstance {
             pos: c.pos.to_array(),
             facing: c.facing.to_array(),
             frames: pose.rows,
@@ -198,7 +199,8 @@ fn draw(
             lift: c.lift,
             scale: look.scale,
             ..Default::default()
-        });
+        };
+        (art.buckets).push_dead(model, Spot { lod, ..spot }, body);
     }
 }
 

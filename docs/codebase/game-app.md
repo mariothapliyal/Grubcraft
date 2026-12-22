@@ -168,7 +168,7 @@ A jump inside a replay (`Watching::jump_to`) and a rejoin catch-up both run many
 | `conquest_soak.rs` | Six computer players, 60 minutes, 640 tiles: tick time, memory, no stuck state. |
 | `balance_gate.rs`, `field_balance.rs` | The tournament and the Field Battle table. Batched, not run on each PR. |
 | `camp_tests.rs`, `river_ai.rs` | Camps on a real map, and minds keeping their bridges up. |
-| Unit tests in `main.rs` | Options, detail levels, conversion. Others sit in `camera`, `selection`, `resolution`, `steer_*`, `replays`, `map_preview`, `online`. |
+| Unit tests in `main.rs` | Options, conversion. Others sit in `art` (detail levels), `camera`, `selection`, `resolution`, `steer_*`, `replays`, `map_preview`, `online`. |
 | `gc_net/tests/lan_match.rs`, `order_lag.rs` | Whole lockstep matches over a fake network. None has a player who loads slowly. |
 
 What nothing guards: the CPU time of a frame, launch time, match-load time, the reset of fields between matches, and the input handler as a whole.

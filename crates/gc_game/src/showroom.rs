@@ -8,6 +8,7 @@ use crate::camera::{MIN_DISTANCE, RtsCamera};
 use gc_assets::anim::Mask;
 use gc_render::{POSE_LAYERS, PoseLayer};
 
+use crate::art::{Art, Spot};
 use crate::models::{Action, Clips, Pose, pose_flags};
 use crate::moves::MoveClip;
 use crate::puppets::Move;
@@ -352,13 +353,7 @@ impl Showroom {
     }
 
     /// Stand the models in this frame's drawing, `time` seconds in.
-    pub fn push(
-        &self,
-        art: &mut crate::Art,
-        ground: impl Fn(Vec2) -> f32,
-        time: f32,
-        color: [u8; 3],
-    ) {
+    pub fn push(&self, art: &mut Art, ground: impl Fn(Vec2) -> f32, time: f32, color: [u8; 3]) {
         for (&model, &pos) in self.models.iter().zip(&self.layout.positions) {
             // A building has only its still pose: it never walks or falls.
             let hold = if art.looks.is_still(model) {
@@ -376,7 +371,7 @@ impl Showroom {
 /// Stand `model` at `pos` on ground `ground` high, raised by `lift`, facing
 /// the camera as `shown`, in this frame's drawing.
 pub(crate) fn stand(
-    art: &mut crate::Art,
+    art: &mut Art,
     model: usize,
     pos: Vec2,
     ground: f32,
@@ -393,8 +388,11 @@ pub(crate) fn stand(
         feet,
     } = *shown;
     let at = Vec3::new(pos.x, ground + lift, pos.y);
-    let lod = art.view.lod(art.heights[model], at);
-    art.buckets[model * gc_assets::model::LODS + lod].push(gc_render::SoldierInstance {
+    let spot = Spot {
+        lod: art.view.lod(art.sizes[model].height, at),
+        on_screen: true,
+    };
+    let figure = gc_render::SoldierInstance {
         pos: pos.to_array(),
         facing: FACING.to_array(),
         frames: pose.rows,
@@ -406,7 +404,8 @@ pub(crate) fn stand(
         look,
         look_weight,
         feet,
-    });
+    };
+    art.buckets.push(model, spot, figure);
 }
 
 #[cfg(test)]
