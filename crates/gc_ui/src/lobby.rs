@@ -22,6 +22,19 @@ pub const PLAYER_COLORS: [(&str, [u8; 3]); MAX_PLAYERS] = [
     ("Jade", [56, 150, 96]),
 ];
 
+/// Most bytes of a player's name. The network cuts longer ones (its
+/// `MAX_NAME`), so no longer one is taken: accented letters are two each.
+pub const NAME_BYTES: usize = 24;
+
+/// Cut `name` to [`NAME_BYTES`], between characters.
+pub fn cut_name(name: &mut String) {
+    let mut end = name.len().min(NAME_BYTES);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name.truncate(end);
+}
+
 /// How many colours there are; colour indices wrap round [`PLAYER_COLORS`].
 pub const COLORS: u8 = PLAYER_COLORS.len() as u8;
 

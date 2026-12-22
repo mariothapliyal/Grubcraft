@@ -9,7 +9,7 @@
 //! ([`HudEvent::TogglePlacer`]). When the screen is too small for everything
 //! the panel sheds detail in steps ([`Tier`]) rather than leave the screen.
 
-use crate::draw::{CELL_W, DrawList, Rect, fit, mix, text_width, wrap};
+use crate::draw::{DrawList, Rect, fit, mix, text_width, wrap};
 use crate::hud::{HudEvent, HudInput, WIDGET_PLACE_ROW, WIDGET_PLACE_SIDE, muted_ink, rgb};
 use crate::icons::{self, Icon};
 use crate::ui::{Press, theme};
@@ -171,14 +171,14 @@ fn plan(field: Rect, p: &PlacePicker) -> Option<Plan> {
     if w < MIN_WIDTH {
         return None;
     }
-    let chars = ((w - 2 * PAD - 2) / CELL_W).max(1) as usize;
+    let text_w = w - 2 * PAD - 2;
     // The troop names are indented under their faction's swatch.
-    let name_chars = chars.saturating_sub(2).max(1);
+    let name_w = (text_w - 16).max(8);
     let room = field.h - 2 * MARGIN;
     // Wrapped once; each tier only keeps fewer of the name lines.
-    let wrapped_reason = wrap(p.reason, chars);
+    let wrapped_reason = wrap(p.reason, 1, text_w);
     let wrapped_names: Vec<Vec<String>> = (p.later.iter())
-        .map(|g| wrap(g.names, name_chars))
+        .map(|g| wrap(g.names, 1, name_w))
         .collect();
     for tier in Tier::ALL {
         let reason = if tier.greyed() {
@@ -187,7 +187,7 @@ fn plan(field: Rect, p: &PlacePicker) -> Option<Plan> {
             Vec::new()
         };
         let later: Vec<Vec<String>> = (wrapped_names.iter())
-            .map(|names| ellipsis(names.clone(), tier.lines(), name_chars))
+            .map(|names| ellipsis(names.clone(), tier.lines(), name_w))
             .collect();
         let rows = p.rows.len() as i32 * (tier.row_h() + tier.gap());
         let mut h = p.rows_top() + PAD + rows;
@@ -212,14 +212,14 @@ fn plan(field: Rect, p: &PlacePicker) -> Option<Plan> {
 
 /// The first `keep` of `lines`; when some are left out, the last kept one ends
 /// in "..." instead of a dangling comma.
-fn ellipsis(mut lines: Vec<String>, keep: usize, chars: usize) -> Vec<String> {
+fn ellipsis(mut lines: Vec<String>, keep: usize, width: i32) -> Vec<String> {
     if lines.len() <= keep {
         return lines;
     }
     lines.truncate(keep);
     if let Some(last) = lines.last_mut() {
         let mut text = last.trim_end_matches([',', ' ']).to_string();
-        while text.chars().count() + 4 > chars {
+        while text_width(&text, 1) + text_width(", ...", 1) > width {
             match text.rfind(' ') {
                 Some(i) => text.truncate(i),
                 None => break,
@@ -346,7 +346,7 @@ fn strip(
             (fill, theme::INK, 8)
         };
         draw.boxed(b, fill, 2);
-        let label = fit(item.name, ((b.w - pad) / CELL_W).max(1) as usize);
+        let label = fit(item.name, 1, b.w - pad);
         let tw = text_width(&label, 1);
         draw.text_bold(b.x + (b.w - tw) / 2, b.y + 5, 1, ink, &label);
         if hot {
@@ -468,9 +468,9 @@ pub(crate) fn draw(
     }
     if let Some(s) = p.sides.get(p.side) {
         let after = side_rect(r, p.sides.len()).x + 4;
-        let chars = ((r.right() - PAD - after) / CELL_W).max(0) as usize;
-        if chars >= 3 {
-            draw.text(after, sy + 6, 1, theme::INK, &fit(s.name, chars));
+        let room = r.right() - PAD - after;
+        if room >= 24 {
+            draw.text(after, sy + 6, 1, theme::INK, &fit(s.name, 1, room));
         }
     }
 
@@ -529,7 +529,7 @@ pub(crate) fn draw(
     }
 
     // The types.
-    let chars_row = ((r.w - 2 * PAD - 16 - 24) / CELL_W).max(1) as usize;
+    let row_room = r.w - 2 * PAD - 16 - 24;
     for (i, row) in p.rows.iter().enumerate() {
         let b = row_rect(r, tier, p, i);
         if b.bottom() > r.bottom() - 4 {
@@ -564,7 +564,7 @@ pub(crate) fn draw(
             Tier::Tight => b.y + 3,
             _ => b.y + 5,
         };
-        draw.text_bold(tx, name_y, 1, theme::INK, &fit(row.name, chars_row));
+        draw.text_bold(tx, name_y, 1, theme::INK, &fit(row.name, 1, row_room));
         if chosen {
             let tag = if p.placing { "placing" } else { "chosen" };
             let tw = text_width(tag, 1);
@@ -576,7 +576,7 @@ pub(crate) fn draw(
             } else {
                 b.y + 22
             };
-            draw.text(tx, detail_y, 1, muted_ink(), &fit(row.detail, chars_row));
+            draw.text(tx, detail_y, 1, muted_ink(), &fit(row.detail, 1, row_room));
         }
         if hot {
             tip = Some(PlaceTip {

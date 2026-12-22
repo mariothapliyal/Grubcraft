@@ -22,7 +22,7 @@
 //! closes. The wheel scrolls the list or the card under the mouse
 //! ([`Guide::wheel`]).
 
-use crate::draw::{CELL_W, Rect, fit, wrap};
+use crate::draw::{Rect, fit, text_width, wrap};
 use crate::icons::Icon;
 use crate::ui::{ButtonStyle, Press, Ui, theme};
 
@@ -150,7 +150,7 @@ const TABS: usize = 4;
 const LIST_W: i32 = 290;
 const ROW_H: i32 = 30;
 const LINE_H: i32 = 16;
-const LABEL_CHARS: usize = 14;
+const LABEL_W: i32 = 112;
 const CHIP_H: i32 = 30;
 const CHIP_GAP: i32 = 6;
 const SCROLLBAR_W: i32 = 8;
@@ -489,7 +489,7 @@ impl Guide {
                 first.y + (first.h - 16) / 2,
                 1,
                 theme::INK_MUTED,
-                &fit(note, ((last.right() - first.x) / CELL_W).max(1) as usize),
+                &fit(note, 1, last.right() - first.x),
             );
             self.list(ui, l.list);
             self.card_panel(ui, &l);
@@ -514,7 +514,7 @@ impl Guide {
             l.panel.bottom() - 30,
             1,
             theme::INK_MUTED,
-            &fit(keys, ((l.panel.w - 48) / CELL_W) as usize),
+            &fit(keys, 1, l.panel.w - 48),
         );
         self.press.end_frame(ui.input.released);
         event
@@ -575,14 +575,13 @@ impl Guide {
             if hot && !is_sel {
                 ui.draw.border(row, 2, theme::WELD);
             }
-            let tag_w = e.tag.chars().count() as i32 * CELL_W;
-            let name_chars = ((row.w - 16 - tag_w - 8) / CELL_W).max(1) as usize;
+            let name_room = row.w - 16 - text_width(&e.tag, 1) - 8;
             ui.label(
                 row.x + 8,
                 row.y + (row.h - 16) / 2,
                 1,
                 ink,
-                &fit(&e.name, name_chars),
+                &fit(&e.name, 1, name_room),
             );
             ui.label_right(row.right() - 8, row.y + (row.h - 16) / 2, 1, dim, &e.tag);
         }
@@ -616,27 +615,27 @@ impl Guide {
             );
             return;
         };
-        let chars = ((l.card.w - 24) / CELL_W) as usize;
+        let room = l.card.w - 24;
         ui.label(
             l.card.x + 12 + 1,
             l.card.y + 12,
             2,
             theme::INK,
-            &fit(&e.name, chars / 2),
+            &fit(&e.name, 2, room),
         );
         ui.label(
             l.card.x + 12,
             l.card.y + 12,
             2,
             theme::MADDER,
-            &fit(&e.name, chars / 2),
+            &fit(&e.name, 2, room),
         );
         ui.label(
             l.card.x + 12,
             l.card.y + 38,
             1,
             theme::INK_MUTED,
-            &fit(&e.kind, chars),
+            &fit(&e.kind, 1, room),
         );
         // A rule has no upgrades: no sub-tabs, and its text starts higher.
         let rule = !self.tab.per_faction();
@@ -665,12 +664,12 @@ impl Guide {
         let mut lines;
         match self.card {
             CardTab::Overview => {
-                lines = overview_lines(&e, text_chars(body));
+                lines = overview_lines(&e, text_room(body));
             }
             CardTab::Upgrades => {
                 if e.upgrades.is_empty() {
                     lines = vec![Line::Text(theme::INK_MUTED, e.no_upgrades.clone())];
-                    lines = wrap_lines(lines, text_chars(body));
+                    lines = wrap_lines(lines, text_room(body));
                 } else {
                     self.upgrade = self.upgrade.min(e.upgrades.len() - 1);
                     // A flow of buttons, one for each upgrade.
@@ -678,7 +677,7 @@ impl Guide {
                     let mut y = body.y;
                     let mut clicked = None;
                     for (i, u) in e.upgrades.iter().enumerate() {
-                        let w = (fit(&u.name, 26).chars().count() as i32 * CELL_W + 24).max(96);
+                        let w = (text_width(&fit(&u.name, 1, 208), 1) + 24).max(96);
                         if x > body.x && x + w > body.right() {
                             x = body.x;
                             y += CHIP_H + CHIP_GAP;
@@ -694,7 +693,7 @@ impl Guide {
                     if let Some(i) = clicked {
                         self.select_upgrade(i);
                     }
-                    lines = upgrade_lines(&e.upgrades[self.upgrade], text_chars(body));
+                    lines = upgrade_lines(&e.upgrades[self.upgrade], text_room(body));
                 }
             }
         }
@@ -734,9 +733,9 @@ fn rows_visible(list: Rect) -> usize {
     ((list.h - 12) / ROW_H).max(1) as usize
 }
 
-/// Characters across the card's text, leaving room for the scroll bar.
-fn text_chars(body: Rect) -> usize {
-    ((body.w - SCROLLBAR_W - 8) / CELL_W).max(10) as usize
+/// Room across the card's text, leaving some for the scroll bar.
+fn text_room(body: Rect) -> i32 {
+    (body.w - SCROLLBAR_W - 8).max(80)
 }
 
 /// A scroll bar for `len` rows of which `rows` show from `top`; nothing
@@ -763,36 +762,36 @@ enum Line {
     Blank,
 }
 
-fn wrap_lines(lines: Vec<Line>, chars: usize) -> Vec<Line> {
+fn wrap_lines(lines: Vec<Line>, room: i32) -> Vec<Line> {
     let mut out = Vec::new();
     for l in lines {
         match l {
-            Line::Text(c, t) => out.extend(wrap(&t, chars).into_iter().map(|t| Line::Text(c, t))),
+            Line::Text(c, t) => out.extend(wrap(&t, 1, room).into_iter().map(|t| Line::Text(c, t))),
             other => out.push(other),
         }
     }
     out
 }
 
-fn facts(lines: &mut Vec<Line>, rows: &[(String, String)], chars: usize) {
-    let value_chars = chars.saturating_sub(LABEL_CHARS + 1).max(8);
+fn facts(lines: &mut Vec<Line>, rows: &[(String, String)], room: i32) {
+    let value_room = (room - LABEL_W - 8).max(64);
     for (label, value) in rows {
-        for (k, text) in wrap(value, value_chars).into_iter().enumerate() {
-            lines.push(Line::Fact((k == 0).then(|| fit(label, LABEL_CHARS)), text));
+        for (k, text) in wrap(value, 1, value_room).into_iter().enumerate() {
+            lines.push(Line::Fact((k == 0).then(|| fit(label, 1, LABEL_W)), text));
         }
     }
 }
 
-fn overview_lines(e: &GuideEntry, chars: usize) -> Vec<Line> {
+fn overview_lines(e: &GuideEntry, room: i32) -> Vec<Line> {
     let mut lines = vec![Line::Heading("Summary".into())];
-    for t in wrap(&e.summary, chars) {
+    for t in wrap(&e.summary, 1, room) {
         lines.push(Line::Text(theme::INK, t));
     }
     if !e.tips.is_empty() {
         lines.push(Line::Blank);
         lines.push(Line::Heading("Tips".into()));
         for (_, tip) in &e.tips {
-            for (k, t) in wrap(tip, chars.saturating_sub(2).max(8))
+            for (k, t) in wrap(tip, 1, room - text_width("- ", 1))
                 .into_iter()
                 .enumerate()
             {
@@ -804,35 +803,35 @@ fn overview_lines(e: &GuideEntry, chars: usize) -> Vec<Line> {
     if !e.facts.is_empty() {
         lines.push(Line::Blank);
         lines.push(Line::Heading("Numbers".into()));
-        facts(&mut lines, &e.facts, chars);
+        facts(&mut lines, &e.facts, room);
     }
     if !e.links.is_empty() {
         lines.push(Line::Blank);
         lines.push(Line::Heading("Links".into()));
-        facts(&mut lines, &e.links, chars);
+        facts(&mut lines, &e.links, room);
     }
     lines
 }
 
-fn upgrade_lines(u: &GuideUpgrade, chars: usize) -> Vec<Line> {
-    let mut lines = vec![Line::Heading(fit(&u.name, chars))];
+fn upgrade_lines(u: &GuideUpgrade, room: i32) -> Vec<Line> {
+    let mut lines = vec![Line::Heading(fit(&u.name, 1, room))];
     let head = [u.tag.as_str(), u.cost.as_str()]
         .iter()
         .filter(|s| !s.is_empty())
         .copied()
         .collect::<Vec<_>>()
         .join("  |  ");
-    for t in wrap(&head, chars) {
+    for t in wrap(&head, 1, room) {
         lines.push(Line::Text(theme::INK_MUTED, t));
     }
     lines.push(Line::Blank);
-    for t in wrap(&u.benefit, chars) {
+    for t in wrap(&u.benefit, 1, room) {
         lines.push(Line::Text(theme::INK, t));
     }
     if !u.facts.is_empty() {
         lines.push(Line::Blank);
         lines.push(Line::Heading("Numbers".into()));
-        facts(&mut lines, &u.facts, chars);
+        facts(&mut lines, &u.facts, room);
     }
     lines
 }
@@ -853,7 +852,7 @@ fn draw_lines(ui: &mut Ui, area: Rect, lines: &[Line], scroll: usize) {
                     ui.label(area.x, y, 1, theme::INK_MUTED, label);
                 }
                 ui.label(
-                    area.x + (LABEL_CHARS as i32 + 1) * CELL_W,
+                    area.x + LABEL_W + 8,
                     y,
                     1,
                     theme::INK,
@@ -866,15 +865,8 @@ fn draw_lines(ui: &mut Ui, area: Rect, lines: &[Line], scroll: usize) {
     }
 }
 
-/// The dev overlay's font, to draw pictures of the screen in tests.
-#[cfg(test)]
-#[path = "../../gc_render/src/debug_font.rs"]
-#[allow(dead_code)]
-mod debug_font;
-
 #[cfg(test)]
 mod tests {
-    use super::debug_font;
     use super::*;
     use crate::draw::SOLID;
     use crate::ui::UiInput;
@@ -1368,20 +1360,23 @@ mod tests {
         let mut out = String::new();
         let mut last = (u16::MAX, 0u16);
         for q in glyphs {
-            let ch = char::from(b' ' + q.glyph as u8);
+            let Some(ch) = q.ch() else {
+                continue;
+            };
+            // A space has no quad: a gap after the last glyph's end is one.
             if q.pos[1] != last.0 {
                 out.push('\n');
-            } else if q.pos[0] > last.1 + 8 {
+            } else if q.pos[0] > last.1 + 1 {
                 out.push(' ');
             }
             out.push(ch);
-            last = (q.pos[1], q.pos[0]);
+            last = (q.pos[1], q.pos[0] + q.size[0]);
         }
         out
     }
 
-    /// Rasterise the draw list into a binary PPM, solid quads and the dev
-    /// overlay's 8x16 glyphs at scale 1.
+    /// Rasterise the draw list into a binary PPM, solid quads and the
+    /// interface's glyphs at UI scale 1.
     pub(crate) fn render_ppm(ui: &Ui) -> Vec<u8> {
         let (w, h) = (ui.screen.0 as usize, ui.screen.1 as usize);
         let mut px = vec![[24u8, 70, 100]; w * h];
@@ -1401,12 +1396,22 @@ mod tests {
                     }
                 }
             } else {
-                let rows = &debug_font::GLYPHS[(q.glyph as usize).min(94)];
-                for (gy, bits) in rows.iter().enumerate() {
-                    for gx in 0..8 {
-                        if bits & (0x80 >> gx) != 0 && x0 + gx < w && y0 + gy < h {
-                            blend(&mut px[(y0 + gy) * w + x0 + gx], q.color);
-                        }
+                let Some(g) = gc_type::GlyphCode::unpack(q.glyph) else {
+                    continue;
+                };
+                let size = f32::from(g.size);
+                let shift = f32::from(g.eighth) * gc_type::STEP;
+                let Some(b) = gc_type::rasterize(g.face, g.ch, size, shift) else {
+                    continue;
+                };
+                let base = y0 as i32 + gc_type::baseline(g.face, size).round() as i32;
+                for (i, &cover) in b.coverage.iter().enumerate() {
+                    let gx = x0 as i32 + b.left + (i as u32 % b.width) as i32;
+                    let gy = base + b.top + (i as u32 / b.width) as i32;
+                    if gx >= 0 && gy >= 0 && (gx as usize) < w && (gy as usize) < h {
+                        let [r, g, bl, a] = q.color;
+                        let a = (u32::from(a) * u32::from(cover) / 255) as u8;
+                        blend(&mut px[gy as usize * w + gx as usize], [r, g, bl, a]);
                     }
                 }
             }

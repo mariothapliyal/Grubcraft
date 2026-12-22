@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use gc_data::army;
 
-use crate::draw::{CELL_H, CELL_W, Rect, fit, text_width, wrap};
+use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
 use crate::hud::{MinimapTerrain, draw_terrain};
 use crate::lobby::{
     AI_LEVELS, Budget, COLORS, Faction, FogSetting, GameMode, LobbySettings, LocalNetwork,
@@ -327,7 +327,7 @@ fn update_strip(ui: &mut Ui, main: Rect, note: &UpdateNote) -> Option<MenuAction
     ui.panel(strip);
     let button_w = button.as_ref().map(|(label, _)| text_width(label, 1) + 32);
     let room = strip.w - 24 - button_w.map_or(0, |b| b + 12);
-    let line = fit(text, (room / CELL_W).max(8) as usize);
+    let line = fit(text, 1, room.max(64));
     ui.label(strip.x + 12, strip.y + 15, 1, ink, &line);
     let ((label, action), button_w) = button.zip(button_w)?;
     let r = Rect::new(strip.x + strip.w - 8 - button_w, strip.y + 7, button_w, 30);
@@ -749,9 +749,9 @@ impl<N: Network> Menu<N> {
         // on the bottom line between the version and the hint.
         if let Some((text, _)) = &self.message {
             let side = 12 + text_width(&version, 1).max(text_width(hint, 1)) + 16;
-            let room = ((w - 2 * side) / 8).max(8) as usize;
+            let room = (w - 2 * side).max(64);
             let line = Rect::new(0, h - 24, w, 16);
-            ui.label_centered(line, 1, theme::BAD_INK, &fit(text, room));
+            ui.label_centered(line, 1, theme::BAD_INK, &fit(text, 1, room));
         }
         if escape && self.in_match {
             if self.surrender_sure {
@@ -988,7 +988,7 @@ impl<N: Network> Menu<N> {
                 ty,
                 1,
                 theme::INK,
-                &fit(&text, (row.w / 8 - 12) as usize),
+                &fit(&text, 1, row.w - 96),
             );
             if !crate::lobby::plays_with(&g.version, &self.version) {
                 ui.label_right(row.right() - 8, ty, 1, theme::BAD_INK, &g.version);
@@ -1050,14 +1050,13 @@ impl<N: Network> Menu<N> {
         if self.message.is_none() {
             if target.is_empty() {
                 let hint = "Pick a game above, or type its address.";
-                let chars = (join_btn.w / 8).max(1) as usize;
-                for (i, line) in crate::draw::wrap(hint, chars).iter().take(2).enumerate() {
+                for (i, line) in wrap(hint, 1, join_btn.w).iter().take(2).enumerate() {
                     let y = join_btn.bottom() + 8 + i as i32 * 16;
                     ui.label(join_btn.x, y, 1, theme::INK_MUTED, line);
                 }
             }
             if let Some(r) = rejoin_btn {
-                let to = fit(&last, (r.w / 8).max(1) as usize);
+                let to = fit(&last, 1, r.w);
                 ui.label(r.x, r.bottom() + 8, 1, theme::INK_MUTED, &to);
             }
         }
@@ -1101,11 +1100,11 @@ impl<N: Network> Menu<N> {
             );
             ui.draw.rect(note, theme::FIELD_CLOTH);
             ui.draw.border(note, 1, color);
-            let chars = ((note.w - 16) / 8).max(1) as usize;
+            let room = note.w - 16;
             // Two lines at most, broken at spaces.
-            let mut lines = crate::draw::wrap(text, chars);
+            let mut lines = wrap(text, 1, room);
             if lines.len() > 2 {
-                lines[1] = fit(&lines[1..].join(" "), chars);
+                lines[1] = fit(&lines[1..].join(" "), 1, room);
                 lines.truncate(2);
             }
             let top = note.y + (note.h - lines.len() as i32 * 18 + 2) / 2;
@@ -1393,11 +1392,11 @@ impl<N: Network> Menu<N> {
             };
             // Big letters, or small ones for a name too long for them
             // ("Measured: Random").
-            let name_room = ((w - sky - 16).max(0) / 16) as usize;
-            if name.chars().count() <= name_room {
+            let name_room = (w - sky - 16).max(0);
+            if text_width(name, 2) <= name_room {
                 ui.label(x, strip.y, 2, theme::INK, name);
             } else {
-                ui.label(x, strip.y + 4, 1, theme::INK, &fit(name, name_room * 2));
+                ui.label(x, strip.y + 4, 1, theme::INK, &fit(name, 1, name_room));
             }
             // The orange dots on the picture, said once, if there is room.
             if preview_side >= sp(88) {
@@ -1414,8 +1413,8 @@ impl<N: Network> Menu<N> {
                 if let Some(blurb) = crate::lobby::map_blurb(settings.mode, settings.map) {
                     let top = strip.y + 58;
                     let rows = ((strip.bottom() - sp(36) - top) / 16).max(0) as usize;
-                    let chars = ((w - sky - 16).max(0) / 8) as usize;
-                    for (k, line) in wrap(blurb, chars.max(8)).iter().take(rows).enumerate() {
+                    let room = (w - sky - 16).max(64);
+                    for (k, line) in wrap(blurb, 1, room).iter().take(rows).enumerate() {
                         ui.label(x, top + 16 * k as i32, 1, theme::INK_MUTED, line);
                     }
                 }
@@ -1501,8 +1500,7 @@ impl<N: Network> Menu<N> {
                 let note_x = new_r.right() + 12;
                 // The row's right end is the note's while it shows.
                 let end = code_r.right();
-                let room = ((end - note_x) / 8).max(0) as usize;
-                ui.label(note_x, text_y, 1, theme::BAD_INK, &fit(note, room));
+                ui.label(note_x, text_y, 1, theme::BAD_INK, &fit(note, 1, end - note_x));
             }
         } else {
             let code = map_code(settings.map_seed);
@@ -1557,7 +1555,7 @@ impl<N: Network> Menu<N> {
                 text_y,
                 1,
                 theme::INK,
-                &fit(&format!("{}{you}", slot.name), 17),
+                &fit(&format!("{}{you}", slot.name), 1, 136),
             );
             let ctl_h = row_h - 16;
             let faction_r = Rect::new(row.x + 250, row.y + 8, 200, ctl_h);
@@ -1668,8 +1666,7 @@ impl<N: Network> Menu<N> {
             (None, Some(why)) => (why.as_str(), theme::INK),
             (None, None) => ("Everyone is ready.", theme::GOOD_INK),
         };
-        let room = ((panel.w - 48 - text_width(todo, 1) - 24) / 8).max(0) as usize;
-        let why = fit(why, room);
+        let why = fit(why, 1, panel.w - 48 - text_width(todo, 1) - 24);
         ui.label_right(panel.right() - 24, footer_y + 22, 1, color, &why);
         let mut action = MenuAction::None;
         if let Some((invite, code)) = self.net.invite() {
@@ -1685,8 +1682,8 @@ impl<N: Network> Menu<N> {
                 action = MenuAction::Copy(code.to_string());
             }
             let x = copy.right() + 8;
-            let room = ((panel.right() - 24 - x) / 8).max(0) as usize;
-            ui.label(x, footer_y + 44, 1, theme::INK_MUTED, &fit(invite, room));
+            let room = panel.right() - 24 - x;
+            ui.label(x, footer_y + 44, 1, theme::INK_MUTED, &fit(invite, 1, room));
         }
         let btn_y = panel.bottom() - 52;
         let leave = ui.button(
@@ -1752,7 +1749,8 @@ impl<N: Network> Menu<N> {
                     me.faction.name(),
                     thousands(lobby.settings.budget.points())
                 ),
-                60,
+                1,
+                480,
             ),
         );
 
@@ -1781,7 +1779,7 @@ impl<N: Network> Menu<N> {
             y = y.max(row_y + row_h + sp(6));
             ui.draw.rect(row, theme::CLOTH);
             let text_y = row.y + (row.h - 16) / 2;
-            ui.label(row.x + 10, text_y, 1, theme::INK, &fit(&unit.name, 20));
+            ui.label(row.x + 10, text_y, 1, theme::INK, &fit(&unit.name, 1, 160));
             let btn = row_h - 12;
             let plus = Rect::new(row.right() - 6 - btn, row.y + 6, btn, btn);
             let count_r = Rect::new(plus.x - 56, row.y, 56, row.h);
@@ -1976,13 +1974,13 @@ impl<N: Network> Menu<N> {
         for entry in entries.iter().skip(first).take(per_page) {
             let row = Rect::new(panel.x + 24, y, panel.w - 48, row_h);
             ui.draw.rect(row, theme::CLOTH);
-            let chars = ((row.w - 160) / 8).max(8) as usize;
+            let room = (row.w - 160).max(64);
             ui.label(
                 row.x + 12,
                 row.y + 10,
                 1,
                 theme::INK,
-                &fit(&entry.title, chars),
+                &fit(&entry.title, 1, room),
             );
             let (color, detail) = match &entry.unplayable {
                 Some(why) => (theme::BAD_INK, why.as_str()),
@@ -1993,7 +1991,7 @@ impl<N: Network> Menu<N> {
                 row.y + row_h - 26,
                 1,
                 color,
-                &fit(detail, chars),
+                &fit(detail, 1, room),
             );
             let watch = Rect::new(row.right() - 128, row.y + 8, 116, row_h - 16);
             if ui.button(
@@ -2008,13 +2006,13 @@ impl<N: Network> Menu<N> {
         }
         let btn_y = panel.bottom() - 52;
         if let Some((text, _)) = &self.message {
-            let chars = ((panel.w - 48) / 8).max(8) as usize;
+            let room = (panel.w - 48).max(64);
             ui.label(
                 panel.x + 24,
                 btn_y - 26,
                 1,
                 theme::BAD_INK,
-                &fit(text, chars),
+                &fit(text, 1, room),
             );
         }
         if pages > 1 {
@@ -2117,14 +2115,13 @@ impl<N: Network> Menu<N> {
         let w = panel.w - 48;
         let mut y = panel.y + 64;
         ui.label(x, y, 2, theme::MADDER, "First Harvest");
-        y += 2 * CELL_H + 4;
-        let chars = (w / CELL_W) as usize;
+        y += 2 * LINE_H + 4;
         let intro = "A guided first match: gather Grub, build, train a regiment, march it and \
                      hit the enemy's buildings, with each step explained as you do it. A \
                      Recruit computer plays against you. You play the Ember Clans.";
-        for line in wrap(intro, chars) {
+        for line in wrap(intro, 1, w) {
             ui.label(x, y, 1, theme::INK, &line);
-            y += CELL_H;
+            y += LINE_H;
         }
         y += 10;
         let start = Rect::new(x, y, 320, 48);
@@ -2134,10 +2131,10 @@ impl<N: Network> Menu<N> {
         }
         y += 48 + 30;
         ui.section(x, y, w, "Faction primers");
-        y += CELL_H + 8;
+        y += LINE_H + 8;
         let note = "Six short lessons each on how to play a faction well, and a practice match.";
         ui.label(x, y, 1, theme::INK_MUTED, note);
-        y += CELL_H + 12;
+        y += LINE_H + 12;
         let gap = 12;
         let bw = (w - 3 * gap) / 4;
         for (i, f) in Faction::ALL.iter().enumerate() {
@@ -2148,10 +2145,10 @@ impl<N: Network> Menu<N> {
             }
             let hard = crate::lobby::faction_difficulty(*f).to_string();
             ui.label_centered(
-                Rect::new(r.x, r.bottom() + 4, r.w, CELL_H),
+                Rect::new(r.x, r.bottom() + 4, r.w, LINE_H),
                 1,
                 theme::INK_MUTED,
-                &fit(&hard, (bw / CELL_W) as usize),
+                &fit(&hard, 1, bw),
             );
         }
         let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
@@ -2175,7 +2172,7 @@ impl<N: Network> Menu<N> {
         let top = panel.y + 56;
         let foot = panel.bottom() - 64;
         let card_h = ((foot - top - 24 - 2 * gap) / 3).clamp(60, 130);
-        let chars = ((card_w - 24) / CELL_W) as usize;
+        let room = card_w - 24;
         for (i, lesson) in primer.lessons.iter().enumerate() {
             let (col, row) = ((i % 2) as i32, (i / 2) as i32);
             let r = Rect::new(
@@ -2187,10 +2184,10 @@ impl<N: Network> Menu<N> {
             ui.draw.rect(r, theme::CLOTH);
             ui.draw.border(r, 2, theme::INK);
             let badge = format!("{}  {}", i + 1, lesson.title);
-            ui.label(r.x + 12, r.y + 8, 1, theme::MADDER, &fit(&badge, chars));
-            for (k, line) in wrap(lesson.text, chars).iter().enumerate() {
-                let ly = r.y + 8 + CELL_H + 4 + k as i32 * CELL_H;
-                if ly + CELL_H > r.bottom() - 2 {
+            ui.label(r.x + 12, r.y + 8, 1, theme::MADDER, &fit(&badge, 1, room));
+            for (k, line) in wrap(lesson.text, 1, room).iter().enumerate() {
+                let ly = r.y + 8 + LINE_H + 4 + k as i32 * LINE_H;
+                if ly + LINE_H > r.bottom() - 2 {
                     break;
                 }
                 ui.label(r.x + 12, ly, 1, theme::INK, line);
@@ -2198,7 +2195,7 @@ impl<N: Network> Menu<N> {
         }
         let goal_y = top + 3 * (card_h + gap);
         let goal = format!("Try this: {}", primer.goal);
-        ui.label(x, goal_y, 1, theme::INK, &fit(&goal, (w / CELL_W) as usize));
+        ui.label(x, goal_y, 1, theme::INK, &fit(&goal, 1, w));
         let mut action = MenuAction::None;
         let btn_y = panel.bottom() - 52;
         let back = Rect::new(x, btn_y, 140, 44);
@@ -2248,6 +2245,7 @@ impl<N: Network> Menu<N> {
         st.skip(sp(22));
         let mut name = std::mem::take(&mut s.player_name);
         ui.text_field(st.next(row), &mut name, 16, "Your name");
+        crate::lobby::cut_name(&mut name);
         s.player_name = name;
         let sw = st.next(row);
         ui.label(sw.x, sw.y + (sw.h - 16) / 2, 1, theme::INK, "Colour");
@@ -2501,7 +2499,7 @@ mod tests {
     /// Where `needle` is drawn (centre of its glyphs), found in the quads.
     fn find_all(draw: &DrawList, needle: &str) -> Vec<(i32, i32)> {
         let mut found = Vec::new();
-        let want: Vec<u32> = needle.bytes().map(|b| u32::from(b - 32)).collect();
+        let want: Vec<char> = needle.chars().collect();
         let q = &draw.quads;
         'start: for i in 0..q.len() {
             if q[i].glyph == SOLID {
@@ -2511,13 +2509,13 @@ mod tests {
             let mut k = 0;
             let mut last_x = None;
             while k < want.len() {
-                if want[k] == 0 {
-                    // A space: no quad. Skip one cell.
+                if want[k] == ' ' {
+                    // A space: no quad.
                     k += 1;
                     continue;
                 }
                 let Some(c) = q.get(j) else { continue 'start };
-                if c.glyph != want[k] || last_x.is_some_and(|x| c.pos[0] <= x) {
+                if c.ch() != Some(want[k]) || last_x.is_some_and(|x| c.pos[0] <= x) {
                     continue 'start;
                 }
                 last_x = Some(c.pos[0]);

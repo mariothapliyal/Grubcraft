@@ -15,7 +15,7 @@
 
 use crate::alerts::{self, AlertData};
 use crate::conquest::{self, Block, CampDot, NodeDot, StructurePanel, TipsCard, TopBar};
-use crate::draw::{CELL_W, Color, DrawList, Rect, fit, mix, text_height, text_width, wrap};
+use crate::draw::{Color, DrawList, Rect, fit, mix, text_height, text_width, wrap};
 use crate::hero::{self, HeroPanel};
 use crate::icons::{self, Icon};
 use crate::match_kit::{self, KitData};
@@ -711,10 +711,10 @@ fn rested<T: PartialEq + Copy>(seen: &mut Option<(T, u64)>, id: T, now_ms: u64) 
     now_ms.wrapping_sub(since) >= TOOLTIP_DELAY_MS
 }
 
-/// The size of a tooltip box for `lines` rows of up to `chars` characters.
-fn tip_size(chars: usize, lines: usize) -> (i32, i32) {
+/// The size of a tooltip box for `lines` rows up to `width` pixels long.
+fn tip_size(width: i32, lines: usize) -> (i32, i32) {
     (
-        chars as i32 * CELL_W + 2 * TIP_PAD,
+        width + 2 * TIP_PAD,
         lines as i32 * TIP_ROW + 2 * TIP_PAD - 2,
     )
 }
@@ -1025,26 +1025,27 @@ impl Hud {
         if !rested(&mut self.hover, tip.id, input.now_ms) {
             return;
         }
-        const WRAP: usize = 30;
+        const WRAP: i32 = 240;
         const PAD: i32 = TIP_PAD;
         let body: Vec<String> = if tip.text.is_empty() {
             Vec::new()
         } else {
-            wrap(&tip.text, WRAP)
+            wrap(&tip.text, 1, WRAP)
         };
         let head = if tip.key.is_empty() {
             tip.name.clone()
         } else {
             format!("{}  [{}]", tip.name, tip.key)
         };
-        let chars = body
+        let widest = body
             .iter()
-            .map(|l| l.chars().count())
-            .chain([head.chars().count(), tip.note.chars().count()])
+            .map(String::as_str)
+            .chain([head.as_str(), tip.note.as_str()])
+            .map(|l| text_width(l, 1))
             .max()
-            .unwrap_or(1);
+            .unwrap_or(0);
         let lines = 1 + body.len() + usize::from(!tip.note.is_empty());
-        let (w, h) = tip_size(chars, lines);
+        let (w, h) = tip_size(widest, lines);
         // Above the button; below it when there is no room above; always
         // wholly on the screen.
         let mut y = tip.anchor.y - h - 6;
@@ -1111,18 +1112,18 @@ impl Hud {
         } else {
             orders::why_text(c.why)
         };
-        let chars = [
-            title.chars().count(),
-            count.chars().count(),
-            doing.chars().count() + 2,
-            morale.chars().count(),
-            why.as_ref().map_or(0, |w| w.chars().count()),
+        let widest = [
+            text_width(&title, 1),
+            text_width(&count, 1),
+            text_width(&doing, 1) + 18,
+            text_width(&morale, 1),
+            why.as_ref().map_or(0, |w| text_width(w, 1)),
         ]
         .into_iter()
         .max()
         .unwrap_or(1);
         let lines = 4 + i32::from(why.is_some());
-        let (w, h) = tip_size(chars, lines as usize);
+        let (w, h) = tip_size(widest, lines as usize);
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
         let (tx, mut ty) = (r.x + PAD, r.y + PAD - 1);
@@ -1161,15 +1162,16 @@ impl Hud {
         if !rested(&mut self.world_hover, tip.id, now_ms) {
             return None;
         }
-        const WRAP: usize = 34;
-        let body: Vec<String> = tip.lines.iter().flat_map(|l| wrap(l, WRAP)).collect();
-        let chars = body
+        const WRAP: i32 = 272;
+        let body: Vec<String> = tip.lines.iter().flat_map(|l| wrap(l, 1, WRAP)).collect();
+        let widest = body
             .iter()
-            .map(|l| l.chars().count())
-            .chain([tip.title.chars().count()])
+            .map(String::as_str)
+            .chain([tip.title])
+            .map(|l| text_width(l, 1))
             .max()
-            .unwrap_or(1);
-        let (w, h) = tip_size(chars, 1 + body.len());
+            .unwrap_or(0);
+        let (w, h) = tip_size(widest, 1 + body.len());
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
         tip_title_and_lines(draw, r, tip.title, &body);
@@ -1572,7 +1574,6 @@ impl Hud {
             }
             draw.boxed(cell, back, 2);
             let inner = cell.inset(3);
-            let chars = (inner.w / 8).max(1) as usize;
             let mut key = [0u8; 4];
             let key_color = if on { theme::MADDER } else { edge };
             draw.text(
@@ -1587,7 +1588,7 @@ impl Hud {
                 let room = Rect::new(inner.x, inner.y, inner.w, inner.h - 18);
                 let mid = Rect::new(room.x + (room.w - 24) / 2, room.y + 1, 24, room.h.min(24));
                 icons::icon(draw, mid, slot.icon, text);
-                let label = fit(slot.label, chars);
+                let label = fit(slot.label, 1, inner.w);
                 let ly = inner.bottom() - 16;
                 let lx = inner.x + (inner.w - text_width(&label, 1)) / 2;
                 draw.text(lx, ly, 1, text, &label);
@@ -1599,10 +1600,10 @@ impl Hud {
                     slot.icon,
                     text,
                 );
-                let label = fit(slot.label, chars);
+                let label = fit(slot.label, 1, inner.w);
                 let lx = inner.x + (inner.w - text_width(&label, 1)) / 2;
                 draw.text(lx, inner.y + 12, 1, text, &label);
-                let detail = fit(slot.detail, chars);
+                let detail = fit(slot.detail, 1, inner.w);
                 let dx = inner.x + (inner.w - text_width(&detail, 1)) / 2;
                 draw.text(dx, inner.y + 26, 1, mix(text, theme::LINEN, 0.3), &detail);
             }
@@ -1930,14 +1931,13 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     if w < 80 {
         return;
     }
-    let chars = (w / CELL_W) as usize;
     let mut y = r.y;
     // The name big when it fits, otherwise at normal size.
-    if (s.name.chars().count() as i32) * CELL_W * 2 <= w {
+    if text_width(s.name, 2) <= w {
         draw.text_bold(x, y, 2, theme::INK, s.name);
         y += 34;
     } else {
-        draw.text_bold(x, y + 8, 1, theme::INK, &fit(s.name, chars));
+        draw.text_bold(x, y + 8, 1, theme::INK, &fit(s.name, 1, w));
         y += 34;
     }
     let count = if s.regiments > 1 {
@@ -1952,11 +1952,12 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     } else {
         strength_text(s.models, s.max_models, s.hp)
     };
-    draw.text(x, y - 4, 1, muted_ink(), &fit(&count, chars));
+    draw.text(x, y - 4, 1, muted_ink(), &fit(&count, 1, w));
     y += 20;
 
-    let label_w = 9 * CELL_W;
-    let pct_w = 5 * CELL_W;
+    // Room for the longest word a bar is labelled with, and for "100%".
+    let label_w = text_width("Wavering", 1) + 14;
+    let pct_w = text_width("100%", 1) + 10;
     let bar_x = x + label_w;
     let bar_w = (w - label_w - pct_w).max(20);
     let health = health_frac(s.hp);
@@ -1991,13 +1992,13 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
             theme::INK
         };
         icons::icon(draw, Rect::new(x, y - 1, 14, 14), icon, ink);
-        draw.text_bold(x + 18, y, 1, ink, &fit(&text, chars.saturating_sub(2)));
+        draw.text_bold(x + 18, y, 1, ink, &fit(&text, 1, w - 18));
         y += 16;
     }
     if s.state != CardState::Steady
         && let Some(why) = orders::why_text(s.why)
     {
-        draw.text(x, y, 1, s.state.ink(), &fit(&why, chars));
+        draw.text(x, y, 1, s.state.ink(), &fit(&why, 1, w));
         y += 16;
     }
     if !s.formation.is_empty() {
@@ -2006,7 +2007,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
             y,
             1,
             muted_ink(),
-            &fit(&format!("Formation: {}", s.formation), chars),
+            &fit(&format!("Formation: {}", s.formation), 1, w),
         );
         y += 16;
     }
@@ -2016,22 +2017,22 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
             y,
             1,
             theme::MADDER,
-            &fit("Your general rides here: guard him", chars),
+            &fit("Your general rides here: guard him", 1, w),
         );
         y += 16;
     }
     if let Some(m) = s.mercenary {
         let (cost, warning) = mercenary_lines(m);
-        draw.text(x, y, 1, theme::INK, &fit(&cost, chars));
+        draw.text(x, y, 1, theme::INK, &fit(&cost, 1, w));
         y += 16;
-        if let Some(w) = warning {
-            draw.text_bold(x, y, 1, theme::MADDER, &fit(w, chars));
+        if let Some(warning) = warning {
+            draw.text_bold(x, y, 1, theme::MADDER, &fit(warning, 1, w));
             y += 16;
         }
     }
     // What the ground does to them, under it, where the tray has room.
     if !s.ground.is_empty() && y + 14 <= r.bottom() {
-        draw.text(x, y, 1, muted_ink(), &fit(s.ground, chars));
+        draw.text(x, y, 1, muted_ink(), &fit(s.ground, 1, w));
     }
 }
 
@@ -2045,17 +2046,10 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     let widths: Vec<(i32, i32)> = groups
         .iter()
         .map(|(_, keys)| {
-            let k = keys
-                .iter()
-                .map(|(k, _)| k.chars().count())
-                .max()
-                .unwrap_or(1);
-            let d = keys
-                .iter()
-                .map(|(_, d)| d.chars().count())
-                .max()
-                .unwrap_or(1);
-            ((k as i32 + 1) * CELL_W, d as i32 * CELL_W)
+            let k = keys.iter().map(|(k, _)| text_width(k, 1)).max();
+            let d = keys.iter().map(|(_, d)| text_width(d, 1)).max();
+            // A gap after the key, and a heading may be the widest thing.
+            (k.unwrap_or(0) + 10, d.unwrap_or(0) + 2)
         })
         .collect();
     let col_w: Vec<i32> = widths.iter().map(|(k, d)| k + d).collect();
@@ -2103,14 +2097,13 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         })
         .collect();
     let keys_h = heights.iter().copied().max().unwrap_or(0);
-    let chars = ((inner_w) / CELL_W).max(1) as usize;
     // The keys come first; the notes get what room is left.
     let spare = room - (2 * PAD + 26 + keys_h + 4) - 24;
     let fits = (spare / 16).clamp(0, 8) as usize;
     let notes: Vec<String> = scroll
         .notes
         .iter()
-        .flat_map(|n| wrap(n, chars))
+        .flat_map(|n| wrap(n, 1, inner_w))
         .take(fits)
         .collect();
     let notes_h = if notes.is_empty() {
@@ -2183,7 +2176,7 @@ fn deploy_panel(
 ) {
     let inner = r.inset(8);
     // The Ready button shows on any screen; the words only where they fit.
-    if inner.w < CELL_W * 6 {
+    if inner.w < 48 {
         return;
     }
     draw.boxed(r, linen_light(), 2);
@@ -2193,21 +2186,20 @@ fn deploy_panel(
         deploy.seconds_left / 60,
         deploy.seconds_left % 60
     );
-    let chars = (inner.w / CELL_W).max(1) as usize;
     draw.text_bold(
         inner.x,
         inner.y,
         1,
         theme::MADDER,
-        &fit("DEPLOYMENT", chars),
+        &fit("DEPLOYMENT", 1, inner.w),
     );
-    draw.text(inner.x, inner.y + 20, 1, theme::INK, &fit(&left, chars));
+    draw.text(inner.x, inner.y + 20, 1, theme::INK, &fit(&left, 1, inner.w));
     let hint = if deploy.ready {
         "Waiting for the others."
     } else {
         "Right-drag to place."
     };
-    draw.text(inner.x, inner.y + 40, 1, muted_ink(), &fit(hint, chars));
+    draw.text(inner.x, inner.y + 40, 1, muted_ink(), &fit(hint, 1, inner.w));
     let button = Rect::new(inner.x, inner.bottom() - 44, inner.w, 44);
     if deploy.ready {
         draw.boxed(button, theme::LINEN_DK, 2);
@@ -2233,7 +2225,11 @@ fn deploy_panel(
         },
         2,
     );
-    let scale = if inner.w >= CELL_W * 2 * 6 { 2 } else { 1 };
+    let scale = if inner.w >= text_width("Ready", 2) + 8 {
+        2
+    } else {
+        1
+    };
     draw.text_centered(button, scale, theme::INK, "Ready");
     if clicked {
         events.push(HudEvent::Ready);
@@ -2283,9 +2279,8 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
         draw.border(tab, 1, theme::INK);
         draw.text_centered(tab, 1, theme::INK, "!");
     }
-    let chars = (inner.w / 8).max(1) as usize;
     let mut y = portrait.bottom() + 3;
-    draw.text(inner.x, y, 1, theme::INK, &fit(&c.name, chars));
+    draw.text(inner.x, y, 1, theme::INK, &fit(&c.name, 1, inner.w));
     y += 18;
 
     // Model count, then morale.
@@ -2587,7 +2582,7 @@ mod tests {
         let tip = hud.tooltip_rect().expect("shown after the delay");
         assert!(tip.right() <= SCREEN.0 && tip.bottom() <= SCREEN.1);
         // The card's title row has the name and no "[]".
-        let title: Vec<u8> = d
+        let title: String = d
             .quads
             .iter()
             .filter(|q| {
@@ -2595,10 +2590,10 @@ mod tests {
                     && i32::from(q.pos[1]) < tip.y + TIP_PAD + 4
                     && tip.contains(i32::from(q.pos[0]), i32::from(q.pos[1]))
             })
-            .map(|q| q.glyph as u8 + 32)
+            .filter_map(crate::draw::Quad::ch)
             .collect();
         // (The bold name is drawn twice.)
-        assert_eq!(String::from_utf8(title).unwrap(), "VoteyesVoteyes");
+        assert_eq!(title, "VoteyesVoteyes");
     }
 
     #[test]
@@ -2615,7 +2610,7 @@ mod tests {
             ..Extras::default()
         };
         let (_, d) = run_with(&mut Hud::default(), HudInput::default(), &[], &[], extras());
-        let badge = d.quads.iter().find(|q| q.glyph == u32::from(b'P' - 32));
+        let badge = d.quads.iter().find(|q| q.ch() == Some('P'));
         let badge = badge.expect("a P badge on the left edge");
         assert!(i32::from(badge.pos[0]) < 40);
         let mid = (i32::from(badge.pos[0]) + 3, i32::from(badge.pos[1]) + 3);
@@ -3353,10 +3348,9 @@ mod tests {
             "clear of the button"
         );
         // The key in brackets is drawn, in the tooltip's heading colour.
-        let glyph = |c: char| u32::from(c as u8 - b' ');
-        assert!(draw.quads.windows(3).any(|w| w[0].glyph == glyph('[')
-            && w[1].glyph == glyph('Q')
-            && w[2].glyph == glyph(']')));
+        assert!(draw.quads.windows(3).any(|w| w[0].ch() == Some('[')
+            && w[1].ch() == Some('Q')
+            && w[2].ch() == Some(']')));
         // Moving to another button starts the wait again.
         let other = (l.grid.x + l.grid.w - 10, l.grid.y + 10);
         hover(&mut hud, other, 5_000);
@@ -3769,14 +3763,10 @@ mod tests {
 
     /// Whether `d` drew `text` (spaces ignored) as a run of glyphs.
     fn drew(d: &DrawList, text: &str) -> bool {
-        let g: Vec<u32> = text
-            .chars()
-            .filter(|c| *c != ' ')
-            .map(|c| u32::from(c as u8 - b' '))
-            .collect();
+        let g: Vec<Option<char>> = text.chars().filter(|c| *c != ' ').map(Some).collect();
         d.quads
             .windows(g.len())
-            .any(|w| w.iter().map(|q| q.glyph).eq(g.iter().copied()))
+            .any(|w| w.iter().map(crate::draw::Quad::ch).eq(g.iter().copied()))
     }
 
     #[test]
