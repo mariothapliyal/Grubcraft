@@ -67,6 +67,7 @@ use crate::combat::{Block, Combat, Whose, placement};
 use crate::fire::Fires;
 use crate::morale;
 use crate::regiments::{RegimentHandle, Regiments};
+use crate::room::Room;
 use crate::sky::Air;
 use crate::structures::Structures;
 use crate::terrain::{Cover, Terrain};
@@ -151,6 +152,7 @@ struct Post {
 }
 
 /// Who sees whom. All storage is reserved when the match starts.
+#[derive(Clone)]
 pub(crate) struct Vision {
     /// The map has cover or the match is in fog of war; otherwise none of
     /// this runs.
@@ -193,7 +195,7 @@ pub(crate) struct Vision {
     /// The middles of the Gut Fog's banks this tick (see
     /// [`crate::gut_fog`]): sight into, out of or within one reaches half
     /// as far.
-    banks: Vec<FxVec2>,
+    banks: Room<FxVec2>,
     /// Per slot, as of the last update: standing in a fog bank.
     in_fog: Vec<bool>,
     /// The same posts by where they stand, in square cells
@@ -278,7 +280,7 @@ impl Vision {
             unlooked: Vec::new(),
             posts: Vec::new(),
             rumours: Vec::new(),
-            banks: Vec::new(),
+            banks: Room::NONE,
             in_fog: Vec::new(),
             by_cell: Vec::new(),
             cell_start: Vec::new(),
@@ -342,13 +344,15 @@ impl Vision {
 
     /// Room for `n` fog banks, made when the match starts.
     pub(crate) fn reserve_banks(&mut self, n: usize) {
-        self.banks = Vec::with_capacity(n);
+        self.banks = Room::of(n);
     }
 
     /// The fog banks stand at `banks` this tick.
     pub(crate) fn drift(&mut self, banks: impl Iterator<Item = FxVec2>) {
         self.banks.clear();
-        self.banks.extend(banks.take(self.banks.capacity()));
+        for at in banks {
+            self.banks.offer(at);
+        }
     }
 
     /// Whether `p` lies in a fog bank.

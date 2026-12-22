@@ -85,6 +85,22 @@ pub enum Action {
     Evolve(UnitId),
 }
 
+impl Action {
+    /// Whether what [`Running::describe_card`] writes beside its name is a
+    /// price.
+    pub fn priced(self) -> bool {
+        matches!(
+            self,
+            Action::Lay(_)
+                | Action::Train(_)
+                | Action::Upgrade(_)
+                | Action::RaiseWall(_)
+                | Action::Evolve(_)
+                | Action::Dump
+        )
+    }
+}
+
 /// The grid as Conquest fills it: an action per slot. With `whole`, the card
 /// is the whole grid (a building, or the build menu); otherwise its actions
 /// go over the battle grid.
@@ -407,7 +423,8 @@ impl Running {
     }
 
     /// Each slot of `card` as the grid shows it: its name into `labels`,
-    /// its price into `details`, and whether it can be pressed.
+    /// its price or other second line into `details`, and whether it can be
+    /// pressed.
     pub fn describe_card(
         &self,
         card: &Card,
@@ -469,7 +486,7 @@ impl Running {
                     {
                         "Barricade"
                     } else {
-                        short(self.buildings.name(b))
+                        self.buildings.name(b)
                     });
                 }
                 Action::Upgrade(b) => {
@@ -497,12 +514,7 @@ impl Running {
                     } else if let Some(r) = self.data.conquest_units.get(usize::from(u)) {
                         price(detail, r.cost_grub, r.cost_marrow);
                     }
-                    label.push_str(short(
-                        self.units
-                            .names
-                            .get(usize::from(u))
-                            .map_or("", String::as_str),
-                    ));
+                    label.push_str(self.units.names.get(usize::from(u)).map_or("", |n| n));
                 }
                 Action::Evolve(u) => {
                     let quote = self.evolve_quote(u);
@@ -511,12 +523,7 @@ impl Running {
                         (Err(_), Some(r)) => price(detail, r.cost_grub, r.cost_marrow),
                         (Err(_), None) => {}
                     }
-                    label.push_str(short(
-                        self.units
-                            .names
-                            .get(usize::from(u))
-                            .map_or("", String::as_str),
-                    ));
+                    label.push_str(self.units.names.get(usize::from(u)).map_or("", |n| n));
                     self.evolve_tip(u, quote, &mut tips[i]);
                 }
                 Action::CallOff => {
@@ -1410,11 +1417,6 @@ fn menu_page(
     slots
 }
 
-/// A name short enough for a grid slot: its first word.
-fn short(name: &str) -> &str {
-    name.split(' ').next().unwrap_or(name)
-}
-
 /// Of the `selected` regiments, how many `check` lets man a wall, and
 /// if none can, why: the first refusal given by a regiment that can man
 /// walls at all (`Refusal::Unknown` means it can't, or not that wall).
@@ -1455,13 +1457,6 @@ mod tests {
         assert_eq!(man_verdict(&[2], check), (0, None));
         assert_eq!(man_verdict(&[2, 3], check), (0, Some(Refusal::NoWalkway)));
         assert_eq!(man_verdict::<u8>(&[], check), (0, None));
-    }
-
-    #[test]
-    fn slot_names_are_first_words() {
-        assert_eq!(short("Yumi Ashigaru"), "Yumi");
-        assert_eq!(short("Hands"), "Hands");
-        assert_eq!(short(""), "");
     }
 
     #[test]

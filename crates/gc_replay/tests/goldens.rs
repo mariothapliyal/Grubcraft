@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use gc_replay::{Replay, pinned_table};
-use gc_sim::{Command, SIM_VERSION};
+use gc_sim::{Command, SIM_VERSION, World};
 
 /// Every golden replay, by file.
 fn goldens() -> Vec<(PathBuf, Replay)> {
@@ -27,12 +27,55 @@ fn goldens() -> Vec<(PathBuf, Replay)> {
         .collect()
 }
 
+/// Ticks between the copies in [`plays_by_copies`]: prime, so that over the
+/// goldens they are taken at every moment of a second.
+const COPY_EVERY: u32 = 97;
+
+/// Play `replay` against its recorded hashes, with the world giving way to
+/// a copy of itself on the way, first of all before the first tick. The
+/// first tick that didn't go as recorded, or that a copy didn't play like
+/// the world it was copied from.
+fn plays_by_copies(replay: &Replay) -> Result<(), u32> {
+    let recorded = |world: &World| match replay.checkpoint_at(world.tick_count()) {
+        Some(hash) if hash != world.state_hash() => Err(world.tick_count()),
+        _ => Ok(()),
+    };
+    let mut world = replay.new_world();
+    recorded(&world)?;
+    for tick in 0..replay.ticks {
+        let commands = replay.commands_at(tick);
+        if tick.is_multiple_of(COPY_EVERY) {
+            let mut copy = world.clone();
+            world.tick(commands);
+            copy.tick(commands);
+            // What the screen is told of a tick, no hash counts.
+            if copy.events() != world.events() || copy.blows() != world.blows() {
+                return Err(tick + 1);
+            }
+            world = copy;
+        } else {
+            world.tick(commands);
+        }
+        recorded(&world)?;
+    }
+    Ok(())
+}
+
+/// Every golden plays as it was recorded, even by a chain of copies of its
+/// world: what a twin on another core, a replay's bookmarks and a match
+/// carried on all lean on.
 #[test]
 fn golden_replays_play_as_recorded() {
     let mut failures = Vec::new();
+    let mut strays = Vec::new();
     for (file, replay) in &goldens() {
-        if let Err(d) = replay.verify() {
-            failures.push(format!("{}: {d}", file.display()));
+        let Err(tick) = plays_by_copies(replay) else {
+            continue;
+        };
+        // Is it the rules, or only the copies?
+        match replay.verify() {
+            Err(d) => failures.push(format!("{}: {d}", file.display())),
+            Ok(_) => strays.push(format!("{}: by tick {tick}", file.display())),
         }
     }
     assert!(
@@ -40,6 +83,12 @@ fn golden_replays_play_as_recorded() {
         "golden replays no longer play as recorded (re-bless them if this is intended: \
          cargo run --release -p gc_replay -- bless replays):\n{}",
         failures.join("\n")
+    );
+    assert!(
+        strays.is_empty(),
+        "a copy of a world doesn't go on as the world itself (is there something a copy \
+         has less of, as `Room` in gc_sim keeps it from?):\n{}",
+        strays.join("\n")
     );
 }
 

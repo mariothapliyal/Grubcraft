@@ -8,10 +8,13 @@
 use std::path::Path;
 use std::time::Instant;
 
+use gc_assets::model::LODS;
 use gc_render::{Budgeted, Cull, LookPreset, measure_budget};
 use glam::{Vec2, Vec3};
 
 use super::*;
+use crate::art::Spot;
+use crate::convert::angle_vec;
 
 /// Frames drawn a simulation tick (60 a second to the sim's 20).
 const FRAMES_PER_TICK: u32 = 3;
@@ -124,7 +127,7 @@ fn draw(
             gc_fixed::Angle::of_vec(fx_vec(facing)),
             size,
         );
-        let block = block_of(&r, stats, pos, facing, under);
+        let block = block_of(&r, stats, pos, facing, under, stance_of(world, &r, stats));
         puppets.faced_about(r.handle, r.abouts);
         puppets.set_bodies(
             r.handle,
@@ -144,19 +147,22 @@ fn draw(
             dt,
             firm_ground(nav, r.owner, pos, extent),
             |_| 0.0,
-            |s| {
+            |s, motion| {
                 let Some(spot) = view.place(body, Vec3::new(s.pos.x, s.lift, s.pos.y)) else {
                     return;
                 };
                 let look = models::look(s.look);
                 let seconds = time * look.rate + s.phase * 4.0;
-                let pose = match s.fight {
-                    Some(fight) => Some(clips.fight(model, fight, seconds, s.look)),
-                    None => clips
-                        .pose(model, soldier_action(&s, &block, false), seconds)
-                        .map(|p| Some((p, false))),
+                let told = motion::Told {
+                    now: time,
+                    dt,
+                    loops: seconds,
+                    coarse: !spot.blends(),
+                    ..Default::default()
                 };
-                let Some(Some((pose, flat))) = pose else {
+                let Some((pose, layers, flat)) =
+                    motion::pose_of(clips, model, &s, &block, &told, motion)
+                else {
                     return;
                 };
                 let man = SoldierInstance {
@@ -167,6 +173,7 @@ fn draw(
                     color: [255, 255, 255, look.tone],
                     lift: s.lift,
                     scale: look.scale,
+                    layers,
                     ..Default::default()
                 };
                 buckets.push(model, spot, man);
@@ -185,8 +192,11 @@ fn draw(
         let Some(spot) = art.place(model, 1.0, at) else {
             continue;
         };
-        let lod = spot.lod + if age >= 0.0 { CORPSE_LOD_BIAS } else { 0 };
-        if lod >= LODS {
+        let spot = Spot {
+            lod: spot.lod + if age >= 0.0 { CORPSE_LOD_BIAS } else { 0 },
+            ..spot
+        };
+        if spot.lod >= LODS {
             continue;
         }
         let look = models::look(c.look);
@@ -198,9 +208,14 @@ fn draw(
             color: [255, 255, 255, look.tone],
             lift: c.lift,
             scale: look.scale,
+            layers: if spot.blends() {
+                c.from
+            } else {
+                Default::default()
+            },
             ..Default::default()
         };
-        (art.buckets).push_dead(model, Spot { lod, ..spot }, body);
+        (art.buckets).push_dead(model, spot, body);
     }
 }
 

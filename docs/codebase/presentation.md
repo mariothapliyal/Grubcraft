@@ -18,7 +18,7 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 
 ## Clocks
 
-- Simulation: 20 ticks a second. `Running::step` in `main.rs` runs one tick, then reads its events.
+- Simulation: 20 ticks a second. `Running::step` in `crates/gc_game/src/turns.rs` runs one tick, then reads its events.
 - Frame: `alpha` is how far the frame is between two ticks. `drawn_pose` blends a regiment's last two
   positions by it, so a regiment is drawn up to one tick behind the simulation.
 - Puppet time (`Puppets::time`): game time, scaled by game speed, still while paused.
@@ -75,8 +75,18 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
   `pose` (idle, walk, run, shoot, cheer), `fight` (guard, swing, parry, block, stagger, down, kills),
   `death`. `look` is the small per man difference in tone, speed and size. `KillPair` holds the matched
   kills that fit two models' sizes.
+- `motion.rs`: how one move gives way to the next and how feet keep pace. `pose_of` turns a
+  `Soldier` and its `Block` into his pose and the layers over it: `compose` chooses what he shows
+  (`doing` is the pure choice for a man out of a duel) and `Motion::show` fades it in. A man moving
+  while he swings, shoots or shouts walks with his legs and acts with his upper body;
+  `Block::stance` (shield wall, brace, charging) puts a guard or a levelled weapon on the upper body,
+  rank by rank. `Motion`, one per puppet slot, fades the old pose out over the new through the pose
+  layers (the whole body's move and the upper body's each on its own clock), eases him into a run
+  and into his stance, and advances his stride by the ground covered. `Volleys` predicts a regiment's next
+  launch from its last one and its reload, so a shot's clip releases on it (`models.rs` has the
+  release point of each model's shot and each rig's stride).
 - `moves.rs`: `MoveClip` and the picker. A want (act, weapon, side) falls back to plainer moves.
-  `MoveClip::layer` makes a `PoseLayer`; only the showroom uses it today.
+  `MoveClip::layer` makes a `PoseLayer`; the showroom uses it.
 - `showroom.rs`, `viewer.rs`, `fx_demo.rs`: ways to look at models and effects without a match.
 - `cocoon.rs`, `army_shape.rs`: sacs for metamorphosing regiments; where an army's standard stands.
 
@@ -140,6 +150,7 @@ scare anything, so wildlife cannot give an ambush away.
 | `Art` | `Running`, `None` without a pack | (`art.rs`) clips, looks, each model's `Size`, buckets, the frame's `LodView` |
 | `SoldierInstance` | `gc_render` | 64 bytes; layout is read by word in `world.wgsl` |
 | `PoseLayer` | in the instance | up to three moves on top of the base move, with a joint mask |
+| `Motion` | `Puppets`, per slot | last pose shown, the fades, the stride and how far into a run and a stance he is; goes with a man into a gap |
 | `BoxInstance` | `Running::instances` | everything without a model, bounded by `MAX_BOX_INSTANCES` |
 | `Fallen`, `Corpse` | `Puppets` | stored record, and what it looks like now |
 | `scenery::Extra` | rebuilt per frame | anything that moves or stands on top of the fixed scenery |
@@ -169,8 +180,9 @@ scare anything, so wildlife cannot give an ambush away.
 ## Common changes
 
 - A new effect for an event: handle it in `leave_marks`, gate it by sight, add a method to `Field`.
-- A new pose for a state: put the state in `Block`, choose in `soldier_action` (`main.rs`) or in the
+- A new pose for a state: put the state in `Block`, choose in `compose` (`motion.rs`) or in the
   fight choice at the end of `Puppets::update_on`, and map it in `Clips::pose` or `Clips::fight`.
+  Give a new move its own name in `motion.rs`'s `key`, so changing to it fades.
 - A new sound: a recipe in `gc_sfx`, an id at the end of `SoundId` and `SoundId::ALL`, rewrite the bank, play it
   in `sounds.rs`. A new bed also goes at the end of `SoundId::BEDS` with an index constant.
 - A new ambient thing: a module with `advance`, `hush`, `seen`; hook it where `wildlife` is; draw it in
@@ -184,6 +196,8 @@ scare anything, so wildlife cannot give an ambush away.
 
 - A regiment has at most 32 men, and `SLOTS` is baked into every array. Slot index is the man's
   place in the block, not his identity: when men die the last slots empty and men close up.
+- Models posed from bone rows, and rigs with no legs-and-upper-body masks (`Clips::layered`), can't
+  split a body: a moving man of theirs plays the whole action.
 - `Move::Guard` plays the Idle clip. Spear, shield and pike "guards" are tagged Idle, so a fighting
   stance already comes through `Action::Idle`.
 - The level of detail follows pixel height, not distance (`LOD_PIXELS`). At the default camera distance of

@@ -303,7 +303,7 @@ impl Running {
         self.post_game = Some(PostGameScreen::new(data));
         self.post_game_targets = targets;
         self.post_game_due = None;
-        // The sandbox panel hides under the report.
+        // The tuner hides under the report.
         self.sandbox.dirty = true;
         self.take_over_input();
     }

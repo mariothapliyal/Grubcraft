@@ -13,7 +13,7 @@
 
 use gc_sim::TICKS_PER_SECOND;
 use gc_sim::structures::Role;
-use gc_ui::draw::{CELL_H, CELL_W, DrawList, Rect, fit, wrap};
+use gc_ui::draw::{DrawList, LINE_H, Rect, fit, wrap};
 use gc_ui::ui::theme;
 
 use crate::Running;
@@ -290,29 +290,35 @@ pub struct Coach {
     pub hints_on: bool,
 }
 
-/// Draw the tutorial's card, under the top bar at the left.
-pub fn draw_card(draw: &mut DrawList, card: &Card) {
+/// Draw the tutorial's card, under the power buttons at the left, and
+/// return where it is.
+pub fn draw_card(draw: &mut DrawList, card: &Card) -> Rect {
     let x = 12;
-    let y = gc_ui::hud::TOP_BAR_HEIGHT + 48;
+    let y = gc_ui::hud::TOP_BAR_HEIGHT + gc_ui::powers::ROW_BOTTOM;
     let w = 360;
-    let chars = ((w - 24) / CELL_W) as usize;
-    let lines = wrap(card.text, chars);
-    let h = 12 + CELL_H + 6 + lines.len() as i32 * CELL_H + 8 + 10 + 16 + 6;
+    let lines = wrap(card.text, 1, w - 24);
+    let h = 12 + LINE_H + 6 + lines.len() as i32 * LINE_H + 8 + 10 + 16 + 6;
     let panel = Rect::new(x, y, w, h);
     draw.shadow(panel, 3);
     draw.boxed(panel, theme::LINEN, 2);
-    draw.text_bold(x + 12, y + 8, 1, theme::MADDER, &fit(&card.heading, chars));
+    draw.text_bold(
+        x + 12,
+        y + 8,
+        1,
+        theme::MADDER,
+        &fit(&card.heading, 1, w - 24),
+    );
     for (k, line) in lines.iter().enumerate() {
         draw.text(
             x + 12,
-            y + 8 + CELL_H + 6 + k as i32 * CELL_H,
+            y + 8 + LINE_H + 6 + k as i32 * LINE_H,
             1,
             theme::INK,
             line,
         );
     }
     // The progress bar, and the skip keys.
-    let bar_y = panel.bottom() - 16 - 10;
+    let bar_y = panel.bottom() - 6 - 16 - 10;
     let bar = Rect::new(x + 12, bar_y, w - 24, 6);
     draw.rect(bar, theme::LINEN_DK);
     let filled = bar.w * card.done as i32 / card.of.max(1) as i32;
@@ -324,6 +330,7 @@ pub fn draw_card(draw: &mut DrawList, card: &Card) {
         theme::INK_MUTED,
         "F7 skips a step, Shift+F7 ends it",
     );
+    panel
 }
 
 impl Running {
@@ -377,21 +384,21 @@ impl Running {
     }
 
     /// Run the coach for the frame and draw what it says. Not in a replay,
-    /// a menu or the first-person view.
-    pub(crate) fn draw_coach(&mut self, screen: (i32, i32)) {
+    /// a menu or the first-person view. Where the tutorial's card is, if it
+    /// is up.
+    pub(crate) fn draw_coach(&mut self, screen: (i32, i32)) -> Option<Rect> {
         if !self.conquest_match() || self.watching.is_some() {
-            return;
+            return None;
         }
         if self.coach.tutorial.is_none() && !self.coach.hints_on {
-            return;
+            return None;
         }
         let now = self.now_ms();
         let snap = self.coach_snapshot();
         if let Some(t) = &mut self.coach.tutorial {
             t.update(now, &snap);
             if let Some(card) = t.card(now) {
-                draw_card(&mut self.hud.draw, &card);
-                return;
+                return Some(draw_card(&mut self.hud.draw, &card));
             }
             self.coach.tutorial = None;
         }
@@ -401,6 +408,7 @@ impl Running {
         {
             crate::hud::draw_hint(&mut self.hud.draw, screen, text, 1);
         }
+        None
     }
 
     /// F7: skip the tutorial's step; with Shift, drop the tutorial.
@@ -537,13 +545,13 @@ mod tests {
         for s in &STEPS {
             assert!(s.text.is_ascii() && s.title.is_ascii());
             // The card shows at most six lines of text.
-            assert!(wrap(s.text, 42).len() <= 6, "{}", s.title);
+            assert!(wrap(s.text, 1, 336).len() <= 6, "{}", s.title);
         }
         for r in &RULES {
             assert!(r.text.is_ascii());
             // A hint is one line: it must fit a 1280-wide screen.
-            assert!(r.text.len() * 8 < 1000);
+            assert!(gc_ui::draw::text_width(r.text, 1) < 1000);
         }
-        assert!(FINISH.is_ascii() && wrap(FINISH, 42).len() <= 6);
+        assert!(FINISH.is_ascii() && wrap(FINISH, 1, 336).len() <= 6);
     }
 }

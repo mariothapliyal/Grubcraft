@@ -9,10 +9,10 @@
 
 use std::fmt::Write as _;
 
-use crate::draw::{CELL_H, CELL_W, Color, DrawList, Rect, fit, mix, text_width, wrap};
+use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, text_width, wrap};
 use crate::hud::{
     HudEvent, HudInput, WIDGET_QUEUE, WIDGET_TIPS, draw_portrait, health_color, ink_meter,
-    linen_light, muted_ink, rgb,
+    label_lines, linen_light, muted_ink, rgb,
 };
 use crate::icons::{self, Icon};
 use crate::lobby::thousands;
@@ -259,7 +259,7 @@ fn top_item(
     value: &str,
     color: Color,
 ) -> Option<i32> {
-    let vx = x + text_width(label, 1) + CELL_W;
+    let vx = x + text_width(label, 1) + 8;
     let end = vx + text_width(value, 1);
     if end > limit {
         return None;
@@ -527,11 +527,21 @@ pub(crate) fn draw_structure(
             2,
         );
         let inner = rect.inset(4);
-        let chars = (inner.w / CELL_W).max(1) as usize;
-        draw.text(inner.x, inner.y, 1, theme::INK, &fit(item.name, chars));
-        if let Some(initial) = item.name.chars().next() {
-            let mid = Rect::new(inner.x, inner.y + 18, inner.w, (inner.h - 18 - 8).max(0));
-            draw.text_centered(mid, 2, muted_ink(), &initial.to_string());
+        // The name over the progress bar: on two lines where it needs them,
+        // and otherwise with its initial under it, where there is room.
+        let mut lines = label_lines(item.name, inner.w);
+        let under = Rect::new(inner.x, inner.y + 18, inner.w, inner.h - 18 - 8);
+        if lines.len() > 1 && under.h < 12 {
+            lines = vec![fit(item.name, 1, inner.w)];
+        }
+        for (k, line) in lines.iter().enumerate() {
+            draw.text(inner.x, inner.y + 14 * k as i32, 1, theme::INK, line);
+        }
+        if lines.len() == 1
+            && under.h >= 26
+            && let Some(initial) = item.name.chars().next()
+        {
+            draw.text_centered(under, 2, muted_ink(), &initial.to_string());
         }
         if i == 0 || item.progress > 0 {
             let bar = Rect::new(inner.x, inner.bottom() - 8, inner.w, 8);
@@ -553,14 +563,10 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
     let portrait = Rect::new(inner.x, inner.y, side, side);
     draw_portrait(draw, portrait, s.color, s.name, 2);
     let x = portrait.right() + 6;
-    let chars = ((inner.right() - x) / CELL_W).max(1) as usize;
-    let button = if s.tips_open.is_some() {
-        INFO_W as usize / CELL_W as usize
-    } else {
-        0
-    };
-    let name_room = chars.saturating_sub(button).max(1);
-    draw.text_bold(x, inner.y, 1, theme::INK, &fit(s.name, name_room));
+    let room = inner.right() - x;
+    let button = if s.tips_open.is_some() { INFO_W } else { 0 };
+    let name_room = (room - button).max(8);
+    draw.text_bold(x, inner.y, 1, theme::INK, &fit(s.name, 1, name_room));
     let hp = s.hp as f32 / s.max_hp.max(1) as f32;
     ink_meter(
         draw,
@@ -572,7 +578,7 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
     if let Some((held, cap)) = s.larvae {
         let _ = write!(numbers, "  Larvae {held}/{cap}");
     }
-    draw.text(x, inner.y + 34, 1, muted_ink(), &fit(&numbers, chars));
+    draw.text(x, inner.y + 34, 1, muted_ink(), &fit(&numbers, 1, room));
 
     let state = if let Some(done) = s.building {
         Some((format!("Building {}%", done.min(100)), theme::WOAD))
@@ -613,7 +619,6 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
             (now.to_string(), muted_ink()),
         ]
     });
-    let chars = (inner.w / CELL_W).max(1) as usize;
     let mut y = portrait.bottom() + 6;
     let dam = s.dam.into_iter().flat_map(|d| {
         let line = (d.line.to_string(), theme::INK);
@@ -637,12 +642,12 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
         .chain(gate)
         .chain(dam)
     {
-        for line in wrap(&text, chars) {
-            if y + CELL_H > inner.bottom() {
+        for line in wrap(&text, 1, inner.w) {
+            if y + LINE_H > inner.bottom() {
                 return;
             }
             draw.text(inner.x, y, 1, color, &line);
-            y += CELL_H;
+            y += LINE_H;
         }
     }
 }
@@ -665,11 +670,11 @@ pub(crate) fn draw_tips(
     const ICON: i32 = 24;
     let w = TIPS_W.min(field.w - 8);
     let text_x = PAD + ICON + 8;
-    let chars = ((w - text_x - PAD) / CELL_W).max(1) as usize;
-    let wrapped: Vec<Vec<String>> = card.lines.iter().map(|l| wrap(l.text, chars)).collect();
+    let room = w - text_x - PAD;
+    let wrapped: Vec<Vec<String>> = card.lines.iter().map(|l| wrap(l.text, 1, room)).collect();
     let body: i32 = wrapped
         .iter()
-        .map(|w| (w.len() as i32 * CELL_H).max(ICON) + 8)
+        .map(|w| (w.len() as i32 * LINE_H).max(ICON) + 8)
         .sum();
     let h = PAD + 22 + body + PAD - 4;
     let r = Rect::new(tray.x, (tray.y - h - 8).max(field.y + 4), w, h);
@@ -683,7 +688,7 @@ pub(crate) fn draw_tips(
         r.y + PAD - 1,
         1,
         theme::MADDER,
-        &fit(&head, chars),
+        &fit(&head, 1, w - 2 * PAD - 20),
     );
     if card.closable {
         let x = Rect::new(r.right() - 24, r.y + 6, 18, 18);
@@ -703,16 +708,16 @@ pub(crate) fn draw_tips(
     }
     let mut y = r.y + PAD + 22;
     for (line, lines) in card.lines.iter().zip(&wrapped) {
-        let row_h = (lines.len() as i32 * CELL_H).max(ICON);
+        let row_h = (lines.len() as i32 * LINE_H).max(ICON);
         icons::icon(
             draw,
             Rect::new(r.x + PAD, y + (row_h - ICON) / 2, ICON, ICON),
             line.icon,
             theme::WOAD,
         );
-        let top = y + (row_h - lines.len() as i32 * CELL_H) / 2;
+        let top = y + (row_h - lines.len() as i32 * LINE_H) / 2;
         for (i, text) in lines.iter().enumerate() {
-            draw.text(r.x + text_x, top + i as i32 * CELL_H, 1, theme::INK, text);
+            draw.text(r.x + text_x, top + i as i32 * LINE_H, 1, theme::INK, text);
         }
         y += row_h + 8;
     }
@@ -807,10 +812,10 @@ mod tests {
 
     #[test]
     fn long_lines_wrap_at_spaces_to_the_card() {
-        let lines = wrap(UNPOWERED, 28);
-        assert!(lines.len() >= 2 && lines.iter().all(|l| l.chars().count() <= 28));
+        let lines = wrap(UNPOWERED, 1, 224);
+        assert!(lines.len() >= 2 && lines.iter().all(|l| text_width(l, 1) <= 224));
         assert_eq!(lines.join(" "), UNPOWERED);
-        assert_eq!(wrap("Powered", 28), ["Powered"]);
+        assert_eq!(wrap("Powered", 1, 224), ["Powered"]);
     }
 
     #[test]

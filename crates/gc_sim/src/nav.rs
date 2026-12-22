@@ -48,6 +48,7 @@ use core::cmp::Reverse;
 use gc_fixed::{Angle, Fx, FxVec2};
 
 use crate::regiments::Regiments;
+use crate::room::Room;
 use crate::structures::Refusal;
 use crate::{MAX_PARTIES, PlayerId, StateHasher, UnitStats};
 
@@ -159,6 +160,9 @@ const SMOOTH_REACH: i32 = 48;
 /// route's search costs a part of the work and spreads the rest over the
 /// march instead of spending it all on the tick it was ordered.
 const FILL_PORTALS: usize = 16;
+/// Most cells a search inside one sector may have waiting (eight for each
+/// cell of the sector, and a few): what comes beyond that is left out.
+const SECTOR_HEAP: usize = (SECTOR * SECTOR) as usize * 8 + 8;
 /// Upper bound on cells in one route before smoothing.
 const CHAIN_CAPACITY: usize = 32_768;
 const NONE: u32 = u32::MAX;
@@ -676,6 +680,7 @@ impl Grid {
 }
 
 /// Scratch space for searches, reserved up front so ticks never allocate.
+#[derive(Clone)]
 struct Search {
     /// Search within one sector, indexed by cell within the sector.
     g: Vec<u32>,
@@ -686,6 +691,7 @@ struct Search {
     want: Vec<u32>,
     weights: Vec<u32>,
     stamp: u32,
+    /// [`SECTOR_HEAP`] entries at most.
     heap: BinaryHeap<Reverse<(u32, u32)>>,
     /// Search over the portal graph (two extra nodes: start and goal).
     node_g: Vec<u32>,
@@ -699,7 +705,7 @@ struct Search {
     /// Cells of the portal route: start, portals, goal.
     coarse: Vec<u32>,
     /// Cells of the route being built, before smoothing.
-    chain: Vec<u32>,
+    chain: Room<u32>,
     work: u32,
     /// Sectors linked during a change made on several grids, kept while
     /// it lasts (see [`Search::linked`]); `None` at any other time.
@@ -708,6 +714,7 @@ struct Search {
 
 /// A sector's links within it as [`Grid::sector_costs`] found them, and
 /// all they were found from: the sector's weights and its nodes' cells.
+#[derive(Clone)]
 struct Linked {
     sec: u32,
     weights: Vec<u32>,
@@ -772,7 +779,7 @@ impl Search {
             want: vec![0; cells],
             weights: vec![0; cells],
             stamp: 0,
-            heap: BinaryHeap::with_capacity(cells * 8 + 8),
+            heap: BinaryHeap::with_capacity(SECTOR_HEAP),
             node_g: vec![0; 2],
             node_parent: vec![NONE; 2],
             node_seen: vec![0; 2],
@@ -781,7 +788,7 @@ impl Search {
             node_heap: BinaryHeap::with_capacity(8),
             links: Vec::new(),
             coarse: Vec::with_capacity(2),
-            chain: Vec::with_capacity(CHAIN_CAPACITY),
+            chain: Room::of(CHAIN_CAPACITY),
             work: 0,
             linked: None,
         }
@@ -857,8 +864,7 @@ impl Search {
                 let nl = ((ny - y0) * SECTOR + (nx - x0)) as usize;
                 // As `grid.step_cost`, with this cell's weight found once.
                 let ng = g + if diagonal { 7 } else { 5 } * (here + grid.weight(n, berth));
-                if (self.seen[nl] != self.stamp || ng < self.g[nl])
-                    && self.heap.len() < self.heap.capacity()
+                if (self.seen[nl] != self.stamp || ng < self.g[nl]) && self.heap.len() < SECTOR_HEAP
                 {
                     self.seen[nl] = self.stamp;
                     self.g[nl] = ng;
@@ -952,8 +958,7 @@ impl Search {
                 }
                 let nl = (ny * SECTOR + nx) as usize;
                 let ng = g + if diagonal { 7 } else { 5 } * (here + self.weights[nl]);
-                if (self.seen[nl] != self.stamp || ng < self.g[nl])
-                    && self.heap.len() < self.heap.capacity()
+                if (self.seen[nl] != self.stamp || ng < self.g[nl]) && self.heap.len() < SECTOR_HEAP
                 {
                     self.seen[nl] = self.stamp;
                     self.g[nl] = ng;
@@ -979,7 +984,7 @@ impl Search {
         let (x, y) = grid.xy(to);
         let mut l = ((y - y0) * SECTOR + (x - x0)) as u32;
         while self.parent[l as usize] != NONE {
-            if self.chain.len() == self.chain.capacity() {
+            if self.chain.is_full() {
                 self.chain.truncate(start);
                 return false;
             }
@@ -1141,6 +1146,7 @@ enum Route {
 /// bringing each up to date when the ground changes, and the cells round
 /// its own gates: the rest it shares with the shared grid (see
 /// [`cells`]).
+#[derive(Clone)]
 pub struct Nav {
     /// The grid each side may walk; empty on an open plane with no map
     /// (tests), where everyone walks straight. The first is shared by every
@@ -1174,6 +1180,7 @@ pub struct Nav {
 
 /// Regiments waiting for a search, oldest first: a ring buffer with room
 /// for every regiment, which each appear in it at most once.
+#[derive(Clone)]
 struct Queue {
     slots: Vec<u32>,
     head: usize,
@@ -2192,7 +2199,7 @@ fn find(
                 && s.sector(grid, sec, prev, Some(c), berth)
                 && s.append_sector_route(grid, sec, c);
             if !filled {
-                if s.chain.len() == s.chain.capacity() {
+                if s.chain.is_full() {
                     truncated = true;
                     break;
                 }

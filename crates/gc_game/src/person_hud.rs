@@ -10,7 +10,7 @@
 //! Nothing here moves or shakes, so reduced shake needs nothing from it.
 
 use gc_ui::Rect;
-use gc_ui::draw::{CELL_W, fit, text_height, text_width};
+use gc_ui::draw::{fit, text_height, text_width};
 
 /// A stamina at or under this cannot pay a dodge (20): the bar turns red.
 pub const LOW_STAMINA: u8 = 20;
@@ -95,8 +95,7 @@ pub fn status_rect(screen: (i32, i32), text: &str) -> Rect {
 
 /// `message` cut so its box fits a screen `screen_w` wide.
 pub fn status_text(message: &str, screen_w: i32) -> String {
-    let chars = ((screen_w - 2 * MARGIN - 16) / CELL_W).max(1) as usize;
-    fit(message, chars)
+    fit(message, 1, screen_w - 2 * MARGIN - 16)
 }
 
 /// Where the wheel's slice centres lie from the crosshair, in UI pixels.
@@ -131,11 +130,11 @@ pub fn wheel_line(picked: Option<usize>, screen_w: i32) -> String {
         Some(n) => format!("Group {n} (1 to 9 pick)"),
         None => "Recalled group, else near you (1 to 9)".into(),
     };
-    let chars = ((screen_w - 2 * MARGIN - 16) / CELL_W).max(1) as usize;
-    if full.chars().count() <= chars {
+    let room = screen_w - 2 * MARGIN - 16;
+    if text_width(&full, 1) <= room {
         full
     } else {
-        fit(&short, chars)
+        fit(&short, 1, room)
     }
 }
 
@@ -149,9 +148,9 @@ pub fn wheel_line_rect(screen: (i32, i32), text: &str) -> Rect {
     Rect::new(x, y.min(screen.1 - MARGIN - h).max(MARGIN), w, h)
 }
 
-/// The width of one tile: "9 9+" at most, in the cell font, and padded.
+/// The width of one tile: room for "9 9+" at most, and padding.
 pub fn tile_width() -> i32 {
-    text_width("9 9+", 1) + 4
+    36
 }
 
 /// A tile's height: the label row and two thin meters.

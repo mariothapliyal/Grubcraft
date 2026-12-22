@@ -1,0 +1,15 @@
+[package]
+name = "gc_type"
+description = "The interface's two typefaces: their measures and their glyphs' pixels, with no GPU code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ab_glyph_rasterizer.workspace = true
+skrifa.workspace = true
+
+[lints]
+workspace = true

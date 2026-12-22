@@ -10,6 +10,8 @@
 //!   computer players use.
 //! - [`restage`]: a battle of a Conquest match set out again on its own.
 //! - [`play`]: a whole battle driven headless, tick by tick.
+//! - [`rebuild`]: a match built again from its recording, on a worker thread.
+//! - [`twin`]: the match on a thread of its own, behind the one drawn.
 //! - [`cover`]: the computer playing for people who dropped out of a
 //!   network match, until they are back.
 //! - [`Tables`]: the unit tables a battle is set out with.
@@ -24,8 +26,10 @@ mod frontage_tests;
 #[cfg(test)]
 mod online_tests;
 pub mod play;
+pub mod rebuild;
 pub mod restage;
 pub mod terrain_view;
+pub mod twin;
 
 use gc_ai::Faction;
 use gc_data::{GameData, UnitRecord};

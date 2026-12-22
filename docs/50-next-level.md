@@ -195,8 +195,13 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | Step | State | Pull request |
 |---|---|---|
 | Read the whole codebase, write the area pages and this plan | done 2026-12-22 | #508 |
-| 1a. Computer players stop freezing the match | built 2026-12-22: worst tick with six Generals 623 ms to 9.8 ms | #509 |
-| 1b. Draw the men you can see | built 2026-12-22: far armies thin out instead of vanishing, men off screen are not animated | #509 |
-| 1c. Bugs you would trip over | built 2026-12-22 | #509 |
-| 1d. The Guide tells the truth | built 2026-12-22 | #509 |
-| Waves 2 to 7 | planned | |
+| 1a. Computer players stop freezing the match | merged 2026-12-22: worst tick with six Generals 623 ms to 9.8 ms | #509 |
+| 1b. Draw the men you can see | merged 2026-12-22: far armies thin out instead of vanishing, men off screen are not animated | #509 |
+| 1c. Bugs you would trip over | merged 2026-12-22 | #509 |
+| 1d. The Guide tells the truth | merged 2026-12-22 | #509 |
+| 2a. Split `main.rs` | built 2026-12-23: 13,292 lines to 3,400 and nineteen files, each a pure move | next |
+| 2b. Twin worlds | groundwork built 2026-12-23: a world can be copied at any tick, and every golden plays the same through a twin on its own thread; not in the game yet | next |
+| 2c. Save and continue | groundwork built 2026-12-23: the lobby is in the recording, a recorder can carry on, saves are written off the frame; no button yet | next |
+| 3a. Real type (UI-1, first two of three stages) | built 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | next |
+| 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | built 2026-12-23 | next |
+| The rest of waves 2 to 7 | planned | |

@@ -180,7 +180,7 @@ mod tests {
             for lesson in &p.lessons {
                 assert!(lesson.title.len() <= TITLE_MAX, "{f:?} {}", lesson.title);
                 assert!(
-                    crate::draw::wrap(lesson.text, 50).len() <= 6,
+                    crate::draw::wrap(lesson.text, 1, 400).len() <= 6,
                     "{f:?} {}",
                     lesson.title
                 );

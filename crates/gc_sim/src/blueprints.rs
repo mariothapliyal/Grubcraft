@@ -47,7 +47,7 @@ pub struct Plan {
 /// the plan is dropped: ground it can't get to is never cleared.
 const CLEARS: u8 = 3;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Blueprints {
     /// In the order they were planned.
     plans: Vec<Plan>,

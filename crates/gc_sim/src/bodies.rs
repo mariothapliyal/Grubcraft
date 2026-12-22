@@ -159,6 +159,7 @@ struct Man {
 
 /// The tick's working lists, reserved when the world is made. Not part of
 /// the world's state: they are filled afresh every tick.
+#[derive(Clone)]
 pub struct Scratch {
     /// The men who may be pushed, in the tick's order, and where they stand.
     men: Vec<Man>,

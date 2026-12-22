@@ -35,6 +35,7 @@ use crate::economy::Resource;
 use crate::gates::GateMode;
 use crate::nav::{CELLS_PER_TILE, CLEARANCE, Door, Nav};
 use crate::regiments::{Order, RegimentHandle, Regiments};
+use crate::room::Room;
 use crate::siege_kit::{
     BRACE_TILES, BRACED_PERCENT, BREACH_RUBBLE_TILES, BREAKER_MIN_TILES, Engine, KitTwist,
     SPREAD_HALF_PERCENT, SPREAD_PERCENT, SPREAD_TILES,
@@ -867,6 +868,7 @@ pub(crate) enum Work {
 }
 
 /// Every building on the field, and which regiments are attacking which.
+#[derive(Clone)]
 pub struct Structures {
     buildings: Vec<BuildingStats>,
     generation: Vec<u16>,
@@ -1028,7 +1030,7 @@ pub struct Structures {
     pub(crate) pools: Vec<crate::towers::Pool>,
     /// Tiles burning ground covers, to be set alight (the world's fires
     /// take them each tick).
-    pub(crate) kindle: Vec<(i32, i32)>,
+    pub(crate) kindle: Room<(i32, i32)>,
     /// The walled towns (see [`crate::towns`]).
     pub(crate) towns: crate::towns::Towns,
     /// Gates, by slot (see [`crate::gates`]): how each is set, whom its
@@ -1147,7 +1149,7 @@ impl Structures {
             tolled: Vec::with_capacity(n),
             pools: Vec::with_capacity(crate::towers::MAX_POOLS),
             // Each pool covers a 5 x 5 square.
-            kindle: Vec::with_capacity(crate::towers::MAX_POOLS * 25),
+            kindle: Room::of(crate::towers::MAX_POOLS * 25),
             towns: Default::default(),
             gate: vec![GateMode::Auto; n],
             gate_door: vec![Door::default(); n],

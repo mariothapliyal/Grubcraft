@@ -6,7 +6,7 @@ Answer "how do I do X in the game?" from this file first. Facts come from `docs/
 
 Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment** = a block of soldiers. **Worker** = Hands, Gnawers, Tuners, Ledger Clerks.
 
-## 1. Controls and hotkeys [docs/08-ui-ux.md, docs/42-armies-that-march.md, docs/43-heroes.md, docs/46-first-person-hero.md, crates/gc_ui/src/hud.rs (HELP_GROUPS), crates/gc_game/src/main.rs]
+## 1. Controls and hotkeys [docs/08-ui-ux.md, docs/42-armies-that-march.md, docs/43-heroes.md, docs/46-first-person-hero.md, crates/gc_ui/src/hud.rs (HELP_GROUPS), crates/gc_game/src/input.rs, crates/gc_game/src/sandbox_tools.rs]
 
 **Command grid** (bottom-right, 4 x 3): `Q W E R / A S D F / Z X C V`.
 
@@ -85,7 +85,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - `Alt+Enter` (or `Ctrl+Cmd+F` on a Mac) switches fullscreen, the same as Settings' **Fullscreen** toggle, and saves it.
 - `F11` or backquote: dev overlay.
 
-**Command-line flags** [crates/gc_game/src/main.rs]
+**Command-line flags** [crates/gc_game/src/options.rs]
 - `--sandbox`; `--conquest ribcage_pass|four_teeth|land-random|land-mixed|...`; `--battle recruit|veteran|general|warlord` (`--players 3` for a three-way free-for-all, 2 to 6); `--host`; `--join ADDRESS`; `--password PW`; `--menu`/`--no-menu`; `--map NAME-or-FILE`; `--seed N`.
 - `--showroom all|buildings|NAME[,NAME]`; `--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel`; `--viewer NAME|start`; `--siege`; `--gate-march N` (a regiment through each gate, looking at the Nth); `--bridge-scene` (a Conquest match with a two-lane Timber Bridge over the nearest crossing from your start and a regiment marching over it); `--watch REPLAY`.
 - Look and display: `--time-of-day`, `--sky`, `--look`, `--weather`, `--air`, `--no-audio`, `--no-shadows`, `--no-aa`, `--no-glow`, `--no-kept-ground` (work the ground out afresh every frame, to measure the kept ground), `--ultra-relief on|off` (Ultra's relief from the textures' heights, to compare in a screenshot; it also switches off the steep parallax of the building and unit detail), `--ultra-shadows on|off` (Ultra's near shadow map, its contact-hardening shadow edges and its sun shafts, to compare in a screenshot; off gives High's shadows and air), `--ultra-detail on|off` (Ultra's 512 px detail, unit class maps and parallax over buildings and units, against the Standard detail High has), `GC_SHOWROOM_VIEW=SCALE[,YAW[,PITCH[,DX[,DZ[,DY]]]]]` (a dev knob: close the showroom's camera in on a wall, a roof or an arm), `--haze on|off` (High and Ultra's heat haze over fires and shock rings from blasts, to compare in a screenshot; none under Clarity; under reduced shake no rings and 35% of the shimmer), `--fx-demo` / `--fx-still` (every particle effect at the camera's focus, now with a pool of burning ground, torches, a fire-pot's trail, a big blaze and a blast past the first twelve stations; add `--siege` to see them beside soldiers), `--marks-demo` (a scripted set of ruts, scorch and a wound patch at the focus, for stills of the ground's marks on High and Ultra; see [31](31-surface-detail.md#graphics-stage-5-the-battlefield-remembers-2026-12-02)), `--filmic on|off` (High and Ultra's hue-keeping film curve and graded colour table against Balanced's old curve, to compare in a screenshot), `--no-governor` (hold High and Ultra's looks whatever the frame time, for screenshots and timing), `GC_MIST_HOUR=H` (a dev knob: the valley mist of that hour of the day, 6 for the dawn's thickest), the dev knob `GC_CAMERA_AT=X,Z[,YAW[,PITCH]]` or `land:NAME[,YAW[,PITCH]]` (start the strategy camera over a tile, or over the cliffs of a land, at an angle in degrees, to take screenshots of mountains; a low PITCH with `--distance` is an eye-height view), `GC_FELL_AT=N` (a dev knob: at frame N fell every tree and bush within 12 tiles of the camera's focus, to see the contact field clear), `--draw`, `--lod`, `--render-scale`, `--world-scale 0.5..1` (fix the 3D world's resolution), `--gpu-times` (with `--frames`: each pass's GPU time at exit), `--latency`, `--overlay`.
@@ -213,7 +213,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - **Town life** (pictures only): forge sparks, walled-town lanterns at dusk, ox and supply carts.
 - **Clearing** (`S`): scrub 3 s, woods 8 s (3 Grub of timber), thicket 15 s (5 Grub).
 
-## 7. Game modes and how to start them [docs/06-game-modes.md, docs/08-ui-ux.md, crates/gc_game/src/main.rs]
+## 7. Game modes and how to start them [docs/06-game-modes.md, docs/08-ui-ux.md, crates/gc_game/src/input.rs, crates/gc_game/src/match_setup.rs]
 
 **Main menu:** Play (Host a game, Join a game), Sandbox, Replays, Learn (First Harvest, faction primers), Unit viewer, Settings, Guide, Exit.
 

@@ -529,6 +529,7 @@ pub(crate) fn right_of(dir: FxVec2) -> FxVec2 {
 }
 
 /// The brigades on the march, and each regiment's place in its own.
+#[derive(Clone)]
 pub(crate) struct Brigades {
     /// [`PER_PARTY`] for each party, in turn.
     pool: Vec<Brigade>,

@@ -1,5 +1,7 @@
 # Findings: game application (`game-app`)
 
+Line numbers in `crates/gc_game/src/main.rs` in this file are from before that file was split. `docs/codebase/game-app.md` lists where each part went.
+
 Repo main 4827c14, read 2026-12-21. Line numbers are in `crates/gc_game/src/main.rs` unless a file is named. Nothing was built or run, so every time in milliseconds is either quoted from the docs (with its source) or marked as an estimate.
 
 Read in full: `main.rs`, `selection.rs`, `online.rs`, `replays.rs`. Read in large part: `hud.rs` (1 to 2900), `take_command.rs`, `camera.rs`, `conquest_card.rs`, `resolution.rs`, `post_game.rs`, `gc_net/src/lan.rs` pacing. Only headers and call sites: `wall_tool.rs`, `conquest.rs`, `siege_plan.rs`, `fortress.rs`, `coach.rs`, `parley.rs`, `company_ui.rs`. Those bodies were not audited.

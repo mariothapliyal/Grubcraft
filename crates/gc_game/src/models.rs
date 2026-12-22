@@ -3,7 +3,7 @@
 //! the build script and embedded in the executable, and the choice of
 //! which animation frame each soldier shows.
 
-use gc_assets::anim::{Act, JointPose, JointRecord, ROOT, Role, Weapon};
+use gc_assets::anim::{Act, JointPose, JointRecord, Mask, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
 use gc_assets::ground::Ground;
 use gc_assets::model::{ModelVertex, Models, POSITION_SCALE};
@@ -159,6 +159,80 @@ struct ModelClips {
     lying: Vec<Option<glam::Vec2>>,
     staggers: Vec<MoveClip>,
     finishes: Vec<MoveClip>,
+    gait: Gait,
+    release: f32,
+    brace: f32,
+    /// Whether its skeleton tells the legs from the upper body, so a move
+    /// can be laid on one of them.
+    layered: bool,
+}
+
+/// How a model covers ground: its height, and the tiles one cycle of its
+/// walk and of its run carry it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gait {
+    pub height: f32,
+    pub walk: f32,
+    pub run: f32,
+}
+
+/// The ground one cycle of a walk and of a run covers, in heights of the
+/// model, by its rig: a man's, then the rigs that move otherwise (a rider
+/// and horse; creatures, engines and beasts with no human legs).
+const MAN_STRIDE: (f32, f32) = (0.9, 1.9);
+const MOUNT_STRIDE: (f32, f32) = (1.2, 2.4);
+const SCUTTLE_STRIDE: (f32, f32) = (0.8, 1.4);
+
+fn gait_of(models: &Models<'_>, model: usize) -> Gait {
+    let height = models.models[model].height;
+    let anim = &models.anim;
+    let rig = anim.fit(model).map(|fit| {
+        let joints = anim.joints_of(fit.skeleton as usize);
+        let feet = joints.iter().any(|j| j.role == Role::FootL as u8);
+        let name = &anim.skeletons[fit.skeleton as usize].name;
+        (feet, name.starts_with(b"H_"))
+    });
+    let (walk, run) = match rig {
+        Some((true, true)) => MOUNT_STRIDE,
+        Some((true, false)) => MAN_STRIDE,
+        _ => SCUTTLE_STRIDE,
+    };
+    Gait {
+        height,
+        walk: height * walk,
+        run: height * run,
+    }
+}
+
+/// How much of its guard a model with a long weapon takes up to brace: half
+/// way from level to raised, the point slants up at a rider's chest.
+const POLE_BRACE: f32 = 0.45;
+
+/// How far through its shot clip each model looses, read off the clips'
+/// poses; 0.5 for any other.
+fn release_of(name: &str) -> f32 {
+    match name {
+        // The bow is held at full draw, then let go.
+        "Yumi Ashigaru" | "Yabusame Riders" => 0.73,
+        // A gun or a lance of light kicks at once.
+        "Crossbow Auditors" | "Prism Lancers" | "The Refractor" => 0.15,
+        "Ishibiya" => 0.83,
+        "Shellbacks" | "Monolith" => 0.6,
+        "Lantern Wraiths" | "Broodmother Bulk" | "Fire Spirit" | "Spitters" | "Skyglass" => 0.55,
+        "War Kite" | "Mausoleum Engine" => 0.45,
+        _ => 0.5,
+    }
+}
+
+/// Whether `model`'s skeleton has both legs and an upper body to mask.
+fn layered(models: &Models<'_>, model: usize) -> bool {
+    let anim = &models.anim;
+    anim.fit(model).is_some_and(|fit| {
+        let joints = anim.joints_of(fit.skeleton as usize);
+        [Mask::Legs, Mask::Upper]
+            .iter()
+            .all(|&m| joints.iter().any(|j| j.masks & (1 << m as u8) != 0))
+    })
 }
 
 /// The `k`th of `all`, round and round.
@@ -474,6 +548,13 @@ impl Clips {
                     dies,
                     staggers: choices(Act::Stagger),
                     finishes: choices(Act::Finish),
+                    gait: gait_of(models, m),
+                    release: release_of(models.models[m].name()),
+                    brace: match weapon {
+                        Weapon::Spear | Weapon::Polearm => POLE_BRACE,
+                        _ => 1.0,
+                    },
+                    layered: layered(models, m),
                 }
             })
             .collect();
@@ -660,6 +741,33 @@ impl Clips {
         let own = self.by_model.get(model)?;
         let k = by_look(u32::from(look), DEATH_SALT) as usize % own.lying.len().max(1);
         *own.lying.get(k)?
+    }
+
+    /// How far through `model`'s shot clip it looses.
+    pub fn release(&self, model: usize) -> f32 {
+        self.by_model[model].release
+    }
+
+    /// How much of its guard `model` takes up when it is braced.
+    pub fn brace(&self, model: usize) -> f32 {
+        self.by_model[model].brace
+    }
+
+    /// How `model` covers ground.
+    pub fn gait(&self, model: usize) -> Gait {
+        self.by_model[model].gait
+    }
+
+    /// Whether moves can be laid on `model`'s legs or upper body alone.
+    pub fn layered(&self, model: usize) -> bool {
+        self.by_model.get(model).is_some_and(|m| m.layered)
+    }
+
+    /// How far through matched kill `pair` its blow lands, and how long it
+    /// lasts in seconds.
+    pub fn contact(&self, pair: u16) -> Option<(f32, f32)> {
+        let p = self.pairs.get(usize::from(pair))?;
+        Some((p.contact, p.kill.seconds()))
     }
 
     /// The move `model` plays for `action`.

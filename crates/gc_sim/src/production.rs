@@ -54,6 +54,7 @@ fn supply(units: &[ConquestUnit], unit: UnitId) -> u32 {
 }
 
 /// Every building's training queue and rally point, by building slot.
+#[derive(Clone)]
 pub struct Production {
     build_percent: u32,
     /// The generation of the building each slot's queue belongs to: a slot

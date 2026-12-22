@@ -85,6 +85,7 @@ impl Answer {
             state: self.state,
             icon: self.icon,
             tip: &self.tip,
+            ..Default::default()
         }
     }
 }

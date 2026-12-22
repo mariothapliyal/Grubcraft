@@ -28,6 +28,8 @@ pub mod powers;
 pub mod primers;
 pub mod quick_start;
 pub mod settings;
+#[cfg(test)]
+mod text_check;
 pub mod ui;
 pub mod viewer;
 

@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Cut the interface's two faces down to what the game draws.
+
+Usage: subset_fonts.py GRENZE_LATIN GRENZE_LATIN_EXT FIRA_LATIN FIRA_LATIN_EXT
+
+The inputs are the 700 and 500 weight files of the npm packages
+@fontsource/grenze and @fontsource/fira-sans-condensed (files/*.woff), which
+split each face by script; the two halves are joined here.
+
+Writes crates/gc_type/fonts/*.ttf. Needs fontTools. The digits are pointed
+at the face's tabular figures, so numbers that change keep their width
+without the game reading any layout tables, and the tables it does not read
+(kerning, ligatures, hinting) are dropped.
+"""
+
+import pathlib
+import sys
+import tempfile
+
+from fontTools import subset
+from fontTools.merge import Merger
+from fontTools.ttLib import TTFont
+
+OUT = pathlib.Path(__file__).resolve().parent.parent / "crates/gc_type/fonts"
+# Basic Latin, Latin-1, Latin Extended-A, then the punctuation the game uses.
+KEEP = [*range(0x20, 0x7F), *range(0xA0, 0x180)]
+KEEP += [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E]
+KEEP += [0x2022, 0x2026, 0x2190, 0x2191, 0x2192, 0x2193, 0x2212]
+
+
+def tabular(font):
+    """Glyph name to tabular glyph name, from the face's `tnum` feature."""
+    table = font["GSUB"].table
+    lookups = set()
+    for record in table.FeatureList.FeatureRecord:
+        if record.FeatureTag == "tnum":
+            lookups.update(record.Feature.LookupListIndex)
+    swaps = {}
+    for index in sorted(lookups):
+        for sub in table.LookupList.Lookup[index].SubTable:
+            sub = getattr(sub, "ExtSubTable", sub)
+            swaps.update(getattr(sub, "mapping", {}))
+    return swaps
+
+
+def cut(source, out):
+    font = TTFont(source)
+    swaps = tabular(font)
+    for table in font["cmap"].tables:
+        for code in range(ord("0"), ord("9") + 1):
+            if code in table.cmap:
+                table.cmap[code] = swaps.get(table.cmap[code], table.cmap[code])
+    options = subset.Options()
+    options.layout_features = []
+    options.hinting = False
+    options.name_IDs = [0, 1, 2, 4, 6, 13, 14]
+    options.drop_tables += ["GSUB", "GPOS", "GDEF", "kern", "FFTM", "DSIG"]
+    cutter = subset.Subsetter(options)
+    cutter.populate(unicodes=KEEP)
+    cutter.subset(font)
+    font.flavor = None
+    font.save(out)
+
+
+def join(sources, name):
+    with tempfile.TemporaryDirectory() as temp:
+        parts = []
+        for i, source in enumerate(sources):
+            parts.append(f"{temp}/{i}.ttf")
+            cut(source, parts[-1])
+        font = Merger().merge(parts)
+    # A rebuild must give the same bytes.
+    font.recalcTimestamp = False
+    font["head"].created = font["head"].modified = 3_600_000_000
+    font.save(OUT / name)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 5:
+        sys.exit(__doc__)
+    join(sys.argv[1:3], "grenze-700.ttf")
+    join(sys.argv[3:5], "fira-sans-condensed-500.ttf")

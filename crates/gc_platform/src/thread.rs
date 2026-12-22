@@ -15,6 +15,27 @@ where
     thread::spawn(move || tagged_alloc::scope(tag, f))
 }
 
+/// The stack of a thread that ticks a world or thinks for a side: as much
+/// as a main thread gets, where such work used to run.
+const DEEP_STACK: usize = 8 << 20;
+
+/// Like [`spawn_tagged`], for a long job with a `name` that crash reports
+/// and profilers show, and a main thread's stack.
+///
+/// # Errors
+///
+/// When the system has no thread to give.
+pub fn spawn_named<T, F>(tag: Tag, name: &str, f: F) -> std::io::Result<JoinHandle<T>>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    thread::Builder::new()
+        .name(name.into())
+        .stack_size(DEEP_STACK)
+        .spawn(move || tagged_alloc::scope(tag, f))
+}
+
 /// Like [`std::thread::Scope::spawn`], but the new thread's allocations are
 /// charged to `tag` for as long as it runs.
 pub fn spawn_scoped_tagged<'scope, 'env, T, F>(

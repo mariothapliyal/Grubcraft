@@ -13,9 +13,9 @@ Tone: *whimsical-grim*. Warcraft III's bright, chunky, slightly comic world, wit
 - **Four playable factions** (below), each a different answer to "what do you do with a dead god?"
 - **The Grubfolk.** Small, stubborn, neutral farmers who live in hamlets around seeps. They trade, they hire out militia, and they hold grudges. See [07 · World and Maps](07-world-and-maps.md).
 - **Titan-spawn.** Feral creatures that grow from the corpse: gutworms, bile toads, marrow golems. They guard rich spots and drop loot (Warcraft-style creep camps).
-- **Mercenary companies** (planned). Bands of fighters with a captain and a price who camp at hamlets or wander between them, and serve whoever pays and keeps paying. See [18 · AI](18-ai.md#the-living-world-encounters).
+- **Mercenary companies** (built in M4, stage 3; see [47 · The Reach Lives](47-the-reach-lives.md), stage 3). Bands of fighters with a captain and a price who camp at hamlets or wander between them, and serve whoever pays and keeps paying. See [18 · AI](18-ai.md#the-living-world-encounters).
 - **Other peoples** (later). Factions met while exploring the Reach, friendly, neutral or hostile, each with its own mind and memory of how you treated it.
-- **The Titan itself.** It is still slightly alive. Its tremors reshape matches (see *Titan Events* in [04 · Economy](04-economy.md); not built yet).
+- **The Titan itself.** It is still slightly alive. Its tremors reshape matches (see *Titan Events* in [04 · Economy](04-economy.md); built in M4, stage 4, `gc_sim/src/titan.rs`).
 
 ---
 
@@ -102,7 +102,7 @@ Cost, hit points, build time and size for each: [21 · Buildings](21-buildings.m
 | Hands | 1 | 1 | 50 / 0 | Worker |
 | Yari Ashigaru | 1 | 28 | 120 / 0 | Spear line. **Brace** vs cavalry |
 | Yumi Ashigaru | 1 | 16 | 130 / 0 | Archers. **Fire Arrows** toggle for burning buildings |
-| Battering Ram | 1 | 1 | 100 / 0 | Siege, only hits buildings |
+| Battering Ram | 1 | 1 | 100 / 0 | Siege, only hits buildings (in a Siege; outside one it still wounds soldiers and has no roof, see [48 · Siege](48-siege.md)) |
 | Katana Samurai | 2 | 16 | 160 / 40 | Elite melee, high morale, **Kiai** shout breaks enemy morale |
 | Mounted Samurai | 2 | 8 | 180 / 40 | Shock cavalry, devastating charges |
 | Ember Rocket Cart | 2 | 4 | 150 / 60 | Long-range area artillery, inaccurate, terrifying |
@@ -187,10 +187,10 @@ Cost, hit points, build time and size for each: [21 · Buildings](21-buildings.m
 | Unit | Tier | Models | Cost (Grub/Marrow) | Role and signature |
 |---|---|---|---|---|
 | Gnawer | 1 | 1 | 50 / 0 | Worker, burrows in seeps, consumed to build |
-| Skitterlings | 1 | 32 | 100 / 0 | Fast, fragile swarm; evolves |
+| Skitterlings | 1 | 32 | 65 / 0 | Fast, fragile swarm; evolves |
 | Chitin Guard | 1 | 12 | 130 / 0 | Armoured melee anchor; evolves |
 | Reclaimer | 1 | 1 | 75 / 0 | Eats corpses into Grub, slow heal aura |
-| Drone-Moths | 2 | 6 | 120 / 30 | Air scouts, spore bombs, reveal burrowed units |
+| Drone-Moths | 2 | 6 | 100 / 25 | Air scouts, spore bombs, reveal burrowed units |
 | Broodmother Bulk | 2 | 1 | 160 / 60 | Siege, lobs larva sacs that hatch temporary Skitterlings |
 | Colossus Maw | 3 | 1 | 260 / 140 | Monster, **Devour** swallows enemy models whole, terror |
 

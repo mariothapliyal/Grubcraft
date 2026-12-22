@@ -65,6 +65,13 @@ impl MoveClip {
         self.pose(a, (a + 1) % self.frames, f - a as f32)
     }
 
+    /// The pose `phase` (0 to 1) of the way round it, as a loop.
+    pub fn round(&self, phase: f32) -> Pose {
+        let f = phase * self.frames as f32;
+        let a = (f as u32).min(self.frames - 1);
+        self.pose(a, (a + 1) % self.frames, f - a as f32)
+    }
+
     /// How long it plays, in seconds.
     pub fn seconds(&self) -> f32 {
         self.frames as f32 / self.fps

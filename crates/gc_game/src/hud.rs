@@ -26,7 +26,7 @@ use gc_ui::powers::{POWER_KEYS, PowerButton};
 use glam::{Vec2, Vec3};
 
 use crate::conquest_card::Action;
-use crate::{Running, from_fx_vec, fx_vec, sounds};
+use crate::{Running, from_fx_vec, fx_vec, overlay, sounds};
 use gc_map::{Kind, Map};
 use gc_match::battle::party_name;
 
@@ -1006,6 +1006,8 @@ impl Running {
             secs: v.left.as_secs_f32().ceil() as u32,
             voted: v.voted,
         });
+        let voting = vote_banner.is_some();
+        let field = gc_ui::hud::HudLayout::new(screen).field;
         let pause_banner = hold.as_ref().map(|h| PauseBanner {
             who: &h.who,
             secs: h.left.as_secs_f32().ceil() as u32,
@@ -1355,7 +1357,7 @@ impl Running {
         // Conquest's card goes over the battle grid, or takes all of it.
         if let Some((card, states)) = card {
             for (i, slot) in grid.iter_mut().enumerate() {
-                if card.slots[i].is_some() {
+                if let Some(action) = card.slots[i] {
                     let (icon, look) = card_look(card.slots[i]);
                     // A building's or its upgrade's own blurb, else the fixed line.
                     let blurb = match card.slots[i] {
@@ -1397,9 +1399,15 @@ impl Running {
                     {
                         tip = GATEHOUSE_TIP;
                     }
+                    let (price, detail) = if action.priced() {
+                        (card_details[i].as_str(), "")
+                    } else {
+                        ("", card_details[i].as_str())
+                    };
                     *slot = GridSlot {
                         label: &card_labels[i],
-                        detail: &card_details[i],
+                        detail,
+                        price,
                         state: states[i],
                         icon,
                         tip,
@@ -1539,6 +1547,7 @@ impl Running {
             gc_ui::hud::draw_chevrons(&mut hud.draw, x + 1, y + 1, rank, gc_ui::ui::theme::INK);
             gc_ui::hud::draw_chevrons(&mut hud.draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
         }
+        let over_field = hud.draw.quads.len();
         // The regiment the mouse rests on: its card, after the delay.
         let hover_card = hover.and_then(|(h, enemy)| {
             let r = self.world.regiments.get(h)?;
@@ -1703,8 +1712,23 @@ impl Running {
         {
             draw_hint(&mut self.hud.draw, screen, &text, 0);
         }
-        self.draw_coach(screen);
-        self.draw_siege_panel(screen);
+        let card = self.draw_coach(screen);
+        let siege = self.draw_siege_panel(screen);
+        let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
+        // Under the top bar, and the faction's power buttons.
+        let powers = if self.offered_powers().next().is_some() {
+            gc_ui::powers::ROW_BOTTOM
+        } else {
+            0
+        };
+        let room = overlay::news_room(screen.0, card, siege.into_iter().chain(vote));
+        let before = self.hud.draw.quads.len();
+        self.draw_news(room, field.y + powers + 4);
+        // Moved in under the HUD's own quads, so the bar's tips and the cards
+        // by the cursor stay on top of it.
+        let quads = &mut self.hud.draw.quads;
+        let news = quads.len() - before;
+        quads[over_field..].rotate_right(news);
         upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,
@@ -2860,28 +2884,27 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
     }
 }
 
-/// A line of help, centred just above the bar.
+/// A line of help, centred just above the bar, on two lines where the window
+/// is too narrow for one.
 /// `row` 0 is the line just above the bar, 1 the one above that.
 pub(crate) fn draw_hint(draw: &mut DrawList, screen: (i32, i32), text: &str, row: i32) {
-    let scale = 1;
-    let w = gc_ui::draw::text_width(text, scale);
-    let h = gc_ui::draw::text_height(scale);
-    let pad = 8;
+    use gc_ui::draw::{text_width, wrap};
+    let (h, pad) = (gc_ui::draw::LINE_H, 8);
+    let lines = wrap(text, 1, screen.0 - 4 * pad);
+    let w = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
+    let tall = h * lines.len() as i32;
     let panel = gc_ui::Rect::new(
         (screen.0 - w) / 2 - pad,
-        screen.1 - gc_ui::hud::BAR_HEIGHT - h - 3 * pad - row * (h + 3 * pad),
+        screen.1 - gc_ui::hud::BAR_HEIGHT - tall - 3 * pad - row * (h + 3 * pad),
         w + 2 * pad,
-        h + pad,
+        tall + pad,
     );
     draw.shadow(panel, 3);
     draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
-    draw.text(
-        panel.x + pad,
-        panel.y + pad / 2,
-        scale,
-        gc_ui::ui::theme::INK,
-        text,
-    );
+    for (i, line) in lines.iter().enumerate() {
+        let y = panel.y + pad / 2 + h * i as i32;
+        draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
+    }
 }
 
 /// Seconds a revive has left from the ticks the front of its queue has, or

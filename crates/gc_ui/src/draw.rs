@@ -1,10 +1,19 @@
-//! A flat list of coloured rectangles and bitmap glyphs, in UI pixels.
+//! A flat list of coloured rectangles and glyphs, in UI pixels, and the
+//! measures of the text they spell.
 
-/// Glyph cell of the bitmap font in `gc_render`, at text scale 1.
-pub const CELL_W: i32 = 8;
-pub const CELL_H: i32 = 16;
-/// First printable character in the font strip.
-const FIRST_CHAR: u8 = 32;
+use gc_type::{Face, GlyphCode, STEP};
+
+pub use gc_type::typable;
+
+/// Height of a line of body text, and of the rows the interface is laid out
+/// in.
+pub const LINE_H: i32 = 16;
+/// UI pixels to the em at text scale 1; larger scales are titles.
+const BODY_PX: u8 = 15;
+/// Titles are this many UI pixels to the em for each step of text scale.
+const TITLE_PX: u8 = 15;
+/// Pen steps to a UI pixel.
+const STEPS: i32 = (1.0 / STEP) as i32;
 /// Most quads one frame of UI may use; the rest are dropped.
 pub const MAX_QUADS: usize = 8192;
 /// Marks a quad as a solid rectangle rather than a glyph.
@@ -19,9 +28,16 @@ pub struct Quad {
     pub pos: [u16; 2],
     /// Size in UI pixels.
     pub size: [u16; 2],
-    /// Index into the font strip, or [`SOLID`].
+    /// A packed [`GlyphCode`], or [`SOLID`].
     pub glyph: u32,
     pub color: Color,
+}
+
+impl Quad {
+    /// The character this quad draws; `None` for a rectangle.
+    pub fn ch(&self) -> Option<char> {
+        GlyphCode::unpack(self.glyph).map(|g| g.ch)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,52 +94,109 @@ impl Rect {
     }
 }
 
-/// Width in pixels of `text` at integer text `scale`.
+/// The face and size of text at integer `scale`: body text at 1, and titles
+/// in the display face above it.
+pub fn face_of(scale: i32) -> (Face, u8) {
+    if scale <= 1 {
+        (Face::Body, BODY_PX)
+    } else {
+        (Face::Title, TITLE_PX.saturating_mul(scale.min(8) as u8))
+    }
+}
+
+/// The pen's movement for one character, in eighths of a UI pixel.
+fn steps(ch: char, scale: i32) -> i32 {
+    let (face, size) = face_of(scale);
+    gc_type::advance(face, size, ch)
+}
+
+fn steps_of(text: &str, scale: i32) -> i32 {
+    let (face, size) = face_of(scale);
+    gc_type::width(face, size, text)
+}
+
+/// Width in pixels of `text` at integer text `scale`, rounded up.
 pub fn text_width(text: &str, scale: i32) -> i32 {
-    text.chars().count() as i32 * CELL_W * scale
+    (steps_of(text, scale) + STEPS - 1) / STEPS
 }
 
 pub fn text_height(scale: i32) -> i32 {
-    CELL_H * scale
+    LINE_H * scale
 }
 
-/// `text` cut to at most `max_chars` characters, ending in `..` if cut.
-pub fn fit(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
+/// `text` cut to at most `width` pixels at `scale`, ending in `..` if cut.
+pub fn fit(text: &str, scale: i32, width: i32) -> String {
+    let room = width.max(0).saturating_mul(STEPS);
+    if steps_of(text, scale) <= room {
         return text.to_string();
     }
-    let keep = max_chars.saturating_sub(2);
-    let mut s: String = text.chars().take(keep).collect();
-    s.push_str("..");
-    s.chars().take(max_chars).collect()
+    let dot = steps('.', scale);
+    if 2 * dot > room {
+        return ".".repeat((room / dot.max(1)) as usize);
+    }
+    let mut used = 2 * dot;
+    let mut cut = 0;
+    for (at, ch) in text.char_indices() {
+        used += steps(ch, scale);
+        if used > room {
+            break;
+        }
+        cut = at + ch.len_utf8();
+    }
+    format!("{}..", text[..cut].trim_end())
 }
 
-/// `text` broken into lines of at most `width` characters, at spaces where
-/// it can (a word longer than a line is cut).
-pub fn wrap(text: &str, width: usize) -> Vec<String> {
-    let width = width.max(1);
+/// The longest end of `text` that is at most `width` pixels at `scale`, for
+/// a line being typed: the caret's end must show.
+pub fn tail(text: &str, scale: i32, width: i32) -> &str {
+    let room = width.max(0).saturating_mul(STEPS);
+    let mut used = 0;
+    let mut start = text.len();
+    for (at, ch) in text.char_indices().rev() {
+        used += steps(ch, scale);
+        if used > room {
+            break;
+        }
+        start = at;
+    }
+    &text[start..]
+}
+
+/// `text` broken into lines of at most `width` pixels at `scale`, at spaces
+/// where it can (a word longer than a line is cut).
+pub fn wrap(text: &str, scale: i32, width: i32) -> Vec<String> {
+    let room = width.max(0).saturating_mul(STEPS);
+    let space = steps(' ', scale);
     let mut lines = Vec::new();
     let mut line = String::new();
+    let mut used = 0;
     for word in text.split_whitespace() {
         let mut word = word;
         loop {
-            let used = line.chars().count();
-            let need = word.chars().count() + usize::from(used > 0);
-            if used + need <= width {
-                if used > 0 {
+            let gap = if line.is_empty() { 0 } else { space };
+            let need = steps_of(word, scale);
+            if used + gap + need <= room {
+                if gap > 0 {
                     line.push(' ');
                 }
                 line.push_str(word);
+                used += gap + need;
                 break;
             }
-            if used > 0 {
+            if !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
+                used = 0;
                 continue;
             }
-            // A word wider than the line: cut it.
+            // A word wider than the line: cut it, taking at least one
+            // character so the loop ends.
+            let mut taken = 0;
             let cut = word
                 .char_indices()
-                .nth(width)
+                .find(|&(at, ch)| {
+                    taken += steps(ch, scale);
+                    at > 0 && taken > room
+                })
                 .map_or(word.len(), |(at, _)| at);
             lines.push(word[..cut].to_string());
             word = &word[cut..];
@@ -184,26 +257,35 @@ impl DrawList {
         self.rect(Rect::new(r.right() - t, r.y + t, t, r.h - 2 * t), color);
     }
 
-    /// Bitmap text with its top-left at `(x, y)`. Characters outside
-    /// printable ASCII show as `?`.
+    /// Text with its line's top-left at `(x, y)`. Characters the face lacks
+    /// show as `?`.
     pub fn text(&mut self, x: i32, y: i32, scale: i32, color: Color, text: &str) {
-        for (i, ch) in text.chars().enumerate() {
-            if ch == ' ' {
+        self.text_from(x.saturating_mul(STEPS), y, scale, color, text);
+    }
+
+    /// [`DrawList::text`] with the pen given in eighths of a pixel.
+    fn text_from(&mut self, mut pen: i32, y: i32, scale: i32, color: Color, text: &str) {
+        let (face, size) = face_of(scale);
+        let height = clamp16(text_height(scale));
+        for (ch, steps) in gc_type::set(face, size, text) {
+            let at = pen;
+            pen = pen.saturating_add(steps);
+            if ch.is_whitespace() || at < 0 || y < 0 {
                 continue;
             }
-            let code = if (' '..='~').contains(&ch) {
-                ch as u8
-            } else {
-                b'?'
+            let code = GlyphCode {
+                face,
+                size,
+                ch,
+                eighth: (at % STEPS) as u8,
             };
-            let gx = x + i as i32 * CELL_W * scale;
-            if gx < 0 || y < 0 {
-                continue;
-            }
+            // The quad is the room the glyph takes, so neighbours meet and
+            // never overlap.
+            let left = at / STEPS;
             self.push(Quad {
-                pos: [clamp16(gx), clamp16(y)],
-                size: [clamp16(CELL_W * scale), clamp16(CELL_H * scale)],
-                glyph: u32::from(code - FIRST_CHAR),
+                pos: [clamp16(left), clamp16(y)],
+                size: [clamp16(pen / STEPS - left), height],
+                glyph: code.pack(),
                 color,
             });
         }
@@ -294,10 +376,11 @@ impl DrawList {
         self.border(r, t, crate::ui::theme::INK);
     }
 
-    /// Text drawn twice, a pixel apart, so it reads as heavier.
+    /// Text drawn twice, three eighths of a pixel apart, so it reads as
+    /// heavier without smearing.
     pub fn text_bold(&mut self, x: i32, y: i32, scale: i32, color: Color, text: &str) {
         self.text(x, y, scale, color, text);
-        self.text(x + 1, y, scale, color, text);
+        self.text_from(x.saturating_mul(STEPS) + 3, y, scale, color, text);
     }
 
     /// A hard drop shadow under `r`, offset down and right by `d`.
@@ -331,16 +414,37 @@ mod tests {
         let mut d = DrawList::default();
         d.text(10, 20, 2, [255; 4], "a b");
         assert_eq!(d.quads.len(), 2);
-        assert_eq!(d.quads[0].size, [16, 32]);
-        assert_eq!(d.quads[0].glyph, u32::from(b'a' - 32));
-        assert_eq!(d.quads[1].pos, [10 + 2 * 16, 20]);
+        assert_eq!(d.quads[0].ch(), Some('a'));
+        assert_eq!(d.quads[0].pos, [10, 20]);
+        assert_eq!(d.quads[0].size[1], 32);
+        // The last quad ends where the measured text does, or just short.
+        let end = i32::from(d.quads[1].pos[0] + d.quads[1].size[0]);
+        assert!((10 + text_width("a b", 2) - end) <= 1 && end <= 10 + text_width("a b", 2));
     }
 
     #[test]
-    fn non_ascii_becomes_question_mark() {
+    fn a_character_the_face_lacks_becomes_a_question_mark() {
         let mut d = DrawList::default();
-        d.text(0, 0, 1, [255; 4], "é");
-        assert_eq!(d.quads[0].glyph, u32::from(b'?' - 32));
+        d.text(0, 0, 1, [255; 4], "\u{e9}\u{4e2d}");
+        assert_eq!(d.quads[0].ch(), Some('\u{e9}'));
+        assert_eq!(d.quads[1].ch(), Some('?'));
+    }
+
+    #[test]
+    fn wrap_stays_inside_its_width() {
+        let text = "A forward hall at a far seep or vein: a Grub and Marrow drop-off. \
+                    Supercalifragilisticexpialidocious, Jos\u{e9}. WWWWWWWWWWWWWWWWWWWWWWWW";
+        for scale in [1, 2] {
+            for width in [30, 57, 120, 233, 1000] {
+                let lines = wrap(text, scale, width);
+                for line in &lines {
+                    assert!(text_width(line, scale) <= width, "{line:?} in {width}");
+                }
+                let letters = |s: &str| s.split_whitespace().collect::<String>();
+                assert_eq!(letters(&lines.concat()), letters(text));
+            }
+        }
+        assert_eq!(wrap("", 1, 80), vec![String::new()]);
     }
 
     #[test]
@@ -354,10 +458,16 @@ mod tests {
     }
 
     #[test]
-    fn fit_shortens_with_dots() {
-        assert_eq!(fit("short", 10), "short");
-        assert_eq!(fit("a very long player name", 10), "a very l..");
-        assert_eq!(fit("abc", 1).chars().count(), 1);
+    fn fit_shortens_with_dots_and_cuts_only_between_characters() {
+        assert_eq!(fit("short", 1, 100), "short");
+        let cut = fit("a very long player name", 1, 70);
+        assert!(cut.ends_with("..") && text_width(&cut, 1) <= 70, "{cut:?}");
+        let name = "J\u{f3}s\u{e9} \u{141}\u{f3}d\u{17a} \u{2014} \u{e9}\u{e9}\u{e9}";
+        for width in 0..160 {
+            let cut = fit(name, 1, width);
+            assert!(text_width(&cut, 1) <= width, "{cut:?} in {width}");
+            assert!(name.starts_with(cut.trim_end_matches('.')) || cut == name);
+        }
     }
 
     #[test]

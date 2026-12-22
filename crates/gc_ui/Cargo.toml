@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 gc_data.workspace = true
 gc_platform.workspace = true
+gc_type.workspace = true
 ron.workspace = true
 serde.workspace = true
 

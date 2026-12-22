@@ -4,18 +4,19 @@ For a developer new to the area. Sizes are lines including tests, as of 2026-12-
 
 ## The shape of it
 
-- `crates/gc_ui` (about 21,800 lines) lays out and draws every menu, the battle HUD, the Guide, the lobby, the match report and the Place panel. It has no GPU code and knows nothing of the simulation. It depends only on `gc_data`, `gc_platform`, `ron` and `serde`.
+- `crates/gc_ui` (about 21,800 lines) lays out and draws every menu, the battle HUD, the Guide, the lobby, the match report and the Place panel. It has no GPU code and knows nothing of the simulation. It depends only on `gc_data`, `gc_platform`, `gc_type`, `ron` and `serde`.
+- `crates/gc_type` holds the two typefaces, their measures (`set`, `advance`, `width`, `baseline`) and their rasteriser.
 - `crates/gc_game/src` holds the glue: it reads the world, fills plain structs (`HudData`, `GuideData`, `PostGame` and so on), hands them to `gc_ui`, and turns the events that come back into simulation commands. Most of it is `impl Running` spread over many files.
-- `crates/gc_render` draws the result. `overlay.rs` and `shaders/overlay.wgsl` are one instanced pipeline used twice: once for the UI (`Renderer::set_ui`) and once for the overlay text (`Renderer::set_overlay`).
+- `crates/gc_render` draws the result. `ui_text.rs` and `shaders/ui.wgsl` draw the UI (`Renderer::set_ui`); `overlay.rs` and `shaders/overlay.wgsl` draw the developer overlay's text (`Renderer::set_overlay`).
 - `gc_net` depends on `gc_ui`, because the lobby model and the `Network` trait live in `gc_ui::lobby`. `gc_match` reads the lobby types and `PLAYER_COLORS` from there too.
 
-Everything on screen is a `Quad`: a solid rectangle, or one glyph of an 8 by 16 one-bit ASCII font (`gc_render::debug_font`, made from DejaVu Sans Mono by `scripts/gen_debug_font.py`). There are no textures in the UI pass. Icons, chevrons, banners and the minimap are runs of rectangles.
+Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face, size, character and a pen position to an eighth of a UI pixel (`gc_type::GlyphCode`). Body text (text scale 1) is Fira Sans Condensed 500 at 15 px in a 16 px line; titles (scale 2 and up) are Grenze 700 at 15 px a step. `gc_render` rasterises glyphs at their size on screen into a coverage atlas as they are first wanted. The developer overlay keeps the one-bit font of `gc_render::debug_font`. There are no pictures in the UI pass. Icons, chevrons, banners and the minimap are runs of rectangles.
 
 ## Modules in `gc_ui`
 
 | Module | What it is for | Key types |
 |---|---|---|
-| `draw` | The draw list, rectangles, text helpers | `DrawList`, `Quad`, `Rect`, `CELL_W`, `CELL_H`, `MAX_QUADS`, `fit`, `wrap`, `text_width` |
+| `draw` | The draw list, rectangles, text helpers | `DrawList`, `Quad`, `Rect`, `LINE_H`, `MAX_QUADS`, `fit`, `wrap`, `tail`, `text_width`, `typable` |
 | `ui` | The widget toolkit for menus, and the colours | `Ui`, `UiInput`, `Press`, `ButtonStyle`, `theme` |
 | `icons` | 12 by 12 bit pictures | `Icon`, `icon` |
 | `menu` | All menu screens | `Menu`, `Screen`, `MenuAction`, `Stack` (private) |
@@ -47,24 +48,28 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph of an 8 by 16 
 | `match_kit.rs`, `faction_powers.rs`, `wall_tool.rs` | Chat and pings, F2 to F5 powers, the wall tool, each with its own keys |
 | `map_preview.rs` | Makes lobby map pictures on a worker thread |
 | `lens.rs` | The AI lens, a developer view |
-| `main.rs` | The window event handler (all battle keys), `run_menu`, `run_guide`, control groups, box select, `say`, `sandbox_panel`, `show_overlay`, and the function that turns events into news lines |
+| `input.rs` | The window event handler (`window_event`, which holds the battle keys), `mouse_button`, `menu_key`, `run_menu`, `run_guide`, `guide_event`, `viewer_event` |
+| `groups.rs`, `picking.rs` | Control groups, and box select (`regiments_in_box`) |
+| `overlay.rs` | `say`, `draw_news`, `tuner_text` and `show_overlay` |
+| `marks.rs`, `news.rs` | `leave_marks`, which turns events into news lines, and the news functions it calls |
 
 ## One frame
 
-1. `window_event` in `main.rs` gets keys and mouse. If a text field, chat, menu, guide or viewer has the keyboard, the event goes to `menu_key`, `guide_event`, `viewer_event` or the chat box. Otherwise one long match on `KeyCode` runs. Mouse presses go to `HudState::press_left` and friends when `hud_wants_mouse` is true, else to the field.
+1. `window_event` in `input.rs` gets keys and mouse. If a text field, chat, menu, guide or viewer has the keyboard, the event goes to `menu_key`, `guide_event`, `viewer_event` or the chat box. Otherwise one long match on `KeyCode` runs. Mouse presses go to `HudState::press_left` and friends when `hud_wants_mouse` is true, else to the field.
 2. The simulation ticks. Events are read per tick, so anything built from `World::events` must run inside the tick loop, not once a frame.
 3. `Running` picks one screen: the Guide, the post-game screen, the menu, the first-person screen, or `run_hud`.
 4. `run_hud` empties and refills the vectors in `HudState` (dots, blocks, nodes, cards, camps), builds `HudData<'_>` borrowing from them, clears `hud.draw`, draws the band box, order tabs and chevrons, then calls `Hud::frame(draw, screen, input, data)`. After that it draws extra pieces (hover card, world tooltips, the match kit, the coach's card).
 5. `Hud::frame` returns `HudEvent`s. `apply_hud_event` carries each one out. Orders go into `human_orders` as `PlayerCommand`s and take effect on a later tick, through the network when there is one.
 6. `upload_ui` copies the quads into `ui_quads` and calls `Renderer::set_ui`, which writes one instance buffer. The UI is one draw call.
-7. Separately, when `sandbox.dirty` is set, `refresh_overlay` rebuilds the overlay box at the top left: network status, victory news, the replay line, the tuner, and the last message.
+7. `draw_news` puts the news band at the top of the field, in the middle of the room the Siege panel, a surrender vote and the tutorial's card leave it (`overlay::news_room`): network status, victory news, the replay line and the last message. `run_hud` moves its quads in under the HUD's own, so tooltips cover it.
+8. Separately, when `sandbox.dirty` is set, `refresh_overlay` rebuilds the dev overlay's box at the top left, in the debug font: the stats tuner, the credits, the lens and light panels, and `F11`'s figures.
 
 Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, screen)`, `Menu::frame(&mut ui) -> MenuAction`, `Ui::end_frame`, `upload_ui`.
 
 ## Units and scale
 
 - All layout is in UI pixels as `i32`. `Running::ui_screen` gives the window in UI pixels and the scale; `ui_cursor` gives the mouse in the same units.
-- Scale is the window's scale factor times the UI scale setting (75% to 150%) times 1.25 with Larger text (`Settings::effective_ui_scale`). It is not rounded.
+- Scale is the window's scale factor times the UI scale setting (75% to 150%) times 1.25 with Larger text (`Settings::effective_ui_scale`), held to what leaves the window `settings::MIN_SCREEN` (853 by 480 UI pixels), so no button is ever off a small window. It is not rounded.
 - The overlay box rounds its scale to a whole number and does not follow the UI scale setting.
 - Menus and panels must fit 1280 by 720. Many tests check it.
 - The bottom bar is `BAR_HEIGHT`, the top bar `TOP_BAR_HEIGHT`. The camera and the world pass read `hud_cover`, so the world under the opaque bar is not drawn.
@@ -91,7 +96,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - `online` is `Some` only in a network match. Anything that would change this machine's game alone must check it.
 - The interface never changes the world. It only pushes `PlayerCommand`s. A UI change needs no replay re-bless.
 - `gc_ui` must not learn about `gc_sim`. When it needs a simulation idea (an order, a morale reason), it has its own type and the game maps to it. `the_uis_reason_bits_are_the_simulations` checks the one mapping done by bits.
-- Text must be printable ASCII. Anything else draws as a question mark. Tests check the guide files, the coach and the mechanics entries.
+- Text is measured in pixels (`text_width`, `fit`, `wrap`), never by counting characters. The faces have Latin, Latin-1, Latin Extended-A and a little punctuation (`scripts/subset_fonts.py`); anything else draws as a question mark, and typing drops it. The guide files, the coach and the mechanics entries are still held to ASCII by tests.
 - What fog hides must not be read. Use `World::sees`, `fog.sees_tile`, `buildings::shown_to` or the `*_memory` views, as the existing panels do.
 - The draw list holds at most `MAX_QUADS`. Past that, later quads are dropped without a word, so draw what matters most first.
 
@@ -99,32 +104,32 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 
 - **Add a setting:** a field with a serde default in `Settings`, a clamp in `sanitize`, a row in `Menu::settings_screen`, and the reader. The screen is full: it is two fixed columns.
 - **Add a match rule to the lobby:** a type in `lobby.rs` with `ALL` and `name`, a field in `LobbySettings`, a stepper in both `play_screen` and `lobby_screen`, the read-only text for guests, the network message in `gc_net`, and the replay header if it changes play.
-- **Add a grid order:** a slot constant and an icon in `gc_ui::hud`, the slot's text in `run_hud`, the action in `battle_press`, the key in `main.rs`, a line in `HELP_GROUPS`, and `docs/quick-reference.md`.
+- **Add a grid order:** a slot constant and an icon in `gc_ui::hud`, the slot's text in `run_hud`, the action in `battle_press`, the key in `window_event` (`input.rs`), a line in `HELP_GROUPS`, and `docs/quick-reference.md`.
 - **Add a building action:** `Action` in `conquest_card.rs`, its slot in the card builder, its words in `describe_card`, its effect in `card_press`.
-- **Add news:** a pure line function with a test next to the system, a call from the news step in `main.rs`, and `HudState::note` if it has a place.
+- **Add news:** a pure line function with a test next to the system, a call from `leave_marks` (`marks.rs`), and `HudState::note` if it has a place.
 - **Add an alert kind:** `AlertKind` in `alerts.rs` (letter and colour), then `HudState::note`.
 - **Change a colour:** `gc_ui::ui::theme`. Team colours: `PLAYER_COLORS`, which reach the field through `Party::color` and `color_of` in `main.rs`.
 - **Add a Guide entry:** the faction's file in `data/guide`, or `mechanics_data::entries`. Tests fail if a roster name has no entry or an entry names nothing.
-- **Change the font:** `scripts/gen_debug_font.py`, `debug_font.rs`, and every place that multiplies by `CELL_W`.
+- **Change the font:** the files in `crates/gc_type/fonts` (made by `scripts/subset_fonts.py`) and the sizes in `gc_ui::draw`.
 
 ## Keys
 
-Battle keys are matched by physical key (`KeyCode`) in six files: `main.rs` (most, with `GRID_CODES` for the twelve slots), `take_command.rs` (`person_key`), `wall_tool.rs` (`wall_key`), `match_kit.rs` (`chat_key`), `faction_powers.rs` (`KEY_CODES`) and `post_game.rs`. The names shown to the player are separate text: `GRID_KEYS`, `POWER_KEYS`, `HELP_GROUPS`, the tooltips, the coach's steps and the guide. A test ties `GRID_CODES` to `GRID_KEYS`; nothing ties the rest.
+Battle keys are matched by physical key (`KeyCode`) in nine files: `input.rs` (most, in the match in `window_event`), `sandbox_tools.rs` (the sandbox and developer keys), `take_command.rs` (`person_key`), `wall_tool.rs` (`wall_key`), `main.rs` (`GRID_CODES` for the twelve slots), `convert.rs` (`digit`), `match_kit.rs` (`chat_key`), `faction_powers.rs` (`KEY_CODES`) and `post_game.rs`. The names shown to the player are separate text: `GRID_KEYS`, `POWER_KEYS`, `HELP_GROUPS`, the tooltips, the coach's steps and the guide. A test ties `GRID_CODES` to `GRID_KEYS`; nothing ties the rest.
 
 The order of the checks matters: text entry, chat, first person, turning a building being placed, the wall tool, the sandbox tools that are off in this kind of match, the build menu and building card, faction powers, then the battle grid and everything else.
 
 ## Gotchas
 
-- `run_hud`, the key handler and `Menu::lobby_screen` are very long functions (about 870, 450 and 600 lines). Read the comments before moving a block: several orders of drawing and matching are on purpose.
-- The overlay box is the "dev overlay", but the player's news goes through it.
+- `run_hud`, the key handler and `Menu::lobby_screen` are very long functions (about 880, 520 and 600 lines). Read the comments before moving a block: several orders of drawing and matching are on purpose.
+- `say` shows a line in the news band, which `run_hud` and `run_person_hud` draw. Behind the menu, the Guide and the post-game report it does not show.
 - `minimap_terrain` runs once when a map is loaded. Floods, fires, dams and fog do not change it.
 - `TopBar` items are drawn left to right until one does not fit. The status strip and the chips on the right are laid out first, so a new chip can push an economy item off a narrow window.
 - `Selection`, `Card` and `HoverCard` take their health bar from hit points (`hp`, from `World::health_of`), which the breaking point marked on it is a percent of too. The words beside it count soldiers, or hit points for a single body.
 - Units that never rout have a morale stat of 0, so `morale_points` is 0 for them.
 - A replay is watched with the same HUD. Every action must check `watching`.
-- `Tab`, `L`, `G`, `F9`, `F10`, `F12` and `C` (credits) are sandbox or developer keys: `sandbox_tools_on` in `main.rs` keeps them to the sandbox and replays, and `HELP_GROUPS` lists them in its last group, which a match leaves out.
+- `Tab`, `L`, `G`, `F9`, `F10`, `F12` and `C` (credits) are sandbox or developer keys: `sandbox_tools_on` in `sandbox_tools.rs` keeps them to the sandbox and replays, and `HELP_GROUPS` lists them in its last group, which a match leaves out.
 - The overlay box, with the last message in it, is hidden while the menu, the match report or the showroom is open.
-- Grid labels are the first word of a name (`conquest_card::short`).
+- A grid slot's label is the whole name. `hud::label_lines` breaks it over two lines to fit the button, and shortens it only when two lines are not enough. A slot with a `price` has it at the top right, beside the key, in place of the picture.
 - The Guide's "See also" rows are plain text. They do not open the entry they name.
 
 ## Tests

@@ -256,6 +256,7 @@ impl Step {
 }
 
 /// The match's nodes, each player's store and every worker's round.
+#[derive(Clone)]
 pub struct Economy {
     gather_percent: u32,
     /// Percent of the usual speed Grub is gathered at in this season

@@ -15,7 +15,7 @@
 
 use crate::alerts::{self, AlertData};
 use crate::conquest::{self, Block, CampDot, NodeDot, StructurePanel, TipsCard, TopBar};
-use crate::draw::{CELL_W, Color, DrawList, Rect, fit, mix, text_height, text_width, wrap};
+use crate::draw::{Color, DrawList, Rect, fit, mix, text_height, text_width, wrap};
 use crate::hero::{self, HeroPanel};
 use crate::icons::{self, Icon};
 use crate::match_kit::{self, KitData};
@@ -251,10 +251,14 @@ pub enum SlotState {
 /// One button of the command grid.
 #[derive(Clone, Debug, Default)]
 pub struct GridSlot<'a> {
-    /// The button's readable name ("Formation"); at most 9 characters fit.
+    /// The button's readable name ("Formation", "Ember Workshop"). A long
+    /// one takes two lines (see [`label_lines`]), or is cut to one when
+    /// there is a `detail`.
     pub label: &'a str,
-    /// A second, smaller line, e.g. the current formation.
+    /// A second line, e.g. the current formation.
     pub detail: &'a str,
+    /// What it costs ("180/40"): in the top corner, in the picture's place.
+    pub price: &'a str,
     pub state: SlotState,
     /// The picture on the button.
     pub icon: Icon,
@@ -711,10 +715,10 @@ fn rested<T: PartialEq + Copy>(seen: &mut Option<(T, u64)>, id: T, now_ms: u64) 
     now_ms.wrapping_sub(since) >= TOOLTIP_DELAY_MS
 }
 
-/// The size of a tooltip box for `lines` rows of up to `chars` characters.
-fn tip_size(chars: usize, lines: usize) -> (i32, i32) {
+/// The size of a tooltip box for `lines` rows up to `width` pixels long.
+fn tip_size(width: i32, lines: usize) -> (i32, i32) {
     (
-        chars as i32 * CELL_W + 2 * TIP_PAD,
+        width + 2 * TIP_PAD,
         lines as i32 * TIP_ROW + 2 * TIP_PAD - 2,
     )
 }
@@ -806,7 +810,7 @@ pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) 
         SlotState::Off | SlotState::Blocked => (
             mix(theme::LINEN, theme::LINEN_DK, 0.35),
             dim_ink(),
-            mix(theme::INK, theme::LINEN, 0.5),
+            muted_ink(),
         ),
         SlotState::Ready if hot => (
             mix(theme::LINEN_DK, theme::LINEN, 0.5),
@@ -816,6 +820,67 @@ pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) 
         SlotState::Ready => (theme::LINEN_DK, theme::INK, theme::INK),
         SlotState::Armed => (theme::WELD, theme::INK, theme::INK),
     }
+}
+
+/// A slot's name in at most two lines of `width` pixels: whole where it
+/// fits, breaking at a space or a hyphen, or else (without its "The") inside
+/// a word too long for a line. With no room for that either it loses what
+/// follows an "of" ("Sanctum of Echoes") or the words before its last
+/// ("Workshop" of "Ember Workshop"), as those say most of what it is.
+pub(crate) fn label_lines(name: &str, width: i32) -> Vec<String> {
+    let fits = |t: &str| text_width(t, 1) <= width;
+    // Of `name` cut in two at each of `cuts`, with `mark` at the end of the
+    // first line, the pair whose wider line is the narrowest.
+    let best = |name: &str, cuts: &mut dyn Iterator<Item = usize>, mark: &str| {
+        cuts.map(|at| {
+            let (a, b) = name.split_at(at);
+            [format!("{}{mark}", a.trim_end()), b.to_string()]
+        })
+        .filter(|lines| lines.iter().all(|l| fits(l)))
+        .min_by_key(|[a, b]| text_width(a, 1).max(text_width(b, 1)))
+        .map(Vec::from)
+    };
+    let mut name = name.trim();
+    loop {
+        if fits(name) {
+            return vec![name.to_string()];
+        }
+        let mut gaps = name.match_indices([' ', '-']).map(|(at, _)| at + 1);
+        if let Some(lines) = best(name, &mut gaps, "") {
+            return lines;
+        }
+        if let Some(rest) = name.strip_prefix("The ") {
+            name = rest;
+            continue;
+        }
+        let long = name.split([' ', '-']).find(|w| !fits(w));
+        if let Some((word, at)) = long.and_then(|w| Some((w, name.find(w)?)))
+            && let Some(lines) = best(name, &mut syllables(word).map(|i| at + i), "-")
+        {
+            return lines;
+        }
+        let head = name.split_once(" of ").map(|(head, _)| head);
+        match head.or_else(|| name.split_once([' ', '-']).map(|(_, rest)| rest)) {
+            Some(shorter) => name = shorter,
+            None => return vec![fit(name, 1, width)],
+        }
+    }
+}
+
+/// Where `word` may be broken by a hyphen: before a consonant (or a pair
+/// that sounds as one) with a vowel after it, not at either end.
+fn syllables(word: &str) -> impl Iterator<Item = usize> {
+    let vowel = |b: Option<&u8>| b.is_some_and(|b| b"aeiouy".contains(b));
+    (2..word.len().saturating_sub(2)).filter(move |&i| {
+        let rest = &word.as_bytes()[i..];
+        let pair = rest.get(1) == Some(&b'h') && b"cpstw".contains(&rest[0]);
+        let split_pair = rest[0] == b'h' && b"cpstw".contains(&word.as_bytes()[i - 1]);
+        let onset = if pair { 2 } else { 1 };
+        rest[0].is_ascii_lowercase()
+            && !vowel(rest.first())
+            && !split_pair
+            && vowel(rest.get(onset))
+    })
 }
 
 /// Ink faded into the linen: a disabled outline.
@@ -951,9 +1016,16 @@ impl Hud {
             &mut self.over,
             events,
         );
+        // The chat stands over the hero's panel, not on it.
+        let mut chat_field = layout.field;
+        if data.hero.is_some() {
+            let top = hero::panel_top(layout.bar.y);
+            chat_field.h = (top - chat_field.y).max(0);
+        }
         let kit_tip = match_kit::draw(
             draw,
             layout.field,
+            chat_field,
             layout.minimap,
             input,
             &mut self.press,
@@ -1025,26 +1097,27 @@ impl Hud {
         if !rested(&mut self.hover, tip.id, input.now_ms) {
             return;
         }
-        const WRAP: usize = 30;
+        const WRAP: i32 = 240;
         const PAD: i32 = TIP_PAD;
         let body: Vec<String> = if tip.text.is_empty() {
             Vec::new()
         } else {
-            wrap(&tip.text, WRAP)
+            wrap(&tip.text, 1, WRAP)
         };
         let head = if tip.key.is_empty() {
             tip.name.clone()
         } else {
             format!("{}  [{}]", tip.name, tip.key)
         };
-        let chars = body
+        let widest = body
             .iter()
-            .map(|l| l.chars().count())
-            .chain([head.chars().count(), tip.note.chars().count()])
+            .map(String::as_str)
+            .chain([head.as_str(), tip.note.as_str()])
+            .map(|l| text_width(l, 1))
             .max()
-            .unwrap_or(1);
+            .unwrap_or(0);
         let lines = 1 + body.len() + usize::from(!tip.note.is_empty());
-        let (w, h) = tip_size(chars, lines);
+        let (w, h) = tip_size(widest, lines);
         // Above the button; below it when there is no room above; always
         // wholly on the screen.
         let mut y = tip.anchor.y - h - 6;
@@ -1111,18 +1184,18 @@ impl Hud {
         } else {
             orders::why_text(c.why)
         };
-        let chars = [
-            title.chars().count(),
-            count.chars().count(),
-            doing.chars().count() + 2,
-            morale.chars().count(),
-            why.as_ref().map_or(0, |w| w.chars().count()),
+        let widest = [
+            text_width(&title, 1),
+            text_width(&count, 1),
+            text_width(&doing, 1) + 18,
+            text_width(&morale, 1),
+            why.as_ref().map_or(0, |w| text_width(w, 1)),
         ]
         .into_iter()
         .max()
         .unwrap_or(1);
         let lines = 4 + i32::from(why.is_some());
-        let (w, h) = tip_size(chars, lines as usize);
+        let (w, h) = tip_size(widest, lines as usize);
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
         let (tx, mut ty) = (r.x + PAD, r.y + PAD - 1);
@@ -1161,15 +1234,16 @@ impl Hud {
         if !rested(&mut self.world_hover, tip.id, now_ms) {
             return None;
         }
-        const WRAP: usize = 34;
-        let body: Vec<String> = tip.lines.iter().flat_map(|l| wrap(l, WRAP)).collect();
-        let chars = body
+        const WRAP: i32 = 272;
+        let body: Vec<String> = tip.lines.iter().flat_map(|l| wrap(l, 1, WRAP)).collect();
+        let widest = body
             .iter()
-            .map(|l| l.chars().count())
-            .chain([tip.title.chars().count()])
+            .map(String::as_str)
+            .chain([tip.title])
+            .map(|l| text_width(l, 1))
             .max()
-            .unwrap_or(1);
-        let (w, h) = tip_size(chars, 1 + body.len());
+            .unwrap_or(0);
+        let (w, h) = tip_size(widest, 1 + body.len());
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
         tip_title_and_lines(draw, r, tip.title, &body);
@@ -1560,9 +1634,8 @@ impl Hud {
                     text: slot.tip.to_string(),
                     note: match slot.state {
                         SlotState::Off => "Not available now".to_string(),
-                        SlotState::Blocked | SlotState::Ready | SlotState::Armed => {
-                            slot.detail.to_string()
-                        }
+                        _ if slot.price.is_empty() => slot.detail.to_string(),
+                        _ => slot.price.to_string(),
                     },
                 });
             }
@@ -1570,41 +1643,44 @@ impl Hud {
             if down && on {
                 back = mix(back, theme::INK, 0.18);
             }
-            draw.boxed(cell, back, 2);
+            draw.rect(cell, back);
+            draw.border(cell, 2, edge);
             let inner = cell.inset(3);
-            let chars = (inner.w / 8).max(1) as usize;
             let mut key = [0u8; 4];
-            let key_color = if on { theme::MADDER } else { edge };
             draw.text(
                 inner.x,
                 inner.y - 2,
                 1,
-                key_color,
+                if on { theme::MADDER } else { text },
                 GRID_KEYS[i].encode_utf8(&mut key),
             );
-            if slot.detail.is_empty() {
-                // Icon over name.
+            let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;
+            let lines = if slot.detail.is_empty() {
+                // Clear of the border at both ends.
+                label_lines(slot.label, inner.w - 2)
+            } else {
+                vec![fit(slot.label, 1, inner.w), fit(slot.detail, 1, inner.w)]
+            };
+            if slot.price.is_empty() && lines.len() == 1 {
+                // The picture over the name.
                 let room = Rect::new(inner.x, inner.y, inner.w, inner.h - 18);
                 let mid = Rect::new(room.x + (room.w - 24) / 2, room.y + 1, 24, room.h.min(24));
                 icons::icon(draw, mid, slot.icon, text);
-                let label = fit(slot.label, chars);
-                let ly = inner.bottom() - 16;
-                let lx = inner.x + (inner.w - text_width(&label, 1)) / 2;
-                draw.text(lx, ly, 1, text, &label);
+                draw.text(middle(&lines[0]), inner.bottom() - 16, 1, text, &lines[0]);
+                continue;
+            }
+            // The price, or a small picture, across from the key; under it
+            // one line or two.
+            if slot.price.is_empty() {
+                let corner = Rect::new(inner.right() - 12, inner.y, 12, 12);
+                icons::icon(draw, corner, slot.icon, text);
             } else {
-                // A second line: a small icon in the corner.
-                icons::icon(
-                    draw,
-                    Rect::new(inner.right() - 12, inner.y, 12, 12),
-                    slot.icon,
-                    text,
-                );
-                let label = fit(slot.label, chars);
-                let lx = inner.x + (inner.w - text_width(&label, 1)) / 2;
-                draw.text(lx, inner.y + 12, 1, text, &label);
-                let detail = fit(slot.detail, chars);
-                let dx = inner.x + (inner.w - text_width(&detail, 1)) / 2;
-                draw.text(dx, inner.y + 26, 1, mix(text, theme::LINEN, 0.3), &detail);
+                let x = inner.right() - text_width(slot.price, 1);
+                draw.text(x, inner.y - 2, 1, text, slot.price);
+            }
+            let top = inner.y + if lines.len() == 1 { 19 } else { 12 };
+            for (k, line) in lines.iter().enumerate() {
+                draw.text(middle(line), top + 14 * k as i32, 1, text, line);
             }
         }
     }
@@ -1930,14 +2006,13 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     if w < 80 {
         return;
     }
-    let chars = (w / CELL_W) as usize;
     let mut y = r.y;
     // The name big when it fits, otherwise at normal size.
-    if (s.name.chars().count() as i32) * CELL_W * 2 <= w {
+    if text_width(s.name, 2) <= w {
         draw.text_bold(x, y, 2, theme::INK, s.name);
         y += 34;
     } else {
-        draw.text_bold(x, y + 8, 1, theme::INK, &fit(s.name, chars));
+        draw.text_bold(x, y + 8, 1, theme::INK, &fit(s.name, 1, w));
         y += 34;
     }
     let count = if s.regiments > 1 {
@@ -1952,11 +2027,12 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     } else {
         strength_text(s.models, s.max_models, s.hp)
     };
-    draw.text(x, y - 4, 1, muted_ink(), &fit(&count, chars));
+    draw.text(x, y - 4, 1, muted_ink(), &fit(&count, 1, w));
     y += 20;
 
-    let label_w = 9 * CELL_W;
-    let pct_w = 5 * CELL_W;
+    // Room for the longest word a bar is labelled with, and for "100%".
+    let label_w = text_width("Wavering", 1) + 14;
+    let pct_w = text_width("100%", 1) + 10;
     let bar_x = x + label_w;
     let bar_w = (w - label_w - pct_w).max(20);
     let health = health_frac(s.hp);
@@ -1983,55 +2059,56 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         draw.text(x, y - 3, 1, muted_ink(), "Never routs");
         y += 16;
     }
-    // What they are doing, and what holds them up.
+    // What they are doing, what holds them up, and the rest a line each
+    // while the tray has room, what matters most first.
+    let mut line = |color: Color, bold: bool, icon: Option<Icon>, text: &str| {
+        if y + 14 > r.bottom() {
+            return;
+        }
+        let mut x = x;
+        if let Some(icon) = icon {
+            icons::icon(draw, Rect::new(x, y - 1, 14, 14), icon, color);
+            x += 18;
+        }
+        let text = fit(text, 1, r.right() - x);
+        if bold {
+            draw.text_bold(x, y, 1, color, &text);
+        } else {
+            draw.text(x, y, 1, color, &text);
+        }
+        y += 16;
+    };
     if let Some((icon, text)) = s.orders.shown(s.queued) {
         let ink = if s.state == CardState::Routing {
             theme::MADDER
         } else {
             theme::INK
         };
-        icons::icon(draw, Rect::new(x, y - 1, 14, 14), icon, ink);
-        draw.text_bold(x + 18, y, 1, ink, &fit(&text, chars.saturating_sub(2)));
-        y += 16;
+        line(ink, true, Some(icon), &text);
     }
     if s.state != CardState::Steady
         && let Some(why) = orders::why_text(s.why)
     {
-        draw.text(x, y, 1, s.state.ink(), &fit(&why, chars));
-        y += 16;
-    }
-    if !s.formation.is_empty() {
-        draw.text(
-            x,
-            y,
-            1,
-            muted_ink(),
-            &fit(&format!("Formation: {}", s.formation), chars),
-        );
-        y += 16;
+        line(s.state.ink(), false, None, &why);
     }
     if s.general {
-        draw.text_bold(
-            x,
-            y,
-            1,
-            theme::MADDER,
-            &fit("Your general rides here: guard him", chars),
-        );
-        y += 16;
+        let text = "Your general rides here: guard him";
+        line(theme::MADDER, true, None, text);
     }
     if let Some(m) = s.mercenary {
         let (cost, warning) = mercenary_lines(m);
-        draw.text(x, y, 1, theme::INK, &fit(&cost, chars));
-        y += 16;
-        if let Some(w) = warning {
-            draw.text_bold(x, y, 1, theme::MADDER, &fit(w, chars));
-            y += 16;
+        if let Some(warning) = warning {
+            line(theme::MADDER, true, None, warning);
         }
+        line(theme::INK, false, None, &cost);
     }
-    // What the ground does to them, under it, where the tray has room.
-    if !s.ground.is_empty() && y + 14 <= r.bottom() {
-        draw.text(x, y, 1, muted_ink(), &fit(s.ground, chars));
+    if !s.formation.is_empty() {
+        let text = format!("Formation: {}", s.formation);
+        line(muted_ink(), false, None, &text);
+    }
+    // What the ground does to them, under it.
+    if !s.ground.is_empty() {
+        line(muted_ink(), false, None, s.ground);
     }
 }
 
@@ -2045,17 +2122,10 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     let widths: Vec<(i32, i32)> = groups
         .iter()
         .map(|(_, keys)| {
-            let k = keys
-                .iter()
-                .map(|(k, _)| k.chars().count())
-                .max()
-                .unwrap_or(1);
-            let d = keys
-                .iter()
-                .map(|(_, d)| d.chars().count())
-                .max()
-                .unwrap_or(1);
-            ((k as i32 + 1) * CELL_W, d as i32 * CELL_W)
+            let k = keys.iter().map(|(k, _)| text_width(k, 1)).max();
+            let d = keys.iter().map(|(_, d)| text_width(d, 1)).max();
+            // A gap after the key, and a heading may be the widest thing.
+            (k.unwrap_or(0) + 10, d.unwrap_or(0) + 2)
         })
         .collect();
     let col_w: Vec<i32> = widths.iter().map(|(k, d)| k + d).collect();
@@ -2103,14 +2173,13 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         })
         .collect();
     let keys_h = heights.iter().copied().max().unwrap_or(0);
-    let chars = ((inner_w) / CELL_W).max(1) as usize;
     // The keys come first; the notes get what room is left.
     let spare = room - (2 * PAD + 26 + keys_h + 4) - 24;
     let fits = (spare / 16).clamp(0, 8) as usize;
     let notes: Vec<String> = scroll
         .notes
         .iter()
-        .flat_map(|n| wrap(n, chars))
+        .flat_map(|n| wrap(n, 1, inner_w))
         .take(fits)
         .collect();
     let notes_h = if notes.is_empty() {
@@ -2183,7 +2252,7 @@ fn deploy_panel(
 ) {
     let inner = r.inset(8);
     // The Ready button shows on any screen; the words only where they fit.
-    if inner.w < CELL_W * 6 {
+    if inner.w < 48 {
         return;
     }
     draw.boxed(r, linen_light(), 2);
@@ -2193,21 +2262,32 @@ fn deploy_panel(
         deploy.seconds_left / 60,
         deploy.seconds_left % 60
     );
-    let chars = (inner.w / CELL_W).max(1) as usize;
     draw.text_bold(
         inner.x,
         inner.y,
         1,
         theme::MADDER,
-        &fit("DEPLOYMENT", chars),
+        &fit("DEPLOYMENT", 1, inner.w),
     );
-    draw.text(inner.x, inner.y + 20, 1, theme::INK, &fit(&left, chars));
+    draw.text(
+        inner.x,
+        inner.y + 20,
+        1,
+        theme::INK,
+        &fit(&left, 1, inner.w),
+    );
     let hint = if deploy.ready {
         "Waiting for the others."
     } else {
         "Right-drag to place."
     };
-    draw.text(inner.x, inner.y + 40, 1, muted_ink(), &fit(hint, chars));
+    draw.text(
+        inner.x,
+        inner.y + 40,
+        1,
+        muted_ink(),
+        &fit(hint, 1, inner.w),
+    );
     let button = Rect::new(inner.x, inner.bottom() - 44, inner.w, 44);
     if deploy.ready {
         draw.boxed(button, theme::LINEN_DK, 2);
@@ -2233,7 +2313,11 @@ fn deploy_panel(
         },
         2,
     );
-    let scale = if inner.w >= CELL_W * 2 * 6 { 2 } else { 1 };
+    let scale = if inner.w >= text_width("Ready", 2) + 8 {
+        2
+    } else {
+        1
+    };
     draw.text_centered(button, scale, theme::INK, "Ready");
     if clicked {
         events.push(HudEvent::Ready);
@@ -2265,7 +2349,10 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
 
     // The portrait: a team-coloured square with the unit's initial, until
     // there is art for it.
-    let portrait = Rect::new(inner.x, inner.y, inner.w, inner.w.min(inner.h / 2));
+    // Under it go the name, two bars and the count.
+    let under = 1 + 16 + 8 + 7 + 14;
+    let side = inner.w.min(inner.h - under).max(0);
+    let portrait = Rect::new(inner.x, inner.y, inner.w, side);
     draw_portrait(draw, portrait, c.color, &c.name, 2);
     if c.engaged {
         draw.border(portrait, 2, theme::MADDER);
@@ -2283,30 +2370,21 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
         draw.border(tab, 1, theme::INK);
         draw.text_centered(tab, 1, theme::INK, "!");
     }
-    let chars = (inner.w / 8).max(1) as usize;
-    let mut y = portrait.bottom() + 3;
-    draw.text(inner.x, y, 1, theme::INK, &fit(&c.name, chars));
-    y += 18;
+    let mut y = portrait.bottom() + 1;
+    draw.text(inner.x, y, 1, theme::INK, &fit(&c.name, 1, inner.w));
+    y += 16;
 
-    // Model count, then morale.
+    // Health, then morale, then how many there are.
     let health = health_frac(c.hp);
-    ink_meter(
-        draw,
-        Rect::new(inner.x, y, inner.w, 8),
-        health,
-        health_color(health),
-    );
-    break_mark(draw, Rect::new(inner.x, y, inner.w, 8), c.break_at);
-    y += 10;
+    let bar = Rect::new(inner.x, y, inner.w, 7);
+    ink_meter(draw, bar, health, health_color(health));
+    break_mark(draw, bar, c.break_at);
+    y += 8;
     if !c.never_routs {
-        ink_meter(
-            draw,
-            Rect::new(inner.x, y, inner.w, 8),
-            f32::from(c.morale) / 100.0,
-            c.state.bar(),
-        );
+        let bar = Rect::new(inner.x, y, inner.w, 7);
+        ink_meter(draw, bar, f32::from(c.morale) / 100.0, c.state.bar());
     }
-    y += 10;
+    y += 7;
     if c.state == CardState::Routing {
         let label = Rect::new(portrait.x, portrait.bottom() - 18, portrait.w, 16);
         draw.rect(label, theme::INK);
@@ -2325,7 +2403,7 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     let count = c.models.to_string();
     draw.text(
         inner.right() - text_width(&count, 1),
-        y - 2,
+        y,
         1,
         muted_ink(),
         &count,
@@ -2472,6 +2550,17 @@ mod tests {
         dots: &[Dot],
         extras: Extras,
     ) -> (Vec<HudEvent>, DrawList) {
+        run_on(SCREEN, hud, input, cards, dots, extras)
+    }
+
+    fn run_on(
+        screen: (i32, i32),
+        hud: &mut Hud,
+        input: HudInput,
+        cards: &[Card],
+        dots: &[Dot],
+        extras: Extras,
+    ) -> (Vec<HudEvent>, DrawList) {
         let t = terrain();
         let grid: [GridSlot; GRID_SLOTS] = std::array::from_fn(|i| GridSlot {
             label: "Move",
@@ -2520,7 +2609,7 @@ mod tests {
         };
         let mut draw = DrawList::default();
         let mut events = Vec::new();
-        hud.frame(&mut draw, SCREEN, input, &data, &mut events);
+        hud.frame(&mut draw, screen, input, &data, &mut events);
         (events, draw)
     }
 
@@ -2587,7 +2676,7 @@ mod tests {
         let tip = hud.tooltip_rect().expect("shown after the delay");
         assert!(tip.right() <= SCREEN.0 && tip.bottom() <= SCREEN.1);
         // The card's title row has the name and no "[]".
-        let title: Vec<u8> = d
+        let title: String = d
             .quads
             .iter()
             .filter(|q| {
@@ -2595,10 +2684,10 @@ mod tests {
                     && i32::from(q.pos[1]) < tip.y + TIP_PAD + 4
                     && tip.contains(i32::from(q.pos[0]), i32::from(q.pos[1]))
             })
-            .map(|q| q.glyph as u8 + 32)
+            .filter_map(crate::draw::Quad::ch)
             .collect();
         // (The bold name is drawn twice.)
-        assert_eq!(String::from_utf8(title).unwrap(), "VoteyesVoteyes");
+        assert_eq!(title, "VoteyesVoteyes");
     }
 
     #[test]
@@ -2615,7 +2704,7 @@ mod tests {
             ..Extras::default()
         };
         let (_, d) = run_with(&mut Hud::default(), HudInput::default(), &[], &[], extras());
-        let badge = d.quads.iter().find(|q| q.glyph == u32::from(b'P' - 32));
+        let badge = d.quads.iter().find(|q| q.ch() == Some('P'));
         let badge = badge.expect("a P badge on the left edge");
         assert!(i32::from(badge.pos[0]) < 40);
         let mid = (i32::from(badge.pos[0]) + 3, i32::from(badge.pos[1]) + 3);
@@ -3103,6 +3192,121 @@ mod tests {
         assert_eq!(ev, vec![HudEvent::Command(2)]);
     }
 
+    /// Every name a slot can carry, from the rosters: buildings, troops and
+    /// heroes.
+    fn roster_names() -> Vec<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rosters");
+        let mut names = Vec::new();
+        for file in std::fs::read_dir(dir).expect("rosters") {
+            let text = std::fs::read_to_string(file.expect("a roster").path()).expect("text");
+            // An entry of a list, not of something inside one.
+            names.extend((text.lines()).filter_map(|l| {
+                let l = (l.strip_prefix("            name: \""))
+                    .or_else(|| l.strip_prefix("                name: \""))?;
+                Some(l.split_once('"')?.0.to_string())
+            }));
+        }
+        assert!(names.len() > 100, "{}", names.len());
+        names
+    }
+
+    #[test]
+    fn every_name_shows_whole_on_a_grid_button() {
+        let cell = (GRID_WIDTH - 3 * GRID_GAP) / GRID_COLS as i32 - 8;
+        for name in roster_names() {
+            let lines = label_lines(&name, cell);
+            assert!(lines.len() <= 2 && lines.iter().all(|l| text_width(l, 1) <= cell));
+            let letters = |t: &str| t.replace([' ', '-'], "");
+            // The upgrades with a longer name than this are called by their
+            // tier on the grid, and a power has a wider button of its own.
+            let elsewhere = ["Great ", "Braced ", "Stone-Footed ", "Debt ", "Banner of"];
+            if !elsewhere.iter().any(|e| name.starts_with(e)) {
+                assert_eq!(letters(&lines.concat()), letters(&name), "{lines:?}");
+            }
+        }
+        for (name, want) in [
+            ("Granary", vec!["Granary"]),
+            ("Outpost Hall", vec!["Outpost", "Hall"]),
+            ("Ember Workshop", vec!["Ember", "Workshop"]),
+            ("Vault of Names", vec!["Vault of", "Names"]),
+            ("Ember Rocket Cart", vec!["Ember", "Rocket Cart"]),
+            ("The Queen-in-Waiting", vec!["The Queen-", "in-Waiting"]),
+            ("Gravewardens", vec!["Grave-", "wardens"]),
+        ] {
+            assert_eq!(label_lines(name, cell), want);
+        }
+    }
+
+    #[test]
+    fn a_name_with_no_room_keeps_its_main_word_and_never_ends_in_dots() {
+        // A narrower button than the smallest window has.
+        let cell = 55;
+        for (name, want) in [
+            ("Watchtower", vec!["Watch-", "tower"]),
+            ("Ember Workshop", vec!["Work-", "shop"]),
+            ("Sanctum of Echoes", vec!["Sanctum"]),
+            ("The Undertaker", vec!["Under-", "taker"]),
+        ] {
+            assert_eq!(label_lines(name, cell), want);
+        }
+        for name in roster_names() {
+            let lines = label_lines(&name, cell);
+            assert!(lines.iter().all(|l| !l.ends_with("..")), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_priced_button_has_key_price_and_name_apart() {
+        for state in [SlotState::Ready, SlotState::Blocked, SlotState::Off] {
+            let grid: [GridSlot; GRID_SLOTS] = std::array::from_fn(|_| GridSlot {
+                label: "Ember Workshop",
+                price: "1200/300",
+                state,
+                icon: Icon::Hammer,
+                ..GridSlot::default()
+            });
+            let mut hud = Hud::default();
+            let (mut d, layout) = (DrawList::default(), HudLayout::new(SCREEN));
+            hud.grid(&mut d, &layout, HudInput::default(), &grid, &mut Vec::new());
+            // The first cell's text, line by line.
+            let r = layout.grid;
+            let cell = Rect::new(r.x, r.y, (r.w - 9) / 4, (r.h - 8) / 3);
+            let mut lines: Vec<(u16, String, i32)> = Vec::new();
+            for q in &d.quads {
+                let (x, y) = (i32::from(q.pos[0]), i32::from(q.pos[1]));
+                let Some(ch) = q.ch().filter(|_| cell.contains(x, y)) else {
+                    continue;
+                };
+                let right = x + i32::from(q.size[0]);
+                assert!(right <= cell.right() - 2 && y + 16 <= cell.bottom());
+                match lines.iter_mut().find(|l| l.0 == q.pos[1]) {
+                    Some(l) => {
+                        assert!(x >= l.2, "{ch} is over what is before it");
+                        l.1.push(ch);
+                        l.2 = right;
+                    }
+                    None => lines.push((q.pos[1], ch.to_string(), right)),
+                }
+            }
+            let words: Vec<&str> = lines.iter().map(|l| l.1.as_str()).collect();
+            assert_eq!(words, ["Q1200/300", "Ember", "Workshop"]);
+        }
+    }
+
+    #[test]
+    fn text_on_a_greyed_button_is_readable() {
+        // The contrast ratio of two colours, as web pages are held to: 4.5
+        // for text, 3 for large text and pictures.
+        let light = |c: Color| {
+            let l = |v: u8| (f32::from(v) / 255.0).powf(2.2);
+            0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2]) + 0.05
+        };
+        let (back, _, text) = slot_colors(SlotState::Blocked, false);
+        let contrast = light(back) / light(text);
+        assert!(contrast > 4.4, "{contrast}");
+        assert_ne!(back, slot_colors(SlotState::Ready, false).0);
+    }
+
     #[test]
     fn empty_tray_says_so() {
         let mut hud = Hud::default();
@@ -3353,10 +3557,11 @@ mod tests {
             "clear of the button"
         );
         // The key in brackets is drawn, in the tooltip's heading colour.
-        let glyph = |c: char| u32::from(c as u8 - b' ');
-        assert!(draw.quads.windows(3).any(|w| w[0].glyph == glyph('[')
-            && w[1].glyph == glyph('Q')
-            && w[2].glyph == glyph(']')));
+        assert!(
+            draw.quads.windows(3).any(|w| w[0].ch() == Some('[')
+                && w[1].ch() == Some('Q')
+                && w[2].ch() == Some(']'))
+        );
         // Moving to another button starts the wait again.
         let other = (l.grid.x + l.grid.w - 10, l.grid.y + 10);
         hover(&mut hud, other, 5_000);
@@ -3769,14 +3974,10 @@ mod tests {
 
     /// Whether `d` drew `text` (spaces ignored) as a run of glyphs.
     fn drew(d: &DrawList, text: &str) -> bool {
-        let g: Vec<u32> = text
-            .chars()
-            .filter(|c| *c != ' ')
-            .map(|c| u32::from(c as u8 - b' '))
-            .collect();
+        let g: Vec<Option<char>> = text.chars().filter(|c| *c != ' ').map(Some).collect();
         d.quads
             .windows(g.len())
-            .any(|w| w.iter().map(|q| q.glyph).eq(g.iter().copied()))
+            .any(|w| w.iter().map(crate::draw::Quad::ch).eq(g.iter().copied()))
     }
 
     #[test]
@@ -4327,5 +4528,97 @@ mod tests {
         let (events, _) = run_with(&mut hud, click, &[], &[], Extras::default());
         assert!(events.is_empty());
         assert!(!hud.wants(SCREEN, spot));
+    }
+
+    #[test]
+    fn text_keeps_to_its_place_at_every_scale() {
+        use crate::hero::{HeroAbility, HeroItem};
+        use crate::match_kit::{ChatLine, LineKind};
+        let cards: Vec<Card> = (0..30).map(card).collect();
+        let queue = ["Grave-Tide Wardens", "Undertaker", "Boar Riders"]
+            .map(|name| QueueItem { name, progress: 40 });
+        let chat: Vec<ChatLine> = (0..6)
+            .map(|_| ChatLine {
+                kind: LineKind::All,
+                from: "Marshal Ana of the Marrow".into(),
+                color: [200, 60, 50, 255],
+                text: "push the left ridge before their second wave comes through the ford".into(),
+                born_ms: 0,
+            })
+            .collect();
+        let powers = [
+            ("Banner of the Ancestors", "Needs 25 Honor"),
+            ("War Horn", "125 s"),
+        ]
+        .map(|(name, detail)| PowerButton {
+            name,
+            detail,
+            state: SlotState::Ready,
+        });
+        let ability = |short, rank| HeroAbility {
+            short,
+            rank,
+            max_rank: 3,
+            passive: false,
+            cooldown_secs: 88,
+            sweep: 0.0,
+        };
+        let hero = HeroPanel {
+            name: "The Queen-in-Waiting",
+            role: "Commander",
+            color: [200, 60, 50],
+            level: 3,
+            hp: 212,
+            max_hp: 340,
+            xp: 0.4,
+            abilities: [ability("Rally", 2), ability("Banner", 0)],
+            items: [Some(HeroItem::default()), None, None],
+            revive_secs: None,
+        };
+        // A hired regiment with everything there is to say about it.
+        let hired = Selection {
+            name: "Grave-Tide Wardens",
+            regiments: 1,
+            state: CardState::Wavering,
+            why: u16::MAX,
+            queued: 2,
+            formation: "Shield wall",
+            ground: "In the ford: slow, and no charge",
+            mercenary: Some(Mercenary {
+                upkeep: (40, 8),
+                unpaid: true,
+            }),
+            ..Selection::default()
+        };
+        let common = || Extras {
+            top: Some(TopBar::default()),
+            powers: &powers,
+            kit: KitData {
+                chat: &chat,
+                ..KitData::default()
+            },
+            ..Extras::default()
+        };
+        for screen in crate::text_check::screens() {
+            let one = Extras {
+                selection: Some(hired),
+                ..common()
+            };
+            let hall = Extras {
+                hero: Some(hero),
+                structure: panel(&queue).structure,
+                ..common()
+            };
+            for (what, cards, extras) in [
+                ("an army", &cards[..], common()),
+                ("six regiments", &cards[..6], common()),
+                ("a hired regiment", &cards[..1], one),
+                ("a building and a hero", &[], hall),
+            ] {
+                let input = HudInput::default();
+                let (_, d) = run_on(screen, &mut Hud::default(), input, cards, &[], extras);
+                crate::text_check::text_keeps_to_its_place(what, &d, screen);
+            }
+        }
     }
 }

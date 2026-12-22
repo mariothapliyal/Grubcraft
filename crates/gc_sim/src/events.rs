@@ -375,6 +375,7 @@ struct Before {
 
 /// The last tick's events, with all their room reserved when the match
 /// starts.
+#[derive(Clone)]
 pub(crate) struct Events {
     list: Vec<Event>,
     /// Events orders caused this tick, before the list was cleared for

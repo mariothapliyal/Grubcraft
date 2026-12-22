@@ -495,9 +495,7 @@ impl Structures {
     /// Set the ground at a tile alight, if the kindle queue has room: it
     /// never grows past what it reserved.
     pub(crate) fn kindle_at(&mut self, x: i32, y: i32) {
-        if self.kindle.len() < self.kindle.capacity() {
-            self.kindle.push((x, y));
-        }
+        self.kindle.offer((x, y));
     }
 
     /// Lay a pool where a tower of `owner`'s hit landed at `at` (acid, or

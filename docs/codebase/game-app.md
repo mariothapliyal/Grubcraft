@@ -6,14 +6,41 @@ Read at main 4827c14, 2026-12-21. This covers everything in `crates/gc_game/src`
 
 `gc_game` is the executable. It opens the window, reads input, runs the simulation (`gc_sim::World`), runs the computer players (`gc_ai::Minds`), pumps the network (`gc_net::Lan`), turns the world into instances for `gc_render`, describes the HUD to `gc_ui`, and plays sound through `gc_audio`. All rules live in `gc_sim`. This crate never changes the world except by handing it commands.
 
-About 112,500 lines in all, of which `main.rs` is 13,292. Roughly a third is tests: golden replay recorders, stress scenarios, soak and balance runs.
+About 114,400 lines in all. `main.rs` was 13,259 lines before the split and is 3,416 now. It keeps `Running` (the struct), `Running::frame`, `Sandbox`, `Input`, `Stats`, `main()` and a few shared helpers and constants. Most of the rest moved, unchanged, into the files below. Roughly a third is tests: golden replay recorders, stress scenarios, soak and balance runs.
+
+## Files split out of `main.rs`
+
+Each file starts with a `//!` line saying what it holds. Functions are named where they are now; `main.rs` is the frame and what is left.
+
+| File | What it holds |
+|---|---|
+| `convert.rs` | Fixed-point and vector conversions, `pose_between` (where a regiment is drawn between two ticks), dotted lines, `digit`, `banner_model`. |
+| `options.rs` | The command line: `parse_args`, `Options` and its rules (`conflict`, `starts_a_match`), `usage`. |
+| `map_keys.rs` | `MapKey` and `make_map`, which hands a map's ground to the renderer; `LAST_MAP`; the looks a lobby's settings stand for. |
+| `scenes.rs` | `stage_siege`, `stage_wall_scene`, `stage_bridge_scene`, `stage_gate_march`: the scenes staged in the sandbox. |
+| `sandbox_tools.rs` | `sandbox_tool` and `sandbox_tools_on`; sides, placing (`placement`) and removing regiments and buildings; tuning (`tune`, `tune_key`) and lights (`light_key`). |
+| `overlay.rs` | `say` and `draw_news` (the news band), `show_overlay` (the dev overlay), `tuner_text`, the help notes and the window title's figures. |
+| `draw_buildings.rs` | `push_buildings`, `push_building_models`, `push_building_ghost`, graves and the reliquary's reach. |
+| `draw_field.rs` | Marks and rings, `push_army_standards`, `push_routes`, `push_corpses`, `show_blows`, `push_siege`, `push_arrows`. |
+| `draw_life.rs` | `push_scenery`, `wood_piles`, `push_crows`, `push_creatures`, and the hamlets and homes the walkers come from. |
+| `news.rs` | `camp_news`, `hamlet_news`, `weather_and_fire_news`: the news lines. |
+| `marks.rs` | `leave_marks`: what a tick leaves on the ground, and the news and sounds that go with it. |
+| `picking.rs` | What is under the cursor: `ground_along`, `enemy_under_cursor`, `regiment_containing_cursor`, `regiments_in_box`. |
+| `orders.rs` | `issue_march`, `issue_attack`, `issue_siege`, `plan_road`, `send_column`, `mark_order`, the previews, `columns_heed_orders`. |
+| `groups.rs` | Control groups and locked armies: `lock_army`, `join_army`. |
+| `view.rs` | `update_camera`, `toggle_ride`, `toggle_director`, `update_ride`, `film_pace`. |
+| `match_setup.rs` | `UnitTable` and `UnitTable::of`, `Play`, `MatchKind`, `Watching`, `restart_match`, the `set_out_*` functions, `watch`. |
+| `turns.rs` | `Running::step` (one tick and its watchers), `online_turns`, `check_replay_divergence`, `save_recording`, `judge_battle`, `cover_dropped`. |
+| `startup.rs` | `App` and `App::start`, `MemoryTimeline`, and the memory readings taken on the way. |
+| `input.rs` | `window_event` and `about_to_wait` (the `ApplicationHandler` for `App`), `mouse_button`, `menu_key`, `run_menu`, `guide_event`, `viewer_event`. |
+| `main.rs` | `Running` and `Running::frame`, `choose_resolution`, `Sandbox`, `Input`, `Stats`, `main()`, and the constants and drawing helpers the files share. |
 
 ## The shape of it
 
-- `App` implements winit's `ApplicationHandler`. It holds options and an `Option<Running>`. `App::start` builds everything when the window can open.
+- `App` implements winit's `ApplicationHandler` (in `input.rs`). It holds options and an `Option<Running>`. `App::start` (`startup.rs`) builds everything when the window can open.
 - `Running` is the game: about 170 fields, one instance, all on the main thread. Everything below hangs off it.
-- `Running::frame` is the frame. `Running::step` is one simulation tick with everything that watches a tick. `Running::restart_match` builds a match.
-- `about_to_wait` decides pacing: poll and redraw, or wait until the next capped frame, or sleep while the window is hidden.
+- `Running::frame` (`main.rs`) is the frame. `Running::step` (`turns.rs`) is one simulation tick with everything that watches a tick. `Running::restart_match` (`match_setup.rs`) builds a match.
+- `about_to_wait` (`input.rs`) decides pacing: poll and redraw, or wait until the next capped frame, or sleep while the window is hidden.
 
 There is one thread for the frame, the simulation, the minds and the network. The threads that do exist are small: map previews, the replay list, the updater, audio, texture and world-map jobs, and the AI's battle rehearsals (`gc_ai` rehearsal on `gc_platform::thread::workers_leaving(2)`).
 
@@ -24,9 +51,9 @@ There is one thread for the frame, the simulation, the minds and the network. Th
 | `World` | gc_sim | `Running::world` | All game state. Changes only by `tick(&[PlayerCommand])` and a few setup calls before tick 0. Is `Send`, is not `Sync`, has no `Clone`. |
 | `Minds` | gc_ai | `Running::minds` | The computer players. Runs in an offline match and on the host only. |
 | `Recorder` | gc_replay | `Running::recorder` | Wraps each tick of a Battle or Restage from tick 0 and keeps its commands and hashes. |
-| `MatchKind` | main.rs | argument | `Sandbox`, `Battle(MatchStart)`, `Replay`, `Restage`. What to start. |
-| `Play` | main.rs | `Running::play` | `Field`, `FieldBattle`, `Conquest`, `SandboxRoster`. What rules are on. `conquest_match()` asks it. |
-| `Watching` | main.rs | `Running::watching` | The replay on show, its divergence state and `jump_to`. |
+| `MatchKind` | match_setup.rs | argument | `Sandbox`, `Battle(MatchStart)`, `Replay`, `Restage`. What to start. |
+| `Play` | match_setup.rs | `Running::play` | `Field`, `FieldBattle`, `Conquest`, `SandboxRoster`. What rules are on. `conquest_match()` asks it. |
+| `Watching` | match_setup.rs | `Running::watching` | The replay on show, its divergence state and `jump_to`. |
 | `Online` | online.rs | `Running::online` | This machine's view of a network match: chat, pings, desync, `last_turn`. |
 | `Menu` | gc_ui | `Running::menu` | Lobby and settings. It also owns the `Lan`: use `self.menu.net()`. |
 | `Hud`, `armed`, `build_menu` | hud.rs | `Running::hud` | Half-finished clicks and the armed order or building. `reset()` forgets them. |
@@ -35,7 +62,7 @@ There is one thread for the frame, the simulation, the minds and the network. Th
 | `RtsCamera`, `FollowCamera`, `ActiveCamera` | camera.rs | `Running::camera`, `Running::ride` | The bird's-eye camera, and the follow camera used by the ride and first person. `camera_mut()` also stops the director. |
 | `Fog`, `Aftermath`, `Scars`, `Land`, `Scenery` | own files | `Running` | What the player's side has seen, and slow-changing pictures of the ground. |
 | `Chronicle` | gc_match | `Running` | The match story for the post-game screen, built by `observe` each tick. |
-| `UnitTable` | main.rs | two copies | Unit names, models and stats for the Field table and the roster table. |
+| `UnitTable` | match_setup.rs | two copies | Unit names, models and stats for the Field table and the roster table. |
 | `Input` | main.rs | `Running::input` | Raw held keys and buttons. |
 
 ## One frame, in order
@@ -65,12 +92,12 @@ A jump inside a replay (`Watching::jump_to`) and a rejoin catch-up both run many
 
 ## Input path
 
-`window_event` in `App` handles, in this order: chat box, menu keys, guide, post-game, unit viewer, first person, then the hard-coded key match for the match. `mouse_button` handles clicks. A right click becomes `issue_march`, `issue_attack` or `issue_siege`, which push a `PlayerCommand` into `human_orders`. That vector is the only door from a player to the world.
+`window_event` in `App` (`input.rs`) handles, in this order: chat box, menu keys, guide, post-game, unit viewer, first person, then the hard-coded key match for the match. `mouse_button` (`input.rs`) handles clicks. A right click becomes `issue_march`, `issue_attack` or `issue_siege` (`orders.rs`), which push a `PlayerCommand` into `human_orders`. That vector is the only door from a player to the world.
 
-- The command grid is Q W E R / A S D F / Z X C V by physical key (`GRID_CODES` here, `GRID_KEYS` in `gc_ui`).
+- The command grid is Q W E R / A S D F / Z X C V by physical key (`GRID_CODES` in `main.rs`, `GRID_KEYS` in `gc_ui`).
 - The key list is written three times: the match on `KeyCode`, `HELP_GROUPS` in `hud.rs`, and the Guide text.
-- `clock_or_side` and `edit_tool` in the key handler decide which sandbox keys are off online or in replays.
-- `mark_order` draws the order's mark at once, before the sim has it. This is what makes a click feel answered.
+- `sandbox_tools_on` (`sandbox_tools.rs`) decides which sandbox keys are off online or in replays.
+- `mark_order` (`orders.rs`) draws the order's mark at once, before the sim has it. This is what makes a click feel answered.
 
 ## Modules by job
 
@@ -136,11 +163,11 @@ A jump inside a replay (`Watching::jump_to`) and a rejoin catch-up both run many
 | Add a building or worker button | `conquest_card.rs` for what it says, `hud.rs` for what a click does |
 | Add an order | `Command` in gc_sim, both codecs, then `human_orders.push` in the handler |
 | Add a news line | next to the event in `leave_marks`, or the `*_news` functions, through `say` |
-| Add a per-match field | the field, `App::start`, **and** the reset block in `restart_match` |
+| Add a per-match field | the field, `App::start` (`startup.rs`), **and** the reset block in `restart_match` (`match_setup.rs`) |
 | Add a setting | `gc_ui::settings`, the settings screen, then read `self.menu.settings()` where it is used. Most settings are read each frame. Volumes are pushed on `MenuAction::SettingsChanged` in `run_menu` |
 | Change what a match starts with | `restart_match`, then `gc_replay` setup if it changes the world |
 | Add a stress scenario | `stress/<name>.rs` and `stress/mod.rs`; run with `STRESS=<name> scripts/pre-pr-check.sh` |
-| Add a dev scene | the `--flag` options and the scene staging block at the top of `frame` |
+| Add a dev scene | the `--flag` in `options.rs`, and a `stage_*` function in `scenes.rs` called from the top of `Running::frame` |
 
 ## Gotchas
 
@@ -152,7 +179,7 @@ A jump inside a replay (`Watching::jump_to`) and a rejoin catch-up both run many
 - Several functions change `self.selected` for a moment to reuse the order code (`army_order` is one). Do not return early between the two assignments.
 - `structures()` returns an iterator that scans the pool and builds a full view of each building. It is called about 15 times a frame.
 - `sees` and `fog.sees_tile` need the `reveal` flag. About 25 places build that test by hand.
-- `LAST_MAP` keeps the last map made, so a second start on the same map is quick. The first start is the slow one.
+- `LAST_MAP` (`map_keys.rs`) keeps the last map made, so a second start on the same map is quick. The first start is the slow one.
 - The host's frame loop closes everyone's turns. A long frame on the host holds every player.
 - Tab and the other sandbox and developer keys work only where `sandbox_tools_on` says: the sandbox, the drill and replays. A new tool key goes in `sandbox_tool` and in the Marshal's Scroll (`HELP_GROUPS`).
 - `World` cannot be cloned. `fork_region` copies the soldiers of one area for a rehearsal and drops the economy, camps and heroes.
@@ -168,7 +195,7 @@ A jump inside a replay (`Watching::jump_to`) and a rejoin catch-up both run many
 | `conquest_soak.rs` | Six computer players, 60 minutes, 640 tiles: tick time, memory, no stuck state. |
 | `balance_gate.rs`, `field_balance.rs` | The tournament and the Field Battle table. Batched, not run on each PR. |
 | `camp_tests.rs`, `river_ai.rs` | Camps on a real map, and minds keeping their bridges up. |
-| Unit tests in `main.rs` | Options, conversion. Others sit in `art` (detail levels), `camera`, `selection`, `resolution`, `steer_*`, `replays`, `map_preview`, `online`. |
+| Unit tests in `options.rs`, `convert.rs`, `map_keys.rs` and `main.rs` | Options, conversion, map keys, look angles, grid keys. Others sit in `art` (detail levels), `camera`, `selection`, `resolution`, `steer_*`, `replays`, `map_preview`, `online`. |
 | `gc_net/tests/lan_match.rs`, `order_lag.rs` | Whole lockstep matches over a fake network. None has a player who loads slowly. |
 
 What nothing guards: the CPU time of a frame, launch time, match-load time, the reset of fields between matches, and the input handler as a whole.
