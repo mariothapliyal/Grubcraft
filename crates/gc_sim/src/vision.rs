@@ -350,8 +350,9 @@ impl Vision {
     /// The fog banks stand at `banks` this tick.
     pub(crate) fn drift(&mut self, banks: impl Iterator<Item = FxVec2>) {
         self.banks.clear();
-        let room = self.banks.capacity();
-        self.banks.extend(banks.take(room));
+        for at in banks {
+            self.banks.offer(at);
+        }
     }
 
     /// Whether `p` lies in a fog bank.
