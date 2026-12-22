@@ -232,8 +232,9 @@ fn fog_of_war_entry() -> GuideEntry {
         "Rule, Conquest",
         "core",
         "In Conquest you see only what your regiments and buildings can see. A building you have \
-         seen stays on the map; a regiment drops out of view when it leaves your sight. Woods, tall \
-         grass and the dark hide regiments, and springing out of hiding shakes the victim's nerve.",
+         seen stays on the map, and so do the dead and the arrows on the ground; a regiment drops \
+         out of view when it leaves your sight. Woods, tall grass and the dark hide regiments, and \
+         springing out of hiding shakes the victim's nerve.",
         f,
         "Morale, Gut Fog, Shrines",
     )

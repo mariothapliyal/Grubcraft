@@ -2086,6 +2086,40 @@ impl Watching {
     }
 }
 
+/// Whether `code` is one of the sandbox's tools or a developer's key that
+/// [`sandbox_tools_on`] rules on. The credits (C), Shift+V and Shift+H share
+/// their keys with battle orders, so they ask it where they are handled.
+fn sandbox_tool(code: KeyCode, shift: bool, conquest: bool) -> bool {
+    match code {
+        KeyCode::Tab
+        | KeyCode::KeyI
+        | KeyCode::KeyK
+        | KeyCode::KeyT
+        | KeyCode::KeyL
+        | KeyCode::KeyG
+        | KeyCode::Delete
+        | KeyCode::Backspace
+        | KeyCode::BracketLeft
+        | KeyCode::BracketRight
+        | KeyCode::F9
+        | KeyCode::F10
+        | KeyCode::F12 => true,
+        // In Conquest B opens the workers' build menu instead.
+        KeyCode::KeyB => !conquest,
+        // Shift+R reloads the data; plain R is the grid's Formation.
+        KeyCode::KeyR => shift,
+        _ => false,
+    }
+}
+
+/// Whether the sandbox's tools and the developer's keys work: in the sandbox
+/// (and the drill) and while watching a replay, never in a match against the
+/// computer or over the network. There they would show the enemy's side and
+/// plans, or put troops down from nowhere.
+fn sandbox_tools_on(online: bool, watching: bool, conquest: bool, battle: bool) -> bool {
+    !online && (watching || !(conquest || battle))
+}
+
 /// What P leaves `paused` as offline. A replay played to its end stays
 /// paused: there is nothing left to play, and the frame loop would only
 /// pause it again a tick later.
@@ -2894,8 +2928,11 @@ impl ApplicationHandler for App {
                 if let Some(o) = &mut r.online {
                     o.ping_press = None;
                 }
-                // A button let go outside the window never reports it.
-                r.hud.reset();
+                // A button let go outside the window never reports it, so a
+                // drag under way ends there, with nothing ordered.
+                r.hud.release_buttons();
+                r.input.clear_from = None;
+                r.input.left_down = None;
             }
             WindowEvent::ModifiersChanged(m) => {
                 r.input.alt = m.state().alt_key();
@@ -2905,7 +2942,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorLeft { .. } => {
                 r.input.cursor = None;
-                r.hud.reset();
+                r.hud.release_buttons();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if let (Some(prev), Some(_)) = (r.input.cursor, r.input.middle_down) {
@@ -3000,17 +3037,18 @@ impl ApplicationHandler for App {
                     }
                     let grid_key =
                         down && !event.repeat && !r.input.shift && !r.input.command && !r.input.alt;
-                    // The sandbox's clock and side keys would change this
-                    // machine's game and nobody else's; its editing tools
-                    // also change what a replay plays.
-                    let clock_or_side = matches!(
+                    // The sandbox's clock keys would change this machine's
+                    // game and nobody else's; its editing tools also change
+                    // what a replay plays. Its other tools, the developer's
+                    // among them, would be cheating in a match.
+                    let clock = matches!(
                         code,
                         KeyCode::Minus
                             | KeyCode::NumpadSubtract
                             | KeyCode::Equal
                             | KeyCode::NumpadAdd
-                            | KeyCode::Tab
                     );
+                    let tool = sandbox_tool(code, r.input.shift, r.conquest_match());
                     // In Conquest B opens the workers' build menu instead.
                     let edit_tool = matches!(
                         code,
@@ -3039,15 +3077,22 @@ impl ApplicationHandler for App {
                         }
                         return;
                     }
-                    let off = if r.online.is_some() && (clock_or_side || edit_tool) {
+                    // The wall tool owns B (blueprints), O (the ring), [ and ]
+                    // (a bridge's or dam's width) and Enter while it is armed,
+                    // ahead of the sandbox's tools and their refusals, the
+                    // build menu's B and the army shape's O.
+                    if grid_key && r.wall_key(code) {
+                        return;
+                    }
+                    let off = if r.online.is_some() && (clock || tool) {
                         Some("That sandbox tool is off in a network battle.")
                     } else if r.watching.is_some() && (edit_tool || code == KeyCode::KeyF) {
                         Some("That is off while you watch a replay.")
                     } else if r.showroom.is_some() && code == KeyCode::KeyT {
                         // The showroom shows no panel to tune in.
                         Some("The stats panel is off in the showroom.")
-                    } else if r.conquest_match() && edit_tool {
-                        Some("That sandbox tool is off in Conquest.")
+                    } else if tool && !r.sandbox_tools() {
+                        Some("That sandbox tool is off in a match.")
                     } else {
                         None
                     };
@@ -3055,18 +3100,6 @@ impl ApplicationHandler for App {
                         if down && !event.repeat {
                             r.say(why.into());
                         }
-                        return;
-                    }
-                    // The wall tool owns B (blueprints), O (the ring) and Enter
-                    // while it is armed, ahead of the build menu's B and the
-                    // army shape's O.
-                    if down
-                        && !event.repeat
-                        && !r.input.shift
-                        && !r.input.command
-                        && !r.input.alt
-                        && r.wall_key(code)
-                    {
                         return;
                     }
                     // A building's card or the build menu owns the grid's keys;
@@ -3202,12 +3235,12 @@ impl ApplicationHandler for App {
                             r.input.arrows = [false; 4];
                             r.sandbox.dirty = true;
                         }
-                        KeyCode::KeyC if down && !event.repeat => {
+                        KeyCode::KeyC if down && !event.repeat && r.sandbox_tools() => {
                             r.sandbox.page.toggle(SandboxPage::Credits);
                             r.sandbox.dirty = true;
                         }
                         KeyCode::KeyH
-                            if down && !event.repeat && r.input.shift && r.online.is_none() =>
+                            if down && !event.repeat && r.input.shift && r.sandbox_tools() =>
                         {
                             r.hud.toggle_hero_preview();
                         }
@@ -3223,14 +3256,9 @@ impl ApplicationHandler for App {
                         KeyCode::KeyG if down && !event.repeat => {
                             r.show_blocked = !r.show_blocked;
                         }
-                        // Seeing through the woods is for the sandbox only
-                        // (Shift+V: V is Fall back).
+                        // Seeing through the woods (Shift+V: V is Fall back).
                         KeyCode::KeyV
-                            if down
-                                && !event.repeat
-                                && r.input.shift
-                                && (r.battle.is_none() || r.watching.is_some())
-                                && r.online.is_none() =>
+                            if down && !event.repeat && r.input.shift && r.sandbox_tools() =>
                         {
                             r.reveal_all = !r.reveal_all;
                             r.sandbox.dirty = true;
@@ -3565,8 +3593,14 @@ impl Running {
     }
 
     fn mouse_button(&mut self, state: ElementState, button: MouseButton) {
-        // The click that gave the window its focus back is not a blow.
-        if self.input.refocus.swallows(Instant::now(), state, button) && self.in_person() {
+        // The click that gave the window its focus back is not a blow, nor
+        // where an armed order is to go.
+        let returning = self.input.refocus.swallows(Instant::now(), state, button);
+        let aimed = button == MouseButton::Left
+            && self.hud.armed.is_some()
+            && !self.hud_wants_mouse()
+            && !self.hud.left_captured();
+        if returning && (aimed || self.in_person()) {
             return;
         }
         // With the mouse grabbed for looking, a click only finishes an armed
@@ -6401,6 +6435,7 @@ impl Running {
             );
         }
         self.keep_arrows_in_the_fallen();
+        self.look_over_the_field();
         if !self.commander && !viewing {
             self.push_corpses(&cull);
         }
@@ -6425,9 +6460,12 @@ impl Running {
             self.push_siege(&cull);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
                 let hm = &self.heightmap;
+                let (reveal, fog) = (self.reveal_all, &self.fog);
                 self.aftermath.crows(
                     |p| hm.drawn_height(p.x, p.y),
-                    |at, radius| cull.sees(at, radius),
+                    |at, radius| {
+                        cull.sees(at, radius) && (reveal || fog.sees_at(Vec2::new(at.x, at.z)))
+                    },
                     &mut self.instances,
                     gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
                 );
@@ -6457,8 +6495,12 @@ impl Running {
         // Last, with what room is left: the field's oldest arrows are the
         // least missed.
         if !self.commander && !viewing {
-            self.arrows
-                .push(&cull, gc_render::MAX_BOX_INSTANCES, &mut self.instances);
+            self.arrows.push(
+                &cull,
+                self.fogged_viewer(),
+                gc_render::MAX_BOX_INSTANCES,
+                &mut self.instances,
+            );
         }
 
         if self.guide.is_some() {
@@ -7250,6 +7292,7 @@ impl Running {
         let listener = self.active_camera().listener();
         if let Some(sounds) = &mut self.sounds {
             let (world, viewer, reveal) = (&self.world, self.sandbox.side, self.reveal_all);
+            let fog = &self.fog;
             let watching = &self.watching;
             let units = &self.units;
             tagged_alloc::scope(Tag::Audio, || {
@@ -7264,6 +7307,7 @@ impl Running {
                             || (world.structures().and_then(|s| s.get(h)))
                                 .is_some_and(|v| v.seen_by(viewer))
                     },
+                    |p| reveal || fog.sees_at(p),
                     |unit| {
                         let i = usize::from(unit);
                         Some(sounds::Voice {
@@ -8301,13 +8345,22 @@ impl Running {
         self.hud.placer = kind.is_sandbox();
         self.hud.place_tab = u8::from(roster);
         self.hud.place_faction = 0;
-        // Seeing through the woods stays in the sandbox.
+        // Seeing through the woods stays in the sandbox, and the developer's
+        // views are switched off with it.
         self.reveal_all &= kind.is_sandbox();
+        self.lens = false;
+        self.show_blocked = false;
+        if self.atmosphere.panel_open() {
+            self.atmosphere.toggle_panel();
+        }
         self.fog.reset();
         self.camp_memory.reset();
         self.hamlet_memory.reset();
         self.parley = None;
         self.parley_cache = None;
+        // Its deadline counts on the puppets' clock, which starts over, and
+        // the Execute it confirms belonged to the last match.
+        self.execute_armed = None;
         self.rob = None;
         self.company = None;
         self.hired_names.clear();
@@ -8419,6 +8472,16 @@ impl Running {
             self.puppets
                 .set_kills(art.clips.kills_of(&self.units.models));
         }
+    }
+
+    /// Whether the sandbox's tools work here (see [`sandbox_tools_on`]).
+    fn sandbox_tools(&self) -> bool {
+        sandbox_tools_on(
+            self.online.is_some(),
+            self.watching.is_some(),
+            self.conquest_match(),
+            self.battle.is_some(),
+        )
     }
 
     /// Whether this is a Conquest match, with its economy, workers, HUD and
@@ -9197,6 +9260,26 @@ impl Running {
         }
     }
 
+    /// The side whose fog the field is drawn through; `None` when everything
+    /// shows.
+    fn fogged_viewer(&self) -> Option<PlayerId> {
+        (!self.reveal_all && self.world.fog()).then_some(self.sandbox.side)
+    }
+
+    /// The viewer's side remembers the bodies, spent arrows and torn
+    /// standards it can see now, so they are still there when the fog closes
+    /// over them. Before the fog's own update, which may close it; not while
+    /// the fog still stands as another side, or nobody, saw it.
+    fn look_over_the_field(&mut self) {
+        let fog = &self.fog;
+        let Some(side) = self.fogged_viewer().filter(|&s| fog.side() == Some(s)) else {
+            return;
+        };
+        self.puppets.look(side, |at| fog.sees_at(at));
+        self.arrows.look(side, |at| fog.sees_at(at));
+        self.aftermath.look(side, |at| fog.sees_at(at));
+    }
+
     /// The fallen lie where they fell for the whole battle: in the death pose
     /// of their model, or flat in a darker shade of their team's colour
     /// (as a plain box) without one, or when far away. Only those the camera
@@ -9211,7 +9294,11 @@ impl Running {
             .as_ref()
             .map_or(0, |a| a.buckets.iter().map(Vec::len).sum::<usize>());
         let mut room = gc_render::MAX_SOLDIER_INSTANCES.saturating_sub(living);
+        let viewer = self.fogged_viewer();
         for c in self.puppets.corpses() {
+            if !viewer.is_none_or(|side| c.seen.by(side)) {
+                continue;
+            }
             let [r, g, b] = color_of(&self.parties, c.owner);
             let ground = self.heightmap.height_at(c.pos.x, c.pos.y);
             let model = self.units.models.get(c.unit as usize).copied().flatten();
@@ -9922,18 +10009,20 @@ impl Running {
         );
     }
 
-    /// Sparks and wounds for the blows soldiers landed on each other since
-    /// the last frame, those the camera sees (the fog hides the rest, as it
-    /// hides all particles), at most [`BLOWS_SHOWN`] a frame.
+    /// Sparks, wounds and the sound of the blows soldiers landed on each
+    /// other since the last frame, those the camera and the viewer's side
+    /// see, at most [`BLOWS_SHOWN`] a frame.
     fn show_blows(&mut self, cull: &gc_render::Cull) {
         self.effects.set_full_blood(self.menu.settings().full_blood);
         let hm = &self.heightmap;
         // A rejoining player catching up sees the blows but doesn't hear them.
         let heard = !(self.online.is_some() && self.menu.net().catching_up());
         let mut sounded = 0;
+        let (reveal, fog) = (self.reveal_all, &self.fog);
         let on_screen = self.puppets.drain_impacts().filter_map(|i| {
             let at = glam::Vec3::new(i.pos.x, hm.height_at(i.pos.x, i.pos.y), i.pos.y);
-            cull.in_view(at, 1.0).then_some((i, at))
+            // A fight in the fog is neither seen nor heard.
+            (cull.in_view(at, 1.0) && (reveal || fog.sees_at(i.pos))).then_some((i, at))
         });
         for (i, at) in on_screen.take(BLOWS_SHOWN) {
             let unit = usize::from(i.victim);
@@ -10004,6 +10093,9 @@ impl Running {
     /// decides what they hit. Those that come down stay (`leave_marks`).
     fn push_arrows(&mut self, now: f32) {
         let terrain = self.world.terrain();
+        // An arrow is drawn while it flies over ground in sight.
+        let (reveal, fog) = (self.reveal_all, &self.fog);
+        let seen = |p: Vec2| reveal || fog.sees_at(p);
         for v in self.world.volleys() {
             // A tower's arrows leave from the top of its model and come down
             // to the usual height by the end of the flight.
@@ -10029,6 +10121,9 @@ impl Running {
             // A tower's bolt or blast is one round, straight at its aim.
             if v.kind != TowerShot::Arrows {
                 let at = flight.from.lerp(flight.aim, flown);
+                if !seen(at) {
+                    continue;
+                }
                 let lift = lifted(flown) + flight.arc(v.kind, flown);
                 if v.kind == TowerShot::Bolt {
                     self.instances.push(BoxInstance {
@@ -10058,8 +10153,12 @@ impl Running {
                 // A caught arrow stops in the branches over the archers or
                 // over its target, and hangs there until the volley lands.
                 let t = flown.min(flight.stop(k));
+                let at = flight.at(k, t);
+                if !seen(at) {
+                    continue;
+                }
                 self.instances.push(BoxInstance {
-                    pos: flight.at(k, t).to_array(),
+                    pos: at.to_array(),
                     facing: flight.dir.to_array(),
                     size: field::ARROW_SIZE,
                     color: field::ARROW_COLOR,
@@ -10841,7 +10940,9 @@ impl Running {
                 move |tile| reveal || fog.sees_tile(tile),
             )
         };
-        let fallen = self.aftermath.standards(|p| ground_of(map, p));
+        let fallen = self
+            .aftermath
+            .standards(self.fogged_viewer(), |p| ground_of(map, p));
         let carried = self.aftermath.trophies(
             |h| {
                 let r = world.regiments.get(h)?;
@@ -11528,9 +11629,12 @@ impl Running {
             && self.viewer.is_none()
         {
             let mut birds = Vec::new();
+            let (reveal, fog) = (self.reveal_all, &self.fog);
             self.aftermath.birds(
                 |p| ground(p.x, p.y),
-                |at, radius| art.view.cull.sees(at, radius),
+                |at, radius| {
+                    art.view.cull.sees(at, radius) && (reveal || fog.sees_at(Vec2::new(at.x, at.z)))
+                },
                 &mut birds,
                 usize::MAX,
             );
@@ -12459,15 +12563,6 @@ impl Running {
             party_name(&self.parties, sb.side),
             sb.side + 1
         );
-        let minds = |lines: &mut Vec<String>| {
-            for m in self.minds.iter() {
-                lines.push(format!(
-                    "{}: {}",
-                    party_name(&self.parties, m.party()),
-                    m.summary()
-                ));
-            }
-        };
         if let Some(w) = &self.watching {
             lines.push(format!("Replay of {}, following {}", w.title, commanding));
             lines.push(if self.reveal_all {
@@ -12477,23 +12572,26 @@ impl Running {
             });
             return lines;
         }
-        if self.online.is_some() {
-            lines.push(format!(
-                "{} over the network, {commanding}",
-                self.mode_name()
-            ));
-            minds(&mut lines);
+        // In a match the computer's plans stay its own.
+        if !self.sandbox_tools() {
+            let network = if self.online.is_some() {
+                " over the network"
+            } else {
+                ""
+            };
+            lines.push(format!("{}{network}, {commanding}", self.mode_name()));
             lines.push(self.formation_line());
             lines.push(self.army_shape_line());
             return lines;
         }
-        let mode = if self.battle.is_some() {
-            self.mode_name()
-        } else {
-            "SANDBOX"
-        };
-        lines.push(format!("{mode}, {commanding}"));
-        minds(&mut lines);
+        lines.push(format!("SANDBOX, {commanding}"));
+        for m in self.minds.iter() {
+            lines.push(format!(
+                "{}: {}",
+                party_name(&self.parties, m.party()),
+                m.summary()
+            ));
+        }
         lines.push(match self.minds.get(sb.side) {
             None => "I: hand this side to the computer".to_string(),
             Some(m) => {
@@ -12525,13 +12623,11 @@ impl Running {
         }
         lines.push(self.formation_line());
         lines.push(self.army_shape_line());
-        if self.battle.is_none() {
-            lines.push(if self.reveal_all {
-                "Woods: Shift+V hides what this side can't see (now showing everything)".to_string()
-            } else {
-                "Woods: Shift+V shows regiments hidden from this side".to_string()
-            });
-        }
+        lines.push(if self.reveal_all {
+            "Woods: Shift+V hides what this side can't see (now showing everything)".to_string()
+        } else {
+            "Woods: Shift+V shows regiments hidden from this side".to_string()
+        });
         lines
     }
 
@@ -13154,6 +13250,34 @@ mod lod_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_tools_work_in_the_sandbox_and_replays_only() {
+        // (online, watching, conquest, battle)
+        let sandbox = sandbox_tools_on(false, false, false, false);
+        let replay = sandbox_tools_on(false, true, true, true);
+        let conquest = sandbox_tools_on(false, false, true, true);
+        let field_battle = sandbox_tools_on(false, false, false, true);
+        let online = sandbox_tools_on(true, false, false, true);
+        assert!(sandbox && replay);
+        assert!(!conquest && !field_battle && !online);
+        for code in [
+            KeyCode::Tab,
+            KeyCode::KeyL,
+            KeyCode::KeyI,
+            KeyCode::F10,
+            KeyCode::KeyB,
+        ] {
+            assert!(sandbox_tool(code, false, false), "{code:?}");
+        }
+        // Orders, the clock and the workers' build menu are no tools.
+        assert!(!sandbox_tool(KeyCode::KeyB, false, true));
+        assert!(!sandbox_tool(KeyCode::KeyR, false, false));
+        assert!(sandbox_tool(KeyCode::KeyR, true, false));
+        for code in [KeyCode::KeyQ, KeyCode::KeyP, KeyCode::Minus, KeyCode::KeyC] {
+            assert!(!sandbox_tool(code, false, false), "{code:?}");
+        }
+    }
 
     /// `--viewer` opens over the main menu, so it refuses every flag that
     /// starts a match or a scene in one (a match would leave the camera on

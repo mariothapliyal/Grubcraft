@@ -923,6 +923,8 @@ impl Sounds {
     /// bursts out when play catches up, but it makes no noise. `shown` says
     /// whether the player can see a regiment: one they can't gives nothing
     /// away, though its state is still remembered for when it is revealed.
+    /// `sees` says whether the player's side sees a spot: volleys that come
+    /// down in the fog land unheard.
     /// `voice` says what a regiment type sounds like (None for a type it
     /// doesn't know: it makes no cries). `known` says whether the player
     /// has seen a building: an unseen tower shoots and tolls unheard.
@@ -938,6 +940,7 @@ impl Sounds {
         (viewer, barks): (PlayerId, bool),
         shown: impl Fn(RegimentHandle) -> bool,
         known: impl Fn(StructureHandle) -> bool,
+        sees: impl Fn(Vec2) -> bool,
         voice: impl Fn(UnitId) -> Option<Voice>,
     ) {
         self.focus = listener.position;
@@ -945,7 +948,7 @@ impl Sounds {
         self.hearing = HEAR_BASE + listener.distance * HEAR_PER_ZOOM;
         let tick = world.tick_count();
 
-        self.volleys(world, heard, &shown, &known);
+        self.volleys(world, heard, &shown, &known, &sees);
         let now = self.epoch.elapsed().as_secs_f32();
         self.regiments_told(world, heard, barks, (viewer, now), &shown, &voice);
         self.charges(world, heard, &shown, &voice);
@@ -1394,6 +1397,7 @@ impl Sounds {
         heard: bool,
         shown: &impl Fn(RegimentHandle) -> bool,
         known: &impl Fn(StructureHandle) -> bool,
+        sees: &impl Fn(Vec2) -> bool,
     ) {
         for e in world.events() {
             match *e {
@@ -1461,8 +1465,8 @@ impl Sounds {
                         Some(k) => self.flights.swap_remove(k).1,
                         None => 0,
                     };
-                    self.hushed = !heard;
                     let at = from_fx_vec(at);
+                    self.hushed = !heard || !sees(at);
                     match kind {
                         TowerShot::Arrows => {
                             let gain = 0.5 + 0.5 * (f32::from(shots) / 16.0).min(1.0);

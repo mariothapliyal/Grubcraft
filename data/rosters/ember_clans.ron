@@ -86,7 +86,7 @@
                 tier: 3,
                 cooldown: 180.0,
                 duration: 60.0,
-                effect: "Summon a Spectral Samurai regiment at a Shrine or hero for 60 s.",
+                effect: "Summon a Spectral Samurai regiment at a Shrine for 60 s.",
                 primitives: [Summon],
                 built: Some(Summon("Spectral Samurai")),
             ),
@@ -134,7 +134,7 @@
             footprint: (5, 5),
             supply: 32,
             flags: [DropOffGrub, DropOffMarrow],
-            effect: "Tier 3: monsters, top upgrades and a third hero.",
+            effect: "Tier 3: monsters and a third hero.",
         ),
         (
             name: "Outpost Hall",
@@ -171,7 +171,7 @@
             armour: Structure,
             footprint: (3, 3),
             flags: [DropOffGrub],
-            effect: "A Grub drop-off to build beside seeps, so Hands walk less. Researches the Clans' economy upgrades.",
+            effect: "A Grub drop-off to build beside seeps, so Hands walk less. Economy research is planned.",
         ),
         (
             name: "Dojo",
@@ -238,7 +238,7 @@
             hp: 1200,
             armour: Structure,
             footprint: (3, 3),
-            effect: "Researches weapon and armour upgrades.",
+            effect: "Weapon and armour research is planned. Nothing to research here yet.",
         ),
         (
             name: "Watchtower",
@@ -327,7 +327,7 @@
             armour: Fortified,
             footprint: (1, 1),
             flags: [Line],
-            effect: "A wall you draw: drag it out at any angle, priced and built a tile at a time. Blocks movement; Fire Arrows burn it.",
+            effect: "A wall you draw: drag it out at any angle, priced and built a tile at a time. Blocks movement; rams break it.",
         ),
         (
             name: "Stone Wall",
@@ -495,12 +495,14 @@
                     kind: Passive,
                     effect: "Carries 10 Grub or 5 Marrow per trip to a Clan Hall or Granary, filling a load in two thirds of the time other workers take (about a fifth more Grub a minute).",
                     primitives: [Gather],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Build",
                     kind: Order,
                     effect: "Builds and repairs Clan structures (repair 8 hit points a second).",
                     primitives: [Construct],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -531,14 +533,16 @@
                 (
                     name: "Brace",
                     kind: Toggle,
-                    effect: "Holds position: cannot move, charges into its front get no charge bonus, +10 melee defence to the front.",
+                    effect: "Holds position: cannot move. A charge that comes head on stops dead on the points: it gets no bonus and its ranks are thrown into disorder. Planned: +10 melee defence to the front.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Formation Discipline",
                     kind: Passive,
                     effect: "+15% melee defence while standing still in tight formation.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -580,6 +584,7 @@
                     kind: Passive,
                     effect: "+15% melee defence while standing still in tight formation.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -615,14 +620,16 @@
                 (
                     name: "Siege Engine",
                     kind: Passive,
-                    effect: "Its blows only harm structures (x3.0 against Fortified).",
+                    effect: "x3.0 damage to Fortified buildings, x2.0 to others. In a Siege its blows only harm structures.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Covered Roof",
                     kind: Passive,
-                    effect: "Takes 50% less damage from ranged volleys.",
+                    effect: "In a Siege it takes 50% less damage from ranged volleys.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -664,6 +671,7 @@
                     kind: Passive,
                     effect: "+15% melee defence while standing still in tight formation.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -701,8 +709,9 @@
                 (
                     name: "Wedge",
                     kind: Toggle,
-                    effect: "Wedge formation: +30 charge bonus, -10 melee defence.",
+                    effect: "Wedge formation: the charge hits half again as hard, for -10 melee defence.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -898,6 +907,7 @@
                     duration: 60.0,
                     effect: "Lasts 60 s; never routs.",
                     primitives: [Summon],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -929,8 +939,9 @@
                 (
                     name: "Spirit Flame",
                     kind: Passive,
-                    effect: "Lasts 30 to 50 s (by Onmyoji rank); its bolts set structures burning.",
+                    effect: "Lasts 30 to 50 s (by Onmyoji rank). Planned: its bolts set structures burning.",
                     primitives: [ApplyStatus],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -966,6 +977,7 @@
                     radius: 12.0,
                     effect: "Routing regiments within 12 tiles rally at once; all your regiments there gain 15/25/35 morale.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Shogun's Banner",
@@ -974,6 +986,7 @@
                     duration: 20.0,
                     effect: "Every one of your regiments on the map gains 25 morale, marches 20% faster and can't rout, for 20 s.",
                     primitives: [ModifyMorale, ModifyStat, ApplyStatus],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1005,6 +1018,7 @@
                     range: 10.0,
                     effect: "Blinks up to 10 tiles along open ground, dealing 60/100/140 damage to each enemy regiment on the line it crosses.",
                     primitives: [Teleport, Damage],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Thousand Cuts",
@@ -1014,6 +1028,7 @@
                     duration: 3.0,
                     effect: "Untouchable for 3 s while it strikes 8 times for 45 damage, shared among the enemies within 4 tiles.",
                     primitives: [Damage, ApplyStatus],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1046,6 +1061,7 @@
                     duration: 30.0,
                     effect: "Summons a Fire Spirit beside the Onmyoji for 30/40/50 s.",
                     primitives: [Summon],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Kitsune Storm",
@@ -1056,6 +1072,7 @@
                     duration: 10.0,
                     effect: "Fox-fire storm for 10 s: 20 damage a second to every enemy regiment inside, which also loses 3 morale a second.",
                     primitives: [Damage, ModifyMorale, AreaPulse],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1096,12 +1113,14 @@
                     kind: Passive,
                     effect: "Pushed to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in its last 6 tiles), it docks in 5 s; then up to 2 foot regiments go over it onto the walkway, 4 wide, at full damage, with no spear bonus against them.",
                     primitives: [Teleport],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Covered Roof",
                     kind: Passive,
                     effect: "In a Siege it takes 50% less damage from ranged volleys.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -1137,6 +1156,7 @@
                     kind: Passive,
                     effect: "In a Siege it shoots only at structures, from up to 44 tiles, and cannot hit one within 10 tiles; its hits on a wall spread a third to the tiles beside.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (

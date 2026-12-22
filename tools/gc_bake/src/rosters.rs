@@ -338,12 +338,15 @@ pub struct Ability {
     pub cost: u16,
     #[serde(default)]
     pub tier: u8,
-    /// Faction-meter abilities the game has built: what the simulation does.
+    /// Set once the game has built the ability: a faction-meter ability
+    /// says what the simulation does, a unit or hero ability says `Rule`.
+    /// Left out, the Guide and the Unit viewer call it planned, and a meter
+    /// doesn't offer it.
     #[serde(default)]
     pub built: Option<Built>,
 }
 
-/// What a faction-meter ability the game has built does.
+/// What an ability the game has built does.
 #[derive(Deserialize, Clone, PartialEq, Eq, Debug)]
 pub enum Built {
     /// A building or regiment works, reloads and strikes this many percent
@@ -373,6 +376,9 @@ pub enum Built {
     /// The creep camp within the ability's radius of the chosen point
     /// serves the caster for the duration, then goes home.
     Foreclose,
+    /// A unit or hero ability: a rule of the simulation does what its text
+    /// says (all of it, or what the text does not mark as planned).
+    Rule,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]

@@ -310,7 +310,9 @@ Before the lines meet, each side may send out its best fighter to duel the other
 
 ## Counters (soft rock-paper-scissors)
 
-| Unit type | Strong against | Weak against |
+**Planned, not built.** No rule applies a class multiplier today, and the Guide no longer shows one; it says how each regiment fights from its own numbers. What does work already: braced reach weapons stop a charge at their front, a charge hits with its speed, flank and rear blows hit harder, and class changes damage to buildings.
+
+| Unit type | Strong against (planned) | Weak against (planned) |
 |---|---|---|
 | Spear / pike | Cavalry | Ranged, heavy infantry |
 | Cavalry | Ranged, artillery, routing units | Spears, braced lines |
@@ -320,7 +322,7 @@ Before the lines meet, each side may send out its best fighter to duel the other
 | Monster | Infantry, morale | Focused ranged, heroes |
 | Artillery | Blocks of infantry, structures | Everything that reaches it |
 
-Counters are multipliers between 0.7× and 1.5×, never hard immunities, so a well-positioned "wrong" army can still win. The proposed class-by-class table is in [17 · Unit Rosters](17-unit-rosters.md#classes-and-counters).
+Counters are to be multipliers between 0.7× and 1.5×, never hard immunities, so a well-positioned "wrong" army can still win. The proposed class-by-class table is in [17 · Unit Rosters](17-unit-rosters.md#classes-and-counters).
 
 ## Structures in combat
 

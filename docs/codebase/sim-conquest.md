@@ -103,7 +103,7 @@ sees last tick's.
   `crates/gc_data/src/conquest.rs` defines and validates them, and `crates/gc_game/src/buildings.rs`
   (`stats_of`) and `crates/gc_game/src/conquest.rs` (`unit_of`, `power_of`) turn them into sim types.
 - `data/creeps.ron` creeps and Grubfolk, `data/units.ron` Field Battle units, `data/guide/*.ron` Guide prose,
-  `data/guide/classes.ron` the class table that only the Guide reads, `data/ai/*.ron` openings and minds.
+  `data/ai/*.ron` openings and minds.
 
 ## 4. Invariants
 

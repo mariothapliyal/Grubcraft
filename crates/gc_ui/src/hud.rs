@@ -217,8 +217,12 @@ pub struct Card {
     pub color: [u8; 3],
     pub models: u16,
     pub max_models: u16,
+    /// Hit points left and at full strength: the health bar.
+    pub hp: (u32, u32),
     /// Morale points, 0 to 100.
     pub morale: u8,
+    /// It never breaks, so it has no morale bar.
+    pub never_routs: bool,
     /// Its breaking point, percent of full strength, marked on the health
     /// bar; 0 or 100 for none.
     pub break_at: u8,
@@ -272,8 +276,12 @@ pub struct Selection<'a> {
     /// Soldiers standing and soldiers at full strength, summed.
     pub models: u32,
     pub max_models: u32,
-    /// Morale points, 0 to 100 (the mean of a selection).
+    /// Hit points left and at full strength, summed: the health bar.
+    pub hp: (u32, u32),
+    /// Morale points, 0 to 100 (the mean of those that can break).
     pub morale: u8,
+    /// None of them ever breaks, so there is no morale bar.
+    pub never_routs: bool,
     /// One regiment's breaking point, percent of full strength, marked on
     /// the health bar; 0 for none (several regiments, or one that can
     /// break at any strength).
@@ -299,9 +307,6 @@ pub struct Selection<'a> {
     /// edge. Empty for none, and the row only shows for two or more
     /// regiments.
     pub shapes: &'a [ShapeChip<'a>],
-    /// A hero alone: its hit points left and at full. The health bar shows
-    /// those, and there is no morale bar (a hero never routs).
-    pub hero_hp: Option<(u32, u32)>,
     /// A regiment alone that is hired from a hamlet: what its contract is.
     pub mercenary: Option<Mercenary>,
 }
@@ -367,7 +372,8 @@ pub struct StatusStrip<'a> {
 /// One key and what it does, for the Marshal's Scroll.
 pub type HelpKey = (&'static str, &'static str);
 
-/// The keys of the Marshal's Scroll, in groups. The scroll reads this.
+/// The keys of the Marshal's Scroll, in groups. The last group's only work
+/// where the sandbox's tools do (see [`help_groups`]).
 pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
     (
         "Orders",
@@ -405,12 +411,9 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ("Y", "Ride a regiment"),
             ("F6", "Hero's eye: WASD; hold Q wheel; E"),
             ("F8", "Director camera"),
-            ("G", "Show blocked ground"),
-            ("F9", "Change the light"),
-            ("F12", "Change the weather"),
-            ("F10", "Tune the light"),
-            ("L", "AI lens"),
-            ("C  M  N", "Credits; mute; music"),
+            ("P", "Pause"),
+            ("- =", "Slower, faster (offline)"),
+            ("M  N", "Mute; music"),
             ("F11", "Dev overlay"),
             ("H or F1", "This scroll"),
             ("U, J", "Guide; match report"),
@@ -424,8 +427,6 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         &[
             ("Tab", "Next side"),
             ("I", "Computer plays side"),
-            ("P", "Pause"),
-            ("- =", "Slower, faster"),
             ("B", "Place panel: Field types or any faction"),
             ("[ ]", "Choose the type"),
             ("K", "Place buildings"),
@@ -435,9 +436,21 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ("Shift+R", "Reload Field types"),
             ("Shift+V", "Show hidden"),
             ("Shift+H", "Hero preview"),
+            ("G", "Show blocked ground"),
+            ("L", "AI lens"),
+            ("F9", "Change the light"),
+            ("F12", "Change the weather"),
+            ("F10", "Tune the light"),
+            ("C", "Credits"),
         ],
     ),
 ];
+
+/// The groups to list: in a match, all but the Sandbox's, whose keys do
+/// nothing there.
+fn help_groups(sandbox_tools: bool) -> &'static [(&'static str, &'static [HelpKey])] {
+    &HELP_GROUPS[..HELP_GROUPS.len() - usize::from(!sandbox_tools)]
+}
 
 /// The Marshal's Scroll, when it is open.
 #[derive(Clone, Copy, Debug, Default)]
@@ -445,6 +458,8 @@ pub struct HelpScroll<'a> {
     /// Live lines under the keys: what the computer players are doing, the
     /// formation, what is being placed.
     pub notes: &'a [String],
+    /// List the sandbox's tools and the developer's keys too.
+    pub sandbox_tools: bool,
 }
 
 pub struct HudData<'a> {
@@ -656,6 +671,10 @@ pub struct HoverCard<'a> {
     pub enemy: bool,
     pub models: u16,
     pub max_models: u16,
+    /// Hit points left and at full strength.
+    pub hp: (u32, u32),
+    /// It never breaks, so there is no morale to tell.
+    pub never_routs: bool,
     pub order: Order,
     pub waiting: Option<Wait>,
     /// Orders queued behind its current one.
@@ -735,6 +754,22 @@ fn tip_title_and_lines(draw: &mut DrawList, r: Rect, title: &str, body: &[String
 /// "40 of 60 soldiers".
 fn soldiers_text(models: u32, max_models: u32) -> String {
     format!("{models} of {max_models} soldiers")
+}
+
+/// How much of a regiment is left, in words: its soldiers, or for a single
+/// body (a ram, a monster, a hero) its hit points, since "1 of 1" says
+/// nothing until it dies.
+fn strength_text(models: u32, max_models: u32, hp: (u32, u32)) -> String {
+    if max_models == 1 {
+        format!("{} of {} hit points", hp.0, hp.1)
+    } else {
+        soldiers_text(models, max_models)
+    }
+}
+
+/// The health bar's fill: hit points left of those at full strength.
+fn health_frac((left, full): (u32, u32)) -> f32 {
+    left as f32 / full.max(1) as f32
 }
 
 /// Widget id of the Help button's tooltip; grid slots use their index.
@@ -1064,9 +1099,13 @@ impl Hud {
         } else {
             c.name.to_string()
         };
-        let count = soldiers_text(c.models.into(), c.max_models.into());
+        let count = strength_text(c.models.into(), c.max_models.into(), c.hp);
         let doing = orders::order_text(c.order, c.waiting, c.queued);
-        let morale = format!("Morale: {}", c.state.word());
+        let morale = if c.never_routs {
+            "Never routs".to_string()
+        } else {
+            format!("Morale: {}", c.state.word())
+        };
         let why = if c.state == CardState::Steady {
             None
         } else {
@@ -1901,19 +1940,17 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         draw.text_bold(x, y + 8, 1, theme::INK, &fit(s.name, chars));
         y += 34;
     }
-    let count = if let Some((left, full)) = s.hero_hp {
-        format!("{left} of {full} hit points")
-    } else if s.regiments > 1 {
+    let count = if s.regiments > 1 {
         format!("{} regiments, {} soldiers", s.regiments, s.models)
     } else if s.rank > 0 {
         // The rank first, so a narrow panel cuts the count instead.
         format!(
             "Veteran rank {}, {}",
             s.rank,
-            soldiers_text(s.models, s.max_models)
+            strength_text(s.models, s.max_models, s.hp)
         )
     } else {
-        soldiers_text(s.models, s.max_models)
+        strength_text(s.models, s.max_models, s.hp)
     };
     draw.text(x, y - 4, 1, muted_ink(), &fit(&count, chars));
     y += 20;
@@ -1922,10 +1959,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     let pct_w = 5 * CELL_W;
     let bar_x = x + label_w;
     let bar_w = (w - label_w - pct_w).max(20);
-    let health = match s.hero_hp {
-        Some((left, full)) => left as f32 / full.max(1) as f32,
-        None => s.models as f32 / s.max_models.max(1) as f32,
-    };
+    let health = health_frac(s.hp);
     let bars = [
         ("Health", health, health_color(health), s.break_at),
         (
@@ -1935,7 +1969,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
             0,
         ),
     ];
-    let shown = if s.hero_hp.is_some() { 1 } else { 2 };
+    let shown = if s.never_routs { 1 } else { 2 };
     for &(label, frac, color, mark) in &bars[..shown] {
         draw.text_bold(x, y - 3, 1, theme::INK, label);
         let bar = Rect::new(bar_x, y, bar_w, 12);
@@ -1944,6 +1978,10 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         let pct = format!("{}%", (frac * 100.0).round() as i32);
         draw.text(bar_x + bar_w + 8, y - 3, 1, muted_ink(), &pct);
         y += 22;
+    }
+    if s.never_routs {
+        draw.text(x, y - 3, 1, muted_ink(), "Never routs");
+        y += 16;
     }
     // What they are doing, and what holds them up.
     if let Some((icon, text)) = s.orders.shown(s.queued) {
@@ -2003,7 +2041,8 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     const PAD: i32 = 18;
     const ROW: i32 = 18;
     const GAP: i32 = 22;
-    let widths: Vec<(i32, i32)> = HELP_GROUPS
+    let groups = help_groups(scroll.sandbox_tools);
+    let widths: Vec<(i32, i32)> = groups
         .iter()
         .map(|(_, keys)| {
             let k = keys
@@ -2027,7 +2066,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         .find(|&c| {
             let rows_w = (0..c)
                 .map(|i| {
-                    (i..HELP_GROUPS.len())
+                    (i..groups.len())
                         .step_by(c)
                         .map(|g| col_w[g])
                         .max()
@@ -2039,7 +2078,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         .unwrap_or(1);
     let column_w: Vec<i32> = (0..columns)
         .map(|i| {
-            (i..HELP_GROUPS.len())
+            (i..groups.len())
                 .step_by(columns)
                 .map(|g| col_w[g])
                 .max()
@@ -2057,9 +2096,9 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     // The tallest column decides the height: its groups stacked.
     let heights: Vec<i32> = (0..columns)
         .map(|i| {
-            (i..HELP_GROUPS.len())
+            (i..groups.len())
                 .step_by(columns)
-                .map(|g| 24 + HELP_GROUPS[g].1.len() as i32 * ROW)
+                .map(|g| 24 + groups[g].1.len() as i32 * ROW)
                 .sum()
         })
         .collect();
@@ -2103,8 +2142,8 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     let mut col_x = x0;
     for (c, cw) in column_w.iter().enumerate() {
         let mut cy = y;
-        for g in (c..HELP_GROUPS.len()).step_by(columns) {
-            let (name, keys) = HELP_GROUPS[g];
+        for g in (c..groups.len()).step_by(columns) {
+            let (name, keys) = groups[g];
             draw.text_bold(col_x, cy, 1, theme::WOAD, name);
             draw.rect(Rect::new(col_x, cy + 17, *cw, 1), theme::INK);
             cy += 24;
@@ -2250,7 +2289,7 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     y += 18;
 
     // Model count, then morale.
-    let health = f32::from(c.models) / f32::from(c.max_models.max(1));
+    let health = health_frac(c.hp);
     ink_meter(
         draw,
         Rect::new(inner.x, y, inner.w, 8),
@@ -2259,12 +2298,14 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     );
     break_mark(draw, Rect::new(inner.x, y, inner.w, 8), c.break_at);
     y += 10;
-    ink_meter(
-        draw,
-        Rect::new(inner.x, y, inner.w, 8),
-        f32::from(c.morale) / 100.0,
-        c.state.bar(),
-    );
+    if !c.never_routs {
+        ink_meter(
+            draw,
+            Rect::new(inner.x, y, inner.w, 8),
+            f32::from(c.morale) / 100.0,
+            c.state.bar(),
+        );
+    }
     y += 10;
     if c.state == CardState::Routing {
         let label = Rect::new(portrait.x, portrait.bottom() - 18, portrait.w, 16);
@@ -2385,7 +2426,9 @@ mod tests {
             color: [200, 60, 50],
             models: 40,
             max_models: 60,
+            hp: (400, 600),
             morale: 80,
+            never_routs: false,
             ..Card::default()
         }
     }
@@ -3441,7 +3484,10 @@ mod tests {
                 grid: &grid,
                 status: StatusStrip::default(),
                 selection: None,
-                help: Some(HelpScroll { notes }),
+                help: Some(HelpScroll {
+                    notes,
+                    sandbox_tools: true,
+                }),
                 hero: None,
                 minimap: MinimapData {
                     map_tiles: 256.0,
@@ -3492,6 +3538,27 @@ mod tests {
     }
 
     #[test]
+    fn a_match_lists_no_sandbox_or_developer_key() {
+        let keys = |tools| -> Vec<&str> {
+            (help_groups(tools).iter())
+                .flat_map(|(_, keys)| *keys)
+                .map(|&(k, _)| k)
+                .collect()
+        };
+        let (all, in_match) = (keys(true), keys(false));
+        for key in [
+            "Tab", "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C", "Shift+V",
+        ] {
+            assert!(all.contains(&key), "{key}");
+            assert!(!in_match.contains(&key), "{key}");
+        }
+        // The clock and sound keys still work against the computer.
+        for key in ["P", "- =", "M  N", "F11"] {
+            assert!(in_match.contains(&key), "{key}");
+        }
+    }
+
+    #[test]
     fn help_lists_every_key_once_per_group_and_fits_a_720p_field() {
         for (name, keys) in HELP_GROUPS {
             let mut seen = std::collections::HashSet::new();
@@ -3508,7 +3575,10 @@ mod tests {
             grid: &grid,
             status: StatusStrip::default(),
             selection: None,
-            help: Some(HelpScroll::default()),
+            help: Some(HelpScroll {
+                sandbox_tools: true,
+                ..HelpScroll::default()
+            }),
             hero: None,
             minimap: MinimapData {
                 map_tiles: 256.0,
@@ -3586,7 +3656,9 @@ mod tests {
             regiments: 1,
             models: 40,
             max_models: 60,
+            hp: (400, 600),
             morale: 80,
+            never_routs: false,
             break_at: 40,
             state: CardState::Steady,
             formation: "Line",
@@ -3681,17 +3753,18 @@ mod tests {
             ..selection()
         };
         assert!(drew(&with_selection(Some(broken), &[card(1)]), "Routing"));
-        // A hero alone: its hit points, and no morale (it never routs).
+        // A single body that never routs: its hit points, and no morale.
         let hero = Selection {
             name: "The Daimyo",
             models: 1,
             max_models: 1,
-            hero_hp: Some((300, 340)),
+            hp: (300, 340),
+            never_routs: true,
             ..selection()
         };
         let d = with_selection(Some(hero), &[card(1)]);
         assert!(drew(&d, "300of340hitpoints") && drew(&d, "88%"));
-        assert!(!drew(&d, "Morale"));
+        assert!(drew(&d, "Neverrouts") && !drew(&d, "Morale"));
     }
 
     /// Whether `d` drew `text` (spaces ignored) as a run of glyphs.
@@ -3772,12 +3845,37 @@ mod tests {
             enemy: false,
             models: 40,
             max_models: 60,
+            hp: (400, 600),
+            never_routs: false,
             order: Order::Fighting,
             waiting: Some(Wait::Pinned),
             queued: 0,
             state: CardState::Wavering,
             why: orders::why::REAR | orders::why::FLANK | orders::why::FIRE,
         }
+    }
+
+    /// A single body tells its hit points, on the panel and the hover card;
+    /// one that never routs says so where the morale was.
+    #[test]
+    fn a_single_body_tells_its_hit_points() {
+        assert_eq!(strength_text(1, 1, (412, 800)), "412 of 800 hit points");
+        assert_eq!(strength_text(40, 60, (412, 800)), "40 of 60 soldiers");
+        assert!((health_frac((412, 800)) - 0.515).abs() < 1e-3);
+        let mut hud = Hud::default();
+        let mut draw = DrawList::default();
+        let c = HoverCard {
+            models: 1,
+            max_models: 1,
+            hp: (412, 800),
+            never_routs: true,
+            ..hover_of(7)
+        };
+        hud.hover_card(&mut draw, SCREEN, (300, 300), 1000, Some(&c));
+        let later = 1000 + TOOLTIP_DELAY_MS;
+        hud.hover_card(&mut draw, SCREEN, (300, 300), later, Some(&c));
+        assert!(drew(&draw, "412of800hitpoints") && drew(&draw, "Neverrouts"));
+        assert!(!drew(&draw, "Morale"));
     }
 
     #[test]

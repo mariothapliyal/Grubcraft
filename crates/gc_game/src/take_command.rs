@@ -180,9 +180,10 @@ fn button_is_persons(
 const REFOCUS_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The click that brings the window back into focus is not the hero's: no
-/// blow, guard or taking command. After focus is gained, mouse presses (and
-/// their releases, and a release of a button held from outside) are ignored
-/// until every button has been seen released, or [`REFOCUS_GRACE`] has passed.
+/// blow, guard or taking command. Nor does it say where an armed order goes.
+/// After focus is gained, mouse presses (and their releases, and a release of
+/// a button held from outside) are ignored until every button has been seen
+/// released, or [`REFOCUS_GRACE`] has passed.
 #[derive(Default, Debug)]
 pub struct RefocusGuard {
     since: Option<std::time::Instant>,
@@ -212,20 +213,17 @@ impl RefocusGuard {
             MouseButton::Middle => 2,
             _ => return false,
         };
-        if now.saturating_duration_since(since) >= REFOCUS_GRACE {
+        let late = now.saturating_duration_since(since) >= REFOCUS_GRACE;
+        let ignored = match state {
+            ElementState::Pressed => !late,
+            // The release of an ignored press, however long it was held.
+            ElementState::Released => !late || self.held[slot],
+        };
+        self.held[slot] = ignored && state == ElementState::Pressed;
+        if !self.held.contains(&true) && (late || state == ElementState::Released) {
             self.since = None;
-            return false;
         }
-        match state {
-            ElementState::Pressed => self.held[slot] = true,
-            ElementState::Released => {
-                self.held[slot] = false;
-                if !self.held.iter().any(|&d| d) {
-                    self.since = None;
-                }
-            }
-        }
-        true
+        ignored
     }
 }
 
@@ -1712,14 +1710,24 @@ mod tests {
         assert!(g.swallows(ms(60), Released, Left));
         // All buttons seen released: later clicks are the hero's.
         assert!(!g.swallows(ms(80), Pressed, Left));
-        // A button held from outside is ignored, then the grace ends it.
+        // The release of an ignored press is ignored however late it comes.
         g.gained(ms(1000));
         assert!(g.swallows(ms(1010), Pressed, Right));
-        assert!(!g.swallows(ms(1000 + 200), Released, Right));
-        assert!(!g.swallows(ms(1210), Pressed, Left));
+        assert!(g.swallows(ms(1900), Released, Right));
+        assert!(!g.swallows(ms(1910), Pressed, Left));
+        // One let go outside the window again is not waited for.
+        g.gained(ms(3000));
+        assert!(g.swallows(ms(3010), Pressed, Left));
+        assert!(!g.swallows(ms(3200), Pressed, Left));
+        assert!(!g.swallows(ms(3210), Released, Left));
+        // A button held from outside is ignored, until the grace ends.
+        g.gained(ms(4000));
+        assert!(g.swallows(ms(4010), Released, Right));
+        g.gained(ms(5000));
+        assert!(!g.swallows(ms(5200), Released, Right));
         // Other buttons are nobody's.
-        g.gained(ms(2000));
-        assert!(!g.swallows(ms(2001), Pressed, MouseButton::Back));
+        g.gained(ms(6000));
+        assert!(!g.swallows(ms(6001), Pressed, MouseButton::Back));
     }
 
     #[test]

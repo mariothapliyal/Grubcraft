@@ -69,7 +69,7 @@ struct Budgets {
 
 /// The budget table's: a 2 ms p99 is the real target on the low-tier
 /// laptop running a full game, so the benchmark must stay below it on CI's
-/// Linux and Windows runners (macOS only warns, see `--warn-on-time`); 8 MB of simulation heap on a 256-tile map.
+/// Linux runners (macOS and Windows only warn, see `--warn-on-time`); 8 MB of simulation heap on a 256-tile map.
 const BUDGETS: Budgets = Budgets {
     p99_us: 2_000.0,
     sim_heap: 8 * 1024 * 1024,
