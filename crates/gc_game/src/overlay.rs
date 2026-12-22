@@ -214,10 +214,11 @@ impl Running {
         lines
     }
 
-    /// The news in a band across the middle of the screen, `top` pixels down.
-    pub(crate) fn draw_news(&mut self, screen: (i32, i32), top: i32) {
+    /// The news in a band in the middle of `room` (where it starts and ends
+    /// across the screen), `top` pixels down.
+    pub(crate) fn draw_news(&mut self, room: (i32, i32), top: i32) {
         let lines = self.news_lines();
-        news_band(&mut self.hud.draw, screen.0, top, &lines);
+        news_band(&mut self.hud.draw, room, top, &lines);
     }
 
     /// The sandbox's stats tuner, while it is open.
@@ -396,10 +397,28 @@ impl Running {
     }
 }
 
-/// `lines` wrapped and centred in a dark band `top` pixels down a screen
-/// `width` wide; nothing without any.
-fn news_band(draw: &mut DrawList, width: i32, top: i32, lines: &[String]) {
+/// Where across a screen `width` wide the news has room: from the panel at
+/// its left edge, if one is up, to the nearest of those at its right.
+pub(crate) fn news_room(
+    width: i32,
+    left: Option<Rect>,
+    right: impl IntoIterator<Item = Rect>,
+) -> (i32, i32) {
+    let from = left.map_or(0, |r| r.right());
+    let to = right.into_iter().map(|r| r.x).fold(width, i32::min);
+    // Too little between them to read in: over the panels, then.
+    if to - from < 200 {
+        (0, width)
+    } else {
+        (from, to)
+    }
+}
+
+/// `lines` wrapped and centred in a dark band between `left` and `right`,
+/// `top` pixels down the screen; nothing without any.
+fn news_band(draw: &mut DrawList, (left, right): (i32, i32), top: i32, lines: &[String]) {
     const PAD: i32 = 10;
+    let width = right - left;
     let room = (width * 3 / 5).max(320).min(width - 2 * PAD);
     let rows: Vec<String> = (lines.iter())
         .flat_map(|l| wrap(l, 1, room - 2 * PAD))
@@ -409,7 +428,7 @@ fn news_band(draw: &mut DrawList, width: i32, top: i32, lines: &[String]) {
     };
     let w = widest + 2 * PAD;
     let step = LINE_H + 2;
-    let band = Rect::new((width - w) / 2, top, w, rows.len() as i32 * step + 8);
+    let band = Rect::new(left + (width - w) / 2, top, w, rows.len() as i32 * step + 8);
     draw.rect(band, theme::SCRIM);
     for (k, row) in rows.iter().enumerate() {
         let line = Rect::new(band.x, band.y + 4 + k as i32 * step, w, step);
@@ -428,9 +447,9 @@ mod tests {
             .to_string();
         for width in [853, 1280, 1920, 3840] {
             let mut draw = DrawList::default();
-            news_band(&mut draw, width, 40, &[]);
+            news_band(&mut draw, (0, width), 40, &[]);
             assert!(draw.quads.is_empty(), "no news, no band");
-            news_band(&mut draw, width, 40, &[long.clone(), "Paused".into()]);
+            news_band(&mut draw, (0, width), 40, &[long.clone(), "Paused".into()]);
             let band = draw.quads[0];
             let right = |q: &gc_ui::draw::Quad| i32::from(q.pos[0]) + i32::from(q.size[0]);
             let foot = |q: &gc_ui::draw::Quad| i32::from(q.pos[1]) + i32::from(q.size[1]);
@@ -438,6 +457,37 @@ mod tests {
             for q in &draw.quads[1..] {
                 assert!(q.pos[0] >= band.pos[0] && right(q) <= right(&band));
                 assert!(q.pos[1] >= band.pos[1] && foot(q) <= foot(&band));
+            }
+        }
+    }
+
+    #[test]
+    fn the_news_keeps_beside_the_panels_at_its_height() {
+        let long = "word ".repeat(80);
+        for width in [853, 1280, 1920] {
+            let vote = gc_ui::match_kit::vote_rects(Rect::new(0, 36, width, 500)).0;
+            let siege = Rect::new(width - 308, 44, 300, 90);
+            let card = Rect::new(12, 92, 360, 120);
+            for (left, right) in [
+                (None, vec![]),
+                (None, vec![vote]),
+                (None, vec![siege, vote]),
+                (Some(card), vec![siege]),
+            ] {
+                let room = news_room(width, left, right.iter().copied());
+                let mut draw = DrawList::default();
+                news_band(&mut draw, room, 40, std::slice::from_ref(&long));
+                let band = draw.quads[0];
+                let (from, to) = (
+                    i32::from(band.pos[0]),
+                    i32::from(band.pos[0]) + i32::from(band.size[0]),
+                );
+                if (left, right.len()) == (Some(card), 1) && width == 853 {
+                    assert_eq!(room, (0, width), "no room between them");
+                    continue;
+                }
+                assert!(left.is_none_or(|r| r.right() < from), "{width}");
+                assert!(right.iter().all(|r| to < r.x), "{width}: {to} {right:?}");
             }
         }
     }

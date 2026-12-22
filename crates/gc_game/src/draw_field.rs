@@ -327,8 +327,8 @@ impl Running {
                                 lift: c.lift - 0.5 * c.sink,
                                 scale: look.scale,
                                 feet: models::dying_feet(age),
-                                layers: if spot.on_screen && spot.lod + 1 < LODS {
-                                    [c.from, Default::default(), Default::default()]
+                                layers: if spot.blends() {
+                                    c.from
                                 } else {
                                     Default::default()
                                 },

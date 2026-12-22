@@ -61,7 +61,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 4. `run_hud` empties and refills the vectors in `HudState` (dots, blocks, nodes, cards, camps), builds `HudData<'_>` borrowing from them, clears `hud.draw`, draws the band box, order tabs and chevrons, then calls `Hud::frame(draw, screen, input, data)`. After that it draws extra pieces (hover card, world tooltips, the match kit, the coach's card).
 5. `Hud::frame` returns `HudEvent`s. `apply_hud_event` carries each one out. Orders go into `human_orders` as `PlayerCommand`s and take effect on a later tick, through the network when there is one.
 6. `upload_ui` copies the quads into `ui_quads` and calls `Renderer::set_ui`, which writes one instance buffer. The UI is one draw call.
-7. `draw_news` puts the news band at the top of the field, in the middle: network status, victory news, the replay line and the last message.
+7. `draw_news` puts the news band at the top of the field, in the middle of the room the Siege panel, a surrender vote and the tutorial's card leave it (`overlay::news_room`): network status, victory news, the replay line and the last message. `run_hud` moves its quads in under the HUD's own, so tooltips cover it.
 8. Separately, when `sandbox.dirty` is set, `refresh_overlay` rebuilds the dev overlay's box at the top left, in the debug font: the stats tuner, the credits, the lens and light panels, and `F11`'s figures.
 
 Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, screen)`, `Menu::frame(&mut ui) -> MenuAction`, `Ui::end_frame`, `upload_ui`.
@@ -121,7 +121,7 @@ The order of the checks matters: text entry, chat, first person, turning a build
 ## Gotchas
 
 - `run_hud`, the key handler and `Menu::lobby_screen` are very long functions (about 880, 520 and 600 lines). Read the comments before moving a block: several orders of drawing and matching are on purpose.
-- The overlay box is the "dev overlay", but the player's news goes through it.
+- `say` shows a line in the news band, which `run_hud` and `run_person_hud` draw. Behind the menu, the Guide and the post-game report it does not show.
 - `minimap_terrain` runs once when a map is loaded. Floods, fires, dams and fog do not change it.
 - `TopBar` items are drawn left to right until one does not fit. The status strip and the chips on the right are laid out first, so a new chip can push an economy item off a narrow window.
 - `Selection`, `Card` and `HoverCard` take their health bar from hit points (`hp`, from `World::health_of`), which the breaking point marked on it is a percent of too. The words beside it count soldiers, or hit points for a single body.

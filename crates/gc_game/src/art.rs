@@ -260,6 +260,14 @@ pub struct Spot {
     pub on_screen: bool,
 }
 
+impl Spot {
+    /// Whether a soldier here is seen finely enough for his moves to blend.
+    /// At the coarsest level, or where only his shadow shows, one pose does.
+    pub fn blends(self) -> bool {
+        self.on_screen && self.lod + 1 < LODS
+    }
+}
+
 /// The level of detail for a model `height` tiles tall, `depth` tiles in
 /// front of the eye (`pixel_scale` is from `RtsCamera::pixel_scale`).
 fn lod_for(height: f32, depth: f32, pixel_scale: f32) -> usize {
