@@ -6,6 +6,7 @@ members = [
     "crates/gc_audio",
     "crates/gc_data",
     "crates/gc_sim",
+    "crates/gc_type",
     "crates/gc_map",
     "crates/gc_match",
     "crates/gc_ai",
@@ -43,9 +44,11 @@ gc_net = { path = "crates/gc_net" }
 gc_replay = { path = "crates/gc_replay" }
 gc_platform = { path = "crates/gc_platform" }
 gc_render = { path = "crates/gc_render" }
+gc_type = { path = "crates/gc_type" }
 gc_ui = { path = "crates/gc_ui" }
 gc_bake = { path = "tools/gc_bake" }
 
+ab_glyph_rasterizer = "0.1"
 blake3 = { version = "1", default-features = false, features = ["pure"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
@@ -57,6 +60,7 @@ pollster = "1.0"
 ron = "0.10"
 sha2 = { version = "0.10", default-features = false }
 serde = { version = "1", features = ["derive"] }
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "dx12", "vulkan"] }
 winit = "0.30"
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
