@@ -34,9 +34,6 @@ use gc_sim::{
 use glam::Vec2;
 use std::time::{Duration, Instant};
 
-/// The sound bank written by `cargo run -p gc_sfx`.
-static BANK: &[u8] = include_bytes!("../../../assets/audio/sounds.gcsnd");
-
 /// How far the camera "hears" at the nearest zoom, and extra per unit of
 /// camera distance, in tiles.
 const HEAR_BASE: f32 = 50.0;
@@ -752,7 +749,7 @@ fn levels(master: u8, music: u8, muted: bool, music_on: bool) -> (f32, f32) {
 
 /// Open the default output with the embedded sound bank.
 fn open_audio() -> Result<Audio, gc_audio::AudioError> {
-    Bank::parse(BANK)
+    Bank::parse(gc_art::sounds())
         .map_err(gc_audio::AudioError::from)
         .and_then(Audio::start)
 }
@@ -2071,13 +2068,13 @@ mod tests {
 
     #[test]
     fn embedded_sound_bank_is_complete() {
-        let bank = Bank::parse(BANK).expect("embedded sound bank parses");
+        let bank = Bank::parse(gc_art::sounds()).expect("embedded sound bank parses");
         bank.require_all().expect("every sound is present");
     }
 
     #[test]
     fn every_voice_line_fits_its_slot_and_every_theme_is_in_step() {
-        let bank = Bank::parse(BANK).expect("embedded sound bank parses");
+        let bank = Bank::parse(gc_art::sounds()).expect("embedded sound bank parses");
         let seconds = |id: SoundId| {
             let clip = bank.clip(id).expect("in the bank");
             clip.samples as f32 / clip.rate as f32

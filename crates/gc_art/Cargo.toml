@@ -1,0 +1,15 @@
+[package]
+name = "gc_art"
+description = "The art and sound built into the executable, with the model packs joined into one"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[build-dependencies]
+bytemuck.workspace = true
+gc_assets.workspace = true
+
+[lints]
+workspace = true

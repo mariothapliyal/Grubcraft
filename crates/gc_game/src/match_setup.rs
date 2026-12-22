@@ -359,6 +359,8 @@ impl Running {
             past,
             restaged,
             siege_start,
+            hamlets,
+            caravans,
         } = made;
 
         self.use_play(play);
@@ -406,8 +408,7 @@ impl Running {
             sounds.new_match(self.heightmap.clone());
         }
         self.fresh_puppets();
-        self.ambient.hamlets = ambient::Hamlets::new(&self.heightmap);
-        self.ambient.caravans = ambient::Caravans::new(&self.heightmap, &self.ambient.hamlets);
+        (self.ambient.hamlets, self.ambient.caravans) = (hamlets, caravans);
         match kind {
             MatchKind::Battle(start) if play == Play::Conquest => self.set_out_conquest(&start),
             MatchKind::Battle(start) => self.set_out_battle(&start),
@@ -734,8 +735,7 @@ impl Running {
             self.heightmap.tiles
         );
         tagged_alloc::scope(Tag::Render, || {
-            land.ground.show(&self.heightmap, &mut self.renderer);
-            self.renderer.set_canopy(&land.canopy);
+            self.renderer.set_terrain(land.ground);
         });
         self.hud.terrain = land.minimap;
         self.camera.map_size = self.heightmap.tiles as f32;

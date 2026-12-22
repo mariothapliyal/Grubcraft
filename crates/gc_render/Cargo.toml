@@ -22,6 +22,7 @@ pollster.workspace = true
 workspace = true
 
 [dev-dependencies]
+gc_art.workspace = true
 # The lands' colours, which the Ultra rock's land reading is held to.
 gc_map.workspace = true
 # Validates shaders in CI, where there is no GPU.

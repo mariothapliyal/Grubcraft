@@ -757,6 +757,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gc_art"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "gc_assets",
+]
+
+[[package]]
 name = "gc_artbake"
 version = "0.1.0"
 dependencies = [
@@ -830,6 +838,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "gc_ai",
+ "gc_art",
  "gc_assets",
  "gc_audio",
  "gc_bake",
@@ -915,6 +924,7 @@ name = "gc_render"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "gc_art",
  "gc_assets",
  "gc_map",
  "gc_platform",

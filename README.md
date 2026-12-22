@@ -54,6 +54,7 @@ To measure memory on your machine: `cargo run --release -p gc_game -- --frames 6
 |---|---|
 | `crates/gc_fixed` | Deterministic fixed-point maths (no floats) |
 | `crates/gc_assets` | Asset pack format: writer and zero-copy reader |
+| `crates/gc_art` | The art and sound built into the executable |
 | `crates/gc_data` | Game data tables (units, rosters, buildings, factions) as the game reads them |
 | `crates/gc_sim` | The deterministic simulation; runs identically on every machine |
 | `crates/gc_map` | Maps: the seeded and grown map makers, the RON map format and loader, and the terrain rules the game and `gc_mapcheck` share |

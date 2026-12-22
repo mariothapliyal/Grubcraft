@@ -12,6 +12,7 @@
 
 use gc_platform::logln;
 
+mod baked;
 mod budget;
 mod contact;
 mod debug_font;
@@ -84,6 +85,7 @@ const LOD_DISTANCES: [f32; TERRAIN_LEVELS - 1] = [128.0, 256.0, 384.0];
 const CHUNK_INSTANCE_BYTES: u64 = 12;
 /// Fixed capacity of the box instance buffer (soldiers and markers); never reallocated.
 pub const MAX_BOX_INSTANCES: usize = 65_536;
+pub use baked::BakedTerrain;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
 pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
@@ -673,11 +675,6 @@ struct TerrainGpu {
     rivered: bool,
     /// The greatest of `water_base`, tiles (zero when it is empty).
     water_base_top: f32,
-    /// The ecology bake's texels (a tile each) and its texture, kept so the
-    /// trees' canopy can be written into the blue byte when the game has
-    /// placed them ([`Renderer::set_canopy`]).
-    ecology_texels: Vec<[u8; 4]>,
-    ecology_map: wgpu::Texture,
 }
 
 impl TerrainGpu {
@@ -2452,10 +2449,11 @@ impl Renderer {
         self.config.width as f32 / self.config.height as f32
     }
 
-    /// Upload the map's heightmap. The CPU copy can be dropped afterwards
-    /// unless the caller needs it (picking, pathfinding).
-    pub fn set_terrain(&mut self, t: &Terrain<'_>) {
-        assert_eq!(t.heights.len(), (t.size * t.size) as usize);
+    /// Draw this ground from now on. What there was to work out about it is
+    /// done ([`BakedTerrain::new`], off this thread on a loading screen):
+    /// this only uploads it.
+    pub fn set_terrain(&mut self, t: BakedTerrain) {
+        let tiles = t.tiles;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("heightmap"),
             size: wgpu::Extent3d {
@@ -2477,7 +2475,7 @@ impl Renderer {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            bytemuck::cast_slice(t.heights),
+            bytemuck::cast_slice(&t.heights),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(t.size * 2),
@@ -2499,20 +2497,12 @@ impl Renderer {
             &slope_map,
             t.size,
             4,
-            bytemuck::cast_slice(&ground_slopes(t.heights, t.size, t.max_height)),
+            bytemuck::cast_slice(&t.slopes),
         );
         let slope_view = slope_map.create_view(&wgpu::TextureViewDescriptor::default());
-        // The ground tint; a single clear texel when there is none, which the
-        // shader reads as "plain palette".
-        let (tint_side, tint): (u32, &[[u8; 4]]) = if t.tint.is_empty() {
-            (1, &[[0; 4]])
-        } else {
-            assert_eq!(t.tint.len(), (t.tint_side * t.tint_side) as usize);
-            (t.tint_side, t.tint)
-        };
         let tint_extent = wgpu::Extent3d {
-            width: tint_side,
-            height: tint_side,
+            width: t.tint.side,
+            height: t.tint.side,
             depth_or_array_layers: 1,
         };
         let tint_texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -2532,37 +2522,21 @@ impl Renderer {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            bytemuck::cast_slice(tint),
+            bytemuck::cast_slice(&t.tint.texels),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(tint_side * 4),
-                rows_per_image: Some(tint_side),
+                bytes_per_row: Some(t.tint.side * 4),
+                rows_per_image: Some(t.tint.side),
             },
             tint_extent,
         );
         let tint_view = tint_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // The cliff mask: a texel per half-tile cell, or one clear texel.
-        let cells = (t.size - 1) / t.samples_per_tile * 2;
-        let (mask_side, mask) = if t.cliff.is_empty() {
-            (1, vec![0])
-        } else {
-            assert_eq!(t.cliff.len(), (cells * cells) as usize);
-            (cells, rock::cliff_mask(t.cliff, cells as usize))
+        let mask = |label, m: &baked::Square<u8>| {
+            rock::upload_mask(&self.device, &self.queue, label, m.side, &m.texels)
         };
-        let cliff_view =
-            rock::upload_mask(&self.device, &self.queue, "cliff mask", mask_side, &mask);
-        // Ground occlusion, a texel per tile, baked from the heights now.
-        let (occlusion_side, occlusion) =
-            look::ground_occlusion(t.heights, t.size, t.samples_per_tile, t.max_height);
-        let occlusion_view = rock::upload_mask(
-            &self.device,
-            &self.queue,
-            "ground occlusion",
-            occlusion_side,
-            &occlusion,
-        );
+        let cliff_view = mask("cliff mask", &t.cliff);
+        let occlusion_view = mask("ground occlusion", &t.occlusion);
         // All clear until `set_fog` says otherwise.
-        let tiles = (t.size - 1) / t.samples_per_tile;
         let fog_map = self.tile_map("fog of war", wgpu::TextureFormat::R8Unorm, tiles);
         Self::write_tile_map(
             &self.queue,
@@ -2580,55 +2554,41 @@ impl Renderer {
         // Each tile's water at its own level, the rivers not raised until
         // `set_river_water`.
         let river_map = self.tile_map("river water", wgpu::TextureFormat::Rg16Float, tiles);
-        let water_base = water_base(t.water_levels, t.water_level, tiles);
-        let water_base_top = water_base.iter().copied().fold(0.0, f32::max);
-        if !water_base.is_empty() {
-            let texels = river_texels(water_base.len(), |i| water_base[i], |_| 0.0);
-            Self::write_tile_map(&self.queue, &river_map, tiles, 4, &texels);
+        if !t.river.is_empty() {
+            Self::write_tile_map(&self.queue, &river_map, tiles, 4, &t.river);
         }
         let river_view = river_map.create_view(&wgpu::TextureViewDescriptor::default());
-        // The falls, the current and the distance to the shore, baked.
         let water_data = self.tile_map("water data", wgpu::TextureFormat::Rgba8Unorm, tiles);
         Self::write_tile_map(
             &self.queue,
             &water_data,
             tiles,
             4,
-            bytemuck::cast_slice(&water_data::bake(t, tiles)),
+            bytemuck::cast_slice(&t.water_data),
         );
         let water_data_view = water_data.create_view(&wgpu::TextureViewDescriptor::default());
-        // What the ground's colour follows: water, hollows, sun, trees.
         let ecology_map = self.tile_map("ground ecology", wgpu::TextureFormat::Rgba8Unorm, tiles);
-        let ecology_texels = ecology::bake(t, tiles);
         Self::write_tile_map(
             &self.queue,
             &ecology_map,
             tiles,
             4,
-            bytemuck::cast_slice(&ecology_texels),
+            bytemuck::cast_slice(&t.ecology),
         );
         let ecology_view = ecology_map.create_view(&wgpu::TextureViewDescriptor::default());
         // The contact field is the renderer's, not the map's, but its
         // contents are the old map's.
         self.contact.invalidate();
-        if let Some(t) = &mut self.trample {
-            t.reset();
+        if let Some(marks) = &mut self.trample {
+            marks.reset();
         }
-        // The ground's look by tile; a single neutral texel when there is
-        // none, which the shader reads as nothing to look up.
-        let (look_side, look): (u32, &[[u8; 4]]) = if t.look.is_empty() {
-            (1, &[[128, 128, 128, 0]])
-        } else {
-            assert_eq!(t.look.len(), (tiles * tiles) as usize);
-            (tiles, t.look)
-        };
-        let look_map = self.tile_map("ground look", wgpu::TextureFormat::Rgba8Unorm, look_side);
+        let look_map = self.tile_map("ground look", wgpu::TextureFormat::Rgba8Unorm, t.look.side);
         Self::write_tile_map(
             &self.queue,
             &look_map,
-            look_side,
+            t.look.side,
             4,
-            bytemuck::cast_slice(look),
+            bytemuck::cast_slice(&t.look.texels),
         );
         let look_view = look_map.create_view(&wgpu::TextureViewDescriptor::default());
         let views = WorldViews {
@@ -2682,18 +2642,16 @@ impl Renderer {
         self.near_chunks = ChunkList::with_capacity(chunk_count as usize);
         self.chunk_levels = vec![0; chunk_count as usize];
         self.terrain_gpu_bytes = t.heights.len() as u64 * (2 + 4)
-            + u64::from(tint_side * tint_side) * 4
+            + (t.tint.texels.len() + t.look.texels.len()) as u64 * 4
             + u64::from(tiles * tiles) * (1 + 4 + 4 + 4 + 4)
-            + u64::from(look_side * look_side) * 4
-            + u64::from(mask_side * mask_side)
-            + u64::from(occlusion_side * occlusion_side);
+            + (t.cliff.texels.len() + t.occlusion.texels.len()) as u64;
         self.terrain = Some(TerrainGpu {
             bind_group,
             shadow_bind_group,
             near_bind_group,
-            heights: t.heights.to_vec(),
+            heights: t.heights,
             heights_side: t.size,
-            chunk_floors: chunk_floors(t, chunks_per_side),
+            chunk_floors: t.chunk_floors,
             views,
             tiles,
             chunks_per_side,
@@ -2708,33 +2666,10 @@ impl Renderer {
             scar_map,
             scarred: false,
             river_map,
-            water_base_top,
-            water_base,
+            water_base_top: t.water_base.iter().copied().fold(0.0, f32::max),
+            water_base: t.water_base,
             rivered: false,
-            ecology_texels,
-            ecology_map,
         });
-    }
-
-    /// How thickly trees stand over each tile, row by row (a count scaled to
-    /// the crowns, 8 or more for a full stand), for the ground's colour:
-    /// darker, mossier ground under them (High and Ultra). Call it after
-    /// the scenery is made; a map with no trees need not.
-    pub fn set_canopy(&mut self, canopy: &[u8]) {
-        let Some(t) = &mut self.terrain else { return };
-        let side = t.tiles as usize;
-        ecology::set_canopy(&mut t.ecology_texels, canopy, side);
-        Self::write_tile_map(
-            &self.queue,
-            &t.ecology_map,
-            t.tiles,
-            4,
-            bytemuck::cast_slice(&t.ecology_texels),
-        );
-        // The canopy is in the grass's and the soil's colour, which the kept
-        // ground stores (the kept shadow map's key counts this too, which a
-        // rare call can afford).
-        self.land_changes += 1;
     }
 
     /// Whether the contact field (the shadow the trees, rocks and buildings

@@ -74,6 +74,7 @@ grubcraft/
 │  ├─ gc_ui/         game UI (immediate mode; menus, lobby, settings, battle HUD minimap and army tray built)
 │  ├─ gc_audio/      mixer, voices, ADPCM decoder, music layers, cpal output
 │  ├─ gc_assets/     pack and manifest formats, asset ids (packs are embedded; an mmap loader is a target)
+│  ├─ gc_art/        the art and sound built into the executable, by the assembler
 │  ├─ gc_replay/     replay file, recorder, headless runner, golden checks
 │  ├─ gc_platform/   per-OS glue: memory stats, the log file and crash reports
 │  └─ gc_game/       the application: states, input mapping, glue

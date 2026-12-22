@@ -23,7 +23,7 @@ use crate::art::Art;
 use crate::camera::RtsCamera;
 use crate::convert::mb;
 use crate::map_keys::{
-    Ground, battle_map, battle_map_hash, blocked_marks, make_drill, make_map, tier_of,
+    baked_ground, battle_map, battle_map_hash, blocked_marks, make_drill, make_map, tier_of,
 };
 use crate::match_setup::{MatchKind, Play, UnitTable, WatchFrom};
 use crate::match_thread::MatchThread;
@@ -159,10 +159,7 @@ impl App {
             Some(def) => Arc::new(Map::from_def(def)),
             None => make_map(first_key),
         });
-        tagged_alloc::scope(Tag::Render, || {
-            Ground::of(&heightmap).show(&heightmap, &mut renderer);
-        });
-        self.memory_timeline.mark("map generated + uploaded");
+        self.memory_timeline.mark("map generated");
 
         let game_data = data::load();
         let detail = models::load_detail()
@@ -245,7 +242,9 @@ impl App {
                 scenery::Scenery::new(&heightmap, opts.seed, &scenery_models)
             }
         });
-        renderer.set_canopy(&scenery.canopy());
+        tagged_alloc::scope(Tag::Render, || {
+            renderer.set_terrain(baked_ground(&heightmap, &scenery.canopy()));
+        });
         let building_table = buildings::Table::new(&game_data);
         let (world, prev_positions, pending) = tagged_alloc::scope(Tag::Sim, || {
             let mut world = World::new(&MatchSetup {

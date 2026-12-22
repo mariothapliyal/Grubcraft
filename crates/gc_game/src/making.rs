@@ -17,7 +17,7 @@ use gc_match::{battle, restage, terrain_view};
 use gc_platform::logln;
 use gc_platform::tagged_alloc::{self, Tag};
 use gc_platform::thread::{spawn_named, spawn_scoped_tagged};
-use gc_render::BoxInstance;
+use gc_render::{BakedTerrain, BoxInstance};
 use gc_replay::Replay;
 use gc_sim::{Capacities, MatchSetup, PlayerCommand, PlayerId, UnitStats, World};
 use gc_ui::Network;
@@ -26,8 +26,9 @@ use gc_ui::loading::{Along, Card, Seat};
 use gc_ui::lobby::{GameMode, MatchStart, SlotKind};
 use glam::Vec2;
 
+use crate::ambient::{Caravans, Hamlets};
 use crate::hud::minimap_terrain;
-use crate::map_keys::{Ground, blocked_marks};
+use crate::map_keys::{baked_ground, blocked_marks};
 use crate::match_setup::{MatchKind, Play, Recording};
 use crate::past::Past;
 use crate::scenery::{Scenery, SceneryModels};
@@ -83,13 +84,15 @@ pub(crate) struct Made {
     pub(crate) past: Option<Past>,
     pub(crate) restaged: Option<Restaged>,
     pub(crate) siege_start: Option<MatchStart>,
+    /// The map's villages, whole again, and the caravans between them.
+    pub(crate) hamlets: Hamlets,
+    pub(crate) caravans: Caravans,
 }
 
 /// A map's pictures.
 pub(crate) struct Land {
-    pub(crate) ground: Ground,
+    pub(crate) ground: BakedTerrain,
     pub(crate) scenery: Scenery,
-    pub(crate) canopy: Vec<u8>,
     pub(crate) minimap: MinimapTerrain,
     pub(crate) blocked: Vec<BoxInstance>,
 }
@@ -104,8 +107,7 @@ impl Land {
     ) -> Land {
         let scenery = Scenery::new(map, trees, models);
         Land {
-            ground: Ground::of(map),
-            canopy: scenery.canopy(),
+            ground: baked_ground(map, &scenery.canopy()),
             scenery,
             minimap,
             blocked: blocked_marks(nav, map.tiles),
@@ -226,20 +228,33 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
         data: &brief.data,
         replays: &brief.replays,
     };
-    let (played, land, ground, map_hash) = std::thread::scope(|s| {
+    let (played, land, ground, life, map_hash) = std::thread::scope(|s| {
         let land = redraw.then(|| {
             spawn_scoped_tagged(s, Tag::Render, || {
                 Land::of(&map, trees, &nav, minimap, &brief.scenery)
             })
         });
         let ground = spawn_scoped_tagged(s, Tag::Ai, || terrain_view::ai_terrain(&map, &nav));
+        let life = spawn_scoped_tagged(s, Tag::Render, || {
+            let hamlets = Hamlets::new(&map);
+            let caravans = Caravans::new(&map, &hamlets);
+            (hamlets, caravans)
+        });
         let map_hash = (brief.networked).then(|| gc_map::map_hash(&nav, &map.ground()));
         let played = setting.make(news);
         let broke = |_| String::from("the match could not be made");
         let land = land.map(|l| l.join().map_err(broke)).transpose();
-        (played, land, ground.join().map_err(broke), map_hash)
+        let (ground, life) = (ground.join(), life.join());
+        (
+            played,
+            land,
+            ground.map_err(broke),
+            life.map_err(broke),
+            map_hash,
+        )
     });
     let (played, land, ground) = (played?, land?, ground?);
+    let (hamlets, caravans) = life?;
     logln!(
         "grubcraft: the match was made in {:.0} ms ({:.0} ms of it the land)",
         started.elapsed().as_secs_f64() * 1000.0,
@@ -260,6 +275,8 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
         past: played.past,
         restaged: played.restaged,
         siege_start: brief.siege_start,
+        hamlets,
+        caravans,
         kind,
     })
 }

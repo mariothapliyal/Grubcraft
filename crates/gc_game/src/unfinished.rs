@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use gc_platform::logln;
 use gc_replay::{Info, Replay};
 use gc_sim::{Capacities, RegimentHandle, TICKS_PER_SECOND};
-use gc_ui::lobby::MatchStart;
+use gc_ui::lobby::{GameMode, MatchStart};
 use gc_ui::post_game::clock;
 use glam::Vec2;
 
@@ -139,10 +139,28 @@ impl Here {
 
     /// The newest match in `dir` that can be gone on with.
     fn newest(&self, dir: &Path) -> Option<Found> {
-        (gc_replay::files_in(dir).ok()?.into_iter().rev()).find_map(|path| {
-            let label = self.label(&Replay::read_header(&path).ok()?)?;
-            Some(Found { path, label })
-        })
+        let files = gc_replay::files_in(dir).ok()?.into_iter().rev();
+        self.pick(files.filter_map(|path| Some((Replay::read_header(&path).ok()?, path))))
+    }
+
+    /// The first of `matches`, newest first, that can be gone on with. One
+    /// left behind for a newer match of its mode has been given up.
+    fn pick(&self, matches: impl Iterator<Item = (Info, PathBuf)>) -> Option<Found> {
+        let mut since: Vec<GameMode> = Vec::new();
+        for (info, path) in matches.filter(|(info, _)| info.ticks >= WORTH_IT) {
+            let Some((start, ..)) = read(&info.header.resume) else {
+                continue;
+            };
+            let mode = start.settings.mode;
+            if since.contains(&mode) {
+                continue;
+            }
+            if let Some(label) = self.label(&info) {
+                return Some(Found { path, label });
+            }
+            since.push(mode);
+        }
+        None
     }
 }
 
@@ -272,16 +290,16 @@ pub(crate) fn packed(start: &MatchStart, roll: u64) -> Vec<u8> {
 mod tests {
     use super::*;
     use gc_sim::{Verdict, Win};
-    use gc_ui::lobby::{GameMode, LobbySettings, Slot, SlotKind};
+    use gc_ui::lobby::{LobbySettings, Slot, SlotKind};
 
-    fn start() -> MatchStart {
+    fn start_of(mode: GameMode) -> MatchStart {
         let slot = |kind| Slot {
             kind,
             ..Slot::open(1)
         };
         MatchStart {
             settings: LobbySettings {
-                mode: GameMode::Conquest,
+                mode,
                 map: 0,
                 ..LobbySettings::default()
             },
@@ -289,6 +307,10 @@ mod tests {
             local_player: 0,
             seed: None,
         }
+    }
+
+    fn start() -> MatchStart {
+        start_of(GameMode::Conquest)
     }
 
     fn desk() -> Desk {
@@ -325,8 +347,9 @@ mod tests {
         assert!(read(&[]).is_none());
     }
 
-    #[test]
-    fn only_an_open_match_of_this_build_is_offered() {
+    /// This build, and a Conquest match five minutes in that it can go on
+    /// with.
+    fn here_and_open() -> (Here, Info) {
         let names = vec![String::from("Hands")];
         let here = Here {
             unit_types: replays::UnitTypes {
@@ -347,6 +370,20 @@ mod tests {
         open.header.data_hash = 5;
         open.header.sim_version = Some(gc_sim::SIM_VERSION);
         open.header.resume = packed(&start(), 1);
+        (here, open)
+    }
+
+    fn won() -> Option<Verdict> {
+        Some(Verdict {
+            holder: 0,
+            tick: 9,
+            by: Win::Keep,
+        })
+    }
+
+    #[test]
+    fn only_an_open_match_of_this_build_is_offered() {
+        let (here, open) = here_and_open();
         assert_eq!(here.label(&open).as_deref(), Some("Conquest, 5:00"));
 
         let no = |change: fn(&mut Info)| {
@@ -354,15 +391,31 @@ mod tests {
             change(&mut info);
             here.label(&info).is_none()
         };
-        assert!(no(|i| i.header.result = Some(Verdict {
-            holder: 0,
-            tick: 9,
-            by: Win::Keep,
-        })));
+        assert!(no(|i| i.header.result = won()));
         assert!(no(|i| i.header.sim_version = Some(gc_sim::SIM_VERSION - 1)));
         assert!(no(|i| i.header.data_hash = 6));
         assert!(no(|i| i.header.desync_tick = Some(40)));
         assert!(no(|i| i.header.resume.clear()));
         assert!(no(|i| i.ticks = 100));
+    }
+
+    #[test]
+    fn a_newer_match_of_the_same_mode_takes_its_place() {
+        let (here, open) = here_and_open();
+        let mut over = open.clone();
+        over.header.result = won();
+        let mut short = over.clone();
+        short.ticks = 100;
+        let mut battle = over.clone();
+        battle.header.resume = packed(&start_of(GameMode::FieldBattle), 1);
+        let picked = |newest_first: &[&Info]| {
+            let files = (newest_first.iter().enumerate())
+                .map(|(i, &info)| (info.clone(), PathBuf::from(i.to_string())));
+            here.pick(files).map(|found| found.path)
+        };
+        assert_eq!(picked(&[&open, &over]), Some("0".into()));
+        assert_eq!(picked(&[&over, &open]), None, "given up");
+        assert_eq!(picked(&[&battle, &open]), Some("1".into()));
+        assert_eq!(picked(&[&short, &open]), Some("1".into()));
     }
 }

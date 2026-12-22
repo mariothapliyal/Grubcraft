@@ -7,7 +7,7 @@ use gc_map::{FieldMap, Map};
 use gc_match::terrain_view;
 use gc_platform::tagged_alloc;
 use gc_platform::tagged_alloc::Tag;
-use gc_render::{BoxInstance, Renderer, Terrain};
+use gc_render::{BakedTerrain, BoxInstance, Renderer, Terrain};
 use gc_sim::UnitId;
 use gc_sim::scenario::Drill;
 use gc_ui::menu::MapPreviewKey;
@@ -177,44 +177,27 @@ pub(crate) fn print_memory(renderer: &Renderer) {
     }
 }
 
-/// What the renderer draws the ground with besides the map itself: the
-/// grass's colour by land, the bare rock, the water.
-pub(crate) struct Ground {
-    tint_side: u32,
-    tint: Vec<[u8; 4]>,
-    water_levels: Vec<f32>,
-    cliff: Vec<u8>,
-    look: Vec<[u8; 4]>,
-}
-
-impl Ground {
-    pub(crate) fn of(map: &Map) -> Ground {
-        let (tint_side, tint) = terrain_view::ground_tint(map);
-        Ground {
-            tint_side,
-            tint,
-            water_levels: map.tile_water_levels(),
-            cliff: map.cliff_cells(),
-            look: ground_look::ground_look(map),
-        }
-    }
-
-    /// Hand it to `renderer`, with the heights of `map`, which it is of.
-    pub(crate) fn show(&self, map: &Map, renderer: &mut Renderer) {
-        renderer.set_terrain(&Terrain {
+/// What the renderer draws `map`'s ground with, worked out on this thread:
+/// the grass's colour by land, the bare rock, the water, the shade under the
+/// trees (`canopy`, a count a tile).
+pub(crate) fn baked_ground(map: &Map, canopy: &[u8]) -> BakedTerrain {
+    let (tint_side, tint) = terrain_view::ground_tint(map);
+    BakedTerrain::new(
+        &Terrain {
             size: map.side(),
             samples_per_tile: gc_map::SAMPLES_PER_TILE,
             max_height: map.max_height(),
             water_level: map.water_level(),
-            water_levels: &self.water_levels,
+            water_levels: &map.tile_water_levels(),
             heights: &map.samples,
-            cliff: &self.cliff,
-            tint: &self.tint,
-            tint_side: self.tint_side,
-            look: &self.look,
+            cliff: &map.cliff_cells(),
+            tint: &tint,
+            tint_side,
+            look: &ground_look::ground_look(map),
             flow: &map.flow,
-        });
-    }
+        },
+        canopy,
+    )
 }
 
 /// A small square over every cell of ground no regiment can cross.

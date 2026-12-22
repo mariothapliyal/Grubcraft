@@ -205,4 +205,5 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 2d. Loading that moves | built 2026-12-23: every match is made behind a loading screen with a tip and Cancel where it can be called off | next |
 | 3a. Real type (UI-1, first two of three stages) | built 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | #510 |
 | 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | built 2026-12-23 | #510 |
+| 7. The art skips the compiler (INFRA-3, first step) | built 2026-12-23: a release build went from about 7 minutes and 10.5 GB of memory to under 4 minutes and 2 GB; the art is still in the executable | next |
 | The rest of waves 2 to 7 | planned | |

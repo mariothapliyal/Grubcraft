@@ -337,16 +337,12 @@ mod tests {
     /// The materials of the committed packs: the ground's thirteen, then the
     /// scenery pack's seven (the Ultra shader's table has all twenty).
     fn pack_materials() -> Vec<GroundMaterial> {
-        static PACK: &gc_assets::Aligned<[u8]> =
-            &gc_assets::Aligned(*include_bytes!("../../../assets/terrain-ultra.pak"));
-        static EXTRA: &gc_assets::Aligned<[u8]> =
-            &gc_assets::Aligned(*include_bytes!("../../../assets/scenery-ultra.pak"));
-        let pack = Pack::parse(&PACK.0).expect("the pack parses");
+        let pack = Pack::parse(gc_art::terrain_ultra()).expect("the pack parses");
         let mut all = Ground::from_pack(&pack)
             .expect("the pack is a ground pack")
             .materials
             .to_vec();
-        let extra = Pack::parse(&EXTRA.0).expect("the scenery pack parses");
+        let extra = Pack::parse(gc_art::scenery_ultra()).expect("the scenery pack parses");
         all.extend_from_slice(
             Ground::extra_from_pack(&extra)
                 .expect("the pack is a scenery pack")

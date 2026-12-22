@@ -3,51 +3,40 @@
 //! the build script and embedded in the executable, and the choice of
 //! which animation frame each soldier shows.
 
+use gc_assets::Pack;
 use gc_assets::anim::{Act, JointPose, JointRecord, Mask, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
 use gc_assets::ground::Ground;
 use gc_assets::model::{ModelVertex, Models, POSITION_SCALE};
-use gc_assets::{Aligned, Pack};
 use glam::{Mat4, Quat, Vec3};
 
 use crate::moves::{MoveClip, Moves, Want};
 use crate::puppets::{KillTiming, Kills, Move};
 
-static PACK: &Aligned<[u8]> = &Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/models.pak")));
-
 /// The embedded models. The pack is checked when the game starts; a failure
 /// means the committed pack is broken, so the game runs with boxes instead.
 pub fn load() -> Result<Models<'static>, String> {
-    let pack = Pack::parse(&PACK.0).map_err(|e| format!("embedded model pack: {e}"))?;
+    let pack = Pack::parse(gc_art::models()).map_err(|e| format!("embedded model pack: {e}"))?;
     Models::from_pack(&pack).map_err(|e| format!("embedded model pack: {e}"))
 }
-
-static DETAIL: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/detail.pak"));
 
 /// The embedded surface detail textures (`assets/detail.pak`), layered over
 /// the models' own. A failure means the committed pack is broken, so the
 /// models draw without detail.
 pub fn load_detail() -> Result<Detail<'static>, String> {
-    let pack = Pack::parse(&DETAIL.0).map_err(|e| format!("embedded detail pack: {e}"))?;
+    let pack = Pack::parse(gc_art::detail()).map_err(|e| format!("embedded detail pack: {e}"))?;
     Detail::from_pack(&pack).map_err(|e| format!("embedded detail pack: {e}"))
 }
-
-static DETAIL_ULTRA: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/detail-ultra.pak"));
 
 /// The embedded Ultra surface detail (`assets/detail-ultra.pak`, schema 2:
 /// the classes at 512 px and the soldier materials' class maps). It is part
 /// of the executable but reaches the GPU only on the Ultra preset. A failure
 /// means the committed pack is broken, so Ultra keeps the Standard detail.
 pub fn load_detail_ultra() -> Result<Detail<'static>, String> {
-    let pack =
-        Pack::parse(&DETAIL_ULTRA.0).map_err(|e| format!("embedded detail-ultra pack: {e}"))?;
+    let pack = Pack::parse(gc_art::detail_ultra())
+        .map_err(|e| format!("embedded detail-ultra pack: {e}"))?;
     Detail::from_pack(&pack).map_err(|e| format!("embedded detail-ultra pack: {e}"))
 }
-
-static GROUND: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/terrain-ultra.pak"));
-
-static SCENERY_ULTRA: &Aligned<[u8]> =
-    &Aligned(*include_bytes!("../../../assets/scenery-ultra.pak"));
 
 /// The embedded Ultra ground textures (`assets/terrain-ultra.pak`) and the
 /// Ultra rock and bark kits (`assets/scenery-ultra.pak`, which the renderer
@@ -55,10 +44,11 @@ static SCENERY_ULTRA: &Aligned<[u8]> =
 /// reach the GPU only on the Ultra preset. A failure means a committed pack
 /// is broken, so Ultra draws the standard ground.
 pub fn load_ground() -> Result<(Ground<'static>, Ground<'static>), String> {
-    let pack = Pack::parse(&GROUND.0).map_err(|e| format!("embedded ground pack: {e}"))?;
-    let ground = Ground::from_pack(&pack).map_err(|e| format!("embedded ground pack: {e}"))?;
     let pack =
-        Pack::parse(&SCENERY_ULTRA.0).map_err(|e| format!("embedded scenery-ultra pack: {e}"))?;
+        Pack::parse(gc_art::terrain_ultra()).map_err(|e| format!("embedded ground pack: {e}"))?;
+    let ground = Ground::from_pack(&pack).map_err(|e| format!("embedded ground pack: {e}"))?;
+    let pack = Pack::parse(gc_art::scenery_ultra())
+        .map_err(|e| format!("embedded scenery-ultra pack: {e}"))?;
     let extra =
         Ground::extra_from_pack(&pack).map_err(|e| format!("embedded scenery-ultra pack: {e}"))?;
     Ok((ground, extra))
@@ -952,8 +942,14 @@ mod tests {
     /// later soldier onto another material's classes.
     #[test]
     fn the_unit_class_maps_are_one_a_soldier_material() {
-        static SOLDIERS: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/models.pak"));
-        let pack = Pack::parse(&SOLDIERS.0).expect("models.pak parses");
+        let file = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/models.pak"
+        ))
+        .expect("models.pak");
+        let store = gc_assets::aligned_copy(&file);
+        let view = &bytemuck::cast_slice::<u128, u8>(&store)[..file.len()];
+        let pack = Pack::parse(view).expect("models.pak parses");
         let soldiers = Models::from_pack(&pack).expect("models.pak loads");
         let detail = load_detail_ultra().expect("detail-ultra.pak loads");
         assert_eq!(

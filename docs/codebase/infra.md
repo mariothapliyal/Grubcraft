@@ -15,6 +15,7 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
 | `gc_map` | 16,205 | Every map: shipped RON, recipes, Classic Wilds, grown "Living Land", Siege stories | `gc_sim`, `gc_fixed` |
 | `gc_platform` | 1,823 | Log file, crash reports, memory numbers, tagged allocator, clipboard, atomic files, the updater | small OS crates, `sha2` |
 | `gc_assets` | 3,339 | The GRUBPAK container and typed tables read in place | `bytemuck`, `xxhash-rust` |
+| `gc_art` | 160 | The art and sound built into the executable, put there by the assembler | nothing (its build script: `gc_assets`) |
 | `tools/*` | 18,900 | Art, data and sound bakers, map checker, benchmark | the crates above |
 
 ## gc_net
@@ -178,7 +179,10 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 - `table.rs`: `read_table` casts bytes to a slice of plain records with a schema number. Nothing is copied.
 - `model.rs`, `anim.rs`, `scenery.rs`, `detail.rs`, `ground.rs`: typed views over packs. `manifest.rs` reads the art lists.
 - Everything borrows for a lifetime `'a`. Only the loaders in `gc_game` (`models.rs`, `scenery.rs`, `data.rs`,
-  `sounds.rs`) and a few PNGs in `gc_render` say `'static`, because they use `include_bytes!`.
+  `sounds.rs`) and a few PNGs in `gc_render` say `'static`.
+- `gc_art` embeds the art. Its functions (`models()`, `scenery()`, `sounds()` ...) give each file's bytes, aligned
+  to 16. The assembler puts the files in the executable (`.incbin`), so the compiler never sees them: with
+  `include_bytes!` a release build of the game took 10.5 GB of memory and 7 minutes, and now takes 2 GB and 4.
 
 | Pack | MB | Made by |
 |---|---|---|
@@ -191,7 +195,8 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 | `assets/audio/sounds.gcsnd` | 2.7 | `gc_sfx` |
 
 Packs are committed, uncompressed, and must match a fresh bake (the CI job "Packs"). `gc_game/build.rs` bakes
-`data/` into `grubcraft.pak` and joins the model packs into one 320 MB `models.pak` in `OUT_DIR`.
+`data/` into `grubcraft.pak`, and `gc_art/build.rs` joins the model packs into one 320 MB `models.pak`, only when one
+of them has changed.
 
 ## Tools
 
@@ -237,7 +242,7 @@ All are used by CI, docs or the build. None is dead.
 
 ## Gotchas that cost time
 
-- `gc_game/build.rs` watches `.git/HEAD` and `.git/refs/heads`, so each commit or branch switch re-joins 320 MB and rebuilds `gc_game`.
+- `gc_game/build.rs` watches `.git/HEAD` and `.git/refs/heads`, so each commit or branch switch rebuilds `gc_game`.
 - `cargo test --release -p gc_game` links a 410 MB test program.
 - `World::tick` must not allocate; anything called from it is under `no_alloc_in_tick.rs`.
 - `HandOver`, `DeployZone` and other orders are accepted only at some times; a refused order is still recorded.
