@@ -200,8 +200,9 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 1c. Bugs you would trip over | merged 2026-12-22 | #509 |
 | 1d. The Guide tells the truth | merged 2026-12-22 | #509 |
 | 2a. Split `main.rs` | built 2026-12-23: 13,292 lines to 3,400 and nineteen files, each a pure move | next |
-| 2b. Twin worlds | groundwork built 2026-12-23: a world can be copied at any tick, and every golden plays the same through a twin on its own thread; not in the game yet | next |
-| 2c. Save and continue | groundwork built 2026-12-23: the lobby is in the recording, a recorder can carry on, saves are written off the frame; no button yet | next |
+| 2b. Twin worlds | built 2026-12-23: the match plays on a thread of its own, a replay jump plays on a thread, and every golden plays through a twin in CI | next |
+| 2c. Save and continue | built 2026-12-23: offline, Continue goes on from the newest unfinished match (the online lobby for it is left) | next |
+| 2d. Loading that moves | built 2026-12-23: every match is made behind a loading screen with a tip and Cancel where it can be called off | next |
 | 3a. Real type (UI-1, first two of three stages) | built 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | next |
 | 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | built 2026-12-23 | next |
 | The rest of waves 2 to 7 | planned | |

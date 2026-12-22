@@ -28,6 +28,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `orders` | Words and pictures for what a regiment does and why it wavers | `Order`, `Wait`, `Orders`, `why` |
 | `hero`, `powers`, `parley`, `placer` | Hero panel, faction power buttons, hamlet and company panel, the sandbox Place panel | `HeroPanel`, `PowerButton`, `ParleyPanel`, `PlacePicker` |
 | `match_kit` | Chat, pings, ping wheel, surrender vote, pause and catch-up banners | `ChatBox`, `KitData`, `Wheel` |
+| `loading` | The loading screen: the match's card (mode, map, who plays which faction with the computer's level), its picture, a tip, a bar saying what is being done, and Cancel where it can be called off | `Card`, `Seat`, `Along`, `screen` |
 | `guide`, `quick_start`, `primers` | The Guide and its first page, the Learn screen's lessons | `Guide`, `GuideData`, `GuideEntry`, `Primer` |
 | `post_game` | The match report | `PostGameScreen`, `PostGame`, `PostGameEvent` |
 | `viewer` | The unit viewer's side panels | `Viewer`, `Entry` |
@@ -41,6 +42,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `selection.rs` | `Picked`: regiments or one building, never both |
 | `guide_data.rs`, `mechanics_data.rs` | Join rosters, `data/guide/*.ron` and simulation constants into `GuideData`. `blurb_book` and `tip_book` feed tooltips and building tips |
 | `coach.rs` | The First Harvest tutorial and the contextual hints, both decided from one `Snapshot` |
+| `load_tips.rs` | The tips the loading screen shows (their rules are in `quick-reference.md`) |
 | `post_game.rs` | Builds the match report from the `Chronicle`; opens it, and runs Watch and Restage |
 | `siege_ui.rs`, `titan_ui.rs`, `company_ui.rs`, `parley.rs`, `site_ui.rs`, `sky_news.rs` | Words, marks, tooltips and news of each system |
 | `camp_marks.rs`, `hamlet_marks.rs`, `site_marks.rs` | Remembered views of world sites, for fog |

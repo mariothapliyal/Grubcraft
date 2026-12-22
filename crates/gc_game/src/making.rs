@@ -4,6 +4,7 @@
 //! (`gc_ui::loading`) and the network is kept up. The short part puts what
 //! was made on screen between two frames (`match_setup`).
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -52,6 +53,8 @@ pub(crate) struct Brief {
     pub(crate) buildings: Arc<buildings::Table>,
     pub(crate) data: GameData<'static>,
     pub(crate) scenery: SceneryModels,
+    /// Where it is recorded.
+    pub(crate) replays: PathBuf,
     /// A Siege's start before its players were put on two sides, for its
     /// second round.
     pub(crate) siege_start: Option<MatchStart>,
@@ -221,6 +224,7 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
         capacities: brief.capacities,
         buildings: &brief.buildings,
         data: &brief.data,
+        replays: &brief.replays,
     };
     let (played, land, ground, map_hash) = std::thread::scope(|s| {
         let land = redraw.then(|| {
@@ -283,6 +287,7 @@ struct Setting<'a> {
     capacities: Capacities,
     buildings: &'a buildings::Table,
     data: &'a GameData<'static>,
+    replays: &'a Path,
 }
 
 /// A world, played to where the match starts.
@@ -348,7 +353,10 @@ impl Setting<'_> {
                 let recorder = gc_replay::Recorder::new(&r.replay.setup(), &world, note);
                 Ok(Played {
                     restaged: Some(Restaged { at, orders, me }),
-                    ..Played::fresh(world, Some(Recording::new(recorder, "Restaged")))
+                    ..Played::fresh(
+                        world,
+                        Some(Recording::new(recorder, self.replays, "Restaged")),
+                    )
                 })
             }
         }
@@ -425,7 +433,7 @@ impl Setting<'_> {
                 .checkpoint_every(gc_net::HASH_EVERY)
                 .with_system_trail();
         }
-        Played::fresh(world, Some(Recording::new(recorder, mode)))
+        Played::fresh(world, Some(Recording::new(recorder, self.replays, mode)))
     }
 
     /// Make `world` the Conquest (or Siege) one `start` asks for.
@@ -728,5 +736,159 @@ fn card(kind: &MatchKind) -> Card {
             cancel: true,
             ..Card::default()
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conquest_ai;
+    use crate::headless::Real;
+    use crate::match_setup::Unfinished;
+    use crate::unfinished::packed;
+    use gc_ui::lobby::{LobbySettings, Slot};
+
+    /// Two computer players on the smallest ground of `mode`.
+    fn start(mode: GameMode) -> MatchStart {
+        let slot = |team| Slot {
+            kind: SlotKind::Ai,
+            team,
+            ..Slot::open(team.into())
+        };
+        MatchStart {
+            settings: LobbySettings {
+                mode,
+                ..LobbySettings::default()
+            },
+            players: vec![slot(0), slot(1)],
+            local_player: 0,
+            seed: None,
+        }
+    }
+
+    fn brief(real: &Real, kind: MatchKind, folder: &Path) -> Brief {
+        let start = kind.start().expect("a lobby match");
+        let settings = &start.settings;
+        let play = if settings.mode.has_buildings() {
+            Play::Conquest
+        } else {
+            Play::FieldBattle
+        };
+        let key = crate::map_keys::battle_map(settings, start.players.len());
+        Brief {
+            play,
+            networked: false,
+            units: real.units.clone(),
+            seed: settings.map_seed,
+            map: make_map(key),
+            map_key: Some(key),
+            new_map: None,
+            redraw: false,
+            capacities: Capacities::default(),
+            buildings: Arc::new(buildings::Table::new(&real.data)),
+            data: real.data,
+            scenery: SceneryModels::default(),
+            replays: folder.to_path_buf(),
+            siege_start: None,
+            kind,
+        }
+    }
+
+    /// A match left half way is made again as it stood, with everything
+    /// that happened in it, and goes on being recorded in the same file: a
+    /// Field Battle, a Conquest match and a Siege.
+    #[test]
+    fn a_match_goes_on_where_it_was_left() {
+        const LEFT_AT: u32 = 20 * gc_sim::TICKS_PER_SECOND;
+        let real = Real::load();
+        let folder =
+            std::env::temp_dir().join(format!("grubcraft-going-on-{}", std::process::id()));
+        for mode in [GameMode::FieldBattle, GameMode::Conquest, GameMode::Siege] {
+            let start = start(mode);
+            let news = News::default();
+            let kind = MatchKind::Battle(start.clone());
+            let mut made = make(brief(&real, kind, &folder), &news).expect("made");
+            let mut orders = set_out(&real, &start, &mut made);
+            let recording = made.recording.as_mut().expect("recorded");
+            for _ in 0..LEFT_AT {
+                made.minds.tick(&made.world, &mut orders);
+                recording.recorder.tick(&mut made.world, &orders);
+                orders.clear();
+            }
+            recording.recorder.header_mut().resume = packed(&start, 7);
+            recording.saver.save(recording.recorder.replay());
+            recording.saver.flush();
+
+            let path = recording.saver.path().to_path_buf();
+            let replay = Arc::new(Replay::load(&path).expect("saved"));
+            assert_eq!(replay.ticks, LEFT_AT);
+            let kind = MatchKind::Continue(Box::new(Unfinished {
+                start,
+                roll: 7,
+                desk: Default::default(),
+                replay,
+                path: path.clone(),
+            }));
+            let mut again = make(brief(&real, kind, &folder), &news).expect("made again");
+            assert_eq!(again.world.tick_count(), LEFT_AT);
+            assert_eq!(
+                again.world.state_hash(),
+                made.world.state_hash(),
+                "{mode:?}"
+            );
+            assert!(again.past.is_some());
+            let goes_on = again.recording.as_mut().expect("recorded on");
+            assert_eq!(goes_on.saver.path(), path);
+            for _ in 0..100 {
+                made.world.tick(&[]);
+                goes_on.recorder.tick(&mut again.world, &[]);
+            }
+            assert_eq!(
+                again.world.state_hash(),
+                made.world.state_hash(),
+                "{mode:?}"
+            );
+            goes_on.saver.save(goes_on.recorder.replay());
+            goes_on.saver.flush();
+            let whole = Replay::load(&path).expect("saved again");
+            assert_eq!(whole.ticks, LEFT_AT + 100);
+            assert!(whole.verify().is_ok(), "{mode:?}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The armies or towns on the field, and the computer players in charge
+    /// of them.
+    fn set_out(real: &Real, start: &MatchStart, made: &mut Made) -> Vec<PlayerCommand> {
+        let mut orders = Vec::new();
+        let factions = conquest::factions(start);
+        if made.play == Play::FieldBattle {
+            let units = &real.data.conquest_units;
+            battle::set_out(
+                start,
+                &real.units,
+                &units.iter().map(|u| u.faction()).collect::<Vec<_>>(),
+                &units
+                    .iter()
+                    .map(|u| u32::from(u.stats.points))
+                    .collect::<Vec<_>>(),
+                &[],
+                &terrain_view::field_starts(&made.map, start.players.len()),
+                7,
+                true,
+                &mut made.minds,
+                &mut orders,
+            );
+            return orders;
+        }
+        let table = buildings::Table::new(&real.data);
+        orders.extend(if start.settings.mode == GameMode::Siege {
+            let roles = siege_plan::Roles::of(start);
+            siege_plan::opening(&real.data, &made.world, &factions, &roles)
+        } else {
+            conquest::opening(&real.data, &table, &made.map, &made.world, &factions)
+        });
+        conquest_ai::seat(start, &real.data, &table, &made.map, 7, &mut made.minds);
+        orders
     }
 }

@@ -127,7 +127,7 @@ What it costs, on the cloud container of 2026-12-21: the recorded 6,000-soldier 
 ## Snapshots, replays and forks today
 
 - There is no way to write a `World` to bytes. `Regiments::write` and `read` and the `State` trait work and are tested, but nothing outside tests uses them (issue #59 is parked).
-- A replay is the set-up and the commands. `gc_match::restage::world_at` rebuilds the world at any tick by playing from the start. A player who rejoins a network match does the same with the host's turns.
+- A replay is the set-up and the commands. `gc_replay::Replay::verify_on` plays it on from any world, checking the hashes, and `gc_match::rebuild` plays it to a tick on a thread. A player who rejoins a network match does the same with the host's turns.
 - The replay viewer jumps forward by simulating, and cannot go back.
 - The AI's rehearsals use `World::scratch` (the map without anybody) and `spawn_standing` (a regiment as it stands). They do not need to be exact.
 

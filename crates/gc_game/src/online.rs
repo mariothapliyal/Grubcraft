@@ -309,6 +309,42 @@ mod tests {
         );
     }
 
+    /// Turns the thread is slow with are all shown as late as the slowest,
+    /// so that what marches does so evenly, and sooner again once it keeps
+    /// up.
+    #[test]
+    fn slow_turns_are_shown_evenly() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let due = |turn: u32| start + gc_net::TURN * turn;
+        let mut clock = TurnClock::new(start);
+        assert!(!clock.begins(due(1), due(1) - ms(1)));
+        // In time: the turn begins when it is due, whenever the frame came.
+        clock.played(due(1), due(1) + ms(4));
+        assert_eq!(clock.into_tick(due(1) + ms(4)), ms(4));
+        // The next is ready 9 ms late, and the one after is held as long
+        // though it is ready at once.
+        clock.hold();
+        clock.played(due(2), due(2) + ms(9));
+        assert_eq!(clock.into_tick(due(2) + ms(9)), Duration::ZERO);
+        assert!(!clock.begins(due(3), due(3) + ms(8)));
+        assert!(clock.begins(due(3), due(3) + ms(9)));
+        clock.played(due(3), due(3) + ms(9));
+        assert!(clock.into_tick(due(3) + ms(9)) <= TurnClock::EASE);
+        // Kept up with long enough, turns are shown when they are due.
+        for turn in 4..200 {
+            assert!(clock.begins(due(turn), due(turn) + ms(9)));
+            clock.played(due(turn), due(turn) + ms(9));
+        }
+        assert!(clock.begins(due(200), due(200)));
+        // Nothing is held longer than the limit, and a turn on screen
+        // stands at its end until the next.
+        clock.hold();
+        clock.played(due(200), due(204));
+        assert!(clock.begins(due(205), due(205) + TurnClock::LATEST));
+        assert_eq!(clock.into_tick(due(300)), gc_net::TURN);
+    }
+
     #[test]
     fn pings_land_in_the_log_and_run_out() {
         let start = MatchStart {

@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use gc_platform::logln;
 use gc_replay::{EXTENSION, Header, Info, Player, Replay};
@@ -92,14 +92,29 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     gc_replay::files_in(dir).unwrap_or_default()
 }
 
-/// Delete all but the newest `keep` replays in `dir`.
+/// Delete all but the newest `keep` replays in `dir`, and what a game that
+/// was killed as it saved left half written.
 pub fn prune(dir: &Path, keep: usize) {
     let found = files(dir);
-    for old in &found[..found.len().saturating_sub(keep)] {
-        if let Err(e) = std::fs::remove_file(old) {
-            logln!("grubcraft: could not delete {}: {e}", old.display());
+    let old = found[..found.len().saturating_sub(keep)].iter().cloned();
+    for file in old.chain(half_written(dir)) {
+        if let Err(e) = std::fs::remove_file(&file) {
+            logln!("grubcraft: could not delete {}: {e}", file.display());
         }
     }
+}
+
+/// The files `gc_platform::fsutil::write_atomic` was still writing when
+/// their game ended: hours old, so no other running game's.
+fn half_written(dir: &Path) -> Vec<PathBuf> {
+    let partial = format!(".{}.tmp", EXTENSION);
+    let left = |e: &std::fs::DirEntry| {
+        let age = (e.metadata().and_then(|m| m.modified()).ok()).and_then(|t| t.elapsed().ok());
+        e.file_name().to_string_lossy().contains(&partial)
+            && age.is_some_and(|a| a > Duration::from_secs(3 * 3600))
+    };
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.filter(left).map(|e| e.path()).collect()
 }
 
 /// The sides of a match as a replay header names them.
@@ -327,7 +342,14 @@ mod tests {
         let again = new_path(&dir, 1_792_101_004, "Field Battle");
         assert!(again.ends_with("2026-10-15 21-50-04 Field Battle 2.gcr"));
         std::fs::write(dir.join("junk.gcr"), b"not a replay").unwrap();
+        // One a game was killed over hours ago, and one being written now.
+        let (stale, fresh) = (dir.join("a.gcr.tmp7"), dir.join("b.gcr.tmp8"));
+        std::fs::write(&fresh, b"half").unwrap();
+        let file = std::fs::File::create(&stale).unwrap();
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(4 * 3600);
+        file.set_modified(long_ago).unwrap();
         prune(&dir, 3);
+        assert!(!stale.exists() && fresh.exists());
         // The recording keeps no unit names, as files from before format
         // 15 don't, so only the table's size is checked.
         let types = |n: usize| UnitTypes {

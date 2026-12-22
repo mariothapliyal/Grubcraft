@@ -282,6 +282,7 @@ mod tests {
         MatchStart {
             settings: LobbySettings {
                 mode: GameMode::Conquest,
+                map: 0,
                 ..LobbySettings::default()
             },
             players: vec![slot(SlotKind::Human), slot(SlotKind::Ai)],

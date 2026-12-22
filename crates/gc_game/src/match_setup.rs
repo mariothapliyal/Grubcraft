@@ -1,6 +1,7 @@
 //! Starting a match: the unit tables, the kinds of match, and building the
 //! world and everything drawn of it afresh.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -140,7 +141,7 @@ pub(crate) struct Unfinished {
     pub(crate) desk: unfinished::Desk,
     pub(crate) replay: Arc<gc_replay::Replay>,
     /// Its recording's file, which goes on with it.
-    pub(crate) path: std::path::PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 /// Where in a replay to begin.
@@ -212,17 +213,16 @@ pub(crate) struct Recording {
 }
 
 impl Recording {
-    /// Record a match that is about to begin, in a file of its own named
-    /// for the time and its `mode`.
-    pub(crate) fn new(recorder: gc_replay::Recorder, mode: &str) -> Recording {
-        let dir = replays::folder();
-        replays::prune(&dir, replays::KEEP - 1);
-        let path = replays::new_path(&dir, replays::now(), mode);
+    /// Record a match that is about to begin, in a file of its own in `dir`
+    /// named for the time and its `mode`.
+    pub(crate) fn new(recorder: gc_replay::Recorder, dir: &Path, mode: &str) -> Recording {
+        replays::prune(dir, replays::KEEP - 1);
+        let path = replays::new_path(dir, replays::now(), mode);
         Recording::into_file(recorder, path)
     }
 
     /// Go on recording into the file at `path`.
-    pub(crate) fn into_file(recorder: gc_replay::Recorder, path: std::path::PathBuf) -> Recording {
+    pub(crate) fn into_file(recorder: gc_replay::Recorder, path: PathBuf) -> Recording {
         Recording {
             saver: gc_replay::saver::Saver::new(recorder.replay(), path),
             saved_at: Some(recorder.replay().ticks).filter(|&t| t > 0),
@@ -322,6 +322,7 @@ impl Running {
             buildings: self.buildings.clone(),
             data: self.data,
             scenery: self.scenery_models.clone(),
+            replays: replays::folder(),
             siege_start,
             kind,
         }
@@ -859,14 +860,8 @@ impl Running {
                 &mut self.human_orders,
             )
         });
-        for m in self.minds.iter() {
-            logln!(
-                "grubcraft: {} plays {}",
-                m.summary(),
-                party_name(&set.parties, m.party())
-            );
-        }
         self.seat(set.parties, set.me);
+        self.tell_minds();
         self.note_match(setup);
         // Look over your army towards the enemy.
         let focus = set.my_start + set.my_forward * 18.0;
@@ -929,6 +924,14 @@ impl Running {
         }
     }
 
+    /// Log which computer player plays which side.
+    fn tell_minds(&self) {
+        for m in self.minds.iter() {
+            let side = party_name(&self.parties, m.party());
+            logln!("grubcraft: {} plays {side}", m.summary());
+        }
+    }
+
     /// Note in the recording the lobby the match came from, for its map to
     /// be made again and the match to be continued.
     fn note_match(&mut self, setup: &MatchStart) {
@@ -974,6 +977,7 @@ impl Running {
                 });
             }
         });
+        self.tell_minds();
         self.start_zoom(80.0);
         self.look_at(self.own_place(me));
         self.lay_out(c.desk);
@@ -1037,13 +1041,7 @@ impl Running {
                     &mut self.minds,
                 );
             });
-            for m in self.minds.iter() {
-                logln!(
-                    "grubcraft: {} plays {}",
-                    m.summary(),
-                    party_name(&self.parties, m.party())
-                );
-            }
+            self.tell_minds();
         }
         // Look over your start; in a Siege, your hall, which stands at
         // the keep or the attackers' camp rather than a start.
@@ -1085,14 +1083,10 @@ impl Running {
             let faction = (self.parties.get(usize::from(side)))
                 .and_then(|p| p.faction)
                 .unwrap_or(gc_data::Faction::EmberClans);
-            let mind = battle::field_mind(side, faction, gc_ai::Difficulty::General, roll);
-            logln!(
-                "grubcraft: {} plays {} in the restaged battle",
-                mind.summary(),
-                party_name(&self.parties, side)
-            );
-            self.minds.add(mind);
+            let level = gc_ai::Difficulty::General;
+            (self.minds).add(battle::field_mind(side, faction, level, roll));
         }
+        self.tell_minds();
         self.human_orders.extend(orders);
         let centre = r.battle.centre;
         self.camera.focus = centre;

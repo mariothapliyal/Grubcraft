@@ -171,10 +171,14 @@ What a regiment is doing, and why it is shaken, shows in four places (`gc_ui::or
 
 ## Menus and lobby
 
-- Main menu: **Play** (Host / Join), **Learn** (tutorial, primers, sandbox), **Replays**, **Unit viewer**, **Settings**, **Quit**.
+- Main menu: **Continue** (first, when a match was left unfinished), **Play** (Host / Join), **Learn** (tutorial, primers, sandbox), **Replays**, **Unit viewer**, **Settings**, **Quit**.
 - **Host:** choose mode and map, then you're in the lobby. Friends on the same network see the lobby in their Join list automatically; others join by IP or join code.
 - **Lobby:** player rows (name, faction, colour, team, ready). Host sets map, mode, Tempo, what happens when a player drops (Wait or Play on), victory conditions, Titan Events and Gut Fog. A version check shows clearly if someone's build doesn't match ("Alex is on 0.4.1, host is on 0.4.2").
 - From double-clicking the app to being in a friend's lobby should take **under 15 seconds**.
+
+**Built (2026-12-23, loading screen):** a match, a replay or a restaged battle started from the menu is made behind a loading screen instead of freezing the window. The card shows its mode, its map's name and picture, who plays which faction (computer players with their level), a tip (`gc_game/src/load_tips.rs`, each a rule the Guide states), and a bar with what is being done. Cancel, or Esc, calls it off where it can be called off: not for a network match. Calling it off goes back to the menu, or to the match on screen if one was there.
+
+**Built (2026-12-23, Continue):** **Continue** is the first button on the main menu when there is an unfinished match, labelled with its mode and how far it had got ("Continue (Conquest, 23:40)"). It takes the newest saved match that has no result, that this build of the rules and game data played, and that ran a minute or more. The match is played again behind the loading screen ("Playing the match so far") and goes on in the same file. The camera and the control groups come back as they were at the last save. Computer players return at their own level and temper, but not with their memory of the match. A match that was played online comes back with the computer playing the other sides at the level it covers a dropped player with. The update line says "Finish your match before you update." when there is an unfinished match. *Not built yet:* continuing an online match with the others, and a list of several saved matches to choose from.
 
 **Built so far (Learn and Rejoin):** the main menu has a **Learn** button (2026-11-28, see [Onboarding](#onboarding)), next to **Guide**. On Play, **Join** has a **Rejoin** button beside it (2026-11-22, #420). It goes straight back to the last game you joined, by its address or code, and never keeps the password.
 

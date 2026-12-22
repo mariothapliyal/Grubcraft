@@ -39,9 +39,15 @@ pub struct Along<'a> {
     pub picture: Option<&'a MinimapTerrain>,
 }
 
-/// The height of a player's row, and of a team's heading.
-const ROW: i32 = 40;
+/// The height of a team's heading, and of the bar with its Cancel button.
 const HEADING: i32 = 26;
+const BAR_ROW: i32 = 40;
+
+/// A player's row with its two lines, and the least with both on one.
+fn rows() -> (i32, i32) {
+    let (name, plays) = (text_height(2), text_height(1));
+    (name + plays + 18, name + 2)
+}
 
 /// The teams playing, in order.
 fn teams(seats: &[Seat]) -> Vec<u8> {
@@ -75,7 +81,7 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
     );
 
     // The foot: the tip, the bar and what is being done.
-    let foot = 24 + ROW + 16;
+    let foot = 24 + BAR_ROW + 16;
     let tip_w = panel.w - 96;
     let tip = wrap(&card.tip, 1, tip_w);
     let line = text_height(1) + 6;
@@ -113,27 +119,28 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
     } else {
         panel.w - 64
     };
-    let bar = Rect::new(panel.x + 32, panel.bottom() - 24 - ROW + 20, bar_w, 14);
+    let bar = Rect::new(panel.x + 32, panel.bottom() - 24 - BAR_ROW + 20, bar_w, 14);
     ui.label(bar.x, bar.y - 20, 1, theme::INK, along.doing);
     ui.draw
         .meter(bar, along.done, theme::MADDER, theme::FIELD_CLOTH);
     ui.draw.border(bar, 1, theme::INK);
     let mut called_off = card.cancel && ui.input.escape;
     if card.cancel {
-        let r = Rect::new(bar.right() + 20, bar.y - 16, 120, ROW - 6);
+        let r = Rect::new(bar.right() + 20, bar.y - 16, 120, BAR_ROW - 6);
         called_off |= ui.button(r, "Cancel", ButtonStyle::Normal, true);
     }
     called_off
 }
 
-/// Who plays, team by team when players share one.
+/// Who plays, team by team when players share one, in the middle of `list`.
 fn seat_list(ui: &mut Ui, list: Rect, seats: &[Seat]) {
     let teams = teams(seats);
     let shared = teams.len() > 1 && teams.len() < seats.len();
     let headings = if shared { teams.len() as i32 } else { 0 };
-    let rows = seats.len().max(1) as i32;
-    let row = ((list.h - headings * HEADING) / rows).clamp(18, ROW);
-    let mut y = list.y;
+    let (full, least) = rows();
+    let count = seats.len().max(1) as i32;
+    let row = ((list.h - headings * HEADING) / count).clamp(least, full);
+    let mut y = list.y + ((list.h - headings * HEADING - count * row) / 2).max(0);
     for (k, team) in teams.iter().enumerate() {
         if shared {
             ui.label(
@@ -148,15 +155,16 @@ fn seat_list(ui: &mut Ui, list: Rect, seats: &[Seat]) {
         for seat in seats.iter().filter(|s| s.team == *team) {
             let [r, g, b] = seat.color;
             let ink: Color = [r, g, b, 255];
-            let swatch = Rect::new(list.x, y + 3, 8, row - 8);
+            let swatch = Rect::new(list.x, y + 2, 8, row - 8);
             ui.draw.boxed(swatch, ink, 1);
             let x = list.x + 20;
             let room = list.right() - x;
             // Two lines where there is room for them, else one.
             let name = fit(&seat.name, 2, room);
             ui.label(x, y + 1, 2, theme::INK, &name);
-            if row >= ROW {
-                ui.label(x, y + 21, 1, theme::INK_MUTED, &fit(&seat.plays, 1, room));
+            if row >= full {
+                let plays = fit(&seat.plays, 1, room);
+                ui.label(x, y + 4 + text_height(2), 1, theme::INK_MUTED, &plays);
             } else {
                 let at = x + text_width(&name, 2) + 12;
                 let left = (list.right() - at).max(0);
