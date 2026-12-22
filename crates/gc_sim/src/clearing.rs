@@ -202,6 +202,7 @@ pub(crate) enum Done {
 }
 
 /// Every worker's clearing order, by regiment slot.
+#[derive(Clone)]
 pub(crate) struct Clearing {
     job: alloc::vec::Vec<Option<Job>>,
     /// Tiles part worked: the [`key`] of the tile and the work done on it,

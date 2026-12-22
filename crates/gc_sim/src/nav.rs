@@ -48,6 +48,7 @@ use core::cmp::Reverse;
 use gc_fixed::{Angle, Fx, FxVec2};
 
 use crate::regiments::Regiments;
+use crate::room::Room;
 use crate::structures::Refusal;
 use crate::{MAX_PARTIES, PlayerId, StateHasher, UnitStats};
 
@@ -699,7 +700,7 @@ struct Search {
     /// Cells of the portal route: start, portals, goal.
     coarse: Vec<u32>,
     /// Cells of the route being built, before smoothing.
-    chain: Vec<u32>,
+    chain: Room<u32>,
     work: u32,
     /// Sectors linked during a change made on several grids, kept while
     /// it lasts (see [`Search::linked`]); `None` at any other time.
@@ -713,6 +714,41 @@ struct Linked {
     weights: Vec<u32>,
     cells: Vec<u32>,
     costs: Vec<u32>,
+}
+
+/// With the same room reserved: a search stops where a heap or the chain is
+/// full, so a copy with less would find other ways.
+impl Clone for Search {
+    fn clone(&self) -> Search {
+        type Heap = BinaryHeap<Reverse<(u32, u32)>>;
+        let heap = |of: &Heap| {
+            let mut copy = Heap::with_capacity(of.capacity());
+            copy.extend(of.iter().copied());
+            copy
+        };
+        Search {
+            g: self.g.clone(),
+            parent: self.parent.clone(),
+            seen: self.seen.clone(),
+            want: self.want.clone(),
+            weights: self.weights.clone(),
+            stamp: self.stamp,
+            heap: heap(&self.heap),
+            node_g: self.node_g.clone(),
+            node_parent: self.node_parent.clone(),
+            node_seen: self.node_seen.clone(),
+            to_goal: self.to_goal.clone(),
+            node_stamp: self.node_stamp,
+            node_heap: heap(&self.node_heap),
+            links: self.links.clone(),
+            coarse: self.coarse.clone(),
+            chain: self.chain.clone(),
+            work: self.work,
+            // Kept only while a change lasts, and no copy is made in the
+            // middle of one.
+            linked: None,
+        }
+    }
 }
 
 impl Search {
@@ -781,7 +817,7 @@ impl Search {
             node_heap: BinaryHeap::with_capacity(8),
             links: Vec::new(),
             coarse: Vec::with_capacity(2),
-            chain: Vec::with_capacity(CHAIN_CAPACITY),
+            chain: Room::of(CHAIN_CAPACITY),
             work: 0,
             linked: None,
         }
@@ -979,7 +1015,7 @@ impl Search {
         let (x, y) = grid.xy(to);
         let mut l = ((y - y0) * SECTOR + (x - x0)) as u32;
         while self.parent[l as usize] != NONE {
-            if self.chain.len() == self.chain.capacity() {
+            if self.chain.is_full() {
                 self.chain.truncate(start);
                 return false;
             }
@@ -1141,6 +1177,7 @@ enum Route {
 /// bringing each up to date when the ground changes, and the cells round
 /// its own gates: the rest it shares with the shared grid (see
 /// [`cells`]).
+#[derive(Clone)]
 pub struct Nav {
     /// The grid each side may walk; empty on an open plane with no map
     /// (tests), where everyone walks straight. The first is shared by every
@@ -1174,6 +1211,7 @@ pub struct Nav {
 
 /// Regiments waiting for a search, oldest first: a ring buffer with room
 /// for every regiment, which each appear in it at most once.
+#[derive(Clone)]
 struct Queue {
     slots: Vec<u32>,
     head: usize,
@@ -2192,7 +2230,7 @@ fn find(
                 && s.sector(grid, sec, prev, Some(c), berth)
                 && s.append_sector_route(grid, sec, c);
             if !filled {
-                if s.chain.len() == s.chain.capacity() {
+                if s.chain.is_full() {
                     truncated = true;
                     break;
                 }

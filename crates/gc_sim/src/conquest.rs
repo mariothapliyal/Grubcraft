@@ -279,6 +279,7 @@ impl Default for ConquestSetup<'_> {
 
 /// A Conquest match's own systems, made together by
 /// [`crate::World::conquest`].
+#[derive(Clone)]
 pub(crate) struct Conquest {
     /// By [`UnitId`].
     pub(crate) units: Vec<ConquestUnit>,

@@ -75,6 +75,7 @@ mod regiments;
 pub mod reinforce;
 pub mod relations;
 pub mod rivers;
+mod room;
 pub mod scenario;
 pub mod shrines;
 pub mod siege;
@@ -1357,6 +1358,12 @@ pub struct TickStats {
     pub commands_rejected: u32,
 }
 
+/// One match: the whole simulation. A copy goes on exactly as the one it
+/// was copied from, given the same commands, tick for tick and hash for
+/// hash (it costs a few milliseconds and as much memory again, 7 to 26 MB):
+/// for a twin that ticks on another core, a replay's bookmarks, or trying
+/// something out.
+#[derive(Clone)]
 pub struct World {
     tick: u32,
     rng: Pcg32,

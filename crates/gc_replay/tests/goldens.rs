@@ -43,6 +43,41 @@ fn golden_replays_play_as_recorded() {
     );
 }
 
+/// A copy of a world, taken in the middle of a match of any kind, goes on
+/// exactly as the one it was copied from: what a twin on another core, a
+/// replay's bookmarks and a match carried on all lean on. Each golden is
+/// played with a copy beside it, taken afresh four times on the way.
+#[test]
+fn a_copied_world_goes_on_as_the_first() {
+    let goldens = goldens();
+    std::thread::scope(|s| {
+        for (file, replay) in &goldens {
+            s.spawn(move || {
+                let mut world = replay.new_world();
+                let mut twin = world.clone();
+                for tick in 0..replay.ticks {
+                    if tick % (replay.ticks / 4).max(1) == 0 {
+                        assert_eq!(twin.state_hash(), world.state_hash(), "{}", file.display());
+                        // The old copy is what goes on: a copy of a copy, by
+                        // the end.
+                        world = twin;
+                        twin = world.clone();
+                    }
+                    let commands = replay.commands_at(tick);
+                    world.tick(commands);
+                    twin.tick(commands);
+                    if tick % 50 == 0 {
+                        let (a, b) = (world.system_hashes(), twin.system_hashes());
+                        assert_eq!(a, b, "{} after tick {tick}", file.display());
+                    }
+                }
+                assert_eq!(twin.state_hash(), world.state_hash(), "{}", file.display());
+                assert_eq!(twin.events(), world.events(), "{}", file.display());
+            });
+        }
+    });
+}
+
 /// Between them the goldens give every kind of command, so a change to how
 /// any of them plays out shows up. A new kind of command fails to compile
 /// here until `kind` names it; add the name to `KINDS` too, and this test

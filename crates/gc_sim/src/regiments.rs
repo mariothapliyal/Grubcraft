@@ -306,6 +306,7 @@ macro_rules! regiment_fields {
         /// freeing only flip flags and push/pop a free list that never grows
         /// past capacity. A new per-regiment field goes in the list given to
         /// `regiment_fields!`.
+        #[derive(Clone)]
         pub struct Regiments {
             /// Morale tenths added to (or taken from) the ceiling of every
             /// regiment of each party for the rest of the battle, by its

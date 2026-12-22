@@ -159,6 +159,7 @@ impl Challenge {
 
 /// The champions of a match that allows them, and the one challenge it
 /// may have.
+#[derive(Clone)]
 pub(crate) struct Champions {
     /// The chance has been rolled (once a battle), whether or not they came
     /// out.

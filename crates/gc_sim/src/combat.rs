@@ -34,6 +34,7 @@ use crate::events::{Event, Shooter, VolleyId};
 use crate::morale::{MoraleState, SHOCK_FLANK, SHOCK_PINNED, SHOCK_REAR, WAVERING_DAMAGE_PERCENT};
 use crate::nav::Nav;
 use crate::regiments::{Order, RegimentHandle, Regiments, Strike, hash_handle};
+use crate::room::Room;
 use crate::sky::Air;
 use crate::steering::{self, Aimed, Power, Steering};
 use crate::structures::{StructureHandle, TowerShot};
@@ -563,6 +564,7 @@ impl Block {
 
 /// Combat state that isn't per regiment: the volleys in flight, and scratch
 /// space for the spatial hash. All of it is allocated when the match starts.
+#[derive(Clone)]
 pub struct Combat {
     /// Spatial hash: first entry per bucket, then a linked list of entries.
     /// A regiment has an entry in every cell its footprint (plus reach)
@@ -626,13 +628,13 @@ pub struct Combat {
     /// Tower volleys that came down this tick, one for each regiment they
     /// fell on (see [`crate::towers`]). No room is kept for them until a
     /// match has buildings ([`Combat::reserve_towers`]).
-    tower_hits: Vec<TowerHit>,
+    tower_hits: Room<TowerHit>,
     /// Volleys that came down this tick, for the tick's events (kept only
     /// while `tell`: a rehearsal's world tells no one).
     landed: Vec<Event>,
     /// Melee blows struck this tick, for the screen (kept only while
     /// `tell`, and only as many as there is room for).
-    blows: Vec<Blow>,
+    blows: Room<Blow>,
     /// Aimed blows (see [`crate::steering`]) that found no soldier this
     /// tick, with where they were aimed (kept only while `tell`).
     whiffs: Vec<(RegimentHandle, Angle)>,
@@ -703,6 +705,7 @@ pub(crate) enum Whose {
     Friends(PlayerId),
 }
 
+#[derive(Clone)]
 struct Volleys {
     alive: Vec<bool>,
     owner: Vec<PlayerId>,
@@ -876,9 +879,9 @@ impl Combat {
                 free: (0..MAX_VOLLEYS as u32).rev().collect(),
             },
             loosed: Vec::with_capacity(MAX_VOLLEYS),
-            tower_hits: Vec::new(),
+            tower_hits: Room::NONE,
             landed: Vec::with_capacity(MAX_VOLLEYS),
-            blows: Vec::with_capacity(regiment_capacity * MAX_BLOWS_PER_REGIMENT),
+            blows: Room::of(regiment_capacity * MAX_BLOWS_PER_REGIMENT),
             whiffs: Vec::new(),
             tell: true,
         }
@@ -896,7 +899,7 @@ impl Combat {
     pub(crate) fn untold(self) -> Combat {
         Combat {
             landed: Vec::new(),
-            blows: Vec::new(),
+            blows: Room::NONE,
             whiffs: Vec::new(),
             tell: false,
             ..self
@@ -930,16 +933,13 @@ impl Combat {
     /// Tell the towers of `hit`, while there is room (always, once
     /// [`Combat::reserve_towers`] has kept it; a tick never allocates).
     fn push_hit(&mut self, hit: TowerHit) {
-        if self.tower_hits.len() < self.tower_hits.capacity() {
-            self.tower_hits.push(hit);
-        }
+        self.tower_hits.offer(hit);
     }
 
     /// Keep room for the tower hits a tick can have: a match with
     /// buildings calls this once, so a field battle's heap holds none.
     pub(crate) fn reserve_towers(&mut self) {
-        self.tower_hits
-            .reserve_exact(TOWER_HITS - self.tower_hits.capacity());
+        self.tower_hits = Room::of(TOWER_HITS);
     }
 
     /// Loose `shot` at regiment slot `j`: it flies at [`MISSILE_SPEED`] to
@@ -3701,8 +3701,8 @@ impl Combat {
             }
         };
         step_up(regs, units, nav, j, ranks_before);
-        if self.tell && self.blows.len() < self.blows.capacity() {
-            self.blows.push(Blow {
+        if self.tell {
+            self.blows.offer(Blow {
                 striker: regs.handle(i),
                 striker_slot: 0,
                 target: regs.handle(j),
@@ -4572,7 +4572,7 @@ fn duel(
     fight: Fight,
     strikers: &Strikers,
     rng: &mut Pcg32,
-    mut blows: Option<&mut Vec<Blow>>,
+    mut blows: Option<&mut Room<Blow>>,
 ) {
     let Fight {
         i,
@@ -4629,10 +4629,8 @@ fn duel(
                 }
             }
         };
-        if let Some(list) = blows.as_deref_mut()
-            && list.len() < list.capacity()
-        {
-            list.push(Blow {
+        if let Some(list) = blows.as_deref_mut() {
+            list.offer(Blow {
                 striker,
                 striker_slot: k as u8,
                 target,

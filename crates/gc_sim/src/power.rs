@@ -194,7 +194,7 @@ fn hand_over(
 }
 
 /// Room [`Structures::tunings`] reuses from one call to the next.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct TuneScratch {
     /// Each (node run dry, distance squared, tuner slot, node) in reach.
     pairs: Vec<(bool, u64, usize, usize)>,

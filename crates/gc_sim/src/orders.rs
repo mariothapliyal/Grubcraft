@@ -262,6 +262,7 @@ pub(crate) const NO_PLAN: PlanIndex = PlanIndex::MAX;
 /// The pool regiments' [`Plan`]s are kept in, allocated in full up front.
 /// Which entry a regiment has is no part of the game's state: only what
 /// its plan holds is hashed and saved.
+#[derive(Clone)]
 pub(crate) struct Plans {
     plans: alloc::vec::Vec<Plan>,
     /// Whose each entry is, while it is taken.
