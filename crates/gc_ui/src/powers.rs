@@ -33,6 +33,11 @@ pub struct PowerButton<'a> {
     pub state: SlotState,
 }
 
+/// Where a row of `n` buttons ends, from the field's left edge.
+pub(crate) fn row_right(n: usize) -> i32 {
+    INDENT + n as i32 * (BUTTON_W + GAP)
+}
+
 /// Where button `i` sits: a row from the `field`'s top-left corner.
 fn button_rect(field: Rect, i: usize) -> Rect {
     Rect::new(
