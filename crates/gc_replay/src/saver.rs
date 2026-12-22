@@ -47,7 +47,8 @@ struct News {
 
 impl Saver {
     /// A saver for the match `replay` records, to the file `path`. Nothing
-    /// is written until [`Saver::save`].
+    /// is written until [`Saver::save`]. While there is one, nothing else
+    /// in the game may write that file: two writers at once would spoil it.
     pub fn new(replay: &Replay, path: PathBuf) -> Saver {
         let (news, inbox) = channel();
         let (copy, to) = (replay.clone(), path.clone());

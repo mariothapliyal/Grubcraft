@@ -77,6 +77,11 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
 - `cover.rs`: which dropped players the host's computer plays.
 - `restage.rs`: `world_at(replay, tick)` plays a recording headless to a tick. `fullest` and `copy_battle`
   build "Restage this battle".
+- `twin.rs`: the match on a core of its own. Two identical worlds a tick apart: the frame reads the front one, a
+  thread plays the next tick on the other and runs the computer players, and the two change places. `Seats` hands
+  the computer players over, with the orders they have given and nobody has played. The game does not use it yet.
+- `rebuild.rs`: a match built again from its recording on a thread, with its progress, for "Continue". The game
+  does not use it yet.
 - `chronicle.rs`: watches the world after each tick for the post-game screen. Never changes it.
 - `terrain_view.rs`: float views of a map for deployment, AI terrain and grass colour.
 - `battle_tables.rs`, `frontage_tests.rs`, `online_tests.rs`: long tables (ignored by default) and whole online
@@ -87,11 +92,13 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
 - `Replay` holds everything needed to play a match with no other data: seed, unit table, map layers (route
   costs, heights, cover, growth, footing, flow, water levels), the Conquest and Siege setup, each tick's
   commands, a state hash every second (every 10 ticks online).
-- `Recorder` wraps `World::tick`. The game saves the recording once a minute of game time, when the battle is
+- `Recorder` wraps `World::tick`, or takes note of a tick played elsewhere (`keeping`, `Keeping::look`, `note`).
+  `Recorder::resume` goes on with a saved recording. The game saves the recording once a minute of game time, when the battle is
   decided and on leaving (`gc_game/src/replays.rs`). The newest 50 are kept.
-- File: magic `GCRP`, `FORMAT` (75 now), an info block the replay list reads alone, then one LZ4 block.
+- `saver.rs`: the same saves on a thread that is only told what is new. The game does not use it yet.
+- File: magic `GCRP`, `FORMAT` (76 now), an info block the replay list reads alone, then one LZ4 block.
 - `codec.rs` is the file's own command encoding. It has the same fields in the same order as `gc_net::wire`
-  but its own tag numbers. Formats 2 to 75 all still load, so tags are only ever added.
+  but its own tag numbers. Formats 2 to 76 all still load, so tags are only ever added.
 - `crates/gc_replay/src/main.rs` is the command line: `info`, `verify`, `bless`, `pin`, `compare`.
 - Desync reports are the same file, with each system's own hash for the last 256 checkpoints.
   `gc_replay compare A B` names the first tick and system that differ.
@@ -99,7 +106,8 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
   Warlords, thinking included, runs in about 16 s.
 
 ### Goldens
-`replays/*.gcr` (31 files) must play back to the same hashes on every machine. `tests/goldens.rs` checks them,
+`replays/*.gcr` (31 files) must play back to the same hashes on every machine. `tests/goldens.rs` checks them
+(each played by a chain of copies of its world, so a copied world is checked too),
 checks that together they use every kind of command, and pins them to `SIM_VERSION`. An intended rules change
 runs `scripts/rules-bump.py`, which merges main, takes the next numbers, blesses, pins and tests.
 Never bless to hide a Mac and Windows difference.

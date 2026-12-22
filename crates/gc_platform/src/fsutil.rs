@@ -15,8 +15,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// [`write_atomic`] that also flushes the data to disk before the rename,
-/// so a power cut cannot leave an empty file. For small files saved rarely
-/// (settings); it can take many milliseconds.
+/// so a power cut cannot leave an empty file. It can take many
+/// milliseconds: for small files saved rarely (settings), or from a thread
+/// no frame waits for (recordings).
 pub fn write_durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write(path, bytes, true)
 }
