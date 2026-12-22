@@ -1,5 +1,7 @@
 # Findings: the interface
 
+Line numbers in `crates/gc_game/src/main.rs` in this file are from before that file was split. `docs/codebase/game-app.md` lists where each part went.
+
 Read at commit `4827c14` (2026-12-21). Paths are under `crates/` unless they start with `docs/` or `data/`. Nothing was built or run, so frame costs are counted, not timed. None of these changes simulation behaviour, so none needs a replay re-bless.
 
 The world already looks like a finished game (`playtest-2026-12-01/2-clans-town-assault-wide-9m02.jpg`). The interface does not: one tiny terminal font, one-colour pixel icons, letters for portraits, and match-deciding news in a debug box. That gap is most of what separates it from a commercial RTS.

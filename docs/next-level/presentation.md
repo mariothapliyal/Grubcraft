@@ -1,5 +1,7 @@
 # Findings: presentation (soldiers, scenery, buildings, effects, sound)
 
+Line numbers in `crates/gc_game/src/main.rs` in this file are from before that file was split. `docs/codebase/game-app.md` lists where each part went.
+
 Read at main 4827c14, 2026-12-21. Reading only: nothing was built, run or timed. Numbers marked "estimate" are mine and need a measurement.
 Nothing here changes how a battle plays out: puppets, effects and sound are never hashed, recorded or sent. No finding needs a SIM_VERSION bump or a replay re-bless.
 

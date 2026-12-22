@@ -18,7 +18,7 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 
 ## Clocks
 
-- Simulation: 20 ticks a second. `Running::step` in `main.rs` runs one tick, then reads its events.
+- Simulation: 20 ticks a second. `Running::step` in `crates/gc_game/src/turns.rs` runs one tick, then reads its events.
 - Frame: `alpha` is how far the frame is between two ticks. `drawn_pose` blends a regiment's last two
   positions by it, so a regiment is drawn up to one tick behind the simulation.
 - Puppet time (`Puppets::time`): game time, scaled by game speed, still while paused.

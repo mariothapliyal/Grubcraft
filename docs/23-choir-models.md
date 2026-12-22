@@ -80,7 +80,7 @@ The build tools need Blender's Python module (`pip install bpy` in a virtual env
 
 ## Known limits
 
-- **Every one is drawn in the game.** Conquest, the Field Battle army builder and the sandbox's All factions tab use each faction's whole roster, and the game finds each unit's model by its name (`UnitTable::of` in `crates/gc_game/src/main.rs`). The `--showroom all` view still shows every model side by side.
+- **Every one is drawn in the game.** Conquest, the Field Battle army builder and the sandbox's All factions tab use each faction's whole roster, and the game finds each unit's model by its name (`UnitTable::of` in `crates/gc_game/src/match_setup.rs`). The `--showroom all` view still shows every model side by side.
 - **Floating parts are rigid and keyed, not physics.** They drift, lag and fall because their motion is set at chosen frames. Nothing is simulated.
 - **Glass is opaque.** The engine has no transparency for soldiers, so the glass is suggested by colour, veins and glow, not by seeing through it.
 - **Skyglass and Monolith hover by their clips only.** The game has no flying layer, so their hover is what their clips show and nothing more.
