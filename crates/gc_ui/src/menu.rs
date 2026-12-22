@@ -2225,9 +2225,10 @@ impl<N: Network> Menu<N> {
         let mut y = panel.y + 64;
         ui.label(x, y, 2, theme::MADDER, "First Harvest");
         y += 2 * LINE_H + 4;
-        let intro = "A guided first match: gather Grub, build, train a regiment, march it and \
-                     hit the enemy's buildings, with each step explained as you do it. A \
-                     Recruit computer plays against you. You play the Ember Clans.";
+        let intro = "A guided first match: gather Grub, build, train a regiment, march it, \
+                     make a group, use a hero, hold the Titan's Heart and hit the enemy, with \
+                     a ring on each thing to click. A Recruit computer plays against you. You \
+                     play the Ember Clans.";
         for line in wrap(intro, 1, w) {
             ui.label(x, y, 1, theme::INK, &line);
             y += LINE_H;

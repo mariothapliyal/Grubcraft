@@ -19,7 +19,8 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `draw` | The draw list, rectangles, text helpers | `DrawList`, `Quad`, `Rect`, `LINE_H`, `MAX_QUADS`, `fit`, `wrap`, `tail`, `text_width`, `typable` |
 | `ui` | The widget toolkit for menus, and the colours | `Ui`, `UiInput`, `Press`, `ButtonStyle`, `theme` |
 | `icons` | 12 by 12 bit pictures | `Icon`, `icon` |
-| `menu` | All menu screens | `Menu`, `Screen`, `MenuAction`, `Stack` (private) |
+| `menu` | All menu screens; `menu/skirmish.rs`, `menu/settings_pages.rs` and `menu/welcome.rs` hold those three | `Menu`, `Screen`, `MenuAction`, `Page`, `Stack` (private) |
+| `remember` | What the menus keep between launches | `SkirmishMemory`, `HostMemory` |
 | `lobby` | The lobby model, match settings, map list, team colours, the network contract | `LobbySettings`, `Slot`, `MatchStart`, `Network`, `LocalNetwork`, `PLAYER_COLORS`, `MAPS` |
 | `settings` | The saved options and their file | `Settings`, `GraphicsPreset`, `GraphicsStatus` |
 | `hud` | The battle HUD: top bar, minimap, tray, command grid, tooltips, hover card, Marshal's Scroll | `Hud`, `HudData`, `HudInput`, `HudEvent`, `HudLayout`, `GridSlot`, `Card`, `Selection`, `MinimapData`, `HELP_GROUPS` |
@@ -106,7 +107,9 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 
 ## Where to make common changes
 
-- **Add a setting:** a field with a serde default in `Settings`, a clamp in `sanitize`, a row in `Menu::settings_screen`, and the reader. The screen is full: it is two fixed columns.
+- **Add a setting:** a field with a serde default in `Settings`, a clamp in `sanitize`, a row in `ROWS` with its arms in `reset` and `setting_row` (`menu/settings_pages.rs`), and the reader. A test fails for a field that is on no page and not in `FILE_ONLY`.
+- **What the menus remember:** `remember.rs` (the Skirmish choices and the last hosted lobby), saved by name.
+- **Team colours:** `lobby::team_color(index, colorblind)`; the game repaints its parties with `team_colors::repaint`, and recordings keep the lobby's colours.
 - **Add a match rule to the lobby:** a type in `lobby.rs` with `ALL` and `name`, a field in `LobbySettings`, a stepper in both `play_screen` and `lobby_screen`, the read-only text for guests, the network message in `gc_net`, and the replay header if it changes play.
 - **Add a grid order:** a slot constant and an icon in `gc_ui::hud`, the slot's text in `run_hud`, the action in `battle_press`, the key in `window_event` (`input.rs`), a line in `HELP_GROUPS`, and `docs/quick-reference.md`.
 - **Add a building action:** `Action` in `conquest_card.rs`, its slot in the card builder, its words in `describe_card`, its effect in `card_press`.
