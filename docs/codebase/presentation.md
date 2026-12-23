@@ -131,21 +131,24 @@ scare anything, so wildlife cannot give an ambush away.
 - `sounds.rs` (`Sounds`): listens at the camera's ground point. Hearing range grows with zoom.
   - One shots: volleys, charges, cries (16, per faction), blows by weapon and by what was hit, siege.
     Positional: gain falls with nearness squared, pan by side, highs cut by distance.
-  - Far one shots arrive late (`lateness`, at most 0.5 s). A volley is 3 to 6 staggered releases by size,
+  - Far one shots arrive late (`lateness`, at most 0.5 s). A volley is 3 to 6 staggered releases by size
+    (fewer when more than four are loosed in one tick),
     with a whoosh when its path passes over the camera; a charge contact plays `LineCrash`, scaled by mass.
   - Beds: 23 loops with a level, pan and muffling told in coarse steps (`BedsSent`). The ground's and the
-    sky's: land, water, woods, wind, rain, fire, rain on armour, insects. The battle's (`Battle` counts the
-    regiments the viewer sees, `gc_audio::scape::Layers` turns counts into levels): roar, clashes, crowd
+    sky's: land, water, woods, wind, rain, fire, rain on armour, insects. The battle's (`sounds/battle.rs` counts
+    the regiments the viewer sees, `gc_audio::scape::Layers` turns counts into levels): roar, clashes, crowd
     voices, marching feet by faction, hooves at trot and gallop, and a rumble under 80 Hz for big battles and
     charges. Counts are regiment equivalents (20 men), less for those further off; loudness rises by a log
-    curve from 1 to 40 with the top 8 dB kept for the last two doublings. P pause hushes the moving ones.
+    curve from 1 to 40 with the top 8 dB kept for the last two doublings. A pause hushes the battle's
+    beds and drops the one shots still on their way; so do the menu, a new match and winding a replay on.
   - Voices: `VoiceGate` allows one spoken line at a time, with cool downs.
   - Music: the faction's calm and battle loops, crossfaded by the same curve over the men engaged.
 - `gc_audio`: `bank.rs` (`SoundId`, embedded ADPCM bank; numbers are stored, only add at the end),
-  `queue.rs` (lock free command queue), `mixer.rs` (32 effect voices, at most 8 of one sound, a delay per
-  voice, a 5 ms fade for a stolen one, beds read at two places for width, music and beds ducked 4 dB under
-  crashes, collapses, horns and voices, soft clip), `reverb.rs` (one small shared reverb, fed by how far off
-  a sound is), `scape.rs` (the battle's levels), `engine.rs` (`cpal` output, reopened if the device goes away).
+  `queue.rs` (lock free command queue), `mixer.rs` (32 effect voices, at most 8 of one sound, delayed ones
+  waiting outside the voices, a 5 ms fade for a stolen voice, beds read at two places for width, music and beds
+  ducked 4 dB under crashes, collapses, horns and voices, soft clip), `reverb.rs` (one small shared reverb, fed
+  by how far off a sound is), `scape.rs` (the battle's levels), `engine.rs` (`cpal` output, reopened if the
+  device goes away).
   `cargo run --release -p gc_audio --example battle_wav -- assets/audio/sounds.gcsnd DIR` renders a growing
   battle to WAVs and prints loudness and the mixer's time a block.
 - The bank is made by `tools/gc_sfx`. A recipe edit means rewriting `assets/audio/sounds.gcsnd` and its
