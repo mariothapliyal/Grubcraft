@@ -56,6 +56,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 **Seeing**
 - `perception.rs`: `Perception` (regiments as `Seen`, camps, hostility, remembered enemies). It holds no buildings: Conquest code reads those from `world.structures()` through `spymaster` helpers that filter by `seen_by`. `subset` makes the small view a battle's Captain gets.
 - `terrain.rs`: the mind's own ground grid at two cells a tile, with costs, `BLOCKED` and `FORD`. Whole-map helpers live here: `ground_near`, `is_on` and `cut_off` read the map's pieces of joined ground (`grounds.rs`), worked out once and again only after the ground changes, about 2 ms on a Large map (1,280 by 1,280 cells); `thicket_on_way` is a route search each time, about 4 ms.
+- `hazards.rs`: gets regiments out of burning woods and out of fords and floodplains before a flood.
 - `ground.rs`: scores places for a battle line (cover on the flanks, rise, shade). `river.rs`: flood crests against crossing time, and `RiverUse`, how much of the river a level plays.
 - `reading.rs`: guesses an enemy commander's plan by running "shadow" Captains and seeing which moves like him.
 

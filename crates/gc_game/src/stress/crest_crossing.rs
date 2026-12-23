@@ -2,18 +2,22 @@
 //! one ford, and a squall sends a flood down the river while it waits to
 //! cross (docs/39-water-engine.md, section 5, stage 5). It must not be in
 //! the ford when the crest gets there: it waits for the crest to pass and
-//! crosses on the falling water, and nobody is swept away.
+//! crosses on the falling water, and nobody is swept away. Then two
+//! regiments are put down in the ford with the crest [`CAUGHT_SECS`] off:
+//! they leave it before it shuts.
 
 use gc_ai::{Difficulty, Mind, MindConfig, Minds};
 use gc_sim::rivers::Band;
 use gc_sim::{RegimentHandle, TICKS_PER_SECOND};
 
-use super::arena::{Arena, CATASTROPHIC_SEED, EAST, Real, SOUTH, WEST, grid, spawn, squall};
+use super::arena::{
+    Arena, CATASTROPHIC_SEED, EAST, Real, SOUTH, WEST, centre, grid, spawn, squall,
+};
 use super::{Report, Scenario, seconds};
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "crest-crossing",
-    about: "a General's army waits for a flood's crest to pass a ford, then crosses on the falling water",
+    about: "a General's army waits for a flood's crest to pass a ford, then crosses on the falling water; regiments in the ford get out of its way",
     budget_ms: 3_000,
     run,
 };
@@ -33,12 +37,69 @@ const LIMIT_SECONDS: u32 = 240;
 const OVER_WITHIN: u32 = 20;
 /// The share of the army that must be over the river by the end.
 const OVER_PERCENT: usize = 75;
+/// How far off the crest is when two regiments are put down in the ford.
+const CAUGHT_SECS: u32 = 10;
 
 fn run(real: &Real, report: &mut Report) {
+    waits(real, report);
+    caught(real, report);
+}
+
+/// The river and its ford under the squall.
+fn river() -> Arena {
     let mut arena = Arena::new(TILES);
     arena.river(RIVER, 0..TILES as i32);
     arena.shelving_ford(RIVER, FORD, 3);
     arena.flowing(SOUTH);
+    arena
+}
+
+fn general() -> Mind {
+    Mind::new(MindConfig {
+        party: 0,
+        difficulty: Difficulty::General,
+        personality: 0,
+        seed: 7,
+    })
+}
+
+/// Two regiments stand in the ford as a told flood comes down on it, with
+/// nobody to fight in sight.
+fn caught(real: &Real, report: &mut Report) {
+    let arena = river();
+    let mut world = arena.world_under(real, CATASTROPHIC_SEED, 0, squall());
+    let coming = |world: &gc_sim::World| {
+        (gc_ai::river::crests(world).iter()).any(|c| c.cuts(world.tick_count(), CAUGHT_SECS))
+    };
+    while !coming(&world) && world.tick_count() < LIMIT_SECONDS * SECOND {
+        report.tick(&mut world, &[]);
+    }
+    let unit = real.ember_line()[0];
+    let mid = (RIVER.start + RIVER.end) / 2;
+    let ours = [centre(mid, FORD.start + 2), centre(mid, FORD.end - 2)].map(|at| (unit, at));
+    let army = spawn(&mut world, 0, &ours, EAST);
+    spawn(&mut world, 1, &[(unit, centre(84, 42))], WEST);
+    let mut minds = Minds::new(arena.ai_terrain());
+    minds.add(general());
+    let (mut shut, mut swept) = (false, 0);
+    let mut cmds = Vec::new();
+    for _ in 0..2 * CAUGHT_SECS * SECOND {
+        cmds.clear();
+        minds.tick(&world, &mut cmds);
+        report.tick(&mut world, &cmds);
+        shut |= world.flood().rivers().shut();
+        swept = swept.max(army.iter().filter(|&&h| world.swept(h)).count());
+    }
+    report.metric(
+        "regiments put in the ford / swept away",
+        format!("{} / {swept}", army.len()),
+    );
+    report.check("the flood shuts the ford they were put in", shut);
+    report.check("they leave the ford before it shuts", swept == 0);
+}
+
+fn waits(real: &Real, report: &mut Report) {
+    let arena = river();
     let mut world = arena.world_under(real, CATASTROPHIC_SEED, 0, squall());
 
     let units = real.ember_line();
@@ -52,12 +113,7 @@ fn run(real: &Real, report: &mut Report) {
     spawn(&mut world, 1, &theirs, WEST);
 
     let mut minds = Minds::new(arena.ai_terrain());
-    minds.add(Mind::new(MindConfig {
-        party: 0,
-        difficulty: Difficulty::General,
-        personality: 0,
-        seed: 7,
-    }));
+    minds.add(general());
 
     let mut band = None;
     let (mut shut_at, mut opened_at) = (None, None);

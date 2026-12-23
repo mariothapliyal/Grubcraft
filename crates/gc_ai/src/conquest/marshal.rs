@@ -1350,7 +1350,7 @@ impl Marshal {
             self.heart_beaten = self.heart_beaten.saturating_add(1);
         }
         self.regroup_until = s.now + REGROUP_TICKS;
-        if s.plan.draws_off {
+        if draws_off(s) {
             self.goal = Goal::Withdraw(rally);
             self.withdrawal.start(s.now);
         } else {
@@ -1368,7 +1368,7 @@ impl Marshal {
         let away = |at: Vec2| self.rally.is_none_or(|r| r.distance(at) > BATTLE_REACH);
         let out = || self.out.iter().filter_map(|h| s.view.get(*h));
         let at = (self.battle.as_ref())
-            .filter(|b| s.plan.draws_off && b.quiet_since.is_none())
+            .filter(|b| draws_off(s) && b.quiet_since.is_none())
             .map(|b| b.at)
             .filter(|&at| away(at) && most_are_at(out(), at));
         let Some(at) = at else {
@@ -2473,6 +2473,13 @@ fn stand_off_spot(s: &Sense, works: &[Sighted], at: Vec2, from: Vec2) -> Option<
         d += 2.0;
     }
     None
+}
+
+/// Whether it calls off an attack it is losing. A besieger never does: its
+/// war chest makes up what it loses, the clock runs against it, and its
+/// slow engines would turn for home with the army.
+fn draws_off(s: &Sense) -> bool {
+    s.plan.draws_off && !s.besieging()
 }
 
 /// The supply in fighters it waits for before setting out: a wave that

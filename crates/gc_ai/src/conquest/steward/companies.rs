@@ -31,8 +31,8 @@ use gc_sim::relations::Stance;
 use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 
 use super::envoy::behind;
-use crate::conquest::kit::KitBuilding;
 use super::{Clicks, Look, Steward};
+use crate::conquest::kit::KitBuilding;
 use crate::conquest::{Sense, covers, spymaster};
 use crate::perception::v2;
 
@@ -109,9 +109,6 @@ impl Steward {
         }
         // Hiring: the goal, a worker sent, the hire once it is there.
         self.set_goal(s, look);
-        if std::env::var("CO").is_ok() && s.now % 200 < 20 {
-            eprintln!("CO t{} p{} goal {:?} arming {} behind {} grub {} trip {:?} check {:?} rest {}", s.now / 20, s.party, self.goal, self.arming, behind(s, look), bank.grub, self.company_trip.map(|t| t.company), self.goal.map(|g| s.world.hire_company_check(s.party, g.0)), self.company_rest / 20);
-        }
         let Some((k, _)) = self.goal else {
             return;
         };
@@ -236,7 +233,10 @@ impl Steward {
         s.world.company_quote(s.party, k).is_some_and(|q| {
             let (grub, marrow) = hire_and_upkeep(q);
             let (b_grub, b_marrow) = (b.stats.cost_grub, b.stats.cost_marrow);
-            !covers(bank, (grub + u32::from(b_grub), marrow + u32::from(b_marrow)))
+            !covers(
+                bank,
+                (grub + u32::from(b_grub), marrow + u32::from(b_marrow)),
+            )
         })
     }
 
