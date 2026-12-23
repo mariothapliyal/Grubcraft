@@ -29,19 +29,13 @@ impl Decoder {
     /// Next sample from a 4-bit code.
     pub fn decode(&mut self, nibble: u8) -> i16 {
         let step = STEPS[self.index as usize];
-        let mut diff = step >> 3;
-        if nibble & 4 != 0 {
-            diff += step;
-        }
-        if nibble & 2 != 0 {
-            diff += step >> 1;
-        }
-        if nibble & 1 != 0 {
-            diff += step >> 2;
-        }
-        if nibble & 8 != 0 {
-            diff = -diff;
-        }
+        // The code's bits are as good as random, so they choose by masks
+        // (all ones for a bit that is set), not by branches.
+        let mask = |bit: u32| -(i32::from(nibble >> bit) & 1);
+        let diff =
+            (step >> 3) + (step & mask(2)) + ((step >> 1) & mask(1)) + ((step >> 2) & mask(0));
+        let sign = mask(3);
+        let diff = (diff ^ sign) - sign;
         self.predictor = (self.predictor + diff).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
         self.index = (self.index + INDEX_ADJUST[(nibble & 7) as usize]).clamp(0, 88);
         self.predictor as i16
