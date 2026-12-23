@@ -71,9 +71,9 @@ The minimap is one picture of 512 by 512, made on the CPU at most five times a s
 
 - **Ground.** Land colours, shaded as if lit from the north-west; water darker the deeper it is; floods, ice, dried rivers and dams as they stand now; woods, burnt woods, trails, and a trade post or site where one is.
 - **Fog.** Ground never seen is dark ink, ground seen before is dimmed to about 55%, and ground in view is full. A replay or a lifted fog shows everything. Seeps, veins, camps, hamlets and sites appear only once their ground has been seen; Shrines, a Tremor's beacon and a Siege's holdings are told to all and always show. Burnt, cleared and flooded ground out of sight stays as it was last seen.
-- **Marks.** Regiments are small squares in their side's colour with a dark edge, yours bigger, your selection ringed. Heroes are diamonds. Buildings are blocks, the main building larger. Seeps and veins, camps, hamlets, shrines and the Heart each have their own shape.
+- **Marks.** Regiments are small squares in their side's colour with a dark edge (pale for navy and black), yours bigger, your selection ringed. Heroes are diamonds. Buildings are blocks, the main building larger. Seeps and veins, camps, hamlets, shrines and the Heart each have their own shape.
 - **Alerts.** An attack or a ping is a ring that grows and fades.
-- **Sizes.** On windows 900 pixels high and up the minimap is 200 pixels and stands up out of the bottom bar; below that it keeps the bar's size. The button in its corner opens a large map, about 60% of the screen's height, over the field; clear of the power buttons where there is room; the same button, `Shift+M` or `Esc` closes it, and `Shift+M` opens it too.
+- **Sizes.** On windows 900 pixels high and up the minimap is 200 pixels and stands up out of the bottom bar; below that it keeps the bar's size. The button in its corner opens a large map, about 60% of the screen's height, over the field, under the power buttons and the banners (it gives up at most a quarter of its side for them, and covers them on a smaller screen); the same button, `Shift+M` or `Esc` closes it, and `Shift+M` opens it too.
 - **Clicks**, on either map. Left-click or drag moves the camera. With an order armed (Move, Attack, Advance or an aimed power) a left-click gives it there. A right-click orders the selection as a right-click on the ground does (`Shift` queues; with buildings selected it sets their rally point). `Alt`+click pings.
 
 The lobby's map picture and the loading screen draw the same ground without fog or marks.
@@ -179,7 +179,7 @@ What a regiment is doing, and why it is shaken, shows in four places (`gc_ui::or
 ## Readability on the battlefield
 
 - **Regiment banner** above every regiment: faction colour, unit icon, small model-count bar, morale shown by banner state (upright, tilting when wavering, flat and white-flagged when routing).
-- **Team colour** is on banners, cloth and a ground ring when selected. Colour-blind palettes are a setting that is saved but not yet used.
+- **Team colour** is on banners, cloth and a ground ring when selected. Settings > Accessibility has a colour-blind palette for them.
 - **Silhouettes first:** every unit type is identifiable by outline at the furthest zoom before Commander View.
 - **Ground decals** show formation previews while dragging, attack ranges on hover, chord triangles, vein networks, ability areas.
 - **Combat text is off by default.** Damage numbers clutter battles. You read the battle through models falling and banners tilting.
