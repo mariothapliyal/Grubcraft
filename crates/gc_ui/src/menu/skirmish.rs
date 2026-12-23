@@ -234,7 +234,6 @@ impl<N: Network> Menu<N> {
             "You against one.".to_string()
         };
         ui.section(x, y, w, "MAP");
-        ui.label_right(panel.right() - 24, y - LINE_H - 2, 1, theme::INK_MUTED, "");
         let at = x + text_width("MAP", 1) + 16;
         ui.draw.rect(
             Rect::new(at - 4, y, text_width(&sides, 1) + 8, LINE_H),
@@ -271,7 +270,9 @@ impl<N: Network> Menu<N> {
             }
             let key = preview_key(&settings_for(i, players), players);
             let picture = Rect::new(r.x + (r.w - pic) / 2, r.y + 4, pic, pic);
-            if !self.draw_map_thumbnail(ui, picture, i, key) && missing.is_none() {
+            // The chosen map is wanted first.
+            if !self.draw_map_thumbnail(ui, picture, i, key) && (missing.is_none() || i == selected)
+            {
                 missing = Some(key);
             }
             let ink = if fits {

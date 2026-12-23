@@ -5,8 +5,7 @@ use std::path::PathBuf;
 
 use gc_data::army;
 
-use crate::draw::MapPicture;
-use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
+use crate::draw::{LINE_H, MapPicture, Rect, fit, text_width, wrap};
 use crate::lobby::{
     AI_LEVELS, Budget, COLORS, Faction, FogSetting, GameMode, LobbySettings, LocalNetwork,
     MAX_ARMY, MAX_PLAYERS, MapSize, MatchStart, NetEvent, Network, OnDrop, Profile, RosterUnit,

@@ -1,8 +1,7 @@
 //! The loading screen: what a match is, who plays it and how far along its
 //! making is, while the game makes it. Docs: docs/08-ui-ux.md.
 
-use crate::draw::MapPicture;
-use crate::draw::{Color, Rect, fit, text_height, text_width, wrap};
+use crate::draw::{Color, MapPicture, Rect, fit, text_height, text_width, wrap};
 use crate::ui::{ButtonStyle, Ui, theme};
 
 /// One player of the match being made.

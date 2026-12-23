@@ -70,7 +70,7 @@ pub const ROWS: [Row; 31] = [
         Page::Graphics,
         "fullscreen",
         "Fullscreen",
-        "Borderless over the whole screen. F11 also switches it.",
+        "Borderless over the whole screen. Alt+Enter also switches it (Ctrl+Cmd+F on a Mac).",
     ),
     row(
         Page::Graphics,
