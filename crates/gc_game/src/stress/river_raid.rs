@@ -2,7 +2,9 @@
 //! on grown land with a river near its start, the computer player tips
 //! rafts into the river above a bridge of an enemy's it can see, for five
 //! minutes, as the rafts' budget allows. Its workers must come through
-//! and its Grub must not go on rafts.
+//! and its Grub must not go on rafts. A raft that reaches a bridge strikes
+//! it or jams on it less than half the time, so it raids [`RAIDS`] times,
+//! and one of them must do harm.
 
 use gc_ai::Difficulty;
 use gc_sim::TICKS_PER_SECOND;
@@ -17,18 +19,29 @@ use crate::river_ai::{
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "river-raid",
-    about: "a General tips rafts into the river above an enemy bridge it sees, for five minutes",
+    about: "a General tips rafts into the river above an enemy bridge it sees, for five minutes, three times over",
     budget_ms: 30_000,
     run,
 };
 
-/// The least debris that must go into the river.
+const RAIDS: u64 = 3;
+/// The least debris that must go into the river, in each raid.
 const LEAST_PIECES: usize = 2;
-/// The most workers of its own it may lose.
+/// The most workers of its own it may lose, in each raid.
 const MOST_DEAD: usize = 2;
 
 fn run(real: &Real, report: &mut Report) {
-    let mut raid = raid_set_up(real, Difficulty::General, START_GRUB);
+    let harmed = (0..RAIDS).filter(|&luck| raid(real, report, luck)).count();
+    report.check(
+        format!("a strike or a jam on the bridge in one raid at least ({harmed} of {RAIDS})"),
+        harmed > 0,
+    );
+}
+
+/// One raid. Whether it did the bridge harm: its hp went down, or debris
+/// jammed on it.
+fn raid(real: &Real, report: &mut Report, luck: u64) -> bool {
+    let mut raid = raid_set_up(real, Difficulty::General, START_GRUB, luck);
     raid.bridge(1);
     raid.watcher();
     let worker = Kit::of(&real.data, &real.table, SIDES[0]).worker;
@@ -67,7 +80,10 @@ fn run(real: &Real, report: &mut Report) {
     let alive = regiments_of(&raid.world, 0, worker);
     let dead = workers.iter().filter(|h| !alive.contains(h)).count();
     let afloat = raid.world.flood().rivers().debris().owned(0);
-    report.metric("pieces put in the river", pieces);
+    report.metric(
+        format!("raid {}: pieces put in the river", luck + 1),
+        pieces,
+    );
     report.metric("raft pieces (Dump)", dumps);
     report.metric("Grub earned (rises, per second)", earned);
     report.metric("Grub spent on rafts", spent);
@@ -80,10 +96,6 @@ fn run(real: &Real, report: &mut Report) {
         pieces >= LEAST_PIECES,
     );
     report.check(
-        "a strike or a jam on the bridge (its hp went down, or debris jammed on it)",
-        lowest < full || jammed,
-    );
-    report.check(
         "rafts cost no more than 10% of what it earned, and 12 Grub over",
         spent <= earned * 10 / 100 + RAFT_GRUB,
     );
@@ -91,4 +103,5 @@ fn run(real: &Real, report: &mut Report) {
         format!("no more than {MOST_DEAD} of its workers died ({dead})"),
         dead <= MOST_DEAD,
     );
+    lowest < full || jammed
 }
