@@ -30,6 +30,8 @@ pub const BAR_HEIGHT: i32 = 168;
 /// Height of the top bar (Conquest), in UI pixels.
 pub const TOP_BAR_HEIGHT: i32 = 36;
 const MARGIN: i32 = 8;
+/// A mouse that rests on nothing.
+const NOWHERE: (i32, i32) = (-1, -1);
 /// The minimap's side on windows at least [`TALL`] UI pixels high.
 const TALL_MINIMAP: i32 = 200;
 const TALL: i32 = 900;
@@ -144,15 +146,18 @@ impl HudLayout {
         }
     }
 
-    /// Where the large map opens: in the middle of the battlefield.
-    pub fn big_map(&self, screen: (i32, i32)) -> Rect {
+    /// Where the large map opens: in the middle of the battlefield, clear of
+    /// the faction's power buttons (`powers`) where there is room.
+    pub fn big_map(&self, screen: (i32, i32), powers: bool) -> Rect {
         let side = (screen.1 * BIG_MAP_PERCENT / 100)
             .min(self.field.h - 2 * MARGIN)
             .min(self.field.w - 2 * MARGIN)
             .max(0);
         Rect::new(
             self.field.x + (self.field.w - side) / 2,
-            self.field.y + (self.field.h - side) / 2,
+            (self.field.y + (self.field.h - side) / 2)
+                .max(self.field.y + if powers { powers::ROW_BOTTOM + 5 } else { 0 })
+                .min(self.field.bottom() - MARGIN - side),
             side,
             side,
         )
@@ -432,7 +437,8 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         "View",
         &[
             ("Arrows", "Pan the camera"),
-            ("Minimap", "L: look; R: order; +: big"),
+            ("Minimap", "L: look; R: order"),
+            ("Shift+M", "Large map"),
             ("Wheel", "Zoom"),
             ("Alt+Mid", "Rotate the view"),
             (", . Home", "Turn the view; reset it"),
@@ -684,7 +690,6 @@ pub enum HudEvent {
 
 #[derive(Default)]
 pub struct Hud {
-    /// Dragging across the minimap with the left button.
     /// A map is being dragged over: the large one (true) or the small.
     dragging: Option<bool>,
     last_card_click: Option<(u32, u64)>,
@@ -981,6 +986,11 @@ fn break_mark(draw: &mut DrawList, r: Rect, percent: u8) {
 }
 
 impl Hud {
+    /// Whether the mouse is dragging the view about on a map.
+    pub fn dragging_map(&self) -> bool {
+        self.dragging.is_some()
+    }
+
     /// Whether a click at `mouse` belongs to the HUD rather than the world.
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
         self.dragging.is_some()
@@ -1025,6 +1035,17 @@ impl Hud {
     ) {
         let layout = HudLayout::new(screen);
         self.tip = None;
+        // What lies under the large map has no mouse while the map has it.
+        let on_maps = input;
+        let big_map = data
+            .minimap
+            .large
+            .then(|| layout.big_map(screen, !data.powers.is_empty()));
+        let covered = big_map.is_some_and(|r| r.inset(-5).contains(input.mouse.0, input.mouse.1));
+        let input = HudInput {
+            mouse: if covered { NOWHERE } else { input.mouse },
+            ..input
+        };
         // A pixel past the foot: where the UI scale does not divide the
         // window's height, the rows below the last whole UI pixel would show
         // the screen's clear colour, as the world is not drawn under the bar.
@@ -1046,7 +1067,7 @@ impl Hud {
             draw,
             layout.minimap,
             false,
-            input,
+            on_maps,
             &data.minimap,
             data.kit.pings,
             events,
@@ -1183,15 +1204,26 @@ impl Hud {
                 events,
             );
         }
-        if data.minimap.large {
-            let r = layout.big_map(screen);
+        if let Some(r) = big_map {
             self.over.push(r.inset(-5));
-            self.map(draw, r, true, input, &data.minimap, data.kit.pings, events);
+            self.map(
+                draw,
+                r,
+                true,
+                on_maps,
+                &data.minimap,
+                data.kit.pings,
+                events,
+            );
         } else if self.dragging == Some(true) {
             self.dragging = None;
         }
         if let Some(scroll) = &data.help {
-            let top = if data.powers.is_empty() { 8 } else { 54 };
+            let top = if data.powers.is_empty() {
+                8
+            } else {
+                powers::ROW_BOTTOM
+            };
             if let Some(r) = draw_scroll(draw, layout.field, top, scroll) {
                 self.over.push(r);
             }
@@ -1888,13 +1920,13 @@ impl Hud {
             let (name, text) = if large {
                 ("Close the large map", "Esc closes it too.")
             } else {
-                ("Large map", "Open the map over the battlefield.")
+                ("Large map", "Opens the map over the battlefield.")
             };
             self.tip = Some(Tip {
                 id: TIP_MAP + u32::from(large),
                 anchor: button,
                 name: name.to_string(),
-                key: String::new(),
+                key: "Shift+M".to_string(),
                 text: text.to_string(),
                 note: String::new(),
             });
@@ -2650,7 +2682,7 @@ fn line(draw: &mut DrawList, clip: Rect, a: (i32, i32), b: (i32, i32), color: Co
 mod tests {
     use super::*;
     use crate::alerts::{Alert, AlertKind};
-    use crate::conquest::{QUEUE_SLOT_MAX_W, QueueItem, STRUCT_CARD_W};
+    use crate::conquest::{QUEUE_SLOT_MAX_W, QueueItem, STRUCT_CARD_W, TipLine};
     use crate::draw::{LIVE_PICTURE, SOLID};
 
     const SCREEN: (i32, i32) = (1280, 760);
@@ -3341,9 +3373,20 @@ mod tests {
         let l = HudLayout::new((1920, 1080));
         assert_eq!((l.minimap.w, l.minimap.bottom()), (200, 1080 - 8));
         assert!(l.tray.x >= l.minimap.right() && l.minimap.y < l.bar.y);
-        let big = l.big_map((1920, 1080));
+        let big = l.big_map((1920, 1080), false);
         assert_eq!(big.w, 648);
         assert_eq!(l.field.intersect(big), Some(big));
+        // Clear of the power buttons, and inside the field without room.
+        let small = HudLayout::new((1280, 720));
+        let under = small.big_map((1280, 720), true);
+        assert!(
+            under.y - 5 >= small.field.y + powers::ROW_BOTTOM,
+            "{under:?}"
+        );
+        assert_eq!(small.field.intersect(under), Some(under));
+        let least = HudLayout::new((640, 360));
+        let under = least.big_map((640, 360), true);
+        assert_eq!(least.field.intersect(under), Some(under));
         let mut hud = Hud::default();
         run_on(
             (1920, 1080),
@@ -3377,7 +3420,11 @@ mod tests {
     fn clicks_on_a_map_move_aim_order_and_ping() {
         let l = HudLayout::new(SCREEN);
         for large in [false, true] {
-            let r = if large { l.big_map(SCREEN) } else { l.minimap };
+            let r = if large {
+                l.big_map(SCREEN, false)
+            } else {
+                l.minimap
+            };
             let mid = (r.x + r.w / 2, r.y + r.h / 2);
             let with = |armed| Extras {
                 large,
@@ -3404,10 +3451,43 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_the_large_map_reaches_nothing_under_it() {
+        let lines = [TipLine {
+            icon: Icon::Hammer,
+            text: "One thing to do after another, at some length, to fill the card up.",
+        }; 5];
+        let click = |x: i32, y: i32, large: bool| {
+            let tips = TipsCard {
+                title: "Ember",
+                lines: &lines,
+                closable: true,
+            };
+            let extras = Extras {
+                large,
+                tips: Some(tips),
+                ..Extras::default()
+            };
+            map_click((x, y), false, |i| i.left_released = true, extras)
+        };
+        let big = HudLayout::new(SCREEN).big_map(SCREEN, false);
+        // Where the tips card's close button lies under the map.
+        let (x, y) = ((big.y..big.bottom()).step_by(4))
+            .flat_map(|y| (big.x..big.right()).step_by(4).map(move |x| (x, y)))
+            .find(|&(x, y)| click(x, y, false) == [HudEvent::ToggleTips])
+            .expect("the card reaches under the map");
+        let ev = click(x, y, true);
+        assert!(matches!(ev[..], [HudEvent::Jump(_)]), "{ev:?}");
+    }
+
+    #[test]
     fn the_corner_button_opens_and_closes_the_large_map_and_moves_nothing() {
         let l = HudLayout::new(SCREEN);
         for large in [false, true] {
-            let r = if large { l.big_map(SCREEN) } else { l.minimap };
+            let r = if large {
+                l.big_map(SCREEN, false)
+            } else {
+                l.minimap
+            };
             let b = map_button(r);
             let ev = map_click(
                 (b.x + 4, b.y + 4),

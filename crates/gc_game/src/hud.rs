@@ -1426,8 +1426,10 @@ impl Running {
             });
 
         let mut input = std::mem::take(&mut hud.input);
-        // The open log lies over the HUD: what is under it has no mouse.
-        let log_has_mouse = hud.news.log_open() && hud.news.wants(cursor);
+        // The open log lies over the HUD: what is under it has no mouse, but
+        // a map being dragged keeps it.
+        let log_has_mouse =
+            hud.news.log_open() && hud.news.wants(cursor) && !hud.hud.dragging_map();
         input.mouse = if log_has_mouse { NOWHERE } else { cursor };
         input.shift = self.input.shift;
         input.alt = self.input.alt;

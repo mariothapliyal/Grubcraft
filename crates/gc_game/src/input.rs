@@ -511,6 +511,9 @@ impl ApplicationHandler for App {
                             r.sandbox.dirty = true;
                         }
                         KeyCode::KeyM if down && !event.repeat => {
+                        KeyCode::KeyM if down && !event.repeat && r.input.shift => {
+                            r.hud.big_map = !r.hud.big_map;
+                        }
                             if let Some(s) = &mut r.sounds {
                                 s.toggle_mute();
                             }
