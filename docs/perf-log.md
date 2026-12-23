@@ -2,6 +2,23 @@
 
 Before and after numbers from each milestone's performance pass ([12 · Performance](12-performance.md#the-loop)). Newest first.
 
+## What stands still (2026-12-23)
+
+The settled dead and the buildings at rest are posed once and drawn instanced from kept meshes (`gc_render/src/still.rs`; [the renderer's map](codebase/render.md#what-stands-still)). Measured with a temporary headless harness on a flat part of one map, camera still at 110 tiles, 1280x760, Balanced, 4x MSAA, lavapipe in a cloud container with other builds running; "off" is `set_still_cache(0)`, the skinned path. The counts hold on any card. The times are 12 frames (a) or 5 frames (b, c).
+
+| | (a) 150 building pieces | (b) 150 pieces, 900 dead, 100 living | (c) 10 dead, 300 living |
+|---|---|---|---|
+| Vertices posed, off / kept | 66,013 / 0 | 2,783,754 / 268,691 | 840,136 / 816,350 |
+| Vertices drawn (both) | 66,013 | 2,783,754 | 840,136 |
+| Instance and job bytes, off / kept | 10,984 / 9,600 | 79,368 / 74,808 | 21,480 / 21,248 |
+| Meshes kept, bytes | 24, 249 KB | 41, 1.24 MB | 9, 526 KB |
+| `skin`, ms, off / kept | 2.5 / 0 | 77 / 11 | 24 / 30 |
+| `shadow`, ms, off / kept | 6.3 / 0.6 | 244 / 28 | 89 / 78 |
+| `world`, ms, off / kept | 599 / 602 | 11,600 / 12,151 | 3,742 / 3,896 |
+| GPU ms a frame, off / kept | 629 / 623 | 11,949 / 12,216 | 3,882 / 4,031 |
+
+Posing and the sun's map drop with the share of figures that stand still. The world pass draws the same vertices; in (c), where the two sides do nearly the same work, it differs by 4%, so (b)'s 5% is not told apart from noise here. A kept vertex is placed in the vertex shader (with a look up of the ground), where a skinned one is only read back: what that costs on a real GPU is not measured.
+
 ## Computer players' thinking (2026-12-22)
 
 Every General looked for a bridge on its first think, all on the same tick, whether or not water cut it off, trying up to 1,287 shapes of deck and flood-filling the far bank for each. Now it looks only when cut off and spreads the look over its thinks; which ground joins which is worked out once and kept until the ground changes; mud and rubble are followed tile by tile as they come and go instead of the whole ground read again (5 ms each time on a Large map); the thicket search prices only the tiles it reaches; and each player's planners start at a place of their own in the round. No change to the simulation: every golden replay verifies unchanged. A drawn band (`Curve::band`: bridges, dams, ramps, and the player's own bridge tool) now looks only at the tiles and the stretches of curve near each other, with the same answer, which made asking whether a bridge fits about four times cheaper (200 to 55 us).
