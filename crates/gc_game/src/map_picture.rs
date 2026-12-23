@@ -23,6 +23,9 @@ pub(crate) const DARK: [u8; 3] = [28, 22, 18];
 const DIMMED: u32 = 141;
 /// The dark edge round every symbol.
 const EDGE: [u8; 3] = [20, 14, 10];
+/// The edge round the symbols of a dark side, which would be lost on the
+/// dark edge and in the fog.
+const PALE_EDGE: [u8; 3] = [176, 168, 148];
 /// The light ring round what is selected.
 const RING: [u8; 3] = [255, 250, 230];
 /// How many frames it takes to look over the whole land again.
@@ -412,6 +415,17 @@ pub(crate) fn compose(
     }
 }
 
+/// The edge of a symbol in a side's `colour`: pale for the navy and the black
+/// of the colour-blind palette.
+fn edge_of(colour: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = colour.map(u32::from);
+    if r * 2 + g * 7 + b < 500 {
+        PALE_EDGE
+    } else {
+        EDGE
+    }
+}
+
 /// Draws symbols into the picture. Places are in tiles, sizes in pixels.
 struct Canvas<'a> {
     rgba: &'a mut [u8],
@@ -519,23 +533,23 @@ impl Canvas<'_> {
                             || (dy < -0.2 * r && dy >= dx.abs() - r - 0.2 * r)
                     }
                 };
-                self.fill(c, Vec2::splat(14.0), EDGE, house(11.0));
+                self.fill(c, Vec2::splat(14.0), edge_of(colour), house(11.0));
                 self.fill(c, Vec2::splat(11.0), colour, house(8.0));
             }
             Mark::Shrine { colour, .. } => {
-                for (half, k) in [(Vec2::new(5.0, 10.0), EDGE), (Vec2::new(10.0, 5.0), EDGE)] {
-                    self.boxed(c, half, k);
+                for half in [Vec2::new(5.0, 10.0), Vec2::new(10.0, 5.0)] {
+                    self.boxed(c, half, edge_of(colour));
                 }
                 self.boxed(c, Vec2::new(2.5, 7.5), colour);
                 self.boxed(c, Vec2::new(7.5, 2.5), colour);
             }
             Mark::Heart { colour, .. } => {
-                self.disc(c, 16.0, EDGE);
+                self.disc(c, 16.0, edge_of(colour));
                 self.disc(c, 13.0, colour);
                 self.ring(c, 9.0, 3.0, RING);
             }
             Mark::Site { colour, .. } => {
-                self.boxed(c, Vec2::splat(8.0), EDGE);
+                self.boxed(c, Vec2::splat(8.0), edge_of(colour));
                 self.boxed(c, Vec2::splat(6.0), colour);
                 self.boxed(c, Vec2::splat(2.5), EDGE);
             }
@@ -557,7 +571,7 @@ impl Canvas<'_> {
                     return;
                 }
                 let half = half.max(Vec2::splat(if main { 11.0 } else { 5.0 }));
-                let rim = if selected { RING } else { EDGE };
+                let rim = if selected { RING } else { edge_of(colour) };
                 if self.edged {
                     self.boxed(c, half + Vec2::splat(5.0), EDGE);
                     self.boxed(c, half + Vec2::splat(3.0), RING);
@@ -583,7 +597,7 @@ impl Canvas<'_> {
                     self.boxed(c, Vec2::splat(r + 5.0), EDGE);
                     self.boxed(c, Vec2::splat(r + 3.0), RING);
                 } else {
-                    self.boxed(c, Vec2::splat(r + 2.0), EDGE);
+                    self.boxed(c, Vec2::splat(r + 2.0), edge_of(colour));
                 }
                 self.boxed(c, Vec2::splat(r), colour);
             }
@@ -601,7 +615,7 @@ impl Canvas<'_> {
                     self.diamond(c, r + 7.0, EDGE);
                     self.diamond(c, r + 4.0, RING);
                 } else {
-                    self.diamond(c, r + 3.5, EDGE);
+                    self.diamond(c, r + 3.5, edge_of(colour));
                 }
                 self.diamond(c, r, colour);
                 self.diamond(c, 3.0, RING);
@@ -665,6 +679,28 @@ mod tests {
         // No fog shows all.
         compose(&ground, &Land::default(), None, &mut [], false, &mut out);
         assert_eq!(pixel(&out, &ground, Vec2::new(60.0, 10.0)), [100, 140, 70]);
+    }
+
+    #[test]
+    fn a_dark_side_has_a_pale_edge() {
+        use gc_ui::lobby::{COLORBLIND_COLORS, PLAYER_COLORS};
+        for (name, colour) in PLAYER_COLORS.into_iter().chain(COLORBLIND_COLORS) {
+            let dark = matches!(name, "Navy" | "Black");
+            assert_eq!(edge_of(colour) == PALE_EDGE, dark, "{name}");
+        }
+        let ground = flat(64);
+        let fog = Fog {
+            grid: &fog(64),
+            tiles: 64,
+        };
+        let colour = COLORBLIND_COLORS[1].1;
+        let at = Vec2::new(60.0, 20.0);
+        let mut out = Vec::new();
+        let site = &mut [Mark::Site { at, colour }];
+        compose(&ground, &Land::default(), Some(fog), site, false, &mut out);
+        // Seven pixels from the middle, at eight to a tile.
+        let rim = pixel(&out, &ground, at + Vec2::new(0.875, 0.0));
+        assert_eq!(rim, PALE_EDGE);
     }
 
     #[test]
