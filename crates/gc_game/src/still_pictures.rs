@@ -268,7 +268,8 @@ fn kept_meshes_draw_as_the_skinned_path_draws_them() {
             eprintln!("{tier:?}, {what}: {apart} of {drawn} figure pixels differ");
             assert!(
                 apart <= drawn / 200,
-                "{tier:?}, {what}: {apart} of {drawn} pixels differ"
+                "{tier:?}, {what}: {apart} of {drawn} pixels differ, {} of the empty scene",
+                differing(&empty, &kept)
             );
         }
     }
