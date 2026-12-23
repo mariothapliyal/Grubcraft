@@ -71,7 +71,8 @@ Smaller ones: map previews, the replay list, the search for a match to continue 
 | `MatchKind` | match_setup.rs | argument | `Sandbox`, `Battle(MatchStart)`, `Continue`, `Replay`, `Restage`. What to start. |
 | `Play` | match_setup.rs | `Running::play` | `Field`, `FieldBattle`, `Conquest`, `SandboxRoster`. What rules are on. `conquest_match()` asks it. |
 | `Watching` | match_setup.rs | `Running::watching` | The replay on show, its divergence state and a wind-on in progress (`winding`). |
-| `Online` | online.rs | `Running::online` | This machine's view of a network match: chat, pings, desync, `last_turn`. |
+| `Online` | online.rs | `Running::online` | This machine's view of a network match: turns, desync, `last_turn`. |
+| `Talk` | talk.rs | `Running::talk` | Chat lines and live pings, of people and computer allies, online or not. |
 | `Menu` | gc_ui | `Running::menu` | Lobby and settings. It also owns the `Lan`: use `self.menu.net()`. |
 | `Hud`, `armed`, `build_menu` | hud.rs | `Running::hud` | Half-finished clicks and the armed order or building. `reset()` forgets them. |
 | `Selection`, `Picked` | selection.rs | `Running::selected` | Nothing, some regiments, or buildings of one type. |

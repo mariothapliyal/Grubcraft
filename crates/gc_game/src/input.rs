@@ -132,9 +132,7 @@ impl ApplicationHandler for App {
                 r.input.turn = [false; 2];
                 r.input.arrows = [false; 4];
                 r.sync_look_grab();
-                if let Some(o) = &mut r.online {
-                    o.ping_press = None;
-                }
+                r.talk.ping_press = None;
                 // A button let go outside the window never reports it, so a
                 // drag under way ends there, with nothing ordered.
                 r.hud.release_buttons();
@@ -971,10 +969,8 @@ impl Running {
         self.menu.set_surrender(gc_ui::SurrenderItem::Hidden);
         let offer = self.surrender_offer();
         self.menu.set_surrender(offer);
-        if let Some(o) = &mut self.online {
-            o.chat_box.close();
-            o.ping_press = None;
-        }
+        self.talk.chat_box.close();
+        self.talk.ping_press = None;
         self.ui.reset();
         self.ui_input = UiInput::default();
         // Drop any half-made drag so it doesn't fire when the menu closes.
@@ -1194,9 +1190,7 @@ impl Running {
         self.input.clear_from = None;
         // An Alt+left ping half-made would leave its wheel up.
         self.input.alt_left = false;
-        if let Some(o) = &mut self.online {
-            o.ping_press = None;
-        }
+        self.talk.ping_press = None;
         self.hud.reset();
     }
 

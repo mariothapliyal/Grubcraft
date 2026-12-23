@@ -121,7 +121,7 @@ The defender starts with a finished fortress, the attacker with a war chest and 
 - **Parts:** the Captain fights one battle (`captain/`), the Steward runs the economy (`conquest/steward.rs` and `steward/`), the Marshal picks targets, the Spymaster remembers enemies, the Sovereign sets the plan, the Envoy talks to hamlets, the Pilgrim collects items, plus a scout, raider, creeper, engineer (walls, stakes, traps), bridge, river and dam work.
 - Eight personalities (`data/ai/personalities.ron`) and four openings (`data/ai/openings.ron`). A Warlord tries its plan in a copy of the battle first (`rehearsal.rs`, `gc_sim::fork`).
 - `gc_match::cover` lets a computer play for somebody who dropped out.
-- What they do not do: use the Clans' or Choir's meter powers, react to pings, drive a hero, use Support units, research anything (there is nothing to research).
+- What they do not do: answer pings in a Field Battle, use Support units, research anything (there is nothing to research).
 
 ## 11. How the systems meet
 

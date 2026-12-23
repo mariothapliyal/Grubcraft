@@ -557,6 +557,7 @@ impl App {
             match_started: !show_menu,
             theme_of_side: None,
             online: None,
+            talk: crate::talk::Talk::default(),
             recording: None,
             watching: None,
             still_at: std::env::var("GC_STILL_AT")

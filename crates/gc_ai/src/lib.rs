@@ -672,6 +672,8 @@ pub struct Minds {
     live: bool,
     /// What each mind's last tick cost (see [`cost`]).
     costs: Vec<(PlayerId, cost::Costs)>,
+    /// Words put back ([`Minds::put_back`]).
+    unheard: Vec<Word>,
 }
 
 impl Minds {
@@ -688,6 +690,7 @@ impl Minds {
             minds: Vec::new(),
             live: false,
             costs: Vec::new(),
+            unheard: Vec::new(),
         }
     }
 
@@ -753,9 +756,15 @@ impl Minds {
 
     /// What the minds have told their allies since this was last asked.
     pub fn words(&mut self) -> Vec<Word> {
-        (self.minds.iter_mut().filter_map(|m| m.realm.as_mut()))
-            .flat_map(conquest::Realm::words)
-            .collect()
+        let mut words = std::mem::take(&mut self.unheard);
+        let realms = self.minds.iter_mut().filter_map(|m| m.realm.as_mut());
+        words.extend(realms.flat_map(conquest::Realm::words));
+        words
+    }
+
+    /// Take back `words` got from [`Minds::words`] and passed on to nobody.
+    pub fn put_back(&mut self, words: Vec<Word>) {
+        self.unheard.splice(0..0, words);
     }
 
     /// Look at `world` and append every mind's orders for its next tick

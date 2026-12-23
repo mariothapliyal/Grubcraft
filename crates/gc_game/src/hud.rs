@@ -956,14 +956,11 @@ impl Running {
             (None, None, None, winding.map(Winding::banner))
         };
         self.draw_map(parley_open);
-        if let Some(o) = &mut self.online {
-            o.tidy_pings(now_ms);
-        }
-        let ping_ground = |p: &crate::online::LivePing| {
+        self.talk.tidy_pings(now_ms);
+        let ping_ground = |p: &crate::talk::LivePing| {
             Vec3::new(p.at[0], self.heightmap.height_at(p.at[0], p.at[1]), p.at[1])
         };
-        let ping_marks: Vec<PingMark> = (self.online.iter())
-            .flat_map(|o| o.pings.iter())
+        let ping_marks: Vec<PingMark> = (self.talk.pings.iter())
             .map(|p| PingMark {
                 id: p.id,
                 from: &p.from,
@@ -974,8 +971,7 @@ impl Running {
                 age_ms: now_ms.saturating_sub(p.born_ms),
             })
             .collect();
-        let ping_alerts: Vec<Alert> = (self.online.iter())
-            .flat_map(|o| o.pings.iter())
+        let ping_alerts: Vec<Alert> = (self.talk.pings.iter())
             .map(|p| Alert {
                 id: PING_ALERT_BASE + p.id,
                 kind: AlertKind::Ping,
@@ -998,12 +994,10 @@ impl Running {
             can_resume: h.can_resume,
             pauses_left,
         });
-        let wheel = (self.online.as_ref())
-            .and_then(|o| o.ping_press)
-            .map(|p| Wheel {
-                centre: p.screen,
-                mouse: cursor,
-            });
+        let wheel = self.talk.ping_press.map(|p| Wheel {
+            centre: p.screen,
+            mouse: cursor,
+        });
         let help_notes = if self.hud.help {
             self.help_notes()
         } else {
@@ -1618,10 +1612,8 @@ impl Running {
             },
             kit: KitData {
                 map_tiles: map,
-                chat: self.online.as_ref().map_or(&[], |o| &o.lines),
-                chat_box: (self.online.as_ref())
-                    .map(|o| &o.chat_box)
-                    .filter(|b| b.is_open()),
+                chat: &self.talk.lines,
+                chat_box: Some(&self.talk.chat_box).filter(|b| b.is_open()),
                 pings: &ping_marks,
                 vote: vote_banner,
                 pause: pause_banner,
@@ -1832,13 +1824,8 @@ impl Running {
             HudEvent::Army => self.select_whole_army(),
             HudEvent::Power(slot) => self.power_press(slot),
             HudEvent::Alert(id) if id >= PING_ALERT_BASE => {
-                let ping = self.online.as_ref().and_then(|o| {
-                    o.pings
-                        .iter()
-                        .find(|p| PING_ALERT_BASE + p.id == id)
-                        .map(|p| p.at)
-                });
-                if let Some([x, z]) = ping {
+                let ping = (self.talk.pings.iter()).find(|p| PING_ALERT_BASE + p.id == id);
+                if let Some([x, z]) = ping.map(|p| p.at) {
                     self.look_at(Vec2::new(x, z));
                 }
             }

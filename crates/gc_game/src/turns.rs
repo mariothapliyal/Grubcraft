@@ -43,6 +43,7 @@ impl Running {
         } else {
             self.local_ticks(game_dt, most)
         };
+        self.hear_allies();
         if ticks > 0 {
             if self.watching.is_none() && !self.columns.is_empty() {
                 self.watch_columns();
@@ -381,6 +382,7 @@ impl Running {
         let mut new_desync = None;
         let mut reopened = false;
         let mut notices = Vec::new();
+        let mut calls = Vec::new();
         // Whether the match ended for this machine just now.
         let mut over = false;
         let tint = |player| {
@@ -394,13 +396,14 @@ impl Running {
                     from,
                     team,
                     text,
-                } => o.hear(from, tint(player), team, text, now_ms),
+                } => (self.talk).hear(from, tint(player), team, text, now_ms),
                 gc_net::MatchEvent::Ping {
                     player,
                     from,
                     kind,
                     at,
-                } => o.ping(from, tint(player), kind, at, now_ms),
+                } => (self.talk).ping(from, tint(player), kind, at, now_ms),
+                gc_net::MatchEvent::Called { player, kind, at } => calls.push((player, kind, at)),
                 gc_net::MatchEvent::Notice(text) => {
                     notices.push(News::new(AlertKind::Player, text.as_str()));
                     o.note(text);
@@ -425,6 +428,9 @@ impl Running {
         }
         for n in notices {
             self.post(n);
+        }
+        for (player, kind, at) in calls {
+            self.call_allies(player, kind, at);
         }
         if reopened {
             self.back_to_lobby("Round 2: the sides have swapped.");

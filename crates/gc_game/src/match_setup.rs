@@ -548,6 +548,7 @@ impl Running {
             jam_told,
             renderer,
             hud,
+            talk,
 
             // The new match's own, put in place by `install`.
             heightmap: _,
@@ -732,6 +733,7 @@ impl Running {
         *theme_of_side = None;
         // The last match's weather and fires are no news in this one.
         *sky_news = Default::default();
+        *talk = Default::default();
         *debris_told = None;
         *jam_told = None;
         renderer.clear_particles();

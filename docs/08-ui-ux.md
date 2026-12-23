@@ -232,11 +232,11 @@ A place to look at every unit and hero of the four factions as a 3D model, from 
 - **Ping wheel** (`Alt`+drag; see the note below): "Attack here", "On my way", "Defend here", "Danger", with "Look here" on `Alt`+click. Pings show on the minimap. *Sound and the "Need help" and "Good game" entries are not built yet.*
 - **Text chat** (`Enter` for your team, `Shift+Enter` for everyone), network battles only. See the note below.
 - No in-game voice: friends already use Discord or FaceTime.
-- **AI allies use the same channels:** they treat your pings as requests, ping their own plans ("Attacking here", "Danger"), and send short chat lines in their personality's voice ([18 · AI](18-ai.md#ai-allies)).
+- **AI allies use the same channels** (built 2026-12-23, Conquest and Siege, online and offline): they treat your pings as requests, ping where they go ("On my way", "Attack here"), and answer in a short chat line in their personality's voice ([18 · AI](18-ai.md#ai-allies)).
 
 ## Network battles: chat, pings, surrender, pause
 
-Built with the match kit (`gc_ui::match_kit`, `gc_game/src/match_kit.rs`). Chat, pings, pause and surrender work in network battles only; the keys are also listed in the [quick reference](quick-reference.md).
+Built with the match kit (`gc_ui::match_kit`, `gc_game/src/match_kit.rs`). Chat and the vote to surrender are for network battles; pings work in any match with an ally; the keys are also listed in the [quick reference](quick-reference.md).
 
 - **Chat.** `Enter` talks to your team, `Shift+Enter` to everyone. While typing, `Tab` switches team and all, `Enter` sends, `Esc` cancels and `Backspace` deletes; no hotkey fires while the box is open. Lines are cut at 120 characters. The last six lines show at the lower left for 10 s. Up to five lines per 5 s.
 - **Pings** (allies only). `Alt`+left-click pings "Look here". `Alt`+left-drag opens a wheel: up Attack here, right On my way, down Defend here, left Danger. Each shows for 6 s as a ring and flag with the sender's name, a mark on the minimap, and a "P" badge at the screen edge when it is off screen (click the badge to jump there). Up to four pings per 3 s.

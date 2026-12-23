@@ -78,7 +78,8 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - `conquest/opening.rs`: opening build orders, from `data/ai/openings.ron`. `conquest/kit.rs`: the faction's menu.
 
 **Conquest army**
-- `conquest/marshal.rs`: goals (`Gather`, `Attack`, `Defend`, `Heart`, `Seep`, `Withdraw`), the one battle under way, the guard that meets a raid, wall storming, siege approach, refilling.
+- `conquest/marshal.rs`: goals (`Gather`, `Attack`, `Aid`, `Defend`, `Heart`, `Seep`, `Withdraw`), the one battle under way, the guard that meets a raid, wall storming, siege approach, refilling.
+- `conquest/calls.rs` and `conquest/marshal/answer.rs`: an ally's pings (`Minds::hear`), weighed and answered, and what it tells its allies (`Minds::words`).
 - `conquest/withdraw.rs`: when a fight is lost, and who is told what on the way home.
 - Parties the Marshal lends out, each its own file: `scout.rs` (one fast regiment looks at starts), `raider.rs` (two fast regiments hunt workers, Warlord only), `creeper.rs` (clears creep camps or sacks a hamlet), `pilgrim.rs` (takes Shrines, pays hermits). `fordwatch.rs` holds a march short of a ford a flood will reach.
 

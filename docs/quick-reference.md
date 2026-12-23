@@ -103,11 +103,11 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - Left-click or drag moves the camera. With an order armed, a left-click gives it there.
 - Right-click orders the selection there, as on the ground; `Shift` queues; with buildings selected it sets their rally point.
 - The corner button or `Shift+M` opens a large map over the field; either again or `Esc` closes it.
-- `Alt`+click pings there (network battles).
+- `Alt`+click pings there.
 
 **Network battles** (match kit)
 - `Enter` chats to your team, `Shift+Enter` to everyone; `Tab` switches while typing, `Enter` sends, `Esc` closes. Lines are cut at 120 characters; the last six show at the lower left for 10 s. While the box is open no hotkey fires. With the wall tool armed, `Enter` is still the ring's close key.
-- `Alt`+left-click pings "Look here" for your allies; `Alt`+left-drag opens the wheel (up Attack, right On my way, down Defend, left Danger; let go near the middle for Look). Pings show on the ground, the minimap and as an edge badge for 6 s. Offline: "Pings are for network battles."
+- `Alt`+left-click pings "Look here" for your allies; `Alt`+left-drag opens the wheel (up Attack, right On my way, down Defend, left Danger; let go near the middle for Look). Pings show on the ground, the minimap and as an edge badge for 6 s. In Conquest and Siege computer allies answer them, offline too (Look: a scout goes; Attack: the army attacks there; Defend or Danger: it comes to help), with a line of chat, or say why not. With nobody to hear: "Pings are for allies, and you have none here."
 - `P` pauses and carries on for everyone (3 pauses each, 60 s longest; others can carry on after 10 s). `Esc` menu, Surrender: click twice; your team votes (Yes/No at the top right), and a passed vote is a defeat. Offline it concedes at once. Greyed while armies deploy and once the battle is decided.
 
 **Not in the game:** key rebinding.

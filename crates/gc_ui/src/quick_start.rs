@@ -48,7 +48,7 @@ const STEPS: [Step; 6] = [
     Step {
         title: "Team up",
         scene: team,
-        text: "Network: Enter chats team, Shift+Enter all. Alt+click pings. P pauses. Esc: surrender vote. Dropped? Play with friends, Rejoin.",
+        text: "Alt+click pings; computer allies answer. Network: Enter chats team, Shift+Enter all, P pauses. Dropped? Play with friends, Rejoin.",
     },
 ];
 

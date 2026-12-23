@@ -333,6 +333,7 @@ mod site_marks;
 mod site_ui;
 mod sky_news;
 mod sounds;
+mod talk;
 #[cfg(test)]
 mod titan_golden;
 mod titan_ui;
@@ -1118,6 +1119,8 @@ struct Running {
     theme_of_side: Option<(PlayerId, u8)>,
     /// A match over the network, whose turns come from the host.
     online: Option<online::Online>,
+    /// The match's chat and pings.
+    talk: talk::Talk,
     /// The battle being recorded, or the replay being watched.
     recording: Option<Recording>,
     watching: Option<Watching>,

@@ -1323,6 +1323,50 @@ fn pings_reach_allies_only() {
     assert_eq!(pings(m.lans[2].match_events()), []);
 }
 
+/// Alex and a computer player against Mario (the host) and Sam: the host's
+/// computer player hears of Alex's ping though Mario doesn't see it, and
+/// its answer goes to Alex alone.
+#[test]
+fn a_computer_ally_hears_a_ping_and_answers_its_own_side() {
+    const COMPUTER: u8 = 3;
+    let net = MemoryNet::new(SEED);
+    let mut m = Match::teamed(&net, &["Alex", "Sam"], &[3], OnDrop::Wait, &[0, 1, 0, 1]);
+    m.run(&[], 20, Match::turns(20));
+    for l in &mut m.lans {
+        l.match_events();
+    }
+    let place = [40.5, 100.25];
+    m.lans[1].ping(PingKind::Defend, place);
+    m.run(&[], u32::MAX, Duration::from_millis(500));
+    let called = MatchEvent::Called {
+        player: 1,
+        kind: PingKind::Defend,
+        at: place,
+    };
+    assert_eq!(m.lans[0].match_events(), [called]);
+    m.lans[1].match_events();
+
+    let coming = Some((PingKind::OnMyWay, place));
+    m.lans[0].speak(COMPUTER, "On my way with 6 regiments.", coming);
+    // Nothing is said in a person's name, or by nobody.
+    m.lans[0].speak(1, "I am Alex", coming);
+    m.lans[0].speak(9, "Boo", coming);
+    m.run(&[], u32::MAX, Duration::from_millis(500));
+    let heard = m.lans[1].match_events();
+    assert!(
+        matches!(
+            heard.as_slice(),
+            [
+                MatchEvent::Chat { player: COMPUTER, team: true, text, .. },
+                MatchEvent::Ping { player: COMPUTER, kind: PingKind::OnMyWay, .. },
+            ] if text == "On my way with 6 regiments."
+        ),
+        "{heard:?}"
+    );
+    assert_eq!(m.lans[0].match_events(), [], "the enemy's host");
+    assert_eq!(m.lans[2].match_events(), [], "the enemy");
+}
+
 #[test]
 fn a_pause_stops_everyone_and_each_player_has_three() {
     let mut m = kit_match();
