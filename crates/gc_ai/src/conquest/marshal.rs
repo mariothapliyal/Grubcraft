@@ -106,6 +106,9 @@ const HEART_HOLDERS: usize = 6;
 const GUARD_MOST: f32 = 0.25;
 const GUARD_FROM: f32 = 50.0;
 const GUARD_ODDS: f32 = 1.6;
+/// Raiders worth this share of the army or more need every regiment, the
+/// Pilgrim's too.
+const ALL_HANDS: f32 = 0.5;
 /// The priority of a besieger's marches to its ground and its stand-off,
 /// and of the places round the ground: above [`ROUTINE`], which waits on
 /// orders a long fight keeps spending.
@@ -303,6 +306,8 @@ pub struct Marshal {
     /// the army carries on with its attack, and where the raiders are.
     guard: Vec<RegimentHandle>,
     raid: Option<Vec2>,
+    /// The enemies at its buildings take all it has to see them off.
+    all_hands: bool,
     /// The regiments standing on the Titan's Heart: the Marshal keeps them
     /// there, out of the Captain's battle, which would draw them off it.
     holders: Vec<RegimentHandle>,
@@ -397,6 +402,7 @@ impl Marshal {
             withdrawal: Withdrawal::default(),
             guard: Vec::new(),
             raid: None,
+            all_hands: false,
             holders: Vec::new(),
             manning: Vec::new(),
             climbing: Vec::new(),
@@ -490,9 +496,9 @@ impl Marshal {
             self.scout.update(s, &fighters, &waiting, self.rally, home);
             // The raiders are called back to defend home, for a last stand,
             // and for a timing push (and not sent out as one nears).
-            let recall = matches!(self.goal, Goal::Defend(_))
-                || last_stand(s).is_some()
-                || s.push_phase() != PushPhase::None;
+            let push = last_stand(s).is_some() || s.push_phase() != PushPhase::None;
+            let defends = matches!(self.goal, Goal::Defend(_));
+            let recall = push || defends;
             let belief = &self.belief;
             let scout = self.scout.regiment();
             let army = fighters.iter().filter(|r| Some(r.handle) != scout).count();
@@ -519,6 +525,8 @@ impl Marshal {
                 .into_iter()
                 .filter(|r| !self.creeper.regiments().contains(&r.handle))
                 .collect();
+            // One regiment on an errand isn't missed against a small raid.
+            let recall = push || defends && self.all_hands;
             for note in self.pilgrim.update(s, &waiting, self.rally, recall) {
                 c.journal.note(s.now, note);
             }
@@ -884,6 +892,7 @@ impl Marshal {
         // Nor does a beaten army on its way home turn to defend an outlying
         // building: those who beat it are at its heels.
         let beaten = matches!(self.goal, Goal::Withdraw(_));
+        self.all_hands = (threat.as_ref()).is_some_and(|t| t.supply >= ALL_HANDS * have);
         let threat = threat
             .filter(|t| t.serious && self.raid.is_none() && (t.at_home || !beaten))
             .map(|t| (t.at, t.at_home));

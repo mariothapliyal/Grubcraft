@@ -6,7 +6,7 @@
 //! and so takes the Shrines on its side of the map and retakes those it
 //! loses. The regiment attack-moves onto the Shrine, stands there until it
 //! is taken, and goes back to the army; it is not part of the army while it
-//! is out, and comes back when the army needs it.
+//! is out, and comes back when the army needs it (not against a small raid).
 //!
 //! With Titan Events on it runs one more errand the same way: to a hermit's
 //! hollow within [`REACH`], while a Tremor is to come that nobody has told
