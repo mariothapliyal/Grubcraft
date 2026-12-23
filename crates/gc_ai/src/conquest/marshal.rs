@@ -27,9 +27,11 @@ use super::withdraw::{self, Withdrawal};
 use super::{Sense, spymaster};
 use crate::captain::{Captain, Ctx};
 use crate::difficulty::Knobs;
+use crate::hazards::Hazards;
 use crate::orders::{Act, Orders, ROUTINE, Want, brigade_group};
 use crate::perception::{Class, Perception, Seen, right_of, to_fx_vec, v2};
 use crate::personality::Personality;
+use crate::river::Crest;
 
 /// Ticks between the Marshal's looks.
 const THINK_TICKS: u32 = TICKS_PER_SECOND;
@@ -201,6 +203,19 @@ const MEND_BELOW: f32 = 0.85;
 /// An army holds a Bloodseep it went for until it has been open this long,
 /// so its workers can come.
 const SEEP_HOLD: u32 = 90 * TICKS_PER_SECOND;
+
+/// What the land may do to the regiments of `view`, with the floods
+/// `crests` coming down on fords.
+fn hazards<'a>(s: &'a Sense, view: &'a Perception, crests: &'a [Crest]) -> Hazards<'a> {
+    Hazards {
+        view,
+        world: s.world,
+        terrain: s.terrain,
+        party: s.party,
+        river: s.river,
+        crests,
+    }
+}
 
 /// The Bloodseep a Tremor's beacon stands over (or a hermit told it of
 /// before that), or the last to open, while
@@ -575,9 +590,11 @@ impl Marshal {
             for note in self.fordwatch.watch(s, c.crests, &mut self.wants) {
                 c.journal.note(s.now, note);
             }
-            // (The Captain's flee a fire in the battle.)
-            let free = |r: &Seen| !held.contains(&r.handle);
-            crate::flee_fire(view, s.world, party, free, &mut self.wants);
+            // (The Captain's get clear in the battle, but nobody runs it in
+            // a lull.)
+            let lull = (self.battle.as_ref()).is_some_and(|b| b.quiet_since.is_some());
+            let free = |r: &Seen| lull || !held.contains(&r.handle);
+            hazards(s, view, c.crests).get_clear(free, &mut self.wants);
             self.orders.decide(view, &mut self.wants);
         }
         self.orders.release(s.now, out);
@@ -604,7 +621,7 @@ impl Marshal {
         };
         self.rally = Some(dry);
         let note = match flood {
-            Some(band) => {
+            Some((band, _)) => {
                 let flood = crate::river::flood_name(band, false);
                 format!("Off the floodplain: {flood} is coming down the river")
             }
@@ -802,7 +819,7 @@ impl Marshal {
             crests: c.crests,
         };
         b.captain.think(&mut ctx, &mut self.battle_wants);
-        crate::flee_fire(&b.view, s.world, party, |_| true, &mut self.battle_wants);
+        hazards(s, &b.view, c.crests).get_clear(|_| true, &mut self.battle_wants);
         self.orders.decide(&b.view, &mut self.battle_wants);
     }
 

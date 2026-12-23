@@ -278,14 +278,15 @@ pub fn enemy_dam_above(
 pub const OFF_THE_PLAIN: u32 = 60;
 
 /// The Major (or greater) flood that will put the floodplain at `p` under,
-/// if `p` is floodplain and a mind of `level` with eyes at `eyes` sees one
-/// coming within [`OFF_THE_PLAIN`], or over it now. Never for a Recruit.
+/// and in how many seconds (0 once it has), if `p` is floodplain and a
+/// mind of `level` with eyes at `eyes` sees one coming within
+/// [`OFF_THE_PLAIN`], or over it now. Never for a Recruit.
 pub fn plain_flood(
     world: &World,
     p: Vec2,
     level: RiverUse,
     eyes: impl Iterator<Item = Vec2> + Clone,
-) -> Option<Band> {
+) -> Option<(Band, u32)> {
     let rivers = world.flood().rivers();
     if level < RiverUse::Times || !rivers.running() || world.is_scratch() {
         return None;
@@ -297,14 +298,16 @@ pub fn plain_flood(
     let s = rivers.stretch_at(x, y)?;
     let over = rivers.reading(s, 0).rise;
     if Band::of(over) >= Band::Major && over >= Band::Major.crest() {
-        return Some(Band::of(over));
+        return Some((Band::of(over), 0));
     }
-    (rivers.fronts())
-        .filter(|f| front_seen(rivers, f, level, eyes.clone()))
-        .filter_map(|f| rivers.arriving(s, f))
-        .filter(|c| c.seconds <= OFF_THE_PLAIN && Band::of(c.crest) >= Band::Major)
-        .map(|c| Band::of(c.crest))
-        .max()
+    let coming = || {
+        (rivers.fronts())
+            .filter(|f| front_seen(rivers, f, level, eyes.clone()))
+            .filter_map(|f| rivers.arriving(s, f))
+            .filter(|c| c.seconds <= OFF_THE_PLAIN && Band::of(c.crest) >= Band::Major)
+    };
+    let worst = coming().map(|c| Band::of(c.crest)).max()?;
+    Some((worst, coming().map(|c| c.seconds).min()?))
 }
 
 /// The nearest ground to `p` within `reach` tiles that a mind can stand

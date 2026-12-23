@@ -71,7 +71,7 @@ const HIRE_ORDER: [Hire; 3] = [Hire::Tamers, Hire::Slingers, Hire::Militia];
 /// A worker on its way to trade.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Trip {
-    worker: RegimentHandle,
+    pub(super) worker: RegimentHandle,
     hamlet: usize,
     /// To trade (buying Marrow, else selling it), or only a visit.
     trade: Option<bool>,

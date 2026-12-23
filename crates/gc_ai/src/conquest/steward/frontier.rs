@@ -32,7 +32,7 @@ const TRIP: u32 = 60 * TICKS_PER_SECOND;
 /// A worker on its way to a site.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Trip {
-    worker: RegimentHandle,
+    pub(super) worker: RegimentHandle,
     site: usize,
     ends: u32,
 }

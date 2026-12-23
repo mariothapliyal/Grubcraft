@@ -36,6 +36,7 @@ pub mod estimator;
 pub mod firing;
 pub mod ground;
 mod grounds;
+mod hazards;
 pub mod journal;
 pub mod lens;
 pub mod orders;
@@ -53,7 +54,6 @@ use std::sync::Arc;
 
 use gc_fixed::Pcg32;
 use gc_sim::{Command, PlayerCommand, PlayerId, World};
-use glam::Vec2;
 
 pub use crate::captain::{Captain, Doctrine, Plan, Posture, Role, Stance};
 pub use crate::difficulty::{Difficulty, Knobs};
@@ -64,68 +64,6 @@ pub use crate::perception::Perception;
 pub use crate::personality::{Faction, Personality};
 pub use crate::rehearsal::Verdict;
 pub use crate::terrain::Terrain;
-
-/// How far a regiment caught in burning woods marches away from the fire,
-/// in tiles.
-const FLEE_FIRE: f32 = 8.0;
-/// The priority of marching out of a fire: before anything else.
-const FLEE_PRIORITY: u8 = u8::MAX;
-
-/// Each of `party`'s regiments in `view` that `may` and stands in burning
-/// woods, not fighting or on a wall, marches [`FLEE_FIRE`] tiles away from
-/// the fire's middle round it, before anything else it was to do
-/// (docs/32-changing-land.md, "Woods that burn").
-fn flee_fire(
-    view: &Perception,
-    world: &World,
-    party: PlayerId,
-    may: impl Fn(&perception::Seen) -> bool,
-    wants: &mut Vec<Want>,
-) {
-    let fires = world.fires();
-    if fires.is_empty() {
-        return;
-    }
-    for r in (view.regiments.iter()).filter(|r| r.owner == party && may(r)) {
-        let on_wall = || (world.regiments.get(r.handle)).is_some_and(|r| r.on_wall);
-        if !r.in_fire || r.engaged || r.broken() || on_wall() {
-            continue;
-        }
-        // The middle of the fire near it: the rows in reach (the fires
-        // are sorted by row), then the tiles within reach.
-        let reach = r.width.max(r.depth) + 4.0;
-        let low = (r.pos.y - reach).floor() as i32;
-        let from = fires.partition_point(|b| b.y < low);
-        let (mut sum, mut n) = (Vec2::ZERO, 0.0);
-        for b in fires[from..]
-            .iter()
-            .take_while(|b| b.y as f32 <= r.pos.y + reach)
-        {
-            let at = Vec2::new(b.x as f32 + 0.5, b.y as f32 + 0.5);
-            if at.distance_squared(r.pos) <= reach * reach {
-                sum += at;
-                n += 1.0;
-            }
-        }
-        let away = if n > 0.0 {
-            (r.pos - sum / n).normalize_or(-r.facing)
-        } else {
-            -r.facing
-        };
-        wants.retain(|w| w.regiment != r.handle);
-        wants.push(Want {
-            regiment: r.handle,
-            act: orders::Act::Move {
-                to: r.pos + away * FLEE_FIRE,
-                facing: None,
-                pace: 0.0,
-                hunt: false,
-            },
-            priority: FLEE_PRIORITY,
-            group: 0,
-        });
-    }
-}
 
 /// How to set up a mind.
 #[derive(Clone, Copy, Debug)]
@@ -421,7 +359,15 @@ impl Mind {
             };
             self.captain.think(&mut ctx, &mut self.wants);
             self.smoke_out(view, world);
-            flee_fire(view, world, self.party, |_| true, &mut self.wants);
+            hazards::Hazards {
+                view,
+                world,
+                terrain,
+                party: self.party,
+                river: self.knobs.river,
+                crests: &crests,
+            }
+            .get_clear(|_| true, &mut self.wants);
             self.orders.decide(view, &mut self.wants);
         }
         self.torches(view);

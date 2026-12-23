@@ -3,14 +3,16 @@
 //!
 //! - **Wanting one.** Short of an army after [`ARMING_FROM`], [`RICH`] in
 //!   Grub, or its army behind an enemy's it knows of, with none serving
-//!   it, it sets its goal on the nearest free company within [`REACH`] of
-//!   home that isn't wary of it, with no enemy army by it, and saves for
-//!   it (before the army trains, as for a hero) for up to [`GOAL`].
-//! - **Hiring.** It walks a worker to the company at once and hires it
-//!   when the worker is there and the sim's check says yes (coin and
-//!   supply) and it has banked the first minute's upkeep after it too;
-//!   meanwhile the Envoy hires no hamlet mercenaries. A company is worth
-//!   more than a hamlet's one or two.
+//!   it, it sets its goal on the free company camping (or on its way to
+//!   camp) nearest home within [`REACH`], that isn't wary of it, stays
+//!   there long enough to be reached, has no enemy army by it and that it
+//!   earns enough to pay for within [`GOAL`]. It saves for it (before the army trains, as for a hero) for up to
+//!   [`GOAL`].
+//! - **Hiring.** It walks a worker to the company's camp at once and hires
+//!   it when both are there and the sim's check says yes (coin and
+//!   supply) and it has banked the first minute's upkeep after it too.
+//!   Other buildings than housing wait until it can pay for both. Meanwhile the Envoy hires no hamlet mercenaries: a company is
+//!   worth more than a hamlet's one or two.
 //! - **Paying.** It never cheats: it saves for each upkeep from
 //!   [`UPKEEP_SOON`] before it falls due, ahead of anything else it saves
 //!   for, and if, as it falls due, less is banked than it owes, it
@@ -23,11 +25,13 @@
 //! The answers come from the same checks the company card shows a player.
 
 use gc_sim::companies::{CompanyQuote, Duty};
+use gc_sim::economy::Bank;
 use gc_sim::hamlets::Refused;
 use gc_sim::relations::Stance;
 use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 
 use super::envoy::behind;
+use crate::conquest::kit::KitBuilding;
 use super::{Clicks, Look, Steward};
 use crate::conquest::{Sense, covers, spymaster};
 use crate::perception::v2;
@@ -60,7 +64,7 @@ const REST: u32 = 4 * 60 * TICKS_PER_SECOND;
 /// A worker on its way to hire a company.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Trip {
-    worker: RegimentHandle,
+    pub(super) worker: RegimentHandle,
     company: usize,
     ends: u32,
 }
@@ -105,6 +109,9 @@ impl Steward {
         }
         // Hiring: the goal, a worker sent, the hire once it is there.
         self.set_goal(s, look);
+        if std::env::var("CO").is_ok() && s.now % 200 < 20 {
+            eprintln!("CO t{} p{} goal {:?} arming {} behind {} grub {} trip {:?} check {:?} rest {}", s.now / 20, s.party, self.goal, self.arming, behind(s, look), bank.grub, self.company_trip.map(|t| t.company), self.goal.map(|g| s.world.hire_company_check(s.party, g.0)), self.company_rest / 20);
+        }
         let Some((k, _)) = self.goal else {
             return;
         };
@@ -124,9 +131,7 @@ impl Steward {
                     return;
                 }
                 self.company_trip = None;
-                let Some(at) = s.world.company_at(k).map(v2) else {
-                    return;
-                };
+                let at = v2(s.world.company_camp(k));
                 if let Some(worker) = self.send_worker(s, clicks, look, at, STOP_SHORT) {
                     self.company_trip = Some(Trip {
                         worker,
@@ -145,11 +150,15 @@ impl Steward {
     }
 
     /// Sets its goal on the company it wants (see the module docs), or
-    /// keeps the last one for [`GOAL`] while it is free.
+    /// keeps the last one for [`GOAL`], or till the worker it sent is
+    /// there, while it is free and camps where it did.
     fn set_goal(&mut self, s: &Sense, look: &Look) {
         if let Some((k, until)) = self.goal {
-            let free = (s.world.companies().get(k)).is_some_and(|c| c.duty == Duty::Free);
-            if free && s.now < until {
+            // (A worker near the end of its walk isn't called back.)
+            let trip = self.company_trip.as_ref().map_or(0, |t| t.ends);
+            let stays = (s.world.companies().get(k))
+                .is_some_and(|c| c.duty == Duty::Free && s.now < c.moves_on());
+            if stays && s.now < until.max(trip) {
                 return;
             }
             self.goal = None;
@@ -161,17 +170,24 @@ impl Steward {
         if s.now < self.company_rest {
             return;
         }
-        let rich = s.world.bank(s.party).is_some_and(|b| b.grub >= RICH);
+        let Some(bank) = s.world.bank(s.party) else {
+            return;
+        };
+        let rich = bank.grub >= RICH;
         if !(rich || (self.arming && s.now >= ARMING_FROM) || behind(s, look)) {
             return;
         }
         let companies = s.world.companies();
+        let coin = bank.grub + self.earns(GOAL);
         let free = |k: usize| {
-            companies[k].duty == Duty::Free && s.world.company_stance(k, s.party) >= Stance::Neutral
+            companies[k].duty == Duty::Free
+                && companies[k].moves_on() >= s.now + TRIP
+                && s.world.company_stance(k, s.party) >= Stance::Neutral
+                && (s.world.company_quote(s.party, k)).is_some_and(|q| hire_and_upkeep(q).0 <= coin)
         };
         self.goal = (0..companies.len())
             .filter(|&k| free(k))
-            .filter_map(|k| Some((k, v2(s.world.company_at(k)?))))
+            .map(|k| (k, v2(s.world.company_camp(k))))
             .filter(|&(_, at)| {
                 at.distance(home) <= REACH
                     && spymaster::fighters_near(s, &[at], UNSAFE).next().is_none()
@@ -206,6 +222,22 @@ impl Steward {
             }
             _ => {}
         }
+    }
+
+    /// Whether building `b` waits: it is after a company and `bank` can't
+    /// pay for both. Housing doesn't wait, since a company takes supply.
+    pub(super) fn company_first(&self, s: &Sense, bank: Bank, b: &KitBuilding) -> bool {
+        let Some((k, _)) = self.goal else {
+            return false;
+        };
+        if s.kit.housing().is_some_and(|h| h.id == b.id) {
+            return false;
+        }
+        s.world.company_quote(s.party, k).is_some_and(|q| {
+            let (grub, marrow) = hire_and_upkeep(q);
+            let (b_grub, b_marrow) = (b.stats.cost_grub, b.stats.cost_marrow);
+            !covers(bank, (grub + u32::from(b_grub), marrow + u32::from(b_marrow)))
+        })
     }
 
     /// Whether a company serves it or it is after one (the Envoy then

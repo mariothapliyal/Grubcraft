@@ -57,7 +57,8 @@ pub(crate) fn camp(world: &World, ok: impl Fn(&CampView) -> bool) -> Option<(usi
         .min_by_key(|(_, c)| (c.at - mid).length_sq_raw())
 }
 
-/// Open ground about `r` tiles from `at`, the `k`th way round first.
+/// Open ground on the map about `r` tiles from `at`, the `k`th way round
+/// first.
 pub(crate) fn beside(world: &World, at: FxVec2, r: i32, k: usize) -> Option<FxVec2> {
     let dirs = [
         (1, 0),
@@ -72,7 +73,7 @@ pub(crate) fn beside(world: &World, at: FxVec2, r: i32, k: usize) -> Option<FxVe
     (r..r + 12).find_map(|r| {
         (dirs.iter().cycle().skip(k).take(8))
             .map(|(dx, dy)| at + FxVec2::from_ints(dx * r, dy * r))
-            .find(|&p| world.nav().walkable(0, p))
+            .find(|&p| world.nav().walkable(0, p) && world.nav().standable(0, p))
     })
 }
 

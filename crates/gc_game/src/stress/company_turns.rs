@@ -11,7 +11,10 @@
 //!   regiment standing off, and is theirs when player 1 pays. At no tick do
 //!   its regiments answer to two players;
 //! - then two General computer players play the same map from the start,
-//!   and hire, keep or dismiss companies.
+//!   with [`RICH_START`] in hand so that they want a company at once, and
+//!   hire, keep, pay or dismiss it; and once more from the usual start,
+//!   where they hire one only if they are short of an army while one camps
+//!   on their side.
 
 use gc_sim::companies::{Duty, OUTBID_PERCENT};
 use gc_sim::events::Event;
@@ -37,6 +40,10 @@ const SECOND: u32 = TICKS_PER_SECOND;
 const SEED: u64 = 0xc0b1;
 /// How long the computer players play, seconds.
 const AI_SECS: u32 = 10 * 60;
+/// Grub and Marrow in hand that make a computer player want a company.
+const RICH_START: (u32, u32) = (1500, 600);
+/// How long player 0's own regiment is given to be off, seconds.
+const OFF_SECS: u32 = 15;
 /// The longest the turned company is given to come over, seconds.
 const TURN_SECS: u32 = 90;
 
@@ -90,7 +97,9 @@ fn run(real: &Real, report: &mut Report) {
         return;
     };
     hire_and_turn(real, report, &mut world, k);
-    computer_players(report, &game);
+    let rich = computer_players(report, &game, "rich", Some(RICH_START));
+    report.check("the computer players hire a company", rich >= 1);
+    computer_players(report, &game, "usual", None);
 }
 
 fn hire_and_turn(real: &Real, report: &mut Report, world: &mut World, k: usize) {
@@ -147,10 +156,11 @@ fn hire_and_turn(real: &Real, report: &mut Report, world: &mut World, k: usize) 
     report.metric("captain moved, tiles", format!("{moved:.1}"));
     report.check("the company marches to player 0's orders", moved > 3.0);
 
-    // Player 0's own regiment goes far off; player 1 attacks the company
-    // and keeps a regiment standing off to take it over.
+    // Player 0's own regiment goes far off, out of the fight and of the
+    // handover's way; player 1 attacks the company and keeps a regiment
+    // standing off to take it over.
     let away = beside(world, home, 60, 2).unwrap_or(home);
-    play(world, report, 1, &[arena::move_to(0, hirer, away)]);
+    play(world, report, OFF_SECS, &[arena::move_to(0, hirer, away)]);
     let at = world.regiments.position(captain).unwrap_or(home);
     let brood = real.unit("Skitterlings");
     let (Some(fighter), Some(bidder)) = (
@@ -284,9 +294,19 @@ pub(crate) fn farms(
     built
 }
 
-/// Two General computer players from the start of a fresh match.
-fn computer_players(report: &mut Report, game: &Headless) {
-    let mut world = game.world(&game.plan(Tempo::Standard, Victories::BOTH));
+/// Two General computer players from the start of a fresh match, with
+/// `start` in hand (the usual without): the companies they hired.
+fn computer_players(
+    report: &mut Report,
+    game: &Headless,
+    name: &str,
+    start: Option<(u32, u32)>,
+) -> u32 {
+    let mut plan = game.plan(Tempo::Standard, Victories::BOTH);
+    for bank in &mut plan.start {
+        *bank = start.unwrap_or(*bank);
+    }
+    let mut world = game.world(&plan);
     game.open(&mut world, World::tick);
     let mut minds = game.minds();
     minds.add(game.mind(0, gc_ai::Difficulty::General, 3, None));
@@ -301,7 +321,7 @@ fn computer_players(report: &mut Report, game: &Headless) {
         })
         .collect();
     report.metric(
-        "companies from the starts, tiles",
+        format!("{name} start: companies from the starts, tiles"),
         format!(
             "{:?}",
             (world.companies().iter())
@@ -330,15 +350,20 @@ fn computer_players(report: &mut Report, game: &Headless) {
             }
         }
     }
-    report.metric("most Grub banked", format!("{richest:?}"));
-    report.metric("companies hired by the computer players", hired);
-    report.metric("upkeep missed", unpaid);
-    report.metric("companies that left", left);
-    report.metric("companies outbid", turned);
-    report.check("the computer players hire a company", hired >= 1);
+    report.metric(
+        format!("{name} start: most Grub banked"),
+        format!("{richest:?}"),
+    );
+    report.metric(
+        format!("{name} start: companies hired by the computer players"),
+        hired,
+    );
+    report.metric(format!("{name} start: upkeep missed"), unpaid);
+    report.metric(format!("{name} start: companies that left"), left);
+    report.metric(format!("{name} start: companies outbid"), turned);
     // A cheat would leave every company dearer to them.
     report.check(
-        "the computer players never cheat a company",
+        format!("{name} start: the computer players never cheat a company"),
         (0..2).all(|p| {
             (0..world.companies().len()).all(|k| {
                 world.company_quote(p, k).is_some_and(|q| {
@@ -347,4 +372,5 @@ fn computer_players(report: &mut Report, game: &Headless) {
             })
         }),
     );
+    hired
 }

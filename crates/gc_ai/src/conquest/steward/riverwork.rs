@@ -97,7 +97,14 @@ enum Target {
 }
 
 impl Steward {
-    /// Keep count of what it earns (every think), for the rafts' budget.
+    /// The Grub it can look to earn in `ticks`, by what it earned of late.
+    pub(super) fn earns(&self, ticks: u32) -> u32 {
+        let earned: u32 = self.riverwork.earned.iter().map(|e| e.1).sum();
+        (u64::from(earned) * u64::from(ticks) / u64::from(EARNED_OVER)) as u32
+    }
+
+    /// Keep count of what it earns (every think), for the rafts' budget
+    /// and the hire of companies.
     pub(super) fn count_earnings(&mut self, s: &Sense) {
         let Some(bank) = s.world.bank(s.party) else {
             return;

@@ -521,8 +521,14 @@ impl Steward {
         })
     }
 
+    /// Whether it sent `h` somewhere a moment ago, or on an errand it is
+    /// still on: to a hamlet, a frontier site or a company to hire (there,
+    /// it waits for the coin).
     fn recently_sent(&self, h: RegimentHandle) -> bool {
         self.sent.iter().any(|&(w, _)| w == h)
+            || self.trip.as_ref().is_some_and(|t| t.worker == h)
+            || self.frontier_trip.as_ref().is_some_and(|t| t.worker == h)
+            || self.company_trip.as_ref().is_some_and(|t| t.worker == h)
     }
 
     /// Whether it wants Marrow brought in now: once it trains soldiers or
@@ -1316,6 +1322,9 @@ impl Steward {
                 .or_else(more)
         };
         let Some((b, near)) = wanted else { return };
+        if self.company_first(s, bank, b) {
+            return;
+        }
         // A forward camp's building that can't go up is left a while, so
         // the rest of the build isn't held up behind it.
         let forward = forward.filter(|&(fb, fnear, _)| (fb.id, fnear) == (b.id, near));
@@ -1663,6 +1672,10 @@ impl Steward {
         let Some(to) = s.kit.upgrade_of(main.view.building) else {
             return;
         };
+        let bank = s.world.bank(s.party);
+        if bank.is_some_and(|bank| self.company_first(s, bank, to)) {
+            return;
+        }
         if s.world.can_upgrade(s.party, main.view.handle).is_err() {
             if self.ledger.saving == (0, 0) {
                 self.ledger.saving = (
