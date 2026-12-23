@@ -14,6 +14,7 @@ use glam::Vec2;
 
 use super::super::Sense;
 use super::super::kit::KitBuilding;
+use super::super::placing::REACH;
 use super::{GUARDED, LOW, Look, Steward, guarded_posts};
 use crate::perception::v2;
 
@@ -32,8 +33,12 @@ const FAR: f32 = 0.3;
 
 /// Between looks for a corner.
 const LOOK_TICKS: u32 = 2 * TICKS_PER_SECOND;
-/// It gives a corner nothing fits near this long before it looks again.
+/// It keeps off ground nothing fits on this long before it tries it again.
 const GIVE_UP_TICKS: u32 = 30 * TICKS_PER_SECOND;
+
+/// Ground nothing fits on: every corner nearer than this many tiles, along
+/// either axis, to the place, till a tick.
+pub(super) type Misfit = (Vec2, f32, u32);
 
 impl Steward {
     /// Whether it has the chords it wants, or a building going up that may
@@ -58,34 +63,43 @@ impl Steward {
             return;
         }
         self.next_corner = s.now + LOOK_TICKS;
+        self.misfits.retain(|m| s.now < m.2);
         self.corner = (self.home)
             .zip(Song::of(s, look, b))
             .and_then(|(home, song)| {
                 let guarded = guarded_posts(s);
                 song.best(home, |p| {
-                    s.terrain.inside(p, 2.0)
+                    !misfit(&self.misfits, p)
+                        && s.terrain.inside(p, 2.0)
                         && s.terrain.walkable(p)
                         && guarded.iter().all(|g| g.distance(p) > GUARDED)
                 })
             });
     }
 
-    /// Whether `b` standing at `at`, as near its corner as it fits, still
-    /// makes the chord it is for; if not, the corner is given up a while.
+    /// Whether `b` standing at `at`, the spot nearest its corner where it
+    /// fits (none if nothing does), still makes the chord it is for. If
+    /// not, it looks for a corner further off than that.
     pub(super) fn corner_holds(
         &mut self,
         s: &Sense,
         look: &Look,
         b: &KitBuilding,
-        at: Vec2,
+        at: Option<Vec2>,
     ) -> bool {
-        let holds = Song::of(s, look, b).is_some_and(|song| song.gain(at, 0.0) >= WORTH);
-        if !holds {
-            self.corner = None;
-            self.next_corner = s.now + GIVE_UP_TICKS;
+        let holds = at
+            .is_some_and(|at| Song::of(s, look, b).is_some_and(|song| song.gain(at, 0.0) >= WORTH));
+        if !holds && let Some(corner) = self.corner.take() {
+            let off = at.map_or(REACH as f32, |at| (at - corner).abs().max_element());
+            self.misfits.push((corner, off, s.now + GIVE_UP_TICKS));
         }
         holds
     }
+}
+
+/// Whether `p` is on ground nothing fits on.
+fn misfit(misfits: &[Misfit], p: Vec2) -> bool {
+    (misfits.iter()).any(|&(at, off, _)| (p - at).abs().max_element() < off)
 }
 
 /// How many of `chords` charge Resonance with `linkers` buildings that link.
@@ -257,6 +271,10 @@ mod tests {
             "{at}"
         );
         assert_eq!(song.best(home, |p| p.y == 0.0), None);
+        // Where the best doesn't fit, the next is off that ground.
+        let next = song.best(home, |p| !misfit(&[(at, 3.0, 0)], p)).unwrap();
+        assert!((next - at).abs().max_element() >= 3.0, "{at} {next}");
+        assert!(song.gain(next, 0.0) > CHARGES);
         // Too far to link with both.
         assert_eq!(song.gain(Vec2::new(6.0, 14.0), 0.0), 0.0);
         let square = [(0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0)];

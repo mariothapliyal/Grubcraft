@@ -211,10 +211,11 @@ pub struct Steward {
     trained: Vec<(StructureHandle, u32)>,
     /// Nodes it found no spot to tune from.
     untunable: Vec<u16>,
-    /// Where one more building that links sings best with the rest, and
-    /// when it next looks for that (see `chords`).
+    /// Where one more building that links sings best with the rest, when
+    /// it next looks for that, and where none fits (see `chords`).
     corner: Option<Vec2>,
     next_corner: u32,
+    misfits: Vec<chords::Misfit>,
     /// It is short of an army: it trains soldiers first, and puts off
     /// timed expansion and new production meanwhile.
     arming: bool,
@@ -1328,9 +1329,17 @@ impl Steward {
             give_up_forward(self);
             return;
         }
-        let Some(tile) = timed(Planner::Placing, || {
+        let tile = timed(Planner::Placing, || {
             placing::spot_for(s.world, s.party, b.id, &b.stats, near, &self.lanes(s, look))
-        }) else {
+        });
+        let mid = tile.map(|t| {
+            let size = Vec2::new(f32::from(b.stats.width), f32::from(b.stats.depth));
+            Vec2::new(t.0 as f32, t.1 as f32) + size / 2.0
+        });
+        if self.corner == Some(near) && !self.corner_holds(s, look, b, mid) {
+            return;
+        }
+        let Some((tile, foot_mid)) = tile.zip(mid) else {
             // Nowhere fits: look again in a while, not every think.
             self.next_lay = s.now + LAY_TICKS;
             give_up_forward(self);
@@ -1343,13 +1352,6 @@ impl Steward {
             && gap(tile, (b.stats.width, b.stats.depth), near) > f32::from(tiles)
         {
             self.untunable.push(n);
-            return;
-        }
-        let foot_mid = Vec2::new(
-            tile.0 as f32 + f32::from(b.stats.width) / 2.0,
-            tile.1 as f32 + f32::from(b.stats.depth) / 2.0,
-        );
-        if self.corner == Some(near) && !self.corner_holds(s, look, b, foot_mid) {
             return;
         }
         // A forward camp's building must stand by its holding, out of reach
