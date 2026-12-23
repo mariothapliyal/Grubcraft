@@ -223,7 +223,8 @@ fn uses(cmds: &[PlayerCommand], power: u8) -> bool {
 fn step_home(real: &Real, report: &mut Report) {
     let mut p = Piece::new(real, report, Faction::Choir);
     let shift = real.power("Phase Shift");
-    let at = [(-10, -4), (-10, 4), (-4, -9), (-4, 9), (-16, 0)].map(|(f, a)| p.ahead(f as f32, a as f32));
+    let at = [(-10, -4), (-10, 4), (-4, -9), (-4, 9), (-16, 0)]
+        .map(|(f, a)| p.ahead(f as f32, a as f32));
     p.build(report, "Resonator", &at, 0);
     p.until(report, 2, |w| w.can_use_power(0, shift).is_ok());
     let army = p.kits[0].fighter;
