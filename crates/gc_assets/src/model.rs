@@ -406,6 +406,14 @@ impl<'a> Models<'a> {
         self.models.iter().position(|m| m.name() == name)
     }
 
+    /// A model's vertices but for those of its far meshes, whose poles are
+    /// wider than they are: what to measure a model by.
+    pub fn close_vertices(&self, model: usize) -> impl Iterator<Item = &'a ModelVertex> {
+        let r = &self.models[model];
+        let first = r.first_vertex as usize;
+        (self.vertices[first..first + r.vertex_count as usize].iter()).filter(|v| !v.is_coarse())
+    }
+
     /// A model's clips.
     pub fn clips_of(&self, model: usize) -> &'a [ClipRecord] {
         let r = &self.models[model];

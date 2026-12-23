@@ -21,12 +21,9 @@ const GROUND_BAND: f32 = 0.4;
 /// furthest point from the middle each way in [`GROUND_BAND`], as it
 /// stands at rest.
 fn extent(models: &Models<'_>, m: usize) -> (f32, f32) {
-    let r = &models.models[m];
-    let first = r.first_vertex as usize;
-    let vertices = &models.vertices[first..first + r.vertex_count as usize];
     let height = |v: &gc_assets::model::ModelVertex| f32::from(v.pos[1]) / POSITION_SCALE;
-    let top = vertices.iter().map(height).fold(0.0, f32::max);
-    (vertices.iter())
+    let top = models.close_vertices(m).map(height).fold(0.0, f32::max);
+    (models.close_vertices(m))
         .filter(|v| height(v) <= top * GROUND_BAND)
         .fold((0.0, 0.0), |(x, z), v| {
             (
