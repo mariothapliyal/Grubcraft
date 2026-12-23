@@ -52,6 +52,8 @@ mod textures;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use base64::Engine;
 use gc_assets::detail::{DetailTag, tiles_code};
@@ -533,6 +535,9 @@ fn run(opts: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// A model baked by itself, with its albedo map and that map's path.
+type Baked = (Option<(Image, PathBuf)>, BakedModel);
+
 /// Bake every model in `config` into pack bytes, without writing anything.
 fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), String> {
     let resolve = |src: &str| opts.resolve(src);
@@ -540,7 +545,9 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
     let mut anim = rig::AnimBuilder::default();
     // Materials already baked, by the maps they were baked from.
     let mut materials: HashMap<String, usize> = HashMap::new();
-    for m in &config.models {
+    // Every model is baked by itself, several at once; the pack is then
+    // put together in the file's order.
+    let one = |m: &ModelConfig| -> Result<Baked, String> {
         let path = resolve(&m.source).map_err(|e| format!("{}: {e}", m.name))?;
         // A painted albedo map also gives the vertex colours (for the report
         // and anything drawn without textures).
@@ -575,7 +582,7 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             }
             None => None,
         };
-        let mut baked = bake_model(
+        let baked = bake_model(
             m,
             &path,
             albedo_img,
@@ -584,6 +591,27 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             maps.as_ref(),
         )
         .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))?;
+        Ok((albedo, baked))
+    };
+    let next = AtomicUsize::new(0);
+    let done: Vec<OnceLock<Result<Baked, String>>> =
+        config.models.iter().map(|_| OnceLock::new()).collect();
+    let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(m) = config.models.get(k) else {
+                        break;
+                    };
+                    let _ = done[k].set(one(m));
+                }
+            });
+        }
+    });
+    for (m, done) in config.models.iter().zip(done) {
+        let (albedo, mut baked) = done.into_inner().ok_or("a model was not baked")??;
         if opts.report {
             report(&baked);
         }
@@ -1256,18 +1284,57 @@ fn bake_model(
         };
         for (i, ladder) in coarse::AIMS.iter().enumerate() {
             let (lod, pixels) = (i + 2, coarse::JUDGED_AT[i]);
+            let today = coarse::judge(
+                textured,
+                coarse::Model {
+                    tris: &chain[lod],
+                    ..textured
+                },
+                cfg.height,
+                pixels,
+            );
+            let limit = coarse::LIMITS[i].or_today(today);
+            let mut used = chain[lod].clone();
+            used.sort_unstable();
+            used.dedup();
+            let has = used.len();
+            println!(
+                "far {:<24} level {lod}: today {:>4} triangles {has:>4} vertices, colour {:>5.1}, \
+                 silhouette {:.3}",
+                cfg.name,
+                chain[lod].len() / 3,
+                today.colour,
+                today.silhouette,
+            );
+            // Both ways, smallest budget first: whether welded, and the aim.
+            let mut ways: Vec<(bool, &coarse::Aim)> = coarse::WELD_AIMS[i]
+                .iter()
+                .map(|a| (true, a))
+                .chain(ladder.iter().map(|a| (false, a)))
+                .collect();
+            ways.sort_by_key(|(_, a)| a.triangles);
             let mut tried = Vec::new();
             let mut picked = None;
-            for aim in ladder {
-                let tune = coarse::tune(&cfg.name);
-                let far = coarse::bake(&welded, &indices, &reference, maps, cfg.height, aim, tune)?;
+            for (welds, aim) in ways {
+                let far = if welds {
+                    coarse::weld(&full, &reference, maps, cfg.height, lod, aim)?
+                } else {
+                    let tune = coarse::tune(&cfg.name);
+                    Some(coarse::bake(
+                        &full, &indices, &reference, maps, cfg.height, aim, tune,
+                    )?)
+                };
+                let Some(far) = far.filter(|f| f.vertices.len() < has) else {
+                    continue;
+                };
                 let score = coarse::judge(textured, far.model(), cfg.height, pixels);
                 let coloured = far.check_colour();
-                let passes = score.within(coarse::LIMITS[i]) && coloured.is_ok();
+                let passes = score.within(limit) && coloured.is_ok();
                 println!(
-                    "far {:<24} level {lod}: {:>4} triangles {:>4} vertices, colour {:>5.1}, \
+                    "far {:<24} level {lod}: {} {:>4} triangles {:>4} vertices, colour {:>5.1}, \
                      silhouette {:.3}{}{}",
                     cfg.name,
+                    if welds { "weld " } else { "parts" },
                     far.triangles.len() / 3,
                     far.vertices.len(),
                     score.colour,

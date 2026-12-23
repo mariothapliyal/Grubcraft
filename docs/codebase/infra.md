@@ -199,12 +199,16 @@ Packs are committed, uncompressed, and must match a fresh bake (the CI job "Pack
 `data/` into `grubcraft.pak`, and `gc_art/build.rs` joins the model packs into one 320 MB `models.pak`, only when one
 of them has changed.
 
-`gc_artbake` tries far meshes for every skinned model's levels 2 and 3 (`coarse.rs`: a ladder of budgets,
-300 to 900 triangles and 120 to 400; long thin parts as prisms; painted as the game's camera sees level 1).
-It draws each and level 1 with its own rasteriser, 8 ways round from 50 degrees above, at 40 and 18 pixels
-tall, and takes the smallest mesh whose colour and outline stay within `LIMITS`; a level no mesh passes stays
-textured. `GC_FAR_SHEETS=DIR` writes the compared pictures. Its `tune` table names the models cut by hand.
-Buildings are not cut. `gc_artbake --table --out PACK` prints every model's triangles and vertices by level.
+`gc_artbake` tries far meshes for every skinned model's levels 2 and 3 (`coarse.rs`), two ways: parts (each
+part its own small shape, long thin parts as prisms) and welded (level 1's mesh with edges split where its
+colour changes, welded by position and bones, simplified with colour and team share as attributes). Each way
+has its own ladder of budgets, tried smallest first. It draws each and level 1 with its own rasteriser, 8 ways
+round from 50 degrees above, at 40 and 18 pixels tall, and takes the first whose colour and outline (compared
+after a half pixel blur) stay within `LIMITS`, or within a tenth over what today's textured level scores; a
+level no mesh passes stays textured. The rasteriser's shading is its own, not the game's shaders. Models are
+baked on every core and put together in the file's order. `GC_FAR_SHEETS=DIR` writes the compared pictures.
+The `tune` table names the models cut by hand. Buildings are not cut. `gc_artbake --table --out PACK` prints
+every model's triangles and vertices by level.
 
 The portraits are drawn on the processor from the model packs and the rosters' names (`cargo run -p gc_artbake
 --release -- --portraits`, under 10 seconds). `--check` takes about a second and draws nothing: it compares

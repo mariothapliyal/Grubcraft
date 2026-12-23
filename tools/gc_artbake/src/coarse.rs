@@ -10,6 +10,7 @@
 //! bits) in the second, and the tangent's last byte the occlusion.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::LazyLock;
 
 use gc_assets::model::{COARSE_MARK, ModelVertex, POSITION_SCALE};
 use glam::Vec3;
@@ -22,7 +23,12 @@ fn root5(a: f64) -> f64 {
     let mut y = 1.0f64;
     for _ in 0..64 {
         let y4 = y * y * y * y;
-        y = (4.0 * y + a / y4.max(1e-300)) / 5.0;
+        let next = (4.0 * y + a / y4.max(1e-300)) / 5.0;
+        // From above the steps only fall, until they stop moving.
+        if next >= y {
+            break;
+        }
+        y = next;
     }
     y
 }
@@ -36,17 +42,28 @@ fn srgb_to_linear(c: f32) -> f32 {
     (x * x * root5(x * x)) as f32
 }
 
+/// The sRGB curve at 4097 even steps.
+static CURVE: LazyLock<Vec<f32>> = LazyLock::new(|| {
+    (0..=4096)
+        .map(|k| srgb_to_linear(k as f32 / 4096.0))
+        .collect()
+});
+
 fn linear_to_srgb(c: f32) -> f32 {
-    let (mut lo, mut hi) = (0.0f32, 1.0f32);
-    for _ in 0..24 {
-        let mid = (lo + hi) * 0.5;
-        if srgb_to_linear(mid) < c {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    hi
+    let above = CURVE.partition_point(|&v| v < c).clamp(1, 4096);
+    let (lo, hi) = (CURVE[above - 1], CURVE[above]);
+    let t = ((c - lo) / (hi - lo)).clamp(0.0, 1.0);
+    (above as f32 - 1.0 + t) / 4096.0
+}
+
+/// The linear value of a stored sRGB byte.
+fn byte_to_linear(b: u8) -> f32 {
+    static BYTES: LazyLock<Vec<f32>> = LazyLock::new(|| {
+        (0..=255u8)
+            .map(|b| srgb_to_linear(f32::from(b) / 255.0))
+            .collect()
+    });
+    BYTES[usize::from(b)]
 }
 
 /// What welds two vertices: position, bones and weights.
@@ -102,6 +119,24 @@ const fn far3(triangles: usize, vertices: usize) -> Aim {
         splits: true,
     }
 }
+
+/// The budgets tried for the welded way at levels 2 and 3. A closed surface
+/// has about half as many vertices as triangles; a soldier of many small open
+/// shells has nearly as many.
+pub(crate) const WELD_AIMS: [[Aim; 4]; 2] = [
+    [
+        far2(450, 450),
+        far2(650, 650),
+        far2(900, 900),
+        far2(1200, 1200),
+    ],
+    [
+        far3(180, 180),
+        far3(300, 300),
+        far3(450, 450),
+        far3(650, 650),
+    ],
+];
 
 /// The height in pixels levels 2 and 3 are judged at: the most level 2 is
 /// drawn at, and near the middle of level 3's range.
@@ -276,9 +311,7 @@ fn surface(v: [&ModelVertex; 3], w: [f32; 3], maps: Option<&Maps>) -> (Look, Vec
             (albedo, team, rough, metal, ao, Vec3::new(e[0], e[1], e[2]))
         }
         None => {
-            let albedo = Vec3::from(
-                [0, 1, 2].map(|c| mix(&|k| srgb_to_linear(f32::from(v[k].color[c]) / 255.0))),
-            );
+            let albedo = Vec3::from([0, 1, 2].map(|c| mix(&|k| byte_to_linear(v[k].color[c]))));
             let team = mix(&|k| f32::from(v[k].team) / 255.0);
             (albedo, team, 0.7, 0.0, 1.0, Vec3::ZERO)
         }
@@ -1241,6 +1274,235 @@ pub(crate) fn bake(
     })
 }
 
+/// A vertex half way along an edge, the same from either side of it. Its bones
+/// are those of the end that sorts first.
+fn middle(a: &ModelVertex, b: &ModelVertex) -> ModelVertex {
+    let (a, b) = if (a.pos, a.bones, a.weights) <= (b.pos, b.bones, b.weights) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let mut v = *a;
+    let mean = |x: i32, y: i32| (x + y) / 2;
+    for c in 0..3 {
+        v.pos[c] = mean(a.pos[c].into(), b.pos[c].into()) as i16;
+    }
+    for c in 0..4 {
+        v.normal[c] = mean(a.normal[c].into(), b.normal[c].into()) as i8;
+        v.color[c] = mean(a.color[c].into(), b.color[c].into()) as u8;
+    }
+    for c in 0..2 {
+        v.uv[c] = mean(a.uv[c].into(), b.uv[c].into()) as u16;
+    }
+    v.team = mean(a.team.into(), b.team.into()) as u8;
+    v
+}
+
+/// Split every edge longer than `longest` whose surface changes colour along
+/// it, so that the detail has vertices to live on.
+fn subdivide(verts: &mut Vec<ModelVertex>, tris: &mut Vec<u32>, maps: Option<&Maps>, longest: f32) {
+    let most = tris.len() * 3;
+    let key = |a: [i16; 3], b: [i16; 3]| if a <= b { (a, b) } else { (b, a) };
+    for _ in 0..3 {
+        let mut marked: BTreeSet<([i16; 3], [i16; 3])> = BTreeSet::new();
+        for tri in tris.chunks_exact(3) {
+            let v = [0, 1, 2].map(|k| &verts[tri[k] as usize]);
+            for k in 0..3 {
+                let n = (k + 1) % 3;
+                if (position(v[k]) - position(v[n])).length() <= longest {
+                    continue;
+                }
+                // What the eye would see: the colour under a red team.
+                let at = |t: f32| {
+                    let mut w = [0.0f32; 3];
+                    w[k] = 1.0 - t;
+                    w[n] = t;
+                    let l = surface(v, w, maps).0;
+                    let c = l.own + TEAM * (l.grey * 1.25).min(l.team * 1.2);
+                    Vec3::from(c.to_array().map(linear_to_srgb))
+                };
+                let c = [0.05, 0.35, 0.65, 0.95].map(at);
+                if (1..4).any(|i| (c[i] - c[0]).length() > 0.18) {
+                    marked.insert(key(v[k].pos, v[n].pos));
+                }
+            }
+        }
+        if marked.is_empty() || tris.len() >= most {
+            break;
+        }
+        let mut made: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut out = Vec::with_capacity(tris.len() * 2);
+        for tri in tris.chunks_exact(3) {
+            let t = [tri[0], tri[1], tri[2]];
+            let mut mid = [None; 3];
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                if marked.contains(&key(verts[a as usize].pos, verts[b as usize].pos)) {
+                    mid[k] = Some(*made.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                        let v = middle(&verts[a as usize], &verts[b as usize]);
+                        verts.push(v);
+                        verts.len() as u32 - 1
+                    }));
+                }
+            }
+            match mid.iter().flatten().count() {
+                0 => out.extend(t),
+                1 => {
+                    let k = (0..3).find(|&k| mid[k].is_some()).unwrap_or(0);
+                    let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                    let m = mid[k].unwrap_or(a);
+                    out.extend([a, m, c, m, b, c]);
+                }
+                2 => {
+                    // `k` is the edge left whole.
+                    let k = (0..3).find(|&k| mid[k].is_none()).unwrap_or(0);
+                    let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                    let m = mid[(k + 1) % 3].unwrap_or(b);
+                    let n = mid[(k + 2) % 3].unwrap_or(c);
+                    out.extend([m, c, n, a, b, m, a, m, n]);
+                }
+                _ => {
+                    let [x, y, z] = [0, 1, 2].map(|k| mid[k].unwrap_or(t[k]));
+                    out.extend([t[0], x, z, x, t[1], y, z, y, t[2], x, y, z]);
+                }
+            }
+        }
+        *tris = out;
+    }
+}
+
+/// The welded way: level 1's mesh with colour detail subdivided, welded by
+/// position and bones, painted, and simplified with its colours as attributes.
+/// None where it cannot be cut to the budget.
+pub(crate) fn weld(
+    verts: &[ModelVertex],
+    reference: &[u32],
+    maps: Option<&Maps>,
+    height: f32,
+    lod: usize,
+    aim: &Aim,
+) -> Result<Option<Far>, String> {
+    let mut fine = verts.to_vec();
+    let mut tris = reference.to_vec();
+    let (tri_part, _) = part_of_triangles(verts, reference);
+    let mut part_at: HashMap<[i16; 3], usize> = HashMap::new();
+    for (tri, &p) in reference.chunks_exact(3).zip(&tri_part) {
+        for &i in tri {
+            part_at.insert(verts[i as usize].pos, p);
+        }
+    }
+    let pixels = visible(verts, reference, maps, height, &part_at);
+    let longest = 2.0 * height / JUDGED_AT[lod - 2] as f32;
+    subdivide(&mut fine, &mut tris, maps, longest);
+
+    let mut welded: Vec<ModelVertex> = Vec::new();
+    let mut slot: HashMap<Weld, u32> = HashMap::new();
+    let mut body = Vec::new();
+    let mut sums: Vec<Sum> = Vec::new();
+    let mut part_of: Vec<usize> = Vec::new();
+    let (now_part, _) = part_of_triangles(&fine, &tris);
+    for (tri, &p) in tris.chunks_exact(3).zip(&now_part) {
+        let v = [0, 1, 2].map(|k| &fine[tri[k] as usize]);
+        if degenerate([0, 1, 2].map(|k| v[k].pos)) {
+            continue;
+        }
+        let w = [0, 1, 2].map(|k| {
+            *slot
+                .entry((v[k].pos, v[k].bones, v[k].weights))
+                .or_insert_with(|| {
+                    welded.push(*v[k]);
+                    sums.push(Sum::default());
+                    part_of.push(p);
+                    welded.len() as u32 - 1
+                })
+        });
+        let pos = v.map(position);
+        let area = (pos[1] - pos[0]).cross(pos[2] - pos[0]).length() * 0.5;
+        for k in 0..3 {
+            for (near, other) in [(0.8, 0.1), (0.5, 0.25)] {
+                let mut bary = [other; 3];
+                bary[k] = near;
+                let (look, normal) = surface(v, bary, maps);
+                sums[w[k] as usize].add(&Sample {
+                    pos: pos[k],
+                    normal,
+                    bone: v[k].bones[0],
+                    part: p,
+                    area,
+                    look,
+                });
+            }
+        }
+        body.extend(w);
+    }
+    let mut attributes = Vec::with_capacity(welded.len() * 8);
+    for (v, sum) in welded.iter_mut().zip(&sums) {
+        let l = sum.mean();
+        let own = l.own / (1.0 - l.team).max(1e-6);
+        let n = sum.normal.normalize_or(Vec3::Y);
+        v.normal = [0, 1, 2, 3].map(|c| {
+            if c < 3 {
+                (n[c] * 127.0).round() as i8
+            } else {
+                0
+            }
+        });
+        let srgb = |c: f32| linear_to_srgb(c.clamp(0.0, 1.0));
+        let grey = if l.team > 0.0 { l.grey / l.team } else { 0.0 };
+        attributes.extend([
+            srgb(own.x) * (1.0 - l.team),
+            srgb(own.y) * (1.0 - l.team),
+            srgb(own.z) * (1.0 - l.team),
+            srgb(grey) * l.team,
+            l.team,
+            n.x,
+            n.y,
+            n.z,
+        ]);
+    }
+    let positions: Vec<[f32; 3]> = welded.iter().map(|v| position(v).to_array()).collect();
+    let adapter = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&positions), 12, 0)
+        .map_err(|e| e.to_string())?;
+    let out = meshopt::simplify_with_attributes_and_locks(
+        &body,
+        &adapter,
+        &attributes,
+        &[0.35, 0.35, 0.35, 0.3, 0.6, 0.08, 0.08, 0.08],
+        32,
+        &vec![false; welded.len()],
+        aim.triangles * 3,
+        1.0,
+        meshopt::SimplifyOptions::Prune | meshopt::SimplifyOptions::Permissive,
+        None,
+    );
+    let mut new = vec![u32::MAX; welded.len()];
+    let mut skeleton = Vec::new();
+    let mut out_tris = Vec::new();
+    for t in out.chunks_exact(3) {
+        if degenerate([0, 1, 2].map(|k| welded[t[k] as usize].pos)) {
+            continue;
+        }
+        for &i in t {
+            let i = i as usize;
+            if new[i] == u32::MAX {
+                new[i] = skeleton.len() as u32;
+                skeleton.push((welded[i], part_of[i]));
+            }
+            out_tris.push(new[i]);
+        }
+    }
+    if out_tris.is_empty() || out_tris.len() / 3 > aim.triangles || skeleton.len() > aim.vertices {
+        return Ok(None);
+    }
+    let (out, shown) = paint(&skeleton, &out_tris, &pixels, height, aim.thinnest * height);
+    Ok(Some(Far {
+        vertices: out,
+        triangles: out_tris,
+        reference: mean(&pixels),
+        shown,
+    }))
+}
+
 /// The most a channel of a far mesh's mean colour may differ from its
 /// reference's, as a share of it (of 20 steps in 255 for a darker channel).
 const COLOUR_SHARE: f32 = 0.04;
@@ -1288,6 +1550,15 @@ pub(crate) const LIMITS: [Score; 2] = [
 ];
 
 impl Score {
+    /// The limit for a model whose textured level scores `today`: a tenth
+    /// over that where it is already past `self`.
+    pub(crate) fn or_today(self, today: Score) -> Score {
+        Score {
+            colour: self.colour.max(today.colour * 1.1),
+            silhouette: self.silhouette.max(today.silhouette * 1.1),
+        }
+    }
+
     pub(crate) fn within(self, most: Score) -> bool {
         self.colour <= most.colour && self.silhouette <= most.silhouette
     }
@@ -1318,8 +1589,7 @@ impl Model<'_> {
             let mut normal = Vec3::ZERO;
             for k in 0..3 {
                 let team = f32::from(v[k].team) / 255.0;
-                let own =
-                    Vec3::from([0, 1, 2].map(|c| srgb_to_linear(f32::from(v[k].color[c]) / 255.0)));
+                let own = Vec3::from([0, 1, 2].map(|c| byte_to_linear(v[k].color[c])));
                 let grey = f32::from(v[k].color[3]) / 255.0 * team;
                 colour += (own * (1.0 - team) + TEAM * (grey * 1.25).min(team * 1.2)) * w[k];
                 normal += Vec3::from([0, 1, 2].map(|c| f32::from(v[k].normal[c]))) * w[k];
@@ -1402,28 +1672,46 @@ pub(crate) fn over_ground((colour, cover): (Vec3, f32)) -> Vec3 {
     Vec3::from(c.to_array().map(|c| linear_to_srgb(c.clamp(0.0, 1.0)))) * 255.0
 }
 
+/// The cover of a picture after a half pixel blur, so that an edge moved by
+/// part of a pixel counts for little.
+fn blurred(cells: &[(Vec3, f32)], (wide, high): (usize, usize)) -> Vec<f32> {
+    const SIDE: f32 = 0.125;
+    let across = |of: &dyn Fn(usize) -> f32, i: usize, step: usize, k: usize, n: usize| {
+        let before = if k > 0 { of(i - step) } else { 0.0 };
+        let after = if k + 1 < n { of(i + step) } else { 0.0 };
+        of(i) * (1.0 - 2.0 * SIDE) + (before + after) * SIDE
+    };
+    let rows: Vec<f32> = (0..wide * high)
+        .map(|i| across(&|j| cells[j].1, i, 1, i % wide, wide))
+        .collect();
+    (0..wide * high)
+        .map(|i| across(&|j| rows[j], i, wide, i / wide, high))
+        .collect()
+}
+
 /// `far`'s pictures against `reference`'s, `pixels` tall, from 8 ways round.
 pub(crate) fn judge(reference: Model<'_>, far: Model<'_>, height: f32, pixels: usize) -> Score {
     let pixel = height / pixels as f32;
     let (mut colour, mut touched) = (0.0f32, 0u32);
-    let (mut differ, mut covered) = (0u32, 0u32);
+    let (mut differ, mut covered) = (0.0f32, 0.0f32);
     for view in views() {
         let (corner, size) = frame(&[reference, far], view, pixel);
         let a = picture(reference, view, pixel, corner, size);
         let b = picture(far, view, pixel, corner, size);
+        for (x, y) in blurred(&a, size).into_iter().zip(blurred(&b, size)) {
+            differ += (x - y).abs();
+            covered += x.max(y);
+        }
         for (a, b) in a.into_iter().zip(b) {
             if a.1 > 0.0 || b.1 > 0.0 {
                 colour += ((over_ground(a) - over_ground(b)).length_squared() / 3.0).sqrt();
                 touched += 1;
             }
-            let (x, y) = (a.1 >= 0.5, b.1 >= 0.5);
-            differ += u32::from(x != y);
-            covered += u32::from(x || y);
         }
     }
     Score {
         colour: colour / touched.max(1) as f32,
-        silhouette: differ as f32 / covered.max(1) as f32,
+        silhouette: differ / covered.max(1.0),
     }
 }
 
@@ -1578,7 +1866,12 @@ mod tests {
                 let [near, many] = r.lods[2];
                 let shared = *tris == m.indices[near as usize..(near + many) as usize];
                 let ladder = if shared { &AIMS[0] } else { ladder };
+                let welded = &WELD_AIMS[usize::from(lod == 3 && !shared)][3];
                 let aim = &ladder[ladder.len() - 1];
+                let most = (
+                    aim.triangles.max(welded.triangles),
+                    aim.vertices.max(welded.vertices),
+                );
                 let at = |i: u16| &m.vertices[(r.first_vertex + u32::from(i)) as usize];
                 let used: BTreeSet<u16> = tris.iter().copied().collect();
                 let what = format!("{} level {lod}", r.name());
@@ -1586,8 +1879,8 @@ mod tests {
                 if !at(tris[0]).is_coarse() {
                     continue;
                 }
-                assert!(count > 0 && tris.len() / 3 <= aim.triangles, "{what}");
-                assert!(used.len() <= aim.vertices, "{what}: {}", used.len());
+                assert!(count > 0 && tris.len() / 3 <= most.0, "{what}");
+                assert!(used.len() <= most.1, "{what}: {}", used.len());
                 for &i in &used {
                     let v = at(i);
                     assert!(v.is_coarse(), "{what}");
