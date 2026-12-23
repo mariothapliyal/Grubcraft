@@ -834,7 +834,7 @@ mod tests {
     #[test]
     fn a_spot_under_the_large_map_is_ringed_on_the_map() {
         let screen = (1280, 720);
-        let big = HudLayout::new(screen).big_map(screen, true);
+        let big = HudLayout::new(screen).big_map(screen, 60);
         let (cx, cy) = (big.x + big.w / 2, big.y + big.h / 2);
         // The middle of the marks when the ground's point is at `at`.
         let ringed = |big_map, at: (i32, i32)| {

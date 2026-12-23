@@ -146,18 +146,27 @@ impl HudLayout {
         }
     }
 
-    /// Where the large map opens: in the middle of the battlefield, clear of
-    /// the faction's power buttons (`powers`) where there is room.
-    pub fn big_map(&self, screen: (i32, i32), powers: bool) -> Rect {
-        let side = (screen.1 * BIG_MAP_PERCENT / 100)
-            .min(self.field.h - 2 * MARGIN)
-            .min(self.field.w - 2 * MARGIN)
+    /// Where the large map opens: in the middle of the battlefield, under
+    /// the `top` pixels of buttons and banners at the field's top. It gives
+    /// up to a quarter of its side for them; with less room it covers them.
+    pub fn big_map(&self, screen: (i32, i32), top: i32) -> Rect {
+        let field = self.field;
+        let full = (screen.1 * BIG_MAP_PERCENT / 100)
+            .min(field.h - 2 * MARGIN)
+            .min(field.w - 2 * MARGIN)
             .max(0);
+        // Its frame is 5 pixels wide.
+        let room = field.h - MARGIN - top - 5;
+        let side = if top > 0 && room >= full * 3 / 4 {
+            full.min(room)
+        } else {
+            full
+        };
         Rect::new(
-            self.field.x + (self.field.w - side) / 2,
-            (self.field.y + (self.field.h - side) / 2)
-                .max(self.field.y + if powers { powers::ROW_BOTTOM + 5 } else { 0 })
-                .min(self.field.bottom() - MARGIN - side),
+            field.x + (field.w - side) / 2,
+            (field.y + (field.h - side) / 2)
+                .max(field.y + top + 5)
+                .min(field.bottom() - MARGIN - side),
             side,
             side,
         )
@@ -184,8 +193,9 @@ pub struct MinimapData<'a> {
     pub view: &'a [[f32; 2]],
     /// Attacks going on.
     pub rings: &'a [MapRing],
-    /// The large map is open over the battlefield.
-    pub large: bool,
+    /// The large map is open over the battlefield, under this many pixels of
+    /// banners at the field's top.
+    pub large: Option<i32>,
     /// An aimed order waits for a click: a left click on the map gives it.
     pub armed: bool,
 }
@@ -1044,10 +1054,10 @@ impl Hud {
         self.tip = None;
         // What lies under the large map has no mouse while the map has it.
         let on_maps = input;
-        let big_map = data
-            .minimap
-            .large
-            .then(|| layout.big_map(screen, !data.powers.is_empty()));
+        let big_map = data.minimap.large.map(|banners| {
+            let powers = (!data.powers.is_empty()).then_some(powers::ROW_BOTTOM);
+            layout.big_map(screen, banners.max(powers.unwrap_or(0)))
+        });
         self.big_map = big_map;
         let covered = big_map.is_some_and(|r| r.inset(-5).contains(input.mouse.0, input.mouse.1));
         let input = HudInput {
@@ -2718,7 +2728,7 @@ mod tests {
     struct Extras<'a> {
         top: Option<TopBar>,
         structure: Option<StructurePanel<'a>>,
-        large: bool,
+        large: Option<i32>,
         armed: bool,
         view: &'a [[f32; 2]],
         rings: &'a [MapRing],
@@ -3032,7 +3042,7 @@ mod tests {
                     picture: &t,
                     view: &[],
                     rings: &[],
-                    large: false,
+                    large: None,
                     armed: false,
                 },
                 cards: &[],
@@ -3090,7 +3100,7 @@ mod tests {
                     picture: &t,
                     view: &[],
                     rings: &[],
-                    large: false,
+                    large: None,
                     armed: false,
                 },
                 cards: &[],
@@ -3182,7 +3192,7 @@ mod tests {
                 picture: &t,
                 view: &[],
                 rings: &[],
-                large: false,
+                large: None,
                 armed: false,
             },
             cards: &[],
@@ -3354,7 +3364,7 @@ mod tests {
             })
             .collect();
         let extras = Extras {
-            large: true,
+            large: Some(0),
             rings: &rings,
             view: &[[10.0, 10.0], [240.0, 20.0], [250.0, 230.0], [5.0, 240.0]],
             ..Extras::default()
@@ -3381,20 +3391,23 @@ mod tests {
         let l = HudLayout::new((1920, 1080));
         assert_eq!((l.minimap.w, l.minimap.bottom()), (200, 1080 - 8));
         assert!(l.tray.x >= l.minimap.right() && l.minimap.y < l.bar.y);
-        let big = l.big_map((1920, 1080), false);
+        let big = l.big_map((1920, 1080), 0);
         assert_eq!(big.w, 648);
         assert_eq!(l.field.intersect(big), Some(big));
         // Clear of the power buttons, and inside the field without room.
         let small = HudLayout::new((1280, 720));
-        let under = small.big_map((1280, 720), true);
+        let under = small.big_map((1280, 720), powers::ROW_BOTTOM);
         assert!(
             under.y - 5 >= small.field.y + powers::ROW_BOTTOM,
             "{under:?}"
         );
         assert_eq!(small.field.intersect(under), Some(under));
         let least = HudLayout::new((853, 480));
-        let under = least.big_map((853, 480), true);
+        let under = least.big_map((853, 480), powers::ROW_BOTTOM);
         assert_eq!(least.field.intersect(under), Some(under));
+        assert!(under.y - 5 >= least.field.y + powers::ROW_BOTTOM);
+        // Without room for a map of three quarters it covers what is there.
+        assert_eq!(least.big_map((853, 480), 100), least.big_map((853, 480), 0));
         let mut hud = Hud::default();
         run_on(
             (1920, 1080),
@@ -3429,13 +3442,13 @@ mod tests {
         let l = HudLayout::new(SCREEN);
         for large in [false, true] {
             let r = if large {
-                l.big_map(SCREEN, false)
+                l.big_map(SCREEN, 0)
             } else {
                 l.minimap
             };
             let mid = (r.x + r.w / 2, r.y + r.h / 2);
             let with = |armed| Extras {
-                large,
+                large: large.then_some(0),
                 armed,
                 ..Extras::default()
             };
@@ -3471,13 +3484,13 @@ mod tests {
                 closable: true,
             };
             let extras = Extras {
-                large,
+                large: large.then_some(0),
                 tips: Some(tips),
                 ..Extras::default()
             };
             map_click((x, y), false, |i| i.left_released = true, extras)
         };
-        let big = HudLayout::new(SCREEN).big_map(SCREEN, false);
+        let big = HudLayout::new(SCREEN).big_map(SCREEN, 0);
         // Where the tips card's close button lies under the map.
         let (x, y) = ((big.y..big.bottom()).step_by(4))
             .flat_map(|y| (big.x..big.right()).step_by(4).map(move |x| (x, y)))
@@ -3492,7 +3505,7 @@ mod tests {
         let l = HudLayout::new(SCREEN);
         for large in [false, true] {
             let r = if large {
-                l.big_map(SCREEN, false)
+                l.big_map(SCREEN, 0)
             } else {
                 l.minimap
             };
@@ -3502,7 +3515,7 @@ mod tests {
                 false,
                 |i| i.left_released = true,
                 Extras {
-                    large,
+                    large: large.then_some(0),
                     ..Extras::default()
                 },
             );
@@ -3973,7 +3986,7 @@ mod tests {
                         picture: &t,
                         view: &[],
                         rings: &[],
-                        large: false,
+                        large: None,
                         armed: false,
                     },
                     cards: &[],
@@ -4044,7 +4057,7 @@ mod tests {
                     picture: &t,
                     view: &[],
                     rings: &[],
-                    large: false,
+                    large: None,
                     armed: false,
                 },
                 cards: &[],
@@ -4146,7 +4159,7 @@ mod tests {
                 picture: &t,
                 view: &[],
                 rings: &[],
-                large: false,
+                large: None,
                 armed: false,
             },
             cards: &[],
@@ -4245,7 +4258,7 @@ mod tests {
                 picture: &t,
                 view: &[],
                 rings: &[],
-                large: false,
+                large: None,
                 armed: false,
             },
             cards,

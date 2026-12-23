@@ -1564,7 +1564,7 @@ impl Running {
                 picture: hud.map.shown(),
                 view: &hud.view,
                 rings: &rings,
-                large: hud.big_map,
+                large: hud.big_map.then(|| hud.news.banner_foot()),
                 armed: matches!(
                     hud.armed,
                     Some(
@@ -1656,7 +1656,7 @@ impl Running {
             mouse: if hud_has_mouse { NOWHERE } else { cursor },
             ..input
         };
-        self.run_news(screen, news_input, &avoid, over_field);
+        self.run_news(screen, news_input, &avoid, big_map, over_field);
         let asked = self.hud.draw.quads.len() + self.hud.draw.dropped;
         self.hud.quad_peak = self.hud.quad_peak.max(asked);
         if self.hud.draw.dropped > 0 && !self.hud.drop_told {
@@ -1688,6 +1688,7 @@ impl Running {
         screen: (i32, i32),
         input: HudInput,
         avoid: &[gc_ui::Rect],
+        big_map: Option<gc_ui::Rect>,
         over_field: usize,
     ) {
         let objectives = self.objectives();
@@ -1697,6 +1698,7 @@ impl Running {
             screen,
             powers: self.offered_powers().count(),
             avoid,
+            big_map,
             objectives: &objectives,
             replay: replay.as_deref(),
         };

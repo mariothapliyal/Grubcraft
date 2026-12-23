@@ -150,6 +150,9 @@ pub struct NewsView<'a> {
     pub powers: usize,
     /// Cards and panels over the battlefield to keep clear of.
     pub avoid: &'a [Rect],
+    /// The large map, one of `avoid`, while it is open. It opens under the
+    /// banners ([`Feed::banner_foot`]), so they don't move out of its way.
+    pub big_map: Option<Rect>,
     pub objectives: &'a [Objective],
     /// The line about the replay on show.
     pub replay: Option<&'a str>,
@@ -171,6 +174,8 @@ pub struct Feed {
     counting: Vec<(u32, u32)>,
     press: Press,
     over: Vec<Rect>,
+    /// The foot of the banners in the last frame, from the field's top.
+    banner_foot: i32,
 }
 
 impl Feed {
@@ -248,9 +253,15 @@ impl Feed {
         self.over.iter().any(|r| r.contains(mouse.0, mouse.1))
     }
 
+    /// How many pixels of the field's top the banners take, 0 for none.
+    pub fn banner_foot(&self) -> i32 {
+        self.banner_foot
+    }
+
     /// The panels aren't drawn this frame: they take no mouse.
     pub fn hide(&mut self) {
         self.over.clear();
+        self.banner_foot = 0;
         self.press = Press::default();
     }
 
@@ -300,6 +311,7 @@ impl Feed {
         self.over.clear();
         let field = HudLayout::new(view.screen).field;
         let under_banners = self.draw_top(draw, field, input, &view, events);
+        self.banner_foot = under_banners.map_or(0, |r| r.bottom() - field.y);
         let column = feed_column(field, &view, under_banners);
         self.draw_strips(draw, column, input, events);
         if self.log_open {
@@ -330,7 +342,8 @@ impl Feed {
         let mut y = field.y + GAP + 2;
         // Under the power buttons and whatever else stands there.
         let row = powers_rect(field, view.powers);
-        for r in row.iter().chain(view.avoid) {
+        let is_map = |r: &&Rect| view.big_map.is_some_and(|m| r.intersect(m) == Some(m));
+        for r in row.iter().chain(view.avoid.iter().filter(|r| !is_map(r))) {
             if r.x < x + w && r.right() > x && r.y <= y + 40 {
                 y = y.max(r.bottom() + GAP);
             }
@@ -339,7 +352,7 @@ impl Feed {
         if let Some(line) = view.replay {
             let middle = field.x + field.w / 2;
             let beside = (view.avoid.iter())
-                .filter(|a| a.y < y + 2 * LINE_H && a.bottom() > y)
+                .filter(|a| !is_map(a) && a.y < y + 2 * LINE_H && a.bottom() > y)
                 .map(|a| (a.x - middle).max(middle - a.right()));
             // Half the room there is about the middle.
             let half = beside.fold(field.w / 2, i32::min) - GAP;
@@ -957,6 +970,28 @@ mod tests {
                 .count();
             let words = line.chars().filter(|c| !c.is_whitespace()).count();
             assert_eq!(said, words, "every letter");
+        }
+    }
+
+    #[test]
+    fn the_large_map_opens_under_the_banners() {
+        for screen in [(1280, 720), (1920, 1080)] {
+            let layout = HudLayout::new(screen);
+            let objectives = [heart(300), heart(20)];
+            let mut feed = Feed::default();
+            let mut open = view(screen);
+            open.objectives = &objectives;
+            frame(&mut feed, open, HudInput::default());
+            let before = feed.over.clone();
+            let map = layout.big_map(screen, feed.banner_foot());
+            assert!(before.iter().all(|r| r.intersect(map).is_none()));
+            assert_eq!(layout.field.intersect(map), Some(map));
+            // The map is up: they stay where they are.
+            let avoid = [map.inset(-5)];
+            open.avoid = &avoid;
+            open.big_map = Some(map);
+            frame(&mut feed, open, HudInput::default());
+            assert_eq!(feed.over, before);
         }
     }
 
