@@ -199,6 +199,10 @@ Packs are committed, uncompressed, and must match a fresh bake (the CI job "Pack
 `data/` into `grubcraft.pak`, and `gc_art/build.rs` joins the model packs into one 320 MB `models.pak`, only when one
 of them has changed.
 
+`gc_artbake --coarse NAME,NAME` bakes those models' levels 2 and 3 as far meshes (`coarse.rs`: at most 400
+triangles and 260 vertices, then 120 and 90; long thin parts as four sided prisms). `gc_artbake --table --out
+PACK` prints every model's triangles and vertices by level.
+
 The portraits are drawn on the processor from the model packs and the rosters' names (`cargo run -p gc_artbake
 --release -- --portraits`, under 10 seconds). `--check` takes about a second and draws nothing: it compares
 `portraits.manifest` with the packs, the names, the baker's source and the picture, so bake again after changing

@@ -97,6 +97,11 @@ bar is cut off by a scissor (`set_covered`).
 - `Art` (`gc_game/src/art.rs`) buckets instances by model, level, whether on screen and
   whether dead or settled. `LodView::place` asks `Cull::shown`, then picks the level by how many pixels tall
   the figure is (`LOD_PIXELS`: 100, 40, 16).
+  A level may be a far mesh (`ModelVertex::is_coarse`, marked by `COARSE_MARK`): no material, its albedo,
+  team share and grey, roughness, metal, occlusion and glow in the vertex. `Level::textured` sends it to the
+  vertex colour pipelines, where `far_paint` and `far_lit` in `world.wgsl` colour and light it as the
+  textured shader does (without the High hem and surface detail). `gc_artbake --coarse` makes them; the
+  packs in the repository have none.
 - `Art::finish` lays the buckets out as the ghost, then still models, the living and the dead, one
   `SoldierBatch` each, with what it is and how far off it is.
 - `SoldiersGpu::prepare` turns batches into runs. If the frame needs more than `SKIN_VERTICES`
