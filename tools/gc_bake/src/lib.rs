@@ -92,8 +92,14 @@ pub struct Baked {
 /// Bake everything under `data_dir` into a pack.
 pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
     let units_file = data_dir.join("units.ron");
-    let units = bake_units(&units_file)?;
+    let mut units = bake_units(&units_file)?;
     let tables = conquest::bake_rosters(data_dir, &units)?;
+    // A Field Battle's regiment does what its Conquest namesake does.
+    for u in &mut units {
+        if let Some(c) = tables.units.iter().find(|c| c.name() == u.name()) {
+            u.tricks = c.stats.tricks;
+        }
+    }
     let creeps = bake_units(&data_dir.join("creeps.ron"))?;
     let units_table = table_bytes(UNIT_SCHEMA, &units);
     let creeps_table = table_bytes(UNIT_SCHEMA, &creeps);
@@ -220,6 +226,7 @@ fn unit_record(file: &Path, def: &Stats, points: u16) -> Result<UnitRecord, Bake
             | (u8::from(def.discipline) * WEAPON_DISCIPLINE),
         points,
         reserved: 0,
+        tricks: 0,
     };
     gc_data::validate_stats(&record).map_err(|why| bad(why.into()))?;
     Ok(record)

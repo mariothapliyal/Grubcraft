@@ -2162,7 +2162,14 @@ impl Structures {
                 continue;
             }
             let breaker = kind.map_or(Breaker::Regiment, |k| k.breaker);
+            let had = self.hp[s];
             let dealt = self.blow(regs, kinds, unit, breaker, r, s);
+            if unit.has(crate::tricks::REPOSSESS) {
+                let stats = self.stats_of(s);
+                let taken = u64::from(had - self.hp[s]);
+                let full = u64::from(u32::from(stats.hp) * HP_SCALE).max(1);
+                regs.repossess(r, taken * u64::from(stats.cost_grub), full);
+            }
             self.struck.push((target, regs.handle(r)));
             if self.hp[s] > 0 {
                 // A wall still standing answers the blow.
@@ -2366,6 +2373,9 @@ impl Structures {
         self.siege_clock[r] = every;
         let armour = self.buildings[self.building[s] as usize].armour;
         let mut damage = base * u64::from(breaker.percent(armour)) / 100;
+        if unit.has(crate::tricks::SONIC_BEAM) {
+            damage = damage * crate::tricks::SONIC_PERCENT / 100;
+        }
         // A walled town's buildings stand up better to ordinary regiments.
         if breaker == Breaker::Regiment && self.towns.inside_at(self.owner[s], self.centre(s)) {
             damage = damage * crate::towns::SHELTERED_PERCENT / 100;

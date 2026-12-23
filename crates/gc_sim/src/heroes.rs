@@ -626,7 +626,13 @@ fn fall(regs: &mut Regiments, stats: &[UnitStats], units: &[ConquestUnit], h: &H
         {
             regs.disorder(j);
         } else if leadable(regs, stats, units, j) {
-            morale::shake(regs, j, FALL, morale::WHY_GENERAL);
+            let swarm = stats[usize::from(regs.unit[j])].has(crate::tricks::SWARM);
+            let points = if swarm {
+                FALL * crate::tricks::SWARM_HERO_PERCENT / 100
+            } else {
+                FALL
+            };
+            morale::shake(regs, j, points, morale::WHY_GENERAL);
         }
     }
 }

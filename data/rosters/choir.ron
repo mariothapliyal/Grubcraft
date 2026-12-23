@@ -471,8 +471,9 @@
                 (
                     name: "Shatter",
                     kind: Passive,
-                    effect: "Each model that dies bursts for 3 damage to enemies within 1.5 tiles.",
+                    effect: "Each soldier that dies bursts for 3 damage on every enemy regiment within 1.5 tiles.",
                     primitives: [Damage, AreaPulse],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -609,10 +610,18 @@
             flags: [Crystal, Flying, AntiAir, DirectFire],
             abilities: [
                 (
+                    name: "High Watch",
+                    kind: Passive,
+                    effect: "In fog of war it sees 44 tiles instead of the usual 32.",
+                    primitives: [Reveal],
+                    built: Some(Rule),
+                ),
+                (
                     name: "Glint",
                     kind: Passive,
                     effect: "+50% damage to air regiments.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -653,8 +662,9 @@
                     name: "Tuning Fork",
                     kind: Aura,
                     radius: 8.0,
-                    effect: "Crystal regiments regain 1 hit point per model every 4 s.",
+                    effect: "Crystal regiments within 8 tiles regain 1 hit point per soldier every 4 s.",
                     primitives: [Heal],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -688,6 +698,7 @@
                     kind: Passive,
                     effect: "x3.0 damage to structures.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Terror",
@@ -695,6 +706,7 @@
                     radius: 10.0,
                     effect: "Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
             ],
             stats: (

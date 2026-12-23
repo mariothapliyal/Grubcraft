@@ -783,6 +783,17 @@ regiment_fields! {
     /// Volleys left of a Split Beam, and the percent more each deals.
     volleys_up: u8 = 0,
     volley_bonus: u8 = 0,
+    /// Ticks left that acid eats its melee defence, and how many coats of it
+    /// stick (see [`crate::tricks`]).
+    acid_left: u16 = 0,
+    acid: u8 = 0,
+    /// Ticks left that spores spoil its aim.
+    spores_left: u16 = 0,
+    /// Ticks until it can shout or swallow again.
+    trick_wait: u16 = 0,
+    /// Grub it has taken back from a building and not yet been paid, in
+    /// [`crate::tricks::REPOSSESS_SCALE`]ths.
+    repossessed: u16 = 0,
     /// Recruited from prisoners taken from another side (see
     /// [`crate::prisoners`]): never reinforced or evolved.
     turncoat: bool = false,
@@ -2186,6 +2197,12 @@ impl Regiments {
             in_town: self.in_town[i],
             climber: self.climber[i],
             sung: self.sung_left[i] > 0,
+            acid: if self.acid_left[i] > 0 {
+                self.acid[i]
+            } else {
+                0
+            },
+            spored: self.spores_left[i] > 0,
             hunting: plan.hunt.is_some(),
             diverted: plan.diverted,
             abouts: self.abouts[i],
@@ -2922,6 +2939,10 @@ pub struct RegimentView {
     pub climber: bool,
     /// Slowed by a Choir Singing Wall it struck (see [`crate::twists`]).
     pub sung: bool,
+    /// Coats of acid eating its melee defence, and whether spores spoil its
+    /// aim (see [`crate::tricks`]).
+    pub acid: u8,
+    pub spored: bool,
     /// On an attack-move (see [`crate::orders`]).
     pub hunting: bool,
     /// On an attack-move and turned aside to fight what it met.

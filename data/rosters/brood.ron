@@ -459,8 +459,9 @@
                 (
                     name: "Swarm Instinct",
                     kind: Passive,
-                    effect: "Brood regiments lose 30% less morale from casualties but 50% more when a nearby hero dies.",
+                    effect: "Loses 30% less morale from casualties, but 50% more when a hero of yours dies nearby.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Metamorphosis",
@@ -548,8 +549,9 @@
                     name: "Mending Ooze",
                     kind: Aura,
                     radius: 6.0,
-                    effect: "Friendly regiments out of combat regain 1 hit point per model every 5 s.",
+                    effect: "Friendly regiments within 6 tiles that aren't fighting regain 1 hit point per soldier every 5 s.",
                     primitives: [Heal],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -583,6 +585,7 @@
                     kind: Passive,
                     effect: "Regiments hit lose 10 melee defence for 8 s (stacks twice).",
                     primitives: [ApplyStatus],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -657,6 +660,7 @@
                     kind: Passive,
                     effect: "+30% damage to Monsters (on top of the Spear class bonus against Cavalry).",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -728,10 +732,18 @@
             flags: [Flying, Detector, Hatches],
             abilities: [
                 (
+                    name: "High Watch",
+                    kind: Passive,
+                    effect: "In fog of war it sees 44 tiles instead of the usual 32.",
+                    primitives: [Reveal],
+                    built: Some(Rule),
+                ),
+                (
                     name: "Spore Bomb",
                     kind: Passive,
-                    effect: "Regiments hit get -15% ranged accuracy for 6 s.",
+                    effect: "Regiments hit shoot 15% less accurately for 6 s.",
                     primitives: [ApplyStatus],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Antennae",
@@ -806,10 +818,11 @@
             abilities: [
                 (
                     name: "Devour",
-                    kind: Active,
+                    kind: Autocast,
                     cooldown: 20.0,
-                    effect: "Swallows 3 models of a non-monster regiment it is fighting, healing 40 hit points per model.",
+                    effect: "Every 20 s, by itself, it swallows 3 soldiers of the regiment it fights (not monsters or heroes), healing 40 hit points for each.",
                     primitives: [Damage, Heal],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Terror",
@@ -817,6 +830,7 @@
                     radius: 10.0,
                     effect: "Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
             ],
             stats: (

@@ -101,6 +101,7 @@ pub mod tithe;
 pub mod towers;
 pub mod towns;
 pub mod traps;
+pub mod tricks;
 pub mod twists;
 pub mod veins;
 pub mod verdict;
@@ -504,6 +505,9 @@ pub struct UnitStats {
     /// defence standing still in close order (see
     /// [`UnitStats::melee_defence_in`]).
     pub discipline: bool,
+    /// What it does that these numbers don't say, and what it is to others
+    /// that do: the bits of [`tricks`].
+    pub tricks: u32,
 }
 
 impl UnitStats {
@@ -526,6 +530,7 @@ impl UnitStats {
             accuracy: self.accuracy.min(100),
             range: self.range.max(Fx::ZERO),
             morale: self.morale.min(100),
+            tricks: self.tricks & tricks::ALL,
             ..self
         }
     }
@@ -552,6 +557,9 @@ impl UnitStats {
         if self.mass != Mass::Medium || self.weapons() != 0 {
             h.u8(self.mass as u8);
             h.u8(self.weapons());
+        }
+        if self.tricks != 0 {
+            h.u32(self.tricks);
         }
     }
 
@@ -2541,6 +2549,7 @@ impl World {
         self.terrain.settle_rubble();
         // Heroes cast: before the towers and the tick's dead are counted.
         self.abilities();
+        self.tricks();
         if let Some(conquest) = &mut self.conquest {
             conquest.towers(
                 &mut self.combat,
@@ -4721,7 +4730,7 @@ impl World {
         for i in (0..regs.alive.len()).filter(|&i| regs.alive[i] && friend(regs.owner[i])) {
             out.push(round(
                 combat::Block::of(regs, &self.units, i),
-                self.vision.sight(),
+                self.vision.sight(&self.units[usize::from(regs.unit[i])]),
             ));
         }
         let posts = self.vision.posts().filter(|&(owner, ..)| friend(owner));

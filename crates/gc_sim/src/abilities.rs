@@ -1094,7 +1094,7 @@ impl World {
 
     /// Regiment slot `j` takes `hp` of ability damage, and is gone if that
     /// leaves nobody.
-    fn hurt(&mut self, j: usize, hp: u32) {
+    pub(crate) fn hurt(&mut self, j: usize, hp: u32) {
         if !self.regiments.alive[j] || self.regiments.models[j] == 0 {
             return;
         }

@@ -110,6 +110,7 @@ impl Writer {
         self.u8(s.morale);
         self.u8(s.mass as u8);
         self.u8(s.weapons());
+        self.var(u64::from(s.tricks));
     }
 
     pub fn building(&mut self, b: &BuildingStats) {
@@ -1004,8 +1005,15 @@ impl<'a> Reader<'a> {
             swing_room: false,
             shield: false,
             discipline: false,
+            tricks: 0,
         }
         .with_weapons(self.u8()?)
+        .map(|s| {
+            Some(UnitStats {
+                tricks: self.var_as()?,
+                ..s
+            })
+        })?
     }
 
     /// 0 for none, else the id plus one.

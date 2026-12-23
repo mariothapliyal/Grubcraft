@@ -461,3 +461,22 @@ fn militia_is_hired_from_a_hamlet_no_enemy_holds() {
     assert!(gap <= Fx::from_int(13), "beside the hamlet");
     assert_eq!(tithe(&w), 20);
 }
+
+#[test]
+fn the_stitched_take_up_the_dead_they_stand_on() {
+    let mut w = tithed(20);
+    let h = spawn(&mut w, 0, BONES, 70, 70);
+    let i = w.regiments.resolve(h).unwrap();
+    let unit = usize::from(w.regiments.unit[i]);
+    w.units[unit].tricks = crate::tricks::STITCHED;
+    let lying = w.corpses_near(FxVec2::from_ints(70, 70), 8);
+    let last = usize::from(w.regiments.models[i]) - 1;
+    let k = i * crate::formation::MAX_MODELS as usize + last;
+    let full = w.regiments.hp[k];
+    w.regiments.hp[k] = 1;
+    seconds(&mut w, 2);
+    assert_eq!(w.regiments.hp[k], full);
+    let used = u32::from((full - 1).div_ceil(crate::tricks::STITCHED_HP));
+    let left = w.corpses_near(FxVec2::from_ints(70, 70), 8);
+    assert_eq!(left, lying - used, "whole again, it leaves the rest");
+}

@@ -298,3 +298,69 @@ fn archers_shoot_as_far_as_their_side_sees() {
         w.regiments.get(theirs).is_none_or(|r| r.models < before)
     });
 }
+
+#[test]
+fn a_flyer_sees_further_than_the_rest() {
+    let flyer = UnitStats {
+        tricks: gc_sim::tricks::HIGH_WATCH,
+        ..DRILL_UNITS[0]
+    };
+    let mut w = with_units(ANNIHILATION, &[DRILL_UNITS[0], flyer]);
+    let foot = spawn_as(&mut w, 0, 0, 20, 64);
+    let theirs = spawn(&mut w, 1, 64, 64);
+    let hall = put_up(&mut w, 1, HALL, 62, 70);
+    run(&mut w, 2 * SIGHT_EVERY);
+    assert!(!w.sees(0, theirs) && !seen_by(&w, hall, 0), "44 tiles off");
+    assert!(order(&mut w, 0, Command::RemoveRegiment { regiment: foot }));
+    let high = spawn_as(&mut w, 0, 1, 20, 64);
+    run(&mut w, 2 * SIGHT_EVERY);
+    assert!(w.sees(0, theirs) && seen_by(&w, hall, 0));
+    assert!(!w.sees(1, high), "and isn't seen back");
+    let mut circles = Vec::new();
+    w.sight(0, &mut circles);
+    assert!(circles[0].1 > gc_sim::tricks::HIGH_SIGHT);
+}
+
+#[test]
+fn some_troops_have_a_way_with_buildings() {
+    // What six regiments' worth of blows takes off a hall, and brings in.
+    let strike = |tricks| {
+        let troop = UnitStats {
+            tricks,
+            melee_damage: 20,
+            ..DRILL_UNITS[0]
+        };
+        let mut w = with_units(Victories::default(), &[troop]);
+        let me = spawn(&mut w, 0, 50, 60);
+        let hall = put_up(&mut w, 1, HALL, 50, 50);
+        let grub = |w: &World| w.bank(0).unwrap().grub;
+        let before = grub(&w);
+        assert!(order(
+            &mut w,
+            0,
+            Command::AttackStructure {
+                regiment: me,
+                structure: hall,
+            },
+        ));
+        let mut hp = 0;
+        for _ in 0..12 * TICKS_PER_SECOND {
+            let Some(v) = w.structures().unwrap().get(hall) else {
+                hp = 0;
+                break;
+            };
+            hp = v.hp;
+            w.tick(&[]);
+        }
+        (3000 - u32::from(hp), grub(&w) - before)
+    };
+    let (plain, none) = strike(0);
+    assert!(plain > 0 && none == 0, "{plain} {none}");
+    let (loud, _) = strike(gc_sim::tricks::SONIC_BEAM);
+    assert_eq!(loud, (plain * 3).min(3000));
+    // Half the hall's 400 Grub for all of it.
+    let (same, taken) = strike(gc_sim::tricks::REPOSSESS);
+    assert_eq!(same, plain);
+    let due = plain * 200 / 3000;
+    assert!(taken.abs_diff(due) <= 1, "{taken} of {due}");
+}

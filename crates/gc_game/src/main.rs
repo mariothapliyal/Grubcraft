@@ -781,6 +781,42 @@ const _: () = assert!(
         && gc_data::WEAPON_DISCIPLINE == gc_sim::WEAPON_DISCIPLINE
         && gc_data::MAX_MASS == gc_sim::Mass::Heavy as u8
 );
+// And so do the tricks, in the order `gc_data` names them.
+const _: () = {
+    use gc_data::tricks as d;
+    use gc_sim::tricks as s;
+    let bits = [
+        s::TERROR,
+        s::DREAD_LIGHT,
+        s::RIDE_DOWN,
+        s::UNFEELING,
+        s::AUDIT,
+        s::SCYTHING,
+        s::GLINT,
+        s::SONIC_BEAM,
+        s::ACID,
+        s::SPORES,
+        s::SCREAMING,
+        s::SHATTER,
+        s::REPOSSESS,
+        s::SWARM,
+        s::HIGH_WATCH,
+        s::MENDING,
+        s::TUNING,
+        s::SALVO,
+        s::STITCHED,
+        s::DEVOUR,
+        s::KIAI,
+    ];
+    let mut k = 0;
+    while k < bits.len() {
+        assert!(d::BY_NAME[k].1 == bits[k]);
+        k += 1;
+    }
+    assert!(bits.len() == d::BY_NAME.len() && d::ALL == s::ALL);
+    assert!(d::ARMOURED == s::ARMOURED && d::MONSTER == s::MONSTER);
+    assert!(d::AIR == s::AIR && d::CRYSTAL == s::CRYSTAL);
+};
 
 /// A road preview: (points, shift, alt, waypoints, the last leg's moves).
 type RoadPreview = (usize, bool, bool, Vec<Vec2>, Vec<gc_sim::Command>);

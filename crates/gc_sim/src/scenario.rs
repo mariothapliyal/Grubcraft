@@ -40,6 +40,7 @@ pub const DRILL_UNITS: [UnitStats; 4] = [
         swing_room: false,
         shield: false,
         discipline: false,
+        tricks: 0,
     },
     UnitStats {
         speed: Fx::from_int(4),
@@ -63,6 +64,7 @@ pub const DRILL_UNITS: [UnitStats; 4] = [
         swing_room: false,
         shield: false,
         discipline: false,
+        tricks: 0,
     },
     UnitStats {
         speed: Fx::from_ratio(13, 4),
@@ -86,6 +88,7 @@ pub const DRILL_UNITS: [UnitStats; 4] = [
         swing_room: false,
         shield: false,
         discipline: false,
+        tricks: 0,
     },
     UnitStats {
         speed: Fx::from_ratio(5, 2),
@@ -109,6 +112,7 @@ pub const DRILL_UNITS: [UnitStats; 4] = [
         swing_room: false,
         shield: false,
         discipline: false,
+        tricks: 0,
     },
 ];
 

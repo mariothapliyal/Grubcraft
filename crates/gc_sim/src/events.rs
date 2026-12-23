@@ -113,6 +113,12 @@ pub enum Event {
         twist: WallTwist,
         on: Option<RegimentHandle>,
     },
+    /// A troop did something by itself that both sides should notice (see
+    /// [`crate::tricks`]).
+    Tricked {
+        regiment: RegimentHandle,
+        trick: crate::tricks::Trick,
+    },
     /// A hidden trap went off (see [`crate::traps`]); its handle is no
     /// longer live.
     Sprung(crate::traps::Sprung),
@@ -448,6 +454,10 @@ impl Events {
     }
 
     /// Tell of a regiment giving itself up (see [`Event::Surrendered`]).
+    pub(crate) fn tricked(&mut self, regiment: RegimentHandle, trick: crate::tricks::Trick) {
+        self.list.push(Event::Tricked { regiment, trick });
+    }
+
     pub(crate) fn surrendered(&mut self, e: Event) {
         self.list.push(e);
     }
