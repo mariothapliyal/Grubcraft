@@ -33,7 +33,7 @@ use gc_sim::{BuildingId, Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 use std::cell::Cell;
 
-use super::{Look, Sense, Steward};
+use super::{LAY_TICKS, Look, Sense, Steward};
 use crate::conquest::placing;
 use crate::conquest::strategy::Fortify;
 use crate::cost::{Planner, timed};
@@ -161,8 +161,11 @@ enum Bridge {
 struct Works {
     /// The lines still to draw, nearest the gate first.
     pieces: Vec<Piece>,
-    /// The gate still to lay: its tile and turn.
+    /// The gate still to lay: its tile and turn; and when somebody was
+    /// last sent to, till it shows (the order may be refused: what it was
+    /// to cost spent meanwhile, say).
     gate: Option<((i32, i32), u8)>,
+    gate_sent: Option<u32>,
     /// When troops first stood on the gate's ground, while they do.
     crowded: Option<u32>,
     /// Its gate, laid or to lay; none for a faction that builds none.
@@ -446,8 +449,20 @@ impl Steward {
                 }
             }
         }
-        let gate_at = self.engineer.works.as_ref()?.gate;
+        // Its gate is laid once it shows, or its ground is being cleared
+        // for it: a ring drawn without one would shut its army in.
+        let works = self.engineer.works.as_mut()?;
+        if let (Some((tile, _)), Some(gate)) = (works.gate, s.kit.gate())
+            && ((look.mine.iter()).any(|m| m.view.building == gate.id && m.view.tile == tile)
+                || (s.world.pledged()).any(|(p, b, at, _)| (p, b, at) == (s.party, gate.id, tile)))
+        {
+            works.gate = None;
+        }
+        let (gate_at, sent) = (works.gate, works.gate_sent);
         if let Some((tile, turn)) = gate_at {
+            if sent.is_some_and(|t| s.now < t + s.reaction + LAY_TICKS) {
+                return None;
+            }
             let gate = s.kit.gate()?;
             if spare < u32::from(gate.stats.cost_grub) {
                 return None;
@@ -474,7 +489,7 @@ impl Steward {
                 return None;
             }
             let w = self.builder_at(s, look, tile)?;
-            self.engineer.works.as_mut()?.gate = None;
+            self.engineer.works.as_mut()?.gate_sent = Some(s.now);
             let order = Command::Build {
                 regiment: w,
                 building: gate.id,
@@ -1168,6 +1183,7 @@ fn lay_works(s: &Sense, look: &Look, home: Vec2, no_gate: &[(i32, i32)]) -> Opti
     };
     Some(Works {
         gate: new.map(gate_at),
+        gate_sent: None,
         crowded: None,
         door,
         raise: match door {

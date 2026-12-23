@@ -469,17 +469,20 @@ pub(crate) mod tests {
         if going == !turned.is_empty() {
             return;
         }
-        let soldiers = |hs: &[gc_sim::RegimentHandle]| -> u32 {
+        let rally = m.rally.unwrap_or_default();
+        let soldiers = |hs: &[gc_sim::RegimentHandle], within: f32| -> u32 {
             (hs.iter().filter_map(|&h| world.regiments.get(h)))
                 .filter(|r| !r.morale.broken())
+                .filter(|r| crate::convert::from_fx_vec(r.position).distance(rally) <= within)
                 .map(|r| u32::from(r.models))
                 .sum()
         };
         if going {
             turned.extend(m.errand().out);
-            w.turned_back += soldiers(turned);
+            w.turned_back += soldiers(turned, f32::MAX);
         } else {
-            w.got_home += soldiers(turned);
+            // (The first of them home have had time to go and refill.)
+            w.got_home += soldiers(turned, 50.0);
             turned.clear();
         }
     }
