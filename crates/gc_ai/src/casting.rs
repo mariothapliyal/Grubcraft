@@ -41,6 +41,8 @@ enum Good {
     Foes(f32),
     /// Foes on the line from the hero through the point, this long.
     Line(f32),
+    /// Foes on the line from the hero to the point.
+    Path,
     /// Foes running, about the hero.
     Runners(f32),
     /// Its own regiments about the hero.
@@ -53,11 +55,10 @@ enum Good {
 /// abilities; the reaches are `gc_sim::abilities`').
 fn good_for(kit: Kit, slot: u8) -> Good {
     match (kit, slot) {
-        (Kit::Daimyo, 0) | (Kit::Maestro, 0) => Good::Friends(12.0),
         // The whole army's, wherever it is: worth it for those here.
         (Kit::Daimyo, _) => Good::Friends(ABOUT),
         (Kit::Queen, 1) => Good::Friends(20.0),
-        (Kit::Ronin, 0) => Good::Line(10.0),
+        (Kit::Ronin, 0) => Good::Path,
         (Kit::Refractor, 1) => Good::Line(40.0),
         (Kit::Onmyoji, 1) => Good::Foes(8.0),
         (Kit::Devourer, 0) => Good::Foes(3.0),
@@ -81,11 +82,10 @@ pub fn cast_for(
 ) -> Option<Command> {
     let hero = world.hero_of(me.handle)?;
     let kit = hero.kit?.kit;
-    let foes: Vec<&Seen> = (view.regiments.iter())
-        .filter(|r| is_foe(r) && !r.broken())
-        .filter(|r| r.pos.distance(me.pos) <= CONSIDERED)
-        .collect();
-    if foes.is_empty() {
+    let (running, foes): (Vec<&Seen>, Vec<&Seen>) = (view.regiments.iter())
+        .filter(|r| is_foe(r) && r.pos.distance(me.pos) <= CONSIDERED)
+        .partition(|r| r.broken());
+    if foes.is_empty() && running.is_empty() {
         return None;
     }
     // One whose ability is in its volleys fights from as far as it shoots.
@@ -121,14 +121,14 @@ pub fn cast_for(
             Aim::Hero => {
                 let takes = match good {
                     Good::Foes(r) => within(&foes, me.pos, r),
-                    Good::Runners(r) => (view.regiments.iter())
-                        .filter(|f| is_foe(f) && f.broken() && f.pos.distance(me.pos) <= r)
-                        .count(),
+                    Good::Runners(r) => {
+                        (running.iter().filter(|f| f.pos.distance(me.pos) <= r)).count()
+                    }
                     Good::Friends(r) => (view.regiments.iter())
                         .filter(|f| f.owner == party && !f.broken() && f.engaged)
                         .filter(|f| f.pos.distance(me.pos) <= r)
                         .count(),
-                    Good::Line(_) | Good::Fight => MANY,
+                    Good::Line(_) | Good::Path | Good::Fight => MANY,
                 };
                 // One that takes in runners needs no foe standing by.
                 let near = match good {
@@ -199,17 +199,18 @@ fn within(foes: &[&Seen], at: Vec2, r: f32) -> usize {
 }
 
 /// The point within `reach` of a hero at `me` where an ability `good` for
-/// `Foes` or a `Line` of them takes in most: on one of them, or between
-/// two. `nearest`, the nearest foe's place, unless another is better.
+/// foes takes in most, and how many: on one of them, or between two.
+/// `nearest`, the nearest foe's place, unless another is better.
 fn best_point(foes: &[&Seen], me: Vec2, nearest: Vec2, reach: f32, good: Good) -> (Vec2, usize) {
+    let on_way = |to: Vec2| {
+        (foes.iter())
+            .filter(|f| segment_distance(f.pos, me, to) <= 1.0 + 0.5 * f.depth)
+            .count()
+    };
     let takes = |at: Vec2| match good {
         Good::Foes(r) => within(foes, at, r),
-        Good::Line(long) => {
-            let to = me + (at - me).normalize_or_zero() * long;
-            foes.iter()
-                .filter(|f| segment_distance(f.pos, me, to) <= 1.0 + 0.5 * f.depth)
-                .count()
-        }
+        Good::Line(long) => on_way(me + (at - me).normalize_or_zero() * long),
+        Good::Path => on_way(at),
         _ => MANY,
     };
     let mut best = (nearest, takes(nearest));
@@ -224,4 +225,43 @@ fn best_point(foes: &[&Seen], me: Vec2, nearest: Vec2, reach: f32, good: Good) -
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn best(foes: &[(f32, f32)], reach: f32, good: Good) -> (Vec2, usize) {
+        let foes: Vec<Seen> = (foes.iter()).map(|&(x, y)| Seen::stub(0, x, y)).collect();
+        let foes: Vec<&Seen> = foes.iter().collect();
+        best_point(&foes, Vec2::ZERO, foes[0].pos, reach, good)
+    }
+
+    #[test]
+    fn a_circle_goes_down_between_two() {
+        let foes = [(10.0, -4.0), (10.0, 4.0)];
+        assert_eq!(
+            best(&foes, 16.0, Good::Foes(5.0)),
+            (Vec2::new(10.0, 0.0), 2)
+        );
+        // Neither the place between them nor the second is in reach.
+        let foes = [(10.0, 0.0), (18.0, 0.0)];
+        assert_eq!(
+            best(&foes, 12.0, Good::Foes(3.0)),
+            (Vec2::new(10.0, 0.0), 1)
+        );
+        // One foe takes the same wherever it is best: the nearest it is.
+        assert_eq!(best(&foes, 40.0, Good::Fight).0, Vec2::new(10.0, 0.0));
+    }
+
+    #[test]
+    fn a_line_goes_through_three() {
+        // The nearest stands alone; three stand in a row the other way.
+        let foes = [(0.0, 8.0), (10.0, 0.0), (20.0, 0.0), (30.0, 0.0)];
+        let (at, takes) = best(&foes, 40.0, Good::Line(40.0));
+        assert_eq!((at.y, takes), (0.0, 3));
+        // A dash goes no further than where it lands: at the last in reach.
+        let (at, takes) = best(&foes, 20.0, Good::Path);
+        assert_eq!((at, takes), (Vec2::new(20.0, 0.0), 2));
+    }
 }

@@ -149,6 +149,47 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// Party 0's fresh regiment `index` at `(x, y)`, standing about, for
+    /// tests.
+    #[cfg(test)]
+    pub(crate) fn stub(index: u32, x: f32, y: f32) -> Seen {
+        Seen {
+            handle: RegimentHandle {
+                index,
+                generation: 0,
+            },
+            owner: 0,
+            unit: 0,
+            pos: Vec2::new(x, y),
+            facing: Vec2::Y,
+            width: 8.0,
+            depth: 2.0,
+            files: 10,
+            formation: Formation::default(),
+            models: 40,
+            full: 40,
+            health: 1.0,
+            moving: false,
+            still: true,
+            engaged: false,
+            diverted: false,
+            morale: MoraleState::Steady,
+            morale_points: 100,
+            rank: 0,
+            hidden: false,
+            torches: false,
+            hold: false,
+            skirmish: false,
+            stepping_back: false,
+            braced: false,
+            falling_back: false,
+            charging: false,
+            running: false,
+            winded: false,
+            in_fire: false,
+        }
+    }
+
     /// Running or shattered: out of the fight.
     pub fn broken(&self) -> bool {
         self.morale.broken()
