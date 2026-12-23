@@ -629,23 +629,30 @@ fn flee(
     let p = regs.position[i];
     let owner = regs.owner[i];
     let at = placement!(regs, stances);
-    let mut away = (0i64, 0i64);
+    // Away from the enemies who keep them running, and from those a little
+    // further off, each pulling as hard as any other.
+    let (mut away, mut wary) = ((0i64, 0i64), (0i64, 0i64));
     let mut near = false;
     combat.each_near(
         &at,
         p,
-        Fx::from_int(RALLY_CLEAR_TILES),
+        Fx::from_int(RALLY_CLEAR_TILES + FLEE_TILES),
         Whose::Foes(owner, regs.band[i]),
         |j| {
             if !vision.sees(owner, j, regs.owner[j]) {
                 return;
             }
-            near = true;
             let d = p - at.position[j];
-            // Closer enemies push harder: weight by 1 / distance.
-            let len = i64::from(d.length().raw().max(1));
-            away.0 += i64::from(d.x.raw()) * 65_536 / len;
-            away.1 += i64::from(d.y.raw()) * 65_536 / len;
+            let len = d.length();
+            let from = if len <= Fx::from_int(RALLY_CLEAR_TILES) {
+                near = true;
+                &mut away
+            } else {
+                &mut wary
+            };
+            let len = i64::from(len.raw().max(1));
+            from.0 += i64::from(d.x.raw()) * 65_536 / len;
+            from.1 += i64::from(d.y.raw()) * 65_536 / len;
         },
     );
     if near {
@@ -662,11 +669,16 @@ fn flee(
             return;
         }
         // Nobody after them: straight home, by a way round what lies
-        // between.
+        // between. But they keep their distance from an enemy a little
+        // further off: a way home past him would only set them running
+        // from him again, and they would never rally while he stood there.
         if let Some(h) = home {
-            regs.target[i] = (!h.reached).then_some(h.at);
-            regs.target_facing[i] = None;
-            return;
+            if h.reached || wary == (0, 0) {
+                regs.target[i] = (!h.reached).then_some(h.at);
+                regs.target_facing[i] = None;
+                return;
+            }
+            away = wary;
         }
     }
     let homeward = home

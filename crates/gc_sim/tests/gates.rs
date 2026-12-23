@@ -383,6 +383,36 @@ fn an_attack_move_leaves_a_foe_alone_once_the_gate_to_it_is_shut() {
 }
 
 #[test]
+fn an_attack_move_marches_past_a_foe_close_behind_the_wall() {
+    // However near the wall he stands: here within half a tile of it.
+    for back in 1..=8 {
+        let (mut w, gate) = walled(&[]);
+        assert!(set_gate(&mut w, 0, gate, GateMode::Locked));
+        let foe = Command::SpawnRegiment {
+            unit: SPEARS,
+            position: FxVec2::new(Fx::from_int(15), Fx::from_int(30) - Fx::from_ratio(back, 4)),
+            facing: SOUTH,
+        };
+        assert!(order(&mut w, 0, foe));
+        let marcher = spawn(&mut w, 1, 5, 36, NORTH);
+        let march = Command::AttackMove {
+            regiment: marcher,
+            target: FxVec2::from_ints(50, 36),
+            facing: None,
+            files: 0,
+            pace: Fx::ZERO,
+            brigade: 0,
+        };
+        assert!(order(&mut w, 1, march));
+        for _ in 0..40 * TICKS_PER_SECOND {
+            w.tick(&[]);
+            let r = w.regiments.get(marcher).unwrap();
+            assert!(!r.diverted, "turned aside for one {back} quarters back");
+        }
+    }
+}
+
+#[test]
 fn a_gate_pulled_down_leaves_a_gap() {
     let (mut w, gate) = walled(&[]);
     assert!(order(

@@ -967,8 +967,7 @@ impl Conquest {
     /// Shift): it is no longer on a wall, on its way up one, or its
     /// holder.
     pub(crate) fn leave_wall(&mut self, regs: &mut Regiments, r: usize) {
-        let h = regs.handle(r);
-        if let Some(k) = self.manning.holds.iter().position(|o| o.regiment == h) {
+        if let Some(k) = self.manning.find(r) {
             self.let_go(k, regs);
         }
     }

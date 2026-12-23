@@ -4102,7 +4102,7 @@ impl World {
         let regs = &self.regiments;
         let (here, there) = (regs.position[i], regs.position[j]);
         let range = self.units[usize::from(regs.unit[i])].range;
-        (range > Fx::ZERO && (there - here).length() <= range)
+        (range > Fx::ZERO && (self.terrain).in_range(self.vision.reach_at(range, j), here, there))
             || self.nav.joined(regs.owner[i], here, there)
     }
 

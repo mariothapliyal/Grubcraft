@@ -153,9 +153,9 @@ const RETARGET: Fx = Fx::from_int(3);
 /// Ticks between looks at whether a target has drifted (half a second),
 /// staggered by slot.
 const FOLLOW_EVERY: u32 = 10;
-/// How far (cells) from a regiment the ground another is to reach it from
-/// may be: past the cells kept clear of a wall it stands against, but not
-/// through the wall (see [`Nav::joined`]).
+/// How far (cells) from a regiment on blocked ground (pushed onto the edge
+/// of a building or of deep water) another may stand to fight it (see
+/// [`Nav::joined`]).
 const BESIDE: i32 = 3;
 /// How near (tiles, along each axis) a regiment waiting for a route must
 /// stand to one just given its route, and its target be to that one's,
@@ -1866,21 +1866,25 @@ impl Nav {
         self.reroute_now(i);
     }
 
-    /// Whether `party`'s regiments can walk from `from` to beside one that
-    /// stands at `to`. True where that can't be told (no map, or no open
-    /// ground near `from`).
+    /// Whether `party`'s regiments can walk from `from` to one that stands
+    /// at `to` (or, if it stands on blocked ground, to beside it). True
+    /// where that can't be told (no map, or no open ground near `from`).
     pub(crate) fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
         let Some(grid) = self.grid_of(party) else {
             return true;
         };
-        let near = |p: FxVec2, area: Option<u32>, radius: i32| {
+        // The open cell at `p`, or else the nearest to it within `reach`.
+        let open = |p: FxVec2, area: Option<u32>, reach: i32| {
             let c = grid.cell_at(p);
-            let here = grid.open_cell(c) && area.is_none_or(|a| grid.area.get(c as usize) == a);
-            here.then_some(c)
-                .or_else(|| grid.nearest_open(c, area, radius, &mut 0))
+            if grid.open_cell(c) {
+                return Some(c);
+            }
+            grid.nearest_open(c, area, reach, &mut 0)
         };
-        near(from, None, SNAP_START)
-            .is_none_or(|c| near(to, Some(grid.area.get(c as usize)), BESIDE).is_some())
+        let area = |c: u32| grid.area.get(c as usize);
+        open(from, None, SNAP_START).is_none_or(|c| {
+            open(to, Some(area(c)), BESIDE).is_some_and(|beside| area(beside) == area(c))
+        })
     }
 
     /// Regiment slot `i` has just been given a route: lend it to those of

@@ -42,12 +42,17 @@ fn open() -> Vec<u8> {
 }
 
 fn world(cover: &[u8], sky: Sky<'static>) -> World {
+    world_on(cover, sky, &[])
+}
+
+/// [`world`] with ground that may be blocked (see [`MatchSetup::nav`]).
+fn world_on(cover: &[u8], sky: Sky<'static>, nav: &[u8]) -> World {
     World::new(&MatchSetup {
         seed: 1,
         capacities: Capacities::default(),
         units: &DRILL_UNITS,
         map_tiles: MAP,
-        nav: &[],
+        nav,
         teams: &[],
         ground: Ground {
             heights: &[],
@@ -268,4 +273,40 @@ fn only_its_own_side_lights_a_regiments_torches() {
             lit: false
         }
     ));
+}
+
+#[test]
+fn archers_march_past_a_foe_the_dark_puts_out_of_reach_across_a_chasm() {
+    // Two chasms from edge to edge: the foe stands between them, 18 tiles
+    // from the archers' way, and a friend past the far one has him in sight.
+    let nav: Vec<u8> = (0..4 * MAP * MAP)
+        .map(|i| {
+            let y = i / (2 * MAP) / 2;
+            u8::from(!(14..16).contains(&y) && !(28..30).contains(&y))
+        })
+        .collect();
+    // By day their bows carry that far, at night not half of it.
+    for (sky, turns) in [(Sky::STILL, true), (NIGHT, false)] {
+        let mut w = world_on(&open(), sky, &nav);
+        let foe = spawn(&mut w, 1, SPEARS, 32, 19, NORTH);
+        spawn(&mut w, 0, SPEARS, 32, 12, SOUTH);
+        let archers = spawn(&mut w, 0, ARCHERS, 20, 37, NORTH);
+        run(&mut w, SECOND);
+        assert!(w.sees(0, foe));
+        let march = Command::AttackMove {
+            regiment: archers,
+            target: FxVec2::from_ints(50, 37),
+            facing: None,
+            files: 0,
+            pace: Fx::ZERO,
+            brigade: 0,
+        };
+        assert!(order(&mut w, 0, march));
+        let mut turned = false;
+        for _ in 0..40 * SECOND {
+            w.tick(&[]);
+            turned |= w.regiments.get(archers).unwrap().diverted;
+        }
+        assert_eq!(turned, turns, "dark: {}", w.air().dark);
+    }
 }
