@@ -161,6 +161,11 @@ fn shrink(img: &Image, path: &Path, enc: Encoding) -> Result<Layer, String> {
     Ok(layer)
 }
 
+/// A map read from `path` and shrunk to [`TEXTURE_SIZE`], in linear values.
+pub(crate) fn load_layer(path: &Path, enc: Encoding) -> Result<Layer, String> {
+    shrink(&load_png(path)?, path, enc)
+}
+
 /// The three layers of one material, each with its mips, back to back, in
 /// BC7 blocks. `albedo` is the `cfg.albedo` map, already loaded from
 /// `albedo_path`.

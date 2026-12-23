@@ -33,14 +33,19 @@
 //!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
+//! `--coarse NAME,NAME` bakes those models' levels 2 and 3 as small vertex
+//! coloured meshes (`coarse.rs`). `--table` prints the triangles and vertices
+//! of every model and level of `--out`.
 //! `--report` prints each model's most common colours, for choosing team colours.
 //! `--check` bakes nothing: it checks `--out` and its manifest.
 
+mod coarse;
 mod detail;
 mod detail_ultra;
 mod manifest;
 mod portraits;
 mod rig;
+mod table;
 mod terrain;
 mod textures;
 
@@ -364,6 +369,10 @@ struct Options {
     detail_ultra: bool,
     /// Draw or check the interface's portraits (`--portraits`).
     portraits: bool,
+    /// The models whose far levels are baked coarse (`--coarse`).
+    coarse: Vec<String>,
+    /// Print the pack's size by level (`--table`).
+    table: bool,
 }
 
 impl Options {
@@ -393,6 +402,8 @@ fn main() {
         scenery_ultra: false,
         detail_ultra: false,
         portraits: false,
+        coarse: Vec::new(),
+        table: false,
     };
     let mut out_given = false;
     let mut args = std::env::args().skip(1);
@@ -400,6 +411,10 @@ fn main() {
         match flag.as_str() {
             "--report" => {
                 opts.report = true;
+                continue;
+            }
+            "--table" => {
+                opts.table = true;
                 continue;
             }
             "--check" => {
@@ -431,6 +446,7 @@ fn main() {
         let Some(value) = args.next() else { usage() };
         match flag.as_str() {
             "--config" => opts.config = value.into(),
+            "--coarse" => opts.coarse = value.split(',').map(String::from).collect(),
             "--shared" => opts.shared = value.into(),
             "--out" => {
                 opts.out = value.into();
@@ -460,7 +476,9 @@ fn main() {
     if opts.portraits && !out_given {
         opts.out = root.join("assets/portraits.png");
     }
-    let result = if opts.portraits && opts.check {
+    let result = if opts.table {
+        table::print(&opts.out)
+    } else if opts.portraits && opts.check {
         portraits::check(&root, &opts.out)
     } else if opts.portraits {
         portraits::run(&root, &opts.out)
@@ -554,7 +572,14 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             .collect::<Result<Vec<_>, String>>()
             .map_err(|e| format!("{}: {e}", m.name))?;
         let albedo_img = albedo.as_ref().map(|a| &a.0);
-        let mut baked = bake_model(m, &path, albedo_img, library.as_deref(), &sets)
+        let maps = match &m.textures {
+            Some(t) if opts.coarse.contains(&m.name) => {
+                Some(coarse::Maps::load(t, resolve).map_err(|e| format!("{}: {e}", m.name))?)
+            }
+            _ => None,
+        };
+        let far = opts.coarse.contains(&m.name).then_some(maps.as_ref());
+        let mut baked = bake_model(m, &path, albedo_img, library.as_deref(), &sets, far)
             .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))?;
         if opts.report {
             report(&baked);
@@ -575,7 +600,7 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
                     material
                 }
             };
-            for v in &mut baked.verts {
+            for v in baked.verts.iter_mut().filter(|v| !v.is_coarse()) {
                 v.material = material as u8 + 1;
             }
         }
@@ -879,6 +904,8 @@ fn bake_model(
     albedo: Option<&Image>,
     library: Option<&Path>,
     sets: &[(PathBuf, &[MoveConfig])],
+    // Some: bake levels 2 and 3 coarse, from these maps if it has textures.
+    far: Option<Option<&coarse::Maps>>,
 ) -> Result<BakedModel, String> {
     let mut bad: Vec<&String> = cfg
         .contacts
@@ -1212,6 +1239,15 @@ fn bake_model(
             &simplify(finer, tris),
             welded.len(),
         ));
+    }
+    if let Some(maps) = far {
+        for (lod, aim) in (2..).zip(&coarse::AIMS) {
+            let (vertices, tris) = coarse::bake(&welded, &indices, maps, cfg.height, aim)?;
+            let base = welded.len() as u32;
+            welded.extend(vertices);
+            let tris: Vec<u32> = tris.iter().map(|&i| base + i).collect();
+            chain[lod] = meshopt::optimize_vertex_cache(&tris, welded.len());
+        }
     }
     // Keep only vertices a level of detail uses, in first-use order.
     let mut new_index = vec![u32::MAX; welded.len()];
@@ -2047,6 +2083,8 @@ mod tests {
             scenery_ultra: false,
             detail_ultra: false,
             portraits: false,
+            coarse: Vec::new(),
+            table: false,
         };
         let mut config: Config = ron::from_str(
             r#"(models: [(
@@ -2179,7 +2217,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (_, _, cfg) = bake_alien_bug();
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
-        let baked = bake_model(&cfg, &path, None, None, &[]).unwrap();
+        let baked = bake_model(&cfg, &path, None, None, &[], None).unwrap();
         let posed = baked
             .posed
             .as_ref()
@@ -2220,8 +2258,8 @@ mod tests {
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
         let (_, _, mut cfg) = bake_alien_bug();
         cfg.moves = ron::from_str(r#"[(anim: "Attack.001", act: "Parry")]"#).unwrap();
-        let own = bake_model(&cfg, &path, None, None, &[]).unwrap();
-        let from = bake_model(&cfg, &path, None, Some(&path), &[]).unwrap();
+        let own = bake_model(&cfg, &path, None, None, &[], None).unwrap();
+        let from = bake_model(&cfg, &path, None, Some(&path), &[], None).unwrap();
         let (own, from) = (own.posed.unwrap(), from.posed.unwrap());
         let (a, b) = (own.clips.last().unwrap(), from.clips.last().unwrap());
         assert_eq!(a.name, b.name);
@@ -2459,7 +2497,7 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        let baked = bake_model(&cfg, &path, None, None, &[]).unwrap();
+        let baked = bake_model(&cfg, &path, None, None, &[], None).unwrap();
         let mut t = ModelTables::default();
         let mut anim = rig::AnimBuilder::default();
         baked.append_to(&mut t, &mut anim, "Alien Bug").unwrap();
@@ -2495,7 +2533,9 @@ mod tests {
         }
 
         cfg.moves[0].act = "Somersault".into();
-        let err = bake_model(&cfg, &path, None, None, &[]).err().unwrap();
+        let err = bake_model(&cfg, &path, None, None, &[], None)
+            .err()
+            .unwrap();
         assert!(err.contains("unknown act"), "{err}");
     }
 
