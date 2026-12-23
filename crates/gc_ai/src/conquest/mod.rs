@@ -227,6 +227,11 @@ impl Realm {
         }
     }
 
+    /// `party`'s player takes their side back (see [`crate::Mind::hand_back`]).
+    pub fn hand_back(&self, party: PlayerId, out: &mut Vec<PlayerCommand>) {
+        self.steward.unlock(party, out);
+    }
+
     /// Change how it plays the long game (for the arena, to measure one
     /// habit against a commander without it).
     pub fn change_plan(&mut self, change: impl FnOnce(&mut Strategy)) {

@@ -17,10 +17,13 @@
 //! - **Grant** (Rice Tax): between battles.
 //!
 //! The last three wait, but for a march where the army is needed, until
-//! the price of the dearest of the others is put by.
+//! the price of the dearest other power it could use is put by (but for
+//! one so dear that both together are more than it can hold). It uses one
+//! at a time, once it sees what the last one cost, and none where an enemy
+//! Bell Tower has just silenced them.
 
 use gc_sim::structures::HONOR;
-use gc_sim::{Command, Meter, PowerEffect, PowerTarget, RegimentHandle};
+use gc_sim::{Command, Meter, PowerEffect, PowerTarget, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 
 use super::super::Sense;
@@ -54,30 +57,40 @@ const SHAKEN_FEWEST: usize = 2;
 /// Regiments queued at a building worth hurrying: with one, it is done
 /// before the haste is.
 const BUSY: usize = 2;
+/// Past its reaction time, how long a power it ordered may take to show in
+/// its meter.
+const LANDS: u32 = TICKS_PER_SECOND / 2;
 
 impl Steward {
     /// Use one of its faction's powers, if one is worth it now.
     pub(super) fn powers(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look, army: &Errand) {
-        if s.plan.powers == Powers::Never {
+        if s.plan.powers == Powers::Never || s.now < self.next_power {
             return;
         }
+        if self.use_powers(s, clicks, look, army) {
+            self.next_power = s.now + s.reaction + LANDS;
+        }
+    }
+
+    /// [`Steward::powers`], once it is due; whether it used one.
+    fn use_powers(&self, s: &Sense, clicks: &mut Clicks, look: &Look, army: &Errand) -> bool {
         let powers = s.world.powers();
         let mine = |p: usize| matches!(powers[p].meter, Meter::Honor | Meter::Resonance);
         if !(0..powers.len()).any(|p| mine(p) && ready(s, p)) {
-            return;
+            return false;
         }
         let find = |want: fn(&PowerEffect) -> bool| {
             (0..powers.len()).find(|&p| mine(p) && want(&powers[p].effect) && ready(s, p))
         };
         let cast = |clicks: &mut Clicks, power: usize, target: PowerTarget| {
-            clicks.give(s.now, use_power(power, target))
+            !s.world.power_silenced(s.party, target) && clicks.give(s.now, use_power(power, target))
         };
         let in_battle = army.battle.is_some();
         if s.plan.powers == Powers::All {
             if let Some(p) = find(|e| matches!(e, PowerEffect::Shift { .. }))
                 && shift(s, clicks, look, army, p)
             {
-                return;
+                return true;
             }
             if let (Some(p), Some(_)) = (
                 find(|e| matches!(e, PowerEffect::Steadfast { .. })),
@@ -85,7 +98,7 @@ impl Steward {
             ) && let Some(at) = banner(look, powers[p].effect)
                 && cast(clicks, p, PowerTarget::Point(to_fx_vec(at)))
             {
-                return;
+                return true;
             }
             if let (Some(p), Some(at)) = (
                 find(|e| matches!(e, PowerEffect::Summon { .. })),
@@ -97,11 +110,11 @@ impl Steward {
                 .min_by(|a, b| a.at().distance(at).total_cmp(&b.at().distance(at)))
                 && cast(clicks, p, PowerTarget::Structure(shrine.view.handle))
             {
-                return;
+                return true;
             }
         }
         let Some(bank) = s.world.bank(s.party) else {
-            return;
+            return false;
         };
         // What it puts by for the army: the dearest power of the meter it
         // could use at its tier (a summons only with a Shrine to summon
@@ -135,7 +148,7 @@ impl Steward {
             && let Some(going) = hurrying(look, army)
             && give_to_all(s, clicks, p, &going, PowerTarget::Regiment)
         {
-            return;
+            return true;
         }
         if let Some(p) = find(|e| matches!(e, PowerEffect::Haste { .. }))
             && spare(p)
@@ -156,15 +169,16 @@ impl Steward {
             if let Some(target) = target
                 && cast(clicks, p, target)
             {
-                return;
+                return true;
             }
         }
         if let Some(p) = find(|e| matches!(e, PowerEffect::Grant { .. }))
             && !in_battle
             && spare(p)
         {
-            cast(clicks, p, PowerTarget::Caster);
+            return cast(clicks, p, PowerTarget::Caster);
         }
+        false
     }
 
     fn queued_at(&self, s: &Sense, h: gc_sim::structures::StructureHandle) -> usize {
@@ -186,7 +200,8 @@ fn use_power(power: usize, target: PowerTarget) -> Command {
     }
 }
 
-/// `power` on each of `rs`, given in one click: the first pays for all.
+/// `power` on each of `rs` (but those where powers are silenced), given in
+/// one click: the first pays for all.
 fn give_to_all(
     s: &Sense,
     clicks: &mut Clicks,
@@ -194,14 +209,15 @@ fn give_to_all(
     rs: &[RegimentHandle],
     target: impl Fn(RegimentHandle) -> PowerTarget,
 ) -> bool {
-    let Some((&first, rest)) = rs.split_first() else {
+    let mut on = (rs.iter().map(|&r| target(r))).filter(|&t| !s.world.power_silenced(s.party, t));
+    let Some(first) = on.next() else {
         return false;
     };
-    if !clicks.give(s.now, use_power(power, target(first))) {
+    if !clicks.give(s.now, use_power(power, first)) {
         return false;
     }
-    for &r in rest {
-        clicks.push(s.now, use_power(power, target(r)));
+    for t in on {
+        clicks.push(s.now, use_power(power, t));
     }
     true
 }
@@ -220,6 +236,18 @@ fn out<'a>(look: &'a Look, army: &'a Errand) -> impl Iterator<Item = &'a Seen> {
     (look.army.iter().copied()).filter(|r| army.out.contains(&r.handle))
 }
 
+/// Those out with the army whom a step to the building `there` saves a long
+/// walk to `at`.
+fn far_off<'a>(look: &'a Look, army: &'a Errand, at: Vec2, there: Vec2) -> Vec<&'a Seen> {
+    let from = match army.goal {
+        Goal::Withdraw(_) => SHIFT_BEATEN,
+        _ => SHIFT_FROM,
+    };
+    out(look, army)
+        .filter(|r| !r.broken() && r.pos.distance(at) > there.distance(at) + from)
+        .collect()
+}
+
 /// Step those far from where they are needed to its building nearest there.
 fn shift(s: &Sense, clicks: &mut Clicks, look: &Look, army: &Errand, power: usize) -> bool {
     let PowerEffect::Shift { to } = s.world.powers()[power].effect else {
@@ -235,15 +263,7 @@ fn shift(s: &Sense, clicks: &mut Clicks, look: &Look, army: &Errand, power: usiz
     else {
         return false;
     };
-    let from = match army.goal {
-        Goal::Withdraw(_) => SHIFT_BEATEN,
-        _ => SHIFT_FROM,
-    };
-    // Only one that saves the walk: the building is nearer where they are
-    // needed than they are.
-    let mut far: Vec<&Seen> = out(look, army)
-        .filter(|r| !r.broken() && r.pos.distance(at) > there.distance(at) + from)
-        .collect();
+    let mut far = far_off(look, army, at, there);
     if far.len() < FEWEST {
         return false;
     }
@@ -308,4 +328,78 @@ fn strongest(s: &Sense, look: &Look) -> Option<RegimentHandle> {
             (worth(a).total_cmp(&worth(b))).then(b.handle.index.cmp(&a.handle.index))
         })
         .map(|r| r.handle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look(army: &[Seen]) -> Look<'_> {
+        Look {
+            mine: Vec::new(),
+            workers: Vec::new(),
+            army: army.iter().collect(),
+            caravans: Vec::new(),
+            at_node: Vec::new(),
+            served: Vec::new(),
+            tier: 1,
+        }
+    }
+
+    fn errand(goal: Goal, out: &[RegimentHandle]) -> Errand<'_> {
+        Errand {
+            goal,
+            battle: None,
+            out,
+        }
+    }
+
+    /// A row of four `off` tiles from where they go, the last of them not
+    /// out with the army.
+    fn row(off: f32) -> (Vec<Seen>, Vec<RegimentHandle>) {
+        let army: Vec<Seen> = (0..4u8)
+            .map(|i| Seen {
+                moving: true,
+                ..Seen::stub(u32::from(i), off, 0.0)
+            })
+            .collect();
+        let out = army[..3].iter().map(|r| r.handle).collect();
+        (army, out)
+    }
+
+    #[test]
+    fn those_far_off_are_stepped_home_a_beaten_one_from_nearer() {
+        let (army, out) = row(30.0);
+        let far = |goal, there: f32| {
+            far_off(
+                &look(&army),
+                &errand(goal, &out),
+                Vec2::ZERO,
+                Vec2::new(there, 0.0),
+            )
+            .len()
+        };
+        assert_eq!(far(Goal::Withdraw(Vec2::ZERO), 5.0), 3);
+        assert_eq!(far(Goal::Defend(Vec2::ZERO), 5.0), 0);
+        // The building is hardly nearer than they are.
+        assert_eq!(far(Goal::Withdraw(Vec2::ZERO), 15.0), 0);
+    }
+
+    #[test]
+    fn an_army_marches_hard_on_the_last_stretch_and_all_the_way_home() {
+        let going = |off, goal| {
+            let (army, out) = row(off);
+            hurrying(&look(&army), &errand(goal, &out)).map(|rs| rs.len())
+        };
+        let at = Vec2::ZERO;
+        assert_eq!(going(MARCH_TO - 1.0, Goal::Attack(at)), Some(3));
+        assert_eq!(going(MARCH_TO + 1.0, Goal::Attack(at)), None);
+        assert_eq!(going(MARCH_FROM - 1.0, Goal::Attack(at)), None);
+        assert_eq!(going(MARCH_TO + 90.0, Goal::Defend(at)), Some(3));
+        assert_eq!(going(40.0, Goal::Gather), None);
+        // Two are too few to be worth it.
+        let (army, out) = row(40.0);
+        let two = errand(Goal::Attack(at), &out[..2]);
+        assert_eq!(hurrying(&look(&army), &two), None);
+    }
 }

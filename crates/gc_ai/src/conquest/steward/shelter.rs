@@ -1,13 +1,14 @@
 //! Workers run from raiders (docs/18-ai.md, "Steward").
 //!
 //! Workers with enemy fighters coming at them drop what they are doing and
-//! make for the nearest tower or hall the enemy isn't at, and the seep
-//! they left is shut till it has been quiet a while: before this the
-//! Steward went on sending new workers to the seep the last ones died at.
+//! make for the nearest tower or hall the enemy isn't at. The seep they
+//! left is shut till it has been quiet a while, and nobody is sent to
+//! build where the enemy stands: new workers would die where the last
+//! ones did.
 
 use gc_fixed::Fx;
 use gc_sim::structures::Role;
-use gc_sim::{Command, TICKS_PER_SECOND};
+use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 
 use super::super::{Sense, spymaster};
@@ -30,6 +31,7 @@ impl Steward {
     pub(super) fn shelter(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look) {
         self.shut.retain(|&(_, until)| s.now < until);
         self.ran.retain(|&(_, until)| s.now < until);
+        self.raiders.clear();
         let reach = f32::from(s.plan.shelter_from);
         if reach <= 0.0 {
             return;
@@ -45,6 +47,7 @@ impl Steward {
         let nearest =
             |p: Vec2| (foes.iter().copied()).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
         let near = |p: Vec2| nearest(p).filter(|f| f.distance(p) <= reach);
+        self.raiders.clone_from(&foes);
         for &(node, _, at, _) in &look.served {
             if near(at).is_some() {
                 self.shut.retain(|&(n, _)| n != node);
@@ -59,7 +62,7 @@ impl Steward {
         // Where each worker in danger runs, those to one place in one click.
         let mut runs: Vec<(Vec2, Vec<&Seen>)> = Vec::new();
         for w in &look.workers {
-            if self.ran.iter().any(|r| r.0 == w.handle) {
+            if self.runs(w.handle) {
                 continue;
             }
             let Some(foe) = near(w.pos) else { continue };
@@ -102,6 +105,17 @@ impl Steward {
                 self.ran.push((w.handle, s.now + RUN_TICKS));
             }
         }
+    }
+
+    /// Whether worker `h` was told to run a moment ago.
+    pub(super) fn runs(&self, h: RegimentHandle) -> bool {
+        self.ran.iter().any(|r| r.0 == h)
+    }
+
+    /// Whether enemies stand so near `p` that a worker there would run.
+    pub(super) fn raided(&self, s: &Sense, p: Vec2) -> bool {
+        let reach = f32::from(s.plan.shelter_from);
+        self.raiders.iter().any(|f| f.distance(p) <= reach)
     }
 
     /// Whether enemies were at seep `node` a moment ago.

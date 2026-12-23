@@ -279,6 +279,23 @@ fn watch(real: &Real, report: &mut Report) {
     let (gx, gy) = p.ahead(24.0, 0.0);
     let across = (p.enemy.0 - p.home.0).abs() < (p.enemy.1 - p.home.1).abs();
     p.build(report, "Gate", &[(gx, gy)], u8::from(across));
+    let gates = |w: &World| -> Vec<_> {
+        (own(w, 0, None).iter())
+            .filter_map(|v| Some((v.handle, v.gate?)))
+            .collect()
+    };
+    let gate = gates(&p.world)[0].0;
+    // Another beside it, which its player locked before the General came.
+    let aside = p.ahead(24.0, 12.0);
+    p.build(report, "Gate", &[aside], u8::from(across));
+    let shut = (gates(&p.world).iter().map(|g| g.0))
+        .find(|&g| g != gate)
+        .expect("a second gate");
+    let lock = Command::SetGate {
+        structure: shut,
+        mode: GateMode::Locked,
+    };
+    p.order(report, 0, &[lock]);
     let foe = p.kits[1].fighter;
     p.spawn(report, 1, foe, 3, (32.0, 0.0));
     p.wake();
@@ -291,17 +308,37 @@ fn watch(real: &Real, report: &mut Report) {
     });
     report.metric("watch: towers on one target after", seconds(together));
     report.check("both towers are pointed at one enemy", together.is_some());
-    let mode = |w: &World| own(w, 0, None).iter().find_map(|v| v.gate);
-    let locked = p.play(report, 10, |w, _| mode(w) == Some(GateMode::Locked));
+    let mode = |w: &World, gate| gates(w).iter().find(|g| g.0 == gate).map(|g| g.1);
+    let locked = p.play(report, 10, |w, _| mode(w, gate) == Some(GateMode::Locked));
     report.metric("watch: gate locked after", seconds(locked));
     report.check("the gate they stand at is locked", locked.is_some());
     let gone: Vec<Command> = (regiments_of(&p.world, 1, foe).into_iter())
         .map(|regiment| Command::RemoveRegiment { regiment })
         .collect();
     p.order(report, 1, &gone);
-    let opened = p.play(report, 10, |w, _| mode(w) == Some(GateMode::Auto));
+    let opened = p.play(report, 10, |w, _| mode(w, gate) == Some(GateMode::Auto));
     report.metric("watch: gate back by itself after", seconds(opened));
     report.check("and opens by itself once they are gone", opened.is_some());
+    report.check(
+        "but not the one its player locked",
+        mode(&p.world, shut) == Some(GateMode::Locked),
+    );
+    // Its player takes the side back with the gate locked again.
+    p.spawn(report, 1, foe, 3, (32.0, 0.0));
+    p.play(report, 10, |w, _| mode(w, gate) == Some(GateMode::Locked));
+    let mut undone = Vec::new();
+    p.minds
+        .remove(0)
+        .expect("the General")
+        .hand_back(&mut undone);
+    let orders: Vec<Command> = undone.iter().map(|o| o.command).collect();
+    p.order(report, 0, &orders);
+    report.check(
+        "given back, the gate the General locked opens by itself again",
+        !orders.is_empty()
+            && mode(&p.world, gate) == Some(GateMode::Auto)
+            && mode(&p.world, shut) == Some(GateMode::Locked),
+    );
 }
 
 fn shelter(real: &Real, report: &mut Report) {
@@ -311,10 +348,11 @@ fn shelter(real: &Real, report: &mut Report) {
     p.play(report, 20, |_, _| false);
     let worker = p.kits[0].worker;
     let seep = nodes_near(&p.world, p.home, gc_sim::Resource::Grub)[0];
-    let at = (p.world.economy().unwrap().nodes())
+    let seep_at = (p.world.economy().unwrap().nodes())
         .find(|n| n.index == seep)
-        .map(|n| from_fx_vec(n.at))
+        .map(|n| n.at)
         .unwrap();
+    let at = from_fx_vec(seep_at);
     let from_seep = |w: &World, h: RegimentHandle| {
         (w.regiments.get(h)).map(|r| from_fx_vec(r.position).distance(at))
     };
@@ -323,13 +361,35 @@ fn shelter(real: &Real, report: &mut Report) {
         .filter(|&&h| from_seep(&p.world, h).is_some_and(|d| d < 12.0))
         .count();
     let foe = p.kits[1].fighter;
-    // The raiders come from beyond the seep, seen from home.
+    // A raider comes at it from beyond the seep, seen from home, and stays.
     let home = Vec2::new(p.home.0 as f32, p.home.1 as f32);
-    let raid = at + (at - home).normalize_or(Vec2::Y) * 14.0;
+    let raid = at + (at - home).normalize_or(Vec2::Y) * 22.0;
     p.put(report, 1, foe, (raid.x as i32, raid.y as i32));
     let raider = regiments_of(&p.world, 1, foe)[0];
+    let come = Command::MoveTo {
+        regiment: raider,
+        target: seep_at,
+        facing: None,
+        files: 0,
+        pace: gc_fixed::Fx::ZERO,
+        brigade: 0,
+    };
+    p.order(report, 1, &[come]);
+    let sent = |cmds: &[PlayerCommand]| {
+        (cmds.iter()).any(|c| matches!(c.command, Command::Gather { node, .. } if node == seep))
+    };
+    let told = p.play(report, 15, |_, cmds| {
+        (cmds.iter()).any(
+            |c| matches!(c.command, Command::MoveTo { regiment, .. } if theirs.contains(&regiment)),
+        )
+    });
     let ran = p.play(report, 10, |w, _| {
         (theirs.iter()).all(|&h| from_seep(w, h).is_none_or(|d| d > 6.0))
+    });
+    let mut again = false;
+    p.play(report, 20, |_, cmds| {
+        again |= sent(cmds);
+        false
     });
     let alive = (theirs.iter())
         .filter(|&&h| p.world.regiments.get(h).is_some())
@@ -339,12 +399,17 @@ fn shelter(real: &Real, report: &mut Report) {
         (theirs.iter()).any(|&h| from_seep(w, h).is_some_and(|d| d < 6.0))
     });
     report.metric("shelter: workers at the seep", near);
+    report.metric("shelter: told to run after", seconds(told));
     report.metric("shelter: all off it after", seconds(ran));
     report.metric("shelter: back at it after", seconds(back));
-    report.check("workers run from the raiders", near > 0 && ran.is_some());
+    report.check(
+        "workers run from the raiders",
+        near > 0 && told.is_some() && ran.is_some(),
+    );
     report.check(
         format!("and live ({alive} of {})", theirs.len()),
         alive == theirs.len(),
     );
+    report.check("nobody is sent to a seep they stand at", !again);
     report.check("and go back once it is quiet", back.is_some());
 }

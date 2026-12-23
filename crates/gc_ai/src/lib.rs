@@ -356,6 +356,15 @@ impl Mind {
         self.verdict.as_ref()
     }
 
+    /// Its player, whose side it played while they were away, takes it back:
+    /// append to `out` the orders that undo what they wouldn't expect to
+    /// find (the gates it locked).
+    pub fn hand_back(self, out: &mut Vec<PlayerCommand>) {
+        if let Some(realm) = &self.realm {
+            realm.hand_back(self.party, out);
+        }
+    }
+
     /// Look (when it's time to) and append the orders due now to `out`.
     /// `world` is what `view` was captured from; a Warlord borrows its map
     /// to rehearse on.
