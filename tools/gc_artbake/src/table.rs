@@ -9,8 +9,7 @@ use gc_assets::model::{LODS, Models};
 /// Print `triangles/vertices/vertices a triangle` for every level.
 pub fn print(path: &Path) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut store = vec![0u128; bytes.len().div_ceil(16)];
-    bytemuck::cast_slice_mut::<u128, u8>(&mut store)[..bytes.len()].copy_from_slice(&bytes);
+    let store = gc_assets::aligned_copy(&bytes);
     let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
     let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
     let m = Models::from_pack(&pack).map_err(|e| e.to_string())?;

@@ -1,7 +1,12 @@
 //! The far meshes (levels of detail 2 and 3) of a soldier: a small mesh
-//! welded by position and bones, painted in vertex colours averaged from the
-//! textures over each vertex's surroundings, with every long thin part
-//! (pike, bow, staff) made again as a four sided prism.
+//! painted in vertex colours averaged from the textures over each vertex's
+//! surroundings, with every long thin part (pike, bow, staff) made again as a
+//! prism. There are two ways to make one, and the smallest whose picture stays
+//! close to level 1's is taken ([`Subject::far_level`]):
+//!
+//! - parts ([`bake`]): each part of the full mesh its own small shape;
+//! - welded ([`weld`]): level 1 welded by position and bones, and simplified
+//!   with its colours.
 //!
 //! A far vertex has no material and is marked coarse
 //! ([`ModelVertex::is_coarse`]). Its colour is the albedo outside the team
@@ -78,13 +83,13 @@ pub(crate) struct Aim {
     pub thinnest: f32,
     /// Sides of a thin part's prism.
     pub sides: usize,
-    /// Whether [`Tune::split`] applies here.
+    /// Whether the models [`SPLIT`] names are split here.
     pub splits: bool,
 }
 
-/// The budgets tried for levels 2 and 3, smallest first. The baker takes the
-/// first whose picture stays within [`LIMITS`] of level 1's, and leaves the
-/// level textured where none does.
+/// The budgets tried for the parts way at levels 2 and 3. The baker takes the
+/// first of both ways' whose picture stays within [`LIMITS`] of level 1's, and
+/// leaves the level textured where none does.
 pub(crate) const AIMS: [[Aim; 4]; 2] = [
     [
         far2(300, 220),
@@ -140,22 +145,18 @@ pub(crate) const WELD_AIMS: [[Aim; 4]; 2] = [
 
 /// The height in pixels levels 2 and 3 are judged at: the most level 2 is
 /// drawn at, and near the middle of level 3's range.
-pub(crate) const JUDGED_AT: [usize; 2] = [40, 18];
+const JUDGED_AT: [usize; 2] = [40, 18];
 
-/// How a model named here is cut, where the parts alone do not read.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Tune {
-    /// Break its whole bodies into pieces along their bones at level 3 (a
-    /// horse keeps its trunk, neck, head and legs apart).
-    split: bool,
-    /// All but its long thin parts are one shape, clustered to the budget: a
-    /// big creature, a roof of many tiles.
-    whole: bool,
-}
+/// Models whose whole bodies are broken into pieces along their bones at level
+/// 3 (a horse keeps its trunk, neck, head and legs apart).
+const SPLIT: [&str; 2] = ["Mounted Samurai", "The Daimyo"];
+
+/// Models made only the welded way: a roof of many tiles has too many parts.
+const WELD_ONLY: [&str; 1] = ["Battering Ram"];
 
 /// Models whose far levels stay textured, each for what a few painted
 /// vertices lose of it.
-pub(crate) const TEXTURED: [(&str, &str); 9] = [
+const TEXTURED: [(&str, &str); 9] = [
     ("Chitin Guard", "its shell plates go smooth"),
     ("Oni-Bound", "its weapon becomes a plain bar"),
     (
@@ -170,14 +171,6 @@ pub(crate) const TEXTURED: [(&str, &str); 9] = [
     ("Shellbacks", "the stripes on its shell go"),
 ];
 
-/// The table of models cut by hand.
-pub(crate) fn tune(name: &str) -> Tune {
-    Tune {
-        split: ["Mounted Samurai", "Yabusame Riders", "The Daimyo"].contains(&name),
-        whole: name == "Battering Ram",
-    }
-}
-
 /// A part at least this long and at most this thick, against the model's
 /// height, is made again as a prism.
 const THIN_LENGTH: f32 = 0.3;
@@ -189,10 +182,10 @@ const STATIONS: usize = 8;
 
 /// The maps a textured model is painted with, in linear values.
 pub(crate) struct Maps {
-    pub albedo: Layer,
-    pub team: Option<Layer>,
-    pub orm: Option<Layer>,
-    pub emissive: Option<Layer>,
+    albedo: Layer,
+    team: Option<Layer>,
+    orm: Option<Layer>,
+    emissive: Option<Layer>,
 }
 
 impl Maps {
@@ -278,14 +271,13 @@ fn encode(at: &ModelVertex, l: &Look, n: Vec3) -> ModelVertex {
     let own = l.own / (1.0 - l.team).max(1e-6);
     let glow = l.glow.to_array().map(|c| linear_to_srgb(c.clamp(0.0, 1.0)));
     let q = |c: f32, most: f32| (c * most).round() as u16;
-    let n = n.to_array().map(|c| (c * 127.0).round() as i8);
     ModelVertex {
         pos: at.pos,
         team: byte(l.team),
         material: 0,
         bones: at.bones,
         weights: at.weights,
-        normal: [n[0], n[1], n[2], COARSE_MARK as i8],
+        normal: store_normal(n, COARSE_MARK),
         tangent: [0, 0, 0, (l.ao * 127.0).round() as i8],
         color: [
             srgb(own.x),
@@ -304,6 +296,17 @@ fn position(v: &ModelVertex) -> Vec3 {
     Vec3::from(v.pos.map(|c| f32::from(c) / POSITION_SCALE))
 }
 
+/// A vertex's normal as it is stored, 127 long.
+fn stored_normal(v: &ModelVertex) -> Vec3 {
+    Vec3::from([0, 1, 2].map(|c| f32::from(v.normal[c])))
+}
+
+/// `n` as a vertex stores it, with `last` in the byte after it.
+fn store_normal(n: Vec3, last: u8) -> [i8; 4] {
+    let [x, y, z] = n.to_array().map(|c| (c * 127.0).round() as i8);
+    [x, y, z, last as i8]
+}
+
 fn texel(layer: &Layer, uv: [f32; 2]) -> [f32; 4] {
     let at = |c: f32| ((c.clamp(0.0, 1.0) * layer.side as f32) as usize).min(layer.side - 1);
     layer.px[at(uv[1]) * layer.side + at(uv[0])]
@@ -313,7 +316,7 @@ fn texel(layer: &Layer, uv: [f32; 2]) -> [f32; 4] {
 fn surface(v: [&ModelVertex; 3], w: [f32; 3], maps: Option<&Maps>) -> (Look, Vec3) {
     let mix = |f: &dyn Fn(usize) -> f32| f(0) * w[0] + f(1) * w[1] + f(2) * w[2];
     let normal = (0..3)
-        .map(|k| Vec3::from([0, 1, 2].map(|c| f32::from(v[k].normal[c]))) * w[k])
+        .map(|k| stored_normal(v[k]) * w[k])
         .sum::<Vec3>()
         .normalize_or(Vec3::Y);
     let (albedo, team, rough, metal, ao, glow) = match maps {
@@ -509,7 +512,7 @@ fn visible(
 /// The mean colour a mesh shows the camera, in linear values: its own albedo
 /// and the team parts' grey and share.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Mean {
+struct Mean {
     own: Vec3,
     grey: f32,
     team: f32,
@@ -517,7 +520,7 @@ pub(crate) struct Mean {
 
 impl Mean {
     /// The mean colour in sRGB under a team colour.
-    pub(crate) fn drawn(&self, team: Vec3) -> Vec3 {
+    fn drawn(&self, team: Vec3) -> Vec3 {
         let c = self.own + team * (self.grey * 1.25).min(self.team * 1.2);
         Vec3::from(c.to_array().map(linear_to_srgb))
     }
@@ -556,24 +559,27 @@ fn shown(pos: &[Vec3], tris: &[u32], looks: &[Look], height: f32) -> Mean {
 }
 
 /// Each vertex painted with the average of the surface the camera sees
-/// nearest it, then all gained until the mesh shows `target`. The vertices of
-/// the thin parts (`poles`) take their own part's colour, and no gain where
-/// they `hold` it: they are drawn wider than they are, and would be black or
-/// white where a pole still shows its colour. (Level 3 shows a pixel of it,
-/// and needs its share in the whole soldier's colour.)
+/// nearest it, then all gained until the mesh shows the mean colour of
+/// `pixels`. The vertices of the thin parts take their own part's colour, and
+/// those `held` no gain: they are drawn wider than they are, and would be
+/// black or white where a pole still shows its colour. (Level 3 shows a pixel
+/// of it, and needs its share in the whole soldier's colour.)
 fn paint(
-    skeleton: &[(ModelVertex, usize)],
-    poles: &[bool],
-    hold: bool,
-    tris: &[u32],
+    mesh: &Skeleton,
+    held: &[bool],
     pixels: &[Sample],
     height: f32,
     thinnest: f32,
 ) -> (Vec<ModelVertex>, Mean) {
+    let Skeleton {
+        vertices: skeleton,
+        triangles: tris,
+        poles,
+    } = mesh;
     let pos: Vec<Vec3> = skeleton.iter().map(|(v, _)| position(v)).collect();
     let normal: Vec<Vec3> = skeleton
         .iter()
-        .map(|(v, _)| Vec3::from([0, 1, 2].map(|c| f32::from(v.normal[c]) / 127.0)))
+        .map(|(v, _)| stored_normal(v) / 127.0)
         .collect();
     let mut kept = vec![false; skeleton.iter().map(|(_, p)| p + 1).max().unwrap_or(0)];
     skeleton.iter().for_each(|&(_, p)| kept[p] = true);
@@ -633,11 +639,7 @@ fn paint(
         let tone = target.grey / target.team.max(1e-6);
         // The colour outside the team parts, of the share left to it.
         let shared = gain(1.0 - target.team, 1.0 - got.team);
-        for (l, _) in looks
-            .iter_mut()
-            .zip(poles)
-            .filter(|(_, pole)| !(hold && **pole))
-        {
+        for (l, _) in looks.iter_mut().zip(held).filter(|(_, held)| !**held) {
             let rest = if l.team < 1.0 {
                 l.own / (1.0 - l.team)
             } else {
@@ -892,13 +894,7 @@ fn prism(
                     .round()
                     .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
             });
-            v.normal = [0, 1, 2, 3].map(|c| {
-                if c < 3 {
-                    (n[c] * 127.0).round() as i8
-                } else {
-                    0
-                }
-            });
+            v.normal = store_normal(n, 0);
             out.push(v);
         }
     }
@@ -1022,7 +1018,6 @@ fn boxed(
     height: f32,
     thinnest: f32,
     sides: usize,
-    bends: bool,
 ) -> Shape {
     match line_of(own, height) {
         Some((mut line, radius, length)) if length > radius.max(thinnest * 0.35) * 5.0 => {
@@ -1031,9 +1026,7 @@ fn boxed(
                 // A bent part (a pair of legs) spreads far from a line of so
                 // few points: it is no thicker than a limb.
                 radius = radius.min(length * 0.03);
-                if !bends {
-                    line = vec![line[0], line[2], line[4]];
-                }
+                line = vec![line[0], line[2], line[4]];
             }
             let across = square(&line, radius.max(thinnest * 0.35) * 1.15);
             prism(&line, across, sides, verts, tris)
@@ -1045,34 +1038,24 @@ fn boxed(
     }
 }
 
-/// `tris` clustered into one shape of no more than `most` vertices and
-/// triangles, whatever joins what.
-fn cluster(verts: &[ModelVertex], tris: &[u32], most: (usize, usize)) -> Result<Shape, String> {
-    let positions: Vec<[f32; 3]> = verts.iter().map(|v| position(v).to_array()).collect();
-    let adapter = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&positions), 12, 0)
-        .map_err(|e| e.to_string())?;
-    let mut want = most.1;
-    loop {
-        let out = meshopt::simplify_sloppy(tris, &adapter, want * 3, 1.0, None);
-        let mut new: HashMap<u32, u32> = HashMap::new();
-        let mut used = Vec::new();
-        let mut kept = Vec::new();
-        for t in out.chunks_exact(3) {
-            if degenerate([0, 1, 2].map(|k| verts[t[k] as usize].pos)) {
-                continue;
-            }
-            for &i in t {
-                kept.push(*new.entry(i).or_insert_with(|| {
-                    used.push(verts[i as usize]);
-                    used.len() as u32 - 1
-                }));
-            }
+/// The vertices `tris` use in first-use order, and `tris` over those, without
+/// the triangles that have no area.
+fn compact(verts: &[ModelVertex], tris: &[u32]) -> (Vec<u32>, Vec<u32>) {
+    let mut new = vec![u32::MAX; verts.len()];
+    let (mut used, mut out) = (Vec::new(), Vec::new());
+    for t in tris.chunks_exact(3) {
+        if degenerate([0, 1, 2].map(|k| verts[t[k] as usize].pos)) {
+            continue;
         }
-        if (used.len() <= most.0 && kept.len() / 3 <= most.1) || want <= 4 {
-            return Ok((used, kept));
+        for &i in t {
+            if new[i as usize] == u32::MAX {
+                new[i as usize] = used.len() as u32;
+                used.push(i);
+            }
+            out.push(new[i as usize]);
         }
-        want = want * 9 / 10;
     }
+    (used, out)
 }
 
 /// A part simplified to about `want` triangles; none where it cannot be cut
@@ -1095,24 +1078,14 @@ fn cut(verts: &[ModelVertex], tris: &[u32], want: usize) -> Result<Option<Shape>
         }
     }
     let positions: Vec<[f32; 3]> = welded.iter().map(|v| position(v).to_array()).collect();
-    let out: Vec<u32> = simplify(&positions, &body, want)?
-        .chunks_exact(3)
-        .filter(|t| !degenerate([0, 1, 2].map(|k| welded[t[k] as usize].pos)))
-        .flatten()
-        .copied()
-        .collect();
+    let (used, out) = compact(&welded, &simplify(&positions, &body, want)?);
     if out.is_empty() || out.len() / 3 > want * 3 / 2 {
         return Ok(None);
     }
-    let mut new = vec![u32::MAX; welded.len()];
-    let mut used = Vec::new();
-    for &i in &out {
-        if new[i as usize] == u32::MAX {
-            new[i as usize] = used.len() as u32;
-            used.push(welded[i as usize]);
-        }
-    }
-    Ok(Some((used, out.iter().map(|&i| new[i as usize]).collect())))
+    Ok(Some((
+        used.iter().map(|&i| welded[i as usize]).collect(),
+        out,
+    )))
 }
 
 /// Sets of like parts (a model's legs or wings): the same size and length
@@ -1137,40 +1110,65 @@ fn sets(order: &[usize], area: &[f32], length: &[f32]) -> Vec<Vec<usize>> {
     out
 }
 
-/// The far mesh of the full mesh `indices` over `verts` at `aim`, painted as
-/// the camera sees `reference` (level 1): its vertices and triangles, and the
-/// mean colour of the reference and of the far mesh.
+/// A mesh's parts, by their numbers.
+struct Parts {
+    tris: Vec<Vec<u32>>,
+    samples: Vec<Vec<Sample>>,
+    /// The part of the surface at a position.
+    at: HashMap<[i16; 3], usize>,
+}
+
+impl Parts {
+    /// `tri_part` is the part, under `count`, of each triangle of `indices`.
+    fn new(
+        verts: &[ModelVertex],
+        indices: &[u32],
+        maps: Option<&Maps>,
+        tri_part: &[usize],
+        count: usize,
+    ) -> Parts {
+        let mut out = Parts {
+            tris: vec![Vec::new(); count],
+            samples: vec![Vec::new(); count],
+            at: HashMap::new(),
+        };
+        for s in samples(verts, indices, maps, tri_part) {
+            out.samples[s.part].push(s);
+        }
+        for (tri, &p) in indices.chunks_exact(3).zip(tri_part) {
+            out.tris[p].extend_from_slice(tri);
+            for &i in tri {
+                out.at.insert(verts[i as usize].pos, p);
+            }
+        }
+        out
+    }
+}
+
+/// The parts way: the far mesh of the full mesh at `aim`, painted as the
+/// camera sees level 1.
 ///
 /// Each part (or set of like parts) first gets its cheapest shape, long thin
 /// parts first, then by what the camera sees of it, team parts counted four
 /// times; then the shapes are bettered in that order while the budgets last.
-pub(crate) fn bake(
-    verts: &[ModelVertex],
-    indices: &[u32],
-    reference: &[u32],
-    maps: Option<&Maps>,
-    height: f32,
-    aim: &Aim,
-    tune: Tune,
-) -> Result<Far, String> {
+fn bake(subject: &Subject<'_>, aim: &Aim) -> Result<Far, String> {
+    let &Subject {
+        verts,
+        indices,
+        maps,
+        height,
+        ..
+    } = subject;
     let (mut tri_part, mut parts) = part_of_triangles(verts, indices);
-    if aim.splits && tune.split {
+    if aim.splits && SPLIT.contains(&subject.name) {
         parts = split_bodies(verts, indices, &mut tri_part, parts);
     }
-    let all = samples(verts, indices, maps, &tri_part);
-    let mut own: Vec<Vec<Sample>> = vec![Vec::new(); parts];
-    for s in &all {
-        own[s.part].push(*s);
-    }
-    let mut tris: Vec<Vec<u32>> = vec![Vec::new(); parts];
-    let mut part_at: HashMap<[i16; 3], usize> = HashMap::new();
-    for (tri, &p) in indices.chunks_exact(3).zip(&tri_part) {
-        tris[p].extend_from_slice(tri);
-        for &i in tri {
-            part_at.insert(verts[i as usize].pos, p);
-        }
-    }
-    let pixels = visible(verts, reference, maps, height, &part_at);
+    let Parts {
+        tris,
+        samples: own,
+        at,
+    } = Parts::new(verts, indices, maps, &tri_part, parts);
+    let pixels = visible(verts, subject.reference, maps, height, &at);
     let mut shows = vec![0.0f32; parts];
     let mut team = vec![0.0f32; parts];
     for s in &pixels {
@@ -1207,22 +1205,13 @@ pub(crate) fn bake(
             let across = square(line, radius.max(least_radius(aim, height)));
             prism(line, across, aim.sides, verts, &tris[p])
         }
-        None => boxed(verts, &tris[p], &own[p], height, thinnest, aim.sides, false),
+        None => boxed(verts, &tris[p], &own[p], height, thinnest, aim.sides),
     };
 
     // (part, shape)
     let mut shapes: Vec<(usize, Shape)> = Vec::new();
     let (mut vertices, mut triangles) = (0, 0);
-    let by_part = if tune.whole {
-        order
-            .iter()
-            .copied()
-            .filter(|&p| thin[p].is_some())
-            .collect()
-    } else {
-        order.clone()
-    };
-    for set in sets(&by_part, &area, &length) {
+    for set in sets(&order, &area, &length) {
         let mut made: Vec<(usize, Shape)> = set.iter().map(|&p| (p, prism_of(p))).collect();
         let cost = |m: &[(usize, Shape)]| {
             m.iter()
@@ -1255,10 +1244,7 @@ pub(crate) fn bake(
                     both.extend_from_slice(&own[b]);
                     ids.extend_from_slice(&tris[b]);
                 }
-                merged.push((
-                    a,
-                    boxed(verts, &ids, &both, height, thinnest, aim.sides, false),
-                ));
+                merged.push((a, boxed(verts, &ids, &both, height, thinnest, aim.sides)));
             }
             let same = merged.len() == group.len();
             group = merged.iter().map(|m| m.0).collect();
@@ -1274,16 +1260,8 @@ pub(crate) fn bake(
         }
     }
     let total: f32 = shapes.iter().map(|s| weight(s.0)).sum();
-    if tune.whole {
-        let rest: Vec<usize> = (0..parts).filter(|&p| thin[p].is_none()).collect();
-        let ids: Vec<u32> = rest.iter().flat_map(|&p| tris[p].iter().copied()).collect();
-        let room = (aim.vertices - vertices, aim.triangles - triangles);
-        if let Some(&first) = rest.first() {
-            shapes.push((first, cluster(verts, &ids, room)?));
-        }
-    }
     for (p, shape) in &mut shapes {
-        if tune.whole || thin[*p].is_some() {
+        if thin[*p].is_some() {
             continue;
         }
         let share = (weight(*p) / total.max(1e-12) * aim.triangles as f32).round() as usize;
@@ -1302,31 +1280,45 @@ pub(crate) fn bake(
             want = want * 4 / 5;
         }
     }
-    let mut skeleton = Vec::new();
-    let mut out_tris: Vec<u32> = Vec::new();
-    let mut poles = Vec::new();
-    for (p, (v, t)) in shapes {
-        let base = skeleton.len() as u32;
-        poles.extend(v.iter().map(|_| thin[p].is_some()));
-        skeleton.extend(v.into_iter().map(|v| (v, p)));
-        out_tris.extend(t.iter().map(|&i| base + i));
+    let mut mesh = Skeleton::default();
+    for (p, shape) in shapes {
+        mesh.add(p, shape, thin[p].is_some());
     }
-    let (out, shown) = paint(
-        &skeleton,
-        &poles,
-        !aim.splits,
-        &out_tris,
-        &pixels,
-        height,
-        thinnest,
-    );
-    Ok(Far {
-        vertices: out,
-        triangles: out_tris,
-        held: poles.iter().map(|&p| p && !aim.splits).collect(),
-        reference: mean(&pixels),
-        shown,
-    })
+    Ok(mesh.painted(&pixels, height, aim))
+}
+
+/// A far mesh before it is painted.
+#[derive(Default)]
+struct Skeleton {
+    /// Each vertex with its part.
+    vertices: Vec<(ModelVertex, usize)>,
+    triangles: Vec<u32>,
+    /// Which vertices are a long thin part's.
+    poles: Vec<bool>,
+}
+
+impl Skeleton {
+    fn add(&mut self, part: usize, (vertices, triangles): Shape, pole: bool) {
+        let base = self.vertices.len() as u32;
+        self.poles.extend(vertices.iter().map(|_| pole));
+        self.vertices
+            .extend(vertices.into_iter().map(|v| (v, part)));
+        self.triangles.extend(triangles.iter().map(|&i| base + i));
+    }
+
+    /// Painted as `pixels` show level 1. Poles hold their colour at level 2.
+    fn painted(self, pixels: &[Sample], height: f32, aim: &Aim) -> Far {
+        let held: Vec<bool> = self.poles.iter().map(|&p| p && !aim.splits).collect();
+        let thinnest = aim.thinnest * height;
+        let (vertices, shown) = paint(&self, &held, pixels, height, thinnest);
+        Far {
+            vertices,
+            triangles: self.triangles,
+            held,
+            reference: mean(pixels),
+            shown,
+        }
+    }
 }
 
 /// A vertex half way along an edge, the same from either side of it. Its bones
@@ -1429,47 +1421,32 @@ fn subdivide(verts: &mut Vec<ModelVertex>, tris: &mut Vec<u32>, maps: Option<&Ma
 /// The welded way: level 1's mesh with colour detail subdivided, welded by
 /// position and bones, painted, and simplified with its colours as attributes.
 /// None where it cannot be cut to the budget.
-pub(crate) fn weld(
-    verts: &[ModelVertex],
-    reference: &[u32],
-    maps: Option<&Maps>,
-    height: f32,
-    lod: usize,
-    aim: &Aim,
-) -> Result<Option<Far>, String> {
-    let mut fine = verts.to_vec();
-    let (tri_part, parts) = part_of_triangles(verts, reference);
-    let mut part_at: HashMap<[i16; 3], usize> = HashMap::new();
-    for (tri, &p) in reference.chunks_exact(3).zip(&tri_part) {
-        for &i in tri {
-            part_at.insert(verts[i as usize].pos, p);
-        }
-    }
-    let pixels = visible(verts, reference, maps, height, &part_at);
+fn weld(subject: &Subject<'_>, lod: usize, aim: &Aim) -> Result<Option<Far>, String> {
+    let &Subject {
+        verts,
+        reference,
+        maps,
+        height,
+        ..
+    } = subject;
+    let (tri_part, count) = part_of_triangles(verts, reference);
+    let parts = Parts::new(verts, reference, maps, &tri_part, count);
+    let pixels = visible(verts, reference, maps, height, &parts.at);
     // Poles, bows, staffs and blades: a simplifier would break them into
     // dashes, so each is made again as a prism along its own line.
-    let all = samples(verts, reference, maps, &tri_part);
-    let mut own: Vec<Vec<Sample>> = vec![Vec::new(); parts];
-    for s in &all {
-        own[s.part].push(*s);
-    }
-    let mut part_tris: Vec<Vec<u32>> = vec![Vec::new(); parts];
-    for (tri, &p) in reference.chunks_exact(3).zip(&tri_part) {
-        part_tris[p].extend_from_slice(tri);
-    }
     let mut tris = Vec::new();
     let mut prisms = Vec::new();
     let (mut thin_vertices, mut thin_triangles) = (0, 0);
-    for p in 0..parts {
-        match thin_line(&own[p], height) {
+    for (p, (own, part)) in parts.samples.iter().zip(&parts.tris).enumerate() {
+        match thin_line(own, height) {
             Some((line, radius)) => {
                 let across = square(&line, radius.max(least_radius(aim, height)));
-                let shape = prism(&line, across, 3, verts, &part_tris[p]);
+                let shape = prism(&line, across, 3, verts, part);
                 thin_vertices += shape.0.len();
                 thin_triangles += shape.1.len() / 3;
                 prisms.push((p, shape));
             }
-            None => tris.extend_from_slice(&part_tris[p]),
+            None => tris.extend_from_slice(part),
         }
     }
     if thin_triangles * 3 > aim.triangles * 2 || thin_vertices * 3 > aim.vertices * 2 {
@@ -1477,6 +1454,7 @@ pub(crate) fn weld(
     }
     let room = (aim.vertices - thin_vertices, aim.triangles - thin_triangles);
     let longest = 2.0 * height / JUDGED_AT[lod - 2] as f32;
+    let mut fine = verts.to_vec();
     subdivide(&mut fine, &mut tris, maps, longest);
 
     let mut welded: Vec<ModelVertex> = Vec::new();
@@ -1489,7 +1467,7 @@ pub(crate) fn weld(
     let (now_part, now_parts) = part_of_triangles(&fine, &tris);
     let mut first_number = vec![None; now_parts];
     for (tri, &now) in tris.chunks_exact(3).zip(&now_part) {
-        let found = (tri.iter()).find_map(|&i| part_at.get(&fine[i as usize].pos));
+        let found = (tri.iter()).find_map(|&i| parts.at.get(&fine[i as usize].pos));
         first_number[now] = first_number[now].or(found.copied());
     }
     for (tri, &now) in tris.chunks_exact(3).zip(&now_part) {
@@ -1532,13 +1510,7 @@ pub(crate) fn weld(
         let l = sum.mean();
         let own = l.own / (1.0 - l.team).max(1e-6);
         let n = sum.normal.normalize_or(Vec3::Y);
-        v.normal = [0, 1, 2, 3].map(|c| {
-            if c < 3 {
-                (n[c] * 127.0).round() as i8
-            } else {
-                0
-            }
-        });
+        v.normal = store_normal(n, 0);
         let srgb = |c: f32| linear_to_srgb(c.clamp(0.0, 1.0));
         let grey = if l.team > 0.0 { l.grey / l.team } else { 0.0 };
         attributes.extend([
@@ -1567,48 +1539,21 @@ pub(crate) fn weld(
         meshopt::SimplifyOptions::Prune | meshopt::SimplifyOptions::Permissive,
         None,
     );
-    let mut new = vec![u32::MAX; welded.len()];
-    let mut skeleton = Vec::new();
-    let mut out_tris = Vec::new();
-    for t in out.chunks_exact(3) {
-        if degenerate([0, 1, 2].map(|k| welded[t[k] as usize].pos)) {
-            continue;
-        }
-        for &i in t {
-            let i = i as usize;
-            if new[i] == u32::MAX {
-                new[i] = skeleton.len() as u32;
-                skeleton.push((welded[i], part_of[i]));
-            }
-            out_tris.push(new[i]);
-        }
-    }
-    if out_tris.is_empty() || out_tris.len() / 3 > room.1 || skeleton.len() > room.0 {
+    let (used, triangles) = compact(&welded, &out);
+    if triangles.is_empty() || triangles.len() / 3 > room.1 || used.len() > room.0 {
         return Ok(None);
     }
-    let mut poles = vec![false; skeleton.len()];
-    for (p, (v, t)) in prisms {
-        let base = skeleton.len() as u32;
-        poles.extend(v.iter().map(|_| true));
-        skeleton.extend(v.into_iter().map(|v| (v, p)));
-        out_tris.extend(t.iter().map(|&i| base + i));
+    let mut mesh = Skeleton {
+        vertices: (used.iter())
+            .map(|&i| (welded[i as usize], part_of[i as usize]))
+            .collect(),
+        triangles,
+        poles: vec![false; used.len()],
+    };
+    for (p, shape) in prisms {
+        mesh.add(p, shape, true);
     }
-    let (out, shown) = paint(
-        &skeleton,
-        &poles,
-        !aim.splits,
-        &out_tris,
-        &pixels,
-        height,
-        aim.thinnest * height,
-    );
-    Ok(Some(Far {
-        vertices: out,
-        triangles: out_tris,
-        held: poles.iter().map(|&p| p && !aim.splits).collect(),
-        reference: mean(&pixels),
-        shown,
-    }))
+    Ok(Some(mesh.painted(&pixels, height, aim)))
 }
 
 /// The most a channel of a far mesh's mean colour may differ from its
@@ -1616,29 +1561,24 @@ pub(crate) fn weld(
 const COLOUR_SHARE: f32 = 0.04;
 
 impl Far {
-    /// Refuse a far mesh whose mean colour strays from the reference's under
-    /// a red or a blue team.
-    pub(crate) fn check_colour(&self) -> Result<(), String> {
-        for team in [Vec3::new(0.6, 0.05, 0.05), Vec3::new(0.05, 0.1, 0.6)] {
-            let (a, b) = (self.reference.drawn(team), self.shown.drawn(team));
-            if (0..3).any(|c| (a[c] - b[c]).abs() > COLOUR_SHARE * a[c].max(20.0 / 255.0)) {
-                return Err(format!(
-                    "a far mesh shows {:?} against level 1's {:?}",
-                    (b * 255.0).round(),
-                    (a * 255.0).round()
-                ));
-            }
-        }
-        Ok(())
+    /// Whether the mesh's mean colour stays near the reference's under a red
+    /// and a blue team.
+    fn colour_holds(&self) -> bool {
+        [Vec3::new(0.6, 0.05, 0.05), Vec3::new(0.05, 0.1, 0.6)]
+            .into_iter()
+            .all(|team| {
+                let (a, b) = (self.reference.drawn(team), self.shown.drawn(team));
+                (0..3).all(|c| (a[c] - b[c]).abs() <= COLOUR_SHARE * a[c].max(20.0 / 255.0))
+            })
     }
 }
 
 /// How far a far mesh's picture may be from level 1's: the mean colour
 /// distance in steps of 255, and the share of covered pixels only one covers.
 #[derive(Clone, Copy)]
-pub(crate) struct Score {
-    pub colour: f32,
-    pub silhouette: f32,
+struct Score {
+    colour: f32,
+    silhouette: f32,
 }
 
 /// The most a picked far mesh may differ, at levels 2 and 3, chosen from
@@ -1646,7 +1586,7 @@ pub(crate) struct Score {
 /// glass soldier still read at true size; past them a banner loses its sign,
 /// a roof its tiles or a round belly goes flat. Level 3 is under half as
 /// tall, where one pixel is a larger share of the outline.
-pub(crate) const LIMITS: [Score; 2] = [
+const LIMITS: [Score; 2] = [
     Score {
         colour: 15.0,
         silhouette: 0.15,
@@ -1660,14 +1600,14 @@ pub(crate) const LIMITS: [Score; 2] = [
 impl Score {
     /// The limit for a model whose textured level scores `today`: a tenth
     /// over that where it is already past `self`.
-    pub(crate) fn or_today(self, today: Score) -> Score {
+    fn or_today(self, today: Score) -> Score {
         Score {
             colour: self.colour.max(today.colour * 1.1),
             silhouette: self.silhouette.max(today.silhouette * 1.1),
         }
     }
 
-    pub(crate) fn within(self, most: Score) -> bool {
+    fn within(self, most: Score) -> bool {
         self.colour <= most.colour && self.silhouette <= most.silhouette
     }
 }
@@ -1681,11 +1621,11 @@ const TEAM: Vec3 = Vec3::new(0.6, 0.05, 0.05);
 /// What a mesh is drawn from for a picture: the textured full mesh, or a far
 /// mesh painted in its vertices.
 #[derive(Clone, Copy)]
-pub(crate) struct Model<'a> {
-    pub verts: &'a [ModelVertex],
-    pub tris: &'a [u32],
-    pub maps: Option<&'a Maps>,
-    pub coarse: bool,
+struct Model<'a> {
+    verts: &'a [ModelVertex],
+    tris: &'a [u32],
+    maps: Option<&'a Maps>,
+    coarse: bool,
 }
 
 impl Model<'_> {
@@ -1700,7 +1640,7 @@ impl Model<'_> {
                 let own = Vec3::from([0, 1, 2].map(|c| byte_to_linear(v[k].color[c])));
                 let grey = f32::from(v[k].color[3]) / 255.0 * team;
                 colour += (own * (1.0 - team) + TEAM * (grey * 1.25).min(team * 1.2)) * w[k];
-                normal += Vec3::from([0, 1, 2].map(|c| f32::from(v[k].normal[c]))) * w[k];
+                normal += stored_normal(v[k]) * w[k];
             }
             (colour, normal.normalize_or(Vec3::Y))
         } else {
@@ -1718,7 +1658,7 @@ impl Model<'_> {
 
 /// One view of `model`, `pixels` tall for its height: linear colour times
 /// coverage and the coverage, over a frame given in fine pixels.
-pub(crate) fn picture(
+fn picture(
     model: Model<'_>,
     [right, up, toward]: [Vec3; 3],
     pixel: f32,
@@ -1775,7 +1715,7 @@ fn frame(models: &[Model<'_>], [right, up, _]: [Vec3; 3], pixel: f32) -> (Vec3, 
 }
 
 /// A picture's pixel over the ground, in sRGB steps of 255.
-pub(crate) fn over_ground((colour, cover): (Vec3, f32)) -> Vec3 {
+fn over_ground((colour, cover): (Vec3, f32)) -> Vec3 {
     let c = colour + GROUND * (1.0 - cover);
     Vec3::from(c.to_array().map(|c| linear_to_srgb(c.clamp(0.0, 1.0)))) * 255.0
 }
@@ -1819,7 +1759,7 @@ fn seen_colour(model: Model<'_>, height: f32, pixels: usize) -> Vec3 {
 /// `reference`'s. A mean over the surface is not enough: a few vertices smear
 /// black lacing into red plates, and the mix is brighter on screen than the two
 /// apart.
-pub(crate) fn match_picture(reference: Model<'_>, far: &mut Far, height: f32, pixels: usize) {
+fn match_picture(reference: Model<'_>, far: &mut Far, height: f32, pixels: usize) {
     let want = seen_colour(reference, height, pixels);
     for _ in 0..4 {
         let got = seen_colour(far.model(), height, pixels);
@@ -1839,8 +1779,7 @@ pub(crate) fn match_picture(reference: Model<'_>, far: &mut Far, height: f32, pi
 }
 
 /// The pixels of a picture that belong to something at least two pixels
-/// thick. A far level draws its poles and blades wider than they are, so that
-/// they stay whole, and is not judged on them.
+/// thick.
 fn thick(cells: &[(Vec3, f32)], (wide, high): (usize, usize)) -> Vec<bool> {
     let on = |x: usize, y: usize| cells[y * wide + x].1 > 0.25;
     let mut out = vec![false; cells.len()];
@@ -1876,7 +1815,7 @@ fn thin_things(cells: &[(Vec3, f32)], (wide, high): (usize, usize)) -> Vec<bool>
 }
 
 /// `far`'s pictures against `reference`'s, `pixels` tall, from 8 ways round.
-pub(crate) fn judge(reference: Model<'_>, far: Model<'_>, height: f32, pixels: usize) -> Score {
+fn judge(reference: Model<'_>, far: Model<'_>, height: f32, pixels: usize) -> Score {
     let pixel = height / pixels as f32;
     let (mut colour, mut touched) = (0.0f32, 0u32);
     let (mut differ, mut covered) = (0.0f32, 0.0f32);
@@ -1906,9 +1845,103 @@ pub(crate) fn judge(reference: Model<'_>, far: Model<'_>, height: f32, pixels: u
     }
 }
 
+/// A soldier's mesh and maps, which its far levels are made from.
+pub(crate) struct Subject<'a> {
+    pub name: &'a str,
+    pub height: f32,
+    pub verts: &'a [ModelVertex],
+    /// The full mesh, and level 1's.
+    pub indices: &'a [u32],
+    pub reference: &'a [u32],
+    pub maps: Option<&'a Maps>,
+}
+
+impl Subject<'_> {
+    /// The far mesh for level `lod` (2 or 3), whose textured mesh is
+    /// `textured`: of both ways' budgets, the smallest whose picture passes.
+    /// None where the level stays textured.
+    pub(crate) fn far_level(&self, lod: usize, textured: &[u32]) -> Result<Option<Far>, String> {
+        let &Subject { name, height, .. } = self;
+        if TEXTURED.iter().any(|t| t.0 == name) {
+            return Ok(None);
+        }
+        let (i, pixels) = (lod - 2, JUDGED_AT[lod - 2]);
+        // The judge draws the mesh the game would draw.
+        let reference = Model {
+            verts: self.verts,
+            tris: self.reference,
+            maps: self.maps,
+            coarse: false,
+        };
+        let textured = Model {
+            tris: textured,
+            ..reference
+        };
+        let today = judge(reference, textured, height, pixels);
+        let limit = LIMITS[i].or_today(today);
+        let has = textured.tris.iter().collect::<BTreeSet<_>>().len();
+        let note = |what: &str, triangles: usize, vertices: usize, score: Score, end: &str| {
+            println!(
+                "far {name:<24} level {lod}: {what} {triangles:>4} triangles {vertices:>4} vertices, \
+                 colour {:>5.1}, silhouette {:.3}{end}",
+                score.colour, score.silhouette,
+            );
+        };
+        note("today", textured.tris.len() / 3, has, today, "");
+        let parts = AIMS[i].iter().filter(|_| !WELD_ONLY.contains(&name));
+        let mut ways: Vec<(bool, &Aim)> = (WELD_AIMS[i].iter().map(|a| (true, a)))
+            .chain(parts.map(|a| (false, a)))
+            .collect();
+        ways.sort_by_key(|(_, a)| a.triangles);
+        let mut tried = Vec::new();
+        let mut picked = false;
+        for (welds, aim) in ways {
+            let far = if welds {
+                weld(self, lod, aim)?
+            } else {
+                Some(bake(self, aim)?)
+            };
+            let Some(mut far) = far.filter(|f| f.vertices.len() < has) else {
+                continue;
+            };
+            match_picture(reference, &mut far, height, pixels);
+            let score = judge(reference, far.model(), height, pixels);
+            let holds = far.colour_holds();
+            picked = score.within(limit) && holds;
+            note(
+                if welds { "weld " } else { "parts" },
+                far.triangles.len() / 3,
+                far.vertices.len(),
+                score,
+                match (holds, picked) {
+                    (false, _) => ", mean off",
+                    (_, true) => ", taken",
+                    _ => "",
+                },
+            );
+            tried.push(far);
+            if picked {
+                break;
+            }
+        }
+        if let Some(dir) = std::env::var_os("GC_FAR_SHEETS") {
+            let mut models = vec![reference];
+            models.extend(tried.iter().map(Far::model));
+            let file = format!("{}-l{lod}.png", name.replace(' ', "-"));
+            sheet(
+                &std::path::Path::new(&dir).join(file),
+                &models,
+                height,
+                pixels,
+            )?;
+        }
+        Ok(tried.pop().filter(|_| picked))
+    }
+}
+
 /// Write `models` side by side, from the front and a side, as a PNG: at true
 /// size in the top rows, and three times it below.
-pub(crate) fn sheet(
+fn sheet(
     path: &std::path::Path,
     models: &[Model<'_>],
     height: f32,
@@ -1952,13 +1985,13 @@ pub(crate) struct Far {
     pub triangles: Vec<u32>,
     /// Which vertices hold their colour: at level 2 those of its poles,
     /// bows, staffs and blades.
-    pub held: Vec<bool>,
-    pub reference: Mean,
-    pub shown: Mean,
+    held: Vec<bool>,
+    reference: Mean,
+    shown: Mean,
 }
 
 impl Far {
-    pub(crate) fn model(&self) -> Model<'_> {
+    fn model(&self) -> Model<'_> {
         Model {
             verts: &self.vertices,
             tris: &self.triangles,
@@ -2017,6 +2050,18 @@ mod tests {
         }
     }
 
+    /// `tris` as a whole soldier, one tile tall, with no maps.
+    fn subject<'a>(verts: &'a [ModelVertex], tris: &'a [u32]) -> Subject<'a> {
+        Subject {
+            name: "test",
+            height: 1.0,
+            verts,
+            indices: tris,
+            reference: tris,
+            maps: None,
+        }
+    }
+
     #[test]
     fn a_far_mesh_keeps_its_budgets_its_pole_and_its_colour() {
         let (mut verts, mut tris) = (Vec::new(), Vec::new());
@@ -2025,7 +2070,7 @@ mod tests {
         let pole = (Vec3::new(0.4, 0.0, 0.0), Vec3::new(0.4, 1.6, 0.0));
         tube(&mut verts, &mut tris, pole, 0.008, (10, 8), 1);
         for aim in AIMS.iter().map(|ladder| &ladder[1]) {
-            let far = bake(&verts, &tris, &tris, None, 1.0, aim, Tune::default()).unwrap();
+            let far = bake(&subject(&verts, &tris), aim).unwrap();
             let (v, t) = (far.vertices, far.triangles);
             assert!(t.len() / 3 <= aim.triangles, "{}", t.len() / 3);
             assert!(v.len() <= aim.vertices, "{}", v.len());
@@ -2058,7 +2103,7 @@ mod tests {
         let pole = (Vec3::new(0.4, 0.0, 0.0), Vec3::new(0.4, 1.6, 0.0));
         tube(&mut verts, &mut tris, pole, 0.004, (10, 8), 1);
         for (lod, aim) in (2..).zip(WELD_AIMS.iter().map(|ladder| &ladder[0])) {
-            let far = weld(&verts, &tris, None, 1.0, lod, aim).unwrap().unwrap();
+            let far = weld(&subject(&verts, &tris), lod, aim).unwrap().unwrap();
             let pole = far.vertices.iter().filter(|v| v.bones[0] == 1);
             let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
             for p in pole.map(position) {
@@ -2132,7 +2177,7 @@ mod tests {
             coarse: false,
         };
         let aim = &AIMS[0][0];
-        let far = bake(&verts, &tris, &tris, None, 1.0, aim, Tune::default()).unwrap();
+        let far = bake(&subject(&verts, &tris), aim).unwrap();
         for (i, &pixels) in JUDGED_AT.iter().enumerate() {
             let close = judge(reference, far.model(), 1.0, pixels);
             assert!(close.within(LIMITS[i]), "{}", close.silhouette);
