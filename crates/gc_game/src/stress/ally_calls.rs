@@ -5,14 +5,23 @@
 //! - **Help**: three regiments come at player 0's base. It calls for help:
 //!   the General says it is coming, comes, sees them off and goes home.
 //! - **Too many**: fourteen come. The General says no, and stays.
-//! - **Attack**: it calls for an attack on a base it has seen: the General
-//!   goes and breaks into it.
+//! - **Own base attacked**: it calls while three stand at the General's own
+//!   base: the General says no, and stays.
+//! - **Ping after ping**: it calls for help every second with no enemy
+//!   about: the General goes home between, and in the end stays there.
+//! - **Attack**: it calls for an attack on a base it has seen, twice: the
+//!   General says yes twice, goes and breaks into it.
 //! - **Look**: it points at the middle of the map: a scout goes there.
+//! - **Far**: it points at a corner of the map: the General goes there.
+//! - **Siege**: a fellow besieger calls for an attack on the last objective,
+//!   and then on the ground that comes first: no, and yes.
 
+use gc_ai::conquest::marshal::Goal;
 use gc_ai::{Ask, Call, Difficulty, Minds, Sign, Word};
 use gc_data::Faction::{self, Brood, CarrionConcord, EmberClans};
 use gc_fixed::FxVec2;
 use gc_sim::{Command, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, Victories, World};
+use gc_ui::lobby::SiegeFortress;
 use glam::Vec2;
 
 use super::arena::Real;
@@ -21,10 +30,11 @@ use crate::conquest;
 use crate::conquest_golden::{Kit, main_of, regiments_of};
 use crate::convert::from_fx_vec;
 use crate::headless::Headless;
+use crate::siege_plan;
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "ally-calls",
-    about: "a General answers its ally's pings: it comes to help, says no to a lost cause, attacks where asked and has a look",
+    about: "a General answers its ally's pings: it comes to help, says no to a lost cause or with enemies at home, attacks where asked, has a look, and isn't led about for ever",
     budget_ms: 30_000,
     run,
 };
@@ -46,8 +56,12 @@ const THERE: f32 = 35.0;
 fn run(real: &Real, report: &mut Report) {
     help(real, report);
     too_many(real, report);
+    own_base_attacked(real, report);
+    ping_after_ping(real, report);
     attack(real, report);
     look(real, report);
+    siege(real, report);
+    far(real, report);
 }
 
 struct Piece {
@@ -72,8 +86,7 @@ impl Piece {
             let main = main_of(&world, &kits[p], p as u8).expect("a main building");
             from_fx_vec(main.centre())
         });
-        let mut minds = game.minds();
-        minds.add(game.mind(usize::from(ALLY), Difficulty::General, 7, None));
+        let minds = general(&game);
         let mut piece = Piece {
             world,
             minds,
@@ -124,6 +137,11 @@ impl Piece {
         self.minds.hear(&self.world, Call { from, ask, at });
     }
 
+    /// What the General's army is about.
+    fn goal(&self) -> Goal {
+        goal(&self.minds)
+    }
+
     /// Play `secs` seconds, or till `enough`. How long that took, if so.
     fn play(
         &mut self,
@@ -161,6 +179,18 @@ impl Piece {
     fn army(&self) -> Vec<RegimentHandle> {
         regiments_of(&self.world, ALLY, self.fighters[usize::from(ALLY)])
     }
+}
+
+/// The General alone.
+fn general(game: &Headless) -> Minds {
+    let mut minds = game.minds();
+    minds.add(game.mind(usize::from(ALLY), Difficulty::General, 7, None));
+    minds
+}
+
+fn goal(minds: &Minds) -> Goal {
+    let realm = minds.get(ALLY).and_then(|m| m.realm());
+    realm.expect("the General").marshal.goal
 }
 
 /// How many of `army` are within [`THERE`] of `at`.
@@ -225,6 +255,131 @@ fn too_many(real: &Real, report: &mut Report) {
     report.check("and doesn't go", went.is_none());
 }
 
+fn own_base_attacked(real: &Real, report: &mut Report) {
+    let mut p = Piece::new(real, report, 5);
+    let at = p.homes[usize::from(FRIEND)];
+    let front = p.before(ALLY, 14.0);
+    p.spawn(report, FOE, 3, front);
+    p.play(report, 2, |_, _| false);
+    p.call(Ask::Help, at);
+    let said = p.answer(report, "own base attacked");
+    report.check(
+        "the General says no with enemies at its own base",
+        said.is_some_and(|w| w.sign.is_none()),
+    );
+    report.check("and defends it", matches!(p.goal(), Goal::Defend(_)));
+}
+
+fn ping_after_ping(real: &Real, report: &mut Report) {
+    const SECONDS: u32 = 270;
+    let mut p = Piece::new(real, report, 5);
+    let at = p.homes[usize::from(FRIEND)];
+    p.play(report, 5, |_, _| false);
+    let (mut helped, mut times, mut words) = (0, 0, 0);
+    for _ in 0..SECONDS {
+        let was = p.goal();
+        let from = FRIEND;
+        p.minds.hear(
+            &p.world,
+            Call {
+                from,
+                ask: Ask::Help,
+                at,
+            },
+        );
+        p.play(report, 1, |_, _| false);
+        words += p.minds.words().len();
+        let helps = |g| matches!(g, Goal::Aid(_));
+        helped += u32::from(helps(p.goal()));
+        times += u32::from(helps(p.goal()) && !helps(was));
+    }
+    report.metric("ping after ping: times it set out", times);
+    report.metric("ping after ping: seconds it helped", helped);
+    report.metric("ping after ping: lines it said", words);
+    report.check(
+        "a string of pings doesn't keep the General for ever",
+        (1..=4).contains(&times) && helped < SECONDS * 3 / 4,
+    );
+    report.check("nor have it chatter", words as u32 <= SECONDS / 6 + 1);
+}
+
+fn far(real: &Real, report: &mut Report) {
+    let edge = conquest::make_map(MAP, 0, SEED).tiles as f32 - 2.0;
+    let mut came = 0;
+    // (An enemy lives by each of the other two.)
+    for x in [2.0, edge] {
+        let mut p = Piece::new(real, report, 5);
+        let at = Vec2::new(x, 2.0);
+        p.play(report, 3, |_, _| false);
+        p.call(Ask::Attack, at);
+        let said = p.answer(report, "a corner of the map");
+        let army = p.army();
+        let went = p.play(report, 240, |w, _| there(w, &army, at) >= 4);
+        came += usize::from(said.is_some_and(|w| w.sign.is_some()) && went.is_some());
+    }
+    report.check(
+        "the General goes to a corner of the map if asked",
+        came == 2,
+    );
+}
+
+fn siege(real: &Real, report: &mut Report) {
+    let sides = [EmberClans, EmberClans, CarrionConcord, Brood];
+    let fortress = SiegeFortress::Castle;
+    let (game, mut world, roles) = siege_plan::headless_sized(real, MAP, &sides, 2, SEED, fortress);
+    assert!([FRIEND, ALLY].iter().all(|p| roles.attackers.contains(p)));
+    let mut minds = general(&game);
+    let mut play = |world: &mut World, minds: &mut Minds, secs: u32| {
+        let mut cmds = Vec::new();
+        for _ in 0..secs * TICKS_PER_SECOND {
+            cmds.clear();
+            minds.tick(world, &mut cmds);
+            report.tick(world, &cmds);
+        }
+    };
+    // (Its opening's army is all it needs: which ground, not how it goes.)
+    play(&mut world, &mut minds, 300);
+    let last = |w: &World| {
+        w.holdings()
+            .iter()
+            .find(|h| h.last)
+            .map(|h| from_fx_vec(h.at))
+    };
+    let first = |w: &World| {
+        (w.holdings().iter())
+            .filter(|h| !h.holder.is_some_and(|p| p < 2))
+            .min_by_key(|h| (h.last, h.act, h.holder.is_some()))
+            .map(|h| from_fx_vec(h.at))
+    };
+    let mut says = Vec::new();
+    for at in [last(&world), first(&world)] {
+        let (from, at) = (FRIEND, at.expect("ground to take"));
+        minds.words();
+        minds.hear(
+            &world,
+            Call {
+                from,
+                ask: Ask::Attack,
+                at,
+            },
+        );
+        play(&mut world, &mut minds, 7);
+        says.push(minds.words().into_iter().next());
+    }
+    let line = |w: &Option<Word>| w.as_ref().map_or("nothing".into(), |w| w.line.clone());
+    let lines: Vec<String> = says.iter().map(line).collect();
+    report.metric("siege: it says", format!("{lines:?}"));
+    report.check(
+        "a besieging General goes for no ground out of its turn",
+        says[0].as_ref().is_some_and(|w| w.sign.is_none()),
+    );
+    report.check(
+        "and for the ground that comes first when asked",
+        says[1].as_ref().is_some_and(|w| w.sign.is_some())
+            && matches!(goal(&minds), Goal::Heart(_)),
+    );
+}
+
 fn attack(real: &Real, report: &mut Report) {
     let mut p = Piece::new(real, report, 9);
     let at = p.homes[usize::from(FOE)];
@@ -243,11 +398,19 @@ fn attack(real: &Real, report: &mut Report) {
     let whole = standing(&p.world);
     p.call(Ask::Attack, at + Vec2::splat(8.0));
     let said = p.answer(report, "attack");
+    p.play(report, 7, |_, _| false);
+    p.call(Ask::Attack, at);
+    let again = p.answer(report, "attack, asked again");
     let hit = p.play(report, 240, |w, _| standing(w) < whole * 3 / 4);
     report.metric("attack: a quarter of the base down after", seconds(hit));
     report.check(
         "the General says it attacks there",
-        said.is_some_and(|w| w.sign.is_some_and(|(s, _)| s == Sign::Attack)),
+        [said, again]
+            .iter()
+            .flatten()
+            .filter(|w| w.sign.is_some_and(|(s, _)| s == Sign::Attack))
+            .count()
+            == 2,
     );
     report.check("and breaks into the base", hit.is_some());
 }
