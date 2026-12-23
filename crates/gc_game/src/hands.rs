@@ -130,6 +130,20 @@ impl Running {
         )
     }
 
+    /// Whether an island of the HUD hides the middle of regiment `h`.
+    fn under_island(&self, h: RegimentHandle) -> bool {
+        let (screen, _) = self.ui_screen();
+        let middle = (self.world.regiments.position(h)).and_then(|p| {
+            let p = crate::from_fx_vec(p);
+            let at = Vec3::new(p.x, self.heightmap.height_at(p.x, p.y), p.y);
+            crate::hud::project_ahead(self.active_camera().view_proj(), at, screen)
+        });
+        middle.is_some_and(|[x, y]| {
+            let islands = self.hud.islands();
+            islands.iter().any(|r| r.contains(x as i32, y as i32))
+        })
+    }
+
     /// A click on your regiment `h`: it alone (Shift adds or removes it);
     /// with Ctrl, or as the second click on its type, every one of that type
     /// on screen.
@@ -143,7 +157,9 @@ impl Running {
             return;
         }
         self.regiments_in_box(self.field_rect());
-        let shown = (self.boxed.iter()).filter_map(|&h| Some((h, self.unit_of(h)?)));
+        let shown = (self.boxed.iter())
+            .filter(|&&h| !self.under_island(h))
+            .filter_map(|&h| Some((h, self.unit_of(h)?)));
         let mut all = selection::of_type(shown, unit);
         // The one clicked may stand at the very edge.
         all.push(h);

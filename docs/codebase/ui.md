@@ -79,15 +79,16 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - Scale is the window's scale factor times the UI scale setting (75% to 150%) times 1.25 with Larger text (`Settings::effective_ui_scale`), held to what leaves the window `settings::MIN_SCREEN` (853 by 480 UI pixels), so no button is ever off a small window. It is not rounded.
 - The overlay box rounds its scale to a whole number and does not follow the UI scale setting.
 - Menus and panels must fit 1280 by 720. Many tests check it.
-- The band at the screen's foot is `BAR_HEIGHT`, the top bar `TOP_BAR_HEIGHT`. `HudLayout::bar` is that band: panels over the field stand above it. Only the islands in it are opaque (`Hud::islands`, `HudLayout::map_island` and `grid_island`, and the tray's, as wide as its content), so the whole world is drawn and the gaps are the world's. What shows the world (plates, box select) runs to the screen's foot.
-- The top bar measures its chips (`chips_width`) and says less, step by step, until the economy fits.
+- The band at the screen's foot is `BAR_HEIGHT`, the top bar `TOP_BAR_HEIGHT`. `HudLayout::bar` is that band: panels over the field stand above it. Only the islands in it are opaque (`Hud::islands`, `HudLayout::map_island` and `grid_island`, and the tray's, as wide as its content), so the gaps are the world's; `run_hud` tells the renderer of the islands (`Renderer::set_covered`) and the world under them is not shaded. An island must stay opaque. What shows the world (plates, box select) runs to the screen's foot.
+- The top bar measures its chips (`chips_width`) and says less, step by step, until the economy fits. `the_economy_fits_at_1280_whatever_the_faction_the_name_and_the_chips` holds the worst case: a new chip or meter goes there.
 
 ## Clicks
 
 - `Press` is the shared rule: a widget arms when the button goes down on it and fires when it comes up on the same widget. Both `Ui` and `Hud` use it.
 - `Ui` widgets take ids in call order. A widget that comes and goes must keep the count steady with `Ui::reserve_ids`, or the text focus jumps to another field.
 - `Hud::wants` says whether the mouse belongs to the HUD. A panel drawn over the field must be added there, or clicks fall through to the battle. `hero`, `parley`, `placer`, tips and help all do this.
-- The minimap follows the press like a slider, not the release. While the mouse is on the large map (Shift+M, or the button on the small map's corner), no widget under it gets the mouse.
+- The minimap follows the press like a slider, not the release. While the mouse is on the large map (Shift+M, or the button on the small map's corner), no widget under it gets the mouse. The prisoners' panel under its chip works the same way; a click anywhere off it closes it.
+- What a click brings must not move what was clicked: the group tabs stand above the band with a tray or without, or the second click of two would land on a card.
 - `SlotState::Off` does not click. `SlotState::Blocked` clicks, so the game can say why. `Off` with no name is drawn bare; `Blocked` keeps its cloth, with `short`, `lock` and `why` saying what is missing.
 
 ## Data flow for text

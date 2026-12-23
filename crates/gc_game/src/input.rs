@@ -790,6 +790,7 @@ impl Running {
                 self.finish_ping();
             }
             (MouseButton::Left, ElementState::Pressed) => {
+                self.hud.close_orders();
                 // A release missed (focus lost mid-press) is not waited for.
                 self.input.alt_left = false;
                 self.input.left_down = self.input.cursor;

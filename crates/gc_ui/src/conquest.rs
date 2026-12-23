@@ -366,8 +366,10 @@ fn resources_end(draw: &mut DrawList, area: Rect, t: &TopBar, gap: i32) -> i32 {
         }));
     }
     if t.walled {
+        // Where room is short the word says it alone.
+        let label = if gap == TOP_GAP { "Town" } else { "" };
         items.push(Box::new(move |d, x| {
-            top_item(d, x, y, limit, "Town", "Walled", theme::WODE)
+            top_item(d, x, y, limit, label, "Walled", theme::WODE)
         }));
     }
     if t.upkeep_percent < 100 {

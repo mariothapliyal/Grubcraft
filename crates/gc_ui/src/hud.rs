@@ -780,8 +780,9 @@ pub struct Hud {
     islands: Vec<Rect>,
     /// The prisoners' and beacon's panel under its chip is open.
     orders_open: bool,
-    /// Where that chip was last drawn.
+    /// Where that chip and that panel were last drawn.
     orders_chip: Option<Rect>,
+    orders_panel: Option<Rect>,
     /// Which of `over` are alert badges.
     badges: std::ops::Range<usize>,
     /// The control-group bar as last drawn.
@@ -926,10 +927,10 @@ const TIP_BEACON: u32 = 108;
 const TIP_ITEM: u32 = 120;
 /// Army shape chips' tooltips use this and their place.
 const TIP_SHAPE: u32 = 110;
-const TIP_STAT: u32 = 140;
-const TIP_SKY: u32 = 144;
-const TIP_SEASON: u32 = 145;
-const TIP_ORDERS: u32 = 146;
+const TIP_STAT: u32 = 170;
+const TIP_SKY: u32 = 174;
+const TIP_SEASON: u32 = 175;
+const TIP_ORDERS: u32 = 176;
 
 /// What a tooltip says, about the button `id` at `anchor`.
 #[derive(Clone, Debug)]
@@ -1181,8 +1182,8 @@ impl Hud {
     /// Whether a click at `mouse` belongs to the HUD rather than the world.
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
         let layout = HudLayout::new(screen);
-        // The rows a UI scale leaves under the last whole pixel count as it.
-        let (x, y) = (mouse.0, mouse.1.min(screen.1 - 1));
+        // What a UI scale leaves past the last whole pixel counts as it.
+        let (x, y) = (mouse.0.min(screen.0 - 1), mouse.1.min(screen.1 - 1));
         self.dragging.is_some()
             || [layout.map_island, layout.grid_island]
                 .iter()
@@ -1239,18 +1240,23 @@ impl Hud {
     ) {
         let layout = HudLayout::new(screen);
         self.tip = None;
-        // What lies under the large map has no mouse while the map has it.
-        let on_maps = input;
+        // What lies under the prisoners' panel has no mouse while the panel
+        // has it, nor what lies under the large map while the map does.
+        let on_panel = input;
+        let away = |hidden: bool| HudInput {
+            mouse: if hidden { NOWHERE } else { input.mouse },
+            ..input
+        };
+        let (mx, my) = input.mouse;
+        let panel = self.orders_panel.filter(|_| self.dragging.is_none());
+        let on_maps = away(panel.is_some_and(|r| r.contains(mx, my)));
         let big_map = data.minimap.large.map(|banners| {
             let powers = (!data.powers.is_empty()).then_some(powers::ROW_BOTTOM);
             layout.big_map(screen, banners.max(powers.unwrap_or(0)))
         });
         self.big_map = big_map;
-        let covered = big_map.is_some_and(|r| r.inset(-5).contains(input.mouse.0, input.mouse.1));
-        let input = HudInput {
-            mouse: if covered { NOWHERE } else { input.mouse },
-            ..input
-        };
+        let covered = big_map.is_some_and(|r| r.inset(-5).contains(mx, my));
+        let input = away(covered || on_maps.mouse == NOWHERE);
         self.over.clear();
         self.islands.clear();
         self.islands.push(layout.map_island);
@@ -1311,25 +1317,20 @@ impl Hud {
             &mut self.over,
             events,
         );
-        // The group bar stands over the tray, past the tall minimap and a
-        // hero's panel and short of the idle-worker button; with no tray it
-        // takes the tray's place at the screen's foot.
+        // The group bar stands on the islands' line, past the tall minimap
+        // and a hero's panel and short of the idle-worker button. It keeps
+        // that place with no tray under it: the first click of two on a tab
+        // brings the tray, and the second must find the tab.
         let mut left = data.hero.map_or(0, |_| hero::PANEL_RIGHT);
-        if tall || tray.is_none() {
+        if tall {
             left = left.max(layout.map_island.right());
         }
-        let mut right = (data.alerts.idle_workers).map_or(layout.field.right(), |_| {
+        let right = (data.alerts.idle_workers).map_or(layout.field.right(), |_| {
             alerts::idle_button(layout.field).x
         });
-        let foot_of_bar = if tray.is_some() {
-            layout.bar.y
-        } else {
-            right = right.min(layout.grid_island.x);
-            screen.1
-        };
         let (group_bar, bar_tip) = group_bar::draw(
             draw,
-            (left, foot_of_bar, right),
+            (left, layout.bar.y, right),
             input,
             &mut self.press,
             &data.groups,
@@ -1353,7 +1354,7 @@ impl Hud {
         let idle_button = usize::from(data.alerts.idle_workers.is_some());
         self.badges = first_badge..self.over.len() - idle_button;
         // The chat stands over the hero's panel and the group bar, not on them.
-        let over_bar = group_bar.map_or(layout.bar.y, |b| b.y.min(layout.bar.y));
+        let over_bar = group_bar.map_or(layout.bar.y, |b| b.y);
         self.group_bar = group_bar;
         let mut chat_field = layout.field;
         let top = data.hero.map_or(over_bar, |_| hero::panel_top(foot));
@@ -1433,7 +1434,7 @@ impl Hud {
                 self.over.push(r);
             }
         }
-        self.orders_panel(draw, screen, input, data, events);
+        self.orders_panel = self.draw_orders(draw, screen, on_panel, data, events);
         self.finish_tooltip(draw, screen, input);
         self.press.end_frame(input.left_released);
     }
@@ -1677,7 +1678,7 @@ impl Hud {
             };
             let r = Rect::new(right - w, chip_y, w, chip_h);
             right = r.x - gap;
-            let (hot, down) = self.top_button(
+            let hot = self.top_button(
                 draw,
                 r,
                 widget,
@@ -1692,7 +1693,6 @@ impl Hud {
             // Open, the panel itself is the explanation (and sits just below).
             let open = widget == WIDGET_HELP && data.help.is_some()
                 || widget == WIDGET_PLACE && data.picker.as_ref().is_some_and(|p| p.open);
-            let _ = down;
             if hot && !open {
                 self.tip = Some(Tip {
                     id: tip,
@@ -1725,20 +1725,14 @@ impl Hud {
             let Some(h) = chip else {
                 continue;
             };
-            let word = if tight < TIGHTEST || widget == WIDGET_DISMISS {
-                h.label
-            } else {
-                ""
-            };
-            let w = if word.is_empty() {
-                ICON_CHIP_W
-            } else {
-                34 + text_width(word, 1)
-            };
+            // Handing over goes to its picture a step before dismissing.
+            let step = TIGHTEST - u8::from(widget == WIDGET_HANDOVER);
+            let word = if tight < step { h.label } else { "" };
+            let w = worded(word, tight < step);
             let r = Rect::new(right - w, chip_y, w, chip_h);
             right = r.x - gap;
             let lit = h.lit || widget == WIDGET_HANDOVER;
-            let (hot, _) = self.top_button(
+            let hot = self.top_button(
                 draw,
                 r,
                 widget,
@@ -1767,8 +1761,9 @@ impl Hud {
         if orders.is_empty() {
             self.orders_open = false;
         } else {
-            let name = orders_name(&orders);
-            let w = 34 + text_width(name, 1);
+            let (name, icon) = orders_name(&orders);
+            let words = tight < TIGHTEST;
+            let w = worded(name, words);
             let r = Rect::new(right - w, chip_y, w, chip_h);
             right = r.x - gap;
             let hot = r.contains(input.mouse.0, input.mouse.1);
@@ -1787,8 +1782,8 @@ impl Hud {
                 draw,
                 r,
                 (down, hot || self.orders_open, lit),
-                Icon::Flag,
-                name,
+                icon,
+                if words { name } else { "" },
             );
             if hot && !self.orders_open {
                 self.tip = Some(Tip {
@@ -1879,7 +1874,7 @@ impl Hud {
     }
 
     /// One weld button of the top bar: its click, and whether the mouse is
-    /// on it and holds it.
+    /// on it.
     #[allow(clippy::too_many_arguments)]
     fn top_button(
         &mut self,
@@ -1893,7 +1888,7 @@ impl Hud {
         word: &str,
         event: &HudEvent,
         events: &mut Vec<HudEvent>,
-    ) -> (bool, bool) {
+    ) -> bool {
         let hot = r.contains(input.mouse.0, input.mouse.1);
         let (clicked, down) = self.press.widget(
             widget,
@@ -1906,21 +1901,20 @@ impl Hud {
             events.push(*event);
         }
         top_chip(draw, r, (down, hot || open, lit), icon, word);
-        (hot, down)
+        hot
     }
 
     /// The panel under the prisoners' chip: its buttons, one under another.
-    fn orders_panel(
+    /// Hands back where it stands, if it is open.
+    fn draw_orders(
         &mut self,
         draw: &mut DrawList,
         screen: (i32, i32),
         input: HudInput,
         data: &HudData,
         events: &mut Vec<HudEvent>,
-    ) {
-        let Some(chip) = self.orders_chip.filter(|_| self.orders_open) else {
-            return;
-        };
+    ) -> Option<Rect> {
+        let chip = self.orders_chip.filter(|_| self.orders_open)?;
         let chips = order_chips(data);
         let w = 16
             + (chips.iter())
@@ -1936,13 +1930,13 @@ impl Hud {
             && !chip.contains(input.mouse.0, input.mouse.1)
         {
             self.orders_open = false;
-            return;
+            return None;
         }
         island(draw, r);
         self.over.push(r);
         for (i, (h, widget, tip, name, event)) in chips.into_iter().enumerate() {
             let b = Rect::new(r.x + 8, r.y + 10 + i as i32 * 30, r.w - 16, 24);
-            let (hot, _) = self.top_button(
+            let hot = self.top_button(
                 draw,
                 b,
                 widget,
@@ -1965,6 +1959,7 @@ impl Hud {
                 });
             }
         }
+        Some(r)
     }
 
     fn grid(
@@ -2442,7 +2437,7 @@ impl Hud {
 /// A square chip with its picture alone.
 const ICON_CHIP_W: i32 = 28;
 /// How many steps the top bar's chips can say less by.
-const TIGHTEST: u8 = 4;
+const TIGHTEST: u8 = 5;
 
 /// A weld button of the top bar: `(down, hot, lit)`.
 fn top_chip(draw: &mut DrawList, r: Rect, state: (bool, bool, bool), icon: Icon, word: &str) {
@@ -2503,11 +2498,22 @@ fn order_chips<'a>(data: &HudData<'a>) -> Vec<OrderChip<'a>> {
     .collect()
 }
 
-fn orders_name(orders: &[OrderChip]) -> &'static str {
+/// What the chip over `orders` is called, and its picture.
+fn orders_name(orders: &[OrderChip]) -> (&'static str, Icon) {
     if orders.iter().all(|o| o.1 == WIDGET_BEACON) {
-        "Beacon"
+        ("Beacon", Icon::Torch)
     } else {
-        "Prisoners"
+        ("Prisoners", Icon::Spear)
+    }
+}
+
+/// How wide a weld button is with its picture and `label`, or its picture
+/// alone.
+fn worded(label: &str, words: bool) -> i32 {
+    if words {
+        34 + text_width(label, 1)
+    } else {
+        ICON_CHIP_W
     }
 }
 
@@ -2527,10 +2533,14 @@ fn season_text(season: &str, tight: u8) -> &str {
     }
 }
 
+/// The most a side's name takes of the top bar where room is short.
+const SHORT_SIDE_W: i32 = 90;
+
 fn mode_text(st: &StatusStrip, tight: u8) -> String {
     match (st.side.is_empty(), tight >= 3) {
         (true, _) => st.mode.to_string(),
-        (false, true) => st.side.to_string(),
+        (false, true) if tight == TIGHTEST => fit(st.side, 1, SHORT_SIDE_W * 2 / 3),
+        (false, true) => fit(st.side, 1, SHORT_SIDE_W),
         (false, false) => format!("{}: {}", st.mode, st.side),
     }
 }
@@ -2552,18 +2562,14 @@ fn chips_width(data: &HudData, tight: u8) -> i32 {
         widths.push(button("Place"));
     }
     if let Some(h) = data.handover {
-        widths.push(if tight < TIGHTEST {
-            34 + text_width(h.label, 1)
-        } else {
-            ICON_CHIP_W
-        });
+        widths.push(worded(h.label, tight < TIGHTEST - 1));
     }
     if let Some(h) = data.dismiss {
-        widths.push(34 + text_width(h.label, 1));
+        widths.push(worded(h.label, tight < TIGHTEST));
     }
     let orders = order_chips(data);
     if !orders.is_empty() {
-        widths.push(34 + text_width(orders_name(&orders), 1));
+        widths.push(worded(orders_name(&orders).0, tight < TIGHTEST));
     }
     if let Some(secs) = st.clock_secs {
         widths.push(status_width(Icon::None, &conquest::clock(secs)));
@@ -3374,6 +3380,7 @@ mod tests {
         groups: GroupBar<'a>,
         grid: Option<[GridSlot<'a>; GRID_SLOTS]>,
         help: Option<HelpScroll<'a>>,
+        status: Option<StatusStrip<'a>>,
     }
 
     fn run(hud: &mut Hud, input: HudInput, cards: &[Card]) -> (Vec<HudEvent>, DrawList) {
@@ -3411,7 +3418,7 @@ mod tests {
         });
         let data = HudData {
             grid: &grid,
-            status: StatusStrip::default(),
+            status: extras.status.unwrap_or_default(),
             selection: extras.selection,
             help: extras.help,
             minimap: MinimapData {
@@ -4108,6 +4115,134 @@ mod tests {
     }
 
     #[test]
+    fn the_economy_fits_at_1280_whatever_the_faction_the_name_and_the_chips() {
+        let base = all_chips().top.unwrap();
+        let none = TopBar {
+            tithe: None,
+            ..base
+        };
+        let meters = [
+            base,
+            TopBar {
+                honor: Some(100),
+                ..none
+            },
+            TopBar {
+                larvae: 12,
+                larva_room: 24,
+                ..none
+            },
+            TopBar {
+                resonance: 100,
+                chords: 12,
+                ..none
+            },
+        ];
+        for top in meters {
+            for net in [None, Some(("out of sync", theme::MADDER))] {
+                let extras = Extras {
+                    top: Some(top),
+                    status: Some(StatusStrip {
+                        mode: "Conquest",
+                        side: "Wilhelmina the Unready (Player)",
+                        speed: "1.5x",
+                        clock_secs: Some(35_999),
+                        sky: "Fog: sight 40%, mud by the water",
+                        season: "Autumn: harvest",
+                        net,
+                        ..StatusStrip::default()
+                    }),
+                    ..all_chips()
+                };
+                let mut hud = Hud::default();
+                let (_, d) = run_on((1280, 720), &mut hud, HudInput::default(), &[], extras);
+                let text = words(&d);
+                // The last item there is, so all before it too.
+                assert!(text.contains("70%"), "{top:?}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_tab_stays_under_the_mouse_when_its_click_brings_the_tray() {
+        let tabs = [group_bar::GroupTab {
+            key: 1,
+            icon: Icon::Sword,
+            picture: None,
+            count: 7,
+            buildings: false,
+            health: 1.0,
+            fighting: false,
+            army: false,
+            lit: false,
+        }];
+        for screen in [(1280, 720), (1920, 1080)] {
+            let place = |selection| {
+                let extras = Extras {
+                    selection,
+                    groups: GroupBar {
+                        army_button: true,
+                        tabs: &tabs,
+                    },
+                    ..Extras::default()
+                };
+                let mut hud = Hud::default();
+                run_on(screen, &mut hud, HudInput::default(), &[card(0)], extras);
+                (hud.islands().len(), hud.group_bar().expect("tabs"))
+            };
+            let mut none = Hud::default();
+            let extras = Extras {
+                groups: GroupBar {
+                    army_button: true,
+                    tabs: &tabs,
+                },
+                ..Extras::default()
+            };
+            run_on(screen, &mut none, HudInput::default(), &[], extras);
+            assert_eq!(none.islands().len(), 2);
+            assert_eq!((3, none.group_bar().unwrap()), place(Some(lone())));
+        }
+    }
+
+    #[test]
+    fn the_prisoners_panel_keeps_its_clicks_from_what_is_under_it() {
+        let screen = (960, 540);
+        let powers = ["One", "Two", "Three", "Four"].map(|name| PowerButton {
+            name,
+            detail: "",
+            state: SlotState::Ready,
+        });
+        let extras = || Extras {
+            powers: &powers,
+            ..all_chips()
+        };
+        let mut hud = Hud::default();
+        run_on(screen, &mut hud, HudInput::default(), &[], extras());
+        hud.orders_open = true;
+        run_on(screen, &mut hud, HudInput::default(), &[], extras());
+        let panel = hud.orders_panel.expect("open");
+        let field = HudLayout::new(screen).field;
+        let shared = (0..powers.len())
+            .find_map(|i| powers::button_rect(field, i).intersect(panel))
+            .expect("the panel hangs over a power");
+        let mut fired = Vec::new();
+        for y in shared.y..shared.bottom() {
+            for (left_pressed, left_released) in [(true, false), (false, true)] {
+                let input = HudInput {
+                    mouse: (shared.x + shared.w / 2, y),
+                    left_pressed,
+                    left_released,
+                    ..HudInput::default()
+                };
+                fired.extend(run_on(screen, &mut hud, input, &[], extras()).0);
+            }
+        }
+        assert!(fired.contains(&HudEvent::Ransom), "{fired:?}");
+        assert!(!fired.iter().any(|e| matches!(e, HudEvent::Power(_))));
+        assert!(hud.orders_open);
+    }
+
+    #[test]
     fn the_economy_is_whole_at_1280_with_every_chip_on() {
         let t = terrain();
         let grid = std::array::from_fn(|_| GridSlot::default());
@@ -4601,10 +4736,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_tray_says_so() {
+    fn with_nothing_selected_there_is_no_tray() {
         let mut hud = Hud::default();
         let (_, draw) = run(&mut hud, HudInput::default(), &[]);
         assert!(draw.quads.len() > 10);
+        assert_eq!(hud.islands().len(), 2);
     }
 
     fn top_bar() -> TopBar {

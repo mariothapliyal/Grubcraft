@@ -542,6 +542,8 @@ impl Running {
             "Replay"
         } else if self.battle.is_none() && self.online.is_none() {
             "Sandbox"
+        } else if self.world.siege_view().is_some() {
+            "Siege"
         } else if self.conquest_match() {
             "Conquest"
         } else {
@@ -828,8 +830,6 @@ impl Running {
             && !self.look_grabbed
     }
 
-    /// Whether a mouse click now belongs to the HUD, not the battlefield.
-    pub fn hud_wants_mouse(&self) -> bool {
     /// The islands that stand whatever is selected, as shares of the window,
     /// for leaving out what is under them; none when the HUD is not drawn.
     /// (The tray may go before this frame is drawn.)
@@ -852,6 +852,8 @@ impl Running {
             .to_vec()
     }
 
+    /// Whether a mouse click now belongs to the HUD, not the battlefield.
+    pub fn hud_wants_mouse(&self) -> bool {
         self.match_started
             && !self.menu_open
             && self.hud.wants(self.ui_screen().0, self.ui_cursor())
@@ -1048,8 +1050,9 @@ impl Running {
             pauses_left,
         });
         let wheel = self.talk.ping_press.map(|p| Wheel {
-            centre: p.screen,
+            press: p.screen,
             mouse: cursor,
+            screen_h: screen.1,
         });
         let help_notes = if self.hud.help {
             self.help_notes()
@@ -1779,9 +1782,6 @@ impl Running {
             &self.hud.draw,
             scale,
         );
-
-        let events = std::mem::take(&mut self.hud.events);
-        for e in &events {
         // The islands are opaque, down to a pixel past their foot.
         self.renderer.set_covered(
             self.hud
@@ -1790,6 +1790,9 @@ impl Running {
                 .iter()
                 .map(|r| [r.x, r.y, r.right(), r.bottom() + 1].map(|v| v as f32)),
         );
+
+        let events = std::mem::take(&mut self.hud.events);
+        for e in &events {
             self.apply_hud_event(*e);
         }
         self.hud.events = events;

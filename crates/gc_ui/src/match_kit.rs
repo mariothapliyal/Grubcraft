@@ -364,21 +364,33 @@ pub fn catch_up_lines(c: &CatchUpBanner) -> [String; 2] {
 }
 
 /// The ping wheel while Alt and the left button are held: where the press
-/// was and where the mouse is now, in UI pixels.
+/// was and where the mouse is now, in UI pixels, on a screen this tall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wheel {
-    pub centre: (i32, i32),
+    pub press: (i32, i32),
     pub mouse: (i32, i32),
+    pub screen_h: i32,
 }
 
 impl Wheel {
-    /// What letting go now would ping.
+    /// The wheel's middle: where the press was, or above it at the screen's
+    /// foot, so that the plate under the middle is on the screen.
+    fn centre(&self) -> (i32, i32) {
+        let foot = self.screen_h - WHEEL_Y - 16;
+        (self.press.0, self.press.1.min(foot))
+    }
+
+    /// What letting go now would ping: "Look here" before the wheel shows.
     pub fn pick(&self) -> PingKind {
-        wheel_pick(self.mouse.0 - self.centre.0, self.mouse.1 - self.centre.1)
+        if !self.showing() {
+            return PingKind::Look;
+        }
+        let (cx, cy) = self.centre();
+        wheel_pick(self.mouse.0 - cx, self.mouse.1 - cy)
     }
 
     fn showing(&self) -> bool {
-        let (dx, dy) = (self.mouse.0 - self.centre.0, self.mouse.1 - self.centre.1);
+        let (dx, dy) = (self.mouse.0 - self.press.0, self.mouse.1 - self.press.1);
         dx * dx + dy * dy >= WHEEL_SHOW * WHEEL_SHOW
     }
 }
@@ -851,7 +863,7 @@ fn pause_banner(draw: &mut DrawList, field: Rect, p: &PauseBanner) {
 
 /// The four plates and the middle one of the ping wheel, the pick lit.
 fn wheel(draw: &mut DrawList, w: &Wheel) {
-    let (cx, cy) = w.centre;
+    let (cx, cy) = w.centre();
     let pick = w.pick();
     draw.rect(
         Rect::new(
@@ -1231,10 +1243,26 @@ mod tests {
     }
 
     #[test]
+    fn every_ping_can_be_picked_at_the_screens_foot() {
+        let at = |mouse| Wheel {
+            press: (600, 715),
+            mouse,
+            screen_h: 720,
+        };
+        assert_eq!(at((600, 715)).pick(), PingKind::Look);
+        assert_eq!(at((606, 719)).pick(), PingKind::Defend);
+        assert_eq!(at((600, 658)).pick(), PingKind::Look);
+        assert_eq!(at((600, 600)).pick(), PingKind::Attack);
+        assert_eq!(at((690, 660)).pick(), PingKind::OnMyWay);
+        assert_eq!(at((510, 660)).pick(), PingKind::Danger);
+    }
+
+    #[test]
     fn the_wheel_shows_after_a_drag_with_the_pick_lit() {
         let at = |mouse| KitData {
             wheel: Some(Wheel {
-                centre: (400, 300),
+                screen_h: 720,
+                press: (400, 300),
                 mouse,
             }),
             ..KitData::default()

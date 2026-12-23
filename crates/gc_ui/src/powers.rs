@@ -49,7 +49,7 @@ pub fn row_rect(field: Rect, n: usize) -> Option<Rect> {
 }
 
 /// Where button `i` sits: a row from the `field`'s top-left corner.
-fn button_rect(field: Rect, i: usize) -> Rect {
+pub(crate) fn button_rect(field: Rect, i: usize) -> Rect {
     let w = button_width(field);
     Rect::new(
         field.x + INDENT + i as i32 * (w + GAP),
