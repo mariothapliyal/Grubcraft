@@ -258,7 +258,11 @@ const CLOSER: &[(&str, f32, [f32; 2])] = &[
     ("Skyglass", 0.82, [0.0, 0.0]),
     ("Yari Ashigaru", 1.25, [0.0, -0.1]),
     ("Yumi Ashigaru", 1.45, [0.0, -0.25]),
+    ("The Daimyo", 0.80, [0.0, -0.36]),
 ];
+
+/// Models turned away from the usual angle to show the face.
+const TURNED: &[(&str, f32)] = &[("The Daimyo", 22.0)];
 
 /// Washes for models painted so alike that shape alone leaves them close.
 const TINTED: &[(&str, [f32; 3])] = &[
@@ -301,13 +305,16 @@ fn subject(name: String, building: bool, level: u8) -> Subject {
         .find(|c| c.0 == model_name)
         .map_or((1.0, [0.0; 2]), |c| (c.1, c.2));
     Subject {
-        model: model_name,
+        model: model_name.clone(),
         parts,
         frame: if whole { Frame::Whole } else { Frame::Bust },
         yaw: match (building, name.ends_with("Ramp") || name == "Glass Stair") {
             (_, true) => -68.0,
             (true, _) => -35.0,
-            _ => -28.0,
+            _ => TURNED
+                .iter()
+                .find(|t| t.0 == model_name)
+                .map_or(-28.0, |t| t.1),
         },
         pitch: if whole { 20.0 } else { -2.0 },
         zoom,

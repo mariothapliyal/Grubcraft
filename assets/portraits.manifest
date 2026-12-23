@@ -3,10 +3,10 @@
 manifest = 1
 baker = gc_artbake portraits 1
 schema = 1
-pack = 2e901350febfcc35c46187bc81c5d2a8
-pack_bytes = 1823291
+pack = 99fe1e0cefc76de0e93a563a232ab4ed
+pack_bytes = 1827446
 list = f588d5b8ccae71687c1bd2b5bc5628c6
-code = 1c9ed43b3fe66a43eb0421bdef6a55a2
+code = f108d25de5456db83fe2912519e5dbc9
 source models.pak = 4f977e51680f727369084c787cd63d48
 source buildings/bridges.pak = a33a1192b1642fd61d2626377df805ec
 source buildings/brood.pak = a01a9704920ee0c0b7125b4cbdd6fc9d
