@@ -6,9 +6,14 @@
 //! side spends its war chest, supply stays inside the Siege's caps, and the
 //! attackers bring a siege train and work the walls with it.
 //!
-//! Attackers take ground in about four 1v1s of five (19 of 24, over every
-//! pair of factions and two seeds, 2026-12-23), so no single one is held to
-//! it, but half of the four are.
+//! Not every 1v1's attackers take ground, so no single one is held to it,
+//! but half of the four are. Over every pair of factions and three seeds
+//! (2026-12-23, fifteen minutes each) they took some in 24 of 36, and in 13
+//! of those some of it from the defenders: the rest was the first act's open
+//! ground, which nobody holds at the start. By attacker: Concord 9 of 9,
+//! Ember 8, Brood 6 and Choir 1. The Choir's one is the pair and seed played
+//! here, so this scenario does not show how badly it attacks. In ten minutes
+//! the 2v3 and the 3v3 take the open ground only.
 
 use gc_ai::Difficulty;
 use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
@@ -43,6 +48,8 @@ const SIM_HEAP_BUDGET: usize = 48 << 20;
 #[derive(Default)]
 pub(super) struct Played {
     pub(super) taken_by_attackers: usize,
+    /// Of those, the ones the defenders held.
+    from_defenders: usize,
     retaken: usize,
     /// Every player's supply cap stayed inside the Siege's.
     capped: bool,
@@ -137,6 +144,7 @@ pub(super) fn play_sized(
                 Event::HoldingTaken { by, from, .. } => {
                     if attacking(by) {
                         out.taken_by_attackers += 1;
+                        out.from_defenders += usize::from(from.is_some_and(|f| !attacking(f)));
                     } else if from.is_some() {
                         out.retaken += 1;
                     }
@@ -211,8 +219,8 @@ impl Must {
 pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, must: Must) {
     let (attacked, retaken) = (p.taken_by_attackers, p.retaken);
     report.metric(
-        format!("{label}: holdings taken by the attackers"),
-        attacked,
+        format!("{label}: holdings taken by the attackers, of them from the defenders"),
+        format!("{attacked} / {}", p.from_defenders),
     );
     report.metric(
         format!("{label}: holdings taken back by the defenders"),
