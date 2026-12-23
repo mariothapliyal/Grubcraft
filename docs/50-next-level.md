@@ -215,6 +215,7 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 3b. News, objectives and refusals (UI-2, -7, GAME-APP-22) | built 2026-12-23; an order that goes nowhere still says nothing in some cases | #513 |
 | 3c. The minimap (UI-3) | built 2026-12-23: land, fog, buildings, orders from it, and a large map on Shift+M | #513 |
 | 3d. The hands of the genre (UI-5, GAME-APP-6) | built 2026-12-23: select by type, a group bar, Tab between types, several buildings at once | #513 |
+| 3, part two. Plates, grid buttons that explain themselves, islands at the screen's foot (UI-9, -10, -11, PRESENTATION-8) | built 2026-12-23: a plate over every regiment, buttons that say what is missing, and a minimap, tray and grid with the field between them; the economy is always whole at 1280 wide | - |
 | 3f. A camera with weight (GAME-APP-10) | built 2026-12-23 | #513 |
 | 3g. Colour-blind palettes, banners, settings in pages (UI-12, -13, GAME-APP-11) | built 2026-12-23; rebinding the keys (UI-14) still to come | #513 |
 | 3h. The first ten minutes (UI-8, -17, DESIGN-10) | built 2026-12-23: Skirmish from the menu, a lobby that remembers, a welcome card, tutorial rings | #513 |
