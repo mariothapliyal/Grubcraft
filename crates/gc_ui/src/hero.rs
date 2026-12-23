@@ -22,8 +22,6 @@ const ROW_H: i32 = 24;
 const ABILITY_W: i32 = 40;
 const ITEM_W: i32 = 24;
 const GAP: i32 = 3;
-/// The panel's right edge, for what stands beside it.
-pub(crate) const PANEL_RIGHT: i32 = MARGIN + WIDTH;
 const XP_COLOR: [u8; 4] = theme::WOAD;
 
 /// One of a hero's two abilities (the basic one and the ultimate).

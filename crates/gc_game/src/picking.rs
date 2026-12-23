@@ -4,7 +4,7 @@ use gc_sim::{PlayerId, RegimentHandle, StructureHandle, StructureView};
 use glam::{Vec2, Vec3};
 
 use crate::camera::{ActiveCamera, RtsCamera};
-use crate::convert::{drawn_pose, drawn_position, fx_to_f32};
+use crate::convert::{banner_model, drawn_pose, drawn_position, fx_to_f32};
 use crate::{
     ATTACK_PICK_TILES, BANNER_LIFT, BANNER_SIZE, COMMANDER_IN, COMMANDER_POLE, MIN_BOX_PIXELS,
     RIDE_PICK_HEIGHT, RIDE_PICK_MARGIN, Running, buildings, camera, puppets,
@@ -312,13 +312,18 @@ impl Running {
     }
 
     /// The world point just over a regiment's banner (the Commander View's
-    /// flag pole), where the HUD hangs its order tab.
+    /// flag pole), where the HUD hangs its plate or order tab: clear of the
+    /// standard a shaken one has planted.
     pub(crate) fn banner_top(&self, r: &gc_sim::RegimentView) -> Vec3 {
         let p = drawn_position(&self.prev_positions, self.alpha, r);
         let lift = if self.commander {
             COMMANDER_POLE[1] * self.banner_zoom() + 1.0
         } else {
-            BANNER_LIFT + self.mark_lift(r) + BANNER_SIZE[1] + 0.6
+            let banner = BANNER_LIFT + self.mark_lift(r) + BANNER_SIZE[1] + 0.6;
+            let standard = banner_model(r.morale)
+                .filter(|_| !self.world.is_worker(r.handle))
+                .map_or(0.0, |m| self.scenery.height_of(m) + 0.3);
+            banner.max(standard)
         };
         Vec3::new(p.x, self.heightmap.height_at(p.x, p.y) + lift, p.y)
     }

@@ -588,11 +588,13 @@ fn draw_ring(draw: &mut DrawList, x: i32, y: i32, r: i32, ms: u64) {
 
 /// Draw the tutorial's marks: `at` is where a point of the ground is on the
 /// screen, `tiles` the map's side, `big_map` where the large map stands if
-/// it is open.
+/// it is open, `islands` what covers the screen's foot.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_marks(
     draw: &mut DrawList,
     screen: (i32, i32),
     big_map: Option<Rect>,
+    islands: &[Rect],
     marks: &[Mark],
     at: impl Fn(Vec2) -> [f32; 2],
     tiles: f32,
@@ -611,7 +613,12 @@ pub(crate) fn draw_marks(
                 // Off the view, the ring stands at the edge it is past.
                 let [x, y] = at(p);
                 let x = (x as i32).clamp(field.x + 40, (field.right() - 40).max(field.x + 40));
-                let y = (y as i32).clamp(field.y + 60, (field.bottom() - 80).max(field.y + 60));
+                // Between the islands it goes down to the screen's foot.
+                let around = Rect::new(x - 30, y as i32 - 30, 60, 60);
+                let gap = around.bottom() < screen.1
+                    && islands.iter().all(|r| r.intersect(around).is_none());
+                let low = if gap { screen.1 } else { field.bottom() - 80 };
+                let y = (y as i32).clamp(field.y + 60, low.max(field.y + 60));
                 // A spot under the large map is ringed on that map.
                 match big_map.filter(|m| m.inset(-32).contains(x, y)) {
                     Some(m) => {
@@ -766,10 +773,12 @@ impl Running {
             }
             if let Some(card) = card {
                 let (view_proj, ground) = (self.camera.view_proj(), &self.heightmap);
+                let islands = self.hud.islands().to_vec();
                 draw_marks(
                     &mut self.hud.draw,
                     screen,
                     big_map,
+                    &islands,
                     &marks,
                     |p| {
                         let at = Vec3::new(p.x, ground.height_at(p.x, p.y), p.y);
@@ -832,6 +841,26 @@ mod tests {
     }
 
     #[test]
+    fn a_spot_between_the_islands_is_ringed_where_it_is() {
+        let screen = (1280, 720);
+        let layout = HudLayout::new(screen);
+        let islands = [layout.map_island, layout.grid_island];
+        let foot = |at: (i32, i32)| {
+            let mut draw = DrawList::default();
+            let mark = [Mark::World(Vec2::ZERO)];
+            let at = |_| [at.0 as f32, at.1 as f32];
+            draw_marks(&mut draw, screen, None, &islands, &mark, at, 128.0, 0);
+            let low = (draw.quads.iter()).map(|q| i32::from(q.pos[1] + q.size[1]));
+            low.max().unwrap()
+        };
+        // The ring's foot is some thirty pixels under its middle.
+        assert!((670..700).contains(&foot((640, 650))));
+        // Under an island, and past the screen, it stands above the band.
+        assert!(foot((layout.grid.x + 60, 650)) < layout.bar.y);
+        assert!(foot((640, 2000)) < layout.bar.y);
+    }
+
+    #[test]
     fn a_spot_under_the_large_map_is_ringed_on_the_map() {
         let screen = (1280, 720);
         let big = HudLayout::new(screen).big_map(screen, 60);
@@ -841,7 +870,7 @@ mod tests {
             let mut draw = DrawList::default();
             let mark = [Mark::World(Vec2::new(32.0, 32.0))];
             let at = |_| [at.0 as f32, at.1 as f32];
-            draw_marks(&mut draw, screen, big_map, &mark, at, 128.0, 0);
+            draw_marks(&mut draw, screen, big_map, &[], &mark, at, 128.0, 0);
             let xs = draw.quads.iter().map(|q| i32::from(q.pos[0]));
             (xs.clone().min().unwrap() + xs.max().unwrap()) / 2
         };

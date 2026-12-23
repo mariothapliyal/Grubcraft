@@ -15,6 +15,7 @@ use gc_platform::logln;
 mod baked;
 mod budget;
 mod contact;
+mod covered;
 mod debug_font;
 mod detail;
 mod ecology;
@@ -251,15 +252,6 @@ pub const GROUND_MOSS: u8 = 12;
 /// draws the world at.
 pub const MIN_WORLD_SCALE: f32 = 0.5;
 
-/// The most of the window's height [`Renderer::set_covered`] takes as
-/// covered.
-const MAX_COVERED: f32 = 0.9;
-/// How much less than the covered share the world pass leaves undrawn, as a
-/// share of the window's height: the screen shake moves the picture by up to
-/// 0.7% and zooms it by up to 1.4%, and the tilt-shift blur and the glow
-/// read a few texels past what shows.
-const COVER_MARGIN: f32 = 0.03;
-
 /// How the renderer is set up. The draw switches exist to measure what each
 /// part of the frame costs on real machines.
 #[derive(Clone, Copy, Debug)]
@@ -394,14 +386,15 @@ pub struct RenderStats {
 }
 
 /// What a frame draws, for leaving out the soldiers nobody would see: the
-/// camera's view less what the interface covers, and, with shadows on, what
+/// camera's view less what the interface covers and, with shadows on, what
 /// can cast a shadow into it (a soldier outside the screen can still be
 /// seen by his shadow). Also the camera's whole view, for sounds and effects
 /// that should start under the interface too (`in_view`).
 #[derive(Clone, Copy, Debug)]
 pub struct Cull {
     camera: [Vec4; 6],
-    view: [Vec4; 6],
+    /// What opaque interface hides, each a wedge from the eye.
+    covered: [Option<[Vec4; 5]>; CULL_RECTS],
     sun: Option<SunCull>,
 }
 
@@ -425,6 +418,9 @@ pub(crate) struct Sweep {
     /// How far past a caster's own width its shadow's soft edge reaches.
     pub soft: f32,
 }
+
+/// The most covered rectangles a [`Cull`] knows.
+const CULL_RECTS: usize = 2;
 
 /// Where a figure is seen ([`Cull::shown`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -462,21 +458,21 @@ impl Cull {
     /// Sees everything; for before the first frame.
     pub const EVERYTHING: Cull = Cull {
         camera: [Vec4::new(0.0, 0.0, 0.0, 1.0); 6],
-        view: [Vec4::new(0.0, 0.0, 0.0, 1.0); 6],
+        covered: [None; CULL_RECTS],
         sun: None,
     };
 
-    /// `camera` is what is drawn of `view`; `sun` the sun's map and, to test
+    /// `camera` is the camera's view; `sun` the sun's map and, to test
     /// casters against the view, how far their shadows run.
-    fn new(camera: Mat4, view: Mat4, sun: Option<(Mat4, Option<Sweep>)>) -> Cull {
+    fn new(camera: Mat4, sun: Option<(Mat4, Option<Sweep>)>) -> Cull {
         // A broken matrix (a window with no size yet) draws everything
         // rather than nothing.
-        if !camera.is_finite() || !view.is_finite() || sun.is_some_and(|(m, _)| !m.is_finite()) {
+        if !camera.is_finite() || sun.is_some_and(|(m, _)| !m.is_finite()) {
             return Cull::EVERYTHING;
         }
         Cull {
             camera: unit_planes(frustum_planes(camera)),
-            view: unit_planes(frustum_planes(view)),
+            covered: [None; CULL_RECTS],
             sun: sun.map(|(m, sweep)| SunCull {
                 planes: unit_planes(frustum_planes(m)),
                 sweep,
@@ -508,20 +504,33 @@ impl Cull {
             floor: floor - FLOOR_MARGIN,
             soft: texel * SOFT_TEXELS,
         });
-        Cull::new(view_proj, view_proj, Some((sun, sweep)))
+        Cull::new(view_proj, Some((sun, sweep)))
+    }
+
+    /// This cull with `hidden`, in the pixels of a world drawn at `size`,
+    /// covered too.
+    fn beside(mut self, view_proj: Mat4, hidden: &[covered::Pixels], size: (u32, u32)) -> Cull {
+        if view_proj.is_finite() {
+            for (c, &r) in self.covered.iter_mut().zip(hidden) {
+                *c = Some(covered::wedge(view_proj, r, size));
+            }
+        }
+        self
     }
 
     /// Whether a sphere of `radius` around `center` touches the camera's
     /// whole view, the part under the interface too: for sounds, and for
     /// effects that may rise into what is drawn.
     pub fn in_view(&self, center: Vec3, radius: f32) -> bool {
-        inside(&self.view, center, radius)
+        inside(&self.camera, center, radius)
     }
 
     /// Whether a sphere of `radius` around `center` touches the camera's
-    /// view (not only the sun's).
+    /// view (not only the sun's), and not all of it is under the interface.
     pub fn on_screen(&self, center: Vec3, radius: f32) -> bool {
-        inside(&self.camera, center, radius)
+        self.in_view(center, radius)
+            && !(self.covered.iter().flatten())
+                .any(|w| w.iter().all(|p| p.truncate().dot(center) + p.w >= radius))
     }
 
     /// Where a caster within `radius` of `center` is seen. With the sweep
@@ -887,9 +896,12 @@ pub struct Renderer {
     /// while `timing` is on (see [`Renderer::set_gpu_timing`]).
     timer: Option<timing::GpuTimer>,
     timing: bool,
-    /// The share of the window's height that opaque interface covers at its
-    /// foot (see [`Renderer::set_covered`]).
-    covered: f32,
+    /// What opaque interface hides, as shares of the window (see
+    /// [`Renderer::set_covered`]), and the mask it is drawn as.
+    covered: Vec<[f32; 4]>,
+    mask: covered::Mask,
+    /// Screen pixels per UI pixel, as last given to [`Renderer::set_ui`].
+    ui_scale: f32,
     /// The 3D world's resolution as a share of the frame's, each way (see
     /// [`Renderer::set_world_scale`]).
     world_scale: f32,
@@ -1676,6 +1688,7 @@ impl Renderer {
             cache: None,
         });
 
+        let mask = covered::Mask::new(&device, hdr_target);
         let mut soldiers =
             soldiers::make(&device, &bind_group_layout, &layout, &shader, hdr_target);
         if !options.keep_still {
@@ -1890,7 +1903,9 @@ impl Renderer {
             hidden: false,
             timer,
             timing: false,
-            covered: 0.0,
+            covered: Vec::new(),
+            mask,
+            ui_scale: 1.0,
             world_scale: 1.0,
             world_share,
         };
@@ -2314,70 +2329,37 @@ impl Renderer {
         self.stats
     }
 
-    /// What a frame seen through `view_proj` will draw, for [`Cull::sees`].
-    pub fn cull(&self, view_proj: Mat4) -> Cull {
-        let seen = self.seen(view_proj);
+    /// What a frame seen through `view_proj` will draw, for [`Cull::sees`],
+    /// under interface that will surely be opaque at `covered`: left, top,
+    /// right and bottom as shares of the window, two at most.
+    pub fn cull(&self, view_proj: Mat4, covered: &[[f32; 4]]) -> Cull {
         let sun = self.terrain.as_ref().and_then(|t| {
-            let (m, texel) = self.sun_view(seen, t)?;
+            let (m, texel) = self.sun_view(view_proj, t)?;
             let sweep = self.options.sweep_casters.then(|| Sweep {
                 toward_sun: self.look.sun_dir(),
-                floor: t.floor_in_view(&frustum_planes(seen)) - FLOOR_MARGIN,
+                floor: t.floor_in_view(&frustum_planes(view_proj)) - FLOOR_MARGIN,
                 soft: texel * SOFT_TEXELS,
             });
             Some((m, sweep))
         });
-        Cull::new(seen, view_proj, sun)
+        let size = self.world_size();
+        let mut hidden = Vec::new();
+        covered::hidden(covered, size, &mut hidden);
+        Cull::new(view_proj, sun).beside(view_proj, &hidden, size)
     }
 
-    /// Tell the renderer that opaque interface (the match's bottom bar)
-    /// covers this share of the window's height at its foot, from the next
-    /// [`Renderer::cull`] on: the world under it is neither drawn nor shaded,
-    /// nothing only it would show is drawn, and the sun's shadow map covers
-    /// only the ground left in view (so its texels are finer). 0 for none.
-    pub fn set_covered(&mut self, share: f32) {
-        self.covered = if share.is_finite() {
-            share.clamp(0.0, MAX_COVERED)
-        } else {
-            0.0
-        };
-    }
-
-    /// The share of the frame's height left undrawn at its foot: what the
-    /// interface covers, less a margin for the screen shake and the
-    /// picture's blurs, which read a little past what shows.
-    fn cut(&self) -> f32 {
-        (self.covered - COVER_MARGIN).max(0.0)
-    }
-
-    /// The part of `view_proj`'s view that is drawn: its foot cut off where
-    /// the interface covers it (less a margin for the screen shake and the
-    /// picture's blurs, which read a little past what shows), as a view whose
-    /// clip space spans just that part. The view itself when nothing covers it.
-    fn seen(&self, view_proj: Mat4) -> Mat4 {
-        let cut = self.cut();
-        if cut <= 0.0 {
-            return view_proj;
-        }
-        // Clip-space y runs from -1 at the window's foot to 1 at its top;
-        // the drawn part starts at `low`. Stretch it to fill -1 to 1.
-        let low = -1.0 + 2.0 * cut;
-        let a = 2.0 / (1.0 - low);
-        let b = -(1.0 + low) / (1.0 - low);
-        let stretch = Mat4::from_cols(
-            Vec4::X,
-            Vec4::new(0.0, a, 0.0, 0.0),
-            Vec4::Z,
-            Vec4::new(0.0, b, 0.0, 1.0),
+    /// Tell the renderer which parts of the UI last given to
+    /// [`Renderer::set_ui`] are opaque: left, top, right and bottom in its
+    /// pixels, eight at most. The world under them is not shaded. Every
+    /// `set_ui` starts with none.
+    pub fn set_covered(&mut self, rects: impl IntoIterator<Item = [f32; 4]>) {
+        let scale = self.ui_scale;
+        let (w, h) = (self.config.width as f32, self.config.height as f32);
+        self.covered.clear();
+        self.covered.extend(
+            (rects.into_iter().take(covered::MAX_RECTS))
+                .map(|r| [r[0] / w, r[1] / h, r[2] / w, r[3] / h].map(|v| v * scale)),
         );
-        stretch * view_proj
-    }
-
-    /// The rows of the frame the world pass draws, from the top: all but
-    /// what [`Renderer::seen`] cuts off.
-    fn drawn_rows(&self) -> u32 {
-        let cut = self.cut();
-        let h = self.world_size().1;
-        ((h as f32 * (1.0 - cut)).ceil() as u32).clamp(1, h)
     }
 
     /// The sun's view and projection, and the size of one shadow texel in
@@ -2535,6 +2517,8 @@ impl Renderer {
         let scale = (scale * self.options.render_scale).max(0.25);
         let quads = &quads[..quads.len().min(MAX_UI_QUADS)];
         self.ui.set(&self.device, &self.queue, quads, scale);
+        self.ui_scale = scale;
+        self.covered.clear();
     }
 
     /// The picture the UI's live-picture quads show: [`PICTURE_SIDE`] a
@@ -3359,7 +3343,7 @@ impl Renderer {
         let haze = look.hdr(look.haze);
         let shadows = self.options.shadows;
         let (sun_view_proj, texel) = self
-            .sun_view(self.seen(frame.view_proj), terrain)
+            .sun_view(frame.view_proj, terrain)
             .unwrap_or((Mat4::IDENTITY, 0.0));
         // Ultra's shadows: which of the three looks are on (the governor
         // sheds shafts, then the near map, then the hardening edges), and the
@@ -3588,7 +3572,7 @@ impl Renderer {
         // Pick each chunk's level of detail from its distance to the eye,
         // then frustum-cull on the CPU and upload only the visible chunks:
         // those the camera sees, then those the sun sees.
-        let planes = frustum_planes(self.seen(frame.view_proj));
+        let planes = frustum_planes(frame.view_proj);
         let sun_planes = frustum_planes(sun_view_proj);
         let near_planes = near_fit.map(|n| frustum_planes(n.0));
         let n = terrain.chunks_per_side;
@@ -3680,6 +3664,11 @@ impl Renderer {
         // The overlay draws in the composite pass, which a bare frame skips.
         let overlay_visible = !bare && self.overlay.count > 0;
         let ui_visible = !bare && self.ui.count > 0;
+        // A UI that is not drawn hides nothing.
+        let covered = if ui_visible { &self.covered[..] } else { &[] };
+        let mut hidden = Vec::new();
+        covered::hidden(covered, self.world_size(), &mut hidden);
+        self.mask.set(&self.queue, &hidden, self.world_size());
         // The UI's quads are in screen pixels already, so it has no scale.
         for (globals, scale, visible) in [
             (&self.overlay.globals, self.overlay.scale, overlay_visible),
@@ -3717,7 +3706,6 @@ impl Renderer {
 
         // What the ground at each pixel was worked out from: while it holds,
         // the ground is stored once and read back after.
-        let drawn_rows = self.drawn_rows();
         let ground_use = match &mut self.kept_ground {
             Some(k) => {
                 k.marks
@@ -3725,7 +3713,6 @@ impl Renderer {
                 let key = kept_ground::GroundKey {
                     view: frame.view_proj.to_cols_array().map(f32::to_bits),
                     camera: frame.camera_pos.to_array().map(f32::to_bits),
-                    rows: drawn_rows,
                     land: self.land_changes,
                     water: terrain.water_level.to_bits(),
                     // The tier, and the extras the governor has shed (they are in
@@ -3975,12 +3962,8 @@ impl Renderer {
                     t.split(pass, name);
                 }
             };
-            // Nothing under the bottom bar is shaded.
-            let (width, height) = self.world_size();
-            let rows = self.drawn_rows();
-            if rows < height {
-                pass.set_scissor_rect(0, 0, width, rows);
-            }
+            // Nothing under the interface's opaque parts is shaded.
+            draw_calls += self.mask.draw(&mut pass);
             pass.set_bind_group(0, &terrain.bind_group, &[]);
             // Everything opaque that stands on the ground first, the ground
             // after: its costly pixels behind trees, soldiers and buildings
@@ -4057,19 +4040,19 @@ impl Renderer {
                 multiview_mask: None,
             });
             if !bare {
-                // Nor is the world composed under the bottom bar.
-                let (width, height) = (self.config.width, self.config.height);
-                let rows = ((height as f32 * (1.0 - self.cut())).ceil() as u32).clamp(1, height);
-                if rows < height {
-                    pass.set_scissor_rect(0, 0, width, rows);
-                }
+                // Nor is the world composed under them.
+                let size = (self.config.width, self.config.height);
+                let (mut hidden, mut shown) = (Vec::new(), Vec::new());
+                covered::hidden(covered, size, &mut hidden);
+                covered::shown(&hidden, size, &mut shown);
                 pass.set_pipeline(self.post.composite());
                 pass.set_bind_group(0, &self.post_targets.composite_group, &[]);
-                pass.draw(0..3, 0..1);
-                draw_calls += 1;
-                if rows < height {
-                    pass.set_scissor_rect(0, 0, width, height);
+                for [left, top, right, foot] in shown {
+                    pass.set_scissor_rect(left, top, right - left, foot - top);
+                    pass.draw(0..3, 0..1);
+                    draw_calls += 1;
                 }
+                pass.set_scissor_rect(0, 0, size.0, size.1);
             }
             if ui_visible {
                 pass.set_pipeline(&self.ui.pipeline);
@@ -5030,7 +5013,7 @@ mod tests {
         let proj = perspective(1.0, 1.5, 0.5, 500.0);
         let on_screen = Vec3::new(0.0, 1.0, -25.0);
         let behind = Vec3::new(0.0, 1.0, 25.0);
-        let cull = Cull::new(proj * view, proj * view, None);
+        let cull = Cull::new(proj * view, None);
         assert!(cull.sees(on_screen, 1.0));
         assert!(!cull.sees(behind, 1.0));
         // A soldier's size counts: its edge reaches the screen.
@@ -5042,13 +5025,10 @@ mod tests {
         let sun_view = look_at_mat4(Vec3::new(0.0, 50.0, 30.0), Vec3::ZERO, Vec3::Y);
         let sun_proj =
             glam::camera::rh::proj::directx::orthographic(-40.0, 40.0, -40.0, 40.0, 0.0, 200.0);
-        let cull = Cull::new(proj * view, proj * view, Some((sun_proj * sun_view, None)));
+        let cull = Cull::new(proj * view, Some((sun_proj * sun_view, None)));
         assert!(cull.sees(behind, 1.0));
         assert!(Cull::EVERYTHING.sees(behind, 0.0));
-        assert!(
-            Cull::new(Mat4::from_cols_array(&[f32::NAN; 16]), Mat4::IDENTITY, None)
-                .sees(behind, 0.0)
-        );
+        assert!(Cull::new(Mat4::from_cols_array(&[f32::NAN; 16]), None).sees(behind, 0.0));
     }
 
     /// The test by shadows: no caster whose shadow can be seen is left out,
@@ -5090,7 +5070,7 @@ mod tests {
                 floor,
                 soft: texel,
             };
-            let cull = Cull::new(camera, camera, Some((sun_map, Some(sweep))));
+            let cull = Cull::new(camera, Some((sun_map, Some(sweep))));
             let planes = unit_planes(frustum_planes(camera));
             for _ in 0..600 {
                 let spread = back * 3.0;
@@ -5250,6 +5230,7 @@ mod tests {
         let post = |high| variant::select(include_str!("shaders/post.wgsl"), high);
         let mut sources = vec![
             include_str!("shaders/overlay.wgsl").to_string(),
+            include_str!("shaders/covered.wgsl").to_string(),
             include_str!("shaders/ui.wgsl").to_string(),
             // The ground marks' passes (one text, no variants).
             include_str!("shaders/trample.wgsl").to_string(),

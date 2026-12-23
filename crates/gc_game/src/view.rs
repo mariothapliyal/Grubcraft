@@ -230,8 +230,9 @@ impl Running {
             if c.y <= EDGE_SCROLL_PX {
                 dy += 1.0;
             }
-            // The bar fills the bottom edge during a match.
-            if c.y >= f64::from(size.height) - EDGE_SCROLL_PX && !self.match_started {
+            // During a match the foot scrolls between the islands, not on
+            // them.
+            if c.y >= f64::from(size.height) - EDGE_SCROLL_PX && !self.hud_wants_mouse() {
                 dy -= 1.0;
             }
         }

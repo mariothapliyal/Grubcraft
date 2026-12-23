@@ -328,7 +328,7 @@ impl Running {
     /// last tick (the latest, if several), with a drum roll and a horn.
     fn alert_ambushes(&mut self) {
         let side = self.sandbox.side;
-        let name = |u: gc_sim::UnitId| self.units.names[u as usize].as_str();
+        let name = |u| self.units.name(u);
         let whose = |p: PlayerId| party_name(&self.parties, p) + "'s";
         let news = self.world.events().iter().rev().find_map(|e| {
             let Event::Ambush(a) = e else { return None };

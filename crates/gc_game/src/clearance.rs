@@ -108,9 +108,7 @@ fn widest_body(data: &gc_data::GameData, models: &Models<'_>) -> (f32, String) {
                 .map_or_else(
                     || crate::fx_to_f32(u.stats.file_spacing()),
                     |m| {
-                        let r = &models.models[m];
-                        let first = r.first_vertex as usize;
-                        (models.vertices[first..first + r.vertex_count as usize].iter())
+                        (models.close_vertices(m))
                             .map(|v| f32::from(v.pos[0]).abs() * 2.0 / POSITION_SCALE)
                             .fold(0.0, f32::max)
                     },
@@ -462,12 +460,8 @@ const RAMP_ABREAST: f32 = 3.0;
 
 /// A model's extent across (x) and up (y) at full detail, in tiles.
 fn extent(models: &Models<'_>, m: usize) -> (f32, f32) {
-    let r = &models.models[m];
-    let first = r.first_vertex as usize;
-    let vs = &models.vertices[first..first + r.vertex_count as usize];
     let at = |axis: usize| {
-        vs.iter()
-            .map(move |v| f32::from(v.pos[axis]) / POSITION_SCALE)
+        (models.close_vertices(m)).map(move |v| f32::from(v.pos[axis]) / POSITION_SCALE)
     };
     let (lo, hi) = at(1).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
     let x = at(0).fold(0.0_f32, |a, x| a.max(x.abs()));

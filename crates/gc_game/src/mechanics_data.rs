@@ -1479,6 +1479,16 @@ fn controls_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Buttons",
+        "Madder on a price is what you're short of; T2 is the tier needed; the tip says why",
+    );
+    fact(
+        &mut f,
+        "Plates",
+        "Over regiments in fights and when selected. Alt shows all; Settings, Interface sets when",
+    );
+    fact(
+        &mut f,
         "Minimap",
         "Click to look, right-click to order (Shift queues), Alt+click to ping. Shift+M opens a large one",
     );
@@ -1486,7 +1496,7 @@ fn controls_entry() -> GuideEntry {
         "Controls",
         "Screen",
         "Keys",
-        "The quick ways to pick and order an army. Filled control groups stand on tabs above the bar, \
+        "The quick ways to pick and order an army. Filled control groups stand on tabs above the minimap, \
          with their health, a red edge while they fight and a lock on a standing army. Press H for \
          every key.",
         f,

@@ -154,6 +154,29 @@ pub fn scale_for(asked: f32, size: (u32, u32)) -> f32 {
 /// Frame caps; 0 means uncapped.
 pub const FRAME_CAPS: [u16; 4] = [30, 60, 120, 0];
 
+/// When plates stand over regiments ([`crate::plates`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlateShow {
+    Always,
+    /// In fights, and over what is selected or under the mouse.
+    #[default]
+    InFights,
+    /// Only while Alt is held.
+    OnAlt,
+}
+
+impl PlateShow {
+    pub const ALL: [PlateShow; 3] = [PlateShow::Always, PlateShow::InFights, PlateShow::OnAlt];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PlateShow::Always => "Always",
+            PlateShow::InFights => "In fights",
+            PlateShow::OnAlt => "Holding Alt",
+        }
+    }
+}
+
 /// Contextual hints show in this many matches, then stop for good
 /// (docs/08-ui-ux.md#onboarding).
 pub const HINT_MATCHES: u8 = 3;
@@ -190,6 +213,8 @@ pub struct Settings {
     pub larger_text: bool,
     pub reduced_shake: bool,
     pub hints: bool,
+    /// When regiments show their plates; holding Alt shows them all.
+    pub unit_plates: PlateShow,
     /// The bird's-eye camera eases into its pans and zooms.
     pub smooth_camera: bool,
     /// How fast keys and screen edges pan, percent of the standard speed.
@@ -252,6 +277,7 @@ impl Default for Settings {
             larger_text: false,
             reduced_shake: false,
             hints: true,
+            unit_plates: PlateShow::default(),
             smooth_camera: true,
             pan_speed: 100,
             edge_scroll: true,

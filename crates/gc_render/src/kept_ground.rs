@@ -20,8 +20,6 @@ pub(crate) struct GroundKey {
     /// The camera's view and projection, and its position, bit for bit.
     pub view: [u32; 16],
     pub camera: [u32; 3],
-    /// The rows of the world's image drawn.
-    pub rows: u32,
     /// `Renderer::land_changes`: the land's heights, the rivers and the
     /// ecology texture (`BakedTerrain`) all bump it.
     pub land: u64,

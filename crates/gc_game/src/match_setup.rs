@@ -63,6 +63,12 @@ impl UnitTable {
             .unwrap_or_else(|| self.stats.get(unit).is_some_and(|s| s.morale == 0))
     }
 
+    /// The name of unit type `u`. A replay brings its own unit types, which
+    /// may be more than this build has names for.
+    pub(crate) fn name(&self, u: gc_sim::UnitId) -> &str {
+        self.names.get(usize::from(u)).map_or("Regiment", |n| n)
+    }
+
     /// The portrait cell of type `unit`.
     pub(crate) fn picture(&self, unit: gc_sim::UnitId) -> Option<u16> {
         gc_ui::portraits::cell(self.names.get(usize::from(unit))?)

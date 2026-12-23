@@ -6,7 +6,7 @@ use super::{Menu, MenuAction, Screen, Stack, centered};
 use crate::draw::{LINE_H, Rect, fit, wrap};
 use crate::lobby::{COLORS, Faction, Network, team_color};
 use crate::settings::{
-    EYE_FOVS, FRAME_CAPS, GraphicsPreset, LOOK_SPEEDS, PAN_SPEEDS, Settings, UI_SCALES,
+    EYE_FOVS, FRAME_CAPS, GraphicsPreset, LOOK_SPEEDS, PAN_SPEEDS, PlateShow, Settings, UI_SCALES,
 };
 use crate::ui::{ButtonStyle, Ui, theme};
 
@@ -59,7 +59,7 @@ const fn row(page: Page, field: &'static str, label: &'static str, help: &'stati
 }
 
 /// Every row, in the order each page shows them.
-pub const ROWS: [Row; 31] = [
+pub const ROWS: [Row; 32] = [
     row(
         Page::Graphics,
         "graphics",
@@ -155,6 +155,12 @@ pub const ROWS: [Row; 31] = [
         "ui_scale",
         "UI scale",
         "The size of text and buttons.",
+    ),
+    row(
+        Page::Interface,
+        "unit_plates",
+        "Unit plates",
+        "When regiments show their strength overhead. Holding Alt always shows them.",
     ),
     row(
         Page::Interface,
@@ -272,6 +278,7 @@ fn reset(s: &mut Settings, field: &str) {
         "faction" => s.faction = d.faction,
         "ui_scale" => s.ui_scale = d.ui_scale,
         "hints" => s.hints = d.hints,
+        "unit_plates" => s.unit_plates = d.unit_plates,
         "check_for_updates" => s.check_for_updates = d.check_for_updates,
         "smooth_camera" => s.smooth_camera = d.smooth_camera,
         "pan_speed" => s.pan_speed = d.pan_speed,
@@ -451,6 +458,9 @@ impl<N: Network> Menu<N> {
             }),
             "ui_scale" => steps(ui, r, label, &mut s.ui_scale, &UI_SCALES, percent),
             "hints" => _ = ui.toggle(r, label, &mut s.hints),
+            "unit_plates" => steps(ui, r, label, &mut s.unit_plates, &PlateShow::ALL, |p| {
+                p.name().into()
+            }),
             "check_for_updates" => _ = ui.toggle(r, label, &mut s.check_for_updates),
             "smooth_camera" => _ = ui.toggle(r, label, &mut s.smooth_camera),
             "pan_speed" => steps(ui, r, label, &mut s.pan_speed, &PAN_SPEEDS, percent),
@@ -520,6 +530,7 @@ mod tests {
             faction: Faction::Choir,
             ui_scale: 150,
             hints: false,
+            unit_plates: PlateShow::OnAlt,
             check_for_updates: false,
             smooth_camera: false,
             pan_speed: 200,

@@ -282,7 +282,7 @@ impl Running {
     /// What a building of type `building` trains: what the simulation lets
     /// it, which is what its whole upgrade chain does (and in a Siege an
     /// attacker's camp, the siege kit too).
-    fn trains(&self, building: BuildingId) -> impl Iterator<Item = UnitId> + '_ {
+    pub(crate) fn trains(&self, building: BuildingId) -> impl Iterator<Item = UnitId> + '_ {
         let side = self.sandbox.side;
         (0..self.data.conquest_units.len() as UnitId)
             .filter(move |&u| self.world.trains(side, building, u))
@@ -435,7 +435,9 @@ impl Running {
         labels: &mut [String; GRID_SLOTS],
         details: &mut [String; GRID_SLOTS],
         tips: &mut [String; GRID_SLOTS],
+        held: &mut [Held; GRID_SLOTS],
     ) -> [SlotState; GRID_SLOTS] {
+        *held = Default::default();
         let mut states = [SlotState::Off; GRID_SLOTS];
         let raise = (card.slots.iter().flatten()).find_map(|&a| self.wall_raise(a));
         let gate_mode = self.gate_mode();
@@ -447,6 +449,7 @@ impl Running {
             let Some(action) = *action else {
                 continue;
             };
+            let mut cost = [0; 2];
             match action {
                 Action::OpenBuild => {
                     label.push_str("Build");
@@ -462,7 +465,7 @@ impl Running {
                 }
                 Action::Dump => {
                     label.push_str("Raft");
-                    price(detail, gc_sim::rivers::debris::RAFT_GRUB, 0u32);
+                    cost = price(detail, gc_sim::rivers::debris::RAFT_GRUB, 0u32);
                 }
                 Action::WorkPlans => {
                     label.push_str("Plans");
@@ -473,7 +476,7 @@ impl Running {
                 }
                 Action::Lay(b) => {
                     if let Some(s) = self.buildings.stats.get(usize::from(b)) {
-                        price(detail, s.cost_grub, s.cost_marrow);
+                        cost = price(detail, s.cost_grub, s.cost_marrow);
                     }
                     label.push_str(if self.buildings.is_bridge(b) {
                         "Bridge"
@@ -495,7 +498,7 @@ impl Running {
                 }
                 Action::Upgrade(b) => {
                     if let Some(s) = self.buildings.stats.get(usize::from(b)) {
-                        price(detail, s.cost_grub, s.cost_marrow);
+                        cost = price(detail, s.cost_grub, s.cost_marrow);
                         if self.buildings.is_gate(b) {
                             label.push_str("Gatehouse");
                         } else {
@@ -507,24 +510,24 @@ impl Running {
                     // The whole stretch is paid at once, so its full price
                     // shows even when the side can't afford it yet.
                     if let Some(Ok(w)) = raise {
-                        price(detail, w.grub, w.marrow);
+                        cost = price(detail, w.grub, w.marrow);
                     }
                     label.push_str("Raise");
                 }
                 Action::Train(u) => {
                     // A fallen hero's revive is priced by its level.
                     if let Some((g, m)) = self.world.price_of(self.sandbox.side, u) {
-                        price(detail, g, m);
+                        cost = price(detail, g, m);
                     } else if let Some(r) = self.data.conquest_units.get(usize::from(u)) {
-                        price(detail, r.cost_grub, r.cost_marrow);
+                        cost = price(detail, r.cost_grub, r.cost_marrow);
                     }
                     label.push_str(self.units.names.get(usize::from(u)).map_or("", |n| n));
                 }
                 Action::Evolve(u) => {
                     let quote = self.evolve_quote(u);
                     match (quote, self.data.conquest_units.get(usize::from(u))) {
-                        (Ok(e), _) => price(detail, e.grub, e.marrow),
-                        (Err(_), Some(r)) => price(detail, r.cost_grub, r.cost_marrow),
+                        (Ok(e), _) => cost = price(detail, e.grub, e.marrow),
+                        (Err(_), Some(r)) => cost = price(detail, r.cost_grub, r.cost_marrow),
                         (Err(_), None) => {}
                     }
                     label.push_str(self.units.names.get(usize::from(u)).map_or("", |n| n));
@@ -557,15 +560,44 @@ impl Running {
                 Action::SetGate(mode) => gate_mode == Some(mode),
                 _ => false,
             };
+            let refusal = self.blocked(action, action_raise);
+            held[i] = self.held(action, cost, refusal);
             states[i] = if armed {
                 SlotState::Armed
-            } else if self.blocked(action, action_raise).is_some() {
+            } else if refusal.is_some() {
                 SlotState::Blocked
             } else {
                 SlotState::Ready
             };
         }
         states
+    }
+
+    /// What keeps a button that costs `cost` (Grub, Marrow) from being had,
+    /// where `refusal` is what the simulation would say to it.
+    fn held(&self, action: Action, cost: [u32; 2], refusal: Option<&str>) -> Held {
+        let bank = self.world.bank(self.sandbox.side);
+        let have = bank.map_or(cost, |b| [b.grub, b.marrow]);
+        let short = [have[0] < cost[0], have[1] < cost[1]];
+        let (why, lock) = match refusal {
+            Some(why) if why == buildings::why(Refusal::Tier) => {
+                let tier = match action {
+                    Action::Lay(b) | Action::Upgrade(b) => {
+                        self.buildings.stats.get(usize::from(b)).map(|s| s.tier)
+                    }
+                    Action::Train(u) | Action::Evolve(u) => {
+                        (self.data.conquest_units.get(usize::from(u))).map(|r| r.tier)
+                    }
+                    _ => None,
+                };
+                (why.into(), Some(tier.unwrap_or(0)))
+            }
+            // Something else is in the way, whatever the stores hold.
+            Some(why) if why != buildings::why(Refusal::Price) => (why.into(), Some(0)),
+            Some(why) => (short_words(have, cost).unwrap_or_else(|| why.into()), None),
+            None => (short_words(have, cost).unwrap_or_default(), None),
+        };
+        Held { short, lock, why }
     }
 
     /// Carry out the card's slot `slot`; false if the card has nothing there
@@ -1372,13 +1404,33 @@ fn evolve_slots(evolutions: impl Iterator<Item = UnitId>) -> [Option<Action>; GR
     slots
 }
 
-/// A grid slot's price: Grub, and Marrow after a slash if it costs any.
-fn price(detail: &mut String, grub: impl Into<u32>, marrow: impl Into<u32>) {
+/// Why a button can't be had, as [`GridSlot`](gc_ui::hud::GridSlot) shows it.
+#[derive(Clone, Debug, Default)]
+pub struct Held {
+    pub short: [bool; 2],
+    pub lock: Option<u8>,
+    pub why: String,
+}
+
+/// "You have 95 of 150 Grub", for whichever of `cost` (Grub, Marrow) is
+/// more than `have`; `None` when both can be paid.
+pub(crate) fn short_words(have: [u32; 2], cost: [u32; 2]) -> Option<String> {
+    let parts: Vec<String> = (["Grub", "Marrow"].iter().enumerate())
+        .filter(|&(k, _)| have[k] < cost[k])
+        .map(|(k, name)| format!("{} of {} {name}", have[k], cost[k]))
+        .collect();
+    (!parts.is_empty()).then(|| format!("You have {}", parts.join(" and ")))
+}
+
+/// Write a grid slot's price: Grub, and Marrow after a slash if it costs
+/// any. Answers the two.
+fn price(detail: &mut String, grub: impl Into<u32>, marrow: impl Into<u32>) -> [u32; 2] {
     let (grub, marrow) = (grub.into(), marrow.into());
     let _ = match marrow {
         0 => write!(detail, "{grub}"),
         m => write!(detail, "{grub}/{m}"),
     };
+    [grub, marrow]
 }
 
 /// A building still going up, or damaged: workers have work there.

@@ -1,6 +1,7 @@
 //! The battle HUD's glue: describe the match to `gc_ui::hud`, and carry out
 //! what it reports. Docs: docs/08-ui-ux.md#screen-layout-1080p-reference.
 
+use crate::conquest_card::short_words;
 use crate::map_live::MapState;
 use crate::{MatchKind, UnitTable, roster};
 use gc_platform::logln;
@@ -16,7 +17,7 @@ use gc_ui::hero::{HeroAbility, HeroPanel};
 use gc_ui::hud::{
     Card, CardState, DeployStatus, GRID_SLOTS, GridSlot, HERO_SLOT_FIRST, HandOverButton,
     HelpScroll, HoverCard, Hud, HudData, HudEvent, HudInput, MapRing, MinimapData, Selection,
-    ShapeChip, SlotState, StatusStrip,
+    ShapeChip, SlotState, Stats, StatusStrip,
 };
 use gc_ui::match_kit::{KitData, PauseBanner, PingMark, VoteBanner, Wheel};
 use gc_ui::news::{Feed, NewsEvent, NewsView, Objective};
@@ -152,6 +153,8 @@ const PLANT_TIP: &str = "Plant stakes: spearmen and archers stand 10 s to hammer
 /// An alert stays this long (in sim ticks, so a paused game keeps it) after
 /// the last time it happened.
 const NOTE_LIFE: u32 = 12 * gc_sim::TICKS_PER_SECOND;
+/// More quads than one order tab or one veteran's chevrons take.
+const MARK_QUADS: usize = 80;
 /// ... and is drawn filled for this long after it first happened.
 const NOTE_FRESH: u32 = 2 * gc_sim::TICKS_PER_SECOND;
 /// Events of one kind this close (in tiles) are one alert.
@@ -239,6 +242,10 @@ pub struct HudState {
     right_held: bool,
     /// Indices of the selected regiments, sorted; scratch for each frame.
     picked: Vec<u32>,
+    /// The plates over regiments, likewise.
+    plates: Vec<gc_ui::plates::Plate>,
+    /// Which regiments shot or were shot at lately.
+    pub(crate) under_fire: crate::plates::UnderFire,
     pub(crate) map: MapState,
     /// The large map is open over the battlefield.
     pub(crate) big_map: bool,
@@ -330,6 +337,7 @@ impl HudState {
     /// A new match: what the old one's top bar read is stale.
     pub fn forget_readout(&mut self) {
         self.readout = None;
+        self.under_fire = Default::default();
     }
 
     /// Forget any half-finished click and the armed order, e.g. when a menu
@@ -361,6 +369,16 @@ impl HudState {
 
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
         self.hud.wants(screen, mouse) || self.news.wants(mouse)
+    }
+
+    /// The islands at the screen's foot, as last drawn.
+    pub(crate) fn islands(&self) -> &[gc_ui::Rect] {
+        self.hud.islands()
+    }
+
+    /// Close the prisoners' and beacon's panel; whether it was open.
+    pub(crate) fn close_orders(&mut self) -> bool {
+        self.hud.close_orders()
     }
 
     /// The HUD's panels over the battlefield, as last drawn.
@@ -429,6 +447,7 @@ impl HudState {
             self.notes.clear();
         }
         self.watched_tick = tick;
+        self.under_fire.watch(events, tick);
         self.notes
             .retain(|n| tick.saturating_sub(n.last) <= NOTE_LIFE);
         for e in events {
@@ -523,6 +542,8 @@ impl Running {
             "Replay"
         } else if self.battle.is_none() && self.online.is_none() {
             "Sandbox"
+        } else if self.world.siege_view().is_some() {
+            "Siege"
         } else if self.conquest_match() {
             "Conquest"
         } else {
@@ -562,6 +583,7 @@ impl Running {
         let (mut unit, mut same, mut icon, mut same_icon) = (None, true, Icon::Sword, true);
         let mut color = crate::color_of(&self.parties, side);
         let mut ground = "";
+        let mut stats_chips = None;
         let (mut general, mut first) = (false, None);
         let (mut orders, mut why, mut queued) = (Orders::None, 0u16, 0u8);
         let led = self
@@ -607,6 +629,18 @@ impl Running {
                 breakable += 1;
             }
             (break_at, rank) = (r.break_at, r.rank);
+            let tenths = |v| (crate::fx_to_f32(v) * 10.0).round() as i32;
+            let speed = tenths(stats.speed);
+            stats_chips = Some(Stats {
+                attack: u16::from(stats.melee_attack),
+                damage_more: (gc_sim::veterancy::rank_damage_percent(r.rank) - 100) as u16,
+                defence: i32::from(stats.melee_defence),
+                defence_more: stats.melee_defence_in(r.formation, true, r.still)
+                    - i32::from(stats.melee_defence),
+                range: tenths(stats.range),
+                speed,
+                speed_more: speed * (r.formation.pace_percent() - 100) / 100,
+            });
             // The worst of them: routing over wavering over steady.
             state = state.max(card_state(r.morale));
         }
@@ -614,7 +648,7 @@ impl Running {
             return None;
         }
         let name = match unit {
-            Some(u) if same => self.units.names[u as usize].clone(),
+            Some(u) if same => self.units.name(u).to_string(),
             _ => format!("{n} regiments"),
         };
         let name = if self.focused_type().is_some() {
@@ -648,6 +682,7 @@ impl Running {
             queued: if n == 1 { queued } else { 0 },
             why,
             shapes: &[],
+            stats: stats_chips.filter(|_| n == 1),
         };
         Some((name, selection))
     }
@@ -795,14 +830,26 @@ impl Running {
             && !self.look_grabbed
     }
 
-    /// The share of the window's height the HUD's opaque bottom bar covers
-    /// this frame, 0 when it is not drawn.
-    pub fn hud_cover(&self) -> f32 {
-        let (screen, _) = self.ui_screen();
-        if !self.hud_drawn() || screen.1 <= 0 {
-            return 0.0;
+    /// The islands that stand whatever is selected, as shares of the window,
+    /// for leaving out what is under them; none when the HUD is not drawn.
+    /// (The tray may go before this frame is drawn.)
+    pub(crate) fn sure_islands(&self) -> Vec<[f32; 4]> {
+        if !self.hud_drawn() {
+            return Vec::new();
         }
-        gc_ui::hud::HudLayout::new(screen).bar.h as f32 / screen.1 as f32
+        let ((w, h), _) = self.ui_screen();
+        let layout = gc_ui::hud::HudLayout::new((w, h));
+        [layout.map_island, layout.grid_island]
+            .map(|r| {
+                let [w, h] = [w.max(1) as f32, h.max(1) as f32];
+                [
+                    r.x as f32 / w,
+                    r.y as f32 / h,
+                    r.right() as f32 / w,
+                    r.bottom() as f32 / h,
+                ]
+            })
+            .to_vec()
     }
 
     /// Whether a mouse click now belongs to the HUD, not the battlefield.
@@ -881,11 +928,16 @@ impl Running {
         let mut card_labels = std::mem::take(&mut self.hud.card_labels);
         let mut card_details = std::mem::take(&mut self.hud.card_details);
         let mut card_tips = std::mem::take(&mut self.hud.card_tips);
+        let mut card_held = Default::default();
         let card = (self.conquest_card()).map(|c| {
-            (
-                c,
-                self.describe_card(&c, &mut card_labels, &mut card_details, &mut card_tips),
-            )
+            let states = self.describe_card(
+                &c,
+                &mut card_labels,
+                &mut card_details,
+                &mut card_tips,
+                &mut card_held,
+            );
+            (c, states)
         });
         let mut power_names = std::mem::take(&mut self.hud.power_names);
         let mut power_details = std::mem::take(&mut self.hud.power_details);
@@ -988,6 +1040,9 @@ impl Running {
         });
         let voting = vote_banner.is_some();
         let field = gc_ui::hud::HudLayout::new(screen).field;
+        // The world shows down to the screen's foot, between the islands:
+        // what stands over regiments may stand there too.
+        let open = gc_ui::Rect::new(field.x, field.y, field.w, screen.1 - field.y);
         let pause_banner = hold.as_ref().map(|h| PauseBanner {
             who: &h.who,
             secs: h.left.as_secs_f32().ceil() as u32,
@@ -995,8 +1050,9 @@ impl Running {
             pauses_left,
         });
         let wheel = self.talk.ping_press.map(|p| Wheel {
-            centre: p.screen,
+            press: p.screen,
             mouse: cursor,
+            screen_h: screen.1,
         });
         let help_notes = if self.hud.help {
             self.help_notes()
@@ -1027,13 +1083,23 @@ impl Running {
         };
         let conquest = self.conquest_match();
         let plantable = conquest && !self.plantable().is_empty();
-        // The order tabs over the selected banners, where the field has room,
-        // and veterans' chevrons over theirs (above the tab, if it has one).
+        // One thing over a regiment: its plate, or else (where the setting
+        // gives it none) the order tab over a selected banner, where the
+        // field has room, and veterans' chevrons (above the tab).
+        let mut picked = std::mem::take(&mut self.hud.picked);
+        picked.clear();
+        picked.extend(self.selected.regiments().iter().map(|h| h.index));
+        picked.sort_unstable();
+        let mut plates = std::mem::take(&mut self.hud.plates);
+        let hovered = hover.map(|(h, _)| h);
+        self.unit_plates(view_proj, screen, open, hovered, &picked, &mut plates);
+        self.hud.picked = picked;
+        let bare =
+            |h: gc_sim::RegimentHandle| plates.binary_search_by_key(&h.index, |p| p.id).is_err();
         let mut tabs: Vec<(gc_sim::RegimentHandle, gc_ui::Rect, UiOrder)> = Vec::new();
         let mut chevrons: Vec<([i32; 2], u8)> = Vec::new();
         if self.ride.is_none() {
-            let field = gc_ui::hud::HudLayout::new(screen).field;
-            for &h in self.selected.regiments() {
+            for &h in self.selected.regiments().iter().filter(|&&h| bare(h)) {
                 let (Some(r), Some(f)) = (
                     self.world.regiments.get(h),
                     self.world.regiments.feedback(h),
@@ -1044,12 +1110,13 @@ impl Running {
                     continue;
                 };
                 let tab = gc_ui::Rect::new(x as i32 - 9, y as i32 - 18, 18, 18);
-                if field.intersect(tab) == Some(tab) {
+                if open.intersect(tab) == Some(tab) {
                     tabs.push((h, tab, order_of(f.doing)));
                 }
             }
             for r in self.world.regiments.iter() {
                 if r.rank == 0
+                    || !bare(r.handle)
                     || !(r.owner == side || self.reveal_all || self.world.sees(side, r.handle))
                 {
                     continue;
@@ -1067,7 +1134,7 @@ impl Running {
                     15,
                     5 * i32::from(r.rank) + 1,
                 );
-                if field.intersect(stack) == Some(stack) {
+                if open.intersect(stack) == Some(stack) {
                     chevrons.push(([x as i32, bottom], r.rank));
                 }
             }
@@ -1078,6 +1145,17 @@ impl Running {
         let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));
         // A dam of yours: its reservoir lines.
         let dam_lines = self.dam_lines();
+        // What a selected building of yours trains.
+        let makes = picked_structure
+            .and_then(|h| self.world.structures()?.get(h))
+            .filter(|s| s.owner == self.sandbox.side)
+            .map(|s| {
+                let names: Vec<&str> = (self.trains(s.building))
+                    .map(|u| self.units.name(u))
+                    .collect();
+                names.join(", ")
+            })
+            .unwrap_or_default();
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1087,10 +1165,6 @@ impl Running {
             hud.armed = None;
         }
         hud.cards.clear();
-        hud.picked.clear();
-        hud.picked
-            .extend(self.selected.regiments().iter().map(|h| h.index));
-        hud.picked.sort_unstable();
         let picked = |h: gc_sim::RegimentHandle| hud.picked.binary_search(&h.index).is_ok();
         // The tray shows the selection, or else the group last recalled; a
         // selected building shows its own panel instead.
@@ -1115,7 +1189,7 @@ impl Running {
             }
             hud.cards.push(Card {
                 id: h.index,
-                name: self.units.names[r.unit as usize].clone(),
+                name: self.units.name(r.unit).to_string(),
                 color: crate::color_of(&self.parties, r.owner),
                 models: r.models,
                 max_models: self.units.stats[r.unit as usize].models,
@@ -1200,10 +1274,10 @@ impl Running {
             slot.tip = PLANT_TIP;
             slot.state = ready(has_orders && plantable);
         }
-        let burnable = has_orders && !self.world.deploying() && self.world.weather_lets_fire();
-        grid[SLOT_BURN].state = ready(burnable);
-        if has_orders && !burnable {
-            grid[SLOT_BURN].tip = "Too wet to burn: the ground must dry first.";
+        grid[SLOT_BURN].state = ready(has_orders && !self.world.deploying());
+        if grid[SLOT_BURN].state == SlotState::Ready && !self.world.weather_lets_fire() {
+            grid[SLOT_BURN].state = SlotState::Blocked;
+            grid[SLOT_BURN].why = "Too wet to burn: the ground must dry first";
         }
         // A hero's two abilities take the A and S slots (docs/44).
         if let Some(h) = hero
@@ -1307,10 +1381,27 @@ impl Running {
                         icon,
                         picture,
                         tip,
+                        short: card_held[i].short,
+                        lock: card_held[i]
+                            .lock
+                            .filter(|_| states[i] == SlotState::Blocked),
+                        why: &card_held[i].why,
                     };
                 } else if card.whole {
                     *slot = GridSlot::default();
                 }
+            }
+        }
+
+        // A button that means nothing for the selection is not shown; a
+        // hero's ability that is waiting still is.
+        let abilities =
+            (hero.as_ref()).is_some_and(|h| h.abilities.iter().any(|a| !a.short.is_empty()));
+        for (i, slot) in grid.iter_mut().enumerate() {
+            let waiting =
+                abilities && (HERO_SLOT_FIRST..HERO_SLOT_FIRST + ability_status.len()).contains(&i);
+            if slot.state == SlotState::Off && !waiting {
+                *slot = GridSlot::default();
             }
         }
 
@@ -1395,6 +1486,7 @@ impl Running {
                     upgrading: s
                         .upgrading
                         .map(|(to, percent)| (self.buildings.name(to), percent)),
+                    makes: &makes,
                     queue: &queue[..queued],
                     // Your own finished ones only: a foundation grows none, and
                     // an enemy's larvae are not yours to count.
@@ -1415,7 +1507,7 @@ impl Running {
                         .then(|| self.world.structures()?.focus_of(s.handle))
                         .flatten()
                         .and_then(|h| self.world.regiments.get(h))
-                        .map(|r| self.units.names[r.unit as usize].as_str()),
+                        .map(|r| self.units.name(r.unit)),
                     // Your own gate: how it is set, and whether it is open.
                     gate: mine
                         .then_some(s.gate)
@@ -1448,15 +1540,6 @@ impl Running {
             hud.draw.rect(r, [120, 255, 140, 36]);
             hud.draw.border(r, 1, [170, 255, 180, 230]);
         }
-        // Over each selected regiment's banner: what it is doing.
-        for &(_, tab, order) in &tabs {
-            orders::draw_tab(&mut hud.draw, tab, order);
-        }
-        for &([x, y], rank) in &chevrons {
-            // Ink under gold, so they read on grass and sky alike.
-            gc_ui::hud::draw_chevrons(&mut hud.draw, x + 1, y + 1, rank, gc_ui::ui::theme::INK);
-            gc_ui::hud::draw_chevrons(&mut hud.draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
-        }
         let over_field = hud.draw.quads.len();
         // The regiment the mouse rests on: its card, after the delay.
         let hover_card = hover.and_then(|(h, enemy)| {
@@ -1465,9 +1548,7 @@ impl Running {
             let stats = &self.units.stats[r.unit as usize];
             Some(HoverCard {
                 id: u64::from(h.index) << 32 | u64::from(h.generation),
-                name: company_title
-                    .as_deref()
-                    .unwrap_or(&self.units.names[r.unit as usize]),
+                name: company_title.as_deref().unwrap_or(self.units.name(r.unit)),
                 enemy,
                 models: r.models,
                 max_models: stats.models,
@@ -1663,6 +1744,29 @@ impl Running {
             ..input
         };
         self.run_news(screen, news_input, &avoid, big_map, over_field);
+        // What stands over regiments goes under all of that, in the room it
+        // leaves: a crowd loses marks, never a tooltip.
+        let draw = &mut self.hud.draw;
+        let before = draw.quads.len();
+        let room = |draw: &DrawList| gc_ui::draw::MAX_QUADS - draw.quads.len();
+        let left = room(draw);
+        gc_ui::plates::draw(draw, &mut plates, open, self.hud.hud.islands(), left);
+        // Over each selected regiment's banner: what it is doing.
+        for &(_, tab, order) in &tabs {
+            if room(draw) >= MARK_QUADS {
+                orders::draw_tab(draw, tab, order);
+            }
+        }
+        for &([x, y], rank) in &chevrons {
+            if room(draw) >= MARK_QUADS {
+                // Ink under gold, so they read on grass and sky alike.
+                gc_ui::hud::draw_chevrons(draw, x + 1, y + 1, rank, gc_ui::ui::theme::INK);
+                gc_ui::hud::draw_chevrons(draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
+            }
+        }
+        let marks = draw.quads.len() - before;
+        draw.quads.rotate_right(marks);
+        self.hud.plates = plates;
         let asked = self.hud.draw.quads.len() + self.hud.draw.dropped;
         self.hud.quad_peak = self.hud.quad_peak.max(asked);
         if self.hud.draw.dropped > 0 && !self.hud.drop_told {
@@ -1677,6 +1781,14 @@ impl Running {
             &mut self.ui_quads,
             &self.hud.draw,
             scale,
+        );
+        // The islands are opaque, down to a pixel past their foot.
+        self.renderer.set_covered(
+            self.hud
+                .hud
+                .islands()
+                .iter()
+                .map(|r| [r.x, r.y, r.right(), r.bottom() + 1].map(|v| v as f32)),
         );
 
         let events = std::mem::take(&mut self.hud.events);
@@ -1743,7 +1855,9 @@ impl Running {
         let x = (screen.0 - w) / 2;
         let foot = (self.hud.hud.group_bar())
             .filter(|bar| bar.x < x + w && bar.right() > x)
-            .map_or(screen.1 - gc_ui::hud::BAR_HEIGHT, |bar| bar.y);
+            .map_or(screen.1, |bar| bar.y)
+            // Never down among the islands.
+            .min(screen.1 - gc_ui::hud::BAR_HEIGHT);
         let panel = gc_ui::Rect::new(x, foot - tall - 2 * pad - row * (h + 3 * pad), w, tall);
         let draw = &mut self.hud.draw;
         draw.shadow(panel, 3);
@@ -1990,11 +2104,15 @@ impl Running {
     /// The Ransom button: buy back the next lot.
     fn ransom_next(&mut self) {
         let side = self.sandbox.side;
-        let Some((from, unit, _)) = self.next_ransom(side) else {
+        let Some((from, unit, (grub, marrow, _))) = self.next_ransom(side) else {
             return;
         };
         if self.watching.is_some() {
             return;
+        }
+        let have = self.world.bank(side).map(|b| [b.grub, b.marrow]);
+        if let Some(why) = have.and_then(|have| short_words(have, [grub, marrow])) {
+            return self.refuse(why);
         }
         self.human_orders.push(gc_sim::PlayerCommand {
             player: side,
@@ -2090,11 +2208,15 @@ impl Running {
     /// The Recruit button: take the next lot of prisoners into the army.
     fn recruit_next(&mut self) {
         let side = self.sandbox.side;
-        let Some((from, unit, _)) = self.next_recruit(side) else {
+        let Some((from, unit, (grub, marrow, _))) = self.next_recruit(side) else {
             return;
         };
         if self.watching.is_some() {
             return;
+        }
+        let have = self.world.bank(side).map(|b| [b.grub, b.marrow]);
+        if let Some(why) = have.and_then(|have| short_words(have, [grub, marrow])) {
+            return self.refuse(why);
         }
         self.human_orders.push(gc_sim::PlayerCommand {
             player: side,
@@ -2170,6 +2292,7 @@ impl Running {
                 return self.hero_press(h, (slot - HERO_SLOT_FIRST) as u8);
             }
             if self.hud.hero_shown() {
+                self.refuse("A made-up hero, to show the panel: it casts nothing".into());
                 return;
             }
         }
@@ -2311,9 +2434,8 @@ impl Running {
     /// The line shown while riding with a regiment.
     fn ride_hint(&self) -> Option<String> {
         let ride = self.ride.as_ref()?;
-        let name = (self.world.regiments.get(ride.regiment)).map_or("the regiment", |r| {
-            self.units.names[r.unit as usize].as_str()
-        });
+        let name = (self.world.regiments.get(ride.regiment))
+            .map_or("the regiment", |r| self.units.name(r.unit));
         if ride.camera.is_in_person() {
             return Some(format!("{name}'s eye - Tab frees the mouse, F6 steps out"));
         }
@@ -2705,7 +2827,7 @@ fn faction_dye(f: gc_ai::Faction) -> [u8; 3] {
 }
 
 /// What the simulation says a regiment is doing, as the UI's order.
-fn order_of(d: gc_sim::Doing) -> UiOrder {
+pub(crate) fn order_of(d: gc_sim::Doing) -> UiOrder {
     use gc_sim::Doing;
     match d {
         Doing::Holding => UiOrder::Holding,
@@ -2724,7 +2846,7 @@ fn order_of(d: gc_sim::Doing) -> UiOrder {
 }
 
 /// A regiment's morale as the UI's three states; a shattered one is routing.
-fn card_state(m: MoraleState) -> CardState {
+pub(crate) fn card_state(m: MoraleState) -> CardState {
     match m {
         MoraleState::Steady => CardState::Steady,
         MoraleState::Wavering => CardState::Wavering,
@@ -3178,7 +3300,7 @@ fn view_outline(view_proj: glam::Mat4, plane: f32, map: f32) -> [[f32; 2]; 4] {
 }
 
 /// Regiment `h`'s hit points left and at full strength.
-fn health(world: &gc_sim::World, h: gc_sim::RegimentHandle) -> (u32, u32) {
+pub(crate) fn health(world: &gc_sim::World, h: gc_sim::RegimentHandle) -> (u32, u32) {
     world.health_of(h).unwrap_or_default()
 }
 

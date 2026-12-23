@@ -33,19 +33,27 @@
 //!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
+//! A skinned model's levels 2 and 3 are small vertex coloured meshes
+//! (`coarse.rs`) where such a mesh's picture stays close to level 1's.
+//! `--table` prints the triangles and vertices of every model and level of
+//! `--out`.
 //! `--report` prints each model's most common colours, for choosing team colours.
 //! `--check` bakes nothing: it checks `--out` and its manifest.
 
+mod coarse;
 mod detail;
 mod detail_ultra;
 mod manifest;
 mod portraits;
 mod rig;
+mod table;
 mod terrain;
 mod textures;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use base64::Engine;
 use gc_assets::detail::{DetailTag, tiles_code};
@@ -364,6 +372,8 @@ struct Options {
     detail_ultra: bool,
     /// Draw or check the interface's portraits (`--portraits`).
     portraits: bool,
+    /// Print the pack's size by level (`--table`).
+    table: bool,
 }
 
 impl Options {
@@ -393,6 +403,7 @@ fn main() {
         scenery_ultra: false,
         detail_ultra: false,
         portraits: false,
+        table: false,
     };
     let mut out_given = false;
     let mut args = std::env::args().skip(1);
@@ -400,6 +411,10 @@ fn main() {
         match flag.as_str() {
             "--report" => {
                 opts.report = true;
+                continue;
+            }
+            "--table" => {
+                opts.table = true;
                 continue;
             }
             "--check" => {
@@ -460,7 +475,9 @@ fn main() {
     if opts.portraits && !out_given {
         opts.out = root.join("assets/portraits.png");
     }
-    let result = if opts.portraits && opts.check {
+    let result = if opts.table {
+        table::print(&opts.out)
+    } else if opts.portraits && opts.check {
         portraits::check(&root, &opts.out)
     } else if opts.portraits {
         portraits::run(&root, &opts.out)
@@ -518,6 +535,9 @@ fn run(opts: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// A model baked by itself, with its albedo map and that map's path.
+type Baked = (Option<(Image, PathBuf)>, BakedModel);
+
 /// Bake every model in `config` into pack bytes, without writing anything.
 fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), String> {
     let resolve = |src: &str| opts.resolve(src);
@@ -525,7 +545,9 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
     let mut anim = rig::AnimBuilder::default();
     // Materials already baked, by the maps they were baked from.
     let mut materials: HashMap<String, usize> = HashMap::new();
-    for m in &config.models {
+    // Every model is baked by itself, several at once; the pack is then
+    // put together in the file's order.
+    let one = |m: &ModelConfig| -> Result<Baked, String> {
         let path = resolve(&m.source).map_err(|e| format!("{}: {e}", m.name))?;
         // A painted albedo map also gives the vertex colours (for the report
         // and anything drawn without textures).
@@ -554,8 +576,42 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             .collect::<Result<Vec<_>, String>>()
             .map_err(|e| format!("{}: {e}", m.name))?;
         let albedo_img = albedo.as_ref().map(|a| &a.0);
-        let mut baked = bake_model(m, &path, albedo_img, library.as_deref(), &sets)
-            .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))?;
+        let maps = match &m.textures {
+            Some(t) => {
+                Some(coarse::Maps::load(t, resolve).map_err(|e| format!("{}: {e}", m.name))?)
+            }
+            None => None,
+        };
+        let baked = bake_model(
+            m,
+            &path,
+            albedo_img,
+            library.as_deref(),
+            &sets,
+            maps.as_ref(),
+        )
+        .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))?;
+        Ok((albedo, baked))
+    };
+    let next = AtomicUsize::new(0);
+    let done: Vec<OnceLock<Result<Baked, String>>> =
+        config.models.iter().map(|_| OnceLock::new()).collect();
+    let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(m) = config.models.get(k) else {
+                        break;
+                    };
+                    let _ = done[k].set(one(m));
+                }
+            });
+        }
+    });
+    for (m, done) in config.models.iter().zip(done) {
+        let (albedo, mut baked) = done.into_inner().ok_or("a model was not baked")??;
         if opts.report {
             report(&baked);
         }
@@ -575,7 +631,7 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
                     material
                 }
             };
-            for v in &mut baked.verts {
+            for v in baked.verts.iter_mut().filter(|v| !v.is_coarse()) {
                 v.material = material as u8 + 1;
             }
         }
@@ -879,6 +935,8 @@ fn bake_model(
     albedo: Option<&Image>,
     library: Option<&Path>,
     sets: &[(PathBuf, &[MoveConfig])],
+    // The painted maps the far levels take their colours from.
+    maps: Option<&coarse::Maps>,
 ) -> Result<BakedModel, String> {
     let mut bad: Vec<&String> = cfg
         .contacts
@@ -1212,6 +1270,36 @@ fn bake_model(
             &simplify(finer, tris),
             welded.len(),
         ));
+    }
+    if skin.is_some() {
+        let soldier = coarse::Subject {
+            name: &cfg.name,
+            height: cfg.height,
+            verts: &welded,
+            indices: &indices,
+            reference: &chain[1],
+            maps,
+        };
+        let fars = [
+            soldier.far_level(2, &chain[2])?,
+            soldier.far_level(3, &chain[3])?,
+        ];
+        for (lod, far) in (2..).zip(fars) {
+            let Some(far) = far else { continue };
+            let base = welded.len() as u32;
+            welded.extend(far.vertices);
+            let tris: Vec<u32> = far.triangles.iter().map(|&i| base + i).collect();
+            chain[lod] = meshopt::optimize_vertex_cache(&tris, welded.len());
+        }
+        // No level may have more triangles than the one before: a textured
+        // level 3 behind a smaller far level 2 draws level 2's mesh, and a
+        // far level bigger than a very small level 1 draws level 1's.
+        for lod in 2..LODS {
+            if chain[lod].len() > chain[lod - 1].len() {
+                let (near, far) = chain.split_at_mut(lod);
+                far[0].clone_from(&near[lod - 1]);
+            }
+        }
     }
     // Keep only vertices a level of detail uses, in first-use order.
     let mut new_index = vec![u32::MAX; welded.len()];
@@ -2047,6 +2135,7 @@ mod tests {
             scenery_ultra: false,
             detail_ultra: false,
             portraits: false,
+            table: false,
         };
         let mut config: Config = ron::from_str(
             r#"(models: [(
@@ -2153,7 +2242,14 @@ mod tests {
         let models = gc_assets::model::Models::from_pack(&pack).unwrap();
         let model = &models.models[0];
         assert_eq!(model.name(), cfg.name);
-        for (lod, budget) in cfg.lod_triangles.iter().enumerate() {
+        // A skinned model's far level is a small mesh in the far budgets, or
+        // the textured level.
+        let far = [2, 3].map(|l| {
+            let [parts, welded] =
+                [&coarse::AIMS, &coarse::WELD_AIMS].map(|a| a[l - 2][3].triangles);
+            cfg.lod_triangles[l].max(parts).max(welded)
+        });
+        for (lod, budget) in cfg.lod_triangles[..2].iter().chain(&far).enumerate() {
             let tris = model.lods[lod][1] as usize / 3;
             assert!(
                 tris > 0 && tris <= *budget,
@@ -2179,7 +2275,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (_, _, cfg) = bake_alien_bug();
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
-        let baked = bake_model(&cfg, &path, None, None, &[]).unwrap();
+        let baked = bake_model(&cfg, &path, None, None, &[], None).unwrap();
         let posed = baked
             .posed
             .as_ref()
@@ -2220,8 +2316,8 @@ mod tests {
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
         let (_, _, mut cfg) = bake_alien_bug();
         cfg.moves = ron::from_str(r#"[(anim: "Attack.001", act: "Parry")]"#).unwrap();
-        let own = bake_model(&cfg, &path, None, None, &[]).unwrap();
-        let from = bake_model(&cfg, &path, None, Some(&path), &[]).unwrap();
+        let own = bake_model(&cfg, &path, None, None, &[], None).unwrap();
+        let from = bake_model(&cfg, &path, None, Some(&path), &[], None).unwrap();
         let (own, from) = (own.posed.unwrap(), from.posed.unwrap());
         let (a, b) = (own.clips.last().unwrap(), from.clips.last().unwrap());
         assert_eq!(a.name, b.name);
@@ -2459,7 +2555,7 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        let baked = bake_model(&cfg, &path, None, None, &[]).unwrap();
+        let baked = bake_model(&cfg, &path, None, None, &[], None).unwrap();
         let mut t = ModelTables::default();
         let mut anim = rig::AnimBuilder::default();
         baked.append_to(&mut t, &mut anim, "Alien Bug").unwrap();
@@ -2495,7 +2591,9 @@ mod tests {
         }
 
         cfg.moves[0].act = "Somersault".into();
-        let err = bake_model(&cfg, &path, None, None, &[]).err().unwrap();
+        let err = bake_model(&cfg, &path, None, None, &[], None)
+            .err()
+            .unwrap();
         assert!(err.contains("unknown act"), "{err}");
     }
 

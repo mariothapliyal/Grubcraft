@@ -123,6 +123,14 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(f) => {
                 r.input.focused = f;
+                // So are Alt (as in Alt+Tab), Shift and the rest: plates and
+                // orders must not go by a key nobody holds.
+                if !f {
+                    r.input.alt = false;
+                    r.input.shift = false;
+                    r.input.command = false;
+                    r.input.ctrl_cmd = false;
+                }
                 // Whatever was down is let go outside the window, unseen;
                 // and the click that comes back in is not an order.
                 r.person_buttons_reset();
@@ -522,6 +530,7 @@ impl ApplicationHandler for App {
                                 s.toggle_music();
                             }
                         }
+                        KeyCode::Escape if down && r.hud.close_orders() => {}
                         KeyCode::Escape if down && r.hud.news.log_open() => {
                             r.hud.news.close_log();
                         }
@@ -781,6 +790,7 @@ impl Running {
                 self.finish_ping();
             }
             (MouseButton::Left, ElementState::Pressed) => {
+                self.hud.close_orders();
                 // A release missed (focus lost mid-press) is not waited for.
                 self.input.alt_left = false;
                 self.input.left_down = self.input.cursor;
@@ -907,6 +917,12 @@ impl Running {
                     return;
                 }
                 self.hud.armed = None;
+                // A replay takes no orders, nor turns any down.
+                if self.watching.is_some() {
+                    self.road.clear();
+                    self.input.right_down = None;
+                    return;
+                }
                 // Ctrl+right-drag: the army goes by the road drawn.
                 if self.drawing_road() {
                     self.record_road();

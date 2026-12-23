@@ -189,10 +189,13 @@ impl Running {
         self.post(News::new(AlertKind::Note, message));
     }
 
-    /// Something just tried can't be done: say why.
+    /// Something just tried can't be done: say why. Tried again while the
+    /// line is up, it only stays longer.
     pub(crate) fn refuse(&mut self, why: String) {
-        logln!("grubcraft: {why}");
         let now = self.now_ms();
+        if self.hud.news.refusal(now) != Some(&why) {
+            logln!("grubcraft: {why}");
+        }
         self.hud.news.refuse(why, now);
     }
 
