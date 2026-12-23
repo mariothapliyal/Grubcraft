@@ -16,7 +16,10 @@ use gc_sim::{MoraleState, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 use std::cell::OnceCell;
 
+mod answer;
+
 use super::beat::Beat;
+use super::calls::{Calls, Say};
 use super::creeper::Creeper;
 use super::pilgrim::Pilgrim;
 use super::raider::Raider;
@@ -272,6 +275,9 @@ pub enum Goal {
     /// Contesting a Bloodseep a Tremor marks or has just opened (see
     /// [`seep_to_take`]).
     Seep(Vec2),
+    /// Standing by an ally that called for it, or going where it asked
+    /// (see [`super::calls`]).
+    Aid(Vec2),
     /// Beaten, and on its way home to the rally point (see
     /// [`super::withdraw`]).
     Withdraw(Vec2),
@@ -285,7 +291,21 @@ impl Goal {
             Goal::Attack(_) => "attacking",
             Goal::Heart(_) => "holding the Heart",
             Goal::Seep(_) => "contesting a Bloodseep",
+            Goal::Aid(_) => "helping an ally",
             Goal::Withdraw(_) => "falling back",
+        }
+    }
+
+    /// Where it is for, if anywhere in particular.
+    pub fn place(self) -> Option<Vec2> {
+        match self {
+            Goal::Gather => None,
+            Goal::Defend(at)
+            | Goal::Attack(at)
+            | Goal::Heart(at)
+            | Goal::Seep(at)
+            | Goal::Aid(at)
+            | Goal::Withdraw(at) => Some(at),
         }
     }
 }
@@ -324,6 +344,8 @@ pub struct Marshal {
     /// Starts looked at and found empty, by index.
     scouted: Vec<usize>,
     battle: Option<Battle>,
+    /// What its allies ask of it, and what it tells them.
+    pub(super) calls: Calls,
     /// How its fight is going, and since when it has been going home.
     withdrawal: Withdrawal,
     /// The regiments seeing off a raid on its buildings while the rest of
@@ -423,6 +445,7 @@ impl Marshal {
             set_out_with: 0,
             scouted: Vec::new(),
             battle: None,
+            calls: Calls::default(),
             withdrawal: Withdrawal::default(),
             guard: Vec::new(),
             raid: None,
@@ -838,7 +861,11 @@ impl Marshal {
         self.given_up.retain(|&(_, until)| s.now < until);
         // Only an attack is weighed as it goes (see `fight_is_lost`): the
         // next one starts afresh.
-        if !matches!(self.goal, Goal::Attack(_) | Goal::Heart(_) | Goal::Seep(_)) {
+        let weighed = matches!(
+            self.goal,
+            Goal::Attack(_) | Goal::Heart(_) | Goal::Seep(_) | Goal::Aid(_)
+        );
+        if !weighed {
             self.withdrawal.at_ease();
         }
         // It sets out once its wave is gathered, or with what it has when
@@ -933,6 +960,10 @@ impl Marshal {
                     s.now,
                     "Enemies at our buildings: going to defend".to_string(),
                 );
+                if self.calls.drop_it() {
+                    self.calls
+                        .tell((s.party, s.now), c.persona, &Say::TurningBack, None);
+                }
             }
             self.goal = Goal::Defend(threat);
             self.out = army.iter().map(|r| r.handle).collect();
@@ -946,6 +977,9 @@ impl Marshal {
                 .map(|r| u32::from(r.models))
                 .sum()
         };
+        if let Some(call) = self.calls.take() {
+            self.answer(c, s, army, have, call);
+        }
         let held_by_us = |at: Vec2| holding_at(s, at).is_some_and(|h| friendly(s, h.holder));
         match self.goal {
             Goal::Heart(at) if s.besieging() && !held_by_us(at) => self.storming = Some(at),
@@ -1025,6 +1059,9 @@ impl Marshal {
                     self.attacked = true;
                     self.goal = goal;
                     c.journal.note(s.now, note);
+                    if let Some(at) = goal.place() {
+                        self.tell_allies(c, s, at);
+                    }
                 }
             }
             Goal::Seep(at) => {
@@ -1154,6 +1191,10 @@ impl Marshal {
                     }
                 }
             }
+            Goal::Aid(at) => {
+                let left = soldiers(&self.out);
+                self.stand_by(c, s, army, rally, (at, left));
+            }
             Goal::Withdraw(_) => {
                 // Those back at the rally point are the army again.
                 self.out
@@ -1254,8 +1295,9 @@ impl Marshal {
                 );
             }
             Goal::Heart(at) => self.hold_heart(s, &going, at),
-            // An attack-move: it fights whoever contests the seep.
-            Goal::Seep(at) => {
+            // An attack-move: it fights whoever contests the seep, or
+            // troubles its ally.
+            Goal::Seep(at) | Goal::Aid(at) => {
                 let mid = centroid(&going);
                 let face = (at - mid).normalize_or(face);
                 march(s, &going, at, face, &mut self.wants, 2, true);

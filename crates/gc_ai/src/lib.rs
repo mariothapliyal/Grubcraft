@@ -56,6 +56,7 @@ use gc_fixed::Pcg32;
 use gc_sim::{Command, PlayerCommand, PlayerId, World};
 
 pub use crate::captain::{Captain, Doctrine, Plan, Posture, Role, Stance};
+pub use crate::conquest::calls::{Ask, Call, Sign, Word};
 pub use crate::difficulty::{Difficulty, Knobs};
 pub use crate::journal::Journal;
 pub use crate::orders::{Orders, Want};
@@ -300,6 +301,14 @@ impl Mind {
     pub fn hand_back(self, out: &mut Vec<PlayerCommand>) {
         if let Some(realm) = &self.realm {
             realm.hand_back(self.party, out);
+        }
+    }
+
+    /// An ally asks something of it (see [`conquest::calls`]). A Field
+    /// Battle's commander takes no calls: it has one army and one fight.
+    pub fn hear(&mut self, call: Call) {
+        if let Some(realm) = &mut self.realm {
+            realm.hear(call);
         }
     }
 
@@ -730,6 +739,23 @@ impl Minds {
     /// What each mind spent on its last tick, planner by planner.
     pub fn costs(&self) -> &[(PlayerId, cost::Costs)] {
         &self.costs
+    }
+
+    /// A player asks something of its allies: every mind on its side hears
+    /// it. (Who is on whose side is as `world` has it.)
+    pub fn hear(&mut self, world: &World, call: Call) {
+        for m in &mut self.minds {
+            if m.party != call.from && !world.hostile(m.party, call.from) {
+                m.hear(call);
+            }
+        }
+    }
+
+    /// What the minds have told their allies since this was last asked.
+    pub fn words(&mut self) -> Vec<Word> {
+        (self.minds.iter_mut().filter_map(|m| m.realm.as_mut()))
+            .flat_map(conquest::Realm::words)
+            .collect()
     }
 
     /// Look at `world` and append every mind's orders for its next tick

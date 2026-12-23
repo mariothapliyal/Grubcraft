@@ -26,6 +26,7 @@ mod advance_in_line;
 mod after_battle;
 mod ai_home;
 mod ai_ring;
+mod ally_calls;
 pub(crate) mod arena;
 mod big_army;
 mod bridge;
@@ -120,6 +121,7 @@ const SCENARIOS: &[Scenario] = &[
     wall_line::SCENARIO,
     ai_ring::SCENARIO,
     ai_home::SCENARIO,
+    ally_calls::SCENARIO,
     rally::SCENARIO,
     gated_towns::SCENARIO,
     new_orders::SCENARIO,
