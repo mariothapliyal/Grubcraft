@@ -145,8 +145,9 @@ No cheating and no free resources. It sees what its side sees and pays what you 
 - **It retreats.** A beaten Conquest army draws off in good order, holds at its towers and comes back (AI-1). Today it says it is falling back and then dies where it stands.
 - **It uses its powers.** Clans and Choir have never cast one (AI-3).
 - **It does two things at once.** It answers a raid with enough men, not with everyone (AI-4), and its workers run (AI-8).
-- **It relieves a tired line** and keeps a second one (AI-5), respects towers (AI-7), shuts its gate and aims its towers (AI-15), and saves its heroes' spells for the moment that matters (AI-17).
+- **It respects towers** (AI-7), shuts its gate and aims its towers (AI-15), and saves its heroes' spells for the moment that matters (AI-17).
 - **An allied computer player answers your pings** (AI-9, DESIGN-7).
+- Relieving a tired line and keeping a second one (AI-5) were built, measured over 400 battles each, lost more than they won and were taken out ([18](18-ai.md), "Tried and dropped").
 - Each step is measured against the version before it over 48 games, and by the balance tournament.
 
 ## Wave 6: the rules the game has been promising
@@ -201,11 +202,12 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 1c. Bugs you would trip over | merged 2026-12-22 | #509 |
 | 1d. The Guide tells the truth | merged 2026-12-22 | #509 |
 | 2a. Split `main.rs` | merged 2026-12-23: 13,292 lines to 3,400 and nineteen files, each a pure move | #510 |
-| 2b. Twin worlds | built 2026-12-23: the match plays on a thread of its own, a replay jump plays on a thread, and every golden plays through a twin in CI | #511 |
-| 2c. Save and continue | built 2026-12-23: offline, Continue goes on from the newest unfinished match (the online lobby for it is left) | #511 |
-| 2d. Loading that moves | built 2026-12-23: every match is made behind a loading screen with a tip and Cancel where it can be called off | #511 |
+| 2b. Twin worlds | merged 2026-12-23: the match plays on a thread of its own, a replay jump plays on a thread, and every golden plays through a twin in CI | #511 |
+| 2c. Save and continue | merged 2026-12-23: offline, Continue goes on from the newest unfinished match (the online lobby for it is left) | #511 |
+| 2d. Loading that moves | merged 2026-12-23: every match is made behind a loading screen with a tip and Cancel where it can be called off | #511 |
 | 3a. Real type (UI-1, first two of three stages) | merged 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | #510 |
 | 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | merged 2026-12-23 | #510 |
-| 7. The art skips the compiler (INFRA-3, first step) | built 2026-12-23: a release build went from about 7 minutes and 10.5 GB of memory to under 4 minutes and 2 GB; the art is still in the executable | #511 |
+| 7. The art skips the compiler (INFRA-3, first step) | merged 2026-12-23: a release build went from about 7 minutes and 10.5 GB of memory to under 4 minutes and 2 GB; the art is still in the executable | #511 |
 | 6a. Things that do not work as they should, and broken men who run for home (SIM-CORE-6) | built 2026-12-23: chases look for a new way, a whole army can attack-move, nobody marches at an enemy they cannot reach, a regiment phased off a wall is off it, a returned creep forgets your orders | #512 |
+| 5. An opponent worth beating (AI-1, -3, -4, -7, -8, -13, -15, -17) | built 2026-12-23: a beaten army gets home, the Clans and the Choir use their powers, the Choir sings, a raid is met by a guard, workers run, towers and gates are worked, heroes cast where it counts; allies answering pings (AI-9) still to come | #512 |
 | The rest of waves 2 to 7 | planned | |

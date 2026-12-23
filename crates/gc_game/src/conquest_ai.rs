@@ -1443,29 +1443,40 @@ pub(crate) mod tests {
             .unwrap_or_default();
         let games = env_number("AI_GAMES", 3);
         let from = env_number("AI_FROM", 1);
+        // AI_FACTIONS picks them by their index in `Faction::ALL` ("2": the
+        // Choir alone).
+        let picked = std::env::var("AI_FACTIONS").unwrap_or_default();
+        let factions = (Faction::ALL.iter().enumerate())
+            .filter(|(i, _)| picked.is_empty() || picked.contains(&i.to_string()))
+            .map(|(_, &f)| f);
+        // Each game twice, with the sides swapped.
+        let jobs: Vec<(Faction, u64, usize)> = factions
+            .flat_map(|f| (from..from + games).flat_map(move |s| [(f, s, 0), (f, s, 1)]))
+            .collect();
+        let winners = over_every_core(&jobs, |&(f, seed, a_side)| {
+            let levels = if a_side == 0 { [a, b] } else { [b, a] };
+            let roll = seed * 31;
+            let temper = Some(super::temper(roll, 0));
+            let (oa, ob) = (open_a[0], open_b[0]);
+            let openings = if a_side == 0 { [oa, ob] } else { [ob, oa] };
+            let mut seats = vec![Vec::new(); 2];
+            seats[1 - a_side].clone_from(&without);
+            WITHOUT.set(seats);
+            let played = play_with((0, 0), &[f, f], &levels, roll, 45, temper, &openings);
+            played.winner().map(|w| usize::from(w) == a_side)
+        });
         let (mut won, mut lost, mut drawn) = (0, 0, 0);
         for f in Faction::ALL {
-            let (mut fw, mut fl) = (0, 0);
-            for seed in from..from + games {
-                for a_side in 0..2u8 {
-                    let levels = if a_side == 0 { [a, b] } else { [b, a] };
-                    // The same game with the sides swapped.
-                    let roll = seed * 31;
-                    let temper = Some(super::temper(roll, 0));
-                    let (oa, ob) = (open_a[0], open_b[0]);
-                    let openings = if a_side == 0 { [oa, ob] } else { [ob, oa] };
-                    let mut seats = vec![Vec::new(); 2];
-                    seats[usize::from(1 - a_side)].clone_from(&without);
-                    WITHOUT.set(seats);
-                    let played = play_with((0, 0), &[f, f], &levels, roll, 45, temper, &openings);
-                    match played.winner() {
-                        Some(w) if w == a_side => (won, fw) = (won + 1, fw + 1),
-                        Some(_) => (lost, fl) = (lost + 1, fl + 1),
-                        None => drawn += 1,
-                    }
-                }
-            }
+            let count = |what| {
+                (jobs.iter().zip(&winners))
+                    .filter(|&(job, w)| job.0 == f && *w == what)
+                    .count()
+            };
+            let (fw, fl) = (count(Some(true)), count(Some(false)));
             println!("{f:?}: {} won {fw}, {} won {fl}", a.name(), b.name());
+            won += fw;
+            lost += fl;
+            drawn += count(None);
         }
         let all = (won + lost + drawn).max(1);
         println!(
@@ -1474,6 +1485,28 @@ pub(crate) mod tests {
             b.name(),
             won * 100 / all
         );
+    }
+
+    /// `work` on each of `jobs`, spread over every core, in their order.
+    fn over_every_core<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> Vec<R> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results = std::sync::Mutex::new(Vec::new());
+        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        std::thread::scope(|sc| {
+            for _ in 0..threads {
+                sc.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(job) = jobs.get(i) else { break };
+                        let done = work(job);
+                        results.lock().unwrap().push((i, done));
+                    }
+                });
+            }
+        });
+        let mut results = results.into_inner().unwrap();
+        results.sort_by_key(|&(i, _)| i);
+        results.into_iter().map(|(_, r)| r).collect()
     }
 
     /// Every pair in `pairs` (indices into `Faction::ALL`) one-on-one on
@@ -1495,27 +1528,13 @@ pub(crate) mod tests {
                     .flat_map(move |&s| [(a, b, s, false), (a, b, s, true)])
             })
             .collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let results = std::sync::Mutex::new(Vec::new());
-        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
-        std::thread::scope(|sc| {
-            for _ in 0..threads {
-                sc.spawn(|| {
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(a, b, seed, swap)) = jobs.get(i) else {
-                            break;
-                        };
-                        let f = if swap { [b, a] } else { [a, b] };
-                        let factions = [Faction::ALL[f[0]], Faction::ALL[f[1]]];
-                        let played = play_with(map, &factions, levels, seed, minutes, None, &[]);
-                        results.lock().unwrap().push((f, seed, played));
-                    }
-                });
-            }
+        let mut results = over_every_core(&jobs, |&(a, b, seed, swap)| {
+            let f = if swap { [b, a] } else { [a, b] };
+            let factions = [Faction::ALL[f[0]], Faction::ALL[f[1]]];
+            let played = play_with(map, &factions, levels, seed, minutes, None, &[]);
+            (f, seed, played)
         });
-        let mut results = results.into_inner().unwrap();
-        // The same order whichever thread finished first: by seed, then seats.
+        // By seed, then seats.
         results.sort_by_key(|(f, seed, _)| (*seed, f[0], f[1]));
         results
     }
@@ -2120,7 +2139,9 @@ pub(crate) mod tests {
 
     /// The Clans spend their Honor and the Choir its Resonance: between
     /// them, over a few matches of Generals, every power the game has built
-    /// is used.
+    /// is used, but for the summons: that takes a battle by a Shrine at the
+    /// third tier, which few matches come to (the `ai-home` stress scenario
+    /// stages one).
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_clans_and_choir_use_their_powers() {
@@ -2129,6 +2150,7 @@ pub(crate) mod tests {
         let built: u32 = (real.data.powers.iter().map(conquest::power_of).enumerate())
             .filter(|(_, p)| matches!(p.meter, gc_sim::Meter::Honor | gc_sim::Meter::Resonance))
             .filter(|(_, p)| p.effect != gc_sim::PowerEffect::NotBuilt)
+            .filter(|(_, p)| !matches!(p.effect, gc_sim::PowerEffect::Summon { .. }))
             .map(|(i, _)| 1 << i)
             .sum();
         let mut used = 0;
@@ -2142,7 +2164,7 @@ pub(crate) mod tests {
                 );
                 used |= w.powers;
             }
-            if used == built {
+            if used & built == built {
                 println!("all by seed {seed}");
                 return;
             }

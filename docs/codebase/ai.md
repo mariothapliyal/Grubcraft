@@ -77,7 +77,8 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - `conquest/opening.rs`: opening build orders, from `data/ai/openings.ron`. `conquest/kit.rs`: the faction's menu.
 
 **Conquest army**
-- `conquest/marshal.rs`: goals (`Gather`, `Attack`, `Defend`, `Heart`, `Seep`), the one battle under way, wall storming, siege approach, refilling.
+- `conquest/marshal.rs`: goals (`Gather`, `Attack`, `Defend`, `Heart`, `Seep`, `Withdraw`), the one battle under way, the guard that meets a raid, wall storming, siege approach, refilling.
+- `conquest/withdraw.rs`: when a fight is lost, and who is told what on the way home.
 - Parties the Marshal lends out, each its own file: `scout.rs` (one fast regiment looks at starts), `raider.rs` (two fast regiments hunt workers, Warlord only), `creeper.rs` (clears creep camps or sacks a hamlet), `pilgrim.rs` (takes Shrines, pays hermits). `fordwatch.rs` holds a march short of a ford a flood will reach.
 
 **Conquest economy**
@@ -85,7 +86,8 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - `steward/engineer.rs`: stakes, barricades, traps, the town wall, bridges and thicket paths. `ringwork.rs` finds the cheapest wall ring as a minimum cut.
 - `steward/damwork.rs`, `riverwork.rs`, `bridgework.rs`: dams and spillways; rafts and felled wood sent at enemy bridges, bracing its own; clearing jams and mending decks.
 - `steward/heroes.rs`, `companies.rs`, `ransom.rs`, `envoy.rs`, `frontier.rs`: heroes and shops, mercenaries, prisoners, hamlet trade, caches and scars.
-- `steward/meters.rs`: Brood evolutions and Concord contracts. The Clans' and Choir's meter powers are not played by any level.
+- `steward/meters.rs`: Brood evolutions and Concord contracts. `steward/powers.rs`: the Clans' and the Choir's meter powers. `steward/chords.rs`: where a Resonator makes a chord.
+- `steward/shelter.rs`: workers run from raiders. `steward/watch.rs`: towers aimed together, gates locked.
 - `steward/siegework.rs`: the war chest, ramps and repairs in a Siege.
 
 ## Things that must stay true
@@ -117,13 +119,13 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 | New unit | usually nothing: the mix goes by class. A new class of behaviour goes in `Class::of` and `Steward::mix` |
 | New regiment order | a variant of `Act` in `orders.rs`, mapped to its command and to "is it being done" |
 | New errand for a few regiments | copy the shape of `pilgrim.rs`: `update` picks and recalls, `steer` pushes wishes, `regiments` lists who is lent, and the Marshal's `lent` leaves them out of the army |
-| New faction power | `steward/meters.rs`, through `World::powers`, `World::can_use_power` and `Command::UsePower` |
+| New faction power | `steward/powers.rs` (Honor, Resonance) or `steward/meters.rs` (Tithe), through `World::powers`, `World::can_use_power` and `Command::UsePower` |
 | A new line in the AI lens | `lens.rs` and the `lens` lists on `Marshal`, `Steward` and `Sovereign` |
 
 ## Gotchas that cost time
 
-- The Marshal strips its own wishes for every regiment inside the battle's view (60 tiles round the enemy) and leaves them to the Captain. A plan made in `decide` therefore does nothing to troops near a fight, including a retreat.
-- The battle's Captain sees regiments only. It does not know about towers, walls or buildings.
+- The Marshal strips its own wishes for every regiment inside the battle's view (60 tiles round the enemy) and leaves them to the Captain. A plan made in `decide` therefore does nothing to troops near a fight. A retreat works because `Goal::Withdraw` takes the regiments out of the battle first (`leaving`).
+- The battle's Captain sees regiments, and towers since 2026-12-23 (`Perception::towers`). It does not know about walls or other buildings.
 - Conquest marches are plain moves on purpose, not attack-moves: troops that stop for everything on the way never arrive. `march` takes `hunt` for the few that should.
 - `Ledger::saving` is a single purse. Whatever saves first in the Steward's order (heroes, company, dam, building, tier) starves what comes later. Moving a call in `Steward::think` changes the balance of whole matches.
 - Conquest forces `team_play` off for the Captain. The "let two others fight first" rules are for Field Battles.
@@ -142,7 +144,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - `gc_game/src/conquest_ai.rs`: whole Conquest matches. CI runs the tests named `ai_only...` in release (the filter is the name, so the name matters). Hand-run measuring tools: `conquest_ai_watch` (trace one match), `conquest_arena` (level against level), `tier_survey` (tier and finish times), `match_speed` (cost a tick).
 - `gc_game/src/balance_gate.rs`: the balance tournament between factions, in the batch run and on PRs that touch balance paths. `field_balance.rs`: the Field Battle table on full rosters, by hand.
 - Unit tests sit beside the code in `strategy`, `ringwork`, `terrain`, `ground`, `orders`, `estimator`, `placing`, `scout`, `raider`, `fordwatch`, `engineer` and `meters`. The Marshal has four small ones; the Sovereign and the Spymaster have none.
-- Not guarded on a PR: time a tick (the batch holds the worst to a ceiling). Not guarded at all: Conquest strength between levels, retreats, worker safety, troops in burning woods in Conquest.
+- Not guarded on a PR: time a tick (the batch holds the worst to a ceiling). Not guarded at all: Conquest strength between levels, troops in burning woods in Conquest. The `ai-home` stress scenario stages the powers, towers, gate and workers; `ai_only_a_beaten_army_gets_home` counts who gets home.
 
 ## Handy runs (release builds)
 

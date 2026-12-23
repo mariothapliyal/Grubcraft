@@ -30,8 +30,11 @@ use super::super::strategy::Powers;
 use super::{Clicks, Look, Steward};
 use crate::perception::{Seen, to_fx_vec};
 
-/// An army this far from where it is needed steps there, in tiles.
-const SHIFT_FROM: f32 = 60.0;
+/// An army this much further from the fight it is needed in than its
+/// building is steps there, in tiles: some 15 s of walking saved.
+const SHIFT_FROM: f32 = 35.0;
+/// A beaten one steps home from nearer: it leaves its pursuers behind.
+const SHIFT_BEATEN: f32 = 20.0;
 /// The most regiments it sends in one step: more find no room round the
 /// building.
 const SHIFT_MOST: usize = 16;
@@ -41,8 +44,9 @@ const MARCH_FROM: f32 = 25.0;
 const MARCH_TO: f32 = 60.0;
 /// The fewest regiments worth a power on the whole army.
 const FEWEST: usize = 3;
-/// A battle this near a Shrine is worth a summons there, in tiles.
-const SUMMON_NEAR: f32 = 45.0;
+/// A battle this near a Shrine is worth a summons there, in tiles: the
+/// ghosts are there in 25 s and have 35 s left to fight.
+const SUMMON_NEAR: f32 = 75.0;
 /// A regiment in melee with this little morale left counts as shaken.
 const SHAKEN: u8 = 45;
 /// Shaken regiments of those the banner would cover that make it worth it.
@@ -231,10 +235,14 @@ fn shift(s: &Sense, clicks: &mut Clicks, look: &Look, army: &Errand, power: usiz
     else {
         return false;
     };
+    let from = match army.goal {
+        Goal::Withdraw(_) => SHIFT_BEATEN,
+        _ => SHIFT_FROM,
+    };
     // Only one that saves the walk: the building is nearer where they are
     // needed than they are.
     let mut far: Vec<&Seen> = out(look, army)
-        .filter(|r| r.pos.distance(at) > there.distance(at) + SHIFT_FROM)
+        .filter(|r| !r.broken() && r.pos.distance(at) > there.distance(at) + from)
         .collect();
     if far.len() < FEWEST {
         return false;
