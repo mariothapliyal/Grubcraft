@@ -8,11 +8,12 @@ use super::super::Sense;
 use super::super::calls::{Ask, Call, Say, Sign};
 use super::super::spymaster::{self, Sighted, WORKS_REACH, enemy_buildings};
 use super::{
-    AT_TARGET, BATTLE_REACH, DRAWING_OFF, Goal, HeartNow, Marshal, ally_fighter, centroid,
-    centroid_of, cost_too_much, ground_name_at, last_stand,
+    AT_TARGET, BATTLE_REACH, DRAWING_OFF, FIRST_WAVE, Goal, HeartNow, Marshal, ally_fighter,
+    centroid, centroid_of, cost_too_much, dares_retake, ground_name_at, heart_alarm,
+    heart_comes_first, heart_holder, holds_ground, last_stand, we_hold_heart,
 };
 use crate::captain::Ctx;
-use crate::perception::Seen;
+use crate::perception::{Seen, v2};
 
 /// An "Attack here" this near an enemy building means that building, tiles.
 const MEANS: f32 = 30.0;
@@ -26,15 +27,30 @@ const HELP_ODDS: f32 = -0.4;
 /// The enemies this near where its ally wants help are what it is up
 /// against there, tiles.
 const TROUBLE: f32 = 35.0;
-/// It doesn't set out to help further off than this, seconds at its
-/// slowest regiment's pace: it would come too late.
+/// It doesn't set out for an ally's side, or for open ground, further off
+/// than this, seconds at its slowest regiment's pace: it would come too
+/// late.
 const HELP_WITHIN: f32 = 120.0;
+
+/// What it says to a call and, if yes, what the army is for from now on:
+/// nothing new for a look, or when it is about that already.
+type Yes = (Say, Option<Goal>);
 
 impl Marshal {
     /// Weigh `call` with `army` (worth `have` supply), say yes or no and,
     /// if yes, go.
     pub(super) fn answer(&mut self, c: &mut Ctx, s: &Sense, army: &[&Seen], have: f32, call: Call) {
-        let (say, goal) = match self.weigh(s, army, have, call) {
+        let call = Call {
+            at: s.terrain.clamp(call.at, 2.0),
+            ..call
+        };
+        let yes = self.weigh(s, army, have, call).and_then(|(say, goal)| {
+            if goal.is_some() && !self.calls.may_turn(s.now) {
+                return Err(Say::Enough);
+            }
+            Ok((say, goal))
+        });
+        let (say, goal) = match yes {
             Ok(yes) => yes,
             Err(no) => {
                 self.calls.answer((s.party, s.now), c.persona, &no, None);
@@ -45,10 +61,16 @@ impl Marshal {
             Ask::Attack => Sign::Attack,
             Ask::Look | Ask::Help => Sign::OnMyWay,
         };
-        let at = goal.map_or(call.at, |g| g.place().unwrap_or(call.at));
+        let at = goal.and_then(Goal::place).unwrap_or(call.at);
         self.calls
             .answer((s.party, s.now), c.persona, &say, Some((sign, at)));
-        let Some(goal) = goal else { return };
+        if call.ask == Ask::Look {
+            return;
+        }
+        let Some(goal) = goal else {
+            self.calls.hold(s.now);
+            return;
+        };
         c.journal.note(
             s.now,
             format!(
@@ -61,34 +83,52 @@ impl Marshal {
                 at.y
             ),
         );
-        self.calls.hold(s.now);
+        self.calls.turn(s.now);
         self.goal = goal;
-        self.gather_since = None;
-        self.out = army.iter().map(|r| r.handle).collect();
-        self.set_out_with = army.iter().map(|r| u32::from(r.models)).sum();
+        match goal {
+            // It minds the Heart again, raid or no raid.
+            Goal::Heart(_) => (self.attacked, self.raid_until) = (true, 0),
+            Goal::Attack(_) => self.attacked = true,
+            _ => {}
+        }
+        // Those out already keep their tally: what they have lost counts on.
+        if self.out.is_empty() {
+            self.set_out_with = 0;
+        }
+        for r in army {
+            if !self.out.contains(&r.handle) && !self.guard.contains(&r.handle) {
+                self.out.push(r.handle);
+                self.set_out_with += u32::from(r.models);
+            }
+        }
     }
 
-    /// Yes, and what the army is for from now on (nothing new for a look),
-    /// or no, and why.
-    fn weigh(
-        &mut self,
-        s: &Sense,
-        army: &[&Seen],
-        have: f32,
-        call: Call,
-    ) -> Result<(Say, Option<Goal>), Say> {
-        let at = s.terrain.clamp(call.at, 2.0);
+    /// Yes or no to `call`.
+    fn weigh(&mut self, s: &Sense, army: &[&Seen], have: f32, call: Call) -> Result<Yes, Say> {
+        let at = call.at;
         if call.ask == Ask::Look {
-            return if self.scout.go_and_see(s, at, army.len() > 1) {
+            let spare = army.len() > 1 && !self.waiting(army).is_empty();
+            return if self.scout.go_and_see(s, at, spare) {
                 Ok((Say::Looking, None))
             } else {
                 Err(Say::NobodyToSend)
             };
         }
-        if last_stand(s).is_some() || matches!(self.goal, Goal::Defend(_)) {
-            return Err(Say::OwnGates);
+        if let Some(stand) = last_stand(s) {
+            return if stand.distance(at) <= BATTLE_REACH {
+                Ok((Say::Coming(army.len()), None))
+            } else {
+                Err(Say::First(ground_name_at(s, stand)))
+            };
         }
-        if matches!(self.goal, Goal::Withdraw(_)) {
+        if let Goal::Defend(on) = self.goal {
+            return if on.distance(at) <= TROUBLE {
+                Ok((Say::Coming(army.len()), None))
+            } else {
+                Err(Say::OwnGates)
+            };
+        }
+        if matches!(self.goal, Goal::Withdraw(_)) || s.now < self.regroup_until {
             return Err(Say::Beaten);
         }
         if have < LEAST {
@@ -96,37 +136,60 @@ impl Marshal {
         }
         match call.ask {
             Ask::Attack => self.weigh_attack(s, army, at),
-            _ => self.weigh_help(s, army, at),
+            _ => self.weigh_help(s, army, have, at),
         }
     }
 
-    fn weigh_attack(
-        &self,
-        s: &Sense,
-        army: &[&Seen],
-        at: Vec2,
-    ) -> Result<(Say, Option<Goal>), Say> {
-        if s.now < self.regroup_until {
-            return Err(Say::Beaten);
-        }
+    fn weigh_attack(&self, s: &Sense, army: &[&Seen], at: Vec2) -> Result<Yes, Say> {
         let n = army.len();
-        // In a Siege one ground is taken after the other.
+        let heart = HeartNow::see(s, false);
+        // In a Siege one ground is taken after the other: the one meant is
+        // the nearest still to take.
         if s.world.siege_view().is_some() {
-            return match HeartNow::see(s, false).to_take {
-                Some(g) if g.distance(at) <= WORKS_REACH => {
-                    Ok((Say::Attacking(n), Some(Goal::Heart(g))))
-                }
-                Some(g) => Err(Say::First(ground_name_at(s, g))),
-                None => Err(Say::OwnGates),
+            let Some(next) = heart.to_take else {
+                return Err(Say::Holding("our ground".into()));
+            };
+            let meant = (s.world.holdings().iter())
+                .map(|h| v2(h.at))
+                .filter(|&h| h == next || !holds_ground(s, h))
+                .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
+            return if meant != Some(next) || next.distance(at) > WORKS_REACH {
+                Err(Say::First(ground_name_at(s, next)))
+            } else if self.is_about(Goal::Heart(next)) {
+                Ok((Say::Attacking(n), None))
+            } else if !dares_retake(s, army, next) {
+                Err(Say::TooStrong(n))
+            } else {
+                Ok((Say::Attacking(n), Some(Goal::Heart(next))))
             };
         }
+        let on_heart = heart.to_take.filter(|h| h.distance(at) <= AT_TARGET);
+        // An attack under way would turn for the Heart: so it says.
+        if heart.to_take.is_some() && on_heart.is_none() && heart_comes_first(s, heart) {
+            return Err(Say::First("the Heart".into()));
+        }
         let seen = enemy_buildings(s);
-        let meant = (seen.iter().map(|b| b.at))
-            .filter(|b| b.distance(at) <= MEANS)
-            .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
+        let nearest = |of: &[Sighted]| {
+            (of.iter().map(|b| b.at))
+                .filter(|b| b.distance(at) <= MEANS)
+                .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+        };
+        let meant = nearest(&self.open_buildings(s));
         // (On open ground it goes there, and fights what it meets.)
-        let goal = meant.map_or(Goal::Aid(at), Goal::Attack);
-        let at = meant.unwrap_or(at);
+        let goal = match (on_heart, meant) {
+            (Some(h), _) => Goal::Heart(h),
+            (None, Some(b)) => Goal::Attack(b),
+            // One it gave up on lately, finding no way to it.
+            (None, None) if nearest(&seen).is_some() => return Err(Say::NoWay),
+            (None, None) => Goal::Aid(at),
+        };
+        if self.is_about(goal) {
+            return Ok((Say::Attacking(n), None));
+        }
+        if matches!(goal, Goal::Aid(_)) && too_far(s, army, at) {
+            return Err(Say::TooFar);
+        }
+        let at = goal.place().unwrap_or(at);
         let odds = odds_there(s, army, at, &seen);
         if !s.plan.weighs_odds || odds >= ATTACK_ODDS {
             return Ok((Say::Attacking(n), Some(goal)));
@@ -141,23 +204,54 @@ impl Marshal {
         )
     }
 
-    fn weigh_help(&self, s: &Sense, army: &[&Seen], at: Vec2) -> Result<(Say, Option<Goal>), Say> {
-        // What it stands on wins the match: it stays, unless it is as good
-        // as there.
-        let far = centroid(army).distance(at);
-        if let Goal::Heart(on) = self.goal
-            && on.distance(at) > BATTLE_REACH
-        {
-            return Err(Say::Holding(super::ground_name(s, "the Heart")));
+    fn weigh_help(&self, s: &Sense, army: &[&Seen], have: f32, at: Vec2) -> Result<Yes, Say> {
+        let coming = Say::Coming(army.len());
+        let siege = s.world.siege_view().is_some();
+        if let Goal::Heart(on) = self.goal {
+            // As good as there: it stays on its ground.
+            if on.distance(at) <= BATTLE_REACH {
+                return Ok((coming, None));
+            }
+            // What it stands on wins the match.
+            let name = if siege {
+                ground_name_at(s, on)
+            } else {
+                "the Heart".into()
+            };
+            let held = if siege {
+                holds_ground(s, on)
+            } else {
+                we_hold_heart(s)
+            };
+            if held {
+                return Err(Say::Holding(name));
+            }
+            if centroid(army).distance(on) <= BATTLE_REACH {
+                return Err(Say::First(name));
+            }
         }
-        let pace = (army.iter().map(|r| s.view.pace(r))).fold(f32::MAX, f32::min);
-        if far > HELP_WITHIN * pace {
+        if heart_calls(s, have) {
+            return Err(Say::First("the Heart".into()));
+        }
+        // On its attack there, it is in the fight already.
+        let in_it = matches!(self.goal, Goal::Attack(on) if on.distance(at) <= TROUBLE);
+        if in_it || self.is_about(Goal::Aid(at)) {
+            return Ok((coming, None));
+        }
+        if too_far(s, army, at) {
             return Err(Say::TooFar);
         }
-        if s.plan.weighs_odds && odds_there(s, army, at, &[]) < HELP_ODDS {
+        if s.plan.weighs_odds && odds_there(s, army, at, &enemy_buildings(s)) < HELP_ODDS {
             return Err(Say::TooStrong(army.len()));
         }
-        Ok((Say::Coming(army.len()), Some(Goal::Aid(at))))
+        Ok((coming, Some(Goal::Aid(at))))
+    }
+
+    /// Whether it is on errand `to` already. Asked for it again, it carries
+    /// on: how the fight there goes is weighed as it goes.
+    fn is_about(&self, to: Goal) -> bool {
+        std::mem::discriminant(&self.goal) == std::mem::discriminant(&to)
+            && (self.goal.place().zip(to.place())).is_some_and(|(a, b)| a.distance(b) <= AT_TARGET)
     }
 
     /// It stands by its ally at `at`: whether that is over (they are safe,
@@ -183,9 +277,14 @@ impl Marshal {
         } else {
             let there = centroid_of(s.view, &self.out).is_some_and(|p| p.distance(at) <= AT_TARGET);
             let enemies = trouble(s, at).next().is_some();
-            if self.calls.done(s.now, there, enemies) {
-                c.journal
-                    .note(s.now, "Our ally is safe: going home".to_string());
+            let heart = heart_calls(s, s.kit.supply_of(army.iter().copied()));
+            if heart || self.calls.done(s.now, there, enemies) {
+                let note = if heart {
+                    "They have the Heart: leaving our ally"
+                } else {
+                    "Done with our ally's call: going home"
+                };
+                c.journal.note(s.now, note.to_string());
                 self.goal = Goal::Gather;
                 self.out.clear();
             }
@@ -198,6 +297,18 @@ impl Marshal {
         self.calls
             .tell((s.party, s.now), c.persona, &say, Some((Sign::Attack, at)));
     }
+}
+
+/// Whether an enemy has held the Titan's Heart long enough that an army
+/// worth `have` supply goes to stop it before anything else.
+fn heart_calls(s: &Sense, have: f32) -> bool {
+    s.world.siege_view().is_none() && have >= FIRST_WAVE && heart_alarm(s, heart_holder(s))
+}
+
+/// Whether `at` is further from `army` than [`HELP_WITHIN`].
+fn too_far(s: &Sense, army: &[&Seen], at: Vec2) -> bool {
+    let pace = (army.iter().map(|r| s.view.pace(r))).fold(f32::MAX, f32::min);
+    centroid(army).distance(at) > HELP_WITHIN * pace
 }
 
 /// The enemies it knows of about `at`.
