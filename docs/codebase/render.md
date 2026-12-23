@@ -32,6 +32,7 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `shadows.rs` | Fits the sun's square to the view (`sun_view_proj`), and Ultra's near square |
 | `shadow_ultra.rs` | Splices contact-hardening shadows and light shafts into the world text |
 | `settle.rs` | `Settle` and `Use {None, Keep, Kept}`: when something may be kept between frames |
+| `covered.rs` | What the interface's opaque parts hide: the mask of the world pass, the composite's rectangles |
 | `kept_ground.rs` | The ground's material per pixel, kept while the camera is still |
 | `contact.rs` | 512 x 512 field of what stands near the ground, for soft darkening (High, Ultra) |
 | `trample.rs` | Lasting marks on the ground: a wrap-around 128-tile map, stamps, slow fading, a CPU ledger |
@@ -89,8 +90,14 @@ switch it off.
 Inside the world pass: scenery, soldiers, terrain, boxes, contact patches, sky, particles. The
 ground comes after what stands on it so its dear pixels fail the depth test. There is no depth
 pre-pass and no indirect drawing. The multisampled colour and depth are `TRANSIENT`, cleared and
-discarded, which on Apple GPUs means they never touch memory. Everything under the match's bottom
-bar is cut off by a scissor (`set_covered`).
+discarded, which on Apple GPUs means they never touch memory. First of all
+the mask (`covered.rs`): the HUD's opaque islands (`set_covered`, after each `set_ui`, which forgets
+them) are drawn at the nearest depth with colour writes off, so nothing under them is shaded; the
+composite leaves them out with scissors. Each is a little smaller than what covers it, because the
+shake and the tilt-shift blur read past what shows. `Cull` also leaves out figures
+and scenery wholly under the minimap's and the grid's, which stand on every frame of the HUD (the
+tray may be gone by the time the frame is drawn). The shadow map and the kept ground do not know
+of them.
 
 ## Soldiers end to end
 
@@ -234,6 +241,7 @@ until the camera moves.
 | shadow fit tests in `shadows.rs` | the square covers the view and slides by texels |
 | `settle.rs` tests | keep, use and drop in the right frames |
 | `still_plan.rs` tests | the cache's budget and eviction, figures without a mesh fall back, when casters go in the kept map |
+| `the_world_beside_opaque_interface_looks_the_same` (`gc_game`) | the mask changes no pixel beside the islands, shaken, blurred, at half resolution and after one goes. Needs a GPU |
 | `kept_meshes_draw_as_the_skinned_path_draws_them` (`gc_game`) | both paths give the same picture; a new map empties the cache. Needs a GPU, and passes without looking where there is none |
 | shed order tests in `quality.rs` | the governor's ladder |
 | trample tests (seam, clear rectangles, ledger, fading stripes) | the wrap-around map |

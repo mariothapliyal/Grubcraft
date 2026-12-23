@@ -1,7 +1,8 @@
 //! What stands still is drawn from kept meshes (docs/codebase/render.md) and
 //! must look as the skinned path draws it: the same scene is drawn into an
 //! image with the cache off and on, and the two compared pixel by pixel. It
-//! needs a GPU and passes without looking where there is none.
+//! needs a GPU and passes without looking where there is none. The same
+//! studio checks that opaque interface hides only what is under it.
 
 use gc_assets::model::{LODS, Models};
 use gc_render::{
@@ -158,7 +159,7 @@ impl Studio {
         let view_proj = self.camera.view_proj();
         let height = self.renderer.world_size().1 as f32;
         for _ in 0..frames {
-            let cull = self.renderer.cull(view_proj);
+            let cull = self.renderer.cull(view_proj, &[]);
             self.art.begin(
                 self.camera.eye(),
                 self.camera.forward(),
@@ -277,6 +278,82 @@ fn kept_meshes_draw_as_the_skinned_path_draws_them() {
     studio.new_map();
     studio.draw(&[], 1);
     assert_eq!(studio.renderer.stats().kept_meshes, 0);
+}
+
+/// Opaque interface (`Renderer::set_covered`) changes nothing that shows
+/// beside it: on every tier, at half the world's resolution, with the shake
+/// and the blur at the picture's foot, and when it moves off ground that is
+/// kept between frames.
+#[test]
+#[cfg_attr(windows, ignore = "compiling the shaders with FXC takes minutes")]
+fn the_world_beside_opaque_interface_looks_the_same() {
+    let Some(mut studio) = Studio::open(WIDTH, HEIGHT) else {
+        return;
+    };
+    studio.camera.set_distance(18.0);
+    let placed = scene(&studio.art, &studio.models, studio.map_centre());
+    // Left, top, right, bottom: the foot of the screen but for two gaps,
+    // then as when the middle one has gone.
+    let islands = [
+        [0.0, 200.0, 150.0, 361.0],
+        [160.0, 230.0, 330.0, 361.0],
+        [340.0, 230.0, 480.0, 361.0],
+    ];
+    let pair = [islands[0], islands[2]];
+    let dot = gc_render::UiQuad {
+        pos: [0, 0],
+        size: [1, 1],
+        glyph: u32::MAX,
+        color: [0, 0, 0, 255],
+    };
+    let shaken = gc_render::Cinema {
+        shake: [0.007, -0.007],
+        tilt: 1.0,
+        ..Default::default()
+    };
+    let cases = [
+        (Tier::Standard, 1.0, gc_render::Cinema::default()),
+        (Tier::High, 0.5, shaken),
+        (Tier::Ultra, 1.0, shaken),
+    ];
+    for (tier, scale, cinema) in cases {
+        studio.renderer.set_quality(&Quality {
+            tier,
+            ..Quality::default()
+        });
+        studio.renderer.set_world_scale(scale);
+        studio.renderer.set_cinema(cinema);
+        studio.draw(&placed, MAKING);
+        let mut under = |rects: &[[f32; 4]]| {
+            studio.renderer.set_ui(&[dot], 1.0);
+            studio.renderer.set_covered(rects.iter().copied());
+            studio.picture(&placed, FRAMES)
+        };
+        let whole = under(&[]);
+        // The islands first, so the pair uncovers ground kept under them.
+        for rects in [&islands[..], &pair[..]] {
+            let cut = under(rects);
+            let (mut beside, mut hidden) = (0, 0);
+            for (i, (p, q)) in whole.chunks_exact(4).zip(cut.chunks_exact(4)).enumerate() {
+                let (x, y) = ((i as u32 % WIDTH) as f32, (i as u32 / WIDTH) as f32);
+                let inside = (rects.iter()).any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3]);
+                let apart = p.iter().zip(q).any(|(&a, &b)| a.abs_diff(b) > 2);
+                match inside {
+                    true => hidden += usize::from(apart),
+                    false => beside += usize::from(apart),
+                }
+            }
+            eprintln!(
+                "{tier:?}, {}: {beside} beside, {hidden} hidden",
+                rects.len()
+            );
+            assert_eq!(beside, 0, "{tier:?}: pixels beside the interface changed");
+            assert!(
+                hidden > 5000,
+                "{tier:?}: only {hidden} pixels were left out"
+            );
+        }
+    }
 }
 
 /// What a field of the dead costs, kept against skinned, from the default

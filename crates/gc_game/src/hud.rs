@@ -371,6 +371,11 @@ impl HudState {
         self.hud.wants(screen, mouse) || self.news.wants(mouse)
     }
 
+    /// The islands at the screen's foot, as last drawn.
+    pub(crate) fn islands(&self) -> &[gc_ui::Rect] {
+        self.hud.islands()
+    }
+
     /// Close the prisoners' and beacon's panel; whether it was open.
     pub(crate) fn close_orders(&mut self) -> bool {
         self.hud.close_orders()
@@ -825,6 +830,28 @@ impl Running {
 
     /// Whether a mouse click now belongs to the HUD, not the battlefield.
     pub fn hud_wants_mouse(&self) -> bool {
+    /// The islands that stand whatever is selected, as shares of the window,
+    /// for leaving out what is under them; none when the HUD is not drawn.
+    /// (The tray may go before this frame is drawn.)
+    pub(crate) fn sure_islands(&self) -> Vec<[f32; 4]> {
+        if !self.hud_drawn() {
+            return Vec::new();
+        }
+        let ((w, h), _) = self.ui_screen();
+        let layout = gc_ui::hud::HudLayout::new((w, h));
+        [layout.map_island, layout.grid_island]
+            .map(|r| {
+                let [w, h] = [w.max(1) as f32, h.max(1) as f32];
+                [
+                    r.x as f32 / w,
+                    r.y as f32 / h,
+                    r.right() as f32 / w,
+                    r.bottom() as f32 / h,
+                ]
+            })
+            .to_vec()
+    }
+
         self.match_started
             && !self.menu_open
             && self.hud.wants(self.ui_screen().0, self.ui_cursor())
@@ -1755,6 +1782,14 @@ impl Running {
 
         let events = std::mem::take(&mut self.hud.events);
         for e in &events {
+        // The islands are opaque, down to a pixel past their foot.
+        self.renderer.set_covered(
+            self.hud
+                .hud
+                .islands()
+                .iter()
+                .map(|r| [r.x, r.y, r.right(), r.bottom() + 1].map(|v| v as f32)),
+        );
             self.apply_hud_event(*e);
         }
         self.hud.events = events;

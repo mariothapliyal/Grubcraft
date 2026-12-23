@@ -1799,7 +1799,7 @@ impl Running {
             .map(|(h, _)| h);
         // A selected tower's chosen target stays marked while it holds.
         let tower_target = self.picked_structure().and_then(|h| self.tower_focus(h));
-        let cull = self.renderer.cull(view_proj);
+        let cull = self.renderer.cull(view_proj, &self.sure_islands());
         if let Some(art) = &mut self.art {
             art.begin(eye, forward, pixel_scale, cull);
             self.renderer
