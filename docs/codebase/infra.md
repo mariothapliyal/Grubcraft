@@ -200,9 +200,10 @@ Packs are committed, uncompressed, and must match a fresh bake (the CI job "Pack
 of them has changed.
 
 The portraits are drawn on the processor from the model packs and the rosters' names (`cargo run -p gc_artbake
---release -- --portraits`, a few seconds, the same bytes each time). `--check` draws nothing: it compares
+--release -- --portraits`, under 10 seconds). `--check` takes about a second and draws nothing: it compares
 `portraits.manifest` with the packs, the names, the baker's source and the picture, so bake again after changing
-any of them.
+any of them. One machine bakes the same bytes every time; another's maths library may round a pixel differently,
+which is why the check never draws.
 
 ## Tools
 
