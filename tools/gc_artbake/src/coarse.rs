@@ -65,23 +65,47 @@ pub(crate) struct Aim {
     pub splits: bool,
 }
 
-/// Levels 2 and 3.
-pub(crate) const AIMS: [Aim; 2] = [
+/// The budgets tried for levels 2 and 3, smallest first. The baker takes the
+/// first whose picture stays within [`LIMITS`] of level 1's, and leaves the
+/// level textured where none does.
+pub(crate) const AIMS: [[Aim; 4]; 2] = [
+    [
+        far2(300, 220),
+        far2(450, 320),
+        far2(650, 460),
+        far2(900, 630),
+    ],
+    [
+        far3(120, 90),
+        far3(180, 130),
+        far3(260, 190),
+        far3(400, 290),
+    ],
+];
+
+const fn far2(triangles: usize, vertices: usize) -> Aim {
     Aim {
-        triangles: 400,
-        vertices: 260,
+        triangles,
+        vertices,
         thinnest: 1.0 / 28.0,
         sides: 4,
         splits: false,
-    },
+    }
+}
+
+const fn far3(triangles: usize, vertices: usize) -> Aim {
     Aim {
-        triangles: 180,
-        vertices: 130,
+        triangles,
+        vertices,
         thinnest: 1.0 / 18.0,
         sides: 3,
         splits: true,
-    },
-];
+    }
+}
+
+/// The height in pixels levels 2 and 3 are judged at: the most level 2 is
+/// drawn at, and near the middle of level 3's range.
+pub(crate) const JUDGED_AT: [usize; 2] = [40, 18];
 
 /// How a model named here is cut, where the parts alone do not read.
 #[derive(Clone, Copy, Default)]
@@ -93,19 +117,6 @@ pub(crate) struct Tune {
     /// big creature, a roof of many tiles.
     whole: bool,
 }
-
-/// The models whose parts do not read at the far budgets (legs round a big
-/// body, wings of small tiles): their levels 2 and 3 are simplified like
-/// levels 0 and 1, textured.
-pub(crate) const UNCUT: [&str; 7] = [
-    "Broodmother Bulk",
-    "Chitin Guard",
-    "Colossus Maw",
-    "Drone-Moths",
-    "Shellbacks",
-    "Skyglass",
-    "The Devourer",
-];
 
 /// The table of models cut by hand.
 pub(crate) fn tune(name: &str) -> Tune {
@@ -365,35 +376,49 @@ fn seen(pos: &[Vec3], tris: &[u32], pixel: f32, mut hit: impl FnMut(usize, [f32;
         let (x0, y0) = (lo.x.floor(), lo.y.floor());
         let wide = (hi.x - x0).ceil() as usize + 1;
         let high = (hi.y - y0).ceil() as usize + 1;
-        buffer.clear();
-        buffer.resize(wide * high, (f32::MIN, u32::MAX, [0.0; 3]));
-        for (t, tri) in tris.chunks_exact(3).enumerate() {
-            let [a, b, c] = [0, 1, 2].map(|k| at[tri[k] as usize] - Vec3::new(x0, y0, 0.0));
-            let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-            if area.abs() < 1e-9 {
-                continue;
-            }
-            let columns = a.x.min(b.x).min(c.x) as usize..=a.x.max(b.x).max(c.x) as usize;
-            for y in a.y.min(b.y).min(c.y) as usize..=a.y.max(b.y).max(c.y) as usize {
-                for x in columns.clone() {
-                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-                    let edge = |p: Vec3, q: Vec3| {
-                        ((q.x - p.x) * (py - p.y) - (q.y - p.y) * (px - p.x)) / area
-                    };
-                    let w = [edge(b, c), edge(c, a), edge(a, b)];
-                    if w.iter().any(|&w| w < 0.0) {
-                        continue;
-                    }
-                    let depth = a.z * w[0] + b.z * w[1] + c.z * w[2];
-                    let cell = &mut buffer[y * wide + x];
-                    if depth > cell.0 {
-                        *cell = (depth, t as u32, w);
-                    }
-                }
-            }
-        }
+        raster(&at, tris, Vec3::new(x0, y0, 0.0), (wide, high), &mut buffer);
         for &(_, t, w) in buffer.iter().filter(|c| c.1 != u32::MAX) {
             hit(t as usize, w, toward);
+        }
+    }
+}
+
+/// A pixel of a raster: its depth, the nearest triangle and the weights in it.
+type Cell = (f32, u32, [f32; 3]);
+
+/// Fill `buffer`, `size` pixels from `corner`, with the nearest of `tris` over
+/// `at` (in pixels, the depth towards the camera) at each pixel's middle.
+fn raster(
+    at: &[Vec3],
+    tris: &[u32],
+    corner: Vec3,
+    (wide, high): (usize, usize),
+    buffer: &mut Vec<Cell>,
+) {
+    buffer.clear();
+    buffer.resize(wide * high, (f32::MIN, u32::MAX, [0.0; 3]));
+    for (t, tri) in tris.chunks_exact(3).enumerate() {
+        let [a, b, c] = [0, 1, 2].map(|k| at[tri[k] as usize] - corner);
+        let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        let columns = a.x.min(b.x).min(c.x) as usize..=a.x.max(b.x).max(c.x) as usize;
+        for y in a.y.min(b.y).min(c.y) as usize..=a.y.max(b.y).max(c.y) as usize {
+            for x in columns.clone() {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let edge =
+                    |p: Vec3, q: Vec3| ((q.x - p.x) * (py - p.y) - (q.y - p.y) * (px - p.x)) / area;
+                let w = [edge(b, c), edge(c, a), edge(a, b)];
+                if w.iter().any(|&w| w < 0.0) {
+                    continue;
+                }
+                let depth = a.z * w[0] + b.z * w[1] + c.z * w[2];
+                let cell = &mut buffer[y * wide + x];
+                if depth > cell.0 {
+                    *cell = (depth, t as u32, w);
+                }
+            }
         }
     }
 }
@@ -1238,12 +1263,227 @@ impl Far {
     }
 }
 
+/// How far a far mesh's picture may be from level 1's: the mean colour
+/// distance in steps of 255, and the share of covered pixels only one covers.
+#[derive(Clone, Copy)]
+pub(crate) struct Score {
+    pub colour: f32,
+    pub silhouette: f32,
+}
+
+/// The most a picked far mesh may differ, at levels 2 and 3, chosen from
+/// pictures of ten unlike models. Within these, ant stripes, a rider and a
+/// glass soldier still read at true size; past them a banner loses its sign,
+/// a roof its tiles or a round belly goes flat. Level 3 is under half as
+/// tall, where one pixel is a larger share of the outline.
+pub(crate) const LIMITS: [Score; 2] = [
+    Score {
+        colour: 15.0,
+        silhouette: 0.15,
+    },
+    Score {
+        colour: 15.0,
+        silhouette: 0.18,
+    },
+];
+
+impl Score {
+    pub(crate) fn within(self, most: Score) -> bool {
+        self.colour <= most.colour && self.silhouette <= most.silhouette
+    }
+}
+
+/// Pictures are drawn this many times finer and box filtered down.
+const FINER: usize = 4;
+/// The ground behind a model and the team colour it is judged in, linear.
+const GROUND: Vec3 = Vec3::new(0.09, 0.16, 0.03);
+const TEAM: Vec3 = Vec3::new(0.6, 0.05, 0.05);
+
+/// What a mesh is drawn from for a picture: the textured full mesh, or a far
+/// mesh painted in its vertices.
+#[derive(Clone, Copy)]
+pub(crate) struct Model<'a> {
+    pub verts: &'a [ModelVertex],
+    pub tris: &'a [u32],
+    pub maps: Option<&'a Maps>,
+    pub coarse: bool,
+}
+
+impl Model<'_> {
+    /// The linear colour at the weights `w` of triangle `t`, lit by one sun.
+    fn shade(&self, t: usize, w: [f32; 3], toward: Vec3) -> Vec3 {
+        let v = [0, 1, 2].map(|k| &self.verts[self.tris[t * 3 + k] as usize]);
+        let (colour, mut normal) = if self.coarse {
+            let mut colour = Vec3::ZERO;
+            let mut normal = Vec3::ZERO;
+            for k in 0..3 {
+                let team = f32::from(v[k].team) / 255.0;
+                let own =
+                    Vec3::from([0, 1, 2].map(|c| srgb_to_linear(f32::from(v[k].color[c]) / 255.0)));
+                let grey = f32::from(v[k].color[3]) / 255.0 * team;
+                colour += (own * (1.0 - team) + TEAM * (grey * 1.25).min(team * 1.2)) * w[k];
+                normal += Vec3::from([0, 1, 2].map(|c| f32::from(v[k].normal[c]))) * w[k];
+            }
+            (colour, normal.normalize_or(Vec3::Y))
+        } else {
+            let (l, normal) = surface(v, w, self.maps);
+            (l.own + TEAM * (l.grey * 1.25).min(l.team * 1.2), normal)
+        };
+        if normal.dot(toward) < 0.0 {
+            normal = -normal;
+        }
+        // Towards the sun: high, a little to one side.
+        let sun = Vec3::new(0.414, 0.828, 0.377);
+        colour * (0.35 + 0.8 * normal.dot(sun).max(0.0))
+    }
+}
+
+/// One view of `model`, `pixels` tall for its height: linear colour times
+/// coverage and the coverage, over a frame given in fine pixels.
+pub(crate) fn picture(
+    model: Model<'_>,
+    [right, up, toward]: [Vec3; 3],
+    pixel: f32,
+    corner: Vec3,
+    (wide, high): (usize, usize),
+) -> Vec<(Vec3, f32)> {
+    let fine = pixel / FINER as f32;
+    let at: Vec<Vec3> = model
+        .verts
+        .iter()
+        .map(|v| {
+            let p = position(v);
+            Vec3::new(p.dot(right) / fine, p.dot(up) / fine, p.dot(toward))
+        })
+        .collect();
+    let mut buffer = Vec::new();
+    raster(
+        &at,
+        model.tris,
+        corner,
+        (wide * FINER, high * FINER),
+        &mut buffer,
+    );
+    let share = 1.0 / (FINER * FINER) as f32;
+    let mut out = vec![(Vec3::ZERO, 0.0); wide * high];
+    for (i, &(_, t, w)) in buffer.iter().enumerate() {
+        if t != u32::MAX {
+            let (x, y) = (i % (wide * FINER) / FINER, i / (wide * FINER) / FINER);
+            let cell = &mut out[y * wide + x];
+            cell.0 += model.shade(t as usize, w, toward) * share;
+            cell.1 += share;
+        }
+    }
+    out
+}
+
+/// The frame that holds both models in a view: its corner in fine pixels and
+/// its size in pixels.
+fn frame(models: &[Model<'_>], [right, up, _]: [Vec3; 3], pixel: f32) -> (Vec3, (usize, usize)) {
+    let fine = pixel / FINER as f32;
+    let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+    for m in models {
+        for &i in m.tris {
+            let p = position(&m.verts[i as usize]);
+            let at = Vec3::new(p.dot(right) / fine, p.dot(up) / fine, 0.0);
+            lo = lo.min(at);
+            hi = hi.max(at);
+        }
+    }
+    let n = FINER as f32;
+    let corner = Vec3::new((lo.x / n).floor() * n, (lo.y / n).floor() * n, 0.0);
+    let size = |a: f32, b: f32| ((a - b) / n).ceil() as usize + 1;
+    (corner, (size(hi.x, corner.x), size(hi.y, corner.y)))
+}
+
+/// A picture's pixel over the ground, in sRGB steps of 255.
+pub(crate) fn over_ground((colour, cover): (Vec3, f32)) -> Vec3 {
+    let c = colour + GROUND * (1.0 - cover);
+    Vec3::from(c.to_array().map(|c| linear_to_srgb(c.clamp(0.0, 1.0)))) * 255.0
+}
+
+/// `far`'s pictures against `reference`'s, `pixels` tall, from 8 ways round.
+pub(crate) fn judge(reference: Model<'_>, far: Model<'_>, height: f32, pixels: usize) -> Score {
+    let pixel = height / pixels as f32;
+    let (mut colour, mut touched) = (0.0f32, 0u32);
+    let (mut differ, mut covered) = (0u32, 0u32);
+    for view in views() {
+        let (corner, size) = frame(&[reference, far], view, pixel);
+        let a = picture(reference, view, pixel, corner, size);
+        let b = picture(far, view, pixel, corner, size);
+        for (a, b) in a.into_iter().zip(b) {
+            if a.1 > 0.0 || b.1 > 0.0 {
+                colour += ((over_ground(a) - over_ground(b)).length_squared() / 3.0).sqrt();
+                touched += 1;
+            }
+            let (x, y) = (a.1 >= 0.5, b.1 >= 0.5);
+            differ += u32::from(x != y);
+            covered += u32::from(x || y);
+        }
+    }
+    Score {
+        colour: colour / touched.max(1) as f32,
+        silhouette: differ as f32 / covered.max(1) as f32,
+    }
+}
+
+/// Write `models` side by side, from the front and a side, as a PNG: at true
+/// size in the top rows, and three times it below.
+pub(crate) fn sheet(
+    path: &std::path::Path,
+    models: &[Model<'_>],
+    height: f32,
+    pixels: usize,
+) -> Result<(), String> {
+    let pixel = height / pixels as f32;
+    let view = views()[1];
+    let (corner, (w, h)) = frame(models, view, pixel);
+    let (w, h) = (w + 4, h + 4);
+    let (wide, high) = (w * models.len() * 3, h * 4);
+    let ground = over_ground((Vec3::ZERO, 0.0));
+    let mut out: Vec<u8> = (0..wide * high)
+        .flat_map(|_| ground.to_array().map(|c| c as u8))
+        .collect();
+    for (k, &m) in models.iter().enumerate() {
+        let cells = picture(m, view, pixel, corner, (w - 4, h - 4));
+        for (i, &cell) in cells.iter().enumerate() {
+            let (x, y) = (i % (w - 4) + 2, h - 3 - i / (w - 4));
+            let rgb = over_ground(cell).to_array().map(|c| c as u8);
+            let mut put = |x: usize, y: usize| {
+                out[(y * wide + x) * 3..][..3].copy_from_slice(&rgb);
+            };
+            put(k * w * 3 + x, y);
+            for (dx, dy) in (0..9).map(|n| (n % 3, n / 3)) {
+                put(k * w * 3 + x * 3 + dx, h + y * 3 + dy);
+            }
+        }
+    }
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut png = png::Encoder::new(file, wide as u32, high as u32);
+    png.set_color(png::ColorType::Rgb);
+    png.set_depth(png::BitDepth::Eight);
+    png.write_header()
+        .and_then(|mut w| w.write_image_data(&out))
+        .map_err(|e| e.to_string())
+}
+
 /// A far mesh and the colour it shows against the reference's.
 pub(crate) struct Far {
     pub vertices: Vec<ModelVertex>,
     pub triangles: Vec<u32>,
     pub reference: Mean,
     pub shown: Mean,
+}
+
+impl Far {
+    pub(crate) fn model(&self) -> Model<'_> {
+        Model {
+            verts: &self.vertices,
+            tris: &self.triangles,
+            maps: None,
+            coarse: true,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1302,7 +1542,7 @@ mod tests {
         tube(&mut verts, &mut tris, body, 0.2, (40, 48), 0);
         let pole = (Vec3::new(0.4, 0.0, 0.0), Vec3::new(0.4, 1.6, 0.0));
         tube(&mut verts, &mut tris, pole, 0.008, (10, 8), 1);
-        for aim in &AIMS {
+        for aim in AIMS.iter().map(|ladder| &ladder[1]) {
             let far = bake(&verts, &tris, &tris, None, 1.0, aim, Tune::default()).unwrap();
             let (v, t) = (far.vertices, far.triangles);
             assert!(t.len() / 3 <= aim.triangles, "{}", t.len() / 3);
@@ -1331,15 +1571,21 @@ mod tests {
         let pack = gc_assets::Pack::parse(view).expect("models.pak parses");
         let m = gc_assets::model::Models::from_pack(&pack).expect("models.pak loads");
         for r in m.models {
-            if UNCUT.contains(&r.name()) {
-                continue;
-            }
-            for (lod, aim) in (2..).zip(&AIMS) {
+            for (lod, ladder) in (2..).zip(&AIMS) {
                 let [first, count] = r.lods[lod];
                 let tris = &m.indices[first as usize..(first + count) as usize];
+                // Level 3 may draw level 2's mesh, in level 2's budget.
+                let [near, many] = r.lods[2];
+                let shared = *tris == m.indices[near as usize..(near + many) as usize];
+                let ladder = if shared { &AIMS[0] } else { ladder };
+                let aim = &ladder[ladder.len() - 1];
                 let at = |i: u16| &m.vertices[(r.first_vertex + u32::from(i)) as usize];
                 let used: BTreeSet<u16> = tris.iter().copied().collect();
                 let what = format!("{} level {lod}", r.name());
+                // A level no small mesh stayed close enough for is textured.
+                if !at(tris[0]).is_coarse() {
+                    continue;
+                }
                 assert!(count > 0 && tris.len() / 3 <= aim.triangles, "{what}");
                 assert!(used.len() <= aim.vertices, "{what}: {}", used.len());
                 for &i in &used {
@@ -1351,6 +1597,33 @@ mod tests {
                     assert!(!degenerate([0, 1, 2].map(|k| at(t[k]).pos)), "{what}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_picture_passes_a_close_far_mesh_and_refuses_a_missing_part() {
+        let (mut verts, mut tris) = (Vec::new(), Vec::new());
+        let body = (Vec3::ZERO, Vec3::Y);
+        tube(&mut verts, &mut tris, body, 0.25, (24, 32), 0);
+        let one = tris.len();
+        let side = (Vec3::new(0.7, 0.0, 0.0), Vec3::new(0.7, 1.0, 0.0));
+        tube(&mut verts, &mut tris, side, 0.25, (24, 32), 0);
+        let reference = Model {
+            verts: &verts,
+            tris: &tris,
+            maps: None,
+            coarse: false,
+        };
+        let aim = &AIMS[0][0];
+        let far = bake(&verts, &tris, &tris, None, 1.0, aim, Tune::default()).unwrap();
+        for (i, &pixels) in JUDGED_AT.iter().enumerate() {
+            let close = judge(reference, far.model(), 1.0, pixels);
+            assert!(close.within(LIMITS[i]), "{}", close.silhouette);
+            let half = Model {
+                tris: &tris[..one],
+                ..reference
+            };
+            assert!(!judge(reference, half, 1.0, pixels).within(LIMITS[i]));
         }
     }
 

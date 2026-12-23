@@ -34,7 +34,8 @@
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
 //! A skinned model's levels 2 and 3 are small vertex coloured meshes
-//! (`coarse.rs`), but for those it names in `UNCUT`. `--table` prints the triangles and vertices
+//! (`coarse.rs`), where a small mesh's picture stays close
+//! enough to level 1's. `--table` prints the triangles and vertices
 //! of every model and level of `--out`.
 //! `--report` prints each model's most common colours, for choosing team colours.
 //! `--check` bakes nothing: it checks `--out` and its manifest.
@@ -1242,25 +1243,65 @@ fn bake_model(
             welded.len(),
         ));
     }
-    if skin.is_some() && !coarse::UNCUT.contains(&cfg.name.as_str()) {
+    if skin.is_some() {
         let reference = chain[1].clone();
-        for (lod, aim) in (2..).zip(&coarse::AIMS) {
-            let tune = coarse::tune(&cfg.name);
-            let far = coarse::bake(&welded, &indices, &reference, maps, cfg.height, aim, tune)?;
-            let red = Vec3::new(0.6, 0.05, 0.05);
-            far.check_colour()?;
-            let (a, b) = (far.reference.drawn(red), far.shown.drawn(red));
-            println!(
-                "colour {:<24} level {lod}: level 1 {:?}, far {:?}",
-                cfg.name,
-                a.to_array().map(|c| (c * 255.0).round()),
-                b.to_array().map(|c| (c * 255.0).round()),
-            );
-            let base = welded.len() as u32;
-            welded.extend(far.vertices);
-            let tris: Vec<u32> = far.triangles.iter().map(|&i| base + i).collect();
-            chain[lod] = meshopt::optimize_vertex_cache(&tris, welded.len());
+        // The judge draws the mesh the game draws there now, so the full
+        // mesh's vertices and maps.
+        let full = welded.clone();
+        let textured = coarse::Model {
+            verts: &full,
+            tris: &reference,
+            maps,
+            coarse: false,
+        };
+        for (i, ladder) in coarse::AIMS.iter().enumerate() {
+            let (lod, pixels) = (i + 2, coarse::JUDGED_AT[i]);
+            let mut tried = Vec::new();
+            let mut picked = None;
+            for aim in ladder {
+                let tune = coarse::tune(&cfg.name);
+                let far = coarse::bake(&welded, &indices, &reference, maps, cfg.height, aim, tune)?;
+                let score = coarse::judge(textured, far.model(), cfg.height, pixels);
+                let coloured = far.check_colour();
+                let passes = score.within(coarse::LIMITS[i]) && coloured.is_ok();
+                println!(
+                    "far {:<24} level {lod}: {:>4} triangles {:>4} vertices, colour {:>5.1}, \
+                     silhouette {:.3}{}{}",
+                    cfg.name,
+                    far.triangles.len() / 3,
+                    far.vertices.len(),
+                    score.colour,
+                    score.silhouette,
+                    if coloured.is_err() { ", mean off" } else { "" },
+                    if passes { ", taken" } else { "" },
+                );
+                tried.push(far);
+                if passes {
+                    picked = Some(tried.len() - 1);
+                    break;
+                }
+            }
+            if let Some(dir) = std::env::var_os("GC_FAR_SHEETS") {
+                let mut models = vec![textured];
+                models.extend(tried.iter().map(coarse::Far::model));
+                let name = format!("{}-l{lod}.png", cfg.name.replace(' ', "-"));
+                let path = Path::new(&dir).join(name);
+                coarse::sheet(&path, &models, cfg.height, pixels)?;
+            }
+            if let Some(k) = picked {
+                let far = tried.swap_remove(k);
+                let base = welded.len() as u32;
+                welded.extend(far.vertices);
+                let tris: Vec<u32> = far.triangles.iter().map(|&i| base + i).collect();
+                chain[lod] = meshopt::optimize_vertex_cache(&tris, welded.len());
+            }
         }
+    }
+    // No level has more triangles than the one before: a textured level 3
+    // behind a smaller far level 2 draws level 2's mesh.
+    if chain[3].len() > chain[2].len() {
+        let (near, far) = chain.split_at_mut(3);
+        far[0].clone_from(&near[2]);
     }
     // Keep only vertices a level of detail uses, in first-use order.
     let mut new_index = vec![u32::MAX; welded.len()];
@@ -2204,7 +2245,8 @@ mod tests {
         let model = &models.models[0];
         assert_eq!(model.name(), cfg.name);
         // A skinned model's far levels have the far budgets.
-        let far = coarse::AIMS.map(|a| a.triangles);
+        // A far level is a small mesh or the textured level.
+        let far = [2, 3].map(|l| cfg.lod_triangles[l].max(coarse::AIMS[l - 2][3].triangles));
         for (lod, budget) in cfg.lod_triangles[..2].iter().chain(&far).enumerate() {
             let tris = model.lods[lod][1] as usize / 3;
             assert!(

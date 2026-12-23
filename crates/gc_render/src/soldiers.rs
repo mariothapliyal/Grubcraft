@@ -281,10 +281,6 @@ pub(crate) struct Level {
     /// Indices count from the start of the shared vertex buffer.
     pub mesh: [u32; 2],
     pub shadow_mesh: [u32; 2],
-    /// The shadow mesh of High and Ultra: level 1's where `shadow_mesh` is a
-    /// far mesh in vertex colours and the level drawn is finer, since its
-    /// shadow would not be the close figure's.
-    pub fine_shadow_mesh: [u32; 2],
     /// The level's mesh is painted with a material, not in vertex colours.
     pub textured: bool,
 }
@@ -313,19 +309,19 @@ fn level_vertices(m: &Models<'_>) -> Levels {
         };
         let mut levels = [Level::default(); LODS];
         for (lod, level) in levels.iter_mut().enumerate() {
-            let shadow_lod = lod.clamp(SHADOW_MIN_LOD, LODS - 1);
             let painted = |lod: usize| {
                 mesh(lod).first().is_some_and(|&i| {
                     m.vertices[(r.first_vertex + u32::from(i)) as usize].material > 0
                 })
             };
-            let coarse_shadow = shadow_lod != lod && painted(lod) && !painted(shadow_lod);
-            let fine_lod = if coarse_shadow { 1 } else { shadow_lod };
+            let mut shadow_lod = lod.clamp(SHADOW_MIN_LOD, LODS - 1);
+            // A close figure's shadow is not that of a far mesh in vertex
+            // colours: it casts level 1's, whose vertices are level 0's too.
+            if shadow_lod != lod && painted(lod) && !painted(shadow_lod) {
+                shadow_lod = 1;
+            }
             let mut used = vec![false; r.vertex_count as usize];
-            for &i in (mesh(lod).iter())
-                .chain(mesh(shadow_lod))
-                .chain(mesh(fine_lod))
-            {
+            for &i in mesh(lod).iter().chain(mesh(shadow_lod)) {
                 used[i as usize] = true;
             }
             // Where each used vertex goes in the shared buffer.
@@ -347,13 +343,6 @@ fn level_vertices(m: &Models<'_>) -> Levels {
             } else {
                 add(shadow_lod)
             };
-            let fine = if fine_lod == shadow_lod {
-                shadow
-            } else if fine_lod == lod {
-                main
-            } else {
-                add(fine_lod)
-            };
             let textured = painted(lod);
             *level = Level {
                 textured,
@@ -361,7 +350,6 @@ fn level_vertices(m: &Models<'_>) -> Levels {
                 len: out.vertices.len() as u32 - first,
                 mesh: main,
                 shadow_mesh: shadow,
-                fine_shadow_mesh: fine,
             };
         }
         out.models.push(levels);
@@ -379,7 +367,6 @@ struct Draw {
     asked: usize,
     mesh: [u32; 2],
     shadow_mesh: [u32; 2],
-    fine_shadow_mesh: [u32; 2],
     /// Vertices a figure has at that level.
     len: u32,
     textured: bool,
@@ -868,8 +855,6 @@ pub(crate) struct SoldiersGpu {
     /// Whether the tier is Ultra now: `ultra` stays made while the governor
     /// holds the tier at High, but is drawn with only on Ultra.
     pub ultra_on: bool,
-    /// High and Ultra cast `fine_shadow_mesh`.
-    pub fine_shadows: bool,
     pub instances: wgpu::Buffer,
     pub models: Option<ModelGpu>,
     /// This frame's runs of soldiers, from `prepare`.
@@ -1295,7 +1280,6 @@ pub(crate) fn make(
         skin_layout,
         ultra: None,
         ultra_on: false,
-        fine_shadows: false,
         instances,
         models: None,
         draws: Vec::new(),
@@ -1521,7 +1505,6 @@ impl SoldiersGpu {
                 asked: load.asked,
                 mesh: level.mesh,
                 shadow_mesh: level.shadow_mesh,
-                fine_shadow_mesh: level.fine_shadow_mesh,
                 len: level.len,
                 textured: r.textured && level.textured,
                 shadowless: r.shadowless,
@@ -1781,11 +1764,7 @@ impl SoldiersGpu {
             }
             // The sun only needs a silhouette, so its pass never draws the
             // finer meshes, however close the soldier is to the camera.
-            let [first, len] = match (shadow, self.fine_shadows) {
-                (true, true) => d.fine_shadow_mesh,
-                (true, false) => d.shadow_mesh,
-                (false, _) => d.mesh,
-            };
+            let [first, len] = if shadow { d.shadow_mesh } else { d.mesh };
             pass.draw_indexed(first..first + len, 0, d.first..d.end);
             calls += 1;
             drawn += d.end - d.first;
@@ -1838,10 +1817,10 @@ impl SoldiersGpu {
                 }
                 // The level's indices count from the model vertices' start;
                 // the bound buffers start at its first vertex.
-                let [first, len] = match (shadow, self.fine_shadows) {
-                    (true, true) => level.fine_shadow_mesh,
-                    (true, false) => level.shadow_mesh,
-                    (false, _) => level.mesh,
+                let [first, len] = if shadow {
+                    level.shadow_mesh
+                } else {
+                    level.mesh
                 };
                 pass.draw_indexed(first..first + len, -(level.first as i32), d.first..d.end);
                 calls += 1;
