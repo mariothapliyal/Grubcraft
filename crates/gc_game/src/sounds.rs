@@ -20,14 +20,18 @@
 //! or a forest on the other can be heard. One-shots from far off arrive a
 //! little late.
 
+mod battle;
+
 use crate::camera::Listener;
 use crate::from_fx_vec;
 use crate::puppets::Hit;
-use gc_audio::scape::{self, Layers, REGIMENT_MEN, Tally};
+use battle::{Battle, Doing, ROAR_REACH};
+use gc_audio::scape::{self, Layers};
 use gc_audio::{Audio, Bank, Bus, Cry, SoundId, VOICE_SECONDS, VoiceLine};
 use gc_platform::logln;
 use gc_render::HitStyle;
 use gc_sim::champions::Outcome;
+use gc_sim::combat::CHARGE_TICKS;
 use gc_sim::events::{Event, VolleyId};
 use gc_sim::structures::TowerShot;
 use gc_sim::{
@@ -41,17 +45,12 @@ use std::time::{Duration, Instant};
 /// camera distance, in tiles.
 const HEAR_BASE: f32 = 50.0;
 const HEAR_PER_ZOOM: f32 = 0.8;
+/// The music's battle level is told to the mixer in this many steps.
+const INTENSITY_STEPS: f32 = 40.0;
 /// Ticks between blows heard from one regiment.
 const BLOW_COOLDOWN: u32 = 3;
 /// Every this many ticks an engaged regiment is heard even without a death.
 const AMBIENT_EVERY: u32 = 10;
-
-/// How far (as a multiple of the hearing range) the roar of a fight
-/// carries: further than any one blow.
-const ROAR_REACH: f32 = 1.6;
-/// Even a roar from right beside the camera is a little dulled; a far one is
-/// dull up to this.
-const ROAR_DULL_MIN: f32 = 0.15;
 
 /// Fire carries as far as the hearing range; its crackle fills the bed
 /// slowly, since a burning wood is many tiles at once.
@@ -85,6 +84,9 @@ const DELAY_MOST: f32 = 0.5;
 /// [`MEN_A_RELEASE`] archers, [`RELEASE_STAGGER`] seconds apart.
 const RELEASES: (u16, u16) = (3, 6);
 const MEN_A_RELEASE: u16 = 6;
+/// The releases heard of all the volleys loosed in one tick, but at least
+/// one of each.
+const RELEASES_A_TICK: usize = 24;
 const RELEASE_STAGGER: f32 = 0.07;
 /// Arrows are heard going over when their path passes within this share of
 /// the hearing range of the camera's ground point, at most once in
@@ -98,12 +100,6 @@ const PASS_GAIN: f32 = 0.7;
 const CRASH_FULL: f32 = 80.0;
 /// What is left of a crash's rumble after each tick.
 const CRASH_FADE: f32 = 0.93;
-/// A regiment faster than this (tiles a second) is all at the gallop; one
-/// [`GALLOP_SPAN`] slower all at the trot.
-const GALLOP_SPEED: f32 = 7.0;
-const GALLOP_SPAN: f32 = 3.0;
-/// Riders' speed that counts each of them once: faster ones count for more.
-const RIDER_SPEED: f32 = 5.0;
 /// Blows on soldiers: how far they carry, how many sound a frame, and how
 /// loud each kind is.
 const HIT_REACH: f32 = 0.6;
@@ -374,18 +370,6 @@ const RAIN_ARMOUR: usize = 13;
 const INSECTS: usize = 14;
 /// The fen's slot among the lands' beds (see [`land_slot`]).
 const FEN: usize = 2;
-/// The battle's layers from here on are beds 15 and up (see [`Layers::beds`]);
-/// these are the ones a paused battle hushes.
-const MOVING_BEDS: [SoundId; 8] = [
-    SoundId::BedMarchEmber,
-    SoundId::BedMarchBrood,
-    SoundId::BedMarchChoir,
-    SoundId::BedMarchConcord,
-    SoundId::BedHoofTrot,
-    SoundId::BedHoofGallop,
-    SoundId::BedCrowd,
-    SoundId::BedRumble,
-];
 /// How loud rain on armour and the fen's insects are at most (of their bed).
 const RAIN_ARMOUR_LEVEL: f32 = 0.9;
 const INSECT_LEVEL: f32 = 0.9;
@@ -401,141 +385,20 @@ fn bed_of(sound: SoundId) -> usize {
         .expect("a bed")
 }
 
-/// Regiments of one kind near the camera, for one layer of the battle.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Group {
-    /// Regiment equivalents, less for those further off.
-    count: f32,
-    /// The same, weighted by how far to the right each is (-1 to 1).
-    side: f32,
-    /// The same, weighted by how far off each is (0 to 1).
-    far: f32,
+/// How many releases a volley of a regiment of `models` is heard as, one of
+/// `volleys` heard loosed in the same tick.
+fn releases(models: u16, volleys: usize) -> u16 {
+    let share = (RELEASES_A_TICK / volleys.max(1)).max(1);
+    let by_size = (models / MEN_A_RELEASE).clamp(RELEASES.0, RELEASES.1);
+    by_size.min(share as u16)
 }
 
-impl Group {
-    /// `regiments` of men `distance` tiles off, `side` tiles to the right of
-    /// the listener (negative: left), heard out to `radius`.
-    fn add(&mut self, regiments: f32, distance: f32, side: f32, radius: f32) {
-        let w = regiments * scape::weight(distance, radius);
-        self.count += w;
-        self.side += w * (side / (radius * 0.5)).clamp(-1.0, 1.0);
-        self.far += w * (distance / radius).min(1.0);
-    }
-
-    /// `level` of this group's sound: towards the side it is on, dull when
-    /// far.
-    fn at(&self, level: f32) -> BedMix {
-        if self.count <= 0.0 {
-            return BedMix {
-                level,
-                ..BedMix::default()
-            };
-        }
-        BedMix {
-            level,
-            pan: self.side / self.count,
-            dull: ROAR_DULL_MIN + (1.0 - ROAR_DULL_MIN) * self.far / self.count,
-        }
-    }
-}
-
-/// What is moving and fighting near the camera, this tick.
-#[derive(Clone, Copy, Debug, Default)]
-struct Battle {
-    engaged: Group,
-    routing: Group,
-    marching: [Group; 4],
-    trot: Group,
-    gallop: Group,
-    charge: Group,
-}
-
-/// What one regiment is doing, as the battle's layers hear it.
-#[derive(Clone, Copy, Debug)]
-struct Doing {
-    models: u16,
-    engaged: bool,
-    routing: bool,
-    moving: bool,
-    charging: bool,
-}
-
-impl Battle {
-    /// Count a regiment `distance` tiles off and `side` to the right. Feet
-    /// and hooves are heard out to `hearing`, the fighting further.
-    fn add(&mut self, r: Doing, v: Option<Voice>, distance: f32, side: f32, hearing: f32) {
-        let men = f32::from(r.models) / REGIMENT_MEN;
-        let roar = hearing * ROAR_REACH;
-        if r.engaged {
-            self.engaged.add(men, distance, side, roar);
-        }
-        if r.routing {
-            self.routing.add(men, distance, side, roar);
-        }
-        let Some(v) = v else {
-            return;
-        };
-        if r.charging {
-            self.charge.add(men * v.mass, distance, side, roar);
-        }
-        if !r.moving || r.engaged {
-            return;
-        }
-        if v.mounted {
-            let riders = men * (v.speed / RIDER_SPEED);
-            let gallop = if r.charging || r.routing {
-                1.0
-            } else {
-                (1.0 - (GALLOP_SPEED - v.speed) / GALLOP_SPAN).clamp(0.0, 1.0)
-            };
-            self.gallop.add(riders * gallop, distance, side, hearing);
-            self.trot
-                .add(riders * (1.0 - gallop), distance, side, hearing);
-        } else {
-            self.marching[v.faction.index() % 4].add(men, distance, side, hearing);
-        }
-    }
-
-    fn tally(&self, crash: f32) -> Tally {
-        Tally {
-            engaged: self.engaged.count,
-            routing: self.routing.count,
-            marching: self.marching.map(|g| g.count),
-            trot: self.trot.count,
-            gallop: self.gallop.count,
-            charge: self.charge.count,
-            crash,
-        }
-    }
-
-    /// Each battle bed's level, place and muffling; feet and hooves are
-    /// hushed by the zoom (`hush`), the fighting is already weighted by it.
-    fn beds(&self, crash: f32, hush: f32) -> [(SoundId, BedMix); 11] {
-        let layers = Layers::of(&self.tally(crash));
-        layers.beds().map(|(id, level)| {
-            let mix = match id {
-                SoundId::BedMarchEmber => self.marching[0].at(level * hush),
-                SoundId::BedMarchBrood => self.marching[1].at(level * hush),
-                SoundId::BedMarchChoir => self.marching[2].at(level * hush),
-                SoundId::BedMarchConcord => self.marching[3].at(level * hush),
-                SoundId::BedHoofTrot => self.trot.at(level * hush),
-                SoundId::BedHoofGallop => self.gallop.at(level * hush),
-                // Too low to have a side, or to be muffled.
-                SoundId::BedRumble => BedMix {
-                    level,
-                    ..BedMix::default()
-                },
-                SoundId::BedCrowd if self.engaged.count <= 0.0 => self.routing.at(level),
-                _ => self.engaged.at(level),
-            };
-            (id, mix)
-        })
-    }
-}
-
-/// How many releases a volley of a regiment of `models` is heard as.
-fn releases(models: u16) -> u16 {
-    (models / MEN_A_RELEASE).clamp(RELEASES.0, RELEASES.1)
+/// Whether a regiment with `charge` ticks of its charge left hit home in the
+/// tick just played. (`braced` spears that turned a charge back are given its
+/// weight, but they didn't charge.)
+fn hits_home(charge: u16, braced: bool) -> bool {
+    // The tick may have counted one off already.
+    !braced && charge + 1 >= CHARGE_TICKS
 }
 
 /// How late a sound from `distance` tiles off is heard, in seconds.
@@ -560,8 +423,8 @@ fn passes(focus: Vec2, from: Vec2, to: Vec2) -> Option<(f32, f32)> {
 
 /// The fires in earshot, summed into their bed.
 #[derive(Default)]
-struct Roar {
-    /// Sum of how near each fight is (0 at the edge of earshot, 1 on top).
+struct Fires {
+    /// Sum of how near each fire is (0 at the edge of earshot, 1 on top).
     near: f32,
     /// The same, weighted by how far to the right each is.
     side: f32,
@@ -569,7 +432,7 @@ struct Roar {
     far: f32,
 }
 
-impl Roar {
+impl Fires {
     /// A fire `distance` tiles off, `side` tiles to the right of the
     /// listener (negative: left), heard out to `radius`.
     fn add(&mut self, distance: f32, side: f32, radius: f32) {
@@ -581,17 +444,16 @@ impl Roar {
         }
     }
 
-    /// What the sum sounds like: as loud as `1 - e^(-fill * nearness)` up to
-    /// `most`, towards the side it is on, dull when far (and never clearer
-    /// than `clear`).
-    fn mix_with(&self, radius: f32, fill: f32, most: f32, clear: f32) -> BedMix {
+    /// What the sum sounds like: louder for more fires, towards the side they
+    /// are on, dull when far.
+    fn mix(&self, radius: f32) -> BedMix {
         if self.near <= 0.0 {
             return BedMix::default();
         }
         BedMix {
-            level: (1.0 - (-fill * self.near).exp()).min(most),
+            level: (1.0 - (-FIRE_FILL * self.near).exp()).min(FIRE_MAX),
             pan: (self.side / self.near / (radius * 0.5)).clamp(-1.0, 1.0),
-            dull: (clear + (1.0 - clear) * self.far / self.near).clamp(0.0, 1.0),
+            dull: FIRE_DULL_MIN + (1.0 - FIRE_DULL_MIN) * self.far / self.near,
         }
     }
 }
@@ -889,6 +751,9 @@ pub struct Sounds {
     passed_at: Option<u32>,
     /// How much the zoom hushes what is near the ground, this tick.
     hush: f32,
+    /// Whether the last tick was heard (see [`Sounds::observe`]).
+    heard: bool,
+    /// Whether the battle stands still (see [`Sounds::set_paused`]).
     paused: bool,
     /// False while no match is on screen (the menu is up): the beds are off.
     live: bool,
@@ -984,6 +849,7 @@ impl Sounds {
                     crash: 0.0,
                     passed_at: None,
                     hush: 1.0,
+                    heard: true,
                     paused: false,
                     live: true,
                     reopen: None,
@@ -1013,14 +879,16 @@ impl Sounds {
         self.land_at = None;
         self.fire = BedMix::default();
         self.kindled_at = None;
-        self.crash = 0.0;
         self.passed_at = None;
         self.voice.forget();
-        self.silence_beds();
+        self.silence();
     }
 
-    /// Fade every bed out (and forget it was ever sent, so it comes back).
-    fn silence_beds(&mut self) {
+    /// Fade every bed out (and forget it was ever sent, so it comes back),
+    /// and let nothing still on its way be heard.
+    fn silence(&mut self) {
+        self.audio.drop_waiting();
+        self.crash = 0.0;
         for bed in 0..gc_audio::SoundId::BEDS.len() {
             self.audio.set_bed(bed, 0.0, 0.0, 0.0);
         }
@@ -1051,20 +919,22 @@ impl Sounds {
     /// faded out while the menu is up and come back with the next tick.
     pub fn set_live(&mut self, live: bool) {
         if self.live && !live {
-            self.silence_beds();
+            self.silence();
         }
         self.live = live;
     }
 
-    /// Whether the battle is paused. Called once a frame: feet, hooves,
-    /// voices and the rumble stop with the men, and come back with the next
-    /// tick.
+    /// Whether the battle stands still: paused, or a replay being wound on.
+    /// Called once a frame: the battle's beds stop with the men and come back
+    /// with the next tick, and what was still on its way is not heard.
     pub fn set_paused(&mut self, paused: bool) {
         if paused && !self.paused {
-            for sound in MOVING_BEDS {
+            self.audio.drop_waiting();
+            self.crash = 0.0;
+            for (sound, _) in Layers::default().beds() {
                 self.set_bed(bed_of(sound), BedMix::default());
             }
-            self.crash = 0.0;
+            self.set_bed(RAIN_ARMOUR, BedMix::default());
         }
         self.paused = paused;
     }
@@ -1085,7 +955,7 @@ impl Sounds {
         self.audio.set_music_theme(self.theme);
         self.audio.set_music_volume(music);
         self.audio
-            .set_music_intensity(f32::from(self.last_intensity) / 40.0);
+            .set_music_intensity(f32::from(self.last_intensity) / INTENSITY_STEPS);
     }
 
     /// If the sound card went away (headphones unplugged), open the default
@@ -1154,6 +1024,10 @@ impl Sounds {
         self.hearing = HEAR_BASE + listener.distance * HEAR_PER_ZOOM;
         let tick = world.tick_count();
 
+        if self.heard && !heard {
+            self.audio.drop_waiting();
+        }
+        self.heard = heard;
         self.hush = zoom_hush(listener.distance);
         self.crash *= CRASH_FADE;
         self.volleys(world, heard, &shown, &known, &sees);
@@ -1184,7 +1058,7 @@ impl Sounds {
                 models: r.models,
                 engaged: r.engaged,
                 routing: r.morale.broken(),
-                moving: r.moving,
+                marching: !r.still,
                 charging: r.charge > 0 && !r.braced,
             };
             battle.add(
@@ -1198,8 +1072,8 @@ impl Sounds {
         self.hushed = false;
         self.beds_told(world, heard, &battle);
 
-        let intensity = scape::loudness(battle.engaged.count, scape::MUSIC_FLOOR_DB);
-        let byte = (intensity * 40.0).round() as u8;
+        let intensity = scape::loudness(battle.fighting(), scape::MUSIC_FLOOR_DB);
+        let byte = (intensity * INTENSITY_STEPS).round() as u8;
         if byte != self.last_intensity {
             self.last_intensity = byte;
             self.audio.set_music_intensity(intensity);
@@ -1213,6 +1087,8 @@ impl Sounds {
     /// strength, and a flood the water's. Off while a rejoining player
     /// catches up or no match is on screen.
     fn beds_told(&mut self, world: &World, heard: bool, battle: &Battle) {
+        let still = Battle::default();
+        let battle = if self.paused { &still } else { battle };
         let tick = world.tick_count();
         let on = heard && self.live;
         // The ground is not scanned while the beds are off.
@@ -1286,13 +1162,13 @@ impl Sounds {
             radius,
         );
         let reach = self.hearing;
-        let mut fires = Roar::default();
+        let mut fires = Fires::default();
         for burn in world.fires() {
             let at = Vec2::new(burn.x as f32 + 0.5, burn.y as f32 + 0.5);
             let offset = at - self.focus;
             fires.add(offset.length(), offset.dot(self.right), reach);
         }
-        self.fire = fires.mix_with(reach, FIRE_FILL, FIRE_MAX, FIRE_DULL_MIN);
+        self.fire = fires.mix(reach);
     }
 
     /// The slot noting `handle`'s cool-down: a new one when a regiment has
@@ -1358,12 +1234,13 @@ impl Sounds {
                         let at = from_fx_vec(r.position);
                         self.play_at(SoundId::Charge, at, 1.0, 1.4, PRI_CHARGE);
                         // A charge hitting home crashes, as loud as the mass
-                        // that met. Two chargers meeting crash once.
-                        let other = world.regiments.get(foe);
+                        // that met, of what the player sees. Two chargers
+                        // meeting crash once.
+                        let other = world.regiments.get(foe).filter(|_| shown(foe));
                         let twin = other.is_some_and(|f| {
-                            f.charge > 0 && !f.braced && foe.index < regiment.index
+                            hits_home(f.charge, f.braced) && foe.index < regiment.index
                         });
-                        if r.charge > 0 && !r.braced && !twin {
+                        if hits_home(r.charge, r.braced) && !twin {
                             let mass = [Some(r), other].into_iter().flatten().map(|r| {
                                 f32::from(r.models) * voice(r.unit).map_or(1.0, |v| v.mass)
                             });
@@ -1618,6 +1495,16 @@ impl Sounds {
         known: &impl Fn(StructureHandle) -> bool,
         sees: &impl Fn(Vec2) -> bool,
     ) {
+        let unheard = |shooter: Shooter| {
+            !heard
+                || match shooter {
+                    Shooter::Regiment(h) => !shown(h),
+                    Shooter::Tower(t) => !known(t),
+                }
+        };
+        let loosed = (world.events().iter())
+            .filter(|e| matches!(e, Event::Loosed { shooter, .. } if !unheard(*shooter)))
+            .count();
         for e in world.events() {
             match *e {
                 Event::Loosed {
@@ -1627,11 +1514,7 @@ impl Sounds {
                     let kind = flying.map_or(TowerShot::Arrows, |v| v.kind);
                     self.flights.push((volley, flying.map_or(0, |v| v.shots)));
                     let regiment = shooter.regiment();
-                    self.hushed = !heard
-                        || match shooter {
-                            Shooter::Regiment(h) => !shown(h),
-                            Shooter::Tower(t) => !known(t),
-                        };
+                    self.hushed = unheard(shooter);
                     let from = flying.map(|v| from_fx_vec(v.from)).or_else(|| {
                         regiment
                             .and_then(|h| world.regiments.get(h))
@@ -1645,7 +1528,7 @@ impl Sounds {
                                 let models = regiment
                                     .and_then(|h| world.regiments.get(h))
                                     .map_or(0, |r| r.models);
-                                self.release(from, releases(models));
+                                self.release(from, releases(models, loosed));
                             }
                             TowerShot::Bolt => {
                                 self.play_at_speed(
@@ -2201,111 +2084,66 @@ mod tests {
 
     const NONE: fn(Vec2) -> bool = |_| false;
 
-    fn foot(faction: gc_ai::Faction) -> Voice {
-        Voice {
-            faction,
-            charges: true,
-            mounted: false,
-            speed: 3.0,
-            mass: 1.5,
-        }
-    }
-
-    const FIGHTING: Doing = Doing {
-        models: 20,
-        engaged: true,
-        routing: false,
-        moving: false,
-        charging: false,
-    };
-
-    fn level(beds: &[(SoundId, BedMix)], id: SoundId) -> BedMix {
-        beds.iter().find(|b| b.0 == id).expect("a battle bed").1
-    }
-
-    #[test]
-    fn a_distant_fight_is_a_dull_quiet_roar_and_a_near_one_is_loud() {
-        let roar = |distance: f32| {
-            let mut battle = Battle::default();
-            let v = Some(foot(gc_ai::Faction::EmberClans));
-            battle.add(FIGHTING, v, distance, distance, 60.0);
-            level(&battle.beds(0.0, 1.0), SoundId::BedBattle)
-        };
-        let (near, far) = (roar(5.0), roar(90.0));
-        assert!(near.level > 3.0 * far.level, "{near:?} against {far:?}");
-        assert!(far.dull > 0.8 && near.dull < 0.3, "{near:?} {far:?}");
-        assert!(far.pan > 0.0, "the fight is to the right");
-    }
-
-    #[test]
-    fn the_battle_still_grows_from_ten_regiments_to_forty() {
-        let roar = |n: usize| {
-            let mut battle = Battle::default();
-            for _ in 0..n {
-                battle.add(FIGHTING, None, 20.0, 0.0, 100.0);
-            }
-            level(&battle.beds(0.0, 1.0), SoundId::BedBattle).level
-        };
-        assert!(roar(1) > 0.1, "one regiment close up is clearly heard");
-        assert!(roar(10) < roar(20) && roar(20) < roar(40));
-    }
-
-    #[test]
-    fn walkers_march_in_their_factions_sound_and_riders_on_hooves() {
-        let walking = Doing {
-            engaged: false,
-            moving: true,
-            ..FIGHTING
-        };
-        let mut battle = Battle::default();
-        battle.add(walking, Some(foot(gc_ai::Faction::Choir)), 10.0, 0.0, 100.0);
-        let beds = battle.beds(0.0, 1.0);
-        assert!(level(&beds, SoundId::BedMarchChoir).level > 0.1);
-        for quiet in [
-            SoundId::BedMarchEmber,
-            SoundId::BedMarchBrood,
-            SoundId::BedMarchConcord,
-            SoundId::BedHoofTrot,
-            SoundId::BedHoofGallop,
-            SoundId::BedBattle,
-            SoundId::BedRumble,
-        ] {
-            assert_eq!(level(&beds, quiet).level, 0.0, "{quiet:?}");
-        }
-        let rider = |speed| {
-            let mut battle = Battle::default();
-            let v = Voice {
-                mounted: true,
-                speed,
-                ..foot(gc_ai::Faction::EmberClans)
-            };
-            battle.add(walking, Some(v), 10.0, 0.0, 100.0);
-            let beds = battle.beds(0.0, 1.0);
-            assert_eq!(level(&beds, SoundId::BedMarchEmber).level, 0.0);
-            (
-                level(&beds, SoundId::BedHoofTrot).level,
-                level(&beds, SoundId::BedHoofGallop).level,
-            )
-        };
-        let (slow, fast) = (rider(4.0), rider(7.0));
-        assert!(slow.0 > 0.0 && slow.1 == 0.0);
-        assert!(fast.1 > slow.0 && fast.0 == 0.0);
-        // Nobody walking: silent feet.
-        let mut standing = Battle::default();
-        let still = Doing {
-            moving: false,
-            ..walking
-        };
-        standing.add(still, Some(foot(gc_ai::Faction::Choir)), 10.0, 0.0, 100.0);
-        assert!(standing.beds(0.0, 1.0).iter().all(|b| b.1.level == 0.0));
-    }
-
     #[test]
     fn volleys_are_heard_as_three_to_six_releases_by_size() {
-        assert_eq!(releases(8), 3);
-        assert_eq!(releases(24), 4);
-        assert_eq!(releases(32), 5);
-        assert_eq!(releases(200), 6);
+        assert_eq!(releases(8, 1), 3);
+        assert_eq!(releases(24, 1), 4);
+        assert_eq!(releases(32, 1), 5);
+        assert_eq!(releases(200, 1), 6);
+        // Many volleys at once share the voices there are.
+        assert_eq!(releases(200, 12), 2);
+        assert_eq!(releases(200, 100), 1);
+    }
+
+    #[test]
+    fn a_charge_hits_home_in_the_tick_of_its_contact_and_only_then() {
+        use gc_fixed::{Angle, FxVec2};
+        use gc_sim::{Command, PlayerCommand};
+        let mut world = World::new(&gc_sim::MatchSetup {
+            seed: 11,
+            capacities: gc_sim::Capacities::default(),
+            units: &gc_sim::scenario::DRILL_UNITS,
+            map_tiles: 256,
+            nav: &[],
+            teams: &[],
+            ground: gc_sim::Ground::FLAT,
+            champions: false,
+            sky: gc_sim::Sky::STILL,
+            generals: false,
+        });
+        let give = |player, command| PlayerCommand { player, command };
+        let place = |unit, y, facing| Command::SpawnRegiment {
+            unit,
+            position: FxVec2::from_ints(50, y),
+            facing: Angle(facing),
+        };
+        world.tick(&[give(0, place(0, 80, 0xC000)), give(1, place(0, 50, 0x4000))]);
+        let of = |world: &World, player| {
+            (world.regiments.iter().find(|r| r.owner == player))
+                .unwrap()
+                .handle
+        };
+        let (regiment, target) = (of(&world, 0), of(&world, 1));
+        world.tick(&[give(0, Command::Attack { regiment, target })]);
+        let mut crashes = Vec::new();
+        for _ in 0..600 {
+            world.tick(&[]);
+            for r in world.regiments.iter() {
+                let met = world
+                    .events()
+                    .iter()
+                    .any(|e| matches!(e, Event::Contact { regiment, .. } if *regiment == r.handle));
+                if hits_home(r.charge, r.braced) {
+                    crashes.push((r.handle, met));
+                }
+            }
+            if crashes.len() == 1 && !world.regiments.iter().any(|r| r.charge > 0) {
+                break;
+            }
+        }
+        // (The tick after may still pass for it, but brings no contact.)
+        crashes.retain(|c| c.1);
+        assert_eq!(crashes, [(regiment, true)]);
     }
 
     #[test]
@@ -2407,11 +2245,11 @@ mod tests {
     fn a_big_fire_is_louder_than_a_small_one_and_bounded() {
         let radius = 100.0;
         let fire = |n: usize| {
-            let mut f = Roar::default();
+            let mut f = Fires::default();
             for _ in 0..n {
                 f.add(30.0, 30.0, radius);
             }
-            f.mix_with(radius, FIRE_FILL, FIRE_MAX, FIRE_DULL_MIN)
+            f.mix(radius)
         };
         assert!(fire(2).level < fire(20).level);
         assert!(fire(2000).level <= FIRE_MAX);
@@ -2742,8 +2580,12 @@ mod tests {
     #[test]
     fn the_ambience_layers_are_beds_in_the_right_places() {
         assert_eq!(SoundId::BEDS[BATTLE], SoundId::BedBattle);
-        for sound in MOVING_BEDS {
-            assert!(bed_of(sound) >= 15, "{sound:?}");
+        // None of the battle's is one of the ground's or the sky's.
+        let others = [WIND, WATER, WOODS, RAIN, FIRE, RAIN_ARMOUR, INSECTS];
+        for (sound, _) in Layers::default().beds() {
+            let bed = bed_of(sound);
+            assert!(!others.contains(&bed), "{sound:?}");
+            assert!(!(LANDS..LANDS + LAND_COUNT).contains(&bed), "{sound:?}");
         }
         assert_eq!(SoundId::BEDS[RAIN_ARMOUR], SoundId::BedRainArmour);
         assert_eq!(SoundId::BEDS[INSECTS], SoundId::BedInsects);

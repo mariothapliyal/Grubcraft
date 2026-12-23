@@ -256,14 +256,13 @@ impl Running {
                     |unit| {
                         let i = usize::from(unit);
                         let stats = units.stats.get(i)?;
-                        // A rider is told by how his model covers ground.
                         let model = units.models.get(i).copied().flatten();
                         Some(sounds::Voice {
                             faction: *units.factions.get(i)?,
                             // Regiments that only shoot don't charge.
                             charges: stats.range.raw() == 0,
                             mounted: (art.as_ref().zip(model))
-                                .is_some_and(|(art, m)| art.clips.gait(m).mounted()),
+                                .is_some_and(|(art, m)| art.clips.gait(m).mounted),
                             speed: crate::fx_to_f32(stats.speed),
                             mass: match stats.mass {
                                 gc_sim::Mass::Light => 1.0,
