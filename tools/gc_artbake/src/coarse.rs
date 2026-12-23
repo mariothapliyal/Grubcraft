@@ -153,6 +153,23 @@ pub(crate) struct Tune {
     whole: bool,
 }
 
+/// Models whose far levels stay textured, each for what a few painted
+/// vertices lose of it.
+pub(crate) const TEXTURED: [(&str, &str); 9] = [
+    ("Chitin Guard", "its shell plates go smooth"),
+    ("Oni-Bound", "its weapon becomes a plain bar"),
+    (
+        "Yabusame Riders",
+        "the bow becomes a plank across the rider",
+    ),
+    ("Debt Collectors", "a thin rod becomes a thick pale bar"),
+    ("Monolith", "its spikes and shards go"),
+    ("Colossus Maw", "its rings and teeth go"),
+    ("The Devourer", "the stripes on its belly go"),
+    ("The Whisperer", "its thin legs become bars"),
+    ("Shellbacks", "the stripes on its shell go"),
+];
+
 /// The table of models cut by hand.
 pub(crate) fn tune(name: &str) -> Tune {
     Tune {
@@ -809,6 +826,15 @@ fn thin_line(samples: &[Sample], height: f32) -> Option<(Vec<Vec3>, f32)> {
     (length >= THIN_LENGTH * height && radius <= THIN_RADIUS * height).then_some((line, radius))
 }
 
+/// The least radius of a thin part's three sided prism, which makes it at
+/// least 0.7 pixel wide from any side where the figure is as small as its level
+/// draws it: 16 pixels tall at level 2, and 12 near the far end of level 3's
+/// use.
+fn least_radius(aim: &Aim, height: f32) -> f32 {
+    let pixels = if aim.splits { 12.0 } else { 16.0 };
+    height * 0.47 / pixels
+}
+
 /// Two half widths of a square cross section of this radius about `line`.
 fn square(line: &[Vec3], radius: f32) -> [Vec3; 2] {
     let axis = (line[line.len() - 1] - line[0]).normalize_or(Vec3::Y);
@@ -1160,7 +1186,7 @@ pub(crate) fn bake(
     let thinnest = aim.thinnest * height;
     let prism_of = |p: usize| match &thin[p] {
         Some((line, radius)) => {
-            let across = square(line, radius.max(thinnest * 0.5));
+            let across = square(line, radius.max(least_radius(aim, height)));
             prism(line, across, aim.sides, verts, &tris[p])
         }
         None => boxed(verts, &tris[p], &own[p], height, thinnest, aim.sides, false),
@@ -1383,8 +1409,7 @@ pub(crate) fn weld(
     aim: &Aim,
 ) -> Result<Option<Far>, String> {
     let mut fine = verts.to_vec();
-    let mut tris = reference.to_vec();
-    let (tri_part, _) = part_of_triangles(verts, reference);
+    let (tri_part, parts) = part_of_triangles(verts, reference);
     let mut part_at: HashMap<[i16; 3], usize> = HashMap::new();
     for (tri, &p) in reference.chunks_exact(3).zip(&tri_part) {
         for &i in tri {
@@ -1392,6 +1417,36 @@ pub(crate) fn weld(
         }
     }
     let pixels = visible(verts, reference, maps, height, &part_at);
+    // Poles, bows, staffs and blades: a simplifier would break them into
+    // dashes, so each is made again as a prism along its own line.
+    let all = samples(verts, reference, maps, &tri_part);
+    let mut own: Vec<Vec<Sample>> = vec![Vec::new(); parts];
+    for s in &all {
+        own[s.part].push(*s);
+    }
+    let mut part_tris: Vec<Vec<u32>> = vec![Vec::new(); parts];
+    for (tri, &p) in reference.chunks_exact(3).zip(&tri_part) {
+        part_tris[p].extend_from_slice(tri);
+    }
+    let mut tris = Vec::new();
+    let mut prisms = Vec::new();
+    let (mut thin_vertices, mut thin_triangles) = (0, 0);
+    for p in 0..parts {
+        match thin_line(&own[p], height) {
+            Some((line, radius)) => {
+                let across = square(&line, radius.max(least_radius(aim, height)));
+                let shape = prism(&line, across, 3, verts, &part_tris[p]);
+                thin_vertices += shape.0.len();
+                thin_triangles += shape.1.len() / 3;
+                prisms.push((p, shape));
+            }
+            None => tris.extend_from_slice(&part_tris[p]),
+        }
+    }
+    if thin_triangles * 3 > aim.triangles * 2 || thin_vertices * 3 > aim.vertices * 2 {
+        return Ok(None);
+    }
+    let room = (aim.vertices - thin_vertices, aim.triangles - thin_triangles);
     let longest = 2.0 * height / JUDGED_AT[lod - 2] as f32;
     subdivide(&mut fine, &mut tris, maps, longest);
 
@@ -1470,7 +1525,7 @@ pub(crate) fn weld(
         &[0.35, 0.35, 0.35, 0.3, 0.6, 0.08, 0.08, 0.08],
         32,
         &vec![false; welded.len()],
-        aim.triangles * 3,
+        room.1 * 3,
         1.0,
         meshopt::SimplifyOptions::Prune | meshopt::SimplifyOptions::Permissive,
         None,
@@ -1491,8 +1546,13 @@ pub(crate) fn weld(
             out_tris.push(new[i]);
         }
     }
-    if out_tris.is_empty() || out_tris.len() / 3 > aim.triangles || skeleton.len() > aim.vertices {
+    if out_tris.is_empty() || out_tris.len() / 3 > room.1 || skeleton.len() > room.0 {
         return Ok(None);
+    }
+    for (p, (v, t)) in prisms {
+        let base = skeleton.len() as u32;
+        skeleton.extend(v.into_iter().map(|v| (v, p)));
+        out_tris.extend(t.iter().map(|&i| base + i));
     }
     let (out, shown) = paint(&skeleton, &out_tris, &pixels, height, aim.thinnest * height);
     Ok(Some(Far {
@@ -1689,6 +1749,84 @@ fn blurred(cells: &[(Vec3, f32)], (wide, high): (usize, usize)) -> Vec<f32> {
         .collect()
 }
 
+/// The mean colour of `model`'s own pixels in sRGB (0 to 1), seen as
+/// [`judge`] sees it and weighted by how much of each pixel it covers.
+fn seen_colour(model: Model<'_>, height: f32, pixels: usize) -> Vec3 {
+    let pixel = height / pixels as f32;
+    let (mut sum, mut cover) = (Vec3::ZERO, 0.0f32);
+    for view in views() {
+        let (corner, size) = frame(&[model], view, pixel);
+        for (colour, c) in picture(model, view, pixel, corner, size) {
+            if c > 0.0 {
+                let own = (colour / c).to_array();
+                sum += Vec3::from(own.map(|v| linear_to_srgb(v.clamp(0.0, 1.0)))) * c;
+                cover += c;
+            }
+        }
+    }
+    sum / cover.max(1e-6)
+}
+
+/// Gain `far`'s vertex colours until its pictures' mean colour is
+/// `reference`'s. A mean over the surface is not enough: a few vertices smear
+/// black lacing into red plates, and the mix is brighter on screen than the two
+/// apart.
+pub(crate) fn match_picture(reference: Model<'_>, far: &mut Far, height: f32, pixels: usize) {
+    let want = seen_colour(reference, height, pixels);
+    for _ in 0..4 {
+        let got = seen_colour(far.model(), height, pixels);
+        let gain = [0, 1, 2].map(|c| {
+            let ratio = srgb_to_linear(want[c]) / srgb_to_linear(got[c]).max(1e-4);
+            ratio.clamp(0.5, 1.5)
+        });
+        let grey = gain[0] * 0.3 + gain[1] * 0.59 + gain[2] * 0.11;
+        for v in &mut far.vertices {
+            for (colour, gain) in v.color.iter_mut().zip(gain) {
+                let lit = (byte_to_linear(*colour) * gain).min(1.0);
+                *colour = (linear_to_srgb(lit) * 255.0).round() as u8;
+            }
+            v.color[3] = (f32::from(v.color[3]) * grey).round().min(255.0) as u8;
+        }
+    }
+}
+
+/// The pixels of a picture that belong to something at least two pixels
+/// thick. A far level draws its poles and blades wider than they are, so that
+/// they stay whole, and is not judged on them.
+fn thick(cells: &[(Vec3, f32)], (wide, high): (usize, usize)) -> Vec<bool> {
+    let on = |x: usize, y: usize| cells[y * wide + x].1 > 0.25;
+    let mut out = vec![false; cells.len()];
+    for y in 0..high.saturating_sub(1) {
+        for x in 0..wide.saturating_sub(1) {
+            if on(x, y) && on(x + 1, y) && on(x, y + 1) && on(x + 1, y + 1) {
+                for i in [y * wide + x, y * wide + x + 1] {
+                    out[i] = true;
+                    out[i + wide] = true;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The pixels on and beside something thinner than two pixels in a picture,
+/// outside what is thicker. A far level draws its poles and blades wider than
+/// they are, so that they stay whole, and is not judged there.
+fn thin_things(cells: &[(Vec3, f32)], (wide, high): (usize, usize)) -> Vec<bool> {
+    let thick = thick(cells, (wide, high));
+    let thin: Vec<bool> = (0..cells.len())
+        .map(|i| cells[i].1 > 0.0 && !thick[i])
+        .collect();
+    (0..cells.len())
+        .map(|i| {
+            let (x, y) = (i % wide, i / wide);
+            !thick[i]
+                && (y.saturating_sub(1)..(y + 2).min(high))
+                    .any(|y| (x.saturating_sub(1)..(x + 2).min(wide)).any(|x| thin[y * wide + x]))
+        })
+        .collect()
+}
+
 /// `far`'s pictures against `reference`'s, `pixels` tall, from 8 ways round.
 pub(crate) fn judge(reference: Model<'_>, far: Model<'_>, height: f32, pixels: usize) -> Score {
     let pixel = height / pixels as f32;
@@ -1696,8 +1834,13 @@ pub(crate) fn judge(reference: Model<'_>, far: Model<'_>, height: f32, pixels: u
     let (mut differ, mut covered) = (0.0f32, 0.0f32);
     for view in views() {
         let (corner, size) = frame(&[reference, far], view, pixel);
-        let a = picture(reference, view, pixel, corner, size);
-        let b = picture(far, view, pixel, corner, size);
+        let mut a = picture(reference, view, pixel, corner, size);
+        let mut b = picture(far, view, pixel, corner, size);
+        for (i, out) in thin_things(&a, size).into_iter().enumerate() {
+            if out {
+                (a[i], b[i]) = ((Vec3::ZERO, 0.0), (Vec3::ZERO, 0.0));
+            }
+        }
         for (x, y) in blurred(&a, size).into_iter().zip(blurred(&b, size)) {
             differ += (x - y).abs();
             covered += x.max(y);
@@ -1847,6 +1990,36 @@ mod tests {
             assert!(hi - lo >= face * 0.99, "{}", hi - lo);
             let c = v[0].color;
             assert!(c[0].abs_diff(200) <= 1 && c[1].abs_diff(100) <= 1 && c[2].abs_diff(50) <= 1);
+        }
+    }
+
+    #[test]
+    fn a_welded_far_mesh_keeps_a_pole_whole_and_wide() {
+        let (mut verts, mut tris) = (Vec::new(), Vec::new());
+        tube(
+            &mut verts,
+            &mut tris,
+            (Vec3::ZERO, Vec3::Y),
+            0.2,
+            (20, 24),
+            0,
+        );
+        let pole = (Vec3::new(0.4, 0.0, 0.0), Vec3::new(0.4, 1.6, 0.0));
+        tube(&mut verts, &mut tris, pole, 0.004, (10, 8), 1);
+        for (lod, aim) in (2..).zip(WELD_AIMS.iter().map(|ladder| &ladder[0])) {
+            let far = weld(&verts, &tris, None, 1.0, lod, aim).unwrap().unwrap();
+            let pole = far.vertices.iter().filter(|v| v.bones[0] == 1);
+            let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+            for p in pole.map(position) {
+                (lo, hi) = (lo.min(p), hi.max(p));
+            }
+            // The line spans the surface's samples, a little short of its ends.
+            assert!(hi.y - lo.y > 1.5, "{}", hi.y - lo.y);
+            assert!(
+                hi.x - lo.x >= 1.49 * least_radius(aim, 1.0),
+                "{}",
+                hi.x - lo.x
+            );
         }
     }
 

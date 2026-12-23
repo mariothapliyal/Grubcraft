@@ -1282,7 +1282,12 @@ fn bake_model(
             maps,
             coarse: false,
         };
-        for (i, ladder) in coarse::AIMS.iter().enumerate() {
+        let textured_by_name = coarse::TEXTURED.iter().any(|t| t.0 == cfg.name);
+        for (i, ladder) in coarse::AIMS
+            .iter()
+            .enumerate()
+            .filter(|_| !textured_by_name)
+        {
             let (lod, pixels) = (i + 2, coarse::JUDGED_AT[i]);
             let today = coarse::judge(
                 textured,
@@ -1324,9 +1329,10 @@ fn bake_model(
                         &full, &indices, &reference, maps, cfg.height, aim, tune,
                     )?)
                 };
-                let Some(far) = far.filter(|f| f.vertices.len() < has) else {
+                let Some(mut far) = far.filter(|f| f.vertices.len() < has) else {
                     continue;
                 };
+                coarse::match_picture(textured, &mut far, cfg.height, pixels);
                 let score = coarse::judge(textured, far.model(), cfg.height, pixels);
                 let coloured = far.check_colour();
                 let passes = score.within(limit) && coloured.is_ok();

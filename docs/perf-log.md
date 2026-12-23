@@ -373,3 +373,5 @@ The drill's p99 in the full pre-PR check on this cloud container came to 1,964 Â
 **What it costs players:** when 120 regiments are ordered across a 256-tile map at once, the last of them gets its own route 10 ticks later than before (half a second). Each of them still sets off within 5 ticks, on a route lent by a neighbour ([10](10-architecture.md)). A single order is searched in the tick it is given, as before.
 
 **Instruction baseline re-blessed** in the same PR (#461). Against the old baseline, which was older than all of option C, the counts were: drill +1.6%, pathing-storm +3.5%, field-8000pt-2v2 +5.1%. That's option C's bodies, archers leading their targets, and searches that now wait a tick for room.
+
+**Far meshes for soldiers' levels 2 and 3** (RENDER-3; the models pack re-baked). Mean of the 55 soldier models, level 2: 1,610 triangles and 2,851 vertices before, 1,121 and 1,549 after; level 3: 1,097 and 2,075 before, 622 and 960 after (`gc_artbake --table`). Levels 0 and 1 are unchanged. Pack 88,836,176 to 89,315,648 bytes.

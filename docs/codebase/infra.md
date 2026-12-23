@@ -202,12 +202,16 @@ of them has changed.
 `gc_artbake` tries far meshes for every skinned model's levels 2 and 3 (`coarse.rs`), two ways: parts (each
 part its own small shape, long thin parts as prisms) and welded (level 1's mesh with edges split where its
 colour changes, welded by position and bones, simplified with colour and team share as attributes). Each way
-has its own ladder of budgets, tried smallest first. It draws each and level 1 with its own rasteriser, 8 ways
-round from 50 degrees above, at 40 and 18 pixels tall, and takes the first whose colour and outline (compared
-after a half pixel blur) stay within `LIMITS`, or within a tenth over what today's textured level scores; a
-level no mesh passes stays textured. The rasteriser's shading is its own, not the game's shaders. Models are
-baked on every core and put together in the file's order. `GC_FAR_SHEETS=DIR` writes the compared pictures.
-The `tune` table names the models cut by hand. Buildings are not cut. `gc_artbake --table --out PACK` prints
+has its own ladder of budgets, tried smallest first. Both ways make a long thin part (a pole, a bow, a blade)
+as a prism at least 0.7 pixel wide where the figure is 16 (level 2) or 12 (level 3) pixels tall. It draws each
+mesh and level 1 with its own rasteriser, 8 ways round from 50 degrees above, at 40 and 18 pixels tall, gains
+the vertex colours until the mean colour of the two pictures agrees (`match_picture`), and takes the first
+whose colour and outline (compared after a half pixel blur, and not on or beside things under two pixels
+thick) stay within `LIMITS`, or within a tenth over what today's textured level scores; a level no mesh passes
+stays textured, as do the models `TEXTURED` names. The rasteriser's shading is its own, not the game's
+shaders (no normal maps). Models are baked on every core and put together in the file's order.
+`GC_FAR_SHEETS=DIR` writes the compared pictures. The `tune` table names the models cut by hand. Buildings are
+not cut. `gc_artbake --table --out PACK` prints
 every model's triangles and vertices by level.
 
 The portraits are drawn on the processor from the model packs and the rosters' names (`cargo run -p gc_artbake
