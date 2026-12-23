@@ -1815,12 +1815,10 @@ impl<N: Network> Menu<N> {
         {
             self.go(ui, Screen::Army);
         }
-        if lobby.is_host {
-            if ui.button(start, "Start", ButtonStyle::Primary, blocker.is_none()) {
-                match self.net.start_match() {
-                    Ok(start) => action = MenuAction::StartMatch(start),
-                    Err(e) => self.message = Some((e.to_string(), true)),
-                }
+        if lobby.is_host && ui.button(start, "Start", ButtonStyle::Primary, blocker.is_none()) {
+            match self.net.start_match() {
+                Ok(start) => action = MenuAction::StartMatch(start),
+                Err(e) => self.message = Some((e.to_string(), true)),
             }
         }
         if leave || escape {

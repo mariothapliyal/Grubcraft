@@ -1133,7 +1133,7 @@ impl Running {
             MenuAction::StartTutorial(setup) => {
                 logln!("grubcraft: starting the First Harvest tutorial");
                 self.start_match_then(MatchKind::Battle(setup), |r| {
-                    r.coach_new_match(Some(Tutorial::default()), false)
+                    r.coach_new_match(Some(Tutorial::default()), false);
                 });
             }
         }
