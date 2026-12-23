@@ -1975,6 +1975,7 @@ impl Renderer {
         // pipeline of the tier it is at. It is dropped when the tier falls to
         // Standard (the preset left Ultra), the models change or the pack does.
         self.soldiers.ultra_on = quality.tier == Tier::Ultra;
+        self.soldiers.fine_shadows = quality.tier != Tier::Standard;
         let has = self.soldiers.ultra.is_some();
         if (quality.tier == Tier::Ultra && !has) || (quality.tier == Tier::Standard && has) {
             self.refresh_soldier_ultra();

@@ -33,8 +33,8 @@
 //!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
-//! `--coarse NAME,NAME` bakes those models' levels 2 and 3 as small vertex
-//! coloured meshes (`coarse.rs`). `--table` prints the triangles and vertices
+//! A skinned model's levels 2 and 3 are small vertex coloured meshes
+//! (`coarse.rs`), but for those it names in `UNCUT`. `--table` prints the triangles and vertices
 //! of every model and level of `--out`.
 //! `--report` prints each model's most common colours, for choosing team colours.
 //! `--check` bakes nothing: it checks `--out` and its manifest.
@@ -369,8 +369,6 @@ struct Options {
     detail_ultra: bool,
     /// Draw or check the interface's portraits (`--portraits`).
     portraits: bool,
-    /// The models whose far levels are baked coarse (`--coarse`).
-    coarse: Vec<String>,
     /// Print the pack's size by level (`--table`).
     table: bool,
 }
@@ -402,7 +400,6 @@ fn main() {
         scenery_ultra: false,
         detail_ultra: false,
         portraits: false,
-        coarse: Vec::new(),
         table: false,
     };
     let mut out_given = false;
@@ -446,7 +443,6 @@ fn main() {
         let Some(value) = args.next() else { usage() };
         match flag.as_str() {
             "--config" => opts.config = value.into(),
-            "--coarse" => opts.coarse = value.split(',').map(String::from).collect(),
             "--shared" => opts.shared = value.into(),
             "--out" => {
                 opts.out = value.into();
@@ -573,14 +569,20 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             .map_err(|e| format!("{}: {e}", m.name))?;
         let albedo_img = albedo.as_ref().map(|a| &a.0);
         let maps = match &m.textures {
-            Some(t) if opts.coarse.contains(&m.name) => {
+            Some(t) => {
                 Some(coarse::Maps::load(t, resolve).map_err(|e| format!("{}: {e}", m.name))?)
             }
-            _ => None,
+            None => None,
         };
-        let far = opts.coarse.contains(&m.name).then_some(maps.as_ref());
-        let mut baked = bake_model(m, &path, albedo_img, library.as_deref(), &sets, far)
-            .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))?;
+        let mut baked = bake_model(
+            m,
+            &path,
+            albedo_img,
+            library.as_deref(),
+            &sets,
+            maps.as_ref(),
+        )
+        .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))?;
         if opts.report {
             report(&baked);
         }
@@ -904,8 +906,8 @@ fn bake_model(
     albedo: Option<&Image>,
     library: Option<&Path>,
     sets: &[(PathBuf, &[MoveConfig])],
-    // Some: bake levels 2 and 3 coarse, from these maps if it has textures.
-    far: Option<Option<&coarse::Maps>>,
+    // The painted maps the far levels take their colours from.
+    maps: Option<&coarse::Maps>,
 ) -> Result<BakedModel, String> {
     let mut bad: Vec<&String> = cfg
         .contacts
@@ -1240,12 +1242,23 @@ fn bake_model(
             welded.len(),
         ));
     }
-    if let Some(maps) = far {
+    if skin.is_some() && !coarse::UNCUT.contains(&cfg.name.as_str()) {
+        let reference = chain[1].clone();
         for (lod, aim) in (2..).zip(&coarse::AIMS) {
-            let (vertices, tris) = coarse::bake(&welded, &indices, maps, cfg.height, aim)?;
+            let tune = coarse::tune(&cfg.name);
+            let far = coarse::bake(&welded, &indices, &reference, maps, cfg.height, aim, tune)?;
+            let red = Vec3::new(0.6, 0.05, 0.05);
+            far.check_colour()?;
+            let (a, b) = (far.reference.drawn(red), far.shown.drawn(red));
+            println!(
+                "colour {:<24} level {lod}: level 1 {:?}, far {:?}",
+                cfg.name,
+                a.to_array().map(|c| (c * 255.0).round()),
+                b.to_array().map(|c| (c * 255.0).round()),
+            );
             let base = welded.len() as u32;
-            welded.extend(vertices);
-            let tris: Vec<u32> = tris.iter().map(|&i| base + i).collect();
+            welded.extend(far.vertices);
+            let tris: Vec<u32> = far.triangles.iter().map(|&i| base + i).collect();
             chain[lod] = meshopt::optimize_vertex_cache(&tris, welded.len());
         }
     }
@@ -2083,7 +2096,6 @@ mod tests {
             scenery_ultra: false,
             detail_ultra: false,
             portraits: false,
-            coarse: Vec::new(),
             table: false,
         };
         let mut config: Config = ron::from_str(
@@ -2191,7 +2203,9 @@ mod tests {
         let models = gc_assets::model::Models::from_pack(&pack).unwrap();
         let model = &models.models[0];
         assert_eq!(model.name(), cfg.name);
-        for (lod, budget) in cfg.lod_triangles.iter().enumerate() {
+        // A skinned model's far levels have the far budgets.
+        let far = coarse::AIMS.map(|a| a.triangles);
+        for (lod, budget) in cfg.lod_triangles[..2].iter().chain(&far).enumerate() {
             let tris = model.lods[lod][1] as usize / 3;
             assert!(
                 tris > 0 && tris <= *budget,
