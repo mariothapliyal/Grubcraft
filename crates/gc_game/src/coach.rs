@@ -182,7 +182,7 @@ const MARCH_STEP: usize = 4;
 const STEPS: [Step; 9] = [
     Step {
         title: "Gather Grub",
-        text: "Press F1 to pick a worker, or drag a box round your Hands. Right-click a gold Grub seep: they haul it back to your Clan Hall.",
+        text: "Drag a box round your Hands, or press F1 for one at a time. Right-click a gold Grub seep to send three or more: they haul it back to your Clan Hall.",
         aim: Aim::Seep,
         done: |s| s.gathering >= 3,
     },
@@ -587,10 +587,12 @@ fn draw_ring(draw: &mut DrawList, x: i32, y: i32, r: i32, ms: u64) {
 }
 
 /// Draw the tutorial's marks: `at` is where a point of the ground is on the
-/// screen, `tiles` the map's side.
+/// screen, `tiles` the map's side, `big_map` where the large map stands if
+/// it is open.
 pub(crate) fn draw_marks(
     draw: &mut DrawList,
     screen: (i32, i32),
+    big_map: Option<Rect>,
     marks: &[Mark],
     at: impl Fn(Vec2) -> [f32; 2],
     tiles: f32,
@@ -598,6 +600,11 @@ pub(crate) fn draw_marks(
 ) {
     let layout = HudLayout::new(screen);
     let field = layout.field;
+    let on_map = |m: Rect, p: Vec2| {
+        let x = m.x + (p.x / tiles * m.w as f32) as i32;
+        let y = m.y + (p.y / tiles * m.h as f32) as i32;
+        (x, y)
+    };
     for &mark in marks {
         match mark {
             Mark::World(p) => {
@@ -605,7 +612,14 @@ pub(crate) fn draw_marks(
                 let [x, y] = at(p);
                 let x = (x as i32).clamp(field.x + 40, (field.right() - 40).max(field.x + 40));
                 let y = (y as i32).clamp(field.y + 60, (field.bottom() - 80).max(field.y + 60));
-                draw_ring(draw, x, y, 26, ms);
+                // A spot under the large map is ringed on that map.
+                match big_map.filter(|m| m.inset(-32).contains(x, y)) {
+                    Some(m) => {
+                        let (x, y) = on_map(m, p);
+                        draw_ring(draw, x, y, 12, ms);
+                    }
+                    None => draw_ring(draw, x, y, 26, ms),
+                }
             }
             Mark::Button(i) => {
                 if let Some(cell) = grid_cell(layout.grid, i) {
@@ -616,9 +630,7 @@ pub(crate) fn draw_marks(
                 }
             }
             Mark::Minimap(p) => {
-                let m = layout.minimap;
-                let x = m.x + (p.x / tiles * m.w as f32) as i32;
-                let y = m.y + (p.y / tiles * m.h as f32) as i32;
+                let (x, y) = on_map(layout.minimap, p);
                 draw_ring(draw, x, y, 7, ms);
             }
         }
@@ -722,9 +734,14 @@ impl Running {
 
     /// Run the coach for the frame and draw what it says. Not in a replay,
     /// a menu or the first-person view. Where the tutorial's card is, if it
-    /// is up. `buttons` are the command grid's labels, empty for one that
-    /// is off.
-    pub(crate) fn draw_coach(&mut self, screen: (i32, i32), buttons: Vec<String>) -> Option<Rect> {
+    /// is up. `big_map` is where the large map stands, `buttons` the command
+    /// grid's labels, empty for one that is off.
+    pub(crate) fn draw_coach(
+        &mut self,
+        screen: (i32, i32),
+        big_map: Option<Rect>,
+        buttons: Vec<String>,
+    ) -> Option<Rect> {
         if !self.conquest_match() || self.watching.is_some() {
             return None;
         }
@@ -752,6 +769,7 @@ impl Running {
                 draw_marks(
                     &mut self.hud.draw,
                     screen,
+                    big_map,
                     &marks,
                     |p| {
                         let at = Vec3::new(p.x, ground.height_at(p.x, p.y), p.y);
@@ -811,6 +829,27 @@ mod tests {
             supply_cap: 12,
             ..Snapshot::default()
         }
+    }
+
+    #[test]
+    fn a_spot_under_the_large_map_is_ringed_on_the_map() {
+        let screen = (1280, 720);
+        let big = HudLayout::new(screen).big_map(screen, true);
+        let (cx, cy) = (big.x + big.w / 2, big.y + big.h / 2);
+        // The middle of the marks when the ground's point is at `at`.
+        let ringed = |big_map, at: (i32, i32)| {
+            let mut draw = DrawList::default();
+            let mark = [Mark::World(Vec2::new(32.0, 32.0))];
+            let at = |_| [at.0 as f32, at.1 as f32];
+            draw_marks(&mut draw, screen, big_map, &mark, at, 128.0, 0);
+            let xs = draw.quads.iter().map(|q| i32::from(q.pos[0]));
+            (xs.clone().min().unwrap() + xs.max().unwrap()) / 2
+        };
+        assert!((ringed(None, (cx, cy)) - cx).abs() < 6);
+        assert!((ringed(Some(big), (cx, cy)) - big.x - big.w / 4).abs() < 6);
+        // Beside the map the ring stays on the field.
+        let beside = big.right() + 60;
+        assert!((ringed(Some(big), (beside, cy)) - beside).abs() < 6);
     }
 
     #[test]

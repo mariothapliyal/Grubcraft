@@ -692,6 +692,8 @@ pub enum HudEvent {
 pub struct Hud {
     /// A map is being dragged over: the large one (true) or the small.
     dragging: Option<bool>,
+    /// Where the large map stood in the last draw.
+    big_map: Option<Rect>,
     last_card_click: Option<(u32, u64)>,
     /// Which button the mouse went down on. Buttons fire on release, as the
     /// menus' do; the minimap, like a slider, follows the press.
@@ -991,6 +993,11 @@ impl Hud {
         self.dragging.is_some()
     }
 
+    /// Where the large map is on the screen, while it is open.
+    pub fn big_map(&self) -> Option<Rect> {
+        self.big_map
+    }
+
     /// Whether a click at `mouse` belongs to the HUD rather than the world.
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
         self.dragging.is_some()
@@ -1041,6 +1048,7 @@ impl Hud {
             .minimap
             .large
             .then(|| layout.big_map(screen, !data.powers.is_empty()));
+        self.big_map = big_map;
         let covered = big_map.is_some_and(|r| r.inset(-5).contains(input.mouse.0, input.mouse.1));
         let input = HudInput {
             mouse: if covered { NOWHERE } else { input.mouse },

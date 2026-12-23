@@ -1645,7 +1645,8 @@ impl Running {
             .or_else(|| self.man_hint())
             .or_else(|| self.climb_hint());
         let hint = hint.map(|text| self.draw_hint(screen, &text, 0));
-        let coach = self.draw_coach(screen, coach_buttons);
+        let big_map = self.hud.hud.big_map();
+        let coach = self.draw_coach(screen, big_map, coach_buttons);
         let siege = self.draw_siege_panel(screen);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.hud.covered().collect();
