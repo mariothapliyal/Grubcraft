@@ -12,13 +12,13 @@
 //! drops the tutorial).
 
 use gc_sim::structures::Role;
-use gc_sim::{PlayerId, TICKS_PER_SECOND, World};
+use gc_sim::{HEART_REACH, PlayerId, TICKS_PER_SECOND, World};
 use gc_ui::draw::{DrawList, LINE_H, Rect, fit, wrap};
 use gc_ui::hud::{HERO_SLOT_FIRST, HudLayout, grid_cell};
 use gc_ui::ui::theme;
 use glam::{Vec2, Vec3};
 
-use crate::convert::from_fx_vec;
+use crate::convert::{from_fx_vec, fx_to_f32};
 use crate::{Running, buildings};
 
 /// What the player's side has and is doing, read from the world.
@@ -53,10 +53,6 @@ pub struct Snapshot {
     pub on_heart: bool,
 }
 
-/// How near the Heart's middle counts as standing on it, in tiles (what
-/// holding it asks).
-const HEART_REACH: f32 = 6.0;
-
 /// Where the things the tutorial points at are: the world's places, and
 /// what the command grid offers.
 #[derive(Clone, Debug, Default)]
@@ -73,6 +69,7 @@ pub struct Places {
     pub hero_selected: bool,
     /// Your heroes' building.
     pub shrine: Option<Vec2>,
+    pub shrine_selected: bool,
     pub heart: Option<Vec2>,
     /// The enemy's main building.
     pub enemy: Option<Vec2>,
@@ -112,6 +109,18 @@ impl Places {
         Some(Mark::Button(at))
     }
 
+    /// Whether the grid button in slot `i` is on.
+    fn on(&self, i: usize) -> bool {
+        self.buttons.get(i).is_some_and(|b| !b.is_empty())
+    }
+
+    /// The way to raise `building`: its button in the open Build menu, the
+    /// button that opens the menu, or your hall, where the workers are.
+    fn build(&self, building: &str) -> Vec<Mark> {
+        let button = self.button(building).or_else(|| self.button("Build"));
+        vec![button.unwrap_or(Mark::World(self.home))]
+    }
+
     /// Where the view goes when a step begins.
     fn view(&self, aim: Aim) -> Option<Vec2> {
         let home = Some(self.home);
@@ -133,10 +142,7 @@ impl Places {
         let both = |p: Vec2| vec![Mark::World(p), Mark::Minimap(p)];
         match aim {
             Aim::Seep => world(self.seep),
-            Aim::Build => match self.button("Dojo").or_else(|| self.button("Build")) {
-                Some(b) => vec![b],
-                None => world(None),
-            },
+            Aim::Build => self.build("Dojo"),
             Aim::Barracks => world(self.barracks),
             Aim::Hire if self.barracks_selected => vec![Mark::Button(0)],
             Aim::Hire => world(self.barracks),
@@ -146,11 +152,10 @@ impl Places {
             Aim::Hero => match (self.hero, self.shrine) {
                 (Some(_), _) if self.hero_selected => vec![Mark::Button(HERO_SLOT_FIRST)],
                 (Some(hero), _) => world(Some(hero)),
+                // The first hero for hire, once there is Marrow for one.
+                (None, Some(_)) if self.shrine_selected && self.on(0) => vec![Mark::Button(0)],
                 (None, Some(shrine)) => world(Some(shrine)),
-                (None, None) => match self.button("Build") {
-                    Some(b) => vec![b],
-                    None => world(None),
-                },
+                (None, None) => self.build("Ancestor Shrine"),
             },
             Aim::Heart => both(self.heart.unwrap_or(self.home)),
             Aim::Enemy => both(self.enemy.unwrap_or(self.home)),
@@ -169,11 +174,11 @@ struct Step {
     done: fn(&Snapshot) -> bool,
 }
 
-/// The tutorial plays the Ember Clans, whose first fighting building is the
-/// Dojo (see `data/guide`).
 /// The step whose order must be the player's own.
 const MARCH_STEP: usize = 4;
 
+/// The tutorial plays the Ember Clans, whose first fighting building is the
+/// Dojo (see `data/guide`).
 const STEPS: [Step; 9] = [
     Step {
         title: "Gather Grub",
@@ -253,7 +258,7 @@ pub struct Tutorial {
 /// What to draw for the tutorial.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
-    /// "Step 2 of 6: Raise a Dojo".
+    /// "Step 2 of 9: Raise a Dojo".
     pub heading: String,
     pub text: &'static str,
     pub done: usize,
@@ -261,6 +266,22 @@ pub struct Card {
 }
 
 impl Tutorial {
+    /// The tutorial of a match gone on with, at the step it was left at
+    /// ([`Self::left_at`]). The view stays where it was left.
+    pub fn at_step(step: u8) -> Option<Tutorial> {
+        let step = usize::from(step);
+        (step < STEPS.len()).then(|| Tutorial {
+            step,
+            looked: Some(step),
+            ..Tutorial::default()
+        })
+    }
+
+    /// The step the player is on, while there is one to do.
+    pub fn left_at(&self) -> Option<u8> {
+        (!self.dropped && self.step < STEPS.len()).then_some(self.step as u8)
+    }
+
     /// Move on past every step the snapshot shows is done, one a frame so
     /// each step is seen.
     pub fn update(&mut self, now_ms: u64, snap: &Snapshot) {
@@ -612,6 +633,13 @@ impl Running {
         let mut places = world_places(world, &self.buildings, side);
         places.buttons = buttons;
         let picked = self.selected.regiments();
+        let selected = (self.selected.structures().first())
+            .and_then(|&h| world.structures()?.get(h))
+            .filter(|b| b.owner == side)
+            .and_then(|b| self.buildings.stats.get(usize::from(b.building)))
+            .map(|t| t.role);
+        places.barracks_selected = selected == Some(Role::Production);
+        places.shrine_selected = selected == Some(Role::Heroes);
         let (mut sum, mut count) = (Vec2::ZERO, 0usize);
         for r in world.regiments.iter().filter(|r| r.owner == side) {
             if world.is_worker(r.handle) || world.trades(r.handle) {
@@ -627,12 +655,6 @@ impl Running {
             }
         }
         places.army = (count > 0).then(|| sum / count as f32);
-        places.barracks_selected = (self.selected.structures().first())
-            .and_then(|&h| world.structures()?.get(h))
-            .is_some_and(|b| {
-                let stats = self.buildings.stats.get(usize::from(b.building));
-                b.owner == side && stats.is_some_and(|t| t.role == Role::Production)
-            });
         places
     }
 
@@ -649,11 +671,12 @@ impl Running {
             ..Snapshot::default()
         };
         if let Some(heart) = world.heart() {
-            let at = from_fx_vec(heart.at);
+            let (at, reach) = (from_fx_vec(heart.at), fx_to_f32(HEART_REACH));
             s.on_heart = world.regiments.iter().any(|r| {
                 r.owner == side
                     && !world.is_worker(r.handle)
-                    && from_fx_vec(r.position).distance(at) <= HEART_REACH
+                    && !world.trades(r.handle)
+                    && from_fx_vec(r.position).distance(at) <= reach
             });
         }
         if let Some(b) = world.bank(side) {
@@ -764,13 +787,13 @@ impl Running {
 
     /// A match is starting: set the coach for it. `tutorial` for First
     /// Harvest; hints show for the first few matches if the setting is on.
-    pub(crate) fn coach_new_match(&mut self, tutorial: bool, counted: bool) {
+    pub(crate) fn coach_new_match(&mut self, tutorial: Option<Tutorial>, counted: bool) {
         let settings = self.menu.settings();
         let hints = settings.hints && settings.hint_matches < gc_ui::settings::HINT_MATCHES;
         self.coach = Coach {
-            tutorial: tutorial.then(Tutorial::default),
+            hints_on: hints && tutorial.is_none(),
+            tutorial,
             hints: Hints::default(),
-            hints_on: hints && !tutorial,
         };
         if counted && hints {
             self.menu.count_match_for_hints();
@@ -859,6 +882,18 @@ mod tests {
             assert!(t.marks(places).is_empty() && t.look(places).is_none());
         }
         assert_eq!(full.marks(Aim::Build), [Mark::Button(0)]);
+        // A hero: the way to the shrine, then the hire button once it is lit.
+        let shrine = full.shrine.unwrap();
+        let mut places = Places {
+            buttons: vec!["Dojo".into(), "Ancestor Shrine".into()],
+            ..bare.clone()
+        };
+        assert_eq!(places.marks(Aim::Hero), [Mark::Button(1)]);
+        places.shrine = Some(shrine);
+        places.shrine_selected = true;
+        assert_eq!(places.marks(Aim::Hero), [Mark::Button(0)]);
+        places.buttons = vec![String::new(); 2];
+        assert_eq!(places.marks(Aim::Hero), [Mark::World(shrine)]);
         assert_eq!(full.marks(Aim::Hero), [Mark::Button(HERO_SLOT_FIRST)]);
     }
 
@@ -872,6 +907,25 @@ mod tests {
         assert!(places.seep.is_some(), "a Grub seep");
         assert!(places.enemy.is_some(), "the enemy's hall");
         assert!(places.heart.is_some(), "the Titan's Heart");
+    }
+
+    #[test]
+    fn a_tutorial_gone_on_with_is_at_its_step_and_leaves_the_view() {
+        let mut t = Tutorial::default();
+        t.skip(0);
+        t.skip(0);
+        assert_eq!(t.left_at(), Some(2));
+        let mut back = Tutorial::at_step(2).unwrap();
+        assert_eq!(back.card(0), t.card(0));
+        assert!(back.look(&Places::default()).is_none());
+        // Nothing to go on with once it is over or dropped.
+        t.drop_it();
+        assert_eq!(t.left_at(), None);
+        for _ in 2..STEPS.len() {
+            back.skip(0);
+        }
+        assert_eq!(back.left_at(), None);
+        assert!(Tutorial::at_step(STEPS.len() as u8).is_none());
     }
 
     #[test]

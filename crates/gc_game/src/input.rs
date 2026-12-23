@@ -18,6 +18,7 @@ use winit::window::WindowId;
 use gc_sim::formation::GroupOrder;
 use glam::Vec2;
 
+use crate::coach::Tutorial;
 use crate::convert::{digit, mb, wheel_lines, wheel_rows};
 use crate::map_keys::print_memory;
 use crate::match_setup::MatchKind;
@@ -1122,15 +1123,17 @@ impl Running {
                 self.start_match_then(
                     MatchKind::Battle(setup),
                     if conquest {
-                        |r| r.coach_new_match(false, true)
+                        |r| r.coach_new_match(None, true)
                     } else {
-                        |r| r.coach_new_match(false, false)
+                        |r| r.coach_new_match(None, false)
                     },
                 );
             }
             MenuAction::StartTutorial(setup) => {
                 logln!("grubcraft: starting the First Harvest tutorial");
-                self.start_match_then(MatchKind::Battle(setup), |r| r.coach_new_match(true, false));
+                self.start_match_then(MatchKind::Battle(setup), |r| {
+                    r.coach_new_match(Some(Tutorial::default()), false)
+                });
             }
         }
     }

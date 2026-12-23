@@ -19,6 +19,7 @@ use gc_ui::lobby::{GameMode, MatchStart};
 use gc_ui::post_game::clock;
 use glam::Vec2;
 
+use crate::coach::Tutorial;
 use crate::match_setup::{MatchKind, Unfinished};
 use crate::{Arc, Running, replays};
 
@@ -37,6 +38,8 @@ pub(crate) struct Desk {
     /// The groups that hold buildings instead. Saved after the rest, so a
     /// desk that stops before them has none.
     buildings: [Vec<StructureHandle>; 10],
+    /// The tutorial's step, if one was on: a byte at the very end.
+    tutorial: Option<u8>,
 }
 
 impl Desk {
@@ -58,6 +61,7 @@ impl Desk {
                 out.extend(h.generation.to_le_bytes());
             }
         }
+        out.extend(self.tutorial);
     }
 
     /// `None` for bytes it did not write.
@@ -102,6 +106,7 @@ impl Desk {
             yaw,
             groups,
             buildings,
+            tutorial: from.first().copied(),
         })
     }
 }
@@ -290,7 +295,9 @@ impl Running {
             Ok(u) => {
                 logln!("grubcraft: going on with {}", path.display());
                 self.start_match_then(MatchKind::Continue(Box::new(u)), |r| {
-                    r.coach_new_match(false, false);
+                    // As the desk was laid out ([`Running::lay_out`]).
+                    let tutorial = r.coach.tutorial.take();
+                    r.coach_new_match(tutorial, false);
                 });
             }
             Err(why) => (self.menu).tell(format!("That match can't be continued: {why}")),
@@ -307,6 +314,7 @@ impl Running {
             yaw: camera.yaw,
             groups: self.control_groups.clone(),
             buildings: self.hands.building_groups.clone(),
+            tutorial: self.coach.tutorial.as_ref().and_then(Tutorial::left_at),
         };
         if let Some(rec) = &mut self.recording {
             let header = rec.recorder.header_mut();
@@ -325,6 +333,7 @@ impl Running {
         }
         self.control_groups = desk.groups;
         self.hands.building_groups = desk.buildings;
+        self.coach.tutorial = desk.tutorial.and_then(Tutorial::at_step);
     }
 }
 
@@ -382,6 +391,7 @@ pub(crate) mod tests {
             index: 90_000,
             generation: 3,
         }];
+        desk.tutorial = Some(4);
         desk
     }
 
@@ -393,7 +403,7 @@ pub(crate) mod tests {
         assert_eq!(laid, desk());
         // Cut short, the match is still there, on a bare desk; cut into the
         // start, it is not.
-        let (_, _, laid) = read(&bytes[..bytes.len() - 1]).expect("the start is whole");
+        let (_, _, laid) = read(&bytes[..bytes.len() - 2]).expect("the start is whole");
         assert_eq!(laid, Desk::default());
         assert!(read(&bytes[..20]).is_none());
         assert!(read(&[]).is_none());
@@ -404,6 +414,7 @@ pub(crate) mod tests {
     fn an_older_desk_still_reads() {
         let mut old = desk();
         old.buildings = Default::default();
+        old.tutorial = None;
         let mut bytes = pack(&gc_net::write_start(&start(), 77), &old);
         // Ten empty counts are what the older form does not have.
         bytes.truncate(bytes.len() - 10 * 4);
