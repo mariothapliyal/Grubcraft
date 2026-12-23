@@ -12,7 +12,8 @@ use gc_assets::detail::{CLASSES, ClassParams, Detail};
 
 use crate::detail::upload_bc7_layers;
 use crate::soldiers::{
-    INSTANCE_ATTRIBUTES, MODEL_ATTRIBUTES, Parts, draw_group, models_layout_entries,
+    INSTANCE_ATTRIBUTES, MODEL_ATTRIBUTES, Parts, draw_group, kept_vertex_buffers,
+    models_layout_entries,
 };
 use crate::upload::Uploader;
 use crate::{Hdr, Target, rock};
@@ -85,6 +86,8 @@ pub(crate) fn shader_source(params: &[ClassParams]) -> Result<String, String> {
 /// The Ultra detail's textures, the group layout and the textured pipeline.
 pub(crate) struct UltraSoldiers {
     pub pipeline: wgpu::RenderPipeline,
+    /// The same from kept meshes.
+    pub kept: wgpu::RenderPipeline,
     pub layout: wgpu::BindGroupLayout,
     detail: wgpu::TextureView,
     units: wgpu::TextureView,
@@ -236,48 +239,61 @@ impl UltraSoldiers {
         });
         let target = Target::Color(hdr, "fs_soldier_textured_ultra");
         let (targets, fs) = target.color();
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("textured soldiers, Ultra"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_soldier_textured"),
-                compilation_options: Default::default(),
-                buffers: &[
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: size_of::<gc_assets::model::ModelVertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &MODEL_ATTRIBUTES,
-                    }),
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: crate::soldiers::INSTANCE_BYTES,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &INSTANCE_ATTRIBUTES,
-                    }),
-                ],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: Some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(target.depth_state()),
-            multisample: target.multisample(),
-            fragment: fs.map(|fs| wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(fs),
-                compilation_options: Default::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make = |label, vs, buffers: &[_]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(target.depth_state()),
+                multisample: target.multisample(),
+                fragment: fs.map(|fs| wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = make(
+            "textured soldiers, Ultra",
+            "vs_soldier_textured",
+            &[
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<gc_assets::model::ModelVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &MODEL_ATTRIBUTES,
+                }),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: crate::soldiers::INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &INSTANCE_ATTRIBUTES,
+                }),
+            ],
+        );
+        let kept = make(
+            "kept textured soldiers, Ultra",
+            "vs_still_textured",
+            &kept_vertex_buffers(),
+        );
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(format!("the Ultra soldier shader or pipeline failed: {e}"));
         }
         let bytes = size_of_val(detail.textures) as u64 + (per_map * maps) as u64;
         Ok(UltraSoldiers {
             pipeline,
+            kept,
             layout,
             detail: view(&texture),
             units: view(&units),

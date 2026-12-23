@@ -3291,22 +3291,35 @@ fn tipped(p: vec3<f32>, t: vec3<f32>) -> vec3<f32> {
 // the model's own space, as a turn from its front (256ths; 0 lays a man
 // with no death clip on his back). Returned as `tipped` takes it.
 fn instance_tip(flags: u32) -> vec3<f32> {
-    let tip = f32((flags >> 16u) & 255u) * (1.5707964 / 255.0);
-    let way = f32(flags >> 24u) * (6.2831855 / 256.0);
-    return vec3<f32>(tip, sin(way), cos(way));
+    return figure_tip(vec2<f32>(f32((flags >> 16u) & 255u), f32(flags >> 24u)) / 255.0);
 }
 
-// A model-space direction moved by the blended bones, tipped with the
-// instance (`instance_tip`), and turned to the soldier's facing. Model space
-// is x to the soldier's left, y up, z forward (glTF's convention).
-fn model_dir_to_world(m: mat3x4<f32>, d: vec3<f32>, facing: vec2<f32>, tip: vec3<f32>) -> vec3<f32> {
-    var l = vec3<f32>(dot(m[0].xyz, d), dot(m[1].xyz, d), dot(m[2].xyz, d));
+// The same from the two bytes as shares of 255. Most figures stand upright
+// (0), and need no way.
+fn figure_tip(share: vec2<f32>) -> vec3<f32> {
+    if share.x == 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let way = share.y * (255.0 * 6.2831855 / 256.0);
+    return vec3<f32>(share.x * 1.5707964, sin(way), cos(way));
+}
+
+// A model-space direction, tipped with the instance (`instance_tip`) and
+// turned to the soldier's facing. Model space is x to the soldier's left, y
+// up, z forward (glTF's convention).
+fn turned_dir(d: vec3<f32>, facing: vec2<f32>, tip: vec3<f32>) -> vec3<f32> {
+    var l = d;
     if tip.x > 0.0 {
         l = tipped(l, tip);
     }
     let left = vec2<f32>(facing.y, -facing.x);
     let xz = left * l.x + facing * l.z;
     return vec3<f32>(xz.x, l.y, xz.y);
+}
+
+// A model-space direction moved by the blended bones, then `turned_dir`.
+fn model_dir_to_world(m: mat3x4<f32>, d: vec3<f32>, facing: vec2<f32>, tip: vec3<f32>) -> vec3<f32> {
+    return turned_dir(vec3<f32>(dot(m[0].xyz, d), dot(m[1].xyz, d), dot(m[2].xyz, d)), facing, tip);
 }
 
 // Words in a `SoldierInstance`.
@@ -3811,6 +3824,50 @@ fn cs_pose(
     write_palette(slot, matrix_rows(global * post));
 }
 
+// A stored vertex's place in the model, ready for a bone matrix.
+fn vertex_point(sv: SetVertex) -> vec4<f32> {
+    return vec4<f32>(
+        vec3<f32>(
+            f32(bitcast<i32>(sv.xy << 16u) >> 16u),
+            f32(bitcast<i32>(sv.xy) >> 16u),
+            f32(bitcast<i32>(sv.zw << 16u) >> 16u),
+        ) / 4096.0,
+        1.0,
+    );
+}
+
+// The blend of the bones a vertex follows, its soldier's from palette entry
+// `base`. Most vertices follow one or two; stop at the first empty slot.
+fn vertex_bones(base: u32, sv: SetVertex) -> mat3x4<f32> {
+    var m = palette_bone(base + (sv.bones & 0xffu)) * (f32(sv.weights & 0xffu) / 255.0);
+    for (var b = 1u; b < 4u; b++) {
+        let w = f32((sv.weights >> (8u * b)) & 0xffu) / 255.0;
+        if w <= 0.0 {
+            break;
+        }
+        m += palette_bone(base + ((sv.bones >> (8u * b)) & 0xffu)) * w;
+    }
+    return m;
+}
+
+// Where a posed point of the model stands for an instance: sized, tipped
+// (`instance_tip`), turned to its facing and set at its place, its feet at
+// height `feet`.
+fn placed(posed: vec3<f32>, pos: vec2<f32>, facing: vec2<f32>, tip: vec3<f32>, feet: f32, scale: f32) -> vec3<f32> {
+    var local = posed * scale;
+    if tip.x > 0.0 {
+        local = tipped(local, tip);
+    }
+    if tip.x > 1.57 {
+        // Lying down (a soldier with no death clip on his back): off the
+        // ground by his thickness.
+        local.y += 0.12 * scale;
+    }
+    let left = vec2<f32>(facing.y, -facing.x);
+    let xz = pos + left * local.x + facing * local.z;
+    return vec3<f32>(xz.x, feet + local.y, xz.y);
+}
+
 // Pose one vertex of one soldier and keep it for the passes that draw it.
 @compute @workgroup_size(128)
 fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -3834,37 +3891,11 @@ fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
     let scale = bitcast<f32>(instances[i + 8u]);
     let tip = instance_tip(flags);
 
-    let p = vec4<f32>(
-        vec3<f32>(
-            f32(bitcast<i32>(sv.xy << 16u) >> 16u),
-            f32(bitcast<i32>(sv.xy) >> 16u),
-            f32(bitcast<i32>(sv.zw << 16u) >> 16u),
-        ) / 4096.0,
-        1.0,
-    );
-    // Most vertices follow one or two bones; stop at the first empty slot.
+    let p = vertex_point(sv);
     let base = run_pose.x + (soldier - run.x) * run_pose.y;
-    var m = palette_bone(base + (sv.bones & 0xffu)) * (f32(sv.weights & 0xffu) / 255.0);
-    for (var b = 1u; b < 4u; b++) {
-        let w = f32((sv.weights >> (8u * b)) & 0xffu) / 255.0;
-        if w <= 0.0 {
-            break;
-        }
-        m += palette_bone(base + ((sv.bones >> (8u * b)) & 0xffu)) * w;
-    }
-    var local = vec3<f32>(dot(m[0], p), dot(m[1], p), dot(m[2], p)) * scale;
-    if tip.x > 0.0 {
-        local = tipped(local, tip);
-    }
-    if ((flags >> 16u) & 0xffu) == 255u {
-        // Lying down (a soldier with no death clip on his back): off the
-        // ground by his thickness.
-        local.y += 0.12 * scale;
-    }
-    let left = vec2<f32>(facing.y, -facing.x);
-    let xz = pos + left * local.x + facing * local.z;
-    let ground = ground_at(pos);
-    let world = vec3<f32>(xz.x, ground + lift + local.y, xz.y);
+    let m = vertex_bones(base, sv);
+    let posed = vec3<f32>(dot(m[0], p), dot(m[1], p), dot(m[2], p));
+    let world = placed(posed, pos, facing, tip, ground_at(pos) + lift, scale);
     let normal = normalize(model_dir_to_world(
         m,
         vec3<f32>(snorm8(sv.normal, 0u), snorm8(sv.normal, 1u), snorm8(sv.normal, 2u)),
@@ -3886,6 +3917,104 @@ fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
     out_shade[n * 3u] = pack2x16snorm(normal.xy);
     out_shade[n * 3u + 1u] = pack2x16snorm(vec2<f32>(normal.z, tangent.x));
     out_shade[n * 3u + 2u] = pack2x16snorm(tangent.yz);
+}
+
+// ----------------------------------------------------- what stands still
+//
+// A settled body or a building keeps its pose, so its mesh is posed once, in
+// the model's own space, and drawn from then on by `vs_still` and the like,
+// which place it as `cs_skin` would (still.rs). Its mesh is made by
+// `cs_pose` and `cs_skin_still`, from a job of one figure whose instance
+// holds, in its first word (the place, which the pose does not read), the
+// vertex the mesh is kept at.
+
+@compute @workgroup_size(128)
+fn cs_skin_still(@builtin(global_invocation_id) id: vec3<u32>) {
+    let n = id.x;
+    if n >= jobs.count.y {
+        return;
+    }
+    let job = find_job(n, false);
+    let run = jobs.job[job].run;
+    let at = n - run.w;
+    let sv = set_vertex(run.y + at);
+    let p = vertex_point(sv);
+    let m = vertex_bones(jobs.job[job].pose.x, sv);
+    let posed = vec3<f32>(dot(m[0], p), dot(m[1], p), dot(m[2], p));
+    let normal = still_dir(m, sv.normal);
+    let tangent = still_dir(m, sv.tangent);
+
+    let slot = instances[run.x * INSTANCE_WORDS] + at;
+    out_pos[slot * 3u] = posed.x;
+    out_pos[slot * 3u + 1u] = posed.y;
+    out_pos[slot * 3u + 2u] = posed.z;
+    out_shade[slot * 3u] = pack2x16snorm(normal.xy);
+    out_shade[slot * 3u + 1u] = pack2x16snorm(vec2<f32>(normal.z, tangent.x));
+    out_shade[slot * 3u + 2u] = pack2x16snorm(tangent.yz);
+}
+
+// The height of the ground under each of the frame's instances, once for all
+// the vertices `vs_still` draws of it.
+@compute @workgroup_size(128)
+fn cs_still_ground(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x * INSTANCE_WORDS;
+    out_pos[id.x] = ground_at(vec2<f32>(bitcast<f32>(instances[i]), bitcast<f32>(instances[i + 1u])));
+}
+
+// A stored normal or tangent moved by the bones, of unit length (or none).
+fn still_dir(m: mat3x4<f32>, word: u32) -> vec3<f32> {
+    let d = vec3<f32>(snorm8(word, 0u), snorm8(word, 1u), snorm8(word, 2u));
+    let l = vec3<f32>(dot(m[0].xyz, d), dot(m[1].xyz, d), dot(m[2].xyz, d));
+    return l / max(length(l), 1e-6);
+}
+
+struct StillIn {
+    @location(0) team_material: vec2<u32>,
+    @location(1) tangent_w: vec2<f32>,
+    @location(2) vcolor: vec4<f32>,
+    @location(3) vuv: vec2<f32>,
+    @location(6) detail_classes: vec2<u32>,
+    // The figure's instance (`SoldierInstance`).
+    @location(4) flags: vec4<f32>,
+    @location(5) team_color: vec4<f32>,
+    @location(7) lift: f32,
+    @location(8) pos: vec2<f32>,
+    @location(9) facing: vec2<f32>,
+    @location(10) scale: f32,
+    // The kept vertex, in the model's own space: its place, then normal.xy,
+    // normal.z with tangent.x, and tangent.yz.
+    @location(11) kept: vec3<f32>,
+    @location(12) shade_a: vec2<f32>,
+    @location(13) shade_b: vec2<f32>,
+    @location(14) shade_c: vec2<f32>,
+    // The ground under the figure (`cs_still_ground`).
+    @location(15) ground: f32,
+};
+
+// The kept vertex in the world.
+fn still_posed(v: StillIn) -> Posed {
+    let tip = figure_tip(v.flags.zw);
+    var out: Posed;
+    out.world = placed(v.kept, v.pos, v.facing, tip, v.ground + v.lift, v.scale);
+    out.clip = g.view_proj * vec4<f32>(out.world, 1.0);
+    out.normal = normalize(turned_dir(vec3<f32>(v.shade_a, v.shade_b.x), v.facing, tip) + vec3<f32>(0.0, 1e-4, 0.0));
+    let tangent = turned_dir(vec3<f32>(v.shade_b.y, v.shade_c), v.facing, tip);
+    out.tangent = tangent / max(length(tangent), 1e-6);
+    return out;
+}
+
+// Position only, for the shadow map.
+@vertex
+fn vs_still_depth(
+    @location(4) flags: vec4<f32>,
+    @location(7) lift: f32,
+    @location(8) pos: vec2<f32>,
+    @location(9) facing: vec2<f32>,
+    @location(10) scale: f32,
+    @location(11) kept: vec3<f32>,
+    @location(15) ground: f32,
+) -> @builtin(position) vec4<f32> {
+    return g.view_proj * vec4<f32>(placed(kept, pos, facing, figure_tip(flags.zw), ground + lift, scale), 1.0);
 }
 
 // A posed vertex in the world.
@@ -3921,24 +4050,34 @@ fn skinned(v: SoldierIn) -> Posed {
 
 @vertex
 fn vs_soldier(v: SoldierIn) -> SoldierOut {
-    let p = skinned(v);
+    return painted(skinned(v), v.team_material, v.vcolor, v.flags, v.team_color);
+}
+
+@vertex
+fn vs_still(v: StillIn) -> SoldierOut {
+    return painted(still_posed(v), v.team_material, v.vcolor, v.flags, v.team_color);
+}
+
+// A posed vertex of a model painted in vertex colours, as the fragment
+// stage takes it.
+fn painted(p: Posed, team_material: vec2<u32>, vcolor: vec4<f32>, flags: vec4<f32>, team_color: vec4<f32>) -> SoldierOut {
     var out: SoldierOut;
     out.clip = p.clip;
     out.world = p.world;
     out.normal = p.normal;
     // Team parts take the team colour, keeping the painted light and shade.
-    let team = f32(v.team_material.x) / 255.0;
-    let shade_of = dot(v.vcolor.rgb, vec3<f32>(0.3, 0.59, 0.11));
-    let tinted = v.team_color.rgb * (0.45 + shade_of * 1.1);
-    let tone = tone_of(v.team_color.a);
+    let team = f32(team_material.x) / 255.0;
+    let shade_of = dot(vcolor.rgb, vec3<f32>(0.3, 0.59, 0.11));
+    let tinted = team_color.rgb * (0.45 + shade_of * 1.1);
+    let tone = tone_of(team_color.a);
     out.color = mix(
-        v.vcolor.rgb * tone_mul(tone),
+        vcolor.rgb * tone_mul(tone),
         tinted * tone_mul(tone / 3.0),
         team,
     );
-    out.highlight = v.flags.y;
+    out.highlight = flags.y;
     if out.highlight >= GHOST_FROM {
-        out.color = v.team_color.rgb;
+        out.color = team_color.rgb;
     }
     return out;
 }
@@ -3975,21 +4114,45 @@ fn fs_ghost(in: SoldierOut, @builtin(front_facing) front: bool) -> @location(0) 
 
 @vertex
 fn vs_soldier_textured(v: SoldierIn) -> TexturedOut {
-    let p = skinned(v);
+    var out = textured(skinned(v), v.team_material, v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
+//#if high
+    out.hem = hem_at(out.world, v.lift);
+//#endif
+    return out;
+}
+
+@vertex
+fn vs_still_textured(v: StillIn) -> TexturedOut {
+    var out = textured(still_posed(v), v.team_material, v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
+//#if high
+    out.hem = hem_at(out.world, v.lift);
+//#endif
+    return out;
+}
+
+// A posed vertex of a textured model, as the fragment stage takes it (but
+// for the hem).
+fn textured(
+    p: Posed,
+    team_material: vec2<u32>,
+    tangent_w: vec2<f32>,
+    vcolor: vec4<f32>,
+    vuv: vec2<f32>,
+    flags: vec4<f32>,
+    team_color: vec4<f32>,
+    detail_classes: vec2<u32>,
+) -> TexturedOut {
     var out: TexturedOut;
     out.clip = p.clip;
     out.world = p.world;
     out.normal = p.normal;
-    out.tangent = vec4<f32>(p.tangent, v.tangent_w.y);
-    out.uv = v.vuv;
-    out.layer = (i32(v.team_material.y) - 1) * 3;
-    out.team_color = srgb_to_linear(v.team_color.rgb);
-    out.tone = tone_of(v.team_color.a);
-    out.detail = v.detail_classes.y | (u32(round(v.vcolor.a * 255.0)) << 8u);
-    out.highlight = v.flags.y;
-//#if high
-    out.hem = hem_at(p.world, v.lift);
-//#endif
+    out.tangent = vec4<f32>(p.tangent, tangent_w.y);
+    out.uv = vuv;
+    out.layer = (i32(team_material.y) - 1) * 3;
+    out.team_color = srgb_to_linear(team_color.rgb);
+    out.tone = tone_of(team_color.a);
+    out.detail = detail_classes.y | (u32(round(vcolor.a * 255.0)) << 8u);
+    out.highlight = flags.y;
     return out;
 }
 
@@ -4224,7 +4387,13 @@ fn vs_contact(in: ContactIn) -> ContactOut {
     // the soldier: the patch is too small for them to vary across it).
     let feet = vec3<f32>(in.pos.x, world.y, in.pos.y);
     let air = 1.0 - air_amount(feet, distance(feet, g.camera_pos.xyz));
-    out.strength = CONTACT_DARK * air * seen_at(in.pos) / (1.0 + max(in.lift, 0.0) * 6.0);
+    // Gone by where a man is drawn at the last level of detail (`g.wind.w`
+    // tiles deep, 0 for never).
+    var near = 1.0;
+    if g.wind.w > 0.0 {
+        near = 1.0 - smoothstep(0.7 * g.wind.w, g.wind.w, out.clip.w);
+    }
+    out.strength = CONTACT_DARK * near * air * seen_at(in.pos) / (1.0 + max(in.lift, 0.0) * 6.0);
     return out;
 }
 

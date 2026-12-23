@@ -952,6 +952,7 @@ pub struct Corpse {
     /// throw or recoil) is over.
     pub rest: Vec2,
     pub rest_facing: Vec2,
+    pub rest_lift: f32,
     pub owner: u8,
     pub unit: u16,
     /// His look, as he had it standing ([`Soldier::look`]).
@@ -3031,7 +3032,7 @@ impl Puppets {
         let corpse = move |f: &Fallen, sink: f32| {
             let age = self.time - f.fell;
             let (pos, facing, lift) = f.pose(age);
-            let (rest, rest_facing, _) = f.pose(f32::INFINITY);
+            let (rest, rest_facing, rest_lift) = f.pose(f32::INFINITY);
             let fade = if f.pair.is_some() {
                 FADE_REEL.min(f.fell - f.laid)
             } else {
@@ -3049,6 +3050,7 @@ impl Puppets {
                 facing,
                 rest,
                 rest_facing,
+                rest_lift,
                 lift,
                 owner: f.player(),
                 unit: f.unit,

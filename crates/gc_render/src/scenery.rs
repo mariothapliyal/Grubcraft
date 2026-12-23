@@ -92,7 +92,8 @@ pub(crate) fn shader_source_for(high: bool) -> String {
 /// Where a model's meshes lie in the shared buffers.
 #[derive(Clone, Copy)]
 struct ModelGpu {
-    first_vertex: i32,
+    /// Where its vertices start in the shared buffer, in bytes.
+    vertices_at: u64,
     /// First index and index count of each level.
     lods: [[u32; 2]; LODS],
     /// Whether any of it moves in the wind; a model that holds still casts
@@ -305,7 +306,7 @@ impl SceneryGpu {
                 .models
                 .iter()
                 .map(|r| ModelGpu {
-                    first_vertex: r.first_vertex as i32,
+                    vertices_at: u64::from(r.first_vertex) * size_of::<SceneryVertex>() as u64,
                     lods: r.lods,
                     // The bake scales every vertex's wind weight by it.
                     sways: r.sway > 0.0,
@@ -398,7 +399,6 @@ impl SceneryGpu {
         } else {
             ultra.unwrap_or(&self.pipeline)
         });
-        pass.set_vertex_buffer(0, models.vertices.slice(..));
         pass.set_vertex_buffer(1, self.instances.slice(..));
         pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint16);
         let wanted = |d: &&Draw| match part {
@@ -407,11 +407,18 @@ impl SceneryGpu {
             Part::StillShadow => d.still,
             Part::MovingShadow => d.shadow && !d.still,
         };
+        let mut bound = None;
         for d in self.draws.iter().filter(wanted) {
             let model = &models.models[d.model];
+            // Bound from its first vertex, never with a base vertex
+            // (`SoldiersGpu::draw` says why).
+            if bound != Some(d.model) {
+                pass.set_vertex_buffer(0, models.vertices.slice(model.vertices_at..));
+                bound = Some(d.model);
+            }
             let lod = if shadow { d.shadow_lod() } else { d.lod };
             let [first, len] = model.lods[lod];
-            pass.draw_indexed(first..first + len, model.first_vertex, d.first..d.end);
+            pass.draw_indexed(first..first + len, 0, d.first..d.end);
             calls += 1;
             drawn += d.end - d.first;
             tris += u64::from(len / 3) * u64::from(d.end - d.first);

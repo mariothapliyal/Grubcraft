@@ -11,8 +11,9 @@ only; nothing was run.
 1. `gc_game` asks `Renderer::cull(view_proj)` for a `Cull` and builds lists: `SoldierInstance` +
    `SoldierBatch`, `SceneryInstance` + `SceneryBatch`, `BoxInstance`, particles, lights, UI quads.
 2. `Renderer::render(FrameParams)` uploads them, records one command encoder, submits once.
-3. A compute pass poses every soldier once (bones, then vertices) into storage buffers. The shadow
-   pass and the world pass both read those buffers.
+3. A compute pass poses every soldier that moves once (bones, then vertices) into storage
+   buffers. The shadow pass and the world pass both read those buffers. What stands still is posed
+   once and kept (see "What stands still").
 4. The sun's depth map is drawn, then the world into a multisampled HDR image, then the glow
    chain, then one "screen" pass that grades the picture and draws the UI.
 
@@ -44,6 +45,9 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `particles.rs`, `particle_atlas.rs` | A 32,768 slot ring drawn with closed-form motion, and its painted atlas |
 | `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
 | `budget.rs` | Who is coarsened and left out when the soldiers pass the skinning budget |
+| `still.rs` | The kept meshes of what stands still on the GPU: their buffers and what makes them |
+| `still_plan.rs` | The same without a GPU: which meshes are kept, the order figures are drawn from them, when they go in the kept shadow map |
+| `screen.rs` | Where a frame goes: the window, or an image in memory for picture tests |
 | `lights.rs` | Point lights (24, or 40 on Ultra), a uniform array, no shadows |
 | `ui_text.rs` | The UI pass: its quads, and the atlas of glyphs rasterised through `gc_type` |
 | `overlay.rs`, `debug_font.rs` | `UiQuad`, and the developer overlay's text |
@@ -91,7 +95,7 @@ bar is cut off by a scissor (`set_covered`).
 ## Soldiers end to end
 
 - `Art` (`gc_game/src/art.rs`) buckets instances by model, level, whether on screen and
-  whether dead. `LodView::place` asks `Cull::shown`, then picks the level by how many pixels tall
+  whether dead or settled. `LodView::place` asks `Cull::shown`, then picks the level by how many pixels tall
   the figure is (`LOD_PIXELS`: 100, 40, 16).
 - `Art::finish` lays the buckets out as the ghost, then still models, the living and the dead, one
   `SoldierBatch` each, with what it is and how far off it is.
@@ -109,6 +113,33 @@ bar is cut off by a scissor (`set_covered`).
 - `level_vertices` gives every level its own compact vertex list, holding the vertices of its mesh
   and of its shadow mesh (never finer than level 2).
 
+## What stands still
+
+The settled dead, and buildings and wall pieces at rest, are posed once and drawn instanced.
+
+- The game says which figures stand still (`Buckets::push_settled`, `SoldierBatch::settled`):
+  a body that is not sinking, lies where it comes to rest and has played its death out; a
+  finished building that is not shaking or burning and whose model holds one pose
+  (`Art::steady`). A gate's leaves count only fully open or shut. Anything else is skinned.
+- A kept mesh is keyed by model, level of detail and pose (`still_plan::Key`), in the model's own
+  space. `cs_skin_still` writes it, and `vs_still`, `vs_still_textured` and `vs_still_depth` place
+  it from the same `SoldierInstance` the skinned path reads, through the function `cs_skin` uses
+  (`placed`). A pose that turns the head, bends the feet or plays a move on top has no key.
+- `plan_still` puts each settled run's figures with a kept mesh in front, grouped by mesh, and
+  hands the rest to the skinned runs, so each figure is in exactly one path in any frame. At most
+  `MAKES_A_FRAME` meshes are made in a frame, the most wanted first.
+- The cache holds at most `STILL_CACHE_BYTES` (48 MB; 16 MB on Battery), grown as needed, and
+  drops the least recently drawn, never one this frame draws. A new map and new models empty it.
+- The height of the ground under a figure is worked out once a frame for each (`cs_still_ground`),
+  not for each vertex.
+- Kept and skinned figures share one budget of vertices drawn (`SKIN_VERTICES`), so a frame never
+  draws more than the skinned path would. The dead give way first, the farthest before the near.
+- Planning costs the processor 0.44 ms for 30,000 settled figures (`planning_bench`).
+- Once the kept figures and their places have held for `QUIET_FRAMES` frames they go into the
+  kept shadow map (`StillKey::figures`); until then they are drawn with what moves.
+- `--no-still-cache` skins everything, to compare. The picture test
+  `gc_game/src/still_pictures.rs` draws both ways into an image and compares them.
+
 ## Terrain
 
 - No vertex buffer. `vs_terrain` works out each corner from the vertex index and reads the height
@@ -120,8 +151,9 @@ bar is cut off by a scissor (`set_covered`).
 
 ## What is kept between frames
 
-- **Shadow map of what holds still** (`StillKey`): terrain and scenery that does not sway. Used
-  only once the camera has held still for a frame.
+- **Shadow map of what holds still** (`StillKey`): terrain, scenery that does not sway, and the
+  figures that have stood still a while. Used only once the camera has held still for a frame.
+- **Posed meshes** of what stands still (`still.rs`), above.
 - **Kept ground** (`GroundKey`): 32 bytes a pixel. `fs_terrain_keep` writes it,
   `fs_terrain_kept` reads it and checks a tag and the distance, falling back to the full shader.
 - **Contact field**, **ecology map**, **water data**, **trample map**.
@@ -139,7 +171,7 @@ until the camera moves.
 - Constants mirrored in WGSL: penumbra numbers, `FALL_SCALE`, `FLOW_SCALE`, the trample window,
   `POSE_ROW`, `POSE_GROUP`, workgroup sizes, `INSTANCE_WORDS`.
 - Batches must not share instances (`prepare` asserts it): each instance has one origin.
-- At most `MAX_JOBS` (8,191) runs a frame, sixteen a model for some 500 models; past it runs are left out, the last first.
+- At most `MAX_JOBS` (16,383) runs a frame, twenty-four a model for some 650 models; past it runs are left out, the last first.
 - The posing passes already bind 8 storage buffers, the portable limit. New per-soldier data has
   to go in an existing buffer.
 - Shadow squares slide by whole texels and never turn, so shadow edges do not crawl. The sun only
@@ -201,6 +233,8 @@ until the camera moves.
 | rig tests | posing on the CPU agrees with the tables |
 | shadow fit tests in `shadows.rs` | the square covers the view and slides by texels |
 | `settle.rs` tests | keep, use and drop in the right frames |
+| `still_plan.rs` tests | the cache's budget and eviction, figures without a mesh fall back, when casters go in the kept map |
+| `kept_meshes_draw_as_the_skinned_path_draws_them` (`gc_game`) | both paths give the same picture; a new map empties the cache. Needs a GPU, and passes without looking where there is none |
 | shed order tests in `quality.rs` | the governor's ladder |
 | trample tests (seam, clear rectangles, ledger, fading stripes) | the wrap-around map |
 | `the_world_shader_reads_the_same_square_and_cap`, `the_shader_agrees_with_the_function` | the contact field |
@@ -211,9 +245,11 @@ until the camera moves.
 
 ## Looking at it while it runs
 
-- `--gpu-times` (with `--frames N`, which stops after N frames) prints time per pass.
+- `--gpu-times` (with `--frames N`, which stops after N frames) prints time per pass, and the
+  last frame's vertices posed and drawn, instance bytes and kept meshes.
   `--hidden-frames N` leaves the last N undrawn, as a hidden window would.
-- `--look NAME`, `--lod N` (force a level), `--showroom`, `--no-shadows`, `--no-kept-ground`, `--no-caster-sweep`,
+- `--look NAME`, `--lod N` (force a level), `--showroom`, `--no-shadows`, `--no-kept-ground`, `--no-still-cache`,
+  `--no-caster-sweep`,
   `--ultra-relief off`, `--ultra-shadows on|off`.
 - `GC_STILL_AT`, `GC_PLAY_FROM`, `GC_HOLD_CAMERA` fix the camera and the moment for comparisons.
   `GC_SHADOW_NEAR_MARK` tints Ultra's near square.
