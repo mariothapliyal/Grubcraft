@@ -6,7 +6,7 @@
 use gc_audio::mixer::Mixer;
 use gc_audio::queue::{Command, Producer, channel};
 use gc_audio::scape::{self, Layers, Tally, weight};
-use gc_audio::{Bank, Meter, SoundId};
+use gc_audio::{Bank, Bus, Meter, SoundId};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -236,6 +236,41 @@ fn table(bank: &'static [u8]) {
     }
 }
 
+/// How far one regiment's fight right by the camera stands over the wind and
+/// the calm music, at the volumes the game starts with (effects 80, music
+/// 60), in dB: in all, and in the third of an octave where it is loudest
+/// against them.
+fn skirmish(bank: &'static [u8]) -> (f32, f32) {
+    let volumes = |tx: &Producer, music: f32| {
+        tx.push(Command::BusVolume(Bus::Effects, byte(0.8)));
+        tx.push(Command::MusicVolume(byte(music)));
+    };
+    let fight = render(bank, false, 16, |tx, tick| {
+        volumes(tx, 0.0);
+        steady(tx, tick, 1);
+        bed(tx, SoundId::BedWind, 0.0, 0.0, 0.0);
+    });
+    let rest = render(bank, false, 16, |tx, _| {
+        volumes(tx, 0.6);
+        bed(tx, SoundId::BedWind, 0.3, 0.0, 0.1);
+    });
+    let from = 4 * RATE as usize;
+    let over = |a: &[f32], b: &[f32]| 20.0 * (rms(a) / rms(b)).log10();
+    let best = thirds()
+        .map(|hz| over(&band(&fight, hz)[from..], &band(&rest, hz)[from..]))
+        .fold(f32::MIN, f32::max);
+    (over(&fight[from * 2..], &rest[from * 2..]), best)
+}
+
+fn rms(s: &[f32]) -> f32 {
+    (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt()
+}
+
+/// The middles of the thirds of an octave from 200 Hz up.
+fn thirds() -> impl Iterator<Item = f32> {
+    (0..18).map(|k| 200.0 * 2f32.powf(k as f32 / 3.0))
+}
+
 /// How far a one-shot stands over the mix of 40 regiments, in dB, in the
 /// third of an octave where it is loudest against it: the RMS of its loudest
 /// 20 ms against the RMS of the mix.
@@ -248,10 +283,8 @@ fn over(bank: &'static [u8], sound: SoundId, gain: f32) -> f32 {
         }
     });
     let from = (at * RATE / TICKS) as usize * 2;
-    let rms = |s: &[f32]| (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
-    (0..18)
-        .map(|k| {
-            let hz = 200.0 * 2f32.powf(k as f32 / 3.0);
+    thirds()
+        .map(|hz| {
             let (mix, alone) = (band(&mix, hz), band(&alone, hz));
             let loudest = alone[from / 2..from / 2 + RATE as usize]
                 .chunks(RATE as usize / 50)
@@ -300,6 +333,10 @@ fn main() {
         write_wav(&format!("{out}/after-{name}.wav"), &samples);
     }
     table(bank);
+    let (all, best) = skirmish(bank);
+    println!(
+        "one regiment: {all:.1} dB over the wind and calm music, {best:.1} dB in its best band"
+    );
     for (name, id, gain) in [
         ("click", SoundId::UiSelect, 0.8),
         ("voice", SoundId::EmberSelectA, 0.85),
