@@ -28,6 +28,7 @@ pub mod news;
 pub mod orders;
 pub mod parley;
 pub mod placer;
+pub mod portraits;
 pub mod post_game;
 pub mod powers;
 pub mod primers;

@@ -252,12 +252,21 @@ impl Running {
                     );
                 }
                 let tile = person_hud::tile_of(army_label(n), &members)?;
+                // A group of buildings shows the type of its first.
+                let picture = match selection::commonest(&units) {
+                    Some(u) => (self.units.names.get(usize::from(u)))
+                        .and_then(|name| gc_ui::portraits::cell(name)),
+                    None => (self.hands.building_groups[n].iter())
+                        .find_map(|&h| self.world.structures()?.get(h))
+                        .and_then(|s| gc_ui::portraits::cell(self.buildings.name(s.building))),
+                };
                 let icon = selection::commonest(&units).map_or(Icon::Hammer, |u| {
                     crate::hud::troop_icon(&self.units.stats[usize::from(u)])
                 });
                 Some(GroupTab {
                     key: n,
                     icon,
+                    picture,
                     count: tile.regiments,
                     buildings,
                     health: tile.hp,

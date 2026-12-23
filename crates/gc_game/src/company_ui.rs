@@ -302,6 +302,7 @@ impl Running {
                 ),
                 state: SlotState::Ready,
                 icon,
+                picture: None,
             },
             Err(why) => Answer {
                 label,
@@ -309,6 +310,7 @@ impl Running {
                 tip: format!("{what}: {}.", company_refusal(why)),
                 state: SlotState::Blocked,
                 icon,
+                picture: None,
             },
         })
     }

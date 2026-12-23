@@ -74,6 +74,8 @@ pub struct Answer {
     pub tip: String,
     pub state: SlotState,
     pub icon: Icon,
+    /// The portrait of whom it hires.
+    pub picture: Option<u16>,
 }
 
 impl Answer {
@@ -84,6 +86,7 @@ impl Answer {
             detail: &self.detail,
             state: self.state,
             icon: self.icon,
+            picture: self.picture,
             tip: &self.tip,
             ..Default::default()
         }
@@ -300,6 +303,7 @@ impl Running {
                     tip: format!("{what} at {name}: {}.", hamlet_marks::quote_text(q, buy)),
                     state: SlotState::Ready,
                     icon: if buy { Icon::Marrow } else { Icon::Grub },
+                    picture: None,
                 },
                 Err(why) => Answer {
                     label,
@@ -307,6 +311,7 @@ impl Running {
                     tip: refused_tip(what, why),
                     state: SlotState::Blocked,
                     icon: if buy { Icon::Marrow } else { Icon::Grub },
+                    picture: None,
                 },
             }
         };
@@ -341,6 +346,7 @@ impl Running {
                     ),
                     state: SlotState::Ready,
                     icon: Icon::Heart,
+                    picture: None,
                 },
                 Err(why) => Answer {
                     label,
@@ -348,6 +354,7 @@ impl Running {
                     tip: refused_tip(&what, why),
                     state: SlotState::Blocked,
                     icon: Icon::Heart,
+                    picture: None,
                 },
             }
         };
@@ -456,6 +463,14 @@ impl Running {
             Hire::Reeve => Icon::Sword,
             Hire::Tamers => Icon::Fight,
         };
+        let picture = gc_ui::portraits::cell(
+            crate::creeps::HIRES[match hire {
+                Hire::Militia => 0,
+                Hire::Slingers => 1,
+                Hire::Reeve => 2,
+                Hire::Tamers => 3,
+            }],
+        );
         // The pool is the world's to say only in sight.
         let pool = self
             .service_gate(k)
@@ -472,6 +487,7 @@ impl Running {
                 ),
                 state: SlotState::Ready,
                 icon,
+                picture,
             },
             Err(why) => Answer {
                 label,
@@ -479,6 +495,7 @@ impl Running {
                 tip: refused_tip(&format!("{what} at {name}"), why),
                 state: SlotState::Blocked,
                 icon,
+                picture,
             },
         }
     }
@@ -503,6 +520,7 @@ impl Running {
             tip: refused_tip(&format!("Rumour from {name}"), why),
             state: SlotState::Blocked,
             icon,
+            picture: None,
         };
         match self.rumour_quote(k, middle) {
             Ok(q) => Answer {
@@ -518,6 +536,7 @@ impl Running {
                     SlotState::Ready
                 },
                 icon,
+                picture: None,
             },
             Err(Refused::Busy) => {
                 let ready = self.world.rumour_ready(self.sandbox.side);
@@ -568,6 +587,7 @@ impl Running {
                 tip: refused_tip(&format!("Item at {name}"), why),
                 state: SlotState::Blocked,
                 icon,
+                picture: None,
             };
         };
         let label = hamlet_marks::item_label(card.name);
@@ -582,6 +602,7 @@ impl Running {
                 ),
                 state: SlotState::Ready,
                 icon,
+                picture: None,
             },
             Err(why) => {
                 // Without a hero the list price is all that can be said.
@@ -592,6 +613,7 @@ impl Running {
                     tip: refused_tip(&format!("{what} at {name}"), why),
                     state: SlotState::Blocked,
                     icon,
+                    picture: None,
                 }
             }
         }

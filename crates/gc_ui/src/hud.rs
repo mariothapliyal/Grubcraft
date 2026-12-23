@@ -22,6 +22,7 @@ use crate::icons::{self, Icon};
 use crate::match_kit::{self, KitData, KitTip};
 use crate::orders::{self, Order, Orders, Wait};
 use crate::placer::{self, PlacePicker};
+use crate::portraits;
 use crate::powers::{self, PowerButton};
 use crate::ui::{Press, theme};
 
@@ -282,8 +283,11 @@ pub struct GridSlot<'a> {
     /// What it costs ("180/40"): in the top corner, in the picture's place.
     pub price: &'a str,
     pub state: SlotState,
-    /// The picture on the button.
+    /// The mark on the button.
     pub icon: Icon,
+    /// The portrait cell of what it builds or trains ([`portraits::cell`]),
+    /// shown in the mark's place.
+    pub picture: Option<u16>,
     /// One line for the tooltip; empty gives the name and key alone.
     pub tip: &'a str,
 }
@@ -295,8 +299,11 @@ pub struct Selection<'a> {
     pub name: &'a str,
     /// The side's colour: the banner's cloth.
     pub color: [u8; 3],
-    /// The picture on the banner.
+    /// The mark of their troops on the banner.
     pub icon: Icon,
+    /// The portrait cell of their type, when they are all one
+    /// ([`portraits::cell`]).
+    pub picture: Option<u16>,
     /// How many regiments are selected.
     pub regiments: u16,
     /// Soldiers standing and soldiers at full strength, summed.
@@ -879,6 +886,61 @@ pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) 
         ),
         SlotState::Ready => (theme::LINEN_DK, theme::INK, theme::INK),
         SlotState::Armed => (theme::WELD, theme::INK, theme::INK),
+    }
+}
+
+/// What a button that builds or trains shows under its key: the portrait
+/// down its left side, dimmed when the button can't be pressed, with the
+/// price and the name over it on patches of the button's own colour.
+fn pictured_slot(
+    draw: &mut DrawList,
+    cell: Rect,
+    (index, slot): (usize, &GridSlot),
+    picture: u16,
+    (back, text): (Color, Color),
+) {
+    let inner = cell.inset(3);
+    let side = cell.h - 4;
+    let at = Rect::new(cell.x + 2, cell.y + 2, side, side);
+    let on = slot.state == SlotState::Ready || slot.state == SlotState::Armed;
+    let tint = if on {
+        portraits::LIT
+    } else {
+        portraits::DIMMED
+    };
+    draw.rect(at, portraits::PLATE);
+    portraits::picture(draw, at, picture, tint);
+    let patch = |draw: &mut DrawList, x: i32, y: i32, t: &str| {
+        let w = text_width(t, 1);
+        draw.rect(
+            Rect::new(x - 2, y + 1, w + 4, 14),
+            [back[0], back[1], back[2], 225],
+        );
+        draw.text(x, y, 1, text, t);
+    };
+    {
+        let mut buf = [0u8; 4];
+        let ink = if on { theme::MADDER } else { text };
+        let key = GRID_KEYS[index].encode_utf8(&mut buf);
+        draw.rect(
+            Rect::new(inner.x - 1, inner.y - 1, text_width(key, 1) + 4, 14),
+            [back[0], back[1], back[2], 235],
+        );
+        draw.text(inner.x + 1, inner.y - 2, 1, ink, key);
+    }
+    if !slot.price.is_empty() {
+        let x = inner.right() - text_width(slot.price, 1);
+        patch(draw, x, inner.y - 2, slot.price);
+    }
+    let lines = if slot.detail.is_empty() {
+        label_lines(slot.label, inner.w - 2)
+    } else {
+        vec![fit(slot.label, 1, inner.w), fit(slot.detail, 1, inner.w)]
+    };
+    let top = inner.bottom() - 14 * lines.len() as i32 - 1;
+    for (k, line) in lines.iter().enumerate() {
+        let x = inner.right() - text_width(line, 1);
+        patch(draw, x, top + 14 * k as i32, line);
     }
 }
 
@@ -1761,6 +1823,10 @@ impl Hud {
                 if on { theme::MADDER } else { text },
                 GRID_KEYS[i].encode_utf8(&mut key),
             );
+            if let Some(picture) = slot.picture {
+                pictured_slot(draw, cell, (i, slot), picture, (back, text));
+                continue;
+            }
             let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;
             let lines = if slot.detail.is_empty() {
                 // Clear of the border at both ends.
@@ -2141,13 +2207,26 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     let banner_rect = Rect::new(r.x, r.y, 50, r.h.min(124));
     banner(draw, banner_rect, rgb(s.color));
     let ink = ink_on(s.color);
-    icons::icon(
+    // The banner carries their portrait over their troops' mark, or the mark
+    // alone for a mixed selection.
+    let (mark, chevrons) = if let Some(cell) = s.picture {
+        let side = banner_rect.w - 4;
+        let at = Rect::new(banner_rect.x + 2, banner_rect.y + 6, side, side);
+        portraits::framed(draw, at, cell, s.color, portraits::LIT);
+        (Rect::new(banner_rect.x + 11, at.bottom() + 6, 28, 22), 92)
+    } else {
+        (Rect::new(banner_rect.x + 7, banner_rect.y + 12, 36, 28), 61)
+    };
+    if mark.bottom() <= banner_rect.bottom() {
+        icons::icon(draw, mark, s.icon, ink);
+    }
+    draw_chevrons(
         draw,
-        Rect::new(banner_rect.x + 7, banner_rect.y + 12, 36, 28),
-        s.icon,
+        banner_rect.x + 25,
+        banner_rect.y + chevrons,
+        s.rank,
         ink,
     );
-    draw_chevrons(draw, banner_rect.x + 25, banner_rect.y + 61, s.rank, ink);
     let x = banner_rect.right() + 12;
     let w = (r.right() - x).max(0);
     if w < 80 {
@@ -2494,15 +2573,16 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     }
     let inner = r.inset(5);
 
-    // The portrait: a team-coloured square with the unit's initial, until
-    // there is art for it.
-    // Under it go the name, two bars and the count.
+    // The portrait, and under it the name, two bars and the count.
     let under = 1 + 16 + 8 + 7 + 14;
     let side = inner.w.min(inner.h - under).max(0);
     let portrait = Rect::new(inner.x, inner.y, inner.w, side);
     draw_portrait(draw, portrait, c.color, &c.name, 2);
+    // A madder ring while it fights, a linen line inside the frame so that
+    // it shows against a red side's too.
     if c.engaged {
-        draw.border(portrait, 2, theme::MADDER);
+        draw.border(portrait.inset(3), 1, theme::LINEN);
+        draw.border(portrait.inset(4), 2, theme::MADDER);
     }
     // What it is doing, in the portrait's top left corner; a shaken one
     // gets an "!" in the opposite corner.
@@ -2545,7 +2625,16 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
         } else {
             portrait.bottom() - 6
         };
-        draw_chevrons(draw, portrait.right() - 10, bottom, c.rank, ink_on(c.color));
+        let ink = if portraits::cell(&c.name).is_some() {
+            // A dark patch, so the chevrons read over the picture.
+            let tall = 5 * i32::from(c.rank.min(3)) + 5;
+            let patch = Rect::new(portrait.right() - 20, bottom - tall + 2, 17, tall);
+            draw.rect(patch, theme::INK);
+            theme::LINEN
+        } else {
+            ink_on(c.color)
+        };
+        draw_chevrons(draw, portrait.right() - 10, bottom, c.rank, ink);
     }
     let count = c.models.to_string();
     draw.text(
@@ -2571,11 +2660,16 @@ pub(crate) fn luma(c: [u8; 3]) -> u32 {
     (u32::from(c[0]) * 3 + u32::from(c[1]) * 6 + u32::from(c[2])) / 10
 }
 
-/// A team-coloured square `r` with the first letter of `name` on it, until
-/// there is art, in an ink frame. The letter is dark on a light colour.
+/// The picture of `name` in `r`, framed in its side's colour. A name with
+/// no picture gets a team-coloured square with its first letter on it, in an
+/// ink frame, the letter dark on a light colour.
 pub(crate) fn draw_portrait(draw: &mut DrawList, r: Rect, color: [u8; 3], name: &str, scale: i32) {
+    if let Some(cell) = portraits::cell(name) {
+        portraits::framed(draw, r, cell, color, portraits::LIT);
+        return;
+    }
     draw.rect(r, rgb(color));
-    if let Some(initial) = name.chars().next() {
+    if let Some(initial) = name.trim_start_matches("The ").chars().next() {
         let ink = ink_on(color);
         draw.text_centered(r, scale, ink, &initial.to_string());
     }

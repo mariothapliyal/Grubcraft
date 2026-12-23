@@ -617,7 +617,14 @@ impl Running {
         } else {
             name
         };
+        let picture = match unit {
+            Some(u) if same => (self.units.names)
+                .get(usize::from(u))
+                .and_then(|name| gc_ui::portraits::cell(name)),
+            _ => None,
+        };
         let selection = Selection {
+            picture,
             name: "",
             color,
             icon: if same_icon { icon } else { Icon::Flag },
@@ -1292,7 +1299,17 @@ impl Running {
                     } else {
                         ("", card_details[i].as_str())
                     };
+                    let picture = match action {
+                        Action::Lay(b) | Action::Upgrade(b) | Action::RaiseWall(b) => {
+                            gc_ui::portraits::cell(self.buildings.name(b))
+                        }
+                        Action::Train(u) | Action::Evolve(u) => (self.units.names)
+                            .get(usize::from(u))
+                            .and_then(|name| gc_ui::portraits::cell(name)),
+                        _ => None,
+                    };
                     *slot = GridSlot {
+                        picture,
                         label: &card_labels[i],
                         detail,
                         price,

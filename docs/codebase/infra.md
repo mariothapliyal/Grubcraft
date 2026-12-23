@@ -193,16 +193,22 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 | `assets/detail-ultra.pak`, `detail.pak` | 14.1, 2.6 | `gc_artbake` |
 | `assets/scenery.pak` | 1.2 | `gc_scenebake` |
 | `assets/audio/sounds.gcsnd` | 2.7 | `gc_sfx` |
+| `assets/portraits.png` (with `.txt`, the name of each cell) | 1.8 | `gc_artbake --portraits` |
 
 Packs are committed, uncompressed, and must match a fresh bake (the CI job "Packs"). `gc_game/build.rs` bakes
 `data/` into `grubcraft.pak`, and `gc_art/build.rs` joins the model packs into one 320 MB `models.pak`, only when one
 of them has changed.
 
+The portraits are drawn on the processor from the model packs and the rosters' names (`cargo run -p gc_artbake
+--release -- --portraits`, a few seconds, the same bytes each time). `--check` draws nothing: it compares
+`portraits.manifest` with the packs, the names, the baker's source and the picture, so bake again after changing
+any of them.
+
 ## Tools
 
 | Tool | Use |
 |---|---|
-| `gc_artbake` | Model sources and recipes to model, detail and Ultra packs |
+| `gc_artbake` | Model sources and recipes to model, detail and Ultra packs; the packs to the interface's portraits |
 | `gc_scenebake` | Trees, rocks, grass to `scenery.pak` |
 | `gc_sfx` | Synthesises and mixes sounds and music into `sounds.gcsnd` |
 | `gc_bake` | `data/*.ron` to the data pack; a library that `gc_game/build.rs` calls |

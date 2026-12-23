@@ -1,0 +1,74 @@
+//! The pictures of units and buildings: which cell of the portrait atlas
+//! shows which name, and how one is framed. The atlas and its list are baked
+//! from the models (`cargo run -p gc_artbake --release -- --portraits`). A
+//! name the list lacks has no picture, and is shown by its first letter.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use crate::draw::{Color, DrawList, Rect};
+use crate::hud::rgb;
+use crate::ui::theme;
+
+/// The atlas's names, a line a cell, each followed by its model.
+pub const LIST: &str = include_str!("../../../assets/portraits.txt");
+
+/// The ground a picture stands on: dark enough for bone and crystal, light
+/// enough for black cloth.
+pub const PLATE: Color = [128, 112, 90, 255];
+/// A picture as it is, and one on a button that can't be pressed.
+pub const LIT: Color = [255, 255, 255, 255];
+pub const DIMMED: Color = [200, 190, 175, 120];
+
+static CELLS: LazyLock<HashMap<&'static str, u16>> = LazyLock::new(|| {
+    (0..)
+        .zip(LIST.lines())
+        .filter_map(|(cell, line)| Some((line.split('\t').next()?, cell)))
+        .collect()
+});
+
+/// The cell that shows `name`, a unit or a building.
+pub fn cell(name: &str) -> Option<u16> {
+    CELLS.get(name).copied()
+}
+
+/// The picture in `cell`, square and as large as `r` holds, in its middle.
+pub fn picture(draw: &mut DrawList, r: Rect, cell: u16, tint: Color) {
+    let side = r.w.min(r.h);
+    let square = Rect::new(r.x + (r.w - side) / 2, r.y + (r.h - side) / 2, side, side);
+    draw.portrait(square, cell, tint);
+}
+
+/// The picture in `cell` on its plate, filling `r`, in a thin frame of
+/// colour `color`.
+pub fn framed(draw: &mut DrawList, r: Rect, cell: u16, color: [u8; 3], tint: Color) {
+    draw.rect(r, PLATE);
+    picture(draw, r.inset(2), cell, tint);
+    draw.border(r, 1, theme::INK);
+    draw.border(r.inset(1), 2, rgb(color));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_line_of_the_list_is_one_name_and_one_cell() {
+        assert!(LIST.lines().count() > 100);
+        assert_eq!(CELLS.len(), LIST.lines().count(), "a name is listed twice");
+        assert!(LIST.lines().count() <= crate::draw::PORTRAIT_CELLS as usize);
+        for (n, line) in LIST.lines().enumerate() {
+            let name = line.split('\t').next().unwrap();
+            assert_eq!(cell(name), Some(n as u16), "{name}");
+        }
+        assert_eq!(cell("No Such Unit"), None);
+    }
+
+    #[test]
+    fn a_picture_keeps_square_in_a_tall_frame() {
+        let mut d = DrawList::default();
+        picture(&mut d, Rect::new(10, 10, 40, 100), 3, LIT);
+        assert_eq!(d.quads[0].size, [40, 40]);
+        assert_eq!(d.quads[0].pos, [10, 40]);
+    }
+}

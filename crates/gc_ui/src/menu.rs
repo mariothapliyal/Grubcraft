@@ -14,6 +14,7 @@ use crate::lobby::{
     YearSetting, army_points, field_map_tiles, fresh_map_seed, map_code, maps_for, parse_map_code,
     team_color, thousands,
 };
+use crate::portraits;
 use crate::remember::{HostMemory, hosted_default};
 use crate::settings::{GraphicsStatus, Settings};
 use crate::ui::{ButtonStyle, Ui, theme};
@@ -1891,7 +1892,20 @@ impl<N: Network> Menu<N> {
             y = y.max(row_y + row_h + sp(6));
             ui.draw.rect(row, theme::CLOTH);
             let text_y = row.y + (row.h - 16) / 2;
-            ui.label(row.x + 10, text_y, 1, theme::INK, &fit(&unit.name, 1, 160));
+            let mut name_x = row.x + 10;
+            if let Some(cell) = portraits::cell(&unit.name) {
+                let at = Rect::new(row.x + 1, row.y + 1, row.h - 2, row.h - 2);
+                ui.draw.rect(at, portraits::PLATE);
+                portraits::picture(&mut ui.draw, at, cell, portraits::LIT);
+                name_x = at.right() + 8;
+            }
+            ui.label(
+                name_x,
+                text_y,
+                1,
+                theme::INK,
+                &fit(&unit.name, 1, row.x + 196 - name_x),
+            );
             let btn = row_h - 12;
             let plus = Rect::new(row.right() - 6 - btn, row.y + 6, btn, btn);
             let count_r = Rect::new(plus.x - 56, row.y, 56, row.h);

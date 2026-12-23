@@ -10,7 +10,7 @@ For a developer new to the area. Sizes are lines including tests, as of 2026-12-
 - `crates/gc_render` draws the result. `ui_text.rs` and `shaders/ui.wgsl` draw the UI (`Renderer::set_ui`); `overlay.rs` and `shaders/overlay.wgsl` draw the developer overlay's text (`Renderer::set_overlay`).
 - `gc_net` depends on `gc_ui`, because the lobby model and the `Network` trait live in `gc_ui::lobby`. `gc_match` reads the lobby types and `PLAYER_COLORS` from there too.
 
-Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face, size, character and a pen position to an eighth of a UI pixel (`gc_type::GlyphCode`). Body text (text scale 1) is Fira Sans Condensed 500 at 15 px in a 16 px line; titles (scale 2 and up) are Grenze 700 at 15 px a step. `gc_render` rasterises glyphs at their size on screen into a coverage atlas as they are first wanted. The developer overlay keeps the one-bit font of `gc_render::debug_font`. A quad can also be a picture: a 96 pixel cell of the portrait atlas (`DrawList::portrait`; no atlas is loaded yet) or the live picture, 512 by 512, which is the minimap or a map preview (`DrawList::picture` with a `MapPicture`, uploaded when its id changes). One frame has one live picture. It is all still one draw call. Icons, chevrons and banners are runs of rectangles.
+Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face, size, character and a pen position to an eighth of a UI pixel (`gc_type::GlyphCode`). Body text (text scale 1) is Fira Sans Condensed 500 at 15 px in a 16 px line; titles (scale 2 and up) are Grenze 700 at 15 px a step. `gc_render` rasterises glyphs at their size on screen into a coverage atlas as they are first wanted. The developer overlay keeps the one-bit font of `gc_render::debug_font`. A quad can also be a picture: a 96 pixel cell of the portrait atlas (`DrawList::portrait`; `gc_ui::portraits` finds a unit's or building's cell by name, and the game gives the renderer the atlas at start) or the live picture, 512 by 512, which is the minimap or a map preview (`DrawList::picture` with a `MapPicture`, uploaded when its id changes). One frame has one live picture. It is all still one draw call. Icons, chevrons and banners are runs of rectangles.
 
 ## Modules in `gc_ui`
 
@@ -19,6 +19,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `draw` | The draw list, rectangles, text helpers | `DrawList`, `Quad`, `Rect`, `LINE_H`, `MAX_QUADS`, `fit`, `wrap`, `tail`, `text_width`, `typable` |
 | `ui` | The widget toolkit for menus, and the colours | `Ui`, `UiInput`, `Press`, `ButtonStyle`, `theme` |
 | `icons` | 12 by 12 bit pictures | `Icon`, `icon` |
+| `portraits` | Which cell of the atlas shows a name, and the framed picture; a name with none shows its first letter | `cell`, `framed`, `picture`, `LIST` |
 | `menu` | All menu screens; `menu/skirmish.rs`, `menu/settings_pages.rs` and `menu/welcome.rs` hold those three | `Menu`, `Screen`, `MenuAction`, `Page`, `Stack` (private) |
 | `remember` | What the menus keep between launches | `SkirmishMemory`, `HostMemory` |
 | `lobby` | The lobby model, match settings, map list, team colours, the network contract | `LobbySettings`, `Slot`, `MatchStart`, `Network`, `LocalNetwork`, `PLAYER_COLORS`, `MAPS` |
@@ -114,6 +115,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - **Add a grid order:** a slot constant and an icon in `gc_ui::hud`, the slot's text in `run_hud`, the action in `battle_press`, the key in `window_event` (`input.rs`), a line in `HELP_GROUPS`, and `docs/quick-reference.md`.
 - **Add a building action:** `Action` in `conquest_card.rs`, its slot in the card builder, its words in `describe_card`, its effect in `card_press`.
 - **Add news:** a pure line function with a test next to the system, a call from `leave_marks` (`marks.rs`), and `HudState::note` if it has a place.
+- **Add a unit or a building:** bake the portraits again, `cargo run -p gc_artbake --release -- --portraits`, look at `assets/portraits.png`, and commit it with its list and manifest. How each is framed is in `tools/gc_artbake/src/portraits/subjects.rs`.
 - **Add an alert kind:** `AlertKind` in `alerts.rs` (letter and colour), then `HudState::note`.
 - **Change a colour:** `gc_ui::ui::theme`. Team colours: `PLAYER_COLORS`, which reach the field through `Party::color` and `color_of` in `main.rs`.
 - **Add a Guide entry:** the faction's file in `data/guide`, or `mechanics_data::entries`. Tests fail if a roster name has no entry or an entry names nothing.

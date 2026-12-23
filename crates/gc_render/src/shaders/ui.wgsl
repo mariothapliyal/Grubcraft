@@ -38,6 +38,8 @@ struct QuadOut {
     // How light the text is, 0 to 1, as its colour is authored.
     @location(2) @interpolate(flat) light: f32,
     @location(3) @interpolate(flat) glyph: u32,
+    // For a portrait, half the texels a pixel covers, each way.
+    @location(4) @interpolate(flat) step: vec2<f32>,
 };
 
 @vertex
@@ -47,7 +49,9 @@ fn vs_quad(@builtin(vertex_index) vi: u32, q: QuadIn) -> QuadOut {
     var out: QuadOut;
     out.clip = vec4<f32>(px.x / ug.screen.x * 2.0 - 1.0, 1.0 - px.y / ug.screen.y * 2.0, 0.0, 1.0);
     out.texel = vec2<f32>(q.uv) + corner * q.size;
+    out.step = vec2<f32>(0.0);
     if q.glyph == 2u {
+        out.step = 0.5 * CELL / max(q.size, vec2<f32>(1.0));
         out.texel = vec2<f32>(q.uv) + clamp(corner * CELL, vec2<f32>(0.5), vec2<f32>(CELL - 0.5));
     } else if q.glyph == 3u {
         out.texel = corner;
@@ -72,7 +76,17 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
     // so sample the one level.
     if in.glyph == 2u {
         let size = vec2<f32>(textureDimensions(portraits));
-        return textureSampleLevel(portraits, smooth_sampler, in.texel / size, 0.0) * in.color;
+        // The atlas has no mips: a picture drawn well under its size takes
+        // four samples across each pixel's share of it.
+        let step = in.step / size;
+        let uv = in.texel / size;
+        var sum = vec4<f32>(0.0);
+        for (var i = 0; i < 4; i++) {
+            let at = uv + step * vec2<f32>(f32(i & 1) - 0.5, f32(i >> 1) - 0.5);
+            let s = textureSampleLevel(portraits, smooth_sampler, at, 0.0);
+            sum += vec4<f32>(s.rgb * s.a, s.a);
+        }
+        return vec4<f32>(sum.rgb / max(sum.a, 1e-4), sum.a / 4.0) * in.color;
     }
     if in.glyph >= 3u {
         return textureSampleLevel(live, smooth_sampler, in.texel, 0.0) * in.color;
