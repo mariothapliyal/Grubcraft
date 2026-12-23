@@ -278,9 +278,17 @@ pub(crate) struct Level {
     pub len: u32,
     /// First index and index count of the mesh the world pass draws, and of
     /// the one the shadow map does (never finer than `SHADOW_MIN_LOD`).
-    /// Indices count from the start of the shared vertex buffer.
+    /// Indices count from the level's own first vertex.
     pub mesh: [u32; 2],
     pub shadow_mesh: [u32; 2],
+}
+
+impl Level {
+    /// First index and index count of the mesh a pass draws: the sun's
+    /// shadow map its own, any other the world's.
+    fn drawn(&self, shadow: bool) -> [u32; 2] {
+        if shadow { self.shadow_mesh } else { self.mesh }
+    }
 }
 
 /// Every model's levels laid out for the GPU.
@@ -312,11 +320,11 @@ fn level_vertices(m: &Models<'_>) -> Levels {
             for &i in mesh(lod).iter().chain(mesh(shadow_lod)) {
                 used[i as usize] = true;
             }
-            // Where each used vertex goes in the shared buffer.
+            // Where each used vertex goes among the level's own.
             let first = out.vertices.len() as u32;
             let mut at = vec![0; used.len()];
             for (i, _) in used.iter().enumerate().filter(|(_, u)| **u) {
-                at[i] = out.vertices.len() as u32;
+                at[i] = out.vertices.len() as u32 - first;
                 out.vertices.push(m.vertices[r.first_vertex as usize + i]);
             }
             let mut add = |lod: usize| {
@@ -351,10 +359,7 @@ struct Draw {
     end: u32,
     /// The level of detail asked for (the contact shadows follow it).
     asked: usize,
-    mesh: [u32; 2],
-    shadow_mesh: [u32; 2],
-    /// Vertices a figure has at that level.
-    len: u32,
+    level: Level,
     textured: bool,
     shadowless: bool,
     on_screen: bool,
@@ -1470,7 +1475,7 @@ impl SoldiersGpu {
             // Soldier `i` of the run has its vertices from `slots + i *
             // len`, in the order of the level's. The shaders find them by
             // adding the vertex index, which counts from the start of the
-            // shared vertex buffer.
+            // shared vertex buffer (a draw's base vertex is `level.first`).
             for i in 0..load.n {
                 self.origins[r.first as usize + i] =
                     (slots as u32 + i as u32 * level.len).wrapping_sub(level.first);
@@ -1489,9 +1494,7 @@ impl SoldiersGpu {
                 first: r.first,
                 end: r.first + load.n as u32,
                 asked: load.asked,
-                mesh: level.mesh,
-                shadow_mesh: level.shadow_mesh,
-                len: level.len,
+                level,
                 textured: r.textured,
                 shadowless: r.shadowless,
                 on_screen: r.on_screen,
@@ -1671,7 +1674,7 @@ impl SoldiersGpu {
     /// figures are drawn from kept meshes.
     pub fn drawn_vertices(&self) -> (u64, u32) {
         let skinned: u64 = (self.draws.iter().filter(|d| d.on_screen))
-            .map(|d| u64::from(d.len) * u64::from(d.end - d.first))
+            .map(|d| u64::from(d.level.len) * u64::from(d.end - d.first))
             .sum();
         let kept = self.kept.iter().filter(|d| d.on_screen);
         let (vertices, figures) = kept.fold((0, 0), |(v, n), d| {
@@ -1750,8 +1753,8 @@ impl SoldiersGpu {
             }
             // The sun only needs a silhouette, so its pass never draws the
             // finer meshes, however close the soldier is to the camera.
-            let [first, len] = if shadow { d.shadow_mesh } else { d.mesh };
-            pass.draw_indexed(first..first + len, 0, d.first..d.end);
+            let [first, len] = d.level.drawn(shadow);
+            pass.draw_indexed(first..first + len, d.level.first as i32, d.first..d.end);
             calls += 1;
             drawn += d.end - d.first;
             tris += u64::from(len / 3) * u64::from(d.end - d.first);
@@ -1801,14 +1804,11 @@ impl SoldiersGpu {
                     pass.set_vertex_buffer(3, positions);
                     pass.set_vertex_buffer(4, still.shading(d.at, level.len));
                 }
-                // The level's indices count from the model vertices' start;
-                // the bound buffers start at its first vertex.
-                let [first, len] = if shadow {
-                    level.shadow_mesh
-                } else {
-                    level.mesh
-                };
-                pass.draw_indexed(first..first + len, -(level.first as i32), d.first..d.end);
+                // The bound buffers start at the level's first vertex, which
+                // its indices count from. (Reaching it with a negative base
+                // vertex instead draws nothing on some Macs.)
+                let [first, len] = level.drawn(shadow);
+                pass.draw_indexed(first..first + len, 0, d.first..d.end);
                 calls += 1;
                 drawn += d.end - d.first;
                 tris += u64::from(len / 3) * u64::from(d.end - d.first);
@@ -2337,11 +2337,12 @@ mod tests {
                 for k in 0..len as usize {
                     let new = out.indices[first as usize + k] as usize;
                     // Within the level's own vertices, and the same one.
-                    assert!(
-                        (level.first as usize..(level.first + level.len) as usize).contains(&new)
-                    );
+                    assert!(new < level.len as usize);
                     let old = indices[from as usize + k] as usize;
-                    assert_eq!(out.vertices[new].pos, vertices[old].pos);
+                    assert_eq!(
+                        out.vertices[level.first as usize + new].pos,
+                        vertices[old].pos
+                    );
                 }
             }
         }
