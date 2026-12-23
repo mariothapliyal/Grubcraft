@@ -3291,9 +3291,17 @@ fn tipped(p: vec3<f32>, t: vec3<f32>) -> vec3<f32> {
 // the model's own space, as a turn from its front (256ths; 0 lays a man
 // with no death clip on his back). Returned as `tipped` takes it.
 fn instance_tip(flags: u32) -> vec3<f32> {
-    let tip = f32((flags >> 16u) & 255u) * (1.5707964 / 255.0);
-    let way = f32(flags >> 24u) * (6.2831855 / 256.0);
-    return vec3<f32>(tip, sin(way), cos(way));
+    return figure_tip(vec2<f32>(f32((flags >> 16u) & 255u), f32(flags >> 24u)) / 255.0);
+}
+
+// The same from the two bytes as shares of 255. Most figures stand upright
+// (0), and need no way.
+fn figure_tip(share: vec2<f32>) -> vec3<f32> {
+    if share.x == 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let way = share.y * (255.0 * 6.2831855 / 256.0);
+    return vec3<f32>(share.x * 1.5707964, sin(way), cos(way));
 }
 
 // A model-space direction, tipped with the instance (`instance_tip`) and
@@ -3842,15 +3850,15 @@ fn vertex_bones(base: u32, sv: SetVertex) -> mat3x4<f32> {
     return m;
 }
 
-// Where a posed point of the model stands for an instance: sized, tipped,
-// turned to its facing and set at its place, its feet at height `feet`.
-fn placed(posed: vec3<f32>, pos: vec2<f32>, facing: vec2<f32>, flags: u32, feet: f32, scale: f32) -> vec3<f32> {
-    let tip = instance_tip(flags);
+// Where a posed point of the model stands for an instance: sized, tipped
+// (`instance_tip`), turned to its facing and set at its place, its feet at
+// height `feet`.
+fn placed(posed: vec3<f32>, pos: vec2<f32>, facing: vec2<f32>, tip: vec3<f32>, feet: f32, scale: f32) -> vec3<f32> {
     var local = posed * scale;
     if tip.x > 0.0 {
         local = tipped(local, tip);
     }
-    if ((flags >> 16u) & 0xffu) == 255u {
+    if tip.x > 1.57 {
         // Lying down (a soldier with no death clip on his back): off the
         // ground by his thickness.
         local.y += 0.12 * scale;
@@ -3887,7 +3895,7 @@ fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
     let base = run_pose.x + (soldier - run.x) * run_pose.y;
     let m = vertex_bones(base, sv);
     let posed = vec3<f32>(dot(m[0], p), dot(m[1], p), dot(m[2], p));
-    let world = placed(posed, pos, facing, flags, ground_at(pos) + lift, scale);
+    let world = placed(posed, pos, facing, tip, ground_at(pos) + lift, scale);
     let normal = normalize(model_dir_to_world(
         m,
         vec3<f32>(snorm8(sv.normal, 0u), snorm8(sv.normal, 1u), snorm8(sv.normal, 2u)),
@@ -3960,13 +3968,6 @@ fn still_dir(m: mat3x4<f32>, word: u32) -> vec3<f32> {
     return l / max(length(l), 1e-6);
 }
 
-// The tip and fall bytes of an instance's flags, read as four unit values,
-// back as the word `instance_tip` takes.
-fn flags_word(flags: vec4<f32>) -> u32 {
-    let b = vec4<u32>(round(flags * 255.0));
-    return b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
-}
-
 struct StillIn {
     @location(0) team_material: vec2<u32>,
     @location(1) tangent_w: vec2<f32>,
@@ -3992,10 +3993,9 @@ struct StillIn {
 
 // The kept vertex in the world.
 fn still_posed(v: StillIn) -> Posed {
-    let flags = flags_word(v.flags);
-    let tip = instance_tip(flags);
+    let tip = figure_tip(v.flags.zw);
     var out: Posed;
-    out.world = placed(v.kept, v.pos, v.facing, flags, v.ground + v.lift, v.scale);
+    out.world = placed(v.kept, v.pos, v.facing, tip, v.ground + v.lift, v.scale);
     out.clip = g.view_proj * vec4<f32>(out.world, 1.0);
     out.normal = normalize(turned_dir(vec3<f32>(v.shade_a, v.shade_b.x), v.facing, tip) + vec3<f32>(0.0, 1e-4, 0.0));
     let tangent = turned_dir(vec3<f32>(v.shade_b.y, v.shade_c), v.facing, tip);
@@ -4014,7 +4014,7 @@ fn vs_still_depth(
     @location(11) kept: vec3<f32>,
     @location(15) ground: f32,
 ) -> @builtin(position) vec4<f32> {
-    return g.view_proj * vec4<f32>(placed(kept, pos, facing, flags_word(flags), ground + lift, scale), 1.0);
+    return g.view_proj * vec4<f32>(placed(kept, pos, facing, figure_tip(flags.zw), ground + lift, scale), 1.0);
 }
 
 // A posed vertex in the world.

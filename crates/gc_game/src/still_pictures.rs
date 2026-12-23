@@ -284,7 +284,8 @@ fn kept_meshes_draw_as_the_skinned_path_draws_them() {
 #[test]
 #[ignore = "a measuring run, not a check: run it by hand with --release"]
 fn still_bench() {
-    let Some(mut studio) = Studio::open(1280, 760) else {
+    // Few pixels, so that the vertices show in the times.
+    let Some(mut studio) = Studio::open(480, 270) else {
         return;
     };
     studio.camera.set_distance(110.0);
@@ -307,24 +308,38 @@ fn still_bench() {
                 p
             })
             .collect();
-        for (what, bytes) in [("skinned", 0), ("kept", STILL_CACHE_BYTES)] {
-            studio.renderer.set_still_cache(bytes);
-            studio.draw(&placed, MAKING);
-            studio.renderer.reset_gpu_times();
-            studio.draw(&placed, 4);
-            let s = studio.renderer.stats();
-            println!(
-                "{count} {what}: {} posed, {} drawn, {}k triangles, {} draws, {} left out, {} KB up",
-                s.posed_vertices,
-                s.figure_vertices,
-                s.triangles / 1000,
-                s.draw_calls,
-                s.dropped,
-                s.figure_bytes / 1024
-            );
-            let times = studio.renderer.gpu_times();
-            for line in times.iter().flat_map(gc_render::GpuTimes::lines) {
-                println!("    {line}");
+        // In turns, and the quickest of three: other work on the machine
+        // only ever adds.
+        let mut best = [
+            ("skinned", 0, f32::MAX),
+            ("kept", STILL_CACHE_BYTES, f32::MAX),
+        ];
+        for round in 0..3 {
+            for (what, bytes, least) in &mut best {
+                studio.renderer.set_still_cache(*bytes);
+                studio.draw(&placed, MAKING);
+                studio.renderer.reset_gpu_times();
+                studio.draw(&placed, 4);
+                let Some(times) = studio.renderer.gpu_times() else {
+                    continue;
+                };
+                if times.total < *least {
+                    *least = times.total;
+                    println!("  {what}: {}", times.lines().join("; "));
+                }
+                if round > 0 {
+                    continue;
+                }
+                let s = studio.renderer.stats();
+                println!(
+                    "{count} {what}: {} posed, {} drawn, {}k triangles, {} draws, {} left out, {} KB up",
+                    s.posed_vertices,
+                    s.figure_vertices,
+                    s.triangles / 1000,
+                    s.draw_calls,
+                    s.dropped,
+                    s.figure_bytes / 1024
+                );
             }
         }
     }
