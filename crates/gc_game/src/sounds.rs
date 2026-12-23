@@ -12,15 +12,18 @@
 //! distance (less so when zoomed out), duller with distance (the highs go
 //! first) and panned left or right.
 //!
-//! Under the one-shot sounds run four ambient beds: the roar of the fighting
-//! (louder and nearer the more regiments are engaged, panned towards them,
-//! muffled when they are far), and wind, water and woods taken from the
-//! ground around the camera, so a river on one side or a forest on the other
-//! can be heard.
+//! Under the one-shot sounds run the beds. The battle's (see
+//! [`gc_audio::scape`]) grow with the men engaged near the camera, from one
+//! regiment to forty: the roar and the clashing, the crowd's voices, marching
+//! feet by faction, hooves and a rumble under it all. Wind, water, woods and
+//! the lands come from the ground around the camera, so a river on one side
+//! or a forest on the other can be heard. One-shots from far off arrive a
+//! little late.
 
 use crate::camera::Listener;
 use crate::from_fx_vec;
 use crate::puppets::Hit;
+use gc_audio::scape::{self, Layers, REGIMENT_MEN, Tally};
 use gc_audio::{Audio, Bank, Bus, Cry, SoundId, VOICE_SECONDS, VoiceLine};
 use gc_platform::logln;
 use gc_render::HitStyle;
@@ -38,8 +41,6 @@ use std::time::{Duration, Instant};
 /// camera distance, in tiles.
 const HEAR_BASE: f32 = 50.0;
 const HEAR_PER_ZOOM: f32 = 0.8;
-/// Engaged regiments near the camera that bring the battle music to full.
-const FULL_BATTLE: f32 = 4.0;
 /// Ticks between blows heard from one regiment.
 const BLOW_COOLDOWN: u32 = 3;
 /// Every this many ticks an engaged regiment is heard even without a death.
@@ -48,10 +49,6 @@ const AMBIENT_EVERY: u32 = 10;
 /// How far (as a multiple of the hearing range) the roar of a fight
 /// carries: further than any one blow.
 const ROAR_REACH: f32 = 1.6;
-/// How quickly the roar fills out as regiments join in (per unit of summed
-/// nearness), and the most it reaches: the one-shot sounds stay on top.
-const ROAR_FILL: f32 = 0.9;
-const ROAR_MAX: f32 = 0.9;
 /// Even a roar from right beside the camera is a little dulled; a far one is
 /// dull up to this.
 const ROAR_DULL_MIN: f32 = 0.15;
@@ -78,6 +75,35 @@ const FOG_MUFFLE: f32 = 0.35;
 const SNOW_MUFFLE: f32 = 0.2;
 /// Flood: the water bed's share more while the fords are shut.
 const FLOOD_SURGE: f32 = 1.4;
+/// Sound's pace in tiles a second, for the lateness of far one-shots; those
+/// nearer than [`DELAY_FROM`] tiles are on time, and none is later than
+/// [`DELAY_MOST`] seconds, or an order would feel late.
+const SOUND_SPEED: f32 = 120.0;
+const DELAY_FROM: f32 = 25.0;
+const DELAY_MOST: f32 = 0.5;
+/// A volley is heard as this many releases at least and most, one for each
+/// [`MEN_A_RELEASE`] archers, [`RELEASE_STAGGER`] seconds apart.
+const RELEASES: (u16, u16) = (3, 6);
+const MEN_A_RELEASE: u16 = 6;
+const RELEASE_STAGGER: f32 = 0.07;
+/// Arrows are heard going over when their path passes within this share of
+/// the hearing range of the camera's ground point, at most once in
+/// [`PASS_EVERY`] ticks. The whoosh is at its loudest [`PASS_PEAK`] seconds
+/// in.
+const PASS_REACH: f32 = 0.15;
+const PASS_EVERY: u32 = 10;
+const PASS_PEAK: f32 = 0.3;
+const PASS_GAIN: f32 = 0.7;
+/// The mass in a charge's contact (see [`Voice::mass`]) that crashes at full.
+const CRASH_FULL: f32 = 80.0;
+/// What is left of a crash's rumble after each tick.
+const CRASH_FADE: f32 = 0.93;
+/// A regiment faster than this (tiles a second) is all at the gallop; one
+/// [`GALLOP_SPAN`] slower all at the trot.
+const GALLOP_SPEED: f32 = 7.0;
+const GALLOP_SPAN: f32 = 3.0;
+/// Riders' speed that counts each of them once: faster ones count for more.
+const RIDER_SPEED: f32 = 5.0;
 /// Blows on soldiers: how far they carry, how many sound a frame, and how
 /// loud each kind is.
 const HIT_REACH: f32 = 0.6;
@@ -180,12 +206,18 @@ pub enum UiSound {
     Countdown,
 }
 
-/// What a regiment type sounds like: its faction and whether it charges
-/// (rather than only shooting).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a regiment type sounds like.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Voice {
     pub faction: gc_ai::Faction,
+    /// Whether it charges (rather than only shooting).
     pub charges: bool,
+    /// Whether it rides: hooves, not feet.
+    pub mounted: bool,
+    /// Tiles a second.
+    pub speed: f32,
+    /// How heavy each of its soldiers is: 1 light, more for the heavier.
+    pub mass: f32,
 }
 
 /// The battle cries still sounding, by the tick each started on: at most
@@ -336,27 +368,197 @@ const LANDS: usize = 4;
 const LAND_COUNT: usize = 5;
 const RAIN: usize = 9;
 const FIRE: usize = 10;
-/// The layers over the battle roar: distant clashes of a small fight and of a
-/// large one, rain on armour, and the fen's insects.
-const CLASH_SMALL: usize = 11;
-const CLASH_LARGE: usize = 12;
+/// The layers over the battle roar (the clashes are [`Layers`]'): rain on
+/// armour and the fen's insects.
 const RAIN_ARMOUR: usize = 13;
 const INSECTS: usize = 14;
 /// The fen's slot among the lands' beds (see [`land_slot`]).
 const FEN: usize = 2;
-/// The sum of nearness of the fights (see [`Roar`]) from which the clashing is
-/// all of a large fight, and up to which it is a small one's.
-const FIGHT_SMALL: f32 = 1.5;
-const FIGHT_LARGE: f32 = 5.0;
-/// How loud each layer is at most (of its bed).
-const CLASH_LEVEL: f32 = 0.85;
+/// The battle's layers from here on are beds 15 and up (see [`Layers::beds`]);
+/// these are the ones a paused battle hushes.
+const MOVING_BEDS: [SoundId; 8] = [
+    SoundId::BedMarchEmber,
+    SoundId::BedMarchBrood,
+    SoundId::BedMarchChoir,
+    SoundId::BedMarchConcord,
+    SoundId::BedHoofTrot,
+    SoundId::BedHoofGallop,
+    SoundId::BedCrowd,
+    SoundId::BedRumble,
+];
+/// How loud rain on armour and the fen's insects are at most (of their bed).
 const RAIN_ARMOUR_LEVEL: f32 = 0.9;
 const INSECT_LEVEL: f32 = 0.9;
 /// How far fighting, and rain, quiet the fen's insects.
 const INSECT_HUSH_FIGHT: f32 = 0.6;
 const INSECT_HUSH_RAIN: f32 = 0.7;
 
-/// The fights in earshot, summed into the battle bed.
+/// The bed that plays `sound`.
+fn bed_of(sound: SoundId) -> usize {
+    SoundId::BEDS
+        .iter()
+        .position(|&b| b == sound)
+        .expect("a bed")
+}
+
+/// Regiments of one kind near the camera, for one layer of the battle.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Group {
+    /// Regiment equivalents, less for those further off.
+    count: f32,
+    /// The same, weighted by how far to the right each is (-1 to 1).
+    side: f32,
+    /// The same, weighted by how far off each is (0 to 1).
+    far: f32,
+}
+
+impl Group {
+    /// `regiments` of men `distance` tiles off, `side` tiles to the right of
+    /// the listener (negative: left), heard out to `radius`.
+    fn add(&mut self, regiments: f32, distance: f32, side: f32, radius: f32) {
+        let w = regiments * scape::weight(distance, radius);
+        self.count += w;
+        self.side += w * (side / (radius * 0.5)).clamp(-1.0, 1.0);
+        self.far += w * (distance / radius).min(1.0);
+    }
+
+    /// `level` of this group's sound: towards the side it is on, dull when
+    /// far.
+    fn at(&self, level: f32) -> BedMix {
+        if self.count <= 0.0 {
+            return BedMix {
+                level,
+                ..BedMix::default()
+            };
+        }
+        BedMix {
+            level,
+            pan: self.side / self.count,
+            dull: ROAR_DULL_MIN + (1.0 - ROAR_DULL_MIN) * self.far / self.count,
+        }
+    }
+}
+
+/// What is moving and fighting near the camera, this tick.
+#[derive(Clone, Copy, Debug, Default)]
+struct Battle {
+    engaged: Group,
+    routing: Group,
+    marching: [Group; 4],
+    trot: Group,
+    gallop: Group,
+    charge: Group,
+}
+
+/// What one regiment is doing, as the battle's layers hear it.
+#[derive(Clone, Copy, Debug)]
+struct Doing {
+    models: u16,
+    engaged: bool,
+    routing: bool,
+    moving: bool,
+    charging: bool,
+}
+
+impl Battle {
+    /// Count a regiment `distance` tiles off and `side` to the right. Feet
+    /// and hooves are heard out to `hearing`, the fighting further.
+    fn add(&mut self, r: Doing, v: Option<Voice>, distance: f32, side: f32, hearing: f32) {
+        let men = f32::from(r.models) / REGIMENT_MEN;
+        let roar = hearing * ROAR_REACH;
+        if r.engaged {
+            self.engaged.add(men, distance, side, roar);
+        }
+        if r.routing {
+            self.routing.add(men, distance, side, roar);
+        }
+        let Some(v) = v else {
+            return;
+        };
+        if r.charging {
+            self.charge.add(men * v.mass, distance, side, roar);
+        }
+        if !r.moving || r.engaged {
+            return;
+        }
+        if v.mounted {
+            let riders = men * (v.speed / RIDER_SPEED);
+            let gallop = if r.charging || r.routing {
+                1.0
+            } else {
+                (1.0 - (GALLOP_SPEED - v.speed) / GALLOP_SPAN).clamp(0.0, 1.0)
+            };
+            self.gallop.add(riders * gallop, distance, side, hearing);
+            self.trot
+                .add(riders * (1.0 - gallop), distance, side, hearing);
+        } else {
+            self.marching[v.faction.index() % 4].add(men, distance, side, hearing);
+        }
+    }
+
+    fn tally(&self, crash: f32) -> Tally {
+        Tally {
+            engaged: self.engaged.count,
+            routing: self.routing.count,
+            marching: self.marching.map(|g| g.count),
+            trot: self.trot.count,
+            gallop: self.gallop.count,
+            charge: self.charge.count,
+            crash,
+        }
+    }
+
+    /// Each battle bed's level, place and muffling; feet and hooves are
+    /// hushed by the zoom (`hush`), the fighting is already weighted by it.
+    fn beds(&self, crash: f32, hush: f32) -> [(SoundId, BedMix); 11] {
+        let layers = Layers::of(&self.tally(crash));
+        layers.beds().map(|(id, level)| {
+            let mix = match id {
+                SoundId::BedMarchEmber => self.marching[0].at(level * hush),
+                SoundId::BedMarchBrood => self.marching[1].at(level * hush),
+                SoundId::BedMarchChoir => self.marching[2].at(level * hush),
+                SoundId::BedMarchConcord => self.marching[3].at(level * hush),
+                SoundId::BedHoofTrot => self.trot.at(level * hush),
+                SoundId::BedHoofGallop => self.gallop.at(level * hush),
+                // Too low to have a side, or to be muffled.
+                SoundId::BedRumble => BedMix {
+                    level,
+                    ..BedMix::default()
+                },
+                SoundId::BedCrowd if self.engaged.count <= 0.0 => self.routing.at(level),
+                _ => self.engaged.at(level),
+            };
+            (id, mix)
+        })
+    }
+}
+
+/// How many releases a volley of a regiment of `models` is heard as.
+fn releases(models: u16) -> u16 {
+    (models / MEN_A_RELEASE).clamp(RELEASES.0, RELEASES.1)
+}
+
+/// How late a sound from `distance` tiles off is heard, in seconds.
+fn lateness(distance: f32) -> f32 {
+    ((distance - DELAY_FROM) / SOUND_SPEED).clamp(0.0, DELAY_MOST)
+}
+
+/// Where the path from `from` to `to` comes nearest `focus`: how far along
+/// it (0 to 1) and how far off, unless it is at either end or the path is too
+/// short to pass over anything.
+fn passes(focus: Vec2, from: Vec2, to: Vec2) -> Option<(f32, f32)> {
+    let path = to - from;
+    let length = path.length_squared();
+    if length < 64.0 {
+        return None;
+    }
+    let along = (focus - from).dot(path) / length;
+    (0.1..0.9)
+        .contains(&along)
+        .then(|| (along, (from + path * along - focus).length()))
+}
+
+/// The fires in earshot, summed into their bed.
 #[derive(Default)]
 struct Roar {
     /// Sum of how near each fight is (0 at the edge of earshot, 1 on top).
@@ -368,7 +570,7 @@ struct Roar {
 }
 
 impl Roar {
-    /// A fight `distance` tiles off, `side` tiles to the right of the
+    /// A fire `distance` tiles off, `side` tiles to the right of the
     /// listener (negative: left), heard out to `radius`.
     fn add(&mut self, distance: f32, side: f32, radius: f32) {
         let near = 1.0 - distance / radius;
@@ -377,11 +579,6 @@ impl Roar {
             self.side += near * side;
             self.far += near * (1.0 - near);
         }
-    }
-
-    /// The fights' roar.
-    fn mix(&self, radius: f32) -> BedMix {
-        self.mix_with(radius, ROAR_FILL, ROAR_MAX, ROAR_DULL_MIN)
     }
 
     /// What the sum sounds like: as loud as `1 - e^(-fill * nearness)` up to
@@ -503,22 +700,11 @@ fn land_mix(probe: impl Fn(Vec2) -> Probe, focus: Vec2, right: Vec2, radius: f32
     }
 }
 
-/// The layers over the battle roar, in bed order (small and large clashes,
-/// rain on armour, the fen's insects): distant clashes, few and far for a
-/// small fight and crowded for a large one (`fights` is [`Roar`]'s sum of
-/// nearness: how many fights are in earshot, and how near), the rain
-/// pattering on armour when it rains where there is fighting, and the fen's
-/// insects, which fighting and rain quiet. `roar` is the battle bed, `rain`
-/// how hard it rains (0 to 1), `fen` the fen bed's share of the ground, and
-/// `hush` how much the zoom hushes the ground's beds.
-fn fight_layers(roar: BedMix, fights: f32, rain: f32, fen: BedMix, hush: f32) -> [BedMix; 4] {
-    // From a small fight to a large one over a span of nearness.
-    let big = ((fights - FIGHT_SMALL) / (FIGHT_LARGE - FIGHT_SMALL)).clamp(0.0, 1.0);
-    // Clashes are heard from afar: never crisper than a little muffled.
-    let afar = BedMix {
-        dull: roar.dull.max(0.25),
-        ..roar
-    };
+/// Rain pattering on armour when it rains where there is fighting, and the
+/// fen's insects, which fighting and rain quiet. `roar` is the battle bed,
+/// `rain` how hard it rains (0 to 1), `fen` the fen bed's share of the
+/// ground, and `hush` how much the zoom hushes the ground's beds.
+fn weather_layers(roar: BedMix, rain: f32, fen: BedMix, hush: f32) -> [BedMix; 2] {
     let rain = rain.clamp(0.0, 1.0);
     let armour = BedMix {
         level: rain * roar.level.sqrt() * RAIN_ARMOUR_LEVEL,
@@ -534,12 +720,7 @@ fn fight_layers(roar: BedMix, fights: f32, rain: f32, fen: BedMix, hush: f32) ->
         pan: 0.0,
         dull: 0.3,
     };
-    [
-        afar.scaled(CLASH_LEVEL * (1.0 - big)),
-        afar.scaled(CLASH_LEVEL * big),
-        armour,
-        insects,
-    ]
+    [armour, insects]
 }
 
 /// How much the beds are heard at this zoom (`distance` of the camera).
@@ -702,6 +883,13 @@ pub struct Sounds {
     muffle: f32,
     /// The tick a tile last caught fire, heard.
     kindled_at: Option<u32>,
+    /// The rumble of the last charge to hit home, dying away.
+    crash: f32,
+    /// The tick arrows were last heard going over.
+    passed_at: Option<u32>,
+    /// How much the zoom hushes what is near the ground, this tick.
+    hush: f32,
+    paused: bool,
     /// False while no match is on screen (the menu is up): the beds are off.
     live: bool,
     /// When the output may next be reopened, and how long to wait after
@@ -793,6 +981,10 @@ impl Sounds {
                     gale: 0.0,
                     muffle: 0.0,
                     kindled_at: None,
+                    crash: 0.0,
+                    passed_at: None,
+                    hush: 1.0,
+                    paused: false,
                     live: true,
                     reopen: None,
                 };
@@ -821,6 +1013,8 @@ impl Sounds {
         self.land_at = None;
         self.fire = BedMix::default();
         self.kindled_at = None;
+        self.crash = 0.0;
+        self.passed_at = None;
         self.voice.forget();
         self.silence_beds();
     }
@@ -862,6 +1056,19 @@ impl Sounds {
         self.live = live;
     }
 
+    /// Whether the battle is paused. Called once a frame: feet, hooves,
+    /// voices and the rumble stop with the men, and come back with the next
+    /// tick.
+    pub fn set_paused(&mut self, paused: bool) {
+        if paused && !self.paused {
+            for sound in MOVING_BEDS {
+                self.set_bed(bed_of(sound), BedMix::default());
+            }
+            self.crash = 0.0;
+        }
+        self.paused = paused;
+    }
+
     /// Tell a freshly opened output what the player has set: mute, music
     /// on or off, and how much of the battle layer is playing.
     fn apply_state(&self) {
@@ -878,7 +1085,7 @@ impl Sounds {
         self.audio.set_music_theme(self.theme);
         self.audio.set_music_volume(music);
         self.audio
-            .set_music_intensity(f32::from(self.last_intensity) / 20.0);
+            .set_music_intensity(f32::from(self.last_intensity) / 40.0);
     }
 
     /// If the sound card went away (headphones unplugged), open the default
@@ -947,15 +1154,15 @@ impl Sounds {
         self.hearing = HEAR_BASE + listener.distance * HEAR_PER_ZOOM;
         let tick = world.tick_count();
 
+        self.hush = zoom_hush(listener.distance);
+        self.crash *= CRASH_FADE;
         self.volleys(world, heard, &shown, &known, &sees);
         let now = self.epoch.elapsed().as_secs_f32();
         self.regiments_told(world, heard, barks, (viewer, now), &shown, &voice);
         self.charges(world, heard, &shown, &voice);
         self.duel(world, heard, &shown, &voice);
 
-        let mut fighting = 0.0f32;
-        let mut roar = Roar::default();
-        let roar_radius = self.hearing * ROAR_REACH;
+        let mut battle = Battle::default();
         for r in world.regiments.iter() {
             let i = r.handle.index as usize;
             let at = from_fx_vec(r.position);
@@ -968,40 +1175,44 @@ impl Sounds {
             {
                 self.play_at(SoundId::Clash, at, 0.4, 1.0, PRI_BLOWS);
             }
+            // What the player can't see makes no part of any bed.
             if self.hushed {
                 continue;
             }
-            if r.engaged && self.in_earshot(at, 1.5) {
-                fighting += 1.0;
-            }
-            if r.engaged {
-                let offset = at - self.focus;
-                roar.add(offset.length(), offset.dot(self.right), roar_radius);
-            }
+            let offset = at - self.focus;
+            let doing = Doing {
+                models: r.models,
+                engaged: r.engaged,
+                routing: r.morale.broken(),
+                moving: r.moving,
+                charging: r.charge > 0 && !r.braced,
+            };
+            battle.add(
+                doing,
+                voice(r.unit),
+                offset.length(),
+                offset.dot(self.right),
+                self.hearing,
+            );
         }
         self.hushed = false;
-        self.beds_told(
-            world,
-            heard,
-            listener.distance,
-            (roar.mix(roar_radius), roar.near),
-        );
+        self.beds_told(world, heard, &battle);
 
-        let intensity = (fighting / FULL_BATTLE).min(1.0);
-        let byte = (intensity * 20.0).round() as u8;
+        let intensity = scape::loudness(battle.engaged.count, scape::MUSIC_FLOOR_DB);
+        let byte = (intensity * 40.0).round() as u8;
         if byte != self.last_intensity {
             self.last_intensity = byte;
             self.audio.set_music_intensity(intensity);
         }
     }
 
-    /// The ambient beds for this tick: the roar of the fights (`roar`, from
-    /// the regiments the player can see) and, every [`LAND_EVERY`] ticks,
+    /// The beds for this tick: the battle's layers (`battle`, from the
+    /// regiments the player can see) and, every [`LAND_EVERY`] ticks,
     /// the wind, water, woods and habitats of the ground around the camera
     /// and the crackle of the fires. The sky sets the rain and the wind's
     /// strength, and a flood the water's. Off while a rejoining player
     /// catches up or no match is on screen.
-    fn beds_told(&mut self, world: &World, heard: bool, zoom: f32, (roar, fights): (BedMix, f32)) {
+    fn beds_told(&mut self, world: &World, heard: bool, battle: &Battle) {
         let tick = world.tick_count();
         let on = heard && self.live;
         // The ground is not scanned while the beds are off.
@@ -1013,7 +1224,7 @@ impl Sounds {
             self.land_at = Some(tick);
             self.listen(world);
         }
-        let hush = zoom_hush(zoom);
+        let hush = self.hush;
         let land = self.land;
         let wind_gain = WIND_LULL + WIND_GUST * (self.gale / GALE).min(1.0);
         let water = if world.flood().closed() {
@@ -1036,16 +1247,13 @@ impl Sounds {
         for mix in &mut beds {
             *mix = mix.scaled(hush);
         }
-        // The roar of the fighting is not hushed by distance of the camera
-        // alone: it is already weighted by it.
-        beds[BATTLE] = roar;
-        let layers = fight_layers(roar, fights, self.rain, land.lands[FEN], hush);
-        for (bed, layer) in [CLASH_SMALL, CLASH_LARGE, RAIN_ARMOUR, INSECTS]
-            .into_iter()
-            .zip(layers)
-        {
-            beds[bed] = layer;
+        // The battle is not hushed with the ground: see [`Battle::beds`].
+        for (sound, mix) in battle.beds(self.crash, hush) {
+            beds[bed_of(sound)] = mix;
         }
+        let [armour, insects] = weather_layers(beds[BATTLE], self.rain, land.lands[FEN], hush);
+        beds[RAIN_ARMOUR] = armour;
+        beds[INSECTS] = insects;
         for (bed, mix) in beds.into_iter().enumerate() {
             let mix = BedMix {
                 level: mix.level.min(1.0),
@@ -1149,6 +1357,18 @@ impl Sounds {
                         self.hushed = !heard || !shown(regiment);
                         let at = from_fx_vec(r.position);
                         self.play_at(SoundId::Charge, at, 1.0, 1.4, PRI_CHARGE);
+                        // A charge hitting home crashes, as loud as the mass
+                        // that met. Two chargers meeting crash once.
+                        let other = world.regiments.get(foe);
+                        let twin = other.is_some_and(|f| {
+                            f.charge > 0 && !f.braced && foe.index < regiment.index
+                        });
+                        if r.charge > 0 && !r.braced && !twin {
+                            let mass = [Some(r), other].into_iter().flatten().map(|r| {
+                                f32::from(r.models) * voice(r.unit).map_or(1.0, |v| v.mass)
+                            });
+                            self.line_crash(at, mass.sum());
+                        }
                         // Hitting home at speed: a charge, whose cry usually
                         // began as the blocks closed (see `charges`).
                         // (Braced spears that turned a charge back are
@@ -1241,7 +1461,7 @@ impl Sounds {
                 // is a softer, slower sound.
                 Event::Flooded { closed } if heard => {
                     let (gain, speed) = if closed { (0.8, 1.0) } else { (0.4, 0.8) };
-                    self.emit(SoundId::FloodRush, gain, 0.0, PRI_MORALE, 0.2, speed);
+                    self.emit(SoundId::FloodRush, gain, 0.0, PRI_MORALE, 0.2, speed, 0.0);
                 }
                 _ => {}
             }
@@ -1422,7 +1642,10 @@ impl Sounds {
                         // engines' heavy launch, a blast lower and louder.
                         match kind {
                             TowerShot::Arrows => {
-                                self.play_at(SoundId::ArrowRelease, from, 0.8, 1.0, PRI_ARROWS);
+                                let models = regiment
+                                    .and_then(|h| world.regiments.get(h))
+                                    .map_or(0, |r| r.models);
+                                self.release(from, releases(models));
                             }
                             TowerShot::Bolt => {
                                 self.play_at_speed(
@@ -1445,6 +1668,16 @@ impl Sounds {
                                 );
                             }
                         }
+                    }
+                    if let Some(v) = flying.filter(|_| kind == TowerShot::Arrows) {
+                        let flight = v.impact_tick.saturating_sub(v.launch_tick) as f32
+                            / TICKS_PER_SECOND as f32;
+                        self.arrows_over(
+                            world.tick_count(),
+                            (from_fx_vec(v.from), from_fx_vec(v.aim)),
+                            flight,
+                            sees,
+                        );
                     }
                 }
                 // A Bell Tower tolls: no bell is recorded, so the low tone
@@ -1485,6 +1718,78 @@ impl Sounds {
         self.hushed = false;
     }
 
+    /// A volley leaving from `from`, heard as `count` strings let go one
+    /// after another.
+    fn release(&self, from: Vec2, count: u16) {
+        // The same loudness in all, however many there are.
+        let gain = 0.8 * (2.0 / f32::from(count)).sqrt();
+        for i in 0..count {
+            let spread = hash01(from + Vec2::splat(f32::from(i)));
+            let after = RELEASE_STAGGER * (f32::from(i) + 0.6 * spread);
+            let speed = 0.92 + 0.16 * spread;
+            self.play_after(
+                SoundId::ArrowRelease,
+                from,
+                gain,
+                1.0,
+                PRI_ARROWS,
+                speed,
+                after,
+            );
+        }
+    }
+
+    /// Arrows going over the camera: a volley on `path`, `flight` seconds in
+    /// the air, that passes near the ground point. `hushed` must say whether
+    /// its shooter is unheard.
+    fn arrows_over(
+        &mut self,
+        tick: u32,
+        (from, aim): (Vec2, Vec2),
+        flight: f32,
+        sees: &impl Fn(Vec2) -> bool,
+    ) {
+        if self.hushed
+            || self
+                .passed_at
+                .is_some_and(|at| tick.wrapping_sub(at) < PASS_EVERY)
+        {
+            return;
+        }
+        let Some((along, off)) = passes(self.focus, from, aim) else {
+            return;
+        };
+        let radius = self.hearing * PASS_REACH;
+        if off >= radius || !sees(from.lerp(aim, along)) {
+            return;
+        }
+        self.passed_at = Some(tick);
+        let gain = PASS_GAIN * (1.0 - off / radius) * self.hush;
+        let after = (along * flight - PASS_PEAK).max(0.0);
+        self.emit(
+            SoundId::ArrowPass,
+            gain,
+            0.0,
+            PRI_ARROWS,
+            self.muffle,
+            1.0,
+            after,
+        );
+    }
+
+    /// Two lines crashing together at `at`, `mass` between them: louder and
+    /// lower for more.
+    fn line_crash(&mut self, at: Vec2, mass: f32) {
+        let gain = (mass / CRASH_FULL).sqrt().clamp(0.4, 1.0);
+        let speed = 1.25 - 0.35 * gain;
+        self.play_at_speed(SoundId::LineCrash, at, gain, 1.6, PRI_CHARGE, speed);
+        let radius = self.hearing * ROAR_REACH;
+        if !self.hushed {
+            let near = scape::weight((at - self.focus).length(), radius);
+            self.crash = self.crash.max(gain * near);
+        }
+    }
+
     fn morale_change(&self, from: MoraleState, to: MoraleState, at: Vec2) {
         match (from, to) {
             (_, MoraleState::Wavering) if !from.broken() => {
@@ -1520,6 +1825,22 @@ impl Sounds {
         priority: u8,
         speed: f32,
     ) {
+        self.play_after(sound, at, gain, reach, priority, speed, 0.0);
+    }
+
+    /// [`play_at_speed`](Sounds::play_at_speed), `after` seconds from now
+    /// (and later still from far off).
+    #[allow(clippy::too_many_arguments)]
+    fn play_after(
+        &self,
+        sound: SoundId,
+        at: Vec2,
+        gain: f32,
+        reach: f32,
+        priority: u8,
+        speed: f32,
+        after: f32,
+    ) {
         if self.hushed {
             return;
         }
@@ -1539,15 +1860,26 @@ impl Sounds {
             priority,
             (1.0 - near + self.muffle).min(1.0),
             speed,
+            after + lateness(distance),
         );
     }
 
     /// Every sound the game plays goes out here. The volume sliders (Master
     /// included, and mute with it) are the mixer's: it puts each sound on its
     /// bus ([`SoundId::bus`]).
-    fn emit(&self, sound: SoundId, gain: f32, pan: f32, priority: u8, dull: f32, speed: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn emit(
+        &self,
+        sound: SoundId,
+        gain: f32,
+        pan: f32,
+        priority: u8,
+        dull: f32,
+        speed: f32,
+        delay: f32,
+    ) {
         self.audio
-            .play_muffled(sound, gain, pan, priority, dull, speed);
+            .play_muffled(sound, gain, pan, priority, dull, speed, delay);
     }
 
     /// A siege's sound, where it happened (see [`crate::siege`]): blows
@@ -1638,7 +1970,7 @@ impl Sounds {
             P::HitConfirm => (SoundId::HitArmour, 0.4, 1.15, PRI_CRY),
             P::Dodge => (SoundId::ArrowRelease, 0.3, 0.6, PRI_BLOWS),
         };
-        self.emit(id, gain, 0.0, priority, 0.0, speed);
+        self.emit(id, gain, 0.0, priority, 0.0, speed, 0.0);
     }
 
     /// Thunder, heard everywhere: `loud` (0 to 1) is how near the stroke
@@ -1654,6 +1986,7 @@ impl Sounds {
             PRI_CRY,
             1.0 - loud,
             1.0,
+            0.0,
         );
     }
 
@@ -1661,8 +1994,8 @@ impl Sounds {
     /// a horn, loud wherever the camera is, panned towards it.
     pub fn ambush(&self, at: Vec2) {
         let pan = ((at - self.focus).dot(self.right) / self.hearing.max(1.0)).clamp(-1.0, 1.0);
-        self.emit(SoundId::Charge, 1.0, pan, PRI_MORALE, 0.0, 1.0);
-        self.emit(SoundId::RoutHorn, 0.6, pan, PRI_MORALE, 0.0, 1.0);
+        self.emit(SoundId::Charge, 1.0, pan, PRI_MORALE, 0.0, 1.0, 0.0);
+        self.emit(SoundId::RoutHorn, 0.6, pan, PRI_MORALE, 0.0, 1.0, 0.0);
     }
 
     /// Interface click: full volume, centred.
@@ -1673,7 +2006,7 @@ impl Sounds {
             UiSound::Attack => SoundId::UiAttack,
             UiSound::Countdown => SoundId::Charge,
         };
-        self.emit(id, 0.8, 0.0, PRI_UI, 0.0, 1.0);
+        self.emit(id, 0.8, 0.0, PRI_UI, 0.0, 1.0, 0.0);
     }
 
     /// A unit voice line, in `faction`'s voice, for the regiment the player
@@ -1684,7 +2017,7 @@ impl Sounds {
         let now = self.epoch.elapsed().as_secs_f32();
         if let Some(take) = self.voice.admit(line, now, false) {
             let id = SoundId::voice(faction.index() as u8, line, take);
-            self.emit(id, ACK_GAIN, 0.0, PRI_VOICE, 0.0, 1.0);
+            self.emit(id, ACK_GAIN, 0.0, PRI_VOICE, 0.0, 1.0, 0.0);
         }
     }
 
@@ -1723,7 +2056,7 @@ impl Sounds {
         let side = (at - self.focus).dot(self.right) / self.hearing.max(1.0);
         let id = SoundId::voice(v.faction.index() as u8, line, 0);
         let pan = (side * 0.6).clamp(-0.8, 0.8);
-        self.emit(id, BARK_GAIN, pan, PRI_VOICE, 0.0, 1.0);
+        self.emit(id, BARK_GAIN, pan, PRI_VOICE, 0.0, 1.0, 0.0);
     }
 
     /// The Settings sliders moved: applies at once.
@@ -1868,37 +2201,127 @@ mod tests {
 
     const NONE: fn(Vec2) -> bool = |_| false;
 
+    fn foot(faction: gc_ai::Faction) -> Voice {
+        Voice {
+            faction,
+            charges: true,
+            mounted: false,
+            speed: 3.0,
+            mass: 1.5,
+        }
+    }
+
+    const FIGHTING: Doing = Doing {
+        models: 20,
+        engaged: true,
+        routing: false,
+        moving: false,
+        charging: false,
+    };
+
+    fn level(beds: &[(SoundId, BedMix)], id: SoundId) -> BedMix {
+        beds.iter().find(|b| b.0 == id).expect("a battle bed").1
+    }
+
     #[test]
     fn a_distant_fight_is_a_dull_quiet_roar_and_a_near_one_is_loud() {
-        let radius = 100.0;
-        let mut far = Roar::default();
-        far.add(90.0, 90.0, radius);
-        let mut near = Roar::default();
-        near.add(5.0, 5.0, radius);
-        let (far, near) = (far.mix(radius), near.mix(radius));
+        let roar = |distance: f32| {
+            let mut battle = Battle::default();
+            let v = Some(foot(gc_ai::Faction::EmberClans));
+            battle.add(FIGHTING, v, distance, distance, 60.0);
+            level(&battle.beds(0.0, 1.0), SoundId::BedBattle)
+        };
+        let (near, far) = (roar(5.0), roar(90.0));
         assert!(near.level > 3.0 * far.level, "{near:?} against {far:?}");
         assert!(far.dull > 0.8 && near.dull < 0.3, "{near:?} {far:?}");
         assert!(far.pan > 0.0, "the fight is to the right");
     }
 
     #[test]
-    fn more_fights_make_a_bigger_roar_that_never_passes_the_cap() {
-        let radius = 100.0;
-        let level = |n: usize| {
-            let mut roar = Roar::default();
+    fn the_battle_still_grows_from_ten_regiments_to_forty() {
+        let roar = |n: usize| {
+            let mut battle = Battle::default();
             for _ in 0..n {
-                roar.add(40.0, -40.0, radius);
+                battle.add(FIGHTING, None, 20.0, 0.0, 100.0);
             }
-            roar.mix(radius)
+            level(&battle.beds(0.0, 1.0), SoundId::BedBattle).level
         };
-        assert!(level(1).level < level(3).level);
-        assert!(level(50).level <= ROAR_MAX);
-        assert!(level(1).pan < 0.0);
-        // Out of earshot, or nothing fighting: silence.
-        let mut out = Roar::default();
-        out.add(150.0, 0.0, radius);
-        assert_eq!(out.mix(radius), BedMix::default());
-        assert_eq!(Roar::default().mix(radius), BedMix::default());
+        assert!(roar(1) > 0.1, "one regiment close up is clearly heard");
+        assert!(roar(10) < roar(20) && roar(20) < roar(40));
+    }
+
+    #[test]
+    fn walkers_march_in_their_factions_sound_and_riders_on_hooves() {
+        let walking = Doing {
+            engaged: false,
+            moving: true,
+            ..FIGHTING
+        };
+        let mut battle = Battle::default();
+        battle.add(walking, Some(foot(gc_ai::Faction::Choir)), 10.0, 0.0, 100.0);
+        let beds = battle.beds(0.0, 1.0);
+        assert!(level(&beds, SoundId::BedMarchChoir).level > 0.1);
+        for quiet in [
+            SoundId::BedMarchEmber,
+            SoundId::BedMarchBrood,
+            SoundId::BedMarchConcord,
+            SoundId::BedHoofTrot,
+            SoundId::BedHoofGallop,
+            SoundId::BedBattle,
+            SoundId::BedRumble,
+        ] {
+            assert_eq!(level(&beds, quiet).level, 0.0, "{quiet:?}");
+        }
+        let rider = |speed| {
+            let mut battle = Battle::default();
+            let v = Voice {
+                mounted: true,
+                speed,
+                ..foot(gc_ai::Faction::EmberClans)
+            };
+            battle.add(walking, Some(v), 10.0, 0.0, 100.0);
+            let beds = battle.beds(0.0, 1.0);
+            assert_eq!(level(&beds, SoundId::BedMarchEmber).level, 0.0);
+            (
+                level(&beds, SoundId::BedHoofTrot).level,
+                level(&beds, SoundId::BedHoofGallop).level,
+            )
+        };
+        let (slow, fast) = (rider(4.0), rider(7.0));
+        assert!(slow.0 > 0.0 && slow.1 == 0.0);
+        assert!(fast.1 > slow.0 && fast.0 == 0.0);
+        // Nobody walking: silent feet.
+        let mut standing = Battle::default();
+        let still = Doing {
+            moving: false,
+            ..walking
+        };
+        standing.add(still, Some(foot(gc_ai::Faction::Choir)), 10.0, 0.0, 100.0);
+        assert!(standing.beds(0.0, 1.0).iter().all(|b| b.1.level == 0.0));
+    }
+
+    #[test]
+    fn volleys_are_heard_as_three_to_six_releases_by_size() {
+        assert_eq!(releases(8), 3);
+        assert_eq!(releases(24), 4);
+        assert_eq!(releases(32), 5);
+        assert_eq!(releases(200), 6);
+    }
+
+    #[test]
+    fn far_sounds_come_late_but_never_by_much() {
+        assert_eq!(lateness(10.0), 0.0);
+        assert!(lateness(60.0) > 0.2);
+        assert_eq!(lateness(1000.0), DELAY_MOST);
+    }
+
+    #[test]
+    fn arrows_pass_over_only_between_their_ends() {
+        let (from, to) = (Vec2::ZERO, Vec2::new(20.0, 0.0));
+        let (along, off) = passes(Vec2::new(10.0, 3.0), from, to).unwrap();
+        assert!((along - 0.5).abs() < 1e-4 && (off - 3.0).abs() < 1e-4);
+        assert!(passes(Vec2::new(25.0, 0.0), from, to).is_none());
+        assert!(passes(Vec2::new(2.0, 0.0), from, Vec2::new(4.0, 0.0)).is_none());
     }
 
     #[test]
@@ -2280,38 +2703,17 @@ mod tests {
     }
 
     #[test]
-    fn a_small_fight_is_distant_clashes_and_a_large_one_a_crowd_of_them() {
-        let none = BedMix::default();
-        let small = fight_layers(roar(0.4), 0.8, 0.0, none, 1.0);
-        let large = fight_layers(roar(0.9), 6.0, 0.0, none, 1.0);
-        assert!(small[0].level > 0.0 && small[1].level == 0.0);
-        assert!(large[1].level > 0.0 && large[0].level == 0.0);
-        let between = fight_layers(roar(0.8), 3.0, 0.0, none, 1.0);
-        assert!(
-            between[0].level > 0.0 && between[1].level > 0.0,
-            "they blend"
-        );
-        // Heard from afar, towards the fight, and never above their bed.
-        for layer in [small[0], large[1], between[0]] {
-            assert!(layer.dull >= 0.25 && layer.pan == 0.5 && layer.level <= 1.0);
-        }
-        // Nothing fighting, nothing clashing.
-        let quiet = fight_layers(BedMix::default(), 0.0, 0.0, none, 1.0);
-        assert!(quiet[0].level == 0.0 && quiet[1].level == 0.0);
-    }
-
-    #[test]
     fn rain_on_armour_needs_both_rain_and_fighting() {
         let none = BedMix::default();
-        assert_eq!(fight_layers(roar(0.8), 4.0, 0.0, none, 1.0)[2].level, 0.0);
+        assert_eq!(weather_layers(roar(0.8), 0.0, none, 1.0)[0].level, 0.0);
         assert_eq!(
-            fight_layers(BedMix::default(), 0.0, 1.0, none, 1.0)[2].level,
+            weather_layers(BedMix::default(), 1.0, none, 1.0)[0].level,
             0.0
         );
-        let drizzle = fight_layers(roar(0.8), 4.0, 0.3, none, 1.0)[2].level;
-        let downpour = fight_layers(roar(0.8), 4.0, 1.0, none, 1.0)[2].level;
+        let drizzle = weather_layers(roar(0.8), 0.3, none, 1.0)[0].level;
+        let downpour = weather_layers(roar(0.8), 1.0, none, 1.0)[0].level;
         assert!(0.0 < drizzle && drizzle < downpour && downpour <= 1.0);
-        let small_fight = fight_layers(roar(0.2), 1.0, 1.0, none, 1.0)[2].level;
+        let small_fight = weather_layers(roar(0.2), 1.0, none, 1.0)[0].level;
         assert!(small_fight < downpour, "a bigger fight patters louder");
     }
 
@@ -2322,17 +2724,15 @@ mod tests {
             pan: 0.0,
             dull: 0.25,
         };
-        let calm = fight_layers(BedMix::default(), 0.0, 0.0, fen, 1.0)[3].level;
+        let insects = |roar, rain, fen, hush| weather_layers(roar, rain, fen, hush)[1].level;
+        let none = BedMix::default();
+        let calm = insects(none, 0.0, fen, 1.0);
         assert!(calm > 0.5);
-        assert_eq!(
-            fight_layers(BedMix::default(), 0.0, 0.0, BedMix::default(), 1.0)[3].level,
-            0.0,
-            "no fen, no insects"
-        );
-        let fighting = fight_layers(roar(0.9), 6.0, 0.0, fen, 1.0)[3].level;
-        let raining = fight_layers(BedMix::default(), 0.0, 1.0, fen, 1.0)[3].level;
+        assert_eq!(insects(none, 0.0, none, 1.0), 0.0, "no fen, no insects");
+        let fighting = insects(roar(0.9), 0.0, fen, 1.0);
+        let raining = insects(none, 1.0, fen, 1.0);
         assert!(fighting < calm && raining < calm && fighting > 0.0 && raining > 0.0);
-        let zoomed_out = fight_layers(BedMix::default(), 0.0, 0.0, fen, 0.3)[3].level;
+        let zoomed_out = insects(none, 0.0, fen, 0.3);
         assert!(
             zoomed_out < calm,
             "the zoom hushes them like the other land beds"
@@ -2341,8 +2741,10 @@ mod tests {
 
     #[test]
     fn the_ambience_layers_are_beds_in_the_right_places() {
-        assert_eq!(SoundId::BEDS[CLASH_SMALL], SoundId::BedClashSmall);
-        assert_eq!(SoundId::BEDS[CLASH_LARGE], SoundId::BedClashLarge);
+        assert_eq!(SoundId::BEDS[BATTLE], SoundId::BedBattle);
+        for sound in MOVING_BEDS {
+            assert!(bed_of(sound) >= 15, "{sound:?}");
+        }
         assert_eq!(SoundId::BEDS[RAIN_ARMOUR], SoundId::BedRainArmour);
         assert_eq!(SoundId::BEDS[INSECTS], SoundId::BedInsects);
         assert_eq!(SoundId::BEDS[LANDS + FEN], SoundId::BedFen);

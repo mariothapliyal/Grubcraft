@@ -5,7 +5,8 @@
 
 use crate::adpcm::Decoder;
 use crate::bank::{Bank, Bus, Clip, SoundId};
-use crate::queue::{Command, Consumer};
+use crate::queue::{Command, Consumer, DELAY_STEP};
+use crate::reverb::Reverb;
 use std::f32::consts::TAU;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -18,6 +19,9 @@ const MAX_PER_SOUND: usize = 8;
 /// Headroom for effects: many voices can add up.
 const EFFECT_LEVEL: f32 = 0.35;
 const MUSIC_LEVEL: f32 = 0.5;
+/// Interface clicks and voices stand over a battle: more than other effects.
+const INTERFACE_LEVEL: f32 = 0.6;
+const VOICE_LEVEL: f32 = 0.42;
 /// Headroom for the ambient beds, which sit under everything else.
 const BED_LEVEL: f32 = 0.45;
 /// A bed's level, pan and muffling move this fraction of the way to their
@@ -27,6 +31,38 @@ const BED_RATE: f32 = 1.5;
 /// 0 is unfiltered, and the cutoff falls smoothly between.
 const MUFFLED_CUTOFF: f32 = 450.0;
 const CLEAR_CUTOFF: f32 = 16_000.0;
+/// A bed is read at two places half a loop apart: each side takes this much
+/// of its own and [`WIDE_OTHER`] of the other, so it is wide, not a point.
+const WIDE_OWN: f32 = 0.96;
+const WIDE_OTHER: f32 = 0.28;
+/// The most frames mixed in one pass.
+const BLOCK: usize = 1024;
+/// Seconds a voice whose place is taken fades out over, so it doesn't click.
+const STEAL_FADE: f32 = 0.005;
+/// Stolen voices that can be fading out at once.
+const MAX_TAILS: usize = 8;
+/// How much of a fully distant sound goes to the reverb.
+const REVERB_SEND: f32 = 0.55;
+/// How far (dB) music and beds drop under a charge crash, a collapse, a
+/// horn or a voice.
+const DUCK_DB: f32 = 4.0;
+/// Seconds (time constants) the duck takes to come on and to let go.
+const DUCK_ATTACK: f32 = 0.03;
+const DUCK_RELEASE: f32 = 0.35;
+
+/// Whether music and beds make way for `sound`.
+fn ducks(sound: SoundId) -> bool {
+    sound.bus() == Bus::Voices
+        || matches!(
+            sound,
+            SoundId::LineCrash
+                | SoundId::Collapse
+                | SoundId::RoutHorn
+                | SoundId::Shatter
+                | SoundId::Rally
+        )
+}
+
 /// Intensity (0..1) moves this fraction of the way to its target per second.
 const INTENSITY_RATE: f32 = 0.6;
 
@@ -131,6 +167,14 @@ struct Voice {
     /// highs off a sound.
     alpha: f32,
     lp: f32,
+    /// Frames before it starts.
+    delay: u32,
+    /// How much of it goes to the reverb.
+    send: f32,
+    /// How fully music and beds make way for it (0 not at all).
+    duck: f32,
+    /// Frames left of its fade-out, for a voice whose place was taken.
+    fade: u32,
 }
 
 /// Playback speed for a pitch byte: 128 is as recorded, 0 an octave down,
@@ -164,13 +208,22 @@ struct BedLayer {
     dull: f32,
     target: (f32, f32, f32),
     lp: f32,
+    /// The second read head, half a loop on, and its filter.
+    far: Cursor,
+    far_lp: f32,
 }
 
 impl BedLayer {
     fn new(clip: &Clip<'static>, rate: u32) -> BedLayer {
+        let mut far = Cursor::start(clip);
+        for _ in 0..clip.samples / 2 {
+            far.sample(clip, 1.0);
+        }
         BedLayer {
             clip: *clip,
             cursor: Cursor::start(clip),
+            far,
+            far_lp: 0.0,
             step: clip.rate as f32 / rate as f32,
             level: 0.0,
             pan: 0.0,
@@ -222,6 +275,13 @@ pub struct Mixer {
     age: u32,
     commands: Consumer,
     meter: Arc<Meter>,
+    /// Stolen voices fading out.
+    tails: [Voice; MAX_TAILS],
+    reverb: Reverb,
+    /// What the voices of a block send to the reverb.
+    send: [f32; BLOCK],
+    /// The gain on music and beds now (1: not ducked).
+    duck: f32,
 }
 
 impl Mixer {
@@ -247,6 +307,10 @@ impl Mixer {
             bus: 0,
             alpha: 1.0,
             lp: 0.0,
+            delay: 0,
+            send: 0.0,
+            duck: 0.0,
+            fade: 0,
         };
         let beds = SoundId::BEDS.map(|id| bank.clip(id).map(|clip| BedLayer::new(clip, rate)));
         Mixer {
@@ -266,6 +330,10 @@ impl Mixer {
             age: 0,
             commands,
             meter,
+            tails: [silent; MAX_TAILS],
+            reverb: Reverb::new(rate),
+            send: [0.0; BLOCK],
+            duck: 1.0,
         }
     }
 
@@ -278,7 +346,11 @@ impl Mixer {
                 priority,
                 dull,
                 pitch,
-            } => self.play(sound, gain, pan, priority, dull, pitch),
+                delay,
+            } => {
+                let delay = (f32::from(delay) * DELAY_STEP * self.rate as f32) as u32;
+                self.play(sound, gain, pan, priority, dull, pitch, delay);
+            }
             Command::Bed {
                 bed,
                 level,
@@ -299,9 +371,10 @@ impl Mixer {
             Command::BusVolume(bus, v) => self.buses[bus as usize] = f32::from(v) / 255.0,
             Command::MusicTheme(v) => self.set_music_theme(v.min(SoundId::MENU_THEME)),
             Command::StopEffects => {
-                for v in &mut self.voices {
+                for v in self.voices.iter_mut().chain(&mut self.tails) {
                     v.active = false;
                 }
+                self.reverb.clear();
                 for bed in self.beds.iter_mut().flatten() {
                     bed.target.0 = 0.0;
                     bed.level = 0.0;
@@ -361,11 +434,21 @@ impl Mixer {
         })
     }
 
-    fn play(&mut self, sound: SoundId, gain: u8, pan: i8, priority: u8, dull: u8, pitch: u8) {
+    #[allow(clippy::too_many_arguments)]
+    fn play(
+        &mut self,
+        sound: SoundId,
+        gain: u8,
+        pan: i8,
+        priority: u8,
+        dull: u8,
+        pitch: u8,
+        delay: u32,
+    ) {
         if sound.is_music() || sound.is_bed() {
             return;
         }
-        let Some(clip) = self.bank.clip(sound) else {
+        let Some(clip) = self.bank.clip(sound).copied() else {
             return;
         };
         let score = u32::from(priority) << 8 | u32::from(gain);
@@ -399,12 +482,28 @@ impl Mixer {
             self.meter.dropped.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        let level = f32::from(gain) / 255.0 * EFFECT_LEVEL;
+        let headroom = match sound.bus() {
+            Bus::Effects => EFFECT_LEVEL,
+            Bus::Voices => VOICE_LEVEL,
+            Bus::Interface => INTERFACE_LEVEL,
+        };
+        let level = f32::from(gain) / 255.0 * headroom;
         let (left, right) = pan_gains(f32::from(pan) / 127.0);
         self.age = self.age.wrapping_add(1);
+        self.fade_out(i);
+        let dull = f32::from(dull) / 255.0;
         self.voices[i] = Voice {
+            delay,
+            send: dull * REVERB_SEND,
+            // A faint sound asks for less room than a loud one.
+            duck: if ducks(sound) {
+                (f32::from(gain) / 128.0).min(1.0)
+            } else {
+                0.0
+            },
+            fade: 0,
             sound,
-            cursor: Cursor::start(clip),
+            cursor: Cursor::start(&clip),
             step: clip.rate as f32 / self.rate as f32 * pitch_ratio(pitch),
             left: level * left,
             right: level * right,
@@ -412,9 +511,26 @@ impl Mixer {
             age: self.age,
             active: true,
             bus: sound.bus() as usize,
-            alpha: dull_alpha(f32::from(dull) / 255.0, self.rate),
+            alpha: dull_alpha(dull, self.rate),
             lp: 0.0,
         };
+    }
+
+    /// The voice in slot `i` is about to be taken: if it is sounding, it
+    /// carries on as a tail that fades out.
+    fn fade_out(&mut self, i: usize) {
+        let v = self.voices[i];
+        if !v.active || v.delay > 0 {
+            return;
+        }
+        // A free tail, or else the one nearest its end.
+        let tail = self
+            .tails
+            .iter_mut()
+            .min_by_key(|t| if t.active { t.fade } else { 0 })
+            .expect("at least one tail");
+        *tail = v;
+        tail.fade = (STEAL_FADE * self.rate as f32) as u32;
     }
 
     /// Fill `out` (interleaved stereo) with the next stretch of sound.
@@ -424,46 +540,32 @@ impl Mixer {
         }
         out.fill(0.0);
         let frames = out.len() / 2;
-
         let buses = self.buses;
-        for v in &mut self.voices {
-            if !v.active {
-                continue;
-            }
-            let (left, right) = (v.left * buses[v.bus], v.right * buses[v.bus]);
-            let Some(clip) = self.bank.clip(v.sound) else {
-                v.active = false;
-                continue;
-            };
-            for frame in out.chunks_exact_mut(2) {
-                match v.cursor.sample(clip, v.step) {
-                    Some(s) => {
-                        let s = if v.alpha < 1.0 {
-                            v.lp += v.alpha * (s - v.lp);
-                            v.lp
-                        } else {
-                            s
-                        };
-                        frame[0] += s * left;
-                        frame[1] += s * right;
-                    }
-                    None => {
-                        v.active = false;
-                        break;
-                    }
-                }
-            }
+        let mut duck = 0.0f32;
+        for block in out.chunks_mut(BLOCK * 2) {
+            duck = duck.max(self.effects(block));
         }
 
         let seconds = frames as f32 / self.rate as f32;
         let glide = (seconds * BED_RATE).min(1.0);
+        // Music and beds make way for what must be heard: quickly, and come
+        // back slowly.
+        let target = 1.0 - (1.0 - 10f32.powf(-DUCK_DB / 20.0)) * duck.min(1.0);
+        let tau = if target < self.duck {
+            DUCK_ATTACK
+        } else {
+            DUCK_RELEASE
+        };
+        let was = self.duck;
+        self.duck += (target - self.duck) * (1.0 - (-seconds / tau).exp());
+        let duck_slope = (self.duck - was) / frames as f32;
         for bed in self.beds.iter_mut().flatten() {
             if bed.silent() {
                 // Out of earshot: the next fade-in starts where it is told,
                 // not from wherever it faded out.
                 bed.level = 0.0;
                 (bed.pan, bed.dull) = (bed.target.1, bed.target.2);
-                bed.lp = 0.0;
+                (bed.lp, bed.far_lp) = (0.0, 0.0);
                 continue;
             }
             let (level, pan, dull) = bed.target;
@@ -480,10 +582,14 @@ impl Mixer {
                 // Looping clips never end.
                 let s = bed.cursor.sample(&bed.clip, bed.step).unwrap_or(0.0);
                 bed.lp += alpha * (s - bed.lp);
-                let s =
-                    bed.lp * (from + slope * i as f32) * BED_LEVEL * buses[Bus::Effects as usize];
-                frame[0] += s * left;
-                frame[1] += s * right;
+                let s = bed.far.sample(&bed.clip, bed.step).unwrap_or(0.0);
+                bed.far_lp += alpha * (s - bed.far_lp);
+                let gain = (from + slope * i as f32)
+                    * (was + duck_slope * i as f32)
+                    * BED_LEVEL
+                    * buses[Bus::Effects as usize];
+                frame[0] += (WIDE_OWN * bed.lp + WIDE_OTHER * bed.far_lp) * gain * left;
+                frame[1] += (WIDE_OWN * bed.far_lp + WIDE_OTHER * bed.lp) * gain * right;
             }
         }
 
@@ -512,9 +618,11 @@ impl Mixer {
             for (layer, gain) in std::iter::once((&mut music.calm, calm))
                 .chain(music.battle.as_mut().map(|l| (l, battle)))
             {
-                for frame in out.chunks_exact_mut(2) {
+                for (i, frame) in out.chunks_exact_mut(2).enumerate() {
                     // Looping clips never end.
-                    let s = layer.cursor.sample(&layer.clip, layer.step).unwrap_or(0.0) * gain;
+                    let s = layer.cursor.sample(&layer.clip, layer.step).unwrap_or(0.0)
+                        * gain
+                        * (was + duck_slope * i as f32);
                     frame[0] += s;
                     frame[1] += s;
                 }
@@ -526,6 +634,63 @@ impl Mixer {
         }
         let active = self.voices.iter().filter(|v| v.active).count();
         self.meter.active.store(active as u32, Ordering::Relaxed);
+    }
+
+    /// Add the sound effects and their reverb to a block of at most [`BLOCK`]
+    /// frames. Returns how much room they ask music and beds to make.
+    fn effects(&mut self, out: &mut [f32]) -> f32 {
+        let frames = out.len() / 2;
+        let send = &mut self.send[..frames];
+        send.fill(0.0);
+        let mut sent = false;
+
+        let buses = self.buses;
+        let fade_frames = (STEAL_FADE * self.rate as f32).max(1.0);
+        let mut duck = 0.0f32;
+        for (i, v) in self.voices.iter_mut().chain(&mut self.tails).enumerate() {
+            if !v.active {
+                continue;
+            }
+            let (left, right) = (v.left * buses[v.bus], v.right * buses[v.bus]);
+            let Some(clip) = self.bank.clip(v.sound) else {
+                v.active = false;
+                continue;
+            };
+            let wait = (v.delay as usize).min(frames);
+            v.delay -= wait as u32;
+            if wait == frames {
+                continue;
+            }
+            if i < MAX_VOICES {
+                duck = duck.max(v.duck * buses[v.bus]);
+            }
+            let tail = i >= MAX_VOICES;
+            let wet = v.send * 0.5;
+            sent |= wet > 0.0 && left + right > 0.0;
+            for (frame, send) in out.chunks_exact_mut(2).zip(send.iter_mut()).skip(wait) {
+                let Some(mut s) = v.cursor.sample(clip, v.step) else {
+                    v.active = false;
+                    break;
+                };
+                if v.alpha < 1.0 {
+                    v.lp += v.alpha * (s - v.lp);
+                    s = v.lp;
+                }
+                if tail {
+                    if v.fade == 0 {
+                        v.active = false;
+                        break;
+                    }
+                    s *= v.fade as f32 / fade_frames;
+                    v.fade -= 1;
+                }
+                frame[0] += s * left;
+                frame[1] += s * right;
+                *send += s * (left + right) * wet;
+            }
+        }
+        self.reverb.run(send, sent, out);
+        duck
     }
 }
 
@@ -594,6 +759,7 @@ mod tests {
             priority,
             dull: 0,
             pitch: 128,
+            delay: 0,
         }
     }
 
@@ -605,6 +771,7 @@ mod tests {
             priority: 100,
             dull,
             pitch: 128,
+            delay: 0,
         }
     }
 
@@ -923,6 +1090,7 @@ mod tests {
                 priority: 100,
                 dull: 0,
                 pitch,
+                delay: 0,
             });
             let mut frames = 0;
             while frames == 0 || meter.active.load(Ordering::Relaxed) > 0 {
@@ -1084,5 +1252,186 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_stolen_voice_fades_out_instead_of_clicking() {
+        // A slow tone, so any large step is the steal's doing.
+        let pcm = tone(8000, 1.0, 0.02);
+        let quiet = vec![0i16; 8000];
+        let kinds = [
+            SoundId::ArrowRelease,
+            SoundId::ArrowImpact,
+            SoundId::Clash,
+            SoundId::Charge,
+        ];
+        let mut sources: Vec<ClipSource> = kinds
+            .into_iter()
+            .map(|id| ClipSource {
+                id,
+                rate: RATE,
+                looped: false,
+                pcm: &pcm,
+            })
+            .collect();
+        sources.push(ClipSource {
+            id: SoundId::Collapse,
+            rate: RATE,
+            looped: false,
+            pcm: &quiet,
+        });
+        let blob: &'static [u8] = Box::leak(write_bank(&sources).into_boxed_slice());
+        // The same mix twice, once with eight voices stolen by silent ones.
+        let take = |steal: bool| {
+            let (tx, rx) = channel(256);
+            let mut mixer = Mixer::new(
+                Bank::parse(blob).unwrap(),
+                RATE,
+                rx,
+                Arc::new(Meter::default()),
+            );
+            for i in 0..MAX_VOICES {
+                tx.push(play(kinds[i % 4], 20, 0, 50));
+            }
+            // To the tone's crest, where a cut would be worst.
+            render(&mut mixer, 80);
+            if steal {
+                for _ in 0..8 {
+                    tx.push(play(SoundId::Collapse, 255, 0, 250));
+                }
+            }
+            render(&mut mixer, 200)
+        };
+        // What the steal took away, sample by sample.
+        let gone: Vec<f32> = take(false)
+            .iter()
+            .zip(take(true))
+            .step_by(2)
+            .map(|(a, b)| a - b)
+            .collect();
+        let step = gone
+            .windows(2)
+            .fold(gone[0].abs(), |m, w| m.max((w[1] - w[0]).abs()));
+        let taken = peak(&gone);
+        assert!(taken > 0.05, "something was stolen: {taken}");
+        assert!(step < taken * 0.1, "a step of {step} in {taken}");
+    }
+
+    #[test]
+    fn a_delayed_sound_starts_late() {
+        let (mut mixer, tx, meter) = rig(1000);
+        tx.push(Command::Play {
+            sound: SoundId::Clash,
+            gain: 255,
+            pan: 0,
+            priority: 100,
+            dull: 0,
+            pitch: 128,
+            delay: 50,
+        });
+        // Half a second at 8 kHz, across two mixing blocks.
+        assert_eq!(peak(&render(&mut mixer, 3999)), 0.0);
+        assert_eq!(meter.active.load(Ordering::Relaxed), 1);
+        assert!(peak(&render(&mut mixer, 500)) > 0.05);
+    }
+
+    #[test]
+    fn a_far_sound_rings_on_and_the_ring_dies() {
+        let (mut near, tx, _) = rig(500);
+        tx.push(muffled(SoundId::Clash, 0));
+        render(&mut near, 600);
+        assert_eq!(peak(&render(&mut near, 800)), 0.0, "no send up close");
+        let (mut far, tx, _) = rig(500);
+        tx.push(muffled(SoundId::Clash, 255));
+        render(&mut far, 600);
+        assert!(peak(&render(&mut far, 800)) > 0.001, "the reverb's tail");
+        render(&mut far, 8000 * 3);
+        assert_eq!(peak(&render(&mut far, 800)), 0.0);
+    }
+
+    #[test]
+    fn a_bed_is_wide() {
+        let (mut mixer, tx) = bed_rig();
+        tx.push(bed(3, 255, 0, 0));
+        render(&mut mixer, 40_000);
+        let out = render(&mut mixer, 2000);
+        let apart = out
+            .chunks_exact(2)
+            .fold(0.0f32, |m, f| m.max((f[0] - f[1]).abs()));
+        assert!(apart > 0.02, "the sides differ: {apart}");
+    }
+
+    /// The real bank, as the game plays it.
+    fn real() -> (Mixer, Producer) {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/audio/sounds.gcsnd"
+        );
+        let blob: &'static [u8] = Box::leak(std::fs::read(path).unwrap().into_boxed_slice());
+        let (tx, rx) = channel(512);
+        let mixer = Mixer::new(
+            Bank::parse(blob).unwrap(),
+            48_000,
+            rx,
+            Arc::new(Meter::default()),
+        );
+        (mixer, tx)
+    }
+
+    fn all_layers(tx: &Producer) {
+        let layers = crate::scape::Layers::of(&crate::scape::Tally {
+            engaged: 40.0,
+            routing: 8.0,
+            marching: [8.0; 4],
+            trot: 4.0,
+            gallop: 4.0,
+            charge: 8.0,
+            crash: 1.0,
+        });
+        for (id, level) in layers.beds() {
+            let at = SoundId::BEDS.iter().position(|&b| b == id).unwrap();
+            tx.push(bed(at as u8, (level * 255.0) as u8, 0, 0));
+        }
+    }
+
+    #[test]
+    fn everything_up_at_forty_regiments_does_not_clip() {
+        let (mut mixer, tx) = real();
+        tx.push(Command::MusicVolume(255));
+        tx.push(Command::MusicIntensity(255));
+        all_layers(&tx);
+        let mut loudest = 0.0f32;
+        for tick in 0..200 {
+            if tick % 10 == 0 {
+                for sound in [
+                    SoundId::LineCrash,
+                    SoundId::Charge,
+                    SoundId::Clash,
+                    SoundId::Clash,
+                    SoundId::ArrowRelease,
+                    SoundId::EmberCharge,
+                ] {
+                    tx.push(play(sound, 200, 0, 100));
+                }
+            }
+            loudest = loudest.max(peak(&render(&mut mixer, 2400)));
+        }
+        // The limiter is a gentle knee below this: the sum stayed under 1.
+        assert!(loudest < soft_clip(1.0), "peak {loudest}");
+        assert!(loudest > 0.2);
+    }
+
+    #[test]
+    fn music_and_beds_make_way_for_a_crash_and_come_back() {
+        let (mut mixer, tx) = real();
+        all_layers(&tx);
+        render(&mut mixer, 48_000 * 3);
+        assert!((mixer.duck - 1.0).abs() < 0.01);
+        tx.push(play(SoundId::Collapse, 255, 0, 200));
+        (0..10).for_each(|_| _ = render(&mut mixer, 1024));
+        let down = 20.0 * mixer.duck.log10();
+        assert!((-5.0..=-3.0).contains(&down), "ducked {down} dB");
+        (0..200).for_each(|_| _ = render(&mut mixer, 1024));
+        assert!(mixer.duck > 0.98, "back: {}", mixer.duck);
     }
 }

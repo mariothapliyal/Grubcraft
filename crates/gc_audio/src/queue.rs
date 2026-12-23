@@ -8,6 +8,9 @@ use crate::bank::{Bus, SoundId};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+/// The step a sound's start is delayed by, in seconds.
+pub const DELAY_STEP: f32 = 0.01;
+
 /// What the main thread can ask of the mixer. Volumes and gains are 0..=255.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -15,6 +18,7 @@ pub enum Command {
     /// `priority` survives when all voices are busy. `dull` (0 clear, 255
     /// muffled) takes the highs off, the way distance does. `pitch` (128 =
     /// as recorded) plays it faster or slower, about an octave either way.
+    /// It starts `delay` steps of [`DELAY_STEP`] seconds from now.
     Play {
         sound: SoundId,
         gain: u8,
@@ -22,6 +26,7 @@ pub enum Command {
         priority: u8,
         dull: u8,
         pitch: u8,
+        delay: u8,
     },
     /// Set an ambient bed (an index into [`SoundId::BEDS`]): how loud it is,
     /// where it is, and how muffled. The mixer glides to the new values.
@@ -56,6 +61,7 @@ impl Command {
                 priority,
                 dull,
                 pitch,
+                delay,
             } => {
                 1 | (sound as u64) << 8
                     | u64::from(gain) << 16
@@ -63,6 +69,7 @@ impl Command {
                     | u64::from(priority) << 32
                     | u64::from(dull) << 40
                     | u64::from(pitch) << 48
+                    | u64::from(delay) << 56
             }
             Command::Bed {
                 bed,
@@ -94,6 +101,7 @@ impl Command {
                 priority: byte(32),
                 dull: byte(40),
                 pitch: byte(48),
+                delay: byte(56),
             },
             6 => Command::Bed {
                 bed: byte(8),
@@ -176,6 +184,7 @@ mod tests {
             priority: 200,
             dull: 90,
             pitch: 140,
+            delay: 3,
         }
     }
 
@@ -190,6 +199,7 @@ mod tests {
                 priority: 0,
                 dull: 255,
                 pitch: 0,
+                delay: 255,
             },
             Command::Bed {
                 bed: 3,

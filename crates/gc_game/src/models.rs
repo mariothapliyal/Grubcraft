@@ -166,6 +166,13 @@ pub struct Gait {
     pub run: f32,
 }
 
+impl Gait {
+    /// Whether this is a rider and his mount: he strides like a mount.
+    pub fn mounted(self) -> bool {
+        self.walk > self.height * (MAN_STRIDE.0 + MOUNT_STRIDE.0) * 0.5
+    }
+}
+
 /// The ground one cycle of a walk and of a run covers, in heights of the
 /// model, by its rig: a man's, then the rigs that move otherwise (a rider
 /// and horse; creatures, engines and beasts with no human legs).

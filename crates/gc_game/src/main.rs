@@ -3303,6 +3303,7 @@ impl Running {
             sounds.reopen_if_lost();
             // The menu hushes the wind and the fighting.
             sounds.set_live(self.match_started && !self.menu_open);
+            sounds.set_paused(self.paused);
             sounds.set_theme(theme);
         }
         if self.renderer.device_lost() {

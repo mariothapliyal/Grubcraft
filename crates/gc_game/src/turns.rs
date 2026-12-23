@@ -239,6 +239,7 @@ impl Running {
             let fog = &self.fog;
             let watching = &self.watching;
             let units = &self.units;
+            let art = &self.art;
             tagged_alloc::scope(Tag::Audio, || {
                 sounds.observe(
                     world,
@@ -254,10 +255,21 @@ impl Running {
                     |p| reveal || fog.sees_at(p),
                     |unit| {
                         let i = usize::from(unit);
+                        let stats = units.stats.get(i)?;
+                        // A rider is told by how his model covers ground.
+                        let model = units.models.get(i).copied().flatten();
                         Some(sounds::Voice {
                             faction: *units.factions.get(i)?,
                             // Regiments that only shoot don't charge.
-                            charges: units.stats.get(i)?.range.raw() == 0,
+                            charges: stats.range.raw() == 0,
+                            mounted: (art.as_ref().zip(model))
+                                .is_some_and(|(art, m)| art.clips.gait(m).mounted()),
+                            speed: crate::fx_to_f32(stats.speed),
+                            mass: match stats.mass {
+                                gc_sim::Mass::Light => 1.0,
+                                gc_sim::Mass::Medium => 1.5,
+                                gc_sim::Mass::Heavy => 2.5,
+                            },
                         })
                     },
                 );
