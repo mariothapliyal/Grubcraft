@@ -10,20 +10,24 @@ pub const REGIMENT_MEN: f32 = 20.0;
 pub const FULL_REGIMENTS: f32 = 40.0;
 /// Decibels kept for the last two doublings, up to [`FULL_REGIMENTS`].
 pub const TOP_DB: f32 = 8.0;
-/// Men nearer than this share of the hearing radius count in full.
+/// How steeply a man counts for less with distance: this many times his
+/// nearness (1 at the camera, 0 at the edge of hearing), at most 1. So men in
+/// the nearest third of the hearing radius count in full.
 const NEAR_FULL: f32 = 1.5;
 
 /// One regiment's loudness, in dB below the most: of the fighting, the music's
 /// battle layer, the crowd's voices, and feet and hooves.
-pub const ROAR_FLOOR_DB: f32 = -14.0;
+pub const ROAR_FLOOR_DB: f32 = -11.0;
 pub const MUSIC_FLOOR_DB: f32 = -12.0;
 const CROWD_FLOOR_DB: f32 = -24.0;
 const FEET_FLOOR_DB: f32 = -13.0;
 
 /// The most of each layer's bed.
-pub const ROAR_LEVEL: f32 = 0.9;
-/// The clashing over the roar, small fights and large.
-pub const CLASH_LEVEL: f32 = 0.85;
+const ROAR_LEVEL: f32 = 0.9;
+/// The clashing over the roar: a small fight's stands out more, so a lone
+/// skirmish is heard over the wind and the music.
+const CLASH_SMALL_LEVEL: f32 = 1.2;
+const CLASH_LARGE_LEVEL: f32 = 0.85;
 /// The crowd's voices.
 const CROWD_LEVEL: f32 = 0.7;
 /// One faction's marching feet.
@@ -115,8 +119,8 @@ impl Layers {
         let charge = (t.charge / CHARGE_FULL).min(1.0);
         let mut l = Layers {
             roar: roar * ROAR_LEVEL,
-            clash_small: roar * CLASH_LEVEL * (1.0 - big),
-            clash_large: roar * CLASH_LEVEL * big,
+            clash_small: roar * CLASH_SMALL_LEVEL * (1.0 - big),
+            clash_large: roar * CLASH_LARGE_LEVEL * big,
             crowd: loudness(t.engaged + ROUT_VOICES * t.routing, CROWD_FLOOR_DB) * CROWD_LEVEL,
             march: t.marching.map(|m| loudness(m, FEET_FLOOR_DB) * MARCH_LEVEL),
             trot: t.trot * hooves,
