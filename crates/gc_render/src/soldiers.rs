@@ -41,11 +41,11 @@ const SKIN_START: usize = 256 << 10;
 /// Threads in a workgroup of `cs_skin` (`cs_pose` has one per bone).
 const SKIN_GROUP: u32 = 128;
 /// Runs of soldiers one skinning pass can be told of (`Jobs` in world.wgsl).
-/// The game makes up to sixteen a model (four levels of detail, on and off
-/// screen, living and dead), buildings included, so this holds every one of
-/// some 500 models at once, in a table of 256 KB. Past it runs are left
-/// out, the last first.
-pub const MAX_JOBS: usize = 8191;
+/// The game makes up to twenty-four a model (four levels of detail, on and
+/// off screen; living, dead and settled), buildings included, so this holds
+/// every one of some 650 models at once, in a table of 512 KB. Past it runs
+/// are left out, the last first.
+pub const MAX_JOBS: usize = 16_383;
 /// Storage buffers the posing and skinning passes bind: the model vertices
 /// (two halves), the jobs, the skinned positions and shading, the instances,
 /// the palette and the anim tables.
