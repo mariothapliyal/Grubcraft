@@ -55,11 +55,16 @@ impl Withdrawal {
         seen: &[Sighted],
     ) -> bool {
         let margin = spymaster::odds_at(s, ours, theirs, at, seen);
-        if margin > LOST + LOST_CAUTION * s.caution {
+        self.sure(margin <= LOST + LOST_CAUTION * s.caution, s.now)
+    }
+
+    /// Whether the odds, now `bad` or not, have been bad for a while.
+    fn sure(&mut self, bad: bool, now: u32) -> bool {
+        if !bad {
             self.losing_since = None;
             return false;
         }
-        s.now >= *self.losing_since.get_or_insert(s.now) + SURE_TICKS
+        now >= *self.losing_since.get_or_insert(now) + SURE_TICKS
     }
 
     /// Not in a fight it could be losing.
@@ -103,5 +108,27 @@ pub fn steer(s: &Sense, going: &[&Seen], rally: Vec2, wants: &mut Vec<Want>) {
         } else {
             s.walk(r.handle, rally, URGENT, GO_HOME)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fight_is_lost_once_the_odds_have_been_bad_a_while() {
+        let mut w = Withdrawal::default();
+        assert!(!w.sure(true, 100));
+        assert!(!w.sure(true, 100 + SURE_TICKS - 1));
+        assert!(w.sure(true, 100 + SURE_TICKS));
+        // One good look, or a fight that is over, starts the count again.
+        assert!(!w.sure(false, 200));
+        assert!(!w.sure(true, 201));
+        w.at_ease();
+        assert!(!w.sure(true, 201 + SURE_TICKS));
+        assert!(w.sure(true, 201 + 2 * SURE_TICKS));
+        w.start(300);
+        assert!(!w.sure(true, 300) && !w.over(300 + LONGEST - 1));
+        assert!(w.over(300 + LONGEST));
     }
 }

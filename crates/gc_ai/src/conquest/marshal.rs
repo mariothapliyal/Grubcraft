@@ -2734,8 +2734,8 @@ fn siege_ground<'a>(s: &Sense<'a>) -> Option<&'a gc_sim::siege::Holding> {
     }
 }
 
-/// A fighting regiment of an ally's (no worker or siege engine, nor a
-/// creep, which is nobody's friend).
+/// A fighting regiment of an ally's (see [`fights`]; a creep is nobody's
+/// ally).
 fn ally_fighter(s: &Sense, r: &Seen) -> bool {
     r.owner != s.party && !s.view.hostile(s.party, r.owner) && !r.broken() && fights(s, r)
 }

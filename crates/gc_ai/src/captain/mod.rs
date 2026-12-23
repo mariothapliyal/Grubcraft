@@ -951,8 +951,8 @@ impl Captain {
                 && !view.hostile(ctx.party, r.owner)
                 && self.counts_with(r.owner)
         });
-        let mine = Force::of(view, ours.iter().copied().chain(allies));
-        let theirs = Force::of(
+        let mut mine = Force::of(view, ours.iter().copied().chain(allies));
+        let mut theirs = Force::of(
             view,
             fighting
                 .iter()
@@ -966,14 +966,13 @@ impl Captain {
         } else {
             centroid(fighting)
         };
-        let (mut mine, mut theirs) = (mine, theirs);
         for t in view.towers.iter().filter(|t| t.covers(meet) > 0.0) {
             let side = if view.hostile(ctx.party, t.owner) {
                 &mut theirs
             } else {
                 &mut mine
             };
-            *side = std::mem::take(side).with_tower(t.dps, t.reach, t.hp);
+            *side = side.with_tower(t.dps, t.reach, t.hp);
         }
         // Whoever stands higher where the lines will meet fights downhill.
         let (mine, theirs) = match self.slope(ctx, fighting) {
