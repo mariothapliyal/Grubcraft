@@ -1,7 +1,6 @@
 //! Starting a match: the unit tables, the kinds of match, and building the
 //! world and everything drawn of it afresh.
 
-use crate::team_colors;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1155,7 +1154,7 @@ impl Running {
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
         self.start_zoom(120.0);
         self.watching = Some(Watching {
-            title: replays::title(&replay.info()),
+            title: replays::title(&replay.info(), self.menu.settings().colorblind_palette),
             replay,
             stats_before,
             diverged_at: None,

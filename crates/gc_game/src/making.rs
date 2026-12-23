@@ -4,7 +4,6 @@
 //! (`gc_ui::loading`) and the network is kept up. The short part puts what
 //! was made on screen between two frames (`match_setup`).
 
-use crate::team_colors;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,7 +32,10 @@ use crate::map_picture::MapGround;
 use crate::match_setup::{MatchKind, Play, Recording};
 use crate::past::Past;
 use crate::scenery::{Scenery, SceneryModels};
-use crate::{MapKey, Running, buildings, conquest, hud, load_tips, make_map, replays, siege_plan};
+use crate::{
+    MapKey, Running, buildings, conquest, hud, load_tips, make_map, replays, siege_plan,
+    team_colors,
+};
 
 /// What a match is made from, gathered from the game as it stands.
 pub(crate) struct Brief {
@@ -744,7 +746,7 @@ fn card(kind: &MatchKind, colorblind: bool) -> Card {
         },
         MatchKind::Replay { replay, .. } => Card {
             title: "REPLAY".into(),
-            place: replays::title(&replay.info()),
+            place: replays::title(&replay.info(), colorblind),
             seats: recorded(replay),
             cancel: true,
             ..Card::default()

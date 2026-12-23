@@ -20,7 +20,8 @@ pub(crate) fn repaint(parties: &mut [Party], colorblind: bool) {
         party.color = color;
         // "Red (Mario)" in a lobby match, "red" in the sandbox.
         let old = team_color(i, !colorblind).0;
-        if let Some(rest) = party.name.strip_prefix(old) {
+        let rest = party.name.strip_prefix(old);
+        if let Some(rest) = rest.filter(|r| r.is_empty() || r.starts_with(' ')) {
             party.name = format!("{word}{rest}");
         } else if party.name == old.to_lowercase() {
             party.name = word.to_lowercase();
@@ -57,6 +58,8 @@ mod tests {
             party("Red (Mario)", team_color(0, false).1),
             party("bone", team_color(3, false).1),
             party("Grubfolk", [1, 2, 3]),
+            // A name that only begins like a colour's.
+            party("Redford", team_color(0, false).1),
         ];
         repaint(&mut p, true);
         assert_eq!(
@@ -65,6 +68,7 @@ mod tests {
         );
         assert_eq!((p[1].name.as_str(), p[1].color), ("white", [245, 245, 240]));
         assert_eq!((p[2].name.as_str(), p[2].color), ("Grubfolk", [1, 2, 3]));
+        assert_eq!(p[3].name, "Redford");
         // Twice over changes nothing more, and the record has the lobby's.
         repaint(&mut p, true);
         assert_eq!(p[0].name, "Orange (Mario)");

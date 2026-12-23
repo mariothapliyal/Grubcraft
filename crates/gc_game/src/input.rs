@@ -511,10 +511,10 @@ impl ApplicationHandler for App {
                             r.lens = !r.lens;
                             r.sandbox.dirty = true;
                         }
-                        KeyCode::KeyM if down && !event.repeat => {
                         KeyCode::KeyM if down && !event.repeat && r.input.shift => {
                             r.hud.big_map = !r.hud.big_map;
                         }
+                        KeyCode::KeyM if down && !event.repeat => {
                             if let Some(s) = &mut r.sounds {
                                 s.toggle_mute();
                             }
@@ -1094,6 +1094,7 @@ impl Running {
                         self.unit_types(),
                         self.capacities,
                         self.data_hash,
+                        self.menu.settings().colorblind_palette,
                     ));
                 }
             }

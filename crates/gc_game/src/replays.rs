@@ -50,7 +50,10 @@ pub fn now() -> u64 {
 fn when(at: u64, now: u64) -> String {
     match (localtime::local(at), localtime::local(now)) {
         (Some(then), Some(today)) => {
-            let yesterday = localtime::local(now.saturating_sub(86_400));
+            // About noon the day before: a day whose clocks change is an
+            // hour longer or shorter than 24.
+            let since_noon = 43_200 + u64::from(today.hour) * 3600 + u64::from(today.minute) * 60;
+            let yesterday = localtime::local(now.saturating_sub(since_noon));
             said(then, today, yesterday.unwrap_or(today))
         }
         _ => format!("{} UTC", date_time(at)),
@@ -191,19 +194,21 @@ pub fn parties(header: &Header) -> Vec<Party> {
         .collect()
 }
 
-/// "Red (Mario) v Blue (AI 2)", sides on one team joined by "and".
-pub fn title(replay: &Info) -> String {
-    let names = &replay.header.players;
+/// "Red (Mario) v Blue (AI 2)", sides on one team joined by "and", by the
+/// colours they are shown in here.
+pub fn title(replay: &Info, colorblind: bool) -> String {
+    let mut names = parties(&replay.header);
     if names.is_empty() {
         return replay.note.clone();
     }
+    crate::team_colors::repaint(&mut names, colorblind);
     let mut teams: Vec<u8> = replay.teams.clone();
     teams.sort_unstable();
     teams.dedup();
     let sides: Vec<String> = teams
         .iter()
         .map(|&t| {
-            let on: Vec<&str> = (replay.teams.iter().zip(names))
+            let on: Vec<&str> = (replay.teams.iter().zip(&names))
                 .filter(|&(&team, _)| team == t)
                 .map(|(_, p)| p.name.as_str())
                 .collect();
@@ -261,6 +266,7 @@ pub fn list(
     unit_types: &UnitTypes,
     capacity: Capacities,
     data_hash: u64,
+    colorblind: bool,
 ) -> Vec<ReplayEntry> {
     files(dir)
         .into_iter()
@@ -281,7 +287,7 @@ pub fn list(
                         detail.push_str(", other rules: may play differently");
                     }
                     ReplayEntry {
-                        title: title(&r),
+                        title: title(&r, colorblind),
                         detail,
                         unplayable: unplayable(&r, unit_types, capacity),
                         path,
@@ -312,13 +318,14 @@ pub fn list_in_background(
     unit_types: UnitTypes,
     capacity: Capacities,
     data_hash: u64,
+    colorblind: bool,
 ) -> Listing {
     let (send, listing) = mpsc::channel();
     let started = std::thread::Builder::new()
         .name("replay-list".into())
         .spawn(move || {
             // The receiver is gone if the menu asked again; nobody wants this one.
-            let _ = send.send(list(&dir, &unit_types, capacity, data_hash));
+            let _ = send.send(list(&dir, &unit_types, capacity, data_hash, colorblind));
         });
     if let Err(e) = started {
         logln!("grubcraft: could not start the replay list: {e}");
@@ -411,10 +418,11 @@ mod tests {
             field: (0..n).map(|i| format!("unit {i}")).collect(),
             conquest: (0..=n).map(|i| format!("unit {i}")).collect(),
         };
-        let listed = list(&dir, &types(units.len()), Capacities::default(), 0);
+        let listed = list(&dir, &types(units.len()), Capacities::default(), 0, true);
         assert_eq!(listed.len(), 3, "{listed:?}");
         // "junk" sorts after the dates, so it is the newest.
         assert!(listed[0].unplayable.is_some());
+        // Neither side has a lobby colour here, so the palette leaves both.
         assert_eq!(listed[1].title, "Red (Mario) v Blue (AI 2)");
         assert!(
             listed[1]
@@ -423,13 +431,25 @@ mod tests {
         );
         assert!(listed[1].unplayable.is_none());
         assert_eq!(
-            list(&dir, &types(units.len() + 1), Capacities::default(), 0)[1]
-                .unplayable
-                .as_deref()
-                .map(|s| &s[..10]),
+            list(
+                &dir,
+                &types(units.len() + 1),
+                Capacities::default(),
+                0,
+                false
+            )[1]
+            .unplayable
+            .as_deref()
+            .map(|s| &s[..10]),
             Some("Made with ")
         );
-        let listing = list_in_background(dir.clone(), types(units.len()), Capacities::default(), 0);
+        let listing = list_in_background(
+            dir.clone(),
+            types(units.len()),
+            Capacities::default(),
+            0,
+            false,
+        );
         let later = listing
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the list arrives");
@@ -439,6 +459,25 @@ mod tests {
         let back = parties(&Replay::load(&listed[1].path).unwrap().header);
         assert_eq!(back[0].faction, Some(gc_ai::Faction::Brood));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_title_names_the_sides_by_the_colours_shown() {
+        let side = |name: &str, color: u8| Player {
+            name: name.into(),
+            color: gc_ui::lobby::team_color(color, false).1,
+            faction: None,
+        };
+        let info = Info {
+            header: Header {
+                players: vec![side("Red (Mario)", 0), side("Bone (AI 2)", 3)],
+                ..Header::default()
+            },
+            teams: vec![0, 1],
+            ..Info::default()
+        };
+        assert_eq!(title(&info, false), "Red (Mario) v Bone (AI 2)");
+        assert_eq!(title(&info, true), "Orange (Mario) v White (AI 2)");
     }
 
     #[test]
