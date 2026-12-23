@@ -89,8 +89,9 @@ impl Running {
             None => {}
         }
         let side = self.sandbox.side;
+        let gone = |p| self.world.has_conceded(p) || self.world.is_out(p);
         let ally = (0..self.parties.len() as PlayerId)
-            .any(|p| p != side && !self.world.hostile(side, p) && !self.world.has_conceded(p));
+            .any(|p| p != side && !self.world.hostile(side, p) && !gone(p));
         if self.watching.is_some() || self.battle.is_none() || !ally {
             Err(NOBODY_HEARS)
         } else if !self.conquest_match() {
