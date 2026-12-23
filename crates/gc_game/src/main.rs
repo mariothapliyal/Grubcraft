@@ -1806,9 +1806,9 @@ impl Running {
         let cull = self.renderer.cull(view_proj);
         if let Some(art) = &mut self.art {
             art.begin(eye, forward, pixel_scale, cull);
+            self.renderer
+                .set_contact_reach(art::contact_reach(art.man_height, pixel_scale));
         }
-        self.renderer
-            .set_contact_reach(art::contact_reach(SOLDIER_HEIGHT, pixel_scale));
         if !viewing {
             self.push_building_models();
             self.push_crows();

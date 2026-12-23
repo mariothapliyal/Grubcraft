@@ -13,6 +13,16 @@ use glam::{Vec2, Vec3};
 use crate::models::{Action, Pose};
 use crate::{ambient, buildings, models};
 
+/// The height of the middle soldier model, in tiles.
+fn man_height(models: &Models<'_>) -> Option<f32> {
+    let mut heights: Vec<f32> = (models.models.iter())
+        .filter(|m| !m.is_still())
+        .map(|m| m.height)
+        .collect();
+    heights.sort_by(f32::total_cmp);
+    heights.get(heights.len() / 2).copied()
+}
+
 /// How deep into the view a man `height` tiles tall goes down to the last
 /// level of detail, where his contact shadow has faded out
 /// (`Renderer::set_contact_reach`); `pixel_scale` as for [`Art::begin`].
@@ -105,6 +115,9 @@ pub struct Art {
     pub looks: buildings::Looks,
     /// How big each model is.
     pub sizes: Vec<Size>,
+    /// How tall the middle soldier model is, which the contact shadows fade
+    /// by ([`contact_reach`]).
+    pub man_height: f32,
     /// By model, the pose of a building, wall or other model with no bones
     /// to move, when it holds one: at rest it is drawn with this and put
     /// down as settled ([`Buckets::push_settled`]).
@@ -147,6 +160,7 @@ impl Art {
         let clips = models::Clips::new(models);
         Art {
             steady: (0..count).map(|m| steady_pose(models, &clips, m)).collect(),
+            man_height: man_height(models).unwrap_or(1.0),
             clips,
             sizes: (0..count).map(|m| Size::of(models, &looks, m)).collect(),
             looks,
