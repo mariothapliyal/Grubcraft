@@ -17,7 +17,22 @@ The settled dead and the buildings at rest are posed once and drawn instanced fr
 | `world`, ms, off / kept | 599 / 602 | 11,600 / 12,151 | 3,742 / 3,896 |
 | GPU ms a frame, off / kept | 629 / 623 | 11,949 / 12,216 | 3,882 / 4,031 |
 
-Posing and the sun's map drop with the share of figures that stand still. The world pass draws the same vertices; in (c), where the two sides do nearly the same work, it differs by 4%, so (b)'s 5% is not told apart from noise here. A kept vertex is placed in the vertex shader (with a look up of the ground), where a skinned one is only read back: what that costs on a real GPU is not measured.
+Posing and the sun's map drop with the share of figures that stand still. The world pass draws the same vertices; those times were taken with the ground looked up for every kept vertex, which is now done once a figure.
+
+The dead alone, with that and one vertex budget for kept and skinned figures (`still_bench` in `gc_game/src/still_pictures.rs`: camera at 110 tiles, 480x270 so that the vertices show, Balanced, 4x MSAA, lavapipe, the two in turns, the quickest of three):
+
+| | 900 dead | 3,000 dead | 30,000 dead |
+|---|---|---|---|
+| Vertices posed, skinned / kept | 1,668,600 / 0 | 4,194,048 / 0 | 4,193,750 / 0 |
+| Vertices drawn (both) | 1,668,600 | 4,194,048 | 4,193,750 |
+| Triangles in the world pass (both) | 921,000 | 2,252,000 | 2,273,000 |
+| Left out by the budget (both) | 0 | 413 | 27,394 |
+| `skin`, ms, skinned / kept | 60 / 0.2 | 146 / 0.2 | 137 / 0.7 |
+| `shadow`, ms, skinned / kept | 112 / 94 | 294 / 204 | 264 / 225 |
+| `world`, ms, skinned / kept | 822 / 746 | 1,768 / 1,544 | 2,011 / 1,828 |
+| GPU ms a frame, skinned / kept | 1,000 / 846 | 2,215 / 1,754 | 2,418 / 2,059 |
+
+Planning them on the processor (`planning_bench` in `gc_render/src/still_plan.rs`): 0.02, 0.04 and 0.44 ms; with a look up, a sort and a copy a figure it took 4.3 ms for 30,000.
 
 ## Computer players' thinking (2026-12-22)
 

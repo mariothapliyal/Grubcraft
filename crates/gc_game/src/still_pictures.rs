@@ -222,7 +222,8 @@ fn kept_meshes_draw_as_the_skinned_path_draws_them() {
             _ => {}
         }
     }
-    let scenes = [("all", &placed), ("half", &half), ("moved", &moved)];
+    // (The moved follow the whole scene, so that their number is the same.)
+    let scenes = [("all", &placed), ("moved", &moved), ("half", &half)];
 
     for tier in [Tier::Standard, Tier::High, Tier::Ultra] {
         studio.renderer.set_quality(&Quality {

@@ -2483,6 +2483,8 @@ impl Renderer {
             models,
             detail,
         )?);
+        // The kept shadow map may hold shadows of the old ones.
+        self.land_changes += 1;
         // New models: the Ultra group is made for them from what is there.
         if self.soldiers.ultra.is_some() {
             self.soldiers.make_ultra_group(&self.device);
