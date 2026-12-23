@@ -6,7 +6,7 @@
 //! `--check` it checks that neither the models, the rosters' names nor this
 //! baker changed since.
 
-pub mod bc7;
+mod bc7;
 mod mesh;
 mod raster;
 mod subjects;
@@ -17,9 +17,9 @@ use gc_assets::manifest::{Manifest, hash_hex};
 use gc_assets::model::{BLOCKS_PER_LAYER, BLOCKS_PER_MATERIAL, ModelTables, Models, TEXTURE_SIZE};
 use glam::{Vec2, Vec3};
 
-use crate::manifest::{Stale, manifest_path, read};
-use raster::{Canvas, Corner, Maps, Paint, linear_rgb};
-use subjects::{Frame, Part, Subject};
+use crate::manifest::{FORMAT, Stale, manifest_path, read};
+use raster::{Canvas, Corner, Maps, Paint, linear_rgb, luma};
+use subjects::{Frame, Part, Subject, turned};
 
 /// The side of a cell, `gc_render::PORTRAIT_SIDE`.
 pub const CELL: usize = 96;
@@ -28,27 +28,31 @@ const COLUMNS: usize = 16;
 /// The team's cloth: a warm grey, so one picture serves every player.
 const CLOTH: [u8; 3] = [172, 160, 142];
 
-/// The model packs joined, as the game embeds them.
-fn models(assets: &Path) -> Result<(Vec<u8>, Vec<PathBuf>), String> {
-    let mut packs = vec![assets.join("models.pak")];
+/// The model packs the game joins, in one order on every machine.
+fn packs(assets: &Path) -> Result<Vec<PathBuf>, String> {
     let buildings = assets.join("buildings");
-    let mut more: Vec<PathBuf> = std::fs::read_dir(&buildings)
+    let mut out: Vec<PathBuf> = std::fs::read_dir(&buildings)
         .map_err(|e| format!("{}: {e}", buildings.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "pak"))
         .collect();
-    more.sort();
-    packs.extend(more);
+    out.sort();
+    out.insert(0, assets.join("models.pak"));
+    Ok(out)
+}
+
+/// The model packs joined, as the game embeds them.
+fn models(assets: &Path) -> Result<Vec<u8>, String> {
     let mut joined = ModelTables::default();
-    for path in &packs {
-        with_models(&read(path)?, |m| {
+    for path in packs(assets)? {
+        with_models(&read(&path)?, |m| {
             joined.append(m).map_err(|e| e.to_string())
         })
         .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     let mut pack = gc_assets::PackWriter::new();
     joined.write(&mut pack);
-    Ok((pack.finish(), packs))
+    Ok(pack.finish())
 }
 
 fn with_models<T>(
@@ -88,8 +92,7 @@ fn maps(models: &Models<'_>, m: usize) -> Maps {
 
 /// Turned three quarters to the side and seen from a little above.
 fn view(p: Vec3, (yaw, pitch): (f32, f32)) -> Vec3 {
-    let (s, c) = yaw.to_radians().sin_cos();
-    let p = Vec3::new(p.x * c + p.z * s, p.y, p.z * c - p.x * s);
+    let p = turned(yaw)(p);
     let (s, c) = pitch.to_radians().sin_cos();
     Vec3::new(p.x, p.y * c - p.z * s, p.y * s + p.z * c)
 }
@@ -111,15 +114,14 @@ fn draw(
                     .ok_or_else(|| format!("{}: no model {name:?}", subject.name))?;
                 let mesh = mesh::posed(models, model);
                 head = mesh.head.zip(mesh.hips);
-                let (s, c) = turn.to_radians().sin_cos();
-                let turned = |p: Vec3| Vec3::new(p.x * c + p.z * s, p.y, p.z * c - p.x * s);
+                let turned = turned(*turn);
                 for tri in mesh.indices.chunks_exact(3) {
                     let material = mesh.vertices[usize::from(tri[0])].material;
                     let corner = |i: u16| {
                         let v = &mesh.vertices[usize::from(i)];
                         let p = &mesh.posed[usize::from(i)];
                         let plain = linear_rgb([v.color[0], v.color[1], v.color[2]]);
-                        let shade = plain.dot(Vec3::new(0.3, 0.59, 0.11)).sqrt();
+                        let shade = luma(plain).sqrt();
                         let cloth = team * (0.45 + shade * 1.1);
                         Corner {
                             pos: turned(p.pos) + *at,
@@ -212,14 +214,19 @@ fn draw(
     Ok(canvas.finish())
 }
 
-/// The atlas's PNG and its list of names.
-fn render(root: &Path) -> Result<(Vec<u8>, String), String> {
-    let subjects = subjects::all(&root.join("data"))?;
-    let (pack, _) = models(&root.join("assets"))?;
+/// The list beside the atlas: a line a cell, its name and its model.
+fn list_of(subjects: &[Subject]) -> String {
+    (subjects.iter())
+        .map(|s| format!("{}\t{}\n", s.name, s.model))
+        .collect()
+}
+
+/// The atlas's PNG.
+fn render(root: &Path, subjects: &[Subject]) -> Result<Vec<u8>, String> {
+    let pack = models(&root.join("assets"))?;
     let rows = subjects.len().div_ceil(COLUMNS);
     let width = COLUMNS * CELL;
     let mut atlas = vec![0u8; width * rows * CELL * 4];
-    let mut names = String::new();
     with_models(&pack, |models| {
         let mut cache = Default::default();
         for (n, subject) in subjects.iter().enumerate() {
@@ -229,7 +236,6 @@ fn render(root: &Path) -> Result<(Vec<u8>, String), String> {
                 let at = ((y + row) * width + x) * 4;
                 atlas[at..at + CELL * 4].copy_from_slice(line.as_flattened());
             }
-            names += &format!("{}\t{}\n", subject.name, subject.model);
         }
         Ok(())
     })?;
@@ -242,14 +248,12 @@ fn render(root: &Path) -> Result<(Vec<u8>, String), String> {
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
     writer.write_image_data(&atlas).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
-    Ok((out, names))
+    Ok(out)
 }
 
-/// Bump when the manifest's rows change.
-const BAKER_VERSION: u32 = 1;
-
-/// The manifest rows that say what the pictures were made from.
-fn made_from(root: &Path) -> Result<Vec<(String, String)>, String> {
+/// What the manifest says: the atlas and its list, and all they were made
+/// from.
+fn facts(root: &Path, png: &[u8], list: &str) -> Result<Manifest, String> {
     let code = [
         include_str!("mod.rs"),
         include_str!("bc7.rs"),
@@ -260,66 +264,71 @@ fn made_from(root: &Path) -> Result<Vec<(String, String)>, String> {
     ]
     .concat()
     .replace("\r\n", "\n");
-    let mut rows = vec![("code".to_string(), hash_hex(code.as_bytes()))];
+    let mut m = Manifest::new();
+    m.set("manifest", FORMAT);
+    m.set("pack", &hash_hex(png));
+    m.set("pack_bytes", &png.len().to_string());
+    m.set("list", &hash_hex(list.as_bytes()));
+    m.set("code", &hash_hex(code.as_bytes()));
     let assets = root.join("assets");
-    for path in models(&assets)?.1 {
+    for path in packs(&assets)? {
         let name = path.strip_prefix(&assets).unwrap_or(&path);
-        rows.push((
-            format!("source {}", name.display().to_string().replace('\\', "/")),
-            hash_hex(&read(&path)?),
-        ));
+        let name = name.display().to_string().replace('\\', "/");
+        m.set(&format!("source {name}"), &hash_hex(&read(&path)?));
     }
-    let mut names = String::new();
-    for s in subjects::all(&root.join("data"))? {
-        names += &format!("{}\t{}\n", s.name, s.model);
-    }
-    rows.push(("names".to_string(), hash_hex(names.as_bytes())));
-    Ok(rows)
+    Ok(m)
 }
 
 pub fn run(root: &Path, out: &Path) -> Result<(), String> {
-    let (png, names) = render(root)?;
-    std::fs::write(out, &png).map_err(|e| format!("{}: {e}", out.display()))?;
-    let list = out.with_extension("txt");
-    std::fs::write(&list, &names).map_err(|e| format!("{}: {e}", list.display()))?;
-    let mut m = Manifest::new();
-    m.set("manifest", crate::manifest::FORMAT);
-    m.set("baker", &format!("gc_artbake portraits {BAKER_VERSION}"));
-    m.set("schema", "1");
-    m.set("pack", &hash_hex(&png));
-    m.set("pack_bytes", &png.len().to_string());
-    m.set("list", &hash_hex(names.as_bytes()));
-    for (key, value) in made_from(root)? {
-        m.set(&key, &value);
-    }
+    let subjects = subjects::all(&root.join("data"))?;
+    let png = render(root, &subjects)?;
+    let list = list_of(&subjects);
     let header = "Written by `cargo run -p gc_artbake --release -- --portraits` beside portraits.png\n\
         and checked by the same with `--check`. Do not edit by hand. Hashes are XXH3-128.";
-    let path = manifest_path(out);
-    std::fs::write(&path, m.render(header)).map_err(|e| format!("{}: {e}", path.display()))?;
+    let manifest = facts(root, &png, &list)?.render(header);
+    for (path, bytes) in [
+        (out.to_path_buf(), png.as_slice()),
+        (out.with_extension("txt"), list.as_bytes()),
+        (manifest_path(out), manifest.as_bytes()),
+    ] {
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     println!(
         "wrote {} ({} KB): {} pictures",
         out.display(),
         png.len() / 1024,
-        names.lines().count()
+        subjects.len()
     );
     Ok(())
 }
 
-/// Check the committed pictures against their manifest, without drawing.
+/// Check the committed atlas and its list against their manifest and the
+/// rosters, without drawing: another machine's maths library may round a
+/// pixel the other way, so a fresh bake there need not be these bytes.
 pub fn check(root: &Path, out: &Path) -> Result<(), String> {
+    let text = |path: &Path| {
+        let text =
+            String::from_utf8(read(path)?).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok::<_, String>(text.replace("\r\n", "\n"))
+    };
     let path = manifest_path(out);
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let m = Manifest::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut stale = Stale::new(&m);
-    stale.pack(out, format!("gc_artbake portraits {BAKER_VERSION}"), 1);
-    let list = std::fs::read_to_string(out.with_extension("txt")).unwrap_or_default();
-    stale.expect(
-        "portraits.txt hash",
-        "list",
-        hash_hex(list.replace("\r\n", "\n").as_bytes()),
-    );
-    for (key, value) in made_from(root)? {
-        stale.expect(&key.clone(), &key, value);
+    let then = Manifest::parse(&text(&path)?).map_err(|e| format!("{}: {e}", path.display()))?;
+    let list = list_of(&subjects::all(&root.join("data"))?);
+    let now = facts(root, &read(out)?, &list)?;
+    let mut stale = Stale::new(&then);
+    for (key, value) in now.entries() {
+        stale.expect(key, key, value.to_string());
+    }
+    for (key, _) in then.entries().filter(|(key, _)| now.get(key).is_none()) {
+        stale
+            .found
+            .push(format!("{key} is in the manifest but is no more"));
+    }
+    let beside = out.with_extension("txt");
+    if text(&beside)? != list {
+        stale
+            .found
+            .push(format!("{} is not the rosters' names", beside.display()));
     }
     if stale.found.is_empty() {
         println!("{}: up to date", out.display());
@@ -340,7 +349,7 @@ mod tests {
     #[test]
     fn a_picture_is_drawn_the_same_every_time() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let (pack, _) = models(&root.join("assets")).unwrap();
+        let pack = models(&root.join("assets")).unwrap();
         let subjects = subjects::all(&root.join("data")).unwrap();
         with_models(&pack, |models| {
             let one = draw(models, &mut Default::default(), &subjects[0])?;

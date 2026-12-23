@@ -1,12 +1,10 @@
 # Written by `cargo run -p gc_artbake --release -- --portraits` beside portraits.png
 # and checked by the same with `--check`. Do not edit by hand. Hashes are XXH3-128.
 manifest = 1
-baker = gc_artbake portraits 1
-schema = 1
 pack = 99fe1e0cefc76de0e93a563a232ab4ed
 pack_bytes = 1827446
 list = f588d5b8ccae71687c1bd2b5bc5628c6
-code = f108d25de5456db83fe2912519e5dbc9
+code = 8a30554e41e86676d213ff397fbd6afd
 source models.pak = 4f977e51680f727369084c787cd63d48
 source buildings/bridges.pak = a33a1192b1642fd61d2626377df805ec
 source buildings/brood.pak = a01a9704920ee0c0b7125b4cbdd6fc9d
@@ -20,4 +18,3 @@ source buildings/fortifications.pak = 5cae30ccc8f290556c647f0909b8f323
 source buildings/siege-kit.pak = 0034932b38d1231cea070249691c50e2
 source buildings/siege-ramps.pak = cea3a21ba4384e6105ea5db9fd34e530
 source buildings/wall-kits.pak = f5964e0a85b303cbab0339b02824059c
-names = f588d5b8ccae71687c1bd2b5bc5628c6

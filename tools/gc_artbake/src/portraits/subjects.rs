@@ -51,10 +51,15 @@ pub struct Subject {
     pub wash: [f32; 3],
 }
 
+/// What turns a point `degrees` about the vertical.
+pub fn turned(degrees: f32) -> impl Fn(Vec3) -> Vec3 {
+    let (s, c) = degrees.to_radians().sin_cos();
+    move |p| Vec3::new(p.x * c + p.z * s, p.y, p.z * c - p.x * s)
+}
+
 /// The faces of a box: corners and normal.
 pub fn block(middle: Vec3, size: Vec3, turn: f32) -> [([Vec3; 4], Vec3); 6] {
-    let (s, c) = turn.to_radians().sin_cos();
-    let turned = |p: Vec3| Vec3::new(p.x * c + p.z * s, p.y, p.z * c - p.x * s);
+    let turned = turned(turn);
     let h = size * 0.5;
     let face = |n: Vec3, u: Vec3, v: Vec3| {
         let at = |a: f32, b: f32| middle + turned((n + u * a + v * b) * h);
@@ -74,8 +79,8 @@ pub fn block(middle: Vec3, size: Vec3, turn: f32) -> [([Vec3; 4], Vec3); 6] {
 }
 
 /// Every name the rosters give a unit or a building, each once, in the order
-/// of the atlas.
-pub fn names(data: &Path) -> Result<Vec<(String, bool, u8)>, String> {
+/// of the atlas, with whether it is a building and how many upgrades led to it.
+fn names(data: &Path) -> Result<Vec<(String, bool, u8)>, String> {
     let baked = gc_bake::bake(data).map_err(|e| e.to_string())?;
     let store = gc_assets::aligned_copy(&baked.pack);
     let view = &bytemuck::cast_slice::<u128, u8>(&store)[..baked.pack.len()];
@@ -116,6 +121,7 @@ pub fn names(data: &Path) -> Result<Vec<(String, bool, u8)>, String> {
     Ok(out)
 }
 
+/// Everything that gets a picture, in the order of the atlas.
 pub fn all(data: &Path) -> Result<Vec<Subject>, String> {
     Ok(names(data)?
         .into_iter()

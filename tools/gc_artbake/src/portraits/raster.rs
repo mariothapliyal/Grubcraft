@@ -4,6 +4,8 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::textures::{linear_to_srgb, srgb_to_linear};
+
 /// Samples along each side of a pixel.
 pub const SAMPLES: usize = 4;
 
@@ -42,27 +44,18 @@ pub enum Paint<'a> {
     Glow(f32),
 }
 
-pub fn linear(c: u8) -> f32 {
-    let c = f32::from(c) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
+/// An sRGB colour in linear light.
 pub fn linear_rgb(c: [u8; 3]) -> Vec3 {
-    Vec3::new(linear(c[0]), linear(c[1]), linear(c[2]))
+    Vec3::from(c.map(|c| srgb_to_linear(f32::from(c) / 255.0)))
 }
 
 fn srgb(c: f32) -> u8 {
-    let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
-    (s * 255.0).round() as u8
+    (linear_to_srgb(c.clamp(0.0, 1.0)) * 255.0).round() as u8
+}
+
+/// How bright a linear colour is.
+pub fn luma(c: Vec3) -> f32 {
+    c.dot(Vec3::new(0.3, 0.59, 0.11))
 }
 
 fn sample(map: &[[u8; 4]], side: usize, uv: Vec2) -> [u8; 4] {
@@ -162,7 +155,7 @@ impl Canvas {
                         let b = sample(&maps.shade, maps.side, uv);
                         let e = sample(&maps.emit, maps.side, uv);
                         let paint = linear_rgb([a[0], a[1], a[2]]);
-                        let grey = paint.dot(Vec3::new(0.3, 0.59, 0.11));
+                        let grey = luma(paint);
                         let albedo =
                             paint.lerp(*team * (grey * 1.25).min(1.2), f32::from(a[3]) / 255.0);
                         light(albedo * *wash, n, f32::from(b[2]) / 255.0)

@@ -7,6 +7,7 @@ use gc_assets::model::{
 };
 use glam::{Mat4, Quat, Vec3};
 
+/// A stored joint pose as a matrix, from the joint's space to its parent's.
 fn joint_matrix(p: &JointPose) -> Mat4 {
     let lo = |w: u32| f16_value(w as u16);
     let hi = |w: u32| f16_value((w >> 16) as u16);
@@ -15,7 +16,8 @@ fn joint_matrix(p: &JointPose) -> Mat4 {
     Mat4::from_scale_rotation_translation(Vec3::splat(hi(p[3])), r.normalize(), t)
 }
 
-fn rows(f: &[f32]) -> Mat4 {
+/// A matrix stored as its top three rows.
+fn from_rows(f: &[f32]) -> Mat4 {
     Mat4::from_cols_array_2d(&[
         [f[0], f[4], f[8], 0.0],
         [f[1], f[5], f[9], 0.0],
@@ -53,11 +55,11 @@ fn pose(models: &Models<'_>, model: usize) -> Pose {
             for (k, v) in f.iter_mut().enumerate() {
                 *v = f16_value(models.bones[row + b * 3 + k / 4][k % 4]);
             }
-            *m = rows(&f);
+            *m = from_rows(&f);
         }
         return out;
     };
-    let fix = |k: usize| rows(&anim.fixes[fit.first_fix as usize + k]);
+    let fix = |k: usize| from_rows(&anim.fixes[fit.first_fix as usize + k]);
     let skeleton = &anim.skeletons[fit.skeleton as usize];
     let joints = anim.joints_of(fit.skeleton as usize);
     let base = (skeleton.first_pose + clip.first_row * skeleton.joints) as usize;
