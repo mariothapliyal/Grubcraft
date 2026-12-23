@@ -281,6 +281,8 @@ pub(crate) struct Level {
     /// Indices count from the start of the shared vertex buffer.
     pub mesh: [u32; 2],
     pub shadow_mesh: [u32; 2],
+    /// The level's mesh is painted with a material, not in vertex colours.
+    pub textured: bool,
 }
 
 /// Every model's levels laid out for the GPU.
@@ -331,7 +333,11 @@ fn level_vertices(m: &Models<'_>) -> Levels {
             } else {
                 add(shadow_lod)
             };
+            let textured = mesh(lod).first().is_some_and(|&i| {
+                m.vertices[(r.first_vertex + u32::from(i)) as usize].material > 0
+            });
             *level = Level {
+                textured,
                 first,
                 len: out.vertices.len() as u32 - first,
                 mesh: main,
@@ -1492,7 +1498,7 @@ impl SoldiersGpu {
                 mesh: level.mesh,
                 shadow_mesh: level.shadow_mesh,
                 len: level.len,
-                textured: r.textured,
+                textured: r.textured && level.textured,
                 shadowless: r.shadowless,
                 on_screen: r.on_screen,
                 figure: r.figure,
@@ -1595,7 +1601,7 @@ impl SoldiersGpu {
                     asked: load.asked,
                     level: r.levels[load.lod],
                     at,
-                    textured: r.textured,
+                    textured: r.textured && r.levels[load.lod].textured,
                     on_screen: r.on_screen,
                     figure: r.figure,
                 });
