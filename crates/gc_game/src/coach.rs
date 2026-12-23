@@ -583,7 +583,7 @@ pub(crate) fn draw_marks(
                 // Off the view, the ring stands at the edge it is past.
                 let [x, y] = at(p);
                 let x = (x as i32).clamp(field.x + 40, (field.right() - 40).max(field.x + 40));
-                let y = (y as i32).clamp(field.y + 60, (field.bottom() - 40).max(field.y + 60));
+                let y = (y as i32).clamp(field.y + 60, (field.bottom() - 80).max(field.y + 60));
                 draw_ring(draw, x, y, 26, ms);
             }
             Mark::Button(i) => {
