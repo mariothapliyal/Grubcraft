@@ -3384,8 +3384,8 @@ mod tests {
             "{under:?}"
         );
         assert_eq!(small.field.intersect(under), Some(under));
-        let least = HudLayout::new((640, 360));
-        let under = least.big_map((640, 360), true);
+        let least = HudLayout::new((853, 480));
+        let under = least.big_map((853, 480), true);
         assert_eq!(least.field.intersect(under), Some(under));
         let mut hud = Hud::default();
         run_on(

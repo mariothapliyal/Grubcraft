@@ -754,10 +754,13 @@ impl<N: Network> Menu<N> {
         // makes room for it only in a window too short to fit it below, so
         // the buttons don't move when the line appears in most windows.
         let show_update = self.update.is_some() && !self.in_match;
+        // The line under the name goes where the window is short.
+        let tall = h >= 560;
+        let head = if tall { 104 } else { 74 };
         let layout = |below: i32| {
             // Up to 66 pixels for each button and its gap, less in a short window.
-            let step = ((h - below - 104 - 12 - 48) / count).clamp(36, 66);
-            let panel = centered((w, h - below), 460, 104 + count * step + 12);
+            let step = ((h - below - head - 12 - 48) / count).clamp(33, 66);
+            let panel = centered((w, h - below), 460, head + count * step + 12);
             (step, panel)
         };
         let (mut step, mut panel) = layout(0);
@@ -770,15 +773,17 @@ impl<N: Network> Menu<N> {
         let title = "GRUBCRAFT";
         let banner_w = crate::draw::text_width(title, 3) + 40;
         ui.banner(panel.x + (panel.w - banner_w) / 2, panel.y - 14, 3, title);
-        ui.label_centered(
-            Rect::new(panel.x, panel.y + 72, panel.w, 16),
-            1,
-            theme::INK_MUTED,
-            "Command regiments across the body of a fallen Titan",
-        );
+        if tall {
+            ui.label_centered(
+                Rect::new(panel.x, panel.y + 72, panel.w, 16),
+                1,
+                theme::INK_MUTED,
+                "Command regiments across the body of a fallen Titan",
+            );
+        }
         let mut stack = Stack {
             x: panel.x + 50,
-            y: panel.y + 104,
+            y: panel.y + head,
             w: panel.w - 100,
             gap,
         };
@@ -862,9 +867,12 @@ impl<N: Network> Menu<N> {
             action = asked;
         }
         let version = format!("Grubcraft {}", self.version);
-        ui.label(12, h - 24, 1, theme::MUTED, &version);
         let hint = "Esc closes menus";
-        ui.label_right(w - 12, h - 24, 1, theme::MUTED, hint);
+        // The update line reaches down over them in a short window.
+        if !show_update || panel.bottom() + 12 + UPDATE_STRIP_H <= h - 24 {
+            ui.label(12, h - 24, 1, theme::MUTED, &version);
+            ui.label_right(w - 12, h - 24, 1, theme::MUTED, hint);
+        }
         // Why a button did nothing (the unit viewer without its models),
         // on the bottom line between the version and the hint.
         if let Some((text, _)) = &self.message {
@@ -4313,6 +4321,39 @@ mod tests {
                 let what = format!("{page:?} for {mode:?}");
                 crate::text_check::text_keeps_to_its_place(&what, &h.ui.draw, screen);
             }
+        }
+        for screen in crate::text_check::screens() {
+            let check = |h: &mut Harness, what: &str| {
+                h.ui.begin_frame(UiInput::default(), screen);
+                h.menu.frame(&mut h.ui);
+                h.ui.end_frame();
+                crate::text_check::text_keeps_to_its_place(what, &h.ui.draw, screen);
+                let foot = (h.ui.draw.quads.iter())
+                    .map(|q| i32::from(q.pos[1]) + i32::from(q.size[1]))
+                    .max();
+                assert!(foot <= Some(screen.1), "{what} at {screen:?}: {foot:?}");
+            };
+            let mut h = Harness::new();
+            for page in settings_pages::Page::ALL {
+                h.menu.show(Screen::Settings);
+                h.menu.page = page;
+                check(&mut h, &format!("{page:?} settings"));
+            }
+            for (opponents, allies) in [(1, 0), (2, 3), (5, 0)] {
+                h.menu.settings.skirmish.opponents = opponents;
+                h.menu.settings.skirmish.allies = allies;
+                h.menu.show(Screen::Skirmish);
+                check(&mut h, "Skirmish");
+            }
+            h.menu.show(Screen::Main);
+            h.menu.welcome = true;
+            check(&mut h, "the welcome card");
+            h.menu.welcome = false;
+            h.menu.set_unfinished(Some("Field Battle, 1:23:40"));
+            h.menu.set_update(Some(UpdateNote::Available("A newer build is out".into())));
+            check(&mut h, "the main menu with an update");
+            let mut h = in_match_with(SurrenderItem::Ready);
+            check(&mut h, "the main menu in a match");
         }
     }
 }

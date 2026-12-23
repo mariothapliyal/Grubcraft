@@ -262,7 +262,8 @@ pub struct RendererOptions {
     /// Frames the GPU may queue (1 to 3). Each holds a full-window image.
     pub frame_latency: u32,
     /// Fraction of the window's pixels to render (0.25 to 1.0); the system
-    /// compositor scales the image up to fill the window.
+    /// compositor scales the image up to fill the window. Under Vulkan it
+    /// does not, and only the world is drawn smaller.
     pub render_scale: f32,
     pub draw_terrain: bool,
     pub draw_blocks: bool,
@@ -866,6 +867,9 @@ pub struct Renderer {
     /// The 3D world's resolution as a share of the frame's, each way (see
     /// [`Renderer::set_world_scale`]).
     world_scale: f32,
+    /// [`RendererOptions::render_scale`] where the system does not stretch
+    /// a small surface, so that the world alone takes it; else 1.
+    world_share: f32,
 }
 
 /// How many driver messages are kept between two looks at them, and how
@@ -1062,13 +1066,18 @@ impl Renderer {
         window_height: u32,
         options: RendererOptions,
     ) -> Result<Renderer, InitError> {
+        let (surface, adapter) = open_adapter(target).await?;
+        // Vulkan shows a surface smaller than its window as it is, in the
+        // corner: there only the world is drawn smaller.
+        let stretched = adapter.get_info().backend != wgpu::Backend::Vulkan;
+        let share = options.render_scale.clamp(0.25, 1.0);
+        let (render_scale, world_share) = if stretched { (share, 1.0) } else { (1.0, share) };
         let options = RendererOptions {
             frame_latency: options.frame_latency.clamp(1, 3),
-            render_scale: options.render_scale.clamp(0.25, 1.0),
+            render_scale,
             ..options
         };
         let (width, height) = scaled(window_width, window_height, options.render_scale);
-        let (surface, adapter) = open_adapter(target).await?;
         let downlevel = adapter.get_downlevel_capabilities().flags;
         // The HDR image at 4 bytes a pixel where the GPU can draw into that
         // format (Apple, most desktop GPUs), else 8.
@@ -1690,7 +1699,7 @@ impl Renderer {
             + particles.fixed_bytes()
             + chunk_instances.size();
 
-        Ok(Renderer {
+        let mut renderer = Renderer {
             surface,
             device,
             queue,
@@ -1781,7 +1790,12 @@ impl Renderer {
             timing: false,
             covered: 0.0,
             world_scale: 1.0,
-        })
+            world_share,
+        };
+        if world_share < 1.0 {
+            renderer.remake_world_targets();
+        }
+        Ok(renderer)
     }
 
     /// Whether the GPU can time its passes (`gpu_times` answers).
@@ -2444,7 +2458,8 @@ impl Renderer {
 
     /// The size of the images the 3D world is drawn into.
     pub fn world_size(&self) -> (u32, u32) {
-        scaled(self.config.width, self.config.height, self.world_scale)
+        let scale = self.world_scale * self.world_share;
+        scaled(self.config.width, self.config.height, scale)
     }
 
     /// Draw the 3D world at `scale` of the frame's resolution each way (0.5
@@ -3388,7 +3403,7 @@ impl Renderer {
             &look,
             frame.time_seconds,
             &cinema,
-            self.world_scale,
+            self.world_scale * self.world_share,
             &self.quality,
             self.options.filmic && self.filmic_tuned,
             self.world_size().1,
