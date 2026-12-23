@@ -3394,6 +3394,7 @@ mod tests {
             (why::CHAMPION, m::WHY_CHAMPION),
             (why::HERO, m::WHY_HERO),
             (why::GROUND, m::WHY_GROUND),
+            (why::TERROR, m::WHY_TERROR),
         ] {
             assert_eq!(ui, sim);
         }

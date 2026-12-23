@@ -74,6 +74,7 @@ mod siege_story;
 mod siege_streets;
 mod siege_survey;
 mod siege_tower;
+mod signatures;
 mod titan;
 mod town;
 mod wall_line;
@@ -142,6 +143,7 @@ const SCENARIOS: &[Scenario] = &[
     heroes::SCENARIO,
     possessed::SCENARIO,
     abilities::SCENARIO,
+    signatures::SCENARIO,
     dropped::SCENARIO,
     high_water::SCENARIO,
     prisoners::SCENARIO,

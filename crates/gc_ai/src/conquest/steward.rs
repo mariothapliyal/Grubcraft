@@ -38,7 +38,7 @@ use super::Sense;
 use super::beat::Beat;
 use super::kit::{EconomyStyle, KitBuilding, KitUnit};
 use super::strategy::{Early, Fortify};
-use super::{marshal, placing, sovereign, spymaster};
+use super::{marshal, menders, placing, sovereign, spymaster};
 use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
 use crate::perception::{Class, Seen, to_fx, to_fx_vec, v2};
@@ -1828,6 +1828,17 @@ impl Steward {
                 count(u, &mut by_class, &mut breakers, &mut pieces);
             }
         }
+        // The menders it has, has queued and has ordered.
+        let mut tending = (s.view.regiments.iter())
+            .filter(|r| r.owner == s.party && menders::is_mender(s, r.unit))
+            .count()
+            + (look.mine.iter())
+                .flat_map(|m| p.queue_of(m.view.handle))
+                .filter(|&&u| menders::is_mender(s, u))
+                .count()
+            + (self.busy.iter())
+                .filter(|b| b.1.is_some_and(|u| menders::is_mender(s, u)))
+                .count();
         bank.supply_used += self.supply_waiting(s, look) + self.company_supply(s);
         let (save_grub, save_marrow) = self.ledger.saving;
         let save_grub = save_grub + self.rafts_due();
@@ -1848,7 +1859,14 @@ impl Steward {
                 .filter(|u| s.world.trains(s.party, m.view.building, u.id))
                 .filter(|u| u.fighter && u.unit.tier <= look.tier)
                 .collect();
-            if options.is_empty() {
+            // A mender for every few fighters comes before the next of those.
+            let fighters = by_class.iter().sum::<usize>();
+            let mender = (s.kit.units.iter())
+                .filter(|u| s.world.trains(s.party, m.view.building, u.id))
+                .filter(|u| u.unit.tier <= look.tier && menders::is_mender(s, u.id))
+                .filter(|_| s.plan.weighs_odds)
+                .find(|_| tending < menders::wanted(fighters));
+            if options.is_empty() && mender.is_none() {
                 continue;
             }
             let fighters: usize = by_class.iter().sum::<usize>() + breakers;
@@ -1898,7 +1916,10 @@ impl Steward {
                 let (g, m) = (u32::from(u.unit.cost_grub), u32::from(u.unit.cost_marrow));
                 (g == 0 || bank.grub >= g + save_grub) && (m == 0 || bank.marrow >= m + save_marrow)
             };
-            let Some(unit) = options.into_iter().find(paid) else {
+            let Some(unit) = mender
+                .filter(paid)
+                .or_else(|| options.into_iter().find(paid))
+            else {
                 continue;
             };
             let (g, mr) = (
@@ -1935,6 +1956,9 @@ impl Steward {
             bank.grub -= g;
             bank.marrow -= mr;
             bank.supply_used += u32::from(unit.unit.supply);
+            if mender.is_some_and(|u| u.id == unit.id) {
+                tending += 1;
+            }
             count(unit.id, &mut by_class, &mut breakers, &mut pieces);
             self.busy.push((m.view.handle, Some(unit.id), s.now));
             if s.plan.train_gap > 0 {

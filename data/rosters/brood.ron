@@ -658,7 +658,7 @@
                 (
                     name: "Scything Arms",
                     kind: Passive,
-                    effect: "+30% damage to Monsters (on top of the Spear class bonus against Cavalry).",
+                    effect: "+30% damage to monsters.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),

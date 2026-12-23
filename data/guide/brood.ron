@@ -75,7 +75,7 @@
         (
             name: "Moth Roost",
             blurb: "Hatches Drone-Moths, your fast scouts. Tier 2, needs Marrow. They walk for now; flight is planned.",
-            summary: "Lets larvae hatch into Drone-Moths, fast and fragile scouts. Tier 2 and needs Marrow. They walk for now; flight is planned. Build one to find the enemy and to hunt artillery that has no guard.",
+            summary: "Lets larvae hatch into Drone-Moths, fast and fragile scouts that see far in the fog. Tier 2 and needs Marrow. They walk for now; flight is planned. Build one to find the enemy and to hunt artillery that has no guard.",
             notes: [],
             tips: [
                 (icon: Bow, text: "Scout with Drone-Moths: they are fast, so get them out again before anything reaches them."),
@@ -349,8 +349,8 @@
         ),
         (
             name: "Reclaimer",
-            tagline: "Support: a weak fighter for now.",
-            summary: "A support unit whose work is planned, not in the game yet. It fights poorly and costs 2 supply, so there is no reason to hatch it today.",
+            tagline: "Healer: mends whoever rests near it.",
+            summary: "A healer that fights poorly. Your regiments within 6 tiles of it that aren't fighting slowly mend. Keep one a little behind the army and rest there between fights; two together mend no faster. Eating corpses for Grub is planned.",
         ),
         (
             name: "Spitters",
@@ -375,7 +375,7 @@
         (
             name: "Drone-Moths",
             tagline: "Scouts: fast and fragile.",
-            summary: "Fast scouts hatched at a Moth Roost. They walk for now; flight is planned. Good for finding the enemy and for hunting artillery and workers that stand alone.",
+            summary: "Fast scouts hatched at a Moth Roost. They see further than any ground troop in the fog. They walk for now; flight is planned. Good for finding the enemy and for hunting artillery and workers that stand alone.",
         ),
         (
             name: "Broodmother Bulk",
@@ -385,7 +385,7 @@
         (
             name: "Colossus Maw",
             tagline: "Monster: huge and hard to bring down.",
-            summary: "A tier-3 monster. It crushes infantry; focused ranged fire and heroes bring it down. Hatched at the Gorge.",
+            summary: "A tier-3 monster. It crushes infantry, swallows a few soldiers whole every 20 seconds to heal itself, and frightens every enemy near it; focused ranged fire and heroes bring it down. Hatched at the Gorge.",
         ),
         (
             name: "Spawnlings",

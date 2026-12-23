@@ -118,7 +118,7 @@
         (
             name: "Kite Loft",
             blurb: "Builds War Kites, the Clans' fast scouts. Tier 2, needs Marrow. They walk for now; flight is planned.",
-            summary: "Builds War Kites, fast and fragile scouts. Tier 2 and needs Marrow. They walk for now; flight is planned. Build one to find the enemy and to hunt workers and artillery that stand alone.",
+            summary: "Builds War Kites, fast and fragile scouts that see far in the fog. Tier 2 and needs Marrow. They walk for now; flight is planned. Build one to find the enemy and to hunt workers and artillery that stand alone.",
             notes: [],
             tips: [
                 (icon: Bow, text: "Scout with War Kites: they are fast, so get them out again before anything reaches them."),
@@ -399,7 +399,7 @@
         (
             name: "Katana Samurai",
             tagline: "Elite heavy infantry: your shock core.",
-            summary: "Elite swordsmen with strong attack and defence, and steady nerves. They beat light infantry and spears but fear archers and monsters. Tier 2 and Marrow: your shock core once the Keep stands.",
+            summary: "Elite swordsmen with strong attack and defence, and steady nerves. They shout as they meet the enemy, which shakes every enemy close by. They beat light infantry and spears but fear archers and monsters. Tier 2 and Marrow: your shock core once the Keep stands.",
         ),
         (
             name: "Mounted Samurai",
@@ -414,17 +414,17 @@
         (
             name: "Ember Rocket Cart",
             tagline: "Artillery: long-range fire.",
-            summary: "Long-range artillery that outranges archers. Keep it behind a line of spears: it is helpless once cavalry arrives.",
+            summary: "Long-range artillery that outranges archers. Its rockets burst on whoever stands near where they land, friends too, and it cannot fire at anything closer than 10 tiles. Keep it behind a line of spears: it is helpless once cavalry arrives.",
         ),
         (
             name: "War Kite",
             tagline: "Scout: fast and fragile.",
-            summary: "A fast, fragile scout. It walks for now; flight is planned. Use it to find the enemy and to catch workers and artillery that stand alone, and run from anything that fights back.",
+            summary: "A fast, fragile scout that sees further in the fog than any ground troop. It walks for now; flight is planned. Use it to find the enemy and to catch workers and artillery that stand alone, and run from anything that fights back.",
         ),
         (
             name: "Oni-Bound",
             tagline: "Monster: huge hit points and crushing blows.",
-            summary: "A bound giant with huge hit points and crushing blows. Archers and heroes counter it, so keep it moving into the enemy's line. Tier 3.",
+            summary: "A bound giant with huge hit points and crushing blows. Every enemy near it loses heart. Archers and heroes counter it, so keep it moving into the enemy's line. Tier 3.",
         ),
         (
             name: "Spectral Samurai",

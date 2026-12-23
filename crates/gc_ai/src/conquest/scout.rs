@@ -12,7 +12,7 @@ use glam::Vec2;
 use super::strategy::Scouting;
 use super::{Sense, spymaster};
 use crate::orders::{ROUTINE, Want};
-use crate::perception::{Seen, v2};
+use crate::perception::{Seen, fx, v2};
 
 /// The scout needs an army of at least this many fighters (itself counted)
 /// before it is taken from it: a level that scouts all game can spare one
@@ -437,9 +437,9 @@ impl Scout {
         if self.places.iter().all(|p| p.own) {
             return;
         }
-        let fastest = waiting
-            .iter()
-            .max_by(|a, b| s.view.pace(a).total_cmp(&s.view.pace(b)));
+        // The fastest, and best one that sees far (`gc_sim::tricks`).
+        let eyes = |r: &Seen| s.view.pace(r) * fx(s.view.unit(r).stats.sight());
+        let fastest = waiting.iter().max_by(|a, b| eyes(a).total_cmp(&eyes(b)));
         if let Some(r) = fastest {
             self.duty = Duty::Out {
                 regiment: r.handle,

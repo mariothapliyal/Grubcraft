@@ -13,7 +13,7 @@ use crate::guide_data::{fact, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, morale,
-    prisoners, relations, shrines, siege, siege_kit, sites, terrain, titan, vision,
+    prisoners, relations, shrines, siege, siege_kit, sites, terrain, titan, tricks, vision,
 };
 use gc_ui::guide::GuideEntry;
 
@@ -175,6 +175,14 @@ fn fog_of_war_entry() -> GuideEntry {
         &mut f,
         "Sight",
         format!("{} edge to edge", fx_tiles(vision::SIGHT)),
+    );
+    fact(
+        &mut f,
+        "From above",
+        format!(
+            "War Kites, Skyglass, Drone-Moths and Lantern Wraiths see {}",
+            fx_tiles(tricks::HIGH_SIGHT)
+        ),
     );
     fact(
         &mut f,
@@ -381,6 +389,16 @@ fn morale_entry() -> GuideEntry {
             morale::FLANK_SHOCK,
             morale::OUTNUMBERED_2,
             morale::OUTNUMBERED_3
+        ),
+    );
+    fact(
+        &mut f,
+        "Terror",
+        format!(
+            "Enemies within {} of a monster lose {} a second, {} when it charges them",
+            tiles(tricks::TERROR_TILES),
+            morale_points(tricks::TERROR_DRAIN as i16),
+            tricks::TERROR_SHOCK
         ),
     );
     fact(

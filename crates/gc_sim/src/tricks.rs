@@ -88,7 +88,7 @@ pub const AIR: u32 = 1 << (TARGETS + 2);
 pub const CRYSTAL: u32 = 1 << (TARGETS + 3);
 
 /// Every bit that means something.
-pub const ALL: u32 = (KIAI << 1) - 1 | ARMOURED | MONSTER | AIR | CRYSTAL;
+pub const ALL: u32 = ((KIAI << 1) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL;
 
 /// How near [`TERROR`] is felt, edge to edge, in tiles.
 pub const TERROR_TILES: i32 = 10;
@@ -254,7 +254,10 @@ impl Regiments {
     /// Regiment slot `i` tore `priced` / `full` of its price's worth off a
     /// building (see [`REPOSSESS`]).
     pub(crate) fn repossess(&mut self, i: usize, priced: u64, full: u64) {
-        let owed = priced * REPOSSESS_PERCENT * u64::from(REPOSSESS_SCALE) / (100 * full);
+        // To the nearest: a building takes hundreds of blows, and rounding
+        // each down kept back a twentieth of the pay.
+        let full = 100 * full;
+        let owed = (priced * REPOSSESS_PERCENT * u64::from(REPOSSESS_SCALE) + full / 2) / full;
         self.repossessed[i] =
             self.repossessed[i].saturating_add(owed.min(u64::from(u16::MAX)) as u16);
     }
@@ -284,8 +287,7 @@ fn near(
     units: &[UnitStats],
     stances: &Stances,
     i: usize,
-    trick: u32,
-    tiles: i32,
+    (trick, tiles): (u32, i32),
     whose: Whose,
 ) -> bool {
     let at = placement!(regs, stances);
@@ -321,7 +323,7 @@ pub(crate) fn fear(
         return 0;
     }
     let foes = Whose::Foes(regs.owner[i], regs.band[i]);
-    let near = |trick, tiles| near(regs, combat, units, stances, i, trick, tiles, foes);
+    let near = |trick, tiles| near(regs, combat, units, stances, i, (trick, tiles), foes);
     if play & DREAD_LIGHT != 0 && near(DREAD_LIGHT, DREAD_TILES) {
         DREAD_DRAIN
     } else if play & TERROR != 0 && near(TERROR, TERROR_TILES) {
@@ -478,8 +480,7 @@ impl World {
                 &self.units,
                 &self.stances,
                 i,
-                trick,
-                tiles,
+                (trick, tiles),
                 friends,
             )
         };

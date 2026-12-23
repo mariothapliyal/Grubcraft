@@ -831,7 +831,6 @@
                 (
                     name: "High Watch",
                     kind: Passive,
-                    radius: 18.0,
                     effect: "In fog of war it sees 44 tiles instead of the usual 32.",
                     primitives: [Reveal],
                     built: Some(Rule),

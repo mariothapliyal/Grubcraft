@@ -3931,7 +3931,9 @@ impl Combat {
         {
             return Some(j);
         }
-        let mut best: Option<(u64, usize)> = None;
+        // The nearest; but for rockets, which burst on friends too, first the
+        // nearest nobody is locked with.
+        let mut best: Option<(bool, u64, usize)> = None;
         // Look as far as high ground could carry, then check each.
         let reach = terrain.reach(vision.reach_any(range));
         self.near_enemies(me, reach, owner, |j| {
@@ -3953,13 +3955,12 @@ impl Combat {
                 return;
             }
             let d = (regs.position[j] - me).length_sq_raw();
-            if terrain.in_range(range_at(j), me, regs.position[j])
-                && best.is_none_or(|(bd, bj)| (d, j) < (bd, bj))
-            {
-                best = Some((d, j));
+            let key = (salvo && regs.engaged[j].is_some(), d, j);
+            if terrain.in_range(range_at(j), me, regs.position[j]) && best.is_none_or(|b| key < b) {
+                best = Some(key);
             }
         });
-        best.map(|(_, j)| j)
+        best.map(|(.., j)| j)
     }
 
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {

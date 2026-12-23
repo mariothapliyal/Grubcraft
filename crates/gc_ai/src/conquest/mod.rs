@@ -15,6 +15,7 @@ pub mod creeper;
 pub mod fordwatch;
 pub mod kit;
 pub mod marshal;
+mod menders;
 pub mod opening;
 mod pilgrim;
 pub mod placing;

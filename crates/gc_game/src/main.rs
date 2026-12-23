@@ -2061,8 +2061,8 @@ impl Running {
                     r.handle.index,
                 );
             }
-            // A hasted, marching, steadfast or summoned regiment glows round
-            // its block, the summoned ones faintly.
+            // A regiment hasted, marching, steadfast, summoned, sung to,
+            // eaten by acid or choked by spores glows round its block.
             let auras = [
                 (buildings::Aura::Haste, self.world.regiment_haste(r.handle)),
                 (buildings::Aura::March, self.world.regiment_march(r.handle)),
@@ -2075,6 +2075,8 @@ impl Running {
                     self.world.regiment_summoned(r.handle),
                 ),
                 (buildings::Aura::Sung, u16::from(r.sung)),
+                (buildings::Aura::Acid, u16::from(r.acid)),
+                (buildings::Aura::Spores, u16::from(r.spored)),
             ];
             for (aura, left) in auras {
                 if left == 0 {

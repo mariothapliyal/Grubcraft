@@ -21,6 +21,7 @@ mod answer;
 use super::beat::Beat;
 use super::calls::{Calls, Say};
 use super::creeper::Creeper;
+use super::menders;
 use super::pilgrim::Pilgrim;
 use super::raider::Raider;
 use super::scout::Scout;
@@ -628,6 +629,7 @@ impl Marshal {
             self.raider.steer(s, &mut self.wants);
             self.creeper.steer(s, &mut self.wants);
             self.pilgrim.steer(s, &mut self.wants);
+            menders::steer(s, &army, &self.out, self.rally, &mut self.wants);
             for note in self.fordwatch.watch(s, c.crests, &mut self.wants) {
                 c.journal.note(s.now, note);
             }

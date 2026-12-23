@@ -111,7 +111,7 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
   - **Covered Roof** · passive — Takes 50% less damage from ranged volleys. [ModifyStat]
   - *Flags: siege only.*
 - **Katana Samurai**
-  - **Kiai** · active · 45 s · radius 6 — A battle shout: enemy regiments in contact or within 6 tiles lose 12 morale; the samurai gain 5. [AreaPulse, ModifyMorale]
+  - **Kiai** · autocast · 45 s · radius 6 — A battle shout as they meet the enemy, by themselves, at most every 45 s: enemy regiments within 6 tiles lose 12 morale; the samurai gain 5. [AreaPulse, ModifyMorale]
   - **Formation Discipline** · passive — As above. [ModifyStat]
 - **Mounted Samurai**
   - **Ride Down** · passive — +50% damage to routing regiments. [ModifyStat]
@@ -119,12 +119,12 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
 - **Yabusame Riders** (new)
   - **Parthian Shot** · passive — Can loose volleys while moving, at 75% accuracy; skirmishes by default (the Skirmish order is built since 2026-11-20; this ability, shooting on the move, is not yet). [ModifyStat]
 - **Ember Rocket Cart**
-  - **Rocket Salvo** · passive — Each volley bursts over a 3-tile radius and can hit friends. [Damage, AreaPulse]
+  - **Rocket Salvo** · passive — Each volley also bursts at half strength on every other regiment within 3 tiles of where it lands, friends too. Cannot fire at regiments closer than 10 tiles. [Damage, AreaPulse]
   - **Screaming Fire** · passive — Regiments hit lose 4 extra morale per salvo. [ModifyMorale]
   - *Flags: friendly fire. Cannot fire at targets closer than 10 tiles (proposed min range).*
 - **War Kite**
   - **Fire Pots** · passive — Its drops set structures burning (3 damage a second for 5 s). [ApplyStatus]
-  - **High Watch** · passive — Sees 18 tiles instead of the usual 12. [Reveal] *(Not built; every regiment sees 32 tiles in fog of war today, `gc_sim::vision::SIGHT`.)*
+  - **High Watch** · passive — In fog of war it sees 44 tiles instead of the usual 32. [Reveal]
   - *Flags: flying, anti-air.*
 - **Oni-Bound**
   - **Terror** · aura · radius 10 — Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10. [ModifyMorale]
@@ -208,14 +208,14 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
   - **Burrow In** · order — Burrows into a seep (up to 5 per seep) and delivers Grub through the vein network; burrowed Gnawers are hidden and cannot be harmed except by Titan Events. [Burrow, Gather]
   - **Grow Structure** · order — The Gnawer is consumed to grow a Brood structure. [Construct]
 - **Skitterlings** (existing)
-  - **Swarm Instinct** · passive — Brood regiments lose 30% less morale from casualties but 50% more when a nearby hero dies. [ModifyMorale]
+  - **Swarm Instinct** · passive — Loses 30% less morale from casualties, but 50% more when a hero of yours dies nearby. [ModifyMorale]
   - **Metamorphosis** · order — Evolves into Spitters or Burrowers. [Transform]
 - **Chitin Guard**
   - **Hunker** · toggle — +20 melee defence, −50% speed. [ModifyStat]
   - **Metamorphosis** · order — Evolves into Mantid Reapers or Shellbacks. [Transform]
 - **Reclaimer**
   - **Digest** · autocast — Eats a corpse every 0.5 s within 2 tiles, 2 Grub each. [Economy, RaiseCorpses]
-  - **Mending Ooze** · aura · radius 6 — Friendly regiments out of combat regain 1 hit point per model every 5 s. [Heal]
+  - **Mending Ooze** · aura · radius 6 — Friendly regiments within 6 tiles that aren't fighting regain 1 hit point per soldier every 5 s. [Heal]
 - **Spitters**
   - **Acid** · passive — Regiments hit lose 10 melee defence for 8 s (stacks twice). [ApplyStatus]
   - *Flags: anti-air.*
@@ -230,14 +230,14 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
   - **Spines** · passive — Its volleys can only target air regiments. [ModifyStat]
   - *Flags: anti-air.*
 - **Drone-Moths**
-  - **Spore Bomb** · passive — Regiments hit get −15% ranged accuracy for 6 s. [ApplyStatus]
+  - **Spore Bomb** · passive — Regiments hit shoot 15% less accurately for 6 s. [ApplyStatus]
   - **Antennae** · aura · radius 10 — Detects burrowed and hidden units. [Reveal]
   - *Flags: flying, detector.*
 - **Broodmother Bulk**
   - **Larva Sac** · passive — Each sac bursts over a 2-tile radius (can hit friends) and hatches a Spawnlings regiment at the impact point for 20 s. [SpawnVolley, Summon, AreaPulse]
   - *Flags: friendly fire.*
 - **Colossus Maw**
-  - **Devour** · active · 20 s — Swallows 3 models of a non-monster regiment it is fighting, healing 40 hit points per model. [Damage, Heal]
+  - **Devour** · autocast · 20 s — Every 20 s, by itself, it swallows 3 soldiers of the regiment it fights (not monsters or heroes), healing 40 hit points for each. [Damage, Heal]
   - **Terror** · aura · radius 10 — Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10. [ModifyMorale]
   - *Flags: terror.*
 - **Spawnlings**
@@ -299,7 +299,7 @@ The Choir has no summoned units.
 - **Tuner**
   - **Construct** · order — Builds Choir structures inside a Resonator's field and repairs them (10 hit points a second by design; built at 8). Tuners do not gather. [Construct]
 - **Shardlings** (existing)
-  - **Shatter** · passive — Each model that dies bursts for 3 damage to enemies within 1.5 tiles. [Damage, AreaPulse]
+  - **Shatter** · passive — Each soldier that dies bursts for 3 damage on every enemy regiment within 1.5 tiles. [Damage, AreaPulse]
 - **Prism Lancers**
   - **Refraction** · passive — A beam volley that passes through an allied Crystal regiment splits into two volleys of 75% damage aimed at the two nearest enemies past it. [SpawnVolley]
   - *Flags: direct fire (needs line of sight), anti-air.*
@@ -312,9 +312,9 @@ The Choir has no summoned units.
   - *Flags: flying, anti-air, direct fire.*
 - **Conductor**
   - **Mobile Resonator** · toggle — Anchors in 3 s; while anchored it cannot move and counts as a Resonator (links chords, powers structures, tunes a seep within 4 tiles). [Construct, Economy]
-  - **Tuning Fork** · aura · radius 8 — Crystal regiments regain 1 hit point per model every 4 s. [Heal]
+  - **Tuning Fork** · aura · radius 8 — Crystal regiments within 8 tiles regain 1 hit point per soldier every 4 s. [Heal]
 - **Monolith**
-  - **Sonic Beam** · passive — ×3.0 damage to structures. [ModifyStat]
+  - **Sonic Beam** · passive — x3.0 damage to structures. [ModifyStat]
   - **Terror** · aura · radius 10 — Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10. [ModifyMorale]
   - *Flags: terror, direct fire.*
 
@@ -398,14 +398,14 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
   - **Audit** · passive — Bolts pierce armour: +30% damage to Heavy and Cavalry. [ModifyStat]
   - *Flags: direct fire, anti-air.*
 - **Gravewardens** (new)
-  - **Unfeeling** · passive — Flank and rear hits only deal ×1.2 and ×1.4 damage (not ×1.4 and ×1.8). [ModifyStat]
+  - **Unfeeling** · passive — Flank and rear hits only deal x1.2 and x1.4 damage (not x1.4 and x1.8). [ModifyStat]
   - **Undead** · passive — As above. [ModifyMorale]
   - *Flags: undead.*
 - **Debt Collectors**
-  - **Repossess** · passive — Every 2 damage dealt to a structure steals 1 Grub. [Economy] *(Not built yet.)*
+  - **Repossess** · passive — Takes back half the Grub price of the enemy buildings it tears down, blow by blow. [Economy]
   - *Living riders on undead horses: they rout.*
 - **Lantern Wraiths**
-  - **Dread Light** · aura · radius 8 — Enemy regiments lose 1.5 morale a second. [ModifyMorale]
+  - **Dread Light** · aura · radius 8 — Enemy regiments within 8 tiles lose 1.5 morale a second. [ModifyMorale]
   - **Undead** · passive — As above. [ModifyMorale]
   - *Flags: flying, undead.*
 - **Mausoleum Engine**
@@ -413,7 +413,7 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
   - **Siege Engine** · passive — ×3.0 damage to Fortified structures. [ModifyStat]
   - *Flags: undead.*
 - **The Insolvent**
-  - **Stitched Together** · passive — Regains 10 hit points for each corpse it walks over. [Heal, RaiseCorpses]
+  - **Stitched Together** · passive — When wounded, regains 10 hit points for each corpse under its feet, up to 4 a second. [Heal, RaiseCorpses]
   - **Terror** · aura · radius 10 — Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10. [ModifyMorale]
   - *Flags: undead, terror.*
 - **Bound Dead**

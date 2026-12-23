@@ -60,7 +60,7 @@ Buildings have one of three armour types (see [05 · Combat](05-combat.md#struct
 | Siege (Battering Ram, Mausoleum Engine) | ×2.0 | ×3.0 | ×2.0 |
 | Artillery (rocket carts, Broodmother Bulk) | ×1.5 | ×1.0 | ×1.5 |
 
-Abilities that already name structures (Fire Arrows, Fire Pots, Repossess, Sonic Beam, Prismatic Lance) apply on top of this table.
+Abilities that already name structures (Fire Arrows, Fire Pots, Repossess, Sonic Beam, Prismatic Lance) apply on top of this table. *Built: Repossess, Sonic Beam (`gc_sim::tricks`) and Prismatic Lance.*
 
 Towers shoot like a few archers on a roof. Each volley fires the listed number of shots, and every shot hits. Every tower outranges every regiment except artillery, siege and monsters (the longest is the Yumi Ashigaru at 30 tiles), so archers can't pick one off from beyond its reach.
 
