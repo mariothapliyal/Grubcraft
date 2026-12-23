@@ -1,13 +1,13 @@
 //! The Siege on screen (docs/48-siege.md, "Presentation"): a panel with the
-//! clock, which side the viewer is on and each holding with its holder and
-//! how far it is taken, a ring on the ground at each holding, and the news
-//! of holdings changing hands. All of it is read from the world; none of it
-//! changes play.
+//! side the viewer is on and each holding with its holder and how far it is
+//! taken, a ring on the ground at each holding, and the news of holdings
+//! changing hands. The clock and the keep's count are on the banners
+//! (`objectives`). All of it is read from the world; none of it changes play.
 
 use gc_render::BoxInstance;
+use gc_sim::PlayerId;
 use gc_sim::events::Event;
-use gc_sim::siege::{Holding, HoldingKind, KEEP_HOLD_SECS, TAKE_SECS, TAKE_TILES};
-use gc_sim::{PlayerId, TICKS_PER_SECOND};
+use gc_sim::siege::{Holding, HoldingKind, TAKE_SECS, TAKE_TILES};
 use gc_ui::draw::{text_height, text_width};
 use gc_ui::news::News;
 use gc_ui::ui::theme;
@@ -86,12 +86,6 @@ pub fn panel_order(holdings: &[Holding]) -> Vec<usize> {
 /// "taking 12/20 s".
 pub fn taking_text(secs: u8) -> String {
     format!("taking {}/{TAKE_SECS} s", secs.min(TAKE_SECS))
-}
-
-/// "Holding the keep 45/120 s" for `ticks` ticks held.
-pub fn keep_text(ticks: u32) -> String {
-    let secs = (ticks / TICKS_PER_SECOND).min(KEEP_HOLD_SECS);
-    format!("Holding the keep {secs}/{KEEP_HOLD_SECS} s")
 }
 
 /// The news line for a holding taken: `by_me` when the viewer took it,
@@ -199,9 +193,8 @@ impl Running {
         }
     }
 
-    /// The Siege panel: the clock, the viewer's side and each holding, at
-    /// the top right under the top bar, and where it is. Nothing outside a
-    /// Siege.
+    /// The Siege panel: the viewer's side and each holding, at the top right
+    /// under the top bar, and where it is. Nothing outside a Siege.
     pub(crate) fn draw_siege_panel(&mut self, screen: (i32, i32)) -> Option<gc_ui::Rect> {
         let view = self.world.siege_view()?;
         let side = self.sandbox.side;
@@ -212,21 +205,13 @@ impl Running {
             None => "nobody".to_string(),
         };
 
-        let clock = view.clock_end.map(|end| {
-            let left = end.saturating_sub(self.world.battle_ticks());
-            format!("Clock {}", crate::company_ui::clock(left))
-        });
         // A watcher outside the Siege sees no side of its own.
-        let role = if view.attacks(side) {
+        let head = if view.attacks(side) {
             "You attack"
         } else if view.defends(side) {
             "You defend"
         } else {
             "Watching"
-        };
-        let head = match &clock {
-            Some(c) => format!("{c}   {role}"),
-            None => role.to_string(),
         };
         // Each row: the name, a swatch of the holder's colour, the holder
         // and how far a taking has got.
@@ -259,11 +244,6 @@ impl Running {
         for w in self.world.siege_ways() {
             beats.push(way_line(w.open).to_string());
         }
-        let keep = (holdings
-            .iter()
-            .any(|h| h.last && h.holder.is_some_and(|p| view.attacks(p)))
-            && view.keep_held > 0)
-            .then(|| keep_text(view.keep_held));
 
         let scale = 1;
         let (h, pad) = (text_height(scale), 8);
@@ -274,7 +254,7 @@ impl Running {
             .map(|r| text_width(&r.name, scale))
             .max()
             .unwrap_or(0);
-        let mut w = text_width(&head, scale);
+        let mut w = text_width(head, scale);
         for r in &rows {
             let tail = if r.taking.is_empty() {
                 0
@@ -284,13 +264,10 @@ impl Running {
             let row_w = name_w + 8 + swatch + 4 + text_width(&r.holder, scale) + tail;
             w = w.max(row_w);
         }
-        if let Some(k) = &keep {
-            w = w.max(text_width(k, scale));
-        }
         for b in &beats {
             w = w.max(text_width(b, scale));
         }
-        let lines = 1 + rows.len() as i32 + beats.len() as i32 + i32::from(keep.is_some());
+        let lines = 1 + rows.len() as i32 + beats.len() as i32;
         let panel = gc_ui::Rect::new(
             screen.0 - w - 3 * pad,
             gc_ui::hud::TOP_BAR_HEIGHT + pad,
@@ -302,7 +279,7 @@ impl Running {
         draw.boxed(panel, theme::LINEN, 2);
         let x = panel.x + pad;
         let mut y = panel.y + pad / 2 + 2;
-        draw.text_bold(x, y, scale, theme::INK, &head);
+        draw.text_bold(x, y, scale, theme::INK, head);
         for r in &rows {
             y += line;
             let color = if r.last { theme::MADDER } else { theme::INK };
@@ -321,10 +298,6 @@ impl Running {
         for b in &beats {
             y += line;
             draw.text(x, y, scale, theme::INK, b);
-        }
-        if let Some(k) = &keep {
-            y += line;
-            draw.text_bold(x, y, scale, theme::MADDER, k);
         }
         Some(panel)
     }
@@ -426,6 +399,7 @@ impl Running {
 mod tests {
     use super::*;
     use gc_fixed::FxVec2;
+    use gc_sim::TICKS_PER_SECOND;
 
     fn holding(act: u8, last: bool) -> Holding {
         Holding {
@@ -459,10 +433,6 @@ mod tests {
     fn the_progress_lines_count_seconds() {
         assert_eq!(taking_text(12), "taking 12/20 s");
         assert_eq!(taking_text(200), "taking 20/20 s");
-        assert_eq!(
-            keep_text(TICKS_PER_SECOND * 45),
-            "Holding the keep 45/120 s"
-        );
     }
 
     #[test]
