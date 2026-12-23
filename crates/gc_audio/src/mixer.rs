@@ -39,8 +39,13 @@ const WIDE_OTHER: f32 = 0.28;
 const BLOCK: usize = 1024;
 /// Seconds a voice whose place is taken fades out over, so it doesn't click.
 const STEAL_FADE: f32 = 0.005;
-/// Stolen voices that can be fading out at once.
-const MAX_TAILS: usize = 8;
+/// Sounds that can be waiting for their moment to start (see
+/// [`Command::Play`]'s `delay`). One more is dropped.
+const MAX_WAITING: usize = 64;
+/// Added to what a voice's low-pass takes in, far too faint to hear: a clip
+/// that ends in silence would leave the filter in subnormal numbers, which
+/// many processors work out a hundred times more slowly.
+const FILTER_FLOOR: f32 = 1e-18;
 /// How much of a fully distant sound goes to the reverb.
 const REVERB_SEND: f32 = 0.55;
 /// How far (dB) music and beds drop under a charge crash, a collapse, a
@@ -149,6 +154,17 @@ impl Cursor {
     }
 }
 
+/// A sound effect to start: a [`Command::Play`] without its delay.
+#[derive(Clone, Copy)]
+struct Start {
+    sound: SoundId,
+    gain: u8,
+    pan: i8,
+    priority: u8,
+    dull: u8,
+    pitch: u8,
+}
+
 #[derive(Clone, Copy)]
 struct Voice {
     sound: SoundId,
@@ -161,13 +177,15 @@ struct Voice {
     /// Start order, to find the oldest.
     age: u32,
     active: bool,
+    /// Whether any of it has been mixed yet.
+    heard: bool,
     /// Its volume bus (a [`Bus`] as an index).
     bus: usize,
     /// Low-pass coefficient (1.0 = off) and its state: distance takes the
     /// highs off a sound.
     alpha: f32,
     lp: f32,
-    /// Frames before it starts.
+    /// Frames of the block being mixed before it starts.
     delay: u32,
     /// How much of it goes to the reverb.
     send: f32,
@@ -275,8 +293,11 @@ pub struct Mixer {
     age: u32,
     commands: Consumer,
     meter: Arc<Meter>,
-    /// Stolen voices fading out.
-    tails: [Voice; MAX_TAILS],
+    /// Stolen voices fading out: room for every voice stolen at once.
+    tails: [Voice; MAX_VOICES],
+    /// Sounds yet to start, and the frames until they do. They take a voice
+    /// only when their time comes.
+    waiting: [Option<(Start, u32)>; MAX_WAITING],
     reverb: Reverb,
     /// What the voices of a block send to the reverb.
     send: [f32; BLOCK],
@@ -304,6 +325,7 @@ impl Mixer {
             score: 0,
             age: 0,
             active: false,
+            heard: false,
             bus: 0,
             alpha: 1.0,
             lp: 0.0,
@@ -330,7 +352,8 @@ impl Mixer {
             age: 0,
             commands,
             meter,
-            tails: [silent; MAX_TAILS],
+            tails: [silent; MAX_VOICES],
+            waiting: [None; MAX_WAITING],
             reverb: Reverb::new(rate),
             send: [0.0; BLOCK],
             duck: 1.0,
@@ -348,9 +371,24 @@ impl Mixer {
                 pitch,
                 delay,
             } => {
-                let delay = (f32::from(delay) * DELAY_STEP * self.rate as f32) as u32;
-                self.play(sound, gain, pan, priority, dull, pitch, delay);
+                let start = Start {
+                    sound,
+                    gain,
+                    pan,
+                    priority,
+                    dull,
+                    pitch,
+                };
+                if delay == 0 {
+                    self.play(start, 0);
+                } else if let Some(free) = self.waiting.iter_mut().find(|w| w.is_none()) {
+                    let frames = f32::from(delay) * DELAY_STEP * self.rate as f32;
+                    *free = Some((start, frames as u32));
+                } else {
+                    self.meter.dropped.fetch_add(1, Ordering::Relaxed);
+                }
             }
+            Command::DropWaiting => self.waiting.fill(None),
             Command::Bed {
                 bed,
                 level,
@@ -374,6 +412,7 @@ impl Mixer {
                 for v in self.voices.iter_mut().chain(&mut self.tails) {
                     v.active = false;
                 }
+                self.waiting.fill(None);
                 self.reverb.clear();
                 for bed in self.beds.iter_mut().flatten() {
                     bed.target.0 = 0.0;
@@ -434,17 +473,17 @@ impl Mixer {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn play(
-        &mut self,
-        sound: SoundId,
-        gain: u8,
-        pan: i8,
-        priority: u8,
-        dull: u8,
-        pitch: u8,
-        delay: u32,
-    ) {
+    /// Start a sound `delay` frames into the block about to be mixed, in a
+    /// free voice or in place of one that matters less.
+    fn play(&mut self, start: Start, delay: u32) {
+        let Start {
+            sound,
+            gain,
+            pan,
+            priority,
+            dull,
+            pitch,
+        } = start;
         if sound.is_music() || sound.is_bed() {
             return;
         }
@@ -510,17 +549,18 @@ impl Mixer {
             score,
             age: self.age,
             active: true,
+            heard: false,
             bus: sound.bus() as usize,
             alpha: dull_alpha(dull, self.rate),
             lp: 0.0,
         };
     }
 
-    /// The voice in slot `i` is about to be taken: if it is sounding, it
+    /// The voice in slot `i` is about to be taken: if it has been heard, it
     /// carries on as a tail that fades out.
     fn fade_out(&mut self, i: usize) {
         let v = self.voices[i];
-        if !v.active || v.delay > 0 {
+        if !v.active || !v.heard {
             return;
         }
         // A free tail, or else the one nearest its end.
@@ -636,10 +676,27 @@ impl Mixer {
         self.meter.active.store(active as u32, Ordering::Relaxed);
     }
 
+    /// Start the waiting sounds whose time comes within the next `frames`.
+    fn start_due(&mut self, frames: u32) {
+        for k in 0..MAX_WAITING {
+            let Some((start, left)) = &mut self.waiting[k] else {
+                continue;
+            };
+            if *left >= frames {
+                *left -= frames;
+                continue;
+            }
+            let (start, left) = (*start, *left);
+            self.waiting[k] = None;
+            self.play(start, left);
+        }
+    }
+
     /// Add the sound effects and their reverb to a block of at most [`BLOCK`]
     /// frames. Returns how much room they ask music and beds to make.
     fn effects(&mut self, out: &mut [f32]) -> f32 {
         let frames = out.len() / 2;
+        self.start_due(frames as u32);
         let send = &mut self.send[..frames];
         send.fill(0.0);
         let mut sent = false;
@@ -656,15 +713,12 @@ impl Mixer {
                 v.active = false;
                 continue;
             };
-            let wait = (v.delay as usize).min(frames);
-            v.delay -= wait as u32;
-            if wait == frames {
-                continue;
-            }
-            if i < MAX_VOICES {
+            let wait = std::mem::take(&mut v.delay) as usize;
+            v.heard = true;
+            let tail = i >= MAX_VOICES;
+            if !tail {
                 duck = duck.max(v.duck * buses[v.bus]);
             }
-            let tail = i >= MAX_VOICES;
             let wet = v.send * 0.5;
             sent |= wet > 0.0 && left + right > 0.0;
             for (frame, send) in out.chunks_exact_mut(2).zip(send.iter_mut()).skip(wait) {
@@ -673,7 +727,7 @@ impl Mixer {
                     break;
                 };
                 if v.alpha < 1.0 {
-                    v.lp += v.alpha * (s - v.lp);
+                    v.lp += v.alpha * (s + FILTER_FLOOR - v.lp);
                     s = v.lp;
                 }
                 if tail {
@@ -1078,6 +1132,34 @@ mod tests {
     }
 
     #[test]
+    fn a_muffled_clip_with_a_silent_end_leaves_no_subnormals() {
+        let mut pcm = tone(500, 1.0, 0.2);
+        pcm.resize(8000, 0);
+        let blob: &'static [u8] = Box::leak(
+            write_bank(&[ClipSource {
+                id: SoundId::Clash,
+                rate: RATE,
+                looped: false,
+                pcm: &pcm,
+            }])
+            .into_boxed_slice(),
+        );
+        let (tx, rx) = channel(16);
+        let mut mixer = Mixer::new(
+            Bank::parse(blob).unwrap(),
+            RATE,
+            rx,
+            Arc::new(Meter::default()),
+        );
+        tx.push(muffled(SoundId::Clash, 255));
+        for _ in 0..790 {
+            render(&mut mixer, 10);
+            assert!(!mixer.voices[0].lp.is_subnormal());
+        }
+        assert!(mixer.voices[0].active, "still in its silent end");
+    }
+
+    #[test]
     fn pitch_changes_how_long_a_sound_lasts() {
         assert_eq!(pitch_ratio(128), 1.0);
         assert!((pitch_ratio(0) - 0.5).abs() < 1e-6);
@@ -1331,8 +1413,63 @@ mod tests {
         });
         // Half a second at 8 kHz, across two mixing blocks.
         assert_eq!(peak(&render(&mut mixer, 3999)), 0.0);
-        assert_eq!(meter.active.load(Ordering::Relaxed), 1);
+        assert_eq!(meter.active.load(Ordering::Relaxed), 0, "no voice yet");
         assert!(peak(&render(&mut mixer, 500)) > 0.05);
+        assert_eq!(meter.active.load(Ordering::Relaxed), 1);
+    }
+
+    fn late(sound: SoundId, delay: u8) -> Command {
+        Command::Play {
+            sound,
+            gain: 255,
+            pan: 0,
+            priority: 200,
+            dull: 0,
+            pitch: 128,
+            delay,
+        }
+    }
+
+    #[test]
+    fn a_waiting_sound_takes_no_voice_until_it_starts() {
+        let (mut mixer, tx, meter) = rig(4000);
+        for _ in 0..MAX_PER_SOUND {
+            tx.push(play(SoundId::Clash, 200, 0, 100));
+        }
+        for _ in 0..MAX_PER_SOUND {
+            tx.push(late(SoundId::Clash, 25));
+        }
+        render(&mut mixer, 1900);
+        let oldest = |m: &Mixer| m.voices.iter().filter(|v| v.active).map(|v| v.age).min();
+        assert_eq!(oldest(&mixer), Some(1), "the first still sound");
+        // A quarter of a second in, the late ones take their places.
+        render(&mut mixer, 200);
+        assert_eq!(oldest(&mixer), Some(MAX_PER_SOUND as u32 + 1));
+        assert_eq!(meter.dropped.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn dropped_waiting_sounds_never_play_and_the_rest_carry_on() {
+        let (mut mixer, tx, _) = rig(500);
+        tx.push(play(SoundId::Clash, 255, 0, 100));
+        tx.push(late(SoundId::Charge, 50));
+        assert!(peak(&render(&mut mixer, 100)) > 0.05);
+        tx.push(Command::DropWaiting);
+        assert!(peak(&render(&mut mixer, 100)) > 0.05);
+        render(&mut mixer, 500);
+        assert_eq!(peak(&render(&mut mixer, 8000)), 0.0);
+    }
+
+    #[test]
+    fn a_voice_taken_before_it_was_heard_leaves_no_blip() {
+        let first = |clashes: usize| {
+            let (mut mixer, tx, _) = rig(4000);
+            for _ in 0..clashes {
+                tx.push(play(SoundId::Clash, 100, 0, 100));
+            }
+            render(&mut mixer, 40)
+        };
+        assert_eq!(first(MAX_PER_SOUND), first(3 * MAX_PER_SOUND));
     }
 
     #[test]

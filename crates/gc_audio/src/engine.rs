@@ -200,6 +200,11 @@ impl Audio {
         self.commands.push(Command::StopEffects);
     }
 
+    /// Forget the sounds played with a delay that have not started yet.
+    pub fn drop_waiting(&self) {
+        self.commands.push(Command::DropWaiting);
+    }
+
     /// Effect voices playing now.
     pub fn voices_active(&self) -> u32 {
         self.meter.active.load(Ordering::Relaxed)
