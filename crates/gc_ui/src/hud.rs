@@ -889,58 +889,46 @@ pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) 
     }
 }
 
-/// What a button that builds or trains shows under its key: the portrait
-/// down its left side, dimmed when the button can't be pressed, with the
-/// price and the name over it on patches of the button's own colour.
+/// A button that builds, trains or hires: the portrait down its left side,
+/// dimmed when the button can't be pressed, with the key, the price and the
+/// name over it on patches of the button's own colour.
 fn pictured_slot(
     draw: &mut DrawList,
     cell: Rect,
-    (index, slot): (usize, &GridSlot),
+    slot: &GridSlot,
     picture: u16,
+    (key, key_ink): (&str, Color),
     (back, text): (Color, Color),
 ) {
-    let inner = cell.inset(3);
-    let side = cell.h - 4;
-    let at = Rect::new(cell.x + 2, cell.y + 2, side, side);
-    let on = slot.state == SlotState::Ready || slot.state == SlotState::Armed;
-    let tint = if on {
+    let lit = matches!(slot.state, SlotState::Ready | SlotState::Armed);
+    let tint = if lit {
         portraits::LIT
     } else {
         portraits::DIMMED
     };
-    draw.rect(at, portraits::PLATE);
-    portraits::picture(draw, at, picture, tint);
-    let patch = |draw: &mut DrawList, x: i32, y: i32, t: &str| {
-        let w = text_width(t, 1);
-        draw.rect(
-            Rect::new(x - 2, y + 1, w + 4, 14),
-            [back[0], back[1], back[2], 225],
-        );
-        draw.text(x, y, 1, text, t);
+    let side = cell.h - 4;
+    let at = Rect::new(cell.x + 2, cell.y + 2, side, side);
+    portraits::plated(draw, at, picture, tint);
+    let inner = cell.inset(3);
+    let top = inner.y - 2;
+    portraits::caption(draw, (inner.x + 1, top), key, key_ink, back);
+    // Clear of the border at both ends.
+    let width = inner.w - 2;
+    let mut right = |t: &str, y: i32| {
+        let x = inner.right() - 1 - text_width(t, 1);
+        portraits::caption(draw, (x, y), t, text, back);
     };
-    {
-        let mut buf = [0u8; 4];
-        let ink = if on { theme::MADDER } else { text };
-        let key = GRID_KEYS[index].encode_utf8(&mut buf);
-        draw.rect(
-            Rect::new(inner.x - 1, inner.y - 1, text_width(key, 1) + 4, 14),
-            [back[0], back[1], back[2], 235],
-        );
-        draw.text(inner.x + 1, inner.y - 2, 1, ink, key);
-    }
     if !slot.price.is_empty() {
-        let x = inner.right() - text_width(slot.price, 1);
-        patch(draw, x, inner.y - 2, slot.price);
+        right(slot.price, top);
     }
     let lines = if slot.detail.is_empty() {
-        label_lines(slot.label, inner.w - 2)
+        label_lines(slot.label, width)
     } else {
-        vec![fit(slot.label, 1, inner.w), fit(slot.detail, 1, inner.w)]
+        vec![fit(slot.label, 1, width), fit(slot.detail, 1, width)]
     };
-    let top = inner.bottom() - 14 * lines.len() as i32 - 1;
+    let first = inner.bottom() - 14 * lines.len() as i32 - 1;
     for (k, line) in lines.iter().enumerate() {
-        let x = inner.right() - text_width(line, 1);
-        patch(draw, x, top + 14 * k as i32, line);
+        right(line, first + 14 * k as i32);
     }
 }
 
@@ -1816,17 +1804,13 @@ impl Hud {
             draw.border(cell, 2, edge);
             let inner = cell.inset(3);
             let mut key = [0u8; 4];
-            draw.text(
-                inner.x,
-                inner.y - 2,
-                1,
-                if on { theme::MADDER } else { text },
-                GRID_KEYS[i].encode_utf8(&mut key),
-            );
+            let key = &*GRID_KEYS[i].encode_utf8(&mut key);
+            let key_ink = if on { theme::MADDER } else { text };
             if let Some(picture) = slot.picture {
-                pictured_slot(draw, cell, (i, slot), picture, (back, text));
+                pictured_slot(draw, cell, slot, picture, (key, key_ink), (back, text));
                 continue;
             }
+            draw.text(inner.x, inner.y - 2, 1, key_ink, key);
             let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;
             let lines = if slot.detail.is_empty() {
                 // Clear of the border at both ends.
@@ -2064,7 +2048,10 @@ impl Hud {
         if let Some(s) = &data.structure {
             draw.text_bold(inner.x, inner.y - 2, 1, theme::MADDER, data.tray_title);
             let row = Rect::new(inner.x, inner.y + 20, inner.w, inner.h - 20);
-            conquest::draw_structure(draw, &mut self.press, row, input, s, events);
+            if let Some(t) = conquest::draw_structure(draw, &mut self.press, row, input, s, events)
+            {
+                self.tip = Some(t.into());
+            }
             return;
         }
         let mut cards_x = inner.x;
@@ -2212,14 +2199,12 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     let (mark, chevrons) = if let Some(cell) = s.picture {
         let side = banner_rect.w - 4;
         let at = Rect::new(banner_rect.x + 2, banner_rect.y + 6, side, side);
-        portraits::framed(draw, at, cell, s.color, portraits::LIT);
+        portraits::framed(draw, at, cell, s.color);
         (Rect::new(banner_rect.x + 11, at.bottom() + 6, 28, 22), 92)
     } else {
         (Rect::new(banner_rect.x + 7, banner_rect.y + 12, 36, 28), 61)
     };
-    if mark.bottom() <= banner_rect.bottom() {
-        icons::icon(draw, mark, s.icon, ink);
-    }
+    icons::icon(draw, mark, s.icon, ink);
     draw_chevrons(
         draw,
         banner_rect.x + 25,
@@ -2665,7 +2650,7 @@ pub(crate) fn luma(c: [u8; 3]) -> u32 {
 /// ink frame, the letter dark on a light colour.
 pub(crate) fn draw_portrait(draw: &mut DrawList, r: Rect, color: [u8; 3], name: &str, scale: i32) {
     if let Some(cell) = portraits::cell(name) {
-        portraits::framed(draw, r, cell, color, portraits::LIT);
+        portraits::framed(draw, r, cell, color);
         return;
     }
     draw.rect(r, rgb(color));
@@ -2789,6 +2774,8 @@ mod tests {
         selection: Option<Selection<'a>>,
         kit: KitData<'a>,
         alerts: &'a [Alert],
+        groups: GroupBar<'a>,
+        grid: Option<[GridSlot<'a>; GRID_SLOTS]>,
     }
 
     fn run(hud: &mut Hud, input: HudInput, cards: &[Card]) -> (Vec<HudEvent>, DrawList) {
@@ -2812,15 +2799,17 @@ mod tests {
         extras: Extras,
     ) -> (Vec<HudEvent>, DrawList) {
         let t = terrain();
-        let grid: [GridSlot; GRID_SLOTS] = std::array::from_fn(|i| GridSlot {
-            label: "Move",
-            detail: "",
-            state: match i {
-                0 => SlotState::Ready,
-                2 => SlotState::Blocked,
-                _ => SlotState::Off,
-            },
-            ..GridSlot::default()
+        let grid = extras.grid.unwrap_or_else(|| {
+            std::array::from_fn(|i| GridSlot {
+                label: "Move",
+                detail: "",
+                state: match i {
+                    0 => SlotState::Ready,
+                    2 => SlotState::Blocked,
+                    _ => SlotState::Off,
+                },
+                ..GridSlot::default()
+            })
         });
         let data = HudData {
             grid: &grid,
@@ -2842,7 +2831,7 @@ mod tests {
                 alerts: extras.alerts,
                 idle_workers: None,
             },
-            groups: GroupBar::default(),
+            groups: extras.groups,
             kit: extras.kit,
             hero: extras.hero,
             top: extras.top,
@@ -4777,6 +4766,22 @@ mod tests {
     }
 
     #[test]
+    fn a_queue_slot_under_the_mouse_says_whom_it_trains() {
+        let items = ["Yari Ashigaru", "Yumi Ashigaru"].map(|name| QueueItem { name, progress: 0 });
+        let mut hud = Hud::default();
+        let mut at = |now_ms| {
+            let input = HudInput {
+                mouse: queue_slot(1),
+                now_ms,
+                ..HudInput::default()
+            };
+            run_with(&mut hud, input, &[], panel(&items)).1
+        };
+        assert!(!drew(&at(1000), "YumiAshigaru"));
+        assert!(drew(&at(1000 + TOOLTIP_DELAY_MS + 10), "YumiAshigaru"));
+    }
+
+    #[test]
     fn a_power_button_reports_its_click_and_takes_the_mouse() {
         let buttons = [PowerButton {
             name: "Overclock",
@@ -4877,6 +4882,12 @@ mod tests {
             },
             ..Extras::default()
         };
+        // The same with portraits: each window takes the next names of the
+        // atlas for its cards and its grid.
+        let named = |line: &'static str| line.split('\t').next().unwrap();
+        let mut names = crate::portraits::LIST.lines().map(named).cycle();
+        let pictured_queue =
+            ["Yari Ashigaru", "The Queen-in-Waiting"].map(|name| QueueItem { name, progress: 40 });
         for screen in crate::text_check::screens() {
             let one = Extras {
                 selection: Some(hired),
@@ -4887,11 +4898,62 @@ mod tests {
                 structure: panel(&queue).structure,
                 ..common()
             };
+            let grid: [GridSlot; GRID_SLOTS] = std::array::from_fn(|i| {
+                let label = names.next().unwrap();
+                GridSlot {
+                    label,
+                    detail: if i == 3 { "120/40 a minute" } else { "" },
+                    price: if i == 3 { "" } else { "400/250" },
+                    state: [SlotState::Ready, SlotState::Blocked, SlotState::Off][i % 3],
+                    picture: crate::portraits::cell(label),
+                    ..GridSlot::default()
+                }
+            });
+            let groups = [1, 40, 100].map(|count| group_bar::GroupTab {
+                key: count % 10,
+                icon: Icon::Spear,
+                picture: grid[0].picture,
+                count,
+                buildings: false,
+                health: 0.5,
+                fighting: false,
+                army: true,
+                lit: false,
+            });
+            let army: Vec<Card> = (grid.iter().enumerate())
+                .map(|(i, slot)| Card {
+                    name: slot.label.into(),
+                    rank: 3,
+                    engaged: i % 2 == 0,
+                    state: [CardState::Wavering, CardState::Routing][i % 2],
+                    ..card(i as u32)
+                })
+                .collect();
+            let pictured = |structure| Extras {
+                hero: Some(HeroPanel {
+                    name: "The Daimyo",
+                    revive_secs: Some(75),
+                    ..hero
+                }),
+                structure,
+                groups: GroupBar {
+                    army_button: true,
+                    tabs: &groups,
+                },
+                grid: Some(grid.clone()),
+                ..common()
+            };
             for (what, cards, extras) in [
                 ("an army", &cards[..], common()),
                 ("six regiments", &cards[..6], common()),
                 ("a hired regiment", &cards[..1], one),
                 ("a building and a hero", &[], hall),
+                ("a pictured army", &army, pictured(None)),
+                (
+                    "a pictured building",
+                    &[],
+                    pictured(panel(&pictured_queue).structure),
+                ),
             ] {
                 let input = HudInput::default();
                 let (_, d) = run_on(screen, &mut Hud::default(), input, cards, extras);

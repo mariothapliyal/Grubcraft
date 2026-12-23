@@ -1,6 +1,6 @@
 //! For the screens' tests: whether text keeps to its place.
 
-use crate::draw::{DrawList, Rect, SOLID};
+use crate::draw::{DrawList, LIVE_PART, PORTRAIT, Rect, SOLID};
 use crate::settings::{MIN_SCREEN, UI_SCALES, scale_for};
 
 /// The windows the screens are checked in, in UI pixels: common sizes at
@@ -54,15 +54,23 @@ fn runs(draw: &DrawList) -> Vec<Run> {
 }
 
 /// Check that each line of text in `draw` ends on the `screen`, ends in the
-/// panel or button it starts on, and is not over another line.
+/// panel or button it starts on, and is not over another line, nor over a
+/// portrait without a patch between them.
 pub(crate) fn text_keeps_to_its_place(what: &str, draw: &DrawList, screen: (i32, i32)) {
-    // What hides what is under it.
-    let solid = |i: usize| {
+    let place = |i: usize| {
         let q = &draw.quads[i];
         let [x, y] = q.pos.map(i32::from);
         let [w, h] = q.size.map(i32::from);
-        (q.glyph == SOLID && q.color[3] > 200).then(|| Rect::new(x, y, w, h))
+        Rect::new(x, y, w, h)
     };
+    // What hides what is under it.
+    let solid = |i: usize| {
+        let q = &draw.quads[i];
+        (q.glyph == SOLID && q.color[3] > 200).then(|| place(i))
+    };
+    let portraits: Vec<usize> = (0..draw.quads.len())
+        .filter(|&i| (PORTRAIT..LIVE_PART).contains(&draw.quads[i].glyph))
+        .collect();
     let runs = runs(draw);
     for (i, a) in runs.iter().enumerate() {
         let on_screen = a.at.right() <= screen.0 && a.at.bottom() <= screen.1;
@@ -75,6 +83,22 @@ pub(crate) fn text_keeps_to_its_place(what: &str, draw: &DrawList, screen: (i32,
             assert!(
                 a.at.right() <= r.right() && a.at.bottom() <= r.bottom() + 1,
                 "{what} at {screen:?}: {:?} {:?} leaves {r:?}",
+                a.text,
+                a.at
+            );
+        }
+        // Without the empty head and foot of its line.
+        let ink = Rect::new(a.at.x, a.at.y + 2, a.at.w, a.at.h - 4);
+        for &p in portraits.iter().filter(|&&p| p < a.quads.0) {
+            let Some(over) = ink.intersect(place(p)) else {
+                continue;
+            };
+            let hidden = (p..a.quads.0)
+                .filter_map(solid)
+                .any(|r| r.intersect(over) == Some(over));
+            assert!(
+                hidden || over.w < 2 || over.h < 2,
+                "{what} at {screen:?}: {:?} {:?} is over a picture",
                 a.text,
                 a.at
             );

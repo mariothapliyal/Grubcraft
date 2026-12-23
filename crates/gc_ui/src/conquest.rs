@@ -9,13 +9,14 @@
 
 use std::fmt::Write as _;
 
-use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, text_width, wrap};
+use crate::draw::{Color, DrawList, LINE_H, Rect, fit, text_width, wrap};
 use crate::hud::{
     HudEvent, HudInput, WIDGET_QUEUE, WIDGET_TIPS, draw_portrait, health_color, ink_meter,
-    label_lines, linen_light, muted_ink, rgb,
+    label_lines, linen_light, muted_ink,
 };
 use crate::icons::{self, Icon};
 use crate::lobby::thousands;
+use crate::match_kit::KitTip;
 use crate::portraits;
 use crate::ui::{Press, theme};
 
@@ -368,7 +369,11 @@ pub fn node_color(marrow: bool, dry: bool) -> [u8; 3] {
     }
 }
 
+/// The tooltip id of the first queue slot.
+const TIP_QUEUE: u32 = 160;
+
 /// A selected building in the tray row `row`: its card, then the queue slots.
+/// Hands back the tooltip of the filled slot under the mouse.
 pub(crate) fn draw_structure(
     draw: &mut DrawList,
     press: &mut Press,
@@ -376,7 +381,7 @@ pub(crate) fn draw_structure(
     input: HudInput,
     s: &StructurePanel,
     events: &mut Vec<HudEvent>,
-) {
+) -> Option<KitTip> {
     let card = Rect::new(row.x, row.y, STRUCT_CARD_W.min(row.w / 2), row.h.min(126));
     draw_structure_card(draw, card, s);
     if let Some(open) = s.tips_open {
@@ -405,9 +410,10 @@ pub(crate) fn draw_structure(
     let gaps = (QUEUE_SLOTS as i32 - 1) * CARD_GAP;
     let slot_w = ((row.right() - left - gaps) / QUEUE_SLOTS as i32).min(QUEUE_SLOT_MAX_W);
     if slot_w < 24 {
-        return;
+        return None;
     }
     let slot_h = slot_w.min(row.h);
+    let mut tip = None;
     for i in 0..QUEUE_SLOTS {
         let rect = Rect::new(left + i as i32 * (slot_w + CARD_GAP), row.y, slot_w, slot_h);
         let Some(item) = s.queue.get(i) else {
@@ -425,25 +431,11 @@ pub(crate) fn draw_structure(
         if clicked {
             events.push(HudEvent::Unqueue(i));
         }
-        draw.boxed(
-            rect,
-            if hot {
-                mix(theme::LINEN_DK, theme::LINEN, 0.5)
-            } else {
-                theme::LINEN_DK
-            },
-            2,
-        );
         let inner = rect.inset(4);
         if let Some(cell) = portraits::cell(item.name) {
-            // The picture over the progress bar; the name is on the grid's
-            // button and in the card.
-            let room = Rect::new(rect.x + 2, rect.y + 2, rect.w - 4, rect.h - 4 - 10);
-            draw.rect(room, portraits::PLATE);
-            portraits::picture(draw, room, cell, portraits::LIT);
-            draw.border(rect.inset(1), 2, rgb(s.color));
-            draw.border(rect, 1, theme::INK);
+            portraits::framed(draw, rect, cell, s.color);
         } else {
+            draw.boxed(rect, theme::LINEN_DK, 2);
             for (k, line) in label_lines(item.name, inner.w).iter().enumerate() {
                 draw.text(inner.x, inner.y + 14 * k as i32, 1, theme::INK, line);
             }
@@ -457,7 +449,18 @@ pub(crate) fn draw_structure(
                 theme::WELD,
             );
         }
+        if hot {
+            draw.border(rect, 2, theme::WELD);
+            tip = Some(KitTip {
+                id: TIP_QUEUE + i as u32,
+                anchor: rect,
+                name: item.name.to_string(),
+                key: String::new(),
+                text: "Click to take the last one off the queue, for all it cost.".into(),
+            });
+        }
     }
+    tip
 }
 
 /// The building's own card: portrait, name, hit points and what it is doing.

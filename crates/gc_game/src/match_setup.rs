@@ -63,6 +63,11 @@ impl UnitTable {
             .copied()
             .unwrap_or_else(|| self.stats.get(unit).is_some_and(|s| s.morale == 0))
     }
+
+    /// The portrait cell of type `unit`.
+    pub(crate) fn picture(&self, unit: gc_sim::UnitId) -> Option<u16> {
+        gc_ui::portraits::cell(self.names.get(usize::from(unit))?)
+    }
 }
 
 impl UnitTable {

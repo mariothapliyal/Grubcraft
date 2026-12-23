@@ -463,14 +463,7 @@ impl Running {
             Hire::Reeve => Icon::Sword,
             Hire::Tamers => Icon::Fight,
         };
-        let picture = gc_ui::portraits::cell(
-            crate::creeps::HIRES[match hire {
-                Hire::Militia => 0,
-                Hire::Slingers => 1,
-                Hire::Reeve => 2,
-                Hire::Tamers => 3,
-            }],
-        );
+        let picture = gc_ui::portraits::cell(crate::creeps::HIRES[hire as usize]);
         // The pool is the world's to say only in sight.
         let pool = self
             .service_gate(k)

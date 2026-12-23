@@ -32,6 +32,12 @@ mod tests {
     #[test]
     fn every_unit_and_building_has_a_portrait() {
         let data = super::load();
+        // The atlas is cut in cells the renderer's size, one for each name.
+        let png = gc_art::portraits();
+        let [w, h] = [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
+        let side = gc_render::PORTRAIT_SIDE;
+        assert_eq!((w % side, h % side), (0, 0), "{w} by {h}");
+        assert!((w / side * (h / side)) as usize >= gc_ui::portraits::LIST.lines().count());
         let units = (data.units.iter().map(UnitRecord::name))
             .chain(data.creeps.iter().map(UnitRecord::name))
             .chain(data.conquest_units.iter().map(ConquestUnitRecord::name));

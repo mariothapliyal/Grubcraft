@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::draw::{Color, DrawList, Rect};
+use crate::draw::{Color, DrawList, Rect, text_width};
 use crate::hud::rgb;
 use crate::ui::theme;
 
@@ -39,13 +39,33 @@ pub fn picture(draw: &mut DrawList, r: Rect, cell: u16, tint: Color) {
     draw.portrait(square, cell, tint);
 }
 
+/// The picture in `cell` on its plate, which fills `r`.
+pub fn plated(draw: &mut DrawList, r: Rect, cell: u16, tint: Color) {
+    draw.rect(r, PLATE);
+    picture(draw, r, cell, tint);
+}
+
 /// The picture in `cell` on its plate, filling `r`, in a thin frame of
 /// colour `color`.
-pub fn framed(draw: &mut DrawList, r: Rect, cell: u16, color: [u8; 3], tint: Color) {
+pub fn framed(draw: &mut DrawList, r: Rect, cell: u16, color: [u8; 3]) {
     draw.rect(r, PLATE);
-    picture(draw, r.inset(2), cell, tint);
+    picture(draw, r.inset(2), cell, LIT);
     draw.border(r, 1, theme::INK);
     draw.border(r.inset(1), 2, rgb(color));
+}
+
+/// `text` with its top left at (`x`, `y`), on a patch of `ground` two pixels
+/// wider each side, so that it reads over a picture.
+pub fn caption(
+    draw: &mut DrawList,
+    (x, y): (i32, i32),
+    text: &str,
+    ink: Color,
+    [r, g, b, _]: Color,
+) {
+    let patch = Rect::new(x - 2, y + 1, text_width(text, 1) + 4, 14);
+    draw.rect(patch, [r, g, b, 230]);
+    draw.text(x, y, 1, ink, text);
 }
 
 #[cfg(test)]

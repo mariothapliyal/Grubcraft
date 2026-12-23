@@ -125,13 +125,14 @@ pub(crate) fn draw(
         let number = tab.key.to_string();
         draw.text(r.x + 4, r.y + 2, 1, theme::INK, &number);
         // The picture takes the tab's right side and the count goes under
-        // the number; without one, the icon sits over the count.
+        // the number, two digits or more over the picture's edge; without
+        // one, the icon sits over the count.
         let count = tab.count.to_string();
         if let Some(cell) = tab.picture {
             let at = Rect::new(r.right() - 36, r.y + 2, 34, 34);
-            draw.rect(at, portraits::PLATE);
-            portraits::picture(draw, at, cell, portraits::LIT);
-            draw.text(r.x + 4, r.y + 19, 1, theme::INK, &count);
+            portraits::plated(draw, at, cell, portraits::LIT);
+            let at = (r.x + 4, r.y + 19);
+            portraits::caption(draw, at, &count, theme::INK, theme::LINEN);
         } else {
             icon(
                 draw,

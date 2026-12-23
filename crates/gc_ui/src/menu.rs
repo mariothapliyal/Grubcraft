@@ -1895,8 +1895,7 @@ impl<N: Network> Menu<N> {
             let mut name_x = row.x + 10;
             if let Some(cell) = portraits::cell(&unit.name) {
                 let at = Rect::new(row.x + 1, row.y + 1, row.h - 2, row.h - 2);
-                ui.draw.rect(at, portraits::PLATE);
-                portraits::picture(&mut ui.draw, at, cell, portraits::LIT);
+                portraits::plated(&mut ui.draw, at, cell, portraits::LIT);
                 name_x = at.right() + 8;
             }
             ui.label(
