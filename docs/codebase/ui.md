@@ -84,7 +84,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - `Press` is the shared rule: a widget arms when the button goes down on it and fires when it comes up on the same widget. Both `Ui` and `Hud` use it.
 - `Ui` widgets take ids in call order. A widget that comes and goes must keep the count steady with `Ui::reserve_ids`, or the text focus jumps to another field.
 - `Hud::wants` says whether the mouse belongs to the HUD. A panel drawn over the field must be added there, or clicks fall through to the battle. `hero`, `parley`, `placer`, tips and help all do this.
-- The minimap follows the press like a slider, not the release.
+- The minimap follows the press like a slider, not the release. While the mouse is on the large map (Shift+M, or the button on the small map's corner), no widget under it gets the mouse.
 - `SlotState::Off` does not click. `SlotState::Blocked` clicks, so the game can say why. They look the same.
 
 ## Data flow for text
@@ -130,7 +130,7 @@ The order of the checks matters: text entry, chat, first person, turning a build
 - `run_hud`, the key handler and `Menu::lobby_screen` are very long functions (about 880, 520 and 600 lines). Read the comments before moving a block: several orders of drawing and matching are on purpose.
 - The feed draws only with the HUD. The first-person screen shows banners under its hint and the latest refusal or news in its status place. Behind the menu, the Guide and the post-game report neither shows.
 - `Feed` keeps its own `Press` and covered rectangles: `HudState::wants` asks it as well as `Hud`.
-- `MapGround` (`gc_game/src/map_picture.rs`) samples the ground once when a map is loaded. `Running::draw_map` lays floods, ice, dams, fires, fog and marks over it every 200 ms. The frame reads the world (`map_live.rs`) and a thread paints the picture; F11 shows how long painting took.
+- `MapGround` (`gc_game/src/map_picture.rs`) samples the ground once when a map is loaded. `Running::draw_map` lays floods, ice, dams, fires, fog and marks over it every 200 ms. The frame reads the world (`map_live.rs`) and a thread paints the picture; F11 shows how long painting took. Land out of sight stays as last seen: `Land::look` compares a few rows of it with the world every frame, and `forget_land` starts it afresh when a replay is wound or the side watched changes.
 - A click on the minimap sets `hud.map_aim`, which makes `cursor_ray` point straight down at that spot, so every order picks its target as it does on the field.
 - `TopBar` items are drawn left to right until one does not fit. The status strip and the chips on the right are laid out first, so a new chip can push an economy item off a narrow window.
 - `Selection`, `Card` and `HoverCard` take their health bar from hit points (`hp`, from `World::health_of`), which the breaking point marked on it is a percent of too. The words beside it count soldiers, or hit points for a single body.

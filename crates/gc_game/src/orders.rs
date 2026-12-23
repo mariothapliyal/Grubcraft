@@ -873,8 +873,9 @@ impl Running {
         });
     }
 
-    /// Z for the regiments that shoot, as [`Self::toggle_brace`]: keep away from melee
-    /// (they step back and shoot again), or, if they all do already, stop.
+    /// Z for the regiments that shoot, as [`Self::toggle_brace`]: keep away
+    /// from melee (they step back and shoot again), or, if they all do
+    /// already, stop.
     /// Returns whether there were any.
     pub(crate) fn toggle_skirmish(&mut self) -> bool {
         let units = self.world.units();

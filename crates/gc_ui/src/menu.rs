@@ -4350,7 +4350,8 @@ mod tests {
             check(&mut h, "the welcome card");
             h.menu.welcome = false;
             h.menu.set_unfinished(Some("Field Battle, 1:23:40"));
-            h.menu.set_update(Some(UpdateNote::Available("A newer build is out".into())));
+            h.menu
+                .set_update(Some(UpdateNote::Available("A newer build is out".into())));
             check(&mut h, "the main menu with an update");
             let mut h = in_match_with(SurrenderItem::Ready);
             check(&mut h, "the main menu in a match");

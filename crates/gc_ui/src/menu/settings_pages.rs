@@ -358,8 +358,8 @@ impl<N: Network> Menu<N> {
             let x = panel.x + 48 + w;
             let y = top + sp(48);
             ui.section(x, y, w, "KEYS");
-            let words =
-                "Keys cannot be changed yet. In a match, the Marshal's Scroll lists every one.";
+            let words = "Keys cannot be changed yet. In a match, press H for the Marshal's Scroll, \
+                 which lists every one.";
             for (i, line) in wrap(words, 1, w).iter().enumerate() {
                 let at = y + 24 + i as i32 * LINE_H;
                 ui.label(x, at, 1, theme::INK_MUTED, line);
@@ -427,7 +427,9 @@ impl<N: Network> Menu<N> {
             "volume_voices" => _ = ui.slider(r, label, &mut s.volume_voices),
             "volume_ui" => _ = ui.slider(r, label, &mut s.volume_ui),
             "player_name" => {
-                ui.text_field(r, &mut s.player_name, 16, label);
+                ui.label(r.x, r.y + (r.h - 16) / 2, 1, theme::INK, label);
+                let field = Rect::new(r.x + 150, r.y, r.w - 150, r.h);
+                ui.text_field(field, &mut s.player_name, 16, "");
                 crate::lobby::cut_name(&mut s.player_name);
             }
             "player_color" => {

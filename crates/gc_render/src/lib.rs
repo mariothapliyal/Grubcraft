@@ -1071,7 +1071,11 @@ impl Renderer {
         // corner: there only the world is drawn smaller.
         let stretched = adapter.get_info().backend != wgpu::Backend::Vulkan;
         let share = options.render_scale.clamp(0.25, 1.0);
-        let (render_scale, world_share) = if stretched { (share, 1.0) } else { (1.0, share) };
+        let (render_scale, world_share) = if stretched {
+            (share, 1.0)
+        } else {
+            (1.0, share)
+        };
         let options = RendererOptions {
             frame_latency: options.frame_latency.clamp(1, 3),
             render_scale,
