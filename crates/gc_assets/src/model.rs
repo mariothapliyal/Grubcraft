@@ -359,6 +359,15 @@ impl<'a> Models<'a> {
             }) {
                 return Err(bad);
             }
+            // Each level is drawn by one pipeline: a far mesh, or none of it.
+            let mixed = |&[first, count]: &[u32; 2]| {
+                let tris = &m.indices[first as usize..(first + count) as usize];
+                let far = |i: u16| verts[usize::from(i)].is_coarse();
+                tris.iter().any(|&i| far(i) != far(tris[0]))
+            };
+            if r.lods.iter().any(mixed) {
+                return Err(bad);
+            }
             let clips_end = r.first_clip as usize + r.clip_count as usize;
             let Some(clips) = m.clips.get(r.first_clip as usize..clips_end) else {
                 return Err(bad);
@@ -789,6 +798,19 @@ mod tests {
             v.material = 1;
         }
         parsed(&fine, |m| assert_eq!(m.unwrap().materials(), 1));
+        // Its last level may be a far mesh, but not in part.
+        for (whole, last) in [(true, 5), (false, 0)] {
+            let mut far = one_model();
+            far.textures = alloc::vec![[0; 16]; BLOCKS_PER_MATERIAL];
+            let mut v = far.vertices[0];
+            v.normal[3] = COARSE_MARK as i8;
+            far.vertices.iter_mut().for_each(|v| v.material = 1);
+            far.vertices.extend([v; 3]);
+            far.models[0].vertex_count = 6;
+            far.models[0].lods[3] = [3, 3];
+            far.indices.extend([3, 4, last]);
+            parsed(&far, |m| assert_eq!(m.is_ok(), whole));
+        }
         let mut bad = one_model();
         bad.textures = alloc::vec![[0; 16]; BLOCKS_PER_LAYER];
         parsed(&bad, |m| assert_eq!(m.err(), Some(ModelError::BadTextures)));

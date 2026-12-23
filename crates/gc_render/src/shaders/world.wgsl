@@ -4136,8 +4136,20 @@ fn vs_soldier_depth(
 fn fs_soldier(in: SoldierOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Thin double-sided parts (cloaks, blades) light from whichever side shows.
     let n = select(-in.normal, in.normal, front);
+    let unit = n / max(length(n), 1e-6);
+//#if high
+    // Derivatives here, in uniform control flow.
+    let kernel = normal_kernel(dpdx(unit), dpdy(unit));
+//#endif
     if in.surface.w > 0.5 && in.highlight < GHOST_FROM {
-        return far_lit(in, normalize(n));
+        // The two sides of a far mesh's thin sheet share their vertices, and so
+        // one normal, which on one side points away from the eye.
+        let away = dot(unit, normalize(g.camera_pos.xyz - in.world)) < FAR_AWAY;
+//#if high
+        return far_lit(in, select(unit, -unit, away), kernel);
+//#else
+        return far_lit(in, select(unit, -unit, away));
+//#endif
     }
     let dry = srgb_to_linear(in.color);
     // Only falling snow settles on soldiers: they don't stand still long
@@ -4148,10 +4160,15 @@ fn fs_soldier(in: SoldierOut, @builtin(front_facing) front: bool) -> @location(0
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }
 
+// The cosine to the eye below which a far mesh's normal is the other side's.
+// One bent a little past the outline of a round part stays as it is.
+const FAR_AWAY: f32 = -0.25;
+
 // A far mesh's pixel, lit and weathered as `fs_soldier_textured` does.
-fn far_lit(in: SoldierOut, n: vec3<f32>) -> vec4<f32> {
 //#if high
-    let kernel = normal_kernel(dpdx(n), dpdy(n));
+fn far_lit(in: SoldierOut, n: vec3<f32>, kernel: f32) -> vec4<f32> {
+//#else
+fn far_lit(in: SoldierOut, n: vec3<f32>) -> vec4<f32> {
 //#endif
     let dry = in.albedo.rgb;
     let team = in.albedo.a;
