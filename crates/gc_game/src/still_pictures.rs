@@ -3,9 +3,9 @@
 //! image with the cache off and on, and the two compared pixel by pixel. It
 //! needs a GPU and passes without looking where there is none.
 
-use gc_assets::model::Models;
+use gc_assets::model::{LODS, Models};
 use gc_render::{
-    BakedTerrain, FEET_AS_POSED, FrameOutcome, FrameParams, Quality, Renderer, RendererOptions,
+    FEET_AS_POSED, FrameOutcome, FrameParams, Quality, Renderer, RendererOptions,
     STILL_CACHE_BYTES, SoldierInstance, Tier,
 };
 use glam::Vec2;
@@ -15,15 +15,18 @@ use crate::art::{Art, Spot};
 use crate::map_keys::{self, battle_map};
 use crate::models::pose_flags;
 
-const WIDTH: u32 = 640;
-const HEIGHT: u32 = 480;
-/// Frames a picture of the skinned path takes to settle.
+const WIDTH: u32 = 480;
+const HEIGHT: u32 = 360;
+/// Frames a picture takes to settle, once every mesh it draws is kept.
 const FRAMES: u32 = 3;
-/// Frames for the kept meshes to be made and then to go into the kept shadow
-/// map: more than the renderer waits before it puts them there.
-const KEPT_FRAMES: u32 = 40;
+/// Frames for the kept meshes to be made, a few each.
+const MAKING: u32 = 6;
+/// Frames more for them to go into the kept shadow map: more than the
+/// renderer waits before it puts them there.
+const HOLDING: u32 = 36;
 
 /// One figure of the scene.
+#[derive(Clone, Copy)]
 struct Placed {
     model: usize,
     lod: usize,
@@ -96,40 +99,96 @@ fn scene(art: &Art, models: &Models<'_>, centre: Vec2) -> Vec<Placed> {
     placed
 }
 
-/// Draw `placed` for `frames` frames and read the picture back.
-fn picture(
-    renderer: &mut Renderer,
-    art: &mut Art,
-    camera: &RtsCamera,
-    placed: &[Placed],
-    frames: u32,
-) -> Vec<u8> {
-    let view_proj = camera.view_proj();
-    for _ in 0..frames {
-        let cull = renderer.cull(view_proj);
-        art.begin(
-            camera.eye(),
-            camera.forward(),
-            camera.pixel_scale(HEIGHT as f32),
-            cull,
-        );
-        for p in placed {
-            let spot = Spot {
-                lod: p.lod,
-                on_screen: true,
-            };
-            art.buckets.push_settled(p.model, spot, p.instance);
-        }
-        art.finish();
-        let frame = FrameParams {
-            view_proj,
-            camera_pos: camera.eye(),
-            time_seconds: 10.0,
+/// A renderer that draws into an image, with a map and the models.
+struct Studio {
+    renderer: Renderer,
+    models: Models<'static>,
+    art: Art,
+    map: Arc<Map>,
+    camera: RtsCamera,
+}
+
+impl Studio {
+    /// None where there is no GPU.
+    fn open(width: u32, height: u32) -> Option<Studio> {
+        let options = RendererOptions::default();
+        let mut renderer = match pollster::block_on(Renderer::headless(width, height, options)) {
+            Ok(renderer) => renderer,
+            Err(e) => {
+                eprintln!("no GPU, nothing drawn: {e}");
+                return None;
+            }
         };
-        let outcome = renderer.render(&frame, &[], &art.soldiers, &art.batches);
-        assert_eq!(outcome, FrameOutcome::Presented);
+        let models = models::load().expect("the model pack");
+        let detail = models::load_detail().expect("the surface detail");
+        renderer
+            .set_models(&models, Some(&detail))
+            .expect("models the GPU takes");
+        let game_data = data::load();
+        let art = Art::new(&models, &buildings::Table::new(&game_data), None);
+        let map = make_map(battle_map(&gc_ui::lobby::LobbySettings::default(), 2));
+        let centre = Vec2::splat(map.tiles as f32 / 2.0);
+        let mut camera = RtsCamera::new(map.tiles as f32, centre);
+        camera.focus_height = map.height_at(centre.x, centre.y);
+        camera.aspect = width as f32 / height as f32;
+        let mut studio = Studio {
+            renderer,
+            models,
+            art,
+            map,
+            camera,
+        };
+        studio.new_map();
+        Some(studio)
     }
-    renderer.read_image().expect("the picture")
+
+    fn map_centre(&self) -> Vec2 {
+        Vec2::splat(self.map.tiles as f32 / 2.0)
+    }
+
+    /// Hand the renderer the map, as a new match does.
+    fn new_map(&mut self) {
+        let tiles = self.map.tiles as usize;
+        let ground = map_keys::baked_ground(&self.map, &vec![0; tiles * tiles]);
+        self.renderer.set_terrain(ground);
+    }
+
+    /// Draw `placed` for `frames` frames.
+    fn draw(&mut self, placed: &[Placed], frames: u32) {
+        let view_proj = self.camera.view_proj();
+        let height = self.renderer.world_size().1 as f32;
+        for _ in 0..frames {
+            let cull = self.renderer.cull(view_proj);
+            self.art.begin(
+                self.camera.eye(),
+                self.camera.forward(),
+                self.camera.pixel_scale(height),
+                cull,
+            );
+            for p in placed {
+                let spot = Spot {
+                    lod: p.lod,
+                    on_screen: true,
+                };
+                self.art.buckets.push_settled(p.model, spot, p.instance);
+            }
+            self.art.finish();
+            let frame = FrameParams {
+                view_proj,
+                camera_pos: self.camera.eye(),
+                time_seconds: 10.0,
+            };
+            let outcome =
+                (self.renderer).render(&frame, &[], &self.art.soldiers, &self.art.batches);
+            assert_eq!(outcome, FrameOutcome::Presented);
+        }
+    }
+
+    /// The picture after `frames` more frames of `placed`.
+    fn picture(&mut self, placed: &[Placed], frames: u32) -> Vec<u8> {
+        self.draw(placed, frames);
+        self.renderer.read_image().expect("the picture")
+    }
 }
 
 /// How many pixels of two pictures differ by more than a rounding.
@@ -144,85 +203,129 @@ fn differing(a: &[u8], b: &[u8]) -> usize {
 #[test]
 #[cfg_attr(windows, ignore = "compiling the shaders with FXC takes minutes")]
 fn kept_meshes_draw_as_the_skinned_path_draws_them() {
-    let options = RendererOptions::default();
-    let mut renderer = match pollster::block_on(Renderer::headless(WIDTH, HEIGHT, options)) {
-        Ok(renderer) => renderer,
-        Err(e) => {
-            eprintln!("no GPU, pictures not compared: {e}");
-            return;
-        }
+    let Some(mut studio) = Studio::open(WIDTH, HEIGHT) else {
+        return;
     };
-    let models = models::load().expect("the model pack");
-    renderer.set_models(&models, None).expect("models");
-    let game_data = data::load();
-    let mut art = Art::new(&models, &buildings::Table::new(&game_data), None);
-    let map = make_map(battle_map(&gc_ui::lobby::LobbySettings::default(), 2));
-    let tiles = map.tiles as usize;
-    let ground = || -> BakedTerrain { map_keys::baked_ground(&map, &vec![0; tiles * tiles]) };
-    renderer.set_terrain(ground());
-    let centre = Vec2::splat(map.tiles as f32 / 2.0);
-    let mut camera = RtsCamera::new(map.tiles as f32, centre);
-    camera.focus_height = map.height_at(centre.x, centre.y);
-    camera.set_distance(18.0);
-    camera.aspect = WIDTH as f32 / HEIGHT as f32;
-    let placed = scene(&art, &models, centre);
+    studio.camera.set_distance(18.0);
+    let placed = scene(&studio.art, &studio.models, studio.map_centre());
     let total = placed.len() as u32;
+    // What may happen to things in the kept shadow map: no shadow may stay
+    // where one was. Half vanish (a replay jumps back), some sink or are
+    // moved, and some go a level coarser.
+    let half = placed[..placed.len() / 2].to_vec();
+    let mut moved = placed.clone();
+    for (k, p) in moved.iter_mut().enumerate() {
+        match k % 4 {
+            0 => p.instance.lift -= 0.2,
+            1 => p.instance.pos[1] += 0.7,
+            2 => p.lod = (p.lod + 1).min(LODS - 1),
+            _ => {}
+        }
+    }
+    let scenes = [("all", &placed), ("half", &half), ("moved", &moved)];
 
-    // Fewer of them, as when a replay jumps back: no shadow may stay.
-    let half = &placed[..placed.len() / 2];
-
-    for tier in [Tier::Standard, Tier::High] {
-        renderer.set_quality(&Quality {
+    for tier in [Tier::Standard, Tier::High, Tier::Ultra] {
+        studio.renderer.set_quality(&Quality {
             tier,
             ..Quality::default()
         });
-        renderer.set_still_cache(0);
-        let mut draw = |renderer: &mut Renderer, placed: &[Placed], frames| {
-            picture(renderer, &mut art, &camera, placed, frames)
-        };
-        let empty = draw(&mut renderer, &[], FRAMES);
-        let skinned = draw(&mut renderer, &placed, FRAMES);
-        let stats = renderer.stats();
+        studio.renderer.set_still_cache(0);
+        let empty = studio.picture(&[], FRAMES);
+        let skinned = scenes.map(|(_, placed)| studio.picture(placed, FRAMES));
+        let stats = studio.renderer.stats();
         assert_eq!(stats.kept_figures, 0);
         assert!(stats.posed_vertices > 0);
-        let skinned_half = draw(&mut renderer, half, FRAMES);
-        renderer.set_still_cache(STILL_CACHE_BYTES);
-        let kept = draw(&mut renderer, &placed, KEPT_FRAMES);
-        let stats = renderer.stats();
+
+        studio.renderer.set_still_cache(STILL_CACHE_BYTES);
+        studio.draw(&placed, MAKING);
+        let stats = studio.renderer.stats();
         assert_eq!(
-            stats.kept_figures, total,
+            (stats.kept_figures, stats.posed_vertices),
+            (total, 0),
             "{tier:?}: not all from kept meshes"
         );
-        assert_eq!(
-            stats.posed_vertices, 0,
-            "{tier:?}: still posing what is kept"
-        );
-        let kept_half = draw(&mut renderer, half, FRAMES);
-        assert_eq!(renderer.stats().kept_figures, half.len() as u32);
-
-        let drawn = differing(&empty, &skinned);
+        // The kept shadow map is the same on every tier: once is enough.
+        if tier == Tier::Standard {
+            studio.draw(&placed, HOLDING);
+            let held = studio.renderer.stats();
+            assert!(
+                held.draw_calls < stats.draw_calls,
+                "still drawn into the sun's map: {} draws, {} before",
+                held.draw_calls,
+                stats.draw_calls
+            );
+        }
+        let drawn = differing(&empty, &skinned[0]);
         assert!(
             drawn > 2000,
             "{tier:?}: the scene shows in only {drawn} pixels"
         );
-        for (what, skinned, kept) in [
-            ("all", &skinned, &kept),
-            ("half", &skinned_half, &kept_half),
-        ] {
-            let apart = differing(skinned, kept);
-            eprintln!(
-                "{tier:?}, {what}: {apart} of {drawn} figure pixels differ between the paths"
-            );
+        for ((what, placed), skinned) in scenes.into_iter().zip(&skinned) {
+            let kept = studio.picture(placed, FRAMES);
+            let apart = differing(skinned, &kept);
+            eprintln!("{tier:?}, {what}: {apart} of {drawn} figure pixels differ");
             assert!(
                 apart <= drawn / 200,
-                "{tier:?}, {what}: {apart} pixels differ"
+                "{tier:?}, {what}: {apart} of {drawn} pixels differ"
             );
         }
     }
 
     // A new match's map: nothing of the last one's stays kept.
-    assert!(renderer.stats().kept_meshes > 0);
-    renderer.set_terrain(ground());
-    picture(&mut renderer, &mut art, &camera, &[], 1);
-    assert_eq!(renderer.stats().kept_meshes, 0);
+    assert!(studio.renderer.stats().kept_meshes > 0);
+    studio.new_map();
+    studio.draw(&[], 1);
+    assert_eq!(studio.renderer.stats().kept_meshes, 0);
+}
+
+/// What a field of the dead costs, kept against skinned, from the default
+/// camera distance (docs/perf-log.md). Run it with
+/// `cargo test --release -p gc_game still_bench -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measuring run, not a check: run it by hand with --release"]
+fn still_bench() {
+    let Some(mut studio) = Studio::open(1280, 760) else {
+        return;
+    };
+    studio.camera.set_distance(110.0);
+    studio.renderer.set_gpu_timing(true, false);
+    let centre = studio.map_centre();
+    let bodies = scene(&studio.art, &studio.models, centre);
+    let bodies: Vec<Placed> = (bodies.into_iter())
+        .filter(|p| !studio.models.models[p.model].is_still())
+        .collect();
+    for count in [900, 3_000, 30_000] {
+        // In rows over the middle of the view, at the levels the distance
+        // gives the dead.
+        let side = (count as f32).sqrt().ceil() as usize;
+        let placed: Vec<Placed> = (0..count)
+            .map(|k| {
+                let mut p = bodies[k % bodies.len()];
+                let along = |i: usize| (i as f32 / side as f32 - 0.5) * 70.0;
+                p.instance.pos = [centre.x + along(k % side), centre.y + along(k / side)];
+                p.lod = 2 + k % 2;
+                p
+            })
+            .collect();
+        for (what, bytes) in [("skinned", 0), ("kept", STILL_CACHE_BYTES)] {
+            studio.renderer.set_still_cache(bytes);
+            studio.draw(&placed, MAKING);
+            studio.renderer.reset_gpu_times();
+            studio.draw(&placed, 4);
+            let s = studio.renderer.stats();
+            println!(
+                "{count} {what}: {} posed, {} drawn, {}k triangles, {} draws, {} left out, {} KB up",
+                s.posed_vertices,
+                s.figure_vertices,
+                s.triangles / 1000,
+                s.draw_calls,
+                s.dropped,
+                s.figure_bytes / 1024
+            );
+            let times = studio.renderer.gpu_times();
+            for line in times.iter().flat_map(gc_render::GpuTimes::lines) {
+                println!("    {line}");
+            }
+        }
+    }
 }

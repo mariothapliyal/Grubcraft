@@ -533,11 +533,8 @@ impl Running {
                         scale: 1.0,
                         ..Default::default()
                     };
-                    if steady.is_some() {
-                        art.buckets.push_settled(p.model, spot, piece);
-                    } else {
-                        art.buckets.push(p.model, spot, piece);
-                    }
+                    art.buckets
+                        .push_building(p.model, spot, piece, steady.is_some());
                 }
             } else if let Some(model) = art.looks.model_of(&s) {
                 let (shake, rise) = self.siege.jolt(s.handle);
@@ -563,11 +560,8 @@ impl Running {
                         scale: 1.0,
                         ..Default::default()
                     };
-                    if steady.is_some() {
-                        art.buckets.push_settled(model, spot, figure);
-                    } else {
-                        art.buckets.push(model, spot, figure);
-                    }
+                    art.buckets
+                        .push_building(model, spot, figure, steady.is_some());
                 };
                 // A gate's leaves rest only fully open or shut.
                 let shut_or_open = !self.gate_swings.moving(s.handle);

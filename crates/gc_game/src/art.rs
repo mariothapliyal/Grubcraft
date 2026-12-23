@@ -311,6 +311,22 @@ impl Buckets {
         self.0[bucket_of(model, spot) + SETTLED].push(figure);
     }
 
+    /// Draw a building or wall piece, which stands still while it is
+    /// `at_rest` (as [`Buckets::push_settled`] needs).
+    pub fn push_building(
+        &mut self,
+        model: usize,
+        spot: Spot,
+        figure: SoldierInstance,
+        at_rest: bool,
+    ) {
+        if at_rest {
+            self.push_settled(model, spot, figure);
+        } else {
+            self.push(model, spot, figure);
+        }
+    }
+
     /// How many figures there are so far this frame.
     pub fn len(&self) -> usize {
         self.0.iter().map(Vec::len).sum()
