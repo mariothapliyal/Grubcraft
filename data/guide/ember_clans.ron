@@ -414,7 +414,7 @@
         (
             name: "Ember Rocket Cart",
             tagline: "Artillery: long-range fire.",
-            summary: "Long-range artillery that outranges archers. Its rockets burst on whoever stands near where they land, friends too, and it cannot fire at anything closer than 10 tiles. Keep it behind a line of spears: it is helpless once cavalry arrives.",
+            summary: "Long-range artillery that outranges archers. Its rockets burst on whoever stands near where they land, friends too, and it cannot fire at troops closer than 10 tiles. Keep it behind a line of spears: it is helpless once cavalry arrives.",
         ),
         (
             name: "War Kite",

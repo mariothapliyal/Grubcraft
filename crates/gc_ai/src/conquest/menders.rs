@@ -55,11 +55,11 @@ pub fn steer(
     rally: Option<Vec2>,
     wants: &mut Vec<Want>,
 ) {
+    let Some(home) = rally else { return };
     let menders = (s.view.regiments.iter())
         .filter(|r| r.owner == s.party && !r.broken() && is_mender(s, r.unit));
     for (k, r) in menders.enumerate() {
         let near = |at: Vec2| spymaster::fighters_near(s, &[at], DANGER).next().is_some();
-        let Some(home) = rally else { return };
         let place = if near(r.pos) {
             home
         } else {

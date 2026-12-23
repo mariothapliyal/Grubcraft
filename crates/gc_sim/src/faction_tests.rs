@@ -480,3 +480,45 @@ fn the_stitched_take_up_the_dead_they_stand_on() {
     let left = w.corpses_near(FxVec2::from_ints(70, 70), 8);
     assert_eq!(left, lying - used, "whole again, it leaves the rest");
 }
+
+/// Unit type `unit` has these tricks from now.
+fn trick(w: &mut World, unit: u16, tricks: u32) {
+    w.units[usize::from(unit)].tricks = tricks;
+}
+
+fn hp_left(w: &World, h: RegimentHandle) -> u32 {
+    w.regiments.hp_left(w.regiments.resolve(h).unwrap())
+}
+
+#[test]
+fn glass_a_tower_kills_bursts_too() {
+    let mut w = world(1000, Meter::NotBuilt);
+    trick(&mut w, GRUBS, crate::tricks::SHATTER);
+    for u in &mut w.units {
+        u.melee_damage = 0;
+    }
+    let glass = spawn(&mut w, 0, GRUBS, 60, 60);
+    let foe = spawn(&mut w, 1, BEETLES, 60, 64);
+    let i = w.regiments.resolve(glass).unwrap();
+    let meet = Command::Attack {
+        regiment: glass,
+        target: foe,
+    };
+    assert!(order(&mut w, 0, meet));
+    seconds(&mut w, 3);
+    let before = (models(&w, glass), hp_left(&w, foe));
+    for k in 0..before.0 {
+        *w.regiments.hp_mut(i, k as u8) = 1;
+    }
+    // A Spitting tower's acid under the glass (the foe's own doesn't hurt it).
+    let at = w.regiments.position[i];
+    let c = w.conquest.as_mut().unwrap();
+    c.structures.lay_pool(1, true, at);
+    seconds(&mut w, 1);
+    let dead = u32::from(before.0 - models(&w, glass));
+    assert!(dead > 0, "the acid killed some");
+    assert_eq!(
+        before.1 - hp_left(&w, foe),
+        dead * crate::tricks::SHATTER_HP
+    );
+}

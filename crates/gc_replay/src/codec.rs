@@ -983,7 +983,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn stats(&mut self) -> Option<UnitStats> {
-        UnitStats {
+        let stats = UnitStats {
             speed: self.fx()?,
             turn_rate: self.var_as()?,
             models: self.var_as()?,
@@ -1007,13 +1007,11 @@ impl<'a> Reader<'a> {
             discipline: false,
             tricks: 0,
         }
-        .with_weapons(self.u8()?)
-        .map(|s| {
-            Some(UnitStats {
-                tricks: self.var_as()?,
-                ..s
-            })
-        })?
+        .with_weapons(self.u8()?)?;
+        Some(UnitStats {
+            tricks: self.var_as()?,
+            ..stats
+        })
     }
 
     /// 0 for none, else the id plus one.

@@ -2549,7 +2549,6 @@ impl World {
         self.terrain.settle_rubble();
         // Heroes cast: before the towers and the tick's dead are counted.
         self.abilities();
-        self.tricks();
         if let Some(conquest) = &mut self.conquest {
             conquest.towers(
                 &mut self.combat,
@@ -2654,6 +2653,10 @@ impl World {
             if let Some(c) = &mut self.conquest {
                 c.tend_plans(&mut self.nav, &mut self.regiments, &self.terrain);
             }
+        }
+        // Once the towers and the traps have killed too.
+        self.tricks();
+        if self.conquest.is_some() {
             // The tick's dead lie down and pay their Tithe, before the
             // count is cleared, and before a regiment trained now can take
             // the slot of one wiped out (which clears its count).

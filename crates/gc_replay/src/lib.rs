@@ -2247,6 +2247,7 @@ mod tests {
                             mass: Mass::Heavy,
                             reach: true,
                             shield: true,
+                            tricks: gc_sim::tricks::ACID | gc_sim::tricks::CRYSTAL,
                             ..DRILL_UNITS[1]
                         },
                     },

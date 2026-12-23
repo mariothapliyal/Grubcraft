@@ -1903,13 +1903,13 @@ impl Regiments {
     }
 
     /// The last `count` soldiers of slot `i` are killed (drowned, say),
-    /// never the last one standing.
-    pub(crate) fn kill_last(&mut self, i: usize, count: usize) {
+    /// never the last one standing: how many.
+    pub(crate) fn kill_last(&mut self, i: usize, count: usize) -> u16 {
         let models = usize::from(self.models[i]);
         let count = count.min(models.saturating_sub(1));
         let hp = &self.hp[i * MAX_MODELS as usize..][..models];
         let lost: u32 = hp.iter().rev().take(count).map(|&h| u32::from(h)).sum();
-        self.take_damage(i, lost);
+        self.take_damage(i, lost)
     }
 
     /// Each wounded soldier of slot `i` gets `amount` hit points back, up

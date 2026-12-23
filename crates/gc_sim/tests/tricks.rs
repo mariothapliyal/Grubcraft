@@ -367,6 +367,59 @@ fn a_salvo_bursts_on_friend_and_foe_and_not_at_its_feet() {
 }
 
 #[test]
+fn a_salvo_in_the_air_bursts_though_its_cart_is_gone() {
+    let mut w = world(&[with(tricks::SALVO | tricks::ACID, bows()), foot()]);
+    let me = spawn(&mut w, 0, MINE, 100, 80, SOUTH);
+    let aimed = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+    let beside = spawn(&mut w, 1, THEIRS, 106, 100, NORTH);
+    while w.volleys().next().is_none() {
+        w.tick(&[]);
+    }
+    let was = [aimed, beside].map(|h| hp(&w, h));
+    order(&mut w, 0, Command::RemoveRegiment { regiment: me });
+    while w.volleys().next().is_some() {
+        w.tick(&[]);
+    }
+    for (h, was) in [aimed, beside].into_iter().zip(was) {
+        assert!(hp(&w, h) < was, "it came down on both");
+        assert_eq!(view(&w, h).acid, 1);
+    }
+}
+
+/// Every regiment beside the target feels the burst, not the first few.
+#[test]
+fn a_salvo_bursts_on_everyone_beside_its_target() {
+    let small = UnitStats {
+        models: 4,
+        files: 2,
+        morale: 0,
+        hp_per_model: 1000,
+        ..DRILL_UNITS[0]
+    };
+    let mut w = world(&[with(tricks::SALVO, bows()), small]);
+    spawn(&mut w, 0, MINE, 100, 80, SOUTH);
+    let at = [
+        (100, 100),
+        (97, 100),
+        (103, 100),
+        (100, 103),
+        (97, 103),
+        (103, 103),
+    ];
+    let crowd = at.map(|(x, y)| spawn(&mut w, 1, THEIRS, x, y, NORTH));
+    let was = crowd.map(|h| hp(&w, h));
+    while w.volleys().next().is_none() {
+        w.tick(&[]);
+    }
+    for _ in 0..60 {
+        w.tick(&[]);
+    }
+    for (h, was) in crowd.into_iter().zip(was) {
+        assert!(hp(&w, h) < was, "{:?}", view(&w, h).position);
+    }
+}
+
+#[test]
 fn screaming_fire_shakes_whom_it_hurts() {
     let nerve = |mine| {
         let theirs = UnitStats {
@@ -402,15 +455,12 @@ fn glass_bursts_as_it_dies() {
         let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
         let before = hp(&w, foe);
         attack(&mut w, 1, foe, me);
-        let mut own = 0;
         for _ in 0..1200 {
-            own = hp(&w, foe);
             w.tick(&[]);
             if w.regiments.get(me).is_none() {
                 break;
             }
         }
-        let _ = own;
         assert!(w.regiments.get(me).is_none(), "all of them fell");
         before - hp(&w, foe)
     };
@@ -446,8 +496,8 @@ fn menders_heal_the_quiet_and_tuners_the_crystal() {
         for _ in 0..20 * 20 {
             w.tick(&[]);
         }
-        let wounded = 1; // back ranks first: one man carries the wound
-        (hp(&w, me) - was) / wounded
+        // Back ranks first: one man carries the wound.
+        hp(&w, me) - was
     };
     assert_eq!(back(0, 0), 0);
     // Two of them mend no faster than one: 1 every 5 s, 1 every 4 s.

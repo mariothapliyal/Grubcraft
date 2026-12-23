@@ -453,11 +453,12 @@ impl Events {
         self.list.push(Event::CastRefused { hero, slot, why });
     }
 
-    /// Tell of a regiment giving itself up (see [`Event::Surrendered`]).
+    /// Tell of a troop's own doing (see [`Event::Tricked`]).
     pub(crate) fn tricked(&mut self, regiment: RegimentHandle, trick: crate::tricks::Trick) {
         self.list.push(Event::Tricked { regiment, trick });
     }
 
+    /// Tell of a regiment giving itself up (see [`Event::Surrendered`]).
     pub(crate) fn surrendered(&mut self, e: Event) {
         self.list.push(e);
     }

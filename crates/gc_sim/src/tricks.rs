@@ -27,6 +27,8 @@
 use gc_fixed::Fx;
 
 use crate::combat::{Block, Combat, REACH, Side, Whose, placement};
+use crate::formation::MAX_MODELS;
+use crate::heroes::full_hp;
 use crate::regiments::Regiments;
 use crate::{Stances, TICKS_PER_SECOND, UnitStats, World, morale};
 
@@ -140,6 +142,8 @@ pub const SALVO_BURST: Fx = Fx::from_int(3);
 /// what the salvo would do aimed at them.
 pub const SALVO_PERCENT: u64 = 50;
 pub const SALVO_NEAREST: Fx = Fx::from_int(10);
+/// The most regiments beside its target a burst falls on.
+pub(crate) const BURST_MOST: usize = 16;
 pub const STITCHED_HP: u16 = 10;
 /// How far from its middle a corpse is underfoot, in tiles.
 pub const STITCHED_TILES: u8 = 2;
@@ -169,6 +173,16 @@ impl UnitStats {
     /// Whether it has any of these `tricks`, or is any of these targets.
     pub fn has(&self, tricks: u32) -> bool {
         self.tricks & tricks != 0
+    }
+
+    /// Morale points it loses when a hero of its side falls near it, of the
+    /// `usual`.
+    pub(crate) fn hero_shock(&self, usual: i16) -> i16 {
+        if self.has(SWARM) {
+            usual * SWARM_HERO_PERCENT / 100
+        } else {
+            usual
+        }
     }
 
     /// How far it sees in fog of war on a clear day.
@@ -334,8 +348,9 @@ pub(crate) fn fear(
 }
 
 impl World {
-    /// What regiments' tricks do by themselves this tick, once every blow
-    /// has landed and before the tick's dead are forgotten.
+    /// What regiments' tricks do by themselves this tick, once every blow,
+    /// tower and trap has landed and before the tick's dead are buried and
+    /// forgotten.
     pub(crate) fn tricks(&mut self) {
         let play = in_play(&self.regiments, &self.units);
         self.shatter();
@@ -449,9 +464,9 @@ impl World {
                 return;
             }
             regs.trick_wait[i] = DEVOUR_TICKS;
-            regs.kill_last(j, usize::from(DEVOURED));
-            let full = stats.hp_per_model.saturating_add(regs.hp_bonus[i]);
-            regs.mend(i, DEVOUR_HP * DEVOURED, full);
+            let men = regs.kill_last(j, usize::from(DEVOURED));
+            let full = full_hp(regs, stats, i);
+            regs.mend(i, DEVOUR_HP * men, full);
             Trick::Devour
         };
         if !self.scratch {
@@ -464,13 +479,7 @@ impl World {
     /// what it stitches onto itself.
     fn heal(&mut self, i: usize, stats: &UnitStats, play: u32) {
         let regs = &mut self.regiments;
-        let full = stats.hp_per_model.saturating_add(regs.hp_bonus[i]);
-        let men =
-            &regs.hp[i * crate::formation::MAX_MODELS as usize..][..usize::from(regs.models[i])];
-        let hurt = men.iter().any(|&hp| hp < full);
-        if !hurt {
-            return;
-        }
+        let full = full_hp(regs, stats, i);
         let second = (self.tick + i as u32) / TICKS_PER_SECOND;
         let friends = Whose::Friends(regs.owner[i]);
         let mended = |trick, tiles| {
@@ -502,8 +511,8 @@ impl World {
         if stats.has(STITCHED)
             && let Some(c) = &mut self.conquest
         {
-            let missing = men
-                .iter()
+            let men = &regs.hp[i * MAX_MODELS as usize..][..usize::from(regs.models[i])];
+            let missing = (men.iter())
                 .map(|&h| full.saturating_sub(h))
                 .max()
                 .unwrap_or(0);

@@ -256,7 +256,7 @@ fn write_stats(w: &mut Writer, s: &UnitStats) {
 }
 
 fn read_stats(r: &mut Reader) -> Option<UnitStats> {
-    UnitStats {
+    let stats = UnitStats {
         speed: r.fx()?,
         turn_rate: r.var_as()?,
         models: r.var_as()?,
@@ -280,13 +280,11 @@ fn read_stats(r: &mut Reader) -> Option<UnitStats> {
         discipline: false,
         tricks: 0,
     }
-    .with_weapons(r.u8()?)
-    .map(|s| {
-        Some(UnitStats {
-            tricks: r.var_as()?,
-            ..s
-        })
-    })?
+    .with_weapons(r.u8()?)?;
+    Some(UnitStats {
+        tricks: r.var_as()?,
+        ..stats
+    })
 }
 
 pub fn write_command(w: &mut Writer, c: &Command) {
@@ -1331,6 +1329,7 @@ mod tests {
                     mass: Mass::Heavy,
                     reach: true,
                     shield: true,
+                    tricks: gc_sim::tricks::ALL,
                     ..stats
                 },
             },

@@ -1861,11 +1861,13 @@ impl Steward {
                 .collect();
             // A mender for every few fighters comes before the next of those.
             let fighters = by_class.iter().sum::<usize>();
-            let mender = (s.kit.units.iter())
-                .filter(|u| s.world.trains(s.party, m.view.building, u.id))
-                .filter(|u| u.unit.tier <= look.tier && menders::is_mender(s, u.id))
-                .filter(|_| s.plan.weighs_odds)
-                .find(|_| tending < menders::wanted(fighters));
+            let mender = if s.plan.weighs_odds && tending < menders::wanted(fighters) {
+                (s.kit.units.iter())
+                    .filter(|u| s.world.trains(s.party, m.view.building, u.id))
+                    .find(|u| u.unit.tier <= look.tier && menders::is_mender(s, u.id))
+            } else {
+                None
+            };
             if options.is_empty() && mender.is_none() {
                 continue;
             }

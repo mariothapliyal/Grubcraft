@@ -352,7 +352,7 @@ fn some_troops_have_a_way_with_buildings() {
             hp = v.hp;
             w.tick(&[]);
         }
-        (3000 - u32::from(hp), grub(&w) - before)
+        (3000 - hp, grub(&w) - before)
     };
     let (plain, none) = strike(0);
     assert!(plain > 0 && none == 0, "{plain} {none}");
