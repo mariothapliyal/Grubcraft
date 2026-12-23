@@ -915,6 +915,12 @@ impl Running {
                     return;
                 }
                 self.hud.armed = None;
+                // A replay takes no orders, nor turns any down.
+                if self.watching.is_some() {
+                    self.road.clear();
+                    self.input.right_down = None;
+                    return;
+                }
                 // Ctrl+right-drag: the army goes by the road drawn.
                 if self.drawing_road() {
                     self.record_road();
