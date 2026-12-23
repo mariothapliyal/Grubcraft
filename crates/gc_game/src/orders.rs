@@ -178,7 +178,7 @@ impl Running {
             .count();
         let room = gc_sim::orders::PLANS_EACH.saturating_sub(others);
         if selected.len() > room {
-            self.say(format!(
+            self.refuse(format!(
                 "A drawn road can take {room} regiments now (others have orders queued): sent straight to its end."
             ));
             self.issue_march(hud::move_order(end), false, queue);
@@ -285,7 +285,7 @@ impl Running {
             }
         }
         self.columns.push(march);
-        self.say(
+        self.tell(
             "In column of march: it deploys at the end, or facing an enemy that comes near".into(),
         );
     }
@@ -363,7 +363,7 @@ impl Running {
             return;
         }
         if enemy {
-            self.say("Enemy near: the column deploys to face it".into());
+            self.tell("Enemy near: the column deploys to face it".into());
         }
         self.group_commands = out;
         self.send_planned(false, false, true);
@@ -687,6 +687,7 @@ impl Running {
     /// wall when any of them carry shields. Regiments without shields form
     /// Tight instead of a shield wall.
     pub(crate) fn cycle_formation(&mut self) {
+        let focused = self.focused();
         let regiments = &self.world.regiments;
         let units = self.world.units();
         let tick = self.world.tick_count();
@@ -700,21 +701,27 @@ impl Running {
         };
         let Some(first) = ready().next() else {
             if !self.selected.regiments().is_empty() {
-                self.say("Locked in melee or running: no new formation".into());
+                self.refuse("Locked in melee or running: no new formation".into());
             }
             return;
         };
         let shielded = |r: &gc_sim::RegimentView| units[r.unit as usize].shield;
         // Cycle on from what F just ordered for this selection (its orders
         // may not have landed yet), else from where it stands now: a shield
-        // regiment's formation, since the rest stand in Tight for its wall.
+        // regiment's formation, since the rest stand in Tight for its wall;
+        // of the type in focus, as the grid shows.
         let current = match &self.formation_pick {
             Some((selection, f, at))
                 if **selection == *self.selected.regiments() && tick < at + 40 =>
             {
                 *f
             }
-            _ => ready().find(shielded).unwrap_or(first).formation,
+            _ => {
+                let shown = || ready().filter(|r| focused.contains(&r.handle));
+                (shown().find(shielded).or_else(|| shown().next()))
+                    .unwrap_or(first)
+                    .formation
+            }
         };
         let wedges = |r: &gc_sim::RegimentView| units[r.unit as usize].can_wedge();
         let next = match current {
@@ -752,7 +759,7 @@ impl Running {
         } else {
             ""
         };
-        self.say(format!("{}{note}: {}", next.name(), formation_hint(next)));
+        self.tell(format!("{}{note}: {}", next.name(), formation_hint(next)));
     }
 
     /// Keep the army shapes and the choice in the player's folder;
@@ -767,7 +774,7 @@ impl Running {
     fn say_army_shape(&mut self) {
         let choice = self.army_shapes.choice;
         self.ui_sound(sounds::UiSound::Select);
-        self.say(format!("Army shape: {}. {}", choice.label(), choice.tip()));
+        self.tell(format!("Army shape: {}. {}", choice.label(), choice.tip()));
     }
 
     /// O: the next army shape, the presets and then your own.
@@ -791,12 +798,12 @@ impl Running {
     pub(crate) fn save_army_shape(&mut self) {
         // A replay's regiments stand where their player put them, not you.
         if self.watching.is_some() {
-            self.say("That is off while you watch a replay.".into());
+            self.refuse("That is off while you watch a replay.".into());
             return;
         }
         self.fill_group();
         let Some(shape) = Shape::capture(&self.group) else {
-            self.say("Select two or more regiments to save their shape.".into());
+            self.refuse("Select two or more regiments to save their shape.".into());
             return;
         };
         let full = self.army_shapes.saved.iter().all(Option::is_some);
@@ -804,22 +811,22 @@ impl Running {
         self.keep_army_shapes(true);
         self.ui_sound(sounds::UiSound::Select);
         let name = self.army_shapes.choice.label();
-        self.say(if full {
+        self.tell(if full {
             format!("Saved as {name}, in place of the old one.")
         } else {
             format!("Saved as {name}.")
         });
     }
 
-    /// Z: set the selection's spears and pikes against a charge, or, if
-    /// they all stand braced already, lift them. Only regiments with long
-    /// weapons out of the fight can brace. The selection's regiments that
-    /// shoot skirmish instead (see [`Self::toggle_skirmish`]).
+    /// Z: set the selection's spears and pikes (those of the type in focus,
+    /// if one is) against a charge, or, if they all stand braced already,
+    /// lift them. Only regiments with long weapons out of the fight can
+    /// brace. Those that shoot skirmish instead (see
+    /// [`Self::toggle_skirmish`]).
     pub(crate) fn toggle_brace(&mut self) {
         let units = self.world.units();
         let spears: Vec<_> = self
-            .selected
-            .regiments()
+            .focused()
             .iter()
             .filter_map(|&h| self.world.regiments.get(h))
             .filter(|r| units[r.unit as usize].reach && !r.morale.broken())
@@ -827,7 +834,7 @@ impl Running {
         let skirmished = self.toggle_skirmish();
         if spears.is_empty() {
             if !skirmished {
-                self.say(
+                self.refuse(
                     "Only spears and pikes can brace, and only regiments that shoot skirmish"
                         .into(),
                 );
@@ -843,7 +850,7 @@ impl Running {
             .map(|r| r.handle)
             .collect();
         if ready.is_empty() {
-            self.say("Locked in melee: no time to set spears".into());
+            self.refuse("Locked in melee: no time to set spears".into());
             return;
         }
         for regiment in ready {
@@ -859,21 +866,21 @@ impl Running {
         } else {
             ""
         };
-        self.say(if on {
+        self.tell(if on {
             format!("Braced: a charge into their front runs onto the points; they stand until ordered{bows}")
         } else {
             format!("Spears lifted{bows}")
         });
     }
 
-    /// Z for the selection's regiments that shoot: keep away from melee
-    /// (they step back and shoot again), or, if they all do already, stop.
+    /// Z for the regiments that shoot, as [`Self::toggle_brace`]: keep away
+    /// from melee (they step back and shoot again), or, if they all do
+    /// already, stop.
     /// Returns whether there were any.
     pub(crate) fn toggle_skirmish(&mut self) -> bool {
         let units = self.world.units();
         let bows: Vec<_> = self
-            .selected
-            .regiments()
+            .focused()
             .iter()
             .filter_map(|&h| self.world.regiments.get(h))
             .filter(|r| units[r.unit as usize].can_skirmish() && !r.morale.broken())
@@ -892,7 +899,7 @@ impl Running {
             });
         }
         self.ui_sound(sounds::UiSound::Move);
-        self.say(if on {
+        self.tell(if on {
             "Skirmishing: they step back from melee that comes near, then turn and shoot again"
                 .into()
         } else {
@@ -925,7 +932,7 @@ impl Running {
             });
         }
         self.ui_sound(sounds::UiSound::Move);
-        self.say(if on {
+        self.tell(if on {
             "Standing fast: they fight only what reaches them and give ground grudgingly; any order lifts it".into()
         } else {
             "Standing down".into()
@@ -935,7 +942,7 @@ impl Running {
     /// D (or a double right-click): the selection runs where it is going.
     pub(crate) fn run(&mut self) {
         if self.world.deploying() {
-            self.say("No running until the battle begins".into());
+            self.refuse("No running until the battle begins".into());
             return;
         }
         let ready: Vec<_> = self
@@ -953,7 +960,7 @@ impl Running {
             .map(|r| r.handle)
             .collect();
         if ready.is_empty() {
-            self.say("Winded, fighting, in a shield wall or a column: no running".into());
+            self.refuse("Winded, fighting, in a shield wall or a column: no running".into());
             return;
         }
         for regiment in ready {
@@ -963,18 +970,18 @@ impl Running {
             });
         }
         self.ui_sound(sounds::UiSound::Move);
-        self.say("At the run: half again as fast for up to 8 s, then winded for 10 s".into());
+        self.tell("At the run: half again as fast for up to 8 s, then winded for 10 s".into());
     }
 
     /// E: set the woods beside each selected regiment alight (the sim
     /// refuses those with none in reach; docs/32-changing-land.md).
     pub(crate) fn burn_woods(&mut self) {
         if self.world.deploying() {
-            self.say("Fire can't be set until the battle begins".into());
+            self.refuse("Fire can't be set until the battle begins".into());
             return;
         }
         if !self.world.weather_lets_fire() {
-            self.say("Too wet to burn: the ground must dry first".into());
+            self.refuse("Too wet to burn: the ground must dry first".into());
             return;
         }
         let before = self.human_orders.len();
@@ -990,7 +997,7 @@ impl Running {
             return;
         }
         self.ui_sound(sounds::UiSound::Move);
-        self.say(
+        self.tell(
             "Burning the woods, or a jam against a bridge, beside them, where there are any: fire spreads with the wind".into(),
         );
     }
@@ -1019,18 +1026,17 @@ impl Running {
         }
         self.ui_sound(sounds::UiSound::Move);
         let dark = self.world.air().dark;
-        self.say(match (lit, dark) {
+        self.tell(match (lit, dark) {
             (true, true) => "Torches lit: they see further and can't be ambushed, but are seen and shot from afar".into(),
             (true, false) => "Torches ready: they burn once it is dark".into(),
             (false, _) => "Torches out: hidden in the dark again".into(),
         });
     }
 
-    /// The selected regiments that may plant stakes now, each with the
-    /// stakes of its faction's to plant.
+    /// The selected regiments (those of the type in focus, if one is) that
+    /// may plant stakes now, each with the stakes of its faction's to plant.
     pub(crate) fn plantable(&self) -> Vec<(RegimentHandle, gc_sim::BuildingId)> {
-        self.selected
-            .regiments()
+        self.focused()
             .iter()
             .filter_map(|&h| {
                 let unit = self.world.regiments.get(h)?.unit;
@@ -1049,7 +1055,7 @@ impl Running {
         }
         let ready = self.plantable();
         if ready.is_empty() {
-            self.say("Only spearmen and archers out of the fight can plant stakes".into());
+            self.refuse("Only spearmen and archers out of the fight can plant stakes".into());
             return;
         }
         for (regiment, building) in ready {
@@ -1059,7 +1065,7 @@ impl Running {
             });
         }
         self.ui_sound(sounds::UiSound::Move);
-        self.say(
+        self.tell(
             "Planting stakes: they stand for ten seconds, then a free line goes up in front. Moving or fighting calls it off"
                 .into(),
         );
@@ -1085,6 +1091,8 @@ impl Running {
             });
         }
         self.ui_sound(sounds::UiSound::Move);
-        self.say("Falling back: they back away facing the enemy, who gets one parting blow".into());
+        self.tell(
+            "Falling back: they back away facing the enemy, who gets one parting blow".into(),
+        );
     }
 }

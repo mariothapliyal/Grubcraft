@@ -134,7 +134,7 @@ impl Running {
         w.winding = None;
         match done {
             Ok((world, past)) => self.jump_to(world, past),
-            Err(why) => self.say(format!("The replay can't be wound on to there: {why}.")),
+            Err(why) => self.refuse(format!("The replay can't be wound on to there: {why}.")),
         }
         false
     }
@@ -151,6 +151,8 @@ impl Running {
         self.arrows = field::Arrows::new(field::MAX_STUCK);
         self.aftermath.clear();
         self.take_in(past);
+        // A countdown leapt over is not one running out.
+        self.hud.news.countdown(&[]);
     }
 
     /// Know what was seen of the match up to the tick its world is at.
@@ -158,6 +160,7 @@ impl Running {
         self.units.stats.clone_from_slice(self.world.units());
         self.chronicle = past.chronicle;
         self.fog = past.fog;
+        self.hud.map.forget_land();
         self.camp_memory = past.camps;
         self.hamlet_memory = past.hamlets;
         (self.hired_names).extend(past.hired.into_iter().filter_map(|(h, unit)| {

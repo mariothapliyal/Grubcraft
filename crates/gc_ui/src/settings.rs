@@ -6,6 +6,7 @@ use gc_platform::logln;
 use serde::{Deserialize, Serialize};
 
 use crate::lobby::Faction;
+use crate::remember::{HostMemory, SkirmishMemory};
 
 /// How the game spends the GPU (the game's `resolution` module does the
 /// resolution part, and the renderer's `Quality` the looks that cost more).
@@ -189,6 +190,12 @@ pub struct Settings {
     pub larger_text: bool,
     pub reduced_shake: bool,
     pub hints: bool,
+    /// The bird's-eye camera eases into its pans and zooms.
+    pub smooth_camera: bool,
+    /// How fast keys and screen edges pan, percent of the standard speed.
+    pub pan_speed: u16,
+    /// The mouse at the edge of the window pans the camera.
+    pub edge_scroll: bool,
     /// How many matches have been started with hints on offer, counted up
     /// to [`HINT_MATCHES`]: contextual hints show in the first few only.
     pub hint_matches: u8,
@@ -202,19 +209,23 @@ pub struct Settings {
     /// First person's vertical field of view, degrees.
     pub eye_fov: u16,
     /// Guard (the right button) toggles on a press instead of being held,
-    /// in first person (docs/46, section 3). A file-only setting: the
-    /// settings screen has no room for a row.
+    /// in first person (docs/46, section 3).
     pub guard_toggle: bool,
     /// Sprint (Shift) toggles on a press instead of being held, in first
-    /// person. A file-only setting.
+    /// person.
     pub sprint_toggle: bool,
     /// The address (or join code) of the game this player last joined, for
     /// the Play screen's Rejoin button after a crash or restart; empty for
     /// none. The password is never saved.
     pub last_game: String,
     /// Look for a newer build of the game on the main menu and offer to
-    /// install it (downloaded zips only). A file-only setting.
+    /// install it (downloaded zips only).
     pub check_for_updates: bool,
+    /// The last Skirmish screen's choices (kept by that screen).
+    pub skirmish: SkirmishMemory,
+    /// The last lobby hosted here, or `None` if there was none (kept by the
+    /// lobby).
+    pub host: Option<HostMemory>,
 }
 
 impl Default for Settings {
@@ -241,6 +252,9 @@ impl Default for Settings {
             larger_text: false,
             reduced_shake: false,
             hints: true,
+            smooth_camera: true,
+            pan_speed: 100,
+            edge_scroll: true,
             hint_matches: 0,
             take_command: false,
             look_speed: 100,
@@ -250,12 +264,16 @@ impl Default for Settings {
             sprint_toggle: false,
             last_game: String::new(),
             check_for_updates: true,
+            skirmish: SkirmishMemory::default(),
+            host: None,
         }
     }
 }
 
 /// The mouse look speeds the settings screen steps through, percent.
 pub const LOOK_SPEEDS: [u16; 6] = [50, 75, 100, 150, 200, 300];
+/// The camera pan speeds the settings screen steps through, percent.
+pub const PAN_SPEEDS: [u16; 6] = [50, 75, 100, 125, 150, 200];
 /// The first-person fields of view it offers, degrees (vertical).
 pub const EYE_FOVS: [u16; 5] = [60, 70, 75, 90, 100];
 
@@ -265,6 +283,14 @@ impl Settings {
         f32::from(
             self.look_speed
                 .clamp(LOOK_SPEEDS[0], LOOK_SPEEDS[LOOK_SPEEDS.len() - 1]),
+        ) / 100.0
+    }
+
+    /// Keyboard and edge pan speed as a multiplier.
+    pub fn pan_speed_factor(&self) -> f32 {
+        f32::from(
+            self.pan_speed
+                .clamp(PAN_SPEEDS[0], PAN_SPEEDS[PAN_SPEEDS.len() - 1]),
         ) / 100.0
     }
 
@@ -293,6 +319,10 @@ impl Settings {
             .take(64)
             .collect();
         self.ui_scale = self.ui_scale.clamp(75, 150);
+        self.pan_speed = self
+            .pan_speed
+            .clamp(PAN_SPEEDS[0], PAN_SPEEDS[PAN_SPEEDS.len() - 1]);
+        self.skirmish.sanitize();
         for v in [
             &mut self.volume_master,
             &mut self.volume_music,
@@ -494,11 +524,14 @@ mod tests {
             guard_toggle: true,
             sprint_toggle: true,
             reduced_shake: true,
+            smooth_camera: false,
+            pan_speed: 150,
             ..Default::default()
         };
         s.save(&path).unwrap();
         let back = Settings::load(&path);
         assert!(back.guard_toggle && back.sprint_toggle && back.reduced_shake);
+        assert!(!back.smooth_camera && back.pan_speed == 150);
         assert_eq!(back, s);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         // A file from before them loads with both off.
@@ -507,6 +540,49 @@ mod tests {
         let o = Settings::load(&old);
         assert!(o.take_command && !o.guard_toggle && !o.sprint_toggle);
         let _ = std::fs::remove_file(&old);
+    }
+
+    #[test]
+    fn remembered_choices_round_trip_and_older_files_get_defaults() {
+        let path = temp("rt_memory").join("settings.ron");
+        let mut s = Settings {
+            edge_scroll: false,
+            ..Default::default()
+        };
+        s.skirmish = SkirmishMemory {
+            opponents: 3,
+            allies: 2,
+            level: 3,
+            map: "Marrowfen".into(),
+        };
+        let mut host = HostMemory::default();
+        host.rules.map_seed = 9;
+        host.computers.push(crate::remember::SavedAi {
+            slot: 1,
+            faction: "The Brood".into(),
+            color: 1,
+            team: 1,
+            level: 2,
+        });
+        s.host = Some(host);
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s);
+        // A file from before them, and one with a part of each.
+        std::fs::write(&path, "(player_name: \"Alex\")").unwrap();
+        let old = Settings::load(&path);
+        assert_eq!((old.skirmish, old.host), (SkirmishMemory::default(), None));
+        assert!(old.edge_scroll);
+        std::fs::write(
+            &path,
+            "(skirmish: (opponents: 9), host: Some((rules: (mode: \"Siege\"))))",
+        )
+        .unwrap();
+        let part = Settings::load(&path);
+        assert_eq!((part.skirmish.opponents, part.skirmish.allies), (5, 0));
+        let rules = part.host.unwrap().rules;
+        assert_eq!(rules.settings().mode, crate::lobby::GameMode::Siege);
+        assert!(rules.titan_events);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

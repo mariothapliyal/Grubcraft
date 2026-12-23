@@ -165,15 +165,12 @@ pub fn tile_rects(screen: (i32, i32), n: usize) -> Vec<Rect> {
     let n = n.min(MAX_TILES);
     let (w, h) = (tile_width(), tile_height());
     let first = MARGIN + PANEL_W + MARGIN;
-    let room = screen.0 - first - MARGIN;
     let need = n as i32 * (w + TILE_GAP) - TILE_GAP;
-    if n == 0 || need > room {
+    if n == 0 || need > screen.0 - first - MARGIN {
         return Vec::new();
     }
     let y = screen.1 - MARGIN - h;
-    (0..n as i32)
-        .map(|i| Rect::new(first + i * (w + TILE_GAP), y, w, h))
-        .collect()
+    gc_ui::group_bar::row(first, y, (w, h), TILE_GAP, screen.0 - MARGIN, n)
 }
 
 /// The tile for a group, from its regiments' `(hp, full hp, morale points)`.

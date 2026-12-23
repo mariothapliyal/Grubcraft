@@ -121,6 +121,11 @@ embed!(
     sounds, "grubcraft_sounds", concat!(env!("ASSETS"), "/audio/sounds.gcsnd")
 );
 
+embed!(
+    /// The atlas of unit and building portraits (`gc_artbake --portraits`).
+    portraits, "grubcraft_portraits", concat!(env!("ASSETS"), "/portraits.png")
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +140,7 @@ mod tests {
             ("scenery-ultra.pak", scenery_ultra()),
             ("scenery.pak", scenery()),
             ("audio/sounds.gcsnd", sounds()),
+            ("portraits.png", portraits()),
         ] {
             let disk = std::fs::read(concat!(env!("ASSETS"), "/").to_owned() + file).unwrap();
             assert!(embedded == disk, "{file}");

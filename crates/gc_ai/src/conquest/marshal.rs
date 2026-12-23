@@ -16,7 +16,10 @@ use gc_sim::{MoraleState, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 use std::cell::OnceCell;
 
+mod answer;
+
 use super::beat::Beat;
+use super::calls::{Calls, Say};
 use super::creeper::Creeper;
 use super::pilgrim::Pilgrim;
 use super::raider::Raider;
@@ -272,6 +275,9 @@ pub enum Goal {
     /// Contesting a Bloodseep a Tremor marks or has just opened (see
     /// [`seep_to_take`]).
     Seep(Vec2),
+    /// Standing by an ally that called for it, or going where it asked
+    /// (see [`super::calls`]).
+    Aid(Vec2),
     /// Beaten, and on its way home to the rally point (see
     /// [`super::withdraw`]).
     Withdraw(Vec2),
@@ -285,7 +291,30 @@ impl Goal {
             Goal::Attack(_) => "attacking",
             Goal::Heart(_) => "holding the Heart",
             Goal::Seep(_) => "contesting a Bloodseep",
+            Goal::Aid(_) => "helping an ally",
             Goal::Withdraw(_) => "falling back",
+        }
+    }
+
+    /// Whether the army is out on something of its own choosing, to be
+    /// weighed as it goes, reinforced, and left when it costs too much.
+    fn is_out(self) -> bool {
+        matches!(
+            self,
+            Goal::Attack(_) | Goal::Heart(_) | Goal::Seep(_) | Goal::Aid(_)
+        )
+    }
+
+    /// Where it is for, if anywhere in particular.
+    pub fn place(self) -> Option<Vec2> {
+        match self {
+            Goal::Gather => None,
+            Goal::Defend(at)
+            | Goal::Attack(at)
+            | Goal::Heart(at)
+            | Goal::Seep(at)
+            | Goal::Aid(at)
+            | Goal::Withdraw(at) => Some(at),
         }
     }
 }
@@ -324,6 +353,8 @@ pub struct Marshal {
     /// Starts looked at and found empty, by index.
     scouted: Vec<usize>,
     battle: Option<Battle>,
+    /// What its allies ask of it, and what it tells them.
+    pub(super) calls: Calls,
     /// How its fight is going, and since when it has been going home.
     withdrawal: Withdrawal,
     /// The regiments seeing off a raid on its buildings while the rest of
@@ -423,6 +454,7 @@ impl Marshal {
             set_out_with: 0,
             scouted: Vec::new(),
             battle: None,
+            calls: Calls::default(),
             withdrawal: Withdrawal::default(),
             guard: Vec::new(),
             raid: None,
@@ -838,7 +870,7 @@ impl Marshal {
         self.given_up.retain(|&(_, until)| s.now < until);
         // Only an attack is weighed as it goes (see `fight_is_lost`): the
         // next one starts afresh.
-        if !matches!(self.goal, Goal::Attack(_) | Goal::Heart(_) | Goal::Seep(_)) {
+        if !self.goal.is_out() {
             self.withdrawal.at_ease();
         }
         // It sets out once its wave is gathered, or with what it has when
@@ -933,6 +965,10 @@ impl Marshal {
                     s.now,
                     "Enemies at our buildings: going to defend".to_string(),
                 );
+                if self.calls.drop_it() {
+                    self.calls
+                        .answer((s.party, s.now), c.persona, &Say::TurningBack, None);
+                }
             }
             self.goal = Goal::Defend(threat);
             self.out = army.iter().map(|r| r.handle).collect();
@@ -946,7 +982,10 @@ impl Marshal {
                 .map(|r| u32::from(r.models))
                 .sum()
         };
-        let held_by_us = |at: Vec2| holding_at(s, at).is_some_and(|h| friendly(s, h.holder));
+        if let Some(call) = self.calls.take() {
+            self.answer(c, s, army, have, call);
+        }
+        let held_by_us = |at: Vec2| holds_ground(s, at);
         match self.goal {
             Goal::Heart(at) if s.besieging() && !held_by_us(at) => self.storming = Some(at),
             Goal::Heart(_) => {}
@@ -1025,6 +1064,9 @@ impl Marshal {
                     self.attacked = true;
                     self.goal = goal;
                     c.journal.note(s.now, note);
+                    if let Some(at) = goal.place() {
+                        self.tell_allies(c, s, at);
+                    }
                 }
             }
             Goal::Seep(at) => {
@@ -1079,15 +1121,10 @@ impl Marshal {
                     self.goal = Goal::Gather;
                     self.out.clear();
                 } else if let Some(heart) = heart_now().to_take.filter(|&h| {
-                    // An enemy holding the Heart a while (against one
-                    // enemy, at all) wins unless it is stopped; otherwise an
-                    // attack under way goes on. A Siege's defender that has
-                    // retaken ground goes on to the next only on the odds
-                    // it went out on (see `dares_retake`).
-                    (matches!(self.goal, Goal::Heart(_))
-                        || heart_alarm(s, heart_holder(s))
-                        || heart_now().enemy_holds && spymaster::enemies(s).len() < 2
-                        || near_limit(s))
+                    // A Siege's defender that has retaken ground goes on to
+                    // the next only on the odds it went out on (see
+                    // `dares_retake`).
+                    (matches!(self.goal, Goal::Heart(_)) || heart_comes_first(s, heart_now()))
                         && (self.goal == Goal::Heart(h) || dares_retake(s, army, h))
                 }) {
                     if !matches!(self.goal, Goal::Heart(_)) {
@@ -1131,8 +1168,10 @@ impl Marshal {
                             .or_else(|| self.target(s, mid)),
                     };
                     // A Tremor nearer than what it marches on turns it to
-                    // hold the Bloodseep.
+                    // hold the Bloodseep, unless an ally asked for this
+                    // attack.
                     let seep = seep_to_take(s)
+                        .filter(|_| !self.calls.in_hand(s.now))
                         .filter(|&at| t.is_none_or(|t| at.distance(mid) < t.distance(mid)));
                     match (seep, t) {
                         (Some(at), _) => {
@@ -1154,6 +1193,10 @@ impl Marshal {
                     }
                 }
             }
+            Goal::Aid(at) => {
+                let left = soldiers(&self.out);
+                self.stand_by(c, s, army, rally, (at, left));
+            }
             Goal::Withdraw(_) => {
                 // Those back at the rally point are the army again.
                 self.out
@@ -1168,6 +1211,9 @@ impl Marshal {
             }
             Goal::Defend(_) => {}
         }
+        if matches!(self.goal, Goal::Gather | Goal::Withdraw(_)) {
+            self.calls.drop_it();
+        }
         // Those short of soldiers at home refill first, and neither wait at
         // the rally point nor join an attack till they are full.
         self.pick_mending(s, army);
@@ -1180,7 +1226,7 @@ impl Marshal {
             .filter(|r| !self.out.contains(&r.handle) && !self.mending.contains(&r.handle))
             .filter(|r| !self.guard.contains(&r.handle))
             .collect();
-        if matches!(self.goal, Goal::Attack(_) | Goal::Heart(_) | Goal::Seep(_))
+        if self.goal.is_out()
             && (last_stand
                 || waiting.len() >= REINFORCE
                     && waiting.iter().all(|r| r.pos.distance(rally) <= WAITING))
@@ -1254,8 +1300,9 @@ impl Marshal {
                 );
             }
             Goal::Heart(at) => self.hold_heart(s, &going, at),
-            // An attack-move: it fights whoever contests the seep.
-            Goal::Seep(at) => {
+            // An attack-move: it fights whoever contests the seep, or
+            // troubles its ally.
+            Goal::Seep(at) | Goal::Aid(at) => {
                 let mid = centroid(&going);
                 let face = (at - mid).normalize_or(face);
                 march(s, &going, at, face, &mut self.wants, 2, true);
@@ -1307,7 +1354,7 @@ impl Marshal {
     /// supply) far enough off on an attack, for a guard to see it off.
     fn leaves_to_a_guard(&self, s: &Sense, t: &Threat, have: f32) -> bool {
         s.plan.guards
-            && matches!(self.goal, Goal::Attack(_) | Goal::Heart(_) | Goal::Seep(_))
+            && self.goal.is_out()
             && t.supply <= GUARD_MOST * have
             && centroid_of(s.view, &self.out).is_some_and(|at| at.distance(t.at) >= GUARD_FROM)
     }
@@ -1400,9 +1447,11 @@ impl Marshal {
     /// regrouped since it last fell back. Never while it defends its
     /// buildings: the defence keeps the army home, so the raid would not
     /// happen, yet its window would start running out and the stalemate
-    /// would be forgotten. It is weighed again once the defence is over.
+    /// would be forgotten. It is weighed again once the defence is over. Nor
+    /// while it does what an ally asked for.
     fn heart_stalemate(&self, now: u32, beaten_enough: impl FnOnce() -> u8) -> bool {
         !matches!(self.goal, Goal::Defend(_) | Goal::Withdraw(_))
+            && !self.calls.in_hand(now)
             && now >= self.regroup_until
             && (self
                 .contesting_since
@@ -2701,6 +2750,11 @@ fn holding_at<'a>(s: &Sense<'a>, at: Vec2) -> Option<&'a gc_sim::siege::Holding>
     (s.world.holdings().iter()).find(|h| v2(h.at).distance(at) <= 1.0)
 }
 
+/// Whether its side holds the Siege ground at `at`.
+fn holds_ground(s: &Sense, at: Vec2) -> bool {
+    holding_at(s, at).is_some_and(|h| friendly(s, h.holder))
+}
+
 fn holding_name(h: Option<&gc_sim::siege::Holding>) -> String {
     match h {
         Some(h) if h.last => "the last objective".to_string(),
@@ -2912,6 +2966,15 @@ fn brawl_at_heart(s: &Sense) -> bool {
 /// [`heart_holder`]) for [`HEART_ALARM`] or more.
 fn heart_alarm(s: &Sense, holder: Option<(bool, u32)>) -> bool {
     holder.is_some_and(|(enemy, since)| enemy && s.world.tick_count() >= since + HEART_ALARM)
+}
+
+/// Whether an attack under way turns for the Heart, standing as `heart`
+/// gives it: an enemy holding it a while (against one enemy, at all) wins
+/// unless it is stopped, and an army near its fullest goes to hold it.
+fn heart_comes_first(s: &Sense, heart: HeartNow) -> bool {
+    heart_alarm(s, heart_holder(s))
+        || heart.enemy_holds && spymaster::enemies(s).len() < 2
+        || near_limit(s)
 }
 
 /// Whether an enemy has held the Heart a while (see [`heart_alarm`]) and

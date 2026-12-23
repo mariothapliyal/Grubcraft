@@ -9,13 +9,15 @@
 
 use std::fmt::Write as _;
 
-use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, text_width, wrap};
+use crate::draw::{Color, DrawList, LINE_H, Rect, fit, text_width, wrap};
 use crate::hud::{
     HudEvent, HudInput, WIDGET_QUEUE, WIDGET_TIPS, draw_portrait, health_color, ink_meter,
-    label_lines, linen_light, muted_ink, rgb,
+    label_lines, linen_light, muted_ink,
 };
 use crate::icons::{self, Icon};
 use crate::lobby::thousands;
+use crate::match_kit::KitTip;
+use crate::portraits;
 use crate::ui::{Press, theme};
 
 /// Room between the items of the top bar.
@@ -24,8 +26,6 @@ const TOP_GAP: i32 = 24;
 pub const GRUB_NODE: [u8; 3] = [230, 190, 60];
 /// A Marrow gathering spot on the minimap: bone white.
 pub const MARROW_NODE: [u8; 3] = [235, 225, 200];
-/// The least a building covers on the minimap, in pixels a side.
-const BLOCK_MIN: i32 = 2;
 /// How many queue slots the tray shows.
 pub const QUEUE_SLOTS: usize = 5;
 pub(crate) const QUEUE_SLOT_MAX_W: i32 = 64;
@@ -62,16 +62,6 @@ pub struct TopBar {
     pub clock_secs: u32,
 }
 
-/// A gathering spot on the minimap.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NodeDot {
-    /// Map position, in tiles.
-    pub pos: [f32; 2],
-    pub marrow: bool,
-    /// Run dry (dregs): drawn dim.
-    pub dry: bool,
-}
-
 /// What a creep camp is doing, for its marker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CampMood {
@@ -91,25 +81,6 @@ impl CampMood {
             CampMood::Home => [225, 160, 40],
         }
     }
-}
-
-/// A creep camp's post on the minimap (none once cleared).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CampDot {
-    /// Map position, in tiles.
-    pub pos: [f32; 2],
-    pub mood: CampMood,
-    /// A boss camp: its marker is larger.
-    pub boss: bool,
-}
-
-/// A building on the minimap, as its footprint.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Block {
-    /// North-west corner and size, in tiles.
-    pub rect: [f32; 4],
-    pub color: [u8; 3],
-    pub selected: bool,
 }
 
 /// One unit in a building's training queue.
@@ -387,68 +358,6 @@ pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) {
     }
 }
 
-/// Buildings on the minimap `r`: filled footprints, a white rim when selected.
-pub(crate) fn draw_blocks(
-    draw: &mut DrawList,
-    r: Rect,
-    to_screen: impl Fn([f32; 2]) -> (i32, i32),
-    blocks: &[Block],
-) {
-    let bounds = r.inset(1);
-    for b in blocks {
-        let (x0, y0) = to_screen([b.rect[0], b.rect[1]]);
-        let (x1, y1) = to_screen([b.rect[0] + b.rect[2], b.rect[1] + b.rect[3]]);
-        let body = Rect::new(x0, y0, (x1 - x0).max(BLOCK_MIN), (y1 - y0).max(BLOCK_MIN));
-        if b.selected
-            && let Some(rim) = body.inset(-1).intersect(bounds)
-        {
-            draw.rect(rim, [255, 250, 230, 255]);
-        }
-        if let Some(fill) = body.intersect(bounds) {
-            draw.rect(fill, rgb(b.color));
-        }
-    }
-}
-
-/// Gathering spots on the minimap `r`: small points, dim once run dry.
-pub(crate) fn draw_nodes(
-    draw: &mut DrawList,
-    r: Rect,
-    to_screen: impl Fn([f32; 2]) -> (i32, i32),
-    nodes: &[NodeDot],
-) {
-    let bounds = r.inset(1);
-    for n in nodes {
-        let (x, y) = to_screen(n.pos);
-        let color = node_color(n.marrow, n.dry);
-        if let Some(dot) = Rect::new(x - 1, y - 1, 3, 3).intersect(bounds) {
-            draw.rect(dot, rgb(color));
-        }
-    }
-}
-
-/// Creep camps on the minimap `r`: a hollow square in the camp's mood
-/// colour, larger for a boss camp.
-pub(crate) fn draw_camps(
-    draw: &mut DrawList,
-    r: Rect,
-    to_screen: impl Fn([f32; 2]) -> (i32, i32),
-    camps: &[CampDot],
-) {
-    let bounds = r.inset(1);
-    for c in camps {
-        let (x, y) = to_screen(c.pos);
-        let size = if c.boss { 9 } else { 5 };
-        let sq = Rect::new(x - size / 2, y - size / 2, size, size);
-        if !bounds.contains(sq.x, sq.y) || !bounds.contains(sq.right() - 1, sq.bottom() - 1) {
-            continue;
-        }
-        draw.rect(sq.inset(-1), theme::INK);
-        draw.rect(sq, rgb(c.mood.color()));
-        draw.rect(sq.inset(1), theme::INK);
-    }
-}
-
 /// A gathering spot's colour, on the minimap and the field alike: gold
 /// for Grub, bone white for Marrow, dimmed once it has run dry.
 pub fn node_color(marrow: bool, dry: bool) -> [u8; 3] {
@@ -460,7 +369,11 @@ pub fn node_color(marrow: bool, dry: bool) -> [u8; 3] {
     }
 }
 
+/// The tooltip id of the first queue slot.
+const TIP_QUEUE: u32 = 160;
+
 /// A selected building in the tray row `row`: its card, then the queue slots.
+/// Hands back the tooltip of the filled slot under the mouse.
 pub(crate) fn draw_structure(
     draw: &mut DrawList,
     press: &mut Press,
@@ -468,7 +381,7 @@ pub(crate) fn draw_structure(
     input: HudInput,
     s: &StructurePanel,
     events: &mut Vec<HudEvent>,
-) {
+) -> Option<KitTip> {
     let card = Rect::new(row.x, row.y, STRUCT_CARD_W.min(row.w / 2), row.h.min(126));
     draw_structure_card(draw, card, s);
     if let Some(open) = s.tips_open {
@@ -497,9 +410,10 @@ pub(crate) fn draw_structure(
     let gaps = (QUEUE_SLOTS as i32 - 1) * CARD_GAP;
     let slot_w = ((row.right() - left - gaps) / QUEUE_SLOTS as i32).min(QUEUE_SLOT_MAX_W);
     if slot_w < 24 {
-        return;
+        return None;
     }
     let slot_h = slot_w.min(row.h);
+    let mut tip = None;
     for i in 0..QUEUE_SLOTS {
         let rect = Rect::new(left + i as i32 * (slot_w + CARD_GAP), row.y, slot_w, slot_h);
         let Some(item) = s.queue.get(i) else {
@@ -517,31 +431,14 @@ pub(crate) fn draw_structure(
         if clicked {
             events.push(HudEvent::Unqueue(i));
         }
-        draw.boxed(
-            rect,
-            if hot {
-                mix(theme::LINEN_DK, theme::LINEN, 0.5)
-            } else {
-                theme::LINEN_DK
-            },
-            2,
-        );
         let inner = rect.inset(4);
-        // The name over the progress bar: on two lines where it needs them,
-        // and otherwise with its initial under it, where there is room.
-        let mut lines = label_lines(item.name, inner.w);
-        let under = Rect::new(inner.x, inner.y + 18, inner.w, inner.h - 18 - 8);
-        if lines.len() > 1 && under.h < 12 {
-            lines = vec![fit(item.name, 1, inner.w)];
-        }
-        for (k, line) in lines.iter().enumerate() {
-            draw.text(inner.x, inner.y + 14 * k as i32, 1, theme::INK, line);
-        }
-        if lines.len() == 1
-            && under.h >= 26
-            && let Some(initial) = item.name.chars().next()
-        {
-            draw.text_centered(under, 2, muted_ink(), &initial.to_string());
+        if let Some(cell) = portraits::cell(item.name) {
+            portraits::framed(draw, rect, cell, s.color);
+        } else {
+            draw.boxed(rect, theme::LINEN_DK, 2);
+            for (k, line) in label_lines(item.name, inner.w).iter().enumerate() {
+                draw.text(inner.x, inner.y + 14 * k as i32, 1, theme::INK, line);
+            }
         }
         if i == 0 || item.progress > 0 {
             let bar = Rect::new(inner.x, inner.bottom() - 8, inner.w, 8);
@@ -552,7 +449,18 @@ pub(crate) fn draw_structure(
                 theme::WELD,
             );
         }
+        if hot {
+            draw.border(rect, 2, theme::WELD);
+            tip = Some(KitTip {
+                id: TIP_QUEUE + i as u32,
+                anchor: rect,
+                name: item.name.to_string(),
+                key: String::new(),
+                text: "Click to take the last one off the queue, for all it cost.".into(),
+            });
+        }
     }
+    tip
 }
 
 /// The building's own card: portrait, name, hit points and what it is doing.
@@ -652,15 +560,16 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
     }
 }
 
-/// The tips card above the tray's left end, `field` being the screen between
-/// the bars. Its rectangle goes into `over` so clicks on it stay off the
-/// world; a close box (when `closable`) sends [`HudEvent::ToggleTips`].
+/// The tips card with its foot over `foot` and its left edge at `left`,
+/// `field` being the screen between the bars. Its rectangle goes into `over`
+/// so clicks on it stay off the world; a close box (when `closable`) sends
+/// [`HudEvent::ToggleTips`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tips(
     draw: &mut DrawList,
     press: &mut Press,
     field: Rect,
-    tray: Rect,
+    (left, foot): (i32, i32),
     input: HudInput,
     card: &TipsCard,
     over: &mut Vec<Rect>,
@@ -677,7 +586,7 @@ pub(crate) fn draw_tips(
         .map(|w| (w.len() as i32 * LINE_H).max(ICON) + 8)
         .sum();
     let h = PAD + 22 + body + PAD - 4;
-    let r = Rect::new(tray.x, (tray.y - h - 8).max(field.y + 4), w, h);
+    let r = Rect::new(left, (foot - h - 8).max(field.y + 4), w, h);
     over.push(r);
     draw.shadow(r, 3);
     draw.boxed(r, linen_light(), 2);
@@ -798,7 +707,7 @@ mod tests {
             &mut draw,
             &mut press,
             field,
-            tray,
+            (tray.x, tray.y),
             input,
             &card,
             &mut over,
@@ -825,28 +734,5 @@ mod tests {
         assert_eq!(clock(14 * 60 + 32), "14:32");
         assert_eq!(clock(3599), "59:59");
         assert_eq!(clock(3600 + 2 * 60 + 5), "1:02:05");
-    }
-
-    #[test]
-    fn a_block_is_at_least_two_pixels_and_stays_on_the_minimap() {
-        let r = Rect::new(10, 10, 100, 100);
-        let to_screen = |p: [f32; 2]| (10 + p[0] as i32 * 100 / 256, 10 + p[1] as i32 * 100 / 256);
-        let mut draw = DrawList::default();
-        let tiny = Block {
-            rect: [100.0, 100.0, 1.0, 1.0],
-            color: [200, 60, 50],
-            selected: false,
-        };
-        draw_blocks(&mut draw, r, to_screen, &[tiny]);
-        assert_eq!(draw.quads.len(), 1);
-        assert!(draw.quads[0].size.iter().all(|&s| s >= 2));
-        // Off the minimap: nothing.
-        let away = Block {
-            rect: [900.0, 900.0, 4.0, 4.0],
-            ..tiny
-        };
-        let mut draw = DrawList::default();
-        draw_blocks(&mut draw, r, to_screen, &[away]);
-        assert!(draw.quads.is_empty());
     }
 }

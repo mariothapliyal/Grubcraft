@@ -10,8 +10,7 @@ use gc_replay::SkyRecord;
 use gc_sim::champions::{HEART, Outcome};
 use gc_sim::generals::{PANIC, PANIC_FAR, SPEECH};
 use gc_sim::{
-    Challenge, Command, HEART_HOLD_TICKS, PlayerCommand, PlayerId, TICKS_PER_SECOND, UnitStats,
-    Win, World,
+    Challenge, Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, UnitStats, Win, World,
 };
 use gc_ui::Settings;
 use gc_ui::lobby::{
@@ -505,12 +504,6 @@ pub struct Battle {
     pub generals: Option<String>,
     /// The news of each side's general that `generals` tells.
     mustered: u32,
-    /// Conquest: who is running out of time to lay a main building, and
-    /// who holds the Titan's Heart.
-    pub throne: Option<String>,
-    /// The second of the match and whether it was decided when `throne`
-    /// was last written: its clocks count whole seconds.
-    looked: Option<(u32, bool)>,
 }
 
 impl Battle {
@@ -523,29 +516,7 @@ impl Battle {
             heard: None,
             generals: None,
             mustered: 0,
-            throne: None,
-            looked: None,
         }
-    }
-
-    /// Follow Conquest's countdowns: players with no main building left
-    /// and the Titan's Heart. Returns true when the news changed.
-    pub fn watch_throne(&mut self, world: &World, parties: &[Party]) -> bool {
-        let look = (
-            world.tick_count() / TICKS_PER_SECOND,
-            self.outcome.is_some(),
-        );
-        if self.looked.replace(look) == Some(look) {
-            return false;
-        }
-        let news = (self.outcome.is_none())
-            .then(|| throne_news(world, parties, self.me))
-            .flatten();
-        if news == self.throne {
-            return false;
-        }
-        self.throne = news;
-        true
     }
 
     /// Follow the champions' duel: who steps out, then how it ended, for a
@@ -643,52 +614,6 @@ impl Battle {
     }
 }
 
-/// Conquest's countdowns as `me` hears them (nobody, watching a replay):
-/// a line for each player with no main building left, and one for the
-/// Titan's Heart once it can be held.
-fn throne_news(world: &World, parties: &[Party], me: Option<PlayerId>) -> Option<String> {
-    let now = world.tick_count();
-    let mut lines: Vec<String> = (0..parties.len() as PlayerId)
-        .filter_map(|p| {
-            let left = gc_ai::lens::clock(world.exiled(p)?.saturating_sub(now));
-            Some(if Some(p) == me {
-                format!("YOUR LAST MAIN BUILDING IS DOWN  lay one within {left} or you are out")
-            } else {
-                format!(
-                    "{} has {left} to lay a main building or is out",
-                    party_name(parties, p)
-                )
-            })
-        })
-        .collect();
-    if me.is_some_and(|me| world.is_out(me)) {
-        lines.push("YOU ARE OUT  your regiments and buildings have left the field".into());
-    }
-    if let Some(heart) = world.heart() {
-        let battle = world.battle_ticks();
-        match heart.held {
-            Some((p, since)) => {
-                let held = gc_ai::lens::clock(now - since);
-                let of = gc_ai::lens::clock(HEART_HOLD_TICKS);
-                let who = match me {
-                    Some(me) if !world.hostile(me, p) => "Your side holds".to_string(),
-                    _ => format!("{} holds", party_name(parties, p)),
-                };
-                lines.push(format!("HEART  {who} the Titan's Heart: {held} of {of}"));
-            }
-            // Said for a while once it opens.
-            None if heart.open && battle < heart.unlock + HEART_NEWS_TICKS => {
-                lines.push(format!(
-                    "HEART  The Titan's Heart can be held: hold it for {} to win",
-                    gc_ai::lens::clock(HEART_HOLD_TICKS)
-                ));
-            }
-            None => {}
-        }
-    }
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
 /// How long a general's speech is news.
 const SPEECH_NEWS_TICKS: u32 = 6 * TICKS_PER_SECOND;
 /// How long a general's fall is news.
@@ -739,9 +664,6 @@ fn general_news(world: &World, parties: &[Party], me: Option<PlayerId>) -> Optio
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
-
-/// How long the Heart's opening is news.
-const HEART_NEWS_TICKS: u32 = 15 * TICKS_PER_SECOND;
 
 /// The line about the champions' duel `c`, which stands at `outcome`.
 fn champion_news(

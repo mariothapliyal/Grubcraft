@@ -1,7 +1,9 @@
 //! The battle HUD's glue: describe the match to `gc_ui::hud`, and carry out
 //! what it reports. Docs: docs/08-ui-ux.md#screen-layout-1080p-reference.
 
+use crate::map_live::MapState;
 use crate::{MatchKind, UnitTable, roster};
+use gc_platform::logln;
 use gc_sim::events::Event;
 use gc_sim::formation::GroupOrder;
 use gc_sim::gates::GateMode;
@@ -9,34 +11,28 @@ use gc_sim::{MoraleState, PlayerId, StructureHandle};
 use gc_ui::DrawList;
 use gc_ui::Icon;
 use gc_ui::alerts::{Alert, AlertData, AlertKind};
-use gc_ui::conquest::{
-    Block, CampDot, NodeDot, QUEUE_SLOTS, QueueItem, StructurePanel, TipLine, TipsCard, TopBar,
-    Tuning,
-};
+use gc_ui::conquest::{QUEUE_SLOTS, QueueItem, StructurePanel, TipLine, TipsCard, TopBar, Tuning};
 use gc_ui::hero::{HeroAbility, HeroPanel};
 use gc_ui::hud::{
-    Card, CardState, DeployStatus, Dot, GRID_SLOTS, GridSlot, HERO_SLOT_FIRST, HandOverButton,
-    HelpScroll, HoverCard, Hud, HudData, HudEvent, HudInput, MinimapData, MinimapTerrain,
-    Selection, ShapeChip, SlotState, StatusStrip,
+    Card, CardState, DeployStatus, GRID_SLOTS, GridSlot, HERO_SLOT_FIRST, HandOverButton,
+    HelpScroll, HoverCard, Hud, HudData, HudEvent, HudInput, MapRing, MinimapData, Selection,
+    ShapeChip, SlotState, StatusStrip,
 };
 use gc_ui::match_kit::{KitData, PauseBanner, PingMark, VoteBanner, Wheel};
+use gc_ui::news::{Feed, NewsEvent, NewsView, Objective};
 use gc_ui::orders::{self, Order as UiOrder, Orders, Wait};
 use gc_ui::placer::{PlaceLater, PlacePicker, PlaceRow, PlaceSide};
 use gc_ui::powers::{POWER_KEYS, PowerButton};
+use gc_ui::ui::theme;
 use glam::{Vec2, Vec3};
 
 use crate::conquest_card::Action;
+use crate::ledger::Ledger;
+use crate::objectives::ThroneSeen;
 use crate::past::Winding;
-use crate::{Running, from_fx_vec, fx_vec, overlay, sounds};
-use gc_map::{Kind, Map};
+use crate::selection;
+use crate::{Running, from_fx_vec, fx_vec, sounds};
 use gc_match::battle::party_name;
-
-/// Cells per side of the minimap's ground picture: 48 up to a 384-tile
-/// map, then one for every 8 tiles, up to 80 (a 768 map's cells are
-/// 9.6 tiles across).
-fn terrain_cells(tiles: u32) -> usize {
-    (tiles as usize / 8).clamp(48, 80)
-}
 
 /// A plain move to `p`: the units choose their own facing and frontage.
 pub fn move_order(p: Vec2) -> GroupOrder {
@@ -100,6 +96,8 @@ pub const SLOT_TORCHES: usize = 9;
 /// Plant stakes (C), in Conquest.
 pub const SLOT_PLANT: usize = 10;
 pub const SLOT_FALL_BACK: usize = 11;
+/// Where the mouse is for panels that don't have it: off the screen.
+const NOWHERE: (i32, i32) = (-1, -1);
 const LABELS: [&str; GRID_SLOTS] = [
     "Move",
     "Attack",
@@ -178,6 +176,11 @@ struct Note {
     last: u32,
 }
 
+/// Whether `kind` tells of something finished at home rather than a danger.
+fn finished(kind: AlertKind) -> bool {
+    matches!(kind, AlertKind::Built | AlertKind::Trained)
+}
+
 #[derive(Clone, Copy)]
 struct Readout {
     tick: u32,
@@ -189,6 +192,11 @@ struct Readout {
 /// Everything the HUD keeps between frames.
 #[derive(Default)]
 pub struct HudState {
+    /// The news feed, the objective banners and the refusal line.
+    pub(crate) news: Feed,
+    /// What this side has finished, to tell of the next.
+    pub(crate) ledger: Ledger,
+    pub(crate) throne: ThroneSeen,
     hud: Hud,
     pub draw: DrawList,
     /// Mouse events collected since the last frame (position is filled in
@@ -231,12 +239,15 @@ pub struct HudState {
     right_held: bool,
     /// Indices of the selected regiments, sorted; scratch for each frame.
     picked: Vec<u32>,
-    pub(crate) terrain: MinimapTerrain,
-    dots: Vec<Dot>,
-    nodes: Vec<NodeDot>,
-    blocks: Vec<Block>,
-    /// Creep camps not yet cleared, for the minimap.
-    camps: Vec<CampDot>,
+    pub(crate) map: MapState,
+    /// The large map is open over the battlefield.
+    pub(crate) big_map: bool,
+    /// The spot a click on a map points at, while it is carried out.
+    pub(crate) map_aim: Option<Vec2>,
+    /// The most quads a frame of the HUD has asked for this match.
+    pub(crate) quad_peak: usize,
+    /// Dropped quads have been logged.
+    drop_told: bool,
     /// Conquest's top bar and idle-worker count, and the tick and side
     /// they were read for: they only change on a tick.
     readout: Option<Readout>,
@@ -271,6 +282,9 @@ pub struct HudState {
 
 /// Seconds after a first click on Execute that a second one confirms it.
 const EXECUTE_CONFIRM_SECONDS: f32 = 3.0;
+
+/// An attack's ring on the minimap grows and fades this often.
+const RING_BEAT_MS: u64 = 1200;
 
 impl HudState {
     pub fn press_left(&mut self) {
@@ -330,6 +344,7 @@ impl HudState {
     /// mouse touches the edge all the time, scrolling there.
     pub fn release_buttons(&mut self) {
         self.hud = Hud::default();
+        self.news.hide();
         self.input = HudInput::default();
         self.left_held = false;
         self.right_held = false;
@@ -340,11 +355,25 @@ impl HudState {
     /// waits its full delay again when the HUD comes back.
     pub fn forget_hover(&mut self) {
         self.hud.forget_hover();
+        self.news.hide();
         self.hover_own = None;
     }
 
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
-        self.hud.wants(screen, mouse)
+        self.hud.wants(screen, mouse) || self.news.wants(mouse)
+    }
+
+    /// The HUD's panels over the battlefield, as last drawn.
+    pub(crate) fn covered(&self) -> impl Iterator<Item = gc_ui::Rect> + '_ {
+        self.hud.covered()
+    }
+
+    /// A new match: none of the last one's news, nor anything to compare
+    /// this one's holdings with.
+    pub fn forget_news(&mut self) {
+        self.news = Feed::default();
+        self.ledger = Ledger::default();
+        self.throne = ThroneSeen::default();
     }
 
     /// Remember that `kind` happened at `at` (tiles). A repeat of one that
@@ -371,7 +400,13 @@ impl HudState {
             return;
         }
         if self.notes.len() >= MAX_NOTES {
-            self.notes.remove(0);
+            // A thing finished gives way to a danger, and never takes one's
+            // place.
+            let spare = self.notes.iter().position(|n| finished(n.kind));
+            if spare.is_none() && finished(kind) {
+                return;
+            }
+            self.notes.remove(spare.unwrap_or(0));
         }
         self.next_note += 1;
         self.notes.push(Note {
@@ -425,77 +460,12 @@ impl HudState {
         }
     }
 
-    /// The alert that happened most recently.
+    /// The danger that came most recently, else the thing finished last.
     fn latest_note(&self) -> Option<Note> {
-        self.notes.iter().max_by_key(|n| n.last).copied()
+        (self.notes.iter())
+            .max_by_key(|n| (!finished(n.kind), n.last))
+            .copied()
     }
-}
-
-/// The colour a site stands out in on a Field Battle's minimap: villages
-/// amber, outposts and lairs dark red, standing stones pale blue. (On a
-/// Conquest map only its trade posts, the villages, towns and bazaar,
-/// are marked, in the same amber; the rest of its marks come from the
-/// Conquest mode.)
-fn site_colour(kind: Kind) -> Option<[u8; 4]> {
-    match kind {
-        Kind::Village | Kind::Town | Kind::Bazaar => Some([222, 168, 64, 255]),
-        Kind::CreepCamp => Some([150, 40, 50, 255]),
-        Kind::Shrine => Some([170, 214, 230, 255]),
-        _ => None,
-    }
-}
-
-/// The ground as colours: water, woods, grass and rising hide, and on a
-/// Field Battle map its sites, a cell each.
-pub(crate) fn minimap_terrain(hm: &Map) -> MinimapTerrain {
-    let tiles = hm.tiles;
-    let n = tiles as f32;
-    let mut picture = MinimapTerrain::from_fn(terrain_cells(tiles), |u, v| {
-        let (x, z) = (u * n, v * n);
-        let h = hm.height_at(x, z);
-        if h < hm.water_at(x, z) {
-            return [44, 84, 128, 255];
-        }
-        let tile = z as usize * tiles as usize + x as usize;
-        let cover = hm.cover.get(tile).copied().map(gc_sim::Cover::from_u8);
-        match cover {
-            Some(gc_sim::Cover::Wood) if hm.is_thicket(tile) => [20, 50, 30, 255],
-            Some(gc_sim::Cover::Wood) => [34, 78, 44, 255],
-            Some(gc_sim::Cover::Grass) => [104, 140, 70, 255],
-            _ => {
-                // A few shades, so neighbouring cells merge into one rectangle.
-                let t = ((h / hm.max_height()).clamp(0.0, 1.0) * 6.0).round() / 6.0;
-                if let Some(land) = hm.land_at(tile) {
-                    // The land's own colour, lighter on high ground.
-                    let c = land.colour();
-                    let k = 0.85 + 0.35 * t;
-                    let shade = |v: u8| (f32::from(v) * k).min(255.0) as u8;
-                    return [shade(c[0]), shade(c[1]), shade(c[2]), 255];
-                }
-                let lerp = |a: f32, b: f32| (a + (b - a) * t) as u8;
-                [
-                    lerp(120.0, 168.0),
-                    lerp(132.0, 148.0),
-                    lerp(86.0, 116.0),
-                    255,
-                ]
-            }
-        }
-    });
-    let conquest = hm.is_conquest();
-    for o in &hm.objects {
-        let post = matches!(o.kind, Kind::Village | Kind::Town | Kind::Bazaar);
-        if let Some(c) = site_colour(o.kind).filter(|_| !conquest || post) {
-            let k = picture.cell_at(tile_uv(o.at.0, n), tile_uv(o.at.1, n));
-            picture.colors[k] = c;
-        }
-    }
-    picture
-}
-
-/// The middle of tile `t` across a map `n` tiles wide, from 0 to 1.
-fn tile_uv(t: i32, n: f32) -> f32 {
-    (t as f32 + 0.5) / n
 }
 
 /// Hand a frame of UI quads to the renderer.
@@ -506,6 +476,9 @@ pub fn upload_ui(
     scale: f32,
 ) {
     buf.clear();
+    if let Some(picture) = &draw.live {
+        renderer.set_ui_picture(picture.id, &picture.rgba);
+    }
     buf.extend(draw.quads.iter().map(|q| gc_render::UiQuad {
         pos: q.pos,
         size: q.size,
@@ -596,7 +569,7 @@ impl Running {
             .generals()
             .find(|g| g.party == side && g.fell.is_none())
             .map(|g| g.regiment);
-        for &h in self.selected.regiments() {
+        for h in self.focused() {
             let Some(r) = self.world.regiments.get(h).filter(|r| r.owner == side) else {
                 continue;
             };
@@ -644,10 +617,16 @@ impl Running {
             Some(u) if same => self.units.names[u as usize].clone(),
             _ => format!("{n} regiments"),
         };
+        let name = if self.focused_type().is_some() {
+            format!("{name} ({n} of {})", self.selected.regiments().len())
+        } else {
+            name
+        };
         let selection = Selection {
             name: "",
             color,
             icon: if same_icon { icon } else { Icon::Flag },
+            picture: unit.filter(|_| same).and_then(|u| self.units.picture(u)),
             regiments: n,
             models,
             max_models,
@@ -799,7 +778,7 @@ impl Running {
     /// The cursor in UI pixels; off-screen when the mouse has left the window.
     pub fn ui_cursor(&self) -> (i32, i32) {
         let scale = self.ui_scale();
-        self.input.cursor.map_or((-1, -1), |c| {
+        self.input.cursor.map_or(NOWHERE, |c| {
             ((c.x as f32 / scale) as i32, (c.y as f32 / scale) as i32)
         })
     }
@@ -844,11 +823,9 @@ impl Running {
         self.drop_stale_power();
         self.drop_stale_cast();
         // A building stays selected while it stands and is ours.
-        if (self.selected.structure())
-            .is_some_and(|h| self.world.structures().and_then(|s| s.owner(h)) != Some(side))
-        {
-            self.selected.drop_structure();
-        }
+        let structures = self.world.structures();
+        self.selected
+            .retain_structures(|&h| structures.and_then(|s| s.owner(h)) == Some(side));
         let tick = self.world.tick_count();
         if self
             .hud
@@ -888,7 +865,8 @@ impl Running {
             self.hud.notes.clear();
         }
         let picked_structure = self.picked_structure();
-        if self.selected_workers().next().is_none() {
+        let focused = self.focused();
+        if self.conquest_match() && !focused.iter().any(|&h| self.is_worker(h)) {
             self.set_build_menu(false);
             if matches!(
                 self.hud.armed,
@@ -931,6 +909,9 @@ impl Running {
                 gc_ui::Rect::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
             });
 
+        let narrowed = self.focused_type().is_some();
+        let group_tabs = self.group_tabs();
+        let army_button = self.army_offered();
         let selection = (!self.selected.regiments().is_empty())
             .then(|| self.selection_info(side))
             .flatten();
@@ -974,14 +955,12 @@ impl Running {
             let winding = (self.watching.as_ref()).and_then(|w| w.winding.as_ref());
             (None, None, None, winding.map(Winding::banner))
         };
-        if let Some(o) = &mut self.online {
-            o.tidy_pings(now_ms);
-        }
-        let ping_ground = |p: &crate::online::LivePing| {
+        self.draw_map(parley_open);
+        self.talk.tidy_pings(now_ms);
+        let ping_ground = |p: &crate::talk::LivePing| {
             Vec3::new(p.at[0], self.heightmap.height_at(p.at[0], p.at[1]), p.at[1])
         };
-        let ping_marks: Vec<PingMark> = (self.online.iter())
-            .flat_map(|o| o.pings.iter())
+        let ping_marks: Vec<PingMark> = (self.talk.pings.iter())
             .map(|p| PingMark {
                 id: p.id,
                 from: &p.from,
@@ -992,8 +971,7 @@ impl Running {
                 age_ms: now_ms.saturating_sub(p.born_ms),
             })
             .collect();
-        let ping_alerts: Vec<Alert> = (self.online.iter())
-            .flat_map(|o| o.pings.iter())
+        let ping_alerts: Vec<Alert> = (self.talk.pings.iter())
             .map(|p| Alert {
                 id: PING_ALERT_BASE + p.id,
                 kind: AlertKind::Ping,
@@ -1016,12 +994,10 @@ impl Running {
             can_resume: h.can_resume,
             pauses_left,
         });
-        let wheel = (self.online.as_ref())
-            .and_then(|o| o.ping_press)
-            .map(|p| Wheel {
-                centre: p.screen,
-                mouse: cursor,
-            });
+        let wheel = self.talk.ping_press.map(|p| Wheel {
+            centre: p.screen,
+            mouse: cursor,
+        });
         let help_notes = if self.hud.help {
             self.help_notes()
         } else {
@@ -1037,7 +1013,9 @@ impl Running {
         let gauge = self.river_watch.chip();
         let sky = sky_word(&self.world, gauge);
         let season = season_word(&self.world);
+        let net = self.net_chip();
         let status = StatusStrip {
+            net: net.as_ref().map(|(text, color)| (text.as_str(), *color)),
             mode,
             side: &side_name,
             side_color: crate::color_of(&self.parties, side),
@@ -1095,8 +1073,6 @@ impl Running {
             }
         }
         let ability_tips = self.hero_selected().map(|h| self.ability_tips(h));
-        let mut site_dots = self.site_dots();
-        site_dots.extend(self.titan_dots());
         let rob = self.rob_answer();
         let company = self.company_card();
         let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));
@@ -1110,7 +1086,6 @@ impl Running {
         {
             hud.armed = None;
         }
-        hud.dots.clear();
         hud.cards.clear();
         hud.picked.clear();
         hud.picked
@@ -1131,95 +1106,6 @@ impl Running {
             ),
             None => (&[], String::new()),
         };
-        for r in self.world.regiments.iter() {
-            let seen = r.owner == side || self.reveal_all || self.world.sees(side, r.handle);
-            if !seen {
-                continue;
-            }
-            let p = crate::drawn_position(&self.prev_positions, self.alpha, &r);
-            hud.dots.push(Dot {
-                pos: [p.x, p.y],
-                color: crate::color_of(&self.parties, r.owner),
-                selected: picked(r.handle),
-            });
-        }
-        hud.nodes.clear();
-        if let Some(economy) = self.world.economy() {
-            hud.nodes.extend(economy.nodes().map(|n| NodeDot {
-                pos: from_fx_vec(n.at).to_array(),
-                marrow: n.resource == gc_sim::Resource::Marrow,
-                dry: n.left == 0,
-            }));
-        }
-        hud.camps.clear();
-        hud.camps
-            .extend(self.camp_memory.views().iter().filter_map(|c| {
-                Some(CampDot {
-                    pos: from_fx_vec(c.at).to_array(),
-                    mood: crate::camp_marks::mood_of(c.mood)?,
-                    boss: c.boss,
-                })
-            }));
-        hud.blocks.clear();
-        // The hamlets as last seen, by how they count you; a sack in
-        // progress is a red rim, the open one has a white rim.
-        for (k, m) in self.hamlet_memory.marks().iter().enumerate() {
-            let at = from_fx_vec(m.view.at);
-            if m.view.sack.is_some() {
-                hud.blocks.push(Block {
-                    rect: [at.x - 3.5, at.y - 3.5, 7.0, 7.0],
-                    color: [225, 60, 40],
-                    selected: false,
-                });
-            }
-            hud.blocks.push(Block {
-                rect: [at.x - 2.0, at.y - 2.0, 4.0, 4.0],
-                color: m.color(),
-                selected: parley_open == Some(k),
-            });
-        }
-        // The frontier sites the viewer's side has found.
-        for &(at, color) in &site_dots {
-            hud.blocks.push(Block {
-                rect: [at.x - 1.5, at.y - 1.5, 3.0, 3.0],
-                color,
-                selected: false,
-            });
-        }
-        if let Some(structures) = self.world.structures() {
-            let shown = crate::buildings::shown_to(&self.buildings, side, self.reveal_all);
-            hud.blocks
-                .extend(structures.iter().filter(|s| shown(s)).map(|s| Block {
-                    rect: [
-                        s.tile.0 as f32,
-                        s.tile.1 as f32,
-                        f32::from(s.width),
-                        f32::from(s.depth),
-                    ],
-                    color: crate::color_of(&self.parties, s.owner),
-                    selected: picked_structure == Some(s.handle),
-                }));
-        }
-        if let Some(heart) = self.world.heart() {
-            let at = from_fx_vec(heart.at);
-            let width = crate::buildings::HEART_BASE;
-            hud.blocks.push(Block {
-                rect: [at.x - width / 2.0, at.y - width / 2.0, width, width],
-                color: crate::buildings::heart_color(&heart, &self.parties),
-                selected: false,
-            });
-        }
-        // A Siege's holdings, in their holders' colours.
-        for h in self.world.holdings() {
-            let at = from_fx_vec(h.at);
-            hud.blocks.push(Block {
-                rect: [at.x - 2.0, at.y - 2.0, 4.0, 4.0],
-                color: h.holder.map_or(crate::siege_ui::NEUTRAL, |p| {
-                    crate::color_of(&self.parties, p)
-                }),
-                selected: false,
-            });
-        }
         for &h in shown {
             let Some(r) = self.world.regiments.get(h) else {
                 continue;
@@ -1240,7 +1126,7 @@ impl Running {
                 rank: r.rank,
                 state: card_state(r.morale),
                 engaged: r.engaged,
-                selected: picked(h),
+                selected: picked(h) && (!narrowed || focused.contains(&h)),
                 order: self
                     .world
                     .regiments
@@ -1255,7 +1141,7 @@ impl Running {
         let hero = if hud.hero_preview {
             Some(preview_hero(crate::color_of(&self.parties, side)))
         } else {
-            match self.selected.regiments() {
+            match focused.as_slice() {
                 &[h] => hero_panel(&self.world, h, &self.units.names, |p| {
                     crate::color_of(&self.parties, p)
                 }),
@@ -1286,13 +1172,13 @@ impl Running {
         grid[SLOT_ATTACK].state = ready(has_orders);
         grid[SLOT_ADVANCE].state = ready(has_orders);
         grid[SLOT_FORMATION].state = ready(has_orders);
-        let has_spears = self.selected.regiments().iter().any(|&h| {
+        let has_spears = focused.iter().any(|&h| {
             self.world
                 .regiments
                 .get(h)
                 .is_some_and(|r| self.units.stats[r.unit as usize].reach)
         });
-        let has_bows = self.selected.regiments().iter().any(|&h| {
+        let has_bows = focused.iter().any(|&h| {
             self.world
                 .regiments
                 .get(h)
@@ -1406,12 +1292,20 @@ impl Running {
                     } else {
                         ("", card_details[i].as_str())
                     };
+                    let picture = match action {
+                        Action::Lay(b) | Action::Upgrade(b) | Action::RaiseWall(b) => {
+                            gc_ui::portraits::cell(self.buildings.name(b))
+                        }
+                        Action::Train(u) | Action::Evolve(u) => self.units.picture(u),
+                        _ => None,
+                    };
                     *slot = GridSlot {
                         label: &card_labels[i],
                         detail,
                         price,
                         state: states[i],
                         icon,
+                        picture,
                         tip,
                     };
                 } else if card.whole {
@@ -1442,19 +1336,28 @@ impl Running {
             progress: 0,
         }; QUEUE_SLOTS];
         let mut queued = 0;
-        if let Some((h, p)) = picked_structure.zip(self.world.production()) {
-            for (i, &u) in p.queue_of(h).iter().take(QUEUE_SLOTS).enumerate() {
-                queue[i] = QueueItem {
-                    name: self
-                        .units
-                        .names
-                        .get(usize::from(u))
+        if let Some(p) = self.world.production() {
+            let buildings = self.selected.structures();
+            let lengths: Vec<usize> = buildings.iter().map(|&h| p.queue_of(h).len()).collect();
+            for (b, i) in selection::side_by_side(&lengths, QUEUE_SLOTS) {
+                let h = buildings[b];
+                queue[queued] = QueueItem {
+                    name: (self.units.names)
+                        .get(usize::from(p.queue_of(h)[i]))
                         .map_or("", String::as_str),
                     progress: self.world.queue_percent(h, i).unwrap_or(0),
                 };
-                queued = i + 1;
+                queued += 1;
             }
         }
+        let many = self.selected.structures().len();
+        let picked_name = picked_structure
+            .and_then(|h| self.world.structures()?.get(h))
+            .map(|s| match many {
+                0 | 1 => self.buildings.name(s.building).to_string(),
+                _ => format!("{many} x {}", self.buildings.name(s.building)),
+            })
+            .unwrap_or_default();
         // Tips: on the building being placed, else on the selected one when
         // its info button is on.
         let laying = match hud.armed {
@@ -1484,7 +1387,7 @@ impl Running {
                 let mine = s.owner == self.sandbox.side;
                 let mine_up = mine && s.finished();
                 StructurePanel {
-                    name: self.buildings.name(s.building),
+                    name: &picked_name,
                     color: crate::color_of(&self.parties, s.owner),
                     hp: s.hp,
                     max_hp: s.max_hp,
@@ -1531,8 +1434,13 @@ impl Running {
             });
 
         let mut input = std::mem::take(&mut hud.input);
-        input.mouse = cursor;
+        // The open log lies over the HUD: what is under it has no mouse, but
+        // a map being dragged keeps it.
+        let log_has_mouse =
+            hud.news.log_open() && hud.news.wants(cursor) && !hud.hud.dragging_map();
+        input.mouse = if log_has_mouse { NOWHERE } else { cursor };
         input.shift = self.input.shift;
+        input.alt = self.input.alt;
         input.now_ms = now_ms;
         hud.draw.clear();
         // Drawn first, so the bar and panels stay on top of it.
@@ -1590,7 +1498,32 @@ impl Running {
             hud.hud.parley = panel.cloned();
         }
         hud.events.clear();
+        // Attacks going on, as rings on the map.
+        let beat = (now_ms % RING_BEAT_MS) as f32 / RING_BEAT_MS as f32;
+        let rings: Vec<MapRing> = (hud.notes.iter())
+            .filter(|n| matches!(n.kind, AlertKind::Attack | AlertKind::Ambush))
+            .filter(|n| tick.saturating_sub(n.last) <= NOTE_FRESH)
+            .map(|n| MapRing {
+                at: n.at.to_array(),
+                color: gc_ui::ui::theme::MADDER,
+                beat,
+            })
+            .collect();
+        // The tutorial rings a button by what it says.
+        let coach_buttons: Vec<String> = match self.coach.tutorial {
+            Some(_) => (grid.iter())
+                .map(|s| match s.state {
+                    SlotState::Off => String::new(),
+                    _ => s.label.to_string(),
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         let data = HudData {
+            groups: gc_ui::group_bar::GroupBar {
+                army_button,
+                tabs: &group_tabs,
+            },
             grid: &grid,
             status,
             selection: selection.as_ref().map(|(name, s)| Selection {
@@ -1636,12 +1569,20 @@ impl Running {
             hero,
             minimap: MinimapData {
                 map_tiles: map,
-                terrain: &hud.terrain,
-                dots: &hud.dots,
-                nodes: &hud.nodes,
-                blocks: &hud.blocks,
-                camps: &hud.camps,
+                picture: hud.map.shown(),
                 view: &hud.view,
+                rings: &rings,
+                large: hud.big_map.then(|| hud.news.banner_foot()),
+                armed: matches!(
+                    hud.armed,
+                    Some(
+                        Armed::Move
+                            | Armed::Attack
+                            | Armed::AttackMove
+                            | Armed::Power(_)
+                            | Armed::Cast(_)
+                    )
+                ),
             },
             cards: &hud.cards,
             structure,
@@ -1671,10 +1612,8 @@ impl Running {
             },
             kit: KitData {
                 map_tiles: map,
-                chat: self.online.as_ref().map_or(&[], |o| &o.lines),
-                chat_box: (self.online.as_ref())
-                    .map(|o| &o.chat_box)
-                    .filter(|b| b.is_open()),
+                chat: &self.talk.lines,
+                chat_box: Some(&self.talk.chat_box).filter(|b| b.is_open()),
                 pings: &ping_marks,
                 vote: vote_banner,
                 pause: pause_banner,
@@ -1702,7 +1641,7 @@ impl Running {
         self.hud.power_names = power_names;
         self.hud.power_details = power_details;
         // What to click for a power being aimed, else the ride's way out.
-        if let Some(text) = (self.power_hint())
+        let hint = (self.power_hint())
             .or_else(|| self.rumour_hint())
             .or_else(|| self.ride_hint())
             .or_else(|| self.place_hint())
@@ -1710,27 +1649,29 @@ impl Running {
             .or_else(|| self.wall_hint())
             .or_else(|| self.plans_hint())
             .or_else(|| self.man_hint())
-            .or_else(|| self.climb_hint())
-        {
-            draw_hint(&mut self.hud.draw, screen, &text, 0);
-        }
-        let card = self.draw_coach(screen);
+            .or_else(|| self.climb_hint());
+        let hint = hint.map(|text| self.draw_hint(screen, &text, 0));
+        let big_map = self.hud.hud.big_map();
+        let coach = self.draw_coach(screen, big_map, coach_buttons);
         let siege = self.draw_siege_panel(screen);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
-        // Under the top bar, and the faction's power buttons.
-        let powers = if self.offered_powers().next().is_some() {
-            gc_ui::powers::ROW_BOTTOM
-        } else {
-            0
+        let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
+        avoid.extend([hint, coach, siege, vote].into_iter().flatten());
+        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
+        let news_input = HudInput {
+            mouse: if hud_has_mouse { NOWHERE } else { cursor },
+            ..input
         };
-        let room = overlay::news_room(screen.0, card, siege.into_iter().chain(vote));
-        let before = self.hud.draw.quads.len();
-        self.draw_news(room, field.y + powers + 4);
-        // Moved in under the HUD's own quads, so the bar's tips and the cards
-        // by the cursor stay on top of it.
-        let quads = &mut self.hud.draw.quads;
-        let news = quads.len() - before;
-        quads[over_field..].rotate_right(news);
+        self.run_news(screen, news_input, &avoid, big_map, over_field);
+        let asked = self.hud.draw.quads.len() + self.hud.draw.dropped;
+        self.hud.quad_peak = self.hud.quad_peak.max(asked);
+        if self.hud.draw.dropped > 0 && !self.hud.drop_told {
+            self.hud.drop_told = true;
+            logln!(
+                "grubcraft: the HUD had no room for {} of {asked} quads",
+                self.hud.draw.dropped
+            );
+        }
         upload_ui(
             &mut self.renderer,
             &mut self.ui_quads,
@@ -1743,6 +1684,117 @@ impl Running {
             self.apply_hud_event(*e);
         }
         self.hud.events = events;
+    }
+
+    /// Draw the news feed, the banners and the refusal line, under the HUD's
+    /// own quads from `over_field` on so that tooltips and cards stay on top
+    /// (the open log goes over them), and carry out what was clicked.
+    fn run_news(
+        &mut self,
+        screen: (i32, i32),
+        input: HudInput,
+        avoid: &[gc_ui::Rect],
+        big_map: Option<gc_ui::Rect>,
+        over_field: usize,
+    ) {
+        let objectives = self.objectives();
+        self.hear_countdown(&objectives);
+        let replay = self.replay_line();
+        let view = NewsView {
+            screen,
+            powers: self.offered_powers().count(),
+            avoid,
+            big_map,
+            objectives: &objectives,
+            replay: replay.as_deref(),
+        };
+        let before = self.hud.draw.quads.len();
+        let mut events = Vec::new();
+        (self.hud.news).frame(&mut self.hud.draw, input, view, &mut events);
+        if !self.hud.news.log_open() {
+            let quads = &mut self.hud.draw.quads;
+            let n = quads.len() - before;
+            quads[over_field..].rotate_right(n);
+        }
+        for e in events {
+            match e {
+                NewsEvent::Jump([x, z]) => self.look_at(Vec2::new(x, z)),
+                NewsEvent::Report => self.open_post_game(),
+            }
+        }
+    }
+
+    /// The sound of a banner's clock coming to 60, 30 and 10 seconds.
+    pub(crate) fn hear_countdown(&mut self, objectives: &[Objective]) {
+        if self.hud.news.countdown(objectives) && !self.catching_up() {
+            self.ui_sound(sounds::UiSound::Countdown);
+        }
+    }
+
+    /// A line of help, centred just above the bar and the control groups, on
+    /// two lines where the window is too narrow for one. `row` 0 is the line
+    /// just above the bar, 1 the one above that. Returns where it stands.
+    pub(crate) fn draw_hint(&mut self, screen: (i32, i32), text: &str, row: i32) -> gc_ui::Rect {
+        use gc_ui::draw::{text_width, wrap};
+        let (h, pad) = (gc_ui::draw::LINE_H, 8);
+        let lines = wrap(text, 1, screen.0 - 4 * pad);
+        let w = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0) + 2 * pad;
+        let tall = h * lines.len() as i32 + pad;
+        let x = (screen.0 - w) / 2;
+        let foot = (self.hud.hud.group_bar())
+            .filter(|bar| bar.x < x + w && bar.right() > x)
+            .map_or(screen.1 - gc_ui::hud::BAR_HEIGHT, |bar| bar.y);
+        let panel = gc_ui::Rect::new(x, foot - tall - 2 * pad - row * (h + 3 * pad), w, tall);
+        let draw = &mut self.hud.draw;
+        draw.shadow(panel, 3);
+        draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
+        for (i, line) in lines.iter().enumerate() {
+            let y = panel.y + pad / 2 + h * i as i32;
+            draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
+        }
+        panel
+    }
+
+    /// The line about the replay on show.
+    pub(crate) fn replay_line(&self) -> Option<String> {
+        let w = self.watching.as_ref()?;
+        let tick = self.world.tick_count();
+        let clock = gc_ai::lens::clock;
+        let mut line = if w.over(tick) {
+            format!(
+                "Replay of {}, over at {}. J: report, Esc: menu",
+                w.title,
+                clock(tick)
+            )
+        } else {
+            format!(
+                "Replay of {}, {} of {}",
+                w.title,
+                clock(tick),
+                clock(w.replay.ticks)
+            )
+        };
+        if let Some(at) = w.diverged_at {
+            line.push_str(&format!(". Plays differently from {} on", clock(at)));
+        }
+        Some(line)
+    }
+
+    /// The top bar's word on the network: the delay orders wait, or that
+    /// this machine has fallen out of step.
+    fn net_chip(&self) -> Option<(String, gc_ui::Color)> {
+        let o = self.online.as_ref().filter(|o| o.ended.is_none())?;
+        if o.desync.is_some() {
+            return Some(("out of sync".into(), theme::MADDER));
+        }
+        let turns = self.menu.network().input_delay()?;
+        let ms = turns * gc_net::TURN.as_millis() as u32;
+        let color = match ms {
+            0..=150 => theme::WODE,
+            151..=300 => theme::WELD,
+            _ => theme::MADDER,
+        };
+        Some((format!("{ms} ms"), color))
     }
 
     fn apply_hud_event(&mut self, event: HudEvent) {
@@ -1768,15 +1820,12 @@ impl Running {
                 self.ui_sound(sounds::UiSound::Select);
             }
             HudEvent::Command(slot) => self.grid_press(slot),
+            HudEvent::Group(n) => self.recall_group(n),
+            HudEvent::Army => self.select_whole_army(),
             HudEvent::Power(slot) => self.power_press(slot),
             HudEvent::Alert(id) if id >= PING_ALERT_BASE => {
-                let ping = self.online.as_ref().and_then(|o| {
-                    o.pings
-                        .iter()
-                        .find(|p| PING_ALERT_BASE + p.id == id)
-                        .map(|p| p.at)
-                });
-                if let Some([x, z]) = ping {
+                let ping = (self.talk.pings.iter()).find(|p| PING_ALERT_BASE + p.id == id);
+                if let Some([x, z]) = ping.map(|p| p.at) {
                     self.look_at(Vec2::new(x, z));
                 }
             }
@@ -1811,11 +1860,37 @@ impl Running {
                 });
                 self.ui_sound(sounds::UiSound::Select);
             }
-            HudEvent::Order([x, z]) => {
-                if !self.selected.regiments().is_empty() {
-                    self.issue_group_order(move_order(Vec2::new(x, z)));
-                }
+            HudEvent::Order([x, z]) => self.map_order(Vec2::new(x, z)),
+            HudEvent::MapAim([x, z]) => {
+                self.hud.map_aim = Some(Vec2::new(x, z));
+                self.finish_armed_order();
+                self.hud.map_aim = None;
             }
+            HudEvent::MapPing([x, z]) => {
+                self.hud.map_aim = Some(Vec2::new(x, z));
+                self.begin_ping();
+                self.finish_ping();
+                self.hud.map_aim = None;
+            }
+            HudEvent::ToggleBigMap => self.hud.big_map = !self.hud.big_map,
+        }
+    }
+
+    /// A right click on a map at `at` (tiles): what it means on the ground.
+    fn map_order(&mut self, at: Vec2) {
+        if self.watching.is_some() || self.selected.is_nothing() {
+            return;
+        }
+        // As on the field, it puts an aimed order down.
+        let aimed = matches!(
+            self.hud.armed,
+            Some(Armed::Power(_) | Armed::Wall(..) | Armed::Rumour(_))
+        );
+        self.hud.armed = None;
+        if !aimed {
+            self.hud.map_aim = Some(at);
+            self.right_click_order(None, Some(at));
+            self.hud.map_aim = None;
         }
     }
 
@@ -2081,7 +2156,7 @@ impl Running {
         } else {
             format!("Your army now answers to {}", party_name(&self.parties, to))
         };
-        self.say(msg);
+        self.tell(msg);
     }
 
     /// A battle grid slot: Move, Attack, Formation, Brace or Fall back.
@@ -2386,7 +2461,7 @@ impl Running {
         self.sandbox.side = side;
         self.hud.place_faction = faction;
         self.camera.yaw = yaw;
-        self.say(if roster {
+        self.tell(if roster {
             "Sandbox started again on the roster table: troops of every faction. The field is clear."
         } else {
             "Sandbox started again on the Field types. The field is clear."
@@ -2468,12 +2543,16 @@ impl Running {
         })
     }
 
+    /// Look at `p`: a short way glides there, a long one cuts.
     pub fn look_at(&mut self, p: Vec2) {
-        let focus = p.clamp(Vec2::ZERO, Vec2::splat(self.camera.map_size));
-        let height = self.heightmap.height_at(focus.x, focus.y);
-        let camera = self.camera_mut();
-        camera.focus = focus;
-        camera.focus_height = height;
+        let smooth = self.menu.settings().smooth_camera;
+        self.camera_mut();
+        if self.hands.glide.look_at(&mut self.camera, p, smooth) {
+            let height = self
+                .heightmap
+                .height_at(self.camera.focus.x, self.camera.focus.y);
+            self.camera.focus_height = height;
+        }
     }
 }
 
@@ -2673,7 +2752,7 @@ fn wait_of(w: gc_sim::Waiting) -> Wait {
 }
 
 /// The picture for a troop: a bow, a spear or a sword by how it fights.
-fn troop_icon(s: &gc_sim::UnitStats) -> Icon {
+pub(crate) fn troop_icon(s: &gc_sim::UnitStats) -> Icon {
     if s.range.raw() > 0 {
         Icon::Bow
     } else if s.reach {
@@ -2887,29 +2966,6 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
     }
 }
 
-/// A line of help, centred just above the bar, on two lines where the window
-/// is too narrow for one.
-/// `row` 0 is the line just above the bar, 1 the one above that.
-pub(crate) fn draw_hint(draw: &mut DrawList, screen: (i32, i32), text: &str, row: i32) {
-    use gc_ui::draw::{text_width, wrap};
-    let (h, pad) = (gc_ui::draw::LINE_H, 8);
-    let lines = wrap(text, 1, screen.0 - 4 * pad);
-    let w = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
-    let tall = h * lines.len() as i32;
-    let panel = gc_ui::Rect::new(
-        (screen.0 - w) / 2 - pad,
-        screen.1 - gc_ui::hud::BAR_HEIGHT - tall - 3 * pad - row * (h + 3 * pad),
-        w + 2 * pad,
-        tall + pad,
-    );
-    draw.shadow(panel, 3);
-    draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
-    for (i, line) in lines.iter().enumerate() {
-        let y = panel.y + pad / 2 + h * i as i32;
-        draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
-    }
-}
-
 /// Seconds a revive has left from the ticks the front of its queue has, or
 /// the "not under way" mark when nothing counts down yet.
 pub(crate) fn revive_secs_of(ticks_left: Option<u32>) -> u32 {
@@ -3069,7 +3125,11 @@ fn preview_hero(color: [u8; 3]) -> HeroPanel<'static> {
 
 /// Where the world point `p` appears on a screen of `screen` UI pixels;
 /// `None` when it is behind the camera.
-fn project_ahead(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> Option<[f32; 2]> {
+pub(crate) fn project_ahead(
+    view_proj: glam::Mat4,
+    p: Vec3,
+    screen: (i32, i32),
+) -> Option<[f32; 2]> {
     let clip = view_proj * p.extend(1.0);
     (clip.w > 1e-4).then(|| to_screen(Vec2::new(clip.x, clip.y) / clip.w, screen))
 }
@@ -3077,7 +3137,7 @@ fn project_ahead(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> Option<[
 /// Where the ground point `p` appears on a screen of `screen` UI pixels, which
 /// may be far outside it. A point behind the camera lands on the opposite
 /// side of where it projects, so the arrow still points the right way.
-fn project(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> [f32; 2] {
+pub(crate) fn project(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> [f32; 2] {
     let clip = view_proj * p.extend(1.0);
     let ndc = if clip.w > 1e-4 {
         Vec2::new(clip.x, clip.y) / clip.w
@@ -3193,49 +3253,6 @@ mod tests {
         );
     }
 
-    /// A Field Battle's villages, outposts and stones show on the minimap
-    /// in their own colours; a Conquest map's only mark its trade posts.
-    #[test]
-    fn the_minimap_marks_a_field_maps_sites() {
-        let field = gc_map::FieldMap {
-            choice: gc_map::WILDS + 1,
-            tiles: 512,
-            seed: 3,
-            ring: 0,
-        }
-        .make();
-        let amber = site_colour(Kind::Village).unwrap();
-        let picture = minimap_terrain(&field);
-        let site = field
-            .objects
-            .iter()
-            .find(|o| o.kind == Kind::Village)
-            .expect("a village");
-        let n = field.tiles as f32;
-        let k = picture.cell_at(tile_uv(site.at.0, n), tile_uv(site.at.1, n));
-        assert_eq!(picture.colors[k], amber);
-        let conquest = Map::from_def(
-            &gc_map::conquest::describe_wilds(512, 3, gc_map::wilds::Wildness::Plains).unwrap(),
-        );
-        let marked = |m: &Map| {
-            minimap_terrain(m)
-                .colors
-                .iter()
-                .filter(|&&c| c == amber)
-                .count()
-        };
-        // Only its trade posts are marked, not its lairs or stones.
-        let posts = conquest
-            .objects
-            .iter()
-            .filter(|o| matches!(o.kind, Kind::Village | Kind::Town | Kind::Bazaar))
-            .count();
-        assert!(posts > 0, "a Conquest map has trade posts");
-        assert!((1..=posts).contains(&marked(&conquest)));
-        let lair = site_colour(Kind::CreepCamp).unwrap();
-        assert!(!minimap_terrain(&conquest).colors.contains(&lair));
-    }
-
     #[test]
     fn the_uis_reason_bits_are_the_simulations() {
         use gc_sim::morale as m;
@@ -3320,5 +3337,18 @@ mod tests {
             h.latest_note().unwrap().at.x,
             (MAX_NOTES + 2) as f32 * 100.0
         );
+        // A thing finished neither takes a danger's place nor its jump.
+        h.note(AlertKind::Trained, Vec2::ZERO, 500);
+        h.note(AlertKind::Attack, Vec2::new(300.0, 300.0), 501);
+        h.note(AlertKind::Built, Vec2::ZERO, 502);
+        assert_eq!(h.latest_note().unwrap().kind, AlertKind::Attack);
+        assert_eq!(h.notes.len(), MAX_NOTES);
+        assert!(!h.notes.iter().any(|n| finished(n.kind)));
+        let mut h = HudState::default();
+        h.note(AlertKind::Built, Vec2::ZERO, 10);
+        assert_eq!(h.latest_note().unwrap().kind, AlertKind::Built);
+        h.note(AlertKind::Rout, Vec2::new(300.0, 300.0), 20);
+        h.note(AlertKind::Trained, Vec2::ZERO, 30);
+        assert_eq!(h.latest_note().unwrap().kind, AlertKind::Rout);
     }
 }

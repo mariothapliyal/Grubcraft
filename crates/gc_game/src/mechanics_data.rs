@@ -105,6 +105,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         siege_entry(),
         post_game_entry(),
         restage_entry(),
+        controls_entry(),
     ]
 }
 
@@ -974,7 +975,7 @@ fn sites_entry() -> GuideEntry {
         "M4",
         "Grown maps scatter frontier sites between the starts: a ruined waystation, a lost caravan, a \
          Titan scar, a relic barrow, a hermit's hollow and a company's camp. Each pays off for the \
-         side that gets there first. The first time you see one, the minimap pings and a news line \
+         side that gets there first. The first time you see one, the minimap pings and the news \
          says so.",
         f,
         "Creep camps, Titan Events",
@@ -1444,6 +1445,55 @@ fn restage_entry() -> GuideEntry {
     )
 }
 
+fn controls_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Whole type",
+        "Double-click or Ctrl+click a regiment or building: all of that type on screen. Shift adds",
+    );
+    fact(
+        &mut f,
+        "Army",
+        "A box with fighters leaves workers out. Ctrl+A or All takes every fighting regiment",
+    );
+    fact(
+        &mut f,
+        "Tab",
+        "Steps through the types selected (Shift back). The grid, Z, C and abilities are theirs; other orders go to all",
+    );
+    fact(
+        &mut f,
+        "Buildings",
+        "Several of one type train in the shortest queue and share a rally point",
+    );
+    fact(
+        &mut f,
+        "Groups",
+        "Ctrl+number saves, the number recalls, twice goes there. Ctrl+Alt+number moves into it",
+    );
+    fact(
+        &mut f,
+        "Views",
+        "Ctrl+Shift+F2 to F5 saves a view, Shift+F2 to F5 returns. The wheel zooms on the pointer",
+    );
+    fact(
+        &mut f,
+        "Minimap",
+        "Click to look, right-click to order (Shift queues), Alt+click to ping. Shift+M opens a large one",
+    );
+    entry(
+        "Controls",
+        "Screen",
+        "Keys",
+        "The quick ways to pick and order an army. Filled control groups stand on tabs above the bar, \
+         with their health, a red edge while they fight and a lock on a standing army. Press H for \
+         every key.",
+        f,
+        "Formations and frontage, Restage",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1459,7 +1509,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 23] = [
+    const WANTED: [&str; 24] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
@@ -1483,6 +1533,7 @@ mod tests {
         "Siege",
         "Post-game report",
         "Restage",
+        "Controls",
     ];
 
     #[test]

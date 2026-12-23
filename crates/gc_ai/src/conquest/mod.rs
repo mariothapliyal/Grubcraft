@@ -10,6 +10,7 @@
 //! clicks would send, with its level's reaction time and attention.
 
 mod beat;
+pub mod calls;
 pub mod creeper;
 pub mod fordwatch;
 pub mod kit;
@@ -268,6 +269,16 @@ impl Realm {
         &self.clicks
     }
 
+    /// An ally asks something of it (see [`calls`]).
+    pub fn hear(&mut self, call: calls::Call) {
+        self.marshal.calls.hear(call);
+    }
+
+    /// What it has told its allies since this was last asked.
+    pub fn words(&mut self) -> Vec<calls::Word> {
+        self.marshal.calls.words()
+    }
+
     /// Look and append the orders due now to `out`.
     pub fn tick(
         &mut self,
@@ -404,16 +415,8 @@ impl Realm {
             ),
             None => String::new(),
         };
-        let at = match self.marshal.goal {
-            marshal::Goal::Attack(p)
-            | marshal::Goal::Defend(p)
-            | marshal::Goal::Heart(p)
-            | marshal::Goal::Seep(p)
-            | marshal::Goal::Withdraw(p) => {
-                format!(" at ({:.0}, {:.0})", p.x, p.y)
-            }
-            marshal::Goal::Gather => String::new(),
-        };
+        let at = (self.marshal.goal.place())
+            .map_or(String::new(), |p| format!(" at ({:.0}, {:.0})", p.x, p.y));
         format!(
             "tier {}, {}/{} workers, {} producing, army {}{at}{fight}",
             l.tier,

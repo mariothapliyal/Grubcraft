@@ -8,6 +8,8 @@ use gc_platform::tagged_alloc::Tag;
 use gc_platform::{logln, tagged_alloc};
 use gc_sim::events::Event;
 use gc_sim::{PlayerCommand, PlayerId};
+use gc_ui::alerts::AlertKind;
+use gc_ui::news::News;
 
 use crate::convert::{angle_vec, from_fx_vec};
 use crate::{
@@ -41,6 +43,7 @@ impl Running {
         } else {
             self.local_ticks(game_dt, most)
         };
+        self.hear_allies();
         if ticks > 0 {
             if self.watching.is_none() && !self.columns.is_empty() {
                 self.watch_columns();
@@ -237,6 +240,7 @@ impl Running {
             let fog = &self.fog;
             let watching = &self.watching;
             let units = &self.units;
+            let art = &self.art;
             tagged_alloc::scope(Tag::Audio, || {
                 sounds.observe(
                     world,
@@ -252,10 +256,20 @@ impl Running {
                     |p| reveal || fog.sees_at(p),
                     |unit| {
                         let i = usize::from(unit);
+                        let stats = units.stats.get(i)?;
+                        let model = units.models.get(i).copied().flatten();
                         Some(sounds::Voice {
                             faction: *units.factions.get(i)?,
                             // Regiments that only shoot don't charge.
-                            charges: units.stats.get(i)?.range.raw() == 0,
+                            charges: stats.range.raw() == 0,
+                            mounted: (art.as_ref().zip(model))
+                                .is_some_and(|(art, m)| art.clips.gait(m).mounted),
+                            speed: crate::fx_to_f32(stats.speed),
+                            mass: match stats.mass {
+                                gc_sim::Mass::Light => 1.0,
+                                gc_sim::Mass::Medium => 1.5,
+                                gc_sim::Mass::Heavy => 2.5,
+                            },
                         })
                     },
                 );
@@ -264,6 +278,7 @@ impl Running {
         if !catching_up {
             self.alert_ambushes();
         }
+        self.tell_progress(catching_up);
         if self.watching.is_none() {
             self.note_losses();
         }
@@ -357,7 +372,7 @@ impl Running {
             if let Some(s) = &self.sounds {
                 s.ambush(at);
             }
-            self.say(text);
+            self.post(News::new(AlertKind::Ambush, text).at(at));
         }
     }
 
@@ -377,6 +392,8 @@ impl Running {
         };
         let mut new_desync = None;
         let mut reopened = false;
+        let mut notices = Vec::new();
+        let mut calls = Vec::new();
         // Whether the match ended for this machine just now.
         let mut over = false;
         let tint = |player| {
@@ -390,14 +407,18 @@ impl Running {
                     from,
                     team,
                     text,
-                } => o.hear(from, tint(player), team, text, now_ms),
+                } => (self.talk).hear(from, tint(player), team, text, now_ms),
                 gc_net::MatchEvent::Ping {
                     player,
                     from,
                     kind,
                     at,
-                } => o.ping(from, tint(player), kind, at, now_ms),
-                gc_net::MatchEvent::Notice(text) => o.note(text),
+                } => (self.talk).ping(from, tint(player), kind, at, now_ms),
+                gc_net::MatchEvent::Called { player, kind, at } => calls.push((player, kind, at)),
+                gc_net::MatchEvent::Notice(text) => {
+                    notices.push(News::new(AlertKind::Player, text.as_str()));
+                    o.note(text);
+                }
                 gc_net::MatchEvent::Desync { tick } => {
                     // A player who rejoined can part again at a later
                     // turn: that turn gets a report of its own.
@@ -416,12 +437,23 @@ impl Running {
             }
             self.sandbox.dirty = true;
         }
+        for n in notices {
+            self.post(n);
+        }
+        for (player, kind, at) in calls {
+            self.call_allies(player, kind, at);
+        }
         if reopened {
             self.back_to_lobby("Round 2: the sides have swapped.");
             return 0;
         }
         if let Some(tick) = new_desync {
+            self.post(News::new(
+                AlertKind::Player,
+                format!("Out of sync with the host since turn {tick}: this battle may look different on each machine."),
+            ));
             let line = self.save_desync_report(tick);
+            self.tell(line.clone());
             if let Some(o) = &mut self.online {
                 o.report = Some(line);
             }
@@ -657,7 +689,7 @@ impl Running {
         w.diverged_at = Some(tick);
         self.paused = true;
         self.sim_clock = Duration::ZERO;
-        self.say(format!(
+        self.tell(format!(
             "This replay plays differently from {}: it was made with other rules. P carries on.",
             gc_ai::lens::clock(tick)
         ));
@@ -709,49 +741,39 @@ impl Running {
         line
     }
 
-    /// How the battle ended, once it has, and news of the champions and
-    /// the generals.
-    pub(crate) fn battle_news(&self) -> Option<String> {
-        let battle = self.battle.as_ref()?;
-        let lines: Vec<&str> = [
-            &battle.outcome,
-            &battle.champions,
-            &battle.generals,
-            &battle.throne,
-        ]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-        (!lines.is_empty()).then(|| lines.join("\n"))
-    }
-
     /// Once one side alone has held the field long enough, say who won.
     pub(crate) fn judge_battle(&mut self) {
         let Some(battle) = &mut self.battle else {
             return;
         };
+        let mut news = Vec::new();
         let decided = battle.judge(&self.world, &self.parties);
-        if decided {
-            if let Some(outcome) = &battle.outcome {
-                logln!("grubcraft: {outcome}");
-            }
-            self.sandbox.dirty = true;
+        // A banner stands for the result of a match played (see
+        // `Running::objectives`); a replay tells it once.
+        if decided
+            && self.watching.is_some()
+            && let Some(outcome) = &battle.outcome
+        {
+            let said = crate::objectives::result_words(outcome);
+            news.push(News::new(AlertKind::Player, said));
         }
-        if battle.watch_throne(&self.world, &self.parties) {
-            self.sandbox.dirty = true;
+        if battle.herald(&self.world, &self.parties, &self.units.names)
+            && let Some(said) = &battle.champions
+        {
+            news.push(News::new(AlertKind::Hero, said.as_str()));
         }
-        if battle.herald(&self.world, &self.parties, &self.units.names) {
-            if let Some(news) = &battle.champions {
-                logln!("grubcraft: {news}");
-            }
-            self.sandbox.dirty = true;
-        }
+        let spoken = battle.generals.clone();
         if battle.muster(&self.world, &self.parties) {
-            if let Some(news) = &battle.generals {
-                logln!("grubcraft: {news}");
-            }
-            self.sandbox.dirty = true;
+            // A line each, and only the ones not said yet.
+            let before: Vec<&str> = spoken.iter().flat_map(|s| s.lines()).collect();
+            news.extend(
+                (battle.generals.iter().flat_map(|s| s.lines()))
+                    .filter(|line| !before.contains(line))
+                    .map(|line| News::new(AlertKind::Hero, line)),
+            );
+        }
+        for n in news {
+            self.post(n);
         }
         if decided {
             self.save_recording();

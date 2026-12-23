@@ -15,6 +15,10 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::WindowId;
 
+use gc_sim::formation::GroupOrder;
+use glam::Vec2;
+
+use crate::coach::Tutorial;
 use crate::convert::{digit, mb, wheel_lines, wheel_rows};
 use crate::map_keys::print_memory;
 use crate::match_setup::MatchKind;
@@ -22,7 +26,7 @@ use crate::sandbox_tools::sandbox_tool;
 use crate::startup::{App, GPU_TIMES_FROM};
 use crate::{
     DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, models,
-    replays, sounds, viewer,
+    replays, selection, sounds, viewer,
 };
 
 /// What P leaves `paused` as offline. A replay played to its end stays
@@ -128,9 +132,7 @@ impl ApplicationHandler for App {
                 r.input.turn = [false; 2];
                 r.input.arrows = [false; 4];
                 r.sync_look_grab();
-                if let Some(o) = &mut r.online {
-                    o.ping_press = None;
-                }
+                r.talk.ping_press = None;
                 // A button let go outside the window never reports it, so a
                 // drag under way ends there, with nothing ordered.
                 r.hud.release_buttons();
@@ -155,14 +157,19 @@ impl ApplicationHandler for App {
                     if r.input.alt {
                         r.camera_mut().rotate(dx * 3.0);
                     } else {
-                        r.camera_mut().pan(-dx, dy);
+                        r.drag_view(-dx, dy);
                     }
                     r.input.middle_dragged = true;
                 }
                 r.input.cursor = Some(position);
             }
-            // Over the bar the wheel is not the camera's.
-            WindowEvent::MouseWheel { .. } if r.hud_wants_mouse() => {}
+            WindowEvent::MouseWheel { delta, .. } if r.news_wheel(delta) => {}
+            // Over the bar the wheel zooms about the middle; a trackpad's
+            // scroll there does not pan.
+            WindowEvent::MouseWheel {
+                delta: MouseScrollDelta::PixelDelta(_),
+                ..
+            } if r.hud_wants_mouse() => {}
             // While a building is being placed a mouse wheel turns it
             // instead; a trackpad still pans.
             WindowEvent::MouseWheel {
@@ -180,22 +187,20 @@ impl ApplicationHandler for App {
                 };
                 r.person_pull_back(notches);
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                match delta {
-                    MouseScrollDelta::LineDelta(_, y) => r.camera_mut().zoom(0.88f32.powf(y)),
-                    // Trackpads send pixel deltas: two-finger scroll pans, as in
-                    // every Mac map app.
-                    MouseScrollDelta::PixelDelta(p) => {
-                        let size = r.window.inner_size();
-                        r.camera_mut().pan(
-                            -p.x as f32 / size.width as f32,
-                            p.y as f32 / size.height as f32,
-                        );
-                    }
+            WindowEvent::MouseWheel { delta, .. } => match delta {
+                MouseScrollDelta::LineDelta(_, y) => r.zoom_at_pointer(0.88f32.powf(y)),
+                // Trackpads send pixel deltas: two-finger scroll pans, as in
+                // every Mac map app.
+                MouseScrollDelta::PixelDelta(p) => {
+                    let size = r.window.inner_size();
+                    r.drag_view(
+                        -p.x as f32 / size.width as f32,
+                        p.y as f32 / size.height as f32,
+                    );
                 }
-            }
+            },
             WindowEvent::PinchGesture { delta, .. } => {
-                r.camera_mut().zoom(1.0 - delta as f32);
+                r.zoom_at_pointer(1.0 - delta as f32);
             }
             WindowEvent::RotationGesture { delta, .. } => {
                 r.camera_mut().rotate(delta.to_radians());
@@ -240,6 +245,30 @@ impl ApplicationHandler for App {
                     }
                     let grid_key =
                         down && !event.repeat && !r.input.shift && !r.input.command && !r.input.alt;
+                    // Tab steps through the types selected; with nothing
+                    // selected it is the sandbox's next side.
+                    if code == KeyCode::Tab {
+                        // Alt, Ctrl or Cmd with it is the system's.
+                        if down && !event.repeat && !r.input.alt && !r.input.command {
+                            r.tab_key(r.input.shift);
+                        }
+                        return;
+                    }
+                    // Saved views: Shift+F2 to F5 goes, with Ctrl it saves.
+                    if down
+                        && !event.repeat
+                        && r.input.shift
+                        && !r.input.alt
+                        && !r.in_person()
+                        && let Some(view) = faction_powers::key_slot(code)
+                    {
+                        if r.input.command {
+                            r.save_view(view);
+                        } else {
+                            r.go_to_view(view);
+                        }
+                        return;
+                    }
                     // The sandbox's clock keys would change this machine's
                     // game and nobody else's; its editing tools also change
                     // what a replay plays. Its other tools, the developer's
@@ -301,7 +330,7 @@ impl ApplicationHandler for App {
                     };
                     if let Some(why) = off {
                         if down && !event.repeat {
-                            r.say(why.into());
+                            r.refuse(why.into());
                         }
                         return;
                     }
@@ -351,7 +380,6 @@ impl ApplicationHandler for App {
                             r.speed = (r.speed + 1).min(SPEEDS.len() - 1);
                             r.sandbox.dirty = true;
                         }
-                        KeyCode::Tab if down && !event.repeat => r.switch_side(),
                         KeyCode::KeyI if down && !event.repeat => r.cycle_mind(),
                         KeyCode::KeyB if down && !event.repeat && r.conquest_match() => {
                             r.set_build_menu(!r.hud.build_menu);
@@ -377,6 +405,17 @@ impl ApplicationHandler for App {
                         }
                         // Shift+R: the dev tool; plain R is the grid's Formation.
                         KeyCode::KeyR if down && !event.repeat && reload_key => r.reload_data(),
+                        // Ctrl+A: the whole army.
+                        KeyCode::KeyA
+                            if down
+                                && !event.repeat
+                                && r.input.command
+                                && !r.input.alt
+                                && !r.input.shift
+                                && r.watching.is_none() =>
+                        {
+                            r.select_whole_army();
+                        }
                         // The grid's keys leave Cmd/Ctrl/Alt chords to the system.
                         KeyCode::KeyQ if grid_key => r.battle_press(hud::SLOT_MOVE),
                         KeyCode::KeyW if grid_key => r.battle_press(hud::SLOT_ATTACK),
@@ -470,6 +509,9 @@ impl ApplicationHandler for App {
                             r.lens = !r.lens;
                             r.sandbox.dirty = true;
                         }
+                        KeyCode::KeyM if down && !event.repeat && r.input.shift => {
+                            r.hud.big_map = !r.hud.big_map;
+                        }
                         KeyCode::KeyM if down && !event.repeat => {
                             if let Some(s) = &mut r.sounds {
                                 s.toggle_mute();
@@ -480,9 +522,13 @@ impl ApplicationHandler for App {
                                 s.toggle_music();
                             }
                         }
+                        KeyCode::Escape if down && r.hud.news.log_open() => {
+                            r.hud.news.close_log();
+                        }
                         KeyCode::Escape if down && r.hud.armed.is_some() => {
                             r.hud.armed = None;
                         }
+                        KeyCode::Escape if down && r.hud.big_map => r.hud.big_map = false,
                         KeyCode::Escape if down && r.parley.is_some() => r.parley = None,
                         KeyCode::Escape if down && r.hud.help_open() => r.toggle_help(),
                         KeyCode::Escape if down && r.hud.build_menu => r.set_build_menu(false),
@@ -608,6 +654,80 @@ impl ApplicationHandler for App {
 }
 
 impl Running {
+    /// What a right click means for the selection, on the field or on a
+    /// map: at the ground point `plain`, or the order a drag drew.
+    pub(crate) fn right_click_order(&mut self, drag: Option<GroupOrder>, plain: Option<Vec2>) {
+        // Riding, the ground point lies far behind a soldier clicked
+        // on, so a body the ray passes through comes first.
+        // A hamlet's garrison that is not Hostile to you is never
+        // attacked by a right-click: the order is a move there.
+        let body = drag
+            .is_none()
+            .then(|| self.body_under_cursor(false))
+            .flatten()
+            .filter(|&h| !self.world.spares(self.sandbox.side, h));
+        // A tower picks its target; it has nothing to rally.
+        if drag.is_none() && self.tower_right_click(body, plain) {
+            return;
+        }
+        // Your own wall, with regiments that can man it selected
+        // (an enemy at the click is attacked instead).
+        if drag.is_none()
+            && body.is_none()
+            && plain.and_then(|p| self.enemy_at(p)).is_none()
+            && self.man_right_click(plain)
+        {
+            return;
+        }
+        // An enemy's raised wall: the regiments that can climb it do
+        // (Ctrl+right-click besieges it instead).
+        if drag.is_none()
+            && body.is_none()
+            && plain.and_then(|p| self.enemy_at(p)).is_none()
+            && self.climb_right_click()
+        {
+            return;
+        }
+        if body.is_none() && plain.is_some_and(|p| self.conquest_right_click(p)) {
+            return;
+        }
+        let target = body
+            .or_else(|| plain.and_then(|p| self.enemy_at(p)))
+            .filter(|&h| !self.world.spares(self.sandbox.side, h));
+        // Shift queues a move or an attack after the current orders.
+        let queue = self.input.shift;
+        let mut ordered = false;
+        if let Some(target) = target {
+            self.issue_attack(target, queue);
+            ordered = true;
+        } else if let Some(building) = drag
+            .is_none()
+            .then(|| self.enemy_building_under_cursor())
+            .flatten()
+        {
+            self.issue_siege(building);
+        } else if let Some(order) = drag.or_else(|| plain.map(hud::move_order)) {
+            // Alt+right-click on the ground: in column of march.
+            if drag.is_none() && self.input.alt && !queue && !self.world.deploying() {
+                self.issue_column(order);
+            } else {
+                self.issue_march(order, false, queue);
+                ordered = true;
+            }
+        }
+        // A second right-click soon after the first: they run there.
+        if ordered && !queue && !self.world.deploying() {
+            let now = Instant::now();
+            let again = (self.last_right.take())
+                .is_some_and(|(t, who)| now - t < DOUBLE_TAP && who == self.selected.regiments());
+            if again {
+                self.run();
+            } else {
+                self.last_right = Some((now, self.selected.regiments().to_vec()));
+            }
+        }
+    }
+
     fn mouse_button(&mut self, state: ElementState, button: MouseButton) {
         // The click that gave the window its focus back is not a blow, nor
         // where an armed order is to go.
@@ -688,6 +808,7 @@ impl Running {
                 self.input.left_down = None;
             }
             (MouseButton::Left, ElementState::Released) => {
+                let before = self.selected.structures().to_vec();
                 if self.input.shift {
                     self.selected.drop_structure();
                 } else {
@@ -697,7 +818,11 @@ impl Running {
                 self.rob = None;
                 self.company = None;
                 if let Some(rect) = self.selection_box() {
+                    self.hands.clicks.forget();
                     self.regiments_in_box(rect);
+                    let mut boxed = std::mem::take(&mut self.boxed);
+                    selection::fighters_first(&mut boxed, |h| self.is_worker(h));
+                    self.boxed = boxed;
                     for i in 0..self.boxed.len() {
                         let h = self.boxed[i];
                         self.selected.add(h);
@@ -730,14 +855,17 @@ impl Running {
                         None => self.own_regiment_at_cursor(reach),
                     };
                     match own {
-                        Some(h) => self.selected.toggle(h),
+                        Some(h) => self.click_troop(h),
                         None => {
+                            if building.is_none() {
+                                self.hands.clicks.forget();
+                            }
                             if let Some(k) = caravan {
                                 self.open_rob(k);
                             } else if let Some(k) = company {
                                 self.open_company(k);
                             } else if let Some(b) = building {
-                                self.selected.select_structure(b);
+                                self.click_building(b, before);
                             } else if let Some(k) = self.hamlet_under_cursor() {
                                 // Nothing of yours there: the hamlet's
                                 // garrison or green opens its parley panel.
@@ -792,80 +920,7 @@ impl Running {
                 self.road.clear();
                 let drag = self.drag_order();
                 let plain = drag.is_none().then(|| self.ground_under_cursor()).flatten();
-                // Riding, the ground point lies far behind a soldier clicked
-                // on, so a body the ray passes through comes first.
-                // A hamlet's garrison that is not Hostile to you is never
-                // attacked by a right-click: the order is a move there.
-                let body = drag
-                    .is_none()
-                    .then(|| self.body_under_cursor(false))
-                    .flatten()
-                    .filter(|&h| !self.world.spares(self.sandbox.side, h));
-                // A tower picks its target; it has nothing to rally.
-                if drag.is_none() && self.tower_right_click(body, plain) {
-                    self.input.right_down = None;
-                    return;
-                }
-                // Your own wall, with regiments that can man it selected
-                // (an enemy at the click is attacked instead).
-                if drag.is_none()
-                    && body.is_none()
-                    && plain.and_then(|p| self.enemy_at(p)).is_none()
-                    && self.man_right_click(plain)
-                {
-                    self.input.right_down = None;
-                    return;
-                }
-                // An enemy's raised wall: the regiments that can climb it do
-                // (Ctrl+right-click besieges it instead).
-                if drag.is_none()
-                    && body.is_none()
-                    && plain.and_then(|p| self.enemy_at(p)).is_none()
-                    && self.climb_right_click()
-                {
-                    self.input.right_down = None;
-                    return;
-                }
-                if body.is_none() && plain.is_some_and(|p| self.conquest_right_click(p)) {
-                    self.input.right_down = None;
-                    return;
-                }
-                let target = body
-                    .or_else(|| plain.and_then(|p| self.enemy_at(p)))
-                    .filter(|&h| !self.world.spares(self.sandbox.side, h));
-                // Shift queues a move or an attack after the current orders.
-                let queue = self.input.shift;
-                let mut ordered = false;
-                if let Some(target) = target {
-                    self.issue_attack(target, queue);
-                    ordered = true;
-                } else if let Some(building) = drag
-                    .is_none()
-                    .then(|| self.enemy_building_under_cursor())
-                    .flatten()
-                {
-                    self.issue_siege(building);
-                } else if let Some(order) = drag.or_else(|| plain.map(hud::move_order)) {
-                    // Alt+right-click on the ground: in column of march.
-                    if drag.is_none() && self.input.alt && !queue && !self.world.deploying() {
-                        self.issue_column(order);
-                    } else {
-                        self.issue_march(order, false, queue);
-                        ordered = true;
-                    }
-                }
-                // A second right-click soon after the first: they run there.
-                if ordered && !queue && !self.world.deploying() {
-                    let now = Instant::now();
-                    let again = (self.last_right.take()).is_some_and(|(t, who)| {
-                        now - t < DOUBLE_TAP && who == self.selected.regiments()
-                    });
-                    if again {
-                        self.run();
-                    } else {
-                        self.last_right = Some((now, self.selected.regiments().to_vec()));
-                    }
-                }
+                self.right_click_order(drag, plain);
                 self.input.right_down = None;
             }
             _ => {}
@@ -882,6 +937,19 @@ impl Running {
     pub(crate) fn ui_scale(&self) -> f32 {
         let asked = self.window.scale_factor() as f32 * self.menu.settings().effective_ui_scale();
         gc_ui::settings::scale_for(asked, self.window.inner_size().into())
+    }
+
+    /// The wheel over the open news log scrolls it; false elsewhere.
+    fn news_wheel(&mut self, delta: MouseScrollDelta) -> bool {
+        if !(self.hud.news.log_open() && self.hud.news.wants(self.ui_cursor())) {
+            return false;
+        }
+        let steps = match delta {
+            MouseScrollDelta::LineDelta(_, y) => -y,
+            MouseScrollDelta::PixelDelta(p) => -p.y as f32 / 30.0,
+        };
+        self.hud.news.scroll(steps);
+        true
     }
 
     pub(crate) fn open_menu(&mut self) {
@@ -901,10 +969,8 @@ impl Running {
         self.menu.set_surrender(gc_ui::SurrenderItem::Hidden);
         let offer = self.surrender_offer();
         self.menu.set_surrender(offer);
-        if let Some(o) = &mut self.online {
-            o.chat_box.close();
-            o.ping_press = None;
-        }
+        self.talk.chat_box.close();
+        self.talk.ping_press = None;
         self.ui.reset();
         self.ui_input = UiInput::default();
         // Drop any half-made drag so it doesn't fire when the menu closes.
@@ -991,6 +1057,7 @@ impl Running {
         match action {
             MenuAction::None => {}
             MenuAction::SettingsChanged => {
+                self.repaint_parties();
                 let s = self.menu.settings();
                 if let Some(sounds) = &mut self.sounds {
                     sounds.set_volumes(sounds::Volumes::of_settings(s));
@@ -1023,6 +1090,7 @@ impl Running {
                         self.unit_types(),
                         self.capacities,
                         self.data_hash,
+                        self.menu.settings().colorblind_palette,
                     ));
                 }
             }
@@ -1052,15 +1120,17 @@ impl Running {
                 self.start_match_then(
                     MatchKind::Battle(setup),
                     if conquest {
-                        |r| r.coach_new_match(false, true)
+                        |r| r.coach_new_match(None, true)
                     } else {
-                        |r| r.coach_new_match(false, false)
+                        |r| r.coach_new_match(None, false)
                     },
                 );
             }
             MenuAction::StartTutorial(setup) => {
                 logln!("grubcraft: starting the First Harvest tutorial");
-                self.start_match_then(MatchKind::Battle(setup), |r| r.coach_new_match(true, false));
+                self.start_match_then(MatchKind::Battle(setup), |r| {
+                    r.coach_new_match(Some(Tutorial::default()), false);
+                });
             }
         }
     }
@@ -1120,9 +1190,7 @@ impl Running {
         self.input.clear_from = None;
         // An Alt+left ping half-made would leave its wheel up.
         self.input.alt_left = false;
-        if let Some(o) = &mut self.online {
-            o.ping_press = None;
-        }
+        self.talk.ping_press = None;
         self.hud.reset();
     }
 

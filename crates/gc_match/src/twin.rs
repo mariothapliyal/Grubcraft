@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use gc_ai::Minds;
+use gc_ai::{Minds, Word};
 use gc_platform::tagged_alloc::{self, Tag};
 use gc_platform::thread::spawn_named;
 use gc_replay::{Keeping, Kept};
@@ -79,6 +79,7 @@ enum Job {
 enum Done {
     Tick(Box<World>, Ticked),
     Thoughts(Vec<PlayerCommand>),
+    Words(Vec<Word>),
 }
 
 /// The second world of a match and the thread that plays it.
@@ -92,6 +93,7 @@ pub struct Twin {
     asked: bool,
     ready: Option<(Box<World>, Ticked)>,
     thoughts: Vec<PlayerCommand>,
+    words: Vec<Word>,
 }
 
 /// What the thread owns.
@@ -153,6 +155,7 @@ impl Twin {
             asked: false,
             ready: None,
             thoughts: Vec::new(),
+            words: Vec::new(),
         })
     }
 
@@ -221,10 +224,22 @@ impl Twin {
     /// The orders the minds have given since last asked, under
     /// [`Orders::Out`].
     pub fn thoughts(&mut self) -> std::vec::Drain<'_, PlayerCommand> {
+        self.keep_all();
+        self.thoughts.drain(..)
+    }
+
+    /// What the minds have told their allies since last asked
+    /// ([`Minds::words`]).
+    pub fn words(&mut self) -> Vec<Word> {
+        self.keep_all();
+        std::mem::take(&mut self.words)
+    }
+
+    /// Put away all the thread has sent so far.
+    fn keep_all(&mut self) {
         while let Ok(done) = self.done.try_recv() {
             self.keep(done);
         }
-        self.thoughts.drain(..)
     }
 
     /// Have the thread do `change` to the minds before its next work, with
@@ -236,7 +251,8 @@ impl Twin {
     }
 
     /// End the twin and get the computer players back, with the orders of
-    /// theirs that were neither played nor heard ([`Twin::thoughts`]) yet.
+    /// theirs that were neither played nor heard ([`Twin::thoughts`]) yet
+    /// and what they have said that nobody has heard ([`Twin::words`]).
     /// They have thought about the front as it stands, so this waits for a
     /// plan being made. Only when the last tick asked for has been taken:
     /// it would be lost, and the orders in it. (A match that is over needs
@@ -248,18 +264,22 @@ impl Twin {
             done,
             worker,
             mut thoughts,
+            mut words,
             ..
         } = self;
         drop(jobs);
         let worker = worker.expect("it runs until it is stopped");
-        let (minds, mut given) =
+        let (mut minds, mut given) =
             (worker.join()).unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         given.append(&mut thoughts);
         for done in done.try_iter() {
-            if let Done::Thoughts(mut orders) = done {
-                given.append(&mut orders);
+            match done {
+                Done::Thoughts(mut orders) => given.append(&mut orders),
+                Done::Words(mut more) => words.append(&mut more),
+                Done::Tick(..) => unreachable!("the last tick has been taken"),
             }
         }
+        minds.put_back(words);
         Seats {
             minds,
             given: Some(given),
@@ -270,6 +290,7 @@ impl Twin {
         match done {
             Done::Tick(world, ticked) => self.ready = Some((world, ticked)),
             Done::Thoughts(mut orders) => self.thoughts.append(&mut orders),
+            Done::Words(mut words) => self.words.append(&mut words),
         }
     }
 
@@ -361,6 +382,10 @@ impl Worker {
         let mut orders = Vec::new();
         tagged_alloc::scope(Tag::Ai, || self.minds.tick(world, &mut orders));
         self.thought = start.elapsed();
+        let words = self.minds.words();
+        if !words.is_empty() {
+            let _ = self.done.send(Done::Words(words));
+        }
         self.give(orders);
     }
 

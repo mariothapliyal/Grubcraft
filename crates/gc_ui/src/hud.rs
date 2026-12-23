@@ -14,13 +14,15 @@
 //! north (smaller z) at the top of the minimap.
 
 use crate::alerts::{self, AlertData};
-use crate::conquest::{self, Block, CampDot, NodeDot, StructurePanel, TipsCard, TopBar};
-use crate::draw::{Color, DrawList, Rect, fit, mix, text_height, text_width, wrap};
+use crate::conquest::{self, StructurePanel, TipsCard, TopBar};
+use crate::draw::{Color, DrawList, MapPicture, Rect, fit, mix, text_height, text_width, wrap};
+use crate::group_bar::{self, GroupBar};
 use crate::hero::{self, HeroPanel};
 use crate::icons::{self, Icon};
-use crate::match_kit::{self, KitData};
+use crate::match_kit::{self, KitData, KitTip};
 use crate::orders::{self, Order, Orders, Wait};
 use crate::placer::{self, PlacePicker};
+use crate::portraits;
 use crate::powers::{self, PowerButton};
 use crate::ui::{Press, theme};
 
@@ -29,6 +31,13 @@ pub const BAR_HEIGHT: i32 = 168;
 /// Height of the top bar (Conquest), in UI pixels.
 pub const TOP_BAR_HEIGHT: i32 = 36;
 const MARGIN: i32 = 8;
+/// A mouse that rests on nothing.
+const NOWHERE: (i32, i32) = (-1, -1);
+/// The minimap's side on windows at least [`TALL`] UI pixels high.
+const TALL_MINIMAP: i32 = 200;
+const TALL: i32 = 900;
+/// The large map's side, in hundredths of the window's height.
+const BIG_MAP_PERCENT: i32 = 60;
 /// Width kept free at the bar's right end for the command grid: room for
 /// 9 characters a slot ("Formation").
 const GRID_WIDTH: i32 = 348;
@@ -78,6 +87,22 @@ pub struct HudLayout {
     pub grid: Rect,
 }
 
+/// Where button `i` of the command grid stands in the grid's rectangle
+/// `r`, or `None` where the buttons would be too small to draw.
+pub fn grid_cell(r: Rect, i: usize) -> Option<Rect> {
+    let cell_w = (r.w - (GRID_COLS as i32 - 1) * GRID_GAP) / GRID_COLS as i32;
+    let cell_h = (r.h - (GRID_ROWS as i32 - 1) * GRID_GAP) / GRID_ROWS as i32;
+    let (col, row) = ((i % GRID_COLS) as i32, (i / GRID_COLS) as i32);
+    (cell_w >= 24 && cell_h >= 24).then(|| {
+        Rect::new(
+            r.x + col * (cell_w + GRID_GAP),
+            r.y + row * (cell_h + GRID_GAP),
+            cell_w,
+            cell_h,
+        )
+    })
+}
+
 impl HudLayout {
     pub fn new(screen: (i32, i32)) -> HudLayout {
         let (w, h) = screen;
@@ -86,7 +111,13 @@ impl HudLayout {
         let field_y = top.bottom();
         let field = Rect::new(0, field_y, w, (bar.y - field_y).max(0));
         let side = bar.h - 2 * MARGIN;
-        let minimap = Rect::new(bar.x + MARGIN, bar.y + MARGIN, side, side);
+        // On a tall window the map is larger and stands up out of the bar.
+        let map = if h >= TALL {
+            TALL_MINIMAP.max(side)
+        } else {
+            side
+        };
+        let minimap = Rect::new(bar.x + MARGIN, (h - MARGIN - map).max(0), map, map);
         let grid_w = GRID_WIDTH.min((w - minimap.right()) / 2).max(0);
         let grid = Rect::new(bar.right() - grid_w - MARGIN, bar.y + MARGIN, grid_w, side);
         let tray_x = minimap.right() + MARGIN;
@@ -105,62 +136,69 @@ impl HudLayout {
             grid,
         }
     }
-}
 
-/// A coarse picture of the ground for the minimap: `side` x `side` colours,
-/// row by row, north first.
-#[derive(Clone, Debug, Default)]
-pub struct MinimapTerrain {
-    pub side: usize,
-    pub colors: Vec<Color>,
-}
-
-impl MinimapTerrain {
-    /// Sample `colour(u, v)` at the middle of each cell, `u` and `v` running
-    /// from 0 (west, north) to 1 (east, south).
-    pub fn from_fn(side: usize, colour: impl Fn(f32, f32) -> Color) -> MinimapTerrain {
-        let mut colors = Vec::with_capacity(side * side);
-        for row in 0..side {
-            for col in 0..side {
-                let u = (col as f32 + 0.5) / side as f32;
-                let v = (row as f32 + 0.5) / side as f32;
-                colors.push(colour(u, v));
-            }
+    /// The foot of the hero's panel: the bar's top, or the minimap's where
+    /// that stands higher.
+    pub fn hero_foot(&self) -> i32 {
+        if self.minimap.y < self.bar.y {
+            self.minimap.y - 5
+        } else {
+            self.bar.y
         }
-        MinimapTerrain { side, colors }
     }
 
-    /// The cell [`MinimapTerrain::from_fn`] samples at `(u, v)` in, an
-    /// index into `colors`.
-    pub fn cell_at(&self, u: f32, v: f32) -> usize {
-        let cell = |t: f32| ((t * self.side as f32) as usize).min(self.side - 1);
-        cell(v) * self.side + cell(u)
+    /// Where the large map opens: in the middle of the battlefield, under
+    /// the `top` pixels of buttons and banners at the field's top. It gives
+    /// up to a quarter of its side for them; with less room it covers them.
+    pub fn big_map(&self, screen: (i32, i32), top: i32) -> Rect {
+        let field = self.field;
+        let full = (screen.1 * BIG_MAP_PERCENT / 100)
+            .min(field.h - 2 * MARGIN)
+            .min(field.w - 2 * MARGIN)
+            .max(0);
+        // Its frame is 5 pixels wide.
+        let room = field.h - MARGIN - top - 5;
+        let side = if top > 0 && room >= full * 3 / 4 {
+            full.min(room)
+        } else {
+            full
+        };
+        Rect::new(
+            field.x + (field.w - side) / 2,
+            (field.y + (field.h - side) / 2)
+                .max(field.y + top + 5)
+                .min(field.bottom() - MARGIN - side),
+            side,
+            side,
+        )
     }
 }
 
-/// One regiment on the minimap.
+/// A ring on the minimap where something happens now: it grows and fades.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Dot {
+pub struct MapRing {
     /// Map position, in tiles.
-    pub pos: [f32; 2],
-    pub color: [u8; 3],
-    pub selected: bool,
+    pub at: [f32; 2],
+    pub color: Color,
+    /// How far through its beat it is, 0 to 1.
+    pub beat: f32,
 }
 
 pub struct MinimapData<'a> {
     /// Side of the map, in tiles.
     pub map_tiles: f32,
-    pub terrain: &'a MinimapTerrain,
-    pub dots: &'a [Dot],
+    /// The ground, the fog and everything standing on it.
+    pub picture: &'a MapPicture,
     /// The ground the camera sees, as a polygon in tiles, clamped to the map
     /// (empty draws nothing).
     pub view: &'a [[f32; 2]],
-    /// Gathering spots (Conquest), drawn under the regiments.
-    pub nodes: &'a [NodeDot],
-    /// Buildings, as their footprints, drawn under the regiments.
-    pub blocks: &'a [Block],
-    /// Creep camps not yet cleared, drawn over the buildings.
-    pub camps: &'a [CampDot],
+    /// Attacks going on.
+    pub rings: &'a [MapRing],
+    /// The large map is open over the battlefield, under this many pixels of
+    /// banners at the field's top.
+    pub large: Option<i32>,
+    /// An aimed order waits for a click: a left click on the map gives it.
+    pub armed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -184,7 +222,7 @@ impl CardState {
     /// The colour of its words: darker than the bar where it is pale.
     pub fn ink(self) -> Color {
         match self {
-            CardState::Wavering => WAVER_INK,
+            CardState::Wavering => theme::WAVER_INK,
             _ => self.bar(),
         }
     }
@@ -260,8 +298,11 @@ pub struct GridSlot<'a> {
     /// What it costs ("180/40"): in the top corner, in the picture's place.
     pub price: &'a str,
     pub state: SlotState,
-    /// The picture on the button.
+    /// The mark on the button.
     pub icon: Icon,
+    /// The portrait cell of what it builds or trains ([`portraits::cell`]),
+    /// shown in the mark's place.
+    pub picture: Option<u16>,
     /// One line for the tooltip; empty gives the name and key alone.
     pub tip: &'a str,
 }
@@ -273,8 +314,11 @@ pub struct Selection<'a> {
     pub name: &'a str,
     /// The side's colour: the banner's cloth.
     pub color: [u8; 3],
-    /// The picture on the banner.
+    /// The mark of their troops on the banner.
     pub icon: Icon,
+    /// The portrait cell of their type, when they are all one
+    /// ([`portraits::cell`]).
+    pub picture: Option<u16>,
     /// How many regiments are selected.
     pub regiments: u16,
     /// Soldiers standing and soldiers at full strength, summed.
@@ -371,6 +415,8 @@ pub struct StatusStrip<'a> {
     /// The season of a Conquest match with seasons, e.g. "Autumn:
     /// harvest"; empty without.
     pub season: &'a str,
+    /// A network match's word on the connection, and its colour.
+    pub net: Option<(&'a str, Color)>,
 }
 
 /// One key and what it does, for the Marshal's Scroll.
@@ -382,12 +428,12 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
     (
         "Orders",
         &[
-            ("L-click", "Select a regiment"),
-            ("L-drag", "Box select"),
+            ("L-click", "Select; twice or Ctrl: its type"),
+            ("L-drag", "Box select; Ctrl+A: whole army"),
+            ("Tab", "Next type selected (Shift: back)"),
             ("R-click", "March or attack; Alt: column; twice: run"),
             ("R-drag", "Line; Alt: deep; Ctrl: a road"),
-            ("Q", "Move, then click"),
-            ("W, A", "Attack, advance; Shift queues"),
+            ("Q, W, A", "Move, attack, advance; Shift queues"),
             ("S", "Workers clear land, then drag"),
             ("Wall", "Click twice to draw; Shift: 15 deg"),
             ("R or F", "Next formation (to Column, Wedge)"),
@@ -396,7 +442,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ("Z", "Brace spears; bows skirmish"),
             ("E, X", "Burn woods; torches at night"),
             ("S, D, V", "Hold; run; fall back"),
-            ("Ctrl+1-9", "Save a group"),
+            ("Ctrl+1-9", "Save a group (Alt: move into)"),
             ("1-9", "Recall a group"),
             ("Space", "Jump to alert"),
             ("R, Wheel", "Turn a building you place"),
@@ -408,10 +454,12 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         "View",
         &[
             ("Arrows", "Pan the camera"),
+            ("Minimap", "L: look; R: order"),
+            ("Shift+M", "Large map"),
             ("Wheel", "Zoom"),
             ("Alt+Mid", "Rotate the view"),
-            (", .", "Turn the view"),
-            ("Home", "Reset rotation"),
+            (", . Home", "Turn the view; reset it"),
+            ("Shift+F2-5", "Saved view (Ctrl: save)"),
             ("Y", "Ride a regiment"),
             ("F6", "Hero's eye: WASD; hold Q wheel; E"),
             ("F8", "Director camera"),
@@ -429,7 +477,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
     (
         "Sandbox",
         &[
-            ("Tab", "Next side"),
+            ("Tab", "Next side (none selected)"),
             ("I", "Computer plays side"),
             ("B", "Place panel: Field types or any faction"),
             ("[ ]", "Choose the type"),
@@ -513,6 +561,8 @@ pub struct HudData<'a> {
     /// The Light the beacon button (a Siege, while a defender may light a
     /// beacon): `lit` when this player may light one now.
     pub beacon: Option<HandOverButton<'a>>,
+    /// The control-group bar and the whole-army button.
+    pub groups: GroupBar<'a>,
     /// The online match kit: chat, pings, the surrender vote and the pause
     /// banner. Default draws nothing.
     pub kit: KitData<'a>,
@@ -559,6 +609,8 @@ const WIDGET_RECRUIT: u32 = 18 << 24;
 const WIDGET_EXECUTE: u32 = 19 << 24;
 const WIDGET_DISMISS: u32 = 20 << 24;
 const WIDGET_BEACON: u32 = 21 << 24;
+pub(crate) const WIDGET_GROUP: u32 = 22 << 24;
+const WIDGET_MAP: u32 = 23 << 24;
 /// The match kit's buttons (the surrender vote's Yes and No).
 pub(crate) const WIDGET_KIT: u32 = 16 << 24;
 
@@ -571,6 +623,8 @@ pub struct HudInput {
     pub right_pressed: bool,
     /// Shift is held.
     pub shift: bool,
+    /// Alt is held.
+    pub alt: bool,
     /// Milliseconds on any steady clock, for double-clicks.
     pub now_ms: u64,
 }
@@ -579,8 +633,14 @@ pub struct HudInput {
 pub enum HudEvent {
     /// Move the camera to this map position, in tiles.
     Jump([f32; 2]),
-    /// Order the selection to this map position.
+    /// Right click on a map: order the selection to this position (tiles).
     Order([f32; 2]),
+    /// A left click on a map with an aimed order armed: give it there.
+    MapAim([f32; 2]),
+    /// Alt and a click on a map: ping there.
+    MapPing([f32; 2]),
+    /// The map's corner button: open or close the large map.
+    ToggleBigMap,
     /// Select this regiment; with `add`, toggle it in the selection.
     Select { id: u32, add: bool },
     /// Move the camera to this regiment.
@@ -637,20 +697,30 @@ pub enum HudEvent {
     Dismiss,
     /// Light the Siege beacon the player may light.
     LightBeacon,
+    /// A control group's tab was clicked (its key, 0 to 9).
+    Group(usize),
+    /// The whole-army button was clicked.
+    Army,
     /// The surrender vote banner's Yes (`true`) or No was clicked.
     SurrenderVote(bool),
 }
 
 #[derive(Default)]
 pub struct Hud {
-    /// Dragging across the minimap with the left button.
-    dragging: bool,
+    /// A map is being dragged over: the large one (true) or the small.
+    dragging: Option<bool>,
+    /// Where the large map stood in the last draw.
+    big_map: Option<Rect>,
     last_card_click: Option<(u32, u64)>,
     /// Which button the mouse went down on. Buttons fire on release, as the
     /// menus' do; the minimap, like a slider, follows the press.
     press: Press,
     /// The top bar, alert badges and buttons over the battlefield as last drawn.
     over: Vec<Rect>,
+    /// Which of `over` are alert badges.
+    badges: std::ops::Range<usize>,
+    /// The control-group bar as last drawn.
+    group_bar: Option<Rect>,
     /// The button the mouse rests on and since when (ms), for tooltips.
     hover: Option<(u32, u64)>,
     /// A tooltip to show once the mouse has rested long enough, this frame.
@@ -778,6 +848,7 @@ fn health_frac((left, full): (u32, u32)) -> f32 {
 
 /// Widget id of the Help button's tooltip; grid slots use their index.
 const TIP_HELP: u32 = 100;
+const TIP_MAP: u32 = 120;
 const TIP_GUIDE: u32 = 101;
 const TIP_PLACE: u32 = 102;
 const TIP_HANDOVER: u32 = 103;
@@ -802,6 +873,19 @@ struct Tip {
     note: String,
 }
 
+impl From<KitTip> for Tip {
+    fn from(t: KitTip) -> Tip {
+        Tip {
+            id: t.id,
+            anchor: t.anchor,
+            name: t.name,
+            key: t.key,
+            text: t.text,
+            note: String::new(),
+        }
+    }
+}
+
 /// A button's background, edge and text colours: dim while it can't be
 /// used, lit under the mouse (`hot`) and weld yellow while it waits for a
 /// click.
@@ -819,6 +903,49 @@ pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) 
         ),
         SlotState::Ready => (theme::LINEN_DK, theme::INK, theme::INK),
         SlotState::Armed => (theme::WELD, theme::INK, theme::INK),
+    }
+}
+
+/// A button that builds, trains or hires: the portrait down its left side,
+/// dimmed when the button can't be pressed, with the key, the price and the
+/// name over it on patches of the button's own colour.
+fn pictured_slot(
+    draw: &mut DrawList,
+    cell: Rect,
+    slot: &GridSlot,
+    picture: u16,
+    (key, key_ink): (&str, Color),
+    (back, text): (Color, Color),
+) {
+    let lit = matches!(slot.state, SlotState::Ready | SlotState::Armed);
+    let tint = if lit {
+        portraits::LIT
+    } else {
+        portraits::DIMMED
+    };
+    let side = cell.h - 4;
+    let at = Rect::new(cell.x + 2, cell.y + 2, side, side);
+    portraits::plated(draw, at, picture, tint);
+    let inner = cell.inset(3);
+    let top = inner.y - 2;
+    portraits::caption(draw, (inner.x + 1, top), key, key_ink, back);
+    // Clear of the border at both ends.
+    let width = inner.w - 2;
+    let mut right = |t: &str, y: i32| {
+        let x = inner.right() - 1 - text_width(t, 1);
+        portraits::caption(draw, (x, y), t, text, back);
+    };
+    if !slot.price.is_empty() {
+        right(slot.price, top);
+    }
+    let lines = if slot.detail.is_empty() {
+        label_lines(slot.label, width)
+    } else {
+        vec![fit(slot.label, 1, width), fit(slot.detail, 1, width)]
+    };
+    let first = inner.bottom() - 14 * lines.len() as i32 - 1;
+    for (k, line) in lines.iter().enumerate() {
+        right(line, first + 14 * k as i32);
     }
 }
 
@@ -898,10 +1025,6 @@ pub(crate) fn linen_light() -> Color {
     mix(theme::LINEN, [255, 250, 230, 255], 0.45)
 }
 
-/// Dark amber for the words about a wavering regiment: weld is too pale to
-/// read on linen.
-const WAVER_INK: Color = [140, 92, 12, 255];
-
 pub(crate) fn rgb(c: [u8; 3]) -> Color {
     [c[0], c[1], c[2], 255]
 }
@@ -925,11 +1048,34 @@ fn break_mark(draw: &mut DrawList, r: Rect, percent: u8) {
 }
 
 impl Hud {
+    /// Whether the mouse is dragging the view about on a map.
+    pub fn dragging_map(&self) -> bool {
+        self.dragging.is_some()
+    }
+
+    /// Where the large map is on the screen, while it is open.
+    pub fn big_map(&self) -> Option<Rect> {
+        self.big_map
+    }
+
     /// Whether a click at `mouse` belongs to the HUD rather than the world.
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
-        self.dragging
+        self.dragging.is_some()
             || HudLayout::new(screen).bar.contains(mouse.0, mouse.1)
             || self.over.iter().any(|r| r.contains(mouse.0, mouse.1))
+    }
+
+    /// The panels drawn over the battlefield by the last [`Hud::frame`]:
+    /// all but the alert badges, which move about as the view does.
+    pub fn covered(&self) -> impl Iterator<Item = Rect> + '_ {
+        (self.over.iter().enumerate())
+            .filter(|(i, _)| !self.badges.contains(i))
+            .map(|(_, &r)| r)
+    }
+
+    /// The control-group bar, if the last [`Hud::frame`] had one.
+    pub fn group_bar(&self) -> Option<Rect> {
+        self.group_bar
     }
 
     /// Forget what the mouse rests on. Call it on frames the HUD is not
@@ -956,6 +1102,18 @@ impl Hud {
     ) {
         let layout = HudLayout::new(screen);
         self.tip = None;
+        // What lies under the large map has no mouse while the map has it.
+        let on_maps = input;
+        let big_map = data.minimap.large.map(|banners| {
+            let powers = (!data.powers.is_empty()).then_some(powers::ROW_BOTTOM);
+            layout.big_map(screen, banners.max(powers.unwrap_or(0)))
+        });
+        self.big_map = big_map;
+        let covered = big_map.is_some_and(|r| r.inset(-5).contains(input.mouse.0, input.mouse.1));
+        let input = HudInput {
+            mouse: if covered { NOWHERE } else { input.mouse },
+            ..input
+        };
         // A pixel past the foot: where the UI scale does not divide the
         // window's height, the rows below the last whole UI pixel would show
         // the screen's clear colour, as the world is not drawn under the bar.
@@ -965,7 +1123,6 @@ impl Hud {
         );
         draw.rect(Rect::new(0, layout.bar.y, layout.bar.w, 3), theme::INK);
         draw.stitch_row(0, layout.bar.y + 5, layout.bar.w, 2);
-        self.minimap(draw, &layout, input, &data.minimap, events);
         self.tray(draw, &layout, input, data, events);
         if let Some(deploy) = data.deployment {
             deploy_panel(draw, &mut self.press, layout.grid, input, deploy, events);
@@ -973,10 +1130,27 @@ impl Hud {
             self.grid(draw, &layout, input, data.grid, events);
         }
         self.over.clear();
+        // The minimap: in the bar, or standing up out of it on a tall window.
+        self.map(
+            draw,
+            layout.minimap,
+            false,
+            on_maps,
+            &data.minimap,
+            data.kit.pings,
+            events,
+        );
+        if layout.minimap.y < layout.bar.y {
+            self.over.push(layout.minimap.inset(-5));
+        }
         self.top_bar(draw, &layout, input, data, events);
+        // What stands on the bar's left end stands on the minimap where
+        // that is taller than the bar.
+        let tall = layout.minimap.y < layout.bar.y;
+        let foot = layout.hero_foot();
         if let Some(h) = &data.hero {
-            hero::draw(draw, layout.bar.y, h, &mut self.over);
-            if let Some((slot, anchor)) = hero::item_under(layout.bar.y, input.mouse) {
+            hero::draw(draw, foot, h, &mut self.over);
+            if let Some((slot, anchor)) = hero::item_under(foot, input.mouse) {
                 self.tip = Some(match h.items[slot] {
                     Some(item) => Tip {
                         id: TIP_ITEM + slot as u32,
@@ -1007,26 +1181,55 @@ impl Hud {
             &mut self.over,
             events,
         );
+        // The group bar stands on the bar's left end, past the tall minimap
+        // and a hero's panel, and short of the idle-worker button.
+        let mut left = data.hero.map_or(0, |_| hero::PANEL_RIGHT);
+        if tall {
+            left = left.max(layout.minimap.right() + MARGIN);
+        }
+        let right = (data.alerts.idle_workers).map_or(layout.field.right(), |_| {
+            alerts::idle_button(layout.field).x
+        });
+        let (group_bar, bar_tip) = group_bar::draw(
+            draw,
+            (left, layout.bar.y, right),
+            input,
+            &mut self.press,
+            &data.groups,
+            &mut self.over,
+            events,
+        );
+        if let Some(t) = bar_tip {
+            self.tip = Some(t.into());
+        }
+        let first_badge = self.over.len();
         alerts::draw(
             draw,
             layout.field,
+            group_bar,
             input,
             &mut self.press,
             data.alerts,
             &mut self.over,
             events,
         );
-        // The chat stands over the hero's panel, not on it.
+        let idle_button = usize::from(data.alerts.idle_workers.is_some());
+        self.badges = first_badge..self.over.len() - idle_button;
+        // The chat stands over the hero's panel and the group bar, not on them.
+        let over_bar = group_bar.map_or(layout.bar.y, |b| b.y);
+        self.group_bar = group_bar;
         let mut chat_field = layout.field;
-        if data.hero.is_some() {
-            let top = hero::panel_top(layout.bar.y);
-            chat_field.h = (top - chat_field.y).max(0);
+        let top = data.hero.map_or(over_bar, |_| hero::panel_top(foot));
+        chat_field.h = (top - chat_field.y).max(0);
+        if tall {
+            let past = layout.minimap.right() + MARGIN;
+            chat_field.w = (chat_field.right() - past).max(0);
+            chat_field.x = past;
         }
         let kit_tip = match_kit::draw(
             draw,
             layout.field,
             chat_field,
-            layout.minimap,
             input,
             &mut self.press,
             &data.kit,
@@ -1034,14 +1237,7 @@ impl Hud {
             events,
         );
         if let Some(t) = kit_tip {
-            self.tip = Some(Tip {
-                id: t.id,
-                anchor: t.anchor,
-                name: t.name,
-                key: t.key,
-                text: t.text,
-                note: String::new(),
-            });
+            self.tip = Some(t.into());
         }
         let place_tip = (data.picker.as_ref()).and_then(|picker| {
             placer::draw(
@@ -1069,15 +1265,33 @@ impl Hud {
                 draw,
                 &mut self.press,
                 layout.field,
-                layout.tray,
+                (layout.tray.x, over_bar),
                 input,
                 card,
                 &mut self.over,
                 events,
             );
         }
+        if let Some(r) = big_map {
+            self.over.push(r.inset(-5));
+            self.map(
+                draw,
+                r,
+                true,
+                on_maps,
+                &data.minimap,
+                data.kit.pings,
+                events,
+            );
+        } else if self.dragging == Some(true) {
+            self.dragging = None;
+        }
         if let Some(scroll) = &data.help {
-            let top = if data.powers.is_empty() { 8 } else { 54 };
+            let top = if data.powers.is_empty() {
+                8
+            } else {
+                powers::ROW_BOTTOM
+            };
             if let Some(r) = draw_scroll(draw, layout.field, top, scroll) {
                 self.over.push(r);
             }
@@ -1544,6 +1758,9 @@ impl Hud {
                 theme::INK,
             );
         }
+        if let Some((text, color)) = st.net {
+            chip(draw, &mut right, Icon::Flag, text, color);
+        }
         if !st.season.is_empty() {
             chip(draw, &mut right, Icon::None, st.season, theme::INK);
         }
@@ -1597,20 +1814,10 @@ impl Hud {
         slots: &[GridSlot; GRID_SLOTS],
         events: &mut Vec<HudEvent>,
     ) {
-        let r = layout.grid;
-        let cell_w = (r.w - (GRID_COLS as i32 - 1) * GRID_GAP) / GRID_COLS as i32;
-        let cell_h = (r.h - (GRID_ROWS as i32 - 1) * GRID_GAP) / GRID_ROWS as i32;
-        if cell_w < 24 || cell_h < 24 {
-            return;
-        }
         for (i, slot) in slots.iter().enumerate() {
-            let (col, row) = ((i % GRID_COLS) as i32, (i / GRID_COLS) as i32);
-            let cell = Rect::new(
-                r.x + col * (cell_w + GRID_GAP),
-                r.y + row * (cell_h + GRID_GAP),
-                cell_w,
-                cell_h,
-            );
+            let Some(cell) = grid_cell(layout.grid, i) else {
+                return;
+            };
             let on = slot.state != SlotState::Off;
             let over = cell.contains(input.mouse.0, input.mouse.1);
             let hot = slot.state == SlotState::Ready && over;
@@ -1647,13 +1854,13 @@ impl Hud {
             draw.border(cell, 2, edge);
             let inner = cell.inset(3);
             let mut key = [0u8; 4];
-            draw.text(
-                inner.x,
-                inner.y - 2,
-                1,
-                if on { theme::MADDER } else { text },
-                GRID_KEYS[i].encode_utf8(&mut key),
-            );
+            let key = &*GRID_KEYS[i].encode_utf8(&mut key);
+            let key_ink = if on { theme::MADDER } else { text };
+            if let Some(picture) = slot.picture {
+                pictured_slot(draw, cell, slot, picture, (key, key_ink), (back, text));
+                continue;
+            }
+            draw.text(inner.x, inner.y - 2, 1, key_ink, key);
             let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;
             let lines = if slot.detail.is_empty() {
                 // Clear of the border at both ends.
@@ -1685,37 +1892,61 @@ impl Hud {
         }
     }
 
-    fn minimap(
+    /// One map, small or large, in `r`: its clicks, its picture, what moves
+    /// on it and its corner button.
+    #[allow(clippy::too_many_arguments)]
+    fn map(
         &mut self,
         draw: &mut DrawList,
-        layout: &HudLayout,
+        r: Rect,
+        large: bool,
         input: HudInput,
         m: &MinimapData,
+        pings: &[match_kit::PingMark],
         events: &mut Vec<HudEvent>,
     ) {
-        let r = layout.minimap;
         let (mx, my) = input.mouse;
-        let at = |mx: i32, my: i32| -> [f32; 2] {
+        let button = map_button(r);
+        let at = |r: Rect| -> [f32; 2] {
             let u = ((mx - r.x) as f32 / r.w as f32).clamp(0.0, 1.0);
             let v = ((my - r.y) as f32 / r.h as f32).clamp(0.0, 1.0);
             [u * m.map_tiles, v * m.map_tiles]
         };
-        if input.left_pressed && r.contains(mx, my) {
-            self.dragging = true;
-        }
-        if self.dragging {
-            events.push(HudEvent::Jump(at(mx, my)));
-            if input.left_released {
-                self.dragging = false;
+        let on_button = button.contains(mx, my);
+        let on_map = r.contains(mx, my) && !on_button;
+        if input.left_pressed && on_map {
+            if input.alt {
+                events.push(HudEvent::MapPing(at(r)));
+            } else if m.armed {
+                events.push(HudEvent::MapAim(at(r)));
+            } else {
+                self.dragging = Some(large);
             }
-        } else if input.right_pressed && r.contains(mx, my) {
-            events.push(HudEvent::Order(at(mx, my)));
+        } else if input.right_pressed && on_map && self.dragging.is_none() {
+            events.push(HudEvent::Order(at(r)));
+        }
+        if self.dragging == Some(large) {
+            events.push(HudEvent::Jump(at(r)));
+            if input.left_released {
+                self.dragging = None;
+            }
+        }
+        let widget = WIDGET_MAP + u32::from(large);
+        let (clicked, down) = self.press.widget(
+            widget,
+            button,
+            input.mouse,
+            input.left_pressed,
+            input.left_released,
+        );
+        if clicked {
+            events.push(HudEvent::ToggleBigMap);
         }
 
         // A weld-yellow frame round the map, like a framed panel of cloth.
         draw.rect(r.inset(-5), theme::WELD);
         draw.border(r.inset(-5), 2, theme::INK);
-        draw_terrain(draw, r, m.terrain);
+        draw.picture(r, m.picture);
 
         let to_screen = |p: [f32; 2]| -> (i32, i32) {
             (
@@ -1723,35 +1954,51 @@ impl Hud {
                 r.y + (p[1] / m.map_tiles * r.h as f32) as i32,
             )
         };
-        let inside = |(x, y): (i32, i32)| r.inset(1).contains(x, y);
-        conquest::draw_blocks(draw, r, to_screen, m.blocks);
-        conquest::draw_nodes(draw, r, to_screen, m.nodes);
-        conquest::draw_camps(draw, r, to_screen, m.camps);
-        // Selected regiments are drawn last and larger, so they stay on top.
-        for pass in [false, true] {
-            for d in m.dots.iter().filter(|d| d.selected == pass) {
-                let (x, y) = to_screen(d.pos);
-                if !inside((x, y)) {
-                    continue;
-                }
-                let size = if pass { 5 } else { 3 };
-                if pass {
-                    draw.rect(
-                        Rect::new(x - size / 2 - 1, y - size / 2 - 1, size + 2, size + 2),
-                        theme::TEXT,
-                    );
-                }
-                draw.rect(
-                    Rect::new(x - size / 2, y - size / 2, size, size),
-                    rgb(d.color),
+        for ring in m.rings {
+            map_ring(draw, r, to_screen(ring.at), ring.beat, ring.color);
+        }
+        for p in pings {
+            match_kit::map_mark(draw, r, m.map_tiles, p, input.now_ms);
+        }
+        // The camera's ground: a white outline with a dark edge.
+        for (shift, color) in [(1, theme::INK), (0, [255, 250, 230, 255])] {
+            for (i, &a) in m.view.iter().enumerate() {
+                let b = m.view[(i + 1) % m.view.len()];
+                let (a, b) = (to_screen(a), to_screen(b));
+                line(
+                    draw,
+                    r,
+                    (a.0 + shift, a.1 + shift),
+                    (b.0 + shift, b.1 + shift),
+                    color,
                 );
             }
         }
-        for (i, &a) in m.view.iter().enumerate() {
-            let b = m.view[(i + 1) % m.view.len()];
-            line(draw, r, to_screen(a), to_screen(b), [255, 250, 230, 255]);
-        }
         draw.border(r, 2, theme::INK);
+
+        let hot = button.contains(mx, my);
+        let mut back = if hot { theme::WELD } else { theme::LINEN_DK };
+        if down {
+            back = mix(back, theme::INK, 0.2);
+        }
+        draw.boxed(button, back, 2);
+        let mark = if large { "x" } else { "+" };
+        draw.text_centered(button, 1, theme::INK, mark);
+        if hot {
+            let (name, text) = if large {
+                ("Close the large map", "Esc closes it too.")
+            } else {
+                ("Large map", "Opens the map over the battlefield.")
+            };
+            self.tip = Some(Tip {
+                id: TIP_MAP + u32::from(large),
+                anchor: button,
+                name: name.to_string(),
+                key: "Shift+M".to_string(),
+                text: text.to_string(),
+                note: String::new(),
+            });
+        }
     }
 
     /// The army shape chips along `strip`: one button each, the chosen one lit.
@@ -1841,7 +2088,7 @@ impl Hud {
         if data.structure.is_none()
             && let Some(sel) = data
                 .selection
-                .filter(|s| s.regiments > 1 && !s.shapes.is_empty())
+                .filter(|s| data.cards.len() > 1 && !s.shapes.is_empty())
         {
             let strip = Rect::new(inner.x, inner.y, inner.w, SHAPE_CHIP_H);
             self.shape_chips(draw, strip, input, sel.shapes, events);
@@ -1851,7 +2098,10 @@ impl Hud {
         if let Some(s) = &data.structure {
             draw.text_bold(inner.x, inner.y - 2, 1, theme::MADDER, data.tray_title);
             let row = Rect::new(inner.x, inner.y + 20, inner.w, inner.h - 20);
-            conquest::draw_structure(draw, &mut self.press, row, input, s, events);
+            if let Some(t) = conquest::draw_structure(draw, &mut self.press, row, input, s, events)
+            {
+                self.tip = Some(t.into());
+            }
             return;
         }
         let mut cards_x = inner.x;
@@ -1994,13 +2244,24 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     let banner_rect = Rect::new(r.x, r.y, 50, r.h.min(124));
     banner(draw, banner_rect, rgb(s.color));
     let ink = ink_on(s.color);
-    icons::icon(
+    // The banner carries their portrait over their troops' mark, or the mark
+    // alone for a mixed selection.
+    let (mark, chevrons) = if let Some(cell) = s.picture {
+        let side = banner_rect.w - 4;
+        let at = Rect::new(banner_rect.x + 2, banner_rect.y + 6, side, side);
+        portraits::framed(draw, at, cell, s.color);
+        (Rect::new(banner_rect.x + 11, at.bottom() + 6, 28, 22), 92)
+    } else {
+        (Rect::new(banner_rect.x + 7, banner_rect.y + 12, 36, 28), 61)
+    };
+    icons::icon(draw, mark, s.icon, ink);
+    draw_chevrons(
         draw,
-        Rect::new(banner_rect.x + 7, banner_rect.y + 12, 36, 28),
-        s.icon,
+        banner_rect.x + 25,
+        banner_rect.y + chevrons,
+        s.rank,
         ink,
     );
-    draw_chevrons(draw, banner_rect.x + 25, banner_rect.y + 61, s.rank, ink);
     let x = banner_rect.right() + 12;
     let w = (r.right() - x).max(0);
     if w < 80 {
@@ -2347,15 +2608,16 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     }
     let inner = r.inset(5);
 
-    // The portrait: a team-coloured square with the unit's initial, until
-    // there is art for it.
-    // Under it go the name, two bars and the count.
+    // The portrait, and under it the name, two bars and the count.
     let under = 1 + 16 + 8 + 7 + 14;
     let side = inner.w.min(inner.h - under).max(0);
     let portrait = Rect::new(inner.x, inner.y, inner.w, side);
     draw_portrait(draw, portrait, c.color, &c.name, 2);
+    // A madder ring while it fights, a linen line inside the frame so that
+    // it shows against a red side's too.
     if c.engaged {
-        draw.border(portrait, 2, theme::MADDER);
+        draw.border(portrait.inset(3), 1, theme::LINEN);
+        draw.border(portrait.inset(4), 2, theme::MADDER);
     }
     // What it is doing, in the portrait's top left corner; a shaken one
     // gets an "!" in the opposite corner.
@@ -2398,7 +2660,16 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
         } else {
             portrait.bottom() - 6
         };
-        draw_chevrons(draw, portrait.right() - 10, bottom, c.rank, ink_on(c.color));
+        let ink = if portraits::cell(&c.name).is_some() {
+            // A dark patch, so the chevrons read over the picture.
+            let tall = 5 * i32::from(c.rank.min(3)) + 5;
+            let patch = Rect::new(portrait.right() - 20, bottom - tall + 2, 17, tall);
+            draw.rect(patch, theme::INK);
+            theme::LINEN
+        } else {
+            ink_on(c.color)
+        };
+        draw_chevrons(draw, portrait.right() - 10, bottom, c.rank, ink);
     }
     let count = c.models.to_string();
     draw.text(
@@ -2424,11 +2695,16 @@ pub(crate) fn luma(c: [u8; 3]) -> u32 {
     (u32::from(c[0]) * 3 + u32::from(c[1]) * 6 + u32::from(c[2])) / 10
 }
 
-/// A team-coloured square `r` with the first letter of `name` on it, until
-/// there is art, in an ink frame. The letter is dark on a light colour.
+/// The picture of `name` in `r`, framed in its side's colour. A name with
+/// no picture gets a team-coloured square with its first letter on it, in an
+/// ink frame, the letter dark on a light colour.
 pub(crate) fn draw_portrait(draw: &mut DrawList, r: Rect, color: [u8; 3], name: &str, scale: i32) {
+    if let Some(cell) = portraits::cell(name) {
+        portraits::framed(draw, r, cell, color);
+        return;
+    }
     draw.rect(r, rgb(color));
-    if let Some(initial) = name.chars().next() {
+    if let Some(initial) = name.trim_start_matches("The ").chars().next() {
         let ink = ink_on(color);
         draw.text_centered(r, scale, ink, &initial.to_string());
     }
@@ -2445,42 +2721,57 @@ pub(crate) fn health_color(frac: f32) -> Color {
     }
 }
 
-/// The ground picture filling `r` (a blank field when there is none). The
-/// minimap and the lobby's map preview both draw it.
-pub(crate) fn draw_terrain(draw: &mut DrawList, r: Rect, terrain: &MinimapTerrain) {
-    let side = terrain.side;
-    let to_px = |i: usize| (i as i32 * r.w) / side.max(1) as i32;
-    if side == 0 || terrain.colors.len() < side * side {
-        draw.rect(r, theme::FIELD);
-        return;
-    }
-    for row in 0..side {
-        // Merge runs of one colour into a single rectangle.
-        let mut col = 0;
-        while col < side {
-            let c = terrain.colors[row * side + col];
-            let mut end = col + 1;
-            while end < side && terrain.colors[row * side + end] == c {
-                end += 1;
-            }
-            let (x0, x1) = (r.x + to_px(col), r.x + to_px(end));
-            let (y0, y1) = (r.y + to_px(row), r.y + to_px(row + 1));
-            draw.rect(Rect::new(x0, y0, x1 - x0, (y1 - y0).max(1)), c);
-            col = end;
+/// The box in a map's corner that opens or closes the large one.
+pub fn map_button(r: Rect) -> Rect {
+    Rect::new(r.right() - 20, r.y + 2, 18, 18)
+}
+
+/// A ring round `at` on a map filling `r`, `beat` of the way through growing
+/// and fading.
+pub(crate) fn map_ring(draw: &mut DrawList, r: Rect, at: (i32, i32), beat: f32, color: Color) {
+    let inner = r.inset(2);
+    let radius = 3.0 + 11.0 * beat.clamp(0.0, 1.0);
+    let alpha = (f32::from(color[3]) * (1.0 - 0.75 * beat)) as u8;
+    let color = [color[0], color[1], color[2], alpha];
+    for k in 0..16 {
+        let a = k as f32 / 16.0 * std::f32::consts::TAU;
+        let x = at.0 + (radius * a.cos()).round() as i32;
+        let y = at.1 + (radius * a.sin()).round() as i32;
+        if inner.contains(x, y) && inner.contains(x + 1, y + 1) {
+            draw.rect(Rect::new(x, y, 2, 2), color);
         }
     }
 }
 
-/// A 1-pixel line from `a` to `b`, kept inside `clip`.
+/// A line 2 pixels thick from `a` to `b`, kept inside `clip`: a square
+/// every other pixel, those side by side drawn as one.
 fn line(draw: &mut DrawList, clip: Rect, a: (i32, i32), b: (i32, i32), color: Color) {
     let clip = clip.inset(2);
-    let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
-    for s in 0..=steps {
-        let x = a.0 + (b.0 - a.0) * s / steps;
-        let y = a.1 + (b.1 - a.1) * s / steps;
-        if clip.contains(x, y) {
-            draw.rect(Rect::new(x, y, 1, 1), color);
+    let span = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
+    let mut run: Option<Rect> = None;
+    for s in (0..=span).step_by(2) {
+        let x = a.0 + (b.0 - a.0) * s / span;
+        let y = a.1 + (b.1 - a.1) * s / span;
+        if !(clip.contains(x, y) && clip.contains(x + 1, y + 1)) {
+            continue;
         }
+        let next = Rect::new(x, y, 2, 2);
+        run = Some(match run {
+            Some(r) if r.y == y && r.h == 2 && (r.right() >= x && r.x <= x + 2) => {
+                Rect::new(r.x.min(x), y, r.right().max(x + 2) - r.x.min(x), 2)
+            }
+            Some(r) if r.x == x && r.w == 2 && (r.bottom() >= y && r.y <= y + 2) => {
+                Rect::new(x, r.y.min(y), 2, r.bottom().max(y + 2) - r.y.min(y))
+            }
+            Some(r) => {
+                draw.rect(r, color);
+                next
+            }
+            None => next,
+        });
+    }
+    if let Some(r) = run {
+        draw.rect(r, color);
     }
 }
 
@@ -2488,13 +2779,13 @@ fn line(draw: &mut DrawList, clip: Rect, a: (i32, i32), b: (i32, i32), color: Co
 mod tests {
     use super::*;
     use crate::alerts::{Alert, AlertKind};
-    use crate::conquest::{GRUB_NODE, QUEUE_SLOT_MAX_W, QueueItem, STRUCT_CARD_W};
-    use crate::draw::SOLID;
+    use crate::conquest::{QUEUE_SLOT_MAX_W, QueueItem, STRUCT_CARD_W, TipLine};
+    use crate::draw::{LIVE_PICTURE, SOLID};
 
     const SCREEN: (i32, i32) = (1280, 760);
 
-    fn terrain() -> MinimapTerrain {
-        MinimapTerrain::from_fn(8, |_, _| [40, 90, 40, 255])
+    fn terrain() -> MapPicture {
+        MapPicture::plain([40, 90, 40, 255])
     }
 
     fn card(id: u32) -> Card {
@@ -2516,9 +2807,10 @@ mod tests {
     struct Extras<'a> {
         top: Option<TopBar>,
         structure: Option<StructurePanel<'a>>,
-        nodes: &'a [NodeDot],
-        blocks: &'a [Block],
-        camps: &'a [CampDot],
+        large: Option<i32>,
+        armed: bool,
+        view: &'a [[f32; 2]],
+        rings: &'a [MapRing],
         hero: Option<HeroPanel<'a>>,
         powers: &'a [PowerButton<'a>],
         picker: Option<PlacePicker<'a>>,
@@ -2532,25 +2824,21 @@ mod tests {
         selection: Option<Selection<'a>>,
         kit: KitData<'a>,
         alerts: &'a [Alert],
+        groups: GroupBar<'a>,
+        grid: Option<[GridSlot<'a>; GRID_SLOTS]>,
     }
 
-    fn run(
-        hud: &mut Hud,
-        input: HudInput,
-        cards: &[Card],
-        dots: &[Dot],
-    ) -> (Vec<HudEvent>, DrawList) {
-        run_with(hud, input, cards, dots, Extras::default())
+    fn run(hud: &mut Hud, input: HudInput, cards: &[Card]) -> (Vec<HudEvent>, DrawList) {
+        run_with(hud, input, cards, Extras::default())
     }
 
     fn run_with(
         hud: &mut Hud,
         input: HudInput,
         cards: &[Card],
-        dots: &[Dot],
         extras: Extras,
     ) -> (Vec<HudEvent>, DrawList) {
-        run_on(SCREEN, hud, input, cards, dots, extras)
+        run_on(SCREEN, hud, input, cards, extras)
     }
 
     fn run_on(
@@ -2558,19 +2846,20 @@ mod tests {
         hud: &mut Hud,
         input: HudInput,
         cards: &[Card],
-        dots: &[Dot],
         extras: Extras,
     ) -> (Vec<HudEvent>, DrawList) {
         let t = terrain();
-        let grid: [GridSlot; GRID_SLOTS] = std::array::from_fn(|i| GridSlot {
-            label: "Move",
-            detail: "",
-            state: match i {
-                0 => SlotState::Ready,
-                2 => SlotState::Blocked,
-                _ => SlotState::Off,
-            },
-            ..GridSlot::default()
+        let grid = extras.grid.unwrap_or_else(|| {
+            std::array::from_fn(|i| GridSlot {
+                label: "Move",
+                detail: "",
+                state: match i {
+                    0 => SlotState::Ready,
+                    2 => SlotState::Blocked,
+                    _ => SlotState::Off,
+                },
+                ..GridSlot::default()
+            })
         });
         let data = HudData {
             grid: &grid,
@@ -2579,12 +2868,11 @@ mod tests {
             help: None,
             minimap: MinimapData {
                 map_tiles: 256.0,
-                terrain: &t,
-                dots,
-                view: &[],
-                nodes: extras.nodes,
-                blocks: extras.blocks,
-                camps: extras.camps,
+                picture: &t,
+                view: extras.view,
+                rings: extras.rings,
+                large: extras.large,
+                armed: extras.armed,
             },
             cards,
             tray_title: "Selected",
@@ -2593,6 +2881,7 @@ mod tests {
                 alerts: extras.alerts,
                 idle_workers: None,
             },
+            groups: extras.groups,
             kit: extras.kit,
             hero: extras.hero,
             top: extras.top,
@@ -2641,18 +2930,18 @@ mod tests {
                 left_pressed: true,
                 ..HudInput::default()
             };
-            run_with(&mut hud, press, &[], &[], vote_extras());
+            run_with(&mut hud, press, &[], vote_extras());
             let release = HudInput {
                 mouse: at,
                 left_released: true,
                 ..HudInput::default()
             };
-            let (events, _) = run_with(&mut hud, release, &[], &[], vote_extras());
+            let (events, _) = run_with(&mut hud, release, &[], vote_extras());
             assert_eq!(events, vec![HudEvent::SurrenderVote(answer)]);
         }
         // The banner takes the mouse from the battlefield; elsewhere it is the world's.
         let mut hud = Hud::default();
-        run_with(&mut hud, HudInput::default(), &[], &[], vote_extras());
+        run_with(&mut hud, HudInput::default(), &[], vote_extras());
         assert!(hud.wants(SCREEN, (panel.x + 4, panel.y + 4)));
         assert!(!hud.wants(SCREEN, (panel.x + 4, panel.bottom() + 100)));
     }
@@ -2666,13 +2955,13 @@ mod tests {
             mouse: (yes.x + 5, yes.y + 5),
             ..HudInput::default()
         };
-        run_with(&mut hud, at, &[], &[], vote_extras());
+        run_with(&mut hud, at, &[], vote_extras());
         assert!(hud.tooltip_rect().is_none(), "not at once");
         let later = HudInput {
             now_ms: TOOLTIP_DELAY_MS + 10,
             ..at
         };
-        let (_, d) = run_with(&mut hud, later, &[], &[], vote_extras());
+        let (_, d) = run_with(&mut hud, later, &[], vote_extras());
         let tip = hud.tooltip_rect().expect("shown after the delay");
         assert!(tip.right() <= SCREEN.0 && tip.bottom() <= SCREEN.1);
         // The card's title row has the name and no "[]".
@@ -2703,7 +2992,7 @@ mod tests {
             alerts: &alerts,
             ..Extras::default()
         };
-        let (_, d) = run_with(&mut Hud::default(), HudInput::default(), &[], &[], extras());
+        let (_, d) = run_with(&mut Hud::default(), HudInput::default(), &[], extras());
         let badge = d.quads.iter().find(|q| q.ch() == Some('P'));
         let badge = badge.expect("a P badge on the left edge");
         assert!(i32::from(badge.pos[0]) < 40);
@@ -2714,7 +3003,7 @@ mod tests {
             left_released: true,
             ..HudInput::default()
         };
-        let (events, _) = run_with(&mut Hud::default(), click, &[], &[], extras());
+        let (events, _) = run_with(&mut Hud::default(), click, &[], extras());
         assert_eq!(events, vec![HudEvent::Alert(1 << 20)]);
     }
 
@@ -2735,9 +3024,9 @@ mod tests {
             }),
             ..Extras::default()
         };
-        let (events, _) = run_with(&mut Hud::default(), click, &[], &[], may);
+        let (events, _) = run_with(&mut Hud::default(), click, &[], may);
         assert_eq!(events, vec![HudEvent::LightBeacon]);
-        let (events, _) = run_with(&mut Hud::default(), click, &[], &[], Extras::default());
+        let (events, _) = run_with(&mut Hud::default(), click, &[], Extras::default());
         assert!(events.is_empty());
     }
 
@@ -2758,9 +3047,9 @@ mod tests {
             }),
             ..Extras::default()
         };
-        let (events, _) = run_with(&mut Hud::default(), click, &[], &[], with_ally);
+        let (events, _) = run_with(&mut Hud::default(), click, &[], with_ally);
         assert_eq!(events, vec![HudEvent::HandOver]);
-        let (events, _) = run_with(&mut Hud::default(), click, &[], &[], Extras::default());
+        let (events, _) = run_with(&mut Hud::default(), click, &[], Extras::default());
         assert!(events.is_empty());
     }
 
@@ -2777,9 +3066,9 @@ mod tests {
             picker: Some(PlacePicker::default()),
             ..Extras::default()
         };
-        let (events, _) = run_with(&mut Hud::default(), click, &[], &[], sandbox);
+        let (events, _) = run_with(&mut Hud::default(), click, &[], sandbox);
         assert_eq!(events, vec![HudEvent::TogglePlacer]);
-        let (events, _) = run(&mut Hud::default(), click, &[], &[]);
+        let (events, _) = run(&mut Hud::default(), click, &[]);
         assert!(events.is_empty(), "no picker, no button");
     }
 
@@ -2806,7 +3095,7 @@ mod tests {
             mouse: (x, y),
             ..HudInput::default()
         };
-        run_with(&mut hud, at(panel.x + 20, panel.y + 20), &[], &[], extras());
+        run_with(&mut hud, at(panel.x + 20, panel.y + 20), &[], extras());
         assert!(hud.wants(SCREEN, (panel.x + 20, panel.y + 20)));
         let row = (panel.x + 60, panel.y + 14 + 26 + 34 + 20);
         let click = HudInput {
@@ -2815,7 +3104,7 @@ mod tests {
             left_released: true,
             ..HudInput::default()
         };
-        let (events, _) = run_with(&mut Hud::default(), click, &[], &[], extras());
+        let (events, _) = run_with(&mut Hud::default(), click, &[], extras());
         assert_eq!(events, vec![HudEvent::PlaceUnit(0)]);
     }
 
@@ -2833,12 +3122,11 @@ mod tests {
                 help: None,
                 minimap: MinimapData {
                     map_tiles: 256.0,
-                    terrain: &t,
-                    dots: &[],
+                    picture: &t,
                     view: &[],
-                    nodes: &[],
-                    blocks: &[],
-                    camps: &[],
+                    rings: &[],
+                    large: None,
+                    armed: false,
                 },
                 cards: &[],
                 tray_title: "",
@@ -2847,6 +3135,7 @@ mod tests {
                     ready,
                 }),
                 alerts: AlertData::default(),
+                groups: GroupBar::default(),
                 kit: KitData::default(),
                 hero: None,
                 top: None,
@@ -2891,12 +3180,11 @@ mod tests {
                 help: None,
                 minimap: MinimapData {
                     map_tiles: 256.0,
-                    terrain: &t,
-                    dots: &[],
+                    picture: &t,
                     view: &[],
-                    nodes: &[],
-                    blocks: &[],
-                    camps: &[],
+                    rings: &[],
+                    large: None,
+                    armed: false,
                 },
                 cards: &[],
                 tray_title: "",
@@ -2905,6 +3193,7 @@ mod tests {
                     ready: false,
                 }),
                 alerts: AlertData::default(),
+                groups: GroupBar::default(),
                 kit: KitData::default(),
                 hero: None,
                 top: None,
@@ -2953,9 +3242,9 @@ mod tests {
             left_released,
             ..HudInput::default()
         };
-        let (ev, _) = run(&mut hud, at(true, false), &[], &[]);
+        let (ev, _) = run(&mut hud, at(true, false), &[]);
         assert!(ev.is_empty());
-        let (ev, _) = run(&mut hud, at(false, true), &[], &[]);
+        let (ev, _) = run(&mut hud, at(false, true), &[]);
         assert_eq!(ev, vec![HudEvent::Command(0)]);
     }
 
@@ -2983,17 +3272,17 @@ mod tests {
             hero: Some(hero),
             minimap: MinimapData {
                 map_tiles: 256.0,
-                terrain: &t,
-                dots: &[],
+                picture: &t,
                 view: &[],
-                nodes: &[],
-                blocks: &[],
-                camps: &[],
+                rings: &[],
+                large: None,
+                armed: false,
             },
             cards: &[],
             tray_title: "",
             deployment: None,
             alerts: AlertData::default(),
+            groups: GroupBar::default(),
             kit: KitData::default(),
             top: None,
             structure: None,
@@ -3026,7 +3315,8 @@ mod tests {
             let l = HudLayout::new(screen);
             for r in [l.minimap, l.tray, l.grid] {
                 assert!(r.x >= 0 && r.bottom() <= screen.1 && r.right() <= screen.0);
-                assert!(l.bar.contains(r.x, r.y));
+                // A tall window's minimap stands up out of the bar.
+                assert!(l.bar.contains(r.x, r.y) || (r == l.minimap && screen.1 >= 900));
             }
             assert!(l.minimap.right() <= l.tray.x);
             assert!(l.tray.right() <= l.grid.x);
@@ -3045,7 +3335,6 @@ mod tests {
                 left_pressed: true,
                 ..HudInput::default()
             },
-            &[],
             &[],
         );
         let [x, z] = match ev[0] {
@@ -3071,10 +3360,9 @@ mod tests {
                 ..at((l.minimap.x + 4, l.minimap.y + 4))
             },
             &[],
-            &[],
         );
         // Far above the bar: the jump is clamped to the map's edge.
-        let (ev, _) = run(&mut hud, at((l.minimap.x + 4, 0)), &[], &[]);
+        let (ev, _) = run(&mut hud, at((l.minimap.x + 4, 0)), &[]);
         assert_eq!(
             ev,
             vec![HudEvent::Jump([256.0 * 4.0 / l.minimap.w as f32, 0.0])]
@@ -3087,7 +3375,6 @@ mod tests {
                 left_released: true,
                 ..at(field)
             },
-            &[],
             &[],
         );
         assert!(!hud.wants(SCREEN, field));
@@ -3104,7 +3391,6 @@ mod tests {
                 right_pressed: true,
                 ..HudInput::default()
             },
-            &[],
             &[],
         );
         assert!(matches!(ev[..], [HudEvent::Order(_)]));
@@ -3130,12 +3416,12 @@ mod tests {
             now_ms: ms,
             ..HudInput::default()
         };
-        let (ev, _) = run(&mut hud, click(1000, false), &cards, &[]);
+        let (ev, _) = run(&mut hud, click(1000, false), &cards);
         assert_eq!(ev, vec![HudEvent::Select { id: 7, add: false }]);
-        let (ev, _) = run(&mut hud, click(1200, true), &cards, &[]);
+        let (ev, _) = run(&mut hud, click(1200, true), &cards);
         assert_eq!(ev, vec![HudEvent::Centre(7)]);
         // Too slow to be a double-click.
-        let (ev, _) = run(&mut hud, click(2000, false), &cards, &[]);
+        let (ev, _) = run(&mut hud, click(2000, false), &cards);
         assert_eq!(ev.len(), 1);
     }
 
@@ -3150,19 +3436,174 @@ mod tests {
     }
 
     #[test]
-    fn draws_dots_and_stays_under_the_quad_cap() {
+    fn a_full_hud_with_the_large_map_stays_far_under_the_quad_cap() {
         let mut hud = Hud::default();
-        let dots: Vec<Dot> = (0..400)
-            .map(|i| Dot {
-                pos: [(i % 20) as f32 * 12.0, (i / 20) as f32 * 12.0],
-                color: [200, 60, 50],
-                selected: i % 7 == 0,
+        let cards: Vec<Card> = (0..40).map(card).collect();
+        let rings: Vec<MapRing> = (0..24)
+            .map(|i| MapRing {
+                at: [(i * 9) as f32, 100.0],
+                color: theme::MADDER,
+                beat: 0.3,
             })
             .collect();
-        let cards: Vec<Card> = (0..30).map(card).collect();
-        let (_, draw) = run(&mut hud, HudInput::default(), &cards, &dots);
-        assert!(draw.quads.len() < 3000, "{}", draw.quads.len());
-        assert!(!draw.quads.is_empty());
+        let extras = Extras {
+            large: Some(0),
+            rings: &rings,
+            view: &[[10.0, 10.0], [240.0, 20.0], [250.0, 230.0], [5.0, 240.0]],
+            ..Extras::default()
+        };
+        let (_, draw) = run_on((1920, 1080), &mut hud, HudInput::default(), &cards, extras);
+        assert_eq!(draw.dropped, 0);
+        assert!(
+            draw.quads.len() < crate::draw::MAX_QUADS / 2,
+            "{}",
+            draw.quads.len()
+        );
+        assert_eq!(
+            draw.quads
+                .iter()
+                .filter(|q| q.glyph == LIVE_PICTURE)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_tall_window_has_a_larger_minimap_and_the_field_keeps_its_clicks() {
+        assert_eq!(HudLayout::new((1280, 720)).minimap.w, BAR_HEIGHT - 16);
+        let l = HudLayout::new((1920, 1080));
+        assert_eq!((l.minimap.w, l.minimap.bottom()), (200, 1080 - 8));
+        assert!(l.tray.x >= l.minimap.right() && l.minimap.y < l.bar.y);
+        let big = l.big_map((1920, 1080), 0);
+        assert_eq!(big.w, 648);
+        assert_eq!(l.field.intersect(big), Some(big));
+        // Clear of the power buttons, and inside the field without room.
+        let small = HudLayout::new((1280, 720));
+        let under = small.big_map((1280, 720), powers::ROW_BOTTOM);
+        assert!(
+            under.y - 5 >= small.field.y + powers::ROW_BOTTOM,
+            "{under:?}"
+        );
+        assert_eq!(small.field.intersect(under), Some(under));
+        let least = HudLayout::new((853, 480));
+        let under = least.big_map((853, 480), powers::ROW_BOTTOM);
+        assert_eq!(least.field.intersect(under), Some(under));
+        assert!(under.y - 5 >= least.field.y + powers::ROW_BOTTOM);
+        // Without room for a map of three quarters it covers what is there.
+        assert_eq!(least.big_map((853, 480), 100), least.big_map((853, 480), 0));
+        let mut hud = Hud::default();
+        run_on(
+            (1920, 1080),
+            &mut hud,
+            HudInput::default(),
+            &[],
+            Extras::default(),
+        );
+        assert!(hud.wants((1920, 1080), (20, l.minimap.y + 4)));
+        assert!(!hud.wants((1920, 1080), (big.x + 4, big.y + 4)));
+    }
+
+    /// One frame of clicks at `mouse` with the large map open or not.
+    fn map_click(
+        mouse: (i32, i32),
+        right: bool,
+        edit: fn(&mut HudInput),
+        extras: Extras,
+    ) -> Vec<HudEvent> {
+        let mut input = HudInput {
+            mouse,
+            left_pressed: !right,
+            right_pressed: right,
+            ..HudInput::default()
+        };
+        edit(&mut input);
+        run_with(&mut Hud::default(), input, &[], extras).0
+    }
+
+    #[test]
+    fn clicks_on_a_map_move_aim_order_and_ping() {
+        let l = HudLayout::new(SCREEN);
+        for large in [false, true] {
+            let r = if large {
+                l.big_map(SCREEN, 0)
+            } else {
+                l.minimap
+            };
+            let mid = (r.x + r.w / 2, r.y + r.h / 2);
+            let with = |armed| Extras {
+                large: large.then_some(0),
+                armed,
+                ..Extras::default()
+            };
+            let near = |p: [f32; 2]| (p[0] - 128.0).abs() < 3.0 && (p[1] - 128.0).abs() < 3.0;
+            let ev = map_click(mid, false, |_| {}, with(false));
+            assert!(matches!(ev[..], [HudEvent::Jump(p)] if near(p)), "{ev:?}");
+            let ev = map_click(mid, false, |_| {}, with(true));
+            assert!(matches!(ev[..], [HudEvent::MapAim(p)] if near(p)), "{ev:?}");
+            let ev = map_click(mid, false, |i| i.alt = true, with(true));
+            assert!(
+                matches!(ev[..], [HudEvent::MapPing(p)] if near(p)),
+                "{ev:?}"
+            );
+            // Right click orders (the game reads Shift and what is selected,
+            // so a building's rally goes the same way), armed or not.
+            for armed in [false, true] {
+                let ev = map_click(mid, true, |i| i.shift = true, with(armed));
+                assert!(matches!(ev[..], [HudEvent::Order(p)] if near(p)), "{ev:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_large_map_reaches_nothing_under_it() {
+        let lines = [TipLine {
+            icon: Icon::Hammer,
+            text: "One thing to do after another, at some length, to fill the card up.",
+        }; 5];
+        let click = |x: i32, y: i32, large: bool| {
+            let tips = TipsCard {
+                title: "Ember",
+                lines: &lines,
+                closable: true,
+            };
+            let extras = Extras {
+                large: large.then_some(0),
+                tips: Some(tips),
+                ..Extras::default()
+            };
+            map_click((x, y), false, |i| i.left_released = true, extras)
+        };
+        let big = HudLayout::new(SCREEN).big_map(SCREEN, 0);
+        // Where the tips card's close button lies under the map.
+        let (x, y) = ((big.y..big.bottom()).step_by(4))
+            .flat_map(|y| (big.x..big.right()).step_by(4).map(move |x| (x, y)))
+            .find(|&(x, y)| click(x, y, false) == [HudEvent::ToggleTips])
+            .expect("the card reaches under the map");
+        let ev = click(x, y, true);
+        assert!(matches!(ev[..], [HudEvent::Jump(_)]), "{ev:?}");
+    }
+
+    #[test]
+    fn the_corner_button_opens_and_closes_the_large_map_and_moves_nothing() {
+        let l = HudLayout::new(SCREEN);
+        for large in [false, true] {
+            let r = if large {
+                l.big_map(SCREEN, 0)
+            } else {
+                l.minimap
+            };
+            let b = map_button(r);
+            let ev = map_click(
+                (b.x + 4, b.y + 4),
+                false,
+                |i| i.left_released = true,
+                Extras {
+                    large: large.then_some(0),
+                    ..Extras::default()
+                },
+            );
+            assert_eq!(ev, vec![HudEvent::ToggleBigMap]);
+        }
     }
 
     #[test]
@@ -3180,15 +3621,15 @@ mod tests {
             left_released: true,
             ..HudInput::default()
         };
-        let (ev, _) = run(&mut hud, at(0, 0), &[], &[]);
+        let (ev, _) = run(&mut hud, at(0, 0), &[]);
         assert_eq!(ev, vec![HudEvent::Command(0)]);
         // The next slot is off in this test, and clicks on it do nothing.
-        let (ev, _) = run(&mut hud, at(1, 0), &[], &[]);
+        let (ev, _) = run(&mut hud, at(1, 0), &[]);
         assert!(ev.is_empty());
-        let (ev, _) = run(&mut hud, at(3, 2), &[], &[]);
+        let (ev, _) = run(&mut hud, at(3, 2), &[]);
         assert!(ev.is_empty());
         // A blocked one looks off but still reports, so the game can say why.
-        let (ev, _) = run(&mut hud, at(2, 0), &[], &[]);
+        let (ev, _) = run(&mut hud, at(2, 0), &[]);
         assert_eq!(ev, vec![HudEvent::Command(2)]);
     }
 
@@ -3310,7 +3751,7 @@ mod tests {
     #[test]
     fn empty_tray_says_so() {
         let mut hud = Hud::default();
-        let (_, draw) = run(&mut hud, HudInput::default(), &[], &[]);
+        let (_, draw) = run(&mut hud, HudInput::default(), &[]);
         assert!(draw.quads.len() > 10);
     }
 
@@ -3363,7 +3804,7 @@ mod tests {
     fn the_top_bar_is_always_there_but_the_economy_only_when_given() {
         let mouse = (400, 5);
         let mut hud = Hud::default();
-        let (_, plain) = run(&mut hud, HudInput::default(), &[], &[]);
+        let (_, plain) = run(&mut hud, HudInput::default(), &[]);
         assert!(
             plain
                 .quads
@@ -3374,7 +3815,7 @@ mod tests {
         assert!(hud.wants(SCREEN, (0, TOP_BAR_HEIGHT - 1)));
         assert!(!hud.wants(SCREEN, (400, TOP_BAR_HEIGHT + 4)), "the field");
 
-        let (_, rich) = run_with(&mut hud, HudInput::default(), &[], &[], with_top(top_bar()));
+        let (_, rich) = run_with(&mut hud, HudInput::default(), &[], with_top(top_bar()));
         assert!(
             text_quads(&rich) > text_quads(&plain),
             "Grub, Marrow, Supply"
@@ -3385,7 +3826,7 @@ mod tests {
     #[test]
     fn supply_at_the_cap_turns_red() {
         let mut hud = Hud::default();
-        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], &[], with_top(top)).1;
+        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], with_top(top)).1;
         let roomy = bar(top_bar());
         assert_eq!(in_top_bar(&roomy, theme::MADDER), 0);
         let full = bar(TopBar {
@@ -3403,7 +3844,7 @@ mod tests {
     #[test]
     fn larvae_show_in_the_top_bar_only_with_room_for_them() {
         let mut hud = Hud::default();
-        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], &[], with_top(top)).1;
+        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], with_top(top)).1;
         let plain = bar(top_bar());
         let brood = bar(TopBar {
             larvae: 2,
@@ -3427,7 +3868,7 @@ mod tests {
     #[test]
     fn resonance_shows_in_the_top_bar_only_with_a_chord_or_a_charge() {
         let mut hud = Hud::default();
-        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], &[], with_top(top)).1;
+        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], with_top(top)).1;
         let plain = bar(top_bar());
         let choir = bar(TopBar {
             resonance: 37,
@@ -3460,7 +3901,7 @@ mod tests {
     #[test]
     fn honor_shows_in_the_top_bar_for_a_side_with_the_meter_even_at_zero() {
         let mut hud = Hud::default();
-        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], &[], with_top(top)).1;
+        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], with_top(top)).1;
         let plain = bar(top_bar());
         let clans = bar(TopBar {
             honor: Some(40),
@@ -3490,7 +3931,7 @@ mod tests {
     #[test]
     fn tithe_shows_in_the_top_bar_for_a_side_with_the_meter_even_at_zero() {
         let mut hud = Hud::default();
-        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], &[], with_top(top)).1;
+        let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], with_top(top)).1;
         let plain = bar(top_bar());
         let concord = bar(TopBar {
             tithe: Some(40),
@@ -3524,7 +3965,7 @@ mod tests {
             now_ms,
             ..HudInput::default()
         };
-        run(hud, input, &[], &[]).1
+        run(hud, input, &[]).1
     }
 
     #[test]
@@ -3625,17 +4066,17 @@ mod tests {
                     hero: None,
                     minimap: MinimapData {
                         map_tiles: 256.0,
-                        terrain: &t,
-                        dots: &[],
+                        picture: &t,
                         view: &[],
-                        nodes: &[],
-                        blocks: &[],
-                        camps: &[],
+                        rings: &[],
+                        large: None,
+                        armed: false,
                     },
                     cards: &[],
                     tray_title: "",
                     deployment: None,
                     alerts: AlertData::default(),
+                    groups: GroupBar::default(),
                     kit: KitData::default(),
                     top: None,
                     structure: None,
@@ -3677,7 +4118,7 @@ mod tests {
             left_released: true,
             ..HudInput::default()
         };
-        let (ev, _) = run(&mut hud, click, &[], &[]);
+        let (ev, _) = run(&mut hud, click, &[]);
         assert_eq!(ev, vec![HudEvent::ToggleHelp]);
 
         let field_spot = (SCREEN.0 - 100, 150);
@@ -3696,17 +4137,17 @@ mod tests {
                 hero: None,
                 minimap: MinimapData {
                     map_tiles: 256.0,
-                    terrain: &t,
-                    dots: &[],
+                    picture: &t,
                     view: &[],
-                    nodes: &[],
-                    blocks: &[],
-                    camps: &[],
+                    rings: &[],
+                    large: None,
+                    armed: false,
                 },
                 cards: &[],
                 tray_title: "",
                 deployment: None,
                 alerts: AlertData::default(),
+                groups: GroupBar::default(),
                 kit: KitData::default(),
                 top: None,
                 structure: None,
@@ -3752,11 +4193,22 @@ mod tests {
         };
         let (all, in_match) = (keys(true), keys(false));
         for key in [
-            "Tab", "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C", "Shift+V",
+            "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C", "Shift+V",
         ] {
             assert!(all.contains(&key), "{key}");
             assert!(!in_match.contains(&key), "{key}");
         }
+        // Tab steps through a selection's types in a match, and nothing
+        // else; its next side is the sandbox's.
+        let tab = |tools| -> Vec<&str> {
+            (help_groups(tools).iter())
+                .flat_map(|(_, keys)| *keys)
+                .filter(|(k, _)| *k == "Tab")
+                .map(|&(_, what)| what)
+                .collect()
+        };
+        assert_eq!(tab(false), ["Next type selected (Shift: back)"]);
+        assert_eq!(tab(true).len(), 2);
         // The clock and sound keys still work against the computer.
         for key in ["P", "- =", "M  N", "F11"] {
             assert!(in_match.contains(&key), "{key}");
@@ -3787,17 +4239,17 @@ mod tests {
             hero: None,
             minimap: MinimapData {
                 map_tiles: 256.0,
-                terrain: &t,
-                dots: &[],
+                picture: &t,
                 view: &[],
-                nodes: &[],
-                blocks: &[],
-                camps: &[],
+                rings: &[],
+                large: None,
+                armed: false,
             },
             cards: &[],
             tray_title: "",
             deployment: None,
             alerts: AlertData::default(),
+            groups: GroupBar::default(),
             kit: KitData::default(),
             top: None,
             structure: None,
@@ -3886,17 +4338,17 @@ mod tests {
             hero: None,
             minimap: MinimapData {
                 map_tiles: 256.0,
-                terrain: &t,
-                dots: &[],
+                picture: &t,
                 view: &[],
-                nodes: &[],
-                blocks: &[],
-                camps: &[],
+                rings: &[],
+                large: None,
+                armed: false,
             },
             cards,
             tray_title: "Selected",
             deployment: None,
             alerts: AlertData::default(),
+            groups: GroupBar::default(),
             kit: KitData::default(),
             top: None,
             structure: None,
@@ -4209,115 +4661,33 @@ mod tests {
             ..Extras::default()
         };
         let cards = [card(1), card(2), card(3)];
-        let (ev, _) = run_with(
-            &mut Hud::default(),
-            click,
-            &cards,
-            &[],
-            extras(army(&shapes)),
-        );
+        let (ev, _) = run_with(&mut Hud::default(), click, &cards, extras(army(&shapes)));
+        assert_eq!(ev, vec![HudEvent::ArmyShape(2)]);
+        // Nor does Tab putting one regiment of the three in focus hide it.
+        let focused = Selection {
+            regiments: 1,
+            ..army(&shapes)
+        };
+        let (ev, _) = run_with(&mut Hud::default(), click, &cards, extras(focused));
         assert_eq!(ev, vec![HudEvent::ArmyShape(2)]);
         // One regiment has no row: the same spot is not a chip.
         let one = Selection {
             regiments: 1,
             ..army(&shapes)
         };
-        let (ev, _) = run_with(&mut Hud::default(), click, &cards[..1], &[], extras(one));
+        let (ev, _) = run_with(&mut Hud::default(), click, &cards[..1], extras(one));
         assert!(ev.is_empty());
         // The chosen chip is weld yellow.
         let (_, d) = run_with(
             &mut Hud::default(),
             HudInput::default(),
             &cards,
-            &[],
             extras(army(&shapes)),
         );
         let lit = rects[1];
         assert!(d.quads.iter().any(|q| q.glyph == SOLID
             && q.color == theme::WELD
             && lit.contains(i32::from(q.pos[0]), i32::from(q.pos[1]))));
-    }
-
-    #[test]
-    fn the_minimap_draws_nothing_extra_without_marks() {
-        let (_, plain) = run(&mut Hud::default(), HudInput::default(), &[], &[]);
-        let nodes = [
-            NodeDot {
-                pos: [64.0, 64.0],
-                marrow: false,
-                dry: false,
-            },
-            NodeDot {
-                pos: [192.0, 64.0],
-                marrow: true,
-                dry: true,
-            },
-        ];
-        let blocks = [Block {
-            rect: [100.0, 150.0, 8.0, 8.0],
-            color: [30, 120, 200],
-            selected: true,
-        }];
-        let (_, marked) = run_with(
-            &mut Hud::default(),
-            HudInput::default(),
-            &[],
-            &[],
-            Extras {
-                nodes: &nodes,
-                blocks: &blocks,
-                ..Extras::default()
-            },
-        );
-        // A quad a node, and a fill and a rim for the selected block.
-        assert_eq!(marked.quads.len(), plain.quads.len() + 2 + 2);
-        let drawn = |colour: [u8; 3]| marked.quads.iter().any(|q| q.color == rgb(colour));
-        assert!(drawn(GRUB_NODE), "Grub");
-        assert!(drawn([105, 101, 90]), "dry Marrow, dimmed");
-        assert!(drawn([30, 120, 200]), "the block");
-        assert!(!plain.quads.iter().any(|q| q.color == rgb([30, 120, 200])));
-    }
-
-    #[test]
-    fn camps_on_the_minimap_wear_their_mood_and_a_boss_is_larger() {
-        use crate::conquest::CampMood;
-        let (_, plain) = run(&mut Hud::default(), HudInput::default(), &[], &[]);
-        let camp = |x, mood, boss| CampDot {
-            pos: [x, 100.0],
-            mood,
-            boss,
-        };
-        let camps = [
-            camp(40.0, CampMood::Asleep, false),
-            camp(120.0, CampMood::Awake, false),
-            camp(200.0, CampMood::Home, true),
-        ];
-        let (_, marked) = run_with(
-            &mut Hud::default(),
-            HudInput::default(),
-            &[],
-            &[],
-            Extras {
-                camps: &camps,
-                ..Extras::default()
-            },
-        );
-        assert_eq!(marked.quads.len(), plain.quads.len() + 3 * 3);
-        let width = |mood: CampMood| {
-            let q = marked
-                .quads
-                .iter()
-                .find(|q| q.color == rgb(mood.color()))
-                .expect("a marker in this mood's colour");
-            q.size[0]
-        };
-        assert!(width(CampMood::Home) > width(CampMood::Awake));
-        assert_eq!(width(CampMood::Awake), width(CampMood::Asleep));
-        let all = [CampMood::Asleep, CampMood::Awake, CampMood::Home];
-        assert!(
-            all.iter()
-                .all(|a| all.iter().filter(|b| b.color() == a.color()).count() == 1)
-        );
     }
 
     #[test]
@@ -4356,7 +4726,6 @@ mod tests {
             run_with(
                 hud,
                 at(now_ms),
-                &[],
                 &[],
                 Extras {
                     hero: Some(hero),
@@ -4443,12 +4812,11 @@ mod tests {
         let items = queue();
         let cards = [card(7)];
         let blue = rgb([30, 120, 200]);
-        let (_, with_cards) = run(&mut Hud::default(), HudInput::default(), &cards, &[]);
+        let (_, with_cards) = run(&mut Hud::default(), HudInput::default(), &cards);
         let (_, with_panel) = run_with(
             &mut Hud::default(),
             HudInput::default(),
             &cards,
-            &[],
             panel(&items),
         );
         assert!(!with_cards.quads.iter().any(|q| q.color == blue));
@@ -4465,7 +4833,7 @@ mod tests {
             left_released: true,
             ..HudInput::default()
         };
-        let (ev, _) = run_with(&mut Hud::default(), click, &cards, &[], panel(&items));
+        let (ev, _) = run_with(&mut Hud::default(), click, &cards, panel(&items));
         assert!(ev.is_empty(), "{ev:?}");
     }
 
@@ -4479,7 +4847,7 @@ mod tests {
             left_released,
             ..HudInput::default()
         };
-        let mut frame = |input| run_with(&mut hud, input, &[], &[], panel(&items)).0;
+        let mut frame = |input| run_with(&mut hud, input, &[], panel(&items)).0;
         // Fires on the release, not the press.
         assert!(frame(at(queue_slot(1), true, false)).is_empty());
         assert_eq!(
@@ -4496,6 +4864,22 @@ mod tests {
         // Pressed on one slot, let go over another: no click.
         frame(at(queue_slot(0), true, false));
         assert!(frame(at(queue_slot(1), false, true)).is_empty());
+    }
+
+    #[test]
+    fn a_queue_slot_under_the_mouse_says_whom_it_trains() {
+        let items = ["Yari Ashigaru", "Yumi Ashigaru"].map(|name| QueueItem { name, progress: 0 });
+        let mut hud = Hud::default();
+        let mut at = |now_ms| {
+            let input = HudInput {
+                mouse: queue_slot(1),
+                now_ms,
+                ..HudInput::default()
+            };
+            run_with(&mut hud, input, &[], panel(&items)).1
+        };
+        assert!(!drew(&at(1000), "YumiAshigaru"));
+        assert!(drew(&at(1000 + TOOLTIP_DELAY_MS + 10), "YumiAshigaru"));
     }
 
     #[test]
@@ -4521,11 +4905,11 @@ mod tests {
         };
         assert!(!hud.wants(SCREEN, spot), "nothing drawn yet");
         let with_top = || Extras { top, ..extras() };
-        let (events, _) = run_with(&mut hud, click, &[], &[], with_top());
+        let (events, _) = run_with(&mut hud, click, &[], with_top());
         assert_eq!(events, vec![HudEvent::Power(0)]);
         assert!(hud.wants(SCREEN, spot));
         // No powers, no button, and the click is the battlefield's.
-        let (events, _) = run_with(&mut hud, click, &[], &[], Extras::default());
+        let (events, _) = run_with(&mut hud, click, &[], Extras::default());
         assert!(events.is_empty());
         assert!(!hud.wants(SCREEN, spot));
     }
@@ -4599,6 +4983,12 @@ mod tests {
             },
             ..Extras::default()
         };
+        // The same with portraits: each window takes the next names of the
+        // atlas for its cards and its grid.
+        let named = |line: &'static str| line.split('\t').next().unwrap();
+        let mut names = crate::portraits::LIST.lines().map(named).cycle();
+        let pictured_queue =
+            ["Yari Ashigaru", "The Queen-in-Waiting"].map(|name| QueueItem { name, progress: 40 });
         for screen in crate::text_check::screens() {
             let one = Extras {
                 selection: Some(hired),
@@ -4609,14 +4999,65 @@ mod tests {
                 structure: panel(&queue).structure,
                 ..common()
             };
+            let grid: [GridSlot; GRID_SLOTS] = std::array::from_fn(|i| {
+                let label = names.next().unwrap();
+                GridSlot {
+                    label,
+                    detail: if i == 3 { "120/40 a minute" } else { "" },
+                    price: if i == 3 { "" } else { "400/250" },
+                    state: [SlotState::Ready, SlotState::Blocked, SlotState::Off][i % 3],
+                    picture: crate::portraits::cell(label),
+                    ..GridSlot::default()
+                }
+            });
+            let groups = [1, 40, 100].map(|count| group_bar::GroupTab {
+                key: count % 10,
+                icon: Icon::Spear,
+                picture: grid[0].picture,
+                count,
+                buildings: false,
+                health: 0.5,
+                fighting: false,
+                army: true,
+                lit: false,
+            });
+            let army: Vec<Card> = (grid.iter().enumerate())
+                .map(|(i, slot)| Card {
+                    name: slot.label.into(),
+                    rank: 3,
+                    engaged: i % 2 == 0,
+                    state: [CardState::Wavering, CardState::Routing][i % 2],
+                    ..card(i as u32)
+                })
+                .collect();
+            let pictured = |structure| Extras {
+                hero: Some(HeroPanel {
+                    name: "The Daimyo",
+                    revive_secs: Some(75),
+                    ..hero
+                }),
+                structure,
+                groups: GroupBar {
+                    army_button: true,
+                    tabs: &groups,
+                },
+                grid: Some(grid.clone()),
+                ..common()
+            };
             for (what, cards, extras) in [
                 ("an army", &cards[..], common()),
                 ("six regiments", &cards[..6], common()),
                 ("a hired regiment", &cards[..1], one),
                 ("a building and a hero", &[], hall),
+                ("a pictured army", &army, pictured(None)),
+                (
+                    "a pictured building",
+                    &[],
+                    pictured(panel(&pictured_queue).structure),
+                ),
             ] {
                 let input = HudInput::default();
-                let (_, d) = run_on(screen, &mut Hud::default(), input, cards, &[], extras);
+                let (_, d) = run_on(screen, &mut Hud::default(), input, cards, extras);
                 crate::text_check::text_keeps_to_its_place(what, &d, screen);
             }
         }

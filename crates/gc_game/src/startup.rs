@@ -25,6 +25,7 @@ use crate::convert::mb;
 use crate::map_keys::{
     baked_ground, battle_map, battle_map_hash, blocked_marks, make_drill, make_map, tier_of,
 };
+use crate::map_picture;
 use crate::match_setup::{MatchKind, Play, UnitTable, WatchFrom};
 use crate::match_thread::MatchThread;
 use crate::options::Options;
@@ -135,6 +136,9 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
                     .ok(),
             );
+            if !renderer.set_ui_portraits(gc_art::portraits()) {
+                logln!("grubcraft: portraits off: the embedded atlas can't be read");
+            }
             renderer.set_detail(
                 models::load_detail_ultra()
                     .map_err(|e| logln!("grubcraft: Ultra detail off: {e}"))
@@ -327,7 +331,9 @@ impl App {
         assert!(!opts.crash_test, "--crash-test: a deliberate panic");
 
         let mut hud_state = hud::HudState::default();
-        hud_state.terrain = hud::minimap_terrain(&heightmap);
+        hud_state
+            .map
+            .set_ground(map_picture::MapGround::new(&heightmap));
         // An empty-field sandbox starts with the Place panel open.
         hud_state.placer = opts.sandbox;
         let settings_path = gc_ui::settings::settings_path();
@@ -343,7 +349,10 @@ impl App {
         let updater = updater::Updater::new(settings.check_for_updates);
         let mut menu = Menu::new(lan, settings, settings_path, &online::version());
         menu.set_roster(roster);
-        menu.set_host_map_seed(opts.seed);
+        // (Only a seed asked for: the lobby otherwise keeps the last one.)
+        if opts.seed != gc_ui::lobby::DEFAULT_MAP_SEED {
+            menu.set_host_map_seed(opts.seed);
+        }
         let show_menu = opts.menu.unwrap_or(
             opts.frames.is_none()
                 && opts.battle.is_none()
@@ -456,6 +465,7 @@ impl App {
             columns: Vec::new(),
             last_group_key: None,
             last_right: None,
+            hands: Default::default(),
             attack_mark: None,
             attack_warn: None,
             parley: None,
@@ -547,6 +557,7 @@ impl App {
             match_started: !show_menu,
             theme_of_side: None,
             online: None,
+            talk: crate::talk::Talk::default(),
             recording: None,
             watching: None,
             still_at: std::env::var("GC_STILL_AT")
@@ -573,6 +584,7 @@ impl App {
         });
         if let Some(r) = self.running.as_mut() {
             r.fresh_puppets();
+            r.repaint_parties();
             r.menu.set_in_match(r.match_started);
             r.look_for_unfinished();
             if let Some(unit) = &opts.viewer {

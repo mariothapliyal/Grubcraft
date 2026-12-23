@@ -62,6 +62,11 @@ impl UnitTable {
             .copied()
             .unwrap_or_else(|| self.stats.get(unit).is_some_and(|s| s.morale == 0))
     }
+
+    /// The portrait cell of type `unit`.
+    pub(crate) fn picture(&self, unit: gc_sim::UnitId) -> Option<u16> {
+        gc_ui::portraits::cell(self.names.get(usize::from(unit))?)
+    }
 }
 
 impl UnitTable {
@@ -343,6 +348,8 @@ impl Running {
             self.reveal_all = false;
         }
         self.forget_match();
+        // The sandbox's own sides, in this machine's palette.
+        self.repaint_parties();
         let Made {
             kind,
             play,
@@ -426,7 +433,7 @@ impl Running {
             self.take_in(past);
         }
         if let Some(note) = map_note {
-            self.say(note.into());
+            self.tell(note.into());
         }
         if let Some(mine) = map_hash {
             self.check_map(mine);
@@ -514,6 +521,7 @@ impl Running {
             columns,
             last_group_key,
             last_right,
+            hands,
             attack_mark,
             attack_warn,
             parley,
@@ -540,6 +548,7 @@ impl Running {
             jam_told,
             renderer,
             hud,
+            talk,
 
             // The new match's own, put in place by `install`.
             heightmap: _,
@@ -642,6 +651,7 @@ impl Running {
             replay_list: _,
             map_previews: _,
         } = self;
+        hud.forget_news();
         cinema.reset();
         *was_deploying = false;
         director.stop();
@@ -699,6 +709,7 @@ impl Running {
         columns.clear();
         *last_group_key = None;
         *last_right = None;
+        *hands = Default::default();
         *attack_mark = None;
         *attack_warn = None;
         *parley = None;
@@ -722,10 +733,13 @@ impl Running {
         *theme_of_side = None;
         // The last match's weather and fires are no news in this one.
         *sky_news = Default::default();
+        *talk = Default::default();
         *debris_told = None;
         *jam_told = None;
         renderer.clear_particles();
         hud.forget_readout();
+        hud.big_map = false;
+        hud.quad_peak = 0;
     }
 
     /// Draw the ground, the minimap and the scenery of the map that has just
@@ -740,7 +754,7 @@ impl Running {
         tagged_alloc::scope(Tag::Render, || {
             self.renderer.set_terrain(land.ground);
         });
-        self.hud.terrain = land.minimap;
+        self.hud.map.set_ground(land.minimap);
         self.camera.map_size = self.heightmap.tiles as f32;
         self.blocked_marks = land.blocked;
         self.scenery = land.scenery;
@@ -913,6 +927,7 @@ impl Running {
     /// in the recording.
     fn seat(&mut self, parties: Vec<Party>, me: PlayerId) {
         self.parties = parties;
+        self.repaint_parties();
         self.sandbox.side = me;
         self.battle = Some(Battle::new(Some(me)));
         let unit_names = self.units.names.clone();
@@ -920,11 +935,17 @@ impl Running {
             let header = rec.recorder.header_mut();
             header.build = online::version();
             header.data_hash = self.data_hash;
-            header.players = replays::players(&self.parties);
+            header.players = replays::players(&team_colors::lobby_colors(&self.parties));
             header.recorded_by = Some(me);
             header.map_maker = Some(gc_map::MAP_MAKER);
             header.unit_names = unit_names;
         }
+    }
+
+    /// Show the sides in this machine's team palette.
+    pub(crate) fn repaint_parties(&mut self) {
+        let colorblind = self.menu.settings().colorblind_palette;
+        team_colors::repaint(&mut self.parties, colorblind);
     }
 
     /// Log which computer player plays which side.
@@ -982,7 +1003,7 @@ impl Running {
         });
         self.tell_minds();
         self.start_zoom(80.0);
-        self.look_at(self.own_place(me));
+        self.cut_to(self.own_place(me));
         self.lay_out(c.desk);
     }
 
@@ -1095,7 +1116,7 @@ impl Running {
         self.camera.focus = centre;
         self.camera.focus_height = self.heightmap.height_at(centre.x, centre.y);
         self.start_zoom(90.0);
-        self.say(format!(
+        self.tell(format!(
             "The battle of {} restaged: every regiment as it stood at {}.",
             gc_ui::post_game::clock(r.battle.first / gc_sim::TICKS_PER_SECOND),
             gc_ui::post_game::clock(at / gc_sim::TICKS_PER_SECOND)
@@ -1110,6 +1131,7 @@ impl Running {
         if !parties.is_empty() {
             self.parties = parties;
         }
+        self.repaint_parties();
         self.sandbox.placing = false;
         self.sandbox.side = replay.header.recorded_by.unwrap_or(0);
         self.battle = Some(Battle::new(None));
@@ -1139,14 +1161,14 @@ impl Running {
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
         self.start_zoom(120.0);
         self.watching = Some(Watching {
-            title: replays::title(&replay.info()),
+            title: replays::title(&replay.info(), self.menu.settings().colorblind_palette),
             replay,
             stats_before,
             diverged_at: None,
             winding: None,
         });
         if let Some(centre) = from.and_then(|f| f.centre) {
-            self.look_at(centre);
+            self.cut_to(centre);
         } else if !self.hold_camera {
             // A replay is a film: the director frames it until the viewer
             // moves.

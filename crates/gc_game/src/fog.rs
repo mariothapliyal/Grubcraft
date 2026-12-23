@@ -2,7 +2,7 @@
 //!
 //! The simulation says where the viewer's side can see, as circles
 //! (`World::sight`). A few times a second this turns them into a grid with
-//! one byte a tile for the renderer, which blurs the edges: 255 where the
+//! one byte a tile for the renderer, which blurs the edges: [`IN_SIGHT`] where the
 //! side sees now, [`EXPLORED`] where it has seen before, [`UNEXPLORED`]
 //! where it has not. What has been seen is remembered here only; it is not
 //! part of the match and is forgotten when a new one starts.
@@ -14,6 +14,8 @@ use gc_render::Renderer;
 use gc_sim::{PlayerId, World};
 use glam::Vec2;
 
+/// The grid's byte for a tile in sight now.
+pub const IN_SIGHT: u8 = 255;
 /// How much of the ground shows on a tile seen before but not in sight now.
 pub const EXPLORED: u8 = 140;
 /// ... and on a tile never seen.
@@ -94,6 +96,11 @@ impl FogView {
             .any(|&(c, r)| crate::from_fx_vec(c).distance(centre) <= crate::fx_to_f32(r))
     }
 
+    /// The grid as last drawn, a byte a tile; `None` when there is no fog.
+    pub fn grid(&self) -> Option<&[u8]> {
+        (self.last.is_some() && self.canvas.tiles > 0).then_some(&self.canvas.grid)
+    }
+
     /// The side the fog was last drawn for; `None` when it is not drawn.
     pub fn side(&self) -> Option<PlayerId> {
         self.last.map(|(_, side)| side)
@@ -152,7 +159,7 @@ impl Canvas {
     /// Whether `tile` was in sight when last painted; `None` off the grid.
     fn lit(&self, (x, y): (i32, i32)) -> Option<bool> {
         let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
-        (x < self.tiles && y < self.tiles).then(|| self.grid[y * self.tiles + x] == 255)
+        (x < self.tiles && y < self.tiles).then(|| self.grid[y * self.tiles + x] == IN_SIGHT)
     }
 
     /// Fill `grid` for a map `tiles` across and the circles `side` has in
@@ -179,12 +186,12 @@ impl Canvas {
                 let half = (r * r - dy * dy).max(0.0).sqrt();
                 let xs = span(c.x, half, tiles);
                 let row = y * tiles;
-                self.grid[row + xs.start..row + xs.end].fill(255);
+                self.grid[row + xs.start..row + xs.end].fill(IN_SIGHT);
             }
         }
         let bit = bit(side);
         for (cell, seen) in self.grid.iter_mut().zip(&mut self.explored) {
-            if *cell == 255 {
+            if *cell == IN_SIGHT {
                 *seen |= bit;
             } else {
                 *cell = if *seen & bit != 0 {

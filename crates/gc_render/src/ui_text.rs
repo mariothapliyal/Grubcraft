@@ -1,6 +1,7 @@
 //! The UI pass: menus and the HUD as one instanced draw. Glyphs from
 //! `gc_type`'s faces are rasterised the first time they are wanted, at the
-//! size they will be on screen, into a one-byte atlas.
+//! size they will be on screen, into a one-byte atlas. Pictures come from
+//! the two textures of [`crate::ui_pictures`].
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -10,6 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use gc_type::GlyphCode;
 
 use crate::UiQuad;
+use crate::ui_pictures::{PORTRAIT_SIDE, Pictures};
 
 /// The atlas's side in texels to start with, and the most it grows to when
 /// one frame's text does not fit.
@@ -18,6 +20,19 @@ const MAX_ATLAS: u32 = 4096;
 /// Glyph pens are placed to this many parts of a screen pixel across.
 const SUBPIXELS: i32 = 4;
 const SOLID: u32 = u32::MAX;
+/// The quad codes for the live picture, for the first of its parts and for
+/// cell 0 of the portraits (`gc_ui::draw::LIVE_PICTURE`, `LIVE_PART` and
+/// `PORTRAIT`), and how many parts the picture is cut into each way.
+const LIVE: u32 = 0x001F_FFFF;
+const LIVE_PART: u32 = 0x001F_FF00;
+const PARTS: u32 = 4;
+const PORTRAIT: u32 = 0x001F_0000;
+/// What an instance draws, as `ui.wgsl` reads it.
+const RECT: u32 = 0;
+const GLYPH: u32 = 1;
+const PICTURE_CELL: u32 = 2;
+const LIVE_CELL: u32 = 3;
+const PART_CELL: u32 = 4;
 
 /// One instance as `ui.wgsl` reads it, in screen pixels.
 #[repr(C)]
@@ -72,6 +87,12 @@ struct Slot {
     offset: [i32; 2],
 }
 
+/// The top-left texel of cell `n` of a portrait atlas `columns` across.
+fn cell_at(n: u32, columns: u32) -> [u16; 2] {
+    let columns = columns.max(1);
+    [n % columns, n / columns].map(|c| (c * PORTRAIT_SIDE).min(u32::from(u16::MAX)) as u16)
+}
+
 /// The atlas had no room.
 #[derive(Debug)]
 struct Full;
@@ -86,6 +107,8 @@ struct Atlas {
     row: u32,
     /// The rows written since the last upload: first and past the last.
     dirty: Option<(u32, u32)>,
+    /// Cells across the portrait atlas.
+    columns: u32,
 }
 
 impl Atlas {
@@ -98,6 +121,7 @@ impl Atlas {
             y: 0,
             row: 0,
             dirty: None,
+            columns: 1,
         }
     }
 
@@ -154,7 +178,8 @@ impl Atlas {
         // Nothing here is negative, so a cast rounds down.
         let round = |v: f32| (v + 0.5) as i32;
         let pos = q.pos.map(f32::from);
-        if q.glyph == SOLID {
+        let picture = q.glyph == LIVE || (PORTRAIT..LIVE).contains(&q.glyph);
+        if q.glyph == SOLID || picture {
             // Edges on whole pixels, and at least one across: a thin line
             // must not fall between two of them below 100%.
             let from = pos.map(|v| round(v * scale));
@@ -162,8 +187,20 @@ impl Atlas {
             return Ok(Some(Instance {
                 pos: from.map(|v| v as f32),
                 size: [0, 1].map(|i| (to[i] - from[i]).max(1) as f32),
-                uv: [0; 2],
-                glyph: 0,
+                uv: match q.glyph {
+                    SOLID | LIVE => [0; 2],
+                    LIVE_PART.. => {
+                        let part = q.glyph - LIVE_PART;
+                        [part % PARTS, part / PARTS].map(|c| c as u16)
+                    }
+                    _ => cell_at(q.glyph - PORTRAIT, self.columns),
+                },
+                glyph: match q.glyph {
+                    SOLID => RECT,
+                    LIVE => LIVE_CELL,
+                    LIVE_PART.. => PART_CELL,
+                    _ => PICTURE_CELL,
+                },
                 color: q.color,
             }));
         }
@@ -184,7 +221,7 @@ impl Atlas {
             ],
             size: slot.size.map(f32::from),
             uv: slot.at,
-            glyph: 1,
+            glyph: GLYPH,
             color: q.color,
         }))
     }
@@ -213,7 +250,9 @@ impl Atlas {
                 self.clear();
                 cleared = true;
             } else if self.side < MAX_ATLAS {
+                let columns = self.columns;
                 *self = Atlas::new(self.side * 2);
+                self.columns = columns;
             } else {
                 // At the largest size, draw what fitted.
                 return;
@@ -233,6 +272,7 @@ pub(crate) struct UiPass {
     texture: wgpu::Texture,
     atlas: Atlas,
     scratch: Vec<Instance>,
+    pictures: Pictures,
 }
 
 fn atlas_texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
@@ -257,8 +297,10 @@ fn bind(
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
     texture: &wgpu::Texture,
+    pictures: &Pictures,
 ) -> wgpu::BindGroup {
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let portraits = (pictures.portraits).create_view(&wgpu::TextureViewDescriptor::default());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("ui"),
         layout,
@@ -270,6 +312,14 @@ fn bind(
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&portraits),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(&pictures.sampler),
             },
         ],
     })
@@ -316,13 +366,30 @@ impl UiPass {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let texture = atlas_texture(device, ATLAS);
-        let bind_group = bind(device, &layout, &globals, &texture);
+        let pictures = Pictures::new(device);
+        let bind_group = bind(device, &layout, &globals, &texture, &pictures);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ui"),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[Some(&layout), Some(&pictures.live_layout)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -375,13 +442,42 @@ impl UiPass {
             texture,
             atlas: Atlas::new(ATLAS),
             scratch: Vec::new(),
+            pictures,
         }
     }
 
     pub(crate) fn gpu_bytes(&self) -> u64 {
         u64::from(self.texture.width()) * u64::from(self.texture.height())
+            + self.pictures.gpu_bytes()
             + self.globals.size()
             + self.instances.size()
+    }
+
+    /// The live picture's bind group, the pass's second.
+    pub(crate) fn live_group(&self) -> &wgpu::BindGroup {
+        &self.pictures.live_group
+    }
+
+    pub(crate) fn set_live(&mut self, queue: &wgpu::Queue, id: u64, rgba: &[u8]) {
+        self.pictures.set_live(queue, id, rgba);
+    }
+
+    pub(crate) fn set_portraits(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        rgba: &[u8],
+    ) {
+        self.pictures.set_portraits(device, queue, size, rgba);
+        self.atlas.columns = size.0 / PORTRAIT_SIDE;
+        self.bind_group = bind(
+            device,
+            &self.layout,
+            &self.globals,
+            &self.texture,
+            &self.pictures,
+        );
     }
 
     /// Take a frame's quads, to be drawn at `scale` screen pixels to a UI
@@ -401,7 +497,13 @@ impl UiPass {
         let side = self.atlas.side;
         if side != self.texture.width() {
             self.texture = atlas_texture(device, side);
-            self.bind_group = bind(device, &self.layout, &self.globals, &self.texture);
+            self.bind_group = bind(
+                device,
+                &self.layout,
+                &self.globals,
+                &self.texture,
+                &self.pictures,
+            );
             self.atlas.dirty = Some((0, side));
         }
         let Some((from, to)) = self.atlas.dirty.take() else {
@@ -516,6 +618,36 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].pos, [6.0, 12.0]);
         assert_eq!(out[0].size, [15.0, 30.0]);
+    }
+
+    #[test]
+    fn pictures_take_their_cell_and_stay_inside_the_atlas() {
+        let mut atlas = Atlas::new(64);
+        atlas.columns = 10;
+        let mut out = Vec::new();
+        let quad = |glyph| UiQuad {
+            pos: [10, 10],
+            size: [40, 40],
+            glyph,
+            color: [255; 4],
+        };
+        atlas.build(
+            &[
+                quad(LIVE),
+                quad(PORTRAIT),
+                quad(PORTRAIT + 23),
+                quad(LIVE_PART + 6),
+            ],
+            2.0,
+            &mut out,
+        );
+        let kinds: Vec<u32> = out.iter().map(|i| i.glyph).collect();
+        assert_eq!(kinds, [LIVE_CELL, PICTURE_CELL, PICTURE_CELL, PART_CELL]);
+        assert_eq!(out[3].uv, [2, 1], "the third of the second row");
+        assert_eq!(out[1].size, [80.0, 80.0], "scaled like the rest");
+        assert_eq!(out[1].uv, [0, 0]);
+        assert_eq!(out[2].uv, [3 * 96, 2 * 96]);
+        assert!(atlas.slots.is_empty(), "no glyph was made for them");
     }
 
     #[test]

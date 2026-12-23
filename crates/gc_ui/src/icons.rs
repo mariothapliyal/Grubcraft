@@ -51,11 +51,13 @@ pub enum Icon {
     Fight,
     /// Double chevrons: a forced march.
     Hurry,
+    /// A cloud over two drops: the weather and the rivers.
+    Cloud,
 }
 
 impl Icon {
     /// Every icon that draws something.
-    pub const ALL: [Icon; 30] = [
+    pub const ALL: [Icon; 31] = [
         Icon::Move,
         Icon::Attack,
         Icon::Hold,
@@ -86,6 +88,7 @@ impl Icon {
         Icon::Info,
         Icon::Fight,
         Icon::Hurry,
+        Icon::Cloud,
     ];
 
     /// The pattern, top row first; `#` is ink.
@@ -496,6 +499,20 @@ impl Icon {
                 ".##....##...",
                 "##....##....",
                 "............",
+                "............",
+            ],
+            Icon::Cloud => [
+                "............",
+                "....####....",
+                "...######...",
+                ".##########.",
+                "############",
+                "############",
+                ".##########.",
+                "............",
+                "...#....#...",
+                "..##...##...",
+                "..#....#....",
                 "............",
             ],
             Icon::Info => [

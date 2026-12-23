@@ -1,16 +1,16 @@
-//! Text about the game: the dev overlay, the message line, the sandbox's
-//! panel, the help notes and the window title's figures.
+//! Text about the game: the dev overlay, what goes to the news feed and the
+//! refusal line, the sandbox's panel, the help notes and the window title's
+//! figures.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gc_ai::Difficulty;
 use gc_match::battle::party_name;
 use gc_platform::tagged_alloc::Tag;
 use gc_platform::{logln, tagged_alloc};
 use gc_sim::Formation;
-use gc_ui::Rect;
-use gc_ui::draw::{DrawList, LINE_H, text_width, wrap};
-use gc_ui::ui::theme;
+use gc_ui::alerts::AlertKind;
+use gc_ui::news::News;
 
 use crate::convert::mb;
 use crate::{
@@ -84,6 +84,7 @@ impl Running {
              ai      {} computer players   {ai_avg:6.3} ms a tick\n\
              render  {} draw calls   {}/{} chunks   {} boxes   {} soldiers   {}k triangles{dropped}\n\
              field   {} fallen   {} arrows stuck\n\
+             hud     {} quads at most of {}   map picture painted in {} us ({} us at worst)\n\
              memory  process {process}   heap {:.1} MB   gpu {:.1} MB\n\
              heap    {}\n\
              data    {}\n\
@@ -103,6 +104,10 @@ impl Running {
             rs.triangles / 1000,
             self.puppets.corpse_count(),
             self.arrows.len(),
+            self.hud.quad_peak,
+            gc_ui::draw::MAX_QUADS,
+            self.hud.map.took.0.as_micros(),
+            self.hud.map.took.1.as_micros(),
             mb(tagged_alloc::total_live_bytes()),
             mb(self.renderer.gpu_bytes() as usize),
             heap_tags.join("  "),
@@ -113,6 +118,12 @@ impl Running {
             info.name,
             info.backend,
         );
+        let network = self.network_lines();
+        let text = if network.is_empty() {
+            text
+        } else {
+            format!("{text}\n{network}")
+        };
         self.show_overlay(Some(&text));
     }
 
@@ -165,59 +176,32 @@ impl Running {
         self.sandbox.dirty = false;
     }
 
-    /// Show a line in the news band for a few seconds.
-    pub(crate) fn say(&mut self, message: String) {
-        logln!("grubcraft: {message}");
-        self.sandbox.message = Some((message, Instant::now()));
-        self.sandbox.dirty = true;
+    /// Put `news` in the feed and the log.
+    pub(crate) fn post(&mut self, news: News) {
+        logln!("grubcraft: {}", news.text);
+        let now = self.now_ms();
+        let secs = self.world.tick_count() / gc_sim::TICKS_PER_SECOND;
+        self.hud.news.push(news, now, secs);
     }
 
-    /// What needs saying now: the network, who won, the replay's end and the
-    /// last message. The keys and the standing information are in the
-    /// Marshal's Scroll (`help_notes`).
-    fn news_lines(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if let Some(o) = &self.online {
+    /// A tool or a setting has something to say.
+    pub(crate) fn tell(&mut self, message: String) {
+        self.post(News::new(AlertKind::Note, message));
+    }
+
+    /// Something just tried can't be done: say why.
+    pub(crate) fn refuse(&mut self, why: String) {
+        logln!("grubcraft: {why}");
+        let now = self.now_ms();
+        self.hud.news.refuse(why, now);
+    }
+
+    /// The network's figures, for the dev overlay.
+    fn network_lines(&self) -> String {
+        self.online.as_ref().map_or_else(String::new, |o| {
             let lan = self.menu.network();
-            lines.extend(o.lines(lan.status(), lan.waiting()));
-        }
-        if let Some(news) = self.battle_news() {
-            lines.extend(news.lines().map(str::to_string));
-        }
-        if let Some(w) = &self.watching {
-            let tick = self.world.tick_count();
-            lines.push(if w.over(tick) {
-                format!(
-                    "Replay of {}, over at {}. J: report, Esc: menu",
-                    w.title,
-                    gc_ai::lens::clock(tick)
-                )
-            } else {
-                format!(
-                    "Replay of {}, {} of {}",
-                    w.title,
-                    gc_ai::lens::clock(tick),
-                    gc_ai::lens::clock(w.replay.ticks)
-                )
-            });
-            if let Some(at) = w.diverged_at {
-                lines.push(format!(
-                    "Plays differently from {} on: made with other rules",
-                    gc_ai::lens::clock(at)
-                ));
-            }
-        }
-        if let Some((message, _)) = &self.sandbox.message {
-            lines.extend(message.lines().map(str::to_string));
-        }
-        lines
-    }
-
-    /// The news in a band in the middle of `room` (where it starts and ends
-    /// across the screen), `top` pixels down.
-    pub(crate) fn draw_news(&mut self, room: (i32, i32), top: i32) {
-        let lines = self.news_lines();
-        news_band(&mut self.hud.draw, room, top, &lines);
+            o.lines(lan.status(), lan.waiting()).join("\n")
+        })
     }
 
     /// The sandbox's stats tuner, while it is open.
@@ -328,9 +312,8 @@ impl Running {
     /// The selection's formation: `None` with nothing selected, `Some(None)`
     /// when they stand in different ones.
     pub(crate) fn selection_formation(&self) -> Option<Option<Formation>> {
-        let mut formations = self
-            .selected
-            .regiments()
+        let focused = self.focused();
+        let mut formations = focused
             .iter()
             .filter_map(|&h| self.world.regiments.get(h))
             .map(|r| r.formation);
@@ -393,101 +376,5 @@ impl Running {
             format_args!("{:.1}", mb(tagged_alloc::total_live_bytes())),
             format_args!("{:.1}", mb(self.renderer.gpu_bytes() as usize)),
         )
-    }
-}
-
-/// Where across a screen `width` wide the news has room: from the panel at
-/// its left edge, if one is up, to the nearest of those at its right.
-pub(crate) fn news_room(
-    width: i32,
-    left: Option<Rect>,
-    right: impl IntoIterator<Item = Rect>,
-) -> (i32, i32) {
-    let from = left.map_or(0, |r| r.right());
-    let to = right.into_iter().map(|r| r.x).fold(width, i32::min);
-    // Too little between them to read in: over the panels, then.
-    if to - from < 200 {
-        (0, width)
-    } else {
-        (from, to)
-    }
-}
-
-/// `lines` wrapped and centred in a dark band between `left` and `right`,
-/// `top` pixels down the screen; nothing without any.
-fn news_band(draw: &mut DrawList, (left, right): (i32, i32), top: i32, lines: &[String]) {
-    const PAD: i32 = 10;
-    let width = right - left;
-    let room = (width * 3 / 5).max(320).min(width - 2 * PAD);
-    let rows: Vec<String> = (lines.iter())
-        .flat_map(|l| wrap(l, 1, room - 2 * PAD))
-        .collect();
-    let Some(widest) = rows.iter().map(|r| text_width(r, 1)).max() else {
-        return;
-    };
-    let w = widest + 2 * PAD;
-    let step = LINE_H + 2;
-    let band = Rect::new(left + (width - w) / 2, top, w, rows.len() as i32 * step + 8);
-    draw.rect(band, theme::SCRIM);
-    for (k, row) in rows.iter().enumerate() {
-        let line = Rect::new(band.x, band.y + 4 + k as i32 * step, w, step);
-        draw.text_centered(line, 1, theme::TEXT, row);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_news_band_holds_its_lines_on_any_screen() {
-        let long = "AMBUSH! Red's Yari Ashigaru burst out of hiding on your Skitterlings, \
-                    who had no idea they were being watched from the woods beside the ford"
-            .to_string();
-        for width in [853, 1280, 1920, 3840] {
-            let mut draw = DrawList::default();
-            news_band(&mut draw, (0, width), 40, &[]);
-            assert!(draw.quads.is_empty(), "no news, no band");
-            news_band(&mut draw, (0, width), 40, &[long.clone(), "Paused".into()]);
-            let band = draw.quads[0];
-            let right = |q: &gc_ui::draw::Quad| i32::from(q.pos[0]) + i32::from(q.size[0]);
-            let foot = |q: &gc_ui::draw::Quad| i32::from(q.pos[1]) + i32::from(q.size[1]);
-            assert!(right(&band) <= width);
-            for q in &draw.quads[1..] {
-                assert!(q.pos[0] >= band.pos[0] && right(q) <= right(&band));
-                assert!(q.pos[1] >= band.pos[1] && foot(q) <= foot(&band));
-            }
-        }
-    }
-
-    #[test]
-    fn the_news_keeps_beside_the_panels_at_its_height() {
-        let long = "word ".repeat(80);
-        for width in [853, 1280, 1920] {
-            let vote = gc_ui::match_kit::vote_rects(Rect::new(0, 36, width, 500)).0;
-            let siege = Rect::new(width - 308, 44, 300, 90);
-            let card = Rect::new(12, 92, 360, 120);
-            for (left, right) in [
-                (None, vec![]),
-                (None, vec![vote]),
-                (None, vec![siege, vote]),
-                (Some(card), vec![siege]),
-            ] {
-                let room = news_room(width, left, right.iter().copied());
-                let mut draw = DrawList::default();
-                news_band(&mut draw, room, 40, std::slice::from_ref(&long));
-                let band = draw.quads[0];
-                let (from, to) = (
-                    i32::from(band.pos[0]),
-                    i32::from(band.pos[0]) + i32::from(band.size[0]),
-                );
-                if (left, right.len()) == (Some(card), 1) && width == 853 {
-                    assert_eq!(room, (0, width), "no room between them");
-                    continue;
-                }
-                assert!(left.is_none_or(|r| r.right() < from), "{width}");
-                assert!(right.iter().all(|r| to < r.x), "{width}: {to} {right:?}");
-            }
-        }
     }
 }

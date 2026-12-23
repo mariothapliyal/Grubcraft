@@ -11,8 +11,8 @@
 
 use std::time::{Duration, Instant};
 
-use gc_ai::Minds;
 use gc_ai::terrain::Terrain;
+use gc_ai::{Call, Minds, Word};
 use gc_match::twin::{Orders, Seats, Ticked, Twin};
 use gc_platform::logln;
 use gc_sim::{PlayerCommand, World};
@@ -104,6 +104,22 @@ impl MatchThread {
     /// The orders a host's computer players have given since last asked.
     pub(crate) fn thoughts(&mut self) -> Vec<PlayerCommand> {
         (self.twin.as_mut()).map_or_else(Vec::new, |twin| twin.thoughts().collect())
+    }
+
+    /// Tell the computer players on the thread, if there is one, that an
+    /// ally calls.
+    pub(crate) fn hear(&mut self, call: Call) -> bool {
+        let Some(twin) = &mut self.twin else {
+            return false;
+        };
+        twin.minds(move |minds, world| minds.hear(world, call));
+        true
+    }
+
+    /// What the computer players on the thread have told their allies since
+    /// last asked.
+    pub(crate) fn words(&mut self) -> Vec<Word> {
+        self.twin.as_mut().map_or_else(Vec::new, Twin::words)
     }
 
     /// Bring the tick asked for to the front.
@@ -202,5 +218,57 @@ impl Running {
             o.clock.played(due, start);
         }
         self.after_tick(ticked.took);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gc_ai::{Ask, Call, Difficulty};
+    use gc_data::Faction::{Brood, CarrionConcord, EmberClans};
+    use glam::Vec2;
+
+    use super::*;
+    use crate::conquest;
+    use crate::headless::{Headless, Real};
+
+    /// A computer player on the match's thread hears an ally's ping and its
+    /// answer comes back to the frame, once, whether the frame asks the
+    /// thread for it or has the computer players back first.
+    #[test]
+    fn an_ally_on_the_thread_answers() {
+        let real = Real::load();
+        let map = conquest::make_map(1, 0, 5);
+        let sides = [EmberClans, EmberClans, CarrionConcord, Brood];
+        let game = Headless::new(&real, map, &sides, 5).sided(&[0, 0, 1, 1]);
+        let plan = game.plan(gc_ui::lobby::Tempo::Standard, gc_sim::Victories::BOTH);
+        for back_first in [false, true] {
+            let mut world = game.world(&plan);
+            game.open(&mut world, World::tick);
+            let mut minds = game.minds();
+            minds.add(game.mind(1, Difficulty::General, 7, None));
+            let seats = Seats { minds, given: None };
+            let mut twin = (Twin::start(&world, seats, Orders::NextTick, Default::default()).ok())
+                .expect("a thread");
+            let call = Call {
+                from: 0,
+                ask: Ask::Help,
+                at: Vec2::new(60.0, 60.0),
+            };
+            twin.minds(move |minds, world| minds.hear(world, call));
+            for _ in 0..5 * gc_sim::TICKS_PER_SECOND {
+                twin.ask(Vec::new());
+                twin.take(&mut world);
+            }
+            let words = if back_first {
+                twin.stop().minds.words()
+            } else {
+                // Its thread may still be at the last tick's thinking.
+                let mut words = twin.words();
+                words.append(&mut twin.stop().minds.words());
+                words
+            };
+            assert_eq!(words.len(), 1, "{words:?}");
+            assert_eq!(words[0].from, 1);
+        }
     }
 }

@@ -283,12 +283,17 @@ impl Running {
             return;
         }
         let Some(battle) = &self.battle else {
-            self.say("There is no match to report on here.".into());
+            self.refuse("There is no match to report on here.".into());
             return;
         };
         let verdict = self.world.verdict();
         let holder = verdict.map_or_else(String::new, |v| party_name(&self.parties, v.holder));
-        let headline = headline(verdict, battle.won, &holder);
+        let out = self.watching.is_none() && self.world.is_out(self.sandbox.side);
+        let headline = if verdict.is_none() && out {
+            "You are out".to_string()
+        } else {
+            headline(verdict, battle.won, &holder)
+        };
         let length = verdict.map_or(self.world.tick_count(), |v| v.tick);
         let parties = &self.parties;
         let (data, targets) = build(
@@ -409,7 +414,7 @@ impl Running {
                     .host_next_round(&me, settings, &start.players)
                 {
                     Ok(()) => self.back_to_lobby("Round 2: the sides have swapped."),
-                    Err(e) => self.say(e.to_string()),
+                    Err(e) => self.refuse(e.to_string()),
                 }
             }
         }
@@ -455,7 +460,7 @@ impl Running {
             PostGameEvent::Watch(_) | PostGameEvent::Restage(_) if self.match_still_on() => {
                 // Back to the battle, where the line can be read.
                 self.close_post_game();
-                self.say(
+                self.refuse(
                     "The match is still on: Watch and Restage open once it is decided.".into(),
                 );
             }
@@ -529,8 +534,6 @@ impl Running {
             Some(w) if tick.min(w.replay.ticks) >= self.world.tick_count() => {
                 self.wind_replay(tick);
                 self.paused = false;
-                // The director would frame the armies and undo the look.
-                self.director.stop();
                 self.look_at(centre);
                 return;
             }
@@ -552,12 +555,12 @@ impl Running {
     fn saved_recording(&mut self) -> Option<Arc<gc_replay::Replay>> {
         self.save_recording();
         let Some(replay) = self.recording.as_ref().map(|r| r.recorder.replay().clone()) else {
-            self.say("This match was not recorded, so it cannot be watched.".into());
+            self.refuse("This match was not recorded, so it cannot be watched.".into());
             return None;
         };
         if let Some(why) = replays::unplayable(&replay.info(), &self.unit_types(), self.capacities)
         {
-            self.say(why);
+            self.refuse(why);
             return None;
         }
         Some(Arc::new(replay))
@@ -590,7 +593,7 @@ impl Running {
             },
         };
         if replay.conquest.is_none() {
-            self.say("Only a Conquest match's battles can be restaged.".into());
+            self.refuse("Only a Conquest match's battles can be restaged.".into());
             return;
         }
         self.start_match(MatchKind::Restage(Box::new(Restaging {

@@ -25,8 +25,7 @@ use crate::{
 /// their keys with battle orders, so they ask it where they are handled.
 pub(crate) fn sandbox_tool(code: KeyCode, shift: bool, conquest: bool) -> bool {
     match code {
-        KeyCode::Tab
-        | KeyCode::KeyI
+        KeyCode::KeyI
         | KeyCode::KeyK
         | KeyCode::KeyT
         | KeyCode::KeyL
@@ -105,7 +104,7 @@ impl Running {
         };
         let Some(level) = next else {
             self.minds.remove(side);
-            self.say(format!("You command {name} again."));
+            self.tell(format!("You command {name} again."));
             return;
         };
         let faction = self.faction_of(side);
@@ -120,7 +119,7 @@ impl Running {
         });
         let who = mind.personality().name.clone();
         tagged_alloc::scope(Tag::Ai, || self.minds.add(mind));
-        self.say(format!(
+        self.tell(format!(
             "The computer ({}, {who}) now plays {name}. I: next level.",
             level.name()
         ));
@@ -194,7 +193,7 @@ impl Running {
             return;
         };
         if !self.world.nav().walkable(self.sandbox.side, fx_vec(at)) {
-            self.say("No regiment can stand there.".into());
+            self.refuse("No regiment can stand there.".into());
             return;
         }
         self.human_orders.push(PlayerCommand {
@@ -211,7 +210,7 @@ impl Running {
     /// K: place buildings instead of regiments, or stop.
     pub(crate) fn toggle_building_tool(&mut self) {
         if self.world.structures().is_none() {
-            self.say("Buildings can only be placed in the sandbox and Conquest.".into());
+            self.refuse("Buildings can only be placed in the sandbox and Conquest.".into());
             return;
         }
         self.sandbox.building_tool = !self.sandbox.building_tool;
@@ -248,7 +247,7 @@ impl Running {
             return;
         };
         if let Some(why) = why {
-            self.say(why.into());
+            self.refuse(why.into());
             return;
         }
         self.human_orders.push(PlayerCommand {
@@ -405,11 +404,11 @@ impl Running {
             } else {
                 "Shift+R reloads the Field Battle units, so not in Conquest."
             };
-            self.say(why.into());
+            self.refuse(why.into());
             return;
         }
         let Some(dir) = sandbox::disk::data_dir() else {
-            self.say(
+            self.refuse(
                 "Shift+R reloads data/units.ron, but there is none here (run from the repository)."
                     .into(),
             );
@@ -419,7 +418,7 @@ impl Running {
             Ok(fresh) => fresh,
             Err(e) => {
                 logln!("grubcraft: reloading data: {e}");
-                self.say(format!("data/units.ron has a problem: {e}"));
+                self.refuse(format!("data/units.ron has a problem: {e}"));
                 return;
             }
         };
@@ -428,7 +427,7 @@ impl Running {
         let plan = match sandbox::plan_reload(&self.units.names, &names) {
             Ok(plan) => plan,
             Err(e) => {
-                self.say(format!("data/units.ron not reloaded: {e}."));
+                self.refuse(format!("data/units.ron not reloaded: {e}."));
                 return;
             }
         };
@@ -446,12 +445,12 @@ impl Running {
                 message += &format!(" Restart to {what}: {}.", names.join(", "));
             }
         }
-        self.say(message);
+        self.tell(message);
     }
 
     #[cfg(not(feature = "dev"))]
     pub(crate) fn reload_data(&mut self) {
-        self.say("Shift+R reloads data/units.ron in a build made with --features dev.".into());
+        self.refuse("Shift+R reloads data/units.ron in a build made with --features dev.".into());
     }
 
     /// A key while the light tuning panel is open; true when it took it.
@@ -469,7 +468,7 @@ impl Running {
             KeyCode::Enter | KeyCode::NumpadEnter if repeat => return true,
             KeyCode::Enter | KeyCode::NumpadEnter => {
                 logln!("grubcraft: {}", self.atmosphere.values());
-                self.say("The tuned light is in the log.".into());
+                self.tell("The tuned light is in the log.".into());
                 return true;
             }
             _ => return false,
@@ -494,20 +493,21 @@ mod tests {
         let online = sandbox_tools_on(true, false, false, true);
         assert!(sandbox && replay);
         assert!(!conquest && !field_battle && !online);
-        for code in [
-            KeyCode::Tab,
-            KeyCode::KeyL,
-            KeyCode::KeyI,
-            KeyCode::F10,
-            KeyCode::KeyB,
-        ] {
+        for code in [KeyCode::KeyL, KeyCode::KeyI, KeyCode::F10, KeyCode::KeyB] {
             assert!(sandbox_tool(code, false, false), "{code:?}");
         }
-        // Orders, the clock and the workers' build menu are no tools.
+        // Orders, the clock, the workers' build menu and Tab (which steps
+        // through the types selected in any match) are no tools.
         assert!(!sandbox_tool(KeyCode::KeyB, false, true));
         assert!(!sandbox_tool(KeyCode::KeyR, false, false));
         assert!(sandbox_tool(KeyCode::KeyR, true, false));
-        for code in [KeyCode::KeyQ, KeyCode::KeyP, KeyCode::Minus, KeyCode::KeyC] {
+        for code in [
+            KeyCode::KeyQ,
+            KeyCode::KeyP,
+            KeyCode::Minus,
+            KeyCode::KeyC,
+            KeyCode::Tab,
+        ] {
             assert!(!sandbox_tool(code, false, false), "{code:?}");
         }
     }

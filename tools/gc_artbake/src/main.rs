@@ -28,6 +28,7 @@
 //!
 //! Usage: gc_artbake [--config assets-src/models.ron] [--shared DIR]
 //!                   [--out assets/models.pak] [--report | --check]
+//!        gc_artbake --portraits [--check]  (the interface's pictures of units and buildings)
 //!        gc_artbake --detail [--out assets/detail.pak] [--check]  (the shared detail textures)
 //!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
@@ -38,6 +39,7 @@
 mod detail;
 mod detail_ultra;
 mod manifest;
+mod portraits;
 mod rig;
 mod terrain;
 mod textures;
@@ -360,6 +362,8 @@ struct Options {
     scenery_ultra: bool,
     /// The Ultra detail pack (`--detail-ultra`).
     detail_ultra: bool,
+    /// Draw or check the interface's portraits (`--portraits`).
+    portraits: bool,
 }
 
 impl Options {
@@ -388,6 +392,7 @@ fn main() {
         terrain: false,
         scenery_ultra: false,
         detail_ultra: false,
+        portraits: false,
     };
     let mut out_given = false;
     let mut args = std::env::args().skip(1);
@@ -399,6 +404,10 @@ fn main() {
             }
             "--check" => {
                 opts.check = true;
+                continue;
+            }
+            "--portraits" => {
+                opts.portraits = true;
                 continue;
             }
             "--detail" => {
@@ -448,7 +457,14 @@ fn main() {
     } else {
         &terrain::GROUND
     };
-    let result = if opts.detail_ultra && opts.check {
+    if opts.portraits && !out_given {
+        opts.out = root.join("assets/portraits.png");
+    }
+    let result = if opts.portraits && opts.check {
+        portraits::check(&root, &opts.out)
+    } else if opts.portraits {
+        portraits::run(&root, &opts.out)
+    } else if opts.detail_ultra && opts.check {
         detail_ultra::check(&opts.shared, &opts.repo_src, &opts.out)
     } else if opts.detail_ultra {
         detail_ultra::run(&opts.shared, &opts.repo_src, &opts.out)
@@ -473,7 +489,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]"
+        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]"
     );
     std::process::exit(2);
 }
@@ -2030,6 +2046,7 @@ mod tests {
             terrain: false,
             scenery_ultra: false,
             detail_ultra: false,
+            portraits: false,
         };
         let mut config: Config = ron::from_str(
             r#"(models: [(

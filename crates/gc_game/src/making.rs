@@ -21,18 +21,21 @@ use gc_render::{BakedTerrain, BoxInstance};
 use gc_replay::Replay;
 use gc_sim::{Capacities, MatchSetup, PlayerCommand, PlayerId, UnitStats, World};
 use gc_ui::Network;
-use gc_ui::hud::MinimapTerrain;
+use gc_ui::draw::MapPicture;
 use gc_ui::loading::{Along, Card, Seat};
 use gc_ui::lobby::{GameMode, MatchStart, SlotKind};
 use glam::Vec2;
 
 use crate::ambient::{Caravans, Hamlets};
-use crate::hud::minimap_terrain;
 use crate::map_keys::{baked_ground, blocked_marks};
+use crate::map_picture::MapGround;
 use crate::match_setup::{MatchKind, Play, Recording};
 use crate::past::Past;
 use crate::scenery::{Scenery, SceneryModels};
-use crate::{MapKey, Running, buildings, conquest, hud, load_tips, make_map, replays, siege_plan};
+use crate::{
+    MapKey, Running, buildings, conquest, hud, load_tips, make_map, replays, siege_plan,
+    team_colors,
+};
 
 /// What a match is made from, gathered from the game as it stands.
 pub(crate) struct Brief {
@@ -93,7 +96,7 @@ pub(crate) struct Made {
 pub(crate) struct Land {
     pub(crate) ground: BakedTerrain,
     pub(crate) scenery: Scenery,
-    pub(crate) minimap: MinimapTerrain,
+    pub(crate) minimap: MapGround,
     pub(crate) blocked: Vec<BoxInstance>,
 }
 
@@ -102,7 +105,7 @@ impl Land {
         map: &Map,
         trees: u64,
         nav: &[u8],
-        minimap: MinimapTerrain,
+        minimap: MapGround,
         models: &SceneryModels,
     ) -> Land {
         let scenery = Scenery::new(map, trees, models);
@@ -153,7 +156,7 @@ pub(crate) struct News {
     share: AtomicU32,
     /// Set to have it stop.
     stop: AtomicBool,
-    picture: Mutex<Option<MinimapTerrain>>,
+    picture: Mutex<Option<MapPicture>>,
 }
 
 impl News {
@@ -162,7 +165,7 @@ impl News {
         self.stage.store(stage as u8, Ordering::Relaxed);
     }
 
-    fn show(&self, picture: &MinimapTerrain) {
+    fn show(&self, picture: &MapPicture) {
         let mut shown = self.picture.lock().unwrap_or_else(PoisonError::into_inner);
         *shown = Some(picture.clone());
     }
@@ -210,8 +213,8 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
             "This replay's map is made differently here: its ground is drawn as it was played, without the land's colours."
         });
     }
-    let minimap = minimap_terrain(&map);
-    news.show(&minimap);
+    let minimap = MapGround::new(&map);
+    news.show(&minimap.still);
     let land_took = started.elapsed();
 
     news.at(Stage::World);
@@ -522,7 +525,7 @@ pub(crate) struct Loading {
     worker: Option<JoinHandle<Result<Made, String>>>,
     news: Arc<News>,
     card: Card,
-    picture: Option<MinimapTerrain>,
+    picture: Option<MapPicture>,
     /// Whether the main menu was open when it was asked for, to go back to
     /// if it comes to nothing.
     from_menu: bool,
@@ -587,7 +590,8 @@ impl Running {
             self.match_started = false;
             self.menu.set_in_match(false);
         }
-        let mut card = card(&brief.kind);
+        let colorblind = self.menu.settings().colorblind_palette;
+        let mut card = card(&brief.kind, colorblind);
         card.tip =
             load_tips::pick(brief.kind.start().map(|s| s.settings.mode), replays::now()).into();
         let news = Arc::new(News::default());
@@ -666,7 +670,7 @@ impl Running {
         }
         self.close_menu();
         if let Some(why) = why {
-            self.say(why);
+            self.tell(why);
         }
     }
 
@@ -686,11 +690,13 @@ impl Running {
 }
 
 /// What the loading screen says of the match.
-fn card(kind: &MatchKind) -> Card {
+fn card(kind: &MatchKind, colorblind: bool) -> Card {
     let seats = |start: &MatchStart| {
         (start.players.iter())
             .map(|slot| {
-                let party = battle::party_of(slot);
+                let mut party = [battle::party_of(slot)];
+                team_colors::repaint(&mut party, colorblind);
+                let [party] = party;
                 let mut plays = String::from(slot.faction.name());
                 if slot.kind == SlotKind::Ai {
                     plays += ", computer (";
@@ -707,7 +713,9 @@ fn card(kind: &MatchKind) -> Card {
             .collect()
     };
     let recorded = |r: &Replay| {
-        (replays::parties(&r.header).into_iter().zip(&r.teams))
+        let mut parties = replays::parties(&r.header);
+        team_colors::repaint(&mut parties, colorblind);
+        (parties.into_iter().zip(&r.teams))
             .map(|(party, &team)| Seat {
                 name: party.name,
                 color: party.color,
@@ -738,7 +746,7 @@ fn card(kind: &MatchKind) -> Card {
         },
         MatchKind::Replay { replay, .. } => Card {
             title: "REPLAY".into(),
-            place: replays::title(&replay.info()),
+            place: replays::title(&replay.info(), colorblind),
             seats: recorded(replay),
             cancel: true,
             ..Card::default()

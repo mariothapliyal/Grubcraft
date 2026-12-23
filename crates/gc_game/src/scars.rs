@@ -74,6 +74,12 @@ impl ScarView {
         };
     }
 
+    /// Whether the tile at `(x, y)`, on the map, was woods that burnt.
+    pub fn burnt(&self, x: i32, y: i32) -> bool {
+        let at = (y as usize * self.tiles + x as usize) * 4;
+        (self.grid.get(at..at + 2)).is_some_and(|t| t[0] > 0 && t[1] == SCORCH)
+    }
+
     /// Leave a stump for each of `trees`, the ones about to come down,
     /// charred if the tile was `burnt`.
     pub fn stumps_left(&mut self, trees: impl Iterator<Item = Stood>, burnt: bool) {
@@ -383,6 +389,7 @@ mod tests {
         // Only what the Concord burnt is scorched.
         assert_eq!(v.grid[(4 * 32 + 3) * 4 + 1], 0);
         assert_eq!(v.grid[(9 * 32 + 8) * 4 + 1], SCORCH);
+        assert!(v.burnt(8, 9));
         assert_eq!(v.grid[(9 * 32 + 8) * 4], WOODS);
         assert!(v.dirty);
         v.reset();

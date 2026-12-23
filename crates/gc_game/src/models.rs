@@ -157,13 +157,14 @@ struct ModelClips {
     layered: bool,
 }
 
-/// How a model covers ground: its height, and the tiles one cycle of its
-/// walk and of its run carry it.
+/// How a model covers ground: its height, the tiles one cycle of its walk and
+/// of its run carry it, and whether it is a rider and his mount.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gait {
     pub height: f32,
     pub walk: f32,
     pub run: f32,
+    pub mounted: bool,
 }
 
 /// The ground one cycle of a walk and of a run covers, in heights of the
@@ -191,6 +192,7 @@ fn gait_of(models: &Models<'_>, model: usize) -> Gait {
         height,
         walk: height * walk,
         run: height * run,
+        mounted: rig == Some((true, true)),
     }
 }
 

@@ -3,7 +3,7 @@
 use crate::bank::Bus;
 use crate::bank::{Bank, BankError, SoundId};
 use crate::mixer::{Meter, Mixer};
-use crate::queue::{Command, Producer, channel};
+use crate::queue::{Command, DELAY_STEP, Producer, channel};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use std::fmt;
@@ -122,12 +122,14 @@ impl Audio {
     /// -1 (left) to 1 (right), `priority` decides who is cut off when the 32
     /// voices are all busy. Silent sounds are not sent.
     pub fn play(&self, sound: SoundId, gain: f32, pan: f32, priority: u8) {
-        self.play_muffled(sound, gain, pan, priority, 0.0, 1.0);
+        self.play_muffled(sound, gain, pan, priority, 0.0, 1.0, 0.0);
     }
 
     /// Like [`play`](Audio::play), with the highs taken off: `dull` is 0
     /// (clear) to 1 (muffled), how distance changes a sound; `speed` plays
-    /// it faster (above 1) or slower, up to an octave either way.
+    /// it faster (above 1) or slower, up to an octave either way; `delay`
+    /// holds it back that many seconds (up to 2.5).
+    #[allow(clippy::too_many_arguments)]
     pub fn play_muffled(
         &self,
         sound: SoundId,
@@ -136,6 +138,7 @@ impl Audio {
         priority: u8,
         dull: f32,
         speed: f32,
+        delay: f32,
     ) {
         let gain = to_byte(gain);
         if gain == 0 {
@@ -150,6 +153,7 @@ impl Audio {
             pitch: (128.0 + 128.0 * speed.clamp(0.5, 1.99).log2())
                 .round()
                 .clamp(0.0, 255.0) as u8,
+            delay: (delay / DELAY_STEP).round().clamp(0.0, 255.0) as u8,
         });
     }
 
@@ -194,6 +198,11 @@ impl Audio {
 
     pub fn stop_effects(&self) {
         self.commands.push(Command::StopEffects);
+    }
+
+    /// Forget the sounds played with a delay that have not started yet.
+    pub fn drop_waiting(&self) {
+        self.commands.push(Command::DropWaiting);
     }
 
     /// Effect voices playing now.

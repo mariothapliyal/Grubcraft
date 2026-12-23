@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use gc_platform::localtime::{self, Civil};
 use gc_platform::logln;
 use gc_replay::{EXTENSION, Header, Info, Player, Replay};
 use gc_sim::{Capacities, TICKS_PER_SECOND};
@@ -40,6 +41,47 @@ pub fn desync_folder() -> PathBuf {
 /// Seconds since 1970 now.
 pub fn now() -> u64 {
     gc_platform::diag::unix_now()
+}
+
+/// When a replay was saved (`at`, seconds since 1970), as the list says it
+/// at `now`: "Today 6:09 pm", "Yesterday 9:00 am", "22 Dec, 4:47 pm", with
+/// the year for another year's, on the player's own clock. Where the system
+/// cannot say the local time, it is UTC and says so.
+fn when(at: u64, now: u64) -> String {
+    match (localtime::local(at), localtime::local(now)) {
+        (Some(then), Some(today)) => {
+            // About noon the day before: a day whose clocks change is an
+            // hour longer or shorter than 24.
+            let since_noon = 43_200 + u64::from(today.hour) * 3600 + u64::from(today.minute) * 60;
+            let yesterday = localtime::local(now.saturating_sub(since_noon));
+            said(then, today, yesterday.unwrap_or(today))
+        }
+        _ => format!("{} UTC", date_time(at)),
+    }
+}
+
+/// [`when`] for dates already worked out.
+fn said(then: Civil, today: Civil, yesterday: Civil) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let hour = match then.hour % 12 {
+        0 => 12,
+        h => h,
+    };
+    let half = if then.hour < 12 { "am" } else { "pm" };
+    let clock = format!("{hour}:{:02} {half}", then.minute);
+    let same = |d: Civil| (d.year, d.month, d.day) == (then.year, then.month, then.day);
+    let month = MONTHS[usize::from(then.month.clamp(1, 12) - 1)];
+    if same(today) {
+        format!("Today {clock}")
+    } else if same(yesterday) {
+        format!("Yesterday {clock}")
+    } else if then.year == today.year {
+        format!("{} {month}, {clock}", then.day)
+    } else {
+        format!("{} {month} {}, {clock}", then.day, then.year)
+    }
 }
 
 /// `secs` since 1970 as "2026-10-15 21:50" (UTC).
@@ -152,19 +194,21 @@ pub fn parties(header: &Header) -> Vec<Party> {
         .collect()
 }
 
-/// "Red (Mario) v Blue (AI 2)", sides on one team joined by "and".
-pub fn title(replay: &Info) -> String {
-    let names = &replay.header.players;
+/// "Red (Mario) v Blue (AI 2)", sides on one team joined by "and", by the
+/// colours they are shown in here.
+pub fn title(replay: &Info, colorblind: bool) -> String {
+    let mut names = parties(&replay.header);
     if names.is_empty() {
         return replay.note.clone();
     }
+    crate::team_colors::repaint(&mut names, colorblind);
     let mut teams: Vec<u8> = replay.teams.clone();
     teams.sort_unstable();
     teams.dedup();
     let sides: Vec<String> = teams
         .iter()
         .map(|&t| {
-            let on: Vec<&str> = (replay.teams.iter().zip(names))
+            let on: Vec<&str> = (replay.teams.iter().zip(&names))
                 .filter(|&(&team, _)| team == t)
                 .map(|(_, p)| p.name.as_str())
                 .collect();
@@ -222,6 +266,7 @@ pub fn list(
     unit_types: &UnitTypes,
     capacity: Capacities,
     data_hash: u64,
+    colorblind: bool,
 ) -> Vec<ReplayEntry> {
     files(dir)
         .into_iter()
@@ -231,9 +276,7 @@ pub fn list(
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(String::new(), |d| {
-                    format!("{} UTC, ", date_time(d.as_secs()))
-                });
+                .map_or(String::new(), |d| format!("{}, ", when(d.as_secs(), now())));
             match Replay::read_header(&path) {
                 Ok(r) => {
                     let mut detail = format!("{saved}{} long", gc_ai::lens::clock(r.ticks));
@@ -244,7 +287,7 @@ pub fn list(
                         detail.push_str(", other rules: may play differently");
                     }
                     ReplayEntry {
-                        title: title(&r),
+                        title: title(&r, colorblind),
                         detail,
                         unplayable: unplayable(&r, unit_types, capacity),
                         path,
@@ -275,13 +318,14 @@ pub fn list_in_background(
     unit_types: UnitTypes,
     capacity: Capacities,
     data_hash: u64,
+    colorblind: bool,
 ) -> Listing {
     let (send, listing) = mpsc::channel();
     let started = std::thread::Builder::new()
         .name("replay-list".into())
         .spawn(move || {
             // The receiver is gone if the menu asked again; nobody wants this one.
-            let _ = send.send(list(&dir, &unit_types, capacity, data_hash));
+            let _ = send.send(list(&dir, &unit_types, capacity, data_hash, colorblind));
         });
     if let Err(e) = started {
         logln!("grubcraft: could not start the replay list: {e}");
@@ -292,6 +336,24 @@ pub fn list_in_background(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_says_when_in_words() {
+        let at = |year, month, day, hour, minute| Civil {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+        };
+        let today = at(2026, 12, 23, 9, 0);
+        let yesterday = at(2026, 12, 22, 9, 0);
+        let say = |then| said(then, today, yesterday);
+        assert_eq!(say(at(2026, 12, 23, 0, 5)), "Today 12:05 am");
+        assert_eq!(say(at(2026, 12, 22, 18, 9)), "Yesterday 6:09 pm");
+        assert_eq!(say(at(2026, 12, 2, 16, 47)), "2 Dec, 4:47 pm");
+        assert_eq!(say(at(2025, 12, 22, 12, 0)), "22 Dec 2025, 12:00 pm");
+    }
 
     #[test]
     fn dates_read_as_people_write_them() {
@@ -356,10 +418,11 @@ mod tests {
             field: (0..n).map(|i| format!("unit {i}")).collect(),
             conquest: (0..=n).map(|i| format!("unit {i}")).collect(),
         };
-        let listed = list(&dir, &types(units.len()), Capacities::default(), 0);
+        let listed = list(&dir, &types(units.len()), Capacities::default(), 0, true);
         assert_eq!(listed.len(), 3, "{listed:?}");
         // "junk" sorts after the dates, so it is the newest.
         assert!(listed[0].unplayable.is_some());
+        // Neither side has a lobby colour here, so the palette leaves both.
         assert_eq!(listed[1].title, "Red (Mario) v Blue (AI 2)");
         assert!(
             listed[1]
@@ -368,13 +431,25 @@ mod tests {
         );
         assert!(listed[1].unplayable.is_none());
         assert_eq!(
-            list(&dir, &types(units.len() + 1), Capacities::default(), 0)[1]
-                .unplayable
-                .as_deref()
-                .map(|s| &s[..10]),
+            list(
+                &dir,
+                &types(units.len() + 1),
+                Capacities::default(),
+                0,
+                false
+            )[1]
+            .unplayable
+            .as_deref()
+            .map(|s| &s[..10]),
             Some("Made with ")
         );
-        let listing = list_in_background(dir.clone(), types(units.len()), Capacities::default(), 0);
+        let listing = list_in_background(
+            dir.clone(),
+            types(units.len()),
+            Capacities::default(),
+            0,
+            false,
+        );
         let later = listing
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the list arrives");
@@ -384,6 +459,25 @@ mod tests {
         let back = parties(&Replay::load(&listed[1].path).unwrap().header);
         assert_eq!(back[0].faction, Some(gc_ai::Faction::Brood));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_title_names_the_sides_by_the_colours_shown() {
+        let side = |name: &str, color: u8| Player {
+            name: name.into(),
+            color: gc_ui::lobby::team_color(color, false).1,
+            faction: None,
+        };
+        let info = Info {
+            header: Header {
+                players: vec![side("Red (Mario)", 0), side("Bone (AI 2)", 3)],
+                ..Header::default()
+            },
+            teams: vec![0, 1],
+            ..Info::default()
+        };
+        assert_eq!(title(&info, false), "Red (Mario) v Bone (AI 2)");
+        assert_eq!(title(&info, true), "Orange (Mario) v White (AI 2)");
     }
 
     #[test]

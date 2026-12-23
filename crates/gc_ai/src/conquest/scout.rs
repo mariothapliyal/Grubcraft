@@ -71,6 +71,10 @@ struct Place {
     avoid_until: u32,
     /// Next to its own or a friend's building, as of the last look.
     own: bool,
+    /// An ally asked for a look at it: next, whatever else it hasn't seen.
+    /// It counts as seen once the scout has tried, whether it got there or
+    /// not.
+    asked: bool,
 }
 
 /// Where the scout is in its work.
@@ -87,7 +91,7 @@ enum Duty {
         fall_back_until: u32,
     },
     /// It lost its regiment at the tick given, and sends another once
-    /// [`REPLACE`] has passed (only a level that scouts all game).
+    /// [`REPLACE`] has passed (an early scout only if an ally asks).
     Lost(u32),
     /// It will not send another.
     Done,
@@ -183,6 +187,55 @@ impl Scout {
         self.first_enemy_start
     }
 
+    /// An ally asks for a look at `at`: whether it goes there next, or one
+    /// of the army's (`spare`: it has more than one regiment) will.
+    pub(super) fn go_and_see(&mut self, s: &Sense, at: Vec2, spare: bool) -> bool {
+        let resting = matches!(self.duty, Duty::Lost(t) if s.now < t + REPLACE);
+        if self.level == Scouting::Never || resting || !(spare || self.regiment().is_some()) {
+            return false;
+        }
+        let place = Place {
+            asked: true,
+            ..place(at, false)
+        };
+        match self.places.iter().position(|p| p.asked) {
+            Some(i) => {
+                self.places[i] = place;
+                self.driven_back.take_if(|d| *d == i);
+            }
+            None => self.places.push(place),
+        }
+        if self.regiment().is_some() {
+            self.duty.set_leg(Leg::Choosing);
+        } else {
+            self.duty = Duty::Unsent;
+        }
+        // (An early scout's time out is counted afresh.)
+        self.taken = Some(s.now);
+        true
+    }
+
+    /// Whether an ally's place is still to be looked at.
+    fn asked(&self) -> bool {
+        self.places.iter().any(|p| p.asked && p.seen.is_none())
+    }
+
+    /// Leave place `t` alone for a while: the way there is shut to it.
+    fn leave(&mut self, t: usize, now: u32) {
+        let p = &mut self.places[t];
+        p.avoid_until = now + AVOID;
+        if p.asked {
+            p.seen.get_or_insert(now);
+        }
+    }
+
+    /// The place an ally asked about has cost it a regiment: enough.
+    fn leave_asked(&mut self, now: u32) {
+        if let Some(t) = self.places.iter().position(|p| p.asked) {
+            self.leave(t, now);
+        }
+    }
+
     /// Keep its regiment and route up to date. `fighters` are all the
     /// fighting regiments of its side; `waiting` those of them standing at
     /// the rally point, free to go.
@@ -207,12 +260,9 @@ impl Scout {
         if let Some(h) = self.regiment()
             && s.view.get(h).is_none()
         {
-            // An early scout lost is done.
-            self.duty = if self.level == Scouting::Early {
-                Duty::Done
-            } else {
-                Duty::Lost(s.now)
-            };
+            self.duty = Duty::Lost(s.now);
+            // Nor does it send one after another where an ally pointed.
+            self.leave_asked(s.now);
         }
         let Some(h) = self.regiment() else {
             self.take(s, fighters, waiting);
@@ -238,7 +288,7 @@ impl Scout {
                 let again = self.driven_back == Some(t);
                 self.driven_back = (!again).then_some(t);
                 if again || self.places[t].at.distance(foe) <= GUARDED {
-                    self.places[t].avoid_until = s.now + AVOID;
+                    self.leave(t, s.now);
                     self.driven_back = None;
                 }
             }
@@ -257,7 +307,7 @@ impl Scout {
             let reached = p.at.distance(pos) <= LOOKED;
             if reached || s.now >= trip_ends || p.own {
                 if !reached && !p.own {
-                    self.places[t].avoid_until = s.now + AVOID;
+                    self.leave(t, s.now);
                 }
                 self.duty.set_leg(Leg::Choosing);
             }
@@ -340,7 +390,8 @@ impl Scout {
                     self.first_enemy_start.get_or_insert(s.now);
                 }
             }
-            p.own = friendly.iter().any(|f| f.distance(p.at) <= NEAR_OWN);
+            let wanted = p.asked && p.seen.is_none();
+            p.own = !wanted && friendly.iter().any(|f| f.distance(p.at) <= NEAR_OWN);
             // A site its side has found (the world says so) is looked at.
             let found = |k: usize| (s.world.sites().get(k)).is_some_and(|v| v.seen_by(s.party));
             if p.site.is_some_and(found) {
@@ -362,12 +413,19 @@ impl Scout {
             Scouting::Early => (MIN_ARMY_EARLY, 2),
             _ => (MIN_ARMY, 1),
         };
-        if self.duty == Duty::Done || fighters.len() < min_army {
+        let asked = self.asked();
+        // An early scout lost is done.
+        let done = match self.duty {
+            Duty::Done => true,
+            Duty::Lost(_) => self.level == Scouting::Early && !asked,
+            _ => false,
+        };
+        if done || !asked && fighters.len() < min_army {
             return;
         }
         // One early look is for finding where the enemies are: with a single
         // start they could hold, the map has told it already.
-        if self.level == Scouting::Early && self.starts_left() < unknown_starts {
+        if self.level == Scouting::Early && !asked && self.starts_left() < unknown_starts {
             return;
         }
         if let Duty::Lost(t) = self.duty
@@ -401,13 +459,17 @@ impl Scout {
             .count()
     }
 
-    /// The next place to go to from `from`: every start an enemy might hold
-    /// first, nearest first; then every frontier site it hasn't found,
-    /// nearest first; then, for a level that scouts all game, the place it
-    /// knows least about.
+    /// The next place to go to from `from`: the one an ally asked about;
+    /// then every start an enemy might hold, nearest first; then every
+    /// frontier site it hasn't found, nearest first; then, for a level that
+    /// scouts all game, the place it knows least about.
     fn next(&self, s: &Sense, from: Vec2) -> Option<usize> {
         let free = |p: &Place| !p.own && s.now >= p.avoid_until;
         let unseen_start = |p: &Place| p.start && p.seen.is_none();
+        let asked = |p: &Place| free(p) && p.asked && p.seen.is_none();
+        if let Some(t) = self.places.iter().position(asked) {
+            return Some(t);
+        }
         let nearest = self
             .places
             .iter()
@@ -439,7 +501,7 @@ impl Scout {
         self.places
             .iter()
             .enumerate()
-            .filter(|(_, p)| free(p) && age(p) >= STALE)
+            .filter(|(_, p)| free(p) && !p.asked && age(p) >= STALE)
             .max_by(|a, b| score(a.1).total_cmp(&score(b.1)))
             .map(|(i, _)| i)
     }
@@ -467,6 +529,7 @@ impl Scout {
                     Leg::Travelling { target, .. } => {
                         let p = &self.places[target];
                         let what = match (p.start, p.site) {
+                            _ if p.asked => "place an ally asked about",
                             (true, _) => "start",
                             (false, Some(_)) => "frontier site",
                             (false, None) => "seeps",
@@ -480,10 +543,9 @@ impl Scout {
                     }
                     Leg::Choosing => format!("choosing where to look, {tally}"),
                 },
+                Duty::Lost(_) if self.level == Scouting::Early => format!("done, {tally}"),
                 Duty::Done => format!("done, {tally}"),
                 Duty::Lost(t) => {
-                    // An early scout lost is done: only one that scouts all
-                    // game gets here.
                     let left = (t + REPLACE).saturating_sub(now).div_ceil(TICKS_PER_SECOND);
                     if left > 0 {
                         format!("lost, sends another in {left}s, {tally}")
@@ -497,17 +559,22 @@ impl Scout {
     }
 }
 
-/// Every place worth a look: the map's starts, then the middles of its
-/// seep clusters away from any start.
-fn places(s: &Sense) -> Vec<Place> {
-    let place = |at: Vec2, start: bool| Place {
+/// A place at `at`, a `start` or not, that nobody has looked at yet.
+fn place(at: Vec2, start: bool) -> Place {
+    Place {
         at,
         start,
         site: None,
         seen: None,
         avoid_until: 0,
         own: false,
-    };
+        asked: false,
+    }
+}
+
+/// Every place worth a look: the map's starts, then the middles of its
+/// seep clusters away from any start.
+fn places(s: &Sense) -> Vec<Place> {
     let mut out: Vec<Place> = s.kit.starts.iter().map(|&p| place(p, true)).collect();
     let seeps: Vec<Vec2> = s.world.economy().map_or(Vec::new(), |e| {
         e.nodes()

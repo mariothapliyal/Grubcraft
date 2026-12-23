@@ -56,6 +56,7 @@ use gc_fixed::Pcg32;
 use gc_sim::{Command, PlayerCommand, PlayerId, World};
 
 pub use crate::captain::{Captain, Doctrine, Plan, Posture, Role, Stance};
+pub use crate::conquest::calls::{Ask, Call, Sign, Word};
 pub use crate::difficulty::{Difficulty, Knobs};
 pub use crate::journal::Journal;
 pub use crate::orders::{Orders, Want};
@@ -300,6 +301,14 @@ impl Mind {
     pub fn hand_back(self, out: &mut Vec<PlayerCommand>) {
         if let Some(realm) = &self.realm {
             realm.hand_back(self.party, out);
+        }
+    }
+
+    /// An ally asks something of it (see [`conquest::calls`]). A Field
+    /// Battle's commander takes no calls: it has one army and one fight.
+    pub fn hear(&mut self, call: Call) {
+        if let Some(realm) = &mut self.realm {
+            realm.hear(call);
         }
     }
 
@@ -663,6 +672,8 @@ pub struct Minds {
     live: bool,
     /// What each mind's last tick cost (see [`cost`]).
     costs: Vec<(PlayerId, cost::Costs)>,
+    /// Words put back ([`Minds::put_back`]).
+    unheard: Vec<Word>,
 }
 
 impl Minds {
@@ -679,6 +690,7 @@ impl Minds {
             minds: Vec::new(),
             live: false,
             costs: Vec::new(),
+            unheard: Vec::new(),
         }
     }
 
@@ -730,6 +742,33 @@ impl Minds {
     /// What each mind spent on its last tick, planner by planner.
     pub fn costs(&self) -> &[(PlayerId, cost::Costs)] {
         &self.costs
+    }
+
+    /// A player asks something of its allies: every mind on its side hears
+    /// it. (Who is on whose side is as `world` has it.) One who has given
+    /// up has nothing more to ask.
+    pub fn hear(&mut self, world: &World, call: Call) {
+        if world.has_conceded(call.from) {
+            return;
+        }
+        for m in &mut self.minds {
+            if m.party != call.from && !world.hostile(m.party, call.from) {
+                m.hear(call);
+            }
+        }
+    }
+
+    /// What the minds have told their allies since this was last asked.
+    pub fn words(&mut self) -> Vec<Word> {
+        let mut words = std::mem::take(&mut self.unheard);
+        let realms = self.minds.iter_mut().filter_map(|m| m.realm.as_mut());
+        words.extend(realms.flat_map(conquest::Realm::words));
+        words
+    }
+
+    /// Take back `words` got from [`Minds::words`] and passed on to nobody.
+    pub fn put_back(&mut self, words: Vec<Word>) {
+        self.unheard.splice(0..0, words);
     }
 
     /// Look at `world` and append every mind's orders for its next tick

@@ -19,16 +19,19 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 | `map_keys.rs` | `MapKey` and `make_map`, which hands a map's ground to the renderer; `LAST_MAP`; the looks a lobby's settings stand for. |
 | `scenes.rs` | `stage_siege`, `stage_wall_scene`, `stage_bridge_scene`, `stage_gate_march`: the scenes staged in the sandbox. |
 | `sandbox_tools.rs` | `sandbox_tool` and `sandbox_tools_on`; sides, placing (`placement`) and removing regiments and buildings; tuning (`tune`, `tune_key`) and lights (`light_key`). |
-| `overlay.rs` | `say` and `draw_news` (the news band), `show_overlay` (the dev overlay), `tuner_text`, the help notes and the window title's figures. |
+| `overlay.rs` | `post`, `tell` and `refuse` (the news feed and the refusal line), `show_overlay` (the dev overlay), `tuner_text`, the help notes and the window title's figures. |
 | `draw_buildings.rs` | `push_buildings`, `push_building_models`, `push_building_ghost`, graves and the reliquary's reach. |
 | `draw_field.rs` | Marks and rings, `push_army_standards`, `push_routes`, `push_corpses`, `show_blows`, `push_siege`, `push_arrows`. |
 | `draw_life.rs` | `push_scenery`, `wood_piles`, `push_crows`, `push_creatures`, and the hamlets and homes the walkers come from. |
-| `news.rs` | `camp_news`, `hamlet_news`, `weather_and_fire_news`: the news lines. |
+| `news.rs` | `camp_news`, `hamlet_news`, `weather_and_fire_news`: the news. |
+| `objectives.rs` | `objectives` (the banners), `tell_progress` (what the ledger found, and others' fortunes). |
+| `ledger.rs` | What this side has built, trained, raised and lost since the last tick, as plain data. |
 | `marks.rs` | `leave_marks`: what a tick leaves on the ground, and the news and sounds that go with it. |
 | `picking.rs` | What is under the cursor: `ground_along`, `enemy_under_cursor`, `regiment_containing_cursor`, `regiments_in_box`. |
 | `orders.rs` | `issue_march`, `issue_attack`, `issue_siege`, `plan_road`, `send_column`, `mark_order`, the previews, `columns_heed_orders`. |
 | `groups.rs` | Control groups and locked armies: `lock_army`, `join_army`. |
-| `view.rs` | `update_camera`, `toggle_ride`, `toggle_director`, `update_ride`, `film_pace`. |
+| `view.rs` | `update_camera`, `toggle_ride`, `toggle_director`, `update_ride`, `film_pace`, and the wheel, drag and saved views (`zoom_at_pointer`, `drag_view`, `cut_to`, `save_view`, `go_to_view`). |
+| `hands.rs` | `Hands` (double-clicks, the type in focus, buildings in control groups, the camera's glide, saved views), click-to-select-type, `tab_key`, `select_whole_army`, `train_target`, `group_tabs`. |
 | `match_setup.rs` | `UnitTable` and `UnitTable::of`, `Play`, `MatchKind`, `Unfinished`, `Recording`, `Watching`, `Running::brief` (what a match is made from), `install` (puts a made match on screen), `forget_match`, the `set_out_*` functions, `take_up` and `watch`. |
 | `turns.rs` | `Running::play_match` (the ticks this frame plays), `step` (one tick played here) and `after_tick` (its watchers), `online_turns` and `online_turn`, `check_replay_divergence`, `save_recording`, `judge_battle`, `cover_dropped`, `fast_forward`. |
 | `match_thread.rs` | `MatchThread` and `Running::seat_match`, `come_back`, `take_tick`: the match's second world and its thread. |
@@ -68,12 +71,13 @@ Smaller ones: map previews, the replay list, the search for a match to continue 
 | `MatchKind` | match_setup.rs | argument | `Sandbox`, `Battle(MatchStart)`, `Continue`, `Replay`, `Restage`. What to start. |
 | `Play` | match_setup.rs | `Running::play` | `Field`, `FieldBattle`, `Conquest`, `SandboxRoster`. What rules are on. `conquest_match()` asks it. |
 | `Watching` | match_setup.rs | `Running::watching` | The replay on show, its divergence state and a wind-on in progress (`winding`). |
-| `Online` | online.rs | `Running::online` | This machine's view of a network match: chat, pings, desync, `last_turn`. |
+| `Online` | online.rs | `Running::online` | This machine's view of a network match: turns, desync, `last_turn`. |
+| `Talk` | talk.rs | `Running::talk` | Chat lines and live pings, of people and computer allies, online or not. |
 | `Menu` | gc_ui | `Running::menu` | Lobby and settings. It also owns the `Lan`: use `self.menu.net()`. |
 | `Hud`, `armed`, `build_menu` | hud.rs | `Running::hud` | Half-finished clicks and the armed order or building. `reset()` forgets them. |
-| `Selection`, `Picked` | selection.rs | `Running::selected` | Nothing, some regiments, or exactly one building. |
+| `Selection`, `Picked` | selection.rs | `Running::selected` | Nothing, some regiments, or buildings of one type. |
 | `Puppets` | puppets.rs | `Running::puppets` | One soldier's drawn position, pose and duel for every regiment slot, and the corpses. |
-| `RtsCamera`, `FollowCamera`, `ActiveCamera` | camera.rs | `Running::camera`, `Running::ride` | The bird's-eye camera, and the follow camera used by the ride and first person. `camera_mut()` also stops the director. |
+| `RtsCamera`, `FollowCamera`, `ActiveCamera` | camera.rs | `Running::camera`, `Running::ride` | The bird's-eye camera, and the follow camera used by the ride and first person. `camera_mut()` also stops the director and leaves a ride. |
 | `Fog`, `Aftermath`, `Scars`, `Land`, `Scenery` | own files | `Running` | What the player's side has seen, and slow-changing pictures of the ground. |
 | `Chronicle` | gc_match | `Running` | The match story for the post-game screen, built by `observe` each tick. |
 | `UnitTable` | match_setup.rs | two copies | Unit names, models and stats for the Field table and the roster table. |
@@ -135,7 +139,8 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 - The minds themselves are in `gc_ai`. A dropped player's cover is `gc_match::cover`.
 
 **Orders and selection**
-- `selection.rs`: `Selection` and `Picked`.
+- `selection.rs`: `Picked` (regiments, or buildings of one type) and the plain rules: `Clicks`, `Focus`, `Promised`, shortest queue, stealing between groups.
+- `hands.rs`: the clicks, keys and group bar that use them. `focused()` is what the grid, panel, hero abilities, `Z` and `C` are about; other orders go to the whole selection.
 - `army_shape.rs`: the shape a group order takes. `road.rs`: the drawn road. `column.rs`: column of march and its watch.
 - `drawn_tool.rs`, `wall_tool.rs`, `ring_tool.rs`: walls and bridges drawn by dragging. `clearing.rs`: the clear-land box.
 - `hero_casts.rs`, `faction_powers.rs`: hero abilities and faction powers on the grid.
@@ -155,7 +160,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 - `army_wheel.rs`: the Warlord's wheel and "To me!".
 
 **Camera, clock and machine**
-- `camera.rs`: `RtsCamera`, `FollowCamera`, `ActiveCamera` and picking rays. `director.rs`: the automatic camera.
+- `camera.rs`: `RtsCamera`, `Glide` (the goal the bird's-eye view eases to: pans 60 ms, zooms 80 ms, the ground under the pointer held; empty at rest, so the director, the viewer and a saved match set the camera directly), `FollowCamera`, `ActiveCamera` and picking rays. `director.rs`: the automatic camera.
 - `resolution.rs`: `AutoResolution` and `Governor`. Both are fed GPU time only.
 - `replays.rs`: saving, naming and listing recordings. `updater.rs`: self-update. `map_preview.rs`: lobby pictures. `profile.rs`: Tracy zones.
 - `sounds.rs`: match events to sound, and the volume settings.
@@ -182,7 +187,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 | Add a key | the `KeyCode` match in `window_event`, then `HELP_GROUPS`, then docs/08 and the quick reference |
 | Add a building or worker button | `conquest_card.rs` for what it says, `hud.rs` for what a click does |
 | Add an order | `Command` in gc_sim, both codecs, then `human_orders.push` in the handler |
-| Add a news line | next to the event in `leave_marks`, or the `*_news` functions, through `say` |
+| Add a news line | next to the event in `leave_marks`, or the `*_news` functions, as a `gc_ui::news::News` given to `Running::post` |
 | Add a per-match field | the field, `App::start` (`startup.rs`), **and** its line in `Running::forget_match` (`match_setup.rs`), which names every field and does not compile until the new one is named |
 | Add a setting | `gc_ui::settings`, the settings screen, then read `self.menu.settings()` where it is used. Most settings are read each frame. Volumes are pushed on `MenuAction::SettingsChanged` in `run_menu` |
 | Change what a match starts with | `Running::brief` (`match_setup.rs`) for what it is made from, `making::make` and `Setting` (`making.rs`) for how it is made, then `gc_replay` setup if it changes the world |

@@ -1,8 +1,7 @@
 //! The loading screen: what a match is, who plays it and how far along its
 //! making is, while the game makes it. Docs: docs/08-ui-ux.md.
 
-use crate::draw::{Color, Rect, fit, text_height, text_width, wrap};
-use crate::hud::{MinimapTerrain, draw_terrain};
+use crate::draw::{Color, MapPicture, Rect, fit, text_height, text_width, wrap};
 use crate::ui::{ButtonStyle, Ui, theme};
 
 /// One player of the match being made.
@@ -36,7 +35,7 @@ pub struct Along<'a> {
     /// 0 to 1.
     pub done: f32,
     /// The land, once it is made.
-    pub picture: Option<&'a MinimapTerrain>,
+    pub picture: Option<&'a MapPicture>,
 }
 
 /// The height of a team's heading, and of the bar with its Cancel button.
@@ -106,7 +105,7 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
         Rect::new(middle.x, middle.y, side, side)
     };
     match along.picture {
-        Some(terrain) => draw_terrain(&mut ui.draw, picture, terrain),
+        Some(map) => ui.draw.picture(picture, map),
         None => ui.draw.rect(picture, theme::FIELD_CLOTH),
     }
     ui.draw.border(picture, 2, theme::INK);

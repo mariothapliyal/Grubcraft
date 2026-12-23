@@ -495,14 +495,13 @@ fn header(line: &ChatLine) -> (&'static str, String) {
 /// Draw the kit, report clicks, note in `over` each rectangle that takes
 /// the mouse from the battlefield, and return the tooltip a hovered
 /// button wants. `field` is the screen between the bars, `chat_field` the
-/// part of it whose bottom left the chat takes, `minimap` the minimap's
-/// rectangle.
+/// part of it whose bottom left the chat takes. The maps draw their own
+/// ping marks ([`map_mark`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     draw: &mut DrawList,
     field: Rect,
     chat_field: Rect,
-    minimap: Rect,
     input: HudInput,
     press: &mut Press,
     kit: &KitData,
@@ -513,7 +512,6 @@ pub(crate) fn draw(
         if let Some(at) = p.at_screen {
             ping_marker(draw, field, p, at, input.now_ms);
         }
-        minimap_mark(draw, minimap, kit.map_tiles, p, input.now_ms);
     }
     chat_log(draw, chat_field, kit, input.now_ms);
     if let Some(p) = &kit.pause {
@@ -585,24 +583,19 @@ fn ping_marker(draw: &mut DrawList, field: Rect, p: &PingMark, at: [f32; 2], now
     );
 }
 
-/// A pulsing square on the minimap where the ping is.
-fn minimap_mark(draw: &mut DrawList, minimap: Rect, map_tiles: f32, p: &PingMark, now_ms: u64) {
+/// A ring growing and fading on a map where the ping is, over its mark.
+pub(crate) fn map_mark(draw: &mut DrawList, map: Rect, map_tiles: f32, p: &PingMark, now_ms: u64) {
     if p.age_ms >= PING_LIFE_MS || map_tiles <= 0.0 {
         return;
     }
-    let x = minimap.x + (p.at_tiles[0] / map_tiles * minimap.w as f32) as i32;
-    let y = minimap.y + (p.at_tiles[1] / map_tiles * minimap.h as f32) as i32;
-    if !minimap.inset(1).contains(x, y) {
+    let x = map.x + (p.at_tiles[0] / map_tiles * map.w as f32) as i32;
+    let y = map.y + (p.at_tiles[1] / map_tiles * map.h as f32) as i32;
+    if !map.inset(1).contains(x, y) {
         return;
     }
     let solid = ((PING_LIFE_MS - p.age_ms) as f32 / PING_FADE_MS as f32).min(1.0);
-    let pulse = ((now_ms % 900) as f32 / 900.0 * 6.0) as i32;
-    let r = 3 + pulse;
-    draw.border(
-        Rect::new(x - r, y - r, 2 * r + 1, 2 * r + 1),
-        1,
-        faded(p.choice.color(), solid),
-    );
+    let beat = (now_ms % 900) as f32 / 900.0;
+    crate::hud::map_ring(draw, map, (x, y), beat, faded(p.choice.color(), solid));
     draw.rect(Rect::new(x - 2, y - 2, 5, 5), faded(theme::INK, solid));
     draw.rect(
         Rect::new(x - 1, y - 1, 3, 3),
@@ -944,13 +937,16 @@ mod tests {
             &mut r.draw,
             FIELD,
             FIELD,
-            MAP,
             input,
             press,
             kit,
             &mut r.over,
             &mut r.events,
         );
+        // The maps draw their own marks.
+        for p in kit.pings {
+            map_mark(&mut r.draw, MAP, kit.map_tiles, p, input.now_ms);
+        }
         press.end_frame(input.left_released);
         r
     }

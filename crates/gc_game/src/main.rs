@@ -226,11 +226,13 @@ mod goldens;
 mod ground_look;
 mod groups;
 mod hamlet_marks;
+mod hands;
 mod haze;
 #[cfg(test)]
 mod headless;
 mod input;
 mod land;
+mod ledger;
 mod lights;
 mod load_tips;
 mod making;
@@ -239,6 +241,7 @@ mod marks;
 mod match_setup;
 mod match_thread;
 mod news;
+mod objectives;
 mod options;
 mod orders;
 mod overlay;
@@ -261,6 +264,7 @@ mod steer_predict;
 #[cfg(test)]
 mod stress;
 mod take_command;
+mod team_colors;
 mod titan_plan;
 mod turns;
 mod view;
@@ -283,6 +287,8 @@ mod hero_casts;
 mod hero_golden;
 mod hud;
 mod lens;
+mod map_live;
+mod map_picture;
 mod map_preview;
 mod match_kit;
 mod mechanics_data;
@@ -327,6 +333,7 @@ mod site_marks;
 mod site_ui;
 mod sky_news;
 mod sounds;
+mod talk;
 #[cfg(test)]
 mod titan_golden;
 mod titan_ui;
@@ -491,6 +498,34 @@ fn push_standard(
         lift,
     });
     (mid, lift)
+}
+
+/// A high-contrast edge on a flag of size `flag` at `mid` and `lift`: a
+/// white strip and an ink strip above it and below it.
+fn push_edges(
+    instances: &mut Vec<BoxInstance>,
+    mid: Vec2,
+    facing: Vec2,
+    flag: [f32; 3],
+    lift: f32,
+) {
+    let strip = flag[1] * 0.12;
+    let white = [245, 245, 240, 0];
+    let ink = [20, 14, 8, 0];
+    for (color, at) in [
+        (white, lift + flag[1]),
+        (ink, lift + flag[1] + strip),
+        (white, lift - strip),
+        (ink, lift - 2.0 * strip),
+    ] {
+        instances.push(BoxInstance {
+            pos: mid.to_array(),
+            facing: facing.to_array(),
+            size: [flag[0], strip, flag[2] * 1.1],
+            color,
+            lift: at,
+        });
+    }
 }
 
 /// Where the bodies of the fallen lie on the field for a crow to stand on,
@@ -718,8 +753,6 @@ const ARROW_HEIGHT: f32 = 0.9;
 /// Game speeds the sandbox steps through with - and =, and the normal one.
 const SPEEDS: [f32; 6] = [0.1, 0.25, 0.5, 1.0, 2.0, 4.0];
 const NORMAL_SPEED: usize = 3;
-/// How long a sandbox message (such as the result of reloading data) shows.
-const MESSAGE_TIME: Duration = Duration::from_secs(5);
 /// Sides in the sandbox and the drill; Tab cycles through them.
 const PLAYERS: u8 = 4;
 const TEAM_NAMES: [&str; 4] = ["red", "violet", "cyan", "bone"];
@@ -896,6 +929,9 @@ struct Running {
     /// The regiments selected, or the building selected when no regiment is
     /// (Conquest).
     selected: Picked,
+    /// Double-clicks, the type in focus, buildings in control groups and the
+    /// camera's weight (`hands.rs`).
+    hands: hands::Hands,
     /// The idle worker F1 last picked, to go on from there.
     idle_from: Option<u32>,
     /// The formation F last ordered, for which selection and on which tick:
@@ -1083,6 +1119,8 @@ struct Running {
     theme_of_side: Option<(PlayerId, u8)>,
     /// A match over the network, whose turns come from the host.
     online: Option<online::Online>,
+    /// The match's chat and pings.
+    talk: talk::Talk,
     /// The battle being recorded, or the replay being watched.
     recording: Option<Recording>,
     watching: Option<Watching>,
@@ -1143,7 +1181,6 @@ impl Sandbox {
             building: 0,
             page: SandboxPage::Panel,
             row: 0,
-            message: None,
             dirty: true,
         }
     }
@@ -1314,7 +1351,6 @@ struct Sandbox {
     page: SandboxPage,
     /// The row chosen on the stats panel, kept from one opening to the next.
     row: usize,
-    message: Option<(String, Instant)>,
     /// The panel needs redrawing.
     dirty: bool,
 }
@@ -2051,14 +2087,18 @@ impl Running {
                     lift: 0.0,
                 });
                 let flag = banner.unwrap_or([cr, cg, cb, 0]);
-                push_standard(
+                let size = COMMANDER_FLAG.map(|v| v * zoom);
+                let (mid, lift) = push_standard(
                     &mut self.instances,
                     pos,
                     facing,
                     COMMANDER_POLE.map(|v| v * zoom),
-                    COMMANDER_FLAG.map(|v| v * zoom),
+                    size,
                     [flag[0], flag[1], flag[2]],
                 );
+                if self.menu.settings().high_contrast_banners {
+                    push_edges(&mut self.instances, mid, facing, size, lift);
+                }
                 // Keep the puppets marching (and falling) out of sight.
                 self.puppets.update_on(
                     &block,
@@ -3203,15 +3243,6 @@ impl Running {
         self.stats.window_frames += 1;
         if self.stats.window_start.elapsed() >= Duration::from_millis(500) {
             self.window.set_title(&self.stats_line());
-            if self
-                .sandbox
-                .message
-                .as_ref()
-                .is_some_and(|(_, at)| at.elapsed() > MESSAGE_TIME)
-            {
-                self.sandbox.message = None;
-                self.sandbox.dirty = true;
-            }
             // The light panel's values ease as the air does.
             if self.atmosphere.panel_open() {
                 self.sandbox.dirty = true;
@@ -3271,10 +3302,12 @@ impl Running {
         // The music: the faction's theme in a match (the pause menu keeps
         // it), the neutral one in the main menu.
         let theme = self.music_theme();
+        let winding = (self.watching.as_ref()).is_some_and(|w| w.winding.is_some());
         if let Some(sounds) = &mut self.sounds {
             sounds.reopen_if_lost();
             // The menu hushes the wind and the fighting.
             sounds.set_live(self.match_started && !self.menu_open);
+            sounds.set_paused(self.paused || winding);
             sounds.set_theme(theme);
         }
         if self.renderer.device_lost() {

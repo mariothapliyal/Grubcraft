@@ -196,6 +196,26 @@ pub enum SoundId {
     MusicConcordBattle = 88,
     /// Music: the neutral theme of the menus (loops, one layer).
     MusicMenu = 89,
+    /// Bed (loops): straw sandals and wood, the Ember Clans on the march.
+    BedMarchEmber = 90,
+    /// Bed (loops): chitin claws scuttling, the Brood on the move.
+    BedMarchBrood = 91,
+    /// Bed (loops): glass feet chiming, the Shard Choir on the march.
+    BedMarchChoir = 92,
+    /// Bed (loops): bone on earth, the Carrion Concord on the march.
+    BedMarchConcord = 93,
+    /// Bed (loops): riders at a trot.
+    BedHoofTrot = 94,
+    /// Bed (loops): riders at a gallop.
+    BedHoofGallop = 95,
+    /// Bed (loops): the roar of many voices, from the recorded shouts.
+    BedCrowd = 96,
+    /// Bed (loops): a rumble under 80 Hz, for great masses and charges.
+    BedRumble = 97,
+    /// A charge hitting home: two lines crashing together.
+    LineCrash = 98,
+    /// A volley passing over the camera.
+    ArrowPass = 99,
 }
 
 impl SoundId {
@@ -228,7 +248,7 @@ impl SoundId {
         ],
     ];
 
-    pub const COUNT: usize = 90;
+    pub const COUNT: usize = 100;
 
     pub const ALL: [SoundId; SoundId::COUNT] = [
         SoundId::ArrowRelease,
@@ -321,10 +341,20 @@ impl SoundId {
         SoundId::MusicConcordCalm,
         SoundId::MusicConcordBattle,
         SoundId::MusicMenu,
+        SoundId::BedMarchEmber,
+        SoundId::BedMarchBrood,
+        SoundId::BedMarchChoir,
+        SoundId::BedMarchConcord,
+        SoundId::BedHoofTrot,
+        SoundId::BedHoofGallop,
+        SoundId::BedCrowd,
+        SoundId::BedRumble,
+        SoundId::LineCrash,
+        SoundId::ArrowPass,
     ];
 
     /// The ambient beds, in the order [`Bed`](crate::queue::Command::Bed) numbers them.
-    pub const BEDS: [SoundId; 15] = [
+    pub const BEDS: [SoundId; 23] = [
         SoundId::BedWind,
         SoundId::BedWater,
         SoundId::BedWoods,
@@ -340,6 +370,14 @@ impl SoundId {
         SoundId::BedClashLarge,
         SoundId::BedRainArmour,
         SoundId::BedInsects,
+        SoundId::BedMarchEmber,
+        SoundId::BedMarchBrood,
+        SoundId::BedMarchChoir,
+        SoundId::BedMarchConcord,
+        SoundId::BedHoofTrot,
+        SoundId::BedHoofGallop,
+        SoundId::BedCrowd,
+        SoundId::BedRumble,
     ];
 
     /// The unit voices, by faction (as [`SoundId::cry`]) and then by
@@ -745,7 +783,7 @@ mod tests {
             assert_eq!(battle.is_none(), theme == SoundId::MENU_THEME);
         }
         assert_eq!(SoundId::theme(9).0, SoundId::MusicMenu);
-        assert_eq!(SoundId::BEDS.len(), 15);
+        assert_eq!(SoundId::BEDS.len(), 23);
         for bed in SoundId::BEDS {
             assert!(bed.is_bed() && !bed.is_music());
         }

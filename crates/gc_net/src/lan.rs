@@ -162,6 +162,14 @@ pub enum MatchEvent {
         kind: PingKind,
         at: [f32; 2],
     },
+    /// On the host: a person pinged, whichever team they are on. For the
+    /// computer players on their side, which think here and may answer
+    /// ([`Lan::speak`]); never to show.
+    Called {
+        player: PlayerId,
+        kind: PingKind,
+        at: [f32; 2],
+    },
     /// A line to show the players ("Alex lost connection").
     Notice(String),
     /// A player's world no longer matches the host's from `tick`; time to
@@ -1257,7 +1265,7 @@ impl Lan {
             Msg::Ping { kind, x, y } => {
                 if let (Some(player), Some(kind)) = (h.peers[index].player, PingKind::from_u8(kind))
                 {
-                    self.kit_ping(player, kind, kit::from_wire(x, y), now);
+                    self.kit_called(player, kind, kit::from_wire(x, y), now);
                 }
             }
             Msg::Surrender { yes } => {
@@ -1868,7 +1876,7 @@ impl Lan {
     pub fn ping(&mut self, kind: PingKind, at: [f32; 2]) {
         let now = self.net.now();
         match &mut self.role {
-            Role::Host(_) => self.kit_ping(0, kind, at, now),
+            Role::Host(_) => self.kit_called(0, kind, at, now),
             Role::Client(c) => {
                 let Some(g) = &mut c.game else { return };
                 if !g.pings.allow(now, PING_BURST, PING_WINDOW) {
@@ -1888,6 +1896,24 @@ impl Lan {
                 });
             }
             Role::Idle => {}
+        }
+        self.flush(now, false);
+    }
+
+    /// On the host: computer player `from` tells its team `text`, and may
+    /// ping a place with it. The mind that stands in for a person who
+    /// dropped out says nothing in their name.
+    pub fn speak(&mut self, from: PlayerId, text: &str, ping: Option<(PingKind, [f32; 2])>) {
+        let now = self.net.now();
+        let Role::Host(h) = &self.role else { return };
+        let person =
+            |g: &HostGame| (g.kit.players.get(usize::from(from))).is_none_or(|player| player.human);
+        if h.game.as_ref().is_none_or(person) {
+            return;
+        }
+        self.kit_chat(from, true, text, now);
+        if let Some((kind, at)) = ping {
+            self.kit_ping(from, kind, at, now);
         }
         self.flush(now, false);
     }
@@ -2015,17 +2041,28 @@ impl Lan {
         }
     }
 
-    /// Host: show player `from`'s ping to its allies.
-    fn kit_ping(&mut self, from: PlayerId, kind: PingKind, at: [f32; 2], now: Instant) {
+    /// Host: a person pinged. Their allies see it, and the computer players
+    /// among them hear of it.
+    fn kit_called(&mut self, player: PlayerId, kind: PingKind, at: [f32; 2], now: Instant) {
+        if self.kit_ping(player, kind, at, now) {
+            (self.match_events).push(MatchEvent::Called { player, kind, at });
+        }
+    }
+
+    /// Host: show player `from`'s ping to its allies, unless it has sent too
+    /// many. Whether it went out.
+    fn kit_ping(&mut self, from: PlayerId, kind: PingKind, at: [f32; 2], now: Instant) -> bool {
         let Some((g, peers, events)) = self.host_parts() else {
-            return;
+            return false;
         };
-        let Some(team) = g.kit.team(from) else { return };
+        let Some(team) = g.kit.team(from) else {
+            return false;
+        };
         if !g.kit.players[usize::from(from)]
             .pings
             .allow(now, PING_BURST + slack(from), PING_WINDOW)
         {
-            return;
+            return false;
         }
         let (x, y) = kit::to_wire(at);
         let kind_u8 = kind as u8;
@@ -2044,6 +2081,7 @@ impl Lan {
                 at: kit::from_wire(x, y),
             });
         }
+        true
     }
 
     /// Host: player `from` calls its team's surrender vote or votes in it.

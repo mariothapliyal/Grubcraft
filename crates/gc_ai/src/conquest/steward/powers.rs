@@ -223,10 +223,10 @@ fn give_to_all(
 }
 
 /// Where the army is needed at once, if it is: the buildings it defends,
-/// or home from a lost fight.
+/// an ally that called for help, or home from a lost fight.
 fn needed_at(army: &Errand) -> Option<Vec2> {
     match army.goal {
-        Goal::Defend(at) | Goal::Withdraw(at) => Some(at),
+        Goal::Defend(at) | Goal::Aid(at) | Goal::Withdraw(at) => Some(at),
         _ => None,
     }
 }
