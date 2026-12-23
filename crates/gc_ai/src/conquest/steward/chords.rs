@@ -27,10 +27,17 @@ const CHARGES: f32 = 25.0;
 const FAR: f32 = 0.3;
 
 impl Steward {
-    /// Whether it has a chord at all, or a building going up that may make
-    /// one.
+    /// Whether it has the chords it wants, or a building going up that may
+    /// make one: one from the start, and as many as charge once it is of
+    /// the tier that has more to spend Resonance on.
     pub(super) fn sings(s: &Sense, look: &Look) -> bool {
-        s.world.chords().iter().any(|c| c.owner == s.party)
+        let want = if look.tier < 2 {
+            1
+        } else {
+            MAX_CHARGING_CHORDS
+        };
+        let have = (s.world.chords().iter()).filter(|c| c.owner == s.party);
+        have.count() >= want as usize
             || (look.mine.iter()).any(|m| m.stats.links > 0 && !m.finished())
     }
 

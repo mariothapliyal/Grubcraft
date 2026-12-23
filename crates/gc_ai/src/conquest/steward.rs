@@ -1177,8 +1177,8 @@ impl Steward {
                 .flatten()
                 .map(|b| (b, self.inner_spot(look)))
         };
-        // The Choir's first chord, once it can train: without one it has no
-        // Resonance for its powers.
+        // The Choir's chords, once it can train: they charge the Resonance
+        // its powers cost.
         let sing = || {
             (s.plan.chords && production > 0 && !Steward::sings(s, look))
                 .then(|| s.kit.housing())
@@ -1364,8 +1364,8 @@ impl Steward {
             EconomyStyle::Tuned => {
                 let tune = || (b.stats.tunes).and_then(|(r, _)| self.tune_site(s, look, r));
                 let sing = || self.chord_site(s, look, b).filter(|_| s.plan.chords);
-                // Its first chord comes before another seep: until it has
-                // one it has no Resonance, and so no powers.
+                // The chords that charge its Resonance come before another
+                // seep: without them it has no powers.
                 if Steward::sings(s, look) {
                     tune().or_else(sing)
                 } else {

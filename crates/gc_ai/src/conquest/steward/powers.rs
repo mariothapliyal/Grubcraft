@@ -10,12 +10,14 @@
 //! - **Steadfast** (Banner of the Ancestors): over the most of its
 //!   regiments in melee, once enough of them are shaken.
 //! - **Summon** (Ancestral Return): at a Shrine near a battle.
-//! - **March** (Forced March): on the last stretch to what it attacks, and
-//!   on the way to defend or home from a lost fight.
+//! - **March** (Forced March): on the way to defend or home from a lost
+//!   fight, and on the last stretch to what it attacks.
 //! - **Haste** (Overclock): its strongest regiment in a battle, or a
 //!   building at work.
-//! - **Grant** (Rice Tax): what is left once the next battle's power is
-//!   put by.
+//! - **Grant** (Rice Tax): between battles.
+//!
+//! The last three wait, but for a march where the army is needed, until
+//! the price of the dearest of the others is put by.
 
 use gc_sim::structures::HONOR;
 use gc_sim::{Command, Meter, PowerEffect, PowerTarget, RegimentHandle};
@@ -94,22 +96,18 @@ impl Steward {
                 return;
             }
         }
-        if let Some(p) = find(|e| matches!(e, PowerEffect::March { .. }))
-            && !in_battle
-            && let Some(going) = hurrying(look, army)
-            && give_to_all(s, clicks, p, &going, PowerTarget::Regiment)
-        {
-            return;
-        }
         let Some(bank) = s.world.bank(s.party) else {
             return;
         };
-        // What it holds back for the army: the dearest power of the meter
-        // it could use at its tier, while that is worth waiting for.
+        // What it puts by for the army: the dearest power of the meter it
+        // could use at its tier (a summons only with a Shrine to summon
+        // at), while that is worth waiting for.
+        let shrine = (look.mine.iter()).any(|m| m.finished() && m.stats.flags & HONOR != 0);
         let kept = |p: usize| {
             (0..powers.len())
                 .filter(|&q| q != p && powers[q].meter == powers[p].meter)
                 .filter(|&q| powers[q].tier <= look.tier)
+                .filter(|&q| shrine || !matches!(powers[q].effect, PowerEffect::Summon { .. }))
                 .filter(|&q| {
                     s.plan.powers == Powers::All
                         || matches!(powers[q].effect, PowerEffect::March { .. })
@@ -120,8 +118,24 @@ impl Steward {
                 .max()
                 .unwrap_or(0)
         };
-        if let Some(p) = find(|e| matches!(e, PowerEffect::Haste { .. })) {
-            let spare = bank.resonance >= u32::from(powers[p].cost) + kept(p);
+        let spare = |p: usize| {
+            let has = match powers[p].meter {
+                Meter::Resonance => bank.resonance,
+                _ => bank.honor,
+            };
+            has >= u32::from(powers[p].cost) + kept(p)
+        };
+        if let Some(p) = find(|e| matches!(e, PowerEffect::March { .. }))
+            && !in_battle
+            && (spare(p) || needed_at(army).is_some())
+            && let Some(going) = hurrying(look, army)
+            && give_to_all(s, clicks, p, &going, PowerTarget::Regiment)
+        {
+            return;
+        }
+        if let Some(p) = find(|e| matches!(e, PowerEffect::Haste { .. }))
+            && spare(p)
+        {
             let fighter = army.battle.and_then(|_| strongest(s, look));
             let busy = || {
                 (look.mine.iter())
@@ -132,10 +146,8 @@ impl Steward {
                     .map(|(_, h)| h)
             };
             let target = match fighter {
-                // (A battle is what the rest is kept for.)
                 Some(r) if s.plan.powers == Powers::All => Some(PowerTarget::Regiment(r)),
-                _ if spare => busy().map(PowerTarget::Structure),
-                _ => None,
+                _ => busy().map(PowerTarget::Structure),
             };
             if let Some(target) = target
                 && cast(clicks, p, target)
@@ -145,7 +157,7 @@ impl Steward {
         }
         if let Some(p) = find(|e| matches!(e, PowerEffect::Grant { .. }))
             && !in_battle
-            && bank.honor >= u32::from(powers[p].cost) + kept(p)
+            && spare(p)
         {
             cast(clicks, p, PowerTarget::Caster);
         }
