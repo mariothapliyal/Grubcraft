@@ -556,9 +556,15 @@ fn shown(pos: &[Vec3], tris: &[u32], looks: &[Look], height: f32) -> Mean {
 }
 
 /// Each vertex painted with the average of the surface the camera sees
-/// nearest it, then all gained until the mesh shows `target`.
+/// nearest it, then all gained until the mesh shows `target`. The vertices of
+/// the thin parts (`poles`) take their own part's colour, and no gain where
+/// they `hold` it: they are drawn wider than they are, and would be black or
+/// white where a pole still shows its colour. (Level 3 shows a pixel of it,
+/// and needs its share in the whole soldier's colour.)
 fn paint(
     skeleton: &[(ModelVertex, usize)],
+    poles: &[bool],
+    hold: bool,
     tris: &[u32],
     pixels: &[Sample],
     height: f32,
@@ -571,6 +577,10 @@ fn paint(
         .collect();
     let mut kept = vec![false; skeleton.iter().map(|(_, p)| p + 1).max().unwrap_or(0)];
     skeleton.iter().for_each(|&(_, p)| kept[p] = true);
+    let mut thin = vec![false; kept.len()];
+    for (&(_, p), &pole) in skeleton.iter().zip(poles) {
+        thin[p] |= pole;
+    }
     let (far, side) = (thinnest * thinnest * 4.0, thinnest * thinnest);
     let mut sums = vec![Sum::default(); skeleton.len()];
     let mut parts = vec![Sum::default(); kept.len()];
@@ -578,8 +588,12 @@ fn paint(
     for s in pixels {
         whole.add(s);
         let of_kept = kept.get(s.part) == Some(&true);
+        let of_pole = thin.get(s.part) == Some(&true);
         let cost = |k: usize| {
             let (v, part) = &skeleton[k];
+            if (of_pole || poles[k]) && *part != s.part {
+                return f32::MAX;
+            }
             (pos[k] - s.pos).length_squared()
                 + if v.bones[0] == s.bone { 0.0 } else { far }
                 + if of_kept && *part != s.part { far } else { 0.0 }
@@ -619,7 +633,11 @@ fn paint(
         let tone = target.grey / target.team.max(1e-6);
         // The colour outside the team parts, of the share left to it.
         let shared = gain(1.0 - target.team, 1.0 - got.team);
-        for l in &mut looks {
+        for (l, _) in looks
+            .iter_mut()
+            .zip(poles)
+            .filter(|(_, pole)| !(hold && **pole))
+        {
             let rest = if l.team < 1.0 {
                 l.own / (1.0 - l.team)
             } else {
@@ -827,11 +845,11 @@ fn thin_line(samples: &[Sample], height: f32) -> Option<(Vec<Vec3>, f32)> {
 }
 
 /// The least radius of a thin part's three sided prism, which makes it at
-/// least 0.7 pixel wide from any side where the figure is as small as its level
-/// draws it: 16 pixels tall at level 2, and 12 near the far end of level 3's
-/// use.
+/// least 0.7 pixel wide from any side where the figure is small: 25 pixels
+/// tall at level 2 (which is used up to 40 pixels, where a pole any wider is
+/// a beam), and 12 near the far end of level 3's use.
 fn least_radius(aim: &Aim, height: f32) -> f32 {
-    let pixels = if aim.splits { 12.0 } else { 16.0 };
+    let pixels = if aim.splits { 12.0 } else { 25.0 };
     height * 0.47 / pixels
 }
 
@@ -1286,15 +1304,26 @@ pub(crate) fn bake(
     }
     let mut skeleton = Vec::new();
     let mut out_tris: Vec<u32> = Vec::new();
+    let mut poles = Vec::new();
     for (p, (v, t)) in shapes {
         let base = skeleton.len() as u32;
+        poles.extend(v.iter().map(|_| thin[p].is_some()));
         skeleton.extend(v.into_iter().map(|v| (v, p)));
         out_tris.extend(t.iter().map(|&i| base + i));
     }
-    let (out, shown) = paint(&skeleton, &out_tris, &pixels, height, thinnest);
+    let (out, shown) = paint(
+        &skeleton,
+        &poles,
+        !aim.splits,
+        &out_tris,
+        &pixels,
+        height,
+        thinnest,
+    );
     Ok(Far {
         vertices: out,
         triangles: out_tris,
+        held: poles.iter().map(|&p| p && !aim.splits).collect(),
         reference: mean(&pixels),
         shown,
     })
@@ -1455,8 +1484,16 @@ pub(crate) fn weld(
     let mut body = Vec::new();
     let mut sums: Vec<Sum> = Vec::new();
     let mut part_of: Vec<usize> = Vec::new();
-    let (now_part, _) = part_of_triangles(&fine, &tris);
-    for (tri, &p) in tris.chunks_exact(3).zip(&now_part) {
+    // The parts by the numbers they had before the poles were taken out and
+    // edges split, which the seen surface is numbered by.
+    let (now_part, now_parts) = part_of_triangles(&fine, &tris);
+    let mut first_number = vec![None; now_parts];
+    for (tri, &now) in tris.chunks_exact(3).zip(&now_part) {
+        let found = (tri.iter()).find_map(|&i| part_at.get(&fine[i as usize].pos));
+        first_number[now] = first_number[now].or(found.copied());
+    }
+    for (tri, &now) in tris.chunks_exact(3).zip(&now_part) {
+        let p = first_number[now].ok_or("a part of no number")?;
         let v = [0, 1, 2].map(|k| &fine[tri[k] as usize]);
         if degenerate([0, 1, 2].map(|k| v[k].pos)) {
             continue;
@@ -1549,15 +1586,26 @@ pub(crate) fn weld(
     if out_tris.is_empty() || out_tris.len() / 3 > room.1 || skeleton.len() > room.0 {
         return Ok(None);
     }
+    let mut poles = vec![false; skeleton.len()];
     for (p, (v, t)) in prisms {
         let base = skeleton.len() as u32;
+        poles.extend(v.iter().map(|_| true));
         skeleton.extend(v.into_iter().map(|v| (v, p)));
         out_tris.extend(t.iter().map(|&i| base + i));
     }
-    let (out, shown) = paint(&skeleton, &out_tris, &pixels, height, aim.thinnest * height);
+    let (out, shown) = paint(
+        &skeleton,
+        &poles,
+        !aim.splits,
+        &out_tris,
+        &pixels,
+        height,
+        aim.thinnest * height,
+    );
     Ok(Some(Far {
         vertices: out,
         triangles: out_tris,
+        held: poles.iter().map(|&p| p && !aim.splits).collect(),
         reference: mean(&pixels),
         shown,
     }))
@@ -1780,7 +1828,7 @@ pub(crate) fn match_picture(reference: Model<'_>, far: &mut Far, height: f32, pi
             ratio.clamp(0.5, 1.5)
         });
         let grey = gain[0] * 0.3 + gain[1] * 0.59 + gain[2] * 0.11;
-        for v in &mut far.vertices {
+        for (v, _) in (far.vertices.iter_mut().zip(&far.held)).filter(|(_, held)| !**held) {
             for (colour, gain) in v.color.iter_mut().zip(gain) {
                 let lit = (byte_to_linear(*colour) * gain).min(1.0);
                 *colour = (linear_to_srgb(lit) * 255.0).round() as u8;
@@ -1902,6 +1950,9 @@ pub(crate) fn sheet(
 pub(crate) struct Far {
     pub vertices: Vec<ModelVertex>,
     pub triangles: Vec<u32>,
+    /// Which vertices hold their colour: at level 2 those of its poles,
+    /// bows, staffs and blades.
+    pub held: Vec<bool>,
     pub reference: Mean,
     pub shown: Mean,
 }
