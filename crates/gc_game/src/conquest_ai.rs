@@ -2108,8 +2108,9 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_a_beaten_army_gets_home() {
+        // (Two matches of each faction: some see no army turn back.)
         let (mut turned, mut home) = (0, 0);
-        for seed in 1..=4 {
+        for seed in 1..=8 {
             let f = Faction::ALL[seed as usize % 4];
             let played = play(0, 0, &[f, f], &[Difficulty::General], seed, 30);
             for side in &played.sides {
