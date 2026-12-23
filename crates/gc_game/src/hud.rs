@@ -1817,7 +1817,9 @@ impl Running {
         let x = (screen.0 - w) / 2;
         let foot = (self.hud.hud.group_bar())
             .filter(|bar| bar.x < x + w && bar.right() > x)
-            .map_or(screen.1 - gc_ui::hud::BAR_HEIGHT, |bar| bar.y);
+            .map_or(screen.1, |bar| bar.y)
+            // Never down among the islands.
+            .min(screen.1 - gc_ui::hud::BAR_HEIGHT);
         let panel = gc_ui::Rect::new(x, foot - tall - 2 * pad - row * (h + 3 * pad), w, tall);
         let draw = &mut self.hud.draw;
         draw.shadow(panel, 3);

@@ -2662,7 +2662,7 @@ fn tray_plan(room: i32, height: i32, data: &HudData, shapes: bool) -> TrayPlan {
     if let Some(sel) = &data.selection {
         let many = data.cards.len() > 8;
         plan.selection = match show_cards {
-            true if many => 230.min(room * 45 / 100),
+            true if many => 250.min(room * 45 / 100),
             true => 300.min(room * 45 / 100),
             false => SELECTION_W.min(room),
         };
