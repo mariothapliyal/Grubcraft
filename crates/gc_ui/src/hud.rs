@@ -990,18 +990,22 @@ fn price_parts(price: &str, short: [bool; 2], ink: Color) -> Vec<(&str, Color)> 
     }
 }
 
-/// The badge in a blocked button's lower left corner: the tier it needs in
-/// Roman figures, or a lock.
+/// The badge in a blocked button's lower left corner: the tier it needs
+/// ("T2"), or a lock.
 fn lock_badge(draw: &mut DrawList, cell: Rect, lock: u8) {
-    let r = Rect::new(cell.x + 3, cell.bottom() - 17, 14, 14);
+    let tier = if lock == 0 {
+        String::new()
+    } else {
+        format!("T{lock}")
+    };
+    let w = (text_width(&tier, 1) + 4).max(14);
+    let r = Rect::new(cell.x + 3, cell.bottom() - 17, w, 14);
     draw.rect(r, theme::INK);
-    let numeral = ["", "I", "II", "III"][usize::from(lock.min(3))];
-    if numeral.is_empty() {
+    if tier.is_empty() {
         draw.border(Rect::new(r.x + 4, r.y + 2, 6, 6), 1, theme::LINEN);
         draw.rect(Rect::new(r.x + 3, r.y + 6, 8, 6), theme::LINEN);
     } else {
-        let x = r.x + (r.w - text_width(numeral, 1)) / 2;
-        draw.text(x, r.y - 1, 1, theme::LINEN, numeral);
+        draw.text(r.x + 2, r.y - 1, 1, theme::LINEN, &tier);
     }
 }
 
