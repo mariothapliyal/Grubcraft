@@ -335,6 +335,8 @@ mod site_marks;
 mod site_ui;
 mod sky_news;
 mod sounds;
+#[cfg(test)]
+mod still_pictures;
 mod talk;
 #[cfg(test)]
 mod titan_golden;

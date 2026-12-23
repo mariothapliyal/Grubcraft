@@ -33,6 +33,7 @@ mod quality;
 mod rock;
 mod scenery;
 mod scenery_ultra;
+mod screen;
 mod settle;
 mod shadow_ultra;
 mod shadows;
@@ -715,7 +716,7 @@ impl TerrainGpu {
 }
 
 pub struct Renderer {
-    surface: wgpu::Surface<'static>,
+    surface: screen::Screen,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -1059,6 +1060,31 @@ async fn try_backend(
     Ok((surface, adapter))
 }
 
+/// The preferred GPU that passes [`check_adapter`], with no window to show
+/// its frames in.
+async fn open_headless() -> Result<wgpu::Adapter, InitError> {
+    let mut failure = None;
+    for (backends, compiler) in backend_order() {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        desc.backends = backends;
+        desc.backend_options.dx12.shader_compiler = compiler;
+        let adapter = wgpu::Instance::new(desc)
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+            .map_err(InitError::Adapter);
+        match adapter.and_then(|a| check_adapter(&a).map(|()| a)) {
+            Ok(adapter) => return Ok(adapter),
+            Err(e) => failure = Some(e),
+        }
+    }
+    Err(failure.unwrap_or(InitError::Unsupported("find any graphics API")))
+}
+
 /// Soldiers are posed by a compute pass into buffers that the vertex
 /// shaders read. Vulkan, Metal and Direct3D 12 all can.
 fn check_adapter(adapter: &wgpu::Adapter) -> Result<(), InitError> {
@@ -1091,6 +1117,37 @@ impl Renderer {
         options: RendererOptions,
     ) -> Result<Renderer, InitError> {
         let (surface, adapter) = open_adapter(target).await?;
+        Renderer::build(Some(surface), adapter, window_width, window_height, options).await
+    }
+
+    /// A renderer that draws into an image in memory instead of a window,
+    /// which [`Renderer::read_image`] reads back: for picture tests. An error
+    /// where there is no GPU.
+    pub async fn headless(
+        width: u32,
+        height: u32,
+        options: RendererOptions,
+    ) -> Result<Renderer, InitError> {
+        let adapter = open_headless().await?;
+        Renderer::build(None, adapter, width, height, options).await
+    }
+
+    /// The last frame of a [`Renderer::headless`] renderer as RGBA bytes,
+    /// row by row from the top.
+    pub fn read_image(&self) -> Option<Vec<u8>> {
+        match &self.surface {
+            screen::Screen::Image(t) => screen::read(&self.device, &self.queue, t),
+            screen::Screen::Window(_) => None,
+        }
+    }
+
+    async fn build(
+        surface: Option<wgpu::Surface<'static>>,
+        adapter: wgpu::Adapter,
+        window_width: u32,
+        window_height: u32,
+        options: RendererOptions,
+    ) -> Result<Renderer, InitError> {
         // Vulkan shows a surface smaller than its window as it is, in the
         // corner: there only the world is drawn smaller.
         let stretched = adapter.get_info().backend != wgpu::Backend::Vulkan;
@@ -1177,34 +1234,45 @@ impl Renderer {
             }));
         }
 
-        let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(wgpu::TextureFormat::is_srgb)
-            .unwrap_or(caps.formats[0]);
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width,
-            height,
-            present_mode: wgpu::PresentMode::AutoVsync,
-            // Frames in flight. Each one can hold a full-window drawable
-            // (about 15 MB at Retina resolution).
-            desired_maximum_frame_latency: options.frame_latency,
-            // Opaque where offered: the system may then show the frames
-            // without blending them over the desktop (on a Mac, straight to
-            // the display in fullscreen).
-            alpha_mode: if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
-                wgpu::CompositeAlphaMode::Opaque
-            } else {
-                caps.alpha_modes[0]
-            },
-            view_formats: vec![],
-            ..surface.get_default_config(&adapter, width, height).unwrap()
+        let (surface, config) = match surface {
+            Some(surface) => {
+                let caps = surface.get_capabilities(&adapter);
+                let format = caps
+                    .formats
+                    .iter()
+                    .copied()
+                    .find(wgpu::TextureFormat::is_srgb)
+                    .unwrap_or(caps.formats[0]);
+                let config = wgpu::SurfaceConfiguration {
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    format,
+                    width,
+                    height,
+                    present_mode: wgpu::PresentMode::AutoVsync,
+                    // Frames in flight. Each one can hold a full-window drawable
+                    // (about 15 MB at Retina resolution).
+                    desired_maximum_frame_latency: options.frame_latency,
+                    // Opaque where offered: the system may then show the frames
+                    // without blending them over the desktop (on a Mac, straight to
+                    // the display in fullscreen).
+                    alpha_mode: if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+                        wgpu::CompositeAlphaMode::Opaque
+                    } else {
+                        caps.alpha_modes[0]
+                    },
+                    view_formats: vec![],
+                    ..surface.get_default_config(&adapter, width, height).unwrap()
+                };
+                surface.configure(&device, &config);
+                (screen::Screen::Window(surface), config)
+            }
+            None => {
+                let config = screen::image_config(width, height);
+                let image = screen::image(&device, &config);
+                (screen::Screen::Image(image), config)
+            }
         };
-        surface.configure(&device, &config);
+        let format = config.format;
 
         let uniform = |label| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -3256,21 +3324,24 @@ impl Renderer {
             return self.skip();
         };
         let mut reconfigure = false;
-        let surface_texture = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) => t,
-            wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
-                // Draw this one, reconfigure for the next. A scaled-down
-                // surface is "suboptimal" on some platforms by design.
-                reconfigure = self.options.render_scale >= 1.0;
-                t
-            }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return self.skip();
-            }
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return self.skip(),
+        let surface_texture = match &mut self.surface {
+            screen::Screen::Image(t) => screen::Drawn::Image(t.clone()),
+            screen::Screen::Window(surface) => match surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(t) => screen::Drawn::Window(t),
+                wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
+                    // Draw this one, reconfigure for the next. A scaled-down
+                    // surface is "suboptimal" on some platforms by design.
+                    reconfigure = self.options.render_scale >= 1.0;
+                    screen::Drawn::Window(t)
+                }
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                    surface.configure(&self.device, &self.config);
+                    return self.skip();
+                }
+                wgpu::CurrentSurfaceTexture::Timeout
+                | wgpu::CurrentSurfaceTexture::Occluded
+                | wgpu::CurrentSurfaceTexture::Validation => return self.skip(),
+            },
         };
 
         let look = self.look;
@@ -3668,7 +3739,7 @@ impl Renderer {
         };
 
         let view = surface_texture
-            .texture
+            .texture()
             .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self
             .device
@@ -4015,7 +4086,9 @@ impl Renderer {
             t.resolve(&mut encoder);
         }
         self.queue.submit([encoder.finish()]);
-        self.queue.present(surface_texture);
+        if let screen::Drawn::Window(t) = surface_texture {
+            self.queue.present(t);
+        }
         if let Some(mut t) = timer {
             t.after_submit(&self.device);
             self.timer = Some(t);
