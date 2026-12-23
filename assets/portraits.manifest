@@ -1,0 +1,23 @@
+# Written by `cargo run -p gc_artbake --release -- --portraits` beside portraits.png
+# and checked by the same with `--check`. Do not edit by hand. Hashes are XXH3-128.
+manifest = 1
+baker = gc_artbake portraits 1
+schema = 1
+pack = 2e901350febfcc35c46187bc81c5d2a8
+pack_bytes = 1823291
+list = f588d5b8ccae71687c1bd2b5bc5628c6
+code = 1c9ed43b3fe66a43eb0421bdef6a55a2
+source models.pak = 4f977e51680f727369084c787cd63d48
+source buildings/bridges.pak = a33a1192b1642fd61d2626377df805ec
+source buildings/brood.pak = a01a9704920ee0c0b7125b4cbdd6fc9d
+source buildings/choir.pak = 9266b7265b6ea629706bcbcdc2d59a4a
+source buildings/concord.pak = c1d3fbbf2609db5a0e1fbb9a9227ec4b
+source buildings/creatures.pak = d4c08b9ffad2aec9f27dd71a4375d702
+source buildings/dams.pak = 09f675c6df8b92dc08410e6a3c9e0f89
+source buildings/ember-defences.pak = 3dec3d7723e970f399cbab0cefea30b8
+source buildings/ember.pak = c8d33889e684cda1e4e2ca0b1193143a
+source buildings/fortifications.pak = 5cae30ccc8f290556c647f0909b8f323
+source buildings/siege-kit.pak = 0034932b38d1231cea070249691c50e2
+source buildings/siege-ramps.pak = cea3a21ba4384e6105ea5db9fd34e530
+source buildings/wall-kits.pak = f5964e0a85b303cbab0339b02824059c
+names = f588d5b8ccae71687c1bd2b5bc5628c6
