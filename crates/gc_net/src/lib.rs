@@ -36,6 +36,6 @@ pub use kit::{HoldView, PingKind, VoteView};
 pub use lan::{
     CAUGHT_UP_TURNS, DEFAULT_PORT, HASH_EVERY, HASHES_KEPT, HOST_TIMEOUT, HostMap, INPUT_DELAY,
     Identity, JOIN_TIMEOUT, LOAD_TIMEOUT, Lan, MAX_DELAY, MIN_DELAY, MatchEvent, PLAYER_TIMEOUT,
-    PORTS, RECONNECT_WAIT, TURN,
+    PORTS, RECONNECT_WAIT, TURN, Turn,
 };
 pub use saved::{read_start, write_start};

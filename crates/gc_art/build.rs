@@ -1,0 +1,76 @@
+//! Join the model packs into one, and tell `src/lib.rs` where everything it
+//! embeds is. A crate of its own, so that this runs when the art changes and
+//! not whenever the game does.
+
+use std::path::{Path, PathBuf};
+
+fn main() {
+    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let assets = manifest_dir.join("../../assets");
+    println!("cargo:rerun-if-changed=build.rs");
+    for pack in [
+        "detail.pak",
+        "detail-ultra.pak",
+        "terrain-ultra.pak",
+        "scenery-ultra.pak",
+        "scenery.pak",
+        "audio/sounds.gcsnd",
+    ] {
+        println!("cargo:rerun-if-changed={}", assets.join(pack).display());
+    }
+    // With `/` on Windows too: the assembler reads `\\` as an escape.
+    let slashed = |dir: &Path| dir.display().to_string().replace('\\', "/");
+    println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
+    println!("cargo:rustc-env=JOINED={}", slashed(&out_dir));
+    join_models(&assets, &out_dir);
+}
+
+/// Join the soldier pack (`assets/models.pak`) and every building pack
+/// (`assets/buildings/*.pak`, by name) into the one model pack the game
+/// embeds. They are kept apart in the repository because GitHub refuses
+/// files over 100 MB, and so each faction's buildings bake on their own.
+fn join_models(assets: &Path, out_dir: &Path) {
+    use gc_assets::model::{ModelTables, Models};
+    let buildings = assets.join("buildings");
+    println!("cargo:rerun-if-changed={}", buildings.display());
+    let mut packs = vec![assets.join("models.pak")];
+    let mut more: Vec<PathBuf> = std::fs::read_dir(&buildings)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "pak"))
+        .collect();
+    more.sort();
+    packs.extend(more);
+    // Load `bytes` as a model pack and hand its models to `then`.
+    fn with_models(
+        bytes: &[u8],
+        then: impl FnOnce(&Models<'_>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        // Tables are read in place, so the bytes must sit 16-byte aligned.
+        let store = gc_assets::aligned_copy(bytes);
+        let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
+        let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
+        then(&Models::from_pack(&pack).map_err(|e| e.to_string())?)
+    }
+    let mut joined = ModelTables::default();
+    for path in &packs {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if let Err(e) = with_models(&bytes, |m| joined.append(m).map_err(|e| e.to_string())) {
+            eprintln!("error: {}: {e}", path.display());
+            std::process::exit(1);
+        }
+    }
+    let mut pack = gc_assets::PackWriter::new();
+    joined.write(&mut pack);
+    let bytes = pack.finish();
+    // The game turns every model off if the joined pack does not load (too
+    // many rows or materials together, say), so fail the build instead.
+    if let Err(e) = with_models(&bytes, |_| Ok(())) {
+        eprintln!("error: the joined model pack does not load: {e}");
+        std::process::exit(1);
+    }
+    std::fs::write(out_dir.join("models.pak"), bytes).expect("write joined model pack");
+}

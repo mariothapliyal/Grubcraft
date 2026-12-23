@@ -3,7 +3,7 @@
 //! Layout (little-endian): magic `GCSN`, version `u32`, clip count `u32`;
 //! then one 20-byte entry per clip (`id u8`, `flags u8`, 2 bytes padding,
 //! `rate u32`, `samples u32`, `offset u32`, `len u32`); then the ADPCM data.
-//! `gc_sfx` writes it; the game embeds it with `include_bytes!`.
+//! `gc_sfx` writes it; the game embeds it (`gc_art`).
 
 use std::fmt;
 

@@ -882,7 +882,7 @@ impl Running {
         }
     }
 
-    /// A played turn is about to be simulated: the highest of our own
+    /// The turn in `pending` has been played: the highest of our own
     /// `Steer`s in it is acknowledged, so the eye stops replaying those.
     pub fn person_ack(&mut self) {
         let side = self.sandbox.side;
@@ -891,7 +891,8 @@ impl Running {
             _ => None,
         });
         if let Some(seq) = acked {
-            self.predict.ack(self.sim_secs(0.0), seq);
+            // They were in it from its start.
+            self.predict.ack(self.sim_secs(-1.0), seq);
         }
     }
 

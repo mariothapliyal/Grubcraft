@@ -7,7 +7,7 @@ use gc_map::{FieldMap, Map};
 use gc_match::terrain_view;
 use gc_platform::tagged_alloc;
 use gc_platform::tagged_alloc::Tag;
-use gc_render::{BoxInstance, Renderer, Terrain};
+use gc_render::{BakedTerrain, BoxInstance, Renderer, Terrain};
 use gc_sim::UnitId;
 use gc_sim::scenario::Drill;
 use gc_ui::menu::MapPreviewKey;
@@ -31,6 +31,16 @@ pub(crate) enum MapKey {
 }
 
 impl MapKey {
+    /// What its trees are seeded with. A Conquest map's are the same in
+    /// every match on it, and on every machine; a Field Battle map's follow
+    /// its seed.
+    pub(crate) fn trees(self) -> u64 {
+        match self {
+            MapKey::Field(k) => k.seed,
+            MapKey::Conquest { choice, seed, .. } => seed ^ choice as u64,
+        }
+    }
+
     pub(crate) fn make(self) -> Map {
         match self {
             MapKey::Field(key) => key.make(),
@@ -167,23 +177,27 @@ pub(crate) fn print_memory(renderer: &Renderer) {
     }
 }
 
-/// Hand the renderer the ground to draw: its heights, and the grass's colour
-/// by land.
-pub(crate) fn set_terrain(renderer: &mut gc_render::Renderer, map: &Map) {
+/// What the renderer draws `map`'s ground with, worked out on this thread:
+/// the grass's colour by land, the bare rock, the water, the shade under the
+/// trees (`canopy`, a count a tile).
+pub(crate) fn baked_ground(map: &Map, canopy: &[u8]) -> BakedTerrain {
     let (tint_side, tint) = terrain_view::ground_tint(map);
-    renderer.set_terrain(&Terrain {
-        size: map.side(),
-        samples_per_tile: gc_map::SAMPLES_PER_TILE,
-        max_height: map.max_height(),
-        water_level: map.water_level(),
-        water_levels: &map.tile_water_levels(),
-        heights: &map.samples,
-        cliff: &map.cliff_cells(),
-        tint: &tint,
-        tint_side,
-        look: &ground_look::ground_look(map),
-        flow: &map.flow,
-    });
+    BakedTerrain::new(
+        &Terrain {
+            size: map.side(),
+            samples_per_tile: gc_map::SAMPLES_PER_TILE,
+            max_height: map.max_height(),
+            water_level: map.water_level(),
+            water_levels: &map.tile_water_levels(),
+            heights: &map.samples,
+            cliff: &map.cliff_cells(),
+            tint: &tint,
+            tint_side,
+            look: &ground_look::ground_look(map),
+            flow: &map.flow,
+        },
+        canopy,
+    )
 }
 
 /// A small square over every cell of ground no regiment can cross.

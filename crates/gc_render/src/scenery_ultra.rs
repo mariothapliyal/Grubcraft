@@ -123,16 +123,12 @@ mod tests {
 
     /// The materials of the committed packs, the ground's then the scenery's.
     fn materials() -> Vec<GroundMaterial> {
-        static GROUND: &gc_assets::Aligned<[u8]> =
-            &gc_assets::Aligned(*include_bytes!("../../../assets/terrain-ultra.pak"));
-        static SCENERY: &gc_assets::Aligned<[u8]> =
-            &gc_assets::Aligned(*include_bytes!("../../../assets/scenery-ultra.pak"));
-        let mut all = Ground::from_pack(&Pack::parse(&GROUND.0).unwrap())
+        let mut all = Ground::from_pack(&Pack::parse(gc_art::terrain_ultra()).unwrap())
             .unwrap()
             .materials
             .to_vec();
         all.extend_from_slice(
-            Ground::extra_from_pack(&Pack::parse(&SCENERY.0).unwrap())
+            Ground::extra_from_pack(&Pack::parse(gc_art::scenery_ultra()).unwrap())
                 .unwrap()
                 .materials,
         );

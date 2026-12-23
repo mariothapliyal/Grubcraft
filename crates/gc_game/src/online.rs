@@ -7,6 +7,7 @@
 //! switching sides, placing, tuning) are off because they would change one
 //! machine's game and not the others'.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gc_match::cover::Cover;
@@ -69,8 +70,13 @@ pub struct Online {
     pub report: Option<String>,
     /// Set when the match is over for this machine, with why.
     pub ended: Option<String>,
-    /// When the last turn was simulated, for smooth movement in between.
-    pub last_turn: Instant,
+    /// Turns that have come due and wait to be played.
+    pub turns: VecDeque<gc_net::Turn>,
+    /// When the turn being played was due.
+    pub playing: Option<Instant>,
+    /// When the turn on screen began, for smooth movement from one to the
+    /// next.
+    pub clock: TurnClock,
     /// The chat box (Enter, Shift+Enter) and the chat and ping lines so far.
     pub chat_box: ChatBox,
     pub lines: Vec<ChatLine>,
@@ -83,18 +89,102 @@ pub struct Online {
     pub start: MatchStart,
     /// The sides the host's computer plays for people who dropped out.
     pub cover: Cover,
+    /// Frames left to draw before the others hear that this machine has its
+    /// world; `None` once they have.
+    settling: Option<u8>,
+}
+
+/// When each turn of a network match is shown: as it comes due, not when a
+/// frame got round to playing it, or what marches would stutter with the
+/// frames. Turns the match's thread needs longer for are all shown a little
+/// later, rather than each when it happens to be done.
+#[derive(Debug)]
+pub struct TurnClock {
+    /// When the turn on screen began.
+    began: Instant,
+    /// How long after it is due a turn is shown.
+    late: Duration,
+    /// Whether the next turn's time has come and it wasn't ready.
+    held: bool,
+}
+
+impl TurnClock {
+    /// The latest a turn is shown for the thread's sake.
+    const LATEST: Duration = Duration::from_millis(40);
+    /// How much sooner each turn is shown than the last, while they are
+    /// ready in time.
+    const EASE: Duration = Duration::from_micros(100);
+
+    fn new(now: Instant) -> TurnClock {
+        TurnClock {
+            began: now,
+            late: Duration::ZERO,
+            held: false,
+        }
+    }
+
+    /// Whether it is time to show the turn that was `due` then.
+    pub fn begins(&self, due: Instant, now: Instant) -> bool {
+        now >= due + self.late
+    }
+
+    /// It is, but the turn isn't ready.
+    pub fn hold(&mut self) {
+        self.held = true;
+    }
+
+    /// The turn that was `due` then is on screen from `now`.
+    pub fn played(&mut self, due: Instant, now: Instant) {
+        self.late = if std::mem::take(&mut self.held) {
+            now.saturating_duration_since(due).min(Self::LATEST)
+        } else {
+            self.late.saturating_sub(Self::EASE)
+        };
+        self.began = (due + self.late).min(now);
+    }
+
+    /// How far into the turn on screen `now` is: at its end, once it has
+    /// been shown for a turn's length.
+    pub fn so_far(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.began).min(gc_net::TURN)
+    }
 }
 
 impl Online {
+    /// A new match's first frames can take seconds, while the graphics
+    /// driver gets ready, and nothing is sent meanwhile. The others have long
+    /// patience only with a machine that is still loading, so it says that
+    /// it has loaded after them.
+    const SETTLING: u8 = 3;
+
+    /// Whether to tell the others now that this machine has its world:
+    /// once, after [`Online::SETTLING`] frames. Ask once a frame.
+    pub fn settled(&mut self) -> bool {
+        match &mut self.settling {
+            Some(0) => {
+                self.settling = None;
+                true
+            }
+            Some(frames) => {
+                *frames -= 1;
+                false
+            }
+            None => false,
+        }
+    }
+
     pub fn new(host: bool, start: MatchStart) -> Online {
         Online {
+            settling: Some(Online::SETTLING),
             host,
             notice: None,
             desync: None,
             reported_turn: None,
             report: None,
             ended: None,
-            last_turn: Instant::now(),
+            turns: VecDeque::new(),
+            playing: None,
+            clock: TurnClock::new(Instant::now()),
             chat_box: ChatBox::default(),
             lines: Vec::new(),
             pings: Vec::new(),
@@ -201,6 +291,15 @@ impl Online {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machine_says_it_has_loaded_once_and_after_its_first_frames() {
+        let start = crate::unfinished::tests::start();
+        let mut online = Online::new(false, start);
+        let said: Vec<bool> = (0..8).map(|_| online.settled()).collect();
+        assert_eq!(said.iter().filter(|&&s| s).count(), 1);
+        assert!(said[usize::from(Online::SETTLING)]);
+    }
     use gc_map::map_hash;
 
     #[test]
@@ -243,6 +342,42 @@ mod tests {
             map_hash(&a, &covered(&wood)),
             map_hash(&a, &covered(&grass))
         );
+    }
+
+    /// Turns the thread is slow with are all shown as late as the slowest,
+    /// so that what marches does so evenly, and sooner again once it keeps
+    /// up.
+    #[test]
+    fn slow_turns_are_shown_evenly() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let due = |turn: u32| start + gc_net::TURN * turn;
+        let mut clock = TurnClock::new(start);
+        assert!(!clock.begins(due(1), due(1) - ms(1)));
+        // In time: the turn begins when it is due, whenever the frame came.
+        clock.played(due(1), due(1) + ms(4));
+        assert_eq!(clock.so_far(due(1) + ms(4)), ms(4));
+        // The next is ready 9 ms late, and the one after is held as long
+        // though it is ready at once.
+        clock.hold();
+        clock.played(due(2), due(2) + ms(9));
+        assert_eq!(clock.so_far(due(2) + ms(9)), Duration::ZERO);
+        assert!(!clock.begins(due(3), due(3) + ms(8)));
+        assert!(clock.begins(due(3), due(3) + ms(9)));
+        clock.played(due(3), due(3) + ms(9));
+        assert!(clock.so_far(due(3) + ms(9)) <= TurnClock::EASE);
+        // Kept up with long enough, turns are shown when they are due.
+        for turn in 4..200 {
+            assert!(clock.begins(due(turn), due(turn) + ms(9)));
+            clock.played(due(turn), due(turn) + ms(9));
+        }
+        assert!(clock.begins(due(200), due(200)));
+        // Nothing is held longer than the limit, and a turn on screen
+        // stands at its end until the next.
+        clock.hold();
+        clock.played(due(200), due(204));
+        assert!(clock.begins(due(205), due(205) + TurnClock::LATEST));
+        assert_eq!(clock.so_far(due(300)), gc_net::TURN);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/gc_fixed",
+    "crates/gc_art",
     "crates/gc_assets",
     "crates/gc_audio",
     "crates/gc_data",
@@ -33,6 +34,7 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 gc_fixed = { path = "crates/gc_fixed" }
+gc_art = { path = "crates/gc_art" }
 gc_assets = { path = "crates/gc_assets" }
 gc_audio = { path = "crates/gc_audio" }
 gc_data = { path = "crates/gc_data" }

@@ -261,8 +261,7 @@ impl Running {
     pub fn fell_scenery(&mut self) {
         // Trees come down for the viewer only where it can see, and not
         // for a rejoining player catching up on ticks long past.
-        let catching_up = self.online.is_some() && self.menu.net().catching_up();
-        let watch = !catching_up;
+        let watch = !self.catching_up();
         for (tile, burnt) in cleared(self.world.events()) {
             let scenery = &self.scenery;
             if watch && (self.reveal_all || self.fog.sees_tile(tile)) {

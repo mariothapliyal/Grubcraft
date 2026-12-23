@@ -60,6 +60,7 @@ Main at 4827c14, 2026-12-21. Nothing in the repository was changed. Paths are fr
   - `gc_game/build.rs:45-47,70-100` parses and rewrites 320 MB of models on every commit or branch switch, because it watches `.git/HEAD` and `refs/heads`.
   - Nothing in `gc_assets` needs `'static`: `Pack::parse` and every view borrow for `'a`. Only the loaders listed above do.
   - Honest limit: mapping does not lower RAM by itself. The embedded bytes are read-only pages that the system already loads on demand and can drop.
+- Done 2026-12-23: `crates/gc_art` embeds the packs with the assembler, so the compiler no longer reads them, and joins the models only when one changes. What is below is still to do; `gc_art`'s functions are the one place to change.
 - Change:
   1. Bundle step writes `art-<hash>.pak` (joined models, ground, scenery, detail, sounds) to `Contents/Resources` or beside the exe. Keep the small data pack embedded.
   2. `gc_platform::art::open()` maps it once (`memmap2`, or `mmap`/`MapViewOfFile` by hand) and leaks the mapping, which gives `&'static [u8]`, so the loaders change by one line each. Developer builds map the files in `assets/` directly, which also removes `join_models` from `build.rs` (join at bundle time, or load the 13 packs through `ModelTables`).

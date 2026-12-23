@@ -1,4 +1,4 @@
-//! A match's start as its recording keeps it (`gc_replay::Header::lobby`),
+//! A match's start as its recording keeps it (`gc_replay::Header::resume`),
 //! so the game can seat everyone again and go on with the match: the same
 //! bytes the host starts one with, under the protocol they are in.
 
@@ -6,8 +6,9 @@ use gc_ui::lobby::MatchStart;
 
 use crate::proto::{Msg, PROTOCOL};
 
-/// The lobby `start` came from.
-pub fn write_start(start: &MatchStart) -> Vec<u8> {
+/// The lobby `start` came from, and what its computer players' tempers were
+/// rolled with.
+pub fn write_start(start: &MatchStart, roll: u64) -> Vec<u8> {
     let msg = Msg::Start {
         map_hash: 0,
         settings: start.settings.clone(),
@@ -16,14 +17,17 @@ pub fn write_start(start: &MatchStart) -> Vec<u8> {
         input_delay: 0,
     };
     let mut bytes = vec![PROTOCOL];
+    bytes.extend(roll.to_le_bytes());
     bytes.extend(msg.encode());
     bytes
 }
 
-/// The start [`write_start`] wrote, with no seed (the recording has it);
-/// `None` for bytes this build can't read, another build's included.
-pub fn read_start(bytes: &[u8]) -> Option<MatchStart> {
-    let (&protocol, msg) = bytes.split_first()?;
+/// The start and roll [`write_start`] wrote, with no seed (the recording
+/// has it); `None` for bytes this build can't read, another build's
+/// included.
+pub fn read_start(bytes: &[u8]) -> Option<(MatchStart, u64)> {
+    let (&protocol, rest) = bytes.split_first()?;
+    let (&roll, msg) = rest.split_first_chunk()?;
     if protocol != PROTOCOL {
         return None;
     }
@@ -33,12 +37,15 @@ pub fn read_start(bytes: &[u8]) -> Option<MatchStart> {
             players,
             you,
             ..
-        } => Some(MatchStart {
-            settings,
-            players,
-            local_player: usize::from(you),
-            seed: None,
-        }),
+        } => {
+            let start = MatchStart {
+                settings,
+                players,
+                local_player: usize::from(you),
+                seed: None,
+            };
+            Some((start, u64::from_le_bytes(roll)))
+        }
         _ => None,
     }
 }
@@ -66,8 +73,9 @@ mod tests {
             local_player: 1,
             seed: Some(5),
         };
-        let bytes = write_start(&start);
-        let back = read_start(&bytes).expect("readable");
+        let bytes = write_start(&start, u64::MAX - 7);
+        let (back, roll) = read_start(&bytes).expect("readable");
+        assert_eq!(roll, u64::MAX - 7);
         assert_eq!(back.settings, start.settings);
         assert_eq!(back.players, start.players);
         assert_eq!((back.local_player, back.seed), (1, None));

@@ -26,6 +26,7 @@ use gc_ui::powers::{POWER_KEYS, PowerButton};
 use glam::{Vec2, Vec3};
 
 use crate::conquest_card::Action;
+use crate::past::Winding;
 use crate::{Running, from_fx_vec, fx_vec, overlay, sounds};
 use gc_map::{Kind, Map};
 use gc_match::battle::party_name;
@@ -230,7 +231,7 @@ pub struct HudState {
     right_held: bool,
     /// Indices of the selected regiments, sorted; scratch for each frame.
     picked: Vec<u32>,
-    terrain: MinimapTerrain,
+    pub(crate) terrain: MinimapTerrain,
     dots: Vec<Dot>,
     nodes: Vec<NodeDot>,
     blocks: Vec<Block>,
@@ -272,10 +273,6 @@ pub struct HudState {
 const EXECUTE_CONFIRM_SECONDS: f32 = 3.0;
 
 impl HudState {
-    pub fn set_terrain(&mut self, hm: &Map) {
-        self.terrain = minimap_terrain(hm);
-    }
-
     pub fn press_left(&mut self) {
         self.input.left_pressed = true;
         self.left_held = true;
@@ -961,8 +958,12 @@ impl Running {
         let in_net_match = self.online.as_ref().is_some_and(|o| o.ended.is_none());
         let (hold, vote, pauses_left, catch_up) = if in_net_match {
             let lan = self.menu.network();
-            let catch_up = (lan.rejoin_progress())
-                .map(|(done, total)| gc_ui::match_kit::CatchUpBanner { done, total });
+            let catch_up =
+                (lan.rejoin_progress()).map(|(done, total)| gc_ui::match_kit::CatchUpBanner {
+                    rejoining: true,
+                    done,
+                    total,
+                });
             (
                 lan.hold(),
                 lan.surrender_vote(),
@@ -970,7 +971,8 @@ impl Running {
                 catch_up,
             )
         } else {
-            (None, None, None, None)
+            let winding = (self.watching.as_ref()).and_then(|w| w.winding.as_ref());
+            (None, None, None, winding.map(Winding::banner))
         };
         if let Some(o) = &mut self.online {
             o.tidy_pings(now_ms);
@@ -2379,10 +2381,11 @@ impl Running {
     /// types, with the same side to command. The field is cleared: the two
     /// tables number their troops differently, so one world cannot hold both.
     fn restart_sandbox(&mut self, roster: bool) {
-        let (side, faction) = (self.sandbox.side, self.hud.place_faction);
-        self.restart_match(MatchKind::Sandbox { roster });
+        let (side, faction, yaw) = (self.sandbox.side, self.hud.place_faction, self.camera.yaw);
+        self.start_match_now(MatchKind::Sandbox { roster });
         self.sandbox.side = side;
         self.hud.place_faction = faction;
+        self.camera.yaw = yaw;
         self.say(if roster {
             "Sandbox started again on the roster table: troops of every faction. The field is clear."
         } else {

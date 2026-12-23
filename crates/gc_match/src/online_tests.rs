@@ -193,7 +193,7 @@ fn three_machines_play_a_lobby_battle_with_computer_players_on_a_generated_map()
         for (i, (l, m)) in lans.iter_mut().zip(&mut matches).enumerate() {
             l.pump(now);
             while m.world.tick_count() < limit
-                && let Some(turn) = l.next_turn(now)
+                && let Some(turn) = l.next_turn(now).map(|t| t.orders)
             {
                 m.play_turn(&turn);
                 let tick = m.world.tick_count();
@@ -344,7 +344,7 @@ fn the_computer_plays_a_dropped_players_side_until_they_rejoin() {
                 let (l, m) = (&mut lans[i], &mut matches[i]);
                 l.pump(now);
                 while m.world.tick_count() < until
-                    && let Some(turn) = l.next_turn(now)
+                    && let Some(turn) = l.next_turn(now).map(|t| t.orders)
                 {
                     m.play_turn(&turn);
                     let tick = m.world.tick_count();

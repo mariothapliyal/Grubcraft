@@ -17,6 +17,7 @@ pub mod guide;
 pub mod hero;
 pub mod hud;
 pub mod icons;
+pub mod loading;
 pub mod lobby;
 pub mod match_kit;
 pub mod menu;

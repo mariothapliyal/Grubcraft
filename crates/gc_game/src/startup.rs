@@ -23,9 +23,10 @@ use crate::art::Art;
 use crate::camera::RtsCamera;
 use crate::convert::mb;
 use crate::map_keys::{
-    battle_map, battle_map_hash, blocked_marks, make_drill, make_map, set_terrain, tier_of,
+    baked_ground, battle_map, battle_map_hash, blocked_marks, make_drill, make_map, tier_of,
 };
-use crate::match_setup::{MatchKind, Play, UnitTable};
+use crate::match_setup::{MatchKind, Play, UnitTable, WatchFrom};
+use crate::match_thread::MatchThread;
 use crate::options::Options;
 use crate::puppets::Puppets;
 use crate::selection::Picked;
@@ -158,10 +159,7 @@ impl App {
             Some(def) => Arc::new(Map::from_def(def)),
             None => make_map(first_key),
         });
-        tagged_alloc::scope(Tag::Render, || {
-            set_terrain(&mut renderer, &heightmap);
-        });
-        self.memory_timeline.mark("map generated + uploaded");
+        self.memory_timeline.mark("map generated");
 
         let game_data = data::load();
         let detail = models::load_detail()
@@ -244,7 +242,9 @@ impl App {
                 scenery::Scenery::new(&heightmap, opts.seed, &scenery_models)
             }
         });
-        renderer.set_canopy(&scenery.canopy());
+        tagged_alloc::scope(Tag::Render, || {
+            renderer.set_terrain(baked_ground(&heightmap, &scenery.canopy()));
+        });
         let building_table = buildings::Table::new(&game_data);
         let (world, prev_positions, pending) = tagged_alloc::scope(Tag::Sim, || {
             let mut world = World::new(&MatchSetup {
@@ -327,7 +327,7 @@ impl App {
         assert!(!opts.crash_test, "--crash-test: a deliberate panic");
 
         let mut hud_state = hud::HudState::default();
-        hud_state.set_terrain(&heightmap);
+        hud_state.terrain = hud::minimap_terrain(&heightmap);
         // An empty-field sandbox starts with the Place panel open.
         hud_state.placer = opts.sandbox;
         let settings_path = gc_ui::settings::settings_path();
@@ -391,6 +391,7 @@ impl App {
             world,
             drill,
             minds,
+            thread: MatchThread::new(),
             parties: sandbox_parties(),
             battle: None,
             matches: 0,
@@ -429,7 +430,7 @@ impl App {
             units,
             other_units,
             play: Play::Field,
-            buildings: building_table,
+            buildings: Arc::new(building_table),
             // The showroom hides the panel (H shows it).
             sandbox: Sandbox {
                 ..Sandbox::new(opts.sandbox)
@@ -481,6 +482,7 @@ impl App {
                 tick_time: Duration::ZERO,
                 tick_max: Duration::ZERO,
                 ticks: 0,
+                tick_waited: Duration::ZERO,
                 ai_time: Duration::ZERO,
             },
             overlay: opts.overlay,
@@ -538,6 +540,8 @@ impl App {
             ui_input: UiInput::default(),
             ui_quads: Vec::with_capacity(512),
             hud: hud_state,
+            loading: None,
+            shelf: unfinished::Shelf::default(),
             menu_open: show_menu,
             updater,
             match_started: !show_menu,
@@ -570,6 +574,7 @@ impl App {
         if let Some(r) = self.running.as_mut() {
             r.fresh_puppets();
             r.menu.set_in_match(r.match_started);
+            r.look_for_unfinished();
             if let Some(unit) = &opts.viewer {
                 r.open_viewer(unit);
             }
@@ -595,13 +600,17 @@ impl App {
                 let mut setup =
                     battle::quick_battle(level, r.menu.settings(), opts.seed, opts.players);
                 opts.set_sky(&mut setup);
-                r.start_match(MatchKind::Battle(setup));
+                r.start_match_now(MatchKind::Battle(setup));
             }
             if let Some(path) = &opts.watch {
                 match gc_replay::Replay::load(path) {
                     Ok(replay) => {
                         match replays::unplayable(&replay.info(), &r.unit_types(), r.capacities) {
-                            None => r.start_match(MatchKind::Replay(Box::new(replay))),
+                            None => {
+                                let replay = Arc::new(replay);
+                                let from = watch_from();
+                                r.start_match_now(MatchKind::Replay { replay, from });
+                            }
                             Some(why) => {
                                 logln!("grubcraft: can't watch {}: {why}", path.display());
                                 // Main clears the message: tell it once the menu is open.
@@ -621,32 +630,42 @@ impl App {
             if let Some(choice) = opts.conquest {
                 let mut setup = conquest::quick_conquest(choice, r.menu.settings(), opts.seed);
                 opts.set_sky(&mut setup);
-                r.start_match(MatchKind::Battle(setup));
+                r.start_match_now(MatchKind::Battle(setup));
             }
             if opts.siege {
-                r.start_match(MatchKind::Sandbox { roster: true });
+                r.start_match_now(MatchKind::Sandbox { roster: true });
                 r.siege_scene = Some(0);
             }
             if opts.wall_scene {
                 // In a Conquest match (`--conquest`), so its soldiers man walls.
                 if opts.conquest.is_none() {
                     let setup = conquest::quick_conquest(0, r.menu.settings(), opts.seed);
-                    r.start_match(MatchKind::Battle(setup));
+                    r.start_match_now(MatchKind::Battle(setup));
                 }
                 r.wall_scene = Some(0);
             }
             if opts.bridge_scene {
                 if opts.conquest.is_none() {
                     let setup = conquest::quick_conquest(0, r.menu.settings(), opts.seed);
-                    r.start_match(MatchKind::Battle(setup));
+                    r.start_match_now(MatchKind::Battle(setup));
                 }
                 r.bridge_scene = Some((0, [Vec2::ZERO; 2]));
             }
             if let Some(n) = opts.gate_march {
-                r.start_match(MatchKind::Sandbox { roster: true });
+                r.start_match_now(MatchKind::Sandbox { roster: true });
                 r.gate_scene = Some((0, n));
             }
         }
         Ok(())
     }
+}
+
+/// `GC_WATCH_FROM=SECONDS`: a developer's convenience for looking at a late
+/// moment of a long match.
+fn watch_from() -> Option<WatchFrom> {
+    let secs = std::env::var("GC_WATCH_FROM").ok()?.parse::<u32>().ok()?;
+    Some(WatchFrom {
+        tick: secs.saturating_mul(gc_sim::TICKS_PER_SECOND),
+        centre: None,
+    })
 }

@@ -76,6 +76,8 @@ pub enum MenuAction {
     None,
     /// Close the menu and carry on with the current match.
     Resume,
+    /// Go on with the unfinished match of [`Menu::set_unfinished`].
+    Continue,
     /// The Surrender item was confirmed: the game calls the surrender vote
     /// (a network battle) or concedes at once (offline).
     Surrender,
@@ -269,6 +271,8 @@ pub struct Menu<N: Network = LocalNetwork> {
     graphics: GraphicsStatus,
     /// The main menu's update line, when there is news.
     update: Option<UpdateNote>,
+    /// See [`Menu::set_unfinished`].
+    unfinished: Option<String>,
 }
 
 /// Vertical flow of equally wide rows.
@@ -296,9 +300,24 @@ const UPDATE_STRIP_H: i32 = 44;
 
 /// The main menu's update line, on a strip of cloth under its panel (`main`):
 /// what the updater says, with Update, Restart now or Try again beside it.
-/// The action of a clicked button.
-fn update_strip(ui: &mut Ui, main: Rect, note: &UpdateNote) -> Option<MenuAction> {
+/// The action of a clicked button. With an `unfinished` match, it says what
+/// updating may cost.
+fn update_strip(
+    ui: &mut Ui,
+    main: Rect,
+    note: &UpdateNote,
+    unfinished: bool,
+) -> Option<MenuAction> {
+    let warned;
     let (text, ink, button) = match note {
+        UpdateNote::Available(text) if unfinished => {
+            warned = format!("{text}. Finish your match before you update.");
+            (
+                warned.as_str(),
+                theme::INK,
+                Some(("Update", MenuAction::Update)),
+            )
+        }
         UpdateNote::Available(text) => (
             text.as_str(),
             theme::INK,
@@ -378,6 +397,7 @@ impl<N: Network> Menu<N> {
             primer_faction: Faction::EmberClans,
             graphics: GraphicsStatus::default(),
             update: None,
+            unfinished: None,
         }
     }
 
@@ -505,6 +525,14 @@ impl<N: Network> Menu<N> {
     /// frame the menu is open.
     pub fn set_update(&mut self, note: Option<UpdateNote>) {
         self.update = note;
+    }
+
+    /// The match the main menu offers to go on with, as "Conquest, 23:40"
+    /// (`None`: there is none).
+    pub fn set_unfinished(&mut self, what: Option<&str>) {
+        if self.unfinished.as_deref() != what {
+            self.unfinished = what.map(String::from);
+        }
     }
 
     /// Whether a match is running behind the menu, which adds Resume.
@@ -650,7 +678,10 @@ impl<N: Network> Menu<N> {
     fn main_screen(&mut self, ui: &mut Ui, escape: bool) -> MenuAction {
         let (w, h) = ui.screen;
         let surrender = self.in_match && self.surrender != SurrenderItem::Hidden;
-        let count = 8 + i32::from(self.in_match) + i32::from(surrender);
+        let count = 8
+            + i32::from(self.in_match)
+            + i32::from(surrender)
+            + i32::from(self.unfinished.is_some());
         // The update line goes under the panel, between matches. The panel
         // makes room for it only in a window too short to fit it below, so
         // the buttons don't move when the line appears in most windows.
@@ -687,7 +718,20 @@ impl<N: Network> Menu<N> {
         if self.in_match && ui.button(stack.next(button_h), "Resume", ButtonStyle::Primary, true) {
             action = MenuAction::Resume;
         }
-        let primary = if self.in_match {
+        // The match that was left comes first: the way back in.
+        if let Some(what) = &self.unfinished {
+            let style = if self.in_match {
+                ButtonStyle::Normal
+            } else {
+                ButtonStyle::Primary
+            };
+            let r = stack.next(button_h);
+            let label = fit(&format!("Continue ({what})"), 2, r.w - 16);
+            if ui.button(r, &label, style, true) {
+                action = MenuAction::Continue;
+            }
+        }
+        let primary = if self.in_match || self.unfinished.is_some() {
             ButtonStyle::Normal
         } else {
             ButtonStyle::Primary
@@ -737,7 +781,7 @@ impl<N: Network> Menu<N> {
         }
         if show_update
             && let Some(note) = &self.update
-            && let Some(asked) = update_strip(ui, panel, note)
+            && let Some(asked) = update_strip(ui, panel, note, self.unfinished.is_some())
         {
             action = asked;
         }
@@ -2812,6 +2856,27 @@ mod tests {
         let action = std::mem::replace(&mut h.last, MenuAction::None);
         h.frame(UiInput::default());
         action
+    }
+
+    #[test]
+    fn the_main_menu_goes_on_with_an_unfinished_match() {
+        let mut h = Harness::new();
+        h.frame(UiInput::default());
+        assert!(!h.has("Continue"));
+        h.menu.set_unfinished(Some("Conquest, 23:40"));
+        h.menu
+            .set_update(Some(UpdateNote::Available("A newer build is out".into())));
+        h.frame(UiInput::default());
+        assert!(h.has("Continue (Conquest, 23:40)"));
+        // Updating may leave it behind, which the update line says.
+        assert!(h.has("before you update"));
+        assert!(matches!(
+            action_of_click(&mut h, "Continue"),
+            MenuAction::Continue
+        ));
+        h.menu.set_unfinished(None);
+        h.frame(UiInput::default());
+        assert!(!h.has("Continue") && !h.has("before you update"));
     }
 
     #[test]

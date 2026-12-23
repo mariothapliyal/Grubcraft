@@ -108,7 +108,7 @@ Collected here so they're easy to find; detailed in [10 · Architecture](10-arch
 5. **One instanced draw per model and level of detail**, 64 bytes per soldier (`SoldierInstance`; 16 bytes was the target).
 6. **Commander View.** Zooming out makes rendering *cheaper*. The terrain follows the same rule: each 32 × 32-tile chunk is drawn at one of four levels of detail by its distance from the eye (8,192, 2,048, 512 or 128 triangles), so the cost of the ground stops growing with the map's size once most of it is far away. The sun's shadow pass draws the same levels. `RenderStats` has the terrain triangles of both passes and the chunk count at each level.
 7. **Target: baked terrain lighting** for the fixed per-map sun, so only dynamic objects cast real-time shadows. Today the terrain also casts into the shadow map in real time; baking waits on a profile showing the shadow pass costs too much.
-8. **Zero-copy, GPU-ready asset packs,** compiled into the executable with `include_bytes!` and read in place.
+8. **Zero-copy, GPU-ready asset packs,** embedded in the executable (the art by the assembler, `gc_art`) and read in place.
 9. **Fixed pools, zero allocations per tick**, verified by test.
 10. **Incremental fog of war.** The first step is built (vision timers per party, for regiments in cover); sight ranges and the explored layer were built with Conquest fog of war (step 5b, 2026-10-17).
 11. **Target: shared flow fields** for armies heading the same way. Pathing uses waypoint routes for now.

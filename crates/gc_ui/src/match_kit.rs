@@ -329,10 +329,13 @@ pub struct PauseBanner<'a> {
     pub pauses_left: Option<u8>,
 }
 
-/// A rejoining player's game replaying the match so far: turns played and
-/// all the turns to catch up on.
+/// A match being played through in a hurry: turns played and all the turns
+/// to play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CatchUpBanner {
+    /// A rejoining player catches up with the others; else a replay is
+    /// wound on.
+    pub rejoining: bool,
     pub done: u32,
     pub total: u32,
 }
@@ -346,10 +349,18 @@ impl CatchUpBanner {
 
 /// The lines of the catch-up banner.
 pub fn catch_up_lines(c: &CatchUpBanner) -> [String; 2] {
-    [
-        format!("Rejoining: catching up, {}%", c.percent()),
-        "The computer plays your side until you have caught up.".into(),
-    ]
+    let percent = c.percent();
+    if c.rejoining {
+        [
+            format!("Rejoining: catching up, {percent}%"),
+            "The computer plays your side until you have caught up.".into(),
+        ]
+    } else {
+        [
+            format!("Winding the replay on, {percent}%"),
+            "Every tick of it is played on the way.".into(),
+        ]
+    }
 }
 
 /// The ping wheel while Alt and the left button are held: where the press
@@ -1449,24 +1460,23 @@ mod tests {
     #[test]
     fn the_catch_up_banner_says_how_far_and_draws_a_bar() {
         let c = CatchUpBanner {
+            rejoining: true,
             done: 600,
             total: 1000,
         };
         assert_eq!(c.percent(), 60);
         assert_eq!(catch_up_lines(&c)[0], "Rejoining: catching up, 60%");
-        assert_eq!(CatchUpBanner { done: 5, total: 0 }.percent(), 100);
+        let none = CatchUpBanner {
+            rejoining: false,
+            done: 5,
+            total: 0,
+        };
+        assert_eq!(catch_up_lines(&none)[0], "Winding the replay on, 100%");
         let field = Rect::new(0, 0, 1280, 720);
         let mut with = DrawList::default();
         catch_up_banner(&mut with, field, &c);
         let mut half = DrawList::default();
-        catch_up_banner(
-            &mut half,
-            field,
-            &CatchUpBanner {
-                done: 0,
-                total: 1000,
-            },
-        );
+        catch_up_banner(&mut half, field, &CatchUpBanner { done: 0, ..c });
         assert!(!with.quads.is_empty());
         // The bar fills: more of it is drawn at 60% than at none.
         let area = |d: &DrawList| {

@@ -12,8 +12,8 @@
 //! by distance, and their instances sorted into one batch per model and
 //! level for the renderer ([`Scenery::frame`]).
 
+use gc_assets::Pack;
 use gc_assets::scenery::{Family, LODS};
-use gc_assets::{Aligned, Pack};
 use gc_map::def::Land;
 use gc_map::grown::Habitat;
 use gc_map::{Kind as Site, Map};
@@ -23,15 +23,11 @@ use gc_render::{
 use glam::{Vec2, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The scenery models, baked by `tools/gc_scenebake` and embedded in the
-/// executable.
-static PACK: &Aligned<[u8]> = &Aligned(*include_bytes!("../../../assets/scenery.pak"));
-
-/// Load the embedded scenery pack onto the GPU and index its models by
-/// name. An error means the committed pack is broken: the game runs
-/// without scenery.
+/// Load the embedded scenery pack (baked by `tools/gc_scenebake`) onto the
+/// GPU and index its models by name. An error means the committed pack is
+/// broken: the game runs without scenery.
 pub fn load(renderer: &mut gc_render::Renderer) -> Result<SceneryModels, String> {
-    let pack = Pack::parse(&PACK.0).map_err(|e| format!("embedded scenery pack: {e}"))?;
+    let pack = Pack::parse(gc_art::scenery()).map_err(|e| format!("embedded scenery pack: {e}"))?;
     let scenery = gc_assets::scenery::Scenery::from_pack(&pack)
         .map_err(|e| format!("embedded scenery pack: {e}"))?;
     renderer.set_scenery(&scenery)?;
@@ -802,7 +798,7 @@ impl Scenery {
     }
 
     /// How thickly trees stand over each tile, for the ground's colour
-    /// ([`gc_render::Renderer::set_canopy`]): the sum over the trees of
+    /// ([`gc_render::BakedTerrain::new`]): the sum over the trees of
     /// their crowns' area in tiles (times 2.5, so a tree 1.5 tiles across
     /// counts about 6), row by row, a byte a tile. Everything the map grows;
     /// felling does not change it (it is the woods the ground grew under).

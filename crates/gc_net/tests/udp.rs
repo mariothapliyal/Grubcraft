@@ -101,7 +101,7 @@ fn two_machines_find_each_other_and_play_in_lockstep() {
             let now = Instant::now();
             lans[i].pump(now);
             while worlds[i].tick_count() < TURNS
-                && let Some(turn) = lans[i].next_turn(now)
+                && let Some(turn) = lans[i].next_turn(now).map(|t| t.orders)
             {
                 worlds[i].tick(&turn);
                 let tick = worlds[i].tick_count();

@@ -16,7 +16,7 @@
 //! state hash, the second world must come to the same one
 //! ([`Ticked::parted`]).
 
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -177,6 +177,23 @@ impl Twin {
                 Ok(done) => self.keep(done),
                 Err(TryRecvError::Empty) => return false,
                 Err(TryRecvError::Disconnected) => self.fell_over(),
+            }
+        }
+        true
+    }
+
+    /// [`Twin::ready`], but give it up to `wait` to be so.
+    pub fn ready_within(&mut self, wait: Duration) -> bool {
+        let until = Instant::now() + wait;
+        while !self.ready() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            match self.done.recv_timeout(left) {
+                Ok(done) => self.keep(done),
+                Err(RecvTimeoutError::Timeout) => return false,
+                Err(RecvTimeoutError::Disconnected) => self.fell_over(),
             }
         }
         true

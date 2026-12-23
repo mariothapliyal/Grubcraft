@@ -211,7 +211,7 @@ impl Match {
                 let now = self.net.now();
                 self.lans[i].pump(now);
                 while self.worlds[i].tick_count() < until
-                    && let Some(turn) = self.lans[i].next_turn(now)
+                    && let Some(turn) = self.lans[i].next_turn(now).map(|t| t.orders)
                 {
                     self.recorders[i].tick(&mut self.worlds[i], &turn);
                     let tick = self.worlds[i].tick_count();

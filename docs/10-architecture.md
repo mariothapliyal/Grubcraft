@@ -8,7 +8,7 @@ This is the engineering plan for an RTS that is lightweight without looking or p
 2. **Simulate little, show a lot.** The deterministic simulation tracks hundreds of regiments; the screen shows thousands of soldiers. The expensive-looking part is presentation, which can be approximate.
 3. **Send inputs, not state.** Lockstep networking means bandwidth and replays scale with *player actions*, not army size.
 4. **Allocate once.** All gameplay memory is reserved at match load from fixed-capacity pools. Zero heap allocations per simulation tick, verified by tests.
-5. **Data on disk is data in memory.** Assets are stored in GPU-ready, zero-copy layouts, so loading is mostly copying bytes. *(Target: memory-mapping the packs so the operating system pages them in. Today both packs are compiled into the executable with `include_bytes!`; nothing is mapped.)*
+5. **Data on disk is data in memory.** Assets are stored in GPU-ready, zero-copy layouts, so loading is mostly copying bytes. *(Target: memory-mapping the packs so the operating system pages them in. Today every pack is embedded in the executable; nothing is mapped.)*
 6. **Own the stack, keep it small.** A small number of well-chosen libraries for windowing, GPU access and audio output; everything game-specific is ours and sized to fit.
 
 ## Stack
@@ -45,14 +45,15 @@ No general-purpose engine, no ECS framework, no async runtime, no scripting VM i
  └─────────────────────────────────────┘
 ```
 
-The diagram is the plan. Today the frame, the simulation, the minds and the network all run on one thread (the main thread); the threads that exist are small (see [game app](codebase/game-app.md)).
+The diagram is the plan. Today the frame, the window and the network run on the main thread; the simulation's next tick and the computer players' thinking run beside them on the match's own thread (see [game app](codebase/game-app.md) and the last paragraph of this section).
 
 - About five threads total (six on a machine running AI players), once the sim and net threads of the plan exist. No thread pool during play; match loading uses scoped threads to decode in parallel, then they exit.
 - The **main thread** must own the window on macOS. It runs input, UI, presentation and rendering.
-- The **sim thread** (planned, not built: the simulation runs on the main thread today) is single-threaded and deterministic. At the target scale a tick costs ~1 to 2 ms out of 50 ms, so parallelising the sim is unnecessary and would only add determinism risk.
+- The **sim thread** (planned; its first part is built, see below: the match's next tick runs on a thread of its own) is single-threaded and deterministic. At the target scale a tick costs ~1 to 2 ms out of 50 ms, so parallelising the sim is unnecessary and would only add determinism risk.
 - Threads communicate through fixed-size lock-free ring buffers and a triple-buffered snapshot. No locks on hot paths.
 - *(Target)* An **AI thread** runs on the host (and in solo play) when the match has AI players or world parties with minds. It reads the latest snapshot and sends commands into the host's turn bundle exactly like a remote player, so it never slows the sim and cannot cause a desync; other machines don't run it. See [AI players and world parties](#ai-players-and-world-parties).
 - **Built so far (M1):** one thread. The sim ticks inside the main thread's frame loop (at most eight ticks per frame, so 4× speed keeps up at 30 fps) and the renderer interpolates between the last two ticks; the sim and net threads arrive with networking in M2. Computer players think on the main thread just before each tick (about 0.003 ms a tick for two of them). The Warlord's rehearsals (AI-2) run on worker threads, the cores less two (at least one), while the game goes on, and a live game never waits for them, so the AI still needs no thread of its own.
+- **Built (2026-12-23):** the match plays on a thread of its own. Two identical worlds a tick apart: the frame reads the front one, and the thread plays the next tick on the other and does the computer players' thinking, then the two change places (`gc_match::twin`, `gc_game/src/match_thread.rs`). A match is made behind a loading screen on a thread (`making.rs`), a match left unfinished is played on to where it stopped on the same thread, a replay is wound on on another (`gc_match::rebuild`), and recordings are written by a saver thread that is only told what is new (`gc_replay::saver`). The frame still plays ticks itself for the sandbox and its tools, for a rejoin catching up and when `GC_MATCH_THREAD=0` is set.
 
 ## Workspace layout
 
@@ -73,6 +74,7 @@ grubcraft/
 │  ├─ gc_ui/         game UI (immediate mode; menus, lobby, settings, battle HUD minimap and army tray built)
 │  ├─ gc_audio/      mixer, voices, ADPCM decoder, music layers, cpal output
 │  ├─ gc_assets/     pack and manifest formats, asset ids (packs are embedded; an mmap loader is a target)
+│  ├─ gc_art/        the art and sound built into the executable, by the assembler
 │  ├─ gc_replay/     replay file, recorder, headless runner, golden checks
 │  ├─ gc_platform/   per-OS glue: memory stats, the log file and crash reports
 │  └─ gc_game/       the application: states, input mapping, glue

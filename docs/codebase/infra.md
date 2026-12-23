@@ -15,6 +15,7 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
 | `gc_map` | 16,205 | Every map: shipped RON, recipes, Classic Wilds, grown "Living Land", Siege stories | `gc_sim`, `gc_fixed` |
 | `gc_platform` | 1,823 | Log file, crash reports, memory numbers, tagged allocator, clipboard, atomic files, the updater | small OS crates, `sha2` |
 | `gc_assets` | 3,339 | The GRUBPAK container and typed tables read in place | `bytemuck`, `xxhash-rust` |
+| `gc_art` | 160 | The art and sound built into the executable, put there by the assembler | nothing (its build script: `gc_assets`) |
 | `tools/*` | 18,900 | Art, data and sound bakers, map checker, benchmark | the crates above |
 
 ## gc_net
@@ -47,9 +48,11 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
 3. `Lan::next_turn` hands out a turn when it is due. On the host, `host_turn` paces from `go_at` on the
    wall clock and `close_turn` freezes each turn's orders into `history` and sends a `Msg::Bundle` to
    every link. On a joiner, `client_turn` plays from its buffer and keeps one spare turn.
-4. The game steps the world with that turn's commands. Every 10 ticks it calls `record_hash`; the host
-   compares hashes in `compare_hashes` and sends `Msg::Desync` when a player's world differs.
-5. The host's computer players think after the step, and their orders go through `submit` like a person's.
+4. The game plays that turn's commands (`online_turn` in gc_game `turns.rs`): on the match's own thread when it
+   has one, which plays the tick and takes it to the front a little later, otherwise in the frame with `step`.
+   Every 10 ticks the game calls `record_hash`; the host compares hashes in `compare_hashes` and sends
+   `Msg::Desync` when a player's world differs.
+5. The host's computer players think on the match's thread, and their orders go through `submit` like a person's.
 
 Nothing in this chain runs on its own thread or timer: if no frame is drawn, no turn closes.
 
@@ -75,13 +78,14 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
   field, `quick_battle` makes the `--battle` start, `sky_of` turns lobby settings into the weather.
 - `play.rs`: `Match`, a battle driven headless. Tests, ladders and tools use it instead of wiring their own.
 - `cover.rs`: which dropped players the host's computer plays.
-- `restage.rs`: `world_at(replay, tick)` plays a recording headless to a tick. `fullest` and `copy_battle`
-  build "Restage this battle".
+- `restage.rs`: `fullest` and `copy_battle` build "Restage this battle" from a Conquest match's recording. Playing
+  a recording to a tick is `gc_replay::Replay::verify_on` (from any world, checking the hashes) or `rebuild.rs`.
 - `twin.rs`: the match on a core of its own. Two identical worlds a tick apart: the frame reads the front one, a
   thread plays the next tick on the other and runs the computer players, and the two change places. `Seats` hands
-  the computer players over, with the orders they have given and nobody has played. The game does not use it yet.
-- `rebuild.rs`: a match built again from its recording on a thread, with its progress, for "Continue". The game
-  does not use it yet.
+  the computer players over, with the orders they have given and nobody has played. The game's match thread is
+  `gc_game/src/match_thread.rs`.
+- `rebuild.rs`: a recording played on to a tick on a thread, with its progress, for a replay wound on
+  (`gc_game/src/past.rs`). Continue plays its recording on the making thread instead (`making.rs`).
 - `chronicle.rs`: watches the world after each tick for the post-game screen. Never changes it.
 - `terrain_view.rs`: float views of a map for deployment, AI terrain and grass colour.
 - `battle_tables.rs`, `frontage_tests.rs`, `online_tests.rs`: long tables (ignored by default) and whole online
@@ -95,7 +99,8 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
 - `Recorder` wraps `World::tick`, or takes note of a tick played elsewhere (`keeping`, `Keeping::look`, `note`).
   `Recorder::resume` goes on with a saved recording. The game saves the recording once a minute of game time, when the battle is
   decided and on leaving (`gc_game/src/replays.rs`). The newest 50 are kept.
-- `saver.rs`: the same saves on a thread that is only told what is new. The game does not use it yet.
+- `saver.rs`: the same saves on a thread that is only told what is new. The game's `Recording` (`gc_game/src/match_setup.rs`) uses it; `replays::prune` clears the folder's half-written leftovers over three hours old.
+- `Header::resume` (format 76): bytes only the game reads, for "Continue": the match's start (who sat where, the lobby's start and roll, `gc_net::write_start`) and the player's desk (camera, control groups) at the last save (`gc_game/src/unfinished.rs`).
 - File: magic `GCRP`, `FORMAT` (76 now), an info block the replay list reads alone, then one LZ4 block.
 - `codec.rs` is the file's own command encoding. It has the same fields in the same order as `gc_net::wire`
   but its own tag numbers. Formats 2 to 76 all still load, so tags are only ever added.
@@ -148,8 +153,9 @@ three sets by `Wildness`, two more by `Preset` (Hollow Lung, Marrowfen).
 
 ### Where the game makes a map
 `gc_game/src/map_preview.rs` makes the lobby's map on a worker ahead of time, `LAST_MAP`/`make_map` keep it, and
-`battle_map_hash` proves all machines agree. `restart_match` then does everything else in one frame on the main thread:
-terrain upload, route costs, scenery, `World::new`, the AI's terrain, the recorder.
+`battle_map_hash` proves all machines agree. The rest is made by `making::make` (gc_game `making.rs`) on a thread of its
+own while the loading screen is up: the land's pictures, route costs, scenery, `World::new`, the AI's terrain, the
+recorder. `Running::install` puts it on screen between two frames.
 
 ## gc_platform
 
@@ -173,7 +179,10 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 - `table.rs`: `read_table` casts bytes to a slice of plain records with a schema number. Nothing is copied.
 - `model.rs`, `anim.rs`, `scenery.rs`, `detail.rs`, `ground.rs`: typed views over packs. `manifest.rs` reads the art lists.
 - Everything borrows for a lifetime `'a`. Only the loaders in `gc_game` (`models.rs`, `scenery.rs`, `data.rs`,
-  `sounds.rs`) and a few PNGs in `gc_render` say `'static`, because they use `include_bytes!`.
+  `sounds.rs`) and a few PNGs in `gc_render` say `'static`.
+- `gc_art` embeds the art. Its functions (`models()`, `scenery()`, `sounds()` ...) give each file's bytes, aligned
+  to 16. The assembler puts the files in the executable (`.incbin`), so the compiler never sees them: with
+  `include_bytes!` a release build of the game took 10.5 GB of memory and 7 minutes, and now takes 2 GB and 4.
 
 | Pack | MB | Made by |
 |---|---|---|
@@ -186,7 +195,8 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 | `assets/audio/sounds.gcsnd` | 2.7 | `gc_sfx` |
 
 Packs are committed, uncompressed, and must match a fresh bake (the CI job "Packs"). `gc_game/build.rs` bakes
-`data/` into `grubcraft.pak` and joins the model packs into one 320 MB `models.pak` in `OUT_DIR`.
+`data/` into `grubcraft.pak`, and `gc_art/build.rs` joins the model packs into one 320 MB `models.pak`, only when one
+of them has changed.
 
 ## Tools
 
@@ -232,7 +242,7 @@ All are used by CI, docs or the build. None is dead.
 
 ## Gotchas that cost time
 
-- `gc_game/build.rs` watches `.git/HEAD` and `.git/refs/heads`, so each commit or branch switch re-joins 320 MB and rebuilds `gc_game`.
+- `gc_game/build.rs` watches `.git/HEAD` and `.git/refs/heads`, so each commit or branch switch rebuilds `gc_game`.
 - `cargo test --release -p gc_game` links a 410 MB test program.
 - `World::tick` must not allocate; anything called from it is under `no_alloc_in_tick.rs`.
 - `HandOver`, `DeployZone` and other orders are accepted only at some times; a refused order is still recorded.
@@ -244,6 +254,8 @@ All are used by CI, docs or the build. None is dead.
 
 | Tests | Guard |
 |---|---|
+| `gc_match/src/twin.rs` (`cargo test --release -p gc_match twin` in CI) | Two worlds of a twin agree, the goldens play through a twin, the computer players' thread ends and panics are passed on |
+| `gc_match/src/rebuild.rs`, `gc_replay/src/saver.rs` | A rebuild is the world its recording gives; a save that fails is tried again, not for ever |
 | `gc_net/tests/lan_match.rs` | Whole matches over a bad network, drops, rejoin, desync, passwords, forged packets |
 | `gc_net/tests/order_lag.rs` | Order to action time under latency and jitter |
 | `gc_net/tests/udp.rs` | Real sockets |

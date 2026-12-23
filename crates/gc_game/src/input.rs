@@ -1,7 +1,7 @@
 //! What the player does: window events, keys and the mouse, the main menu,
 //! the Guide and the unit viewer.
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use gc_audio::VoiceLine;
@@ -36,7 +36,7 @@ impl ApplicationHandler for App {
     /// However the game ends, the battle being recorded is saved.
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(r) = self.running.as_mut() {
-            r.save_recording();
+            r.save_recording_now();
             // Never quit halfway through swapping in an update.
             r.updater.shut_down();
         }
@@ -897,6 +897,7 @@ impl Running {
         self.sandbox.dirty = true;
         self.menu.show(Screen::Main);
         self.menu.set_in_match(self.match_started);
+        self.look_for_unfinished();
         self.menu.set_surrender(gc_ui::SurrenderItem::Hidden);
         let offer = self.surrender_offer();
         self.menu.set_surrender(offer);
@@ -982,6 +983,7 @@ impl Running {
         }
         self.updater.check_if_due();
         self.menu.set_update(self.updater.note());
+        self.offer_unfinished();
         let action = self.menu.frame(&mut self.ui);
         self.map_previews.poll(&mut self.menu);
         self.ui.end_frame();
@@ -995,6 +997,7 @@ impl Running {
                 }
             }
             MenuAction::Resume => self.close_menu(),
+            MenuAction::Continue => self.continue_match(),
             MenuAction::Surrender => self.surrender_now(),
             MenuAction::Quit => self.quit = true,
             MenuAction::Update => self.updater.install(),
@@ -1011,7 +1014,7 @@ impl Running {
             }
             MenuAction::ListReplays => {
                 // A replay being saved now belongs in the list.
-                self.save_recording();
+                self.save_recording_now();
                 self.menu.replays_loading();
                 // One read at a time: asking again waits for the one under way.
                 if self.replay_list.is_none() {
@@ -1028,7 +1031,10 @@ impl Running {
                     match replays::unplayable(&r.info(), &self.unit_types(), self.capacities) {
                         None => {
                             logln!("grubcraft: watching {}", path.display());
-                            self.start_match(MatchKind::Replay(Box::new(r)));
+                            self.start_match(MatchKind::Replay {
+                                replay: Arc::new(r),
+                                from: None,
+                            });
                         }
                         Some(why) => self.menu.tell(why),
                     }
@@ -1043,13 +1049,18 @@ impl Running {
                     setup.players.len()
                 );
                 let conquest = setup.settings.mode.has_buildings();
-                self.start_match(MatchKind::Battle(setup));
-                self.coach_new_match(false, conquest);
+                self.start_match_then(
+                    MatchKind::Battle(setup),
+                    if conquest {
+                        |r| r.coach_new_match(false, true)
+                    } else {
+                        |r| r.coach_new_match(false, false)
+                    },
+                );
             }
             MenuAction::StartTutorial(setup) => {
                 logln!("grubcraft: starting the First Harvest tutorial");
-                self.start_match(MatchKind::Battle(setup));
-                self.coach_new_match(true, false);
+                self.start_match_then(MatchKind::Battle(setup), |r| r.coach_new_match(true, false));
             }
         }
     }

@@ -21,7 +21,7 @@ pub const UNEXPLORED: u8 = 51;
 /// The grid is redrawn this often.
 const EVERY: Duration = Duration::from_millis(250);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FogView {
     canvas: Canvas,
     /// `World::sight`'s circles, kept to save allocating.
@@ -58,7 +58,7 @@ impl SeenBy {
 }
 
 /// The grid and what has been seen on it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Canvas {
     /// Tiles a side; 0 before the first update.
     tiles: usize,
@@ -99,6 +99,11 @@ impl FogView {
         self.last.map(|(_, side)| side)
     }
 
+    /// Whether the last [`FogView::look`] saw the ground at `at`, in tiles.
+    pub fn saw(&self, at: Vec2) -> bool {
+        (self.canvas.lit((at.x.floor() as i32, at.y.floor() as i32))).unwrap_or(false)
+    }
+
     /// Whether the viewer sees the ground at `at`, in tiles, now (see
     /// [`FogView::sees_tile`]).
     pub fn sees_at(&self, at: Vec2) -> bool {
@@ -129,11 +134,17 @@ impl FogView {
             return;
         }
         self.last = Some((now, side));
+        self.look(world, side, tiles);
+        renderer.set_fog(Some(&self.canvas.grid));
+    }
+
+    /// See what `side` sees in `world`, on a map `tiles` across, and
+    /// remember it.
+    pub fn look(&mut self, world: &World, side: PlayerId, tiles: u32) {
         world.sight(side, &mut self.sight);
         let circles =
             (self.sight.iter()).map(|&(c, r)| (crate::from_fx_vec(c), crate::fx_to_f32(r)));
         self.canvas.paint(tiles as usize, side, circles);
-        renderer.set_fog(Some(&self.canvas.grid));
     }
 }
 

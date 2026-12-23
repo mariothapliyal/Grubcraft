@@ -23,6 +23,7 @@ dev = ["dep:gc_bake"]
 [dependencies]
 bytemuck.workspace = true
 gc_ai.workspace = true
+gc_art.workspace = true
 gc_assets.workspace = true
 gc_audio.workspace = true
 gc_bake = { workspace = true, optional = true }
@@ -44,8 +45,6 @@ winit.workspace = true
 tracy-client = { version = "0.18", optional = true }
 
 [build-dependencies]
-bytemuck.workspace = true
-gc_assets.workspace = true
 gc_bake.workspace = true
 
 [lints]
