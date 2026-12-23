@@ -211,8 +211,8 @@ whose colour and outline (compared after a half pixel blur, and not on or beside
 thick) stay within `LIMITS`, or within a tenth over what today's textured level scores; a level no mesh passes
 stays textured, as do the models `TEXTURED` names. The rasteriser's shading is its own, not the game's
 shaders (no normal maps). Models are baked on every core and put together in the file's order.
-`GC_FAR_SHEETS=DIR` writes the compared pictures. The `tune` table names the models cut by hand. Buildings are
-not cut. `gc_artbake --table --out PACK` prints
+`GC_FAR_SHEETS=DIR` writes the compared pictures. `SPLIT` and `WELD_ONLY` name the models made by hand-set rules.
+The pictures are of the rest pose: nothing here judges a far mesh in motion. Buildings are not cut. `gc_artbake --table --out PACK` prints
 every model's triangles and vertices by level.
 
 The portraits are drawn on the processor from the model packs and the rosters' names (`cargo run -p gc_artbake
