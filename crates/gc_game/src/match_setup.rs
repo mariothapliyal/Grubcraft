@@ -344,6 +344,8 @@ impl Running {
             self.reveal_all = false;
         }
         self.forget_match();
+        // The sandbox's own sides, in this machine's palette.
+        self.repaint_parties();
         let Made {
             kind,
             play,

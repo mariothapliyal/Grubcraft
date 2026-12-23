@@ -192,15 +192,15 @@ impl<N: Network> Menu<N> {
         let tile_w = (w - (across as i32 - 1) * 8) / across as i32;
         let text_h = if tall { 2 * LINE_H + 4 } else { LINE_H + 2 };
         let room = panel.bottom() - 64 - y;
-        let pic = (room / down - text_h - 8).min(tile_w - 8).max(24);
+        let pic = (room / down - text_h - 14).min(tile_w - 8).max(24);
         let mut missing = None;
         for (i, &name) in CONQUEST_MAPS.iter().enumerate() {
             let (col, row) = ((i % across) as i32, (i / across) as i32);
             let r = Rect::new(
                 x + col * (tile_w + 8),
-                y + row * (pic + text_h + 8),
+                y + row * (pic + text_h + 14),
                 tile_w,
-                pic + text_h + 2,
+                pic + text_h + 8,
             );
             let fits = room_on(i) >= players;
             if fits {
@@ -265,7 +265,7 @@ impl<N: Network> Menu<N> {
         } else if tall {
             let max = CONQUEST_MAP_PLAYERS[selected];
             let note = format!(
-                "{} for {players} of up to {}. The other choices are a new lobby's.",
+                "{} for {players} of up to {}. Destroy the enemy or hold the Titan's Heart.",
                 CONQUEST_MAPS[selected],
                 max.min(room_on(selected)),
             );
@@ -304,6 +304,16 @@ impl<N: Network> Menu<N> {
                 p.terrain.colors[at(v) * side + at(u)]
             });
             crate::hud::draw_terrain(&mut ui.draw, r, &small);
+        }
+        // Where the sides start.
+        for s in &p.starts {
+            let x = r.x + (s[0] * r.w as f32) as i32;
+            let y = r.y + (s[1] * r.h as f32) as i32;
+            if r.inset(3).contains(x, y) {
+                ui.draw
+                    .rect(Rect::new(x - 3, y - 3, 6, 6), theme::FIELD_CLOTH);
+                ui.draw.rect(Rect::new(x - 2, y - 2, 4, 4), theme::MADDER);
+            }
         }
         ui.draw.border(r, 1, theme::INK);
         true

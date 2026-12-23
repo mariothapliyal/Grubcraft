@@ -577,6 +577,7 @@ impl App {
         });
         if let Some(r) = self.running.as_mut() {
             r.fresh_puppets();
+            r.repaint_parties();
             r.menu.set_in_match(r.match_started);
             r.look_for_unfinished();
             if let Some(unit) = &opts.viewer {

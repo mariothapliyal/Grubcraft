@@ -2082,14 +2082,18 @@ impl Running {
                     lift: 0.0,
                 });
                 let flag = banner.unwrap_or([cr, cg, cb, 0]);
-                push_standard(
+                let size = COMMANDER_FLAG.map(|v| v * zoom);
+                let (mid, lift) = push_standard(
                     &mut self.instances,
                     pos,
                     facing,
                     COMMANDER_POLE.map(|v| v * zoom),
-                    COMMANDER_FLAG.map(|v| v * zoom),
+                    size,
                     [flag[0], flag[1], flag[2]],
                 );
+                if self.menu.settings().high_contrast_banners {
+                    push_edges(&mut self.instances, mid, facing, size, lift);
+                }
                 // Keep the puppets marching (and falling) out of sight.
                 self.puppets.update_on(
                     &block,
