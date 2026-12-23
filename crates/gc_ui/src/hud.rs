@@ -1283,7 +1283,38 @@ impl Hud {
         // What stands on the bar's left end stands on the minimap where
         // that is taller than the bar.
         let tall = layout.minimap.y < layout.bar.y;
-        let foot = layout.hero_foot();
+        powers::draw(
+            draw,
+            layout.field,
+            input,
+            &mut self.press,
+            data.powers,
+            &mut self.over,
+            events,
+        );
+        // The group bar stands on the islands' line, past the tall minimap
+        // and short of the idle-worker button. It keeps that place with no
+        // tray under it, and with a hero's panel, which stands on it: the
+        // first click of two on a tab brings them, and the second must find
+        // the tab.
+        let left = if tall { layout.map_island.right() } else { 0 };
+        let right = (data.alerts.idle_workers).map_or(layout.field.right(), |_| {
+            alerts::idle_button(layout.field).x
+        });
+        let (group_bar, bar_tip) = group_bar::draw(
+            draw,
+            (left, layout.bar.y, right),
+            input,
+            &mut self.press,
+            &data.groups,
+            &mut self.over,
+            events,
+        );
+        if let Some(t) = bar_tip {
+            self.tip = Some(t.into());
+        }
+        let over_bar = group_bar.map_or(layout.bar.y, |b| b.y);
+        let foot = layout.hero_foot().min(over_bar);
         if let Some(h) = &data.hero {
             hero::draw(draw, foot, h, &mut self.over);
             if let Some((slot, anchor)) = hero::item_under(foot, input.mouse) {
@@ -1308,38 +1339,6 @@ impl Hud {
                 });
             }
         }
-        powers::draw(
-            draw,
-            layout.field,
-            input,
-            &mut self.press,
-            data.powers,
-            &mut self.over,
-            events,
-        );
-        // The group bar stands on the islands' line, past the tall minimap
-        // and a hero's panel and short of the idle-worker button. It keeps
-        // that place with no tray under it: the first click of two on a tab
-        // brings the tray, and the second must find the tab.
-        let mut left = data.hero.map_or(0, |_| hero::PANEL_RIGHT);
-        if tall {
-            left = left.max(layout.map_island.right());
-        }
-        let right = (data.alerts.idle_workers).map_or(layout.field.right(), |_| {
-            alerts::idle_button(layout.field).x
-        });
-        let (group_bar, bar_tip) = group_bar::draw(
-            draw,
-            (left, layout.bar.y, right),
-            input,
-            &mut self.press,
-            &data.groups,
-            &mut self.over,
-            events,
-        );
-        if let Some(t) = bar_tip {
-            self.tip = Some(t.into());
-        }
         let first_badge = self.over.len();
         alerts::draw(
             draw,
@@ -1354,7 +1353,6 @@ impl Hud {
         let idle_button = usize::from(data.alerts.idle_workers.is_some());
         self.badges = first_badge..self.over.len() - idle_button;
         // The chat stands over the hero's panel and the group bar, not on them.
-        let over_bar = group_bar.map_or(layout.bar.y, |b| b.y);
         self.group_bar = group_bar;
         let mut chat_field = layout.field;
         let top = data.hero.map_or(over_bar, |_| hero::panel_top(foot));
@@ -4201,6 +4199,38 @@ mod tests {
             run_on(screen, &mut none, HudInput::default(), &[], extras);
             assert_eq!(none.islands().len(), 2);
             assert_eq!((3, none.group_bar().unwrap()), place(Some(lone())));
+
+            // A lone hero brings its panel too, which stands on the tabs.
+            let extras = Extras {
+                selection: Some(lone()),
+                hero: Some(HeroPanel {
+                    name: "The Daimyo",
+                    role: "Commander",
+                    color: [200, 60, 50],
+                    level: 1,
+                    hp: 10,
+                    max_hp: 10,
+                    xp: 0.0,
+                    abilities: Default::default(),
+                    items: [None; 3],
+                    revive_secs: None,
+                }),
+                groups: GroupBar {
+                    army_button: true,
+                    tabs: &tabs,
+                },
+                ..Extras::default()
+            };
+            let mut hero = Hud::default();
+            run_on(screen, &mut hero, HudInput::default(), &[card(0)], extras);
+            let bar = hero.group_bar().unwrap();
+            assert_eq!(none.group_bar().unwrap(), bar);
+            let cell = hero::item_cell(HudLayout::new(screen).hero_foot().min(bar.y), 0);
+            assert!(cell.bottom() < bar.y);
+            assert!(
+                hero.over.iter().any(|r| r.contains(cell.x, cell.y)),
+                "the panel is there"
+            );
         }
     }
 
