@@ -36,8 +36,8 @@ pub(super) const SCENARIO: Scenario = Scenario {
 
 const SECOND: u32 = TICKS_PER_SECOND;
 /// How long the Sieges after the first are played: one on one, and with
-/// more sides. (A train's first blow lands between four minutes and nine
-/// in a 3v3.)
+/// more sides. (A train's first blow lands four to ten minutes in, in 7 of
+/// 8 3v3s.)
 const DUEL_MINUTES: u32 = 15;
 const SIDES_MINUTES: u32 = 10;
 /// The simulation's heap on a big map, as the Conquest soak holds it to
