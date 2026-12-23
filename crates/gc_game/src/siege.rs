@@ -85,6 +85,11 @@ const WALL_STEP: f32 = 2.4;
 /// Below these shares of its hit points a building smokes, and burns.
 pub const SMOKES_BELOW: f32 = 0.7;
 const BURNS_BELOW: f32 = 0.35;
+
+/// Whether a building with `hp` of `max_hp` is badly enough hurt to burn.
+pub fn burns(hp: u32, max_hp: u32) -> bool {
+    (hp as f32) < BURNS_BELOW * max_hp as f32
+}
 /// How far a burning building's light reaches past its walls, in tiles.
 const FIRE_LIGHT_REACH: f32 = 5.0;
 /// Arrows leave the bow this high (as `ARROW_HEIGHT` in the field).
@@ -1161,6 +1166,12 @@ impl Siege {
 
     fn jolt_of(&self, h: StructureHandle) -> Option<&Jolt> {
         self.jolts.iter().find(|j| j.handle == h)
+    }
+
+    /// Whether a blow is still shaking building `h`.
+    pub fn shaking(&self, h: StructureHandle) -> bool {
+        self.jolt_of(h)
+            .is_some_and(|j| self.time - j.at < JOLT_SECONDS)
     }
 
     /// How far building `h` is shaken off its place now, along the ground

@@ -1,12 +1,44 @@
 //! The models a frame draws and the lists handed to the renderer: how big
 //! each model is, whether a figure is seen (or only its shadow), at which
 //! level of detail, and one batch per model, level and kind.
+//!
+//! A figure that stands still (a settled body, a building at rest) is put
+//! down as such, and the renderer draws it from a mesh it keeps rather than
+//! posing it each frame.
 
-use gc_assets::model::{LODS, Models};
+use gc_assets::model::{BONE_TEXELS_PER_ROW, LODS, Models};
 use gc_render::{Cull, Figure, SHADOW_MIN_LOD, Shown, SoldierBatch, SoldierInstance};
 use glam::{Vec2, Vec3};
 
+use crate::models::{Action, Pose};
 use crate::{ambient, buildings, models};
+
+/// How deep into the view a man `height` tiles tall goes down to the last
+/// level of detail, where his contact shadow has faded out
+/// (`Renderer::set_contact_reach`); `pixel_scale` as for [`Art::begin`].
+pub fn contact_reach(height: f32, pixel_scale: f32) -> f32 {
+    height * pixel_scale / LOD_PIXELS[LODS - 2]
+}
+
+/// The idle pose of a model with no bones to move, when it is the same all
+/// the way round: what it is drawn with while it stands still.
+fn steady_pose(models: &Models<'_>, clips: &models::Clips, model: usize) -> Option<Pose> {
+    if !models.models[model].is_still() {
+        return None;
+    }
+    let clip = clips.clip(model, Action::Idle)?;
+    let row = |r: u32| {
+        let from = r as usize * BONE_TEXELS_PER_ROW as usize;
+        models.bones.get(from..from + 3)
+    };
+    let first = row(clip.first_row)?;
+    (1..clip.frames)
+        .all(|f| row(clip.first_row + f) == Some(first))
+        .then_some(Pose {
+            rows: [clip.first_row as u16; 2],
+            blend: 0.0,
+        })
+}
 
 /// Soldiers drawn at least this many pixels tall use levels of detail 0, 1
 /// and 2; smaller ones the last.
@@ -73,6 +105,10 @@ pub struct Art {
     pub looks: buildings::Looks,
     /// How big each model is.
     pub sizes: Vec<Size>,
+    /// By model, the pose of a building, wall or other model with no bones
+    /// to move, when it holds one: at rest it is drawn with this and put
+    /// down as settled ([`Buckets::push_settled`]).
+    pub steady: Vec<Option<Pose>>,
     /// The wild animals' models, by `ambient::wildlife::Species`, each if
     /// the pack has it (a pack without the goat or the hare shows only the
     /// others).
@@ -108,8 +144,10 @@ impl Art {
     pub fn new(models: &Models<'_>, buildings: &buildings::Table, force: Option<usize>) -> Art {
         let looks = buildings::Looks::new(buildings, models);
         let count = models.models.len();
+        let clips = models::Clips::new(models);
         Art {
-            clips: models::Clips::new(models),
+            steady: (0..count).map(|m| steady_pose(models, &clips, m)).collect(),
+            clips,
             sizes: (0..count).map(|m| Size::of(models, &looks, m)).collect(),
             looks,
             fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
@@ -183,13 +221,15 @@ impl Art {
                 on_screen: true,
                 figure: Figure::Still,
                 far: 0.0,
+                settled: false,
             });
             self.soldiers.push(ghost);
         }
         let looks = &self.looks;
         let figure = |k: usize| match k % BUCKETS {
-            of if of >= DEAD => Figure::Dead,
             _ if looks.is_still(k / BUCKETS) => Figure::Still,
+            // Of the rest, only the fallen settle.
+            of if of >= DEAD => Figure::Dead,
             _ => Figure::Living,
         };
         self.full.clear();
@@ -212,6 +252,7 @@ impl Art {
                 on_screen: (k / LODS).is_multiple_of(2),
                 figure,
                 far: far / b.len() as f32,
+                settled: k % BUCKETS >= SETTLED,
             });
             self.soldiers.extend_from_slice(b);
         }
@@ -220,10 +261,13 @@ impl Art {
 
 /// Buckets a model has: one per level of detail for those on screen, and as
 /// many for those only their shadows show; then as many again for its dead,
-/// who give way first when the frame is too full.
-const BUCKETS: usize = 4 * LODS;
-/// Where a model's dead begin among its buckets.
+/// who give way first when the frame is too full, and as many for those
+/// that stand still (its settled dead, or as a building at rest).
+const BUCKETS: usize = 6 * LODS;
+/// Where a model's dead begin among its buckets, and where those that stand
+/// still do.
 const DEAD: usize = 2 * LODS;
+const SETTLED: usize = 4 * LODS;
 
 /// The bucket of `model`, living, at `spot`.
 fn bucket_of(model: usize, spot: Spot) -> usize {
@@ -232,7 +276,7 @@ fn bucket_of(model: usize, spot: Spot) -> usize {
 }
 
 /// A frame's figures by model, level of detail, whether they are on screen
-/// and whether they are dead ([`BUCKETS`]).
+/// and whether they are dead or stand still ([`BUCKETS`]).
 pub struct Buckets(Vec<Vec<SoldierInstance>>);
 
 impl Buckets {
@@ -244,6 +288,13 @@ impl Buckets {
     /// Draw one of the fallen.
     pub fn push_dead(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
         self.0[bucket_of(model, spot) + DEAD].push(figure);
+    }
+
+    /// Draw one that stands still: a building or wall at rest (with its
+    /// [`Art::steady`] pose), or a body lying in its last one. It must keep
+    /// its pose, its place and its size from frame to frame.
+    pub fn push_settled(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
+        self.0[bucket_of(model, spot) + SETTLED].push(figure);
     }
 
     /// How many figures there are so far this frame.
@@ -437,10 +488,17 @@ mod tests {
         art.buckets.push_dead(man, cast, SoldierInstance::default());
         art.buckets.push(still, near, SoldierInstance::default());
         art.buckets.push(man, cast, SoldierInstance::default());
-        assert_eq!(art.buckets.len(), 4);
+        art.buckets
+            .push_settled(man, cast, SoldierInstance::default());
+        art.buckets
+            .push_settled(still, near, SoldierInstance::default());
+        assert_eq!(art.buckets.len(), 6);
         art.finish();
         let got: Vec<_> = (art.batches.iter())
-            .map(|b| (usize::from(b.model), b.lod, b.on_screen, b.figure, b.first))
+            .map(|b| {
+                let model = usize::from(b.model);
+                (model, b.lod, b.on_screen, b.figure, b.settled)
+            })
             .collect();
         let lod = art
             .view
@@ -448,10 +506,12 @@ mod tests {
         assert_eq!(
             got,
             [
-                (still, 1, true, Figure::Still, 0),
-                (man, lod, true, Figure::Living, 1),
-                (man, 3, false, Figure::Living, 2),
-                (man, 3, false, Figure::Dead, 3),
+                (still, 1, true, Figure::Still, false),
+                (still, 1, true, Figure::Still, true),
+                (man, lod, true, Figure::Living, false),
+                (man, 3, false, Figure::Living, false),
+                (man, 3, false, Figure::Dead, false),
+                (man, 3, false, Figure::Dead, true),
             ]
         );
     }

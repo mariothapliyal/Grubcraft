@@ -15,7 +15,7 @@
 
 use crate::ground_ultra::Layouts;
 use crate::particles::ParticlesGpu;
-use crate::soldiers::SoldiersGpu;
+use crate::soldiers::{SoldierPipelines, SoldiersGpu};
 use crate::{CHUNK_INSTANCE_BYTES, Hdr, Target, make_block_pipeline, make_pipeline, rock};
 
 pub(crate) struct OtherLooks {
@@ -24,8 +24,9 @@ pub(crate) struct OtherLooks {
     pub kept: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     pub block: wgpu::RenderPipeline,
     pub scenery: wgpu::RenderPipeline,
-    /// The soldiers in vertex colours, and the textured ones.
-    pub soldiers: (wgpu::RenderPipeline, wgpu::RenderPipeline),
+    /// The soldiers in vertex colours and the textured ones, skinned and
+    /// kept.
+    pub soldiers: SoldierPipelines,
     pub particles: wgpu::RenderPipeline,
 }
 

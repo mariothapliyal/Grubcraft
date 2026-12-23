@@ -38,6 +38,7 @@ mod shadow_ultra;
 mod shadows;
 mod soldiers;
 mod soldiers_ultra;
+mod still;
 mod surface;
 mod timing;
 mod trample;
@@ -113,8 +114,10 @@ pub use soldiers::{
     POSE_LAYERS, PoseLayer, SHADOW_MIN_LOD, SoldierBatch, SoldierInstance, TONE_NEUTRAL,
     measure_budget, pitch_bytes,
 };
+pub use still::{STILL_CACHE_BYTES, STILL_CACHE_BYTES_BATTERY, STILL_DRAWN_VERTICES};
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 use shadows::{SHADOW_BIAS, SHADOW_FORMAT, SHADOW_SIZE};
+use soldiers::Which;
 
 /// Ultra's sun in the air: how strong it is at 1 on a look's `shafts` (an
 /// artistic multiplier on the physical amount, which at these air densities
@@ -278,6 +281,10 @@ pub struct RendererOptions {
     /// and only light it again (see `kept_ground`): about a quarter of a
     /// still frame's work, for 32 bytes a pixel of the world's image.
     pub keep_ground: bool,
+    /// Keep the posed meshes of what stands still and draw it from them
+    /// ([`Renderer::set_still_cache`]). Off, everything is skinned every
+    /// frame, to compare.
+    pub keep_still: bool,
     /// Keep a figure only the sun sees just when its shadow can reach the
     /// view ([`Cull::shown`]), and draw it for the shadow alone. Off, every
     /// figure in the sun's square is posed and drawn like one on screen. A
@@ -330,6 +337,7 @@ impl Default for RendererOptions {
             glow: true,
             msaa: 4,
             keep_ground: true,
+            keep_still: true,
             sweep_casters: true,
             ultra_relief: true,
             haze: true,
@@ -368,6 +376,19 @@ pub struct RenderStats {
     /// Boxes and soldiers asked for beyond the fixed instance buffers this
     /// frame, so left undrawn. Zero unless a match outgrows the capacity.
     pub dropped: u32,
+    /// Vertices the compute pass posed this frame: the skinned soldiers', and
+    /// those of meshes it made to keep.
+    pub posed_vertices: u64,
+    /// Vertices of the figures the world pass drew, and how many of those
+    /// figures were drawn from kept meshes.
+    pub figure_vertices: u64,
+    pub kept_figures: u32,
+    /// Meshes kept for what stands still, and the bytes they take.
+    pub kept_meshes: u32,
+    pub kept_bytes: u64,
+    /// Bytes uploaded for the figures: their instances, and the skinned
+    /// ones' jobs and vertex places.
+    pub figure_bytes: u64,
 }
 
 /// What a frame draws, for leaving out the soldiers nobody would see: the
@@ -819,6 +840,9 @@ pub struct Renderer {
     full_blood: bool,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
     wind: [f32; 2],
+    /// How deep into the view a contact shadow has faded to nothing, in
+    /// tiles; 0 for never ([`Renderer::set_contact_reach`]).
+    contact_reach: f32,
     /// The chunk grid's triangles at every level of detail, one after the
     /// other (see [`level_indices`]).
     chunk_indices: wgpu::Buffer,
@@ -1583,7 +1607,11 @@ impl Renderer {
             cache: None,
         });
 
-        let soldiers = soldiers::make(&device, &bind_group_layout, &layout, &shader, hdr_target);
+        let mut soldiers =
+            soldiers::make(&device, &bind_group_layout, &layout, &shader, hdr_target);
+        if !options.keep_still {
+            soldiers.still_bytes = 0;
+        }
         let scenery = scenery::make(&device, &layout, hdr_target, first_high);
         let particles =
             particles::make(&device, &queue, &bind_group_layout, hdr_target, first_high);
@@ -1767,6 +1795,7 @@ impl Renderer {
             trample_gate: 0.0,
             full_blood: false,
             wind: [0.0; 2],
+            contact_reach: 0.0,
             chunk_indices,
             chunk_instances,
             chunk_instance_capacity: 1,
@@ -2118,6 +2147,27 @@ impl Renderer {
     /// (the sky's, from the game).
     pub fn set_wind(&mut self, wind: [f32; 2]) {
         self.wind = wind;
+    }
+
+    /// Keep at most `bytes` of posed meshes for what stands still
+    /// ([`STILL_CACHE_BYTES`] from the start), 0 to skin everything every
+    /// frame. A change drops what is kept.
+    pub fn set_still_cache(&mut self, bytes: u64) {
+        let bytes = if self.options.keep_still { bytes } else { 0 };
+        if self.soldiers.still_bytes == bytes {
+            return;
+        }
+        self.soldiers.still_bytes = bytes;
+        if let Some(mut models) = self.soldiers.models.take() {
+            models.set_still_budget(&self.device, &self.soldiers.skin_layout, bytes);
+            self.soldiers.models = Some(models);
+        }
+    }
+
+    /// Where the men's contact shadows end: they fade out by `tiles` deep
+    /// into the view, where a man goes down to the last level of detail.
+    pub fn set_contact_reach(&mut self, tiles: f32) {
+        self.contact_reach = tiles;
     }
 
     /// Switch High and Ultra's film curve and grade table on or off (the
@@ -2528,6 +2578,10 @@ impl Renderer {
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.land_changes += 1;
+        // A new map is a new match: nothing of the last one's stays kept.
+        if let Some(models) = &mut self.soldiers.models {
+            models.forget_still();
+        }
         // The ground's slope at each height sample, for its normal (see
         // `ground_slopes`).
         let slope_map = self.tile_map("ground slope", wgpu::TextureFormat::Rg16Float, t.size);
@@ -3336,7 +3390,7 @@ impl Renderer {
                 self.wind[0],
                 self.wind[1],
                 (self.wind[0] * self.wind[0] + self.wind[1] * self.wind[1]).sqrt(),
-                0.0,
+                self.contact_reach,
             ],
             // x: how far a flood or the melt has raised the water over the
             // map's line (zero in a dry summer), for the water's silt.
@@ -3544,7 +3598,7 @@ impl Renderer {
         // skinning pass puts their vertices.
         dropped += self
             .soldiers
-            .prepare(&self.device, &self.queue, soldiers, batches);
+            .prepare(&self.device, &self.queue, soldiers, batches, !bare);
         let (mut soldiers_drawn, mut triangles, mut scenery_drawn) = (0, 0, 0);
 
         // The overlay draws in the composite pass, which a bare frame skips.
@@ -3579,6 +3633,7 @@ impl Renderer {
             water: terrain.water_level.to_bits(),
             chunks: self.chunk_changes,
             scenery: self.scenery.still_version(),
+            figures: self.soldiers.still_casters,
         };
         let still = self.still.plan(still_key, shadows && !bare);
         let redraw_still = still == settle::Use::Keep;
@@ -3726,9 +3781,12 @@ impl Renderer {
             if self.options.draw_blocks {
                 draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
             }
-            draw_calls += self.soldiers.draw(&mut pass, true, None).0;
+            draw_calls += self.soldiers.draw(&mut pass, true, None, Which::All).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
         }
+        // The figures that stand still are in the kept map once they have
+        // held; until then they are drawn with what moves.
+        let in_kept = still_key.figures != 0;
         if shadows && !bare && use_still {
             // What holds still, when it has changed; then a copy of it with
             // what moves drawn over. Depth keeps the nearest caster whatever
@@ -3745,6 +3803,9 @@ impl Renderer {
                 draw_calls += draw_terrain(&mut pass, TerrainPass::Sun);
                 if self.options.draw_blocks {
                     draw_calls += self.scenery.draw(&mut pass, Part::StillShadow, None).0;
+                }
+                if in_kept {
+                    draw_calls += self.soldiers.draw(&mut pass, true, None, Which::Kept).0;
                 }
             }
             // (Untimed: a copy is no pass. 8 MB, a fraction of a
@@ -3765,7 +3826,8 @@ impl Renderer {
             if self.options.draw_blocks {
                 draw_calls += self.scenery.draw(&mut pass, Part::MovingShadow, None).0;
             }
-            draw_calls += self.soldiers.draw(&mut pass, true, None).0;
+            let moving = if in_kept { Which::Skinned } else { Which::All };
+            draw_calls += self.soldiers.draw(&mut pass, true, None, moving).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
         }
         if shadows
@@ -3788,7 +3850,7 @@ impl Renderer {
             if self.options.draw_blocks {
                 draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
             }
-            draw_calls += self.soldiers.draw(&mut pass, true, None).0;
+            draw_calls += self.soldiers.draw(&mut pass, true, None, Which::All).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
         }
         if ground_use == settle::Use::Keep
@@ -3865,7 +3927,7 @@ impl Renderer {
             split(&mut pass, "world/scenery");
             let (calls, drawn, tris) =
                 self.soldiers
-                    .draw(&mut pass, false, other.map(|o| &o.soldiers));
+                    .draw(&mut pass, false, other.map(|o| &o.soldiers), Which::All);
             draw_calls += calls;
             soldiers_drawn = drawn;
             triangles = tris + scenery_tris;
@@ -3962,6 +4024,13 @@ impl Renderer {
             self.surface.configure(&self.device, &self.config);
         }
 
+        let (figure_vertices, kept_figures) = if bare {
+            (0, 0)
+        } else {
+            self.soldiers.drawn_vertices()
+        };
+        let (kept_meshes, kept_bytes) =
+            (self.soldiers.models.as_ref()).map_or((0, 0), soldiers::ModelGpu::kept);
         self.stats = RenderStats {
             draw_calls,
             chunks_drawn: self.visible_chunks.len() as u32,
@@ -3971,6 +4040,16 @@ impl Renderer {
             scenery_drawn,
             triangles,
             dropped: dropped as u32 + self.scenery.dropped(),
+            posed_vertices: if bare {
+                0
+            } else {
+                self.soldiers.posed_vertices()
+            },
+            figure_vertices,
+            kept_figures,
+            kept_meshes: kept_meshes as u32,
+            kept_bytes,
+            figure_bytes: self.soldiers.uploaded_bytes(),
         };
         FrameOutcome::Presented
     }
@@ -4459,8 +4538,9 @@ fn chunk_instance(levels: &[u8], chunks_per_side: u32, chunk: [u32; 2]) -> [u32;
 }
 
 /// What the kept shadow map of what holds still was drawn for
-/// (`Renderer::shadow_still`): everything the terrain and still scenery
-/// shadow shaders read that can change. A new input to them goes here too.
+/// (`Renderer::shadow_still`): everything the terrain, still scenery and
+/// settled figures' shadow shaders read that can change. A new input to them
+/// goes here too.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct StillKey {
     /// The sun's view and projection, bit for bit.
@@ -4473,6 +4553,9 @@ struct StillKey {
     chunks: u64,
     /// `SceneryGpu::still_version`.
     scenery: u64,
+    /// `SoldiersGpu::still_casters`: the figures that stand still and are in
+    /// the kept map.
+    figures: u64,
 }
 
 /// A pass that draws only into the depth map `view` (the sun's), named

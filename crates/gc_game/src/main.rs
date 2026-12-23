@@ -131,7 +131,9 @@
 //! the sound card; `--no-shadows`, `--no-glow` and `--no-aa` turn off the sun's
 //! shadows, the glow around bright light and the anti-aliasing, and
 //! `--no-kept-ground` works the ground out afresh every frame even while the
-//! camera holds still (to measure what keeping it saves); `--no-caster-sweep`
+//! camera holds still (to measure what keeping it saves); `--no-still-cache`
+//! poses the settled dead and the buildings every frame like anyone else (to
+//! compare, and to measure what keeping their meshes saves); `--no-caster-sweep`
 //! poses and draws every soldier in the sun's square as one on screen, not only
 //! those whose shadow reaches the view (to compare); `--ultra-relief on|off`
 //! turns Ultra's relief from the textures' heights (parallax near the eye,
@@ -1620,6 +1622,16 @@ impl Running {
                 for line in t.lines() {
                     println!("{line}");
                 }
+                println!(
+                    "figures, last frame: {} vertices posed, {} drawn, {} KB of instance data; \
+                     {} drawn from {} kept meshes ({} KB)",
+                    rs.posed_vertices,
+                    rs.figure_vertices,
+                    rs.figure_bytes / 1024,
+                    rs.kept_figures,
+                    rs.kept_meshes,
+                    rs.kept_bytes / 1024
+                );
             }
             None => println!("gpu times: this GPU cannot time passes"),
         }
@@ -1793,6 +1805,8 @@ impl Running {
         if let Some(art) = &mut self.art {
             art.begin(eye, forward, pixel_scale, cull);
         }
+        self.renderer
+            .set_contact_reach(art::contact_reach(SOLDIER_HEIGHT, pixel_scale));
         if !viewing {
             self.push_building_models();
             self.push_crows();
@@ -2642,6 +2656,13 @@ impl Running {
             clarity: self.menu.settings().clarity,
             shed,
         });
+        // Battery keeps fewer posed meshes of what stands still.
+        let kept = if self.preset() == gc_ui::settings::GraphicsPreset::Battery {
+            gc_render::STILL_CACHE_BYTES_BATTERY
+        } else {
+            gc_render::STILL_CACHE_BYTES
+        };
+        self.renderer.set_still_cache(kept);
         // The recipes make High's fire and Ultra's flashes by the same tier.
         self.effects.set_tier(tier);
         self.siege.set_marks_tier(tier);

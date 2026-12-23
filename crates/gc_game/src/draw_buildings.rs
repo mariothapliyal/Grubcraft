@@ -499,6 +499,10 @@ impl Running {
                     }
                 }
             }
+            // At rest (built, unshaken, not alight) it is drawn from kept
+            // meshes: the models that hold one pose are.
+            let at_rest =
+                s.finished() && !self.siege.shaking(s.handle) && !siege::burns(s.hp, s.max_hp);
             if !pieces.is_empty() {
                 let highlight = if picked.contains(&s.handle) { 40 } else { 0 };
                 let (shake, rise) = self.siege.jolt(s.handle);
@@ -508,9 +512,10 @@ impl Running {
                     let pos = p.at + shake;
                     let lift = ground(p.at.x, p.at.y) + p.lift + rise - ground(pos.x, pos.y);
                     let at = Vec3::new(pos.x, ground(pos.x, pos.y) + lift, pos.y);
+                    let steady = art.steady[p.model].filter(|_| at_rest);
                     let (Some(spot), Some(pose)) = (
                         art.place(p.model, 1.0, at),
-                        art.clips.pose(p.model, Action::Idle, time),
+                        steady.or_else(|| art.clips.pose(p.model, Action::Idle, time)),
                     ) else {
                         continue;
                     };
@@ -518,59 +523,65 @@ impl Running {
                     if p.pitch != 0.0 {
                         [flags[2], flags[3]] = gc_render::pitch_bytes(p.pitch);
                     }
-                    art.buckets.push(
-                        p.model,
-                        spot,
-                        SoldierInstance {
-                            pos: pos.to_array(),
-                            facing: p.facing.to_array(),
-                            frames: pose.rows,
-                            flags,
-                            color: [r, g, b, gc_render::TONE_NEUTRAL],
-                            lift,
-                            scale: 1.0,
-                            ..Default::default()
-                        },
-                    );
+                    let piece = SoldierInstance {
+                        pos: pos.to_array(),
+                        facing: p.facing.to_array(),
+                        frames: pose.rows,
+                        flags,
+                        color: [r, g, b, gc_render::TONE_NEUTRAL],
+                        lift,
+                        scale: 1.0,
+                        ..Default::default()
+                    };
+                    if steady.is_some() {
+                        art.buckets.push_settled(p.model, spot, piece);
+                    } else {
+                        art.buckets.push(p.model, spot, piece);
+                    }
                 }
             } else if let Some(model) = art.looks.model_of(&s) {
                 let (shake, rise) = self.siege.jolt(s.handle);
                 let highlight = if picked.contains(&s.handle) { 40 } else { 0 };
                 let along = !self.buildings.is_deck(s.building);
                 // A still model at `pos`, `lift` above the ground there.
-                let mut push = |model: usize, pos: Vec2, facing: Vec2, lift: f32| {
+                let mut push = |model: usize, pos: Vec2, facing: Vec2, lift: f32, at_rest: bool| {
                     let at = Vec3::new(pos.x, ground(pos.x, pos.y) + lift, pos.y);
+                    let steady = art.steady[model].filter(|_| at_rest);
                     let (Some(spot), Some(pose)) = (
                         art.view.place(art.sizes[model], at),
-                        art.clips.pose(model, Action::Idle, time),
+                        steady.or_else(|| art.clips.pose(model, Action::Idle, time)),
                     ) else {
                         return;
                     };
-                    art.buckets.push(
-                        model,
-                        spot,
-                        SoldierInstance {
-                            pos: pos.to_array(),
-                            facing: facing.to_array(),
-                            frames: pose.rows,
-                            flags: models::pose_flags(pose, highlight, false),
-                            color: [r, g, b, gc_render::TONE_NEUTRAL],
-                            lift,
-                            scale: 1.0,
-                            ..Default::default()
-                        },
-                    );
+                    let figure = SoldierInstance {
+                        pos: pos.to_array(),
+                        facing: facing.to_array(),
+                        frames: pose.rows,
+                        flags: models::pose_flags(pose, highlight, false),
+                        color: [r, g, b, gc_render::TONE_NEUTRAL],
+                        lift,
+                        scale: 1.0,
+                        ..Default::default()
+                    };
+                    if steady.is_some() {
+                        art.buckets.push_settled(model, spot, figure);
+                    } else {
+                        art.buckets.push(model, spot, figure);
+                    }
                 };
+                // A gate's leaves rest only fully open or shut.
+                let shut_or_open = !self.gate_swings.moving(s.handle);
                 let leaf = art.looks.leaf_shown(&s);
                 for (centre, facing, lift) in art.looks.spots(&s, model, along, &ground) {
                     let (centre, lift) = (centre + shake, lift + rise);
-                    push(model, centre, facing, lift);
+                    push(model, centre, facing, lift, at_rest);
                     let Some(leaf) = leaf else { continue };
                     // On the gate's floor, wherever the ground is.
                     let floor = ground(centre.x, centre.y) + lift;
                     let swing = self.gate_swings.swing(s.handle);
                     for (at, way) in buildings::leaf_spots(centre, facing, leaf.hinge, swing) {
-                        push(leaf.model, at, way, floor - ground(at.x, at.y));
+                        let lift = floor - ground(at.x, at.y);
+                        push(leaf.model, at, way, lift, at_rest && shut_or_open);
                     }
                 }
             }

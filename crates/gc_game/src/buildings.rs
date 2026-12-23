@@ -1848,6 +1848,12 @@ impl GateSwings {
     pub fn swing(&self, h: StructureHandle) -> f32 {
         self.swings.get(&h).map_or(0.0, |&(v, _)| v)
     }
+
+    /// Whether gate `h`'s leaves are on their way, neither open nor shut.
+    pub fn moving(&self, h: StructureHandle) -> bool {
+        let v = self.swing(h);
+        v.min(1.0 - v) > 1e-4
+    }
 }
 
 /// A gate as boxes: jamb posts in its owner's colour (unless a model

@@ -319,26 +319,35 @@ impl Running {
                             look.tone,
                             if c.yielded { 0.0 } else { aftermath::DEAD_DIRT },
                         );
-                        art.buckets.push_dead(
-                            model,
-                            spot,
-                            SoldierInstance {
-                                pos: c.pos.to_array(),
-                                facing: c.facing.to_array(),
-                                frames: pose.rows,
-                                flags: models::pose_flags(pose, 0, flat),
-                                color: [wr, wg, wb, tone],
-                                lift: c.lift - 0.5 * c.sink,
-                                scale: look.scale,
-                                feet: models::dying_feet(age),
-                                layers: if spot.blends() {
-                                    c.from
-                                } else {
-                                    Default::default()
-                                },
-                                ..Default::default()
+                        // At rest in his last pose, he is drawn from a
+                        // kept mesh until he sinks.
+                        let settled = c.sink == 0.0
+                            && (c.pos, c.facing, c.lift) == (c.rest, c.rest_facing, c.rest_lift)
+                            && models::dying_feet(age) == gc_render::FEET_AS_POSED
+                            && c.from.iter().all(|l| l.weight == 0)
+                            && art.clips.death(model, f32::INFINITY, c.kill, c.look)
+                                == Some((pose, flat));
+                        let body = SoldierInstance {
+                            pos: c.pos.to_array(),
+                            facing: c.facing.to_array(),
+                            frames: pose.rows,
+                            flags: models::pose_flags(pose, 0, flat),
+                            color: [wr, wg, wb, tone],
+                            lift: c.lift - 0.5 * c.sink,
+                            scale: look.scale,
+                            feet: models::dying_feet(age),
+                            layers: if spot.blends() {
+                                c.from
+                            } else {
+                                Default::default()
                             },
-                        );
+                            ..Default::default()
+                        };
+                        if settled {
+                            art.buckets.push_settled(model, spot, body);
+                        } else {
+                            art.buckets.push_dead(model, spot, body);
+                        }
                         continue;
                     }
                     seen = true;
