@@ -3,6 +3,7 @@
 //! of the other players' fortunes.
 
 use gc_match::battle::party_name;
+use gc_sim::events::Event;
 use gc_sim::siege::KEEP_HOLD_SECS;
 use gc_sim::structures::Role;
 use gc_sim::{EXILE_TICKS, HEART_HOLD_TICKS, PlayerId, TICKS_PER_SECOND};
@@ -30,6 +31,16 @@ pub(crate) struct ThroneSeen {
     exiled: u8,
     out: u8,
     heart_open: bool,
+    /// When a main building of the viewer's side last took a blow.
+    struck: Option<u32>,
+}
+
+/// Blows on a main building after a quiet of this long are news again.
+const STRUCK_QUIET: u32 = 30 * TICKS_PER_SECOND;
+
+/// Whether a blow at `now` is news, after the `last` one.
+fn struck_anew(last: Option<u32>, now: u32) -> bool {
+    last.is_none_or(|t| now < t || now - t > STRUCK_QUIET)
 }
 
 fn secs(ticks: u32) -> u32 {
@@ -184,6 +195,7 @@ impl Running {
     /// others. Says nothing while catching up.
     pub(crate) fn tell_progress(&mut self, catching_up: bool) {
         self.tell_throne(catching_up);
+        self.tell_struck(catching_up);
         let Some(now) = self.holdings_snapshot() else {
             return;
         };
@@ -217,6 +229,30 @@ impl Running {
             };
             self.hud.note(kind, at.into(), tick);
             self.post(News::new(kind, text).at(at));
+        }
+    }
+
+    /// News of one of the side's main buildings coming under attack. (Any
+    /// building's is an alert too, see [`crate::hud::HudState::watch`].)
+    fn tell_struck(&mut self, catching_up: bool) {
+        let world = &self.world;
+        let struck = world.events().iter().find_map(|e| {
+            let Event::Struck { structure, .. } = *e else {
+                return None;
+            };
+            let b = world.structures()?.get(structure)?;
+            let stats = self.buildings.stats.get(usize::from(b.building))?;
+            (b.owner == self.sandbox.side && stats.role == Role::Main).then_some(b)
+        });
+        let Some(b) = struck else { return };
+        let now = world.tick_count();
+        let at = buildings::centre_of(b.tile, b.width, b.depth);
+        let name = self.buildings.name(b.building);
+        let anew = struck_anew(self.hud.throne.struck, now);
+        self.hud.throne.struck = Some(now);
+        if anew && !catching_up {
+            let text = format!("Your {name} is under attack");
+            self.post(News::new(AlertKind::Attack, text).at(at.to_array()));
         }
     }
 
@@ -259,6 +295,7 @@ impl Running {
             .map(|r| ledger::Regiment {
                 key: u64::from(r.handle.index) << 32 | u64::from(r.handle.generation),
                 unit: r.unit,
+                worker: world.is_worker(r.handle),
                 at: from_fx_vec(r.position).to_array(),
             })
             .collect();
@@ -319,6 +356,7 @@ impl Running {
             exiled,
             out,
             heart_open,
+            struck: seen.struck,
         };
         for n in news {
             self.post(n);
@@ -355,6 +393,10 @@ mod tests {
         );
         assert_eq!(trained_words("Mokuro", 1, true), "Mokuro ready");
         assert_eq!(secs(1), 1);
+        assert!(struck_anew(None, 50));
+        assert!(!struck_anew(Some(50), 50 + STRUCK_QUIET));
+        assert!(struck_anew(Some(50), 51 + STRUCK_QUIET));
+        assert!(struck_anew(Some(500), 20), "another match");
         assert_eq!(thousandths(30, 60), 500);
         assert_eq!(thousandths(90, 60), 1000);
     }

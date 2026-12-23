@@ -6,6 +6,8 @@ use gc_sim::TICKS_PER_SECOND;
 
 /// Regiments of one type that come out within this are told as one line.
 const GROUP_TICKS: u32 = TICKS_PER_SECOND;
+/// Workers, who come out one after another, are told of this often at most.
+const WORKER_TICKS: u32 = 30 * TICKS_PER_SECOND;
 
 /// One of the side's buildings.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,6 +38,7 @@ pub(crate) struct Hero {
 pub(crate) struct Regiment {
     pub key: u64,
     pub unit: u16,
+    pub worker: bool,
     pub at: [f32; 2],
 }
 
@@ -64,14 +67,18 @@ pub(crate) enum Entry {
 struct Group {
     unit: u16,
     count: u32,
+    worker: bool,
     at: [f32; 2],
-    since: u32,
+    /// The tick it is told at.
+    due: u32,
 }
 
 #[derive(Default)]
 pub(crate) struct Ledger {
     last: Option<Snapshot>,
     groups: Vec<Group>,
+    /// Workers are not told of again before this tick.
+    workers_next: u32,
 }
 
 impl Ledger {
@@ -89,8 +96,11 @@ impl Ledger {
                 self.compare(&last, &now, &mut out);
                 let tick = now.tick;
                 self.groups.retain(|g| {
-                    let due = tick >= g.since + GROUP_TICKS;
+                    let due = tick >= g.due;
                     if due {
+                        if g.worker {
+                            self.workers_next = tick + WORKER_TICKS;
+                        }
                         out.push(Entry::Trained {
                             unit: g.unit,
                             count: g.count,
@@ -100,7 +110,10 @@ impl Ledger {
                     !due
                 });
             }
-            _ => self.groups.clear(),
+            _ => {
+                self.groups.clear();
+                self.workers_next = 0;
+            }
         }
         self.last = Some(now);
         out
@@ -166,8 +179,9 @@ impl Ledger {
                 None => self.groups.push(Group {
                     unit: r.unit,
                     count: 1,
+                    worker: r.worker,
                     at: r.at,
-                    since: now.tick,
+                    due: (now.tick + GROUP_TICKS).max(if r.worker { self.workers_next } else { 0 }),
                 }),
             }
         }
@@ -193,6 +207,7 @@ mod tests {
         Regiment {
             key,
             unit,
+            worker: false,
             at: [key as f32, 2.0],
         }
     }
@@ -262,6 +277,32 @@ mod tests {
                 at: [3.0, 2.0]
             }]
         );
+    }
+
+    #[test]
+    fn workers_one_after_another_are_one_line_in_a_while() {
+        let mut ledger = Ledger::default();
+        let mut told = Vec::new();
+        // A long queue of workers, one out every 12 s.
+        let every = 12 * TICKS_PER_SECOND;
+        for tick in 1..=every * 6 {
+            let out = tick / every;
+            let queue = vec![7; 9 - out as usize];
+            let workers = (0..u64::from(out)).map(|k| Regiment {
+                worker: true,
+                ..regiment(k, 7)
+            });
+            let now = snap(tick, vec![building(1, true, &queue)], workers.collect());
+            told.extend(ledger.take(now, false).into_iter().map(|e| (tick, e)));
+        }
+        let counts: Vec<(u32, u32)> = (told.iter())
+            .map(|(tick, e)| match e {
+                Entry::Trained { count, .. } => (tick / TICKS_PER_SECOND, *count),
+                e => panic!("{e:?}"),
+            })
+            .collect();
+        // The first at once, the next two together half a minute on.
+        assert_eq!(counts, [(13, 1), (43, 2)]);
     }
 
     #[test]

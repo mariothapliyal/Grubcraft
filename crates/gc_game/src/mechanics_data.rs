@@ -1476,6 +1476,11 @@ fn controls_entry() -> GuideEntry {
         "Views",
         "Ctrl+Shift+F2 to F5 saves a view, Shift+F2 to F5 returns. The wheel zooms on the pointer",
     );
+    fact(
+        &mut f,
+        "Minimap",
+        "Click to look, right-click to order (Shift queues), Alt+click to ping. Shift+M opens a large one",
+    );
     entry(
         "Controls",
         "Screen",
