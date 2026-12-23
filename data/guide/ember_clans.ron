@@ -419,7 +419,7 @@
         (
             name: "War Kite",
             tagline: "Scout: fast and fragile.",
-            summary: "A fast, fragile scout that sees further in the fog than any ground troop. It walks for now; flight is planned. Use it to find the enemy and to catch workers and artillery that stand alone, and run from anything that fights back.",
+            summary: "A fast, fragile scout that sees further in the fog than any other troop. It walks for now; flight is planned. Use it to find the enemy and to catch workers and artillery that stand alone, and run from anything that fights back.",
         ),
         (
             name: "Oni-Bound",

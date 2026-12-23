@@ -9,8 +9,8 @@
 //!   while pinned with nowhere to give ground (see
 //!   [`crate::combat::Combat::push_lines`]), and when fighting while badly
 //!   outnumbered nearby;
-//! - it recovers when the regiment is out of the fight and losing nobody, up
-//!   to the unit's stat scaled by how much of the regiment is left (half the
+//! - it recovers when the regiment is out of the fight, losing nobody and
+//!   with no horror near (see [`crate::tricks`]), up to the unit's stat scaled by how much of the regiment is left (half the
 //!   stat for a regiment that has lost almost everyone), raised or lowered
 //!   for the rest of the battle when its side's champion wins or loses
 //!   (see [`crate::champions`]).
@@ -137,7 +137,8 @@ const LOCAL_TILES: i32 = 12;
 /// friends two to one, or three to one.
 pub const OUTNUMBERED_2: i16 = 2;
 pub const OUTNUMBERED_3: i16 = 4;
-/// Points regained each second when out of the fight and losing nobody.
+/// Points regained each second when out of the fight, losing nobody and in
+/// fear of nothing near.
 const RECOVERY: i16 = 3;
 /// A rout costs friends within this many tiles some points, and gives the
 /// enemies fighting the routers some.
@@ -346,6 +347,8 @@ fn check(
             bled
         }
     };
+    // Terror and dread near it, a fight or none (see [`crate::tricks`]).
+    let fear = tricks::fear(regs, combat, units, stances, vision, i, play);
     let mut tenths = -(bled / (full * i32::from(stats.hp_per_model.max(1))));
     if regs.engaged[i].is_some() {
         if i32::from(regs.models[i]) * 2 < full {
@@ -359,11 +362,9 @@ fn check(
             drain += i32::from(OUTNUMBERED_2 * SCALE);
             why |= WHY_OUTNUMBERED;
         }
-    } else if regs.bled[i] == 0 {
+    } else if regs.bled[i] == 0 && fear == 0 {
         tenths += i32::from(RECOVERY * SCALE);
     }
-    // Terror and dread near it, a fight or none (see [`crate::tricks`]).
-    let fear = tricks::fear(regs, combat, units, stances, i, play);
     if fear > 0 {
         tenths -= fear;
         why |= WHY_TERROR;

@@ -610,13 +610,6 @@
             flags: [Crystal, Flying, AntiAir, DirectFire],
             abilities: [
                 (
-                    name: "High Watch",
-                    kind: Passive,
-                    effect: "In fog of war it sees 44 tiles instead of the usual 32.",
-                    primitives: [Reveal],
-                    built: Some(Rule),
-                ),
-                (
                     name: "Glint",
                     kind: Passive,
                     effect: "+50% damage to air regiments.",

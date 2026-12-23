@@ -376,7 +376,7 @@
         (
             name: "Lantern Wraiths",
             tagline: "Undead scouts that never rout.",
-            summary: "Fast undead scouts that never rout, see far in the fog and chill every enemy near them. They walk for now; flight is planned. They crumble if they stray over 30 tiles from every Reliquary and main building.",
+            summary: "Fast undead scouts that never rout and chill every enemy near them. They walk for now; flight is planned. They crumble if they stray over 30 tiles from every Reliquary and main building.",
         ),
         (
             name: "Mausoleum Engine",

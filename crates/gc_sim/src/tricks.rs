@@ -30,6 +30,7 @@ use crate::combat::{Block, Combat, REACH, Side, Whose, placement};
 use crate::formation::MAX_MODELS;
 use crate::heroes::full_hp;
 use crate::regiments::Regiments;
+use crate::vision::Vision;
 use crate::{Stances, TICKS_PER_SECOND, UnitStats, World, morale};
 
 /// Enemies within [`TERROR_TILES`] lose [`TERROR_DRAIN`] a second, and a
@@ -294,15 +295,16 @@ pub(crate) fn in_play(regs: &Regiments, units: &[UnitStats]) -> u32 {
 }
 
 /// Whether a regiment that isn't broken, of a unit with `trick`, stands
-/// within `tiles` of regiment `i`, edge to edge, among `whose`.
+/// within `tiles` of regiment `i`, edge to edge, among `whose`, and counts
+/// (`counts`).
 fn near(
     regs: &Regiments,
     combat: &Combat,
     units: &[UnitStats],
     stances: &Stances,
     i: usize,
-    (trick, tiles): (u32, i32),
-    whose: Whose,
+    (trick, tiles, whose): (u32, i32, Whose),
+    counts: impl Fn(usize) -> bool,
 ) -> bool {
     let at = placement!(regs, stances);
     let me = Block::of(regs, units, i);
@@ -315,6 +317,7 @@ fn near(
                 && regs.models[j] > 0
                 && units[usize::from(regs.unit[j])].has(trick)
                 && !regs.morale_state[j].broken()
+                && counts(j)
                 && me.touches(&Block::of(regs, units, j), gap));
     });
     found
@@ -322,12 +325,13 @@ fn near(
 
 /// Morale regiment `i` loses this second for the horrors near it, in
 /// tenths of a point. `play` is what [`in_play`] says. A horror itself
-/// fears no other.
+/// fears no other, and nobody one his side can't see.
 pub(crate) fn fear(
     regs: &Regiments,
     combat: &Combat,
     units: &[UnitStats],
     stances: &Stances,
+    vision: &Vision,
     i: usize,
     play: u32,
 ) -> i32 {
@@ -337,7 +341,11 @@ pub(crate) fn fear(
         return 0;
     }
     let foes = Whose::Foes(regs.owner[i], regs.band[i]);
-    let near = |trick, tiles| near(regs, combat, units, stances, i, (trick, tiles), foes);
+    let near = |trick, tiles| {
+        near(regs, combat, units, stances, i, (trick, tiles, foes), |j| {
+            vision.sees(regs.owner[i], j, regs.owner[j])
+        })
+    };
     if play & DREAD_LIGHT != 0 && near(DREAD_LIGHT, DREAD_TILES) {
         DREAD_DRAIN
     } else if play & TERROR != 0 && near(TERROR, TERROR_TILES) {
@@ -489,8 +497,8 @@ impl World {
                 &self.units,
                 &self.stances,
                 i,
-                (trick, tiles),
-                friends,
+                (trick, tiles, friends),
+                |_| true,
             )
         };
         let mut hp = 0;

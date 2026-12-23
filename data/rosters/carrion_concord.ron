@@ -713,13 +713,6 @@
             flags: [Flying, Undead],
             abilities: [
                 (
-                    name: "High Watch",
-                    kind: Passive,
-                    effect: "In fog of war it sees 44 tiles instead of the usual 32.",
-                    primitives: [Reveal],
-                    built: Some(Rule),
-                ),
-                (
                     name: "Dread Light",
                     kind: Aura,
                     radius: 8.0,

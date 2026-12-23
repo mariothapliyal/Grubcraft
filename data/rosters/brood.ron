@@ -732,13 +732,6 @@
             flags: [Flying, Detector, Hatches],
             abilities: [
                 (
-                    name: "High Watch",
-                    kind: Passive,
-                    effect: "In fog of war it sees 44 tiles instead of the usual 32.",
-                    primitives: [Reveal],
-                    built: Some(Rule),
-                ),
-                (
                     name: "Spore Bomb",
                     kind: Passive,
                     effect: "Regiments hit shoot 15% less accurately for 6 s.",

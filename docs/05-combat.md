@@ -224,7 +224,7 @@ Each regiment has a **morale** value. It drops from:
 - Casualties (especially fast casualties)
 - Being hit in the flank or rear
 - Nearby friendly regiments routing
-- Terror: an enemy monster within 10 tiles (1 morale a second, and 10 at once when it charges), a Lantern Wraith within 8 (1.5 a second), and what some troops shout or shoot (`gc_sim::tricks`, built 2026-12-24)
+- Terror: an enemy monster within 10 tiles (1 morale a second, and 10 at once when it charges), a Lantern Wraith within 8 (1.5 a second), each only while your side sees it, and a frightened regiment recovers no morale by itself; and what some troops shout or shoot (`gc_sim::tricks`, built 2026-12-24)
 - Being outnumbered locally
 - Being pinned in melee with nowhere to give ground ([Lines that push](#lines-that-push))
 - Their general (any hero) dying nearby ([35 · The commander on the field](37-commander.md))
@@ -330,7 +330,7 @@ Counters are to be multipliers between 0.7× and 1.5×, never hard immunities, s
 
 - **Towers shoot** (built 2026-10-24): a finished tower looses its shots each reload at an enemy in range, focus target first, then siege engines, then regiments attacking its side's buildings, then the nearest; every shot lands. See [26 · Fortifications](26-fortifications.md#build-plan).
 - Structures have armour types: **Fortified** (main buildings, towers, walls), **Structure** (production) and **Living** (Brood). Blows against structures always land. Most regiments deal half damage to Fortified, artillery and heroes deal full damage, and siege units deal ×3.0 (×2.0 to the other two). The full table and every building's hit points are in [21 · Buildings](21-buildings.md#damage-against-buildings).
-- Infantry can damage structures, slowly. Clan archers with Fire Arrows deal burning damage; Concord Debt Collectors steal Grub on hit.
+- Infantry can damage structures, slowly. Clan archers with Fire Arrows deal burning damage; Concord Debt Collectors are paid half a building's Grub price for tearing it down.
 - **Built (2026-10-16):** melee regiments strike a building once a second with their front rank (spears also their second rank, at half). Swords cramped in close order hit buildings as weakly as they hit regiments. Shooters loose a volley each reload, and every arrow in it hits. Blows always land. A regiment that can't find a way to its building gives up after three tries that bring it no nearer.
 - Walls and gates (Clans) create chokepoints; the Concord holds roads with Tollgates; the Brood spreads veins instead; the Choir relies on teleporting armies to defend.
 

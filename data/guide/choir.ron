@@ -337,7 +337,7 @@
         (
             name: "Skyglass",
             tagline: "Scouts and raiders: fast and fragile.",
-            summary: "Fast crystal scouts that raid artillery and workers, and see further than any ground troop in the fog. They walk for now; flight is planned. Built at a Skyglass Loom.",
+            summary: "Fast crystal scouts that raid artillery and workers. They walk for now; flight is planned. Built at a Skyglass Loom.",
         ),
         (
             name: "Conductor",

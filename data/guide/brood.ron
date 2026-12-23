@@ -75,7 +75,7 @@
         (
             name: "Moth Roost",
             blurb: "Hatches Drone-Moths, your fast scouts. Tier 2, needs Marrow. They walk for now; flight is planned.",
-            summary: "Lets larvae hatch into Drone-Moths, fast and fragile scouts that see far in the fog. Tier 2 and needs Marrow. They walk for now; flight is planned. Build one to find the enemy and to hunt artillery that has no guard.",
+            summary: "Lets larvae hatch into Drone-Moths, fast and fragile scouts. Tier 2 and needs Marrow. They walk for now; flight is planned. Build one to find the enemy and to hunt artillery that has no guard.",
             notes: [],
             tips: [
                 (icon: Bow, text: "Scout with Drone-Moths: they are fast, so get them out again before anything reaches them."),
@@ -375,7 +375,7 @@
         (
             name: "Drone-Moths",
             tagline: "Scouts: fast and fragile.",
-            summary: "Fast scouts hatched at a Moth Roost. They see further than any ground troop in the fog. They walk for now; flight is planned. Good for finding the enemy and for hunting artillery and workers that stand alone.",
+            summary: "Fast scouts hatched at a Moth Roost. They walk for now; flight is planned. Good for finding the enemy and for hunting artillery and workers that stand alone.",
         ),
         (
             name: "Broodmother Bulk",

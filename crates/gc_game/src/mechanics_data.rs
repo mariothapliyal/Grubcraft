@@ -179,10 +179,7 @@ fn fog_of_war_entry() -> GuideEntry {
     fact(
         &mut f,
         "From above",
-        format!(
-            "War Kites, Skyglass, Drone-Moths and Lantern Wraiths see {}",
-            fx_tiles(tricks::HIGH_SIGHT)
-        ),
+        format!("A War Kite sees {}", fx_tiles(tricks::HIGH_SIGHT)),
     );
     fact(
         &mut f,
@@ -395,7 +392,7 @@ fn morale_entry() -> GuideEntry {
         &mut f,
         "Terror",
         format!(
-            "Enemies within {} of a monster lose {} a second, {} when it charges them",
+            "Enemies who see a monster within {} lose {} a second and recover none; {} when it charges them",
             tiles(tricks::TERROR_TILES),
             morale_points(tricks::TERROR_DRAIN as i16),
             tricks::TERROR_SHOCK

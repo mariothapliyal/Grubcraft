@@ -233,7 +233,6 @@ fn nerve(tricks: u32, gap: i32, seconds: u32) -> u8 {
     };
     let mut w = world(&[with(tricks, foot()), theirs]);
     let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
-    // Hurt a little first, so it isn't at its ceiling.
     order(
         &mut w,
         1,
@@ -250,9 +249,10 @@ fn nerve(tricks: u32, gap: i32, seconds: u32) -> u8 {
 }
 
 #[test]
-fn a_quiet_regiment_stands_terror_but_shows_it() {
-    // Out of a fight its nerve comes back faster than terror takes it.
-    assert_eq!(nerve(tricks::TERROR, 9, 20), 60);
+fn nobody_takes_heart_beside_a_horror() {
+    // A point a second, and none of it back while the horror stands there.
+    assert_eq!(nerve(tricks::TERROR, 9, 20), 40);
+    assert_eq!(nerve(tricks::TERROR, 30, 20), 60);
     assert_eq!(nerve(0, 9, 20), 60);
 }
 
@@ -286,7 +286,7 @@ fn terror_and_dread_wear_at_a_fighting_regiment() {
     let calm = fighting_nerve(0, 11);
     let terror = fighting_nerve(tricks::TERROR, 11);
     let dread = fighting_nerve(tricks::DREAD_LIGHT, 11);
-    assert!((9..=11).contains(&(calm - terror)), "{calm} {terror}");
+    assert!((11..=13).contains(&(calm - terror)), "{calm} {terror}");
     assert!((13..=16).contains(&(calm - dread)), "{calm} {dread}");
     // Out of its reach it is just another regiment.
     assert_eq!(fighting_nerve(tricks::TERROR, 30), fighting_nerve(0, 30));
