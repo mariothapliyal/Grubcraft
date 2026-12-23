@@ -420,6 +420,8 @@ pub(crate) fn draw_structure(
             draw.boxed(rect, theme::LINEN, 2);
             continue;
         };
+        // Only the last of the queue can be taken off, whichever is clicked.
+        let last = i + 1 == s.queue.len();
         let hot = rect.contains(input.mouse.0, input.mouse.1);
         let (clicked, _) = press.widget(
             WIDGET_QUEUE + i as u32,
@@ -448,6 +450,14 @@ pub(crate) fn draw_structure(
                 f32::from(item.progress.min(100)) / 100.0,
                 theme::WELD,
             );
+        }
+        if last {
+            let x = Rect::new(rect.right() - 13, rect.y + 1, 12, 12);
+            draw.rect(x, theme::MADDER);
+            for n in 0..8 {
+                draw.rect(Rect::new(x.x + 2 + n, x.y + 2 + n, 1, 2), theme::LINEN);
+                draw.rect(Rect::new(x.x + 9 - n, x.y + 2 + n, 1, 2), theme::LINEN);
+            }
         }
         if hot {
             draw.border(rect, 2, theme::WELD);

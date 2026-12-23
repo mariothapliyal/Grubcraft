@@ -305,6 +305,15 @@ pub struct GridSlot<'a> {
     pub picture: Option<u16>,
     /// One line for the tooltip; empty gives the name and key alone.
     pub tip: &'a str,
+    /// Whether the side is short of the price's Grub and of its Marrow:
+    /// each is then written in madder.
+    pub short: [bool; 2],
+    /// A badge on a [`SlotState::Blocked`] button: the tier it needs, or a
+    /// lock (0).
+    pub lock: Option<u8>,
+    /// Why it can't be had now, for the tooltip's last line in the price's
+    /// place ("You have 95 of 150 Grub"); empty says nothing.
+    pub why: &'a str,
 }
 
 /// What the selected regiments are, for the selection panel in the tray.
@@ -917,35 +926,82 @@ fn pictured_slot(
     (key, key_ink): (&str, Color),
     (back, text): (Color, Color),
 ) {
-    let lit = matches!(slot.state, SlotState::Ready | SlotState::Armed);
+    let lit = slot.state != SlotState::Off;
     let tint = if lit {
         portraits::LIT
     } else {
         portraits::DIMMED
     };
-    let side = cell.h - 4;
+    // A name of two lines stands clear of the picture, which gives up room
+    // for it, down to a size that still reads.
+    let inner = cell.inset(3);
+    let two = |width: i32| {
+        if slot.detail.is_empty() {
+            label_lines(slot.label, width)
+        } else {
+            vec![fit(slot.label, 1, width), fit(slot.detail, 1, width)]
+        }
+    };
+    let full = cell.h - 4;
+    let mut lines = two(inner.w - 2);
+    let mut side = full;
+    if lines.len() == 2 {
+        let widest = |l: &[String]| l.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
+        if cell.w - 6 - widest(&lines) < PICTURE_MIN {
+            lines = two(cell.w - 6 - PICTURE_MIN);
+        }
+        side = (cell.w - 6 - widest(&lines)).clamp(PICTURE_MIN.min(full), full);
+    }
     let at = Rect::new(cell.x + 2, cell.y + 2, side, side);
     portraits::plated(draw, at, picture, tint);
-    let inner = cell.inset(3);
     let top = inner.y - 2;
     portraits::caption(draw, (inner.x + 1, top), key, key_ink, back);
     // Clear of the border at both ends.
-    let width = inner.w - 2;
     let mut right = |t: &str, y: i32| {
         let x = inner.right() - 1 - text_width(t, 1);
         portraits::caption(draw, (x, y), t, text, back);
     };
-    if !slot.price.is_empty() {
-        right(slot.price, top);
-    }
-    let lines = if slot.detail.is_empty() {
-        label_lines(slot.label, width)
-    } else {
-        vec![fit(slot.label, 1, width), fit(slot.detail, 1, width)]
-    };
     let first = inner.bottom() - 14 * lines.len() as i32 - 1;
     for (k, line) in lines.iter().enumerate() {
         right(line, first + 14 * k as i32);
+    }
+    let mut x = inner.right() - 1 - text_width(slot.price, 1);
+    for (part, ink) in price_parts(slot.price, slot.short, text) {
+        portraits::caption(draw, (x, top), part, ink, back);
+        x += text_width(part, 1);
+    }
+}
+
+/// The smallest a button's picture gets to make room for its name.
+const PICTURE_MIN: i32 = 24;
+
+/// A price ("180/40") cut into its Grub and its Marrow, what is short of
+/// either in madder.
+fn price_parts(price: &str, short: [bool; 2], ink: Color) -> Vec<(&str, Color)> {
+    let pick = |short: bool| if short { theme::MADDER } else { ink };
+    match price.find('/') {
+        _ if price.is_empty() => Vec::new(),
+        Some(at) => vec![
+            (&price[..at], pick(short[0])),
+            (&price[at..=at], ink),
+            (&price[at + 1..], pick(short[1])),
+        ],
+        None => vec![(price, pick(short[0]))],
+    }
+}
+
+/// The badge in a blocked button's lower left corner: the tier it needs in
+/// Roman figures, or a lock.
+fn lock_badge(draw: &mut DrawList, cell: Rect, lock: u8) {
+    let r = Rect::new(cell.x + 3, cell.bottom() - 17, 14, 14);
+    draw.rect(r, theme::INK);
+    let numeral = ["", "I", "II", "III"][usize::from(lock.min(3))];
+    if numeral.is_empty() {
+        draw.border(Rect::new(r.x + 4, r.y + 2, 6, 6), 1, theme::LINEN);
+        draw.rect(Rect::new(r.x + 3, r.y + 6, 8, 6), theme::LINEN);
+    } else {
+        let x = r.x + (r.w - text_width(numeral, 1)) / 2;
+        draw.text(x, r.y - 1, 1, theme::LINEN, numeral);
     }
 }
 
@@ -1819,6 +1875,11 @@ impl Hud {
                 return;
             };
             let on = slot.state != SlotState::Off;
+            // A slot that means nothing for the selection is bare.
+            if !on && slot.label.is_empty() {
+                draw.border(cell, 1, dim_ink());
+                continue;
+            }
             let over = cell.contains(input.mouse.0, input.mouse.1);
             let hot = slot.state == SlotState::Ready && over;
             let (clicked, down) = self.press.widget(
@@ -1841,12 +1902,18 @@ impl Hud {
                     text: slot.tip.to_string(),
                     note: match slot.state {
                         SlotState::Off => "Not available now".to_string(),
+                        _ if !slot.why.is_empty() => slot.why.to_string(),
                         _ if slot.price.is_empty() => slot.detail.to_string(),
                         _ => slot.price.to_string(),
                     },
                 });
             }
-            let (mut back, edge, text) = slot_colors(slot.state, hot);
+            // A blocked button keeps its cloth and ink: what is short, or
+            // its badge, says why.
+            let (mut back, edge, text) = match slot.state {
+                SlotState::Blocked => (theme::LINEN_DK, muted_ink(), theme::INK),
+                state => slot_colors(state, hot),
+            };
             if down && on {
                 back = mix(back, theme::INK, 0.18);
             }
@@ -1858,7 +1925,13 @@ impl Hud {
             let key_ink = if on { theme::MADDER } else { text };
             if let Some(picture) = slot.picture {
                 pictured_slot(draw, cell, slot, picture, (key, key_ink), (back, text));
+                if let Some(lock) = slot.lock {
+                    lock_badge(draw, cell, lock);
+                }
                 continue;
+            }
+            if let Some(lock) = slot.lock {
+                lock_badge(draw, cell, lock);
             }
             draw.text(inner.x, inner.y - 2, 1, key_ink, key);
             let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;
@@ -1883,7 +1956,11 @@ impl Hud {
                 icons::icon(draw, corner, slot.icon, text);
             } else {
                 let x = inner.right() - text_width(slot.price, 1);
-                draw.text(x, inner.y - 2, 1, text, slot.price);
+                let mut x = x;
+                for (part, ink) in price_parts(slot.price, slot.short, text) {
+                    draw.text(x, inner.y - 2, 1, ink, part);
+                    x += text_width(part, 1);
+                }
             }
             let top = inner.y + if lines.len() == 1 { 19 } else { 12 };
             for (k, line) in lines.iter().enumerate() {
@@ -3631,6 +3708,62 @@ mod tests {
         // A blocked one looks off but still reports, so the game can say why.
         let (ev, _) = run(&mut hud, at(2, 0), &[]);
         assert_eq!(ev, vec![HudEvent::Command(2)]);
+    }
+
+    #[test]
+    fn a_blocked_button_says_what_is_short_and_an_off_one_without_a_name_is_bare() {
+        let mut hud = Hud::default();
+        let quads = |hud: &mut Hud, slot: GridSlot<'static>| {
+            let extras = Extras {
+                grid: Some(std::array::from_fn(|i| match i {
+                    0 => slot.clone(),
+                    _ => GridSlot::default(),
+                })),
+                ..Extras::default()
+            };
+            run_with(hud, HudInput::default(), &[], extras).1.quads
+        };
+        let slot = |state| GridSlot {
+            label: "Farmstead",
+            price: "150/20",
+            state,
+            ..GridSlot::default()
+        };
+        let ready = quads(&mut hud, slot(SlotState::Ready));
+        let off = quads(&mut hud, slot(SlotState::Off));
+        let blocked = quads(&mut hud, slot(SlotState::Blocked));
+        let short = quads(
+            &mut hud,
+            GridSlot {
+                short: [true, false],
+                ..slot(SlotState::Blocked)
+            },
+        );
+        let locked = quads(
+            &mut hud,
+            GridSlot {
+                lock: Some(2),
+                ..slot(SlotState::Blocked)
+            },
+        );
+        for (a, b) in [(&ready, &off), (&blocked, &off), (&blocked, &ready)] {
+            assert_ne!(a, b);
+        }
+        assert_ne!(blocked, short);
+        assert_ne!(blocked, locked);
+        // Only the Grub is short, so the Marrow keeps its ink.
+        let inks = price_parts("150/20", [true, false], theme::INK);
+        assert_eq!(
+            inks,
+            [
+                ("150", theme::MADDER),
+                ("/", theme::INK),
+                ("20", theme::INK)
+            ]
+        );
+        // A bare slot draws its faint edge and nothing else.
+        let bare = quads(&mut hud, GridSlot::default());
+        assert!(bare.len() < off.len());
     }
 
     /// Every name a slot can carry, from the rosters: buildings, troops and

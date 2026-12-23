@@ -1,6 +1,7 @@
 //! The battle HUD's glue: describe the match to `gc_ui::hud`, and carry out
 //! what it reports. Docs: docs/08-ui-ux.md#screen-layout-1080p-reference.
 
+use crate::conquest_card::short_words;
 use crate::map_live::MapState;
 use crate::{MatchKind, UnitTable, roster};
 use gc_platform::logln;
@@ -881,11 +882,16 @@ impl Running {
         let mut card_labels = std::mem::take(&mut self.hud.card_labels);
         let mut card_details = std::mem::take(&mut self.hud.card_details);
         let mut card_tips = std::mem::take(&mut self.hud.card_tips);
+        let mut card_held = Default::default();
         let card = (self.conquest_card()).map(|c| {
-            (
-                c,
-                self.describe_card(&c, &mut card_labels, &mut card_details, &mut card_tips),
-            )
+            let states = self.describe_card(
+                &c,
+                &mut card_labels,
+                &mut card_details,
+                &mut card_tips,
+                &mut card_held,
+            );
+            (c, states)
         });
         let mut power_names = std::mem::take(&mut self.hud.power_names);
         let mut power_details = std::mem::take(&mut self.hud.power_details);
@@ -1316,10 +1322,27 @@ impl Running {
                         icon,
                         picture,
                         tip,
+                        short: card_held[i].short,
+                        lock: card_held[i]
+                            .lock
+                            .filter(|_| states[i] == SlotState::Blocked),
+                        why: &card_held[i].why,
                     };
                 } else if card.whole {
                     *slot = GridSlot::default();
                 }
+            }
+        }
+
+        // A button that means nothing for the selection is not shown; a
+        // hero's ability that is waiting still is.
+        let abilities =
+            (hero.as_ref()).is_some_and(|h| h.abilities.iter().any(|a| !a.short.is_empty()));
+        for (i, slot) in grid.iter_mut().enumerate() {
+            let waiting =
+                abilities && (HERO_SLOT_FIRST..HERO_SLOT_FIRST + ability_status.len()).contains(&i);
+            if slot.state == SlotState::Off && !waiting {
+                *slot = GridSlot::default();
             }
         }
 
@@ -2004,11 +2027,15 @@ impl Running {
     /// The Ransom button: buy back the next lot.
     fn ransom_next(&mut self) {
         let side = self.sandbox.side;
-        let Some((from, unit, _)) = self.next_ransom(side) else {
+        let Some((from, unit, (grub, marrow, _))) = self.next_ransom(side) else {
             return;
         };
         if self.watching.is_some() {
             return;
+        }
+        let have = self.world.bank(side).map(|b| [b.grub, b.marrow]);
+        if let Some(why) = have.and_then(|have| short_words(have, [grub, marrow])) {
+            return self.refuse(why);
         }
         self.human_orders.push(gc_sim::PlayerCommand {
             player: side,
@@ -2104,11 +2131,15 @@ impl Running {
     /// The Recruit button: take the next lot of prisoners into the army.
     fn recruit_next(&mut self) {
         let side = self.sandbox.side;
-        let Some((from, unit, _)) = self.next_recruit(side) else {
+        let Some((from, unit, (grub, marrow, _))) = self.next_recruit(side) else {
             return;
         };
         if self.watching.is_some() {
             return;
+        }
+        let have = self.world.bank(side).map(|b| [b.grub, b.marrow]);
+        if let Some(why) = have.and_then(|have| short_words(have, [grub, marrow])) {
+            return self.refuse(why);
         }
         self.human_orders.push(gc_sim::PlayerCommand {
             player: side,
@@ -2184,6 +2215,7 @@ impl Running {
                 return self.hero_press(h, (slot - HERO_SLOT_FIRST) as u8);
             }
             if self.hud.hero_shown() {
+                self.refuse("Select the hero alone to use its ability".into());
                 return;
             }
         }

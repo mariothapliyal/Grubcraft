@@ -435,7 +435,9 @@ impl Running {
         labels: &mut [String; GRID_SLOTS],
         details: &mut [String; GRID_SLOTS],
         tips: &mut [String; GRID_SLOTS],
+        held: &mut [Held; GRID_SLOTS],
     ) -> [SlotState; GRID_SLOTS] {
+        *held = Default::default();
         let mut states = [SlotState::Off; GRID_SLOTS];
         let raise = (card.slots.iter().flatten()).find_map(|&a| self.wall_raise(a));
         let gate_mode = self.gate_mode();
@@ -557,15 +559,54 @@ impl Running {
                 Action::SetGate(mode) => gate_mode == Some(mode),
                 _ => false,
             };
+            let refusal = self.blocked(action, action_raise);
+            if action.priced() {
+                held[i] = self.held(action, detail, refusal);
+            }
             states[i] = if armed {
                 SlotState::Armed
-            } else if self.blocked(action, action_raise).is_some() {
+            } else if let Some(why) = refusal {
+                if held[i].why.is_empty() {
+                    held[i].why = why.into();
+                    held[i].lock = Some(0);
+                }
                 SlotState::Blocked
             } else {
                 SlotState::Ready
             };
         }
         states
+    }
+
+    /// What keeps a priced button from being had: what the side is short
+    /// of, in words, or the tier or lock in the way.
+    fn held(&self, action: Action, price: &str, refusal: Option<&str>) -> Held {
+        let mut parts = price.split('/').map(|p| p.parse().unwrap_or(0));
+        let cost = [parts.next().unwrap_or(0), parts.next().unwrap_or(0)];
+        let bank = self.world.bank(self.sandbox.side);
+        let have = bank.map_or(cost, |b| [b.grub, b.marrow]);
+        let mut held = Held {
+            short: [have[0] < cost[0], have[1] < cost[1]],
+            why: short_words(have, cost).unwrap_or_default(),
+            lock: None,
+        };
+        if refusal == Some(buildings::why(Refusal::Tier)) {
+            let tier = match action {
+                Action::Lay(b) | Action::Upgrade(b) => {
+                    self.buildings.stats.get(usize::from(b)).map(|s| s.tier)
+                }
+                Action::Train(u) | Action::Evolve(u) => {
+                    (self.data.conquest_units.get(usize::from(u))).map(|r| r.tier)
+                }
+                _ => None,
+            };
+            held.why = buildings::why(Refusal::Tier).into();
+            held.lock = Some(tier.unwrap_or(0));
+        } else if refusal.is_some_and(|w| w != buildings::why(Refusal::Price)) {
+            // Something else is in the way, whatever the stores hold.
+            held.why.clear();
+        }
+        held
     }
 
     /// Carry out the card's slot `slot`; false if the card has nothing there
@@ -1370,6 +1411,24 @@ fn evolve_slots(evolutions: impl Iterator<Item = UnitId>) -> [Option<Action>; GR
         slots[slot] = Some(Action::Evolve(into));
     }
     slots
+}
+
+/// Why a priced button can't be had: see [`Running::describe_card`].
+#[derive(Clone, Debug, Default)]
+pub struct Held {
+    pub short: [bool; 2],
+    pub lock: Option<u8>,
+    pub why: String,
+}
+
+/// "You have 95 of 150 Grub", for whichever of `cost` (Grub, Marrow) is
+/// more than `have`; `None` when both can be paid.
+pub(crate) fn short_words(have: [u32; 2], cost: [u32; 2]) -> Option<String> {
+    let parts: Vec<String> = (["Grub", "Marrow"].iter().enumerate())
+        .filter(|&(k, _)| have[k] < cost[k])
+        .map(|(k, name)| format!("{} of {} {name}", have[k], cost[k]))
+        .collect();
+    (!parts.is_empty()).then(|| format!("You have {}", parts.join(" and ")))
 }
 
 /// A grid slot's price: Grub, and Marrow after a slash if it costs any.

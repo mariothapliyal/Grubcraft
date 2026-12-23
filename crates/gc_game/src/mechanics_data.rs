@@ -1479,6 +1479,11 @@ fn controls_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Buttons",
+        "Madder on a price is what you're short of; I to III is the tier needed; the tip says why",
+    );
+    fact(
+        &mut f,
         "Plates",
         "Over regiments in fights and when selected. Alt shows all; Settings, Interface sets when",
     );
