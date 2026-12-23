@@ -209,5 +209,13 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | merged 2026-12-23 | #510 |
 | 7. The art skips the compiler (INFRA-3, first step) | merged 2026-12-23: a release build went from about 7 minutes and 10.5 GB of memory to under 4 minutes and 2 GB; the art is still in the executable | #511 |
 | 6a. Things that do not work as they should, and broken men who run for home (SIM-CORE-6) | built 2026-12-23: chases look for a new way, a whole army can attack-move, nobody marches at an enemy they cannot reach, a regiment phased off a wall is off it, a returned creep forgets your orders | #512 |
-| 5. An opponent worth beating (AI-1, -3, -4, -7, -8, -13, -15, -17) | built 2026-12-23: a beaten army gets home, the Clans and the Choir use their powers, the Choir sings, a raid is met by a guard, workers run, towers and gates are worked, heroes cast where it counts; allies answering pings (AI-9) still to come | #512 |
-| The rest of waves 2 to 7 | planned | |
+| 5. An opponent worth beating (AI-1, -3, -4, -7, -8, -13, -15, -17) | built 2026-12-23: a beaten army gets home, the Clans and the Choir use their powers, the Choir sings, a raid is met by a guard, workers run, towers and gates are worked, heroes cast where it counts | #512 |
+| 5. A computer ally answers your pings (AI-9) | built 2026-12-23: it attacks, comes to help or scouts where you ping, or says why not, online and offline | #513 |
+| 3a. Portraits (UI-1, last stage) | built 2026-12-23: every unit, hero, building and site has one, baked from the game's own models | #513 |
+| 3b. News, objectives and refusals (UI-2, -7, GAME-APP-22) | built 2026-12-23; an order that goes nowhere still says nothing in some cases | #513 |
+| 3c. The minimap (UI-3) | built 2026-12-23: land, fog, buildings, orders from it, and a large map on Shift+M | #513 |
+| 3d. The hands of the genre (UI-5, GAME-APP-6) | built 2026-12-23: select by type, a group bar, Tab between types, several buildings at once | #513 |
+| 3f. A camera with weight (GAME-APP-10) | built 2026-12-23 | #513 |
+| 3g. Colour-blind palettes, banners, settings in pages (UI-12, -13, GAME-APP-11) | built 2026-12-23; rebinding the keys (UI-14) still to come | #513 |
+| 3h. The first ten minutes (UI-8, -17, DESIGN-10) | built 2026-12-23: Skirmish from the menu, a lobby that remembers, a welcome card, tutorial rings | #513 |
+| The rest of waves 3 to 7 | planned | |
