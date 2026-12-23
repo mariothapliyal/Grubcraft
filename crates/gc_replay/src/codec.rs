@@ -869,11 +869,19 @@ impl Writer {
 
 pub struct Reader<'a> {
     buf: &'a [u8],
+    /// Whether unit stats end with their tricks (format 77 on).
+    tricks: bool,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(buf: &'a [u8]) -> Reader<'a> {
-        Reader { buf }
+        Reader::of_format(buf, crate::FORMAT)
+    }
+
+    /// A reader of what file format `format` wrote.
+    pub fn of_format(buf: &'a [u8], format: u16) -> Reader<'a> {
+        let tricks = format >= 77;
+        Reader { buf, tricks }
     }
 
     pub fn remaining(&self) -> usize {
@@ -1009,7 +1017,7 @@ impl<'a> Reader<'a> {
         }
         .with_weapons(self.u8()?)?;
         Some(UnitStats {
-            tricks: self.var_as()?,
+            tricks: if self.tricks { self.var_as()? } else { 0 },
             ..stats
         })
     }

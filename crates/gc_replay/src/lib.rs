@@ -71,6 +71,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 77: a unit's tricks, in its stats (read as none; `gc_sim::tricks`);
 /// - 76: what the game goes on with a match from (read as none);
 /// - 75: a Siege's ramp sites (read as none; docs/48 stage 3b);
 /// - 74: a unit's siege kit piece and twist (read as none; docs/48 stage
@@ -1587,7 +1588,8 @@ impl Replay {
         let info = info.map(|b| Replay::parse_info(b, format)).transpose()?;
         let body = lz4_flex::decompress_size_prepended(packed)
             .map_err(|_| Error::Corrupt("compressed body"))?;
-        Replay::read_body(&mut Reader::new(&body), format, info).ok_or(Error::Corrupt("body"))
+        Replay::read_body(&mut Reader::of_format(&body, format), format, info)
+            .ok_or(Error::Corrupt("body"))
     }
 
     /// Only what the replay list shows, without reading the rest: from
