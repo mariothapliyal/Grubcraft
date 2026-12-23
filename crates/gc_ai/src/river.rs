@@ -10,7 +10,8 @@
 //! or a building near the stretch it started in ([`SEEN_FROM`]).
 
 use crate::difficulty::Difficulty;
-use gc_sim::rivers::{Band, FALL_SECONDS, Front, HIGH_SECONDS, Rivers};
+use crate::perception::to_fx_vec;
+use gc_sim::rivers::{Band, FALL_SECONDS, Front, HIGH_SECONDS, PLAIN_STEP, Rivers, WADING_DEPTH};
 use gc_sim::{TICKS_PER_SECOND, World};
 use glam::Vec2;
 
@@ -118,8 +119,8 @@ pub fn crossing_seconds(regiments: usize, width: u32) -> u32 {
 /// A flood coming down on a ford, read off the rivers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Crest {
-    /// The ford's tiles, as `(column, row)` (with any summer fords on its
-    /// stretch).
+    /// The ford's tiles, as `(column, row)`, sorted by row (with any summer
+    /// fords on its stretch), but for those a bridge spans.
     pub ford: Vec<(i32, i32)>,
     /// The ford's middle, in tiles.
     pub at: Vec2,
@@ -140,6 +141,14 @@ impl Crest {
         (self.ford.iter())
             .map(|&t| tile_mid(t).distance(p))
             .fold(f32::MAX, f32::min)
+    }
+
+    /// Whether `p` is on its ford.
+    pub fn covers(&self, p: Vec2) -> bool {
+        let at = (p.y.floor() as i32, p.x.floor() as i32);
+        (self.ford)
+            .binary_search_by_key(&at, |&(x, y)| (y, x))
+            .is_ok()
     }
 
     /// Whether, at tick `now`, it reaches its ford within `seconds` (or
@@ -176,8 +185,13 @@ pub fn crests(world: &World) -> Vec<Crest> {
         .collect();
     let mut out = Vec::new();
     for (s, fords) in rivers.ford_groups() {
-        let ford: Vec<(i32, i32)> = fords.iter().map(|&(y, x)| (x, y)).collect();
-        let n = ford.len().max(1) as f32;
+        let ford: Vec<(i32, i32)> = (fords.iter().map(|&(y, x)| (x, y)))
+            .filter(|&t| !world.terrain().on_deck(to_fx_vec(tile_mid(t))))
+            .collect();
+        if ford.is_empty() {
+            continue;
+        }
+        let n = ford.len() as f32;
         let at = (ford.iter()).fold(Vec2::ZERO, |a, &t| a + tile_mid(t)) / n;
         let crest = |arrives: u32, high: u32, band: Band, warned: bool, from: Vec2| Crest {
             ford: ford.clone(),
@@ -205,11 +219,13 @@ pub fn crests(world: &World) -> Vec<Crest> {
                 from,
             ));
         }
-        // A crest gone by with the water still high over the ford: plain to
-        // see, and it falls within the time a crest takes to.
-        let rise = rivers.reading(s, 0).rise;
-        if out.len() == before && rise >= Band::Flood.crest() {
-            out.push(crest(now, FALL_SECONDS, Band::of(rise), true, at));
+        // A crest gone by with the water still high over the ford, or the
+        // ford still shut: plain to see, and it falls within the time a
+        // crest takes to.
+        let band = Band::of(rivers.reading(s, 0).rise);
+        let shut = rivers.shuts(ford[0].0, ford[0].1);
+        if out.len() == before && (shut || band >= Band::Flood) {
+            out.push(crest(now, FALL_SECONDS, band, true, at));
         }
     }
     out
@@ -278,15 +294,14 @@ pub fn enemy_dam_above(
 pub const OFF_THE_PLAIN: u32 = 60;
 
 /// The Major (or greater) flood that will put the floodplain at `p` under,
-/// and in how many seconds (0 once it has), if `p` is floodplain and a
-/// mind of `level` with eyes at `eyes` sees one coming within
-/// [`OFF_THE_PLAIN`], or over it now. Never for a Recruit.
+/// if `p` is floodplain and a mind of `level` with eyes at `eyes` sees one
+/// coming within [`OFF_THE_PLAIN`], or over it now. Never for a Recruit.
 pub fn plain_flood(
     world: &World,
     p: Vec2,
     level: RiverUse,
     eyes: impl Iterator<Item = Vec2> + Clone,
-) -> Option<(Band, u32)> {
+) -> Option<Band> {
     let rivers = world.flood().rivers();
     if level < RiverUse::Times || !rivers.running() || world.is_scratch() {
         return None;
@@ -298,16 +313,59 @@ pub fn plain_flood(
     let s = rivers.stretch_at(x, y)?;
     let over = rivers.reading(s, 0).rise;
     if Band::of(over) >= Band::Major && over >= Band::Major.crest() {
-        return Some((Band::of(over), 0));
+        return Some(Band::of(over));
     }
-    let coming = || {
-        (rivers.fronts())
-            .filter(|f| front_seen(rivers, f, level, eyes.clone()))
-            .filter_map(|f| rivers.arriving(s, f))
-            .filter(|c| c.seconds <= OFF_THE_PLAIN && Band::of(c.crest) >= Band::Major)
-    };
-    let worst = coming().map(|c| Band::of(c.crest)).max()?;
-    Some((worst, coming().map(|c| c.seconds).min()?))
+    (rivers.fronts())
+        .filter(|f| front_seen(rivers, f, level, eyes.clone()))
+        .filter_map(|f| rivers.arriving(s, f))
+        .filter(|c| c.seconds <= OFF_THE_PLAIN && Band::of(c.crest) >= Band::Major)
+        .map(|c| Band::of(c.crest))
+        .max()
+}
+
+/// The seconds until a flood has the ground at `p` too deep to stand on (0
+/// while it has): a ford one of `crests` is coming down on, or floodplain, if
+/// a mind of `level` with eyes at `eyes` sees a flood high enough coming (the
+/// low ground by the river goes under in most, the high ground in none but
+/// the greatest). Never on a bridge.
+pub fn drowns<'a>(
+    world: &World,
+    p: Vec2,
+    crests: impl IntoIterator<Item = &'a Crest>,
+    level: RiverUse,
+    eyes: impl Iterator<Item = Vec2> + Clone,
+) -> Option<u32> {
+    let rivers = world.flood().rivers();
+    let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
+    let s = rivers.stretch_at(x, y)?;
+    let land = world.terrain();
+    if land.on_deck(to_fx_vec(p)) {
+        return None;
+    }
+    if rivers.shuts(x, y) {
+        return Some(0);
+    }
+    if !rivers.on_floodplain(x, y) {
+        let now = world.tick_count();
+        return (crests.into_iter())
+            .filter(|c| now < c.clears && c.covers(p))
+            .map(|c| c.seconds_to(now))
+            .min();
+    }
+    // As the river shuts it: in bands of height, a wading depth under.
+    let above = land.height(to_fx_vec(p)) - i32::from(land.tile_level(x, y));
+    let step = i32::from(PLAIN_STEP);
+    let need = above - above.rem_euclid(step) + step / 2 + i32::from(WADING_DEPTH);
+    if i32::from(rivers.reading(s, land.rise()).rise) >= need {
+        return Some(0);
+    }
+    let still = i32::from(land.rise()) + i32::from(rivers.swell(x, y));
+    (rivers.fronts())
+        .filter(|f| front_seen(rivers, f, level, eyes.clone()))
+        .filter_map(|f| rivers.arriving(s, f))
+        .filter(|c| still + i32::from(c.crest) >= need)
+        .map(|c| c.seconds)
+        .min()
 }
 
 /// The nearest ground to `p` within `reach` tiles that a mind can stand
@@ -335,6 +393,23 @@ pub fn off_the_plain(
     None
 }
 
+/// A Major flood, told, that reaches the ford `ford` at tick `arrives`, for
+/// tests.
+#[cfg(test)]
+pub(crate) fn flood_on(ford: Vec<(i32, i32)>, arrives: u32) -> Crest {
+    let n = ford.len() as f32;
+    let at = (ford.iter()).fold(Vec2::ZERO, |a, &t| a + tile_mid(t)) / n;
+    Crest {
+        ford,
+        at,
+        arrives,
+        clears: arrives + (HIGH_SECONDS + FALL_SECONDS) * TICKS_PER_SECOND,
+        band: Band::Major,
+        warned: true,
+        from: Vec2::new(40.0, 40.0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,13 +426,8 @@ mod tests {
 
     fn crest(arrives: u32, warned: bool) -> Crest {
         Crest {
-            ford: vec![(10, 10), (11, 10)],
-            at: Vec2::new(11.0, 10.5),
-            arrives,
-            clears: arrives + (HIGH_SECONDS + FALL_SECONDS) * TICKS_PER_SECOND,
-            band: Band::Major,
             warned,
-            from: Vec2::new(40.0, 40.0),
+            ..flood_on(vec![(10, 10), (11, 10)], arrives)
         }
     }
 

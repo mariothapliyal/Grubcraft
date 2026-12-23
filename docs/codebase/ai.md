@@ -56,7 +56,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 **Seeing**
 - `perception.rs`: `Perception` (regiments as `Seen`, camps, hostility, remembered enemies). It holds no buildings: Conquest code reads those from `world.structures()` through `spymaster` helpers that filter by `seen_by`. `subset` makes the small view a battle's Captain gets.
 - `terrain.rs`: the mind's own ground grid at two cells a tile, with costs, `BLOCKED` and `FORD`. Whole-map helpers live here: `ground_near`, `is_on` and `cut_off` read the map's pieces of joined ground (`grounds.rs`), worked out once and again only after the ground changes, about 2 ms on a Large map (1,280 by 1,280 cells); `thicket_on_way` is a route search each time, about 4 ms.
-- `hazards.rs`: gets regiments out of burning woods and out of fords and floodplains before a flood.
+- `hazards.rs`: gets regiments out of burning woods and out of fords and floodplains before a flood (`river::drowns` says where and when the water comes).
 - `ground.rs`: scores places for a battle line (cover on the flanks, rise, shade). `river.rs`: flood crests against crossing time, and `RiverUse`, how much of the river a level plays.
 - `reading.rs`: guesses an enemy commander's plan by running "shadow" Captains and seeing which moves like him.
 
@@ -144,7 +144,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - `gc_ai/tests/placing.rs`: every spot picked is legal and never walls workers in.
 - `gc_game/src/conquest_ai.rs`: whole Conquest matches. CI runs the tests named `ai_only...` in release (the filter is the name, so the name matters). Hand-run measuring tools: `conquest_ai_watch` (trace one match), `conquest_arena` (level against level), `tier_survey` (tier and finish times), `match_speed` (cost a tick).
 - `gc_game/src/balance_gate.rs`: the balance tournament between factions, in the batch run and on PRs that touch balance paths. `field_balance.rs`: the Field Battle table on full rosters, by hand.
-- Unit tests sit beside the code in `strategy`, `ringwork`, `terrain`, `ground`, `orders`, `estimator`, `placing`, `scout`, `raider`, `fordwatch`, `engineer`, `meters`, `casting`, `withdraw`, `powers`, `chords` and `watch`. The Marshal has four small ones; the Sovereign and the Spymaster have none.
+- Unit tests sit beside the code in `strategy`, `ringwork`, `terrain`, `ground`, `orders`, `estimator`, `placing`, `scout`, `raider`, `fordwatch`, `hazards`, `river`, `engineer`, `meters`, `casting`, `withdraw`, `powers`, `chords` and `watch`. The Marshal has four small ones; the Sovereign and the Spymaster have none.
 - Not guarded on a PR: time a tick (the batch holds the worst to a ceiling). Not guarded at all: Conquest strength between levels, troops in burning woods in Conquest. The `ai-home` stress scenario stages the powers, towers, gate and workers; `ai_only_a_beaten_army_gets_home` counts who gets home.
 
 ## Handy runs (release builds)

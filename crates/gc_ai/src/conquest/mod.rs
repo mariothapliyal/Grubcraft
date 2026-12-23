@@ -90,6 +90,18 @@ impl Sense<'_> {
         regiments.chain(buildings)
     }
 
+    /// [`Sense::eyes`] while they matter to what it knows of the rivers:
+    /// for a flood nobody has been told of, and only for a General or
+    /// Warlord (see `crate::river::front_seen`). None otherwise.
+    pub fn river_eyes(&self) -> Vec<glam::Vec2> {
+        let mut fronts = self.world.flood().rivers().fronts();
+        if self.river >= crate::river::RiverUse::Uses && fronts.any(|f| !crate::river::told(f)) {
+            self.eyes().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Whether its side attacks in a Siege.
     pub fn besieging(&self) -> bool {
         self.world

@@ -204,17 +204,26 @@ const MEND_BELOW: f32 = 0.85;
 /// so its workers can come.
 const SEEP_HOLD: u32 = 90 * TICKS_PER_SECOND;
 
-/// What the land may do to the regiments of `view`, with the floods
-/// `crests` coming down on fords.
-fn hazards<'a>(s: &'a Sense, view: &'a Perception, crests: &'a [Crest]) -> Hazards<'a> {
-    Hazards {
+/// The regiments of `view` that `may` get clear of what the land is about
+/// to do to them (see [`Hazards`]), with the floods `crests` coming down
+/// on fords.
+fn get_clear(
+    s: &Sense,
+    view: &Perception,
+    crests: &[Crest],
+    may: impl Fn(&Seen) -> bool,
+    wants: &mut Vec<Want>,
+) {
+    let hazards = Hazards {
         view,
         world: s.world,
         terrain: s.terrain,
         party: s.party,
         river: s.river,
         crests,
-    }
+        eyes: &s.river_eyes(),
+    };
+    hazards.get_clear(may, wants);
 }
 
 /// The Bloodseep a Tremor's beacon stands over (or a hermit told it of
@@ -594,7 +603,7 @@ impl Marshal {
             // a lull.)
             let lull = (self.battle.as_ref()).is_some_and(|b| b.quiet_since.is_some());
             let free = |r: &Seen| lull || !held.contains(&r.handle);
-            hazards(s, view, c.crests).get_clear(free, &mut self.wants);
+            get_clear(s, view, c.crests, free, &mut self.wants);
             self.orders.decide(view, &mut self.wants);
         }
         self.orders.release(s.now, out);
@@ -621,7 +630,7 @@ impl Marshal {
         };
         self.rally = Some(dry);
         let note = match flood {
-            Some((band, _)) => {
+            Some(band) => {
                 let flood = crate::river::flood_name(band, false);
                 format!("Off the floodplain: {flood} is coming down the river")
             }
@@ -819,7 +828,7 @@ impl Marshal {
             crests: c.crests,
         };
         b.captain.think(&mut ctx, &mut self.battle_wants);
-        hazards(s, &b.view, c.crests).get_clear(|_| true, &mut self.battle_wants);
+        get_clear(s, &b.view, c.crests, |_| true, &mut self.battle_wants);
         self.orders.decide(&b.view, &mut self.battle_wants);
     }
 

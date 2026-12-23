@@ -359,15 +359,20 @@ impl Mind {
             };
             self.captain.think(&mut ctx, &mut self.wants);
             self.smoke_out(view, world);
-            hazards::Hazards {
+            let eyes: Vec<_> = (view.regiments.iter())
+                .filter(|r| r.owner == self.party)
+                .map(|r| r.pos)
+                .collect();
+            let hazards = hazards::Hazards {
                 view,
                 world,
                 terrain,
                 party: self.party,
                 river: self.knobs.river,
                 crests: &crests,
-            }
-            .get_clear(|_| true, &mut self.wants);
+                eyes: &eyes,
+            };
+            hazards.get_clear(|_| true, &mut self.wants);
             self.orders.decide(view, &mut self.wants);
         }
         self.torches(view);

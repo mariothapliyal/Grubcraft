@@ -9,14 +9,13 @@
 //! already there: a scout, a raider, reinforcements walking alone, an army
 //! resting where it cleared a creep camp, a crossing slower than reckoned.
 
-use gc_sim::rivers::Band;
 use gc_sim::terrain::{DEEP_WADING_PERCENT, WADING_SPEED_PERCENT};
-use gc_sim::{PlayerId, TICKS_PER_SECOND, World};
+use gc_sim::{PlayerId, World};
 use glam::Vec2;
 
-use crate::orders::{Act, Want};
-use crate::perception::{Perception, Seen, v2};
-use crate::river::{Crest, RiverUse, plain_flood};
+use crate::orders::{ARRIVED, Act, Want};
+use crate::perception::{Perception, Seen, to_fx_vec, v2};
+use crate::river::{Crest, RiverUse, drowns};
 use crate::terrain::Terrain;
 
 /// The priority of getting clear: before anything else.
@@ -25,16 +24,22 @@ const FLEE: u8 = u8::MAX;
 /// in tiles.
 const FLEE_FIRE: f32 = 8.0;
 
-/// A place this near a ford's tiles is in it.
-const IN_FORD: f32 = 0.75;
 /// How far from a ford's tiles a regiment is clear of it.
 const CLEAR_OF_FORD: f32 = 2.5;
 /// How far along its way a regiment looks for water that will catch it,
-/// and how near such water it stops short, tiles.
+/// tiles.
 const LOOK: f32 = 30.0;
+/// It stops short of such water once this near, in tiles, or this many
+/// seconds from it at its pace (the Marshal's looks are a second apart,
+/// and an order takes a moment to reach it).
 const STOP_SHORT: f32 = 4.0;
-/// How far it looks for dry ground, tiles.
+const STOP_SECONDS: f32 = 2.0;
+/// How far it looks for dry ground, tiles, how far from an enemy it would
+/// rather come out, and how much nearer another place must be than the one
+/// it is making for to turn it round.
 const DRY_REACH: f32 = 24.0;
+const FROM_ENEMIES: f32 = 8.0;
+const TURNS_BACK: f32 = 3.0;
 /// The seconds it keeps in hand over what its way takes, and before the
 /// water comes to where it stands.
 const IN_HAND: f32 = 3.0;
@@ -48,10 +53,12 @@ pub(crate) struct Hazards<'a> {
     pub world: &'a World,
     pub terrain: &'a Terrain,
     pub party: PlayerId,
-    /// How much it does with the rivers, and the floods coming down on
-    /// fords (see [`crate::river::crests`]).
+    /// How much it does with the rivers, the floods coming down on fords
+    /// (see [`crate::river::crests`]), and where its side has eyes on the
+    /// land to see one set off.
     pub river: RiverUse,
     pub crests: &'a [Crest],
+    pub eyes: &'a [Vec2],
 }
 
 impl Hazards<'_> {
@@ -69,21 +76,6 @@ impl Hazards<'_> {
         (self.view.regiments.iter())
             .filter(move |r| r.owner == self.party && !r.engaged && !r.broken() && may(r))
             .filter(move |r| !on_wall(r))
-    }
-
-    /// Where `w` takes its regiment.
-    fn bound_for(&self, w: &Want) -> Option<Vec2> {
-        match w.act {
-            Act::Move { to, .. } => Some(to),
-            Act::Attack(h) => (self.view.regiments.iter())
-                .find(|r| r.handle == h)
-                .map(|r| r.pos),
-            Act::Siege(h) | Act::Climb(h) | Act::Man(h) => {
-                let b = self.world.structures()?.get(h)?;
-                Some(v2(b.centre()))
-            }
-            Act::FallBack => None,
-        }
     }
 
     /// Each regiment standing in burning woods marches [`FLEE_FIRE`] tiles
@@ -124,37 +116,29 @@ impl Hazards<'_> {
     /// and one about to walk into such water stops short of it. Never for
     /// a Recruit.
     fn flee_flood(&self, may: &impl Fn(&Seen) -> bool, wants: &mut Vec<Want>) {
-        let running = self.world.flood().rivers().running();
-        if self.river < RiverUse::Times || self.crests.is_empty() && !running {
+        let rivers = self.world.flood().rivers();
+        if self.river < RiverUse::Times || !(rivers.running() || rivers.flooding()) {
             return;
         }
-        let eyes: Vec<Vec2> = (self.view.regiments.iter())
-            .filter(|r| r.owner == self.party)
-            .map(|r| r.pos)
-            .collect();
         let crests: Vec<&Crest> = (self.crests.iter())
-            .filter(|c| c.seen(self.river, eyes.iter().copied()))
+            .filter(|c| c.seen(self.river, self.eyes.iter().copied()))
             .collect();
         for r in self.free(may) {
-            let near: Vec<&Crest> = (crests.iter().copied())
-                .filter(|c| c.distance(r.pos) <= LOOK)
-                .collect();
             let floods = Floods {
-                near: &near,
-                eyes: &eyes,
+                near: (crests.iter().copied())
+                    .filter(|c| c.distance(r.pos) <= LOOK)
+                    .collect(),
                 all: self,
             };
             let want = wants.iter().find(|w| w.regiment == r.handle);
-            if !floods.catch(r, want) {
-                continue;
-            }
-            let dry = |p: Vec2| {
-                !self.terrain.water(p)
-                    && near.iter().all(|c| c.distance(p) >= CLEAR_OF_FORD)
-                    && floods.over(p).is_none()
-            };
-            if let Some(to) = self.terrain.nearest_where(r.pos, DRY_REACH, dry) {
-                go(r, to, wants);
+            match floods.catch(r, want) {
+                Some(Caught::Bound) => go(r, r.pos, wants),
+                Some(Caught::Within) => {
+                    if let Some(to) = floods.dry_ground(r) {
+                        go(r, to, wants);
+                    }
+                }
+                None => {}
             }
         }
     }
@@ -176,76 +160,244 @@ fn go(r: &Seen, to: Vec2, wants: &mut Vec<Want>) {
     });
 }
 
+/// How a flood will catch a regiment: where it is, or on its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caught {
+    /// In the water's way now.
+    Within,
+    /// On dry ground, about to walk into it.
+    Bound,
+}
+
 /// The floods a mind knows of about one regiment.
 struct Floods<'a> {
     /// The crests on fords near it.
-    near: &'a [&'a Crest],
-    /// Where its side has troops to see a flood set off.
-    eyes: &'a [Vec2],
+    near: Vec<&'a Crest>,
     all: &'a Hazards<'a>,
 }
 
 impl Floods<'_> {
     /// The seconds until a flood is over `p` (0 while one is).
     fn over(&self, p: Vec2) -> Option<f32> {
-        let now = self.all.view.tick;
-        let ford = (self.near.iter())
-            .filter(|c| now < c.clears && c.distance(p) <= IN_FORD)
-            .map(|c| c.arrives.saturating_sub(now) as f32 / TICKS_PER_SECOND as f32);
-        let eyes = self.eyes.iter().copied();
-        let plain: Option<(Band, u32)> = plain_flood(self.all.world, p, self.all.river, eyes);
-        ford.chain(plain.map(|(_, s)| s as f32))
-            .min_by(f32::total_cmp)
+        let Hazards { world, river, .. } = *self.all;
+        let eyes = self.all.eyes.iter().copied();
+        drowns(world, p, self.near.iter().copied(), river, eyes).map(|s| s as f32)
     }
 
-    /// Whether a flood will catch `r` where it stands or on its way, which
-    /// is where `want` sends it, or the route it is on.
-    fn catch(&self, r: &Seen, want: Option<&Want>) -> bool {
+    /// Whether `p` is under water with no bridge over it.
+    fn wet(&self, p: Vec2) -> bool {
+        self.all.terrain.water(p) && !self.all.world.terrain().on_deck(to_fx_vec(p))
+    }
+
+    /// Whether a flood will catch `r` where it stands, or on its way: to
+    /// where `want` sends it, or else along the route it is on.
+    fn catch(&self, r: &Seen, want: Option<&Want>) -> Option<Caught> {
         let here = self.over(r.pos);
         let route = self.all.world.route(r.handle);
-        let going = want.and_then(|w| self.all.bound_for(w));
-        // Sent elsewhere: its new way isn't found yet, so as the crow flies.
-        let anew = going.filter(|to| route.last().is_none_or(|&end| v2(end).distance(*to) > 4.0));
-        let way: Vec<Vec2> = match anew {
-            Some(to) => vec![to],
+        let pace = self.all.view.pace(r).max(0.5);
+        let short = STOP_SHORT.max(pace * STOP_SECONDS);
+        // Sent elsewhere, its new route isn't found yet.
+        let anew = (want.and_then(|w| w.act.goal(self.all.view, self.all.world)))
+            .filter(|to| route.last().is_none_or(|&end| v2(end).distance(*to) > 4.0));
+        let way = match anew {
+            Some(to) => self.guess(r, to, short),
             None => route.iter().map(|&p| v2(p)).collect(),
         };
-        let pace = self.all.view.pace(r).max(0.5);
+        // (Its new way goes round a ford that is shut.)
+        let round = anew.is_some() && here.is_none();
         let (mut from, mut walked, mut seconds) = (r.pos, 0.0, 0.0);
         let mut last = here;
-        'way: for p in way {
-            let length = from.distance(p);
-            let steps = length.ceil().max(1.0);
+        for p in way {
+            let steps = from.distance(p).ceil().max(1.0);
+            let step = from.distance(p) / steps;
             for k in 1..=steps as u32 {
                 if walked >= LOOK {
-                    break 'way;
+                    break;
                 }
                 let at = from.lerp(p, k as f32 / steps);
-                last = self.over(at);
-                let step = length / steps;
+                last = self.over(at).filter(|&left| !(round && left <= 0.0));
                 walked += step;
-                seconds += step / if last.is_some() { pace * WADES } else { pace };
+                let wades = last.is_some() && self.wet(at);
+                seconds += step / if wades { pace * WADES } else { pace };
                 if last.is_some_and(|left| seconds + IN_HAND >= left) {
-                    return here.is_some() || walked <= STOP_SHORT;
+                    return match here {
+                        Some(_) => Some(Caught::Within),
+                        None => (walked <= short).then_some(Caught::Bound),
+                    };
                 }
             }
             from = p;
         }
-        // Its new way may go through a ford it stands beside: it waits there
-        // for the flood to come, when the ford shuts and the way goes round.
-        let beside = |to: Vec2| {
-            (self.near.iter()).any(|c| {
-                let left = c.arrives.saturating_sub(self.all.view.tick) / TICKS_PER_SECOND;
-                (1..=LEAVE_BY as u32).contains(&left)
-                    && c.distance(r.pos) <= STOP_SHORT + 1.0
-                    && c.at.distance(to) < r.pos.distance(to)
-            })
-        };
-        if anew.is_some_and(beside) {
-            return true;
-        }
         // On its way out of it in time, or not in it: it goes on. Staying
         // in it, it leaves in good time.
-        here.is_some_and(|left| last.is_some() && left <= LEAVE_BY)
+        here.filter(|&left| last.is_some() && left <= LEAVE_BY)
+            .map(|_| Caught::Within)
+    }
+
+    /// The way `r` will likely take to `to`: straight there, or where that
+    /// is over water, by a ford beside it (within `short` tiles, and a
+    /// little) that a flood is coming down on.
+    fn guess(&self, r: &Seen, to: Vec2, short: f32) -> Vec<Vec2> {
+        let now = self.all.view.tick;
+        let beside = (self.near.iter())
+            .filter(|c| now < c.arrives && c.distance(r.pos) <= short + 1.0)
+            .min_by(|a, b| a.distance(r.pos).total_cmp(&b.distance(r.pos)));
+        let steps = r.pos.distance(to).ceil().max(1.0) as u32;
+        let wet = |k: u32| {
+            let at = r.pos.lerp(to, k as f32 / steps as f32);
+            self.wet(at)
+        };
+        match beside {
+            Some(c) if (1..=steps).any(wet) => vec![c.at, to],
+            _ => vec![to],
+        }
+    }
+
+    /// The nearest dry ground for `r`, in the water's way: straight there
+    /// with no wall or cliff between and no enemy by it, if there is such
+    /// a place.
+    fn dry_ground(&self, r: &Seen) -> Option<Vec2> {
+        let Hazards { view, terrain, .. } = *self.all;
+        let party = self.all.party;
+        let foes: Vec<Vec2> = (view.regiments.iter())
+            .filter(|f| view.hostile(party, f.owner) && !f.broken())
+            .map(|f| f.pos)
+            .filter(|f| f.distance(r.pos) <= DRY_REACH * 1.5 + FROM_ENEMIES)
+            .collect();
+        // (An order to a place it has as good as reached isn't sent.)
+        let dry = |p: Vec2| {
+            !terrain.water(p)
+                && p.distance(r.pos) > ARRIVED
+                && self.near.iter().all(|c| c.distance(p) >= CLEAR_OF_FORD)
+                && self.over(p).is_none()
+        };
+        let from = to_fx_vec(r.pos);
+        let good = |p: Vec2| {
+            foes.iter().all(|f| f.distance(p) > FROM_ENEMIES)
+                && dry(p)
+                && self.all.world.nav().clear_line(party, from, to_fx_vec(p))
+        };
+        let to = (terrain.nearest_where(r.pos, DRY_REACH, good))
+            .or_else(|| terrain.nearest_where(r.pos, DRY_REACH, dry))?;
+        // Half way over, either bank is as near: it keeps to the one it is
+        // making for.
+        let bound = (self.all.world.route(r.handle).last().map(|&p| v2(p)))
+            .filter(|&p| p.distance(r.pos) <= to.distance(r.pos) + TURNS_BACK && dry(p));
+        Some(bound.unwrap_or(to))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::river::flood_on;
+    use gc_fixed::Angle;
+    use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
+    use gc_sim::scenario::DRILL_UNITS;
+    use gc_sim::{Capacities, Flow, Ground, MatchSetup, Sky, TICKS_PER_SECOND};
+
+    const MAP: i32 = 48;
+    const WATER: u16 = 256;
+    /// A river running south, deep but for a ford.
+    const RIVER: core::ops::Range<i32> = 20..28;
+    const FORD: core::ops::Range<i32> = 20..28;
+
+    /// What each tile of the map is worth: `ford`, `deep` or `land`.
+    fn map<T>(side: i32, ford: T, deep: T, land: T) -> Vec<T>
+    where
+        T: Copy,
+    {
+        (0..(MAP * side) * (MAP * side))
+            .map(|c| {
+                let (x, y) = (c % (MAP * side) / side, c / (MAP * side) / side);
+                match (RIVER.contains(&x), FORD.contains(&y)) {
+                    (true, true) => ford,
+                    (true, false) => deep,
+                    _ => land,
+                }
+            })
+            .collect()
+    }
+
+    /// Whether, and how, a flood `seconds` from the ford catches a regiment
+    /// at `at` with orders `to` (or none), and where it gets clear.
+    fn caught(at: Vec2, to: Option<Vec2>, seconds: u32) -> (Option<Caught>, Option<Vec2>) {
+        let nav = map(CELLS_PER_TILE, 3, BLOCKED, 1);
+        let flow = Flow::byte(Angle(1 << 14), 2);
+        let world = World::new(&MatchSetup {
+            seed: 1,
+            capacities: Capacities::default(),
+            units: &DRILL_UNITS,
+            map_tiles: MAP as u32,
+            nav: &nav,
+            teams: &[],
+            ground: Ground {
+                heights: &map(1, WATER - 40, 20, 600),
+                water_level: WATER,
+                cover: &[],
+                growth: &[],
+                footing: &[],
+                flow: &map(1, flow, flow, 0),
+                water_levels: &[],
+            },
+            champions: false,
+            sky: Sky::STILL,
+            generals: false,
+        });
+        let mut view = Perception::new();
+        view.capture(&world);
+        let tiles = FORD.flat_map(|y| RIVER.map(move |x| (x, y))).collect();
+        let crest = flood_on(tiles, seconds * TICKS_PER_SECOND);
+        let floods = Floods {
+            near: vec![&crest],
+            all: &Hazards {
+                view: &view,
+                world: &world,
+                terrain: &Terrain::new(&nav, MAP as u32),
+                party: 0,
+                river: RiverUse::Times,
+                crests: &[],
+                eyes: &[],
+            },
+        };
+        let r = Seen::stub(0, at.x, at.y);
+        let mut wants = Vec::new();
+        if let Some(to) = to {
+            go(&r, to, &mut wants);
+        }
+        (floods.catch(&r, wants.first()), floods.dry_ground(&r))
+    }
+
+    const IN_FORD: Vec2 = Vec2::new(22.5, 24.5);
+    const WEST_BANK: Vec2 = Vec2::new(17.5, 24.5);
+    const FAR_BANK: Vec2 = Vec2::new(32.5, 24.5);
+
+    #[test]
+    fn a_regiment_in_a_ford_with_a_crest_close_leaves_it() {
+        let (how, to) = caught(IN_FORD, None, 10);
+        assert_eq!(how, Some(Caught::Within));
+        let to = to.expect("dry ground close by");
+        assert!(to.x < RIVER.start as f32, "the near bank, not {to}");
+        // Sent over it too late to get there, too.
+        assert_eq!(caught(IN_FORD, Some(FAR_BANK), 4).0, Some(Caught::Within));
+        // With the crest far off yet it may stand there.
+        assert_eq!(caught(IN_FORD, None, 90).0, None);
+    }
+
+    #[test]
+    fn one_with_time_to_get_across_goes_on() {
+        assert_eq!(caught(IN_FORD, Some(FAR_BANK), 40).0, None);
+        assert_eq!(caught(WEST_BANK, Some(FAR_BANK), 60).0, None);
+    }
+
+    #[test]
+    fn one_on_dry_land_bound_for_the_ford_stops_short_of_it() {
+        assert_eq!(caught(WEST_BANK, Some(FAR_BANK), 4).0, Some(Caught::Bound));
+        // Sent along its own bank, or a long way from the ford yet, it
+        // goes on.
+        let along = Vec2::new(17.5, 40.5);
+        assert_eq!(caught(WEST_BANK, Some(along), 4).0, None);
+        let back = Vec2::new(4.5, 24.5);
+        assert_eq!(caught(back, Some(FAR_BANK), 4).0, None);
     }
 }
