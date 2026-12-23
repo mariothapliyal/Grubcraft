@@ -533,6 +533,12 @@ pub struct ModelInfo {
 }
 
 impl ModelGpu {
+    /// The shared vertices from the level's first on, which its indices
+    /// count from.
+    fn level_vertices(&self, level: Level) -> wgpu::BufferSlice<'_> {
+        self.vertices.slice(u64::from(level.first) * VERTEX_BYTES..)
+    }
+
     pub fn gpu_bytes(&self) -> u64 {
         self.fixed_bytes
             + self.detail.gpu_bytes()
@@ -1474,11 +1480,9 @@ impl SoldiersGpu {
             let level = r.levels[load.lod];
             // Soldier `i` of the run has its vertices from `slots + i *
             // len`, in the order of the level's. The shaders find them by
-            // adding the vertex index, which counts from the start of the
-            // shared vertex buffer (a draw's base vertex is `level.first`).
+            // adding the vertex index, which counts from the level's first.
             for i in 0..load.n {
-                self.origins[r.first as usize + i] =
-                    (slots as u32 + i as u32 * level.len).wrapping_sub(level.first);
+                self.origins[r.first as usize + i] = slots as u32 + i as u32 * level.len;
             }
             self.jobs.push([
                 r.first,
@@ -1724,11 +1728,11 @@ impl SoldiersGpu {
             if shadow {
                 pass.set_pipeline(&self.shadow_pipeline);
             } else {
-                pass.set_vertex_buffer(0, models.vertices.slice(..));
                 pass.set_vertex_buffer(1, self.instances.slice(..));
             }
         }
         let mut kind_now = None;
+        let mut bound_at = None;
         for d in skinned.iter().filter(|d| drawn_in(d, shadow)) {
             let kind = (d.shadowless, d.textured);
             if !shadow && kind_now != Some(kind) {
@@ -1754,7 +1758,14 @@ impl SoldiersGpu {
             // The sun only needs a silhouette, so its pass never draws the
             // finer meshes, however close the soldier is to the camera.
             let [first, len] = d.level.drawn(shadow);
-            pass.draw_indexed(first..first + len, d.level.first as i32, d.first..d.end);
+            // Indices count from the level's first vertex, so the bound
+            // vertices start there. (Never with a base vertex: the Macs
+            // GitHub tests on draw the wrong vertices when it isn't zero.)
+            if !shadow && bound_at != Some(d.level.first) {
+                pass.set_vertex_buffer(0, models.level_vertices(d.level));
+                bound_at = Some(d.level.first);
+            }
+            pass.draw_indexed(first..first + len, 0, d.first..d.end);
             calls += 1;
             drawn += d.end - d.first;
             tris += u64::from(len / 3) * u64::from(d.end - d.first);
@@ -1797,16 +1808,10 @@ impl SoldiersGpu {
                         }
                         textured_now = Some(d.textured);
                     }
-                    pass.set_vertex_buffer(
-                        0,
-                        (models.vertices).slice(u64::from(level.first) * VERTEX_BYTES..),
-                    );
+                    pass.set_vertex_buffer(0, models.level_vertices(level));
                     pass.set_vertex_buffer(3, positions);
                     pass.set_vertex_buffer(4, still.shading(d.at, level.len));
                 }
-                // The bound buffers start at the level's first vertex, which
-                // its indices count from. (Reaching it with a negative base
-                // vertex instead draws nothing on some Macs.)
                 let [first, len] = level.drawn(shadow);
                 pass.draw_indexed(first..first + len, 0, d.first..d.end);
                 calls += 1;
