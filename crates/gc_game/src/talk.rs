@@ -66,7 +66,18 @@ impl Talk {
         at: [f32; 2],
         now_ms: u64,
     ) {
-        self.mark(from.clone(), color, kind, at, now_ms);
+        self.next_ping += 1;
+        self.pings.push(LivePing {
+            id: self.next_ping,
+            from: from.clone(),
+            color,
+            choice: kind,
+            at,
+            born_ms: now_ms,
+        });
+        if self.pings.len() > MAX_PINGS {
+            self.pings.remove(0);
+        }
         let line = ChatLine {
             kind: LineKind::Ping,
             from,
@@ -75,22 +86,6 @@ impl Talk {
             born_ms: now_ms,
         };
         match_kit::push_line(&mut self.lines, line);
-    }
-
-    /// The marker of a ping alone.
-    fn mark(&mut self, from: String, color: [u8; 4], choice: PingKind, at: [f32; 2], now_ms: u64) {
-        self.next_ping += 1;
-        self.pings.push(LivePing {
-            id: self.next_ping,
-            from,
-            color,
-            choice,
-            at,
-            born_ms: now_ms,
-        });
-        if self.pings.len() > MAX_PINGS {
-            self.pings.remove(0);
-        }
     }
 
     /// Forget pings that have run their course.
