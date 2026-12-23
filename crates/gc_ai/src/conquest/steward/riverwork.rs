@@ -16,11 +16,11 @@
 use gc_sim::rivers::Band;
 use gc_sim::rivers::debris::{DUMP_SECONDS, RAFT_GRUB};
 use gc_sim::structures::{GROWN, Role, StructureHandle};
-use gc_sim::{Command, PlayerId, TICKS_PER_SECOND};
+use gc_sim::{Command, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 
 use super::engineer::{tile_mid, tile_of};
-use super::{Look, Steward};
+use super::{Look, Steward, THINK_TICKS};
 use crate::conquest::Sense;
 use crate::orders::Hands as Clicks;
 use crate::perception::v2;
@@ -70,6 +70,8 @@ pub(super) struct Riverwork {
     pieces: Vec<u32>,
     /// What it spent on rafts lately, and when.
     spent: Vec<(u32, u32)>,
+    /// The workers on their way to tip a raft in, and when each was sent.
+    rafts: Vec<(RegimentHandle, u32)>,
     /// Its Grub at its last think, and what it gained since, by tick.
     banked: Option<u32>,
     earned: Vec<(u32, u32)>,
@@ -110,6 +112,12 @@ impl Steward {
         (earned * u64::from(ticks) / u64::from(EARNED_OVER)) as u32
     }
 
+    /// What it keeps back for the rafts on their way in: each is paid for
+    /// as it goes in, and comes to nothing with the Grub spent.
+    pub(super) fn rafts_due(&self) -> u32 {
+        self.riverwork.rafts.len() as u32 * RAFT_GRUB
+    }
+
     /// Keep count of what it earns (every think), for the rafts' budget
     /// and the hire of companies.
     pub(super) fn count_earnings(&mut self, s: &Sense) {
@@ -127,6 +135,9 @@ impl Steward {
         w.earned.retain(|&(t, _)| t >= since);
         w.spent.retain(|&(t, _)| t >= since);
         w.pieces.retain(|&t| t + 60 * TICKS_PER_SECOND > s.now);
+        w.rafts.retain(|&(h, t)| {
+            s.now <= t + s.reaction + THINK_TICKS || s.world.clearing_of(h).is_some()
+        });
         // Debris jammed against its bridges: they are threatened a while.
         for j in s.world.flood().rivers().jams() {
             if j.owner == s.party {
@@ -223,6 +234,7 @@ impl Steward {
         w.pieces.push(s.now);
         if fell_at.is_none() {
             w.spent.push((s.now, RAFT_GRUB));
+            w.rafts.push((w_handle, s.now));
         }
         let what = match spot.target {
             Target::Bridge { .. } => "above their bridge",

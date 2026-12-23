@@ -1107,7 +1107,7 @@ impl Steward {
             return;
         };
         let cost = (worker.unit.cost_grub, worker.unit.cost_marrow);
-        if self.company_first(s, bank, cost, false) {
+        if self.must_wait(s, bank, cost, false) {
             return;
         }
         for m in look.mine.iter().filter(|m| m.finished()) {
@@ -1342,7 +1342,7 @@ impl Steward {
         // nor somewhere to train.
         let waits = production > 0 && s.kit.housing().is_none_or(|h| h.id != b.id);
         let cost = (b.stats.cost_grub, b.stats.cost_marrow);
-        if self.company_first(s, bank, cost, waits) {
+        if self.must_wait(s, bank, cost, waits) {
             return;
         }
         // A forward camp's building that can't go up is left a while, so
@@ -1696,7 +1696,7 @@ impl Steward {
         };
         let bank = s.world.bank(s.party);
         let cost = (to.stats.cost_grub, to.stats.cost_marrow);
-        if bank.is_some_and(|bank| self.company_first(s, bank, cost, true)) {
+        if bank.is_some_and(|bank| self.must_wait(s, bank, cost, true)) {
             return;
         }
         if s.world.can_upgrade(s.party, main.view.handle).is_err() {
@@ -1830,6 +1830,7 @@ impl Steward {
         }
         bank.supply_used += self.supply_waiting(s, look) + self.company_supply(s);
         let (save_grub, save_marrow) = self.ledger.saving;
+        let save_grub = save_grub + self.rafts_due();
         let mix = self.mix(s);
         // A besieger trains at the buildings nearest its front first (its
         // forward camp's), so what it trains has least far to walk.

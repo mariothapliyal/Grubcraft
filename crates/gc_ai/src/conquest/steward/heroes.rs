@@ -92,7 +92,7 @@ impl Steward {
                     return;
                 }
                 let cost = (hero.unit.cost_grub, hero.unit.cost_marrow);
-                if self.company_first(s, bank, cost, false) {
+                if self.must_wait(s, bank, cost, false) {
                     return;
                 }
                 if clicks.give(

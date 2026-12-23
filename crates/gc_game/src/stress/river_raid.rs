@@ -2,9 +2,9 @@
 //! on grown land with a river near its start, the computer player tips
 //! rafts into the river above a bridge of an enemy's it can see, for five
 //! minutes, as the rafts' budget allows. Its workers must come through
-//! and its Grub must not go on rafts. A raft strikes the bridge about half
-//! the time (20 of 40, over sixteen raids, 14 of which did it harm), so it
-//! raids [`RAIDS`] times, and one of them must do harm.
+//! and its Grub must not go on rafts. It raids [`RAIDS`] times, with other
+//! dice, and each raid must do the bridge harm (24 of 24 did, with 59
+//! rafts and 33 strikes).
 
 use gc_ai::Difficulty;
 use gc_sim::TICKS_PER_SECOND;
@@ -31,16 +31,12 @@ const LEAST_PIECES: usize = 2;
 const MOST_DEAD: usize = 2;
 
 fn run(real: &Real, report: &mut Report) {
-    let harmed = (0..RAIDS).filter(|&luck| raid(real, report, luck)).count();
-    report.check(
-        format!("a strike or a jam on the bridge in one raid at least ({harmed} of {RAIDS})"),
-        harmed > 0,
-    );
+    for luck in 0..RAIDS {
+        raid(real, report, luck);
+    }
 }
 
-/// One raid. Whether it did the bridge harm: its hp went down, or debris
-/// jammed on it.
-fn raid(real: &Real, report: &mut Report, luck: u64) -> bool {
+fn raid(real: &Real, report: &mut Report, luck: u64) {
     let mut raid = raid_set_up(real, Difficulty::General, START_GRUB, luck);
     raid.bridge(1);
     raid.watcher();
@@ -54,6 +50,8 @@ fn raid(real: &Real, report: &mut Report, luck: u64) -> bool {
     };
     let full = bridge_hp(&raid);
     let (mut lowest, mut jammed) = (full, false);
+    // Its debris going in: a raft it had ordered can still come to nothing.
+    let (mut pieces, mut afloat) = (0, 0);
     let mut notes = Notes::default();
     // What the mind earned, second by second (the rises of its Grub); what
     // it spent on rafts is counted from its journal.
@@ -72,20 +70,21 @@ fn raid(real: &Real, report: &mut Report, luck: u64) -> bool {
             jammed |= raid.world.flood().rivers().jams().any(|j| j.owner == 1);
         }
         report.tick(&mut raid.world, &cmds);
+        let now = raid.world.flood().rivers().debris().owned(0);
+        pieces += now.saturating_sub(afloat);
+        afloat = now;
     }
     notes.read(&raid.minds);
-    let pieces = notes.count("into the river");
     let dumps = notes.count("Tipping a raft into the river");
     let spent = dumps as u32 * RAFT_GRUB;
     let alive = regiments_of(&raid.world, 0, worker);
     let dead = workers.iter().filter(|h| !alive.contains(h)).count();
-    let afloat = raid.world.flood().rivers().debris().owned(0);
     let label = format!("raid {}", luck + 1);
     let figures = [
         ("pieces put in the river", pieces.to_string()),
-        ("raft pieces (Dump)", dumps.to_string()),
+        ("rafts ordered", dumps.to_string()),
         ("Grub earned (rises, per second)", earned.to_string()),
-        ("Grub spent on rafts", spent.to_string()),
+        ("Grub for the rafts ordered", spent.to_string()),
         ("bridge hp, full / lowest", format!("{full} / {lowest}")),
         ("jam against its bridge", jammed.to_string()),
         ("its debris afloat at the end", afloat.to_string()),
@@ -106,5 +105,8 @@ fn raid(real: &Real, report: &mut Report, luck: u64) -> bool {
         format!("{label}: no more than {MOST_DEAD} of its workers died ({dead})"),
         dead <= MOST_DEAD,
     );
-    lowest < full || jammed
+    report.check(
+        format!("{label}: a strike or a jam on the bridge"),
+        lowest < full || jammed,
+    );
 }

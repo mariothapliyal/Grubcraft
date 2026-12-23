@@ -214,9 +214,10 @@ impl Steward {
     }
 
     /// Whether what costs `cost` waits, since `bank` can't pay for it and
-    /// the company too: for the upkeep of the one that serves it, once soon
-    /// due, or, if it `waits_for_hire`, for the hire of the one it is after.
-    pub(super) fn company_first(
+    /// what comes first too: the rafts on their way in, and the upkeep of
+    /// the company that serves it, once soon due, or, if it
+    /// `waits_for_hire`, the hire of the one it is after.
+    pub(super) fn must_wait(
         &self,
         s: &Sense,
         bank: Bank,
@@ -224,10 +225,10 @@ impl Steward {
         waits_for_hire: bool,
     ) -> bool {
         let hire = || waits_for_hire.then(|| self.hire_price(s)).flatten();
-        upkeep_soon(s).or_else(hire).is_some_and(|(grub, marrow)| {
-            let (g, m) = (u32::from(cost.0), u32::from(cost.1));
-            !covers(bank, (grub + g, marrow + m))
-        })
+        let (grub, marrow) = upkeep_soon(s).or_else(hire).unwrap_or_default();
+        let first = (grub + self.rafts_due(), marrow);
+        let all = (first.0 + u32::from(cost.0), first.1 + u32::from(cost.1));
+        first != (0, 0) && !covers(bank, all)
     }
 
     /// What it banks before it hires the company it is after.
