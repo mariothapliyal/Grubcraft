@@ -30,8 +30,8 @@ const LONGEST: u32 = 150 * TICKS_PER_SECOND;
 /// Above every routine march: getting out can't wait on attention.
 const URGENT: u8 = 4;
 /// The orders to back out of melee, and those to march home, given as one
-/// each (see [`Want::group`]; below the attack groups' numbers nothing
-/// else uses these).
+/// each (see [`Want::group`]): between the attack groups' numbers and the
+/// brigades'.
 const BACK_OUT: u32 = 0x2000_0000;
 const GO_HOME: u32 = 0x2000_0001;
 

@@ -71,22 +71,22 @@ const FLEE_FIRE: f32 = 8.0;
 /// The priority of marching out of a fire: before anything else.
 const FLEE_PRIORITY: u8 = u8::MAX;
 
-/// Each of `party`'s regiments in `view` that is `whose` and stands in burning woods, and
-/// isn't fighting or on a wall, marches [`FLEE_FIRE`] tiles away from the fire's middle round
-/// it, before anything else it was to do (docs/32-changing-land.md,
-/// "Woods that burn").
+/// Each of `party`'s regiments in `view` that `may` and stands in burning
+/// woods, not fighting or on a wall, marches [`FLEE_FIRE`] tiles away from
+/// the fire's middle round it, before anything else it was to do
+/// (docs/32-changing-land.md, "Woods that burn").
 fn flee_fire(
     view: &Perception,
     world: &World,
     party: PlayerId,
-    whose: impl Fn(&perception::Seen) -> bool,
+    may: impl Fn(&perception::Seen) -> bool,
     wants: &mut Vec<Want>,
 ) {
     let fires = world.fires();
     if fires.is_empty() {
         return;
     }
-    for r in (view.regiments.iter()).filter(|r| r.owner == party && whose(r)) {
+    for r in (view.regiments.iter()).filter(|r| r.owner == party && may(r)) {
         let on_wall = || (world.regiments.get(r.handle)).is_some_and(|r| r.on_wall);
         if !r.in_fire || r.engaged || r.broken() || on_wall() {
             continue;

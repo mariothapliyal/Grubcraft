@@ -101,12 +101,13 @@ pub fn enemy_structures(s: &Sense, seen: bool) -> Vec<Sighted> {
 }
 
 /// The towers it knows of, anyone's, that shoot at the ground within
-/// `about` tiles of `p`: its own side's, and those of its enemies'
-/// [`enemy_structures`] names (in a Siege, seen or not).
+/// `about` tiles of `p`: its own side's, and its enemies' it has seen (a
+/// besieger's, the fortress's whether it has or not, as
+/// [`enemy_structures`] says).
 pub fn towers_about(s: &Sense, p: Vec2, about: f32) -> Vec<Tower> {
-    let siege = s.world.siege_view().is_some();
+    let besieging = s.besieging();
     sighted(s, |v| {
-        siege || v.seen_by(s.party) || !s.view.rival(s.party, v.owner)
+        besieging || v.seen_by(s.party) || !s.view.rival(s.party, v.owner)
     })
     .into_iter()
     .filter(|t| t.reaches(p, about))
