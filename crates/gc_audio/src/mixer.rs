@@ -46,6 +46,10 @@ const MAX_WAITING: usize = 64;
 /// that ends in silence would leave the filter in subnormal numbers, which
 /// many processors work out a hundred times more slowly.
 const FILTER_FLOOR: f32 = 1e-18;
+/// The most samples bridged when a loop comes round: the decoder starts from
+/// silence each time, and until it has caught up with the sound a straight
+/// line from the loop's last sample stands in, or a low loop would click.
+const LOOP_BRIDGE: u32 = 16;
 /// How much of a fully distant sound goes to the reverb.
 const REVERB_SEND: f32 = 0.55;
 /// How far (dB) music and beds drop under a charge crash, a collapse, a
@@ -90,41 +94,76 @@ struct Cursor {
     phase: f32,
     ending: bool,
     finished: bool,
+    /// Samples left of the bridge over a loop's join, where it ends and how
+    /// much each is short of the next.
+    bridge: u32,
+    bridge_to: f32,
+    bridge_step: f32,
 }
 
 impl Cursor {
+    /// At the start of a clip, with nothing decoded yet.
+    const NEW: Cursor = Cursor {
+        decoder: Decoder::new(),
+        next: 0,
+        s0: 0.0,
+        s1: 0.0,
+        phase: 0.0,
+        ending: false,
+        finished: false,
+        bridge: 0,
+        bridge_to: 0.0,
+        bridge_step: 0.0,
+    };
+
     fn start(clip: &Clip) -> Cursor {
-        let mut c = Cursor {
-            decoder: Decoder::new(),
-            next: 0,
-            s0: 0.0,
-            s1: 0.0,
-            phase: 0.0,
-            ending: false,
-            finished: false,
-        };
+        let mut c = Cursor::NEW;
         c.s0 = c.pull(clip).unwrap_or(0.0);
         c.s1 = c.pull(clip).unwrap_or(0.0);
         c
     }
 
-    /// Decode the next stored sample, wrapping if the clip loops.
+    /// The next stored sample, wrapping if the clip loops.
     fn pull(&mut self, clip: &Clip) -> Option<f32> {
-        if self.next >= clip.samples {
-            if !clip.looped {
+        if self.bridge == 0 && self.next >= clip.samples {
+            if !clip.looped || clip.samples == 0 {
                 return None;
             }
             self.decoder = Decoder::new();
             self.next = 0;
+            loop {
+                let code = self.code(clip);
+                self.bridge_to = self.decode(code);
+                self.bridge += 1;
+                // The largest step, up or down: still catching up.
+                let behind = code & 7 == 7;
+                if !behind || self.bridge == LOOP_BRIDGE.min(clip.samples) {
+                    break;
+                }
+            }
+            self.bridge_step = (self.bridge_to - self.s1) / self.bridge as f32;
         }
+        if self.bridge > 0 {
+            self.bridge -= 1;
+            return Some(self.bridge_to - self.bridge_step * self.bridge as f32);
+        }
+        let code = self.code(clip);
+        Some(self.decode(code))
+    }
+
+    /// The 4-bit code at `next`, which must be in the clip.
+    fn code(&mut self, clip: &Clip) -> u8 {
         let byte = clip.data[(self.next / 2) as usize];
-        let nibble = if self.next.is_multiple_of(2) {
+        self.next += 1;
+        if self.next % 2 == 1 {
             byte & 15
         } else {
             byte >> 4
-        };
-        self.next += 1;
-        Some(f32::from(self.decoder.decode(nibble)) * (1.0 / 32768.0))
+        }
+    }
+
+    fn decode(&mut self, code: u8) -> f32 {
+        f32::from(self.decoder.decode(code)) * (1.0 / 32768.0)
     }
 
     /// The next output sample, `step` source samples further on (linear
@@ -310,15 +349,7 @@ impl Mixer {
     pub fn new(bank: Bank<'static>, rate: u32, commands: Consumer, meter: Arc<Meter>) -> Mixer {
         let silent = Voice {
             sound: SoundId::UiSelect,
-            cursor: Cursor {
-                decoder: Decoder::new(),
-                next: 0,
-                s0: 0.0,
-                s1: 0.0,
-                phase: 0.0,
-                ending: false,
-                finished: true,
-            },
+            cursor: Cursor::NEW,
             step: 0.0,
             left: 0.0,
             right: 0.0,
@@ -648,6 +679,10 @@ impl Mixer {
         if let Some(music) = &mut self.music {
             let blend = (seconds * INTENSITY_RATE).min(1.0);
             self.intensity += (self.intensity_target - self.intensity) * blend;
+            // All the way there, or a long calm would leave a subnormal gain.
+            if (self.intensity_target - self.intensity).abs() < 1e-4 {
+                self.intensity = self.intensity_target;
+            }
             let level = self.music_volume * MUSIC_LEVEL * self.theme_gain;
             // The calm layer thins out as the battle layer comes in.
             let (calm, battle) = if music.battle.is_some() {
@@ -1513,6 +1548,46 @@ mod tests {
             Arc::new(Meter::default()),
         );
         (mixer, tx)
+    }
+
+    #[test]
+    fn the_rumble_loops_without_a_click() {
+        let (mixer, _tx) = real();
+        let clip = mixer.bank.clip(SoundId::BedRumble).unwrap();
+        let mut cursor = Cursor::start(clip);
+        let mut take =
+            |n: u32| -> Vec<f32> { (0..n).map(|_| cursor.sample(clip, 1.0).unwrap()).collect() };
+        // Past the first start, which comes up out of silence.
+        take(100);
+        let round = take(clip.samples);
+        let step = round
+            .windows(2)
+            .fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+        assert!(step < 0.05, "a step of {step} of a full {}", peak(&round));
+    }
+
+    #[test]
+    fn the_battle_music_fades_to_nothing_in_a_long_calm() {
+        let (mut mixer, tx, _) = rig(500);
+        tx.push(Command::MusicVolume(255));
+        tx.push(Command::MusicIntensity(255));
+        render(&mut mixer, 1024);
+        tx.push(Command::MusicIntensity(0));
+        // Five minutes at 8 kHz.
+        (0..2400).for_each(|_| _ = render(&mut mixer, 1024));
+        assert_eq!(mixer.intensity, 0.0);
+    }
+
+    #[test]
+    fn an_empty_loop_is_silent() {
+        let clip = Clip {
+            rate: RATE,
+            samples: 0,
+            looped: true,
+            data: &[],
+        };
+        let mut cursor = Cursor::start(&clip);
+        assert!((0..8).all(|_| cursor.sample(&clip, 1.0).unwrap_or(0.0) == 0.0));
     }
 
     fn all_layers(tx: &Producer) {

@@ -22,8 +22,11 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    pub fn new() -> Decoder {
-        Decoder::default()
+    pub const fn new() -> Decoder {
+        Decoder {
+            predictor: 0,
+            index: 0,
+        }
     }
 
     /// Next sample from a 4-bit code.
