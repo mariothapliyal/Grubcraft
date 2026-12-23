@@ -160,6 +160,7 @@ impl Running {
         self.units.stats.clone_from_slice(self.world.units());
         self.chronicle = past.chronicle;
         self.fog = past.fog;
+        self.hud.map.forget_land();
         self.camp_memory = past.camps;
         self.hamlet_memory = past.hamlets;
         (self.hired_names).extend(past.hired.into_iter().filter_map(|(h, unit)| {

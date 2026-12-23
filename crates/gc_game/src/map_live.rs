@@ -5,13 +5,15 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use gc_sim::PlayerId;
 use gc_sim::structures::Role;
+use gc_sim::terrain::{Growth, Terrain};
 use gc_ui::draw::MapPicture;
 use glam::Vec2;
 
-use crate::convert::{from_fx_vec, fx_vec};
-use crate::fog::UNEXPLORED;
-use crate::map_picture::{Fog, Land, MapGround, Mark, Water, compose};
+use crate::convert::from_fx_vec;
+use crate::fog::{IN_SIGHT, UNEXPLORED};
+use crate::map_picture::{BURNT, CLEARED, DRY, FLOODED, Fog, Land, MapGround, Mark, compose};
 use crate::{Running, color_of, drawn_position};
 
 /// The picture is made again this often at most.
@@ -28,10 +30,12 @@ pub(crate) struct MapState {
     asked: Option<Instant>,
     /// The picture being painted, and how long that took.
     job: Option<Receiver<(Vec<u8>, Duration)>>,
-    /// What has changed on the land, and the ground changes and tick it was
-    /// read at.
+    /// What the viewer knows has changed: on the land, and which nodes are
+    /// spent (by their order in the economy).
     land: Land,
-    read: Option<u64>,
+    spent: Vec<bool>,
+    /// Whose eyes that was seen with, and whether the fog was lifted.
+    seen_as: Option<(PlayerId, bool)>,
     /// How long the last picture took to paint, and the slowest yet.
     pub(crate) took: (Duration, Duration),
 }
@@ -43,6 +47,12 @@ impl MapState {
             ground,
             ..MapState::default()
         };
+    }
+
+    /// Forget what was seen of the land.
+    pub(crate) fn forget_land(&mut self) {
+        self.land = Land::default();
+        self.spent.clear();
     }
 
     /// The picture to draw now.
@@ -74,6 +84,14 @@ impl Running {
     /// hamlet whose panel is open.
     pub(crate) fn draw_map(&mut self, parley_open: Option<usize>) {
         self.hud.map.collect();
+        // The fog is first drawn after the HUD (and again after a change of
+        // side): until then nothing has been seen, and the next frame asks
+        // again.
+        let side = self.sandbox.side;
+        let waiting = !self.reveal_all && self.world.fog() && self.fog.side() != Some(side);
+        if !waiting {
+            self.look_at_land();
+        }
         let now = Instant::now();
         let early = (self.hud.map.asked).is_some_and(|t| now.duration_since(t) < EVERY);
         if early || self.hud.map.job.is_some() {
@@ -81,13 +99,8 @@ impl Running {
         }
         let mut marks = Vec::new();
         self.map_marks(parley_open, &mut marks);
-        self.read_land();
+        self.look_for_fires();
         let tiles = self.heightmap.tiles as usize;
-        // The fog is first drawn after the HUD (and again after a change of
-        // side): until then nothing has been seen, and the next frame asks
-        // again.
-        let side = self.sandbox.side;
-        let waiting = !self.reveal_all && self.world.fog() && self.fog.side() != Some(side);
         let grid = if waiting {
             Some(vec![UNEXPLORED; tiles * tiles])
         } else {
@@ -113,60 +126,81 @@ impl Running {
             return;
         }
         let (send, receive) = channel();
-        state.job = Some(receive);
-        std::thread::spawn(move || {
+        let painter = std::thread::Builder::new().name("map".into());
+        let started = painter.spawn(move || {
             // Nobody listens once the match has gone.
             let _ = send.send(paint());
         });
+        // Where no thread is to be had, the next picture is asked for as
+        // usual.
+        state.job = started.is_ok().then_some(receive);
     }
 
-    /// What has changed on the land since the match began.
-    fn read_land(&mut self) {
-        let tiles = self.heightmap.tiles;
-        let n = tiles as i32;
+    /// See what has changed on the land in sight: a part of the map a
+    /// frame, all of it in about a second.
+    fn look_at_land(&mut self) {
         let terrain = self.world.terrain();
-        let land = &mut self.hud.map.land;
-        let frozen = terrain.frozen();
-        land.water = (terrain.river_up() || terrain.low() > 0 || frozen).then(|| {
-            Land::water_from(tiles, |p| {
-                if frozen {
-                    Water::Ice
-                } else if terrain.wet(fx_vec(p)) {
-                    Water::Wet
-                } else {
-                    Water::Dry
-                }
-            })
-        });
-        // Woods cleared: read again only when the ground has changed.
-        let changes = terrain.changes();
-        if changes != 0 && self.hud.map.read != Some(changes) {
-            self.hud.map.read = Some(changes);
-            land.cleared = Some(
-                (0..n * n)
-                    .map(|i| terrain.growth(i % n, i / n) == gc_sim::terrain::Growth::Open)
-                    .collect(),
-            );
+        let map = &mut self.hud.map;
+        let seen_as = (self.sandbox.side, self.reveal_all);
+        if map.seen_as != Some(seen_as) {
+            map.forget_land();
+            map.seen_as = Some(seen_as);
         }
-        land.scorch = self.scars.burnt(tiles as usize);
-        // A fire shows where it is seen.
-        land.burning.clear();
-        for b in self.world.fires() {
-            if (0..n).contains(&b.x) && (0..n).contains(&b.y) && self.fog.sees_tile((b.x, b.y)) {
-                land.burning.push((b.y * n + b.x) as usize);
-            }
+        let land = &mut map.land;
+        land.frozen = terrain.frozen();
+        let as_made = terrain.changes() == 0
+            && !terrain.river_up()
+            && terrain.water_line() == i32::from(terrain.water_level());
+        if as_made && land.untouched() {
+            return;
         }
-        land.burning.sort_unstable();
+        let tiles = self.heightmap.tiles as usize;
+        let (fog, scars) = (self.fog.grid(), &self.scars);
+        land.look(
+            tiles,
+            |tile| fog.is_none_or(|grid| grid.get(tile) == Some(&IN_SIGHT)),
+            |x, y, was| {
+                water_now(terrain, x, y).unwrap_or(was & (FLOODED | DRY))
+                    | if terrain.growth(x, y) == Growth::Open {
+                        CLEARED
+                    } else {
+                        0
+                    }
+                    | if scars.burnt(x, y) { BURNT } else { 0 }
+            },
+        );
+    }
+
+    /// The fires in sight.
+    fn look_for_fires(&mut self) {
+        let n = self.heightmap.tiles as i32;
+        let burning = &mut self.hud.map.land.burning;
+        burning.clear();
+        burning.extend(
+            (self.world.fires().iter())
+                .filter(|b| (0..n).contains(&b.x) && (0..n).contains(&b.y))
+                .filter(|b| self.fog.sees_tile((b.x, b.y)))
+                .map(|b| (b.y * n + b.x) as usize),
+        );
+        burning.sort_unstable();
     }
 
     /// Everything that stands on the minimap, as the viewer's side knows it.
     fn map_marks(&mut self, parley_open: Option<usize>, marks: &mut Vec<Mark>) {
         let side = self.sandbox.side;
         if let Some(economy) = self.world.economy() {
-            marks.extend(economy.nodes().map(|n| Mark::Node {
-                at: from_fx_vec(n.at),
-                marrow: n.resource == gc_sim::Resource::Marrow,
-                spent: n.left == 0,
+            let spent = &mut self.hud.map.spent;
+            spent.resize(economy.nodes().count(), false);
+            marks.extend(economy.nodes().zip(spent).map(|(n, spent)| {
+                let at = from_fx_vec(n.at);
+                if self.reveal_all || self.fog.sees_at(at) {
+                    *spent = n.left == 0;
+                }
+                Mark::Node {
+                    at,
+                    marrow: n.resource == gc_sim::Resource::Marrow,
+                    spent: *spent,
+                }
             }));
         }
         marks.extend(self.camp_memory.views().iter().filter_map(|c| {
@@ -187,13 +221,12 @@ impl Running {
             });
         }
         // The frontier sites found, and the Titan's seeps.
-        let mut sites = self.site_dots();
-        let shrines = self.world.shrines().len();
-        let mut titan = self.titan_dots();
-        let shrine_dots = titan.split_off(titan.len().saturating_sub(shrines));
-        sites.extend(titan);
-        marks.extend((sites.into_iter()).map(|(at, colour)| Mark::Site { at, colour }));
-        marks.extend((shrine_dots.into_iter()).map(|(at, colour)| Mark::Shrine { at, colour }));
+        let sites = self.site_dots().into_iter().chain(self.titan_dots());
+        marks.extend(sites.map(|(at, colour)| Mark::Site { at, colour }));
+        marks.extend(
+            self.shrine_dots()
+                .map(|(at, colour)| Mark::Shrine { at, colour }),
+        );
         for h in self.world.holdings() {
             marks.push(Mark::Site {
                 at: from_fx_vec(h.at),
@@ -250,5 +283,57 @@ impl Running {
                 }
             });
         }
+    }
+}
+
+/// Whether the tile at `(x, y)` has changed between land and water
+/// ([`FLOODED`], [`DRY`] or neither); `None` while the water is ice, which
+/// hides it.
+fn water_now(terrain: &Terrain, x: i32, y: i32) -> Option<u8> {
+    let p = gc_fixed::FxVec2::from_ints(x, y);
+    // (A finished bridge keeps the feet dry and changes no water.)
+    if terrain.on_deck(p) {
+        return Some(0);
+    }
+    if terrain.frozen() {
+        return None;
+    }
+    let as_made = terrain.height(p) < i32::from(terrain.tile_level(x, y));
+    Some(match (as_made, terrain.wet(p)) {
+        (false, true) => FLOODED,
+        (true, false) => DRY,
+        _ => 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conquest;
+    use gc_ai::Faction;
+
+    /// A Conquest map with rivers and woods, as its match begins: nothing
+    /// has changed on it, and every tile the picture draws as woods grows.
+    #[test]
+    fn a_new_match_has_the_land_the_map_made() {
+        let real = crate::headless::Real::load();
+        let map = conquest::make_map(9, 320, 5);
+        let factions = [Faction::EmberClans, Faction::Brood];
+        let game = crate::headless::Headless::new(&real, map, &factions, 5);
+        let (game, plan) = game.planned(true);
+        let world = game.world(&plan);
+        let terrain = world.terrain();
+        let n = game.map.tiles as i32;
+        let wet = (0..n * n)
+            .filter(|i| {
+                let (x, y) = (i % n, i / n);
+                assert_eq!(water_now(terrain, x, y), Some(0), "at {x} {y}");
+                let cover = gc_sim::Cover::from_u8(game.map.cover[*i as usize]);
+                let grows = terrain.growth(x, y) != Growth::Open;
+                assert!(cover != gc_sim::Cover::Wood || grows, "at {x} {y}");
+                terrain.wet(gc_fixed::FxVec2::from_ints(x, y))
+            })
+            .count();
+        assert!(wet > 500, "{wet} tiles of water");
     }
 }

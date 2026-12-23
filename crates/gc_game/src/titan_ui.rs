@@ -257,8 +257,8 @@ impl Running {
         }
     }
 
-    /// The beacon, the open Bloodseeps and the Shrines for the minimap, as
-    /// (spot, colour) pairs.
+    /// The beacon and the open Bloodseeps for the minimap, as (spot, colour)
+    /// pairs.
     pub fn titan_dots(&self) -> Vec<(Vec2, [u8; 3])> {
         let mut dots = Vec::new();
         let tick = self.world.tick_count();
@@ -272,12 +272,17 @@ impl Running {
                 }
             }
         }
-        for sh in self.world.shrines() {
+        dots
+    }
+
+    /// The Shrines for the minimap, as (spot, colour) pairs: a holder shows
+    /// while the Shrine is in sight.
+    pub fn shrine_dots(&self) -> impl Iterator<Item = (Vec2, [u8; 3])> {
+        self.world.shrines().iter().map(|sh| {
             let holder = sh.holder.filter(|_| self.sees(sh.at));
             let color = shrine_color(holder.map(|p| color_of(&self.parties, p)));
-            dots.push((from_fx_vec(sh.at), color));
-        }
-        dots
+            (from_fx_vec(sh.at), color)
+        })
     }
 
     /// The Shrine or Bloodseep under ground point `p`, for its tooltip: a

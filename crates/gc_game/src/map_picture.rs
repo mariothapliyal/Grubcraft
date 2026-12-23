@@ -25,6 +25,8 @@ const DIMMED: u32 = 141;
 const EDGE: [u8; 3] = [20, 14, 10];
 /// The light ring round what is selected.
 const RING: [u8; 3] = [255, 250, 230];
+/// How many frames it takes to look over the whole land again.
+const SWEEP: usize = 60;
 
 /// One sample of the ground.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -178,7 +180,12 @@ impl MapGround {
         out.resize(SIDE * SIDE * 4, 255);
         let tiles = self.tiles as usize;
         let tile_of: Vec<usize> = (0..SIDE).map(|p| p * tiles / SIDE).collect();
-        let grid = fog.filter(|f| f.tiles == tiles && f.grid.len() == tiles * tiles);
+        // A fog of another size is not this map's, and shows nothing.
+        let lit = |tile: usize| match fog {
+            None => 255,
+            Some(f) if f.grid.len() == tiles * tiles => f.grid[tile],
+            Some(_) => UNEXPLORED,
+        };
         for (py, (row, cells)) in out
             .chunks_exact_mut(SIDE * 4)
             .zip(self.cells.chunks_exact(SIDE))
@@ -187,30 +194,26 @@ impl MapGround {
             let ty = tile_of[py];
             for (px, (pixel, cell)) in row.chunks_exact_mut(4).zip(cells).enumerate() {
                 let tile = ty * tiles + tile_of[px];
-                let lit = grid.map_or(255, |f| f.grid[tile]);
+                let lit = lit(tile);
                 if lit == UNEXPLORED {
                     pixel[..3].copy_from_slice(&DARK);
                     continue;
                 }
                 let mut c = cell.colour;
-                if let Some(water) = &land.water {
-                    match (cell.wet, water[py * SIDE + px]) {
-                        (_, Water::Ice) if cell.wet => c = [188, 208, 218],
-                        (false, Water::Wet) => c = [72, 128, 158],
-                        (true, Water::Dry) => c = [150, 128, 94],
-                        _ => {}
-                    }
-                }
-                if cell.wood
-                    && land
-                        .cleared
-                        .as_ref()
-                        .is_some_and(|w| w.get(tile) == Some(&true))
-                {
+                let now = land.tiles.get(tile).copied().unwrap_or_default();
+                if cell.wood && now & CLEARED != 0 {
                     c = [138, 140, 86];
                 }
-                if land.scorch.as_ref().and_then(|s| s.get(tile)) == Some(&true) {
+                if now & BURNT != 0 {
                     c = [62, 46, 36];
+                }
+                let (flooded, dry) = (now & FLOODED != 0, now & DRY != 0);
+                if land.frozen && (flooded || cell.wet && !dry) {
+                    c = [188, 208, 218];
+                } else if flooded && !cell.wet {
+                    c = [72, 128, 158];
+                } else if dry && cell.wet {
+                    c = [150, 128, 94];
                 }
                 if land.burning.binary_search(&tile).is_ok() {
                     c = [240, 128, 40];
@@ -224,40 +227,60 @@ impl MapGround {
     }
 }
 
-/// What stands on a sample of water, or of ground, now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Water {
-    #[default]
-    Dry,
-    Wet,
-    Ice,
-}
+/// Dry land on the map, under water now.
+pub(crate) const FLOODED: u8 = 1;
+/// Water on the map, dry now.
+pub(crate) const DRY: u8 = 2;
+/// Nothing grows on it any more.
+pub(crate) const CLEARED: u8 = 4;
+/// Its woods burnt.
+pub(crate) const BURNT: u8 = 8;
 
-/// What has changed about the land since the match began.
+/// What has changed about the land since the match began, as far as the
+/// viewer knows: ground out of sight stays as it was last seen.
 #[derive(Clone, Default)]
 pub(crate) struct Land {
-    /// A sample each, only while a river is up or down or the water frozen.
-    pub(crate) water: Option<Vec<Water>>,
-    /// Per tile: its woods are gone.
-    pub(crate) cleared: Option<Vec<bool>>,
-    /// Per tile: burnt ground.
-    pub(crate) scorch: Option<Vec<bool>>,
-    /// Tiles on fire, by index, sorted.
+    /// Per tile, row by row, which of [`FLOODED`], [`DRY`], [`CLEARED`] and
+    /// [`BURNT`] it is. Empty until first looked at.
+    tiles: Vec<u8>,
+    /// The row [`Land::look`] goes on from.
+    next: usize,
+    /// The water is ice.
+    pub(crate) frozen: bool,
+    /// Tiles seen on fire, by index, sorted.
     pub(crate) burning: Vec<usize>,
 }
 
 impl Land {
-    /// The water now, asked a sample at a time.
-    pub(crate) fn water_from(tiles: u32, at: impl Fn(Vec2) -> Water) -> Vec<Water> {
-        let per = tiles as f32 / SIDE as f32;
-        (0..SIDE * SIDE)
-            .map(|k| {
-                at(Vec2::new(
-                    ((k % SIDE) as f32 + 0.5) * per,
-                    ((k / SIDE) as f32 + 0.5) * per,
-                ))
-            })
-            .collect()
+    /// Whether nothing has been looked at yet.
+    pub(crate) fn untouched(&self) -> bool {
+        self.tiles.is_empty()
+    }
+
+    /// Look at the next few rows of a map `side` tiles across: the whole of
+    /// it in [`SWEEP`] calls, so that no frame reads it all. `in_sight` says
+    /// whether a tile (by index) is seen now, and `now` what it is, given
+    /// its place and what it was last seen as.
+    pub(crate) fn look(
+        &mut self,
+        side: usize,
+        in_sight: impl Fn(usize) -> bool,
+        now: impl Fn(i32, i32, u8) -> u8,
+    ) {
+        if self.tiles.len() != side * side {
+            self.tiles = vec![0; side * side];
+            self.next = 0;
+        }
+        for _ in 0..side.div_ceil(SWEEP) {
+            let y = self.next;
+            self.next = (y + 1) % side;
+            let row = &mut self.tiles[y * side..][..side];
+            for (x, tile) in row.iter_mut().enumerate() {
+                if in_sight(y * side + x) {
+                    *tile = now(x as i32, y as i32, *tile);
+                }
+            }
+        }
     }
 }
 
@@ -296,7 +319,8 @@ pub(crate) enum Mark {
     Shrine { at: Vec2, colour: [u8; 3] },
     /// The Titan's Heart: a large ringed disc.
     Heart { at: Vec2, colour: [u8; 3] },
-    /// A frontier site or a siege holding: a hollow square.
+    /// A frontier site, a Titan Event's spot or a siege holding: a hollow
+    /// square.
     Site { at: Vec2, colour: [u8; 3] },
     /// A building's footprint; a main building is drawn larger.
     Building {
@@ -339,15 +363,13 @@ impl Mark {
     }
 
     /// Whether the symbol shows only once its ground has been seen. The
-    /// rest are given only when the side may know of them.
+    /// rest are given only when the side knows of them: it has found them,
+    /// or they are told to all (Shrines, a Siege's holdings, a Tremor's
+    /// beacon).
     fn waits_to_be_found(&self) -> bool {
         matches!(
             self,
-            Mark::Node { .. }
-                | Mark::Camp { .. }
-                | Mark::Hamlet { .. }
-                | Mark::Shrine { .. }
-                | Mark::Site { .. }
+            Mark::Node { .. } | Mark::Camp { .. } | Mark::Hamlet { .. }
         )
     }
 
@@ -653,33 +675,33 @@ mod tests {
             grid: &grid,
             tiles: 64,
         };
-        let marks = |x: f32| {
-            let at = Vec2::new(x, 20.0);
+        let at = |x: f32| Vec2::new(x, 20.0);
+        let colour = [1, 2, 3];
+        let found = |x: f32| {
             [
                 Mark::Node {
-                    at,
+                    at: at(x),
                     marrow: false,
                     spent: false,
                 },
                 Mark::Camp {
-                    at,
+                    at: at(x),
                     awake: true,
                     boss: false,
                 },
                 Mark::Hamlet {
-                    at,
-                    colour: [1, 2, 3],
+                    at: at(x),
+                    colour,
                     sacked: false,
                     open: false,
                 },
-                Mark::Shrine {
-                    at,
-                    colour: [1, 2, 3],
-                },
-                Mark::Site {
-                    at,
-                    colour: [1, 2, 3],
-                },
+            ]
+        };
+        // Told to all.
+        let told = |x: f32| {
+            [
+                Mark::Shrine { at: at(x), colour },
+                Mark::Site { at: at(x), colour },
             ]
         };
         let mut bare = Vec::new();
@@ -692,7 +714,7 @@ mod tests {
             &mut bare,
         );
         let mut out = Vec::new();
-        for m in marks(60.0) {
+        for m in found(60.0) {
             compose(
                 &ground,
                 &Land::default(),
@@ -703,7 +725,7 @@ mod tests {
             );
             assert!(out == bare, "{m:?} shows in the dark");
         }
-        for m in marks(40.0) {
+        for m in found(40.0).into_iter().chain(told(60.0)) {
             compose(
                 &ground,
                 &Land::default(),
@@ -712,7 +734,7 @@ mod tests {
                 false,
                 &mut out,
             );
-            assert!(out != bare, "{m:?} is hidden though its ground was seen");
+            assert!(out != bare, "{m:?} is hidden");
         }
     }
 
@@ -764,9 +786,10 @@ mod tests {
             ..MapGround::default()
         };
         // The river has left its bed and lies over the ground beside it.
-        let water = Land::water_from(64, |p| if p.x >= 32.0 { Water::Wet } else { Water::Dry });
-        let land = Land {
-            water: Some(water),
+        let mut land = Land {
+            tiles: (0..64 * 64)
+                .map(|k| if k % 64 >= 32 { FLOODED } else { DRY })
+                .collect(),
             burning: vec![63 * 64 + 63],
             ..Land::default()
         };
@@ -775,6 +798,42 @@ mod tests {
         assert_eq!(pixel(&out, &ground, Vec2::new(5.0, 5.0)), [150, 128, 94]);
         assert_eq!(pixel(&out, &ground, Vec2::new(40.0, 5.0)), [72, 128, 158]);
         assert_eq!(pixel(&out, &ground, Vec2::new(63.5, 63.5)), [240, 128, 40]);
+        // Winter freezes the water where it stands.
+        land.frozen = true;
+        compose(&ground, &land, None, &mut [], false, &mut out);
+        assert_eq!(pixel(&out, &ground, Vec2::new(5.0, 5.0)), [150, 128, 94]);
+        assert_eq!(pixel(&out, &ground, Vec2::new(40.0, 5.0)), [188, 208, 218]);
+    }
+
+    #[test]
+    fn land_out_of_sight_stays_as_last_seen() {
+        let mut land = Land::default();
+        // A sweep of a map 100 tiles across, the west half in sight.
+        let sweep = |land: &mut Land, sees: fn(usize) -> bool, now: u8| {
+            for _ in 0..SWEEP {
+                land.look(100, sees, |_, _, _| now);
+            }
+        };
+        sweep(&mut land, |k| k % 100 < 50, BURNT);
+        let count = |land: &Land, what: u8| land.tiles.iter().filter(|&&t| t == what).count();
+        assert_eq!((count(&land, BURNT), count(&land, 0)), (5000, 5000));
+        // Nothing seen, nothing learnt; then all of it.
+        sweep(&mut land, |_| false, FLOODED);
+        assert_eq!(count(&land, BURNT), 5000);
+        sweep(&mut land, |_| true, FLOODED);
+        assert_eq!(count(&land, FLOODED), 100 * 100);
+    }
+
+    #[test]
+    fn a_fog_of_another_map_shows_nothing() {
+        let ground = flat(64);
+        let mut out = Vec::new();
+        let f = Fog {
+            grid: &[255; 32 * 32],
+            tiles: 32,
+        };
+        compose(&ground, &Land::default(), Some(f), &mut [], false, &mut out);
+        assert_eq!(pixel(&out, &ground, Vec2::new(10.0, 10.0)), DARK);
     }
 
     /// A Field Battle's villages and stones show on its still picture in
