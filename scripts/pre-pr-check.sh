@@ -93,6 +93,12 @@ else
   step "Packs: skipped (no art, sound or bake tool changes)"
 fi
 
+# The portraits are drawn from the model packs and named by the rosters.
+if grep -qE '^(assets|data|tools/gc_artbake|tools/gc_bake|crates/gc_assets)/' <<<"$changed"; then
+  step "Portraits match the models and rosters"
+  run cargo run -q --release -p gc_artbake -- --portraits --check
+fi
+
 if $quick; then
   crates=$(grep -oE '^(crates|tools)/[^/]+/' <<<"$changed" | cut -d/ -f2 | sort -u \
     | while read -r c; do [ -f "crates/$c/Cargo.toml" ] || [ -f "tools/$c/Cargo.toml" ] && echo "$c"; done || true)

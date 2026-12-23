@@ -242,22 +242,28 @@ impl Running {
                     units.push(r.unit);
                     fighting |= r.engaged;
                 }
+                let commonest = selection::commonest(&units);
+                let mut picture = commonest.and_then(|u| self.units.picture(u));
                 let buildings = members.is_empty();
                 if buildings && let Some(structures) = self.world.structures() {
-                    members.extend(
-                        (self.hands.building_groups[n].iter())
-                            .filter_map(|&h| structures.get(h))
-                            .filter(|s| s.owner == side)
-                            .map(|s| (s.hp, s.max_hp, 0)),
-                    );
+                    let ours = (self.hands.building_groups[n].iter())
+                        .filter_map(|&h| structures.get(h))
+                        .filter(|s| s.owner == side);
+                    for s in ours {
+                        members.push((s.hp, s.max_hp, 0));
+                        // They show the type of the first.
+                        picture = picture
+                            .or_else(|| gc_ui::portraits::cell(self.buildings.name(s.building)));
+                    }
                 }
                 let tile = person_hud::tile_of(army_label(n), &members)?;
-                let icon = selection::commonest(&units).map_or(Icon::Hammer, |u| {
+                let icon = commonest.map_or(Icon::Hammer, |u| {
                     crate::hud::troop_icon(&self.units.stats[usize::from(u)])
                 });
                 Some(GroupTab {
                     key: n,
                     icon,
+                    picture,
                     count: tile.regiments,
                     buildings,
                     health: tile.hp,

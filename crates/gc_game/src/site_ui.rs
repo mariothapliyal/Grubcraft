@@ -150,6 +150,7 @@ impl Running {
                 SlotState::Blocked
             },
             icon: Icon::Sword,
+            picture: None,
         })
     }
 

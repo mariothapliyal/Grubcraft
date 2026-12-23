@@ -16,10 +16,43 @@ pub fn load() -> GameData<'static> {
 
 #[cfg(test)]
 mod tests {
+    use gc_data::UnitRecord;
+    use gc_data::conquest::{BuildingRecord, ConquestUnitRecord};
+
     #[test]
     fn embedded_data_loads() {
         let data = super::load();
         assert!(data.units.len() >= 4);
         assert_ne!(data.hash, [0; 32]);
+    }
+
+    /// Every unit and building has a portrait, drawn from the model it wears
+    /// in the field. If this fails, bake them again (`cargo run -p
+    /// gc_artbake --release -- --portraits`).
+    #[test]
+    fn every_unit_and_building_has_a_portrait() {
+        let data = super::load();
+        // The atlas is cut in cells the renderer's size, one for each name.
+        let png = gc_art::portraits();
+        let [w, h] = [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
+        let side = gc_render::PORTRAIT_SIDE;
+        assert_eq!((w % side, h % side), (0, 0), "{w} by {h}");
+        assert!((w / side * (h / side)) as usize >= gc_ui::portraits::LIST.lines().count());
+        let units = (data.units.iter().map(UnitRecord::name))
+            .chain(data.creeps.iter().map(UnitRecord::name))
+            .chain(data.conquest_units.iter().map(ConquestUnitRecord::name));
+        for name in units
+            .clone()
+            .chain(data.buildings.iter().map(BuildingRecord::name))
+        {
+            assert!(gc_ui::portraits::cell(name).is_some(), "{name}");
+        }
+        for name in units {
+            let line = gc_ui::portraits::LIST
+                .lines()
+                .find(|l| l.split('\t').next() == Some(name));
+            let model = line.and_then(|l| l.split('\t').nth(1));
+            assert_eq!(model, Some(crate::creeps::model_name(name)), "{name}");
+        }
     }
 }

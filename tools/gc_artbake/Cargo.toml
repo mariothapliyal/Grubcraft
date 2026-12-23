@@ -11,6 +11,8 @@ rust-version.workspace = true
 base64 = "0.22"
 bytemuck.workspace = true
 gc_assets.workspace = true
+gc_bake = { path = "../gc_bake" }
+gc_data.workspace = true
 glam.workspace = true
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 intel_tex_2 = "0.5"

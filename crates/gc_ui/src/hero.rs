@@ -11,6 +11,7 @@ use crate::hud::{
     GRID_KEYS, HERO_ABILITIES, HERO_SLOT_FIRST, dim_ink, draw_portrait, health_color, ink_meter,
     linen_light, muted_ink,
 };
+use crate::portraits;
 use crate::ui::theme;
 
 const WIDTH: i32 = 284;
@@ -199,19 +200,25 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
     let portrait = Rect::new(r.x + 10, r.y + 10, PORTRAIT, PORTRAIT);
     if let Some(secs) = hero.revive_secs {
         draw.rect(portrait, theme::LINEN_DK);
-        draw.text_centered(portrait, 1, theme::MADDER, "DEAD");
+        if let Some(cell) = portraits::cell(hero.name) {
+            portraits::picture(draw, portrait, cell, portraits::DIMMED);
+        }
         let t = if secs == NO_REVIVE {
             "--:--".to_string()
         } else {
             format!("{}:{:02}", secs / 60, secs % 60)
         };
-        let below = Rect::new(portrait.x, portrait.bottom() - 18, portrait.w, 16);
-        draw.text_centered(below, 1, muted_ink(), &t);
+        for (text, y, ink) in [
+            ("DEAD", portrait.y + 20, theme::MADDER),
+            (&t, portrait.bottom() - 18, theme::INK),
+        ] {
+            let x = portrait.x + (portrait.w - text_width(text, 1)) / 2;
+            portraits::caption(draw, (x, y), text, ink, theme::LINEN_DK);
+        }
+        draw.border(portrait, 1, theme::INK);
     } else {
-        let name = hero.name.trim_start_matches("The ");
-        draw_portrait(draw, portrait, hero.color, name, 3);
+        draw_portrait(draw, portrait, hero.color, hero.name, 3);
     }
-    draw.border(portrait, 2, theme::INK);
 
     let x = portrait.right() + 6;
     let w = r.right() - 10 - x;

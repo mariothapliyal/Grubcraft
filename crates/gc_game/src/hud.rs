@@ -626,6 +626,7 @@ impl Running {
             name: "",
             color,
             icon: if same_icon { icon } else { Icon::Flag },
+            picture: unit.filter(|_| same).and_then(|u| self.units.picture(u)),
             regiments: n,
             models,
             max_models,
@@ -1297,12 +1298,20 @@ impl Running {
                     } else {
                         ("", card_details[i].as_str())
                     };
+                    let picture = match action {
+                        Action::Lay(b) | Action::Upgrade(b) | Action::RaiseWall(b) => {
+                            gc_ui::portraits::cell(self.buildings.name(b))
+                        }
+                        Action::Train(u) | Action::Evolve(u) => self.units.picture(u),
+                        _ => None,
+                    };
                     *slot = GridSlot {
                         label: &card_labels[i],
                         detail,
                         price,
                         state: states[i],
                         icon,
+                        picture,
                         tip,
                     };
                 } else if card.whole {

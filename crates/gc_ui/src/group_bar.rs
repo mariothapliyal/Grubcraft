@@ -8,6 +8,7 @@ use crate::draw::{DrawList, Rect, text_height, text_width};
 use crate::hud::{HudEvent, HudInput, WIDGET_GROUP};
 use crate::icons::{Icon, icon};
 use crate::match_kit::KitTip;
+use crate::portraits;
 use crate::ui::{Press, theme};
 
 pub const TAB_W: i32 = 52;
@@ -22,6 +23,8 @@ pub struct GroupTab {
     /// Its key, 0 to 9.
     pub key: usize,
     pub icon: Icon,
+    /// The portrait cell of its commonest type, shown in the icon's place.
+    pub picture: Option<u16>,
     /// How many regiments, or buildings, it holds.
     pub count: usize,
     pub buildings: bool,
@@ -121,18 +124,29 @@ pub(crate) fn draw(
         };
         let number = tab.key.to_string();
         draw.text(r.x + 4, r.y + 2, 1, theme::INK, &number);
-        icon(
-            draw,
-            Rect::new(r.x + 13, r.y + 2, 24, 20),
-            tab.icon,
-            theme::INK,
-        );
+        // The picture takes the tab's right side and the count goes under
+        // the number, two digits or more over the picture's edge; without
+        // one, the icon sits over the count.
+        let count = tab.count.to_string();
+        if let Some(cell) = tab.picture {
+            let at = Rect::new(r.right() - 36, r.y + 2, 34, 34);
+            portraits::plated(draw, at, cell, portraits::LIT);
+            let at = (r.x + 4, r.y + 19);
+            portraits::caption(draw, at, &count, theme::INK, theme::LINEN);
+        } else {
+            icon(
+                draw,
+                Rect::new(r.x + 13, r.y + 2, 24, 20),
+                tab.icon,
+                theme::INK,
+            );
+            let x = r.x + (r.w - text_width(&count, 1)) / 2;
+            draw.text(x, r.y + 20, 1, theme::INK, &count);
+        }
         if tab.army {
+            draw.rect(Rect::new(r.right() - 13, r.y + 3, 10, 12), theme::LINEN);
             lock(draw, r.right() - 12, r.y + 4);
         }
-        let count = tab.count.to_string();
-        let x = r.x + (r.w - text_width(&count, 1)) / 2;
-        draw.text(x, r.y + 20, 1, theme::INK, &count);
         let health = if tab.health < 0.35 {
             theme::MADDER
         } else {

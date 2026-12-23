@@ -771,6 +771,8 @@ dependencies = [
  "base64",
  "bytemuck",
  "gc_assets",
+ "gc_bake",
+ "gc_data",
  "glam",
  "gltf",
  "intel_tex_2",
