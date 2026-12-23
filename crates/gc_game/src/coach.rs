@@ -589,6 +589,7 @@ fn draw_ring(draw: &mut DrawList, x: i32, y: i32, r: i32, ms: u64) {
 /// Draw the tutorial's marks: `at` is where a point of the ground is on the
 /// screen, `tiles` the map's side, `big_map` where the large map stands if
 /// it is open, `islands` what covers the screen's foot.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_marks(
     draw: &mut DrawList,
     screen: (i32, i32),
