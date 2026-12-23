@@ -1043,8 +1043,7 @@ impl Marshal {
                 // A besieger keeps ground its side holds while any of its
                 // army stands on it, fed from its forward camp: falling
                 // back from it handed it to the defenders, and the same
-                // fight came again (its battles still draw off from one
-                // they would lose).
+                // fight came again.
                 let keeping = match self.goal {
                     Goal::Heart(at) if s.besieging() => {
                         held_by_us(at)
@@ -2484,9 +2483,10 @@ fn stand_off_spot(s: &Sense, works: &[Sighted], at: Vec2, from: Vec2) -> Option<
     None
 }
 
-/// Whether it calls off an attack it is losing. A besieger never does: its
-/// war chest makes up what it loses, the clock runs against it, and its
-/// slow engines would turn for home with the army.
+/// Whether it takes an army home from a fight it is losing. A besieger
+/// never does: its war chest makes up what it loses, the clock runs against
+/// it, and its slow engines would turn for home with the army. (An attack
+/// that has cost it too much gathers again at its front.)
 fn draws_off(s: &Sense) -> bool {
     s.plan.draws_off && !s.besieging()
 }
