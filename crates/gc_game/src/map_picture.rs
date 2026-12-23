@@ -233,7 +233,7 @@ pub(crate) enum Water {
 }
 
 /// What has changed about the land since the match began.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Land {
     /// A sample each, only while a river is up or down or the water frozen.
     pub(crate) water: Option<Vec<Water>>,

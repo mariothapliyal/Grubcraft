@@ -1,6 +1,8 @@
 //! The minimap's picture in a match: what of the world goes on it, made
-//! again a few times a second (see [`crate::map_picture`]).
+//! again a few times a second (see [`crate::map_picture`]). The frame reads
+//! the world; a thread of its own paints the picture.
 
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use gc_sim::structures::Role;
@@ -8,6 +10,7 @@ use gc_ui::draw::MapPicture;
 use glam::Vec2;
 
 use crate::convert::{from_fx_vec, fx_vec};
+use crate::fog::UNEXPLORED;
 use crate::map_picture::{Fog, Land, MapGround, Mark, Water, compose};
 use crate::{Running, color_of, drawn_position};
 
@@ -19,16 +22,17 @@ const EVERY: Duration = Duration::from_millis(200);
 pub(crate) struct MapState {
     /// The match's ground.
     ground: MapGround,
-    /// The picture as last made, and when.
-    live: Option<(Instant, MapPicture)>,
+    /// The picture as last painted.
+    live: Option<MapPicture>,
+    /// When a picture was last asked for.
+    asked: Option<Instant>,
+    /// The picture being painted, and how long that took.
+    job: Option<Receiver<(Vec<u8>, Duration)>>,
     /// What has changed on the land, and the ground changes and tick it was
     /// read at.
     land: Land,
     read: Option<u64>,
-    /// Kept to save allocating.
-    marks: Vec<Mark>,
-    rgba: Vec<u8>,
-    /// How long the last picture took to make, and the slowest yet.
+    /// How long the last picture took to paint, and the slowest yet.
     pub(crate) took: (Duration, Duration),
 }
 
@@ -43,7 +47,25 @@ impl MapState {
 
     /// The picture to draw now.
     pub(crate) fn shown(&self) -> &MapPicture {
-        self.live.as_ref().map_or(&self.ground.still, |(_, p)| p)
+        self.live.as_ref().unwrap_or(&self.ground.still)
+    }
+
+    /// Show a painted picture.
+    fn painted(&mut self, rgba: Vec<u8>, took: Duration) {
+        self.live = Some(MapPicture::new(rgba));
+        self.took = (took, self.took.1.max(took));
+    }
+
+    /// Take the thread's picture if it has finished.
+    fn collect(&mut self) {
+        match self.job.as_ref().map(Receiver::try_recv) {
+            Some(Ok((rgba, took))) => {
+                self.job = None;
+                self.painted(rgba, took);
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.job = None,
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
     }
 }
 
@@ -51,22 +73,50 @@ impl Running {
     /// Make the minimap's picture again if it is due. `parley_open` is the
     /// hamlet whose panel is open.
     pub(crate) fn draw_map(&mut self, parley_open: Option<usize>) {
+        self.hud.map.collect();
         let now = Instant::now();
-        if (self.hud.map.live.as_ref()).is_some_and(|(t, _)| now.duration_since(*t) < EVERY) {
+        let early = (self.hud.map.asked).is_some_and(|t| now.duration_since(t) < EVERY);
+        if early || self.hud.map.job.is_some() {
             return;
         }
-        let mut marks = std::mem::take(&mut self.hud.map.marks);
-        marks.clear();
+        let mut marks = Vec::new();
         self.map_marks(parley_open, &mut marks);
         self.read_land();
         let tiles = self.heightmap.tiles as usize;
-        let fog = (self.fog.grid()).map(|grid| Fog { grid, tiles });
+        // The fog is first drawn after the HUD (and again after a change of
+        // side): until then nothing has been seen, and the next frame asks
+        // again.
+        let side = self.sandbox.side;
+        let waiting = !self.reveal_all && self.world.fog() && self.fog.side() != Some(side);
+        let grid = if waiting {
+            Some(vec![UNEXPLORED; tiles * tiles])
+        } else {
+            self.fog.grid().map(<[u8]>::to_vec)
+        };
         let state = &mut self.hud.map;
-        compose(&state.ground, &state.land, fog, &mut marks, &mut state.rgba);
-        state.live = Some((now, MapPicture::new(state.rgba.clone())));
-        state.marks = marks;
-        let took = now.elapsed();
-        state.took = (took, state.took.1.max(took));
+        state.asked = (!waiting).then_some(now);
+        let ground = state.ground.clone();
+        let land = state.land.clone();
+        let mut paint = move || {
+            let began = Instant::now();
+            let fog = (grid.as_deref()).map(|grid| Fog { grid, tiles });
+            let mut rgba = Vec::new();
+            compose(&ground, &land, fog, &mut marks, &mut rgba);
+            (rgba, began.elapsed())
+        };
+        // The first is painted at once: the ground's still picture has no
+        // fog on it.
+        if state.live.is_none() {
+            let (rgba, took) = paint();
+            state.painted(rgba, took);
+            return;
+        }
+        let (send, receive) = channel();
+        state.job = Some(receive);
+        std::thread::spawn(move || {
+            // Nobody listens once the match has gone.
+            let _ = send.send(paint());
+        });
     }
 
     /// What has changed on the land since the match began.
