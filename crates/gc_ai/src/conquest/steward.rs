@@ -404,6 +404,7 @@ impl Steward {
             // a match, so after either the dam never came (2 matches in 20
             // with a dam, against 6). Its saving lasts 4 minutes at most.
             self.save_for_dam(s);
+            self.save_for_bridge(s);
             self.companies(s, clicks, &look);
             self.shop(s, clicks, &look);
             self.ransom(s, clicks);

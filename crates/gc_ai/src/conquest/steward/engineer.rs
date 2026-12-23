@@ -87,6 +87,10 @@ const BARRICADE_HALF: i32 = 2;
 /// and how often it orders it.
 const BRIDGE_RETRY: u32 = 10 * TICKS_PER_SECOND;
 const BRIDGE_TRIES: u8 = 4;
+/// How long it saves for its bridge at a stretch, and leaves it be after
+/// (its bank may be in enemy hands).
+const BRIDGE_SAVE: u32 = 4 * 60 * TICKS_PER_SECOND;
+const BRIDGE_REST: u32 = 2 * 60 * TICKS_PER_SECOND;
 const BARRICADE_OUT: f32 = 4.0;
 /// Looks it tries for a barricade at a rally point before giving it up
 /// (troops may stand where it would go).
@@ -229,6 +233,8 @@ pub(super) struct Engineer {
     traps: u8,
     /// The bridge it means to draw, and how far it has got with it.
     bridge: Bridge,
+    /// When it began saving for it.
+    bridge_since: Option<u32>,
     /// When it next looks for thicket in the way, and the worker it last
     /// sent to clear some (no other is sent while that one is at it).
     next_clear: u32,
@@ -333,9 +339,15 @@ impl Steward {
         let spare = bank.grub.saturating_sub(kept);
         // A dam it saved for is what the saving is for: the dam may spend
         // all but the reserve, other works not.
+        let saved = bank.grub.saturating_sub(RESERVE);
         let for_dam = match self.saving_for_dam(s.now) {
-            true => bank.grub.saturating_sub(RESERVE),
+            true => saved,
             false => spare,
+        };
+        // So with a bridge.
+        let for_bridge = match self.bridge_price(s) {
+            Some(price) if self.ledger.saving == price => saved,
+            _ => spare,
         };
         let full = s.plan.fortifies == Fortify::Full;
         let late = s.now >= wall_after(s.caution);
@@ -352,7 +364,10 @@ impl Steward {
                     .then(|| self.wall(s, look, home, spare))
                     .flatten()
             })
-            .or_else(|| full.then(|| self.bridge(s, look, home, spare)).flatten())
+            .or_else(|| {
+                full.then(|| self.bridge(s, look, home, for_bridge))
+                    .flatten()
+            })
             .or_else(|| {
                 full.then(|| self.dam(s, look, home, (for_dam, bank.marrow)))
                     .flatten()
@@ -772,6 +787,37 @@ impl Steward {
             turn: 0,
         };
         Some((order, Some(w)))
+    }
+
+    /// What the bridge it means to draw costs, with the works' reserve.
+    fn bridge_price(&self, s: &Sense) -> Option<(u32, u32)> {
+        let (Bridge::Wanted {
+            plan: Some((_, tiles)),
+            ..
+        }
+        | Bridge::Ordered { tiles, .. }) = self.engineer.bridge
+        else {
+            return None;
+        };
+        let b = s.kit.works(Role::Bridge)?;
+        Some((RESERVE + u32::from(b.stats.cost_grub) * tiles, 0))
+    }
+
+    /// Keep back what its bridge costs, so the army doesn't spend it first
+    /// (called before training, as for a dam), when it saves for nothing
+    /// else: cut off, its army gets nowhere without one. From tier 2 on, or
+    /// when it would start on its wall.
+    pub(super) fn save_for_bridge(&mut self, s: &Sense) {
+        let due = self.ledger.tier >= 2 || s.now >= wall_after(s.caution);
+        let Some(price) = self.bridge_price(s).filter(|_| due) else {
+            return;
+        };
+        let since = *self.engineer.bridge_since.get_or_insert(s.now);
+        if s.now >= since + BRIDGE_SAVE + BRIDGE_REST {
+            self.engineer.bridge_since = None;
+        } else if s.now < since + BRIDGE_SAVE && self.ledger.saving == (0, 0) {
+            self.ledger.saving = price;
+        }
     }
 
     /// When water cuts it off from every enemy start, bridge the narrowest
