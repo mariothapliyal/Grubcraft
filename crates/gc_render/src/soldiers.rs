@@ -281,6 +281,8 @@ pub(crate) struct Level {
     /// Indices count from the start of the shared vertex buffer.
     pub mesh: [u32; 2],
     pub shadow_mesh: [u32; 2],
+    /// The level's mesh is painted with a material, not in vertex colours.
+    pub textured: bool,
 }
 
 /// Every model's levels laid out for the GPU.
@@ -307,7 +309,17 @@ fn level_vertices(m: &Models<'_>) -> Levels {
         };
         let mut levels = [Level::default(); LODS];
         for (lod, level) in levels.iter_mut().enumerate() {
-            let shadow_lod = lod.clamp(SHADOW_MIN_LOD, LODS - 1);
+            let painted = |lod: usize| {
+                mesh(lod).first().is_some_and(|&i| {
+                    m.vertices[(r.first_vertex + u32::from(i)) as usize].material > 0
+                })
+            };
+            let mut shadow_lod = lod.clamp(SHADOW_MIN_LOD, LODS - 1);
+            // A close figure's shadow is not that of a far mesh in vertex
+            // colours: it casts level 1's, whose vertices are level 0's too.
+            if shadow_lod != lod && painted(lod) && !painted(shadow_lod) {
+                shadow_lod = 1;
+            }
             let mut used = vec![false; r.vertex_count as usize];
             for &i in mesh(lod).iter().chain(mesh(shadow_lod)) {
                 used[i as usize] = true;
@@ -331,7 +343,9 @@ fn level_vertices(m: &Models<'_>) -> Levels {
             } else {
                 add(shadow_lod)
             };
+            let textured = painted(lod);
             *level = Level {
+                textured,
                 first,
                 len: out.vertices.len() as u32 - first,
                 mesh: main,
@@ -1492,7 +1506,7 @@ impl SoldiersGpu {
                 mesh: level.mesh,
                 shadow_mesh: level.shadow_mesh,
                 len: level.len,
-                textured: r.textured,
+                textured: r.textured && level.textured,
                 shadowless: r.shadowless,
                 on_screen: r.on_screen,
                 figure: r.figure,
@@ -1595,7 +1609,7 @@ impl SoldiersGpu {
                     asked: load.asked,
                     level: r.levels[load.lod],
                     at,
-                    textured: r.textured,
+                    textured: r.textured && r.levels[load.lod].textured,
                     on_screen: r.on_screen,
                     figure: r.figure,
                 });

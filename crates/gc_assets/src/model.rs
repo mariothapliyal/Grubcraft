@@ -56,6 +56,11 @@ pub const MAX_ROWS: usize = 1 << 16;
 pub const POSITION_SCALE: f32 = 4096.0;
 pub const NAME_BYTES: usize = 24;
 
+/// The detail classes byte of a far mesh's vertex (no surface wears two
+/// classes numbered 15): it is painted in vertex colours, and its other
+/// fields hold what `gc_artbake`'s `coarse.rs` says.
+pub const COARSE_MARK: u8 = 255;
+
 /// Levels of detail per model: full, then fewer triangles at each step.
 pub const LODS: usize = 4;
 
@@ -216,6 +221,13 @@ pub struct ModelVertex {
     pub uv: [u16; 2],
 }
 
+impl ModelVertex {
+    /// A vertex of a far mesh ([`COARSE_MARK`]).
+    pub fn is_coarse(&self) -> bool {
+        self.material == 0 && self.normal[3] as u8 == COARSE_MARK
+    }
+}
+
 /// One animation clip. 16 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -337,13 +349,13 @@ impl<'a> Models<'a> {
             let verts = &m.vertices[r.first_vertex as usize..verts_end];
             // The shader reads the first bone always and stops at the first
             // empty slot, so weights must run heaviest first and sum to 255.
-            // A model is drawn with one material.
+            // A model is drawn with one material, its far meshes with none.
             if verts.iter().any(|v| {
                 v.bones.iter().any(|&b| u32::from(b) >= r.bones)
                     || v.weights.iter().map(|&w| u32::from(w)).sum::<u32>() != 255
                     || v.weights.windows(2).any(|w| w[1] > w[0])
                     || v.material as usize > m.materials()
-                    || v.material != verts[0].material
+                    || (v.material != verts[0].material && !v.is_coarse())
             }) {
                 return Err(bad);
             }
@@ -438,7 +450,7 @@ impl<'a> Models<'a> {
         let low = r.height * POSITION_SCALE * GROUND_SHARE;
         let (sum, n) = vs
             .iter()
-            .filter(|v| f32::from(v.pos[1]) < low)
+            .filter(|v| !v.is_coarse() && f32::from(v.pos[1]) < low)
             .fold((0.0, 0u32), |(sum, n), v| {
                 (sum + f32::from(v.pos[2]), n + 1)
             });
