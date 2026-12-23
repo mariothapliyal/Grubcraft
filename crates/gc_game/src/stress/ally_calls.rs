@@ -233,10 +233,12 @@ fn attack(real: &Real, report: &mut Report) {
     p.spawn(report, FRIEND, 1, front);
     p.play(report, 2, |_, _| false);
     let standing = |w: &World| -> u32 {
-        (w.structures().into_iter().flat_map(|s| s.iter()))
-            .filter(|v| v.owner == FOE)
-            .map(|v| v.hp)
-            .sum()
+        (w.structures()
+            .into_iter()
+            .flat_map(gc_sim::Structures::iter))
+        .filter(|v| v.owner == FOE)
+        .map(|v| v.hp)
+        .sum()
     };
     let whole = standing(&p.world);
     p.call(Ask::Attack, at + Vec2::splat(8.0));

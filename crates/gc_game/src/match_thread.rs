@@ -243,7 +243,7 @@ mod tests {
         let plan = game.plan(gc_ui::lobby::Tempo::Standard, gc_sim::Victories::BOTH);
         for back_first in [false, true] {
             let mut world = game.world(&plan);
-            game.open(&mut world, |w, orders| w.tick(orders));
+            game.open(&mut world, World::tick);
             let mut minds = game.minds();
             minds.add(game.mind(1, Difficulty::General, 7, None));
             let seats = Seats { minds, given: None };
