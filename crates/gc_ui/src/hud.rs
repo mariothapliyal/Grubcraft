@@ -84,6 +84,22 @@ pub struct HudLayout {
     pub grid: Rect,
 }
 
+/// Where button `i` of the command grid stands in the grid's rectangle
+/// `r`, or `None` where the buttons would be too small to draw.
+pub fn grid_cell(r: Rect, i: usize) -> Option<Rect> {
+    let cell_w = (r.w - (GRID_COLS as i32 - 1) * GRID_GAP) / GRID_COLS as i32;
+    let cell_h = (r.h - (GRID_ROWS as i32 - 1) * GRID_GAP) / GRID_ROWS as i32;
+    let (col, row) = ((i % GRID_COLS) as i32, (i / GRID_COLS) as i32);
+    (cell_w >= 24 && cell_h >= 24).then(|| {
+        Rect::new(
+            r.x + col * (cell_w + GRID_GAP),
+            r.y + row * (cell_h + GRID_GAP),
+            cell_w,
+            cell_h,
+        )
+    })
+}
+
 impl HudLayout {
     pub fn new(screen: (i32, i32)) -> HudLayout {
         let (w, h) = screen;
@@ -190,7 +206,7 @@ impl CardState {
     /// The colour of its words: darker than the bar where it is pale.
     pub fn ink(self) -> Color {
         match self {
-            CardState::Wavering => WAVER_INK,
+            CardState::Wavering => theme::WAVER_INK,
             _ => self.bar(),
         }
     }
@@ -941,10 +957,6 @@ pub(crate) fn muted_ink() -> Color {
 pub(crate) fn linen_light() -> Color {
     mix(theme::LINEN, [255, 250, 230, 255], 0.45)
 }
-
-/// Dark amber for the words about a wavering regiment: weld is too pale to
-/// read on linen.
-const WAVER_INK: Color = [140, 92, 12, 255];
 
 pub(crate) fn rgb(c: [u8; 3]) -> Color {
     [c[0], c[1], c[2], 255]
@@ -1702,20 +1714,10 @@ impl Hud {
         slots: &[GridSlot; GRID_SLOTS],
         events: &mut Vec<HudEvent>,
     ) {
-        let r = layout.grid;
-        let cell_w = (r.w - (GRID_COLS as i32 - 1) * GRID_GAP) / GRID_COLS as i32;
-        let cell_h = (r.h - (GRID_ROWS as i32 - 1) * GRID_GAP) / GRID_ROWS as i32;
-        if cell_w < 24 || cell_h < 24 {
-            return;
-        }
         for (i, slot) in slots.iter().enumerate() {
-            let (col, row) = ((i % GRID_COLS) as i32, (i / GRID_COLS) as i32);
-            let cell = Rect::new(
-                r.x + col * (cell_w + GRID_GAP),
-                r.y + row * (cell_h + GRID_GAP),
-                cell_w,
-                cell_h,
-            );
+            let Some(cell) = grid_cell(layout.grid, i) else {
+                return;
+            };
             let on = slot.state != SlotState::Off;
             let over = cell.contains(input.mouse.0, input.mouse.1);
             let hot = slot.state == SlotState::Ready && over;

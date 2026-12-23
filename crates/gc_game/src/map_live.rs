@@ -97,11 +97,12 @@ impl Running {
         state.asked = (!waiting).then_some(now);
         let ground = state.ground.clone();
         let land = state.land.clone();
+        let edged = self.menu.settings().high_contrast_banners;
         let mut paint = move || {
             let began = Instant::now();
             let fog = (grid.as_deref()).map(|grid| Fog { grid, tiles });
             let mut rgba = Vec::new();
-            compose(&ground, &land, fog, &mut marks, &mut rgba);
+            compose(&ground, &land, fog, &mut marks, edged, &mut rgba);
             (rgba, began.elapsed())
         };
         // The first is painted at once: the ground's still picture has no

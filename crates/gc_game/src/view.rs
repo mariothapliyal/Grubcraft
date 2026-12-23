@@ -216,7 +216,10 @@ impl Running {
         if right {
             dx += 1.0;
         }
-        if let (Some(c), true, false) = (self.input.cursor, self.input.focused, self.menu_open) {
+        let edges = self.menu.settings().edge_scroll;
+        if let (Some(c), true, false) = (self.input.cursor, self.input.focused, self.menu_open)
+            && edges
+        {
             let size = self.window.inner_size();
             if c.x <= EDGE_SCROLL_PX {
                 dx -= 1.0;

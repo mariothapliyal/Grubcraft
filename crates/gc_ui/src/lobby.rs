@@ -22,6 +22,28 @@ pub const PLAYER_COLORS: [(&str, [u8; 3]); MAX_PLAYERS] = [
     ("Jade", [56, 150, 96]),
 ];
 
+/// The team colours under Settings > Colour-blind team palette, in the order
+/// of [`PLAYER_COLORS`]: orange, navy, sky, white, black and green, which
+/// stay apart with red-green colour blindness.
+pub const COLORBLIND_COLORS: [(&str, [u8; 3]); MAX_PLAYERS] = [
+    ("Orange", [230, 159, 0]),
+    ("Navy", [26, 40, 110]),
+    ("Sky", [86, 180, 233]),
+    ("White", [245, 245, 240]),
+    ("Black", [30, 30, 34]),
+    ("Green", [0, 158, 115]),
+];
+
+/// The name and colour lobby colour `color` is shown in on this machine.
+pub fn team_color(color: u8, colorblind: bool) -> (&'static str, [u8; 3]) {
+    let table = if colorblind {
+        &COLORBLIND_COLORS
+    } else {
+        &PLAYER_COLORS
+    };
+    table[usize::from(color % COLORS)]
+}
+
 /// Most bytes of a player's name. The network cuts longer ones (its
 /// `MAX_NAME`), so no longer one is taken: accented letters are two each.
 pub const NAME_BYTES: usize = 24;

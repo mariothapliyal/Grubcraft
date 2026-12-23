@@ -27,8 +27,12 @@ pub const SOLID: u32 = u32::MAX;
 pub const LIVE_PICTURE: u32 = 0x001F_FFFF;
 /// A quad showing cell `n` of the portrait atlas is `PORTRAIT + n`.
 pub const PORTRAIT: u32 = 0x001F_0000;
+/// Part `n` of the live picture, cut into [`PARTS`] by [`PARTS`], is
+/// `LIVE_PART + n`, row by row.
+pub const LIVE_PART: u32 = 0x001F_FF00;
+pub const PARTS: u32 = 4;
 /// Cells the portrait atlas can be numbered up to.
-pub const PORTRAIT_CELLS: u32 = LIVE_PICTURE - PORTRAIT;
+pub const PORTRAIT_CELLS: u32 = LIVE_PART - PORTRAIT;
 /// The side of a [`MapPicture`], in pixels.
 pub const PICTURE_SIDE: u32 = 512;
 
@@ -280,10 +284,21 @@ impl DrawList {
     /// The live picture filling `r`. One picture a frame: the last one
     /// drawn is what every live quad shows.
     pub fn picture(&mut self, r: Rect, picture: &MapPicture) {
+        self.show(picture);
+        self.image(r, LIVE_PICTURE, [255; 4]);
+    }
+
+    /// Part `part` of a live picture made of [`PARTS`] by [`PARTS`]
+    /// smaller ones, filling `r`.
+    pub fn picture_part(&mut self, r: Rect, picture: &MapPicture, part: u32) {
+        self.show(picture);
+        self.image(r, LIVE_PART + part.min(PARTS * PARTS - 1), [255; 4]);
+    }
+
+    fn show(&mut self, picture: &MapPicture) {
         if self.live.as_ref().is_none_or(|p| p.id != picture.id) {
             self.live = Some(picture.clone());
         }
-        self.image(r, LIVE_PICTURE, [255; 4]);
     }
 
     /// Cell `cell` of the portrait atlas filling `r`, tinted by `tint`
@@ -592,7 +607,13 @@ mod tests {
 
     #[test]
     fn picture_codes_are_no_glyph_and_no_rectangle() {
-        for code in [LIVE_PICTURE, PORTRAIT, PORTRAIT + PORTRAIT_CELLS - 1] {
+        for code in [
+            LIVE_PICTURE,
+            LIVE_PART,
+            LIVE_PART + PARTS * PARTS - 1,
+            PORTRAIT,
+            PORTRAIT + PORTRAIT_CELLS - 1,
+        ] {
             assert!(GlyphCode::unpack(code).is_none() && code != SOLID);
         }
         let mut d = DrawList::default();

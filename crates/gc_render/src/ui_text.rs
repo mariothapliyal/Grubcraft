@@ -20,15 +20,19 @@ const MAX_ATLAS: u32 = 4096;
 /// Glyph pens are placed to this many parts of a screen pixel across.
 const SUBPIXELS: i32 = 4;
 const SOLID: u32 = u32::MAX;
-/// The quad codes for the live picture and for cell 0 of the portraits
-/// (`gc_ui::draw::LIVE_PICTURE` and `PORTRAIT`).
+/// The quad codes for the live picture, for the first of its parts and for
+/// cell 0 of the portraits (`gc_ui::draw::LIVE_PICTURE`, `LIVE_PART` and
+/// `PORTRAIT`), and how many parts the picture is cut into each way.
 const LIVE: u32 = 0x001F_FFFF;
+const LIVE_PART: u32 = 0x001F_FF00;
+const PARTS: u32 = 4;
 const PORTRAIT: u32 = 0x001F_0000;
 /// What an instance draws, as `ui.wgsl` reads it.
 const RECT: u32 = 0;
 const GLYPH: u32 = 1;
 const PICTURE_CELL: u32 = 2;
 const LIVE_CELL: u32 = 3;
+const PART_CELL: u32 = 4;
 
 /// One instance as `ui.wgsl` reads it, in screen pixels.
 #[repr(C)]
@@ -183,14 +187,18 @@ impl Atlas {
             return Ok(Some(Instance {
                 pos: from.map(|v| v as f32),
                 size: [0, 1].map(|i| (to[i] - from[i]).max(1) as f32),
-                uv: if q.glyph == SOLID || q.glyph == LIVE {
-                    [0; 2]
-                } else {
-                    cell_at(q.glyph - PORTRAIT, self.columns)
+                uv: match q.glyph {
+                    SOLID | LIVE => [0; 2],
+                    LIVE_PART.. => {
+                        let part = q.glyph - LIVE_PART;
+                        [part % PARTS, part / PARTS].map(|c| c as u16)
+                    }
+                    _ => cell_at(q.glyph - PORTRAIT, self.columns),
                 },
                 glyph: match q.glyph {
                     SOLID => RECT,
                     LIVE => LIVE_CELL,
+                    LIVE_PART.. => PART_CELL,
                     _ => PICTURE_CELL,
                 },
                 color: q.color,
@@ -624,11 +632,18 @@ mod tests {
             color: [255; 4],
         };
         atlas.build(
-            &[quad(LIVE), quad(PORTRAIT), quad(PORTRAIT + 23)],
+            &[
+                quad(LIVE),
+                quad(PORTRAIT),
+                quad(PORTRAIT + 23),
+                quad(LIVE_PART + 6),
+            ],
             2.0,
             &mut out,
         );
-        assert_eq!(out.iter().map(|i| i.glyph).collect::<Vec<_>>(), [3, 2, 2]);
+        let kinds: Vec<u32> = out.iter().map(|i| i.glyph).collect();
+        assert_eq!(kinds, [LIVE_CELL, PICTURE_CELL, PICTURE_CELL, PART_CELL]);
+        assert_eq!(out[3].uv, [2, 1], "the third of the second row");
         assert_eq!(out[1].size, [80.0, 80.0], "scaled like the rest");
         assert_eq!(out[1].uv, [0, 0]);
         assert_eq!(out[2].uv, [3 * 96, 2 * 96]);

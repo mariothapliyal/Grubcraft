@@ -315,7 +315,7 @@ impl Running {
             draw.text(hx, y, scale, theme::INK, &r.holder);
             if !r.taking.is_empty() {
                 let tx = hx + text_width(&r.holder, scale) + 8;
-                draw.text(tx, y, scale, theme::WELD, &r.taking);
+                draw.text(tx, y, scale, theme::WAVER_INK, &r.taking);
             }
         }
         for b in &beats {

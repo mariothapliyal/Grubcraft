@@ -4,6 +4,7 @@
 //! (`gc_ui::loading`) and the network is kept up. The short part puts what
 //! was made on screen between two frames (`match_setup`).
 
+use crate::team_colors;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -587,7 +588,8 @@ impl Running {
             self.match_started = false;
             self.menu.set_in_match(false);
         }
-        let mut card = card(&brief.kind);
+        let colorblind = self.menu.settings().colorblind_palette;
+        let mut card = card(&brief.kind, colorblind);
         card.tip =
             load_tips::pick(brief.kind.start().map(|s| s.settings.mode), replays::now()).into();
         let news = Arc::new(News::default());
@@ -686,11 +688,13 @@ impl Running {
 }
 
 /// What the loading screen says of the match.
-fn card(kind: &MatchKind) -> Card {
+fn card(kind: &MatchKind, colorblind: bool) -> Card {
     let seats = |start: &MatchStart| {
         (start.players.iter())
             .map(|slot| {
-                let party = battle::party_of(slot);
+                let mut party = [battle::party_of(slot)];
+                team_colors::repaint(&mut party, colorblind);
+                let [party] = party;
                 let mut plays = String::from(slot.faction.name());
                 if slot.kind == SlotKind::Ai {
                     plays += ", computer (";
@@ -707,7 +711,9 @@ fn card(kind: &MatchKind) -> Card {
             .collect()
     };
     let recorded = |r: &Replay| {
-        (replays::parties(&r.header).into_iter().zip(&r.teams))
+        let mut parties = replays::parties(&r.header);
+        team_colors::repaint(&mut parties, colorblind);
+        (parties.into_iter().zip(&r.teams))
             .map(|(party, &team)| Seat {
                 name: party.name,
                 color: party.color,

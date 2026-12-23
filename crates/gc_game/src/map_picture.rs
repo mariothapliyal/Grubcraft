@@ -159,6 +159,7 @@ impl MapGround {
         let mut canvas = Canvas {
             rgba: &mut rgba,
             scale: SIDE as f32 / n,
+            edged: false,
         };
         for o in &map.objects {
             let post = matches!(o.kind, Kind::Village | Kind::Town | Kind::Bazaar);
@@ -363,12 +364,15 @@ impl Mark {
     }
 }
 
-/// The whole picture, into `out`. `marks` are sorted into drawing order.
+/// The whole picture, into `out`. `marks` are sorted into drawing order;
+/// `edged` puts a light edge round the regiments, heroes and buildings too
+/// (Settings > High-contrast banners).
 pub(crate) fn compose(
     ground: &MapGround,
     land: &Land,
     fog: Option<Fog>,
     marks: &mut [Mark],
+    edged: bool,
     out: &mut Vec<u8>,
 ) {
     ground.paint(land, fog, out);
@@ -376,6 +380,7 @@ pub(crate) fn compose(
     let mut canvas = Canvas {
         rgba: out,
         scale: SIDE as f32 / ground.tiles as f32,
+        edged,
     };
     for m in marks.iter() {
         if m.waits_to_be_found() && fog.is_some_and(|f| !f.found(m.at())) {
@@ -389,6 +394,7 @@ pub(crate) fn compose(
 struct Canvas<'a> {
     rgba: &'a mut [u8],
     scale: f32,
+    edged: bool,
 }
 
 impl Canvas<'_> {
@@ -530,6 +536,10 @@ impl Canvas<'_> {
                 }
                 let half = half.max(Vec2::splat(if main { 11.0 } else { 5.0 }));
                 let rim = if selected { RING } else { EDGE };
+                if self.edged {
+                    self.boxed(c, half + Vec2::splat(5.0), EDGE);
+                    self.boxed(c, half + Vec2::splat(3.0), RING);
+                }
                 self.boxed(c, half + Vec2::splat(2.0), rim);
                 self.boxed(c, half, colour);
                 if main {
@@ -547,7 +557,12 @@ impl Canvas<'_> {
                 if selected {
                     self.ring(c, r * 2.0 + 2.0, 3.0, RING);
                 }
-                self.boxed(c, Vec2::splat(r + 2.0), EDGE);
+                if self.edged {
+                    self.boxed(c, Vec2::splat(r + 5.0), EDGE);
+                    self.boxed(c, Vec2::splat(r + 3.0), RING);
+                } else {
+                    self.boxed(c, Vec2::splat(r + 2.0), EDGE);
+                }
                 self.boxed(c, Vec2::splat(r), colour);
             }
             Mark::Hero {
@@ -560,7 +575,12 @@ impl Canvas<'_> {
                 if selected {
                     self.ring(c, r + 7.0, 3.0, RING);
                 }
-                self.diamond(c, r + 3.5, EDGE);
+                if self.edged {
+                    self.diamond(c, r + 7.0, EDGE);
+                    self.diamond(c, r + 4.0, RING);
+                } else {
+                    self.diamond(c, r + 3.5, EDGE);
+                }
                 self.diamond(c, r, colour);
                 self.diamond(c, 3.0, RING);
             }
@@ -614,14 +634,14 @@ mod tests {
             grid: &grid,
             tiles: 64,
         };
-        compose(&ground, &Land::default(), Some(f), &mut [], &mut out);
+        compose(&ground, &Land::default(), Some(f), &mut [], false, &mut out);
         assert_eq!(out.len(), SIDE * SIDE * 4);
         assert_eq!(pixel(&out, &ground, Vec2::new(10.0, 10.0)), [100, 140, 70]);
         let dimmed = pixel(&out, &ground, Vec2::new(40.0, 10.0));
         assert_eq!(dimmed, [55, 77, 38], "about 55%");
         assert_eq!(pixel(&out, &ground, Vec2::new(60.0, 10.0)), DARK);
         // No fog shows all.
-        compose(&ground, &Land::default(), None, &mut [], &mut out);
+        compose(&ground, &Land::default(), None, &mut [], false, &mut out);
         assert_eq!(pixel(&out, &ground, Vec2::new(60.0, 10.0)), [100, 140, 70]);
     }
 
@@ -663,14 +683,35 @@ mod tests {
             ]
         };
         let mut bare = Vec::new();
-        compose(&ground, &Land::default(), Some(f), &mut [], &mut bare);
+        compose(
+            &ground,
+            &Land::default(),
+            Some(f),
+            &mut [],
+            false,
+            &mut bare,
+        );
         let mut out = Vec::new();
         for m in marks(60.0) {
-            compose(&ground, &Land::default(), Some(f), &mut [m], &mut out);
+            compose(
+                &ground,
+                &Land::default(),
+                Some(f),
+                &mut [m],
+                false,
+                &mut out,
+            );
             assert!(out == bare, "{m:?} shows in the dark");
         }
         for m in marks(40.0) {
-            compose(&ground, &Land::default(), Some(f), &mut [m], &mut out);
+            compose(
+                &ground,
+                &Land::default(),
+                Some(f),
+                &mut [m],
+                false,
+                &mut out,
+            );
             assert!(out != bare, "{m:?} is hidden though its ground was seen");
         }
     }
@@ -686,7 +727,7 @@ mod tests {
             selected: false,
         }];
         let mut out = Vec::new();
-        compose(&ground, &Land::default(), None, &mut marks, &mut out);
+        compose(&ground, &Land::default(), None, &mut marks, false, &mut out);
         assert_eq!(pixel(&out, &ground, at), [200, 30, 30]);
         assert_eq!(pixel(&out, &ground, at + Vec2::new(3.5, 0.0)), EDGE);
         // A symbol at the map's corner is clipped, not wrapped.
@@ -696,7 +737,14 @@ mod tests {
             own: true,
             selected: true,
         }];
-        compose(&ground, &Land::default(), None, &mut corner, &mut out);
+        compose(
+            &ground,
+            &Land::default(),
+            None,
+            &mut corner,
+            false,
+            &mut out,
+        );
         assert_eq!(
             pixel(&out, &ground, Vec2::new(250.0, 250.0)),
             [100, 140, 70]
@@ -723,7 +771,7 @@ mod tests {
             ..Land::default()
         };
         let mut out = Vec::new();
-        compose(&ground, &land, None, &mut [], &mut out);
+        compose(&ground, &land, None, &mut [], false, &mut out);
         assert_eq!(pixel(&out, &ground, Vec2::new(5.0, 5.0)), [150, 128, 94]);
         assert_eq!(pixel(&out, &ground, Vec2::new(40.0, 5.0)), [72, 128, 158]);
         assert_eq!(pixel(&out, &ground, Vec2::new(63.5, 63.5)), [240, 128, 40]);

@@ -65,6 +65,17 @@ impl Real {
     }
 }
 
+/// The tutorial's match as it begins (Ribcage Pass, the Ember Clans on
+/// both sides), with its buildings' stats.
+pub(crate) fn tutorial_world(real: &Real) -> (World, Table) {
+    let factions = [Faction::EmberClans, Faction::EmberClans];
+    let game = Headless::new(real, conquest::make_map(0, 0, 0), &factions, 1);
+    let (game, plan) = game.planned(false);
+    let mut world = game.world(&plan);
+    game.open(&mut world, World::tick);
+    (world, Table::new(&real.data))
+}
+
 /// A headless Conquest match on `map` between `factions` (player `i`
 /// plays `factions[i]`, each on a team of their own), rolled from `seed`,
 /// played with `real`'s data.

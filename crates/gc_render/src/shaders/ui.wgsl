@@ -14,14 +14,19 @@ struct UiGlobals {
 
 // A portrait cell's side in texels.
 const CELL: f32 = 96.0;
+// A part of the live picture is a quarter of it each way, 128 texels.
+const PARTS: f32 = 4.0;
+const PART: f32 = 128.0;
 
 struct QuadIn {
     // Top-left corner and size in screen pixels; whole pixels for a glyph.
     @location(0) pos: vec2<f32>,
     @location(1) size: vec2<f32>,
-    // Top-left texel of a glyph or a portrait in its atlas.
+    // Top-left texel of a glyph or a portrait in its atlas, or which part of
+    // the live picture.
     @location(2) uv: vec2<u32>,
-    // 0 for a filled rectangle, 1 a glyph, 2 a portrait, 3 the live picture.
+    // 0 for a filled rectangle, 1 a glyph, 2 a portrait, 3 the live picture,
+    // 4 a part of it.
     @location(3) glyph: u32,
     @location(4) color: vec4<f32>,
 };
@@ -46,6 +51,10 @@ fn vs_quad(@builtin(vertex_index) vi: u32, q: QuadIn) -> QuadOut {
         out.texel = vec2<f32>(q.uv) + clamp(corner * CELL, vec2<f32>(0.5), vec2<f32>(CELL - 0.5));
     } else if q.glyph == 3u {
         out.texel = corner;
+    } else if q.glyph == 4u {
+        // Half a texel in, so that its neighbours don't bleed over the edge.
+        let at = clamp(corner, vec2<f32>(0.5 / PART), vec2<f32>(1.0 - 0.5 / PART));
+        out.texel = (vec2<f32>(q.uv) + at) / PARTS;
     }
     // Colours are authored in sRGB; the surface is sRGB, so write linear.
     out.color = vec4<f32>(pow(q.color.rgb, vec3<f32>(2.2)), q.color.a);
@@ -65,7 +74,7 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
         let size = vec2<f32>(textureDimensions(portraits));
         return textureSampleLevel(portraits, smooth_sampler, in.texel / size, 0.0) * in.color;
     }
-    if in.glyph == 3u {
+    if in.glyph >= 3u {
         return textureSampleLevel(live, smooth_sampler, in.texel, 0.0) * in.color;
     }
     let cover = textureLoad(atlas, vec2<i32>(floor(in.texel)), 0).r;

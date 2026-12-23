@@ -129,6 +129,7 @@ impl Running {
         let side = self.sandbox.side;
         let [cr, cg, cb] = color_of(&self.parties, side);
         let zoom = self.banner_zoom();
+        let edged = self.menu.settings().high_contrast_banners;
         let (pole, flag) = (ARMY_POLE.map(|v| v * zoom), ARMY_FLAG.map(|v| v * zoom));
         for n in 0..self.armies.len() {
             if self.armies[n].is_none() {
@@ -148,6 +149,9 @@ impl Running {
             let facing = Vec2::Y;
             let (mid, lift) =
                 push_standard(&mut self.instances, at, facing, pole, flag, [cr, cg, cb]);
+            if edged {
+                push_edges(&mut self.instances, mid, facing, flag, lift);
+            }
             // Its number, in bars down the flag.
             let bars = army_label(n);
             let step = flag[1] / (bars as f32 + 1.0);

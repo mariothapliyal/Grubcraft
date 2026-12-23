@@ -1057,6 +1057,7 @@ impl Running {
         match action {
             MenuAction::None => {}
             MenuAction::SettingsChanged => {
+                self.repaint_parties();
                 let s = self.menu.settings();
                 if let Some(sounds) = &mut self.sounds {
                     sounds.set_volumes(sounds::Volumes::of_settings(s));

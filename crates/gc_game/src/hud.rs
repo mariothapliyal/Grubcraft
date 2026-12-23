@@ -1499,6 +1499,16 @@ impl Running {
                 beat,
             })
             .collect();
+        // The tutorial rings a button by what it says.
+        let coach_buttons: Vec<String> = match self.coach.tutorial {
+            Some(_) => (grid.iter())
+                .map(|s| match s.state {
+                    SlotState::Off => String::new(),
+                    _ => s.label.to_string(),
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         let data = HudData {
             groups: gc_ui::group_bar::GroupBar {
                 army_button,
@@ -1633,7 +1643,7 @@ impl Running {
             .or_else(|| self.man_hint())
             .or_else(|| self.climb_hint());
         let hint = hint.map(|text| self.draw_hint(screen, &text, 0));
-        let coach = self.draw_coach(screen);
+        let coach = self.draw_coach(screen, coach_buttons);
         let siege = self.draw_siege_panel(screen);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.hud.covered().collect();
@@ -3121,7 +3131,7 @@ pub(crate) fn project_ahead(
 /// Where the ground point `p` appears on a screen of `screen` UI pixels, which
 /// may be far outside it. A point behind the camera lands on the opposite
 /// side of where it projects, so the arrow still points the right way.
-fn project(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> [f32; 2] {
+pub(crate) fn project(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> [f32; 2] {
     let clip = view_proj * p.extend(1.0);
     let ndc = if clip.w > 1e-4 {
         Vec2::new(clip.x, clip.y) / clip.w

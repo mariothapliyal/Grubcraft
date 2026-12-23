@@ -264,6 +264,7 @@ mod steer_predict;
 #[cfg(test)]
 mod stress;
 mod take_command;
+mod team_colors;
 mod titan_plan;
 mod turns;
 mod view;
@@ -496,6 +497,34 @@ fn push_standard(
         lift,
     });
     (mid, lift)
+}
+
+/// A high-contrast edge on a flag of size `flag` at `mid` and `lift`: a
+/// white strip and an ink strip above it and below it.
+fn push_edges(
+    instances: &mut Vec<BoxInstance>,
+    mid: Vec2,
+    facing: Vec2,
+    flag: [f32; 3],
+    lift: f32,
+) {
+    let strip = flag[1] * 0.12;
+    let white = [245, 245, 240, 0];
+    let ink = [20, 14, 8, 0];
+    for (color, at) in [
+        (white, lift + flag[1]),
+        (ink, lift + flag[1] + strip),
+        (white, lift - strip),
+        (ink, lift - 2.0 * strip),
+    ] {
+        instances.push(BoxInstance {
+            pos: mid.to_array(),
+            facing: facing.to_array(),
+            size: [flag[0], strip, flag[2] * 1.1],
+            color,
+            lift: at,
+        });
+    }
 }
 
 /// Where the bodies of the fallen lie on the field for a crow to stand on,
@@ -2055,14 +2084,18 @@ impl Running {
                     lift: 0.0,
                 });
                 let flag = banner.unwrap_or([cr, cg, cb, 0]);
-                push_standard(
+                let size = COMMANDER_FLAG.map(|v| v * zoom);
+                let (mid, lift) = push_standard(
                     &mut self.instances,
                     pos,
                     facing,
                     COMMANDER_POLE.map(|v| v * zoom),
-                    COMMANDER_FLAG.map(|v| v * zoom),
+                    size,
                     [flag[0], flag[1], flag[2]],
                 );
+                if self.menu.settings().high_contrast_banners {
+                    push_edges(&mut self.instances, mid, facing, size, lift);
+                }
                 // Keep the puppets marching (and falling) out of sight.
                 self.puppets.update_on(
                     &block,

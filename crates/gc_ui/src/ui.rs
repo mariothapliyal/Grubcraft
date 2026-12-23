@@ -45,6 +45,18 @@ pub mod theme {
     pub const PLACEHOLDER: Color = [150, 132, 98, 255];
     pub const GOOD_INK: Color = [62, 88, 34, 255];
     pub const BAD_INK: Color = [150, 36, 24, 255];
+    /// Weld darkened enough to read as text on linen.
+    pub const WAVER_INK: Color = [118, 76, 8, 255];
+
+    /// A faction's colour on cards and panels: the tapestry dyes.
+    pub fn faction_dye(f: gc_data::Faction) -> Color {
+        match f {
+            gc_data::Faction::EmberClans => MADDER,
+            gc_data::Faction::Brood => WODE,
+            gc_data::Faction::Choir => WOAD,
+            gc_data::Faction::CarrionConcord => [112, 84, 120, 255],
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
