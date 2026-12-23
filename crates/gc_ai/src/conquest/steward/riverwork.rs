@@ -79,6 +79,13 @@ pub(super) struct Riverwork {
     braced: Vec<(StructureHandle, u32)>,
 }
 
+impl Riverwork {
+    /// What it earned over [`EARNED_OVER`], Grub.
+    fn earned_lately(&self) -> u32 {
+        self.earned.iter().map(|e| e.1).sum()
+    }
+}
+
 /// Where to tip debris in, and at what.
 struct Spot {
     /// The river tile on the bank.
@@ -99,8 +106,8 @@ enum Target {
 impl Steward {
     /// The Grub it can look to earn in `ticks`, by what it earned of late.
     pub(super) fn earns(&self, ticks: u32) -> u32 {
-        let earned: u32 = self.riverwork.earned.iter().map(|e| e.1).sum();
-        (u64::from(earned) * u64::from(ticks) / u64::from(EARNED_OVER)) as u32
+        let earned = u64::from(self.riverwork.earned_lately());
+        (earned * u64::from(ticks) / u64::from(EARNED_OVER)) as u32
     }
 
     /// Keep count of what it earns (every think), for the rafts' budget
@@ -160,9 +167,8 @@ impl Steward {
         let worker = s.kit.worker()?;
         let fells = worker.unit.clearing.fells;
         let bank = s.world.bank(s.party)?;
-        let earned: u32 = w.earned.iter().map(|e| e.1).sum();
         let spent: u32 = w.spent.iter().map(|e| e.1).sum();
-        let budget = earned * SPEND_PERCENT / 100;
+        let budget = w.earned_lately() * SPEND_PERCENT / 100;
         let can_pay = bank.grub >= RAFT_GRUB + KEPT && spent + RAFT_GRUB <= budget;
         if !can_pay && !fells {
             return None;

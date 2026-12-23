@@ -91,6 +91,10 @@ impl Steward {
                 if used + u32::from(hero.unit.supply) > bank.supply_cap {
                     return;
                 }
+                let cost = (hero.unit.cost_grub, hero.unit.cost_marrow);
+                if self.company_first(s, bank, cost, false) {
+                    return;
+                }
                 if clicks.give(
                     s.now,
                     Command::Train {

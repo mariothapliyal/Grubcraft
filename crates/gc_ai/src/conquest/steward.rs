@@ -170,14 +170,10 @@ pub struct Steward {
     /// (see `frontier`).
     next_frontier: u32,
     frontier_trip: Option<frontier::Trip>,
-    /// Its next think about mercenary companies, and the company it is
-    /// walking a worker to, to hire (see `companies`).
+    /// Its next think about mercenary companies, the one it is after, and
+    /// till when it wants none (see `companies`).
     next_company: u32,
-    company_trip: Option<companies::Trip>,
-    /// The company it is saving for, and until when (see `companies`).
-    goal: Option<(usize, u32)>,
-    /// It wants no company before this tick: it let one go for want of
-    /// its upkeep (see `companies`).
+    goal: Option<companies::Goal>,
     company_rest: u32,
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
@@ -528,7 +524,7 @@ impl Steward {
         self.sent.iter().any(|&(w, _)| w == h)
             || self.trip.as_ref().is_some_and(|t| t.worker == h)
             || self.frontier_trip.as_ref().is_some_and(|t| t.worker == h)
-            || self.company_trip.as_ref().is_some_and(|t| t.worker == h)
+            || self.goal.is_some_and(|g| g.worker == Some(h))
     }
 
     /// Whether it wants Marrow brought in now: once it trains soldiers or
@@ -1020,9 +1016,23 @@ impl Steward {
         at: Vec2,
         stop_short: f32,
     ) -> Option<RegimentHandle> {
-        let w = (self.builder(s, look, at))
-            .filter(|&h| !s.world.builds_only(h))
-            .and_then(|h| s.view.get(h))?;
+        self.builder(s, look, at)
+            .filter(|&h| !s.world.builds_only(h) && self.walk_worker(s, clicks, h, at, stop_short))
+    }
+
+    /// Walk worker `h` to `stop_short` tiles from `at`, on its own side:
+    /// whether the order was given.
+    fn walk_worker(
+        &mut self,
+        s: &Sense,
+        clicks: &mut Clicks,
+        h: RegimentHandle,
+        at: Vec2,
+        stop_short: f32,
+    ) -> bool {
+        let Some(w) = s.view.get(h) else {
+            return false;
+        };
         let to = at + (w.pos - at).normalize_or_zero() * stop_short;
         let order = Command::MoveTo {
             regiment: w.handle,
@@ -1032,10 +1042,11 @@ impl Steward {
             pace: to_fx(0.0),
             brigade: 0,
         };
-        clicks.give(s.now, order).then(|| {
-            self.sent.push((w.handle, s.now));
-            w.handle
-        })
+        let given = clicks.give(s.now, order);
+        if given {
+            self.sent.push((h, s.now));
+        }
+        given
     }
 
     /// Workers in training or ordered, across its buildings.
@@ -1094,6 +1105,10 @@ impl Steward {
         let Some(mut bank) = s.world.bank(s.party) else {
             return;
         };
+        let cost = (worker.unit.cost_grub, worker.unit.cost_marrow);
+        if self.company_first(s, bank, cost, false) {
+            return;
+        }
         for m in look.mine.iter().filter(|m| m.finished()) {
             if have >= want {
                 return;
@@ -1164,7 +1179,7 @@ impl Steward {
             .filter(|m| m.stats.role != Role::Main)
             .count();
         self.ledger.producers = producers.len() as u8;
-        let headroom = 4 + 3 * producers.len() as u32;
+        let headroom = 4 + 3 * producers.len() as u32 + self.company_supply(s);
         let cap = bank.supply_cap + rising_supply;
         let workers = working(s, look);
         let marrow = self.wants_marrow(s, look);
@@ -1322,7 +1337,11 @@ impl Steward {
                 .or_else(more)
         };
         let Some((b, near)) = wanted else { return };
-        if self.company_first(s, bank, b) {
+        // Housing doesn't wait for a company to hire, which takes supply,
+        // nor somewhere to train.
+        let waits = production > 0 && s.kit.housing().is_none_or(|h| h.id != b.id);
+        let cost = (b.stats.cost_grub, b.stats.cost_marrow);
+        if self.company_first(s, bank, cost, waits) {
             return;
         }
         // A forward camp's building that can't go up is left a while, so
@@ -1334,7 +1353,9 @@ impl Steward {
             }
         };
         if s.world.may_lay(s.party, b.id).is_err() {
-            self.ledger.saving = (u32::from(b.stats.cost_grub), u32::from(b.stats.cost_marrow));
+            // (Housing it lays while it saves for a company: for both.)
+            let hire = self.hire_price(s).unwrap_or_default();
+            self.ledger.saving = (hire.0.max(cost.0.into()), hire.1.max(cost.1.into()));
             give_up_forward(self);
             return;
         }
@@ -1673,7 +1694,8 @@ impl Steward {
             return;
         };
         let bank = s.world.bank(s.party);
-        if bank.is_some_and(|bank| self.company_first(s, bank, to)) {
+        let cost = (to.stats.cost_grub, to.stats.cost_marrow);
+        if bank.is_some_and(|bank| self.company_first(s, bank, cost, true)) {
             return;
         }
         if s.world.can_upgrade(s.party, main.view.handle).is_err() {
@@ -1805,7 +1827,7 @@ impl Steward {
                 count(u, &mut by_class, &mut breakers, &mut pieces);
             }
         }
-        bank.supply_used += self.supply_waiting(s, look);
+        bank.supply_used += self.supply_waiting(s, look) + self.company_supply(s);
         let (save_grub, save_marrow) = self.ledger.saving;
         let mix = self.mix(s);
         // A besieger trains at the buildings nearest its front first (its

@@ -63,8 +63,9 @@ const NODES_IN: f32 = 16.0;
 /// further out is left outside.
 const TOWN: i32 = 20;
 /// Grub it keeps in hand before it spends on works, and the most of what
-/// the Steward is saving for that it also keeps: works are cheap, and a
-/// mind always saving for its next hall would never put any up.
+/// the Steward is saving for that it also keeps (but for a company to hire,
+/// which it keeps all of): works are cheap, and a mind always saving for
+/// its next hall would never put any up.
 pub(super) const RESERVE: u32 = 120;
 const SAVING_KEPT: u32 = 150;
 /// Grub in hand beyond its saving from which it raises the wall.
@@ -323,7 +324,12 @@ impl Steward {
                 self.engineer.barricaded = None;
             }
         }
-        let kept = RESERVE + self.ledger.saving.0.min(SAVING_KEPT);
+        let most = if self.goal.is_some() {
+            u32::MAX
+        } else {
+            SAVING_KEPT
+        };
+        let kept = RESERVE + self.ledger.saving.0.min(most);
         let spare = bank.grub.saturating_sub(kept);
         // A dam it saved for is what the saving is for: the dam may spend
         // all but the reserve, other works not.

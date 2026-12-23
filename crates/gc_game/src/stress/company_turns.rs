@@ -13,8 +13,8 @@
 //! - then two General computer players play the same map from the start,
 //!   with [`RICH_START`] in hand so that they want a company at once, and
 //!   hire, keep, pay or dismiss it; and once more from the usual start,
-//!   where they hire one only if they are short of an army while one camps
-//!   on their side.
+//!   the Brood against the Choir ([`USUAL_SEED`]), where the coin is short:
+//!   they hire one all the same, and pay it or let it go in time.
 
 use gc_sim::companies::{Duty, OUTBID_PERCENT};
 use gc_sim::events::Event;
@@ -38,6 +38,8 @@ pub(super) const SCENARIO: Scenario = Scenario {
 
 const SECOND: u32 = TICKS_PER_SECOND;
 const SEED: u64 = 0xc0b1;
+/// The usual start's map: its Brood hires early and spends all it has.
+const USUAL_SEED: u64 = SEED + 1;
 /// How long the computer players play, seconds.
 const AI_SECS: u32 = 10 * 60;
 /// Grub and Marrow in hand that make a computer player want a company.
@@ -47,10 +49,10 @@ const OFF_SECS: u32 = 15;
 /// The longest the turned company is given to come over, seconds.
 const TURN_SECS: u32 = 90;
 
-fn game(real: &Real) -> Headless<'_> {
+fn game(real: &Real, factions: [Faction; 2], seed: u64) -> Headless<'_> {
     let tiles = MapSize::Medium.conquest_tiles();
-    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED);
-    Headless::new(real, map, &[Faction::EmberClans, Faction::Brood], SEED)
+    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, seed);
+    Headless::new(real, map, &factions, seed)
 }
 
 /// Company `k`'s standing regiments.
@@ -74,7 +76,7 @@ fn engaged(world: &World, k: usize) -> bool {
 }
 
 fn run(real: &Real, report: &mut Report) {
-    let game = game(real);
+    let game = game(real, [Faction::EmberClans, Faction::Brood], SEED);
     let mut plan = game.plan(Tempo::Standard, Victories::BOTH);
     plan.start[0] = (5000, 2000);
     plan.start[1] = (5000, 2000);
@@ -97,9 +99,9 @@ fn run(real: &Real, report: &mut Report) {
         return;
     };
     hire_and_turn(real, report, &mut world, k);
-    let rich = computer_players(report, &game, "rich", Some(RICH_START));
-    report.check("the computer players hire a company", rich >= 1);
-    computer_players(report, &game, "usual", None);
+    computer_players(report, &game, "rich", Some(RICH_START));
+    let usual = self::game(real, [Faction::Brood, Faction::Choir], USUAL_SEED);
+    computer_players(report, &usual, "usual", None);
 }
 
 fn hire_and_turn(real: &Real, report: &mut Report, world: &mut World, k: usize) {
@@ -296,12 +298,7 @@ pub(crate) fn farms(
 
 /// Two General computer players from the start of a fresh match, with
 /// `start` in hand (the usual without): the companies they hired.
-fn computer_players(
-    report: &mut Report,
-    game: &Headless,
-    name: &str,
-    start: Option<(u32, u32)>,
-) -> u32 {
+fn computer_players(report: &mut Report, game: &Headless, name: &str, start: Option<(u32, u32)>) {
     let mut plan = game.plan(Tempo::Standard, Victories::BOTH);
     for bank in &mut plan.start {
         *bank = start.unwrap_or(*bank);
@@ -361,6 +358,14 @@ fn computer_players(
     report.metric(format!("{name} start: upkeep missed"), unpaid);
     report.metric(format!("{name} start: companies that left"), left);
     report.metric(format!("{name} start: companies outbid"), turned);
+    report.check(
+        format!("{name} start: the computer players hire a company"),
+        hired >= 1,
+    );
+    report.check(
+        format!("{name} start: they miss no company's upkeep"),
+        unpaid == 0,
+    );
     // A cheat would leave every company dearer to them.
     report.check(
         format!("{name} start: the computer players never cheat a company"),
@@ -372,5 +377,4 @@ fn computer_players(
             })
         }),
     );
-    hired
 }
