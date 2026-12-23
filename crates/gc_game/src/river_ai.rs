@@ -46,8 +46,15 @@ pub(crate) struct Raid<'a> {
     pub minds: Minds,
 }
 
-pub(crate) fn raid_set_up(real: &Real, level: Difficulty, grub: u32) -> Raid<'_> {
-    let game = Headless::new(real, conquest::make_map(GROWN, 0, SEED), &SIDES, SEED);
+/// The raid on its one map, its chances (`luck`) apart: whether debris
+/// strikes a bridge, or jams on it, is a throw of the dice.
+pub(crate) fn raid_set_up(real: &Real, level: Difficulty, grub: u32, luck: u64) -> Raid<'_> {
+    let game = Headless::new(
+        real,
+        conquest::make_map(GROWN, 0, SEED),
+        &SIDES,
+        SEED + luck,
+    );
     let mut plan = game.plan(Tempo::Swift, Victories::BOTH);
     plan.start[0].0 = grub;
     let mut world = game.world(&plan);
@@ -295,7 +302,7 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
 /// across the river in its sight, and nothing else done: what it said, and
 /// the most debris of its own afloat at once.
 fn tip_rafts(real: &Real, level: Difficulty) -> (Notes, usize) {
-    let mut raid = raid_set_up(real, level, START_GRUB);
+    let mut raid = raid_set_up(real, level, START_GRUB, 0);
     raid.bridge(1);
     raid.watcher();
     let (mut notes, mut most) = (Notes::default(), 0);
@@ -334,7 +341,7 @@ fn computer_players_tip_rafts_at_enemy_bridges() {
 #[test]
 fn computer_players_brace_bridges_rafts_threaten() {
     let real = Real::load();
-    let mut raid = raid_set_up(&real, Difficulty::Veteran, START_GRUB);
+    let mut raid = raid_set_up(&real, Difficulty::Veteran, START_GRUB, 0);
     raid.bridge(0);
     // The second side has no mind: one of its workers tips the rafts.
     let worker = Kit::of(&real.data, &real.table, SIDES[0]).worker;

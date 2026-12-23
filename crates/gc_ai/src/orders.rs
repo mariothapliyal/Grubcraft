@@ -16,10 +16,10 @@ use std::collections::VecDeque;
 
 use gc_sim::orders::Step;
 use gc_sim::structures::StructureHandle;
-use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle};
+use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle, World};
 use glam::Vec2;
 
-use crate::perception::{Perception, to_fx, to_fx_vec, vec_angle};
+use crate::perception::{Perception, to_fx, to_fx_vec, v2, vec_angle};
 
 /// What a regiment should do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +47,21 @@ pub enum Act {
     FallBack,
 }
 
+impl Act {
+    /// Where it takes the regiment, if anywhere: none for a fall back, or
+    /// an enemy out of `view`.
+    pub fn goal(&self, view: &Perception, world: &World) -> Option<Vec2> {
+        match *self {
+            Act::Move { to, .. } => Some(to),
+            Act::Attack(h) => view.get(h).map(|r| r.pos),
+            Act::Siege(h) | Act::Climb(h) | Act::Man(h) => {
+                (world.structures()?.get(h)).map(|b| v2(b.centre()))
+            }
+            Act::FallBack => None,
+        }
+    }
+}
+
 /// A decision about one regiment.
 #[derive(Clone, Copy, Debug)]
 pub struct Want {
@@ -67,7 +82,7 @@ const FACING_SLACK: f32 = 0.985;
 /// the one it was sent to.
 const SETTLE: f32 = 1.5;
 /// A regiment within this many tiles of its destination has arrived.
-const ARRIVED: f32 = 2.0;
+pub(crate) const ARRIVED: f32 = 2.0;
 /// Ticks after an order lands before checking it is being carried out.
 const GRACE_TICKS: u32 = 20;
 /// The group for orders to attack `target`, one per target (0 is no group

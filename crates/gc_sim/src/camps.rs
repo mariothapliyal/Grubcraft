@@ -245,11 +245,12 @@ impl Camp {
     }
 }
 
-/// Regiment slot `i` is `to`'s now: it stops what it was doing and leaves
-/// any fight.
+/// Regiment slot `i` is `to`'s now: it stops what it was doing, forgets
+/// the orders queued for it, and leaves any fight.
 fn change_hands(regs: &mut Regiments, i: usize, to: PlayerId) {
     regs.vanish_from_fight(i);
     regs.halt(i);
+    regs.fresh(regs.handle(i), None);
     regs.owner[i] = to;
     regs.band[i] = 0;
 }

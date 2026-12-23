@@ -58,10 +58,11 @@ impl Cover {
 
     /// Follow `away` (the places nobody commands, from
     /// `gc_net::Lan::uncommanded`): seat a mind made by `seat` in each
-    /// new one and take the mind out of each side whose player is back.
+    /// new one and take the mind out of each side whose player is back,
+    /// with what it undoes first in `out` (see `Mind::hand_back`).
     /// A side taken over while the armies are still deploying is made
-    /// ready in `out`, so the battle doesn't wait out the clock for someone
-    /// who isn't there. Returns what changed, for the notices.
+    /// ready there too, so the battle doesn't wait out the clock for
+    /// someone who isn't there. Returns what changed, for the notices.
     pub fn follow(
         &mut self,
         away: &[PlayerId],
@@ -74,7 +75,9 @@ impl Cover {
         self.covering.retain(|&p| {
             let back = !away.contains(&p);
             if back {
-                minds.remove(p);
+                if let Some(mind) = minds.remove(p) {
+                    mind.hand_back(out);
+                }
                 changes.push(Change::Gave(p));
             }
             !back

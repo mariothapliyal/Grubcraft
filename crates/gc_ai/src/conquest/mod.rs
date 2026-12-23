@@ -23,6 +23,7 @@ pub mod sovereign;
 pub mod spymaster;
 pub mod steward;
 pub mod strategy;
+mod withdraw;
 
 use std::sync::Arc;
 
@@ -71,6 +72,8 @@ pub struct Sense<'a> {
     pub caution: f32,
     /// What it does with the rivers (see [`crate::river`]).
     pub river: crate::river::RiverUse,
+    /// Casts its heroes' abilities where and when they do most.
+    pub casts_well: bool,
 }
 
 impl Sense<'_> {
@@ -85,6 +88,18 @@ impl Sense<'_> {
             .filter(|v| v.owner == self.party)
             .map(|v| crate::perception::v2(v.centre()));
         regiments.chain(buildings)
+    }
+
+    /// [`Sense::eyes`] while they matter to what it knows of the rivers:
+    /// for a flood nobody has been told of, and only for a General or
+    /// Warlord (see `crate::river::front_seen`). None otherwise.
+    pub fn river_eyes(&self) -> Vec<glam::Vec2> {
+        let mut fronts = self.world.flood().rivers().fronts();
+        if self.river >= crate::river::RiverUse::Uses && fronts.any(|f| !crate::river::told(f)) {
+            self.eyes().collect()
+        } else {
+            Vec::new()
+        }
     }
 
     /// Whether its side attacks in a Siege.
@@ -224,6 +239,17 @@ impl Realm {
         }
     }
 
+    /// `party`'s player takes their side back (see [`crate::Mind::hand_back`]).
+    pub fn hand_back(&self, party: PlayerId, out: &mut Vec<PlayerCommand>) {
+        self.steward.unlock(party, out);
+    }
+
+    /// Change how it plays the long game (for the arena, to measure one
+    /// habit against a commander without it).
+    pub fn change_plan(&mut self, change: impl FnOnce(&mut Strategy)) {
+        change(&mut self.plan);
+    }
+
     /// The enemy build it answers at tick `now`, while it does.
     fn answering(&self, now: u32) -> Option<spymaster::Scouted> {
         if !self.plan.adapts || now >= strategy::ANSWER_UNTIL {
@@ -267,6 +293,7 @@ impl Realm {
             push: None,
             caution: captain.persona.caution(),
             river: captain.knobs.river,
+            casts_well: captain.knobs.casts_well,
         };
         // A level that adapts reads its enemies' early builds and answers
         // the most pressing.
@@ -309,7 +336,8 @@ impl Realm {
             _ => None,
         };
         let note = timed(Planner::Economy, || {
-            (self.steward).think(&sense, &mut self.clicks, self.marshal.rally, front)
+            let army = self.marshal.errand();
+            (self.steward).think(&sense, &mut self.clicks, self.marshal.rally, front, &army)
         });
         if let Some(note) = note {
             captain.journal.note(sense.now, note);
@@ -380,7 +408,8 @@ impl Realm {
             marshal::Goal::Attack(p)
             | marshal::Goal::Defend(p)
             | marshal::Goal::Heart(p)
-            | marshal::Goal::Seep(p) => {
+            | marshal::Goal::Seep(p)
+            | marshal::Goal::Withdraw(p) => {
                 format!(" at ({:.0}, {:.0})", p.x, p.y)
             }
             marshal::Goal::Gather => String::new(),

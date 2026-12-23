@@ -211,6 +211,7 @@ pub(crate) fn mind_for(
 pub(crate) mod tests {
     use super::*;
     use gc_ai::conquest::opening;
+    use gc_ai::conquest::strategy::{Powers, Strategy};
     use gc_sim::economy::Bank;
     use gc_sim::{PlayerId, TICKS_PER_SECOND, Verdict, Victories, Win, World};
 
@@ -335,6 +336,17 @@ pub(crate) mod tests {
         pub prisoners: u32,
         pub ransoms: u32,
         pub recruits: u32,
+        /// The Honor and Resonance powers it has used, a bit each by its
+        /// number in the match's table.
+        pub powers: u32,
+        /// The most Honor or Resonance it held, and the most its chords
+        /// added to a minute's tuning, in percent summed over its seeps.
+        pub meter: u32,
+        pub harmony: u32,
+        /// Soldiers who turned for home from a lost fight, and those of
+        /// them back at the rally point when it was over, over the match.
+        pub turned_back: u32,
+        pub got_home: u32,
     }
 
     impl Works {
@@ -429,7 +441,49 @@ pub(crate) mod tests {
                 prisoners: self.prisoners.max(o.prisoners),
                 ransoms: self.ransoms.max(o.ransoms),
                 recruits: self.recruits.max(o.recruits),
+                powers: self.powers | o.powers,
+                meter: self.meter.max(o.meter),
+                harmony: self.harmony.max(o.harmony),
+                turned_back: self.turned_back.max(o.turned_back),
+                got_home: self.got_home.max(o.got_home),
             }
+        }
+    }
+
+    /// Tally side `p`'s armies going home from lost fights: `turned` keeps
+    /// the regiments that set out for home while they are on the way.
+    fn count_home(
+        world: &World,
+        minds: &gc_ai::Minds,
+        p: usize,
+        turned: &mut Vec<gc_sim::RegimentHandle>,
+        w: &mut Works,
+    ) {
+        let Some(m) = (minds.get(p as PlayerId))
+            .and_then(|m| m.realm())
+            .map(|r| &r.marshal)
+        else {
+            return;
+        };
+        let going = matches!(m.goal, gc_ai::conquest::marshal::Goal::Withdraw(_));
+        if going == !turned.is_empty() {
+            return;
+        }
+        let rally = m.rally.unwrap_or_default();
+        let soldiers = |hs: &[gc_sim::RegimentHandle], within: f32| -> u32 {
+            (hs.iter().filter_map(|&h| world.regiments.get(h)))
+                .filter(|r| !r.morale.broken())
+                .filter(|r| crate::convert::from_fx_vec(r.position).distance(rally) <= within)
+                .map(|r| u32::from(r.models))
+                .sum()
+        };
+        if going {
+            turned.extend(m.errand().out);
+            w.turned_back += soldiers(turned, f32::MAX);
+        } else {
+            // (The first of them home have had time to go and refill.)
+            w.got_home += soldiers(turned, 50.0);
+            turned.clear();
         }
     }
 
@@ -630,7 +684,13 @@ pub(crate) mod tests {
             let level = levels[i.min(levels.len() - 1)];
             let temper = temper.unwrap_or_else(|| super::temper(seed, i));
             let opening = openings.get(i).copied().flatten();
-            minds.add(game.mind(i, level, temper, opening));
+            let mut mind = game.mind(i, level, temper, opening);
+            for habit in WITHOUT.with_borrow(|w| w.get(i).cloned().unwrap_or_default()) {
+                mind.realm_mut()
+                    .unwrap()
+                    .change_plan(|p| drop_habit(p, &habit));
+            }
+            minds.add(mind);
         }
         game.open(&mut world, World::tick);
         let end = max_minutes * 60 * TICKS_PER_SECOND;
@@ -638,6 +698,7 @@ pub(crate) mod tests {
         let mut cmds = Vec::new();
         let mut noted = vec![0u32; factions.len()];
         let mut works = vec![Works::default(); factions.len()];
+        let mut turned = vec![Vec::new(); factions.len()];
         let mut first_contact = None;
         let mut brigaded = vec![0; factions.len()];
         let mut tiered = vec![[None; 3]; factions.len()];
@@ -720,7 +781,14 @@ pub(crate) mod tests {
                     {
                         w.contracts += 1;
                     }
+                    gc_sim::Command::UsePower { power, .. } => w.powers |= 1 << power,
                     _ => {}
+                }
+            }
+            for (p, w) in works.iter_mut().enumerate() {
+                count_home(&world, &minds, p, &mut turned[p], w);
+                if world.tick_count().is_multiple_of(TICKS_PER_SECOND) {
+                    count_meter(&world, p as PlayerId, w);
                 }
             }
             world.tick(&cmds);
@@ -1217,6 +1285,29 @@ pub(crate) mod tests {
         v.split(',').map(opening::find).collect()
     }
 
+    std::thread_local! {
+        /// The habits each seat of the next matches plays without, by name
+        /// (see [`drop_habit`]): the arena measures one against the same
+        /// commander without it.
+        static WITHOUT: std::cell::RefCell<Vec<Vec<String>>> = const {
+            std::cell::RefCell::new(Vec::new())
+        };
+    }
+
+    /// Take `habit` out of how a commander plays.
+    fn drop_habit(plan: &mut Strategy, habit: &str) {
+        match habit {
+            "draws_off" => plan.draws_off = false,
+            "powers" => plan.powers = Powers::Never,
+            "shelter" => plan.shelter_from = 0,
+            "towers" => plan.minds_towers = false,
+            "chords" => plan.chords = false,
+            "watch" => plan.keeps_watch = false,
+            "guards" => plan.guards = false,
+            other => panic!("no habit called {other}"),
+        }
+    }
+
     /// A level by its name or its number.
     pub(crate) fn level_named(v: &str) -> Option<Difficulty> {
         let v = v.trim();
@@ -1349,27 +1440,46 @@ pub(crate) mod tests {
             openings_from_env("AI_OPEN_A"),
             openings_from_env("AI_OPEN_B"),
         );
+        // AI_B_WITHOUT names habits (comma-separated) B plays without.
+        let without: Vec<String> = std::env::var("AI_B_WITHOUT")
+            .map(|v| v.split(',').map(str::to_string).collect())
+            .unwrap_or_default();
         let games = env_number("AI_GAMES", 3);
+        let from = env_number("AI_FROM", 1);
+        // AI_FACTIONS picks them by their index in `Faction::ALL` ("2": the
+        // Choir alone).
+        let picked = std::env::var("AI_FACTIONS").unwrap_or_default();
+        let factions = (Faction::ALL.iter().enumerate())
+            .filter(|(i, _)| picked.is_empty() || picked.contains(&i.to_string()))
+            .map(|(_, &f)| f);
+        // Each game twice, with the sides swapped.
+        let jobs: Vec<(Faction, u64, usize)> = factions
+            .flat_map(|f| (from..from + games).flat_map(move |s| [(f, s, 0), (f, s, 1)]))
+            .collect();
+        let winners = over_every_core(&jobs, |&(f, seed, a_side)| {
+            let levels = if a_side == 0 { [a, b] } else { [b, a] };
+            let roll = seed * 31;
+            let temper = Some(super::temper(roll, 0));
+            let (oa, ob) = (open_a[0], open_b[0]);
+            let openings = if a_side == 0 { [oa, ob] } else { [ob, oa] };
+            let mut seats = vec![Vec::new(); 2];
+            seats[1 - a_side].clone_from(&without);
+            WITHOUT.set(seats);
+            let played = play_with((0, 0), &[f, f], &levels, roll, 45, temper, &openings);
+            played.winner().map(|w| usize::from(w) == a_side)
+        });
         let (mut won, mut lost, mut drawn) = (0, 0, 0);
         for f in Faction::ALL {
-            let (mut fw, mut fl) = (0, 0);
-            for seed in 1..=games {
-                for a_side in 0..2u8 {
-                    let levels = if a_side == 0 { [a, b] } else { [b, a] };
-                    // The same game with the sides swapped.
-                    let roll = seed * 31;
-                    let temper = Some(super::temper(roll, 0));
-                    let (oa, ob) = (open_a[0], open_b[0]);
-                    let openings = if a_side == 0 { [oa, ob] } else { [ob, oa] };
-                    let played = play_with((0, 0), &[f, f], &levels, roll, 45, temper, &openings);
-                    match played.winner() {
-                        Some(w) if w == a_side => (won, fw) = (won + 1, fw + 1),
-                        Some(_) => (lost, fl) = (lost + 1, fl + 1),
-                        None => drawn += 1,
-                    }
-                }
-            }
+            let count = |what| {
+                (jobs.iter().zip(&winners))
+                    .filter(|&(job, w)| job.0 == f && *w == what)
+                    .count()
+            };
+            let (fw, fl) = (count(Some(true)), count(Some(false)));
             println!("{f:?}: {} won {fw}, {} won {fl}", a.name(), b.name());
+            won += fw;
+            lost += fl;
+            drawn += count(None);
         }
         let all = (won + lost + drawn).max(1);
         println!(
@@ -1378,6 +1488,28 @@ pub(crate) mod tests {
             b.name(),
             won * 100 / all
         );
+    }
+
+    /// `work` on each of `jobs`, spread over every core, in their order.
+    fn over_every_core<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> Vec<R> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results = std::sync::Mutex::new(Vec::new());
+        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        std::thread::scope(|sc| {
+            for _ in 0..threads {
+                sc.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(job) = jobs.get(i) else { break };
+                        let done = work(job);
+                        results.lock().unwrap().push((i, done));
+                    }
+                });
+            }
+        });
+        let mut results = results.into_inner().unwrap();
+        results.sort_by_key(|&(i, _)| i);
+        results.into_iter().map(|(_, r)| r).collect()
     }
 
     /// Every pair in `pairs` (indices into `Faction::ALL`) one-on-one on
@@ -1399,27 +1531,13 @@ pub(crate) mod tests {
                     .flat_map(move |&s| [(a, b, s, false), (a, b, s, true)])
             })
             .collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let results = std::sync::Mutex::new(Vec::new());
-        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
-        std::thread::scope(|sc| {
-            for _ in 0..threads {
-                sc.spawn(|| {
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(a, b, seed, swap)) = jobs.get(i) else {
-                            break;
-                        };
-                        let f = if swap { [b, a] } else { [a, b] };
-                        let factions = [Faction::ALL[f[0]], Faction::ALL[f[1]]];
-                        let played = play_with(map, &factions, levels, seed, minutes, None, &[]);
-                        results.lock().unwrap().push((f, seed, played));
-                    }
-                });
-            }
+        let mut results = over_every_core(&jobs, |&(a, b, seed, swap)| {
+            let f = if swap { [b, a] } else { [a, b] };
+            let factions = [Faction::ALL[f[0]], Faction::ALL[f[1]]];
+            let played = play_with(map, &factions, levels, seed, minutes, None, &[]);
+            (f, seed, played)
         });
-        let mut results = results.into_inner().unwrap();
-        // The same order whichever thread finished first: by seed, then seats.
+        // By seed, then seats.
         results.sort_by_key(|(f, seed, _)| (*seed, f[0], f[1]));
         results
     }
@@ -1982,6 +2100,80 @@ pub(crate) mod tests {
         }
         assert!(evolved, "the Brood never evolved:\n{reports}");
         assert!(signed, "the Concord never signed contracts:\n{reports}");
+    }
+
+    /// A beaten army goes home while there is one to take home (docs/18,
+    /// "Marshal"): over a few matches of Generals, most of the soldiers
+    /// who turn back from a lost fight reach the rally point.
+    #[test]
+    #[ignore = "slow in debug builds: CI runs it with --release"]
+    fn ai_only_a_beaten_army_gets_home() {
+        // (Two matches of each faction: some see no army turn back.)
+        let (mut turned, mut home) = (0, 0);
+        for seed in 1..=8 {
+            let f = Faction::ALL[seed as usize % 4];
+            let played = play(0, 0, &[f, f], &[Difficulty::General], seed, 30);
+            for side in &played.sides {
+                turned += side.works.turned_back;
+                home += side.works.got_home;
+            }
+        }
+        println!("{home} of {turned} got home");
+        assert!(turned >= 100, "only {turned} ever turned back");
+        assert!(home * 2 >= turned, "{home} of {turned} got home");
+    }
+
+    /// Keep the most of its meter and its chords' harmony `player` had.
+    fn count_meter(world: &World, player: PlayerId, w: &mut Works) {
+        if let Some(b) = world.bank(player) {
+            w.meter = w.meter.max(b.honor.max(b.resonance));
+        }
+        let harmony = (world.economy().into_iter().flat_map(gc_sim::Economy::nodes))
+            .filter(|n| {
+                n.tuner.is_some_and(|t| {
+                    world
+                        .structures()
+                        .is_some_and(|s| s.owner(t) == Some(player))
+                })
+            })
+            .map(|n| u32::from(n.harmony))
+            .sum();
+        w.harmony = w.harmony.max(harmony);
+    }
+
+    /// The Clans spend their Honor and the Choir its Resonance: between
+    /// them, over a few matches of Generals, every power the game has built
+    /// is used, but for the summons: that takes a battle by a Shrine at the
+    /// third tier, which few matches come to (the `ai-home` stress scenario
+    /// stages one).
+    #[test]
+    #[ignore = "slow in debug builds: CI runs it with --release"]
+    fn ai_only_clans_and_choir_use_their_powers() {
+        let factions = [Faction::EmberClans, Faction::Choir];
+        let real = Real::load();
+        let built: u32 = (real.data.powers.iter().map(conquest::power_of).enumerate())
+            .filter(|(_, p)| matches!(p.meter, gc_sim::Meter::Honor | gc_sim::Meter::Resonance))
+            .filter(|(_, p)| p.effect != gc_sim::PowerEffect::NotBuilt)
+            .filter(|(_, p)| !matches!(p.effect, gc_sim::PowerEffect::Summon { .. }))
+            .map(|(i, _)| 1 << i)
+            .sum();
+        let mut used = 0;
+        for seed in 1..=12 {
+            let played = play(0, 0, &factions, &[Difficulty::General], seed, 40);
+            for (s, f) in played.sides.iter().zip(factions) {
+                let w = &s.works;
+                println!(
+                    "seed {seed} {f:?}: used {:b}, most meter {}, harmony {}",
+                    w.powers, w.meter, w.harmony
+                );
+                used |= w.powers;
+            }
+            if used & built == built {
+                println!("all by seed {seed}");
+                return;
+            }
+        }
+        panic!("used {used:b} of {built:b}");
     }
 
     /// Computer players hire heroes (docs/43): in one-on-ones of each

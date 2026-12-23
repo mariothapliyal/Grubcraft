@@ -481,6 +481,7 @@ fn synth(
         files: stats.files,
         models,
         full: stats.models,
+        health: f32::from(models) / f32::from(stats.models.max(1)),
         engaged: false,
         moving: false,
         ..*like

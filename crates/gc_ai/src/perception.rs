@@ -110,6 +110,8 @@ pub struct Seen {
     /// Soldiers standing, and at full strength.
     pub models: u16,
     pub full: u16,
+    /// Share of its full hit points left (its health bar).
+    pub health: f32,
     pub moving: bool,
     /// Not marching (it may be fighting): what formation discipline goes by.
     pub still: bool,
@@ -147,6 +149,47 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// Party 0's fresh regiment `index` at `(x, y)`, standing about, for
+    /// tests.
+    #[cfg(test)]
+    pub(crate) fn stub(index: u32, x: f32, y: f32) -> Seen {
+        Seen {
+            handle: RegimentHandle {
+                index,
+                generation: 0,
+            },
+            owner: 0,
+            unit: 0,
+            pos: Vec2::new(x, y),
+            facing: Vec2::Y,
+            width: 8.0,
+            depth: 2.0,
+            files: 10,
+            formation: Formation::default(),
+            models: 40,
+            full: 40,
+            health: 1.0,
+            moving: false,
+            still: true,
+            engaged: false,
+            diverted: false,
+            morale: MoraleState::Steady,
+            morale_points: 100,
+            rank: 0,
+            hidden: false,
+            torches: false,
+            hold: false,
+            skirmish: false,
+            stepping_back: false,
+            braced: false,
+            falling_back: false,
+            charging: false,
+            running: false,
+            winded: false,
+            in_fire: false,
+        }
+    }
+
     /// Running or shattered: out of the fight.
     pub fn broken(&self) -> bool {
         self.morale.broken()
@@ -220,6 +263,24 @@ pub enum Side {
     Rear,
 }
 
+/// A tower as a side knows it: where it stands, how far from its middle it
+/// shoots, the hit points a second its volleys take, and those it has left.
+#[derive(Clone, Copy, Debug)]
+pub struct Tower {
+    pub owner: PlayerId,
+    pub at: Vec2,
+    pub reach: f32,
+    pub dps: f32,
+    pub hp: f32,
+}
+
+impl Tower {
+    /// How far inside its reach `p` is, in tiles (0 outside it).
+    pub fn covers(&self, p: Vec2) -> f32 {
+        (self.reach - self.at.distance(p)).max(0.0)
+    }
+}
+
 /// Everything the minds of a match read, captured from the world once per
 /// tick and shared by all of them.
 #[derive(Clone, Debug, Default)]
@@ -236,6 +297,10 @@ pub struct Perception {
     /// Every enemy seen and still on the field, as last seen, and the tick
     /// it was.
     memory: Vec<(Seen, u32)>,
+    /// In a Conquest army's battle, the towers that shoot at the ground
+    /// about it, either side's (none anywhere else: see
+    /// [`crate::conquest`]'s `towers_about`).
+    pub towers: Vec<Tower>,
     /// What the sky does to the fight now: `units` are read under it.
     pub air: Air,
     /// By pool index: an enemy hidden only by the dark ([`World::in_dark`]),
@@ -331,6 +396,7 @@ impl Perception {
             let stats = &self.units[r.unit as usize].stats;
             let (w, d) = stats.block_size_in(r.formation, r.files, r.models);
             self.by_index[r.handle.index as usize] = self.regiments.len() as u32;
+            let health = world.health_of(r.handle);
             self.regiments.push(Seen {
                 handle: r.handle,
                 owner: r.owner,
@@ -343,6 +409,7 @@ impl Perception {
                 formation: r.formation,
                 models: r.models,
                 full: stats.models,
+                health: health.map_or(1.0, |(left, full)| left as f32 / full.max(1) as f32),
                 moving: r.moving,
                 still: r.still,
                 engaged: r.engaged,
@@ -492,6 +559,7 @@ impl Perception {
             out.by_index[r.handle.index as usize] = out.regiments.len() as u32;
             out.regiments.push(*r);
         }
+        out.towers.clone_from(&self.towers);
         out.memory.clear();
         out.memory
             .extend(self.memory.iter().filter(|(m, _)| keep(m)).copied());

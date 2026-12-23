@@ -901,12 +901,14 @@ impl Captain {
                     -0.8
                 };
             }
-            // Two on one is the aim; a third is better spent elsewhere.
+            // Each to its own enemy, unless the odds above call for two on
+            // one: an enemy left alone goes for a flank. (Preferring to
+            // pair up lost more battles, docs/18.)
             let n = i32::from(count(on, f.handle)) - i32::from(keep == Some(f.handle));
             s += if knobs.focus_fire {
                 match n {
                     0 => 0.0,
-                    1 => 0.8,
+                    1 => -0.5,
                     2 => -0.6,
                     _ => -2.0,
                 }

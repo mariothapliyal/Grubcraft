@@ -183,6 +183,51 @@ fn a_foreclosed_camp_serves_then_walks_home_whole() {
 }
 
 #[test]
+fn a_foreclosed_creep_forgets_its_masters_orders_when_it_goes_home() {
+    let mut w = world();
+    assert!(cast(&mut w, POST.0 - 6, POST.1));
+    let one = creeps(&w).next().unwrap().handle;
+    // Late enough that it is still on the way when the time is up.
+    seconds(&mut w, SERVES - 2);
+    let go = |x: i32| crate::orders::Step::Move {
+        target: FxVec2::from_ints(x, 70),
+        facing: None,
+        files: 0,
+        pace: Fx::ZERO,
+        hunt: true,
+        brigade: 0,
+    };
+    assert!(order(
+        &mut w,
+        0,
+        Command::AttackMove {
+            regiment: one,
+            target: FxVec2::from_ints(60, 70),
+            facing: None,
+            files: 0,
+            pace: Fx::ZERO,
+            brigade: 0,
+        }
+    ));
+    assert!(order(
+        &mut w,
+        0,
+        Command::Then {
+            regiment: one,
+            step: go(70),
+        }
+    ));
+    seconds(&mut w, 4);
+    assert_eq!(w.camps().next().unwrap().master, None);
+    let r = creeps(&w).find(|r| r.handle == one).unwrap();
+    assert!(!r.hunting && r.queued == 0, "{r:?}");
+    seconds(&mut w, 40);
+    let r = creeps(&w).find(|r| r.handle == one).unwrap();
+    let strayed = (r.position - FxVec2::from_ints(POST.0, POST.1)).length();
+    assert!(strayed < Fx::from_int(8), "{strayed:?} tiles from its post");
+}
+
+#[test]
 fn a_camp_spent_in_service_is_gone_and_pays_nobody() {
     let mut w = world();
     let enemy = spawn(&mut w, 1, SOLDIERS, 20, 100);

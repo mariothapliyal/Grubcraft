@@ -828,8 +828,14 @@ impl Terrain {
     /// The nearest place within `reach` tiles of `p` where a regiment can
     /// stand, searching outward in rings half a tile apart.
     pub fn nearest_walkable(&self, p: Vec2, reach: f32) -> Option<Vec2> {
+        self.nearest_where(p, reach, |_| true)
+    }
+
+    /// [`Terrain::nearest_walkable`], of the places that `fits` says will
+    /// do.
+    pub fn nearest_where(&self, p: Vec2, reach: f32, fits: impl Fn(Vec2) -> bool) -> Option<Vec2> {
         let p = self.clamp(p, 2.0);
-        if self.walkable(p) {
+        if self.walkable(p) && fits(p) {
             return Some(p);
         }
         let rings = (reach * 2.0) as i32;
@@ -843,7 +849,7 @@ impl Terrain {
                 // platform finds the same point.
                 let q = Vec2::from(square_ring(a)) * r;
                 let c = p + q;
-                if self.walkable(c) {
+                if self.walkable(c) && fits(c) {
                     return Some(c);
                 }
             }

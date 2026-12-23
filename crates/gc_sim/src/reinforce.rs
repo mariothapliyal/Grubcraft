@@ -33,6 +33,7 @@ use alloc::vec::Vec;
 use gc_fixed::{Fx, FxVec2};
 
 use crate::conquest::{Conquest, ConquestUnit};
+use crate::morale::Home;
 use crate::regiments::Regiments;
 use crate::state::packed_state;
 use crate::structures::{POWERS_FIELD, Role, Structures, nearest_point};
@@ -283,6 +284,17 @@ impl Conquest {
     /// `owner` has none.
     pub(crate) fn reinforce_spot(&self, owner: PlayerId, from: FxVec2) -> Option<FxVec2> {
         self.spot_by(owner, from, |i| self.point_reach(i))
+    }
+
+    /// Where regiment slot `i` runs for once broken: the nearest place it
+    /// could be made good at.
+    pub(crate) fn home_of(&self, regs: &Regiments, i: usize) -> Option<Home> {
+        let (owner, from) = (regs.owner[i], regs.position[i]);
+        Some(Home {
+            at: self.reinforce_spot(owner, from)?,
+            reached: self.reinforces_at(owner, from),
+            heartens: true,
+        })
     }
 
     /// Whether regiment slot `i` stands where it would be refilled: in

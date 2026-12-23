@@ -129,9 +129,11 @@ Dropped (2026-11-22): Command Aura, Challenge, Wind Cut, Wanderer, Ward Talisman
 - **The field's 32 zones full:** an ability that leaves a zone (Thousand Cuts, Kitsune Storm, Leech Debt, Mass Grave) is refused before anything happens, with no cooldown spent.
 - **Bell Towers:** the Choir's Bell Tower silences faction powers near it, not hero abilities. A hero's ability is its own, as a regiment's attack is.
 - **Locked, cooling or stunned:** a cast order is still taken (in lockstep it has already left the player), and the hero does nothing; the game asks before sending, so a player only sees this when the state changed on the way.
-- **Computer players** (built, simpler than planned): every half second, each of their heroes casts the first of its two abilities, the ultimate first, that is ready and has a foe to go at.
-  - One cast on the hero (a rally, a summons, an aura) needs a standing foe within 8 tiles.
-  - One aimed at a place or a regiment goes at the nearest standing foe in its reach, so the hero never walks off its army's line to cast.
+- **Computer players** (`gc_ai/src/casting.rs`): every half second, each of their heroes casts the first of its two abilities, the ultimate first, that is ready and has a foe to go at.
+  - Since 2026-12-23 every level but the Recruit puts a cast where it takes in most: on the foe, or between the two, with the most regiments in its circle or on its line. The Recruit still casts at the nearest foe as soon as it meets one.
+  - They keep the ultimate until it takes in three regiments, or one in a hard fight (as many foes about the hero as friends, or the hero below 40% health). Puppet Army, which stuns those already running, waits for runners, with or without a foe still standing.
+  - One cast on the hero (a rally, a summons, an aura) needs a standing foe within 8 tiles; Split Beam, which is in the Refractor's volleys, one within its shooting range (not for a Recruit).
+  - One aimed at a regiment, or a Recruit's aimed at a place, goes at the nearest standing foe in its reach. No hero walks off its army's line to cast.
   - Foreclosure waits for a foe below half strength.
   - After a cast, a hero is given no other for 3 s past its reaction time, while the order is on its way.
-  - The `abilities` stress scenario checks a General's Daimyo casts within seconds of foes coming near (4.7 s). In the Conquest AI test's Veteran games, heroes come at tier 2 and rarely meet a foe before the game is decided, so few casts happen there yet. The planned finer rules (the thickest enemy, the enemy hero for a stun, the ultimate when 6 regiments fight) are left for the smarter AI generals.
+  - The `abilities` stress scenario checks a General's Daimyo casts within seconds of foes coming near (4.7 s). In the Conquest AI test's Veteran games, heroes come at tier 2 and rarely meet a foe before the game is decided, so few casts happen there yet. The planned stun saved for an enemy hero is not built.

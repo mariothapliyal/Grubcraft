@@ -242,14 +242,14 @@ It rises from:
 |---|---|
 | **Steady** | Normal |
 | **Wavering** | −15% damage; banner flickers (workers never waver or rout) |
-| **Routing** | Flees toward its home, ignores orders. Can **rally** after 10 s if no enemy is nearby |
+| **Routing** | Flees toward its home (its nearest hall or barracks in Conquest, its deploying ground in a Field Battle), round the enemy if he is in the way; ignores orders. Can **rally** after 10 s if no enemy is nearby, or 5 s near its general or beside its hall |
 | **Shattered** | Routed twice in a short time; flees and never takes orders again. In Conquest it leaves the field once no enemy is near, and its supply is free again |
 
 **Routs scatter (2026-11-29, option C stage 4):** a routing regiment keeps no ranks as it runs. Its men are bodies in the simulation ([Men's bodies](#frontage-only-the-soldiers-touching-the-enemy-fight)): each makes for a spot of his own off his place, spread 80% wider than the block, up to 0.45 tiles to one side and up to a tile behind, so the slower men straggle, and they push and are pushed by whoever they run among. Every blow on a rout falls on the man of it whose body stands nearest the striker, a straggler first, rather than on the man across from him in a rank that no longer exists. On rallying they walk back to their places. The screen draws the men where the simulation has them (it used to invent the scatter itself).
 
 Routing regiments are slower than their pursuers, so a rout is a real loss, but they are not deleted: a commander who saves a broken regiment can rally it (and once it is steady again, reinforce it, [04](04-economy.md#reinforcement-total-war-replenishment)).
 
-**Conquest is gentler than Field Battle.** In Conquest, rallying is faster and morale loss from casualties is lower, because losing a regiment to a rout costs economy. In Field Battle the full Shogun bite applies.
+**Conquest is gentler than Field Battle.** In Conquest, rallying is faster (beside a hall, since 2026-12-23) and morale loss from casualties is lower, because losing a regiment to a rout costs economy. In Field Battle the full Shogun bite applies.
 
 **Exceptions** that make each faction feel different: Concord undead never rout (they crumble instead), so their general drives them to strike harder rather than steadying them ([37](37-commander.md)); Brood regiments lose less morale from casualties but more from losing a nearby hero; Clans regiments in tight formation resist flank shock.
 

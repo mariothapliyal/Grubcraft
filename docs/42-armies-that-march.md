@@ -1009,7 +1009,7 @@ aimed, `Ctrl` draws no road.
   queue has room for): one with more bends is cut again with a looser
   tolerance (half as much again each time) until it fits.
 - **Room for orders ahead.** Each regiment with orders queued takes one
-  of its side's 32 plans for them (`orders::PLANS_EACH`). A road for more
+  of its side's 96 plans for them (`orders::PLANS_EACH`). A road for more
   regiments than the plans left says so and sends them straight to its
   end.
 - **Legs.** Each waypoint is one group order, in the selection's shape (a

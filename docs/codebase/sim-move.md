@@ -161,8 +161,8 @@ Terms worth knowing:
 ## Orders and queues
 
 `Plan` = up to 4 queued steps, the attack-move under way, and whether it has turned aside to fight.
-Plans live in a pool of 32 a player (`PLANS_EACH`) to save memory. When a player has used all 32 a
-Shift order is refused and an attack-move marches as a plain move.
+Plans live in a pool of 96 a player (`PLANS_EACH`) to save memory, more than a full army. When a
+player has used all of them a Shift order is refused and an attack-move marches as a plain move.
 
 ## Sight (`vision.rs`)
 
@@ -216,8 +216,9 @@ Shift order is refused and an attack-move marches as a plain move.
 
 ## Gotchas
 
-- `Nav::goal` is documented as the target the route was found for. For a followed target it is
-  overwritten every tick (finding SIM-MOVE-1).
+- `Nav::goal` is where the regiment is going now; for a followed target (a chase) it moves every
+  tick. `Nav::found` is the target the route was found for, and `Nav::follow` compares the two to
+  decide when to look again.
 - `steer` returning `None` means "stand": waiting, idle and failed all look the same to the mover.
 - `lost` only marks the slot idle. The new search happens in the next tick's `plan`.
 - `Combat::own_place` scans the whole pool, so do not call it per regiment per tick.

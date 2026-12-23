@@ -386,8 +386,9 @@ fn morale_entry() -> GuideEntry {
         &mut f,
         "Rally",
         format!(
-            "A router rallies after {} with no enemy near",
-            secs(morale::RALLY_SECONDS)
+            "A router runs for home and rallies after {} with no enemy near, or {} by its general or hall",
+            secs(morale::RALLY_SECONDS),
+            secs(morale::RALLY_SECONDS_LED)
         ),
     );
     fact(

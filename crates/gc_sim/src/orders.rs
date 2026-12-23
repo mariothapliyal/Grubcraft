@@ -37,8 +37,9 @@ use crate::{MAX_PARTIES, PlayerId};
 /// Steps a regiment can have queued behind the order it is carrying out.
 pub const QUEUE_LEN: usize = 4;
 /// Regiments each player can have with orders queued or on an attack-move
-/// at once.
-pub const PLANS_EACH: usize = 32;
+/// at once: more than the largest army anyone fields (about 70 regiments
+/// in an 8,000-point battle, 50 in a Conquest), so in play nobody runs out.
+pub const PLANS_EACH: usize = 96;
 /// How far a regiment on an attack-move looks for an enemy to fight, in
 /// tiles (beyond its bows' reach, for archers).
 pub const HUNT_RADIUS: Fx = Fx::from_int(12);

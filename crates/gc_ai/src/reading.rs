@@ -117,9 +117,10 @@ impl Reading {
 
     /// Let every shadow think on `view`, and judge them once a second.
     pub fn tick(&mut self, view: &Perception, terrain: &Arc<Terrain>, world: &World) {
+        let crests = crate::river::crests(world);
         for s in &mut self.shadows {
             self.out.clear();
-            s.mind.tick(view, terrain, world, &mut self.out);
+            s.mind.tick(view, terrain, world, &crests, &mut self.out);
         }
         if view.tick >= self.next_look {
             self.next_look = view.tick + SAMPLE;

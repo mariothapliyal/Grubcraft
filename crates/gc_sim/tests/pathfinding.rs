@@ -336,6 +336,41 @@ fn attackers_find_their_way_to_the_enemy() {
     panic!("never reached the enemy: {:?}", w.regiments.get(a));
 }
 
+fn attack(w: &mut World, player: u8, regiment: RegimentHandle, target: RegimentHandle) {
+    let stats = w.tick(&[PlayerCommand {
+        player,
+        command: Command::Attack { regiment, target },
+    }]);
+    assert_eq!(stats.commands_applied, 1);
+}
+
+#[test]
+fn a_chase_takes_the_way_that_is_shorter_now() {
+    // A wall across the middle with a gap at each end, the west one a
+    // little nearer when the chase starts.
+    let nav = map(64, |x, y| (64..66).contains(&y) && (8..120).contains(&x));
+    let mut w = world_on(64, &nav, &DRILL_UNITS);
+    let chaser = spawn(&mut w, 0, SPEARS, 30, 60, NORTH);
+    let quarry = spawn(&mut w, 1, SKITTERS, 27, 22, SOUTH);
+    // Someone has to keep the quarry in sight.
+    spawn(&mut w, 0, SPEARS, 40, 4, SOUTH);
+    attack(&mut w, 0, chaser, quarry);
+    move_to(&mut w, 1, quarry, 58, 24);
+    let mut west = Fx::from_int(64);
+    for _ in 0..20 * 60 {
+        let r = w.regiments.get(chaser).unwrap();
+        west = west.min(r.position.x);
+        assert!(!on_blocked(&nav, 64, r.position));
+        if r.position.y < Fx::from_int(32) || r.engaged {
+            assert!(r.position.x > Fx::from_int(50), "it went by the old way");
+            assert!(west < Fx::from_int(28), "it never set off west");
+            return;
+        }
+        w.tick(&[]);
+    }
+    panic!("never got past the wall: {:?}", w.regiments.get(chaser));
+}
+
 #[test]
 fn routers_keep_off_blocked_ground() {
     // A wall just behind the skitterlings' line.

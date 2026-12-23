@@ -114,6 +114,20 @@ impl Captain {
             {
                 s -= (bank_back - c.near) / 4.0;
             }
+            // Out of the reach of their towers, and where ours reach the
+            // enemy who comes at it.
+            let ahead = p + forward * (depth * 0.5 + SLOPE_AHEAD);
+            for t in &view.towers {
+                if !view.hostile(ctx.party, t.owner) {
+                    s += if t.covers(ahead) > 0.0 {
+                        OWN_TOWER
+                    } else {
+                        0.0
+                    };
+                } else if t.covers(p) > 0.0 {
+                    s -= THEIR_TOWER + t.covers(p) / TOWER_DEEP;
+                }
+            }
             let moved = p - anchor;
             s -= moved.length() / MOVE_TILES;
             // Ground we reach well before them is ours to take: going
@@ -512,6 +526,13 @@ const HILL: f32 = 0.8;
 /// us than the nearest enemy a place must be to be ours to take.
 const HILL_REACH: f32 = 40.0;
 const FIRST_BY: f32 = 15.0;
+/// What a stand is worth for each tower of its own side that reaches the
+/// enemy in front of it, and costs for each of theirs that reaches it: a
+/// point more for every this many tiles inside its reach, so a line far in
+/// draws out of it step by step.
+const OWN_TOWER: f32 = 0.7;
+const THEIR_TOWER: f32 = 1.0;
+const TOWER_DEEP: f32 = 6.0;
 /// What a line wholly in a wood is worth against better archers.
 const WOODS: f32 = 0.8;
 
