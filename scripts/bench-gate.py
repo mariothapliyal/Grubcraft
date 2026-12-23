@@ -15,6 +15,7 @@ The counts also go to target/bench/instructions.json.
 """
 import concurrent.futures
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -22,8 +23,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "tools/gc_bench/baseline.json"
-OUT = ROOT / "target/bench"
-BENCH = ROOT / "target/release/gc_bench"
+TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
+OUT = TARGET / "bench"
+BENCH = TARGET / "release/gc_bench"
 LIMIT = 0.05
 
 # Sized to take about half a minute each under callgrind.
