@@ -101,7 +101,9 @@ pub fn place(plates: &mut [Plate], field: Rect) -> Vec<Option<Rect>> {
             }
             let x = (p.at.0 - w / 2).clamp(field.x, field.right() - w);
             let y = (p.at.1 - h).clamp(field.y, field.bottom() - h);
-            let mut r = Rect::new(x, y, w, h);
+            // An order's picture beside it is part of what others clear.
+            let tab = p.order.map_or(0, |_| ORDER + 1);
+            let mut r = Rect::new(x, y, w + tab, h);
             for _ in 0..SHIFTS {
                 let Some(other) = taken.iter().find(|t| meets(r, **t)) else {
                     break;
@@ -113,7 +115,7 @@ pub fn place(plates: &mut [Plate], field: Rect) -> Vec<Option<Rect>> {
                 r.y = up;
             }
             taken.push(r);
-            Some(r)
+            Some(Rect::new(r.x, r.y, w, h))
         })
         .collect()
 }
