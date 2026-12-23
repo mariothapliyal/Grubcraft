@@ -74,6 +74,16 @@ impl ScarView {
         };
     }
 
+    /// Which tiles of a map `tiles` across were woods that burnt; `None`
+    /// if nothing has been marked.
+    pub fn burnt(&self, tiles: usize) -> Option<Vec<bool>> {
+        (self.tiles == tiles && self.grid.len() == tiles * tiles * 4).then(|| {
+            (self.grid.chunks_exact(4))
+                .map(|t| t[0] > 0 && t[1] == SCORCH)
+                .collect()
+        })
+    }
+
     /// Leave a stump for each of `trees`, the ones about to come down,
     /// charred if the tile was `burnt`.
     pub fn stumps_left(&mut self, trees: impl Iterator<Item = Stood>, burnt: bool) {

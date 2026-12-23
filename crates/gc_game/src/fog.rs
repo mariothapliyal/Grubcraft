@@ -94,6 +94,11 @@ impl FogView {
             .any(|&(c, r)| crate::from_fx_vec(c).distance(centre) <= crate::fx_to_f32(r))
     }
 
+    /// The grid as last drawn, a byte a tile; `None` when there is no fog.
+    pub fn grid(&self) -> Option<&[u8]> {
+        (self.last.is_some() && self.canvas.tiles > 0).then_some(&self.canvas.grid)
+    }
+
     /// The side the fog was last drawn for; `None` when it is not drawn.
     pub fn side(&self) -> Option<PlayerId> {
         self.last.map(|(_, side)| side)

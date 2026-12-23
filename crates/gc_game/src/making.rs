@@ -21,14 +21,14 @@ use gc_render::{BakedTerrain, BoxInstance};
 use gc_replay::Replay;
 use gc_sim::{Capacities, MatchSetup, PlayerCommand, PlayerId, UnitStats, World};
 use gc_ui::Network;
-use gc_ui::hud::MinimapTerrain;
+use gc_ui::draw::MapPicture;
 use gc_ui::loading::{Along, Card, Seat};
 use gc_ui::lobby::{GameMode, MatchStart, SlotKind};
 use glam::Vec2;
 
 use crate::ambient::{Caravans, Hamlets};
-use crate::hud::minimap_terrain;
 use crate::map_keys::{baked_ground, blocked_marks};
+use crate::map_picture::MapGround;
 use crate::match_setup::{MatchKind, Play, Recording};
 use crate::past::Past;
 use crate::scenery::{Scenery, SceneryModels};
@@ -93,7 +93,7 @@ pub(crate) struct Made {
 pub(crate) struct Land {
     pub(crate) ground: BakedTerrain,
     pub(crate) scenery: Scenery,
-    pub(crate) minimap: MinimapTerrain,
+    pub(crate) minimap: MapGround,
     pub(crate) blocked: Vec<BoxInstance>,
 }
 
@@ -102,7 +102,7 @@ impl Land {
         map: &Map,
         trees: u64,
         nav: &[u8],
-        minimap: MinimapTerrain,
+        minimap: MapGround,
         models: &SceneryModels,
     ) -> Land {
         let scenery = Scenery::new(map, trees, models);
@@ -153,7 +153,7 @@ pub(crate) struct News {
     share: AtomicU32,
     /// Set to have it stop.
     stop: AtomicBool,
-    picture: Mutex<Option<MinimapTerrain>>,
+    picture: Mutex<Option<MapPicture>>,
 }
 
 impl News {
@@ -162,7 +162,7 @@ impl News {
         self.stage.store(stage as u8, Ordering::Relaxed);
     }
 
-    fn show(&self, picture: &MinimapTerrain) {
+    fn show(&self, picture: &MapPicture) {
         let mut shown = self.picture.lock().unwrap_or_else(PoisonError::into_inner);
         *shown = Some(picture.clone());
     }
@@ -210,8 +210,8 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
             "This replay's map is made differently here: its ground is drawn as it was played, without the land's colours."
         });
     }
-    let minimap = minimap_terrain(&map);
-    news.show(&minimap);
+    let minimap = MapGround::new(&map);
+    news.show(&minimap.still);
     let land_took = started.elapsed();
 
     news.at(Stage::World);
@@ -522,7 +522,7 @@ pub(crate) struct Loading {
     worker: Option<JoinHandle<Result<Made, String>>>,
     news: Arc<News>,
     card: Card,
-    picture: Option<MinimapTerrain>,
+    picture: Option<MapPicture>,
     /// Whether the main menu was open when it was asked for, to go back to
     /// if it comes to nothing.
     from_menu: bool,

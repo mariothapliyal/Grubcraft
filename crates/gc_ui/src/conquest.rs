@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, text_width, wrap};
 use crate::hud::{
     HudEvent, HudInput, WIDGET_QUEUE, WIDGET_TIPS, draw_portrait, health_color, ink_meter,
-    label_lines, linen_light, muted_ink, rgb,
+    label_lines, linen_light, muted_ink,
 };
 use crate::icons::{self, Icon};
 use crate::lobby::thousands;
@@ -24,8 +24,6 @@ const TOP_GAP: i32 = 24;
 pub const GRUB_NODE: [u8; 3] = [230, 190, 60];
 /// A Marrow gathering spot on the minimap: bone white.
 pub const MARROW_NODE: [u8; 3] = [235, 225, 200];
-/// The least a building covers on the minimap, in pixels a side.
-const BLOCK_MIN: i32 = 2;
 /// How many queue slots the tray shows.
 pub const QUEUE_SLOTS: usize = 5;
 pub(crate) const QUEUE_SLOT_MAX_W: i32 = 64;
@@ -62,16 +60,6 @@ pub struct TopBar {
     pub clock_secs: u32,
 }
 
-/// A gathering spot on the minimap.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NodeDot {
-    /// Map position, in tiles.
-    pub pos: [f32; 2],
-    pub marrow: bool,
-    /// Run dry (dregs): drawn dim.
-    pub dry: bool,
-}
-
 /// What a creep camp is doing, for its marker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CampMood {
@@ -91,25 +79,6 @@ impl CampMood {
             CampMood::Home => [225, 160, 40],
         }
     }
-}
-
-/// A creep camp's post on the minimap (none once cleared).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CampDot {
-    /// Map position, in tiles.
-    pub pos: [f32; 2],
-    pub mood: CampMood,
-    /// A boss camp: its marker is larger.
-    pub boss: bool,
-}
-
-/// A building on the minimap, as its footprint.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Block {
-    /// North-west corner and size, in tiles.
-    pub rect: [f32; 4],
-    pub color: [u8; 3],
-    pub selected: bool,
 }
 
 /// One unit in a building's training queue.
@@ -384,68 +353,6 @@ pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) {
             Some(next) => x = next,
             None => break,
         }
-    }
-}
-
-/// Buildings on the minimap `r`: filled footprints, a white rim when selected.
-pub(crate) fn draw_blocks(
-    draw: &mut DrawList,
-    r: Rect,
-    to_screen: impl Fn([f32; 2]) -> (i32, i32),
-    blocks: &[Block],
-) {
-    let bounds = r.inset(1);
-    for b in blocks {
-        let (x0, y0) = to_screen([b.rect[0], b.rect[1]]);
-        let (x1, y1) = to_screen([b.rect[0] + b.rect[2], b.rect[1] + b.rect[3]]);
-        let body = Rect::new(x0, y0, (x1 - x0).max(BLOCK_MIN), (y1 - y0).max(BLOCK_MIN));
-        if b.selected
-            && let Some(rim) = body.inset(-1).intersect(bounds)
-        {
-            draw.rect(rim, [255, 250, 230, 255]);
-        }
-        if let Some(fill) = body.intersect(bounds) {
-            draw.rect(fill, rgb(b.color));
-        }
-    }
-}
-
-/// Gathering spots on the minimap `r`: small points, dim once run dry.
-pub(crate) fn draw_nodes(
-    draw: &mut DrawList,
-    r: Rect,
-    to_screen: impl Fn([f32; 2]) -> (i32, i32),
-    nodes: &[NodeDot],
-) {
-    let bounds = r.inset(1);
-    for n in nodes {
-        let (x, y) = to_screen(n.pos);
-        let color = node_color(n.marrow, n.dry);
-        if let Some(dot) = Rect::new(x - 1, y - 1, 3, 3).intersect(bounds) {
-            draw.rect(dot, rgb(color));
-        }
-    }
-}
-
-/// Creep camps on the minimap `r`: a hollow square in the camp's mood
-/// colour, larger for a boss camp.
-pub(crate) fn draw_camps(
-    draw: &mut DrawList,
-    r: Rect,
-    to_screen: impl Fn([f32; 2]) -> (i32, i32),
-    camps: &[CampDot],
-) {
-    let bounds = r.inset(1);
-    for c in camps {
-        let (x, y) = to_screen(c.pos);
-        let size = if c.boss { 9 } else { 5 };
-        let sq = Rect::new(x - size / 2, y - size / 2, size, size);
-        if !bounds.contains(sq.x, sq.y) || !bounds.contains(sq.right() - 1, sq.bottom() - 1) {
-            continue;
-        }
-        draw.rect(sq.inset(-1), theme::INK);
-        draw.rect(sq, rgb(c.mood.color()));
-        draw.rect(sq.inset(1), theme::INK);
     }
 }
 
@@ -826,28 +733,5 @@ mod tests {
         assert_eq!(clock(14 * 60 + 32), "14:32");
         assert_eq!(clock(3599), "59:59");
         assert_eq!(clock(3600 + 2 * 60 + 5), "1:02:05");
-    }
-
-    #[test]
-    fn a_block_is_at_least_two_pixels_and_stays_on_the_minimap() {
-        let r = Rect::new(10, 10, 100, 100);
-        let to_screen = |p: [f32; 2]| (10 + p[0] as i32 * 100 / 256, 10 + p[1] as i32 * 100 / 256);
-        let mut draw = DrawList::default();
-        let tiny = Block {
-            rect: [100.0, 100.0, 1.0, 1.0],
-            color: [200, 60, 50],
-            selected: false,
-        };
-        draw_blocks(&mut draw, r, to_screen, &[tiny]);
-        assert_eq!(draw.quads.len(), 1);
-        assert!(draw.quads[0].size.iter().all(|&s| s >= 2));
-        // Off the minimap: nothing.
-        let away = Block {
-            rect: [900.0, 900.0, 4.0, 4.0],
-            ..tiny
-        };
-        let mut draw = DrawList::default();
-        draw_blocks(&mut draw, r, to_screen, &[away]);
-        assert!(draw.quads.is_empty());
     }
 }

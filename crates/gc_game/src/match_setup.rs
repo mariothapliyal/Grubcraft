@@ -729,6 +729,8 @@ impl Running {
         *jam_told = None;
         renderer.clear_particles();
         hud.forget_readout();
+        hud.big_map = false;
+        hud.quad_peak = 0;
     }
 
     /// Draw the ground, the minimap and the scenery of the map that has just
@@ -743,7 +745,7 @@ impl Running {
         tagged_alloc::scope(Tag::Render, || {
             self.renderer.set_terrain(land.ground);
         });
-        self.hud.terrain = land.minimap;
+        self.hud.map.set_ground(land.minimap);
         self.camera.map_size = self.heightmap.tiles as f32;
         self.blocked_marks = land.blocked;
         self.scenery = land.scenery;

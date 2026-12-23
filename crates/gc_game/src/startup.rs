@@ -25,6 +25,7 @@ use crate::convert::mb;
 use crate::map_keys::{
     baked_ground, battle_map, battle_map_hash, blocked_marks, make_drill, make_map, tier_of,
 };
+use crate::map_picture;
 use crate::match_setup::{MatchKind, Play, UnitTable, WatchFrom};
 use crate::match_thread::MatchThread;
 use crate::options::Options;
@@ -327,7 +328,9 @@ impl App {
         assert!(!opts.crash_test, "--crash-test: a deliberate panic");
 
         let mut hud_state = hud::HudState::default();
-        hud_state.terrain = hud::minimap_terrain(&heightmap);
+        hud_state
+            .map
+            .set_ground(map_picture::MapGround::new(&heightmap));
         // An empty-field sandbox starts with the Place panel open.
         hud_state.placer = opts.sandbox;
         let settings_path = gc_ui::settings::settings_path();

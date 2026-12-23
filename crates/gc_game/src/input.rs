@@ -15,6 +15,9 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::WindowId;
 
+use gc_sim::formation::GroupOrder;
+use glam::Vec2;
+
 use crate::convert::{digit, mb, wheel_lines, wheel_rows};
 use crate::map_keys::print_memory;
 use crate::match_setup::MatchKind;
@@ -523,6 +526,7 @@ impl ApplicationHandler for App {
                         KeyCode::Escape if down && r.hud.armed.is_some() => {
                             r.hud.armed = None;
                         }
+                        KeyCode::Escape if down && r.hud.big_map => r.hud.big_map = false,
                         KeyCode::Escape if down && r.parley.is_some() => r.parley = None,
                         KeyCode::Escape if down && r.hud.help_open() => r.toggle_help(),
                         KeyCode::Escape if down && r.hud.build_menu => r.set_build_menu(false),
@@ -648,6 +652,80 @@ impl ApplicationHandler for App {
 }
 
 impl Running {
+    /// What a right click means for the selection, on the field or on a
+    /// map: at the ground point `plain`, or the order a drag drew.
+    pub(crate) fn right_click_order(&mut self, drag: Option<GroupOrder>, plain: Option<Vec2>) {
+        // Riding, the ground point lies far behind a soldier clicked
+        // on, so a body the ray passes through comes first.
+        // A hamlet's garrison that is not Hostile to you is never
+        // attacked by a right-click: the order is a move there.
+        let body = drag
+            .is_none()
+            .then(|| self.body_under_cursor(false))
+            .flatten()
+            .filter(|&h| !self.world.spares(self.sandbox.side, h));
+        // A tower picks its target; it has nothing to rally.
+        if drag.is_none() && self.tower_right_click(body, plain) {
+            return;
+        }
+        // Your own wall, with regiments that can man it selected
+        // (an enemy at the click is attacked instead).
+        if drag.is_none()
+            && body.is_none()
+            && plain.and_then(|p| self.enemy_at(p)).is_none()
+            && self.man_right_click(plain)
+        {
+            return;
+        }
+        // An enemy's raised wall: the regiments that can climb it do
+        // (Ctrl+right-click besieges it instead).
+        if drag.is_none()
+            && body.is_none()
+            && plain.and_then(|p| self.enemy_at(p)).is_none()
+            && self.climb_right_click()
+        {
+            return;
+        }
+        if body.is_none() && plain.is_some_and(|p| self.conquest_right_click(p)) {
+            return;
+        }
+        let target = body
+            .or_else(|| plain.and_then(|p| self.enemy_at(p)))
+            .filter(|&h| !self.world.spares(self.sandbox.side, h));
+        // Shift queues a move or an attack after the current orders.
+        let queue = self.input.shift;
+        let mut ordered = false;
+        if let Some(target) = target {
+            self.issue_attack(target, queue);
+            ordered = true;
+        } else if let Some(building) = drag
+            .is_none()
+            .then(|| self.enemy_building_under_cursor())
+            .flatten()
+        {
+            self.issue_siege(building);
+        } else if let Some(order) = drag.or_else(|| plain.map(hud::move_order)) {
+            // Alt+right-click on the ground: in column of march.
+            if drag.is_none() && self.input.alt && !queue && !self.world.deploying() {
+                self.issue_column(order);
+            } else {
+                self.issue_march(order, false, queue);
+                ordered = true;
+            }
+        }
+        // A second right-click soon after the first: they run there.
+        if ordered && !queue && !self.world.deploying() {
+            let now = Instant::now();
+            let again = (self.last_right.take())
+                .is_some_and(|(t, who)| now - t < DOUBLE_TAP && who == self.selected.regiments());
+            if again {
+                self.run();
+            } else {
+                self.last_right = Some((now, self.selected.regiments().to_vec()));
+            }
+        }
+    }
+
     fn mouse_button(&mut self, state: ElementState, button: MouseButton) {
         // The click that gave the window its focus back is not a blow, nor
         // where an armed order is to go.
@@ -840,80 +918,7 @@ impl Running {
                 self.road.clear();
                 let drag = self.drag_order();
                 let plain = drag.is_none().then(|| self.ground_under_cursor()).flatten();
-                // Riding, the ground point lies far behind a soldier clicked
-                // on, so a body the ray passes through comes first.
-                // A hamlet's garrison that is not Hostile to you is never
-                // attacked by a right-click: the order is a move there.
-                let body = drag
-                    .is_none()
-                    .then(|| self.body_under_cursor(false))
-                    .flatten()
-                    .filter(|&h| !self.world.spares(self.sandbox.side, h));
-                // A tower picks its target; it has nothing to rally.
-                if drag.is_none() && self.tower_right_click(body, plain) {
-                    self.input.right_down = None;
-                    return;
-                }
-                // Your own wall, with regiments that can man it selected
-                // (an enemy at the click is attacked instead).
-                if drag.is_none()
-                    && body.is_none()
-                    && plain.and_then(|p| self.enemy_at(p)).is_none()
-                    && self.man_right_click(plain)
-                {
-                    self.input.right_down = None;
-                    return;
-                }
-                // An enemy's raised wall: the regiments that can climb it do
-                // (Ctrl+right-click besieges it instead).
-                if drag.is_none()
-                    && body.is_none()
-                    && plain.and_then(|p| self.enemy_at(p)).is_none()
-                    && self.climb_right_click()
-                {
-                    self.input.right_down = None;
-                    return;
-                }
-                if body.is_none() && plain.is_some_and(|p| self.conquest_right_click(p)) {
-                    self.input.right_down = None;
-                    return;
-                }
-                let target = body
-                    .or_else(|| plain.and_then(|p| self.enemy_at(p)))
-                    .filter(|&h| !self.world.spares(self.sandbox.side, h));
-                // Shift queues a move or an attack after the current orders.
-                let queue = self.input.shift;
-                let mut ordered = false;
-                if let Some(target) = target {
-                    self.issue_attack(target, queue);
-                    ordered = true;
-                } else if let Some(building) = drag
-                    .is_none()
-                    .then(|| self.enemy_building_under_cursor())
-                    .flatten()
-                {
-                    self.issue_siege(building);
-                } else if let Some(order) = drag.or_else(|| plain.map(hud::move_order)) {
-                    // Alt+right-click on the ground: in column of march.
-                    if drag.is_none() && self.input.alt && !queue && !self.world.deploying() {
-                        self.issue_column(order);
-                    } else {
-                        self.issue_march(order, false, queue);
-                        ordered = true;
-                    }
-                }
-                // A second right-click soon after the first: they run there.
-                if ordered && !queue && !self.world.deploying() {
-                    let now = Instant::now();
-                    let again = (self.last_right.take()).is_some_and(|(t, who)| {
-                        now - t < DOUBLE_TAP && who == self.selected.regiments()
-                    });
-                    if again {
-                        self.run();
-                    } else {
-                        self.last_right = Some((now, self.selected.regiments().to_vec()));
-                    }
-                }
+                self.right_click_order(drag, plain);
                 self.input.right_down = None;
             }
             _ => {}

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use gc_data::army;
 
+use crate::draw::MapPicture;
 use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
-use crate::hud::{MinimapTerrain, draw_terrain};
 use crate::lobby::{
     AI_LEVELS, Budget, COLORS, Faction, FogSetting, GameMode, LobbySettings, LocalNetwork,
     MAX_ARMY, MAX_PLAYERS, MapSize, MatchStart, NetEvent, Network, OnDrop, PLAYER_COLORS, Profile,
@@ -202,7 +202,7 @@ pub fn preview_key(settings: &LobbySettings, players: usize) -> MapPreviewKey {
 /// A picture of a map the game made for the lobby.
 struct MapPreview {
     key: MapPreviewKey,
-    terrain: MinimapTerrain,
+    picture: MapPicture,
     /// Start positions, as fractions of the map's side (0 to 1).
     starts: Vec<[f32; 2]>,
 }
@@ -423,12 +423,12 @@ impl<N: Network> Menu<N> {
     pub fn set_map_preview(
         &mut self,
         key: MapPreviewKey,
-        terrain: MinimapTerrain,
+        picture: MapPicture,
         starts: Vec<[f32; 2]>,
     ) {
         self.preview = Some(MapPreview {
             key,
-            terrain,
+            picture,
             starts,
         });
     }
@@ -611,7 +611,7 @@ impl<N: Network> Menu<N> {
             ui.draw.border(r, 2, theme::INK);
             return;
         };
-        draw_terrain(&mut ui.draw, r, &p.terrain);
+        ui.draw.picture(r, &p.picture);
         let inner = r.inset(3);
         for s in &p.starts {
             let x = r.x + (s[0] * r.w as f32) as i32;
@@ -3697,17 +3697,15 @@ mod tests {
         assert_eq!(menu.selected_game.as_deref(), Some("10.0.0.2:7777"));
     }
 
-    /// Where the picture of a map shows: a flat colour nothing else uses.
-    const PICTURE: [u8; 4] = [1, 2, 3, 255];
-
     fn picture_quads(draw: &DrawList) -> usize {
-        draw.quads.iter().filter(|q| q.color == PICTURE).count()
+        let live = crate::draw::LIVE_PICTURE;
+        draw.quads.iter().filter(|q| q.glyph == live).count()
     }
 
     fn send_picture(menu: &mut Menu) {
         let key = menu.wanted_map_preview().expect("a picture is wanted");
-        let terrain = MinimapTerrain::from_fn(8, |_, _| PICTURE);
-        menu.set_map_preview(key, terrain, vec![[0.25, 0.25], [0.75, 0.75]]);
+        let picture = MapPicture::plain([1, 2, 3, 255]);
+        menu.set_map_preview(key, picture, vec![[0.25, 0.25], [0.75, 0.75]]);
     }
 
     /// Type `text` into the focused field.
@@ -3765,7 +3763,7 @@ mod tests {
         assert!(picture_quads(&h.ui.draw) > 0);
         // A picture of some other map is not shown.
         h.menu
-            .set_map_preview(field(1, 512, seed), MinimapTerrain::default(), Vec::new());
+            .set_map_preview(field(1, 512, seed), MapPicture::plain([0; 4]), Vec::new());
         h.frame(UiInput::default());
         assert_eq!(h.menu.shown_map_preview(), None);
         assert_eq!(picture_quads(&h.ui.draw), 0);

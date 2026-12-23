@@ -286,6 +286,8 @@ mod hero_casts;
 mod hero_golden;
 mod hud;
 mod lens;
+mod map_live;
+mod map_picture;
 mod map_preview;
 mod match_kit;
 mod mechanics_data;
