@@ -3302,10 +3302,12 @@ impl Running {
         // The music: the faction's theme in a match (the pause menu keeps
         // it), the neutral one in the main menu.
         let theme = self.music_theme();
+        let winding = (self.watching.as_ref()).is_some_and(|w| w.winding.is_some());
         if let Some(sounds) = &mut self.sounds {
             sounds.reopen_if_lost();
             // The menu hushes the wind and the fighting.
             sounds.set_live(self.match_started && !self.menu_open);
+            sounds.set_paused(self.paused || winding);
             sounds.set_theme(theme);
         }
         if self.renderer.device_lost() {

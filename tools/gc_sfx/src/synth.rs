@@ -103,6 +103,17 @@ pub fn all() -> Vec<Rendered> {
     clips.push(music(SoundId::MusicConcordCalm, themes::concord_calm()));
     clips.push(music(SoundId::MusicConcordBattle, themes::concord_battle()));
     clips.push(music(SoundId::MusicMenu, themes::menu()));
+    // The battle's layers: feet by faction, hooves, voices and the low end.
+    clips.push(bed(SoundId::BedMarchEmber, bed_march(Feet::Straw)));
+    clips.push(bed(SoundId::BedMarchBrood, bed_march(Feet::Claws)));
+    clips.push(bed(SoundId::BedMarchChoir, bed_march(Feet::Glass)));
+    clips.push(bed(SoundId::BedMarchConcord, bed_march(Feet::Bone)));
+    clips.push(bed(SoundId::BedHoofTrot, bed_hooves(Gait::Trot)));
+    clips.push(bed(SoundId::BedHoofGallop, bed_hooves(Gait::Gallop)));
+    clips.push(bed(SoundId::BedCrowd, bed_crowd()));
+    clips.push(bed(SoundId::BedRumble, bed_rumble()));
+    clips.push(sfx(SoundId::LineCrash, 0.95, line_crash()));
+    clips.push(sfx(SoundId::ArrowPass, 0.7, arrow_pass()));
     clips
 }
 
@@ -630,6 +641,285 @@ fn bed_insects() -> Buf {
     };
     trills(&mut buf, &trill);
     buf
+}
+
+/// What a marching regiment has on its feet.
+#[derive(Clone, Copy)]
+enum Feet {
+    /// Straw sandals, and the knock of wooden gear.
+    Straw,
+    /// Chitin claws.
+    Claws,
+    /// Glass.
+    Glass,
+    /// Bare bone.
+    Bone,
+}
+
+/// Numbers from 0 to 1 from a seed.
+fn units(seed: u32) -> impl FnMut() -> f32 {
+    let mut rng = Rng(seed);
+    move || rng.noise() * 0.5 + 0.5
+}
+
+/// A short scuff: a puff of noise below `bright` Hz.
+fn scuff(buf: &mut Buf, at: f32, amp: f32, bright: f32, seed: u32) {
+    let rate = buf.rate;
+    let (mut hp, mut lp) = (OnePole::default(), OnePole::default());
+    buf.at(
+        at,
+        |t, rng| {
+            let n = lp.low(hp.high(rng.noise(), 250.0, rate), bright, rate);
+            n * amp * (t / 0.008).min(1.0) * decay(t, 0.03)
+        },
+        0.12,
+        seed,
+    );
+}
+
+/// Many men walking: their steps fall loosely together, two a second.
+fn bed_march(feet: Feet) -> Buf {
+    let rate = BED_RATE as f32;
+    let len = (BED_SECONDS * rate) as usize;
+    // How many steps a second, how far the men are out of step, how many
+    // feet are heard in each, and the recipe's seed.
+    let (pace, spread, men, seed) = match feet {
+        Feet::Straw => (2.0, 0.17, 14u32, 201),
+        Feet::Claws => (4.0, 0.2, 16, 211),
+        Feet::Glass => (1.75, 0.14, 9, 221),
+        Feet::Bone => (1.75, 0.2, 12, 231),
+    };
+    let mut floor = Pole2::default();
+    let samples = looped_noise(len, seed, |n, _| floor.low(n, 500.0, rate) * 0.04);
+    let mut buf = bed_buf(samples);
+    let mut unit = units(seed + 1);
+    let steps = (BED_SECONDS * pace) as u32;
+    for step in 0..steps {
+        for man in 0..men {
+            // Half a step in, so no onset sits on the loop point.
+            let at = ((step as f32 + 0.5) / pace + spread * (unit() - 0.5)).rem_euclid(BED_SECONDS);
+            let amp = 0.3 + 0.7 * unit();
+            let k = seed + 10 + step * 41 + man * 2;
+            match feet {
+                Feet::Straw => {
+                    scuff(&mut buf, at, amp * 0.5, 1800.0 + 1500.0 * unit(), k);
+                    thud(&mut buf, at, amp * 0.12, 110.0 + 60.0 * unit(), 0.02, k);
+                    if unit() < 0.18 {
+                        knock(&mut buf, at, 500.0 + 400.0 * unit(), amp * 0.22, k);
+                    }
+                }
+                Feet::Claws => {
+                    for tap in 0..2u32 {
+                        let at = (at + tap as f32 * (0.015 + 0.03 * unit())) % BED_SECONDS;
+                        tick(
+                            &mut buf,
+                            at,
+                            1700.0 + 2600.0 * unit(),
+                            amp * 0.2,
+                            0.004,
+                            k + tap,
+                        );
+                    }
+                    scuff(&mut buf, at, amp * 0.12, 3500.0, k);
+                }
+                Feet::Glass => {
+                    thud(&mut buf, at, amp * 0.15, 140.0 + 50.0 * unit(), 0.02, k);
+                    tick(&mut buf, at, 2300.0 + 3000.0 * unit(), amp * 0.13, 0.04, k);
+                    scuff(&mut buf, at, amp * 0.15, 5000.0, k);
+                }
+                Feet::Bone => {
+                    knock(&mut buf, at, 750.0 + 750.0 * unit(), amp * 0.26, k);
+                    if unit() < 0.4 {
+                        let at = (at + 0.04 + 0.05 * unit()) % BED_SECONDS;
+                        tick(&mut buf, at, 1300.0 + 1500.0 * unit(), amp * 0.15, 0.008, k);
+                    }
+                    scuff(&mut buf, at, amp * 0.2, 1500.0, k);
+                }
+            }
+        }
+    }
+    buf
+}
+
+#[derive(Clone, Copy)]
+enum Gait {
+    Trot,
+    Gallop,
+}
+
+/// A body of riders: each horse's hooves in its gait's beat (two even beats
+/// for a trot, three quick ones and a rest for a gallop), none in step with
+/// the next.
+fn bed_hooves(gait: Gait) -> Buf {
+    let rate = BED_RATE as f32;
+    let len = (BED_SECONDS * rate) as usize;
+    let (beats, stride, horses, seed): (&[f32], f32, u32, u32) = match gait {
+        Gait::Trot => (&[0.0, 0.5], 0.64, 7, 241),
+        Gait::Gallop => (&[0.0, 0.17, 0.36], 0.5, 9, 251),
+    };
+    let mut earth = Pole2::default();
+    let samples = looped_noise(len, seed, |n, _| earth.low(n, 160.0, rate) * 0.25);
+    let mut buf = bed_buf(samples);
+    let mut unit = units(seed + 1);
+    // Whole strides in the loop, so it joins.
+    let strides = (BED_SECONDS / stride).round() as u32;
+    let stride = BED_SECONDS / strides as f32;
+    for horse in 0..horses {
+        let lead = unit() * stride;
+        for n in 0..strides {
+            for (b, beat) in beats.iter().enumerate() {
+                let at = lead + (n as f32 + beat) * stride + 0.012 * (unit() - 0.5);
+                let at = at.rem_euclid(BED_SECONDS);
+                let amp = 0.4 + 0.6 * unit();
+                let k = seed + 10 + (horse * strides + n) * 4 + b as u32;
+                thud(&mut buf, at, amp * 0.3, 75.0 + 55.0 * unit(), 0.035, k);
+                knock(&mut buf, at, 300.0 + 350.0 * unit(), amp * 0.16, k);
+                scuff(&mut buf, at, amp * 0.2, 2200.0, k);
+            }
+        }
+    }
+    buf
+}
+
+/// Many voices at once: the recorded shouts and yells, scattered thickly
+/// over the loop, dulled as from a distance.
+fn bed_crowd() -> Buf {
+    use crate::cries::{adv, snab};
+    use crate::voices::{Layer, Take};
+    const SHOUTS: [&str; 12] = [
+        adv!("attackbig0"),
+        adv!("attackbig1"),
+        adv!("attackbig2"),
+        adv!("attackbig3"),
+        adv!("attackbig4"),
+        adv!("attackbig5"),
+        adv!("victory0"),
+        adv!("victory1"),
+        adv!("hurt2"),
+        adv!("hurt6"),
+        snab!("humanYell1"),
+        snab!("humanYell4"),
+    ];
+    let rate = SFX_RATE as f32;
+    let fade = 1.0;
+    let mut unit = units(261);
+    let takes: Vec<Take> = (0..150)
+        .map(|k| {
+            let file = SHOUTS[k % SHOUTS.len()];
+            let at = unit() * (BED_SECONDS + fade - 0.4);
+            Take::new(file, at, -5.0 + 7.0 * unit(), 0.15 + 0.35 * unit())
+        })
+        .collect();
+    let layer = Layer::new(BED_SECONDS + fade)
+        .lay(&takes)
+        .band(180.0, 2600.0)
+        .bloom(0.6);
+    // Down to the beds' rate, and the tail faded into the head to loop.
+    let len = (BED_SECONDS * BED_RATE as f32) as usize;
+    let overlap = (fade * BED_RATE as f32) as usize;
+    let step = rate / BED_RATE as f32;
+    let at = |i: usize| {
+        let x = i as f32 * step;
+        let (j, frac) = (x as usize, x - x.floor());
+        let s = |j: usize| layer.s.get(j).copied().unwrap_or(0.0);
+        s(j) + (s(j + 1) - s(j)) * frac
+    };
+    let samples = (0..len)
+        .map(|i| {
+            if i < overlap {
+                let w = (i as f32 / overlap as f32) * (TAU / 4.0);
+                at(i) * w.dsin() + at(len + i) * w.dcos()
+            } else {
+                at(i)
+            }
+        })
+        .collect();
+    bed_buf(samples)
+}
+
+/// The ground shaking: noise and two low notes, all under 80 Hz.
+fn bed_rumble() -> Buf {
+    let rate = BED_RATE as f32;
+    let len = (BED_SECONDS * rate) as usize;
+    let surge = swell(len, rate, 0.7, 271);
+    let (mut a, mut b, mut floor) = (Pole2::default(), Pole2::default(), OnePole::default());
+    let samples = looped_noise(len, 272, |n, i| {
+        let g = (surge[i % len] + 1.0) * 0.5;
+        let low = b.low(a.low(n, 55.0, rate), 65.0, rate);
+        floor.high(low, 22.0, rate) * (0.55 + 0.45 * g) * 14.0
+    });
+    let mut buf = bed_buf(samples);
+    // Whole cycles in the loop, so it joins.
+    for (f, amp, beat) in [(37.0, 0.25, 0.625), (52.0, 0.18, 0.875)] {
+        buf.at(
+            0.0,
+            |t, _| (TAU * f * t).dsin() * amp * (0.65 + 0.35 * (TAU * beat * t).dsin()),
+            BED_SECONDS,
+            273,
+        );
+    }
+    buf
+}
+
+/// Two lines crashing together: a deep blow, a pile of shields, wood and
+/// steel over a fifth of a second, and the grind that follows.
+fn line_crash() -> Buf {
+    let mut b = Buf::new(1.8, SFX_RATE);
+    thud(&mut b, 0.0, 1.0, 62.0, 0.22, 281);
+    thud(&mut b, 0.04, 0.7, 95.0, 0.12, 282);
+    let mut unit = units(283);
+    for k in 0..26u32 {
+        let at = 0.22 * unit() * unit();
+        let amp = 0.2 + 0.4 * unit();
+        match k % 3 {
+            0 => knock(&mut b, at, 180.0 + 500.0 * unit(), amp, 290 + k),
+            1 => crack(&mut b, at, amp * 0.7, 290 + k),
+            _ => tick(
+                &mut b,
+                at,
+                900.0 + 2600.0 * unit(),
+                amp * 0.5,
+                0.05,
+                290 + k,
+            ),
+        }
+    }
+    debris(&mut b, 0.15, 1.3, 70, 0.22, (300.0, 3200.0), 320);
+    let rate = b.rate;
+    let mut lp = Pole2::default();
+    b.at(
+        0.0,
+        |t, rng| lp.low(rng.noise(), 320.0, rate) * 1.6 * (t / 0.02).min(1.0) * decay(t, 0.45),
+        1.8,
+        321,
+    );
+    b
+}
+
+/// Arrows going over: several shafts' hiss, each rising and then falling in
+/// pitch as it passes, loudest about a third of a second in.
+fn arrow_pass() -> Buf {
+    let mut b = Buf::new(0.9, SFX_RATE);
+    let rate = b.rate;
+    let mut unit = units(331);
+    for k in 0..7u32 {
+        let peak = 0.3 + 0.18 * (unit() - 0.5);
+        let amp = 0.4 + 0.6 * unit();
+        let pitch = 1500.0 + 1400.0 * unit();
+        let (mut hp, mut lp) = (OnePole::default(), Pole2::default());
+        b.at(
+            0.0,
+            |t, rng| {
+                let x = (t - peak) / 0.11;
+                let cutoff = pitch * (1.3 - 0.5 * (x * 1.5).dtanh());
+                let n = lp.low(hp.high(rng.noise(), cutoff * 0.55, rate), cutoff, rate);
+                n * amp * (-x * x).dexp()
+            },
+            0.9,
+            332 + k,
+        );
+    }
+    b
 }
 
 /// Steel turned aside on steel: a bright ring with a sharp tick.
