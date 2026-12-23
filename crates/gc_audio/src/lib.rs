@@ -16,6 +16,8 @@ pub mod bank;
 mod engine;
 pub mod mixer;
 pub mod queue;
+mod reverb;
+pub mod scape;
 
 pub use bank::{
     Bank, BankError, Bus, Clip, ClipSource, Cry, SoundId, VOICE_SECONDS, VoiceLine, write_bank,

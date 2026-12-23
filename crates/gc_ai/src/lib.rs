@@ -745,8 +745,12 @@ impl Minds {
     }
 
     /// A player asks something of its allies: every mind on its side hears
-    /// it. (Who is on whose side is as `world` has it.)
+    /// it. (Who is on whose side is as `world` has it.) One who has given
+    /// up has nothing more to ask.
     pub fn hear(&mut self, world: &World, call: Call) {
+        if world.has_conceded(call.from) {
+            return;
+        }
         for m in &mut self.minds {
             if m.party != call.from && !world.hostile(m.party, call.from) {
                 m.hear(call);

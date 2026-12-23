@@ -1,9 +1,9 @@
 //! An allied player's pings, as a computer ally takes them (docs/18-ai.md,
 //! "AI allies"): "Attack here" brings its army if the odds allow, "Defend
 //! here" and "Danger" bring it to stand by a friend, and "Look here" sends
-//! its scout. It always says yes or no, and why not, in a line of chat and
-//! a ping of its own, and it tells its allies where it goes when it sets
-//! out on an attack.
+//! its scout. It says yes or no, and why not, in a line of chat and a ping
+//! of its own, and it tells its allies where it goes when it sets out on an
+//! attack.
 //!
 //! This is what it is asked and what it says. The Marshal weighs a call
 //! and acts on it (see `Marshal::answer`).
@@ -13,16 +13,20 @@ use glam::Vec2;
 
 use crate::personality::Personality;
 
-/// It says no more than this often, except to answer a call it has taken
-/// up or turned down.
+/// It speaks of its own accord no more than this often.
 const WORDS_EVERY: u32 = 20 * TICKS_PER_SECOND;
-/// The answers to one ally's string of pings come no closer than this: the
-/// call is weighed and acted on all the same.
+/// Its answers come no closer than this: a call between two of them is
+/// weighed and acted on all the same.
 const ANSWERS_EVERY: u32 = 6 * TICKS_PER_SECOND;
-/// How long it goes on with what a call asked for at least, ticks, and at
-/// most, whoever is still there.
-const HOLDS: u32 = 90 * TICKS_PER_SECOND;
+/// It stands by a friend at most this long with no enemy near, on the way
+/// there too (longer than the furthest it goes takes, for the bends in the
+/// road), and at most the other whoever is still there.
+const HOLDS: u32 = 150 * TICKS_PER_SECOND;
 const HOLDS_MOST: u32 = 4 * 60 * TICKS_PER_SECOND;
+/// Its allies' calls send its army somewhere else this many times in this
+/// long: pings one after another would march it to and fro for ever.
+const TURNS_MOST: usize = 4;
+const TURNS_IN: u32 = 5 * 60 * TICKS_PER_SECOND;
 /// Beside its friend with no enemy near for this long, it goes home.
 const QUIET: u32 = 20 * TICKS_PER_SECOND;
 
@@ -74,10 +78,13 @@ pub enum Say {
     TooStrong(usize),
     Towers(usize),
     TooFar,
+    NoWay,
     OwnGates,
     Beaten,
     NobodyToSend,
-    /// In a Siege another ground comes first.
+    /// Its allies' calls have sent it about enough for now.
+    Enough,
+    /// Another ground comes first.
     First(String),
     Holding(String),
     /// It turns back for its own base.
@@ -119,7 +126,7 @@ impl Say {
         use Tone::{Bold, Plain, Wary};
         let tone = Tone::of(p);
         match (self, tone) {
-            (Say::Attacking(n), Bold) => format!("At last! {} go in there.", regiments(*n)),
+            (Say::Attacking(n), Bold) => format!("At last! I go in there with {}.", regiments(*n)),
             (Say::Attacking(n), Wary) => {
                 format!("Very well, together then: I bring {}.", regiments(*n))
             }
@@ -144,18 +151,20 @@ impl Say {
             (Say::Towers(1), _) => "Not yet: they have a tower there.".into(),
             (Say::Towers(n), _) => format!("Not yet: they have {n} towers there."),
             (Say::TooFar, _) => "Too far: I would come too late.".into(),
+            (Say::NoWay, _) => "I can't: I find no way to get at them there.".into(),
             (Say::OwnGates, _) => "I can't: there are enemies at my own buildings.".into(),
             (Say::Beaten, Bold) => "Give me a moment. They will pay for that.".into(),
             (Say::Beaten, _) => "Not now: my army has to gather again.".into(),
             (Say::NobodyToSend, _) => "I have nobody to send for a look.".into(),
+            (Say::Enough, _) => "Not now: you have sent me about enough for the moment.".into(),
             (Say::First(what), _) => format!("Not yet: first we take {what}."),
             (Say::Holding(what), _) => format!("I can't: I am holding {what}."),
             (Say::TurningBack, _) => "Enemies at my own buildings: I have to turn back.".into(),
             (Say::SettingOut(n), Bold) => {
-                format!("I attack here with {}. Come if you dare!", regiments(*n))
+                format!("I march here with {}. Come if you dare!", regiments(*n))
             }
             (Say::SettingOut(n), _) => {
-                format!("I attack here with {}. Come with me.", regiments(*n))
+                format!("I march here with {}. Come with me.", regiments(*n))
             }
         }
     }
@@ -175,6 +184,9 @@ pub struct Calls {
     /// The latest it hasn't weighed yet.
     asked: Option<Call>,
     held: Option<Held>,
+    /// When its allies' calls last sent its army somewhere else, as far
+    /// back as [`TURNS_IN`].
+    turned: Vec<u32>,
     words: Vec<Word>,
     /// When it last said anything, and last answered.
     spoke: Option<u32>,
@@ -193,12 +205,33 @@ impl Calls {
         self.asked.take()
     }
 
-    /// It has said yes to a call, and goes about it.
+    /// Whether a call may send its army somewhere else now (see
+    /// [`TURNS_MOST`]).
+    pub(super) fn may_turn(&mut self, now: u32) -> bool {
+        self.turned.retain(|&t| now < t + TURNS_IN);
+        self.turned.len() < TURNS_MOST
+    }
+
+    /// It has said yes to a call that sends its army somewhere else.
+    pub(super) fn turn(&mut self, now: u32) {
+        self.turned.push(now);
+        self.held = None;
+        self.hold(now);
+    }
+
+    /// It has said yes to a call. One already in hand goes on from when it
+    /// was taken up.
     pub(super) fn hold(&mut self, now: u32) {
-        self.held = Some(Held {
+        self.held.get_or_insert(Held {
             since: now,
             quiet_since: None,
         });
+    }
+
+    /// Whether it is about something an ally asked for, and has not been for
+    /// longer than [`HOLDS_MOST`].
+    pub(super) fn in_hand(&self, now: u32) -> bool {
+        self.held.is_some_and(|h| now < h.since + HOLDS_MOST)
     }
 
     /// It goes about something else. Whether a call was still in hand.
@@ -290,8 +323,9 @@ mod tests {
         assert!(!c.done(50 * S, true, false));
         assert!(!c.done(69 * S, true, false));
         assert!(c.done(70 * S, true, false));
-        // Held up on the way with nothing there, or fighting on for ever.
-        assert!(c.done(91 * S, false, false));
+        // Two minutes on the way, held up there with nothing about, or fighting on for ever.
+        assert!(!c.done(120 * S, false, false));
+        assert!(c.done(151 * S, false, false));
         assert!(!c.done(200 * S, true, true));
         assert!(c.done(241 * S, true, true));
     }
@@ -311,5 +345,55 @@ mod tests {
         assert!(words[1].line.contains("1 regiment") && !words[1].line.contains("regiments"));
         assert_eq!(words[2].sign, at);
         assert!(c.words().is_empty());
+    }
+
+    #[test]
+    fn a_string_of_calls_does_not_march_it_about_for_ever() {
+        let mut c = Calls::default();
+        for i in 0..TURNS_MOST as u32 {
+            assert!(c.may_turn(i * S));
+            c.turn(i * S);
+        }
+        assert!(!c.may_turn(10 * S));
+        assert!(c.may_turn(TURNS_IN), "the first is long enough ago");
+        // Asked again for what it is about, it doesn't start afresh.
+        c.turn(0);
+        c.hold(200 * S);
+        assert!(c.in_hand(HOLDS_MOST - 1) && !c.in_hand(HOLDS_MOST));
+        assert!(c.done(HOLDS_MOST, true, true));
+    }
+
+    #[test]
+    fn every_line_is_short_and_plain() {
+        for p in crate::personality::all() {
+            for n in [1, 40] {
+                let ground = || "the ground of act 3".to_string();
+                for say in [
+                    Say::Attacking(n),
+                    Say::Coming(n),
+                    Say::Looking,
+                    Say::TooFew(0),
+                    Say::TooFew(n),
+                    Say::TooStrong(n),
+                    Say::Towers(n),
+                    Say::TooFar,
+                    Say::NoWay,
+                    Say::OwnGates,
+                    Say::Beaten,
+                    Say::NobodyToSend,
+                    Say::Enough,
+                    Say::First(ground()),
+                    Say::Holding(ground()),
+                    Say::TurningBack,
+                    Say::SettingOut(n),
+                ] {
+                    let line = say.words(p);
+                    // (A chat line over the network is cut at 120.)
+                    assert!(line.len() <= 120 && line.is_ascii(), "{line}");
+                    let many = line.contains("regiments") || line.contains("towers");
+                    assert!(n > 1 || !many, "{line}");
+                }
+            }
+        }
     }
 }

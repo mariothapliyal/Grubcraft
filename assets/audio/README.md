@@ -1,6 +1,6 @@
 # Audio assets
 
-`sounds.gcsnd` is the game's whole sound bank: 90 sounds (synthesised effects, battle cries and unit voice lines layered from recordings, blows, weather, habitat, fire and battle-layer beds, and 9 music loops; the list is `SoundId` in `crates/gc_audio/src/bank.rs`), compressed as IMA ADPCM (about 2.7 MB). The game embeds it with `include_bytes!` (`crates/gc_game/src/sounds.rs`).
+`sounds.gcsnd` is the game's whole sound bank: 100 sounds (synthesised effects, battle cries and unit voice lines layered from recordings, blows, weather, habitat, fire and battle-layer beds, and 9 music loops; the list is `SoundId` in `crates/gc_audio/src/bank.rs`), compressed as IMA ADPCM (about 3.3 MB). The game embeds it with `include_bytes!` (`crates/gc_game/src/sounds.rs`).
 
 ## Where the sounds come from
 
@@ -56,6 +56,12 @@ Commit the rewritten `sounds.gcsnd` and its `sounds.manifest` (baker version, ba
 | `BedClashSmall` / `BedClashLarge` | 8 s loops | Battle layers: distant clashes of steel over a faint haze (few and far apart); the same crowded over a steady roar |
 | `BedRainArmour` | 8 s loop | Battle layer: rain pattering on helmets and mail (a dense scatter of tiny pings over a bright hiss) |
 | `BedInsects` | 8 s loop | Land layer: the whine and trilling chirps of fen insects, over the fen's drone |
+| `BedMarchEmber` / `BedMarchBrood` / `BedMarchChoir` / `BedMarchConcord` | 8 s loops | Battle layer: a body of men walking: straw sandals and wooden knocks; scuttling claws; glass chiming on stone; bone on earth |
+| `BedHoofTrot` / `BedHoofGallop` | 8 s loops | Battle layer: many horses, two beats at a trot, three at a gallop |
+| `BedCrowd` | 8 s loop | Battle layer: a roar of many voices, scattered from the CC0 shouts and yells (the sources of the cries) and dulled |
+| `BedRumble` | 8 s loop | Battle layer: noise and two low notes, all under 80 Hz |
+| `LineCrash` | 1.80 s | A charge hits home: a deep blow, shields, wood and steel piling up, debris |
+| `ArrowPass` | 0.90 s | A volley passes over the camera |
 | `MusicCalm` | 19.2 s loop | Shakuhachi-style flute over a drone, sparse taiko, plucked string (D hirajoshi, 100 bpm) |
 | `MusicBattle` | 19.2 s loop | Taiko on every beat with fills, plucked ostinato, brass pad. Same length as the calm loop; the two play in step and crossfade with battle intensity |
 | `MusicBroodCalm` / `MusicBroodBattle` | 14.55 s loops | The Brood's theme (E phrygian dominant, 132 bpm): a buzzing wing-beat drone, ticks like mandibles, a high plucked chitter and a climbing keen; the battle layer adds drums, a gnawing bass, tritone stabs and risers |
@@ -65,9 +71,9 @@ Commit the rewritten `sounds.gcsnd` and its `sounds.manifest` (baker version, ba
 
 ## Ambient beds
 
-The four beds are not one-shots: the mixer plays each continuously at a level, pan and muffling the game sets (`Command::Bed`), gliding to new values so nothing clicks. They are synthesised by `tools/gc_sfx/src/synth.rs` from filtered noise shaped by slow random swells, each built longer than the loop and its tail crossfaded into its head so the join cannot be heard; all four are original work with no licence to track. `crates/gc_game/src/sounds.rs` drives them: the battle roar from the regiments in contact that the player can see, and wind, water and woods from the ground (cover, water line and height) round the camera. Distance also takes the highs off every placed one-shot (`Command::Play` has a `dull` byte), and a `pitch` byte plays it faster or slower (blows are pitched by weapon). Beds are indexed by `SoundId::BEDS`: wind, water, woods, battle roar, the five lands, rain, fire, then four layers over the roar: distant clashes (small fight), distant clashes (large fight), rain on armour and the fen's insects.
+Beds are not one-shots: the mixer plays each continuously at a level, pan and muffling the game sets (`Command::Bed`), gliding to new values so nothing clicks. They are synthesised by `tools/gc_sfx/src/synth.rs` from filtered noise shaped by slow random swells, each built longer than the loop and its tail crossfaded into its head so the join cannot be heard; all are original work with no licence to track (`BedCrowd` is layered from the CC0 recordings). `crates/gc_game/src/sounds.rs` drives them: the battle roar from the regiments in contact that the player can see, and wind, water and woods from the ground (cover, water line and height) round the camera. Distance also takes the highs off every placed one-shot (`Command::Play` has a `dull` byte), and a `pitch` byte plays it faster or slower (blows are pitched by weapon). Beds are indexed by `SoundId::BEDS`: wind, water, woods, battle roar, the five lands, rain, fire, then four layers over the roar: distant clashes (small fight), distant clashes (large fight), rain on armour and the fen's insects, then the battle's: feet by faction, hooves, the crowd and the rumble.
 
-The layers are mixed in `sounds.rs` (`fight_layers`) from what the battle bed already knows. Fight size is the sum of nearness of the fights in earshot: the small-fight clashes fade out and the large-fight ones fade in as it grows from 1.5 to 5; both carry the battle bed's pan and are never crisper than a little muffled. Rain on armour is the rain's strength times the square root of the battle bed's level, so it needs rain and fighting both. The fen's insects follow the fen's share of the ground round the camera, are quieter when there is fighting (down to 40%) or rain (down to 30%), and fade with the zoom like the other land beds. Every bed's level also carries the Effects slider.
+The battle's levels come from `crates/gc_audio/src/scape.rs`: a log curve over the men engaged, walking or riding near the camera, in regiment equivalents. The small-fight clashes turn into the large-fight ones from 2 regiments to 12; both carry the battle bed's pan. Rain on armour is the rain's strength times the square root of the battle bed's level, so it needs rain and fighting both. The fen's insects follow the fen's share of the ground round the camera, are quieter when there is fighting (down to 40%) or rain (down to 30%), and fade with the zoom like the other land beds. Every bed's level also carries the Effects slider.
 
 ## Battle cries
 
@@ -97,7 +103,7 @@ At most one voice line sounds at a time: a line has the floor for 1.1 s (`VOICE_
 
 ## Volume sliders
 
-Every sound goes out through `Sounds::emit`, which scales its gain by one Settings slider before the mixer applies Master (and mute): **Effects** for battle, weather, siege and first-person sounds and every bed, **Unit voices** for the battle cries and the voice lines, **Interface** for the clicks. **Music** is the mixer's music volume (and N), **Master** the mixer's master volume (and M). Changing a slider applies at once (the beds are sent again with the new level).
+The mixer puts every sound on its slider's bus (`SoundId::bus`) and applies Master (and mute) over all: **Effects** for battle, weather, siege and first-person sounds and every bed, **Unit voices** for the battle cries and the voice lines, **Interface** for the clicks. **Music** is the mixer's music volume (and N), **Master** the mixer's master volume (and M). Changing a slider applies at once.
 
 ## Music themes
 
