@@ -192,7 +192,7 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 | `assets/scenery-ultra.pak` | 19.6 | `gc_artbake` |
 | `assets/detail-ultra.pak`, `detail.pak` | 14.1, 2.6 | `gc_artbake` |
 | `assets/scenery.pak` | 1.2 | `gc_scenebake` |
-| `assets/audio/sounds.gcsnd` | 2.7 | `gc_sfx` |
+| `assets/audio/sounds.gcsnd` | 3.3 | `gc_sfx` |
 
 Packs are committed, uncompressed, and must match a fresh bake (the CI job "Packs"). `gc_game/build.rs` bakes
 `data/` into `grubcraft.pak`, and `gc_art/build.rs` joins the model packs into one 320 MB `models.pak`, only when one
