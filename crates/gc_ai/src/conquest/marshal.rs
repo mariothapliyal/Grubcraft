@@ -1345,17 +1345,15 @@ impl Marshal {
     /// Whether the fight those out on its attack are in, away from home,
     /// is lost (see [`Withdrawal::lost`]): its men and its allies' about it
     /// against the enemies and the towers there. (A guard's fight with
-    /// raiders is not the attack's.)
+    /// raiders is not the attack's, nor is that of a few ahead of the rest:
+    /// see [`most_are_at`].)
     fn fight_is_lost(&mut self, s: &Sense, army: &[&Seen]) -> bool {
         let away = |at: Vec2| self.rally.is_none_or(|r| r.distance(at) > BATTLE_REACH);
-        let attack = |at: Vec2| {
-            (self.out.iter().filter_map(|h| s.view.get(*h)))
-                .any(|r| r.pos.distance(at) <= BATTLE_REACH)
-        };
+        let out = || self.out.iter().filter_map(|h| s.view.get(*h));
         let at = (self.battle.as_ref())
             .filter(|b| s.plan.draws_off && b.quiet_since.is_none())
             .map(|b| b.at)
-            .filter(|&at| away(at) && attack(at));
+            .filter(|&at| away(at) && most_are_at(out(), at));
         let Some(at) = at else {
             self.withdrawal.at_ease();
             return false;
@@ -3085,6 +3083,21 @@ fn centroid_of(view: &Perception, hs: &[RegimentHandle]) -> Option<Vec2> {
     (!rs.is_empty()).then(|| centroid(&rs))
 }
 
+/// Whether at least half the soldiers of `out` are by the battle at `at`: a
+/// few who meet the enemy ahead of the rest, and lose, don't turn the whole
+/// army round.
+fn most_are_at<'a>(out: impl Iterator<Item = &'a Seen>, at: Vec2) -> bool {
+    let (mut by, mut all) = (0u32, 0u32);
+    for r in out {
+        let soldiers = u32::from(r.models);
+        all += soldiers;
+        if r.pos.distance(at) <= BATTLE_REACH {
+            by += soldiers;
+        }
+    }
+    by > 0 && by * 2 >= all
+}
+
 /// Whether an attack has cost too much and falls back: down to less than
 /// [`FALL_BACK_SHARE`] of the soldiers it set out with (`left` of
 /// `set_out_with`), or nobody out on it any more (all pulled out to refill,
@@ -3096,6 +3109,19 @@ fn cost_too_much(out: &[RegimentHandle], left: u32, set_out_with: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_few_ahead_of_the_army_do_not_turn_it_round() {
+        let army = |ahead: u32| -> Vec<Seen> {
+            (0..6)
+                .map(|i| Seen::stub(i, if i < ahead { 0.0 } else { 100.0 }, 0.0))
+                .collect()
+        };
+        assert!(!most_are_at(army(2).iter(), Vec2::ZERO));
+        assert!(most_are_at(army(3).iter(), Vec2::ZERO));
+        assert!(most_are_at(army(6).iter(), Vec2::ZERO));
+        assert!(!most_are_at([].iter(), Vec2::ZERO));
+    }
 
     #[test]
     fn an_attack_with_nobody_left_out_falls_back() {
