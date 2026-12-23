@@ -304,21 +304,22 @@ impl Mind {
     }
 
     /// Look (when it's time to) and append the orders due now to `out`.
-    /// `world` is what `view` was captured from; a Warlord borrows its map
-    /// to rehearse on.
+    /// `world` is what `view` was captured from, and `crests` its floods
+    /// (see [`river::crests`]); a Warlord borrows its map to rehearse on.
     pub fn tick(
         &mut self,
         view: &Perception,
         terrain: &Arc<Terrain>,
         world: &World,
+        crests: &[river::Crest],
         out: &mut Vec<PlayerCommand>,
     ) {
         // A Recruit only keeps off fords the river has shut: it reads no
         // crests.
         let crests = if self.knobs.river >= river::RiverUse::Times {
-            river::crests(world)
+            crests
         } else {
-            Vec::new()
+            &[]
         };
         if let Some(realm) = &mut self.realm {
             let ctx = captain::Ctx {
@@ -330,7 +331,7 @@ impl Mind {
                 rng: &mut self.rng,
                 journal: &mut self.journal,
                 next_slip: &mut self.next_slip,
-                crests: &crests,
+                crests,
             };
             realm.tick(world, ctx, out);
             // No fires of its own in Conquest: its workers and buildings
@@ -355,7 +356,7 @@ impl Mind {
                 rng: &mut self.rng,
                 journal: &mut self.journal,
                 next_slip: &mut self.next_slip,
-                crests: &crests,
+                crests,
             };
             self.captain.think(&mut ctx, &mut self.wants);
             self.smoke_out(view, world);
@@ -369,7 +370,7 @@ impl Mind {
                 terrain,
                 party: self.party,
                 river: self.knobs.river,
-                crests: &crests,
+                crests,
                 eyes: &eyes,
             };
             hazards.get_clear(|_| true, &mut self.wants);
@@ -755,15 +756,16 @@ impl Minds {
         // Regiments hidden in cover or fog of war are hidden from the
         // computer players too (docs/20-ambushes.md).
         let fair = world.terrain().has_cover() || world.fog();
+        let crests = river::crests(world);
         cost::take();
         for m in &mut self.minds {
             if fair {
                 let mut sight = std::mem::take(&mut m.sight);
                 cost::timed(cost::Planner::Sight, || sight.capture_for(world, m.party));
-                m.tick(&sight, &self.terrain, world, out);
+                m.tick(&sight, &self.terrain, world, &crests, out);
                 m.sight = sight;
             } else {
-                m.tick(&self.view, &self.terrain, world, out);
+                m.tick(&self.view, &self.terrain, world, &crests, out);
             }
             self.costs.push((m.party, cost::take()));
         }

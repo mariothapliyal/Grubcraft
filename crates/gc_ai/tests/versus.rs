@@ -662,10 +662,11 @@ fn the_reader_names_the_enemy_plan_before_contact() {
         let mut out = Vec::new();
         for _ in 0..15 * 20 {
             view.capture(&world);
+            let crests = gc_ai::river::crests(&world);
             reading.tick(&view, &terrain, &world);
             out.clear();
             for m in &mut minds {
-                m.tick(&view, &terrain, &world, &mut out);
+                m.tick(&view, &terrain, &world, &crests, &mut out);
             }
             world.tick(&out);
         }

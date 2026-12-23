@@ -183,50 +183,47 @@ pub fn crests(world: &World) -> Vec<Crest> {
     let fronts: Vec<(&Front, Vec2, bool)> = (rivers.fronts())
         .map(|f| (f, set_off(rivers, f), told(f)))
         .collect();
+    let high = (HIGH_SECONDS + FALL_SECONDS) * TICKS_PER_SECOND;
     let mut out = Vec::new();
     for (s, fords) in rivers.ford_groups() {
+        // When each crest gets there and falls again.
+        let mut coming: Vec<(u32, u32, Band, bool, Vec2)> = (fronts.iter())
+            .filter_map(|&(f, from, warned)| {
+                let c = rivers.arriving(s, f)?;
+                let arrives = now + c.seconds * TICKS_PER_SECOND;
+                Some((arrives, arrives + high, Band::of(c.crest), warned, from))
+            })
+            .filter(|&(_, _, band, ..)| band >= Band::Flood)
+            .collect();
+        let band = Band::of(rivers.reading(s, 0).rise);
+        let up = band >= Band::Flood || fords.iter().any(|&(y, x)| rivers.shuts(x, y));
+        if coming.is_empty() && !up {
+            continue;
+        }
         let ford: Vec<(i32, i32)> = (fords.iter().map(|&(y, x)| (x, y)))
             .filter(|&t| !world.terrain().on_deck(to_fx_vec(tile_mid(t))))
             .collect();
         if ford.is_empty() {
             continue;
         }
-        let n = ford.len() as f32;
-        let at = (ford.iter()).fold(Vec2::ZERO, |a, &t| a + tile_mid(t)) / n;
-        let crest = |arrives: u32, high: u32, band: Band, warned: bool, from: Vec2| Crest {
-            ford: ford.clone(),
-            at,
-            arrives,
-            clears: arrives + high * TICKS_PER_SECOND,
-            band,
-            warned,
-            from,
-        };
-        let before = out.len();
-        for &(f, from, warned) in &fronts {
-            let Some(c) = rivers
-                .arriving(s, f)
-                .filter(|c| Band::of(c.crest) >= Band::Flood)
-            else {
-                continue;
-            };
-            let arrives = now + c.seconds * TICKS_PER_SECOND;
-            out.push(crest(
-                arrives,
-                HIGH_SECONDS + FALL_SECONDS,
-                Band::of(c.crest),
-                warned,
-                from,
-            ));
-        }
+        let at = (ford.iter()).fold(Vec2::ZERO, |a, &t| a + tile_mid(t)) / ford.len() as f32;
         // A crest gone by with the water still high over the ford, or the
         // ford still shut: plain to see, and it falls within the time a
         // crest takes to.
-        let band = Band::of(rivers.reading(s, 0).rise);
-        let shut = rivers.shuts(ford[0].0, ford[0].1);
-        if out.len() == before && (shut || band >= Band::Flood) {
-            out.push(crest(now, FALL_SECONDS, band, true, at));
+        if coming.is_empty() {
+            coming.push((now, now + FALL_SECONDS * TICKS_PER_SECOND, band, true, at));
         }
+        out.extend(
+            (coming.into_iter()).map(|(arrives, clears, band, warned, from)| Crest {
+                ford: ford.clone(),
+                at,
+                arrives,
+                clears,
+                band,
+                warned,
+                from,
+            }),
+        );
     }
     out
 }
