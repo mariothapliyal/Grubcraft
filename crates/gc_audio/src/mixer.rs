@@ -125,30 +125,36 @@ impl Cursor {
 
     /// The next stored sample, wrapping if the clip loops.
     fn pull(&mut self, clip: &Clip) -> Option<f32> {
-        if self.bridge == 0 && self.next >= clip.samples {
-            if !clip.looped || clip.samples == 0 {
-                return None;
-            }
-            self.decoder = Decoder::new();
-            self.next = 0;
-            loop {
-                let code = self.code(clip);
-                self.bridge_to = self.decode(code);
-                self.bridge += 1;
-                // The largest step, up or down: still catching up.
-                let behind = code & 7 == 7;
-                if !behind || self.bridge == LOOP_BRIDGE.min(clip.samples) {
-                    break;
-                }
-            }
-            self.bridge_step = (self.bridge_to - self.s1) / self.bridge as f32;
-        }
         if self.bridge > 0 {
             self.bridge -= 1;
             return Some(self.bridge_to - self.bridge_step * self.bridge as f32);
         }
+        if self.next >= clip.samples {
+            return self.come_round(clip);
+        }
         let code = self.code(clip);
         Some(self.decode(code))
+    }
+
+    /// The first sample of the next time round, if the clip loops: on the
+    /// bridge to where the decoder has caught up.
+    #[cold]
+    fn come_round(&mut self, clip: &Clip) -> Option<f32> {
+        if !clip.looped || clip.samples == 0 {
+            return None;
+        }
+        self.decoder = Decoder::new();
+        self.next = 0;
+        let mut behind = true;
+        while behind && self.bridge < LOOP_BRIDGE.min(clip.samples) {
+            let code = self.code(clip);
+            self.bridge_to = self.decode(code);
+            self.bridge += 1;
+            // The largest step, up or down: still catching up.
+            behind = code & 7 == 7;
+        }
+        self.bridge_step = (self.bridge_to - self.s1) / self.bridge as f32;
+        self.pull(clip)
     }
 
     /// The 4-bit code at `next`, which must be in the clip.
