@@ -180,11 +180,13 @@ What a regiment is doing, and why it is shaken, shows in four places (`gc_ui::or
 
 ## Plates over regiments
 
-A small plate stands over each regiment your side can see: a strip in its side's colour (yellow while it wavers, white while it routs), the unit's portrait on that colour, its strength with a tick at the breaking point, and a gold mark for each veteran rank. A selected regiment's plate has a pale edge and its order's picture beside it. A hero's plate is larger, with its level and hit points; an enemy hero's has a gold edge.
+A small plate stands over each regiment your side can see: a strip in its side's colour, the unit's mark (sword, spear or bow) on that colour, its strength with a tick at the breaking point (not on an enemy's: it would tell of a general near it), and a gold mark for each veteran rank. A selected regiment's plate has a pale edge and its order's picture beside it. A hero's plate is larger, with its level and hit points; an enemy hero's has a gold edge.
 
-**Settings, Interface, Unit plates** says when: *Always*, *In fights* (the default: fighting or shaken, and whatever is selected or under the mouse) or *Holding Alt*. Holding `Alt` shows every plate in any of the three, beside its work with pings. Workers have a plate only when selected, under the mouse or with `Alt`.
+**Settings, Interface, Unit plates** says when: *Always*, *In fights* (the default: in melee, shaken, or having shot or been shot at in the last 12 seconds, and whatever is selected or under the mouse) or *Holding Alt*. Holding `Alt` shows every plate in any of the three, beside its work with pings. Workers have a plate only when selected, under the mouse or with `Alt`.
 
-Plates stay inside the battlefield, clear of the top bar and the bottom panels. One that would cover another steps up, heroes and selected regiments keeping their places. Zoomed far out they shrink to the strip and the bar, and the Commander View's flags take their place. First person has none. A plate takes no click: what is under it has the mouse. Nothing under fog or hiding in cover is plated (your own hidden regiments only when selected or under the mouse).
+Plates stay inside the battlefield, clear of the top bar and the bottom panels. One that would cover another steps up, heroes and selected regiments keeping their places. Zoomed far out they shrink to the strip and the bar, and the Commander View's flags take their place. First person has none. A plate takes no click: what is under it has the mouse. Nothing under fog or hiding in cover is plated (your side's own hidden regiments only when selected, under the mouse or with `Alt`: their green flag marks them). A replay's viewer sees every regiment's.
+
+A wavering or routing regiment plants its standard on the field, and its plate stands clear above it. From farther off (camera distance over 50), where the standard is too small to read, the right part of the plate's strip tells it: yellow wavering, white routing. In a crowd the regiments that matter least get the small plate first, so the panels and tooltips always have room.
 
 ## Readability on the battlefield
 

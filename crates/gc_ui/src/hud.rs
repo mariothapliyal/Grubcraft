@@ -2907,6 +2907,7 @@ mod tests {
         alerts: &'a [Alert],
         groups: GroupBar<'a>,
         grid: Option<[GridSlot<'a>; GRID_SLOTS]>,
+        help: Option<HelpScroll<'a>>,
     }
 
     fn run(hud: &mut Hud, input: HudInput, cards: &[Card]) -> (Vec<HudEvent>, DrawList) {
@@ -2946,7 +2947,7 @@ mod tests {
             grid: &grid,
             status: StatusStrip::default(),
             selection: extras.selection,
-            help: None,
+            help: extras.help,
             minimap: MinimapData {
                 map_tiles: 256.0,
                 picture: &t,
@@ -3514,6 +3515,48 @@ mod tests {
         assert!(n < 40 && n as i32 * (w + CARD_GAP) - CARD_GAP <= 600);
         let (_, n) = card_fit(10, 5);
         assert_eq!(n, 1);
+    }
+
+    /// The Scroll, a full tray and grid, and a tooltip. The plates over
+    /// regiments take what these leave of the list.
+    #[test]
+    fn a_full_hud_with_the_scroll_open_leaves_room_for_plates() {
+        let mut hud = Hud::default();
+        let cards: Vec<Card> = (0..40).map(card).collect();
+        let mut notes = vec!["A line of what the computer players are up to now".to_string(); 12];
+        notes.push("Placing Yari Ashigaru for Red, 28 soldiers".into());
+        let mut quads = 0;
+        for now_ms in [0, 5000] {
+            let extras = Extras {
+                help: Some(HelpScroll {
+                    notes: &notes,
+                    sandbox_tools: true,
+                }),
+                grid: Some(std::array::from_fn(|_| GridSlot {
+                    label: "The Weeping Colossus",
+                    price: "300/100",
+                    state: SlotState::Blocked,
+                    icon: Icon::Sword,
+                    tip: "A long line about what this one does, and when it is worth it.",
+                    lock: Some(2),
+                    ..GridSlot::default()
+                })),
+                ..Extras::default()
+            };
+            let input = HudInput {
+                mouse: {
+                    let r = HudLayout::new((1920, 1080)).grid;
+                    (r.x + 10, r.y + 10)
+                },
+                now_ms,
+                ..HudInput::default()
+            };
+            quads = run_on((1920, 1080), &mut hud, input, &cards, extras)
+                .1
+                .quads
+                .len();
+        }
+        assert!(quads < crate::draw::MAX_QUADS - 3500, "{quads}");
     }
 
     #[test]

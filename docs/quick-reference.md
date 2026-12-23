@@ -66,7 +66,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - Selected gate: `Q` Auto, `W` Locked, `E` Open. Selected wall: `U` raises its stretch a level. No wall selected: `U` opens the Guide.
 
 **Camera**
-- Plates over regiments: side colour (yellow wavering, white routing), portrait, strength with the breaking tick, veteran marks; heroes show level and hit points, enemy heroes a gold edge. Settings > Interface > Unit plates: Always, In fights (default, plus selected and hovered) or Holding Alt. `Alt` shows them all. Clicks go through them.
+- Plates over regiments: side colour, unit mark, strength with the breaking tick (your side's only), veteran marks; from afar the strip's right part turns yellow (wavering) or white (routing), near by the planted standard tells it; heroes show level and hit points, enemy heroes a gold edge. Settings > Interface > Unit plates: Always, In fights (default: melee, shots given or taken, shaken; plus selected and hovered) or Holding Alt. `Alt` shows them all. Clicks go through them.
 - Arrow keys and screen edges pan. The wheel zooms on the ground under the pointer (about the middle over the bar or a panel). `Alt`+middle-drag rotates. `Home` or a middle-click resets rotation. `,` and `.` turn the view.
 - `Ctrl`+`Shift`+`F2` to `F5` saves a view; `Shift`+`F2` to `F5` goes back to it (for this match).
 - Settings > Controls: **Smooth camera** (on) eases pans, zooms and short jumps; **Camera pan speed** 50 to 200%; **Edge scrolling** (on).

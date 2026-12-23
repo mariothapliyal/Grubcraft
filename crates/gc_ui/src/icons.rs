@@ -574,6 +574,15 @@ pub fn icon(draw: &mut DrawList, r: Rect, icon: Icon, color: Color) {
     }
 }
 
+/// How many quads [`icon`] draws `icon` with.
+pub fn icon_quads(icon: Icon) -> usize {
+    let runs = |line: &str| line.split('.').filter(|run| !run.is_empty()).count();
+    match icon {
+        Icon::None => 0,
+        _ => icon.rows().iter().map(|line| runs(line)).sum(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

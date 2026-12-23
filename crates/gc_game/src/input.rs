@@ -123,6 +123,14 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(f) => {
                 r.input.focused = f;
+                // So are Alt (as in Alt+Tab), Shift and the rest: plates and
+                // orders must not go by a key nobody holds.
+                if !f {
+                    r.input.alt = false;
+                    r.input.shift = false;
+                    r.input.command = false;
+                    r.input.ctrl_cmd = false;
+                }
                 // Whatever was down is let go outside the window, unseen;
                 // and the click that comes back in is not an order.
                 r.person_buttons_reset();
