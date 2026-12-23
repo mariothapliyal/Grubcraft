@@ -1301,15 +1301,20 @@ impl<N: Network> Menu<N> {
         // champions may duel before a battle with a computer player. A
         // Conquest match has no Army, and which victories count and how
         // fast its seasons turn take the room.
-        let footer = |x: i32, w: i32| Rect::new(panel.x + x, panel.bottom() - 52, w, 44);
+        let start = Rect::new(panel.right() - 24 - 200, panel.bottom() - 56, 200, 48);
+        let footer = |x: i32, w: i32| {
+            let w = w.min(start.x - 8 - (panel.x + x));
+            Rect::new(panel.x + x, panel.bottom() - 52, w, 44)
+        };
         // A Conquest match has four settings there, in two rows of two
         // half-height steppers: Victory and Seasons over Titan Events and
         // Gut Fog.
+        let half_w = 234.min((start.x - 8 - (panel.x + 172) - 8) / 2);
         let half = |col: i32, row: i32| {
             Rect::new(
-                panel.x + 172 + col * (234 + 8),
+                panel.x + 172 + col * (half_w + 8),
                 panel.bottom() - 52 + row * 23,
-                234,
+                half_w,
                 21,
             )
         };
@@ -1526,10 +1531,12 @@ impl<N: Network> Menu<N> {
         // end, the weather on the map code's row. One row (a short screen,
         // no picture): both narrower, side by side at the code row's end.
         let two_rows = strip_h >= 2 * sp(36) + sp(4);
+        let field_x = x + text_width("Map code", 1) + 8;
+        let code_end = field_x + CODE_BOX_W + 8 + 52 + 8 + 96;
         let sky_w = if two_rows {
             TIME_OF_DAY_W
         } else {
-            SKY_NARROW_W
+            SKY_NARROW_W.min((strip.right() - code_end) / 2 - 8)
         };
         let time_r = Rect::new(strip.right() - sky_w, strip.y, sky_w, sp(36));
         let weather_r = if two_rows {
@@ -1584,9 +1591,8 @@ impl<N: Network> Menu<N> {
         let code_r = Rect::new(x, strip.bottom() - sp(36), w, sp(36));
         let text_y = code_r.y + (code_r.h - 16) / 2;
         ui.label(code_r.x, text_y, 1, theme::INK_MUTED, "Map code");
-        let field_x = code_r.x + text_width("Map code", 1) + 8;
         if lobby.is_host {
-            let field = Rect::new(field_x, code_r.y, 180, code_r.h);
+            let field = Rect::new(field_x, code_r.y, CODE_BOX_W, code_r.h);
             let use_r = Rect::new(field.right() + 8, code_r.y, 52, code_r.h);
             let new_r = Rect::new(use_r.right() + 8, code_r.y, 96, code_r.h);
             if let Some(seed) = self.code_box(ui, field, use_r, settings.map_seed) {
@@ -1810,8 +1816,7 @@ impl<N: Network> Menu<N> {
             self.go(ui, Screen::Army);
         }
         if lobby.is_host {
-            let go = Rect::new(panel.right() - 24 - 200, btn_y - 4, 200, 48);
-            if ui.button(go, "Start", ButtonStyle::Primary, blocker.is_none()) {
+            if ui.button(start, "Start", ButtonStyle::Primary, blocker.is_none()) {
                 match self.net.start_match() {
                     Ok(start) => action = MenuAction::StartMatch(start),
                     Err(e) => self.message = Some((e.to_string(), true)),
@@ -2344,15 +2349,22 @@ impl<N: Network> Menu<N> {
 /// Width of the lobby's "Time of day" stepper.
 const TIME_OF_DAY_W: i32 = 264;
 
-/// How wide the time of day and the weather are when the lobby's map strip
-/// is a single row and they share it with the map code.
+/// How wide the time of day and the weather are, at most, when the lobby's
+/// map strip is a single row and they share it with the map code.
 const SKY_NARROW_W: i32 = 200;
+
+/// Width of the lobby's box for the map code.
+const CODE_BOX_W: i32 = 180;
+
+/// The lowest a player's row gets, in pixels: a button and its edges.
+const LEAST_ROW: i32 = 32;
 
 /// How tall the lobby's player rows are and how big the map picture is
 /// (its side in pixels, 0 for none), on a screen `screen_h` tall at scale
 /// `k`. The picture gets 96 pixels (scaled) when there is room; the rows
 /// give up a little height first, then the picture gets smaller, and on a
-/// short screen the picture goes and only the map code row remains.
+/// short screen the picture goes and only the map code row remains, with
+/// rows as low as [`LEAST_ROW`].
 fn lobby_sizes(screen_h: i32, k: f32) -> (i32, i32) {
     let sp = |n: i32| (n as f32 * k).round() as i32;
     let avail = screen_h - 24;
@@ -2363,18 +2375,18 @@ fn lobby_sizes(screen_h: i32, k: f32) -> (i32, i32) {
     let total = |row: i32, strip: i32| fixed + strip + MAX_PLAYERS as i32 * (row + gap);
     let code_row = sp(36);
     // The tallest rows that fit under a strip `strip` tall.
-    let rows_for = |strip: i32| {
+    let rows_for = |strip: i32, least: i32| {
         let over = (total(full_row, strip) - avail).max(0);
         let give = (over + MAX_PLAYERS as i32 - 1) / MAX_PLAYERS as i32;
-        full_row - give.min(full_row - min_row)
+        (full_row - give).max(least)
     };
     let want = sp(96);
-    let row = rows_for(want);
+    let row = rows_for(want, min_row);
     let side = want - (total(row, want) - avail).max(0);
     if side >= sp(64) {
         (row, side)
     } else {
-        (rows_for(code_row), 0)
+        (rows_for(code_row, LEAST_ROW), 0)
     }
 }
 
@@ -4218,11 +4230,12 @@ mod tests {
 
     #[test]
     fn lobby_sizes_keep_the_rows_tall_enough_and_the_picture_big_enough() {
-        for h in [506, 540, 600, 720, 760, 900, 1080, 1440] {
+        for h in [480, 506, 540, 600, 720, 760, 900, 1080, 1440] {
             let k = (h as f32 / 720.0).clamp(0.72, 1.0);
             let sp = |n: i32| (n as f32 * k).round() as i32;
             let (row, side) = lobby_sizes(h, k);
-            assert!(row >= sp(48) && row <= sp(56), "{h}: rows {row}");
+            let least = if side == 0 { LEAST_ROW } else { sp(48) };
+            assert!(row >= least && row <= sp(56), "{h}: rows {row}");
             assert!(
                 side == 0 || (sp(64)..=sp(96)).contains(&side),
                 "{h}: {side}"
@@ -4320,7 +4333,36 @@ mod tests {
                 h.ui.end_frame();
                 let what = format!("{page:?} for {mode:?}");
                 crate::text_check::text_keeps_to_its_place(&what, &h.ui.draw, screen);
+                crate::text_check::no_text_is_half_covered(&what, &h.ui.draw, screen);
             }
+        }
+        // A hosted lobby with its join codes, as friends reach it.
+        for (screen, mode) in crate::text_check::screens().into_iter().flat_map(|s| {
+            [GameMode::FieldBattle, GameMode::Conquest, GameMode::Siege].map(|m| (s, m))
+        }) {
+            let net = Found {
+                invite: Some((
+                    "Tailscale code K7QD-M2XA (100.101.7.3) - Wi-Fi code 9ABC-DEF0 (192.168.1.20)"
+                        .into(),
+                    "K7QD-M2XA".into(),
+                )),
+                ..Found::default()
+            };
+            let mut menu = Menu::new(net, Settings::default(), None, "0.1.0");
+            let settings = LobbySettings {
+                mode,
+                ..Default::default()
+            };
+            menu.net.host(&menu.profile(), settings, "").unwrap();
+            menu.show(Screen::Lobby);
+            let mut ui = Ui::new();
+            ui.begin_frame(UiInput::default(), screen);
+            menu.frame(&mut ui);
+            ui.end_frame();
+            assert!(find_text(&ui.draw, "Tailscale code").is_some());
+            let what = format!("the {mode:?} lobby with codes");
+            crate::text_check::text_keeps_to_its_place(&what, &ui.draw, screen);
+            crate::text_check::no_text_is_half_covered(&what, &ui.draw, screen);
         }
         for screen in crate::text_check::screens() {
             let check = |h: &mut Harness, what: &str| {
@@ -4328,6 +4370,7 @@ mod tests {
                 h.menu.frame(&mut h.ui);
                 h.ui.end_frame();
                 crate::text_check::text_keeps_to_its_place(what, &h.ui.draw, screen);
+                crate::text_check::no_text_is_half_covered(what, &h.ui.draw, screen);
                 let foot = (h.ui.draw.quads.iter())
                     .map(|q| i32::from(q.pos[1]) + i32::from(q.size[1]))
                     .max();

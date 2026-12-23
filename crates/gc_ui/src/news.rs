@@ -338,24 +338,21 @@ impl Feed {
             return None;
         }
         let w = BANNER_W.min(field.w - 16);
-        let x = field.x + (field.w - w) / 2;
-        let mut y = field.y + GAP + 2;
         // Under the power buttons and whatever else stands there.
-        let row = powers_rect(field, view.powers);
         let is_map = |r: &&Rect| view.big_map.is_some_and(|m| r.intersect(m) == Some(m));
-        for r in row.iter().chain(view.avoid.iter().filter(|r| !is_map(r))) {
-            if r.x < x + w && r.right() > x && r.y <= y + 40 {
-                y = y.max(r.bottom() + GAP);
-            }
-        }
+        let blocks: Vec<Rect> = (powers::row_rect(field, view.powers).into_iter())
+            .chain(view.avoid.iter().filter(|r| !is_map(r)).copied())
+            .collect();
+        let (x, mut y) = banner_place(field, w, &blocks);
         let top = y;
         if let Some(line) = view.replay {
-            let middle = field.x + field.w / 2;
-            let beside = (view.avoid.iter())
-                .filter(|a| !is_map(a) && a.y < y + 2 * LINE_H && a.bottom() > y)
+            let middle = x + w / 2;
+            let beside = (blocks.iter())
+                .filter(|a| a.y < y + 2 * LINE_H && a.bottom() > y)
                 .map(|a| (a.x - middle).max(middle - a.right()));
             // Half the room there is about the middle.
-            let half = beside.fold(field.w / 2, i32::min) - GAP;
+            let edge = (middle - field.x).min(field.right() - middle);
+            let half = beside.fold(edge, i32::min) - GAP;
             let lines = wrap(line, 1, (2 * half - 24).max(w - 24));
             let tw = (lines.iter()).map(|l| text_width(l, 1)).max().unwrap_or(0) + 24;
             let tall = lines.len() as i32 * LINE_H + 6;
@@ -613,16 +610,27 @@ fn strip_lines(e: &Entry, width: i32) -> Vec<String> {
     lines
 }
 
-/// The row the faction power buttons take, if any show.
-fn powers_rect(field: Rect, buttons: usize) -> Option<Rect> {
-    (buttons > 0).then(|| {
-        Rect::new(
-            field.x,
-            field.y,
-            powers::row_right(field, buttons),
-            powers::ROW_BOTTOM,
-        )
-    })
+/// Where the banners' column of width `w` starts: in the `field`'s middle
+/// under whatever of `blocks` stands there, or beside one of them where that
+/// keeps it higher.
+fn banner_place(field: Rect, w: i32, blocks: &[Rect]) -> (i32, i32) {
+    let middle = field.x + (field.w - w) / 2;
+    let under = |x: i32| {
+        let mut y = field.y + GAP + 2;
+        for r in blocks {
+            if r.x < x + w && r.right() > x && r.y <= y + 40 {
+                y = y.max(r.bottom() + GAP);
+            }
+        }
+        y
+    };
+    (blocks.iter())
+        .flat_map(|r| [r.x - GAP - w, r.right() + GAP])
+        .filter(|&x| x >= field.x + 8 && x + w <= field.right() - 8)
+        .chain([middle])
+        .map(|x| (x, under(x)))
+        .min_by_key(|&(x, y)| (y, (x - middle).abs()))
+        .unwrap_or((middle, under(middle)))
 }
 
 /// Where the log button and the strips stand: down the left, under the power
@@ -879,7 +887,7 @@ mod tests {
             };
             frame(&mut feed, view, HudInput::default());
             assert!(strips(&feed).len() >= 2, "{powers} {avoid:?}");
-            let row = powers_rect(field, powers);
+            let row = powers::row_rect(field, powers);
             for r in &feed.over {
                 for block in row.iter().chain(&avoid) {
                     assert!(r.intersect(*block).is_none(), "{r:?} over {block:?}");
@@ -971,6 +979,34 @@ mod tests {
             let words = line.chars().filter(|c| !c.is_whitespace()).count();
             assert_eq!(said, words, "every letter");
         }
+    }
+
+    #[test]
+    fn a_banner_stands_beside_a_panel_rather_than_under_it() {
+        let screen = (853, 480);
+        let field = HudLayout::new(screen).field;
+        let clock = [heart(300)];
+        let stands = |avoid: &[Rect]| {
+            let mut feed = Feed::default();
+            let mut view = view(screen);
+            view.objectives = &clock;
+            view.avoid = avoid;
+            frame(&mut feed, view, HudInput::default());
+            feed.over[0]
+        };
+        let free = stands(&[]);
+        assert_eq!(free.x + free.w / 2, field.x + field.w / 2);
+        // A Siege's panel on the right, the tutorial's card on the left.
+        let siege = Rect::new(field.right() - 228, field.y + 60, 220, 200);
+        let coach = Rect::new(12, field.y + 60, 360, 130);
+        for block in [siege, coach] {
+            let r = stands(&[block]);
+            assert_eq!(r.y, free.y, "{r:?}");
+            assert!(r.intersect(block).is_none() && field.intersect(r) == Some(r));
+        }
+        // With both there is no room beside them: under the lower one.
+        let r = stands(&[siege, coach]);
+        assert!(r.intersect(siege).is_none() && r.intersect(coach).is_none());
     }
 
     #[test]

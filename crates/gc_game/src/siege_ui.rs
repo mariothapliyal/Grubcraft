@@ -169,6 +169,31 @@ pub fn way_found_news(attacker: bool) -> String {
     }
 }
 
+/// Where the Siege panel stands, `w` wide with `lines` lines, and how far
+/// apart they are: at the field's top right, under the `powers` power
+/// buttons where those reach that far. Its lines close up where a button of
+/// `over`, the HUD's other panels, stands low in that corner.
+fn panel_place(
+    screen: (i32, i32),
+    w: i32,
+    lines: i32,
+    powers: usize,
+    over: &[gc_ui::Rect],
+) -> (gc_ui::Rect, i32) {
+    const PAD: i32 = 8;
+    let field = gc_ui::hud::HudLayout::new(screen).field;
+    let x = screen.0 - w - PAD;
+    let row = gc_ui::powers::row_rect(field, powers).filter(|r| r.right() > x);
+    let y = row.map_or(gc_ui::hud::TOP_BAR_HEIGHT + PAD, |r| r.bottom());
+    let foot = (over.iter())
+        .filter(|r| r.right() > x && r.y > field.y + field.h / 2)
+        .map(|r| r.y)
+        .fold(field.bottom(), i32::min);
+    let h = text_height(1);
+    let line = ((foot - y - 2 * PAD) / lines.max(1)).clamp(h, h + 6);
+    (gc_ui::Rect::new(x, y, w, lines * line + PAD), line)
+}
+
 impl Running {
     /// The first beacon the viewer may light now, if any.
     pub(crate) fn lightable_beacon(&self) -> Option<u8> {
@@ -247,7 +272,6 @@ impl Running {
 
         let scale = 1;
         let (h, pad) = (text_height(scale), 8);
-        let line = h + 6;
         let swatch = h;
         let name_w = rows
             .iter()
@@ -268,12 +292,9 @@ impl Running {
             w = w.max(text_width(b, scale));
         }
         let lines = 1 + rows.len() as i32 + beats.len() as i32;
-        let panel = gc_ui::Rect::new(
-            screen.0 - w - 3 * pad,
-            gc_ui::hud::TOP_BAR_HEIGHT + pad,
-            w + 2 * pad,
-            lines * line + pad,
-        );
+        let over: Vec<gc_ui::Rect> = self.hud.covered().collect();
+        let powers = self.offered_powers().count();
+        let (panel, line) = panel_place(screen, w + 2 * pad, lines, powers, &over);
         let draw = &mut self.hud.draw;
         draw.shadow(panel, 3);
         draw.boxed(panel, theme::LINEN, 2);
@@ -400,6 +421,24 @@ mod tests {
     use super::*;
     use gc_fixed::FxVec2;
     use gc_sim::TICKS_PER_SECOND;
+
+    #[test]
+    fn the_panel_keeps_clear_of_the_power_buttons_and_the_idle_button() {
+        use gc_ui::hud::HudLayout;
+        for screen in [(853, 480), (1280, 720), (1920, 1080)] {
+            let field = HudLayout::new(screen).field;
+            let powers = gc_ui::powers::row_rect(field, 4).unwrap();
+            let idle = gc_ui::Rect::new(field.right() - 120, field.bottom() - 36, 112, 28);
+            let (panel, line) = panel_place(screen, 220, 9, 4, &[idle]);
+            assert!(panel.intersect(powers).is_none(), "{screen:?}: {panel:?}");
+            assert!(panel.intersect(idle).is_none(), "{screen:?}: {panel:?}");
+            assert!(line >= text_height(1));
+        }
+        // With room, the corner itself and the lines well apart.
+        let (panel, line) = panel_place((1280, 720), 220, 9, 4, &[]);
+        assert_eq!(panel.y, gc_ui::hud::TOP_BAR_HEIGHT + 8);
+        assert_eq!(line, text_height(1) + 6);
+    }
 
     fn holding(act: u8, last: bool) -> Holding {
         Holding {

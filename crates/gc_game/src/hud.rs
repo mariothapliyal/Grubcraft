@@ -363,6 +363,11 @@ impl HudState {
         self.hud.wants(screen, mouse) || self.news.wants(mouse)
     }
 
+    /// The HUD's panels over the battlefield, as last drawn.
+    pub(crate) fn covered(&self) -> impl Iterator<Item = gc_ui::Rect> + '_ {
+        self.hud.covered()
+    }
+
     /// A new match: none of the last one's news, nor anything to compare
     /// this one's holdings with.
     pub fn forget_news(&mut self) {
@@ -1649,7 +1654,7 @@ impl Running {
         let coach = self.draw_coach(screen, big_map, coach_buttons);
         let siege = self.draw_siege_panel(screen);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
-        let mut avoid: Vec<gc_ui::Rect> = self.hud.hud.covered().collect();
+        let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
         avoid.extend([hint, coach, siege, vote].into_iter().flatten());
         let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
         let news_input = HudInput {

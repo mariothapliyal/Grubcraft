@@ -53,16 +53,35 @@ fn runs(draw: &DrawList) -> Vec<Run> {
     out
 }
 
+/// Quad `i`'s place, if it hides what is under it.
+fn solid(draw: &DrawList, i: usize) -> Option<Rect> {
+    let q = &draw.quads[i];
+    let [x, y] = q.pos.map(i32::from);
+    let [w, h] = q.size.map(i32::from);
+    (q.glyph == SOLID && q.color[3] > 200).then(|| Rect::new(x, y, w, h))
+}
+
+/// Check that no button or panel in `draw` is drawn over part of a line of
+/// text, for a page with nothing that opens over it.
+pub(crate) fn no_text_is_half_covered(what: &str, draw: &DrawList, screen: (i32, i32)) {
+    for a in runs(draw) {
+        for r in (a.quads.1 + 1..draw.quads.len()).filter_map(|i| solid(draw, i)) {
+            // The empty foot of a line may be covered.
+            let over = (r.intersect(a.at)).filter(|o| o.w >= 2 && o.h > a.at.h / 4);
+            assert!(
+                over.is_none() || r.h < 14 || r.w <= 6,
+                "{what} at {screen:?}: {r:?} covers {:?} {:?}",
+                a.text,
+                a.at
+            );
+        }
+    }
+}
+
 /// Check that each line of text in `draw` ends on the `screen`, ends in the
 /// panel or button it starts on, and is not over another line.
 pub(crate) fn text_keeps_to_its_place(what: &str, draw: &DrawList, screen: (i32, i32)) {
-    // What hides what is under it.
-    let solid = |i: usize| {
-        let q = &draw.quads[i];
-        let [x, y] = q.pos.map(i32::from);
-        let [w, h] = q.size.map(i32::from);
-        (q.glyph == SOLID && q.color[3] > 200).then(|| Rect::new(x, y, w, h))
-    };
+    let solid = |i: usize| solid(draw, i);
     let runs = runs(draw);
     for (i, a) in runs.iter().enumerate() {
         let on_screen = a.at.right() <= screen.0 && a.at.bottom() <= screen.1;

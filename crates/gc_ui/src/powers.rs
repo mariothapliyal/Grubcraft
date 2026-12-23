@@ -43,6 +43,11 @@ pub(crate) fn row_right(field: Rect, n: usize) -> i32 {
     INDENT + n as i32 * (button_width(field) + GAP)
 }
 
+/// The ground a row of `n` buttons takes, if there are any.
+pub fn row_rect(field: Rect, n: usize) -> Option<Rect> {
+    (n > 0).then(|| Rect::new(field.x, field.y, row_right(field, n), ROW_BOTTOM))
+}
+
 /// Where button `i` sits: a row from the `field`'s top-left corner.
 fn button_rect(field: Rect, i: usize) -> Rect {
     let w = button_width(field);
