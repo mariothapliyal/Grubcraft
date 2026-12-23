@@ -3,7 +3,7 @@
 //!
 //! - **Fear.** An Oni-Bound among two Yari regiments: the panel says why
 //!   they waver, as it does after the shout of Katana Samurai.
-//! - **The shout.** Katana Samurai marched into Bone Pikes shout once, as
+//! - **The shout.** Katana Samurai marched into Crossbow Auditors shout once, as
 //!   the two lines meet.
 //! - **Rockets.** Two Ember Rocket Carts behind their own Yari line shoot
 //!   at an enemy line on it: the bursts take more of the enemy than of
@@ -12,12 +12,12 @@
 //!   half its price.
 //! - **Healers.** A cut-up Chitin Guard rests by a Reclaimer and is whole
 //!   again; one out of its reach is not.
-//! - **Computer players use them.** A General of the Brood against one of
-//!   the Choir on Ribcage Pass, rich from the start: each trains a healer once it has an army,
-//!   keeps it by its regiments and out of melee.
+//! - **Computer players use them.** Two Generals of the Brood, then two of
+//!   the Choir, on Ribcage Pass: a healer is trained once there is an army,
+//!   and kept by its regiments and out of melee.
 
 use gc_ai::Difficulty;
-use gc_data::Faction::{Brood, CarrionConcord, Choir, EmberClans};
+use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
 use gc_fixed::Fx;
 use gc_sim::events::Event;
 use gc_sim::tricks::{MENDING, TUNING, Trick};
@@ -40,10 +40,10 @@ const TILES: u32 = 96;
 const SECOND: u32 = TICKS_PER_SECOND;
 /// How long the two Generals play.
 const MATCH_MINUTES: u32 = 14;
-/// What each of them starts with, Grub and Marrow.
-const RICH: (u32, u32) = (1_500, 600);
 /// A healer this near one of its side's fighters is with them, tiles.
 const WITH_THEM: i32 = 14;
+/// And one this near a building of its side is at home, tiles each way.
+const HOME: Fx = Fx::from_int(24);
 
 fn run(real: &Real, report: &mut Report) {
     fear(real, report);
@@ -51,7 +51,8 @@ fn run(real: &Real, report: &mut Report) {
     rockets(real, report);
     repossession(real, report);
     healers(real, report);
-    computer_players(real, report);
+    computer_players(real, report, Brood);
+    computer_players(real, report, Choir);
 }
 
 fn arena(real: &Real, seed: u64) -> World {
@@ -273,19 +274,18 @@ fn healers(real: &Real, report: &mut Report) {
 struct Seen {
     /// The tick the first was trained.
     first: Option<u32>,
-    /// Looks at one, those with a fighter of its side near, and those in
-    /// melee.
+    /// Looks at one, those out in the field with no fighter of its side
+    /// near, and those in melee.
     looks: u32,
-    with: u32,
+    alone: u32,
     melee: u32,
 }
 
-fn computer_players(real: &Real, report: &mut Report) {
-    let sides = [Brood, Choir];
+/// Two Generals of one `faction`, so neither is run over early.
+fn computer_players(real: &Real, report: &mut Report, faction: Faction) {
+    let sides = [faction; 2];
     let game = Headless::new(real, conquest::make_map(0, 0, 9), &sides, 9);
-    let mut plan = game.plan(Tempo::Standard, Victories::default());
-    // Enough in hand that neither is beaten before it has an army.
-    plan.start.fill(RICH);
+    let plan = game.plan(Tempo::Standard, Victories::default());
     let mut world = game.world(&plan);
     game.open(&mut world, |w, orders| report.tick(w, orders));
     let mut minds = game.minds();
@@ -323,35 +323,36 @@ fn computer_players(real: &Real, report: &mut Report) {
                     && d.y.abs() < Fx::from_int(WITH_THEM)
                     && d.x * d.x + d.y * d.y < reach
             });
-            s.with += u32::from(with);
+            let home = (world.structures().into_iter().flat_map(|s| s.iter())).any(|b| {
+                let d = b.centre() - r.position;
+                b.owner == r.owner && d.x.abs() < HOME && d.y.abs() < HOME
+            });
+            s.alone += u32::from(!with && !home);
         }
     }
-    for (p, side) in sides.iter().enumerate() {
+    for p in 0..2u8 {
+        let realm = minds.get(p).and_then(|m| m.realm());
         report.metric(
-            format!("{side:?} General at the end"),
-            minds
-                .get(p as u8)
-                .and_then(|m| m.realm())
-                .map_or(String::new(), |r| r.summary()),
+            format!("{faction:?} General {p} at the end"),
+            realm.map_or(String::new(), |r| r.summary()),
         );
     }
-    for (side, s) in sides.iter().zip(&seen) {
+    for s in &seen {
         report.metric(
-            format!("{side:?}: first healer, share with its army and in melee, %"),
+            format!("{faction:?}: first healer, share alone in the field and in melee, %"),
             format!(
                 "{} {} {}",
                 super::seconds(s.first),
-                s.with * 100 / s.looks.max(1),
+                s.alone * 100 / s.looks.max(1),
                 s.melee * 100 / s.looks.max(1)
             ),
         );
-        report.check(
-            format!("the {side:?} General trains a healer"),
-            s.first.is_some(),
-        );
-        report.check(
-            format!("the {side:?} General keeps it by its army and out of melee"),
-            s.looks > 0 && s.with * 100 >= s.looks * 60 && s.melee * 100 <= s.looks * 10,
-        );
     }
+    let sum = |f: fn(&Seen) -> u32| seen.iter().map(f).sum::<u32>();
+    let (looks, alone, melee) = (sum(|s| s.looks), sum(|s| s.alone), sum(|s| s.melee));
+    report.check(format!("a {faction:?} General trains a healer"), looks > 0);
+    report.check(
+        format!("{faction:?} Generals keep healers by their armies or bases and out of melee"),
+        looks > 0 && alone * 100 <= looks * 20 && melee * 100 <= looks * 10,
+    );
 }

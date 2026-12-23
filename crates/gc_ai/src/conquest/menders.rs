@@ -24,6 +24,9 @@ const BEHIND: f32 = 5.0;
 /// Nearer its place than this it stays where it is, tiles: whoever stops
 /// to rest is healed, so it needn't shuffle after them.
 const CLOSE: f32 = 3.0;
+/// It sets out after an army no further off than this, tiles: those it
+/// waited with at the rally point. Further, it would walk there alone.
+const JOINS: f32 = 40.0;
 /// An enemy regiment this near sends it back towards home, tiles.
 const DANGER: f32 = 14.0;
 /// The group of the first one's moves (the Pilgrim's is `u32::MAX - 12`).
@@ -60,7 +63,7 @@ pub fn steer(
         let place = if near(r.pos) {
             home
         } else {
-            place(army, out, home)
+            place(r.pos, army, out, home)
         };
         if r.pos.distance(place) > CLOSE {
             wants.push(s.go(r.handle, place, false, ROUTINE, GROUP - k as u32));
@@ -68,9 +71,9 @@ pub fn steer(
     }
 }
 
-/// Where a mender stands: behind the middle regiment of those out, or else
-/// of the whole army, on the side of `home`.
-fn place(army: &[&Seen], out: &[RegimentHandle], home: Vec2) -> Vec2 {
+/// Where a mender at `from` stands: behind the middle regiment of those
+/// `out`, on the side of `home`, or with those waiting at `home`.
+fn place(from: Vec2, army: &[&Seen], out: &[RegimentHandle], home: Vec2) -> Vec2 {
     let gone: Vec<Vec2> = (army.iter())
         .filter(|r| out.contains(&r.handle))
         .map(|r| r.pos)
@@ -84,6 +87,9 @@ fn place(army: &[&Seen], out: &[RegimentHandle], home: Vec2) -> Vec2 {
     else {
         return home;
     };
+    if lead.distance(from) > JOINS {
+        return home;
+    }
     lead + (home - lead).clamp_length_max(BEHIND)
 }
 
