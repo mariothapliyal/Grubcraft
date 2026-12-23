@@ -9,6 +9,8 @@
 //! already there: a scout, a raider, reinforcements walking alone, an army
 //! resting where it cleared a creep camp, a crossing slower than reckoned.
 
+use std::cell::Cell;
+
 use gc_sim::terrain::{DEEP_WADING_PERCENT, WADING_SPEED_PERCENT};
 use gc_sim::{PlayerId, World};
 use glam::Vec2;
@@ -35,10 +37,11 @@ const LOOK: f32 = 30.0;
 const STOP_SHORT: f32 = 4.0;
 const STOP_SECONDS: f32 = 2.0;
 /// How far it looks for dry ground, tiles, how far from an enemy it would
-/// rather come out, and how much nearer another place must be than the one
-/// it is making for to turn it round.
+/// rather come out, how much further it goes for that, and how much nearer
+/// another place must be than the one it is making for to turn it round.
 const DRY_REACH: f32 = 24.0;
 const FROM_ENEMIES: f32 = 8.0;
+const FURTHER: f32 = 6.0;
 const TURNS_BACK: f32 = 3.0;
 /// The seconds it keeps in hand over what its way takes, and before the
 /// water comes to where it stands.
@@ -271,14 +274,24 @@ impl Floods<'_> {
                 && self.near.iter().all(|c| c.distance(p) >= CLEAR_OF_FORD)
                 && self.over(p).is_none()
         };
+        // (From a ford already shut, no line is clear.)
+        let nav = self.all.world.nav();
         let from = to_fx_vec(r.pos);
+        let stuck = !nav.walkable(party, from);
         let good = |p: Vec2| {
-            foes.iter().all(|f| f.distance(p) > FROM_ENEMIES)
-                && dry(p)
-                && self.all.world.nav().clear_line(party, from, to_fx_vec(p))
+            (foes.iter()).all(|f| f.distance(p) > FROM_ENEMIES)
+                && (stuck || nav.clear_line(party, from, to_fx_vec(p)))
         };
-        let to = (terrain.nearest_where(r.pos, DRY_REACH, good))
-            .or_else(|| terrain.nearest_where(r.pos, DRY_REACH, dry))?;
+        let nearest = Cell::new(None);
+        let better = terrain.nearest_where(r.pos, DRY_REACH, |p| {
+            if !dry(p) {
+                return false;
+            }
+            let first = nearest.get().unwrap_or(p);
+            nearest.set(Some(first));
+            good(p) || p.distance(r.pos) > first.distance(r.pos) + FURTHER
+        });
+        let to = better.filter(|&p| good(p)).or(nearest.get())?;
         // Half way over, either bank is as near: it keeps to the one it is
         // making for.
         let bound = (self.all.world.route(r.handle).last().map(|&p| v2(p)))
@@ -346,6 +359,8 @@ mod tests {
         });
         let mut view = Perception::new();
         view.capture(&world);
+        let heights = map(1, 0.85, 0.1, 2.3);
+        let terrain = Terrain::new(&nav, MAP as u32).with_heights(heights, 1.0);
         let tiles = FORD.flat_map(|y| RIVER.map(move |x| (x, y))).collect();
         let crest = flood_on(tiles, seconds * TICKS_PER_SECOND);
         let floods = Floods {
@@ -353,7 +368,7 @@ mod tests {
             all: &Hazards {
                 view: &view,
                 world: &world,
-                terrain: &Terrain::new(&nav, MAP as u32),
+                terrain: &terrain,
                 party: 0,
                 river: RiverUse::Times,
                 crests: &[],
