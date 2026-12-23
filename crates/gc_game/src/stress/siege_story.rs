@@ -7,7 +7,7 @@ use gc_data::Faction::{Brood, CarrionConcord, Choir, EmberClans};
 use gc_sim::TICKS_PER_SECOND;
 use gc_ui::lobby::{FIRST_STORY_MAP, SIEGE_STORY_MAPS};
 
-use super::siege_match::{play, report_played};
+use super::siege_match::{Must, play, report_played};
 use super::{Report, Scenario};
 use crate::headless::Real;
 
@@ -53,7 +53,11 @@ fn run(real: &Real, report: &mut Report) {
         // and the Crown Mesa's works stand on a mesa only ramps reach
         // (stage 3b): each map brings its siege train, and the trains work
         // the walls on the maps together.
-        report_played(report, &label, &played, false);
+        let must = Must {
+            works: false,
+            ..Must::ALL
+        };
+        report_played(report, &label, &played, must);
         blows += played.engine_blows;
         camps += played.forward_halls;
         report.metric(format!("{label}: forward camps"), played.forward_halls);
