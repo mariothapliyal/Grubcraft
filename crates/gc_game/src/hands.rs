@@ -111,17 +111,23 @@ impl Running {
         let (screen, scale) = self.ui_screen();
         let field = HudLayout::new(screen).field;
         let corner = |x: i32, y: i32| Vec2::new(x as f32, y as f32) * scale;
-        (
-            corner(field.x, field.y),
-            corner(field.right(), field.bottom()),
-        )
+        // Down to the screen's foot: the world shows between the islands.
+        (corner(field.x, field.y), corner(field.right(), screen.1))
     }
 
     /// Whether a point of the world shows on the field.
     fn on_screen(&self, p: Vec3) -> bool {
         let (screen, _) = self.ui_screen();
-        crate::hud::project_ahead(self.active_camera().view_proj(), p, screen)
-            .is_some_and(|[x, y]| HudLayout::new(screen).field.contains(x as i32, y as i32))
+        crate::hud::project_ahead(self.active_camera().view_proj(), p, screen).is_some_and(
+            |[x, y]| {
+                let (x, y) = (x as i32, y as i32);
+                y >= HudLayout::new(screen).field.y
+                    && !self.hud.wants(screen, (x, y))
+                    && x >= 0
+                    && x < screen.0
+                    && y < screen.1
+            },
+        )
     }
 
     /// A click on your regiment `h`: it alone (Shift adds or removes it);

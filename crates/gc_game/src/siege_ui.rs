@@ -185,6 +185,11 @@ fn panel_place(
     let x = screen.0 - w - PAD;
     let row = gc_ui::powers::row_rect(field, powers).filter(|r| r.right() > x);
     let y = row.map_or(gc_ui::hud::TOP_BAR_HEIGHT + PAD, |r| r.bottom());
+    // Under a panel hanging from the top bar (the prisoners').
+    let y = (over.iter())
+        .filter(|r| r.right() > x && r.y > 0 && r.y <= field.y + PAD)
+        .map(|r| r.bottom() + 4)
+        .fold(y, i32::max);
     let foot = (over.iter())
         .filter(|r| r.right() > x && r.y > field.y + field.h / 2)
         .map(|r| r.y)

@@ -127,13 +127,15 @@ fn meets(a: Rect, b: Rect) -> bool {
 /// Where each plate goes on `field`, `None` for one whose regiment is out of
 /// it. A plate stays inside the field, and one that would lie on another
 /// steps upward to clear it. `plates` are sorted by weight, heaviest first.
-fn place(plates: &mut [Plate], field: Rect) -> Vec<Option<Rect>> {
-    let mut taken: Vec<Rect> = Vec::with_capacity(plates.len());
+fn place(plates: &mut [Plate], field: Rect, islands: &[Rect]) -> Vec<Option<Rect>> {
+    let mut taken: Vec<Rect> = Vec::with_capacity(plates.len() + islands.len());
+    taken.extend_from_slice(islands);
     plates
         .iter()
         .map(|p| {
             let (w, h) = size(p);
-            if !field.contains(p.at.0, p.at.1) || w > field.w || h > field.h {
+            let hidden = islands.iter().any(|r| r.contains(p.at.0, p.at.1));
+            if hidden || !field.contains(p.at.0, p.at.1) || w > field.w || h > field.h {
                 return None;
             }
             // An order's picture beside it is part of what others clear.
@@ -158,10 +160,16 @@ fn place(plates: &mut [Plate], field: Rect) -> Vec<Option<Rect>> {
 }
 
 /// Place and draw the plates, the heaviest on top, in at most `room` quads.
-pub fn draw(draw: &mut DrawList, plates: &mut Vec<Plate>, field: Rect, room: usize) {
+pub fn draw(
+    draw: &mut DrawList,
+    plates: &mut Vec<Plate>,
+    field: Rect,
+    islands: &[Rect],
+    room: usize,
+) {
     plates.sort_by_key(|p| std::cmp::Reverse(weight(p)));
     thin_out(plates, room);
-    let at = place(plates, field);
+    let at = place(plates, field, islands);
     for (p, r) in plates.iter().zip(at).rev() {
         let Some(r) = r else { continue };
         match p.hero {
@@ -290,7 +298,7 @@ mod tests {
     fn a_plate_stays_on_the_field_and_clear_of_the_top_bar() {
         let mut plates = [plate((2, 40)), plate((1279, 551)), plate((600, 20))];
         plates[1].order = Some(Order::Holding);
-        let at = place(&mut plates, FIELD);
+        let at = place(&mut plates, FIELD, &[]);
         let shown: Vec<Rect> = (at.into_iter().flatten().zip(&plates))
             .map(|(r, p)| Rect::new(r.x, r.y, r.w + p.order.map_or(0, |_| ORDER + 1), r.h))
             .collect();
@@ -306,7 +314,10 @@ mod tests {
         let mut hero = plate((600, 300));
         hero.hero = Some(HeroPlate { level: 3, hp: 412 });
         let mut plates = [hero, plate((605, 302)), plate((600, 300))];
-        let at: Vec<Rect> = place(&mut plates, FIELD).into_iter().flatten().collect();
+        let at: Vec<Rect> = place(&mut plates, FIELD, &[])
+            .into_iter()
+            .flatten()
+            .collect();
         assert_eq!(at[0].bottom(), 300);
         for (i, a) in at.iter().enumerate() {
             for b in &at[i + 1..] {
@@ -341,7 +352,7 @@ mod tests {
             })
             .collect();
         let mut list = DrawList::default();
-        draw(&mut list, &mut plates, FIELD, ROOM);
+        draw(&mut list, &mut plates, FIELD, &[], ROOM);
         assert!(list.quads.len() <= ROOM, "{} quads", list.quads.len());
         // Those selected are whole, and the small ones are the lightest.
         let far = plates.iter().position(|p| p.far).unwrap();
@@ -355,9 +366,9 @@ mod tests {
             .map(|i| plate((30 + (i % 30) * 41, 80 + (i / 30) * 12)))
             .collect();
         let mut list = DrawList::default();
-        draw(&mut list, &mut plates, FIELD, ROOM);
+        draw(&mut list, &mut plates, FIELD, &[], ROOM);
         assert!(plates.len() > 300 && list.quads.len() <= ROOM);
-        draw(&mut list, &mut plates, FIELD, 0);
+        draw(&mut list, &mut plates, FIELD, &[], 0);
         assert!(plates.is_empty());
     }
 
@@ -378,7 +389,7 @@ mod tests {
             });
             p.order = Some(Order::Holding);
             let mut list = DrawList::default();
-            draw(&mut list, &mut vec![p], FIELD, ROOM);
+            draw(&mut list, &mut vec![p], FIELD, &[], ROOM);
             assert!(
                 list.quads.len() <= quads(&p),
                 "{} {}",

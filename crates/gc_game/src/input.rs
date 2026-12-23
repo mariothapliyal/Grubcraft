@@ -530,6 +530,7 @@ impl ApplicationHandler for App {
                                 s.toggle_music();
                             }
                         }
+                        KeyCode::Escape if down && r.hud.close_orders() => {}
                         KeyCode::Escape if down && r.hud.news.log_open() => {
                             r.hud.news.close_log();
                         }

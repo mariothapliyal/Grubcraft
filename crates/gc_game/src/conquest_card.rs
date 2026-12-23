@@ -282,7 +282,7 @@ impl Running {
     /// What a building of type `building` trains: what the simulation lets
     /// it, which is what its whole upgrade chain does (and in a Siege an
     /// attacker's camp, the siege kit too).
-    fn trains(&self, building: BuildingId) -> impl Iterator<Item = UnitId> + '_ {
+    pub(crate) fn trains(&self, building: BuildingId) -> impl Iterator<Item = UnitId> + '_ {
         let side = self.sandbox.side;
         (0..self.data.conquest_units.len() as UnitId)
             .filter(move |&u| self.world.trains(side, building, u))

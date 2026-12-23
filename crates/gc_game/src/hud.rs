@@ -17,7 +17,7 @@ use gc_ui::hero::{HeroAbility, HeroPanel};
 use gc_ui::hud::{
     Card, CardState, DeployStatus, GRID_SLOTS, GridSlot, HERO_SLOT_FIRST, HandOverButton,
     HelpScroll, HoverCard, Hud, HudData, HudEvent, HudInput, MapRing, MinimapData, Selection,
-    ShapeChip, SlotState, StatusStrip,
+    ShapeChip, SlotState, Stats, StatusStrip,
 };
 use gc_ui::match_kit::{KitData, PauseBanner, PingMark, VoteBanner, Wheel};
 use gc_ui::news::{Feed, NewsEvent, NewsView, Objective};
@@ -371,6 +371,11 @@ impl HudState {
         self.hud.wants(screen, mouse) || self.news.wants(mouse)
     }
 
+    /// Close the prisoners' and beacon's panel; whether it was open.
+    pub(crate) fn close_orders(&mut self) -> bool {
+        self.hud.close_orders()
+    }
+
     /// The HUD's panels over the battlefield, as last drawn.
     pub(crate) fn covered(&self) -> impl Iterator<Item = gc_ui::Rect> + '_ {
         self.hud.covered()
@@ -571,6 +576,7 @@ impl Running {
         let (mut unit, mut same, mut icon, mut same_icon) = (None, true, Icon::Sword, true);
         let mut color = crate::color_of(&self.parties, side);
         let mut ground = "";
+        let mut stats_chips = None;
         let (mut general, mut first) = (false, None);
         let (mut orders, mut why, mut queued) = (Orders::None, 0u16, 0u8);
         let led = self
@@ -616,6 +622,18 @@ impl Running {
                 breakable += 1;
             }
             (break_at, rank) = (r.break_at, r.rank);
+            let tenths = |v| (crate::fx_to_f32(v) * 10.0).round() as i32;
+            let speed = tenths(stats.speed);
+            stats_chips = Some(Stats {
+                attack: u16::from(stats.melee_attack),
+                damage_more: (gc_sim::veterancy::rank_damage_percent(r.rank) - 100) as u16,
+                defence: i32::from(stats.melee_defence),
+                defence_more: stats.melee_defence_in(r.formation, true, r.still)
+                    - i32::from(stats.melee_defence),
+                range: tenths(stats.range),
+                speed,
+                speed_more: speed * (r.formation.pace_percent() - 100) / 100,
+            });
             // The worst of them: routing over wavering over steady.
             state = state.max(card_state(r.morale));
         }
@@ -657,6 +675,7 @@ impl Running {
             queued: if n == 1 { queued } else { 0 },
             why,
             shapes: &[],
+            stats: stats_chips.filter(|_| n == 1),
         };
         Some((name, selection))
     }
@@ -802,16 +821,6 @@ impl Running {
             && self.showroom.is_none()
             // First person with the mouse grabbed draws its own screen.
             && !self.look_grabbed
-    }
-
-    /// The share of the window's height the HUD's opaque bottom bar covers
-    /// this frame, 0 when it is not drawn.
-    pub fn hud_cover(&self) -> f32 {
-        let (screen, _) = self.ui_screen();
-        if !self.hud_drawn() || screen.1 <= 0 {
-            return 0.0;
-        }
-        gc_ui::hud::HudLayout::new(screen).bar.h as f32 / screen.1 as f32
     }
 
     /// Whether a mouse click now belongs to the HUD, not the battlefield.
@@ -1002,6 +1011,9 @@ impl Running {
         });
         let voting = vote_banner.is_some();
         let field = gc_ui::hud::HudLayout::new(screen).field;
+        // The world shows down to the screen's foot, between the islands:
+        // what stands over regiments may stand there too.
+        let open = gc_ui::Rect::new(field.x, field.y, field.w, screen.1 - field.y);
         let pause_banner = hold.as_ref().map(|h| PauseBanner {
             who: &h.who,
             secs: h.left.as_secs_f32().ceil() as u32,
@@ -1050,7 +1062,7 @@ impl Running {
         picked.sort_unstable();
         let mut plates = std::mem::take(&mut self.hud.plates);
         let hovered = hover.map(|(h, _)| h);
-        self.unit_plates(view_proj, screen, field, hovered, &picked, &mut plates);
+        self.unit_plates(view_proj, screen, open, hovered, &picked, &mut plates);
         self.hud.picked = picked;
         let bare =
             |h: gc_sim::RegimentHandle| plates.binary_search_by_key(&h.index, |p| p.id).is_err();
@@ -1068,7 +1080,7 @@ impl Running {
                     continue;
                 };
                 let tab = gc_ui::Rect::new(x as i32 - 9, y as i32 - 18, 18, 18);
-                if field.intersect(tab) == Some(tab) {
+                if open.intersect(tab) == Some(tab) {
                     tabs.push((h, tab, order_of(f.doing)));
                 }
             }
@@ -1092,7 +1104,7 @@ impl Running {
                     15,
                     5 * i32::from(r.rank) + 1,
                 );
-                if field.intersect(stack) == Some(stack) {
+                if open.intersect(stack) == Some(stack) {
                     chevrons.push(([x as i32, bottom], r.rank));
                 }
             }
@@ -1103,6 +1115,17 @@ impl Running {
         let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));
         // A dam of yours: its reservoir lines.
         let dam_lines = self.dam_lines();
+        // What a selected building of yours trains.
+        let makes = picked_structure
+            .and_then(|h| self.world.structures()?.get(h))
+            .filter(|s| s.owner == self.sandbox.side)
+            .map(|s| {
+                let names: Vec<&str> = (self.trains(s.building))
+                    .map(|u| self.units.name(u))
+                    .collect();
+                names.join(", ")
+            })
+            .unwrap_or_default();
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1433,6 +1456,7 @@ impl Running {
                     upgrading: s
                         .upgrading
                         .map(|(to, percent)| (self.buildings.name(to), percent)),
+                    makes: &makes,
                     queue: &queue[..queued],
                     // Your own finished ones only: a foundation grows none, and
                     // an enemy's larvae are not yours to count.
@@ -1696,7 +1720,7 @@ impl Running {
         let before = draw.quads.len();
         let room = |draw: &DrawList| gc_ui::draw::MAX_QUADS - draw.quads.len();
         let left = room(draw);
-        gc_ui::plates::draw(draw, &mut plates, field, left);
+        gc_ui::plates::draw(draw, &mut plates, open, self.hud.hud.islands(), left);
         // Over each selected regiment's banner: what it is doing.
         for &(_, tab, order) in &tabs {
             if room(draw) >= MARK_QUADS {

@@ -1496,7 +1496,7 @@ fn controls_entry() -> GuideEntry {
         "Controls",
         "Screen",
         "Keys",
-        "The quick ways to pick and order an army. Filled control groups stand on tabs above the bar, \
+        "The quick ways to pick and order an army. Filled control groups stand on tabs at the screen's foot, \
          with their health, a red edge while they fight and a lock on a standing army. Press H for \
          every key.",
         f,

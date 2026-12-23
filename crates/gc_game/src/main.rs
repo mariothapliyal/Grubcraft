@@ -1746,11 +1746,6 @@ impl Running {
         self.renderer
             .set_shadow_range(self.ride.is_some().then_some(camera::RIDE_SHADOW_RANGE));
 
-        // The bottom bar hides the field's foot: the world under it is
-        // left undrawn.
-        let covered = self.hud_cover();
-        self.renderer.set_covered(covered);
-
         self.instances.clear();
         self.boxed.clear();
         if let Some(rect) = self.selection_box() {

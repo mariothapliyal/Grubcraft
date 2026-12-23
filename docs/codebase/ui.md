@@ -79,7 +79,8 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - Scale is the window's scale factor times the UI scale setting (75% to 150%) times 1.25 with Larger text (`Settings::effective_ui_scale`), held to what leaves the window `settings::MIN_SCREEN` (853 by 480 UI pixels), so no button is ever off a small window. It is not rounded.
 - The overlay box rounds its scale to a whole number and does not follow the UI scale setting.
 - Menus and panels must fit 1280 by 720. Many tests check it.
-- The bottom bar is `BAR_HEIGHT`, the top bar `TOP_BAR_HEIGHT`. The camera and the world pass read `hud_cover`, so the world under the opaque bar is not drawn.
+- The band at the screen's foot is `BAR_HEIGHT`, the top bar `TOP_BAR_HEIGHT`. `HudLayout::bar` is that band: panels over the field stand above it. Only the islands in it are opaque (`Hud::islands`, `HudLayout::map_island` and `grid_island`, and the tray's, as wide as its content), so the whole world is drawn and the gaps are the world's. What shows the world (plates, box select) runs to the screen's foot.
+- The top bar measures its chips (`chips_width`) and says less, step by step, until the economy fits.
 
 ## Clicks
 
