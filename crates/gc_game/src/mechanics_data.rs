@@ -1479,6 +1479,11 @@ fn controls_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Plates",
+        "Over regiments in fights and when selected. Alt shows all; Settings, Interface sets when",
+    );
+    fact(
+        &mut f,
         "Minimap",
         "Click to look, right-click to order (Shift queues), Alt+click to ping. Shift+M opens a large one",
     );

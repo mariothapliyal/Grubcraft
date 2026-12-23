@@ -254,6 +254,7 @@ mod person_feel;
 mod person_hud;
 mod person_ranged;
 mod picking;
+mod plates;
 mod post_game;
 #[cfg(test)]
 mod presentation_bench;

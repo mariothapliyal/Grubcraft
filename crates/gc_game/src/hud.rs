@@ -1027,13 +1027,21 @@ impl Running {
         };
         let conquest = self.conquest_match();
         let plantable = conquest && !self.plantable().is_empty();
-        // The order tabs over the selected banners, where the field has room,
-        // and veterans' chevrons over theirs (above the tab, if it has one).
+        // One thing over a regiment: its plate, or else (where the setting
+        // gives it none) the order tab over a selected banner, where the
+        // field has room, and veterans' chevrons (above the tab).
+        let (mut plates, plated) = self.unit_plates(
+            view_proj,
+            screen,
+            gc_ui::hud::HudLayout::new(screen).field,
+            hover.map(|(h, _)| h),
+        );
+        let bare = |h: gc_sim::RegimentHandle| plated.binary_search(&h.index).is_err();
         let mut tabs: Vec<(gc_sim::RegimentHandle, gc_ui::Rect, UiOrder)> = Vec::new();
         let mut chevrons: Vec<([i32; 2], u8)> = Vec::new();
         if self.ride.is_none() {
             let field = gc_ui::hud::HudLayout::new(screen).field;
-            for &h in self.selected.regiments() {
+            for &h in self.selected.regiments().iter().filter(|&&h| bare(h)) {
                 let (Some(r), Some(f)) = (
                     self.world.regiments.get(h),
                     self.world.regiments.feedback(h),
@@ -1050,6 +1058,7 @@ impl Running {
             }
             for r in self.world.regiments.iter() {
                 if r.rank == 0
+                    || !bare(r.handle)
                     || !(r.owner == side || self.reveal_all || self.world.sees(side, r.handle))
                 {
                     continue;
@@ -1448,6 +1457,11 @@ impl Running {
             hud.draw.rect(r, [120, 255, 140, 36]);
             hud.draw.border(r, 1, [170, 255, 180, 230]);
         }
+        gc_ui::plates::draw(
+            &mut hud.draw,
+            &mut plates,
+            gc_ui::hud::HudLayout::new(screen).field,
+        );
         // Over each selected regiment's banner: what it is doing.
         for &(_, tab, order) in &tabs {
             orders::draw_tab(&mut hud.draw, tab, order);
@@ -2705,7 +2719,7 @@ fn faction_dye(f: gc_ai::Faction) -> [u8; 3] {
 }
 
 /// What the simulation says a regiment is doing, as the UI's order.
-fn order_of(d: gc_sim::Doing) -> UiOrder {
+pub(crate) fn order_of(d: gc_sim::Doing) -> UiOrder {
     use gc_sim::Doing;
     match d {
         Doing::Holding => UiOrder::Holding,
@@ -2724,7 +2738,7 @@ fn order_of(d: gc_sim::Doing) -> UiOrder {
 }
 
 /// A regiment's morale as the UI's three states; a shattered one is routing.
-fn card_state(m: MoraleState) -> CardState {
+pub(crate) fn card_state(m: MoraleState) -> CardState {
     match m {
         MoraleState::Steady => CardState::Steady,
         MoraleState::Wavering => CardState::Wavering,
@@ -3178,7 +3192,7 @@ fn view_outline(view_proj: glam::Mat4, plane: f32, map: f32) -> [[f32; 2]; 4] {
 }
 
 /// Regiment `h`'s hit points left and at full strength.
-fn health(world: &gc_sim::World, h: gc_sim::RegimentHandle) -> (u32, u32) {
+pub(crate) fn health(world: &gc_sim::World, h: gc_sim::RegimentHandle) -> (u32, u32) {
     world.health_of(h).unwrap_or_default()
 }
 
