@@ -956,12 +956,29 @@ impl Conquest {
         units: &[UnitStats],
         nav: &Nav,
     ) {
-        let o = self.manning.holds.remove(k);
-        let Some(r) = regs.resolve(o.regiment) else {
+        let Some(r) = self.let_go(k, regs) else {
             return;
         };
+        let at = nav.settle(regs.owner[r], at, regs.berth(units, r));
+        regs.position[r] = at;
+    }
+
+    /// Regiment slot `r` has been taken off to somewhere else (Phase
+    /// Shift): it is no longer on a wall, on its way up one, or its
+    /// holder.
+    pub(crate) fn leave_wall(&mut self, regs: &mut Regiments, r: usize) {
+        if let Some(k) = self.manning.find(r) {
+            self.let_go(k, regs);
+        }
+    }
+
+    /// Hold `k` is gone; its regiment's slot, if it stood on the wall, now
+    /// in the shape it had before it climbed and still where it was.
+    fn let_go(&mut self, k: usize, regs: &mut Regiments) -> Option<usize> {
+        let o = self.manning.holds.remove(k);
+        let r = regs.resolve(o.regiment)?;
         if !regs.on_wall[r] {
-            return;
+            return None;
         }
         regs.on_wall[r] = false;
         regs.climber[r] = false;
@@ -978,8 +995,7 @@ impl Conquest {
         let own = o.formation.own_frontage();
         regs.set_frontage(r, regs.kept_or(r, o.frontage));
         regs.width_kept[r] = if own { kept } else { 0 };
-        let at = nav.settle(regs.owner[r], at, regs.berth(units, r));
-        regs.position[r] = at;
+        Some(r)
     }
 
     /// Tile `f` of hold `k`'s regiment (slot `r`) fell, or lost the power

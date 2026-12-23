@@ -7,6 +7,8 @@
 
 use gc_fixed::{Fx, FxVec2};
 
+use crate::morale::Home;
+use crate::regiments::Regiments;
 use crate::{PlayerId, StateHasher, TICKS_PER_SECOND};
 
 /// Longest a deployment phase lasts.
@@ -71,6 +73,17 @@ impl Deployment {
 
     pub fn zone(&self, player: PlayerId) -> Option<Zone> {
         self.deployer(player).map(|d| d.zone)
+    }
+
+    /// Where regiment slot `i` runs for once broken: the ground its side
+    /// deployed on.
+    pub fn home_of(&self, regs: &Regiments, i: usize) -> Option<Home> {
+        let zone = self.zone(regs.owner[i])?;
+        Some(Home {
+            at: zone.center,
+            reached: zone.contains(regs.position[i]),
+            heartens: false,
+        })
     }
 
     pub fn is_ready(&self, player: PlayerId) -> bool {

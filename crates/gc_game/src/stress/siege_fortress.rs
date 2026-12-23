@@ -14,7 +14,7 @@ use gc_sim::TICKS_PER_SECOND;
 use gc_sim::structures::GATE;
 use gc_ui::lobby::{CONQUEST_MAP_PLAYERS, SiegeClock, SiegeFortress};
 
-use super::siege_match::{play_sized, report_played};
+use super::siege_match::{Must, play_sized, report_played};
 use super::{Report, Scenario};
 use crate::headless::Real;
 use crate::siege_plan;
@@ -143,5 +143,5 @@ fn run(real: &Real, report: &mut Report) {
     let ticks = Some(MATCH_MINUTES * 60 * SECOND);
     let citadel = (6, SiegeFortress::Citadel);
     let played = play_sized(real, report, citadel, &sides, 2, ticks);
-    report_played(report, "Citadel 2v1", &played, true);
+    report_played(report, "Citadel 2v1", &played, Must::ALL);
 }

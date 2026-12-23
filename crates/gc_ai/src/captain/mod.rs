@@ -951,14 +951,29 @@ impl Captain {
                 && !view.hostile(ctx.party, r.owner)
                 && self.counts_with(r.owner)
         });
-        let mine = Force::of(view, ours.iter().copied().chain(allies));
-        let theirs = Force::of(
+        let mut mine = Force::of(view, ours.iter().copied().chain(allies));
+        let mut theirs = Force::of(
             view,
             fighting
                 .iter()
                 .copied()
                 .filter(|f| self.counts_against(f.owner)),
         );
+        // Towers shoot with their side where the lines will meet: at ours
+        // when the enemy is coming on, else at theirs.
+        let meet = if self.closing > 1.0 {
+            self.anchor
+        } else {
+            centroid(fighting)
+        };
+        for t in view.towers.iter().filter(|t| t.covers(meet) > 0.0) {
+            let side = if view.hostile(ctx.party, t.owner) {
+                &mut theirs
+            } else {
+                &mut mine
+            };
+            *side = side.with_tower(t.dps, t.reach, t.hp);
+        }
         // Whoever stands higher where the lines will meet fights downhill.
         let (mine, theirs) = match self.slope(ctx, fighting) {
             Ordering::Greater => (mine.downhill(), theirs),
@@ -972,7 +987,6 @@ impl Captain {
         self.first_estimate.get_or_insert(est);
     }
 
-    /// Tiles between the front of the formation and the nearest enemy front.
     /// Tiles from the line's place (the anchor) to the nearest enemy front.
     fn front_gap(&self, fighting: &[&Seen]) -> f32 {
         self.front_gap_from(self.anchor, fighting)

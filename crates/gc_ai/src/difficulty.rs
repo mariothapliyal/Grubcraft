@@ -66,6 +66,7 @@ impl Difficulty {
                 slip_gap_ticks: 10 * TICKS_PER_SECOND,
                 rehearse: false,
                 stances: false,
+                casts_well: false,
                 river: RiverUse::Reads,
             },
             Difficulty::Veteran => Knobs {
@@ -92,6 +93,7 @@ impl Difficulty {
                 slip_gap_ticks: 30 * TICKS_PER_SECOND,
                 rehearse: false,
                 stances: true,
+                casts_well: true,
                 river: RiverUse::Times,
             },
             Difficulty::General => Knobs {
@@ -123,6 +125,7 @@ impl Difficulty {
                 slip_gap_ticks: 90 * TICKS_PER_SECOND,
                 rehearse: false,
                 stances: true,
+                casts_well: true,
                 river: RiverUse::Uses,
             },
             Difficulty::Warlord => Knobs {
@@ -144,6 +147,7 @@ impl Difficulty {
                 slip_gap_ticks: 90 * TICKS_PER_SECOND,
                 rehearse: true,
                 stances: true,
+                casts_well: true,
                 river: RiverUse::Masters,
             },
         }
@@ -207,6 +211,9 @@ pub struct Knobs {
     /// hammer and hunters run in, its cavalry charges in a wedge, and it
     /// marches far from the enemy in column (see [`crate::stances`]).
     pub stances: bool,
+    /// Its heroes cast where an ability takes in most, and keep the
+    /// ultimate for a moment worth it (see [`crate::casting`]).
+    pub casts_well: bool,
     /// What it does with the rivers' floods (see [`crate::river`]).
     pub river: RiverUse,
 }

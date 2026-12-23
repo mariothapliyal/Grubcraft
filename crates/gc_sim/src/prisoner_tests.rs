@@ -299,10 +299,17 @@ fn held_soldiers_work_and_go_free_when_the_hall_falls() {
 fn a_hall_holds_sixty_and_the_rest_are_let_go() {
     let (mut w, _) = conquest();
     spawn(&mut w, 0, LINE, 64, 66);
+    // Those still standing when each gave up (the catchers may cut down a
+    // straggler first, see `bodies`).
+    let mut gave_up = 0;
     for k in 0..3 {
         let r = spawn(&mut w, 1, LINE, 64, 64);
         rout(&mut w, r, 24);
-        to_next_second(&mut w);
+        for e in to_next_second(&mut w) {
+            if let Event::Surrendered { soldiers, .. } = e {
+                gave_up += u32::from(soldiers);
+            }
+        }
         assert!(w.regiments.resolve(r).is_none(), "regiment {k} still there");
     }
     let held: u32 = w
@@ -310,8 +317,9 @@ fn a_hall_holds_sixty_and_the_rest_are_let_go() {
         .iter()
         .map(|h| u32::from(h.soldiers))
         .sum();
+    assert!(gave_up > MAIN_HOLDS, "{gave_up}");
     assert_eq!(held, MAIN_HOLDS);
-    assert_eq!(w.prisoners_taken(0), 72);
+    assert_eq!(w.prisoners_taken(0), gave_up);
 }
 
 #[test]

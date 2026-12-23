@@ -117,7 +117,7 @@ What it costs, on the cloud container of 2026-12-21: the recorded 6,000-soldier 
 - **Undead have morale 0.** Zero means "never routs", so any percentage of morale must skip them.
 - **`why` is screen-only.** It is not hashed. Never let a rule read it.
 - **Siege rules are a Siege's alone.** `Combat::engines` is filled only by the Siege set-up. In Conquest a Battering Ram fights like any one-man regiment and has no roof. The owner approved this (docs/48, "Calls"), though the Guide's text does not say so.
-- **Attack-move needs a plan.** Each player has 32 plans. The 33rd regiment sent on an attack-move marches plainly and nobody is told.
+- **Attack-move needs a plan.** Each player has `PLANS_EACH` (96) plans, more than a full army; beyond that an attack-move marches plainly.
 - **Heroes on foot are regiments of one man** with their own rules in several places: `hero_level` in the melee chain, `HERO_EXPOSED_PERCENT`, steering, and breaking out.
 - **Changing the order of draws re-blesses everything.** If you only make code faster, check that the golden hashes do not move at all.
 - **Vision is off on open maps.** A test without cover and without fog sees everything, so an ambush rule needs a map with cover to be tested.

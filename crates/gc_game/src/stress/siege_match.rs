@@ -1,9 +1,19 @@
 //! Computer players fight Sieges out (docs/48): a 1v1 played to its
-//! verdict, an uneven 2v3 for ten minutes, and a full 3v3 for five held to
-//! the simulation's heap budget. The attackers go for the
+//! verdict and three more for fifteen minutes, so that every faction
+//! attacks once and defends once, an uneven 2v3 and a full 3v3 for ten, the
+//! last held to the simulation's heap budget. The attackers go for the
 //! holdings act by act and the defenders take back what they lose, every
 //! side spends its war chest, supply stays inside the Siege's caps, and the
 //! attackers bring a siege train and work the walls with it.
+//!
+//! Not every 1v1's attackers take ground, so no single one is held to it,
+//! but half of the four are. Over every pair of factions and three seeds
+//! (2026-12-23, fifteen minutes each) they took some in 24 of 36, and in 13
+//! of those some of it from the defenders: the rest was the first act's open
+//! ground, which nobody holds at the start. By attacker: Concord 9 of 9,
+//! Ember 8, Brood 6 and Choir 1. The Choir's one is the pair and seed played
+//! here, so this scenario does not show how badly it attacks. In ten minutes
+//! the 2v3 and the 3v3 take the open ground only.
 
 use gc_ai::Difficulty;
 use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
@@ -19,15 +29,17 @@ use crate::siege_plan;
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "siege-match",
-    about: "Generals fight a 1v1 Siege to its verdict, a 2v3 for ten minutes and a 3v3 for five",
-    budget_ms: 90_000,
+    about: "Generals fight a 1v1 Siege to its verdict, three more for fifteen minutes, and a 2v3 and a 3v3 for ten",
+    budget_ms: 150_000,
     run,
 };
 
 const SECOND: u32 = TICKS_PER_SECOND;
-/// How long the uneven Siege is played.
+/// How long the Sieges after the first are played: one on one, and with
+/// more sides. (A train's first blow lands four to ten minutes in, in 7 of
+/// 8 3v3s.)
+const DUEL_MINUTES: u32 = 15;
 const SIDES_MINUTES: u32 = 10;
-const FULL_MINUTES: u32 = 5;
 /// The simulation's heap on a big map, as the Conquest soak holds it to
 /// (its walking grid and fog grow with the map's area).
 const SIM_HEAP_BUDGET: usize = 48 << 20;
@@ -36,6 +48,8 @@ const SIM_HEAP_BUDGET: usize = 48 << 20;
 #[derive(Default)]
 pub(super) struct Played {
     pub(super) taken_by_attackers: usize,
+    /// Of those, the ones the defenders held.
+    from_defenders: usize,
     retaken: usize,
     /// Every player's supply cap stayed inside the Siege's.
     capped: bool,
@@ -130,6 +144,7 @@ pub(super) fn play_sized(
                 Event::HoldingTaken { by, from, .. } => {
                     if attacking(by) {
                         out.taken_by_attackers += 1;
+                        out.from_defenders += usize::from(from.is_some_and(|f| !attacking(f)));
                     } else if from.is_some() {
                         out.retaken += 1;
                     }
@@ -181,15 +196,31 @@ pub(super) fn play_sized(
     out
 }
 
+/// What the attackers of one Siege must have done, besides bringing a
+/// siege train.
+#[derive(Clone, Copy)]
+pub(super) struct Must {
+    /// Taken ground.
+    pub(super) ground: bool,
+    /// Worked the walls with the train.
+    pub(super) works: bool,
+}
+
+impl Must {
+    pub(super) const ALL: Must = Must {
+        ground: true,
+        works: true,
+    };
+}
+
 /// What every match reports: the ground taken and given back, the armies
 /// fielded, that supply kept inside the Siege's caps, and that the
-/// attackers took ground; and that they brought a siege train and, where
-/// `works`, worked the walls with it.
-pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, works: bool) {
+/// attackers brought a siege train and did what they `must`.
+pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, must: Must) {
     let (attacked, retaken) = (p.taken_by_attackers, p.retaken);
     report.metric(
-        format!("{label}: holdings taken by the attackers"),
-        attacked,
+        format!("{label}: holdings taken by the attackers, of them from the defenders"),
+        format!("{attacked} / {}", p.from_defenders),
     );
     report.metric(
         format!("{label}: holdings taken back by the defenders"),
@@ -197,7 +228,9 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, works:
     );
     let peak = format!("{} / {}", p.peak[0], p.peak[1]);
     report.metric(format!("{label}: peak supply, attackers / defenders"), peak);
-    report.check(format!("the {label} attackers take ground"), attacked > 0);
+    if must.ground {
+        report.check(format!("the {label} attackers take ground"), attacked > 0);
+    }
     report.metric(
         format!("{label}: siege kit pieces at most / their blows on the works / a tower docked"),
         format!("{} / {} / {}", p.pieces, p.engine_blows, p.docked),
@@ -212,7 +245,7 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, works:
             format!("{} of {}", p.ramps.0, p.ramps.1),
         );
     }
-    if works {
+    if must.works {
         report.check(
             format!("the {label} attackers work the walls with their siege train"),
             p.engine_blows > 0,
@@ -228,7 +261,11 @@ fn run(real: &Real, report: &mut Report) {
     let duel = play(real, report, 0, &[EmberClans, CarrionConcord], 1, None);
     let verdict = format!("{:?} after {} s", duel.verdict.map(|v| v.by), duel.seconds);
     report.metric("1v1: verdict", verdict);
-    report_played(report, "1v1", &duel, true);
+    let any = Must {
+        ground: false,
+        ..Must::ALL
+    };
+    report_played(report, "1v1", &duel, any);
     report.check(
         "the 1v1 Siege is decided by the clock at the latest",
         duel.verdict.is_some(),
@@ -239,10 +276,22 @@ fn run(real: &Real, report: &mut Report) {
             .is_some_and(|v| matches!(v.by, Win::Keep | Win::Clock | Win::Annihilation)),
     );
 
+    let mut took = usize::from(duel.taken_by_attackers > 0);
+    let minutes = Some(DUEL_MINUTES * 60 * SECOND);
+    let pairs = [[Brood, EmberClans], [Choir, Brood], [CarrionConcord, Choir]];
+    for pair in pairs {
+        let more = play(real, report, 0, &pair, 1, minutes);
+        let label = format!("{} v {}", pair[0].name(), pair[1].name());
+        report_played(report, &label, &more, any);
+        took += usize::from(more.taken_by_attackers > 0);
+    }
+    report.metric("1v1s where the attackers took ground, of 4", took);
+    report.check("the attackers take ground in half of the 1v1s", took >= 2);
+
     let sides = [Brood, Choir, EmberClans, CarrionConcord, Brood];
     let minutes = Some(SIDES_MINUTES * 60 * SECOND);
     let uneven = play(real, report, 3, &sides, 2, minutes);
-    report_played(report, "2v3", &uneven, true);
+    report_played(report, "2v3", &uneven, Must::ALL);
     report.check(
         "both sides of the 2v3 field armies",
         uneven.peak.iter().all(|&p| p > 0),
@@ -256,8 +305,8 @@ fn run(real: &Real, report: &mut Report) {
         Brood,
         CarrionConcord,
     ];
-    let full = play(real, report, 4, &sides, 3, Some(FULL_MINUTES * 60 * SECOND));
-    report_played(report, "3v3", &full, true);
+    let full = play(real, report, 4, &sides, 3, minutes);
+    report_played(report, "3v3", &full, Must::ALL);
     let mb = |b: usize| format!("{:.1} MB", b as f64 / f64::from(1 << 20));
     let heaps = format!(
         "{} / {} / {}",

@@ -535,7 +535,7 @@ fn knob_study() {
     };
     let against = against();
     let only = std::env::var("AI_TUNE").ok();
-    let tunes: [Tune; 11] = [
+    let tunes: [Tune; 12] = [
         ("as is", |_| {}),
         ("reaction 0.8 s", |k| k.reaction_ticks = 16),
         ("45 orders a minute", |k| k.orders_per_minute = 45),
@@ -547,6 +547,10 @@ fn knob_study() {
         ("engages at 10", |k| k.engage_tiles = 10.0),
         ("slips 10%", |k| k.slip_percent = 10),
         ("hunt leash 55", |k| k.hunt_leash = 55.0),
+        ("no focus or saving", |k| {
+            k.focus_fire = false;
+            k.save_wavering = false;
+        }),
     ];
     for (name, tune) in tunes {
         if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
@@ -658,10 +662,11 @@ fn the_reader_names_the_enemy_plan_before_contact() {
         let mut out = Vec::new();
         for _ in 0..15 * 20 {
             view.capture(&world);
+            let crests = gc_ai::river::crests(&world);
             reading.tick(&view, &terrain, &world);
             out.clear();
             for m in &mut minds {
-                m.tick(&view, &terrain, &world, &mut out);
+                m.tick(&view, &terrain, &world, &crests, &mut out);
             }
             world.tick(&out);
         }

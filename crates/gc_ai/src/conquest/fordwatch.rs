@@ -88,13 +88,7 @@ impl Fordwatch {
         notes: &mut Vec<String>,
     ) {
         let now = s.now;
-        // Eyes on the river count only for an unwarned flood, and only
-        // for a General or Warlord (see `Crest::seen`).
-        let eyes: Vec<Vec2> = if s.river >= RiverUse::Uses && crests.iter().any(|c| !c.warned) {
-            s.eyes().collect()
-        } else {
-            Vec::new()
-        };
+        let eyes = s.river_eyes();
         let seen: Vec<&Crest> = (crests.iter())
             .filter(|c| c.seen(s.river, eyes.iter().copied()))
             .collect();
@@ -109,7 +103,9 @@ impl Fordwatch {
             }
             // Its way now is the one its last order gave it: only a want
             // still going where that way leads, over the ford, is held.
-            let Some(to) = target(s, w) else { continue };
+            let Some(to) = w.act.goal(s.view, s.world) else {
+                continue;
+            };
             let leads =
                 (s.world.route(r.handle).last()).is_some_and(|&e| v2(e).distance(to) <= SAME_GOAL);
             if leads && let Some(way) = on_way(s, r, &seen) {
@@ -154,7 +150,8 @@ impl Fordwatch {
                 continue;
             };
             let h = self.held[k];
-            if target(s, w).is_some_and(|to| to.distance(h.to) <= SAME_GOAL) {
+            let to = w.act.goal(s.view, s.world);
+            if to.is_some_and(|to| to.distance(h.to) <= SAME_GOAL) {
                 hold_at(w, h.hold, h.ford - h.hold);
             } else {
                 self.held.swap_remove(k);
@@ -195,22 +192,6 @@ impl Fordwatch {
 /// How near the end of a regiment's way the place a want sends it must be
 /// for the want to be going the same way, tiles.
 const SAME_GOAL: f32 = 12.0;
-
-/// Where want `w` sends its regiment, if anywhere: none for a fall back.
-fn target(s: &Sense, w: &Want) -> Option<Vec2> {
-    let building = |h| {
-        (s.world.structures().into_iter())
-            .flat_map(gc_sim::Structures::iter)
-            .find(|v| v.handle == h)
-            .map(|v| v2(v.centre()))
-    };
-    match w.act {
-        Act::Move { to, .. } => Some(to),
-        Act::Attack(h) => s.view.get(h).map(|r| r.pos),
-        Act::Siege(h) | Act::Climb(h) | Act::Man(h) => building(h),
-        Act::FallBack => None,
-    }
-}
 
 /// Whether `a` and `b` are the same flood on the same ford.
 fn same_crest(a: &Crest, b: &Crest) -> bool {

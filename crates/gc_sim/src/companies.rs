@@ -211,6 +211,12 @@ impl Company {
             _ => None,
         }
     }
+
+    /// The tick it walks on to the next hamlet, if it is free then and
+    /// not fighting.
+    pub fn moves_on(&self) -> u32 {
+        self.next_wander
+    }
 }
 
 /// Every company of the match, and their kin ledger.
@@ -816,8 +822,12 @@ impl crate::World {
 
     /// Where company `k` camps now: by its hamlet, [`CAMP_TILES`] off the
     /// green towards its home (so out of the hamlet's fights and trade),
-    /// else at its home.
-    fn company_camp(&self, k: usize) -> FxVec2 {
+    /// else at its home. (It may still be on its way there.)
+    ///
+    /// # Panics
+    ///
+    /// If there is no company `k`.
+    pub fn company_camp(&self, k: usize) -> FxVec2 {
         let c = &self.companies.list[k];
         let Some(green) = (c.at).and_then(|h| self.hamlets.list.get(usize::from(h))) else {
             return c.setup.home;

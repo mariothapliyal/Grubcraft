@@ -403,7 +403,7 @@ fn an_attack_move_brigade_halts_while_one_of_its_own_fights() {
 }
 
 #[test]
-fn an_attack_move_brigade_does_not_wait_on_a_foe_nobody_can_reach() {
+fn an_attack_move_brigade_marches_past_a_foe_nobody_can_reach() {
     // A foe walled in on every side, close by the way north.
     let side = MAP * CELLS_PER_TILE;
     let nav: Vec<u8> = (0..side * side)
@@ -420,19 +420,11 @@ fn an_attack_move_brigade_does_not_wait_on_a_foe_nobody_can_reach() {
     spawn(&mut w, 1, &[(0, 136, 150)]);
     let orders = hunting(group(&w, &who, 118, 60, 1));
     w.tick(&orders);
-    // Until one turns aside for the foe.
-    let mut ticks = 0;
-    while who.iter().all(|&h| w.brigade(h).is_some()) {
+    for _ in 0..30 * TICKS_PER_SECOND {
         w.tick(&[]);
-        ticks += 1;
-        assert!(ticks < 60 * TICKS_PER_SECOND, "nobody went for the foe");
+        for &h in &who {
+            assert!(!w.regiments.get(h).unwrap().diverted, "{h:?} turned aside");
+        }
     }
-    // The rest go on and arrive.
-    let rest: Vec<PlayerCommand> = orders
-        .iter()
-        .copied()
-        .filter(|c| w.brigade(goal_of(c).0).is_some())
-        .collect();
-    assert!(rest.len() >= 2, "{} left in the brigade", rest.len());
-    arrivals(&mut w, &rest, 150);
+    arrivals(&mut w, &orders, 150);
 }

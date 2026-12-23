@@ -11,8 +11,8 @@ use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::structures::{Armour, LINE, Refusal, Role, TowerAttack};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Cover, Formation, Ground,
-    Growth, MatchSetup, PlayerCommand, RegimentHandle, RegimentView, StructureHandle,
-    TICKS_PER_SECOND, UnitStats, World,
+    Growth, MAX_PARTIES, MatchSetup, Meter, PlayerCommand, PowerEffect, PowerStats, PowerTarget,
+    RegimentHandle, RegimentView, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
 };
 
 const WORKER: u16 = 0;
@@ -25,6 +25,16 @@ const TOWER: u16 = 3;
 const MAP: u32 = 64;
 /// The wall's column: [`STONE`] tiles from y = 10 to 39, facing east.
 const WALL_X: i32 = 20;
+
+/// Phase Shift, to a tower and for nothing.
+const SHIFT: PowerStats = PowerStats {
+    tier: 1,
+    cost: 0,
+    meter: Meter::Resonance,
+    cooldown_ticks: 0,
+    duration_ticks: 0,
+    effect: PowerEffect::Shift { to: TOWER },
+};
 
 /// Open ground; each side has a hall, and side 0 has a stone wall down
 /// x = [`WALL_X`] from y = 10 to 39 and a palisade tile at (10, 50).
@@ -123,6 +133,8 @@ fn world() -> World {
             soldier,
         ],
         structures: 1024,
+        powers: &[SHIFT],
+        meters: [Meter::Resonance; MAX_PARTIES],
         ..ConquestSetup::default()
     }));
     for (player, tile) in [(0, (2, 2)), (1, (58, 58))] {
@@ -264,6 +276,78 @@ fn a_regiment_climbs_and_holds_a_stretch_of_walkway_one_man_a_tile() {
         w.tick(&[]);
     }
     assert_eq!(view(&w, a).unwrap().position, p);
+}
+
+/// Phase Shift `r` to the tower at `to`; whether it was done.
+fn shift(w: &mut World, r: RegimentHandle, to: StructureHandle) -> bool {
+    let target = PowerTarget::Shift { regiment: r, to };
+    order(w, 0, Command::UsePower { power: 0, target })
+}
+
+#[test]
+fn a_regiment_shifted_off_the_wall_stands_on_the_ground_where_it_was_sent() {
+    let mut w = world();
+    spawn_structure(&mut w, 0, TOWER, (50, 30));
+    let tower = tile(&w, (50, 30));
+    let a = spawn(&mut w, 0, FOOT, 14, 24);
+    let files = view(&w, a).unwrap().files;
+    assert!(man(&mut w, 0, a, (WALL_X, 24)));
+    climb(&mut w, a);
+    assert!(shift(&mut w, a, tower));
+    let near = |w: &World| {
+        let d = view(w, a).unwrap().position - FxVec2::from_ints(51, 31);
+        d.length() < Fx::from_int(12)
+    };
+    let r = view(&w, a).unwrap();
+    assert!(!r.on_wall && near(&w), "{r:?}");
+    assert_eq!(r.files, files, "in the shape it climbed in");
+    assert!(w.wall_tiles(a).is_empty());
+    // Its next order starts from there, and a foe can come to blows with it.
+    assert!(move_to(&mut w, 0, a, 51, 40));
+    assert!(near(&w));
+    let foe = spawn(&mut w, 1, FOOT, 51, 50);
+    let attack = Command::Attack {
+        regiment: foe,
+        target: a,
+    };
+    assert!(order(&mut w, 1, attack));
+    for _ in 0..20 * TICKS_PER_SECOND {
+        w.tick(&[]);
+        if view(&w, a).is_some_and(|r| r.engaged) {
+            return;
+        }
+    }
+    panic!("no foe could strike it: {:?}", view(&w, a));
+}
+
+#[test]
+fn a_regiment_shifted_on_its_way_up_stays_where_it_was_sent() {
+    let mut w = world();
+    let mut up = 0;
+    let a = spawn(&mut w, 0, FOOT, 14, 24);
+    assert!(man(&mut w, 0, a, (WALL_X, 24)));
+    while !view(&w, a).unwrap().on_wall {
+        w.tick(&[]);
+        up += 1;
+    }
+    // On the way to the wall, and at every stage of the climb.
+    for ticks in (0..up).step_by(8).chain([up - 1]) {
+        let mut w = world();
+        spawn_structure(&mut w, 0, TOWER, (50, 30));
+        let tower = tile(&w, (50, 30));
+        let a = spawn(&mut w, 0, FOOT, 14, 24);
+        assert!(man(&mut w, 0, a, (WALL_X, 24)));
+        for _ in 0..ticks {
+            w.tick(&[]);
+        }
+        assert!(shift(&mut w, a, tower));
+        for _ in 0..2 * up {
+            w.tick(&[]);
+        }
+        let r = view(&w, a).unwrap();
+        let off = (r.position - FxVec2::from_ints(51, 31)).length();
+        assert!(!r.on_wall && off < Fx::from_int(12), "after {ticks}: {r:?}");
+    }
 }
 
 #[test]

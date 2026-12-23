@@ -36,6 +36,7 @@ pub mod estimator;
 pub mod firing;
 pub mod ground;
 mod grounds;
+mod hazards;
 pub mod journal;
 pub mod lens;
 pub mod orders;
@@ -53,7 +54,6 @@ use std::sync::Arc;
 
 use gc_fixed::Pcg32;
 use gc_sim::{Command, PlayerCommand, PlayerId, World};
-use glam::Vec2;
 
 pub use crate::captain::{Captain, Doctrine, Plan, Posture, Role, Stance};
 pub use crate::difficulty::{Difficulty, Knobs};
@@ -64,61 +64,6 @@ pub use crate::perception::Perception;
 pub use crate::personality::{Faction, Personality};
 pub use crate::rehearsal::Verdict;
 pub use crate::terrain::Terrain;
-
-/// How far a regiment caught in burning woods marches away from the fire,
-/// in tiles.
-const FLEE_FIRE: f32 = 8.0;
-/// The priority of marching out of a fire: before anything else.
-const FLEE_PRIORITY: u8 = u8::MAX;
-
-/// Each of `party`'s regiments that stands in burning woods, and isn't
-/// fighting, marches [`FLEE_FIRE`] tiles away from the fire's middle round
-/// it, before anything else it was to do (docs/32-changing-land.md,
-/// "Woods that burn").
-fn flee_fire(view: &Perception, world: &World, party: PlayerId, wants: &mut Vec<Want>) {
-    let fires = world.fires();
-    if fires.is_empty() {
-        return;
-    }
-    for r in view.regiments.iter().filter(|r| r.owner == party) {
-        if !r.in_fire || r.engaged || r.broken() {
-            continue;
-        }
-        // The middle of the fire near it: the rows in reach (the fires
-        // are sorted by row), then the tiles within reach.
-        let reach = r.width.max(r.depth) + 4.0;
-        let low = (r.pos.y - reach).floor() as i32;
-        let from = fires.partition_point(|b| b.y < low);
-        let (mut sum, mut n) = (Vec2::ZERO, 0.0);
-        for b in fires[from..]
-            .iter()
-            .take_while(|b| b.y as f32 <= r.pos.y + reach)
-        {
-            let at = Vec2::new(b.x as f32 + 0.5, b.y as f32 + 0.5);
-            if at.distance_squared(r.pos) <= reach * reach {
-                sum += at;
-                n += 1.0;
-            }
-        }
-        let away = if n > 0.0 {
-            (r.pos - sum / n).normalize_or(-r.facing)
-        } else {
-            -r.facing
-        };
-        wants.retain(|w| w.regiment != r.handle);
-        wants.push(Want {
-            regiment: r.handle,
-            act: orders::Act::Move {
-                to: r.pos + away * FLEE_FIRE,
-                facing: None,
-                pace: 0.0,
-                hunt: false,
-            },
-            priority: FLEE_PRIORITY,
-            group: 0,
-        });
-    }
-}
 
 /// How to set up a mind.
 #[derive(Clone, Copy, Debug)]
@@ -290,6 +235,11 @@ impl Mind {
         self.realm.as_ref()
     }
 
+    /// [`Mind::realm`], to change how it plays (for tests and tuning).
+    pub fn realm_mut(&mut self) -> Option<&mut conquest::Realm> {
+        self.realm.as_mut()
+    }
+
     pub fn party(&self) -> PlayerId {
         self.party
     }
@@ -344,22 +294,32 @@ impl Mind {
         self.verdict.as_ref()
     }
 
+    /// Its player, whose side it played while they were away, takes it back:
+    /// append to `out` the orders that undo what they wouldn't expect to
+    /// find (the gates it locked).
+    pub fn hand_back(self, out: &mut Vec<PlayerCommand>) {
+        if let Some(realm) = &self.realm {
+            realm.hand_back(self.party, out);
+        }
+    }
+
     /// Look (when it's time to) and append the orders due now to `out`.
-    /// `world` is what `view` was captured from; a Warlord borrows its map
-    /// to rehearse on.
+    /// `world` is what `view` was captured from, and `crests` its floods
+    /// (see [`river::crests`]); a Warlord borrows its map to rehearse on.
     pub fn tick(
         &mut self,
         view: &Perception,
         terrain: &Arc<Terrain>,
         world: &World,
+        crests: &[river::Crest],
         out: &mut Vec<PlayerCommand>,
     ) {
         // A Recruit only keeps off fords the river has shut: it reads no
         // crests.
         let crests = if self.knobs.river >= river::RiverUse::Times {
-            river::crests(world)
+            crests
         } else {
-            Vec::new()
+            &[]
         };
         if let Some(realm) = &mut self.realm {
             let ctx = captain::Ctx {
@@ -371,11 +331,11 @@ impl Mind {
                 rng: &mut self.rng,
                 journal: &mut self.journal,
                 next_slip: &mut self.next_slip,
-                crests: &crests,
+                crests,
             };
             realm.tick(world, ctx, out);
-            // No fires of its own in Conquest: its realm doesn't march its
-            // troops out of one (docs/41, step 6).
+            // No fires of its own in Conquest: its workers and buildings
+            // stand about the field (docs/41, step 6).
             self.torches(view);
             self.stances(view);
             self.orders.release(view.tick, out);
@@ -396,11 +356,24 @@ impl Mind {
                 rng: &mut self.rng,
                 journal: &mut self.journal,
                 next_slip: &mut self.next_slip,
-                crests: &crests,
+                crests,
             };
             self.captain.think(&mut ctx, &mut self.wants);
             self.smoke_out(view, world);
-            flee_fire(view, world, self.party, &mut self.wants);
+            let eyes: Vec<_> = (view.regiments.iter())
+                .filter(|r| r.owner == self.party)
+                .map(|r| r.pos)
+                .collect();
+            let hazards = hazards::Hazards {
+                view,
+                world,
+                terrain,
+                party: self.party,
+                river: self.knobs.river,
+                crests,
+                eyes: &eyes,
+            };
+            hazards.get_clear(|_| true, &mut self.wants);
             self.orders.decide(view, &mut self.wants);
         }
         self.torches(view);
@@ -421,16 +394,15 @@ impl Mind {
         }
         let again = self.knobs.think_ticks + casting::CAST_AGAIN_TICKS;
         self.casts.retain(|&(_, t)| tick < t + again);
-        let foes: Vec<&perception::Seen> = (view.regiments.iter())
-            .filter(|r| view.hostile(self.party, r.owner) && !r.broken())
-            .collect();
         let mine = (view.regiments.iter())
             .filter(|r| r.owner == self.party && !r.broken() && world.hero_of(r.handle).is_some());
         for me in mine {
             if self.casts.iter().any(|&(h, _)| h == me.handle) {
                 continue;
             }
-            let Some(cast) = casting::cast_for(world, self.party, me, &foes) else {
+            let foe = |r: &perception::Seen| view.hostile(self.party, r.owner);
+            let wise = self.knobs.casts_well;
+            let Some(cast) = casting::cast_for(world, view, self.party, me, foe, wise) else {
                 continue;
             };
             if self.orders.give(tick, cast) {
@@ -784,15 +756,16 @@ impl Minds {
         // Regiments hidden in cover or fog of war are hidden from the
         // computer players too (docs/20-ambushes.md).
         let fair = world.terrain().has_cover() || world.fog();
+        let crests = river::crests(world);
         cost::take();
         for m in &mut self.minds {
             if fair {
                 let mut sight = std::mem::take(&mut m.sight);
                 cost::timed(cost::Planner::Sight, || sight.capture_for(world, m.party));
-                m.tick(&sight, &self.terrain, world, out);
+                m.tick(&sight, &self.terrain, world, &crests, out);
                 m.sight = sight;
             } else {
-                m.tick(&self.view, &self.terrain, world, out);
+                m.tick(&self.view, &self.terrain, world, &crests, out);
             }
             self.costs.push((m.party, cost::take()));
         }

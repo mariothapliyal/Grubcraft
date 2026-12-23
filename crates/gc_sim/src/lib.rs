@@ -176,7 +176,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 126;
+pub const SIM_VERSION: u32 = 127;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -2496,7 +2496,7 @@ impl World {
             &self.terrain,
             self.tick,
         );
-        self.nav.plan(&mut self.regiments, &self.units);
+        self.nav.plan(&mut self.regiments, &self.units, self.tick);
         self.combat.mark_holders(&self.regiments, &self.nav);
         self.regiments.step_movement(
             &mut self.nav,
@@ -2714,6 +2714,10 @@ impl World {
             &self.vision,
             self.tick,
             self.map_tiles,
+            |regs, i| match &self.conquest {
+                Some(c) => c.home_of(regs, i),
+                None => self.deploy.home_of(regs, i),
+            },
         );
         self.take_prisoners();
         self.tend_prisoners();
@@ -3468,6 +3472,7 @@ impl World {
             && let Some(r) = self.regiments.resolve(regiment)
         {
             c.stop_work(r);
+            c.leave_wall(&mut self.regiments, r);
             self.vision
                 .start(&self.regiments, &self.units, &self.terrain, r);
         }
@@ -4050,8 +4055,16 @@ impl World {
                 }
                 let regs = &self.regiments;
                 if plan.diverted {
+                    // The way to it shut (a gate, a fallen bridge): it is
+                    // left alone.
+                    if (self.tick + i as u32).is_multiple_of(orders::HUNT_EVERY)
+                        && let Some(j) = regs.attack_target[i].and_then(|t| regs.resolve(t))
+                        && !self.can_get_at(i, j)
+                    {
+                        self.regiments.attack_target[i] = None;
+                    }
                     // The fight is over: the march goes on.
-                    if regs.attack_target[i].is_none() {
+                    if self.regiments.attack_target[i].is_none() {
                         self.start_step(i, hunt);
                     }
                 } else if regs.idle(i) && !led {
@@ -4083,10 +4096,21 @@ impl World {
         }
     }
 
-    /// The nearest enemy regiment slot `i`'s side can see, standing (and
-    /// not on a wall, out of the reach of those below) and within
-    /// [`orders::HUNT_RADIUS`] of it (or its bows' reach, if further); for
-    /// one advancing in line, the one opposite it (see below).
+    /// Whether slot `i`'s regiment can fight slot `j`'s: with its bows from
+    /// where it stands, or by walking up to it.
+    fn can_get_at(&self, i: usize, j: usize) -> bool {
+        let regs = &self.regiments;
+        let (here, there) = (regs.position[i], regs.position[j]);
+        let range = self.units[usize::from(regs.unit[i])].range;
+        (range > Fx::ZERO && (self.terrain).in_range(self.vision.reach_at(range, j), here, there))
+            || self.nav.joined(regs.owner[i], here, there)
+    }
+
+    /// The nearest enemy regiment slot `i`'s side can see and get at,
+    /// standing (and not on a wall, out of the reach of those below) and
+    /// within [`orders::HUNT_RADIUS`] of it (or its bows' reach, if
+    /// further); for one advancing in line, the one opposite it (see
+    /// below).
     /// Looked up in last tick's combat grid, so a regiment that
     /// only arrived this tick is noticed at the next look.
     fn foe_near(&self, i: usize, hunt: orders::Step) -> Option<RegimentHandle> {
@@ -4141,6 +4165,7 @@ impl World {
                 if d > reach
                     || best.is_some_and(|b| b.1 == j || (score, j) >= b)
                     || !self.vision.sees(owner, j, regs.owner[j])
+                    || !self.can_get_at(i, j)
                     // Looking further, only one with open ground straight
                     // to it: not over a wall or across deep water.
                     || (wide && self.nav.blocks(owner, here, regs.position[j]))

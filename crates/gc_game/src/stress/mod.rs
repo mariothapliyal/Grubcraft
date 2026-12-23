@@ -24,6 +24,7 @@
 mod abilities;
 mod advance_in_line;
 mod after_battle;
+mod ai_home;
 mod ai_ring;
 pub(crate) mod arena;
 mod big_army;
@@ -118,6 +119,7 @@ const SCENARIOS: &[Scenario] = &[
     dam_burst::SCENARIO,
     wall_line::SCENARIO,
     ai_ring::SCENARIO,
+    ai_home::SCENARIO,
     rally::SCENARIO,
     gated_towns::SCENARIO,
     new_orders::SCENARIO,

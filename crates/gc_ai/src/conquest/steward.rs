@@ -12,6 +12,7 @@
 //! build.
 
 mod bridgework;
+mod chords;
 mod companies;
 mod damwork;
 mod engineer;
@@ -19,9 +20,12 @@ mod envoy;
 mod frontier;
 mod heroes;
 mod meters;
+mod powers;
 mod ransom;
 mod riverwork;
+mod shelter;
 mod siegework;
+mod watch;
 
 use gc_sim::economy::{GRUB_SLOTS, MARROW_SLOTS, SUPPLY_LIMIT};
 use gc_sim::structures::{
@@ -166,18 +170,20 @@ pub struct Steward {
     /// (see `frontier`).
     next_frontier: u32,
     frontier_trip: Option<frontier::Trip>,
-    /// Its next think about mercenary companies, and the company it is
-    /// walking a worker to, to hire (see `companies`).
+    /// Its next think about mercenary companies, the one it is after, and
+    /// till when it wants none (see `companies`).
     next_company: u32,
-    company_trip: Option<companies::Trip>,
-    /// The company it is saving for, and until when (see `companies`).
-    goal: Option<(usize, u32)>,
-    /// It wants no company before this tick: it let one go for want of
-    /// its upkeep (see `companies`).
+    goal: Option<companies::Goal>,
     company_rest: u32,
     laying: Vec<Lay>,
     /// Workers given an order lately, and when.
     sent: Vec<(RegimentHandle, u32)>,
+    /// Seeps with enemies at them a moment ago, and workers told to run
+    /// from them, each till a tick; and where the enemies stand (see
+    /// `shelter`).
+    shut: Vec<(u16, u32)>,
+    ran: Vec<(RegimentHandle, u32)>,
+    raiders: Vec<Vec2>,
     /// The rally point each production building was last given.
     rallied: Vec<(StructureHandle, Vec2)>,
     pub ledger: Ledger,
@@ -201,6 +207,11 @@ pub struct Steward {
     trained: Vec<(StructureHandle, u32)>,
     /// Nodes it found no spot to tune from.
     untunable: Vec<u16>,
+    /// Where one more building that links sings best with the rest, when
+    /// it next looks for that, and where none fits (see `chords`).
+    corner: Option<Vec2>,
+    next_corner: u32,
+    misfits: Vec<chords::Misfit>,
     /// It is short of an army: it trains soldiers first, and puts off
     /// timed expansion and new production meanwhile.
     arming: bool,
@@ -220,6 +231,13 @@ pub struct Steward {
     damwork: damwork::Damwork,
     /// Heroes it had cast an ability lately, and when.
     cast: Vec<(RegimentHandle, u32)>,
+    /// When it next looks to its towers and gates, the target it last gave
+    /// each tower and the gates it locked (see [`watch`]).
+    next_watch: u32,
+    aimed: Vec<(StructureHandle, RegimentHandle)>,
+    locked: Vec<StructureHandle>,
+    /// When it may next use a power (see [`powers`]).
+    next_power: u32,
     /// The tick it may next pay a ransom (see [`ransom`]).
     next_ransom: u32,
     /// When a besieger may next look for a spot at its forward camp (see
@@ -313,6 +331,7 @@ impl Steward {
         clicks: &mut Clicks,
         rally: Option<Vec2>,
         front: Option<Vec2>,
+        army: &marshal::Errand,
     ) -> Option<String> {
         if !self.beat.due(s.party, s.now, THINK_TICKS) {
             return None;
@@ -363,6 +382,11 @@ impl Steward {
         } else {
             self.must_arm(s, &look)
         };
+        // (In a Siege nobody gathers, and the works want their menders.)
+        if !siege {
+            self.shelter(s, clicks, &look);
+        }
+        self.watch(s, clicks, &look);
         // Heroes before the army, which would spend all there is.
         self.hire_heroes(s, clicks, &look);
         self.cast_abilities(s, clicks, &look);
@@ -380,6 +404,7 @@ impl Steward {
             // a match, so after either the dam never came (2 matches in 20
             // with a dam, against 6). Its saving lasts 4 minutes at most.
             self.save_for_dam(s);
+            self.save_for_bridge(s);
             self.companies(s, clicks, &look);
             self.shop(s, clicks, &look);
             self.ransom(s, clicks);
@@ -415,6 +440,7 @@ impl Steward {
         self.evolve(s, clicks, &look, rally);
         // The Concord's Tithe works in a Siege too.
         self.contracts(s, clicks, &look);
+        self.powers(s, clicks, &look, army);
         if !siege {
             self.envoy(s, clicks, &look);
             self.frontier(s, clicks, &look);
@@ -492,8 +518,14 @@ impl Steward {
         })
     }
 
+    /// Whether it sent `h` somewhere a moment ago, or on an errand it is
+    /// still on: to a hamlet, a frontier site or a company to hire (there,
+    /// it waits for the coin).
     fn recently_sent(&self, h: RegimentHandle) -> bool {
         self.sent.iter().any(|&(w, _)| w == h)
+            || self.trip.as_ref().is_some_and(|t| t.worker == h)
+            || self.frontier_trip.as_ref().is_some_and(|t| t.worker == h)
+            || self.goal.is_some_and(|g| g.worker == Some(h))
     }
 
     /// Whether it wants Marrow brought in now: once it trains soldiers or
@@ -547,7 +579,7 @@ impl Steward {
             let pick = look
                 .served
                 .iter()
-                .filter(|n| room(n) > 0)
+                .filter(|n| room(n) > 0 && !self.is_shut(n.0))
                 .min_by(|a, b| {
                     let key = |n: &(u16, Resource, Vec2, u32)| {
                         (n.1 == Resource::Grub, w.pos.distance(n.2) as i32)
@@ -558,7 +590,7 @@ impl Steward {
                 .or_else(|| {
                     look.served
                         .iter()
-                        .filter(|n| n.1 == Resource::Grub)
+                        .filter(|n| n.1 == Resource::Grub && !self.is_shut(n.0))
                         .min_by_key(|n| (at_node[usize::from(n.0)], w.pos.distance(n.2) as i32))
                 });
             let Some(&(node, ..)) = pick else { continue };
@@ -880,7 +912,8 @@ impl Steward {
                 .workers
                 .iter()
                 .any(|w| s.world.building_target(w.handle) == Some(m.view.handle));
-            if building || besieger && siegework::under_towers(s, m.at()) {
+            if building || besieger && siegework::under_towers(s, m.at()) || self.raided(s, m.at())
+            {
                 continue;
             }
             let Some(w) = self.builder(s, look, m.at()) else {
@@ -939,17 +972,22 @@ impl Steward {
     }
 
     /// Whether worker `w` may be sent to build: not building or clearing
-    /// already, nor on its way to.
+    /// already, nor on its way to, nor running from the enemy.
     fn free(&self, s: &Sense, w: &Seen) -> bool {
         !self.recently_sent(w.handle)
+            && !self.runs(w.handle)
             && s.world.building_target(w.handle).is_none()
             && s.world.clearing_of(w.handle).is_none()
             && !w.engaged
     }
 
     /// The worker to send to build at `at`: the nearest one gathering
-    /// Grub with nothing in its hands, else any not building.
+    /// Grub with nothing in its hands, else any not building; none while
+    /// enemies stand there.
     fn builder(&self, s: &Sense, look: &Look, at: Vec2) -> Option<RegimentHandle> {
+        if self.raided(s, at) {
+            return None;
+        }
         let free = |w: &&&Seen| self.free(s, w);
         let near = |a: &&&Seen, b: &&&Seen| a.pos.distance(at).total_cmp(&b.pos.distance(at));
         let grub = |w: &&&Seen| {
@@ -979,9 +1017,23 @@ impl Steward {
         at: Vec2,
         stop_short: f32,
     ) -> Option<RegimentHandle> {
-        let w = (self.builder(s, look, at))
-            .filter(|&h| !s.world.builds_only(h))
-            .and_then(|h| s.view.get(h))?;
+        self.builder(s, look, at)
+            .filter(|&h| !s.world.builds_only(h) && self.walk_worker(s, clicks, h, at, stop_short))
+    }
+
+    /// Walk worker `h` to `stop_short` tiles from `at`, on its own side:
+    /// whether the order was given.
+    fn walk_worker(
+        &mut self,
+        s: &Sense,
+        clicks: &mut Clicks,
+        h: RegimentHandle,
+        at: Vec2,
+        stop_short: f32,
+    ) -> bool {
+        let Some(w) = s.view.get(h) else {
+            return false;
+        };
         let to = at + (w.pos - at).normalize_or_zero() * stop_short;
         let order = Command::MoveTo {
             regiment: w.handle,
@@ -991,10 +1043,11 @@ impl Steward {
             pace: to_fx(0.0),
             brigade: 0,
         };
-        clicks.give(s.now, order).then(|| {
-            self.sent.push((w.handle, s.now));
-            w.handle
-        })
+        let given = clicks.give(s.now, order);
+        if given {
+            self.sent.push((h, s.now));
+        }
+        given
     }
 
     /// Workers in training or ordered, across its buildings.
@@ -1053,6 +1106,10 @@ impl Steward {
         let Some(mut bank) = s.world.bank(s.party) else {
             return;
         };
+        let cost = (worker.unit.cost_grub, worker.unit.cost_marrow);
+        if self.must_wait(s, bank, cost, false) {
+            return;
+        }
         for m in look.mine.iter().filter(|m| m.finished()) {
             if have >= want {
                 return;
@@ -1100,6 +1157,11 @@ impl Steward {
         let Some(bank) = s.world.bank(s.party) else {
             return;
         };
+        if s.kit.economy == EconomyStyle::Tuned
+            && let Some(b) = s.kit.housing()
+        {
+            self.find_corner(s, look, b);
+        }
         // A besieger's forward camp (see `siegework`).
         let forward = self.forward_camp(s, look, rally);
         let rising_supply: u32 = look
@@ -1118,7 +1180,7 @@ impl Steward {
             .filter(|m| m.stats.role != Role::Main)
             .count();
         self.ledger.producers = producers.len() as u8;
-        let headroom = 4 + 3 * producers.len() as u32;
+        let headroom = 4 + 3 * producers.len() as u32 + self.company_supply(s);
         let cap = bank.supply_cap + rising_supply;
         let workers = working(s, look);
         let marrow = self.wants_marrow(s, look);
@@ -1159,6 +1221,14 @@ impl Steward {
                 .then(|| self.production_type(s, look))
                 .flatten()
                 .map(|b| (b, self.inner_spot(look)))
+        };
+        // The Choir's chords, once it can train: they charge the Resonance
+        // its powers cost.
+        let sing = || {
+            (s.plan.chords && production > 0 && !Steward::sings(s, look))
+                .then(|| s.kit.housing())
+                .flatten()
+                .zip(self.corner)
         };
         // The opening's towers by the hall.
         let tower = || {
@@ -1257,6 +1327,7 @@ impl Steward {
                 .or_else(tune)
                 .or_else(|| self.waystation(s, look))
                 .or_else(first)
+                .or_else(sing)
                 .or_else(tower)
                 .or_else(works)
                 .or_else(hatch)
@@ -1267,6 +1338,13 @@ impl Steward {
                 .or_else(more)
         };
         let Some((b, near)) = wanted else { return };
+        // Housing doesn't wait for a company to hire, which takes supply,
+        // nor somewhere to train.
+        let waits = production > 0 && s.kit.housing().is_none_or(|h| h.id != b.id);
+        let cost = (b.stats.cost_grub, b.stats.cost_marrow);
+        if self.must_wait(s, bank, cost, waits) {
+            return;
+        }
         // A forward camp's building that can't go up is left a while, so
         // the rest of the build isn't held up behind it.
         let forward = forward.filter(|&(fb, fnear, _)| (fb.id, fnear) == (b.id, near));
@@ -1276,13 +1354,23 @@ impl Steward {
             }
         };
         if s.world.may_lay(s.party, b.id).is_err() {
-            self.ledger.saving = (u32::from(b.stats.cost_grub), u32::from(b.stats.cost_marrow));
+            // (Housing it lays while it saves for a company: for both.)
+            let hire = self.hire_price(s).unwrap_or_default();
+            self.ledger.saving = (hire.0.max(cost.0.into()), hire.1.max(cost.1.into()));
             give_up_forward(self);
             return;
         }
-        let Some(tile) = timed(Planner::Placing, || {
+        let tile = timed(Planner::Placing, || {
             placing::spot_for(s.world, s.party, b.id, &b.stats, near, &self.lanes(s, look))
-        }) else {
+        });
+        let mid = tile.map(|t| {
+            let size = Vec2::new(f32::from(b.stats.width), f32::from(b.stats.depth));
+            Vec2::new(t.0 as f32, t.1 as f32) + size / 2.0
+        });
+        if self.corner == Some(near) && !self.corner_holds(s, look, b, mid) {
+            return;
+        }
+        let Some((tile, foot_mid)) = tile.zip(mid) else {
             // Nowhere fits: look again in a while, not every think.
             self.next_lay = s.now + LAY_TICKS;
             give_up_forward(self);
@@ -1297,16 +1385,16 @@ impl Steward {
             self.untunable.push(n);
             return;
         }
-        let foot_mid = Vec2::new(
-            tile.0 as f32 + f32::from(b.stats.width) / 2.0,
-            tile.1 as f32 + f32::from(b.stats.depth) / 2.0,
-        );
         // A forward camp's building must stand by its holding, out of reach
         // of the enemy's towers.
         if forward.is_some_and(|(_, _, (camp, reach))| {
             foot_mid.distance(camp) > reach || siegework::under_towers(s, foot_mid)
         }) {
             give_up_forward(self);
+            return;
+        }
+        if self.raided(s, foot_mid) {
+            self.next_lay = s.now + LAY_TICKS;
             return;
         }
         let Some(w) = self.builder(s, look, foot_mid) else {
@@ -1325,16 +1413,29 @@ impl Steward {
                 tile,
                 since: s.now,
             });
+            // (What it lays may link: it looks for a corner anew.)
+            (self.corner, self.next_corner) = (None, s.now);
         }
     }
 
     /// Where to put housing: for the Brood, a Pustule carrying the veins
     /// towards the nearest seep they don't reach; for the Choir, a
-    /// Resonator by a seep it doesn't tune yet; else at home.
+    /// Resonator by a seep it doesn't tune yet, or where it makes the best
+    /// chord with those it has; else at home.
     fn housing_spot(&self, s: &Sense, look: &Look, b: &KitBuilding) -> Vec2 {
         let home = self.home.unwrap_or(Vec2::ZERO);
         let site = match s.kit.economy {
-            EconomyStyle::Tuned => b.stats.tunes.and_then(|(r, _)| self.tune_site(s, look, r)),
+            EconomyStyle::Tuned => {
+                let tune = || (b.stats.tunes).and_then(|(r, _)| self.tune_site(s, look, r));
+                let sing = || self.corner;
+                // The chords that charge its Resonance come before another
+                // seep: without them it has no powers.
+                if Steward::sings(s, look) {
+                    tune().or_else(sing)
+                } else {
+                    sing().or_else(tune)
+                }
+            }
             EconomyStyle::Veins if b.stats.flags & VEINS != 0 => s.world.economy().and_then(|e| {
                 e.nodes()
                     .filter(|n| n.resource == Resource::Grub && n.left > LOW)
@@ -1593,6 +1694,11 @@ impl Steward {
         let Some(to) = s.kit.upgrade_of(main.view.building) else {
             return;
         };
+        let bank = s.world.bank(s.party);
+        let cost = (to.stats.cost_grub, to.stats.cost_marrow);
+        if bank.is_some_and(|bank| self.must_wait(s, bank, cost, true)) {
+            return;
+        }
         if s.world.can_upgrade(s.party, main.view.handle).is_err() {
             if self.ledger.saving == (0, 0) {
                 self.ledger.saving = (
@@ -1722,8 +1828,9 @@ impl Steward {
                 count(u, &mut by_class, &mut breakers, &mut pieces);
             }
         }
-        bank.supply_used += self.supply_waiting(s, look);
+        bank.supply_used += self.supply_waiting(s, look) + self.company_supply(s);
         let (save_grub, save_marrow) = self.ledger.saving;
+        let save_grub = save_grub + self.rafts_due();
         let mix = self.mix(s);
         // A besieger trains at the buildings nearest its front first (its
         // forward camp's), so what it trains has least far to walk.
