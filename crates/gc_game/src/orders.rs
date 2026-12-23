@@ -215,6 +215,9 @@ impl Running {
     /// column of march, and deploys there, or on meeting an enemy, in its
     /// shape (see [`column`]).
     pub(crate) fn issue_column(&mut self, mut order: GroupOrder) {
+        if self.all_routing() {
+            return;
+        }
         self.fill_group();
         if self.group.is_empty() {
             return;
@@ -526,6 +529,9 @@ impl Running {
 
     /// Send the selection to attack the building `structure`.
     pub(crate) fn issue_siege(&mut self, structure: StructureHandle) {
+        if self.all_routing() {
+            return;
+        }
         if !self.selected.regiments().is_empty() {
             self.ui_sound(sounds::UiSound::Attack);
             self.voice_line(VoiceLine::Order);
@@ -720,7 +726,7 @@ impl Running {
         };
         let Some(first) = ready().next() else {
             if !self.selected.regiments().is_empty() {
-                self.refuse("Locked in melee or running: no new formation".into());
+                self.refuse("Locked in melee or routing: no new formation".into());
             }
             return;
         };
@@ -965,6 +971,9 @@ impl Running {
     pub(crate) fn run(&mut self) {
         if self.world.deploying() {
             self.refuse("No running until the battle begins".into());
+            return;
+        }
+        if self.all_routing() {
             return;
         }
         let ready: Vec<_> = self
