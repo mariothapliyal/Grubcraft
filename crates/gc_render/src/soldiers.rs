@@ -14,7 +14,8 @@ use std::mem::offset_of;
 
 use crate::budget::{self, Figure, Load};
 use crate::detail::{DetailGpu, upload_bc7_layers};
-use crate::still::{self, Key, StillGpu};
+use crate::still::{self, StillGpu};
+use crate::still_plan::{Casters, Order};
 use crate::upload::Uploader;
 use bytemuck::{Pod, Zeroable};
 use gc_assets::anim::{JointRecord, Role};
@@ -404,6 +405,8 @@ pub(crate) struct Run {
     shadowless: bool,
     on_screen: bool,
     figure: Figure,
+    /// Drawn from kept meshes, where they are made ([`SoldierBatch::settled`]).
+    settled: bool,
 }
 
 /// What the budget knows of `n` figures of batch `b`, whose model has
@@ -553,9 +556,10 @@ impl ModelGpu {
         &mut self,
         device: &wgpu::Device,
         skin_layout: &wgpu::BindGroupLayout,
+        instances: &wgpu::Buffer,
         bytes: u64,
     ) {
-        self.still = StillGpu::new(device, skin_layout, &self.parts(), bytes);
+        self.still = StillGpu::new(device, skin_layout, &self.parts(), instances, bytes);
     }
 
     pub(crate) fn parts(&self) -> Parts<'_> {
@@ -821,6 +825,8 @@ pub(crate) struct SoldiersGpu {
     kept_shadow_pipeline: wgpu::RenderPipeline,
     /// Poses a mesh to keep, in the model's own space.
     skin_still_pipeline: wgpu::ComputePipeline,
+    /// Works out the ground under each figure drawn from a kept mesh.
+    still_ground_pipeline: wgpu::ComputePipeline,
     /// A soft dark patch on the ground under every soldier.
     contact_pipeline: wgpu::RenderPipeline,
     /// Builds every soldier's bone matrices, then poses its vertices with
@@ -848,14 +854,11 @@ pub(crate) struct SoldiersGpu {
     /// Which version of the casters that stand still belongs in the kept
     /// shadow map now (0: none).
     pub still_casters: u64,
-    casters: still::Casters,
-    /// Scratch for planning what stands still, all reused.
-    still_runs: Vec<Run>,
-    still_loads: Vec<Load>,
+    casters: Casters,
+    /// Scratch for planning what stands still, reused: its figures' order,
+    /// and the frame's instances with them in it.
+    still_order: Order,
     staged: Vec<SoldierInstance>,
-    wanted: std::collections::HashMap<Key, u32>,
-    order_wanted: Vec<(u32, Key)>,
-    sorted: still::Sorted,
     /// Scratch for what `prepare` uploads.
     jobs: Vec<[u32; 8]>,
     origins: Vec<u32>,
@@ -910,6 +913,7 @@ const KEPT_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = [
     },
 ];
 const KEPT_POSITION: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![11 => Float32x3];
+const KEPT_GROUND: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![15 => Float32];
 const KEPT_SHADE: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![12 => Snorm16x2, 13 => Snorm16x2, 14 => Snorm16x2];
 
@@ -921,6 +925,14 @@ fn kept_instances() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
+fn kept_grounds() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: still::GROUND_BYTES,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &KEPT_GROUND,
+    }
+}
+
 fn kept_positions() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: still::KEPT_VERTEX_BYTES / 2,
@@ -929,13 +941,14 @@ fn kept_positions() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
-/// The vertex buffers of a kept mesh's draw: the model, the instances, then
-/// the kept positions and shading.
-pub(crate) fn kept_vertex_buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 4] {
+/// The vertex buffers of a kept mesh's draw: the model, the instances, the
+/// ground under them, then the kept positions and shading.
+pub(crate) fn kept_vertex_buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 5] {
     let [model, _] = vertex_buffers();
     [
         model,
         Some(kept_instances()),
+        Some(kept_grounds()),
         Some(kept_positions()),
         Some(wgpu::VertexBufferLayout {
             array_stride: still::KEPT_VERTEX_BYTES / 2,
@@ -1106,6 +1119,8 @@ pub(crate) fn make(
     let pose_pipeline = compute_pipeline("soldier posing", "cs_pose");
     let skin_pipeline = compute_pipeline("soldier skinning", "cs_skin");
     let skin_still_pipeline = compute_pipeline("skinning to keep", "cs_skin_still");
+    let still_ground_pipeline =
+        compute_pipeline("ground under what stands still", "cs_still_ground");
     let pipeline = |label, vs, target: crate::Target<'_>, cull_mode, buffers: &[_]| {
         soldier_pipeline(
             device, &layout, shader, label, vs, target, cull_mode, buffers,
@@ -1149,7 +1164,11 @@ pub(crate) fn make(
         "vs_still_depth",
         crate::Target::Shadow,
         None,
-        &[Some(kept_instances()), Some(kept_positions())],
+        &[
+            Some(kept_instances()),
+            Some(kept_grounds()),
+            Some(kept_positions()),
+        ],
     );
     // A ghost (a shadowless batch), textured or not, in one flat colour.
     let ghost_pipeline = pipeline(
@@ -1232,17 +1251,14 @@ pub(crate) fn make(
         kept_textured_pipeline,
         kept_shadow_pipeline,
         skin_still_pipeline,
+        still_ground_pipeline,
         kept: Vec::new(),
         uploaded: 0,
         still_bytes: still::STILL_CACHE_BYTES,
         still_casters: 0,
-        casters: still::Casters::default(),
-        still_runs: Vec::new(),
-        still_loads: Vec::new(),
+        casters: Casters::default(),
+        still_order: Order::default(),
         staged: Vec::new(),
-        wanted: Default::default(),
-        order_wanted: Vec::new(),
-        sorted: Default::default(),
         pose_pipeline,
         contact_pipeline,
         skin_pipeline,
@@ -1316,15 +1332,14 @@ impl SoldiersGpu {
         }
     }
 
-    /// Plan the frame's soldiers: `instances`, as uploaded, by `batches`,
+    /// Plan the frame's soldiers and upload them: `instances` by `batches`,
     /// each at its level of detail. Gives every skinned soldier a place for
-    /// its vertices and uploads where they are. A frame that would pose more
-    /// than [`SKIN_VERTICES`] draws some coarser and then leaves some out, as
-    /// [`budget::fit`] orders it; a thinned run's kept figures are uploaded
-    /// over its range. Settled batches are drawn from kept meshes, within a
-    /// budget of their own, and a few missing meshes are made when
-    /// `can_make` (the frame runs the compute pass). Returns how many were
-    /// left out.
+    /// its vertices and uploads where they are. A frame that would draw more
+    /// than [`SKIN_VERTICES`], skinned or kept, draws some coarser and then
+    /// leaves some out, as [`budget::fit`] orders it; a thinned run's kept
+    /// figures are uploaded over its range. Settled batches are drawn from
+    /// kept meshes, and a few missing meshes are made when `can_make` (the
+    /// frame runs the compute pass). Returns how many were left out.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -1339,8 +1354,7 @@ impl SoldiersGpu {
         self.jobs.clear();
         self.threads = 0;
         self.posed = 0;
-        self.still_casters = 0;
-        self.uploaded = count as u64 * INSTANCE_BYTES;
+        self.uploaded = 0;
         if let Some(models) = &mut self.models {
             models.still.begin();
         }
@@ -1354,8 +1368,6 @@ impl SoldiersGpu {
         // switches the caller chose), and what the budget knows of each.
         self.runs.clear();
         self.loads.clear();
-        self.still_runs.clear();
-        self.still_loads.clear();
         for b in batches {
             let Some(&ModelInfo {
                 levels,
@@ -1372,7 +1384,8 @@ impl SoldiersGpu {
                 continue;
             }
             let full = (end - b.first) as usize;
-            let run = Run {
+            let settled = b.settled && !b.shadowless && self.still_bytes > 0;
+            self.runs.push(Run {
                 model: b.model,
                 first: b.first,
                 full,
@@ -1383,23 +1396,16 @@ impl SoldiersGpu {
                 shadowless: b.shadowless,
                 on_screen: b.on_screen,
                 figure: b.figure,
-            };
-            let mut load = load_of(b, full, &levels, bones);
-            if b.settled && !b.shadowless && self.still_bytes > 0 {
-                load.bones = 0;
-                self.still_runs.push(run);
-                self.still_loads.push(load);
-            } else {
-                self.runs.push(run);
-                self.loads.push(load);
-            }
+                settled,
+            });
+            // (What is drawn from a kept mesh takes no bones.)
+            let bones = if settled { 0 } else { bones };
+            self.loads.push(load_of(b, full, &levels, bones));
         }
         // Each instance has one origin, so runs must not share instances.
         debug_assert!(
             {
-                let mut spans: Vec<_> = (self.runs.iter().chain(&self.still_runs))
-                    .map(|r| (r.first, r.full))
-                    .collect();
+                let mut spans: Vec<_> = self.runs.iter().map(|r| (r.first, r.full)).collect();
                 spans.sort_unstable();
                 spans
                     .windows(2)
@@ -1407,20 +1413,29 @@ impl SoldiersGpu {
             },
             "soldier batches overlap"
         );
-        let mut left_out = self.plan_still(queue, instances, can_make);
-        left_out += budget::fit(
+        let mut left_out = budget::fit(
             &mut self.loads,
             &mut self.order,
             SKIN_VERTICES,
             PALETTE_BONES,
         );
-        // With something settled, the instances to read are those put in
-        // order for it.
-        let uploaded = if self.still_runs.is_empty() {
-            instances
-        } else {
+        let settled = self.runs.iter().any(|r| r.settled);
+        let instances = if settled {
+            self.plan_still(instances, can_make);
+            // Those with no mesh yet are skinned after all, and take bones.
+            left_out += budget::fit(
+                &mut self.loads,
+                &mut self.order,
+                SKIN_VERTICES,
+                PALETTE_BONES,
+            );
             &self.staged
+        } else {
+            self.still_casters = self.casters.note(0, 0);
+            instances
         };
+        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(instances));
+        self.uploaded = count as u64 * INSTANCE_BYTES;
         for (run, load) in self.runs.iter().zip(&self.loads) {
             if load.n == 0 || load.n == run.full {
                 continue;
@@ -1428,7 +1443,7 @@ impl SoldiersGpu {
             let from = run.first as usize;
             self.thinned.clear();
             self.thinned
-                .extend_from_slice(&uploaded[from..from + run.full]);
+                .extend_from_slice(&instances[from..from + run.full]);
             budget::thin(&mut self.thinned, load.n, steady_key);
             queue.write_buffer(
                 &self.instances,
@@ -1515,131 +1530,82 @@ impl SoldiersGpu {
         if let Some(models) = &mut self.models {
             let split = models.split;
             if models.still.finish(device, queue, split) {
-                let group = models
+                let groups = models
                     .still
                     .rebind(device, &self.skin_layout, &models.parts());
-                models.still.set_group(group);
+                models.still.set_groups(groups);
             }
         }
         left_out
     }
 
-    /// Plan the settled runs: those whose meshes are kept (or made now) are
-    /// drawn from them, and the rest join the skinned runs. Puts each run's
-    /// instances in that order in `staged` and uploads them.
-    fn plan_still(
-        &mut self,
-        queue: &wgpu::Queue,
-        instances: &[SoldierInstance],
-        can_make: bool,
-    ) -> usize {
-        let Some(models) = &mut self.models else {
-            return 0;
+    /// Plan the settled runs: figures whose meshes are kept (or made now) are
+    /// drawn from them, and the run is left with the rest, to be skinned.
+    /// `staged` takes the frame's instances, each settled run's in the order
+    /// it is drawn.
+    fn plan_still(&mut self, instances: &[SoldierInstance], can_make: bool) {
+        let Some(ModelGpu { still, levels, .. }) = &mut self.models else {
+            return;
         };
-        if self.still_runs.is_empty() {
-            self.still_casters = self.casters.note(0, 0);
-            return 0;
-        }
-        let left_out = budget::fit(
-            &mut self.still_loads,
-            &mut self.order,
-            still::STILL_DRAWN_VERTICES,
-            usize::MAX,
-        );
         self.staged.clear();
         self.staged.extend_from_slice(instances);
-        // Which meshes the frame draws that are kept, so that none of them
-        // gives way, and which it misses.
-        self.wanted.clear();
-        for (r, load) in self.still_runs.iter().zip(&self.still_loads) {
+        self.still_order.begin();
+        let settled = |(r, _): &(&mut Run, &mut Load)| r.settled;
+        for (r, load) in (self.runs.iter_mut().zip(&mut self.loads)).filter(settled) {
             let from = r.first as usize;
             if load.n < r.full {
                 self.thinned.clear();
                 self.thinned
-                    .extend_from_slice(&self.staged[from..from + r.full]);
+                    .extend_from_slice(&instances[from..from + r.full]);
                 budget::thin(&mut self.thinned, load.n, steady_key);
                 self.staged[from..from + load.n].copy_from_slice(&self.thinned);
             }
-            for s in &self.staged[from..from + load.n] {
-                if let Some(key) = Key::of(r.model, load.lod, r.fit != 0, s)
-                    && models.still.cache.get(key).is_none()
-                {
-                    *self.wanted.entry(key).or_insert(0) += 1;
-                }
-            }
+            let run = &self.staged[from..from + load.n];
+            (self.still_order).read(run, r.model, load.lod, r.fit != 0, &mut still.cache);
         }
-        // The most wanted first, a few a frame.
         if can_make {
-            self.order_wanted.clear();
-            (self.order_wanted).extend(self.wanted.iter().map(|(&key, &n)| (n, key)));
-            self.order_wanted
-                .sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            for &(_, key) in &self.order_wanted {
-                if models.still.made() >= still::MAKES_A_FRAME {
-                    break;
-                }
-                let Some(info) = models.levels.get(key.model as usize) else {
-                    continue;
-                };
-                models
-                    .still
-                    .make(key, info.levels[key.lod as usize], info.bones, info.fit);
+            // (A few more tries than are made: one may be too large for the
+            // room there is.)
+            let missing = self.still_order.missing().iter();
+            for &(key, _) in missing.take(2 * still::MAKES_A_FRAME) {
+                let info = &levels[key.model as usize];
+                still.make(key, info.levels[key.lod as usize], info.bones, info.fit);
             }
         }
         let (mut sum, mut casters) = (0u64, 0);
-        for (r, load) in self.still_runs.iter().zip(&self.still_loads) {
-            let (from, n) = (r.first as usize, load.n);
-            if n == 0 {
-                continue;
-            }
-            let hits = still::sort_run(
-                &mut self.staged[from..from + n],
-                r.model,
-                load.lod,
-                r.fit != 0,
-                &mut models.still.cache,
-                &mut self.sorted,
-            );
-            queue.write_buffer(
-                &self.instances,
-                u64::from(r.first) * INSTANCE_BYTES,
-                bytemuck::cast_slice(&self.staged[from..from + n]),
-            );
-            let level = r.levels[load.lod];
-            let mut first = r.first;
-            for &(key, at, count) in &self.sorted.groups {
+        let settled = self.runs.iter_mut().zip(&mut self.loads).filter(settled);
+        for (k, (r, load)) in settled.enumerate() {
+            let run = r.first as usize..r.first as usize + load.n;
+            // As it was read: a thinned run is not as it came.
+            let came = if load.n < r.full {
+                self.thinned.clear();
+                self.thinned.extend_from_slice(&self.staged[run.clone()]);
+                &self.thinned
+            } else {
+                &instances[run.clone()]
+            };
+            let into = &mut self.staged[run];
+            let laid = (self.still_order).laid(k, came, into, &mut still.cache);
+            sum = sum.wrapping_add(laid.casters);
+            casters += laid.kept;
+            for (at, count) in self.still_order.groups(k) {
                 self.kept.push(KeptDraw {
-                    first,
-                    end: first + count,
+                    first: r.first,
+                    end: r.first + count,
                     asked: load.asked,
-                    level,
+                    level: r.levels[load.lod],
                     at,
                     textured: r.textured,
                     on_screen: r.on_screen,
                     figure: r.figure,
                 });
-                for s in &self.staged[first as usize..(first + count) as usize] {
-                    sum = sum.wrapping_add(still::caster(key, s));
-                }
-                casters += count as usize;
-                first += count;
+                r.first += count;
             }
-            // Those with no mesh kept are skinned like anyone.
-            if hits < n {
-                self.runs.push(Run {
-                    first: r.first + hits as u32,
-                    full: n - hits,
-                    ..*r
-                });
-                self.loads.push(Load {
-                    n: n - hits,
-                    bones: r.bones as usize,
-                    ..*load
-                });
-            }
+            load.n -= laid.kept;
+            load.bones = r.bones as usize;
+            r.full = load.n;
         }
         self.still_casters = self.casters.note(sum, casters);
-        left_out
     }
 
     /// Build the planned soldiers' bone matrices, then pose their vertices
@@ -1656,7 +1622,9 @@ impl SoldiersGpu {
         };
         models.still.move_over(encoder);
         let (made, made_threads) = (models.still.made() as u32, models.still.threads());
-        if self.threads == 0 && made == 0 {
+        // Past the last figure drawn from a kept mesh.
+        let kept_end = self.kept.iter().map(|d| d.end).max();
+        if self.threads == 0 && made == 0 && kept_end.is_none() {
             return;
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -1679,6 +1647,11 @@ impl SoldiersGpu {
             pass.dispatch_workgroups(made, 1, 1);
             pass.set_pipeline(&self.skin_still_pipeline);
             pass.dispatch_workgroups(made_threads.div_ceil(SKIN_GROUP), 1, 1);
+        }
+        if let Some(end) = kept_end {
+            pass.set_bind_group(1, models.still.ground_group(), &[]);
+            pass.set_pipeline(&self.still_ground_pipeline);
+            pass.dispatch_workgroups(end.div_ceil(SKIN_GROUP), 1, 1);
         }
     }
 
@@ -1788,16 +1761,18 @@ impl SoldiersGpu {
             if shadow {
                 pass.set_pipeline(&self.kept_shadow_pipeline);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
+                pass.set_vertex_buffer(1, still.grounds());
             } else {
                 pass.set_bind_group(1, &models.bind_group, &[]);
                 pass.set_vertex_buffer(1, self.instances.slice(..));
+                pass.set_vertex_buffer(2, still.grounds());
             }
             let mut textured_now = None;
             for d in kept.iter().filter(|d| shadow || d.on_screen) {
                 let level = d.level;
                 let positions = still.positions(d.at, level.len);
                 if shadow {
-                    pass.set_vertex_buffer(1, positions);
+                    pass.set_vertex_buffer(2, positions);
                 } else {
                     if textured_now != Some(d.textured) {
                         let was_ultra = textured_now == Some(true) && ultra.is_some();
@@ -1823,8 +1798,8 @@ impl SoldiersGpu {
                         0,
                         (models.vertices).slice(u64::from(level.first) * VERTEX_BYTES..),
                     );
-                    pass.set_vertex_buffer(2, positions);
-                    pass.set_vertex_buffer(3, still.shading(d.at, level.len));
+                    pass.set_vertex_buffer(3, positions);
+                    pass.set_vertex_buffer(4, still.shading(d.at, level.len));
                 }
                 // The level's indices count from the model vertices' start;
                 // the bound buffers start at its first vertex.
@@ -2044,7 +2019,13 @@ pub(crate) fn upload(
         detail_sampler: &detail.sampler,
     };
     let (bind_group, skin_group) = bind_groups(device, soldiers, &parts);
-    let still = StillGpu::new(device, &soldiers.skin_layout, &parts, soldiers.still_bytes);
+    let still = StillGpu::new(
+        device,
+        &soldiers.skin_layout,
+        &parts,
+        &soldiers.instances,
+        soldiers.still_bytes,
+    );
     Ok(ModelGpu {
         fixed_bytes: vertices.size()
             + indices.size()

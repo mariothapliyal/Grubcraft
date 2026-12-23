@@ -40,6 +40,7 @@ mod shadows;
 mod soldiers;
 mod soldiers_ultra;
 mod still;
+mod still_plan;
 mod surface;
 mod timing;
 mod trample;
@@ -115,7 +116,7 @@ pub use soldiers::{
     POSE_LAYERS, PoseLayer, SHADOW_MIN_LOD, SoldierBatch, SoldierInstance, TONE_NEUTRAL,
     measure_budget, pitch_bytes,
 };
-pub use still::{STILL_CACHE_BYTES, STILL_CACHE_BYTES_BATTERY, STILL_DRAWN_VERTICES};
+pub use still::{STILL_CACHE_BYTES, STILL_CACHE_BYTES_BATTERY};
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 use shadows::{SHADOW_BIAS, SHADOW_FORMAT, SHADOW_SIZE};
 use soldiers::Which;
@@ -2227,7 +2228,13 @@ impl Renderer {
         }
         self.soldiers.still_bytes = bytes;
         if let Some(mut models) = self.soldiers.models.take() {
-            models.set_still_budget(&self.device, &self.soldiers.skin_layout, bytes);
+            let soldiers = &self.soldiers;
+            models.set_still_budget(
+                &self.device,
+                &soldiers.skin_layout,
+                &soldiers.instances,
+                bytes,
+            );
             self.soldiers.models = Some(models);
         }
     }
@@ -3661,10 +3668,6 @@ impl Renderer {
             }
             _ => &[],
         };
-        if !soldiers.is_empty() {
-            self.queue
-                .write_buffer(&self.soldiers.instances, 0, bytemuck::cast_slice(soldiers));
-        }
         // Which soldiers are drawn at which level of detail, and where the
         // skinning pass puts their vertices.
         dropped += self

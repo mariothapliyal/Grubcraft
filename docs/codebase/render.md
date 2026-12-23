@@ -45,7 +45,8 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `particles.rs`, `particle_atlas.rs` | A 32,768 slot ring drawn with closed-form motion, and its painted atlas |
 | `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
 | `budget.rs` | Who is coarsened and left out when the soldiers pass the skinning budget |
-| `still.rs` | The kept meshes of what stands still: the cache, its GPU buffers, which figures are drawn from it |
+| `still.rs` | The kept meshes of what stands still on the GPU: their buffers and what makes them |
+| `still_plan.rs` | The same without a GPU: which meshes are kept, the order figures are drawn from them, when they go in the kept shadow map |
 | `screen.rs` | Where a frame goes: the window, or an image in memory for picture tests |
 | `lights.rs` | Point lights (24, or 40 on Ultra), a uniform array, no shadows |
 | `ui_text.rs` | The UI pass: its quads, and the atlas of glyphs rasterised through `gc_type` |
@@ -120,7 +121,7 @@ The settled dead, and buildings and wall pieces at rest, are posed once and draw
   a body that is not sinking, lies where it comes to rest and has played its death out; a
   finished building that is not shaking or burning and whose model holds one pose
   (`Art::steady`). A gate's leaves count only fully open or shut. Anything else is skinned.
-- A kept mesh is keyed by model, level of detail and pose (`still::Key`), in the model's own
+- A kept mesh is keyed by model, level of detail and pose (`still_plan::Key`), in the model's own
   space. `cs_skin_still` writes it, and `vs_still`, `vs_still_textured` and `vs_still_depth` place
   it from the same `SoldierInstance` the skinned path reads, through the function `cs_skin` uses
   (`placed`). A pose that turns the head, bends the feet or plays a move on top has no key.
@@ -129,8 +130,11 @@ The settled dead, and buildings and wall pieces at rest, are posed once and draw
   `MAKES_A_FRAME` meshes are made in a frame, the most wanted first.
 - The cache holds at most `STILL_CACHE_BYTES` (48 MB; 16 MB on Battery), grown as needed, and
   drops the least recently drawn, never one this frame draws. A new map and new models empty it.
-- Kept figures have a vertex budget of their own (`STILL_DRAWN_VERTICES`), apart from
-  `SKIN_VERTICES`.
+- The height of the ground under a figure is worked out once a frame for each (`cs_still_ground`),
+  not for each vertex.
+- Kept and skinned figures share one budget of vertices drawn (`SKIN_VERTICES`), so a frame never
+  draws more than the skinned path would. The dead give way first, the farthest before the near.
+- Planning costs the processor 0.44 ms for 30,000 settled figures (`planning_bench`).
 - Once the kept figures and their places have held for `QUIET_FRAMES` frames they go into the
   kept shadow map (`StillKey::figures`); until then they are drawn with what moves.
 - `--no-still-cache` skins everything, to compare. The picture test
@@ -229,7 +233,7 @@ until the camera moves.
 | rig tests | posing on the CPU agrees with the tables |
 | shadow fit tests in `shadows.rs` | the square covers the view and slides by texels |
 | `settle.rs` tests | keep, use and drop in the right frames |
-| `still.rs` tests | the cache's budget and eviction, figures without a mesh fall back, when casters go in the kept map |
+| `still_plan.rs` tests | the cache's budget and eviction, figures without a mesh fall back, when casters go in the kept map |
 | `kept_meshes_draw_as_the_skinned_path_draws_them` (`gc_game`) | both paths give the same picture; a new map empties the cache. Needs a GPU, and passes without looking where there is none |
 | shed order tests in `quality.rs` | the governor's ladder |
 | trample tests (seam, clear rectangles, ledger, fading stripes) | the wrap-around map |

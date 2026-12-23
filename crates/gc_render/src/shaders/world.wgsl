@@ -3843,8 +3843,8 @@ fn vertex_bones(base: u32, sv: SetVertex) -> mat3x4<f32> {
 }
 
 // Where a posed point of the model stands for an instance: sized, tipped,
-// turned to its facing and set `lift` above the ground at its place.
-fn placed(posed: vec3<f32>, pos: vec2<f32>, facing: vec2<f32>, flags: u32, lift: f32, scale: f32) -> vec3<f32> {
+// turned to its facing and set at its place, its feet at height `feet`.
+fn placed(posed: vec3<f32>, pos: vec2<f32>, facing: vec2<f32>, flags: u32, feet: f32, scale: f32) -> vec3<f32> {
     let tip = instance_tip(flags);
     var local = posed * scale;
     if tip.x > 0.0 {
@@ -3857,7 +3857,7 @@ fn placed(posed: vec3<f32>, pos: vec2<f32>, facing: vec2<f32>, flags: u32, lift:
     }
     let left = vec2<f32>(facing.y, -facing.x);
     let xz = pos + left * local.x + facing * local.z;
-    return vec3<f32>(xz.x, ground_at(pos) + lift + local.y, xz.y);
+    return vec3<f32>(xz.x, feet + local.y, xz.y);
 }
 
 // Pose one vertex of one soldier and keep it for the passes that draw it.
@@ -3887,7 +3887,7 @@ fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
     let base = run_pose.x + (soldier - run.x) * run_pose.y;
     let m = vertex_bones(base, sv);
     let posed = vec3<f32>(dot(m[0], p), dot(m[1], p), dot(m[2], p));
-    let world = placed(posed, pos, facing, flags, lift, scale);
+    let world = placed(posed, pos, facing, flags, ground_at(pos) + lift, scale);
     let normal = normalize(model_dir_to_world(
         m,
         vec3<f32>(snorm8(sv.normal, 0u), snorm8(sv.normal, 1u), snorm8(sv.normal, 2u)),
@@ -3945,6 +3945,14 @@ fn cs_skin_still(@builtin(global_invocation_id) id: vec3<u32>) {
     out_shade[slot * 3u + 2u] = pack2x16snorm(tangent.yz);
 }
 
+// The height of the ground under each of the frame's instances, once for all
+// the vertices `vs_still` draws of it.
+@compute @workgroup_size(128)
+fn cs_still_ground(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x * INSTANCE_WORDS;
+    out_pos[id.x] = ground_at(vec2<f32>(bitcast<f32>(instances[i]), bitcast<f32>(instances[i + 1u])));
+}
+
 // A stored normal or tangent moved by the bones, of unit length (or none).
 fn still_dir(m: mat3x4<f32>, word: u32) -> vec3<f32> {
     let d = vec3<f32>(snorm8(word, 0u), snorm8(word, 1u), snorm8(word, 2u));
@@ -3978,6 +3986,8 @@ struct StillIn {
     @location(12) shade_a: vec2<f32>,
     @location(13) shade_b: vec2<f32>,
     @location(14) shade_c: vec2<f32>,
+    // The ground under the figure (`cs_still_ground`).
+    @location(15) ground: f32,
 };
 
 // The kept vertex in the world.
@@ -3985,7 +3995,7 @@ fn still_posed(v: StillIn) -> Posed {
     let flags = flags_word(v.flags);
     let tip = instance_tip(flags);
     var out: Posed;
-    out.world = placed(v.kept, v.pos, v.facing, flags, v.lift, v.scale);
+    out.world = placed(v.kept, v.pos, v.facing, flags, v.ground + v.lift, v.scale);
     out.clip = g.view_proj * vec4<f32>(out.world, 1.0);
     out.normal = normalize(turned_dir(vec3<f32>(v.shade_a, v.shade_b.x), v.facing, tip) + vec3<f32>(0.0, 1e-4, 0.0));
     let tangent = turned_dir(vec3<f32>(v.shade_b.y, v.shade_c), v.facing, tip);
@@ -4002,8 +4012,9 @@ fn vs_still_depth(
     @location(9) facing: vec2<f32>,
     @location(10) scale: f32,
     @location(11) kept: vec3<f32>,
+    @location(15) ground: f32,
 ) -> @builtin(position) vec4<f32> {
-    return g.view_proj * vec4<f32>(placed(kept, pos, facing, flags_word(flags), lift, scale), 1.0);
+    return g.view_proj * vec4<f32>(placed(kept, pos, facing, flags_word(flags), ground + lift, scale), 1.0);
 }
 
 // A posed vertex in the world.
