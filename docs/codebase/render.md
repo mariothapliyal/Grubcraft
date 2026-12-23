@@ -107,7 +107,8 @@ of them.
   A level may be a far mesh (`ModelVertex::is_coarse`, marked by `COARSE_MARK`): no material, its albedo,
   team share and grey, roughness, metal, occlusion and glow in the vertex. `Level::textured` sends it to the
   vertex colour pipelines, where `far_paint` and `far_lit` in `world.wgsl` colour and light it as the
-  textured shader does (without the High hem and surface detail). `gc_artbake` makes them for
+  textured shader does (without the High hem and surface detail). Where a normal points well away from the eye,
+  `fs_soldier` turns it: the two sides of a thin sheet share one. `gc_artbake` makes them for
   soldiers where one stays close to the textured mesh in pictures; the building packs have none. A level
   finer than such a mesh casts level 1's shadow (`level_vertices`), whose vertices are level 0's too.
 - `Art::finish` lays the buckets out as the ghost, then still models, the living and the dead, one

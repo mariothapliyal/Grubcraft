@@ -142,11 +142,9 @@ fn entries(models: &Models) -> (Vec<panel::Entry>, Vec<Option<Look>>) {
 /// body, so the reach is where `BODY_SHARE` of them lie inside.
 fn extent(models: &Models, model: usize) -> (f32, f32) {
     let r = &models.models[model];
-    let verts =
-        &models.vertices[r.first_vertex as usize..(r.first_vertex + r.vertex_count) as usize];
-    let mut out: Vec<f32> = Vec::with_capacity(verts.len());
+    let mut out: Vec<f32> = Vec::with_capacity(r.vertex_count as usize);
     let mut height = 0.0_f32;
-    for v in verts {
+    for v in models.close_vertices(model) {
         let [x, y, z] = v.pos.map(|p| f32::from(p) / POSITION_SCALE);
         out.push(x.hypot(z));
         height = height.max(y);

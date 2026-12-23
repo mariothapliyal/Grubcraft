@@ -277,7 +277,8 @@ pub(crate) struct Level {
     pub first: u32,
     pub len: u32,
     /// First index and index count of the mesh the world pass draws, and of
-    /// the one the shadow map does (never finer than `SHADOW_MIN_LOD`).
+    /// the one the shadow map does (no finer than `SHADOW_MIN_LOD`, but
+    /// level 1's where that level is a far mesh and this one is not).
     /// Indices count from the level's own first vertex.
     pub mesh: [u32; 2],
     pub shadow_mesh: [u32; 2],
@@ -317,15 +318,15 @@ fn level_vertices(m: &Models<'_>) -> Levels {
         };
         let mut levels = [Level::default(); LODS];
         for (lod, level) in levels.iter_mut().enumerate() {
-            let painted = |lod: usize| {
-                mesh(lod).first().is_some_and(|&i| {
-                    m.vertices[(r.first_vertex + u32::from(i)) as usize].material > 0
-                })
+            // A level is all of one kind, so its first vertex tells.
+            let kind = |lod: usize| {
+                let i = mesh(lod).first().copied().unwrap_or(0);
+                &m.vertices[(r.first_vertex + u32::from(i)) as usize]
             };
             let mut shadow_lod = lod.clamp(SHADOW_MIN_LOD, LODS - 1);
             // A close figure's shadow is not that of a far mesh in vertex
             // colours: it casts level 1's, whose vertices are level 0's too.
-            if shadow_lod != lod && painted(lod) && !painted(shadow_lod) {
+            if kind(shadow_lod).is_coarse() && !kind(lod).is_coarse() {
                 shadow_lod = 1;
             }
             let mut used = vec![false; r.vertex_count as usize];
@@ -351,9 +352,8 @@ fn level_vertices(m: &Models<'_>) -> Levels {
             } else {
                 add(shadow_lod)
             };
-            let textured = painted(lod);
             *level = Level {
-                textured,
+                textured: kind(lod).material > 0,
                 first,
                 len: out.vertices.len() as u32 - first,
                 mesh: main,
@@ -2360,6 +2360,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_far_level_is_plain_and_the_levels_before_it_cast_level_1() {
+        let (mut records, mut vertices, mut indices) = strip();
+        vertices.iter_mut().for_each(|v| v.material = 1);
+        for (lod, i) in [(2, 6), (3, 7)] {
+            let mut far = ModelVertex::zeroed();
+            far.normal[3] = gc_assets::model::COARSE_MARK as i8;
+            vertices.push(far);
+            records[0].lods[lod] = [indices.len() as u32, 3];
+            indices.extend([i; 3]);
+        }
+        records[0].vertex_count = vertices.len() as u32;
+        let out = level_vertices(&models(&records, &vertices, &indices));
+        let levels = out.models[0];
+        assert_eq!(levels.map(|l| l.textured), [true, true, false, false]);
+        let [l0, l1, l2, l3] = levels;
+        assert_eq!(l0.shadow_mesh[1], records[0].lods[1][1]);
+        // Level 1's vertices are among level 0's, so its shadow poses no more.
+        assert_eq!((l0.len, l1.len), (6, 4));
+        assert_eq!(l1.shadow_mesh, l1.mesh);
+        assert_eq!([l2.shadow_mesh, l3.shadow_mesh], [l2.mesh, l3.mesh]);
     }
 
     #[test]
