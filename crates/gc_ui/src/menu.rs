@@ -1279,6 +1279,10 @@ impl<N: Network> Menu<N> {
             self.go(ui, Screen::Play);
             return MenuAction::None;
         };
+        let Some(me) = lobby.slots.get(lobby.local_slot) else {
+            self.go(ui, Screen::Play);
+            return MenuAction::None;
+        };
         if lobby.is_host {
             self.remember_lobby();
         }
@@ -1762,7 +1766,6 @@ impl<N: Network> Menu<N> {
         }
 
         // Footer: why we can't start, plus the faction hint for you.
-        let me = &lobby.slots[lobby.local_slot];
         let mut hint = format!(
             "{}: {} to play.",
             me.faction.name(),
@@ -1879,7 +1882,10 @@ impl<N: Network> Menu<N> {
             self.go(ui, Screen::Lobby);
             return MenuAction::None;
         }
-        let me = &lobby.slots[lobby.local_slot];
+        let Some(me) = lobby.slots.get(lobby.local_slot) else {
+            self.go(ui, Screen::Play);
+            return MenuAction::None;
+        };
         let budget = lobby.settings.budget.points();
         // Edits go from the army as this screen last left it, not as the
         // lobby shows it: a joiner's lobby only catches up when the host
@@ -3247,6 +3253,30 @@ mod tests {
         ui.end_frame();
         assert!(find_text(&ui.draw, "Victory: Annihilation").is_some());
         assert!(find_text(&ui.draw, "Tempo: Standard").is_some());
+    }
+
+    #[test]
+    fn out_of_bounds_local_slot_returns_to_play_without_panicking() {
+        let mut local = LocalNetwork::new();
+        let settings = LobbySettings {
+            mode: GameMode::FieldBattle,
+            ..Default::default()
+        };
+        let host = Menu::new(LocalNetwork::new(), Settings::default(), None, "0.1.0").profile();
+        local.host(&host, settings, "").unwrap();
+        let mut lobby = local.lobby().unwrap().clone();
+        lobby.is_host = false;
+        lobby.local_slot = MAX_PLAYERS;
+
+        for screen in [Screen::Lobby, Screen::Army] {
+            let mut menu = Menu::new(Guest(lobby.clone()), Settings::default(), None, "0.1.0");
+            let mut ui = Ui::new();
+            menu.show(screen);
+            ui.begin_frame(UiInput::default(), (1280, 760));
+            menu.frame(&mut ui);
+            ui.end_frame();
+            assert_eq!(menu.screen(), Screen::Play, "{screen:?}");
+        }
     }
 
     #[test]

@@ -672,7 +672,9 @@ impl Msg {
                 seconds: r.var_as()?,
                 yours: r.u8()?,
             },
-            23 => Msg::Reopen { slot: r.u8()? },
+            23 => Msg::Reopen {
+                slot: r.u8().filter(|&s| usize::from(s) < MAX_PLAYERS)?,
+            },
             _ => return None,
         };
         r.is_empty().then_some(msg)
@@ -789,6 +791,10 @@ mod tests {
             Msg::Welcome {
                 slot: MAX_PLAYERS as u8,
             },
+            Msg::Reopen {
+                slot: MAX_PLAYERS as u8,
+            },
+            Msg::Reopen { slot: u8::MAX },
             Msg::Start {
                 map_hash: 0,
                 settings: grand.clone(),
@@ -1112,5 +1118,14 @@ mod tests {
         let cut = short_name(&long);
         assert!(cut.len() <= MAX_NAME);
         assert_eq!(cut, "é".repeat(12));
+    }
+
+    #[test]
+    fn reopen_rejects_out_of_bounds_slots() {
+        assert_eq!(Msg::decode(&[23, MAX_PLAYERS as u8]), None);
+        assert_eq!(Msg::decode(&[23, u8::MAX]), None);
+        for slot in 0..MAX_PLAYERS as u8 {
+            round_trip(Msg::Reopen { slot });
+        }
     }
 }
