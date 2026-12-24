@@ -23,10 +23,15 @@ cloth and lacing, everything else desaturated (so a renderer can recolour red to
 - Everything else (garments, armour, helmet, sword, textures) is original procedural work.
 - No photoscanned textures yet; no NC/ND material; nothing from commercial games.
 
+### Variants
+1 kuwagata horns, bearded, sashimono back banner; 2 crescent crest, younger, pale kimono, no banner;
+3 blade crest with face mask, rust-red kit, taller nobori-style officer banner. All three share the
+red colour set so a renderer can recolour red to indigo.
+
 ### Known flaws
-Shoulder plates (sode) are still too stiff and boxy; sleeves are baggy; hakama texture is
-noisy; no sashimono/nobori banners yet; face texture is painted and plain; variants 2 and 3
-are still the old capsule build until rebuilt.
+Shoulder plates are slightly stiff; sleeves a little baggy; toes of the bare feet are still the body
+mesh under off-white tabi colour; cloth is procedural (no photoscans yet); variant 3 LOD2 is 3.7-6.2k
+triangles (target 2k); no reference-photo comparison yet; face texture is plain painted.
 
 ### Which script does what (src/)
 - `fetch_makehuman.py`: downloads the CC0 MakeHuman data to /tmp/mh (MH_DIR overrides).

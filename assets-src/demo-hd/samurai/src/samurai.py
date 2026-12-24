@@ -30,9 +30,9 @@ POSES = {
 }
 
 VARIANTS = {
-    1: dict(name='kuwagata', crest='horns', mask=False, sode=5, jaw=1.0, nose=1.0, brow=1.0),
+    1: dict(name='kuwagata', crest='horns', mask=False, banner='sashimono', sode=5, jaw=1.0, nose=1.0, brow=1.0),
     2: dict(name='crescent', crest='crescent', mask=False, sode=4, jaw=0.90, nose=0.88, brow=0.8),
-    3: dict(name='menpo', crest='blade', mask=True, sode=5, jaw=1.10, nose=1.10, brow=1.35),
+    3: dict(name='menpo', crest='blade', mask=True, banner='nobori', sode=5, jaw=1.10, nose=1.10, brow=1.35),
 }
 
 

@@ -6,12 +6,12 @@ from PIL import Image, ImageDraw, ImageFilter
 from atlas import RECTS, W as AW, H as AH
 
 PAL = {
-    1: dict(lacquer=(38, 30, 27), lacing=(206, 40, 32), kimono=(198, 178, 130), hakama=(214, 44, 36), tsuka=(30, 27, 30),
-            cord=(206, 40, 32), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(172, 150, 112), leather=(92, 62, 40), seed=11, skin=(188, 138, 100)),
-    2: dict(lacquer=(30, 33, 42), lacing=(36, 58, 112), kimono=(208, 203, 188), hakama=(70, 70, 76), tsuka=(60, 44, 32),
-            cord=(36, 58, 112), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(196, 190, 170), leather=(84, 62, 46), seed=22, skin=(196, 148, 108)),
-    3: dict(lacquer=(78, 36, 26), lacing=(66, 104, 52), kimono=(150, 96, 58), hakama=(90, 80, 52), tsuka=(62, 40, 28),
-            cord=(66, 104, 52), brass=(190, 150, 62), wear=0.7, face_age=2, beard=False, tabi=(150, 128, 92), leather=(70, 50, 36), seed=33, skin=(180, 130, 94)),
+    1: dict(lacquer=(38, 30, 27), lacing=(184, 40, 34), kimono=(198, 178, 130), hakama=(184, 42, 36), tsuka=(30, 27, 30),
+            cord=(184, 40, 34), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(226, 220, 204), leather=(92, 62, 40), seed=11, skin=(188, 138, 100)),
+    2: dict(lacquer=(30, 33, 42), lacing=(160, 34, 36), kimono=(208, 203, 188), hakama=(150, 36, 38), tsuka=(60, 44, 32),
+            cord=(160, 34, 36), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(230, 226, 212), leather=(84, 62, 46), seed=22, skin=(196, 148, 108)),
+    3: dict(lacquer=(78, 36, 26), lacing=(196, 64, 38), kimono=(150, 96, 58), hakama=(188, 70, 40), tsuka=(62, 40, 28),
+            cord=(196, 64, 38), brass=(190, 150, 62), wear=0.7, face_age=2, beard=False, tabi=(214, 204, 184), leather=(70, 50, 36), seed=33, skin=(180, 130, 94)),
 }
 
 
@@ -397,8 +397,8 @@ def paint_tabi(P, h, w, rng):
     # wrapped leggings bands (kyahan): diagonal wraps along v
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
     band = 0.5 + 0.5 * np.sin((yy / 22.0 + xx / w * 5.0) * 2 * np.pi * 0.5)
-    rgb = rgb * (0.86 + 0.14 * band[..., None])
-    ht = ht + 0.6 * band
+    rgb = rgb * (0.97 + 0.03 * band[..., None])
+    ht = ht + 0.1 * band
     return rgb, ht, ro, me
 
 
@@ -417,10 +417,9 @@ def paint_banner(P, h, w, rng):
     rgb, ht, ro, me = paint_cloth(P, h, w, rng, P['lacing'], 4.0, True, 0.0)
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
     cx = w * 0.5; cy = h * 0.5
-    r = np.hypot((xx - cx) / (w * 0.22), (yy - cy) / (h * 0.22))
+    r = np.hypot((xx - cx) / (w * 0.115), (yy - cy) / (h * 0.30))
     mon = (r < 1.0) & (r > 0.62)
-    bar = (np.abs(xx - cx) < w * 0.03) & (np.abs(yy - cy) < h * 0.22)
-    m = mon | bar
+    m = mon | (r < 0.28)
     rgb = np.where(m[..., None], col((236, 228, 210)) * (0.85 + 0.2 * fbm(h, w, rng, 6, 3))[..., None], rgb)
     return rgb, ht, ro, me
 
@@ -442,7 +441,7 @@ PAINT = {
     'lacing': paint_lace,
     'lame': paint_lame,
     'kimono': lambda P, h, w, r: paint_cloth(P, h, w, r, P['kimono'], 5.0, True, 0.12),
-    'hakama': lambda P, h, w, r: bright(paint_cloth(P, h, w, r, P['hakama'], 5.0, True, 0.25, stripes=14), 1.45),
+    'hakama': lambda P, h, w, r: bright(paint_cloth(P, h, w, r, P['hakama'], 5.0, True, 0.55, stripes=14), 1.15),
     'leather': paint_leather,
     'metal': paint_metal,
     'hair': paint_hair,

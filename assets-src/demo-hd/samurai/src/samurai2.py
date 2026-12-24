@@ -270,7 +270,7 @@ def build2(vid, pose_name, lod):
         return np.stack([x + u * w, y + v * h], 1)
     for s in 'LR':
         M.add(body_solid(c, c.cl['hand' + s], 'hand' + s, 'skin', skin_uv, target_tris=[3000, 450, 130][lod]))
-        M.add(body_solid(c, c.cl['foot' + s], 'foot' + s, 'tabi', tabi_uv, target_tris=[1600, 300, 90][lod]))
+        M.add(body_solid(c, c.cl['foot' + s], 'foot' + s, 'tabi', tabi_uv, target_tris=[700, 300, 90][lod]))
     # ---- sword
     sw = info['sword']
     s_, O_ = sw['s'], sw['O']
@@ -291,6 +291,7 @@ def build2(vid, pose_name, lod):
     add_garments(c, M, tor, V, D)
     add_armour(c, M, tor, V, D)
     add_helmet(c, M, V, D)
+    add_banner(c, M, tor, V, D)
     return M, c
 
 
@@ -325,7 +326,7 @@ def add_garments(c, M, tor, V, D):
         path = [S - c.ey * 0.03, S + (E - S) * 0.5, E, E + (Wp - E) * 0.55, Wp]
         arm_cls = ['arm' + side]
         M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8),
-                           lambda s: 0.20 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.05,
+                           lambda s: 0.11 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.03,
                            lambda s: 0.012 - 0.008 * s, fold=0.10, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0))
     # hakama (wide trousers) and leg wraps
     for side, sx in SIDES:
@@ -337,7 +338,7 @@ def add_garments(c, M, tor, V, D):
         kf = lambda s: (0.30 * np.clip(s / 0.28, 0, 1) ** 0.8 + 0.18 * np.clip((s - 0.55) / 0.2, 0, 1)) if s < 0.99 else 0.0
         M.add(limb_garment(c, 'hakama' + side, 'hakama', path, ['leg' + side], n(26, 8), n(24, 8), kf, lambda s: 0.022, fold=0.07, seed=sx + 3,
                            hint=tuple(c.ez), s0=0.0, s1=hak_end, pleats=n(9, 5), pleat_amp=0.05))
-        M.add(limb_garment(c, 'wrap' + side, 'tabi', path, ['leg' + side], n(8, 3), n(16, 8), lambda s: 0.0, lambda s: 0.012, fold=0.04, seed=sx + 9,
+        M.add(limb_garment(c, 'wrap' + side, 'kimono', path, ['leg' + side], n(8, 3), n(16, 8), lambda s: 0.0, lambda s: 0.012, fold=0.04, seed=sx + 9,
                            hint=tuple(c.ez), s0=0.62, s1=1.0))
     # obi
     r1 = tor.ring(0.0, 0.040, n(28, 10)); r2 = tor.ring(0.085, 0.040, n(28, 10))
@@ -415,7 +416,7 @@ def add_armour(c, M, tor, V, D):
         out = c.ex * sx
         yaw_n = nz(out * 0.8 + c.ey * 0.35 + c.ez * 0.2)
         yaw_n = nz(yaw_n - down * np.dot(yaw_n, down))
-        base = S + yaw_n * 0.045 + c.ey * 0.035
+        base = S + yaw_n * 0.060 + c.ey * 0.035
         for k in range(ns):
             top = k * 0.062
             w = 0.19 + 0.012 * k
@@ -484,3 +485,35 @@ def rot_from_axes(x, y, z):
 def add_helmet(c, M, V, D):
     for p in head_parts(D, V, with_face=False):
         M.add(p.transformed(c.Rh, c.Oh))
+
+
+# ----------------------------------------------------------------------------- back banner
+def add_banner(c, M, tor, V, D):
+    """sashimono (V['banner']='sashimono') or taller nobori-style (V['banner']='nobori')."""
+    kind = V.get('banner')
+    if not kind:
+        return
+    n = D.n
+    tall = kind == 'nobori'
+    top_h, bot_h = (1.30, 0.10) if tall else (0.98, 0.26)
+    wid_c = 0.24 if tall else 0.31
+    rback = float(tor.r(0.30, -np.pi / 2))
+    B = c.S0 + c.ey * 0.30 - c.ez * (rback + 0.040)
+    base = c.S0 + c.ey * 0.0 - c.ez * (float(tor.r(0.0, -np.pi / 2)) + 0.02)
+    px = -c.ex * (wid_c * 0.5)
+    M.add(limb('pole', 'wood', np.array([base + px * 0.0 + c.ez * -0.0, B - c.ey * 0.30 + c.ey * (top_h + 0.02)]) + px,
+               [0.0115, 0.0115], n=n(8, 5), uv_rect=R_('wood'), cap_rings=1))
+    # crossbar at the top
+    ztop = c.S0 + c.ey * (top_h) - c.ez * (rback + 0.040)
+    M.add(limb('crossbar', 'wood', np.array([ztop - c.ex * (wid_c * 0.5 + 0.02), ztop + c.ex * (wid_c * 0.5 + 0.02)]),
+               [0.008, 0.008], n=n(8, 5), uv_rect=R_('wood'), cap_rings=1))
+    nh = n(16, 5); nw = n(6, 3)
+    G = np.zeros((nh, nw, 3))
+    for i in range(nh):
+        t = i / (nh - 1)
+        hh = top_h - 0.02 - t * (top_h - bot_h)
+        for j in range(nw):
+            s_ = j / (nw - 1)
+            wave = 0.022 * np.sin(t * 7.0 + s_ * 2.2) * (0.3 + 0.7 * s_) + 0.03 * t * s_
+            G[i, j] = (c.S0 + c.ey * hh - c.ez * (rback + 0.052 + wave * 0.9) + c.ex * (wid_c * (s_ - 0.5)))
+    M.add(patch_solid('banner', 'nobori' if tall else 'banner', G, 0.004, R_('nobori' if tall else 'banner'), normal_hint=-c.ez))
