@@ -25,20 +25,36 @@ def yari_head(S, base_y=0.0):
     S.tube("iron", (0, base_y - 0.02, 0), (0, base_y + 0.075, 0), (0.0235, 0.0235), seg=14, label="socket_band")
 
 
-def splinter_end(S, p, axis, r, n=6, seed=0):
-    """Snapped shaft end at p (the break), splinters pointing along axis (unit)."""
-    rg = np.random.default_rng(seed)
+def splinter_end(S, p, axis, r, n=12, seed=0):
+    """Snapped shaft end at p; long, fibrous splinters of different lengths pointing along axis (unit), bent a little."""
+    rg = np.random.default_rng(abs(int(seed)))
     axis = np.asarray(axis, float)
     up = np.array([0, 1.0, 0]) if abs(axis[1]) < 0.9 else np.array([1.0, 0, 0])
     u = np.cross(axis, up); u /= np.linalg.norm(u); v = np.cross(axis, u)
     for i in range(n):
-        a = 2 * np.pi * i / n + rg.uniform(-.2, .2)
-        rad = r * 0.55
-        base = np.asarray(p) + (np.cos(a) * u + np.sin(a) * v) * rad
-        ln = rg.uniform(0.04, 0.13)
-        out = (np.cos(a) * u + np.sin(a) * v) * rg.uniform(0.01, 0.03)
-        tip = base + axis * ln + out
-        S.tube("wood_grey", base - axis * 0.01, tip, (r * 0.38, r * 0.04), seg=5, label="splinter")
+        a = 2 * np.pi * i / n + rg.uniform(-.25, .25)
+        d = np.cos(a) * u + np.sin(a) * v
+        rad = r * rg.uniform(0.2, 0.85)
+        base = np.asarray(p) + d * rad
+        ln = rg.uniform(0.07, 0.28)
+        w = r * rg.uniform(0.18, 0.4)
+        mid = base + axis * ln * 0.55 + d * rg.uniform(0.003, 0.02)
+        tip = base + axis * ln + d * rg.uniform(0.01, 0.05) + np.cross(axis, d) * rg.uniform(-0.01, 0.01)
+        S.tube("wood_grey", base - axis * 0.012, mid, (w, w * 0.55), seg=5, label="splinter")
+        S.tube("wood_grey", mid, tip, (w * 0.55, w * 0.06), seg=5, label="splinter")
+    for i in range(6):                                            # hair-thin fibres
+        a = rg.uniform(0, 2 * np.pi); d = np.cos(a) * u + np.sin(a) * v
+        base = np.asarray(p) + d * r * rg.uniform(0.1, 0.8)
+        tip = base + axis * rg.uniform(0.15, 0.4) + d * rg.uniform(0.02, 0.08)
+        S.tube("wood_grey", base - axis * 0.01, tip, (0.0022, 0.0006), seg=4, label="fibre")
+
+
+def mud_sleeve(S, p0, p1, r, seed=0):
+    """Dried mud caked on a shaft between p0 and p1 (irregular radius), with a mound at the top end."""
+    rg = np.random.default_rng(abs(int(seed)))
+    rings = [(r * (1.05 + rg.uniform(0.0, 0.35)), r * (1.05 + rg.uniform(0.0, 0.35))) for _ in range(7)]
+    rings[-1] = (r * 1.02, r * 1.02)
+    S.tube("mud", p0, p1, rings, seg=10, rings=7, label="mud sleeve")
 
 
 def spear_lying(S, M, shaft_len=1.05, with_head=True, seed=1):
@@ -68,7 +84,9 @@ def build_spears():
     # C: spear stuck in the ground, leaning, splintered top (the lower part is buried)
     with S.at(trans(-0.9, 0, 0.5) @ rotx(0.28) @ rotz(-0.18)):
         S.tube("wood_grey", (0, -0.25, 0), (0, 0.95, 0), (0.014, 0.013), seg=10, label="shaft")
-        splinter_end(S, (0, 0.95, 0), (0, 1, 0), 0.0135, n=7, seed=9)
+        mud_sleeve(S, (0, -0.25, 0), (0, 0.13, 0), 0.014, seed=4)
+        splinter_end(S, (0, 0.95, 0), (0, 1, 0), 0.0135, n=14, seed=9)
+    S.rbox("mud", (-0.9, 0.012, 0.5), (0.07, 0.014, 0.06), r=0.012, seed=3, label="mud mound")
     # D: a head-less spear butt with iron ferrule lying near
     with S.at(lay(-0.5, -0.45, 2.4)):
         S.tube("wood_grey", (0, 0, 0), (0, 0.8, 0), (0.014, 0.0145), seg=10, label="shaft")
@@ -77,8 +95,9 @@ def build_spears():
     return S
 
 
-def arrow(S, M, seed=0, length=0.70, bury=0.14):
-    """Arrow in local +Y: tip at y=-bury, nock at y=length-bury. Shaft bamboo, three feather vanes, rusty head."""
+def arrow(S, M, seed=0, length=0.70, bury=0.14, base_xz=None):
+    """Arrow in local +Y: tip at y=-bury, nock at y=length-bury. Bamboo shaft, three curved vanes of split feather, rusty head,
+    mud caked on the part that went into the ground."""
     rg = np.random.default_rng(seed)
     r = 0.0035
     y0, y1 = -bury, length - bury
@@ -87,20 +106,40 @@ def arrow(S, M, seed=0, length=0.70, bury=0.14):
         S.tube("bamboo", (0, y1 - 0.004, 0), (0, y1 + 0.008, 0), (r * 1.6, r * 1.1), seg=8, label="nock")
         zs = y0 + np.array([0.0, 0.012, 0.03, 0.05, 0.058])
         S.loft("rust", head_sections(zs, [.0004, .0085, .0095, .0035, .0035], [.0004, .0013, .0013, .0035, .0035]), label="head")
-        fl = rg.uniform(0.09, 0.11)
+        if bury > 0.01:
+            rings = [(r * (1.25 + rg.uniform(0, 0.8)),) * 2 for _ in range(6)]
+            rings[-1] = (r * 1.1, r * 1.1)
+            S.tube("mud", (0, y0 + 0.004, 0), (0, min(0.06 + rg.uniform(0, 0.05), y1 - 0.2), 0), rings, seg=8, rings=6, label="mud on shaft")
+        fl = rg.uniform(0.095, 0.115)
+        nstrip = 7
         for k in range(3):
-            a = 2 * np.pi * k / 3 + rg.uniform(-.1, .1)
-            c, s = np.cos(a), np.sin(a)
-            ys = y1 - 0.02
+            a0 = 2 * np.pi * k / 3 + rg.uniform(-.1, .1)
+            curl = rg.uniform(0.6, 1.0) * (1 if k != 1 else -1)
+            for q in range(nstrip):
+                u0 = q / nstrip + 0.004; u1 = (q + 1) / nstrip - 0.004
+                tilt = rg.normal(0, 0.10)                      # each barb group splays a little: the splits
+                lift = rg.uniform(-0.0012, 0.0016)
+                notch = rg.uniform(0.0, 0.003) if rg.random() < 0.35 else 0.0
 
-            def surf(U, V, c=c, s=s, ys=ys, fl=fl):
-                h = 0.016 * (1 - 0.5 * U) * np.sin(np.pi * np.clip(0.15 + 0.85 * (1 - U), 0, 1) ** 0.6) ** 0.5
-                rr = r * 0.8 + V * (0.0035 + 0.0055 * np.sin(np.pi * np.clip(U, 0, 1) * 0.85 + 0.2))
-                yy = ys - U * fl
-                wob = 0.0012 * np.sin(U * 9 + V * 3)
-                return np.stack([c * rr - s * wob, yy, s * rr + c * wob], -1)
-            S.sheet("feather", surf, 18, 6, 0.0009, label="vane")
+                def surf(U, V, a0=a0, curl=curl, u0=u0, u1=u1, tilt=tilt, lift=lift, notch=notch):
+                    uu = u0 + U * (u1 - u0)                    # 0 at the nock end, 1 at the front
+                    h = 0.0105 * np.sin(np.pi * np.clip(0.12 + 0.85 * uu, 0, 1)) ** 0.6 - notch * V
+                    rr = r * 0.8 + V * np.maximum(h, 0.001)
+                    ang = a0 + tilt * V * 0.4 + 0.10 * curl * uu * V
+                    yy = (y1 - 0.02) - uu * fl
+                    side = lift + 0.0035 * curl * V ** 2 * (0.5 + uu)    # slight curve of the vane
+                    c, s_ = np.cos(ang), np.sin(ang)
+                    return np.stack([c * rr - s_ * side, yy, s_ * rr + c * side], -1)
+
+                def uvf(U, V, u0=u0, u1=u1):
+                    uu = u0 + U * (u1 - u0)
+                    return np.stack([0.06 + V * 0.88, uu], -1)
+                S.sheet("feather", surf, 5, 4, 0.0007, label="vane", uvfn=uvf)
         S.tube("rope", (0, y1 - 0.03, 0), (0, y1 - 0.018, 0), (r * 1.4, r * 1.4), seg=8, label="bind")
+        S.tube("rope", (0, y1 - 0.02 - fl, 0), (0, y1 - 0.01 - fl, 0), (r * 1.3, r * 1.3), seg=8, label="bind")
+    if base_xz is not None and bury > 0.01:
+        x, z = base_xz
+        S.rbox("mud", (x, 0.004, z), (0.016 + rg.uniform(0, 0.01), 0.006, 0.014 + rg.uniform(0, 0.01)), r=0.004, seed=seed, label="mud at entry")
 
 
 def build_arrows():
@@ -111,7 +150,7 @@ def build_arrows():
         lean = rg.uniform(0.18, 0.62)
         face = rg.uniform(0, 2 * np.pi)
         M = trans(x, 0, z) @ roty(face) @ rotz(lean)          # incoming flight direction leans the same way in a volley
-        arrow(S, M, seed=i, length=rg.uniform(0.62, 0.72), bury=rg.uniform(0.08, 0.2))
+        arrow(S, M, seed=i, length=rg.uniform(0.62, 0.72), bury=rg.uniform(0.08, 0.2), base_xz=(x, z))
     # one arrow that has fallen over, lying on the ground
     arrow(S, trans(0.5, 0.0045, -0.1) @ roty(0.7) @ rotz(-np.pi / 2), seed=42, length=0.7, bury=0.0)
     return S

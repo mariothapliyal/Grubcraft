@@ -16,21 +16,52 @@ def shell(outer, t):
 def smooth(t): return t * t * (3 - 2 * t)
 
 
-def cord(S, start, end, seed, r=0.0042, wig=0.05):
-    """Soft cord: starts at `start`, settles onto the ground (y ~ r) and wanders to `end` in a lazy curve."""
-    rg = np.random.default_rng(seed)
+def sweep(S, mat, pts, rx, ry=None, seg=8, twist=0.0, label="sweep", smooth_deg=75):
+    """One smooth tapering piece along a polyline: elliptical sections (rx, ry may be arrays per point), optionally twisted."""
+    pts = np.asarray(pts, float); K = len(pts)
+    rx = np.broadcast_to(np.asarray(rx, float), (K,)); ry = rx if ry is None else np.broadcast_to(np.asarray(ry, float), (K,))
+    T = np.gradient(pts, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
+    up = np.array([0, 1.0, 0]) if abs(T[0][1]) < 0.9 else np.array([1.0, 0, 0])
+    N = np.cross(T[0], up); N /= np.linalg.norm(N)
+    secs = []
+    for k in range(K):
+        if k:
+            N = N - T[k] * (N @ T[k]); N /= np.linalg.norm(N)
+        B = np.cross(T[k], N)
+        ph = 2 * np.pi * twist * k / (K - 1)
+        ang = np.linspace(0, 2 * np.pi, seg, endpoint=False) + ph
+        secs.append(pts[k] + N[None] * (rx[k] * np.cos(ang))[:, None] + B[None] * (ry[k] * np.sin(ang))[:, None])
+    S.loft(mat, np.array(secs), label=label, smooth_deg=smooth_deg)
+
+
+def cord(S, start, end, seed, r=0.0030, wig=0.05, knot=False, fray=True):
+    """Thin twisted cord. Starts at `start`, settles onto the ground (centre at y = r) and wanders to `end`; frayed end or a knot."""
+    rg = np.random.default_rng(abs(int(seed)))
     start = np.asarray(start, float); end = np.asarray(end, float)
     d = end - start; d[1] = 0
     perp = np.array([-d[2], 0, d[0]]); perp /= (np.linalg.norm(perp) + 1e-9)
     ph = rg.uniform(0, 6.28)
+    drop = max(start[1] - r, 0.0)
     pts = []
-    for k in range(19):
-        t = k / 18
+    for k in range(41):
+        t = k / 40
         p = start + d * t + perp * wig * np.sin(2 * np.pi * 1.4 * t + ph) * np.sin(np.pi * t)
-        p[1] = r + max(start[1] - r, 0) * (1 - smooth(min(1.0, t * 2.2)))
+        p[1] = r + drop * (1 - smooth(min(1.0, t * 4.0)))
         pts.append(p)
-    for a, b in zip(pts[:-1], pts[1:]):
-        S.tube("rope", a, b, (r, r), seg=6, label="cord")
+    pts = np.array(pts)
+    rr = np.full(len(pts), r)
+    sweep(S, "rope", pts, rr * 1.35, rr * 0.8, seg=8, twist=14.0, label="cord")
+    e = pts[-1]; tdir = pts[-1] - pts[-4]; tdir[1] = 0; tdir /= np.linalg.norm(tdir) + 1e-9
+    if fray:
+        for i in range(6):
+            a = rg.uniform(-0.5, 0.5); c, s_ = np.cos(a), np.sin(a)
+            dd = np.array([tdir[0] * c - tdir[2] * s_, 0, tdir[0] * s_ + tdir[2] * c])
+            ln = rg.uniform(0.025, 0.06)
+            q = e + dd * ln + np.array([0, 0, 0]); q[1] = 0.0012
+            S.tube("rope", e + [0, -r + 0.0012 + 0.0008, 0], q, (0.0011, 0.0004), seg=4, label="fray")
+    if knot:
+        k_ = pts[28]
+        S.rbox("rope", (k_[0], r + 0.002, k_[2]), (0.008, 0.007, 0.008), r=0.004, seed=seed, label="knot")
 
 
 def jingasa(S, M, cords):
@@ -39,9 +70,10 @@ def jingasa(S, M, cords):
         S.lathe("lacquer", shell(prof, 0.004), seg=64, label="jingasa")
         S.lathe("iron", [(0.205, -0.002), (0.217, -0.002), (0.217, 0.007), (0.205, 0.007)], seg=64, label="rim")
         S.lathe("gilt", [(0.003, 0.097), (0.032, 0.092), (0.032, 0.098), (0.014, 0.108), (0.003, 0.112)], seg=24, label="crest")
-    for (loc, end, sd) in cords:
+    for c_ in cords:
+        loc, end, sd = c_[:3]
         w = M @ np.array([loc[0], loc[1], loc[2], 1.0])
-        cord(S, w[:3], end, sd)
+        cord(S, w[:3], end, sd, knot=(len(c_) > 3))
 
 
 def kabuto_parts(S):
@@ -77,13 +109,10 @@ def kabuto_parts(S):
     with S.at(trans(mx, my, 0) @ rotz(-0.95)):
         S.lathe("gilt", [(0.0, 0.0), (0.026, 0.0), (0.026, 0.045), (0.03, 0.05), (0.03, 0.062), (0.0, 0.062)], seg=20, label="crest mount")
     for sg in (-1, 1):
-        prev = None
-        for k in range(11):
-            t = k / 10
-            p = np.array([mx + 0.018 + 0.05 * t, my + 0.03 + 0.19 * (1 - np.cos(1.25 * t * np.pi / 2)) + 0.03 * t, sg * (0.012 + 0.185 * np.sin(1.15 * t * np.pi / 2))])
-            if prev is not None:
-                S.tube("gilt", prev[0], p, (0.0125 * (1 - 0.85 * prev[1]) + 0.002, 0.0125 * (1 - 0.85 * t) + 0.002), seg=8, label="horn")
-            prev = (p, t)
+        ts = np.linspace(0, 1, 28)
+        pts = np.array([[mx + 0.018 + 0.05 * t, my + 0.03 + 0.19 * (1 - np.cos(1.25 * t * np.pi / 2)) + 0.03 * t, sg * (0.012 + 0.185 * np.sin(1.15 * t * np.pi / 2))] for t in ts])
+        rad = 0.0125 * (1 - 0.88 * ts) + 0.0018
+        sweep(S, "gilt", pts, rad, rad, seg=10, label="horn")
     # sample points (for resting on the ground)
     pts = []
     for sg in (-1, 1):
@@ -107,9 +136,10 @@ def sugegasa(S, M, cords):
 def build():
     S = Scene("helmets_hats")
     # jingasa lying right way up, cords trailing onto the ground
-    jingasa(S, trans(0.0, 0.0, 0.0), [((0.0, 0.03, 0.17), (0.0, 0.0, 0.62), 1), ((0.03, 0.03, -0.16), (0.30, 0.0, -0.40), 2)])
+    jingasa(S, trans(0.0, 0.0, 0.0), [((0.0, 0.003, 0.13), (0.0, 0.0, 0.66), 1), ((0.03, 0.003, -0.13), (0.34, 0.0, -0.44), 2, True)])
     # second jingasa upside down on its crest disc (tipped, one rim edge on the ground)
-    M2 = trans(0.58, 0.108, -0.10) @ rotx(0.12) @ rotz(np.pi)
+    th = np.arctan2(0.099, 0.215)
+    M2 = trans(0.58, 0.099 * np.cos(th) + 0.001, -0.10) @ rotx(th) @ rotz(np.pi)
     jingasa(S, M2, [((0.20, 0.004, 0.0), (0.98, 0.0, -0.22), 3)])
     # kabuto tipped on its side: lowest sampled point rests on y = 0
     with_rot = roty(0.5) @ rotx(-1.30)
