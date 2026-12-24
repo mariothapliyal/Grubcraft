@@ -176,6 +176,9 @@ const STALE: f32 = 0.5;
 const TOLD_KEEP: f32 = 1.5;
 /// No partner.
 const NONE: u32 = u32::MAX;
+/// Intrusive spatial hash for melee pairing (`Puppets::pair`).
+const PAIR_BUCKET_BITS: u32 = 12;
+const PAIR_BUCKETS: usize = 1 << PAIR_BUCKET_BITS;
 /// [`Puppets::general`] of a regiment without one.
 const NO_GENERAL: u8 = u8::MAX;
 
@@ -580,6 +583,9 @@ pub struct Kills {
     /// onto his feet, so two men's bodies keep the distance the gaps were
     /// tuned to when he was drawn behind his position.
     stand_offs: Vec<f32>,
+    /// Largest entry in `stand_offs`, so the melee pairing grid can size its
+    /// cells to cover the widest possible duel reach.
+    max_stand_off: f32,
 }
 
 impl Kills {
@@ -633,6 +639,7 @@ impl Kills {
             self.stand_offs.resize(u + 1, 0.0);
         }
         self.stand_offs[u] = tiles;
+        self.max_stand_off = self.max_stand_off.max(tiles);
     }
 
     /// How much further from his foe than his gap a man of unit `unit`
@@ -1247,9 +1254,13 @@ pub struct Puppets {
     /// How many soldiers have picked each soldier as their man, counted
     /// afresh every frame.
     marked: Vec<u8>,
-    /// Scratch for pairing: regiments in melee, and the enemies near one.
+    /// Scratch for pairing: regiments in melee, and the intrusive spatial hash
+    /// over their front-rank soldiers.
     fighting: Vec<u32>,
-    near: Vec<u32>,
+    pair_head: Vec<u32>,
+    pair_next: Vec<u32>,
+    pair_cell: Vec<(i32, i32)>,
+    pair_touched: Vec<u16>,
     /// The unit type of each regiment, for the colours and model of anyone
     /// who falls when it is wiped out.
     unit: Vec<u16>,
@@ -1358,7 +1369,10 @@ impl Puppets {
             looks: vec![0; regiment_capacity * SLOTS],
             marked: vec![0; regiment_capacity * SLOTS],
             fighting: Vec::with_capacity(regiment_capacity),
-            near: Vec::with_capacity(regiment_capacity),
+            pair_head: vec![NONE; PAIR_BUCKETS],
+            pair_next: vec![NONE; regiment_capacity * SLOTS],
+            pair_cell: vec![(0, 0); regiment_capacity * SLOTS],
+            pair_touched: Vec::with_capacity(PAIR_BUCKETS),
             unit: vec![0; regiment_capacity],
             corpses: Vec::with_capacity(corpse_capacity.max(1)),
             corpse_capacity: corpse_capacity.max(1),
@@ -1827,7 +1841,6 @@ impl Puppets {
     /// updates.
     pub fn pair(&mut self, hostile: impl Fn(u8, u8) -> bool) {
         let mut fighting = core::mem::take(&mut self.fighting);
-        let mut near = core::mem::take(&mut self.near);
         fighting.clear();
         for r in 0..self.owner.len() {
             if self.live(r) && self.engaged[r] {
@@ -1840,31 +1853,36 @@ impl Puppets {
         }
         // First the pairs that hold, so everyone choosing a new man knows
         // who is already taken.
+        let mut any_unpaired = false;
         for &a in &fighting {
             let a = a as usize;
-            self.foes_near(a, &fighting, &hostile, &mut near);
-            let band = if near.is_empty() { 0 } else { self.band(a) };
+            let band = self.band(a);
             for k in 0..SLOTS {
                 let i = a * SLOTS + k;
                 let j = self.partner[i];
-                if k >= band || j == NONE || !self.can_duel(a, j as usize, self.pos[i], &near) {
+                if k >= band || j == NONE || !self.can_duel(a, j as usize, self.pos[i], &hostile) {
                     self.partner[i] = NONE;
+                    if k < band {
+                        any_unpaired = true;
+                    }
                 } else {
                     self.mark(j as usize);
                 }
             }
         }
+        // A tiny margin over the maximum duel reach ensures float rounding at
+        // cell boundaries never places a reachable foe two cells away.
+        let inv_cell = 1.0 / ((DUEL_REACH + 2.0 * self.kills.max_stand_off) * (1.0 + 1e-4));
+        if any_unpaired {
+            self.build_pair_grid(&fighting, inv_cell);
+        }
         for &a in &fighting {
             let a = a as usize;
-            self.foes_near(a, &fighting, &hostile, &mut near);
-            if near.is_empty() {
-                continue;
-            }
             let impact = self.charge[a] > IMPACT_TICKS;
             for k in 0..self.band(a) {
                 let i = a * SLOTS + k;
                 if self.partner[i] == NONE {
-                    let foe = self.nearest_foe(a, self.pos[i], &near);
+                    let foe = self.nearest_foe(a, self.pos[i], inv_cell, &hostile);
                     self.partner[i] = foe;
                     if foe != NONE {
                         self.mark(foe as usize);
@@ -1876,13 +1894,15 @@ impl Puppets {
                 self.strike(i);
             }
         }
+        if any_unpaired {
+            self.clear_pair_grid();
+        }
         // Counted afresh next frame.
         for &a in &fighting {
             let a = a as usize;
             self.marked[a * SLOTS..(a + 1) * SLOTS].fill(0);
         }
         self.fighting = fighting;
-        self.near = near;
     }
 
     /// One more soldier has puppet `j` as his man.
@@ -1890,23 +1910,44 @@ impl Puppets {
         self.marked[j] = self.marked[j].saturating_add(1);
     }
 
-    /// The regiments of `fighting` hostile to regiment `a` and close enough
-    /// to pair with, into `near`.
-    fn foes_near(
-        &self,
-        a: usize,
-        fighting: &[u32],
-        hostile: &impl Fn(u8, u8) -> bool,
-        near: &mut Vec<u32>,
-    ) {
-        near.clear();
-        near.extend(fighting.iter().copied().filter(|&b| {
+    /// Grid cell of world position `p` for melee pairing.
+    fn pair_cell_of(p: Vec2, inv_cell: f32) -> (i32, i32) {
+        (
+            (p.x * inv_cell).floor() as i32,
+            (p.y * inv_cell).floor() as i32,
+        )
+    }
+
+    /// Hash bucket of melee pairing grid cell `(cx, cy)`.
+    fn pair_bucket(cx: i32, cy: i32) -> usize {
+        let h = (cx as u32).wrapping_mul(0x9E37_79B1) ^ (cy as u32).wrapping_mul(0x85EB_CA77);
+        (h >> (32 - PAIR_BUCKET_BITS)) as usize
+    }
+
+    /// File every front-rank soldier of `fighting` into the intrusive spatial
+    /// hash so [`Puppets::nearest_foe`] only checks the 3x3 cell neighbourhood.
+    fn build_pair_grid(&mut self, fighting: &[u32], inv_cell: f32) {
+        for &b in fighting {
             let b = b as usize;
-            b != a
-                && hostile(self.player[a], self.player[b])
-                && self.centre[a].distance_squared(self.centre[b])
-                    <= DUEL_REGIMENT_RANGE * DUEL_REGIMENT_RANGE
-        }));
+            for j in b * SLOTS..b * SLOTS + self.front(b) {
+                let cell = Self::pair_cell_of(self.pos[j], inv_cell);
+                let bucket = Self::pair_bucket(cell.0, cell.1);
+                if self.pair_head[bucket] == NONE {
+                    self.pair_touched.push(bucket as u16);
+                }
+                self.pair_cell[j] = cell;
+                self.pair_next[j] = self.pair_head[bucket];
+                self.pair_head[bucket] = j as u32;
+            }
+        }
+    }
+
+    /// Empty only the hash buckets filled by [`Puppets::build_pair_grid`].
+    fn clear_pair_grid(&mut self) {
+        for &bucket in &self.pair_touched {
+            self.pair_head[usize::from(bucket)] = NONE;
+        }
+        self.pair_touched.clear();
     }
 
     /// Follow the champions' duel, if the simulation has called one; `now`
@@ -2004,24 +2045,50 @@ impl Puppets {
         }
     }
 
-    /// The nearest front-rank soldier of the regiments `near` within reach
-    /// of `me`, those others already fight seeming further off (`CROWD`),
-    /// or `NONE`.
-    fn nearest_foe(&self, a: usize, me: Vec2, near: &[u32]) -> u32 {
+    /// The nearest front-rank soldier of a nearby hostile fighting regiment
+    /// within reach of `me`, those others already fight seeming further off
+    /// (`CROWD`), or `NONE`. Ties break by the smaller soldier index so bucket
+    /// order never changes partner selection.
+    fn nearest_foe(
+        &self,
+        a: usize,
+        me: Vec2,
+        inv_cell: f32,
+        hostile: &impl Fn(u8, u8) -> bool,
+    ) -> u32 {
+        let (cx, cy) = Self::pair_cell_of(me, inv_cell);
+        let reg_range_sq = DUEL_REGIMENT_RANGE * DUEL_REGIMENT_RANGE;
         let mut best = (NONE, f32::INFINITY);
-        for &b in near {
-            let b = b as usize;
-            // Men who stand further apart reach further for a man.
-            let reach = (DUEL_REACH + self.stand_offs(a, b)).powi(2);
-            for j in b * SLOTS..b * SLOTS + self.front(b) {
-                let d = me.distance_squared(self.pos[j]);
-                if d >= reach {
-                    continue;
-                }
-                let m = f32::from(self.marked[j]);
-                let score = d + CROWD * m * m;
-                if score < best.1 {
-                    best = (j as u32, score);
+        for dy in -1..=1 {
+            let ny = cy.wrapping_add(dy);
+            for dx in -1..=1 {
+                let cell = (cx.wrapping_add(dx), ny);
+                let mut cur = self.pair_head[Self::pair_bucket(cell.0, cell.1)];
+                while cur != NONE {
+                    let j = cur as usize;
+                    cur = self.pair_next[j];
+                    if self.pair_cell[j] != cell {
+                        continue;
+                    }
+                    let b = j / SLOTS;
+                    if b == a
+                        || !hostile(self.player[a], self.player[b])
+                        || self.centre[a].distance_squared(self.centre[b]) > reg_range_sq
+                    {
+                        continue;
+                    }
+                    // Men who stand further apart reach further for a man.
+                    let reach = (DUEL_REACH + self.stand_offs(a, b)).powi(2);
+                    let d = me.distance_squared(self.pos[j]);
+                    if d >= reach {
+                        continue;
+                    }
+                    let m = f32::from(self.marked[j]);
+                    let score = d + CROWD * m * m;
+                    let ju = j as u32;
+                    if score < best.1 || (score == best.1 && ju < best.0) {
+                        best = (ju, score);
+                    }
                 }
             }
         }
@@ -2303,12 +2370,15 @@ impl Puppets {
     }
 
     /// Whether the soldier at `me` in regiment `a` can go on fighting puppet
-    /// `j`: still standing in the front rank of a nearby enemy regiment
-    /// (`near`), and within reach.
-    fn can_duel(&self, a: usize, j: usize, me: Vec2, near: &[u32]) -> bool {
+    /// `j`: still standing in the front rank of a nearby enemy fighting
+    /// regiment, and within reach.
+    fn can_duel(&self, a: usize, j: usize, me: Vec2, hostile: &impl Fn(u8, u8) -> bool) -> bool {
         let b = j / SLOTS;
         b != a
-            && near.contains(&(b as u32))
+            && self.paired[b]
+            && hostile(self.player[a], self.player[b])
+            && self.centre[a].distance_squared(self.centre[b])
+                <= DUEL_REGIMENT_RANGE * DUEL_REGIMENT_RANGE
             && j % SLOTS < self.front(b)
             && me.distance_squared(self.pos[j]) <= (DUEL_KEEP + self.stand_offs(a, b)).powi(2)
     }
@@ -5177,5 +5247,231 @@ mod tests {
             assert_eq!(stance_at(was, now, 0.1, 1.0), now);
             assert_eq!(stance_at(was, now, 9.0, 7.0), now);
         }
+    }
+
+    /// Reference implementation of the original quadratic pairing algorithm,
+    /// used to verify exact partner equivalence with the spatial hash.
+    fn brute_force_pair(p: &Puppets, hostile: impl Fn(u8, u8) -> bool) -> Vec<u32> {
+        let mut partner = p.partner.clone();
+        let mut paired = p.paired.clone();
+        let mut marked = vec![0u8; p.partner.len()];
+        let mut fighting = Vec::new();
+        for r in 0..p.owner.len() {
+            if p.live(r) && p.engaged[r] {
+                fighting.push(r);
+                paired[r] = true;
+            } else if paired[r] {
+                partner[r * SLOTS..(r + 1) * SLOTS].fill(NONE);
+                paired[r] = false;
+            }
+        }
+        let foes_near = |a: usize| -> Vec<usize> {
+            fighting
+                .iter()
+                .copied()
+                .filter(|&b| {
+                    b != a
+                        && hostile(p.player[a], p.player[b])
+                        && p.centre[a].distance_squared(p.centre[b])
+                            <= DUEL_REGIMENT_RANGE * DUEL_REGIMENT_RANGE
+                })
+                .collect()
+        };
+        for &a in &fighting {
+            let near = foes_near(a);
+            let band = if near.is_empty() { 0 } else { p.band(a) };
+            for k in 0..SLOTS {
+                let i = a * SLOTS + k;
+                let j = partner[i];
+                let ok = k < band && j != NONE && {
+                    let j = j as usize;
+                    let b = j / SLOTS;
+                    b != a
+                        && near.contains(&b)
+                        && j % SLOTS < p.front(b)
+                        && p.pos[i].distance_squared(p.pos[j])
+                            <= (DUEL_KEEP + p.stand_offs(a, b)).powi(2)
+                };
+                if !ok {
+                    partner[i] = NONE;
+                } else {
+                    marked[j as usize] = marked[j as usize].saturating_add(1);
+                }
+            }
+        }
+        for &a in &fighting {
+            let near = foes_near(a);
+            if near.is_empty() {
+                continue;
+            }
+            for k in 0..p.band(a) {
+                let i = a * SLOTS + k;
+                if partner[i] == NONE {
+                    let mut best = (NONE, f32::INFINITY);
+                    for &b in &near {
+                        let reach = (DUEL_REACH + p.stand_offs(a, b)).powi(2);
+                        for (offset, &mark) in
+                            marked[b * SLOTS..b * SLOTS + p.front(b)].iter().enumerate()
+                        {
+                            let j = b * SLOTS + offset;
+                            let d = p.pos[i].distance_squared(p.pos[j]);
+                            if d >= reach {
+                                continue;
+                            }
+                            let m = f32::from(mark);
+                            let score = d + CROWD * m * m;
+                            if score < best.1 {
+                                best = (j as u32, score);
+                            }
+                        }
+                    }
+                    partner[i] = best.0;
+                    if best.0 != NONE {
+                        marked[best.0 as usize] = marked[best.0 as usize].saturating_add(1);
+                    }
+                }
+            }
+        }
+        partner
+    }
+
+    #[test]
+    fn spatial_hash_pairing_matches_brute_force() {
+        let mut p = Puppets::new(10, 16);
+        let mut kills = Kills::default();
+        kills.add_stand_off(1, 0.9);
+        kills.add_stand_off(2, 1.4);
+        p.set_kills(kills);
+
+        // Place engaged regiments across negative, origin, and large
+        // coordinates, plus an out-of-range enemy, an ally, and a non-engaged
+        // regiment, and a symmetric tie configuration.
+        let configs: [(u32, u8, u16, Vec2, Vec2, bool, bool); 9] = [
+            // Negative coordinates, with stand-off unit 1 vs unit 2.
+            (0, 0, 1, Vec2::new(-12.0, -8.0), Vec2::Y, true, true),
+            (1, 1, 2, Vec2::new(-12.0, -4.5), Vec2::NEG_Y, true, false),
+            // Exact tie: regiment 2 faces two enemies (3 and 4) equidistant.
+            (2, 0, 0, Vec2::new(0.0, 0.0), Vec2::Y, true, false),
+            (3, 1, 0, Vec2::new(-1.0, 1.5), Vec2::NEG_Y, true, false),
+            (4, 1, 0, Vec2::new(1.0, 1.5), Vec2::NEG_Y, true, false),
+            // Large coordinates.
+            (5, 0, 2, Vec2::new(10_000.0, -5_000.0), Vec2::X, true, false),
+            (
+                6,
+                1,
+                1,
+                Vec2::new(10_003.2, -5_000.0),
+                Vec2::NEG_X,
+                true,
+                false,
+            ),
+            // Friendly regiment nearby (must not pair with player 0).
+            (7, 0, 0, Vec2::new(0.0, 1.2), Vec2::NEG_Y, true, false),
+            // Out of DUEL_REGIMENT_RANGE from everyone else.
+            (8, 1, 0, Vec2::new(50.0, 50.0), Vec2::NEG_Y, true, false),
+        ];
+
+        let mut blocks: Vec<(Block, u8)> = configs
+            .into_iter()
+            .map(|(idx, owner, unit, centre, facing, engaged, reach)| {
+                let mut b = block(idx, centre, facing, engaged);
+                b.unit = unit;
+                b.fighter.reach = reach;
+                if idx == 3 || idx == 4 {
+                    b.models = 1;
+                    b.files = 1;
+                }
+                (b, owner)
+            })
+            .collect();
+
+        // Populate positions and verify identical pairing across several
+        // frames (initial pairing, partner retention, movement, and disengagement).
+        for step in 0..5 {
+            p.advance(FRAME);
+            for (b, owner) in &mut blocks {
+                if step == 2 {
+                    // Shift regiments slightly to break some existing pairs and
+                    // force re-pairing.
+                    b.centre += b.facing * 0.8;
+                }
+                if step == 4 && b.handle.index == 4 {
+                    b.engaged = false;
+                }
+                p.update(b, *owner, FRAME, |_| {});
+            }
+            // Force exact equidistant tie positions for regiment 2's front man
+            // against regiments 3 and 4's front men on step 0.
+            if step == 0 {
+                p.pos[2 * SLOTS] = Vec2::new(0.0, 0.0);
+                p.pos[3 * SLOTS] = Vec2::new(-1.0, 1.0);
+                p.pos[4 * SLOTS] = Vec2::new(1.0, 1.0);
+            }
+            let expected = brute_force_pair(&p, |a, b| a != b);
+            p.pair(|a, b| a != b);
+            assert_eq!(p.partner, expected, "mismatch on step {step}");
+            // Also verify the tie broke to the smaller soldier index (reg 3 < reg 4).
+            if step == 0 {
+                assert_eq!(p.partner[2 * SLOTS], (3 * SLOTS) as u32);
+            }
+        }
+    }
+
+    #[test]
+    fn pair_does_not_allocate_and_clears_buckets() {
+        let mut p = Puppets::new(16, 16);
+        let mut blocks = Vec::new();
+        for r in 0..16u32 {
+            let side = (r % 2) as u8;
+            let x = (r / 2) as f32 * 4.0;
+            let y = if side == 0 { 0.0 } else { 1.8 };
+            let facing = if side == 0 { Vec2::Y } else { Vec2::NEG_Y };
+            blocks.push((block(r, Vec2::new(x, y), facing, true), side));
+        }
+        p.advance(FRAME);
+        for (b, owner) in &blocks {
+            p.update(b, *owner, FRAME, |_| {});
+        }
+
+        let before = (
+            p.fighting.as_ptr(),
+            p.fighting.capacity(),
+            p.pair_head.as_ptr(),
+            p.pair_head.capacity(),
+            p.pair_next.as_ptr(),
+            p.pair_next.capacity(),
+            p.pair_cell.as_ptr(),
+            p.pair_cell.capacity(),
+            p.pair_touched.as_ptr(),
+            p.pair_touched.capacity(),
+        );
+
+        // Frame 1: all soldiers unpaired (builds and clears spatial hash).
+        p.pair(|a, b| a != b);
+        assert!(p.pair_touched.is_empty());
+        assert!(p.pair_head.iter().all(|&h| h == NONE));
+
+        // Frame 2: existing partners hold (lazy path skips building hash).
+        p.advance(FRAME);
+        for (b, owner) in &blocks {
+            p.update(b, *owner, FRAME, |_| {});
+        }
+        p.pair(|a, b| a != b);
+        assert!(p.pair_touched.is_empty());
+        assert!(p.pair_head.iter().all(|&h| h == NONE));
+
+        let after = (
+            p.fighting.as_ptr(),
+            p.fighting.capacity(),
+            p.pair_head.as_ptr(),
+            p.pair_head.capacity(),
+            p.pair_next.as_ptr(),
+            p.pair_next.capacity(),
+            p.pair_cell.as_ptr(),
+            p.pair_cell.capacity(),
+            p.pair_touched.as_ptr(),
+            p.pair_touched.capacity(),
+        );
+        assert_eq!(before, after, "pair() must not reallocate scratch buffers");
     }
 }
