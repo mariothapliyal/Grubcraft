@@ -171,7 +171,7 @@ pub(crate) fn material_table(materials: &[GroundMaterial]) -> String {
 pub(crate) fn world_source(materials: &[GroundMaterial]) -> Result<String, String> {
     let head = rock::world_head();
     let body = crate::shadow_ultra::apply(&rock::world_body(true))?;
-    Ok(format!(
+    let whole = format!(
         "{head}{}{}{}{}",
         material_table(materials),
         splice(&body)?,
@@ -181,7 +181,8 @@ pub(crate) fn world_source(materials: &[GroundMaterial]) -> Result<String, Strin
         } else {
             String::new()
         },
-    ))
+    );
+    crate::faction_ground::hook(whole, materials)
 }
 
 /// The arrays, sampler and pipelines of the Ultra ground.
@@ -225,7 +226,10 @@ impl UltraGround {
         {
             return Err("the GPU does not read BC7".into());
         }
-        if LAYERS + EXTRA_LAYERS > device.limits().max_texture_array_layers as usize {
+        // The factions' ground goes behind the other kits.
+        let factions = crate::faction_ground::pack();
+        let layers = LAYERS + EXTRA_LAYERS + factions.map_or(0, |f| f.materials.len());
+        if layers > device.limits().max_texture_array_layers as usize {
             return Err("too few texture array layers".into());
         }
         let mut array = |which: GroundArray, format, label: &str| {
@@ -234,7 +238,7 @@ impl UltraGround {
                 size: wgpu::Extent3d {
                     width: SIDE,
                     height: SIDE,
-                    depth_or_array_layers: (LAYERS + EXTRA_LAYERS) as u32,
+                    depth_or_array_layers: layers as u32,
                 },
                 mip_level_count: MIPS,
                 sample_count: 1,
@@ -245,6 +249,10 @@ impl UltraGround {
             });
             upload_bc7_layers_from(up, &texture, ground.array(which), SIDE, MIPS, 0);
             upload_bc7_layers_from(up, &texture, extra.array(which), SIDE, MIPS, LAYERS as u32);
+            if let Some(f) = &factions {
+                let first = crate::faction_ground::FIRST as u32;
+                upload_bc7_layers_from(up, &texture, f.array(which), SIDE, MIPS, first);
+            }
             texture.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
@@ -274,6 +282,7 @@ impl UltraGround {
             .materials
             .iter()
             .chain(extra.materials)
+            .chain(factions.map_or(&[][..], |f| f.materials))
             .copied()
             .collect();
         let source = world_source(&materials)?;
@@ -328,7 +337,9 @@ impl UltraGround {
             ));
         }
         // Per layer with every mip: 4/3 of a byte a texel (BC7 is one), two arrays.
-        let bytes = (size_of_val(ground.textures) + size_of_val(extra.textures)) as u64;
+        let bytes = (size_of_val(ground.textures)
+            + size_of_val(extra.textures)
+            + factions.map_or(0, |f| size_of_val(f.textures))) as u64;
         Ok(UltraGround {
             color,
             normal,

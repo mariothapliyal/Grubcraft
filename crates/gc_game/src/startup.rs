@@ -131,6 +131,12 @@ impl App {
         // The Graphics preset is known now: on Ultra the ground textures go
         // to the GPU before the first map, not on the first frame of it.
         {
+            gc_render::set_faction_ground(
+                models::load_faction_ground()
+                    .map_err(|e| logln!("grubcraft: faction ground off: {e}"))
+                    .ok()
+                    .flatten(),
+            );
             renderer.set_ground_pack(
                 models::load_ground()
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
