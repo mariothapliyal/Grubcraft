@@ -27,6 +27,9 @@ def lat_dirs(rest, side):
     return f0, lt, p0
 
 
+ADDUCT = [(1, 0.0)] + [(sg, a) for a in (6.0, 12.0, 18.0, 26.0) for sg in (1, -1)]
+
+
 def solve_pose(rest, pose_name, V, sword):
     """V: variant dict. sword: callable(poseinfo)->dict with O,s,e. Returns Pose + info dict."""
     PS = POSES[pose_name]
@@ -159,34 +162,41 @@ def solve_pose(rest, pose_name, V, sword):
                     pose.frames['wrist.' + side] = Rh
                     ax = l_t * csg
                     fl = (80.0, 100.0, 55.0) if r_grip < 0.02 else (65.0, 85.0, 50.0)
-                    for fi in (2, 3, 4, 5):
-                        for k, a in zip((1, 2, 3), fl):
-                            pose.local[f'finger{fi}-{k}.{side}'] = axis_angle(ax, np.radians(a))
                     for k, a in zip((1, 2, 3), (25.0, 40.0, 35.0)):
                         pose.local[f'finger1-{k}.{side}'] = axis_angle(ax, np.radians(a))
-                    pose.fk()
-                    # cost: finger joints near the grip surface
-                    cost = 0.0
-                    for fi in (2, 3, 4, 5):
-                        for k in (2, 3):
-                            q = pose.pt(f'finger{fi}-{k}.{side}', 'tail')
-                            v = q - Cc
-                            dist = np.linalg.norm(v - g * np.dot(v, g))
-                            cost += (dist - (r_grip + 0.012)) ** 2
-                    q = pose.pt('wrist.' + side)
-                    cost += 0.5 * (np.linalg.norm(pose.pt('lowerarm01.' + side, 'tail') - Wk)) ** 2
-                    if best is None or cost < best[0]:
-                        best = (cost, dict(Rh=Rh, Ek=Ek, Wk=Wk, ax=ax, l_t=l_t, f_t=f_t, p_t=p_t, Cc=Cc, fl=fl))
+                    for sadd, aadd in ADDUCT:
+                        for fi in (2, 3, 4, 5):
+                            ad = axis_angle(p_t, np.radians(sadd * aadd * (fi - 3.0)))
+                            for k, a in zip((1, 2, 3), fl):
+                                pose.local[f'finger{fi}-{k}.{side}'] = (ad if k == 1 else np.eye(3)) @ axis_angle(ax, np.radians(a))
+                        pose.fk()
+                        # cost: finger joints near the grip surface, fingers packed side by side along the grip
+                        cost = 0.0
+                        tips = []
+                        for fi in (2, 3, 4, 5):
+                            for k in (2, 3):
+                                q = pose.pt(f'finger{fi}-{k}.{side}', 'tail')
+                                v = q - Cc
+                                dist = np.linalg.norm(v - g * np.dot(v, g))
+                                cost += (dist - (r_grip + 0.012)) ** 2
+                            tips.append(float(np.dot(pose.pt(f'finger{fi}-2.{side}') - Cc, g)))
+                        tips.sort()
+                        for u_, w_ in zip(tips[:-1], tips[1:]):
+                            cost += 0.6 * (abs(w_ - u_) - 0.019) ** 2
+                        cost += 0.5 * (np.linalg.norm(pose.pt('lowerarm01.' + side, 'tail') - Wk)) ** 2
+                        if best is None or cost < best[0]:
+                            best = (cost, dict(Rh=Rh, Ek=Ek, Wk=Wk, ax=ax, l_t=l_t, f_t=f_t, p_t=p_t, Cc=Cc, fl=fl, sadd=sadd, aadd=aadd))
                     pose.dirs, pose.frames, pose.local = d0, f0_, l0_
         b = best[1]
         pose.dirs['upperarm01.' + side] = b['Ek'] - S
         pose.dirs['lowerarm01.' + side] = b['Wk'] - b['Ek']
         pose.frames['wrist.' + side] = b['Rh']
         for fi in (2, 3, 4, 5):
+            ad = axis_angle(b['p_t'], np.radians(b['sadd'] * b['aadd'] * (fi - 3.0)))
             for k, a in zip((1, 2, 3), b['fl']):
-                pose.local[f'finger{fi}-{k}.{side}'] = axis_angle(b['ax'], np.radians(a))
+                pose.local[f'finger{fi}-{k}.{side}'] = (ad if k == 1 else np.eye(3)) @ axis_angle(b['ax'], np.radians(a))
         for k, a in zip((1, 2, 3), (25.0, 40.0, 35.0)):
             pose.local[f'finger1-{k}.{side}'] = axis_angle(b['ax'], np.radians(a))
-        info['hand' + side] = dict(C=b['Cc'], g=g, n=n_, ax=b['ax'], Rh=b['Rh'], W=b['Wk'], E=b['Ek'], S=S, r=r_grip, cost=best[0])
+        info['hand' + side] = dict(add=(b['sadd'], b['aadd']), C=b['Cc'], g=g, n=n_, ax=b['ax'], Rh=b['Rh'], W=b['Wk'], E=b['Ek'], S=S, r=r_grip, cost=best[0])
     pose.solve()
     return pose, info

@@ -160,7 +160,7 @@ def fold_noise(a, b, seed):
 
 
 def limb_garment(c, name, mat, path_pts, classes, nrings, nseg, k_fn, off_fn, fold=0.0, seed=0, hint=(0, 0, 1), s0=0.0, s1=1.0,
-                 power=2.0, pleats=0, pleat_amp=0.0, taper_end=None, cap_ends=True):
+                 power=2.0, pleats=0, pleat_amp=0.0, taper_end=None, cap_ends=True, spiral=None, rclamp=None):
     """Loft along the smooth path; ring radius = body surface radius (ray cast) * (1+k(s)) + off(s) + folds."""
     pts = catmull(path_pts, 40)
     seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
@@ -189,9 +189,11 @@ def limb_garment(c, name, mat, path_pts, classes, nrings, nseg, k_fn, off_fn, fo
         dirs = np.cos(phis)[:, None] * ex[None] + np.sin(phis)[:, None] * ey[None]
         tt = cast.hit(p, dirs, 0.4)
         tt = np.where(np.isfinite(tt), tt, 0.08)
+        if rclamp:
+            tt = np.clip(tt, rclamp[0], rclamp[1])
         radius_rows.append(tt)
         frames.append((p, dirs))
-    rr = smooth_rows(np.array(radius_rows), 1.2)
+    rr = smooth_rows(np.array(radius_rows), 2.2 if rclamp else 1.2)
     out = []
     for i, s in enumerate(ss):
         p, dirs = frames[i]
@@ -200,6 +202,8 @@ def limb_garment(c, name, mat, path_pts, classes, nrings, nseg, k_fn, off_fn, fo
             r = r * (1 + fold * np.array([fold_noise(phis[j] * 1.0 + s * 9, s * 12, seed + j % 3) for j in range(nseg)]) * min(1, 0.3 + k_fn(s)))
         if pleats:
             r = r * (1 + pleat_amp * np.sin(pleats * phis + 1.7 * s) * min(1.0, 0.2 + 1.5 * k_fn(s)))
+        if spiral:
+            r = r * (1 + spiral[1] * np.sin(2 * np.pi * (spiral[0] * s * 1.0 + phis / (2 * np.pi))))
         out.append(p[None] + r[:, None] * dirs)
     return loft(name, mat, np.array(out), cap_ends, cap_ends, R_(mat))
 
@@ -356,7 +360,7 @@ def add_garments(c, M, tor, V, D):
         arm_cls = ['arm' + side]
         M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8),
                            lambda s: 0.12 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.035 + 0.07 * np.exp(-((s - 0.46) / 0.12) ** 2),
-                           lambda s: 0.012 - 0.008 * s, fold=0.24, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=n(5, 3), pleat_amp=0.06))
+                           lambda s: 0.012 - 0.008 * s, fold=0.10, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=n(5, 3), pleat_amp=0.07, rclamp=(0.035, 0.085)))
     # hakama (wide trousers) and leg wraps
     for side, sx in SIDES:
         Hh = pose.pt('upperleg01.' + side)
@@ -367,8 +371,9 @@ def add_garments(c, M, tor, V, D):
         kf = lambda s: (0.30 * np.clip(s / 0.28, 0, 1) ** 0.8 + 0.18 * np.clip((s - 0.55) / 0.2, 0, 1)) if s < 0.99 else 0.0
         M.add(limb_garment(c, 'hakama' + side, 'hakama', path, ['leg' + side], n(26, 8), n(24, 8), kf, lambda s: 0.022, fold=0.07, seed=sx + 3,
                            hint=tuple(c.ez), s0=0.0, s1=hak_end, pleats=n(9, 5), pleat_amp=0.05))
-        M.add(limb_garment(c, 'wrap' + side, 'kimono', path, ['leg' + side], n(8, 3), n(16, 8), lambda s: 0.0, lambda s: 0.012, fold=0.04, seed=sx + 9,
-                           hint=tuple(c.ez), s0=0.47, s1=1.0))
+        M.add(limb_garment(c, 'wrap' + side, 'kimono', path, ['leg' + side], n(26, 8), n(20, 8),
+                           lambda s: 0.05 * np.exp(-((s - 0.66) / 0.10) ** 2) - 0.10 * np.clip((s - 0.86) / 0.14, 0, 1) ** 1.5, lambda s: 0.010, fold=0.03, seed=sx + 9,
+                           hint=tuple(c.ez), s0=0.47, s1=1.0, spiral=(8.0, 0.16), rclamp=(0.03, 0.075)))
     # obi
     r1 = tor.ring(0.0, 0.040, n(28, 10)); r2 = tor.ring(0.085, 0.040, n(28, 10))
     i1 = tor.ring(0.0, 0.020, n(28, 10)); i2 = tor.ring(0.085, 0.020, n(28, 10))
@@ -483,15 +488,21 @@ def add_armour(c, M, tor, V, D):
         K = c.info['knee' + side]; A = c.info['ankle' + side]
         d = nz(A - K)
         f_ = nz(c.ez - d * np.dot(c.ez, d)); l_ = np.cross(d, f_)
-        ng = 5 if D.level < 2 else 3
-        Gs = np.zeros((ng, ng, 3))
-        for i in range(ng):
-            for j in range(ng):
-                s_ = j / (ng - 1)
-                a_ = (i / (ng - 1) - 0.5) * 1.5
-                cc = K + d * (0.075 + 0.27 * s_)
-                Gs[i, j] = cc + (np.cos(a_) * f_ + np.sin(a_) * l_) * (0.064 - 0.016 * s_ + 0.008)
-        M.add(patch_solid('suneate' + side, 'lacquer', Gs, 0.006, R_('lacquer'), normal_hint=f_))
+        npl = 3 if D.level < 2 else 1
+        ng = 7 if D.level < 2 else 3
+        for pj in range(npl):
+            s0_, s1_ = pj / npl + 0.01, (pj + 1) / npl - 0.015 * (npl > 1)
+            Gs = np.zeros((ng, 4 if npl > 1 else ng, 3))
+            nvv = Gs.shape[1]
+            for i in range(ng):
+                for j in range(nvv):
+                    s_ = s0_ + (s1_ - s0_) * j / (nvv - 1)
+                    half = 1.30 - 0.30 * s_
+                    a_ = (i / (ng - 1) - 0.5) * 2 * half
+                    cc = K + d * (0.075 + 0.27 * s_)
+                    rad = 0.070 - 0.020 * s_ + 0.012 * np.cos(a_) ** 2 + 0.006 * pj / max(1, npl)
+                    Gs[i, j] = cc + (np.cos(a_) * f_ + np.sin(a_) * l_) * rad
+            M.add(patch_solid('suneate%s%d' % (side, pj), 'lacquer', Gs, 0.006, R_('lacquer'), normal_hint=f_))
         if D.level < 2:
             for z in (0.10, 0.22, 0.33):
                 M.add(limb('tie%s%.2f' % (side, z), 'cord', np.array([K + d * z, K + d * (z + 0.012)]), [0.0615 - 0.016 * z / 0.34] * 2, n=n(12, 6), hint=tuple(f_), uv_rect=R_('cord'), cap_rings=1))

@@ -1,6 +1,7 @@
 """Closed-solid mesh primitives (numpy only). Every primitive returns a Part whose
 faces are wound outward, with a local UV in [0,1]^2 that the atlas step maps to a
 material rectangle. Y-up, metres."""
+import zlib
 import numpy as np
 
 
@@ -246,9 +247,32 @@ def rbox(name, mat, c, size, R=np.eye(3), bevel=0.01, uv_rect=(0, 0, 1, 1), n=No
     return loft(name, mat, rings, True, True, uv_rect)
 
 
+def _resample_edges(G, e):
+    """insert extra grid lines at param e and 1-e along both directions (bilinear), returns G2, u, v params"""
+    nu, nv, _ = G.shape
+    def params(n):
+        base = np.linspace(0, 1, n)
+        ee = min(e, 0.45 / (n - 1))
+        return np.unique(np.round(np.concatenate([base, [ee, 1 - ee]]), 6))
+    pu, pv = params(nu), params(nv)
+    def interp(p, n):
+        x = p * (n - 1)
+        i0 = np.clip(np.floor(x).astype(int), 0, n - 2)
+        return i0, x - i0
+    iu, fu = interp(pu, nu); iv, fv = interp(pv, nv)
+    A = G[iu][:, iv]; B = G[iu + 1][:, iv]; C = G[iu][:, iv + 1]; D = G[iu + 1][:, iv + 1]
+    fu_ = fu[:, None, None]; fv_ = fv[None, :, None]
+    G2 = A * (1 - fu_) * (1 - fv_) + B * fu_ * (1 - fv_) + C * (1 - fu_) * fv_ + D * fu_ * fv_
+    return G2, pu, pv
+
+
 def patch_solid(name, mat, grid, thick, uv_rect=(0, 0, 1, 1), normal_hint=None):
-    """Thick shell from a surface grid (nu,nv,3). Outer = +normal side. Closed solid."""
+    """Thick shell from a surface grid (nu,nv,3). Outer = +normal side. Closed solid.
+    At lod 0/1 the border is rounded (thinner edge, an extra inset line) and the edge is slightly uneven."""
     G = np.asarray(grid, float)
+    bevel = CAP[0] >= 2 and G.shape[0] >= 3 and G.shape[1] >= 3
+    if bevel:
+        G, pu, pv = _resample_edges(G, 0.05)
     nu, nv, _ = G.shape
     du = np.gradient(G, axis=0)
     dv = np.gradient(G, axis=1)
@@ -256,10 +280,25 @@ def patch_solid(name, mat, grid, thick, uv_rect=(0, 0, 1, 1), normal_hint=None):
     if normal_hint is not None:
         if np.mean(np.einsum('ijk,k->ij', N, np.asarray(normal_hint))) < 0:
             N = -N
-    top = G + N * thick / 2
-    bot = G - N * thick / 2
+    hmul = np.ones((nu, nv))
+    if bevel:
+        du_ = np.minimum(pu, 1 - pu)[:, None]; dv_ = np.minimum(pv, 1 - pv)[None, :]
+        d = np.minimum(du_ * np.ones((1, nv)), dv_ * np.ones((nu, 1)))
+        e = 0.05
+        hmul = 0.30 + 0.70 * np.clip(d / e, 0, 1.0) ** 0.6
+        rng = np.random.default_rng(zlib.crc32(name.encode()) % (1 << 30))
+        edge = (d < 1e-6)
+        wob = rng.normal(0, 0.0007, (nu, nv)) * edge
+        lowf = 0.0006 * np.sin(np.arange(nu)[:, None] * 0.9 + rng.random() * 6) * np.cos(np.arange(nv)[None, :] * 0.7 + rng.random() * 6)
+        # chipped corners / notches: pull some border vertices inward along the surface
+        notch = np.zeros((nu, nv, 3))
+        for (ii, jj) in zip(rng.integers(0, nu, 3), rng.integers(0, nv, 3)):
+            pass
+        G = G + N * (wob + lowf)[..., None]
+    top = G + N * (thick / 2 * hmul)[..., None]
+    bot = G - N * (thick / 2 * hmul)[..., None]
     V = np.concatenate([top.reshape(-1, 3), bot.reshape(-1, 3)])
-    uu, vv = np.meshgrid(np.linspace(0, 1, nu), np.linspace(0, 1, nv), indexing='ij')
+    uu, vv = np.meshgrid(np.linspace(0, 1, nu) if not bevel else pu, np.linspace(0, 1, nv) if not bevel else pv, indexing='ij')
     uv = np.stack([uu.ravel(), vv.ravel()], 1)
     UV = np.vstack([uv, uv])
     n = nu * nv

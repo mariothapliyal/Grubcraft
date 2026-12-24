@@ -3,15 +3,17 @@ Each material paints (rgb, height, rough, metal) into its atlas rectangle."""
 import numpy as np
 from scipy import ndimage as ndi
 from PIL import Image, ImageDraw, ImageFilter
-from atlas import RECTS, W as AW, H as AH
+from atlas import RECTS, W as AW, H as AH, PAD as APAD
+import os
+HERO = os.environ.get('HERO_TEX') == '1'
 
 PAL = {
     1: dict(lacquer=(38, 30, 27), lacing=(184, 40, 34), kimono=(198, 178, 130), hakama=(184, 42, 36), tsuka=(30, 27, 30),
-            cord=(184, 40, 34), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(226, 220, 204), leather=(92, 62, 40), seed=11, skin=(176, 126, 92)),
+            cord=(184, 40, 34), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(226, 220, 204), leather=(92, 62, 40), seed=11, skin=(176, 126, 92), expr='snarl'),
     2: dict(lacquer=(30, 33, 42), lacing=(160, 34, 36), kimono=(150, 142, 122), hakama=(150, 36, 38), tsuka=(60, 44, 32),
-            cord=(160, 34, 36), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(170, 162, 142), leather=(84, 62, 46), seed=22, skin=(192, 144, 108)),
+            cord=(160, 34, 36), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(170, 162, 142), leather=(84, 62, 46), seed=22, skin=(192, 144, 108), expr='snarl'),
     3: dict(lacquer=(78, 36, 26), lacing=(190, 46, 36), kimono=(150, 96, 58), hakama=(184, 50, 38), tsuka=(62, 40, 28),
-            cord=(190, 46, 36), brass=(190, 150, 62), wear=0.7, face_age=2, beard=False, tabi=(214, 204, 184), leather=(70, 50, 36), seed=33, skin=(150, 104, 74)),
+            cord=(190, 46, 36), brass=(190, 150, 62), wear=0.7, face_age=2, beard=False, tabi=(214, 204, 184), leather=(70, 50, 36), seed=33, skin=(150, 104, 74), expr='snarl'),
 }
 PAL[4] = dict(PAL[3], lacquer=(40, 28, 24), lacing=(176, 40, 34), cord=(176, 40, 34), hakama=(150, 36, 32), kimono=(176, 158, 128), tabi=(190, 182, 160), seed=44, skin=(168, 120, 88), face_age=1, beard=False, mud=0.8)
 PAL[5] = dict(PAL[1], lacquer=(26, 30, 40), lacing=(38, 52, 96), cord=(38, 52, 96), hakama=(32, 44, 86), kimono=(120, 124, 140), tabi=(180, 176, 160), seed=55, skin=(186, 136, 100), face_age=0, beard=False, mud=0.8)
@@ -299,20 +301,68 @@ def paint_face(P, h, w, rng):
         d.line([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0040), px(ex + sx * 0.0135, 0.0012)], fill=(25, 15, 12, 255), width=int(2.6 * SS))
         d.line([px(ex - sx * 0.012, -0.0004), px(ex, -0.0055), px(ex + sx * 0.0125, 0.0004)], fill=(80, 45, 38, 200), width=int(1.2 * SS))
         # eyebrow
-        br = [px(sx * 0.014, 0.0245), px(sx * 0.030, 0.0315), px(sx * 0.050, 0.0285), px(sx * 0.058, 0.0205)]
-        d.line(br, fill=(20, 15, 12, 255) if age != 1 else (70, 66, 62, 255), width=int((3.4 if age else 2.6) * SS))
+        xp = P.get('expr', 'calm')
+        dyi, dym, dyo, bw_ = {'calm': (0, 0, 0, 3.4), 'shout': (-0.0090, -0.0050, 0.0010, 4.6), 'snarl': (-0.0110, -0.0060, 0.0, 4.8), 'grim': (-0.0045, -0.0040, -0.0020, 4.4)}[xp]
+        br = [px(sx * 0.014, 0.0245 + dyi), px(sx * 0.030, 0.0315 + dym), px(sx * 0.050, 0.0285 + dyo), px(sx * 0.058, 0.0205 + dyo)]
+        d.line(br, fill=(20, 15, 12, 255) if age != 1 else (70, 66, 62, 255), width=int((bw_ if age else bw_ - 0.8) * SS))
+        if xp != 'calm':   # shadow under the pulled-down brow, glabella furrow
+            sell(sx * 0.030, 0.0195 + dym, 0.026, 0.006, (30, 14, 10, 120))
+            d.line([px(sx * 0.008, 0.030), px(sx * 0.010, 0.0185)], fill=(90, 50, 40, 190), width=int(1.6 * SS))
     # nose: nostrils, nose line
     for sx in (-1, 1):
         ell(sx * 0.0075, -0.0335, 0.0040, 0.0025, (50, 22, 20, 230))
         d.line([px(sx * 0.010, -0.002), px(sx * 0.014, -0.022), px(sx * 0.0125, -0.0300)], fill=(150, 90, 70, 120), width=2 * SS)
     # mouth
-    d.line([px(-0.021, -0.0555), px(-0.008, -0.0575), px(0, -0.0560), px(0.008, -0.0575), px(0.021, -0.0555)], fill=(70, 30, 28, 255), width=int(1.6 * SS))
-    ell(0, -0.0610, 0.016, 0.0042, (150, 80, 70, 210))
-    ell(0, -0.0525, 0.012, 0.0030, (160, 88, 76, 200))
+    xp = P.get('expr', 'calm')
+    if xp == 'shout':      # mouth open in a roar: dark cavity, top teeth, tongue, stretched lips
+        ell(0, -0.0585, 0.0235, 0.0165, (150, 70, 62, 255))
+        ell(0, -0.0600, 0.0195, 0.0130, (34, 8, 10, 255))
+        d.polygon([px(-0.0165, -0.0508), px(0.0165, -0.0508), px(0.0150, -0.0572), px(-0.0150, -0.0572)], fill=(226, 218, 196, 255))
+        for k in range(-5, 6):
+            d.line([px(k * 0.0030, -0.0510), px(k * 0.0028, -0.0572)], fill=(120, 100, 84, 200), width=SS)
+        ell(0, -0.0660, 0.0120, 0.0055, (170, 70, 70, 255))
+        d.line([px(-0.0235, -0.0585), px(0, -0.0470), px(0.0235, -0.0585)], fill=(90, 40, 36, 255), width=int(1.4 * SS))
+        for sx in (-1, 1):
+            d.line([px(sx * 0.014, -0.034), px(sx * 0.030, -0.052)], fill=(110, 60, 50, 200), width=int(1.6 * SS))
+    elif xp == 'snarl':    # teeth bared and clenched
+        d.polygon([px(-0.0215, -0.0525), px(0.0215, -0.0525), px(0.0235, -0.0618), px(-0.0235, -0.0618)], fill=(70, 26, 26, 255))
+        d.polygon([px(-0.0190, -0.0535), px(0.0190, -0.0535), px(0.0200, -0.0612), px(-0.0200, -0.0612)], fill=(222, 214, 190, 255))
+        d.line([px(-0.0205, -0.0574), px(0.0205, -0.0574)], fill=(90, 70, 60, 255), width=int(1.4 * SS))
+        for k in range(-5, 6):
+            d.line([px(k * 0.0035, -0.0538), px(k * 0.0036, -0.0610)], fill=(130, 110, 90, 190), width=SS)
+        d.line([px(-0.0235, -0.0522), px(0, -0.0500), px(0.0235, -0.0522)], fill=(90, 40, 36, 255), width=int(1.6 * SS))
+        for sx in (-1, 1):
+            d.line([px(sx * 0.012, -0.030), px(sx * 0.026, -0.044), px(sx * 0.028, -0.055)], fill=(110, 60, 50, 220), width=int(2.0 * SS))
+            d.line([px(sx * 0.006, -0.026), px(sx * 0.018, -0.030)], fill=(110, 60, 50, 160), width=int(1.4 * SS))
+    elif xp == 'grim':     # jaw set, thin lips pulled down at the corners
+        d.line([px(-0.022, -0.0610), px(-0.012, -0.0568), px(0, -0.0560), px(0.012, -0.0568), px(0.022, -0.0610)], fill=(60, 26, 24, 255), width=int(2.2 * SS))
+        ell(0, -0.0625, 0.013, 0.0030, (130, 72, 64, 200))
+        for sx in (-1, 1):
+            d.line([px(sx * 0.014, -0.034), px(sx * 0.026, -0.050), px(sx * 0.030, -0.063)], fill=(100, 56, 46, 200), width=int(1.8 * SS))
+    else:
+        d.line([px(-0.021, -0.0555), px(-0.008, -0.0575), px(0, -0.0560), px(0.008, -0.0575), px(0.021, -0.0555)], fill=(70, 30, 28, 255), width=int(1.6 * SS))
+        ell(0, -0.0610, 0.016, 0.0042, (150, 80, 70, 210))
+        ell(0, -0.0525, 0.012, 0.0030, (160, 88, 76, 200))
     # beard / moustache / stubble
     if P['beard']:
-        d.polygon([px(-0.026, -0.044), px(0, -0.0495), px(0.026, -0.044), px(0.022, -0.052), px(0, -0.0525), px(-0.022, -0.052)], fill=(48, 44, 42, 255))
-        d.polygon([px(-0.030, -0.07), px(0.030, -0.07), px(0.040, -0.115), px(0.0, -0.128), px(-0.040, -0.115)], fill=(58, 54, 52, 255))
+        # moustache and beard as many short hair strokes over a soft shadow, not flat polygons
+        sell(0, -0.095, 0.034, 0.034, (40, 34, 32, 70))
+        sell(0, -0.0485, 0.020, 0.006, (40, 34, 32, 90))
+        hr = np.random.default_rng(P['seed'] + 5)
+        for _ in range(9000):
+            y = -hr.uniform(0.044, 0.130)
+            half = 0.026 + (0.040 - 0.026) * np.clip((-y - 0.044) / 0.071, 0, 1) if -y < 0.115 else 0.040 * (1 - (-y - 0.115) / 0.02)
+            x = hr.uniform(-1, 1) * half
+            if (0.0480 < -y < 0.0740 and abs(x) < 0.026 and P.get('expr') in ('shout', 'snarl')) or (-0.0595 < y < -0.0500 and abs(x) < 0.019):
+                continue
+            if -y > 0.052 and -y < 0.070 and abs(x) < 0.030 and hr.random() < 0.55:
+                continue
+            g = int(hr.uniform(26, 78)); a = int(hr.uniform(120, 230))
+            d.line([px(x, y), px(x + hr.uniform(-0.002, 0.002), y - hr.uniform(0.003, 0.007))], fill=(g, g - 3, g - 5, a), width=max(1, int(0.9 * SS)))
+        for _ in range(900):
+            x = hr.uniform(-0.024, 0.024); y = -hr.uniform(0.0435, 0.0525)
+            g = int(hr.uniform(20, 50))
+            d.line([px(x, y), px(x + hr.uniform(-0.003, 0.003), y - 0.004)], fill=(g, g, g, 230), width=max(1, int(1.1 * SS)))
     elif age == 0:
         sell(0, -0.075, 0.042, 0.032, (30, 22, 20, 60))
     if age == 1:
@@ -559,6 +609,31 @@ NORMAL_STRENGTH = {'face': 0.4, 'skin': 0.5, 'lacquer': 1.4, 'lacing': 2.2, 'lam
                    'hair': 1.0, 'straw': 2.0, 'tsuka': 2.2, 'saya': 0.5, 'blade': 0.4, 'brass': 0.8, 'cord': 2.0, 'tabi': 1.2}
 
 
+MUD = {'hakama': 0.85, 'kimono': 0.45, 'tabi': 0.9, 'straw': 0.8, 'leather': 0.5, 'lame': 0.55, 'lacquer': 0.4, 'lacing': 0.6, 'cord': 0.6, 'metal': 0.3, 'wood': 0.5, 'skin': 0.25, 'banner': 0.35, 'nobori': 0.35}
+
+
+def mudify(name, rgb, ht, ro, me, rng, k):
+    """wet, muddy wear: soaked darkening and sheen low on the rect (v grows downwards = lower on the garment), splatter and caked mud."""
+    h, w = ht.shape
+    v = np.linspace(0, 1, h)[:, None] * np.ones((1, w))
+    n1 = fbm(h, w, rng, 5, 5); n2 = fbm(h, w, rng, 22, 4)
+    wet = np.clip((v - 0.35) * 1.8 + (n1 - 0.5) * 0.9, 0, 1) * k
+    mudm = np.clip((v - 0.62) * 3.0 + (n1 - 0.55) * 2.2, 0, 1) * (0.5 + 0.5 * n2) * k
+    # splatter dots anywhere
+    sp = np.zeros((h, w))
+    ys, xs = rng.integers(0, h, int(h * w / 900)), rng.integers(0, w, int(h * w / 900))
+    sp[ys, xs] = rng.random(len(ys))
+    sp = np.clip(blur(sp, 2.2) * 40 * (0.6 + 0.4 * v) - 0.35, 0, 1) * k
+    m = np.clip(np.maximum(mudm, sp), 0, 1)
+    mud_c = col((58, 44, 32)) * (0.75 + 0.5 * n2[..., None])
+    rgb = rgb * (1 - 0.35 * wet[..., None]) * 1.0
+    rgb = rgb * (1 - m[..., None]) + mud_c * m[..., None]
+    ro = ro * (1 - 0.55 * wet) * (1 - m) + (0.92 * m + 0.0)
+    ht = ht + 0.35 * m * (0.4 + n2) + 0.05 * wet
+    me = me * (1 - 0.7 * m)
+    return rgb, ht, ro, me
+
+
 def bake_variant(vid, outdir, scheme='red'):  # single colour set; scheme kept for future use
     P = dict(PAL[vid])
     if scheme == 'indigo':
@@ -570,6 +645,8 @@ def bake_variant(vid, outdir, scheme='red'):  # single colour set; scheme kept f
     for name, (x, y, w, h) in RECTS.items():
         rng = np.random.default_rng(rng0.integers(1 << 30))
         rgb, ht, ro, me = PAINT[name](P, h, w, rng)
+        if HERO and name in MUD:
+            rgb, ht, ro, me = mudify(name, np.clip(rgb, 0, 1), ht, ro, me, np.random.default_rng(rng0.integers(1 << 30)), MUD[name])
         rgb = np.clip(rgb, 0, 1)
         ht = ht - blur(ht, 40) * 0.0
         # normal from height (GL: +Y up in image = decreasing row)
@@ -590,7 +667,7 @@ def bake_variant(vid, outdir, scheme='red'):  # single colour set; scheme kept f
     # dilate each rect's border into the pad area to avoid seams
     for arr in (alb, nrm, orm):
         for name, (x, y, w, h) in RECTS.items():
-            pad = 6
+            pad = APAD
             arr[y:y + pad, x:x + w] = arr[y + pad:y + pad + 1, x:x + w]
             arr[y + h - pad:y + h, x:x + w] = arr[y + h - pad - 1:y + h - pad, x:x + w]
             arr[y:y + h, x:x + pad] = arr[y:y + h, x + pad:x + pad + 1]

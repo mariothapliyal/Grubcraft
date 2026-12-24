@@ -322,11 +322,8 @@ def head_parts(D, V, with_face=True):
         P.append(limb('blade_crest', 'brass', pts, [(0.0045, 0.020), (0.0045, 0.034), (0.0040, 0.020), (0.0015, 0.004)], n=n(10, 6), hint=(1, 0, 0), uv_rect=R_('brass'), cap_rings=1))
     # menpo mask
     if V['mask']:
-        P.append(planar(ellipsoid('menpo', lac, (0, -0.079, 0.050), (0.071, 0.050, 0.060), nu=n(28, 8), nv=n(14, 5)),
-                        (0, 0), 0.2, 0.2, R_(lac)))
-        for sx in (-1, 1):
-            P.append(limb('mustache%d' % sx, 'hair', np.array([[sx * 0.010, -0.052, 0.108], [sx * 0.035, -0.058, 0.104], [sx * 0.060, -0.045, 0.082]]),
-                          [(0.011, 0.005), (0.009, 0.004), (0.003, 0.002)], n=n(6, 4), hint=(0, 0, 1), uv_rect=R_('hair'), cap_rings=1))
+        import mask
+        P += mask.menpo_parts(D, V, R_)
     return P
 
 

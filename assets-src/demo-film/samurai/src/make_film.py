@@ -8,13 +8,15 @@ from export_glb import write_glb
 POSES = 'cut,parry,charge1,charge2,stagger,fall,kneel,body1,body2,body3'
 ap = argparse.ArgumentParser()
 ap.add_argument('out'); ap.add_argument('--variants', default='1,2,3'); ap.add_argument('--lods', default='0,1')
-ap.add_argument('--poses', default=POSES); ap.add_argument('--maps', default=os.environ.get('MAPS', '/home/user/grubcraft/assets-src/demo-hd/samurai'))
+ap.add_argument('--poses', default=POSES); ap.add_argument('--maps', default=os.environ.get('MAPS', '/tmp/film'))
 a = ap.parse_args()
 for v in map(int, a.variants.split(',')):
     d = f'{a.out}/v{v}'
     os.makedirs(d, exist_ok=True)
+    os.makedirs(f'{d}/indigo', exist_ok=True)
     for n in ('albedo', 'normal', 'orm'):
-        shutil.copy(f'{a.maps}/v{v}/{n}.png', f'{d}/{n}.png')
+        shutil.copy(f'{a.maps}/red{v}/{n}.png', f'{d}/{n}.png')
+        shutil.copy(f'{a.maps}/indigo{v}/{n}.png', f'{d}/indigo/{n}.png')
     for pose in a.poses.split(','):
         for lod in map(int, a.lods.split(',')):
             M, _ = build2(v, pose, lod)

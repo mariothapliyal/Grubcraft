@@ -21,3 +21,12 @@ The two blades then cross (closest distance under 2 mm, on the cutter's blade 0.
 Any variant can be paired with any other (same poses for all three).
 
 Source scripts for this step: `src/poses_film.py` (pose table), `src/make_film.py` (build), rigpose/samurai2 gained `pitch`/`rroll` root rotation, `'world'` and `'free'` sword frames. Blender render of the pair: /mnt/project-files/demo-film/cut_parry_pair_blender_render_lod1.png (Blender render, not the game).
+
+### Update after coordinator review (lod0 checked)
+- Hands: finger packing/adduction search in `rigpose.solve_pose` (ADDUCT), fingers now sit side by side round the hilt instead of fanning out.
+- Lower legs: wraps are round, follow the calf, narrow at the ankle and show helical wrapping; shin guards are three curved hanging plates with gaps.
+- Mask: full menpo (nose, cheeks, jaw), open snarling mouth with gilt teeth, nostrils, three hanging throat-guard plates (`src/mask.py`); v2 and v3 wear it. v1 is bare with a snarling battle face (expression code taken from the yari thread's `tex.py`, commit 122a365a, same author line of work) and a hair-stroke beard.
+- Colour: second map set **indigo** per variant in `v<N>/indigo/{albedo,normal,orm}.png`. Same meshes and UVs: the enemy side just loads these maps (blue hakama, banner and lacing/cord, red removed).
+- Armour plates (sode, kusazuri, shin guards, neck guard) are bevelled in `geom.patch_solid`: thinner rounded edge, an extra inset line and slightly uneven edges, for every plate on every variant at lod0/lod1.
+- Sleeves: fewer high-frequency folds, no torn-looking ends.
+Triangles now ~68k (lod0) and ~11.9k (lod1).
