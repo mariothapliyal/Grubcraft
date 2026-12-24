@@ -2538,6 +2538,20 @@ impl Renderer {
         Ok(())
     }
 
+    /// Upload the maps of `pack`, one of those the models given to
+    /// [`Renderer::set_models`] were joined from without their maps
+    /// ([`gc_assets::model::ModelTables::without_maps`]). `first_material` is
+    /// the number its first material has among theirs. Call it once for each
+    /// such pack before the first frame, so that only one need be in memory.
+    pub fn set_maps(
+        &mut self,
+        first_material: usize,
+        pack: &gc_assets::model::Models<'_>,
+    ) -> Result<(), String> {
+        let models = self.soldiers.models.as_ref().ok_or("no models yet")?;
+        models.set_maps(&self.device, &self.queue, first_material, pack)
+    }
+
     /// Upload the scenery models (trees, bushes, grass, rocks) once.
     pub fn set_scenery(&mut self, scenery: &gc_assets::scenery::Scenery<'_>) -> Result<(), String> {
         self.scenery.upload(&self.device, &self.queue, scenery)
