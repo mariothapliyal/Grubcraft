@@ -2983,9 +2983,12 @@ fn marked_ground(
     if fine > 0.0 && mk.x > 0.02 {
         let cx = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(texel, 0.0), 0.0).x;
         let cz = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(0.0, texel), 0.0).x;
-        tilt = -vec2<f32>(cx - raw.x, cz - raw.x) * per * RUT_DEPTH * fine * fade;
+        tilt = -vec2<f32>(cx - raw.x, cz - raw.x) * per * RUT_DEPTH * select(1.0, 0.22, REAL) * fine * fade;
     }
-    let comp = smoothstep(0.03, 0.38, mk.x + ragged * smoothstep(0.0, 0.1, mk.x)) * flat_ground;
+    // (The realistic look bares the soil only where many have trodden: one
+    // man's standing place is pressed grass, not a clod of earth.)
+    let trod = mk.x + ragged * smoothstep(0.0, 0.1, mk.x);
+    let comp = select(smoothstep(0.03, 0.38, trod), 0.85 * smoothstep(0.12, 1.0, trod), REAL) * flat_ground;
     r.n = normalize(n_in + vec3<f32>(tilt.x, 0.0, tilt.y) * flat_ground);
     // Trodden earth: bare soil in place of grass, a little darker, turned
     // soil lying in grit; wetter while fresh.
@@ -3106,8 +3109,11 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                     mirrored = dulled(mirrored);
                 }
                 emit = emit + mirrored * mirror;
-                // (A low storm sun in a smoother pool than this is a white sheet.)
-                rough = min(rough, mix(PLAIN_GROUND, select(0.25, 0.5, REAL), wetness));
+                // (A low sun's highlight makes a white sheet of every pool: the
+                // realistic look leaves them the sky alone.)
+                if !REAL {
+                    rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
+                }
             }
 //#if high
             if tier > 1.5 && g.fx.x < 7.5 {
@@ -3123,6 +3129,11 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                     emit = emit + albedo * g.sun_color.rgb * max(dot(n, g.sun_dir.xyz), 0.0) * spot * 0.6;
                 }
             }
+        }
+        // Rain on flat ground: a sun behind broken cloud has no highlight, or
+        // every pool between here and it is a white sheet.
+        if REAL && rough < PLAIN_GROUND {
+            rough = mix(rough, PLAIN_GROUND, smoothstep(0.15, 0.45, g.misc.w) * smoothstep(0.75, 0.9, n.y));
         }
         // The lighting model follows the roughness alone (a glow of any size
         // must not switch plain ground to the highlight's), the glow added

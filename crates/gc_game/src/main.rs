@@ -1581,7 +1581,8 @@ impl Running {
     /// down; a frame later than that starts the count again from now.
     fn next_frame_due(&self, now: Instant) -> Option<Instant> {
         let (cap, held) = self.frame_rate();
-        if cap == 0 || held || self.opts_gpu_times {
+        // (A film's clock runs ahead of the wall's: it would wait for it.)
+        if cap == 0 || held || self.opts_gpu_times || dev_views::filming() {
             return None;
         }
         let period = Duration::from_secs(1) / cap;
