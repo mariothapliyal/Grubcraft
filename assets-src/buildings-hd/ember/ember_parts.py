@@ -38,7 +38,11 @@ def curved_porch(B, key, x, y0, y1, half, z0, h, group=None, mask=None, broken=F
         if B.lod < 3:
             W = y1 - y0
             p = B.patch(f'{key}/under{nm}', W, S, lambda u, v, f=f: f(W - u, v, dz=-.05), 'plank_old', .5)
-            B.sheet(p, np.linspace(0, W, 2), np.linspace(0, S, (8, 5, 3, 1)[B.lod] + 1), group=group)
+            vs = np.linspace(0, S, (8, 5, 3, 1)[B.lod] + 1)
+            B.sheet(p, np.linspace(0, W, 2), vs, group=group)
+            if mask is not None:      # bare boards where the tiles have gone
+                p = B.patch(f'{key}/deck{nm}', W, S, lambda u, v, f=f: f(u, v, dz=-.02 if B.lod < 2 else -.045), 'plank_old', .7, along='u')
+                B.sheet(p, np.linspace(0, W, 2), vs, group=group)
     n = 17
     t = np.linspace(-1, 1, n)
     front = np.stack([x + half * t, np.full(n, y0 - .015), zc(np.abs(t)) - .01], -1)
@@ -75,10 +79,10 @@ def gegyo(B, key, c, n, r):
     if B.lod > 1:
         return
     n = unit(n); c = V3(*c)
-    B.disc(key, c, n, r * .62, 'tile_end' if False else 'bronze', segs=(12, 7, 4, 3), dens=1.4)
+    B.disc(key, c, n, r * .62, 'tile_end' if False else 'bronze', segs=(16, 7, 4, 3), dens=1.4)
     du = unit(np.cross([0, 0, 1.0], n))
     for i, (a, b, k) in enumerate(((-.75, -.1, .36), (.75, -.1, .36), (0, -.75, .40))):
-        B.disc(f'{key}/{i}', c + du * r * a + Z * r * b - n * .008, n, r * k, 'bronze', segs=(8, 5, 4, 3), dens=1.4)
+        B.disc(f'{key}/{i}', c + du * r * a + Z * r * b - n * .008, n, r * k, 'bronze', segs=(12, 5, 4, 3), dens=1.4)
 
 
 def side_gable(B, key, sx, x0, x1, half, z0, h, group=None, wall='plaster'):
@@ -99,7 +103,7 @@ def side_gable(B, key, sx, x0, x1, half, z0, h, group=None, wall='plaster'):
     gegyo(B, f'{key}/gegyo', (sx * (x1 + .012), 0, z0 + h - .16), (sx, 0, 0), .10)
 
 
-def shachi(B, key, c, sx, k=1.0, R=np.eye(3)):
+def shachi(B, key, c, sx, k=.85, R=np.eye(3)):
     """Gilded roof-fish: head down on the ridge, tail flung up. sx: which way it faces."""
     c = V3(*c)
     a = np.linspace(0, 1, 9)
@@ -109,20 +113,28 @@ def shachi(B, key, c, sx, k=1.0, R=np.eye(3)):
     pts = c + (np.stack([sx * x, 0 * x, z], -1) * k) @ R.T
     th = np.linspace(np.pi, -np.pi, 11)
     prof = np.stack([np.cos(th) * .058, np.sin(th) * .078], -1) * k
-    B.sweep(key, pts, prof, 'bronze', (10, 6, 4, 3), (12, 6, 4, 2), up=R @ V3(-sx, 0, .15), scale=sc, dens=1.3, ends=True)
-    if B.lod < 3:       # tail fan, back fin and side fins: thin wedges
-        tip = pts[-1]
-        for i, ang in enumerate((-.75, -.2, .35, .9)[:4 if B.lod < 2 else 3]):
-            d = R @ V3(sx * np.sin(ang), 0, np.cos(ang))
-            B.beam(f'{key}/t{i}', tip - d * .02 * k, tip + d * (.17 if i in (1, 2) else .13) * k, .012 * k, .06 * k, 'bronze', up=R @ V3(sx * np.cos(ang), 0, -np.sin(ang)), dens=1.0, caps='1')
-        if B.lod < 2:
-            for i in range(3):
-                q = pts[2 + 2 * i - (i > 1)]
-                out = R @ V3(-sx * .8, 0, -.25 + .3 * i)
-                B.beam(f'{key}/b{i}', q, q + unit(out) * .13 * k, .01 * k, .05 * k, 'bronze', dens=1.0, caps='1')
-            for sg in (1, -1):
-                q = pts[2]
-                B.beam(f'{key}/f{sg}', q, q + R @ V3(-sx * .05, sg * .13, .05) * k, .012 * k, .06 * k, 'bronze', dens=1.0, caps='1')
+    B.sweep(key, pts, prof, 'bronze', (10, 6, 4, 3), (12, 6, 4, 2), up=R @ V3(-sx, 0, .15), scale=sc, dens=1.3, ends=True, scales=True)
+    if B.lod == 3:
+        return
+
+    def fin(nm, q, d, L, w, face):
+        """A pointed blade: flat cone from q along d, broad across, thin along `face`."""
+        d = unit(d); L *= k; w *= k
+        ax = unit(np.cross(face, d))
+        o = V3(*q)
+        p = B.patch(f'{key}/{nm}', 2 * w, L, lambda u, v: o + ((u / w - 1) * w * np.interp(v / L, [0, .45, 1], [.45, 1, .08]))[..., None] * ax + v[..., None] * d + (.012 * k * (1 - np.abs(u / w - 1)))[..., None] * unit(np.cross(ax, d)), 'bronze', 1.2)
+        vs = np.array([0, .45, 1]) * L
+        B.sheet(p, [0, w, 2 * w], vs)
+        B.sheet(p, [0, w, 2 * w], vs, prof=lambda u, v: .024 * k * (1 - np.abs(u / w - 1)) + .001, flip=True)
+    tip = pts[-1]
+    for i, ang in enumerate((-.95, -.35, .25, .85)):
+        if B.lod < 2 or i in (0, 3):
+            fin(f't{i}', tip - Z * .02 * k, R @ V3(sx * np.sin(ang), 0, np.cos(ang)), .20 if i in (1, 2) else .16, .042, R @ V3(0, 1, 0))
+    if B.lod < 2:
+        for i, j in enumerate((2, 3, 4, 5)):
+            fin(f'b{i}', pts[j], R @ V3(-sx, 0, .15 + .25 * i), .15 - .015 * i, .035, R @ V3(0, 1, 0))
+        for sg in (1, -1):
+            fin(f'f{sg}', pts[2], R @ V3(-sx * .4, sg, .35), .16, .04, R @ V3(sx, 0, 0))
 
 
 # ---------------------------------------------------------------- banners and lights
@@ -207,9 +219,9 @@ def yari(B, key, p0, p1, far=1.6):
 def bow(B, key, c, h=1.05):
     c = V3(*c)
     t = np.linspace(-1, 1, 9)
-    pts = np.stack([c[0] + .07 * (1 - t * t) - .03 * np.cos(t * 6), np.full(9, c[1]), c[2] + t * h / 2], -1)
-    pr = np.array([(-1, -1), (-1, 1), (1, 1), (1, -1), (-1, -1)]) * .011
-    B.sweep(key, pts, pr, 'lacquer', (None,) * 4, (8, 4, 2, 1), up=(0, -1, 0))
+    pts = np.stack([c[0] + .085 * (1 - t * t) - .035 * t ** 6, np.full(9, c[1]), c[2] + t * h / 2], -1)
+    pr = np.array([(-1, -1), (-1, 1), (1, 1), (1, -1), (-1, -1)]) * .008
+    B.sweep(key, pts, pr, 'wood', (None,) * 4, (8, 4, 2, 1), up=(0, -1, 0))
     B.pole(key + '/s', pts[0], pts[-1], .003, mat='rope', segs=(3, 3, 3, 3))
 
 
@@ -225,7 +237,7 @@ def rack(B, key, x, y, z, kind):
     for i in range(5):
         xx = x - .26 + i * .13
         if kind == 'yari':
-            yari(B, f'{key}/w{i}', (xx, y - .10, z + .02), (xx + .02 * (i % 3 - 1), y - .055, z + 1.42 + .03 * (i % 2)))
+            yari(B, f'{key}/w{i}', (xx, y - .10, z + .02), (xx + .02 * (i % 3 - 1), y - .055, z + 1.12 + .03 * (i % 2)))
         else:
             bow(B, f'{key}/w{i}', (xx - .02, y - .075, z + .60))
 
@@ -352,7 +364,7 @@ def bale(B, key, c, rot, L=.42, r=.13):
     B.lathe(key, [(r * .75, -L / 2), (r, -L / 2 + .04), (r * 1.03, 0), (r, L / 2 - .04), (r * .75, L / 2)], c + Z * r, 'straw', (9, 6, 4, 3), axis=d, cap='both', keep=(0, 2, 4), dens=.8)
 
 
-def shards(B, key, c, n, spread, mats=('ridge', 'ridge', 'plaster', 'splinter'), size=.10, avoid=None):
+def shards(B, key, c, n, spread, mats=('ridge', 'ridge', 'plaster', 'splinter'), size=.125, avoid=None):
     """Broken tiles, plaster and splinters lying about."""
     if B.lod > 1:
         return
@@ -361,7 +373,7 @@ def shards(B, key, c, n, spread, mats=('ridge', 'ridge', 'plaster', 'splinter'),
         a, r = q.rand() * 6.283, np.sqrt(q.rand()) * spread
         o = V3(*c) + [np.cos(a) * r, np.sin(a) * r * .8, 0]
         sz = size * (.5 + .9 * q.rand(3)) * [1.3, 1, .28]
-        if avoid is not None and avoid(o):
+        if avoid is not None and avoid(o) or B.lod == 1 and i % 3:
             continue
         m = mats[i % len(mats)]
         B.box(f'shard/{m}{i % 9}', o + Z * sz[2] * .42, sz, m, rot=q.rand() * 6, tilt=rotx((q.rand() - .5) * .35) @ roty((q.rand() - .5) * .35), nudge=.025, dens=.7)

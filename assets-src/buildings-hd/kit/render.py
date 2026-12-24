@@ -16,7 +16,7 @@ def scene(w, h, samples):
     sc.render.resolution_x, sc.render.resolution_y = w, h
     sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'
     wo = bpy.data.worlds.new('w'); sc.world = wo; wo.use_nodes = True
-    wo.node_tree.nodes['Background'].inputs[0].default_value = (.55, .68, .9, 1); wo.node_tree.nodes['Background'].inputs[1].default_value = .55
+    wo.node_tree.nodes['Background'].inputs[0].default_value = (.55, .68, .9, 1); wo.node_tree.nodes['Background'].inputs[1].default_value = .9
     l = bpy.data.lights.new('sun', 'SUN'); l.energy = 4.2; l.angle = .02; l.color = (1, .90, .76)
     o = bpy.data.objects.new('sun', l); o.rotation_euler = (math.radians(50), 0, math.radians(-38 + 0)); sc.collection.objects.link(o)
     bpy.ops.mesh.primitive_plane_add(size=80)
