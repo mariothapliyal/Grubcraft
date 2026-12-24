@@ -217,7 +217,9 @@ fn air_phase(cos_sun: f32) -> f32 {
 // `soft` is how far to spread the tap, in far texels, by how wide the sun
 // looks (the beams widen with a cloud deck over them).
 fn air_light(cn: vec4<f32>, c: vec4<f32>, off: vec2<f32>) -> f32 {
-    if ns.near.y > 0.5 {
+    // The far map alone is fine enough for beams, and saves the realistic
+    // look the near one's test at every step.
+    if !REAL && ns.near.y > 0.5 {
         if max(abs(cn.x), abs(cn.y)) < 0.95 && cn.z >= 0.0 && cn.z < 1.0 {
             let unit = 1.0 / f32(textureDimensions(shadow_near).x);
             return textureSampleCompareLevel(shadow_near, shadow_sampler,
