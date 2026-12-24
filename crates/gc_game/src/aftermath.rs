@@ -31,12 +31,24 @@ const MAX_TROPHIES: usize = 96;
 const TROPHIES_PER_REGIMENT: usize = 3;
 /// Seconds a captured standard is carried before it is put away.
 const TROPHY_SECONDS: f32 = 600.0;
+/// What becomes of the standard of a regiment that was wiped out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colours {
+    /// It is left torn where it fell.
+    Torn,
+    /// The foe standing by carries it off.
+    Taken(RegimentHandle),
+    /// It is one of those that count (`gc_sim::standards`), which
+    /// `standard_ui` draws.
+    Count,
+}
+
 /// How near a living regiment of a foe must stand to take the standard of
 /// one wiped out, in tiles.
 pub const TAKE_RADIUS: f32 = 10.0;
 /// A captured standard rides this far behind the centre of the regiment
 /// that took it, and this far apart from the others, in tiles.
-const TROPHY_BEHIND: f32 = 1.6;
+pub(crate) const TROPHY_BEHIND: f32 = 1.6;
 const TROPHY_APART: f32 = 0.9;
 /// The fallen this close to where a regiment was wiped out are counted for
 /// the crows.
@@ -257,11 +269,7 @@ impl Aftermath {
 
     /// Regiment `h` of `tint`'s colour was wiped out at `at`, facing
     /// `facing`, with `dead` fallen soldiers lying around (its own included).
-    /// A `victor` standing by takes its standard and carries it; else the
-    /// torn standard is left where it fell. Workers go unmourned. With `real`
-    /// it left a standard that counts (`standard_ui` draws it), so there is
-    /// no torn one and nothing for a victor to carry off.
-    #[allow(clippy::too_many_arguments)]
+    /// What becomes of its `colours`, see [`Colours`]. Workers go unmourned.
     pub fn wiped(
         &mut self,
         h: RegimentHandle,
@@ -269,16 +277,14 @@ impl Aftermath {
         facing: Vec2,
         tint: [u8; 3],
         dead: usize,
-        victor: Option<RegimentHandle>,
-        real: bool,
+        colours: Colours,
     ) {
         if self.slot(h).is_some_and(|s| s.worker) {
             return;
         }
-        if let Some(winner) = victor.filter(|_| !real) {
-            self.take(winner, tint);
-        } else if !real {
-            push_oldest(
+        match colours {
+            Colours::Taken(victor) => self.take(victor, tint),
+            Colours::Torn => push_oldest(
                 &mut self.standards,
                 MAX_STANDARDS,
                 Standard {
@@ -289,7 +295,8 @@ impl Aftermath {
                     seen: SeenBy::default(),
                 },
                 |s| s.age,
-            );
+            ),
+            Colours::Count => {}
         }
         if let Some(f) = self.flocks.iter_mut().find(|f| f.joins(at)) {
             // The same fight going on: more crows for the dead, and if none
@@ -761,8 +768,7 @@ mod tests {
             Vec2::X,
             [200, 40, 40],
             40,
-            None,
-            false,
+            Colours::Torn,
         );
         a
     }
@@ -798,7 +804,7 @@ mod tests {
         let mut a = Aftermath::default();
         let fell = |a: &mut Aftermath, n: u32, tint: [u8; 3]| {
             let (at, facing) = (Vec2::new(30.0, 30.0), Vec2::X);
-            a.wiped(handle(n), at, facing, tint, 8, Some(handle(9)), false);
+            a.wiped(handle(n), at, facing, tint, 8, Colours::Taken(handle(9)));
         };
         let pose = |h: RegimentHandle| (h == handle(9)).then_some((Vec2::new(50.0, 40.0), Vec2::X));
         fell(&mut a, 1, [200, 40, 40]);
@@ -1004,8 +1010,7 @@ mod tests {
             Vec2::X,
             [9; 3],
             50,
-            None,
-            false,
+            Colours::Torn,
         );
         a.bodies(handle(2), Vec2::new(31.0, 31.0), more.iter().copied());
         let after = settled(&a).iter().map(|b| b.pos).collect::<Vec<_>>();
@@ -1024,8 +1029,7 @@ mod tests {
             Vec2::X,
             [9; 3],
             40,
-            None,
-            false,
+            Colours::Torn,
         );
         a.bodies(
             handle(5),
@@ -1088,7 +1092,7 @@ mod tests {
         );
         a.roosts[0].perches[0].up = roofs[0].1;
         // A wipe-out in the ruin brings its own flock, not more roost.
-        a.wiped(handle(3), centre, Vec2::X, [90; 3], 30, None, false);
+        a.wiped(handle(3), centre, Vec2::X, [90; 3], 30, Colours::Torn);
         assert_eq!(a.roosts.len(), 1);
         assert_eq!(a.flocks.len(), 1);
         a.clear();
@@ -1135,8 +1139,7 @@ mod tests {
             Vec2::Y,
             [40, 40, 200],
             60,
-            None,
-            false,
+            Colours::Torn,
         );
         assert_eq!(
             a.standards(None, flat).count(),
@@ -1153,8 +1156,7 @@ mod tests {
             Vec2::Y,
             [40, 40, 200],
             10,
-            None,
-            false,
+            Colours::Torn,
         );
         assert_eq!(a.flocks.len(), 2);
     }
@@ -1169,8 +1171,7 @@ mod tests {
             Vec2::Y,
             [40, 40, 200],
             60,
-            None,
-            false,
+            Colours::Torn,
         );
         assert_eq!(a.flocks.len(), 2, "a new battle there has crows of its own");
     }
@@ -1185,8 +1186,7 @@ mod tests {
             Vec2::X,
             [90; 3],
             40,
-            None,
-            false,
+            Colours::Torn,
         );
         assert_eq!(a.standards(None, flat).count(), 0);
         assert!(a.flocks.is_empty());
@@ -1202,8 +1202,7 @@ mod tests {
                 Vec2::X,
                 [90; 3],
                 50,
-                None,
-                false,
+                Colours::Torn,
             );
             a.advance(1.0, std::iter::empty());
         }
@@ -1261,17 +1260,8 @@ mod tests {
     #[test]
     fn a_standard_that_counts_leaves_no_torn_one_and_none_to_carry() {
         let mut a = Aftermath::default();
-        for victor in [None, Some(handle(9))] {
-            a.wiped(
-                handle(1),
-                Vec2::ZERO,
-                Vec2::X,
-                [200, 40, 40],
-                8,
-                victor,
-                true,
-            );
-        }
+        let tint = [200, 40, 40];
+        a.wiped(handle(1), Vec2::ZERO, Vec2::X, tint, 8, Colours::Count);
         assert_eq!(a.standards(None, flat).count(), 0);
         let pose = |_| Some((Vec2::ZERO, Vec2::X));
         assert_eq!(a.trophies(pose, flat).count(), 0);

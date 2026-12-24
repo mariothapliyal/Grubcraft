@@ -129,7 +129,7 @@ impl Pilgrim {
                         if taken {
                             notes.push("Took up a fallen standard".into());
                         }
-                        taken || !lying(s).any(|p| p.distance(at) < 1.0)
+                        taken || lying(s, |p| p.distance(at) < 1.0).next().is_none()
                     }
                     Errand::Home => {
                         let gone = self.regiment.is_none_or(|h| !carries(s, h));
@@ -170,7 +170,8 @@ impl Pilgrim {
                 let hermits = (s.world.sites().iter())
                     .filter(|v| word && v.setup.kind == SiteKind::Hermit)
                     .map(|v| (Errand::Hermit, v2(v.setup.at)));
-                let standards = lying(s).map(|at| (Errand::Standard, at));
+                let standards =
+                    lying(s, |at| at.distance(rally) <= REACH).map(|at| (Errand::Standard, at));
                 // A standard rots; a Shrine stays where it is.
                 let later = |e: Errand| e != Errand::Standard;
                 let wanted = (standards.chain(shrines).chain(hermits))
@@ -243,13 +244,12 @@ fn carries(s: &Sense, h: RegimentHandle) -> bool {
     (s.world.standards()).is_some_and(|all| all.carried_by(h).is_some())
 }
 
-/// Where standards lie that its side knows of: its own, and those its
-/// eyes are near.
-fn lying<'a>(s: &'a Sense) -> impl Iterator<Item = Vec2> + 'a {
-    (s.world.standards().into_iter())
-        .flat_map(gc_sim::standards::Standards::iter)
-        .filter(|f| f.carrier.is_none())
+/// Where standards lie, of those spots `wanted`, that its side knows of:
+/// its own, and those its eyes are near.
+fn lying(s: &Sense, wanted: impl Fn(Vec2) -> bool) -> impl Iterator<Item = Vec2> {
+    (s.world.lying_standards())
         .map(|f| (f.owner, v2(f.at)))
+        .filter(move |&(_, at)| wanted(at))
         .filter(|&(owner, at)| {
             owner == s.party || s.eyes().any(|e| e.distance(at) <= STANDARD_SEEN)
         })
@@ -259,14 +259,13 @@ fn lying<'a>(s: &'a Sense) -> impl Iterator<Item = Vec2> + 'a {
 /// Before the nearest of its main and training buildings to `from`, where a
 /// standard is home.
 fn hall_near(s: &Sense, from: Vec2) -> Option<Vec2> {
-    use gc_sim::structures::Role;
     let structures = s.world.structures()?;
     let table = structures.buildings();
     let hall = (structures.iter())
         .filter(|v| v.owner == s.party && v.finished())
         .filter(|v| {
             (table.get(usize::from(v.building)))
-                .is_some_and(|b| matches!(b.role, Role::Main | Role::Production))
+                .is_some_and(|b| gc_sim::standards::takes_home(b.role))
         })
         .map(|v| v2(v.centre()))
         .min_by(|a, b| a.distance(from).total_cmp(&b.distance(from)))?;

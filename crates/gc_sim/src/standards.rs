@@ -17,18 +17,21 @@
 //!   [`MOST_TROPHIES`].
 //! - **It rots.** One lying for [`LIES_SECONDS`] in all is gone.
 //!
-//! All of it is in the state hash.
+//! All of it is in the state hash. (The trophies are kept in the side's
+//! [`crate::research::Lore`], where its regiments' nerve is.)
 
 use alloc::vec::Vec;
 
-use gc_fixed::{Fx, FxVec2};
+use gc_fixed::FxVec2;
 
 use crate::conquest::ConquestUnit;
 use crate::events::Event;
+use crate::hamlets::nearest_fighting;
 use crate::hash::StateHasher;
-use crate::structures::Role;
+use crate::regiments::{Regiments, hash_handle};
+use crate::structures::{Role, Structures};
 use crate::veins::within;
-use crate::{MAX_PARTIES, PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitId, World, veterancy};
+use crate::{PlayerId, RegimentHandle, Stances, TICKS_PER_SECOND, UnitId, World, veterancy};
 
 /// The least rank that leaves a standard. (In a 20-minute match of four
 /// Generals 12 of the 108 regiments lost had a rank, and two of them the
@@ -77,7 +80,6 @@ pub struct Kept {
 pub struct Standards {
     pub(crate) list: Vec<Standard>,
     pub(crate) kept: Vec<Kept>,
-    trophies: [u8; MAX_PARTIES],
 }
 
 impl Standards {
@@ -85,7 +87,6 @@ impl Standards {
         Standards {
             list: Vec::with_capacity(MOST),
             kept: Vec::with_capacity(MOST_KEPT * crate::MAX_PLAYERS),
-            trophies: [0; MAX_PARTIES],
         }
     }
 
@@ -97,11 +98,6 @@ impl Standards {
     /// The ranks waiting at home for `player`'s next regiments.
     pub fn kept(&self, player: PlayerId) -> impl Iterator<Item = &Kept> {
         self.kept.iter().filter(move |k| k.owner == player)
-    }
-
-    /// How many trophies of `player`'s count.
-    pub fn trophies(&self, player: PlayerId) -> u8 {
-        self.trophies.get(usize::from(player)).map_or(0, |&t| t)
     }
 
     /// The standard `h` carries.
@@ -155,8 +151,7 @@ impl Standards {
             h.u8(s.rank);
             h.i32(s.at.x.raw());
             h.i32(s.at.y.raw());
-            h.u32(s.carrier.map_or(u32::MAX, |c| c.index));
-            h.u16(s.carrier.map_or(0, |c| c.generation));
+            hash_handle(h, s.carrier);
             h.u16(s.left);
         }
         h.u32(self.kept.len() as u32);
@@ -164,9 +159,6 @@ impl Standards {
             h.u8(k.owner);
             h.u16(k.unit);
             h.u8(k.rank);
-        }
-        for &t in &self.trophies {
-            h.u8(t);
         }
     }
 }
@@ -190,16 +182,70 @@ fn raised_as(units: &[ConquestUnit], unit: UnitId) -> Option<UnitId> {
     None
 }
 
+/// Whether a finished building of `role` is home to a standard.
+pub fn takes_home(role: Role) -> bool {
+    matches!(role, Role::Main | Role::Production)
+}
+
+/// Whether `at` is home for a standard that `by`'s side carries.
+fn is_home(st: &Structures, stances: &Stances, by: PlayerId, at: FxVec2) -> bool {
+    (0..st.slots()).any(|b| {
+        st.stands(b)
+            && st.finished(b)
+            && takes_home(st.stats_of(b).role)
+            && stances.allied(by, st.owner_of(b))
+            && within(st.footprint(b), at, HOME_TILES)
+    })
+}
+
+/// Who takes up the standard that lies at `at` (see [`REACH_TILES`]).
+fn finder(
+    regs: &Regiments,
+    units: &[ConquestUnit],
+    stances: &Stances,
+    all: &Standards,
+    at: FxVec2,
+) -> Option<usize> {
+    nearest_fighting(regs, at, REACH_TILES, |i| {
+        regs.engaged[i].is_none()
+            && regs.target[i].is_none()
+            && !regs.on_wall[i]
+            && regs.summoned_left[i] == 0
+            && !stances.is_world(regs.owner[i])
+            && (units.get(usize::from(regs.unit[i]))).is_some_and(|u| !u.worker && !u.trades())
+            && all.carried_by(regs.handle(i)).is_none()
+    })
+}
+
 impl World {
-    /// The match's fallen standards, if it is Conquest.
+    /// The match's standards and the ranks they brought home, if it is
+    /// Conquest.
     pub fn standards(&self) -> Option<&Standards> {
         self.conquest.as_ref().map(|c| &c.standards)
+    }
+
+    /// The standards that lie on the field, nobody carrying them.
+    pub fn lying_standards(&self) -> impl Iterator<Item = &Standard> {
+        (self.standards().into_iter())
+            .flat_map(Standards::iter)
+            .filter(|s| s.carrier.is_none())
     }
 
     /// The tick's fallen leave their standards, and once a second those on
     /// the field are taken up, dropped, brought home or rot. Before the
     /// tick's dead are forgotten.
     pub(crate) fn tend_standards(&mut self) {
+        if self.conquest.is_none() {
+            return;
+        }
+        self.plant_fallen();
+        if self.tick.is_multiple_of(TICKS_PER_SECOND) {
+            self.pass_standards();
+        }
+    }
+
+    /// The regiments that fell this tick leave their standards.
+    fn plant_fallen(&mut self) {
         let Some(c) = &mut self.conquest else {
             return;
         };
@@ -233,44 +279,37 @@ impl World {
             });
             if !self.scratch {
                 self.events.standard(Event::StandardFell {
+                    regiment: regs.last_handle(i),
                     owner,
                     unit,
-                    rank,
                     at,
                 });
             }
         }
-        if c.standards.list.is_empty() || !self.tick.is_multiple_of(TICKS_PER_SECOND) {
+    }
+
+    /// Each standard's second: carried on, home, dropped, taken up or
+    /// rotten.
+    fn pass_standards(&mut self) {
+        let Some(c) = &mut self.conquest else {
             return;
-        }
+        };
+        let regs = &self.regiments;
         let mut k = 0;
         while k < c.standards.list.len() {
             let mut s = c.standards.list[k];
-            if let Some(h) = s.carrier {
-                match regs.resolve(h).filter(|&i| regs.fit(i)) {
-                    Some(i) => s.at = regs.position[i],
-                    // Its bearer broke or fell: it lies where it was last.
-                    None => s.carrier = None,
-                }
-            }
-            if let Some(h) = s.carrier {
-                let by = regs.owner[h.index as usize];
-                let st = &c.structures;
-                let home = (0..st.slots()).any(|b| {
-                    st.stands(b)
-                        && st.finished(b)
-                        && matches!(st.stats_of(b).role, Role::Main | Role::Production)
-                        && self.stances.allied(by, st.owner_of(b))
-                        && within(st.footprint(b), s.at, HOME_TILES)
-                });
-                if home {
+            // A bearer that broke or fell leaves it where it was last.
+            let bearer = (s.carrier.and_then(|h| regs.resolve(h))).filter(|&i| regs.fit(i));
+            s.carrier = bearer.map(|i| regs.handle(i));
+            if let Some(i) = bearer {
+                s.at = regs.position[i];
+                let by = regs.owner[i];
+                if is_home(&c.structures, &self.stances, by, s.at) {
                     c.standards.list.remove(k);
-                    let ours = self.stances.allied(by, s.owner);
-                    if ours {
+                    if self.stances.allied(by, s.owner) {
                         c.standards.keep(s.owner, s.unit, s.rank);
-                    } else if let Some(t) = c.standards.trophies.get_mut(usize::from(by)) {
-                        *t = (*t + 1).min(MOST_TROPHIES);
-                        c.research.hang(by, *t);
+                    } else {
+                        c.research.hang(by);
                     }
                     if !self.scratch {
                         self.events.standard(Event::StandardHome {
@@ -288,22 +327,7 @@ impl World {
                     c.standards.list.remove(k);
                     continue;
                 }
-                let reach = Fx::from_int(REACH_TILES);
-                let bearer = (0..regs.alive.len())
-                    .filter(|&i| {
-                        regs.fit(i)
-                            && regs.engaged[i].is_none()
-                            && regs.target[i].is_none()
-                            && !regs.on_wall[i]
-                            && regs.summoned_left[i] == 0
-                            && !self.stances.is_world(regs.owner[i])
-                            && (c.units.get(usize::from(regs.unit[i])))
-                                .is_some_and(|u| !u.worker && !u.trades())
-                            && (regs.position[i] - s.at).length() <= reach
-                            && c.standards.carried_by(regs.handle(i)).is_none()
-                    })
-                    .min_by_key(|&i| ((regs.position[i] - s.at).length_sq_raw(), i));
-                if let Some(i) = bearer {
+                if let Some(i) = finder(regs, &c.units, &self.stances, &c.standards, s.at) {
                     s.carrier = Some(regs.handle(i));
                     s.at = regs.position[i];
                     if !self.scratch {
@@ -311,7 +335,7 @@ impl World {
                             owner: s.owner,
                             by: regs.owner[i],
                             unit: s.unit,
-                            rank: s.rank,
+                            bearer: regs.handle(i),
                         });
                     }
                 }

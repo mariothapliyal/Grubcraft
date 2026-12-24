@@ -6,23 +6,22 @@
 
 use gc_fixed::FxVec2;
 use gc_sim::events::Event;
-use gc_sim::standards::{MOST_TROPHIES, REACH_TILES, Standard, TROPHY_BREAK};
-use gc_sim::{PlayerId, RegimentView, TICKS_PER_SECOND, UnitId};
+use gc_sim::standards::{MOST_TROPHIES, REACH_TILES, Standard, Standards, TROPHY_BREAK};
+use gc_sim::{PlayerId, RegimentHandle, RegimentView, TICKS_PER_SECOND, UnitId, World};
 use gc_ui::alerts::AlertKind;
 use gc_ui::news::News;
 use glam::{Vec2, Vec3};
 
 use gc_match::battle::party_name;
 
+use crate::aftermath;
 use crate::camp_marks::{nearest, push_dashed_ring};
-use crate::convert::{drawn_pose, from_fx_vec};
+use crate::convert::from_fx_vec;
 use crate::scenery::{self, Extra, Model};
-use crate::{Running, color_of};
+use crate::{Running, UnitTable, color_of};
 
 /// How far from a lying standard the mouse still counts as on it, in tiles.
 const HOVER_TILES: f32 = 2.0;
-/// A carried standard rides this far behind its bearer's centre, in tiles.
-const CARRY_BEHIND: f32 = 1.6;
 /// A planted one stands a little larger than a shaken regiment's banner, to
 /// be found at play height; a carried one smaller, so as not to hide men.
 const LYING_SCALE: f32 = 1.3;
@@ -263,29 +262,21 @@ pub fn home_line(
 }
 
 /// [`notes`] for regiment `r` of the world.
-pub(crate) fn regiment_notes(
-    world: &gc_sim::World,
-    names: &[String],
-    stats: &[gc_sim::UnitStats],
-    r: &RegimentView,
-) -> Vec<String> {
-    let standards = world.standards();
-    let carried = standards.and_then(|s| s.carried_by(r.handle)).map(|s| {
-        (
-            names.get(usize::from(s.unit)).map_or("", String::as_str),
-            s.rank,
-        )
-    });
-    let rooted =
-        (stats.get(usize::from(r.unit))).is_some_and(|u| u.tricks & gc_sim::tricks::ROOT != 0);
+pub(crate) fn regiment_notes(world: &World, units: &UnitTable, r: &RegimentView) -> Vec<String> {
+    let carried = (world.standards())
+        .and_then(|s| s.carried_by(r.handle))
+        .map(|s| (units.name(s.unit), s.rank));
+    let rooted = units.stats[usize::from(r.unit)].tricks & gc_sim::tricks::ROOT != 0;
     notes(
         carried,
         r.dug_in.then_some(rooted),
         r.rung,
         // (Trophies are nothing to one that never breaks.)
-        standards
-            .filter(|_| r.break_at < 100)
-            .map_or(0, |s| s.trophies(r.owner)),
+        if r.break_at < 100 {
+            r.lore.trophies()
+        } else {
+            0
+        },
     )
 }
 
@@ -300,11 +291,7 @@ impl Running {
     pub(crate) fn push_standard_marks(&mut self) {
         let (side, all) = (self.sandbox.side, self.reveal_all);
         let (world, fog) = (&self.world, &self.fog);
-        let lying: Vec<Standard> = (world.standards().into_iter())
-            .flat_map(gc_sim::standards::Standards::iter)
-            .filter(|s| s.carrier.is_none())
-            .copied()
-            .collect();
+        let lying: Vec<Standard> = world.lying_standards().copied().collect();
         self.aftermath.fallen.look(
             side,
             world.tick_count(),
@@ -335,8 +322,13 @@ impl Running {
     }
 
     /// The standards to draw: the known lying ones planted, and each carried
-    /// one behind its bearer while the bearer is seen.
-    pub(crate) fn standard_extras(&self, ground: impl Fn(Vec2) -> f32) -> Vec<Extra> {
+    /// one behind its bearer where `pose` (centre and facing, for one that
+    /// is drawn) has it.
+    pub(crate) fn standard_extras(
+        &self,
+        pose: impl Fn(RegimentHandle) -> Option<(Vec2, Vec2)>,
+        ground: impl Fn(Vec2) -> f32,
+    ) -> Vec<Extra> {
         let extra = |at: Vec2, facing: Vec2, owner: PlayerId, scale: f32| {
             let turn = scenery::turn_of(facing);
             Extra {
@@ -357,19 +349,9 @@ impl Running {
                 extra(from_fx_vec(s.at), Vec2::Y, s.owner, LYING_SCALE)
             })
             .collect();
-        let side = self.sandbox.side;
-        let carried =
-            (self.world.standards().into_iter()).flat_map(gc_sim::standards::Standards::iter);
-        for s in carried {
-            let Some(h) = s.carrier else {
-                continue;
-            };
-            if self.commander || !(self.reveal_all || self.world.sees(side, h)) {
-                continue;
-            }
-            if let Some(r) = self.world.regiments.get(h) {
-                let (centre, facing) = drawn_pose(&self.prev_positions, self.alpha, &r);
-                let at = centre - facing * CARRY_BEHIND;
+        for s in (self.world.standards().into_iter()).flat_map(Standards::iter) {
+            if let Some((centre, facing)) = s.carrier.and_then(&pose) {
+                let at = centre - facing * aftermath::TROPHY_BEHIND;
                 out.push(extra(at, facing, s.owner, CARRIED_SCALE));
             }
         }
@@ -420,7 +402,7 @@ impl Running {
                     owner,
                     by,
                     unit,
-                    rank,
+                    bearer,
                 } => {
                     let name = party_name(&self.parties, owner);
                     let line = taken_line(
@@ -430,12 +412,9 @@ impl Running {
                         &name,
                     );
                     // Only where the viewer sees the one who took it.
-                    let bearer = (self.world.standards().into_iter())
-                        .flat_map(gc_sim::standards::Standards::iter)
-                        .filter(|s| (s.owner, s.unit, s.rank) == (owner, unit, rank))
-                        .filter_map(|s| s.carrier)
-                        .find(|&h| self.reveal_all || self.world.sees(self.sandbox.side, h))
-                        .and_then(|h| self.world.regiments.get(h));
+                    let bearer = (self.world.regiments.get(bearer)).filter(|r| {
+                        self.reveal_all || self.world.sees(self.sandbox.side, r.handle)
+                    });
                     if let (Some(l), Some(r)) = (line, bearer) {
                         lines.push(told(l).at(from_fx_vec(r.position)));
                     }

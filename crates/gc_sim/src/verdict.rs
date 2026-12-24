@@ -63,8 +63,8 @@ pub enum Win {
     /// A side held the Titan's Heart.
     Heart,
     /// The last players in a Conquest match were put out together, the last
-    /// regiments of a Field Battle fell together, or everyone conceded: nobody won (the verdict's holder is the lowest of
-    /// them).
+    /// regiments of a Field Battle fell together, or everyone conceded:
+    /// nobody won (the verdict's holder is the lowest of them).
     Draw,
     /// Every enemy of the holder's side surrendered.
     Surrender,
@@ -94,11 +94,19 @@ impl Win {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Verdict {
     /// The party holding the field, the last standing or holding the
-    /// Heart when it was decided (its allies won too).
+    /// Heart when it was decided (its allies won too). See
+    /// [`Verdict::winner`] for one that may be a draw.
     pub holder: PlayerId,
     /// The tick it was decided on, counted from the start of the match.
     pub tick: u32,
     pub by: Win,
+}
+
+impl Verdict {
+    /// The holder, unless nobody won.
+    pub fn winner(&self) -> Option<PlayerId> {
+        (self.by != Win::Draw).then_some(self.holder)
+    }
 }
 
 /// The parties with a main building finished (`built`) and with one going

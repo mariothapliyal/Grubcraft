@@ -121,18 +121,19 @@ pub enum Event {
     },
     /// A veteran regiment of `owner`'s fell to the last man and left its
     /// standard at `at` (see [`crate::standards`]).
+    /// The regiment's handle is no longer live.
     StandardFell {
+        regiment: RegimentHandle,
         owner: crate::PlayerId,
         unit: crate::UnitId,
-        rank: u8,
         at: FxVec2,
     },
-    /// A regiment of `by`'s took up `owner`'s fallen standard.
+    /// `by`'s regiment `bearer` took up `owner`'s fallen standard.
     StandardTaken {
         owner: crate::PlayerId,
         by: crate::PlayerId,
         unit: crate::UnitId,
-        rank: u8,
+        bearer: RegimentHandle,
     },
     /// `by` brought it home: back to its own side, or as a trophy.
     StandardHome {

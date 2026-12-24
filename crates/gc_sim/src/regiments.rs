@@ -793,7 +793,7 @@ regiment_fields! {
     /// where it was put, digging in (see [`crate::tricks`]).
     rung_left: u16 = 0,
     dug: u8 = 0,
-    /// Ticks until it can shout or swallow again.
+    /// Ticks until its ability is ready again (see [`crate::tricks`]).
     trick_wait: u16 = 0,
     /// Grub it has taken back from a building and not yet been paid, in
     /// [`crate::tricks::REPOSSESS_SCALE`]ths.
@@ -971,6 +971,14 @@ impl Regiments {
         self.generation[i] = self.generation[i].wrapping_add(1);
         self.free.push(h.index);
         true
+    }
+
+    /// The handle of the regiment that slot `i` was last given up by.
+    pub(crate) fn last_handle(&self, i: usize) -> RegimentHandle {
+        RegimentHandle {
+            index: i as u32,
+            generation: self.generation[i].wrapping_sub(1),
+        }
     }
 
     /// Make free slot `h.index` the next one [`Regiments::spawn`] fills, with
@@ -1284,7 +1292,7 @@ impl Regiments {
         files: u16,
     ) -> Option<usize> {
         let i = self.resolve(h)?;
-        self.position[i] = position;
+        self.jump_to(i, position);
         self.facing[i] = facing;
         if files != 0 {
             self.set_frontage(i, files);
@@ -2031,6 +2039,15 @@ impl Regiments {
     /// `was_at`).
     pub(crate) fn mark_positions(&mut self) {
         self.was_at.copy_from_slice(&self.position);
+    }
+
+    /// Slot `i` is all at once at `to`, not having walked there (put down,
+    /// dragged, thrown, washed ashore): nothing it dug or gained on the way
+    /// goes with it.
+    pub(crate) fn jump_to(&mut self, i: usize, to: FxVec2) {
+        self.position[i] = to;
+        self.was_at[i] = to;
+        self.dug[i] = 0;
     }
 
     /// How far regiment `i` has moved this tick so far: nothing after a

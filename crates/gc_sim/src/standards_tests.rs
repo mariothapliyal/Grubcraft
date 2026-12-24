@@ -10,7 +10,7 @@ use crate::conquest::ConquestUnit;
 use crate::events::Event;
 use crate::scenario::DRILL_UNITS;
 use crate::test_util::{BARRACKS, conquest, order, seconds, spawn};
-use crate::{Command, RegimentHandle, UnitStats, World, standards, tricks, veterancy};
+use crate::{Command, PlayerId, RegimentHandle, UnitStats, World, standards, tricks, veterancy};
 
 const LINE: u16 = 0;
 /// What [`LINE`] cocoons into.
@@ -90,6 +90,13 @@ fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) {
     assert!(order(w, player, command));
 }
 
+/// The trophies `player` has hung that count.
+fn trophies(w: &World, player: PlayerId) -> u8 {
+    (w.conquest.as_ref().unwrap().research)
+        .lore(player)
+        .trophies()
+}
+
 /// A tick at a time for `s` seconds, the standards' events told.
 fn told(w: &mut World, s: u32) -> Vec<Event> {
     let mut all = Vec::new();
@@ -119,15 +126,15 @@ fn a_standard_brought_home_gives_the_next_of_its_kind_the_fallens_rank() {
         assert!(told(&mut w, 3).is_empty());
         march(&mut w, 0, friend, 40, 41);
         let taken = told(&mut w, 15);
-        assert!(matches!(
-            taken[..],
+        assert_eq!(
+            taken,
             [Event::StandardTaken {
                 owner: 0,
                 by: 0,
                 unit: LINE,
-                rank: 3
+                bearer: friend,
             }]
-        ));
+        );
         assert!(w.standards().unwrap().carried_by(friend).is_some());
         march(&mut w, 0, friend, 18, 18);
         let home = told(&mut w, 25);
@@ -196,7 +203,7 @@ fn an_enemy_hangs_it_as_a_trophy_and_three_count() {
             ),
             "{all:?}"
         );
-        assert_eq!(w.standards().unwrap().trophies(1), n.min(3));
+        assert_eq!(trophies(&w, 1), n.min(3));
     }
     let base = w.regiments.break_at[slot(captor)];
     if base < 100 {
@@ -205,7 +212,7 @@ fn an_enemy_hangs_it_as_a_trophy_and_three_count() {
             3
         );
     }
-    assert_eq!(w.standards().unwrap().trophies(0), 0);
+    assert_eq!(trophies(&w, 0), 0);
 }
 
 #[test]

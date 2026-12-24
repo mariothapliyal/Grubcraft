@@ -32,6 +32,7 @@ use crate::ledger::Ledger;
 use crate::objectives::ThroneSeen;
 use crate::past::Winding;
 use crate::selection;
+use crate::standard_ui::regiment_notes;
 use crate::tracks::Eyes;
 use crate::{Running, from_fx_vec, fx_vec, sounds};
 use gc_match::battle::party_name;
@@ -1197,26 +1198,17 @@ impl Running {
             (s.owner == self.sandbox.side).then(|| (self.study_title(item), percent))
         });
         // What a lone regiment's side has studied.
-        let studied = match self.focused().as_slice() {
-            &[h] => (self.world.regiments.get(h))
-                .filter(|r| r.owner == self.sandbox.side)
-                .map(|r| studied_by(&self.world, &self.data, r))
-                .unwrap_or_default(),
-            _ => String::new(),
+        let lone = match self.focused().as_slice() {
+            &[h] => self.world.regiments.get(h),
+            _ => None,
         };
-        let lone_notes = match self.focused().as_slice() {
-            &[h] => (self.world.regiments.get(h))
-                .map(|r| {
-                    crate::standard_ui::regiment_notes(
-                        &self.world,
-                        &self.units.names,
-                        &self.units.stats,
-                        &r,
-                    )
-                })
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
+        let studied = lone
+            .filter(|r| r.owner == self.sandbox.side)
+            .map(|r| studied_by(&self.world, &self.data, r))
+            .unwrap_or_default();
+        let lone_notes = lone
+            .map(|r| regiment_notes(&self.world, &self.units, &r))
+            .unwrap_or_default();
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1390,11 +1382,8 @@ impl Running {
                         _ => None,
                     };
                     let mut tip = blurb.map_or(look, String::as_str);
-                    if matches!(
-                        card.slots[i],
-                        Some(Action::Evolve(_) | Action::Spillway | Action::Research(_))
-                    ) || matches!(card.slots[i], Some(Action::CallOff | Action::Train(_)) if !card_tips[i].is_empty())
-                    {
+                    // What was worked out for this very button comes first.
+                    if !card_tips[i].is_empty() {
                         tip = &card_tips[i];
                     }
                     if let Some(Action::Lay(b)) = card.slots[i]
@@ -1608,18 +1597,12 @@ impl Running {
         }
         let over_field = hud.draw.quads.len();
         // The regiment the mouse rests on: its card, after the delay.
-        let hover_studied = (hover.and_then(|(h, _)| self.world.regiments.get(h)))
+        let hovered = hover.and_then(|(h, _)| self.world.regiments.get(h));
+        let hover_studied = hovered
             .map(|r| studied_by(&self.world, &self.data, r))
             .unwrap_or_default();
-        let hover_notes = (hover.and_then(|(h, _)| self.world.regiments.get(h)))
-            .map(|r| {
-                crate::standard_ui::regiment_notes(
-                    &self.world,
-                    &self.units.names,
-                    &self.units.stats,
-                    &r,
-                )
-            })
+        let hover_notes = hovered
+            .map(|r| regiment_notes(&self.world, &self.units, &r))
             .unwrap_or_default();
         let hover_card = hover.and_then(|(h, enemy)| {
             let r = self.world.regiments.get(h)?;

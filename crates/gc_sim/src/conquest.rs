@@ -1218,6 +1218,7 @@ impl Conquest {
         self.honor.hash_into(h);
         self.tithe.hash_into(h);
         self.standards.hash_into(h);
+        self.research.hash_trophies(h);
         self.blueprints.hash_into(regs, h);
         self.manning.hash_into(regs, h);
         self.hash_planting(regs, h);

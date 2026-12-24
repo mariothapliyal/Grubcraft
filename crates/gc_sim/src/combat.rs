@@ -643,9 +643,9 @@ pub struct Combat {
     /// Volleys loosed this tick: (volley, shooter, target), for vision
     /// and the tick's events.
     loosed: Vec<(VolleyId, Shooter, RegimentHandle)>,
-    /// Sacs that came down this tick (see [`tricks::LARVA_SAC`]): whose,
-    /// loosed by which unit type, and where. Hatched the same tick.
-    pub(crate) sacs: Vec<(PlayerId, crate::UnitId, FxVec2)>,
+    /// Sacs that came down this tick (see [`tricks::LARVA_SAC`]): whose and
+    /// where. Hatched the same tick.
+    pub(crate) sacs: Vec<(PlayerId, FxVec2)>,
     /// Tower volleys that came down this tick, one for each regiment they
     /// fell on (see [`crate::towers`]). No room is kept for them until a
     /// match has buildings ([`Combat::reserve_towers`]).
@@ -3391,12 +3391,8 @@ impl Combat {
                 kind: vs.kind[v],
             };
             // A sac hatches wherever it comes down, on someone or not.
-            if vs.tricks[v] & tricks::LARVA_SAC != 0
-                && self.sacs.len() < tricks::SACS_MOST
-                && let Some(unit) = (0..units.len()).find(|&u| units[u].has(tricks::LARVA_SAC))
-            {
-                self.sacs
-                    .push((vs.owner[v], unit as crate::UnitId, vs.aim[v]));
+            if vs.tricks[v] & tricks::LARVA_SAC != 0 && self.sacs.len() < tricks::SACS_MOST {
+                self.sacs.push((vs.owner[v], vs.aim[v]));
             }
             let Some(j) = regs.resolve(vs.target[v]) else {
                 if self.tell {

@@ -93,12 +93,8 @@ fn field(real: &Real, seed: u64, report: &mut Report) -> (World, UnitId) {
     let mut fell = None;
     for t in 0..60 * SECOND {
         report.tick(&mut world, &[]);
-        let rank = world.events().iter().find_map(|e| match *e {
-            Event::StandardFell { rank, .. } => Some(rank),
-            _ => None,
-        });
-        if rank.is_some() {
-            fell = rank.map(|r| (r, t));
+        fell = world.lying_standards().next().map(|s| (s.rank, t));
+        if fell.is_some() {
             break;
         }
     }
@@ -223,10 +219,7 @@ fn dropped(real: &Real, report: &mut Report) {
     for _ in 0..2 * SECOND {
         report.tick(&mut world, &[]);
     }
-    let lying = (world.standards().into_iter())
-        .flat_map(gc_sim::standards::Standards::iter)
-        .find(|s| s.carrier.is_none())
-        .map(|s| s.at);
+    let lying = world.lying_standards().next().map(|s| s.at);
     let near = lying.is_some_and(|at| (at - centre(36, 48)).length() < gc_fixed::Fx::from_int(4));
     let way = [lying.unwrap_or(centre(36, 48)), centre(19, 47)];
     let (again, home) = fetch(&mut world, report, 0, two[1], &way);

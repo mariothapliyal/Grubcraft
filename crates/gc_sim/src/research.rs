@@ -126,6 +126,7 @@ impl ResearchStats {
 
 /// Where a side's trophies are in its [`Lore`]: the two top bits.
 const TROPHIES_SHIFT: u16 = 14;
+const _: () = assert!(crate::standards::MOST_TROPHIES <= 3);
 
 /// What a side's studies come to, packed: two bits for each effect with
 /// levels, then one for each other; and in the top two bits its trophies.
@@ -343,11 +344,20 @@ impl Research {
         lore.raise(r.effect, r.level);
     }
 
-    /// `player` now has `trophies` (at most 3) that count (see
-    /// [`crate::standards`]).
-    pub(crate) fn hang(&mut self, player: PlayerId, trophies: u8) {
-        if let Some(lore) = self.lore.get_mut(usize::from(player)) {
-            lore.0 = lore.0 & !(3 << TROPHIES_SHIFT) | u16::from(trophies.min(3)) << TROPHIES_SHIFT;
+    /// `player` hung another trophy (see [`crate::standards`]).
+    pub(crate) fn hang(&mut self, player: PlayerId) {
+        if let Some(lore) = self.lore.get_mut(usize::from(player))
+            && lore.trophies() < crate::standards::MOST_TROPHIES
+        {
+            lore.0 += 1 << TROPHIES_SHIFT;
+        }
+    }
+
+    /// The trophies' part of the state hash. (Studies are hashed by what is
+    /// known, in a match that has any.)
+    pub(crate) fn hash_trophies(&self, h: &mut StateHasher) {
+        for lore in &self.lore {
+            h.u8(lore.trophies());
         }
     }
 

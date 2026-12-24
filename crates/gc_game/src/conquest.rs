@@ -326,27 +326,19 @@ pub fn units_of(data: &GameData) -> Vec<ConquestUnit> {
                     })
                     .map(|b| b.trap_unit);
             }
-            // The dead a Mausoleum Engine inters, and what hatches from a
-            // Broodmother Bulk's sacs, by name.
-            let raised = if u.stats.tricks & gc_sim::tricks::INTERMENT != 0 {
-                Some("Bound Dead")
-            } else if u.stats.tricks & gc_sim::tricks::LARVA_SAC != 0 {
-                Some("Spawnlings")
-            } else {
-                None
-            };
-            if let Some(name) = raised {
-                c.raises = (data.conquest_units.iter())
+            // What a hero's ability or a troop's own raises, by its name in
+            // the same roster.
+            let named = |name: &str| {
+                (data.conquest_units.iter())
                     .position(|s| s.faction() == u.faction() && s.name() == name)
-                    .map(|s| s as UnitId);
+                    .map(|s| s as UnitId)
+            };
+            if let Some(name) = gc_sim::tricks::raises(u.stats.tricks) {
+                c.raises = named(name);
+                debug_assert!(c.raises.is_some(), "no {name} for {}", u.name());
             }
-            // The unit type a hero's ability summons, by its name.
             if let Some(k) = &mut c.kit {
-                k.summons = k.kit.summons().and_then(|name| {
-                    (data.conquest_units.iter())
-                        .position(|s| s.faction() == u.faction() && s.name() == name)
-                        .map(|s| s as UnitId)
-                });
+                k.summons = k.kit.summons().and_then(named);
             }
             c
         })

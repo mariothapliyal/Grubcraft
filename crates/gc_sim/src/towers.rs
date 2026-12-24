@@ -349,7 +349,7 @@ fn drag(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, to: FxVe
     if !nav.walkable(owner, at) || !nav.clear_line(owner, from, at) {
         return;
     }
-    regs.position[j] = at;
+    regs.jump_to(j, at);
     regs.halt(j);
 }
 

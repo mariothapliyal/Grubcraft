@@ -9,6 +9,7 @@ use gc_ui::alerts::AlertKind;
 use gc_ui::news::News;
 use glam::Vec2;
 
+use crate::aftermath::Colours;
 use crate::convert::{from_fx_vec, season_news};
 use crate::{
     DEBRIS_NEWS_SECONDS, JAM_NEWS_SECONDS, Running, THUNDER_REACH, aftermath, attacker_of,
@@ -20,10 +21,6 @@ fn dam_news(at: (i32, i32), line: String) -> News {
     let at = buildings::centre_of(at, 1, 1);
     News::new(AlertKind::Dam, line).at(at)
 }
-
-/// How far a standard may lie from where a regiment was last drawn and still
-/// be its own, in tiles (it moves a little in its last tick).
-const SAME_FALL: f32 = 3.0;
 
 impl Running {
     /// Put the marks of the tick just played on the field, as the
@@ -158,17 +155,15 @@ impl Running {
                             .filter(|&(_, d)| d <= aftermath::TAKE_RADIUS)
                             .min_by(|a, b| a.1.total_cmp(&b.1))
                             .map(|(h, _)| h);
-                        // One that left a standard that counts shows that.
-                        let real = world.events().iter().any(|e| match *e {
-                            Event::StandardFell {
-                                owner: of,
-                                at: lies,
-                                ..
-                            } => of == owner && from_fx_vec(lies).distance(at) <= SAME_FALL,
-                            _ => false,
+                        let counts = world.events().iter().any(|e| {
+                            matches!(*e, Event::StandardFell { regiment: r, .. } if r == regiment)
                         });
-                        self.aftermath
-                            .wiped(regiment, at, facing, tint, dead, victor, real);
+                        let colours = match victor {
+                            _ if counts => Colours::Count,
+                            Some(victor) => Colours::Taken(victor),
+                            None => Colours::Torn,
+                        };
+                        (self.aftermath).wiped(regiment, at, facing, tint, dead, colours);
                         // The crows that come stand on the bodies.
                         (self.aftermath).bodies(regiment, at, lying_bodies(&self.puppets));
                     }

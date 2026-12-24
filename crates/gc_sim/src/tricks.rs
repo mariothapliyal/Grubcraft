@@ -33,6 +33,7 @@ use gc_fixed::{Angle, Fx, FxVec2};
 
 use crate::combat::{Block, Combat, REACH, Side, Whose, placement};
 use crate::formation::MAX_MODELS;
+use crate::hamlets::nearest_fighting;
 use crate::heroes::full_hp;
 use crate::regiments::Regiments;
 use crate::research::{Effect, Lore};
@@ -404,6 +405,19 @@ impl Regiments {
     }
 }
 
+/// The unit type, by roster name, that a unit with `tricks` raises or
+/// hatches (the game looks its [`crate::UnitId`] up, as it does for
+/// [`crate::abilities::Kit::summons`]).
+pub fn raises(tricks: u32) -> Option<&'static str> {
+    if tricks & INTERMENT != 0 {
+        Some("Bound Dead")
+    } else if tricks & LARVA_SAC != 0 {
+        Some("Spawnlings")
+    } else {
+        None
+    }
+}
+
 /// Every trick and target among the regiments on the field.
 pub(crate) fn in_play(regs: &Regiments, units: &[UnitStats]) -> u32 {
     (0..regs.alive.len())
@@ -557,8 +571,9 @@ impl World {
         }
     }
 
-    /// Regiment `i` in a fight shouts, or swallows men, when it is ready to
-    /// again.
+    /// Regiment `i` uses the ability it has to wait for once it is ready:
+    /// Interment and Phase Charge at any time, the others when its foe is in
+    /// touch.
     fn by_itself(&mut self, i: usize, stats: &UnitStats) {
         let regs = &mut self.regiments;
         regs.trick_wait[i] = regs.trick_wait[i].saturating_sub(1);
@@ -586,21 +601,9 @@ impl World {
         let trick = if stats.has(KIAI) {
             regs.trick_wait[i] = KIAI_TICKS;
             morale::shift(regs, i, KIAI_HEART);
-            let me = Block::of(regs, &self.units, i);
-            let gap = Fx::from_int(KIAI_TILES);
-            let reach = gap + me.radius() + self.combat.max_radius();
-            let foes = Whose::Foes(regs.owner[i], regs.band[i]);
-            let mut heard = [0usize; HEARD_MOST];
-            let mut n = 0;
-            let at = placement!(regs, &self.stances);
-            self.combat.each_near(&at, me.centre, reach, foes, |k| {
-                if n < HEARD_MOST && me.touches(&Block::of(regs, &self.units, k), gap) {
-                    heard[n] = k;
-                    n += 1;
-                }
-            });
+            let (heard, n) = self.foes_near(i, KIAI_TILES, |_| true);
             for &k in &heard[..n] {
-                morale::shake(regs, k, KIAI_SHOCK, morale::WHY_TERROR);
+                morale::shake(&mut self.regiments, k, KIAI_SHOCK, morale::WHY_TERROR);
             }
             Trick::Kiai
         } else if stats.has(SONIC_PULSE) {
@@ -624,6 +627,30 @@ impl World {
         self.did(i, trick);
     }
 
+    /// The enemies of regiment `i` within `tiles` of it, edge to edge, that
+    /// `counts` takes, and how many they are.
+    fn foes_near(
+        &self,
+        i: usize,
+        tiles: i32,
+        counts: impl Fn(usize) -> bool,
+    ) -> ([usize; HEARD_MOST], usize) {
+        let regs = &self.regiments;
+        let me = Block::of(regs, &self.units, i);
+        let gap = Fx::from_int(tiles);
+        let reach = gap + me.radius() + self.combat.max_radius();
+        let foes = Whose::Foes(regs.owner[i], regs.band[i]);
+        let (mut found, mut n) = ([0; HEARD_MOST], 0);
+        let at = placement!(regs, &self.stances);
+        self.combat.each_near(&at, me.centre, reach, foes, |k| {
+            if n < HEARD_MOST && counts(k) && me.touches(&Block::of(regs, &self.units, k), gap) {
+                found[n] = k;
+                n += 1;
+            }
+        });
+        (found, n)
+    }
+
     /// Tell the players of regiment `i`'s `trick`.
     fn did(&mut self, i: usize, trick: Trick) {
         if !self.scratch {
@@ -636,13 +663,10 @@ impl World {
     /// running, stands within `tiles` of `at`.
     fn foe_within(&self, owner: crate::PlayerId, at: FxVec2, tiles: i32) -> bool {
         let regs = &self.regiments;
-        let reach = Fx::from_int(tiles);
-        (0..regs.alive.len()).any(|k| {
-            regs.fit(k)
-                && (regs.position[k] - at).length() <= reach
-                && regs.fights_party(&self.stances, owner, k)
-                && self.vision.sees(owner, k, regs.owner[k])
+        nearest_fighting(regs, at, tiles, |k| {
+            regs.fights_party(&self.stances, owner, k) && self.vision.sees(owner, k, regs.owner[k])
         })
+        .is_some()
     }
 
     /// Regiment `i` raises the corpses round it, with an enemy near enough
@@ -653,7 +677,10 @@ impl World {
         }
         let (owner, at) = (self.regiments.owner[i], self.regiments.position[i]);
         let unit = self.raised_by(self.regiments.unit[i])?;
-        if !self.foe_within(owner, at, INTERMENT_FOE) {
+        let corpses = (self.conquest.as_ref()?.tithe).corpses_near(at, INTERMENT_TILES);
+        if corpses < u32::from(crate::tithe::MIN_RAISED)
+            || !self.foe_within(owner, at, INTERMENT_FOE)
+        {
             return None;
         }
         let raised = self.conquest.as_mut()?.raise_up_to(
@@ -689,10 +716,16 @@ impl World {
     /// The sacs that came down this tick hatch, where there is room (a
     /// Field Battle has no brood to hatch).
     fn hatch_sacs(&mut self) {
+        if self.combat.sacs.is_empty() {
+            return;
+        }
+        // (One unit type throws them; its volley may outlive its regiment,
+        // so it is found by what it does.)
+        let thrower = self.units.iter().position(|u| u.has(LARVA_SAC));
+        let brood = thrower.and_then(|u| self.raised_by(u as crate::UnitId));
         for k in 0..self.combat.sacs.len() {
-            let (owner, unit, at) = self.combat.sacs[k];
-            let Some(brood) = self.raised_by(unit) else {
-                continue;
+            let (Some(brood), (owner, at)) = (brood, self.combat.sacs[k]) else {
+                break;
             };
             if let Ok(h) = crate::abilities::summon_beside(
                 &mut self.regiments,
@@ -715,29 +748,16 @@ impl World {
     /// stands. `i` goes after `foe`, unless it stands fast.
     fn sound_pulse(&mut self, i: usize, foe: usize) {
         let regs = &self.regiments;
-        let me = Block::of(regs, &self.units, i);
+        let centre = Block::of(regs, &self.units, i).centre;
         let ahead = Angle::of_vec(regs.position[foe] - regs.position[i]);
-        let gap = Fx::from_int(PULSE_TILES);
-        let foes = Whose::Foes(regs.owner[i], regs.band[i]);
-        let mut rung = [0usize; HEARD_MOST];
-        let mut n = 0;
-        let at = placement!(regs, &self.stances);
-        let reach = gap + me.radius() + self.combat.max_radius();
-        self.combat.each_near(&at, me.centre, reach, foes, |k| {
-            let off = ahead.delta_to(Angle::of_vec(regs.position[k] - me.centre));
-            if n < HEARD_MOST
-                && regs.models[k] > 0
-                && (k == foe || i32::from(off).abs() <= PULSE_ARC)
-                && me.touches(&Block::of(regs, &self.units, k), gap)
-            {
-                rung[n] = k;
-                n += 1;
-            }
+        let (rung, n) = self.foes_near(i, PULSE_TILES, |k| {
+            let off = ahead.delta_to(Angle::of_vec(regs.position[k] - centre));
+            regs.models[k] > 0 && (k == foe || i32::from(off).abs() <= PULSE_ARC)
         });
         for &k in &rung[..n] {
             morale::shake(&mut self.regiments, k, PULSE_SHOCK, morale::WHY_TERROR);
             self.regiments.rung_left[k] = RUNG_TICKS;
-            self.throw_back(k, me.centre);
+            self.throw_back(k, centre);
         }
         let regs = &mut self.regiments;
         if regs.engaged[i].is_none() && !regs.braced[i] && !regs.hold[i] {
@@ -769,8 +789,7 @@ impl World {
             return;
         };
         self.regiments.vanish_from_fight(k);
-        self.regiments.position[k] = to;
-        self.regiments.was_at[k] = to;
+        self.regiments.jump_to(k, to);
     }
 
     /// Regiment `i`, sent at an enemy [`PHASE_NEAREST`] to
@@ -824,8 +843,7 @@ impl World {
             return None;
         }
         let regs = &mut self.regiments;
-        regs.position[i] = to;
-        regs.was_at[i] = to;
+        regs.jump_to(i, to);
         regs.facing[i] = facing;
         regs.pace[i] = regs.speed[i];
         regs.run_up[i] = crate::combat::RUN_UP_TICKS;
@@ -861,10 +879,17 @@ impl World {
         let Some(c) = &self.conquest else {
             return;
         };
-        let nearest = (c.tithe.graves())
-            .map(|(at, _)| ((at - here).length(), at))
-            .filter(|&(d, at)| d <= smell && self.nav.joined(owner, here, at))
-            .min_by_key(|&(d, at)| (d, at.x.raw(), at.y.raw()));
+        let mut nearest = None;
+        for (at, _) in c.tithe.graves() {
+            let key = ((at - here).length(), at.x.raw(), at.y.raw());
+            // (Whether it can walk there is the dear part to ask.)
+            if key.0 <= smell
+                && nearest.is_none_or(|(best, _)| key < best)
+                && self.nav.joined(owner, here, at)
+            {
+                nearest = Some((key, at));
+            }
+        }
         let Some((_, at)) = nearest else {
             return;
         };

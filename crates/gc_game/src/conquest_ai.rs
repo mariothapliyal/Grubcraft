@@ -536,7 +536,7 @@ pub(crate) mod tests {
     impl Played {
         /// The side that won, if the match was decided and not drawn.
         pub fn winner(&self) -> Option<PlayerId> {
-            self.verdict.filter(|v| v.by != Win::Draw).map(|v| v.holder)
+            self.verdict.and_then(|v| v.winner())
         }
 
         /// The result and how each side stood, one line apiece.

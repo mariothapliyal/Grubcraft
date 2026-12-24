@@ -834,7 +834,11 @@ impl Search {
     /// whether the goal was reached (true without a goal). Afterwards
     /// [`Search::cost_to`] gives the cost to each cell reached.
     fn sector(&mut self, grid: &Grid, sec: u32, from: u32, to: Option<u32>, berth: u8) -> bool {
-        self.next_stamp();
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.seen.fill(0);
+            self.stamp = 1;
+        }
         let (x0, y0, x1, y1) = grid.sector_bounds(sec);
         let local = |c: u32| {
             let (x, y) = grid.xy(c);
@@ -883,15 +887,6 @@ impl Search {
             }
         }
         to.is_none()
-    }
-
-    /// A fresh stamp for a search's marks.
-    fn next_stamp(&mut self) {
-        self.stamp = self.stamp.wrapping_add(1);
-        if self.stamp == 0 {
-            self.seen.fill(0);
-            self.stamp = 1;
-        }
     }
 
     /// Cost to `c` found by the last [`Search::sector`] in sector `sec`.
