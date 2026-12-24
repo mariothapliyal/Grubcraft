@@ -4504,13 +4504,9 @@ impl World {
         }
         self.bare_beds();
         self.fill_moats();
-        if self.regiments.weighs(Load::Engine) {
-            for high in [true, false] {
-                let runs = self.flood.rivers.changed_high_runs(high);
-                if !runs.is_empty() {
-                    (self.nav).set_barred_all(Load::Engine, runs, high, &self.regiments);
-                }
-            }
+        for high in [true, false] {
+            let runs = self.flood.rivers.changed_high_runs(high);
+            (self.nav).set_barred_all(Load::Engine, runs, high, &self.regiments);
         }
         // The floodplain shuts and opens whatever the map-wide flood does.
         for shut in [true, false] {
@@ -4598,7 +4594,8 @@ impl World {
     fn wade_out(&mut self) {
         let rivers = &self.flood.rivers;
         let wet = (self.conquest.as_ref()).is_some_and(|c| c.structures.moated());
-        if self.season().is_none() && !rivers.running_low() && !rivers.running() && !wet {
+        let quiet = !rivers.running_low() && !rivers.running() && !self.nav.bars_any();
+        if self.season().is_none() && quiet && !wet {
             return;
         }
         let mut stuck = core::mem::take(&mut self.stranded);
@@ -4653,7 +4650,7 @@ impl World {
             if !self.flood.rivers.carries(x, y) || self.terrain.on_deck(p) {
                 continue;
             }
-            let (owner, h) = (r.owner[i], r.handle(i));
+            let (tread, h) = (r.tread(i), r.handle(i));
             let drown = u32::from(r.models[i]) * rivers::DROWN_PERCENT / 100;
             self.regiments.kill_last(i, drown as usize);
             swept = swept.saturating_add(1);
@@ -4671,7 +4668,7 @@ impl World {
             let to = FxVec2::new(Fx::from_int(cx) + Fx::HALF, Fx::from_int(cy) + Fx::HALF);
             // Washed up there, or failing any bank near it, back by the ford.
             let bank = bridges::wash_up(&self.nav, &mut self.regiments, &self.units, i, to);
-            if !self.nav.walkable(owner, bank) {
+            if !self.nav.walkable(tread, bank) {
                 bridges::wash_up(&self.nav, &mut self.regiments, &self.units, i, p);
             }
         }
@@ -4748,15 +4745,11 @@ impl World {
         let ice = &mut self.flood.ice;
         let mut broken = Vec::new();
         if let Some(thick) = ice.second(winter, snow, still) {
-            let runs = ice.runs().to_vec();
+            let tiles = ice.tiles().to_vec();
+            let runs = flood::runs_of(&tiles);
             for load in [Load::Heavy, Load::Engine] {
-                if self.regiments.weighs(load) {
-                    (self.nav).set_barred_all(load, &runs, thick, &self.regiments);
-                }
+                (self.nav).set_barred_all(load, &runs, thick, &self.regiments);
             }
-            let tiles: Vec<_> = (runs.iter())
-                .flat_map(|&[x, y, w, _]| (x..x + w).map(move |x| (y, x)))
-                .collect();
             self.expose(tiles.clone(), thick);
             self.events.ice(thick);
             if !thick {
@@ -5249,12 +5242,9 @@ pub mod streams {
 /// (see [`nav::Load`]): siege engines and artillery most, then heavy
 /// cavalry and monsters.
 fn load_of(stats: &UnitStats, unit: Option<&ConquestUnit>) -> Load {
-    use structures::Breaker;
     if stats.mass != Mass::Heavy {
         Load::Foot
-    } else if unit.is_some_and(|u| {
-        u.engine.is_some() || matches!(u.breaker, Breaker::Siege | Breaker::Artillery)
-    }) {
+    } else if unit.is_some_and(|u| u.engine.is_some() || u.breaker.is_engine()) {
         Load::Engine
     } else {
         Load::Heavy

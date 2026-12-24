@@ -187,10 +187,10 @@ pub(crate) fn wash_up(
     i: usize,
     p: crate::FxVec2,
 ) -> crate::FxVec2 {
-    let owner = regs.tread(i);
-    let mut bank = nav.settle(owner, p, regs.berth(units, i));
-    if !nav.walkable(owner, bank) {
-        bank = nav.settle(owner, p, 0);
+    let tread = regs.tread(i);
+    let mut bank = nav.settle(tread, p, regs.berth(units, i));
+    if !nav.walkable(tread, bank) {
+        bank = nav.settle(tread, p, 0);
     }
     regs.position[i] = bank;
     regs.halt(i);

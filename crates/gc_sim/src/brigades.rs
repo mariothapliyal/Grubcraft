@@ -1098,9 +1098,10 @@ impl Brigades {
         // all, and of each other from there, are the body's.
         if nav.has_map() {
             let centre = self.pool[slot].centre;
+            let tread = self.tread(owner, regs);
             let members = &self.members;
             let end = |i: u32| members[i as usize].end;
-            let mut found = to_front(&mut self.list, |i| nav.clear_line(owner, centre, end(i)));
+            let mut found = to_front(&mut self.list, |i| nav.clear_line(tread, centre, end(i)));
             if found == 0 {
                 // The middle itself is no ground to stand on (a building
                 // the army was sent at): from the place nearest it.
@@ -1111,7 +1112,7 @@ impl Brigades {
                 found = 1;
             }
             let found = chain(&mut self.list, found, |a, b| {
-                nav.clear_line(owner, end(a), end(b))
+                nav.clear_line(tread, end(a), end(b))
             });
             // (Where most are out of sight of each other the body is
             // being sent among buildings or broken ground, and nobody is
@@ -1336,6 +1337,7 @@ impl Brigades {
 
         // The ground's width along the track, from ahead of the front.
         let top = b.arc - front + look;
+        let tread = self.tread(owner, regs);
         for k in 0..PROFILE {
             // (Behind where the track was searched from, as there, and
             // past its end as at its end: the lead-in and the line on
@@ -1343,10 +1345,7 @@ impl Brigades {
             let arc = (top - SAMPLE * k as i32).max(Fx::ZERO);
             let arc = if b.partial { arc } else { arc.min(b.total()) };
             let (p, dir) = b.at_smooth(arc);
-            self.room[k] =
-                nav.room_sides(self.tread(owner, regs), p, Angle::of_vec(dir), reach, |q| {
-                    terrain.wet(q)
-                });
+            self.room[k] = nav.room_sides(tread, p, Angle::of_vec(dir), reach, |q| terrain.wet(q));
         }
         // The least room right and left of the track between two points
         // along it.

@@ -12,8 +12,8 @@
 //!   it;
 //! - **draining it**: a dam up the river that drops the water
 //!   [`DRY_LOW`] or more at every place it is fed empties it;
-//! - **waiting for the winter**: while the rivers are frozen, it bears
-//!   anyone.
+//! - **waiting for a hard winter**: once the deep rivers bear foot (see
+//!   [`crate::ice`]), so does a channel, and heavy loads go round it too.
 //!
 //! An empty channel is walked through.
 //!
@@ -26,18 +26,20 @@
 
 use alloc::vec::Vec;
 
+use crate::conquest::overlaps;
 use crate::flood::Flood;
-use crate::nav::Nav;
+use crate::nav::{DIRS, Load, Nav};
 use crate::regiments::Regiments;
 use crate::structures::{Role, Structures};
 use crate::terrain::{HEIGHT_UNITS, Terrain};
-use crate::{TICKS_PER_SECOND, World};
+use crate::{PlayerId, TICKS_PER_SECOND, World};
 use gc_fixed::FxVec2;
 
 /// Bits of [`Structures::moat`]: the tile is full of water; a causeway
-/// covers it.
+/// covers it; ice that bears foot covers it.
 pub(crate) const WET: u8 = 1;
 pub(crate) const COVERED: u8 = 2;
+pub(crate) const ICED: u8 = 4;
 
 /// How far a dam must drop the river beside a channel for none of it to run
 /// in, height units: half a tile.
@@ -47,21 +49,19 @@ pub const DRY_LOW: u16 = (HEIGHT_UNITS / 2) as u16;
 pub const CROSSING_SIDE: i32 = 1;
 pub const CROSSING_REACH: i32 = 10;
 
-/// The tiles water runs in from: corner to corner too, as a line drawn
-/// aslant steps ([`crate::drawn::DrawnPath::wall_tiles`]).
-const BESIDE: [(i32, i32); 8] = [
-    (1, 0),
-    (-1, 0),
-    (0, 1),
-    (0, -1),
-    (1, 1),
-    (1, -1),
-    (-1, 1),
-    (-1, -1),
-];
+/// Room for one weighing of the channels.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Room {
+    slots: Vec<usize>,
+    wet: Vec<bool>,
+    queue: Vec<usize>,
+    /// Each gate's owner, and the land its crossing covers.
+    crossings: Vec<(PlayerId, [i32; 4])>,
+}
 
 impl Structures {
-    /// Whether building slot `i` is an open channel full of water.
+    /// Whether building slot `i` is an open channel full of water nobody can
+    /// walk over.
     pub(crate) fn full(&self, i: usize) -> bool {
         self.moat[i] == WET
     }
@@ -73,83 +73,110 @@ impl Structures {
 
     /// The finished channel tile at `tile`, if any.
     pub(crate) fn channel_at(&self, tile: (i32, i32)) -> Option<usize> {
-        let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
-        let &(t, s) = self.walked_tiles.get(at)?;
-        let s = s as usize;
-        (t == tile && self.stats_of(s).is_channel() && self.finished(s)).then_some(s)
+        self.walked_at(tile, Role::Channel)
     }
 
-    /// Whether channel slot `i` lies in the crossing of a gate of its
-    /// side's.
-    fn in_crossing(&self, i: usize) -> bool {
-        let [x, y, _, _] = self.footprint(i);
-        self.standing().any(|g| {
-            if !self.is_gate(g) || !self.shares(self.owner_of(g), self.owner_of(i)) {
-                return false;
-            }
-            let [gx, gy, w, d] = self.footprint(g);
-            // A gate's way runs across its shorter side.
-            let (side, out) = (CROSSING_SIDE, CROSSING_REACH);
-            let (sx, sy) = if w < d { (out, side) } else { (side, out) };
-            (gx - sx..gx + w + sx).contains(&x) && (gy - sy..gy + d + sy).contains(&y)
-        })
+    /// The land the crossing of gate slot `g` covers a channel on.
+    fn crossing(&self, g: usize) -> [i32; 4] {
+        let [x, y, w, d] = self.footprint(g);
+        // A gate's way runs across its shorter side.
+        let (side, out) = (CROSSING_SIDE, CROSSING_REACH);
+        let (sx, sy) = if w < d { (out, side) } else { (side, out) };
+        [x - sx, y - sy, w + 2 * sx, d + 2 * sy]
     }
 
     /// Bring every channel to the water: `fed` says whether open water a
-    /// channel would fill from stands on a tile, and `frozen` whether it is
-    /// ice.
+    /// channel would fill from stands on a tile, and `iced` whether ice on
+    /// it bears foot. A channel full of water is shut to everyone, and an
+    /// iced one to the heavy loads.
     fn fill(
         &mut self,
         fed: impl Fn(i32, i32) -> bool,
-        frozen: bool,
+        iced: bool,
         nav: &mut Nav,
         regs: &Regiments,
     ) {
-        let slots: Vec<usize> = (self.walked_tiles.iter())
-            .map(|&(_, s)| s as usize)
-            .filter(|&s| self.stats_of(s).is_channel() && self.finished(s))
-            .collect();
-        if slots.is_empty() {
+        let mut room = core::mem::take(&mut self.moat_room);
+        let Room {
+            slots,
+            wet,
+            queue,
+            crossings,
+        } = &mut room;
+        slots.clear();
+        slots.extend(
+            (self.walked_tiles.iter())
+                .map(|&(_, s)| s as usize)
+                .filter(|&s| self.stats_of(s).is_channel() && self.finished(s)),
+        );
+        if slots.is_empty() && self.moat_ice.is_empty() {
+            self.moat_room = room;
             return;
         }
-        let mut wet: Vec<bool> = alloc::vec![false; self.moat.len()];
-        let mut queue: Vec<usize> = Vec::new();
-        if !frozen {
-            for &s in &slots {
-                let [x, y, _, _] = self.footprint(s);
-                if BESIDE.iter().any(|&(dx, dy)| fed(x + dx, y + dy)) {
-                    wet[s] = true;
-                    queue.push(s);
-                }
+        wet.clear();
+        wet.resize(self.moat.len(), false);
+        for &s in slots.iter() {
+            let [x, y, _, _] = self.footprint(s);
+            if DIRS.iter().any(|&(dx, dy)| fed(x + dx, y + dy)) {
+                wet[s] = true;
+                queue.push(s);
             }
         }
+        // Corner to corner too, as a line drawn aslant steps
+        // ([`crate::drawn::DrawnPath::wall_tiles`]).
         while let Some(s) = queue.pop() {
             let [x, y, _, _] = self.footprint(s);
-            for (dx, dy) in BESIDE {
+            for (dx, dy) in DIRS {
                 if let Some(t) = self.channel_at((x + dx, y + dy)).filter(|&t| !wet[t]) {
                     wet[t] = true;
                     queue.push(t);
                 }
             }
         }
-        let (mut shut, mut open) = (Vec::new(), Vec::new());
-        for &s in &slots {
-            let covered = self.moat[s] & COVERED != 0 || self.in_crossing(s);
-            let now = u8::from(wet[s]) * WET | u8::from(covered) * COVERED;
-            let was = self.full(s);
-            self.moat[s] = now;
+        crossings.clear();
+        if slots.iter().any(|&s| self.moat[s] & COVERED == 0) {
+            crossings.extend(
+                (self.standing().filter(|&g| self.is_gate(g)))
+                    .map(|g| (self.owner_of(g), self.crossing(g))),
+            );
+        }
+        let (mut shut, mut open, mut ice) = (Vec::new(), Vec::new(), Vec::new());
+        for &s in slots.iter() {
             let foot = self.footprint(s);
+            let over = |&(owner, land): &(PlayerId, [i32; 4])| {
+                self.shares(owner, self.owner_of(s)) && overlaps(land, foot)
+            };
+            let covered = self.moat[s] & COVERED != 0 || crossings.iter().any(over);
+            let was = self.full(s);
+            self.moat[s] = u8::from(wet[s]) * WET
+                | u8::from(covered) * COVERED
+                | u8::from(wet[s] && iced) * ICED;
             match (was, self.full(s)) {
                 (false, true) => shut.push(foot),
                 (true, false) => open.push(foot),
                 _ => {}
             }
+            if self.moat[s] == WET | ICED {
+                ice.push((foot[0], foot[1]));
+            }
         }
+        // (In order, as the walked tiles are.)
+        let gone = |of: &[(i32, i32)], from: &[(i32, i32)]| -> Vec<[i32; 4]> {
+            (of.iter().filter(|t| from.binary_search(t).is_err()))
+                .map(|&(x, y)| [x, y, 1, 1])
+                .collect()
+        };
+        for load in [Load::Heavy, Load::Engine] {
+            nav.set_barred_all(load, &gone(&ice, &self.moat_ice), true, regs);
+            nav.set_barred_all(load, &gone(&self.moat_ice, &ice), false, regs);
+        }
+        self.moat_ice = ice;
         for (feet, on) in [(open, false), (shut, true)] {
             if !feet.is_empty() {
                 nav.set_built_all(&feet, on, regs);
             }
         }
+        self.moat_room = room;
     }
 }
 
@@ -166,7 +193,7 @@ impl World {
         let (flood, terrain) = (&self.flood, &self.terrain);
         c.structures.fill(
             |x, y| feeds(flood, terrain, x, y),
-            terrain.frozen(),
+            flood.ice().thick(),
             &mut self.nav,
             &self.regiments,
         );
@@ -183,11 +210,11 @@ impl World {
     /// Whether a channel dug at tile `(x, y)` would fill from the water
     /// beside it now.
     pub fn channel_fed(&self, x: i32, y: i32) -> bool {
-        (BESIDE.iter()).any(|&(dx, dy)| feeds(&self.flood, &self.terrain, x + dx, y + dy))
+        (DIRS.iter()).any(|&(dx, dy)| feeds(&self.flood, &self.terrain, x + dx, y + dy))
     }
 
     /// The channel tiles dug, as `(x, y)`, each with whether it is full of
-    /// water and whether a gate's causeway covers it.
+    /// open water (not iced over) and whether a gate's causeway covers it.
     pub fn channels(&self) -> impl Iterator<Item = ((i32, i32), bool, bool)> + '_ {
         let s = self.conquest.as_ref().map(|c| &c.structures);
         s.into_iter().flat_map(|s| {
@@ -196,7 +223,7 @@ impl World {
                 .filter(|&&(_, i)| s.finished(i as usize))
                 .map(|&(t, i)| {
                     let m = s.moat[i as usize];
-                    (t, m & WET != 0, m & COVERED != 0)
+                    (t, m & (WET | ICED) == WET, m & COVERED != 0)
                 })
         })
     }

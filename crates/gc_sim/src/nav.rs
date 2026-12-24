@@ -230,9 +230,10 @@ struct Grid {
     /// Deep-water cells low water has made wadeable (see
     /// [`Nav::set_exposed_all`]). Empty until the first low water.
     exposed: Cells<bool>,
-    /// Cells barred to those who walk this grid (see
-    /// [`Nav::set_barred_all`]). Empty but on a grid of heavy loads.
-    barred: Cells<bool>,
+    /// How many things bar each cell to those who walk this grid (ice, a
+    /// high ford: see [`Nav::set_barred_all`]). Empty but on a grid of heavy
+    /// loads.
+    barred: Cells<u8>,
     /// Finished bridge tiles on each cell (see [`Nav::set_bridged_all`]):
     /// open at [`DECK`] cost over deep water or a flood, unless a building
     /// stands there too. Empty until the first bridge.
@@ -292,7 +293,7 @@ impl Grid {
 
     /// Whether cell `c` is barred to those who walk this grid.
     fn is_barred(&self, c: usize) -> bool {
-        self.barred.get(c).copied().unwrap_or(false)
+        self.barred.get(c).is_some_and(|&n| n > 0)
     }
 
     /// Whether low water or ice has made cell `c` passable.

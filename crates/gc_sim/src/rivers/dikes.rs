@@ -70,7 +70,6 @@ pub(super) struct Dikes {
 struct Room {
     reached: Vec<u8>,
     queue: Vec<u32>,
-    crests: Vec<(u32, u16)>,
     over: Vec<i32>,
 }
 
@@ -119,7 +118,7 @@ impl Rivers {
         if self.plain_tiles.is_empty() {
             return;
         }
-        let mut crests = core::mem::take(&mut self.dikes.room.crests);
+        let mut crests = core::mem::take(&mut self.dikes.crests);
         crests.clear();
         for i in s.standing() {
             let Some(crest) = crest_of(s, i) else {
@@ -134,8 +133,7 @@ impl Rivers {
         if !crests.is_empty() && !self.dikes.used() {
             self.lay_of_land(terrain);
         }
-        core::mem::swap(&mut crests, &mut self.dikes.crests);
-        self.dikes.room.crests = crests;
+        self.dikes.crests = crests;
     }
 
     /// Work out what a flood needs to know of every floodplain tile, and
@@ -174,11 +172,10 @@ impl Rivers {
         let mut room = core::mem::take(&mut self.dikes.room);
         let n = self.plain_tiles.len();
         // How high the water stands over the line in each group.
-        let mut over = core::mem::take(&mut room.over);
+        let over = &mut room.over;
         over.clear();
         over.extend((self.plains.iter()).map(|p| lift + self.highest(p.stretch, p.first, p.last)));
         if over.iter().all(|&w| w <= 0) {
-            room.over = over;
             self.dikes.room = room;
             return;
         }
@@ -216,7 +213,6 @@ impl Rivers {
                 }
             }
         }
-        room.over = over;
         for (k, &r) in room.reached.iter().enumerate() {
             if r == 1 {
                 self.dikes.kept.push(k as u32);

@@ -481,16 +481,20 @@ pub(crate) fn raise_dam(
             .worker;
     let builder = spawn(world, 0, &[(worker, centre(from.0, from.1))], EAST)[0];
     let path = gc_sim::drawn::DrawnPath::straight((*span.start(), row + 1), (*span.end(), row + 1));
+    let weir = real.building("Stone Weir");
     let drawn = world.tick(&[order(
         0,
         Command::DrawLine {
             regiment: Some(builder),
-            building: real.building("Stone Weir"),
-            path,
+            building: weir,
+            path: path.clone(),
             width: 3,
         },
     )]);
-    assert_eq!(drawn.commands_applied, 1, "the dam is drawn");
+    if drawn.commands_applied != 1 {
+        let why = world.dam_preview(0, weir, &gc_sim::walls::Line::drawn(path, 3));
+        panic!("the dam is refused: {why:?}");
+    }
     let held = until_ticks(world, 900, |w| {
         w.flood()
             .rivers()

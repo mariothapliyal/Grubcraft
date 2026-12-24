@@ -51,7 +51,7 @@ fn run(real: &Real, report: &mut Report) {
         .collect();
     pieces.push((gate, (GATE_X, WALL_Y), 1));
     for y in MOAT {
-        pieces.extend((RIVER.end..TILES as i32).map(|x| (channel, (x, y), 0)));
+        pieces.extend((RIVER.end + 1..TILES as i32).map(|x| (channel, (x, y), 0)));
     }
     put_up(&mut w, 0, &pieces);
     until_ticks(&mut w, 5, |_| false);

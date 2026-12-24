@@ -236,6 +236,11 @@ impl Armour {
 }
 
 impl Breaker {
+    /// Whether it is an engine: a ram, a cart or the like.
+    pub(crate) fn is_engine(self) -> bool {
+        matches!(self, Breaker::Siege | Breaker::Artillery)
+    }
+
     pub fn from_u8(v: u8) -> Option<Breaker> {
         [
             Breaker::Regiment,
@@ -1081,6 +1086,10 @@ pub struct Structures {
     /// A channel tile's water: [`crate::moats::WET`] and
     /// [`crate::moats::COVERED`] bits (0 for any other building).
     pub(crate) moat: Vec<u8>,
+    /// The channel tiles iced over now, as `(x, y)`, sorted, and room to
+    /// weigh them in.
+    pub(crate) moat_ice: Vec<(i32, i32)>,
+    pub(crate) moat_room: crate::moats::Room,
     /// Every line drawn in the match (see [`crate::drawn`]).
     pub(crate) drawings: crate::drawn::Drawings,
 }
@@ -1194,6 +1203,8 @@ impl Structures {
             drawing: vec![crate::drawn::NO_DRAWING; n],
             ashore: vec![false; n],
             moat: vec![0; n],
+            moat_ice: Vec::new(),
+            moat_room: Default::default(),
             drawings: crate::drawn::Drawings::default(),
         }
     }
@@ -2230,7 +2241,7 @@ impl Structures {
             }
             // In a Siege an engine's blow on a wall spreads along it (see
             // `siege_kit`).
-            if in_siege && matches!(breaker, Breaker::Siege | Breaker::Artillery) {
+            if in_siege && breaker.is_engine() {
                 let half = kind.is_some_and(|k| k.kit_twist == KitTwist::SpreadsHalf);
                 let percent = if half {
                     SPREAD_HALF_PERCENT

@@ -258,11 +258,6 @@ impl Flood {
         self.shallows.iter().map(|&(y, x)| (x, y))
     }
 
-    /// Whether `p` is on a summer ford.
-    pub fn on_shallows(&self, p: FxVec2) -> bool {
-        self.is_shallow(p.x.floor_int(), p.y.floor_int())
-    }
-
     /// Whether the tile `(x, y)` is a summer ford.
     pub(crate) fn is_shallow(&self, x: i32, y: i32) -> bool {
         self.shallows.binary_search(&(y, x)).is_ok()
