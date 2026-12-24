@@ -115,6 +115,7 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           alsa: 'true'
+      - uses: ./.github/actions/art
       - run: cargo test --workspace
       - name: Data reload tests (dev feature)
         if: runner.os == 'Linux'
@@ -203,6 +204,7 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           alsa: 'true'
+      - uses: ./.github/actions/art
       - name: Virtual screen and software Vulkan
         run: sudo apt-get install -y xvfb mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0
       - run: cargo build --release -p gc_game
@@ -233,11 +235,15 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           targets: aarch64-apple-darwin x86_64-apple-darwin
+      - uses: ./.github/actions/art
       - run: ./scripts/bundle-macos.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Grubcraft-macOS
-          path: target/Grubcraft-macOS.zip
+          # And the one without its art, when it has any ("Updates").
+          path: |
+            target/Grubcraft-macOS.zip
+            target/Grubcraft-macOS-without-art.zip
           retention-days: 14
       # After the upload, as on Windows. The runner's GPU is Apple's
       # paravirtual Metal device, so this catches shaders and pipelines that
@@ -258,6 +264,14 @@ jobs:
           test -d "$dir/.Grubcraft-old.app"
           test ! -e "$dir/.Grubcraft-update"
           codesign --verify --deep --strict "$dir/Grubcraft.app"
+          # The zip without art takes this copy's own, and the signature,
+          # which covers them, still holds.
+          small="$PWD/target/Grubcraft-macOS-without-art.zip"
+          if [ -f "$small" ]; then
+            rm -rf "$dir/.Grubcraft-old.app"
+            "$dir/Grubcraft.app/Contents/MacOS/grubcraft" --apply-update "$small"
+            codesign --verify --deep --strict "$dir/Grubcraft.app"
+          fi
           python3 scripts/smoke-run.py "$dir/Grubcraft.app/Contents/MacOS/grubcraft" 60 menu
 
   windows-exe:
@@ -266,12 +280,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/rust
+      - uses: ./.github/actions/art
       - run: ./scripts/bundle-windows.ps1
         shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
           name: Grubcraft-Windows
-          path: target/Grubcraft-Windows.zip
+          # And the one without its art, when it has any ("Updates").
+          path: |
+            target/Grubcraft-Windows.zip
+            target/Grubcraft-Windows-without-art.zip
           retention-days: 14
       # After the upload, so a failing smoke run still leaves the zip to download.
       # The zip as friends get it, on Windows' software adapter (WARP). WARP

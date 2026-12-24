@@ -52,6 +52,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# The art files lie in the bundle, sealed by its signature.
+python3 scripts/art-files.py fetch
+if [ -s assets/art.list ]; then
+  ditto assets/art "$APP/Contents/Resources/art"
+fi
+
 codesign --force --deep --sign - "$APP"
 # The zip holds the app and a read-me side by side.
 STAGE=target/macos-package
@@ -60,4 +66,11 @@ mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/Grubcraft.app"
 cp packaging/readme-macos.txt "$STAGE/Read me.txt"
 (cd "$STAGE" && rm -f ../Grubcraft-macOS.zip && ditto -c -k . ../Grubcraft-macOS.zip)
+# What an update downloads: the same signed app less its art, which the
+# updater puts back in (gc_platform/src/update.rs).
+rm -f target/Grubcraft-macOS-without-art.zip
+if [ -s assets/art.list ]; then
+  rm -r "$STAGE/Grubcraft.app/Contents/Resources/art"
+  (cd "$STAGE" && ditto -c -k . ../Grubcraft-macOS-without-art.zip)
+fi
 echo "Built target/Grubcraft-macOS.zip ($(lipo -archs "$APP/Contents/MacOS/grubcraft"))"

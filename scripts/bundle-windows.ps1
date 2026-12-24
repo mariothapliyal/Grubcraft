@@ -1,7 +1,7 @@
 # Build the Windows package: target/Grubcraft-Windows.zip, holding a
 # Grubcraft folder with grubcraft.exe, grubcraft.pdb, Microsoft's DXC shader
-# compiler (dxcompiler.dll, dxil.dll) and "Read me.txt". The exe embeds the
-# game data, models and sounds.
+# compiler (dxcompiler.dll, dxil.dll), the art files (art) and "Read me.txt".
+# The exe embeds the game data and sounds.
 # Run from anywhere on Windows: ./scripts/bundle-windows.ps1
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -64,6 +64,16 @@ Set-Content -Path (Join-Path $dir 'Read me.txt') -Value $text -Encoding UTF8
 
 $zip = 'target/Grubcraft-Windows.zip'
 if (Test-Path $zip) { Remove-Item -Force $zip }
+# What an update downloads: the same less its art files, which the updater
+# leaves where they are (gc_platform/src/update.rs).
+$small = 'target/Grubcraft-Windows-without-art.zip'
+if (Test-Path $small) { Remove-Item -Force $small }
+python scripts/art-files.py fetch
+if ($LASTEXITCODE -ne 0) { throw 'the art files could not be fetched' }
+if ((Get-Item assets/art.list).Length -gt 0) {
+    Compress-Archive -Path $dir -DestinationPath $small
+    Copy-Item -Recurse assets/art (Join-Path $dir 'art')
+}
 # Zipping the folder itself keeps "Grubcraft/" as the top level of the zip.
 Compress-Archive -Path $dir -DestinationPath $zip
 Write-Host "Built $zip"

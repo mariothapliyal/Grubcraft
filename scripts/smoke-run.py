@@ -12,6 +12,8 @@ frames grow the process or go by without pausing (docs/12-performance.md,
 "Hidden windows"). It also
 fails if the GPU driver reports any error: a single bad pipeline throws away
 every frame and leaves the window black (the October 2026 Mac black screen).
+Or if an art file beside the game is missing or damaged, or the GPU does not
+take the models.
 With "menu" it opens the main menu instead, with every effect on, as a player
 first sees the game. With a computer player's level it plays against that
 level instead of a Recruit (scripts/match-shots.py plays a General). The game's
@@ -104,7 +106,7 @@ def main():
     if run.returncode != 0:
         problems.append(f"exit code {run.returncode}")
     log_text = read_log(app_dir)
-    for word in ("PANIC", "GPU device lost", "GPU error"):
+    for word in ("PANIC", "GPU device lost", "GPU error", "art file off", "art files off", "models off"):
         if word in log_text or word in run.stderr:
             problems.append(f"the log says {word!r}")
     if LOG_SAYS and LOG_SAYS not in log_text:

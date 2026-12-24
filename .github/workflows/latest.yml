@@ -56,18 +56,20 @@ jobs:
           cd dist
           sha256sum Grubcraft-*.zip | tee SHA256SUMS
           # What the game's updater reads (gc_platform::update::Release):
-          # the commit, its time, and each zip's size and checksum.
+          # the commit, its time, each zip's size and checksum, and the art
+          # files the build needs (they are on the release "art").
           {
             echo "commit $GITHUB_SHA"
             echo "time $time"
-            for zip in Grubcraft-macOS.zip Grubcraft-Windows.zip; do
+            for zip in Grubcraft-*.zip; do
               echo "file $zip $(stat -c %s "$zip") $(grep " $zip\$" SHA256SUMS | cut -d' ' -f1)"
             done
+            sed 's/^/art /' ../src/assets/art.list
           } | tee build.txt
           # Remove the old release and its tag. Nothing to remove the first time.
           gh release delete latest --cleanup-tag --yes || true
           gh release create latest \
-            Grubcraft-macOS.zip Grubcraft-Windows.zip SHA256SUMS \
+            Grubcraft-*.zip SHA256SUMS \
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Grubcraft latest (main @ $short)" \

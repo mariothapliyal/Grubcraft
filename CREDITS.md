@@ -43,6 +43,7 @@ The stand-ins are simplified and recoloured by the baker (team colours, fewer tr
 | 3D Lowpoly Samurai with Animations | null-painter-error | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://opengameart.org/content/3d-lowpoly-samurai-with-animations-fbx-format |
 | Spider [Animated] | PantherOne | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://opengameart.org/content/spider-animated |
 | Battlecry (layered with other voices and pitched, in the Ember Clans' battle cries) | spookymodem | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://opengameart.org/content/battlecry |
+| Bones and skulls of the Carrion Concord's new models and the graves, reshaped and simplified from BodyParts3D | BodyParts3D, © The Database Center for Life Science | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://dbarchive.biosciencedbc.jp/en/bodyparts3d/ |
 
 If we change either model, say so in the credit ("adapted from ..."). The battle cries are made by layering and pitching recordings, which the credit says.
 

@@ -514,9 +514,18 @@ pub fn clean_up_after_update() {
 
 /// `grubcraft --apply-update <zip>`: swap the zip into this install and
 /// quit, as the Update button does after its download (CI runs this on
-/// the zip it built, on the Mac and Windows). Returns the exit code.
+/// the zips it built, on the Mac and Windows). One without art files gets
+/// this install's. Returns the exit code.
 pub fn apply_from_command_line(zip: &std::path::Path) -> i32 {
-    match Install::current().and_then(|install| install.apply(zip).map(|()| install)) {
+    let without_art = zip_names().is_some_and(|[_, name]| zip.ends_with(name));
+    let apply = |install: &Install| {
+        if !without_art {
+            return install.apply(zip);
+        }
+        let art: Vec<Piece> = gc_art::files::list().iter().map(piece).collect();
+        install.apply_with_art(zip, &art, &downloads()?.join(ART))
+    };
+    match Install::current().and_then(|install| apply(&install).map(|()| install)) {
         Ok(install) => {
             eprintln!("update applied to {}", install.root.display());
             0

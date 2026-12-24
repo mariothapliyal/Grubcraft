@@ -105,24 +105,32 @@ The packs are not committed.
 
 ## Shipping the packs beside the game
 
-**Not wired yet**: the game still has its art inside the program, and nothing calls this. The first match does not need it. All four factions do: their 2.3 GB would pass the 2 GB a Windows program may have, and the Mac app would hold them twice.
+The packs are too big to build into the game: all four factions' 2.3 GB would pass the 2 GB a Windows program may have, and the Mac app would hold them twice. They lie beside it as compressed files, which it reads when it starts.
+
+**No art has been released yet**: `assets/art.list` is empty, so builds have no art files and everything below does nothing. Putting files on the art release makes them public for good, which is Mario's decision.
+
+### While art is being made
+
+Put `.pak` files in `assets/revamp/` (git ignores it), or name another folder in `GRUBCRAFT_ART`. While the list is empty the game reads them as they are when it starts: no rebuild, nothing to compress. A model takes the place of the built-in one of its name.
+
+### Releasing art
+
+1. `gc_artbake --ship PACKS --out ART`.
+2. `scripts/art-files.py publish ART --public` adds the files the release `art` lacks. By hand only; nothing in CI calls it. Never remove a file from that release: builds that are out there name it.
+3. Commit `ART/art.list` as `assets/art.list`, with the packs' configs.
+
+From then on `scripts/art-files.py fetch` brings the files into `assets/art/` (git ignores it), checking each hash; CI keeps them in its cache (`.github/actions/art`). The bundle scripts put them in `Grubcraft.app/Contents/Resources/art` before signing, and in `Grubcraft/art` on Windows.
+
+### How it works
 
 `gc_artbake --ship PACKS --out ART` compresses every pack of a folder with zstd and writes `art.list`, which has a line per file: the pack's name, both sizes and the file's SHA-256 ([`gc_assets::shipped`](../crates/gc_assets/src/shipped.rs)). `.pak` files stay as they are, so deleting that module and `ship.rs` undoes it.
 
 - **Why zstd and not xz**: xz is about a tenth smaller, but too slow to read at every start, so the game would unpack 2.3 GB at its first run and keep both. The packs' own bytes unpack from zstd in about 4 seconds on one thread, and the 16 MB frames let several share the work.
-- **Knowing its art**: the program is to have the list compiled in. It needs exactly those files; the size of each is checked at start, each frame's checksum as it is unpacked, and the SHA-256 after a download only.
-- **Missing or damaged**: say which file, and offer to fetch it again. Never play on with boxes.
-- **Updates**: a file's name has its hash, so an update fetches the names the install lacks and deletes those the new list has not. The split of models over packs should then stay as it is: `trial.py` moves models between packs when one is added, so commit the configs before the first release.
-
-What whoever wires it has to deal with:
-
-1. **Memory**: art inside the program is read from it page by page, art from a file is on the heap. Unpack, upload and drop one pack at a time. Joining all of them first, as `gc_art`'s build script does, would take over 4 GB.
-2. **Mac**: the files go in `Contents/Resources` before `bundle-macos.sh` signs the app, since any later change breaks its seal. An app started from its download folder may not see files beside itself.
-3. **Windows**: `gc_platform::update` never deletes files a new version dropped.
-4. **The updater** fetches one whole zip under a name the installed copies know, so the first release with art must still be such a zip: about 1.1 GB with all four, under GitHub's 2 GB.
-5. **Releases**: `latest.yml` deletes and makes its release anew at every push. The art needs a release of its own that stays.
-6. **CI**: the packs are too much for git, so the build has to fetch them by hash and keep them.
-7. **`smoke-run.py`** has to fail when art is missing.
+- **Knowing its art**: the program has the list compiled in and wants exactly those files. The size of each is checked at the start and each frame's checksum as it is unpacked; the SHA-256 only after a download or before a repair.
+- **Memory**: `gc_art::files::each` unpacks one file at a time. The tables of all are joined first (`models::load_all`, about 650 MB for all four factions, let go once the GPU has them), without their maps; a second round gives each file's maps to `Renderer::set_maps` and drops it.
+- **Missing or damaged**: the log names the file (`art file off`, which fails `smoke-run.py`), the main menu says so and offers Fetch them, and until then the built-in models of the same names are drawn. Once those are gone from the program, a match must not start without its art.
+- **Updates**: a file's name has its hash, so an update fetches the names the install lacks and deletes those the new list has not ([docs/10](10-architecture.md), Updates). The split of models over packs should then stay as it is: `trial.py` moves models between packs when one is added, so commit the configs before the first release.
+- **Installs from before**: they know only the whole zip, so that is still made under its old name: about 1.1 GB with all four factions, under GitHub's 2 GB.
 
 ## What the renderer must change
 
