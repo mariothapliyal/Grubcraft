@@ -430,14 +430,25 @@ fn computer_players_dam_and_open_the_spillway() {
                 .first()
                 .is_some_and(|_| r.dam_level(0) * 3 >= DAM_CREST * 2)
         {
-            full_at = Some(t);
-            // An enemy army wades the fords below, a regiment a ford tile,
-            // and two of its own fighters watch them.
             let below = gc_ai::river::below_dam(r, r.dams()[0].stretch());
             let tiles: Vec<(i32, i32)> = (r.ford_groups())
                 .filter(|(st, _)| below[1..].contains(st))
                 .flat_map(|(_, f)| f.iter().map(|&(y, x)| (x, y)))
                 .collect();
+            // (Not while its own army is about the fords: it would never
+            // let the flood go on that.)
+            let regs = &world.regiments;
+            let about = regs.iter().any(|v| {
+                let (x, y) = (v.position.x.floor_int(), v.position.y.floor_int());
+                v.owner == 0 && (tiles.iter()).any(|t| (t.0 - x).abs().max((t.1 - y).abs()) <= 24)
+            });
+            if about {
+                world.tick(&cmds);
+                continue;
+            }
+            full_at = Some(t);
+            // An enemy army wades the fords below, a regiment a ford tile,
+            // and two of its own fighters watch them.
             let mut put = 0;
             for &(x, y) in &tiles {
                 if put == 6 {
