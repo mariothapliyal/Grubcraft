@@ -14,7 +14,7 @@
 use alloc::vec::Vec;
 
 use super::dams::MAX_DAMS;
-use super::{Front, NONE, Rivers, Stretch, Turn, fronts_rise, weigh};
+use super::{Front, NONE, Rivers, Stretch, fronts_rise};
 use crate::flood::WADE_DEPTH;
 use crate::hash::StateHasher;
 use crate::nav::Nav;
@@ -119,9 +119,12 @@ pub(super) struct Bed {
     /// The furthest up and the nearest the mouth its tiles lie.
     first: u16,
     last: u16,
-    /// Its tiles as runs along each row (`[x, y, w, 1]`).
-    pub(super) runs: Vec<[i32; 4]>,
+    /// Its tiles, as `(y, x)`, sorted.
+    tiles: Vec<(i32, i32)>,
 }
+
+/// A tile of river bed as `(y, x)`, and which bed it is in.
+type BedTile = ((i32, i32), u16);
 
 /// The beds of the rivers on `terrain`'s map, `n` tiles a side, and their
 /// tiles as `(y, x)`, sorted, each with its bed.
@@ -131,7 +134,7 @@ pub(super) fn beds(
     n: i32,
     reach: &[u16],
     stretch_of: &[u16],
-) -> (Vec<Bed>, Vec<((i32, i32), u16)>) {
+) -> (Vec<Bed>, Vec<BedTile>) {
     let mut found: Vec<((u16, u16, u16), usize)> = Vec::new();
     for (i, (&r, &s)) in reach.iter().zip(stretch_of).enumerate() {
         let (x, y) = (i as i32 % n, i as i32 / n);
@@ -162,7 +165,7 @@ pub(super) fn beds(
             need,
             first: reaches.clone().max().unwrap_or(0),
             last: reaches.min().unwrap_or(0),
-            runs: crate::flood::runs_of(&cells),
+            tiles: cells,
         });
     }
     tiles.sort_unstable();
@@ -183,10 +186,16 @@ impl Rivers {
     /// How far dams above drop the water on tile `(x, y)` under its line,
     /// height units (0 off the rivers), fronts aside.
     pub fn low_at(&self, x: i32, y: i32) -> u16 {
+        self.still_at(x, y).1
+    }
+
+    /// How far the water on tile `(x, y)` is raised, and how far dams drop
+    /// it (nothing off the rivers), fronts aside.
+    pub(super) fn still_at(&self, x: i32, y: i32) -> (u16, u16) {
         index_in(self.side, x, y)
             .filter(|&i| self.stretch_of[i] != NONE)
-            .map_or(0, |i| {
-                self.levels.still(self.stretch_of[i], self.reach[i]).1
+            .map_or((0, 0), |i| {
+                self.levels.still(self.stretch_of[i], self.reach[i])
             })
     }
 
@@ -206,7 +215,7 @@ impl Rivers {
     /// Whether low water below a dam has bared the deep river at tile
     /// `(x, y)`, so it can be waded.
     pub fn bared(&self, x: i32, y: i32) -> bool {
-        self.beds_open > 0 && self.bed_at(x, y).is_some_and(|b| self.bed_open[b])
+        self.any_bared() && self.bed_at(x, y).is_some_and(|b| self.bed_open[b])
     }
 
     /// Whether dams have any river below them running low.
@@ -216,12 +225,26 @@ impl Rivers {
 
     /// Whether low water below a dam has bared any deep river.
     pub fn any_bared(&self) -> bool {
-        self.beds_open > 0
+        self.bed_open.any()
+    }
+
+    /// A stamp of which river beds are bared now, for whoever keeps a map of
+    /// where troops can wade (the computer players): 0 with none, and another
+    /// number whenever a bed opens or shuts.
+    pub fn bared_stamp(&self) -> u64 {
+        if !self.any_bared() {
+            return 0;
+        }
+        let mut h = StateHasher::new();
+        for &open in &self.bed_open.on {
+            h.u8(u8::from(open));
+        }
+        h.finish().max(1)
     }
 
     /// Every tile of river bed bared now, as `(x, y)`, row by row.
     pub fn bared_tiles(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
-        let any = self.beds_open > 0;
+        let any = self.any_bared();
         (self.bed_tiles.iter())
             .filter(move |t| any && self.bed_open[usize::from(t.1)])
             .map(|t| (t.0.1, t.0.0))
@@ -243,6 +266,21 @@ impl Rivers {
             .filter(|t| bares(&self.beds[usize::from(t.1)]))
             .map(|t| (t.0.1, t.0.0))
             .collect()
+    }
+
+    /// How far a closed dam at `reach` of stretch `s` would drop the river
+    /// at tile `(x, y)` once it has run low, height units.
+    pub fn would_lower(&self, s: usize, reach: u16, (x, y): (i32, i32)) -> u16 {
+        let Some(i) = index_in(self.side, x, y).filter(|&i| self.stretch_of[i] != NONE) else {
+            return 0;
+        };
+        let t = usize::from(self.stretch_of[i]);
+        if t == s {
+            return if self.reach[i] < reach { DAM_LOW } else { 0 };
+        }
+        let mut low = alloc::vec![0u16; self.stretches.len()];
+        self.lower_below(s, &mut low);
+        low[t]
     }
 
     /// Into `low` (one a stretch), how far a closed dam on stretch `s`
@@ -302,7 +340,7 @@ impl Rivers {
     /// Open each bed the low water has bared, and shut each the water has
     /// come back over, with the map's water `lift`.
     pub(super) fn weigh_beds(&mut self, lift: i32) {
-        if self.beds_open == 0 && self.levels.lowest() == 0 {
+        if !self.any_bared() && !self.running_low() {
             return;
         }
         for b in 0..self.beds.len() {
@@ -315,44 +353,21 @@ impl Rivers {
             if self.bed_open[b] {
                 need -= i32::from(BED_MARGIN);
             }
-            let Turn {
-                bed_opened,
-                bed_shut,
-                ..
-            } = &mut self.turn;
-            if weigh(
-                lowered && -water >= need,
-                b,
-                &mut self.bed_open,
-                bed_opened,
-                bed_shut,
-            ) {
-                if self.bed_open[b] {
-                    self.beds_open += 1;
-                } else {
-                    self.beds_open -= 1;
-                }
-            }
+            self.bed_open.weigh(b, lowered && -water >= need);
         }
     }
 
     /// The tiles, as `(y, x)`, of the beds the last tick bared (`open`) or
     /// put under again.
     pub(crate) fn changed_beds(&self, open: bool) -> Vec<(i32, i32)> {
-        let list = if open {
-            &self.turn.bed_opened
-        } else {
-            &self.turn.bed_shut
-        };
-        (list.iter())
-            .flat_map(|&b| &self.beds[usize::from(b)].runs)
-            .flat_map(|&[x, y, w, _]| (x..x + w).map(move |x| (y, x)))
+        (self.bed_open.changed(open).iter())
+            .flat_map(|&b| self.beds[usize::from(b)].tiles.iter().copied())
             .collect()
     }
 
     /// Hashed only while a dam lowers any water.
     pub(super) fn hash_low(&self, h: &mut StateHasher) {
-        if self.beds_open == 0 && self.levels.lowest() == 0 {
+        if !self.any_bared() && !self.running_low() {
             return;
         }
         for &l in &self.levels.low {
@@ -362,7 +377,7 @@ impl Rivers {
             h.u16(t.stretch);
             h.u16(t.down);
         }
-        for &open in &self.bed_open {
+        for &open in &self.bed_open.on {
             h.u8(u8::from(open));
         }
     }

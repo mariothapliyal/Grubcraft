@@ -4,7 +4,7 @@
 //! no way to the wall until its foot fill a tile of each row in.
 
 use gc_sim::scenario::NORTH;
-use gc_sim::{Command, StructureHandle, TICKS_PER_SECOND, World};
+use gc_sim::{Command, RegimentHandle, StructureHandle, TICKS_PER_SECOND, World};
 
 use super::arena::{
     Arena, Real, SOUTH, centre, grid, march, of, order, put_up, spawn, until_ticks,
@@ -45,7 +45,7 @@ fn run(real: &Real, report: &mut Report) {
     );
     let stats = &real.table.stats[usize::from(gate)];
     let span = GATE_X..GATE_X + i32::from(stats.width.max(stats.depth));
-    let mut pieces: Vec<_> = (RIVER.end + 1..TILES as i32)
+    let mut pieces: Vec<_> = (RIVER.end..TILES as i32)
         .filter(|x| !span.contains(x))
         .map(|x| (stone, (x, WALL_Y), 0))
         .collect();
@@ -83,15 +83,12 @@ fn run(real: &Real, report: &mut Report) {
         .collect();
     w.tick(&away);
 
-    // Ladders against the wall behind the water: they never touch it.
-    let foes = spawn(
-        &mut w,
-        1,
-        &[(katana, centre(TRY_X, 36)), (yari, centre(TRY_X + 8, 36))],
-        SOUTH,
-    );
+    // Ladders against the wall behind the water: they can only go round by
+    // the crossing, under the gate.
+    let party = [(katana, centre(TRY_X, 36)), (yari, centre(TRY_X + 8, 36))];
+    let foes = spawn(&mut w, 1, &party, SOUTH);
     let wall = piece(&w, (TRY_X, WALL_Y)).expect("a wall");
-    let climb = |world: &mut World, report: &mut Report| {
+    let climb = |world: &mut World, foes: &[RegimentHandle], report: &mut Report| {
         report.tick(
             world,
             &[order(
@@ -103,13 +100,21 @@ fn run(real: &Real, report: &mut Report) {
             )],
         );
     };
-    climb(&mut w, report);
+    climb(&mut w, &foes, report);
     let mut over = false;
     for _ in 0..HELD_SECONDS * SECOND {
         report.tick(&mut w, &[]);
-        over |= of(&w, &foes).any(|v| v.position.y.floor_int() >= MOAT.end);
+        over |= of(&w, &foes).any(|v| {
+            let (x, y) = (v.position.x.floor_int(), v.position.y.floor_int());
+            MOAT.contains(&y) && !(GATE_X - 2..span.end + 2).contains(&x)
+        });
     }
-    report.check("ladders don't reach the wall over the water", !over);
+    report.check("ladders get over the water by the crossing alone", !over);
+    let away: Vec<_> = (foes.iter())
+        .map(|&regiment| order(1, Command::RemoveRegiment { regiment }))
+        .collect();
+    w.tick(&away);
+    let foes = spawn(&mut w, 1, &party, SOUTH);
 
     // Both rows filled in, then up the wall.
     let start = w.tick_count();
@@ -140,7 +145,7 @@ fn run(real: &Real, report: &mut Report) {
         format!("two regiments fill a way over within {FILL_SECONDS} s"),
         MOAT.into_iter().all(|y| piece(&w, (TRY_X, y)).is_none()),
     );
-    climb(&mut w, report);
+    climb(&mut w, &foes, report);
     let start = w.tick_count();
     while !w.on_wall(foes[0]) && w.tick_count() - start < CLIMB_SECONDS * SECOND {
         report.tick(&mut w, &[]);

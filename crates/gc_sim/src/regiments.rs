@@ -1392,9 +1392,9 @@ impl Regiments {
         let models = self.models[i].max(1);
         let frontage = self.frontage[i].clamp(1, models);
         let marching = self.target[i].is_some();
-        let owner = self.tread(i);
+        let tread = self.tread(i);
         if !nav.has_map()
-            || (!marching && self.files[i] == frontage && !nav.on_bridge(owner, self.position[i]))
+            || (!marching && self.files[i] == frontage && !nav.on_bridge(tread, self.position[i]))
         {
             return;
         }
@@ -1425,12 +1425,12 @@ impl Regiments {
         let half = formation::block_size(files, models, fs, rs).1 / 2;
         let lines = [half + look, half, Fx::ZERO, -half];
         let (at, ahead) = (self.position[i], self.facing[i].to_vec());
-        let tight = !nav.open_around(owner, at, reach_tiles)
-            || lines.iter().any(|&a| nav.on_bridge(owner, at + ahead * a));
+        let tight = !nav.open_around(tread, at, reach_tiles)
+            || lines.iter().any(|&a| nav.on_bridge(tread, at + ahead * a));
         let reach = Fx::from_int(reach_tiles);
         let room = tight.then(|| {
             let here =
-                nav.room_across(owner, at, self.facing[i], reach, &lines, |p| terrain.wet(p));
+                nav.room_across(tread, at, self.facing[i], reach, &lines, |p| terrain.wet(p));
             // A narrows its route turns into just ahead (a gate, a
             // bridge's deck): it narrows to fit on the way up to it, so it
             // files in as a column instead of jamming the mouth broadside.
@@ -1445,9 +1445,9 @@ impl Regiments {
                     // (On it, there is no telling which way is across.)
                     let near =
                         d != FxVec2::ZERO && d.x.abs() < NARROWS_AHEAD && d.y.abs() < NARROWS_AHEAD;
-                    let narrows = near && !nav.open_around(owner, w, reach_tiles);
+                    let narrows = near && !nav.open_around(tread, w, reach_tiles);
                     narrows.then(|| {
-                        nav.half_width_across(owner, w, Angle::of_vec(d), reach, |p| terrain.wet(p))
+                        nav.half_width_across(tread, w, Angle::of_vec(d), reach, |p| terrain.wet(p))
                     })
                 });
             ahead.map_or(here, |width| here.min(width))

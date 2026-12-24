@@ -27,10 +27,8 @@ pub const HOLE_SECONDS: u16 = 60;
 /// The deep rivers' ice.
 #[derive(Clone, Debug)]
 pub struct Ice {
-    /// The deep river tiles that can freeze, as `(y, x)`, sorted, and as
-    /// runs along each row.
+    /// The deep river tiles that can freeze, as `(y, x)`, sorted.
     tiles: Arc<[(i32, i32)]>,
-    runs: Arc<[[i32; 4]]>,
     /// How cold this winter has been so far.
     cold: u32,
     /// Whether it bears troops now.
@@ -51,7 +49,6 @@ impl Ice {
             })
             .collect();
         Ice {
-            runs: crate::flood::runs_of(&tiles).into(),
             tiles: tiles.into(),
             cold: 0,
             thick: false,
@@ -69,6 +66,11 @@ impl Ice {
         self.thick && self.freezes(x, y) && self.hole(x, y).is_none()
     }
 
+    /// The deep river tiles that can freeze, as `(x, y)`, row by row.
+    pub fn tiles(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.tiles.iter().map(|&(y, x)| (x, y))
+    }
+
     /// Whether `(x, y)` is a tile of deep river that can freeze.
     pub(crate) fn freezes(&self, x: i32, y: i32) -> bool {
         self.tiles.binary_search(&(y, x)).is_ok()
@@ -83,9 +85,9 @@ impl Ice {
         self.holes.iter().map(|h| (h.0.1, h.0.0))
     }
 
-    /// The tiles that can freeze, as runs along each row.
-    pub(crate) fn runs(&self) -> &[[i32; 4]] {
-        &self.runs
+    /// The deep river tiles that can freeze, as `(y, x)`, sorted.
+    pub(crate) fn frozen(&self) -> &[(i32, i32)] {
+        &self.tiles
     }
 
     /// One second of the winter's cold: in `winter`, with `snow` falling,

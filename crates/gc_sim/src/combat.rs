@@ -2892,7 +2892,7 @@ impl Combat {
             let wing = across * me.extent_along(across);
             if [rear, rear + wing, rear - wing]
                 .iter()
-                .any(|&p| ground_ends(terrain, nav, regs.owner[i], map_tiles, me.centre, p))
+                .any(|&p| ground_ends(terrain, nav, regs.tread(i), map_tiles, me.centre, p))
                 || self.backs_into(regs, stances, i, me.centre + give)
             {
                 regs.disorder(i);

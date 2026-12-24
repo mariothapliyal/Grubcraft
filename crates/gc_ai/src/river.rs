@@ -120,7 +120,8 @@ pub fn crossing_seconds(regiments: usize, width: u32) -> u32 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Crest {
     /// The ford's tiles, as `(column, row)`, sorted by row (with any summer
-    /// fords on its stretch), but for those a bridge spans.
+    /// fords on its stretch, and the deep bed a dam above has bared there),
+    /// but for those a bridge spans.
     pub ford: Vec<(i32, i32)>,
     /// The ford's middle, in tiles.
     pub at: Vec2,
@@ -185,7 +186,8 @@ pub fn crests(world: &World) -> Vec<Crest> {
         .collect();
     let high = (HIGH_SECONDS + FALL_SECONDS) * TICKS_PER_SECOND;
     let mut out = Vec::new();
-    for (s, fords) in rivers.ford_groups() {
+    for (s, fords) in &ways_over(rivers) {
+        let s = *s;
         // When each crest gets there and falls again.
         let mut coming: Vec<(u32, u32, Band, bool, Vec2)> = (fronts.iter())
             .filter_map(|&(f, from, warned)| {
@@ -226,6 +228,61 @@ pub fn crests(world: &World) -> Vec<Crest> {
         );
     }
     out
+}
+
+/// The tiles troops wade over each stretch of river, as `(row, column)`
+/// sorted, by stretch: its fords and summer fords, and any deep bed the low
+/// water below a dam has bared.
+pub fn ways_over(rivers: &Rivers) -> Vec<(usize, Vec<(i32, i32)>)> {
+    let mut out: Vec<_> = (rivers.ford_groups())
+        .map(|(s, fords)| (s, fords.to_vec()))
+        .collect();
+    if !rivers.any_bared() {
+        return out;
+    }
+    for (x, y) in rivers.bared_tiles() {
+        let Some(s) = rivers.stretch_at(x, y) else {
+            continue;
+        };
+        match out.iter_mut().find(|g| g.0 == s) {
+            Some(g) => g.1.push((y, x)),
+            None => out.push((s, vec![(y, x)])),
+        }
+    }
+    for (_, tiles) in &mut out {
+        tiles.sort_unstable();
+        tiles.dedup();
+    }
+    out
+}
+
+/// The widest water [`leads_over`] looks across, tiles.
+const WIDEST: i32 = 20;
+
+/// Whether troops can wade from bank to bank over the water tile `t`
+/// (straight or slantwise), where `wades` says which deep tiles they can
+/// besides the ground's own fords.
+pub fn leads_over(
+    terrain: &crate::terrain::Terrain,
+    t: (i32, i32),
+    wades: impl Fn((i32, i32)) -> bool,
+) -> bool {
+    let lands = |(dx, dy): (i32, i32)| {
+        for k in 0..WIDEST {
+            let at = (t.0 + dx * k, t.1 + dy * k);
+            let p = tile_mid(at);
+            if !terrain.water(p) && terrain.walkable(p) {
+                return true;
+            }
+            if terrain.blocked(p) && !wades(at) {
+                return false;
+            }
+        }
+        false
+    };
+    [(1, 0), (0, 1), (1, 1), (1, -1)]
+        .iter()
+        .any(|&(dx, dy)| lands((dx, dy)) && lands((-dx, -dy)))
 }
 
 /// The soonest crest in `crests` a mind of `level` with eyes at `eyes`
@@ -334,7 +391,7 @@ pub fn drowns<'a>(
 ) -> Option<u32> {
     let rivers = world.flood().rivers();
     let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
-    let s = rivers.stretch_at(x, y)?;
+    rivers.stretch_at(x, y)?;
     let land = world.terrain();
     if land.on_deck(to_fx_vec(p)) {
         return None;
@@ -353,13 +410,13 @@ pub fn drowns<'a>(
     let above = land.height(to_fx_vec(p)) - i32::from(land.tile_level(x, y));
     let step = i32::from(PLAIN_STEP);
     let need = above - above.rem_euclid(step) + step / 2 + i32::from(WADING_DEPTH);
-    if i32::from(rivers.reading(s, land.rise()).rise) >= need {
+    if i32::from(land.rise()) + rivers.over_plain(x, y)? >= need {
         return Some(0);
     }
     let still = i32::from(land.rise()) + i32::from(rivers.swell(x, y));
     (rivers.fronts())
         .filter(|f| front_seen(rivers, f, level, eyes.clone()))
-        .filter_map(|f| rivers.arriving(s, f))
+        .filter_map(|f| rivers.arriving_on_plain(x, y, f))
         .filter(|c| still + i32::from(c.crest) >= need)
         .map(|c| c.seconds)
         .min()

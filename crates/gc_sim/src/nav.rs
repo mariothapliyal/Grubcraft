@@ -230,9 +230,10 @@ struct Grid {
     /// Deep-water cells low water has made wadeable (see
     /// [`Nav::set_exposed_all`]). Empty until the first low water.
     exposed: Cells<bool>,
-    /// Cells barred to those who walk this grid (see
-    /// [`Nav::set_barred_all`]). Empty but on a grid of heavy loads.
-    barred: Cells<bool>,
+    /// How many things bar each cell to those who walk this grid (ice, a
+    /// high ford: see [`Nav::set_barred_all`]). Empty but on a grid of heavy
+    /// loads.
+    barred: Cells<u8>,
     /// Finished bridge tiles on each cell (see [`Nav::set_bridged_all`]):
     /// open at [`DECK`] cost over deep water or a flood, unless a building
     /// stands there too. Empty until the first bridge.
@@ -292,7 +293,7 @@ impl Grid {
 
     /// Whether cell `c` is barred to those who walk this grid.
     fn is_barred(&self, c: usize) -> bool {
-        self.barred.get(c).copied().unwrap_or(false)
+        self.barred.get(c).is_some_and(|&n| n > 0)
     }
 
     /// Whether low water or ice has made cell `c` passable.
@@ -1657,10 +1658,14 @@ impl Nav {
     /// on them (always, with no map). Thicket stands on its tiles too (see
     /// [`Nav::standing`]), and is cleared before a building goes up, and a
     /// gate replaces its owner's wall tiles, so `spare` says how many of the
-    /// things standing on a tile will be gone by then.
+    /// things standing on a tile will be gone by then. One that `leans` (a
+    /// tile of a drawn line) needs only some of its ground to be walkable:
+    /// it goes right up to a cliff or the water, and shuts the strip of
+    /// bank there.
     pub(crate) fn footing(
         &self,
         tiles: [i32; 4],
+        leans: bool,
         spare: impl Fn(i32, i32) -> u8,
     ) -> Result<(), Refusal> {
         // Buildings and thicket stand on every side's grid alike.
@@ -1670,7 +1675,13 @@ impl Nav {
         let [x0, y0, x1, y1] = g.cells(tiles).ok_or(Refusal::OffMap)?;
         let cells = || (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
         let at = |(cx, cy)| g.idx(cx, cy) as usize;
-        if cells().any(|c| g.ground[at(c)] == BLOCKED || g.is_flooded(at(c))) {
+        let rough = |c| g.ground[at(c)] == BLOCKED;
+        let off = if leans {
+            cells().all(rough)
+        } else {
+            cells().any(rough)
+        };
+        if off || cells().any(|c| g.is_flooded(at(c))) {
             return Err(Refusal::Rough);
         }
         // Nothing is built on a bridge.
@@ -1909,7 +1920,7 @@ impl Nav {
     /// Whether `party`'s regiments can walk from `from` to one that stands
     /// at `to` (or, if it stands on blocked ground, to beside it). True
     /// where that can't be told (no map, or no open ground near `from`).
-    pub(crate) fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
+    pub fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
         let Some(grid) = self.grid_of(party) else {
             return true;
         };

@@ -166,7 +166,7 @@ pub(crate) fn stakes_bite(
             continue;
         }
         let tile = (p.x.floor_int(), p.y.floor_int());
-        let Some(s) = structures.stakes_at(tile) else {
+        let Some(s) = structures.walked_at(tile, Role::Stakes) else {
             continue;
         };
         if structures.owner_of(s) == regs.owner[i] {
@@ -192,12 +192,13 @@ impl Structures {
             .any(|&((_, ty), _)| ty >= y && ty < y + d)
     }
 
-    /// The finished stake tile standing at `tile`, if any.
-    fn stakes_at(&self, tile: (i32, i32)) -> Option<usize> {
+    /// The finished tile of a `role` that is walked through standing at
+    /// `tile`, if any.
+    pub(crate) fn walked_at(&self, tile: (i32, i32), role: Role) -> Option<usize> {
         let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
         let &(t, s) = self.walked_tiles.get(at)?;
         let s = s as usize;
-        (t == tile && self.finished(s) && self.stats_of(s).role == Role::Stakes).then_some(s)
+        (t == tile && self.finished(s) && self.stats_of(s).role == role).then_some(s)
     }
 }
 

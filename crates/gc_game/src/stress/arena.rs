@@ -116,14 +116,14 @@ impl Arena {
         });
     }
 
-    /// Deep water whose banks shelve down to it over `edge` tiles, a tile
-    /// deep: nobody wades it, until a dam above runs it low.
+    /// Deep water whose banks shelve down to it over `edge` tiles,
+    /// three quarters of a tile deep: nobody wades it, until a dam above runs it low.
     pub fn shelving_river(&mut self, xs: Range<i32>, ys: Range<i32>, edge: i32) {
         let shape = Arena::rect(xs, ys);
         self.paint().terrain.push(TerrainOp {
             shape,
             mode: Mode::Set,
-            height: WATER_LINE - 16,
+            height: WATER_LINE - 12,
             edge,
             to: None,
         });
@@ -481,16 +481,20 @@ pub(crate) fn raise_dam(
             .worker;
     let builder = spawn(world, 0, &[(worker, centre(from.0, from.1))], EAST)[0];
     let path = gc_sim::drawn::DrawnPath::straight((*span.start(), row + 1), (*span.end(), row + 1));
+    let weir = real.building("Stone Weir");
     let drawn = world.tick(&[order(
         0,
         Command::DrawLine {
             regiment: Some(builder),
-            building: real.building("Stone Weir"),
-            path,
+            building: weir,
+            path: path.clone(),
             width: 3,
         },
     )]);
-    assert_eq!(drawn.commands_applied, 1, "the dam is drawn");
+    if drawn.commands_applied != 1 {
+        let why = world.dam_preview(0, weir, &gc_sim::walls::Line::drawn(path, 3));
+        panic!("the dam is refused: {why:?}");
+    }
     let held = until_ticks(world, 900, |w| {
         w.flood()
             .rivers()

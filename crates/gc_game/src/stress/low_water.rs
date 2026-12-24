@@ -26,8 +26,9 @@ const STORES: u32 = 1_000;
 const RIVER: core::ops::Range<i32> = 60..66;
 const EDGE: i32 = 3;
 const DAM_SPAN: core::ops::RangeInclusive<i32> = 55..=70;
-const DAM_ROW: i32 = 30;
-const BUILDER: (i32, i32) = (52, 31);
+/// (Its three rows lie in one stretch of the river.)
+const DAM_ROW: i32 = 26;
+const BUILDER: (i32, i32) = (52, 27);
 const KEEP: (i32, i32) = (20, 8);
 /// The three columns: the row each starts on.
 const COLUMNS: [i32; 3] = [56, 84, 112];

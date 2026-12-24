@@ -236,6 +236,11 @@ impl Armour {
 }
 
 impl Breaker {
+    /// Whether it is an engine: a ram, a cart or the like.
+    pub(crate) fn is_engine(self) -> bool {
+        matches!(self, Breaker::Siege | Breaker::Artillery)
+    }
+
     pub fn from_u8(v: u8) -> Option<Breaker> {
         [
             Breaker::Regiment,
@@ -1091,6 +1096,10 @@ pub struct Structures {
     pub(crate) gapped: Vec<bool>,
     pub(crate) under_fire: Vec<bool>,
     pub(crate) seized: Vec<StructureHandle>,
+    /// The channel tiles iced over now, as `(x, y)`, sorted, and room to
+    /// weigh them in.
+    pub(crate) moat_ice: Vec<(i32, i32)>,
+    pub(crate) moat_room: crate::moats::Room,
     /// Every line drawn in the match (see [`crate::drawn`]).
     pub(crate) drawings: crate::drawn::Drawings,
 }
@@ -1208,6 +1217,8 @@ impl Structures {
             gapped: vec![false; n],
             under_fire: vec![false; n],
             seized: Vec::with_capacity(n),
+            moat_ice: Vec::new(),
+            moat_room: Default::default(),
             drawings: crate::drawn::Drawings::default(),
         }
     }
@@ -1714,7 +1725,8 @@ impl Structures {
 
     /// Whether a building of type `building` may stand with its north-west
     /// tile at `tile`, turned `turn` quarter turns: on the map, on ground
-    /// regiments can walk, clear of other buildings (see `Nav::footing`),
+    /// regiments can walk (some of it, for a drawn line's), clear of other
+    /// buildings (see `Nav::footing`),
     /// and with no regiment standing on it (none looked for without `regs`:
     /// for laying out what is built later) or node (`nodes`) within it.
     /// `spare` counts what stands on a tile that will be gone first:
@@ -1739,7 +1751,7 @@ impl Structures {
             return Err(Refusal::Unknown);
         }
         let foot @ [_, _, w, d] = b.footprint(tile, turn);
-        nav.footing(foot, spare)?;
+        nav.footing(foot, b.flags & LINE != 0, spare)?;
         // No regiment's centre on ground it couldn't stand on once the
         // building is up.
         let margin = Fx::from_ratio(i32::from(CLEARANCE), CELLS_PER_TILE);
@@ -2249,7 +2261,7 @@ impl Structures {
             }
             // In a Siege an engine's blow on a wall spreads along it (see
             // `siege_kit`).
-            if in_siege && matches!(breaker, Breaker::Siege | Breaker::Artillery) {
+            if in_siege && breaker.is_engine() {
                 let half = kind.is_some_and(|k| k.kit_twist == KitTwist::SpreadsHalf);
                 let percent = if half {
                     SPREAD_HALF_PERCENT
@@ -2495,8 +2507,8 @@ impl Structures {
                 h.u32(self.drawing[i]);
                 h.u8(u8::from(self.ashore[i])
                     | self.moat[i] << 1
-                    | u8::from(self.gapped[i]) << 3
-                    | u8::from(self.under_fire[i]) << 4);
+                    | u8::from(self.gapped[i]) << 4
+                    | u8::from(self.under_fire[i]) << 5);
             }
             if self.stats_of(i).flags & LARVAE != 0 {
                 h.u8(self.larvae[i]);

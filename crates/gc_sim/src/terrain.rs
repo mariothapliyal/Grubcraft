@@ -848,16 +848,15 @@ impl Terrain {
         // Only ground a river could reach asks after its water.
         let rise = match &self.rivers {
             Some(w) if w.moves() && h < line + i32::from(w.most()) => {
-                w.rise_at(p.x.floor_int(), p.y.floor_int())
+                // (Not on land walls or banks keep dry.)
+                w.rise_at(p.x.floor_int(), p.y.floor_int())?
             }
             _ => 0,
         };
         // Over land a river has risen over, as far as the water stands
         // over it, not above the line.
         let up = (line + rise - h).clamp(0, rise.max(0)) as u16;
-        let kept =
-            || (self.rivers.as_ref()).is_some_and(|w| w.keeps(p.x.floor_int(), p.y.floor_int()));
-        (h < line + rise && !self.on_deck(p) && !kept()).then_some(up)
+        (h < line + rise && !self.on_deck(p)).then_some(up)
     }
 
     /// The flow layer, one [`Flow`] byte a tile (empty: still water).
@@ -887,17 +886,9 @@ impl Terrain {
         (self.rivers.as_ref())
             .filter(|w| w.most() > 0)
             .map_or(0, |w| {
-                w.rise_at(p.x.floor_int(), p.y.floor_int()).max(0) as u16
+                let rise = w.rise_at(p.x.floor_int(), p.y.floor_int());
+                rise.unwrap_or(0).max(0) as u16
             })
-    }
-
-    /// How far a dam up the river has dropped the water under its line on
-    /// the tile at `p` (0 off the rivers, and above no dam; see
-    /// [`crate::rivers::low`]).
-    pub fn river_low(&self, p: FxVec2) -> u16 {
-        (self.rivers.as_ref()).filter(|w| w.moves()).map_or(0, |w| {
-            (-w.rise_at(p.x.floor_int(), p.y.floor_int())).max(0) as u16
-        })
     }
 
     /// Whether `p` is in a river that is up ([`crate::rivers::DEEP_RISE`]
@@ -1167,6 +1158,14 @@ impl Terrain {
     /// flood); never off the map.
     pub(crate) fn tile_under_water(&self, x: i32, y: i32) -> bool {
         index_in(self.tiles, x, y).is_some_and(|i| self.height[i] < self.level_of(i))
+    }
+
+    /// How far tile `at` lies over the level of the water of tile `water`,
+    /// height units; `None` off the map.
+    pub(crate) fn over_water(&self, at: (i32, i32), water: (i32, i32)) -> Option<i32> {
+        let i = index_in(self.tiles, at.0, at.1)?;
+        let j = index_in(self.tiles, water.0, water.1)?;
+        Some(i32::from(self.height[i]) - i32::from(self.level_of(j)))
     }
 
     /// Whether something at `from` fights downhill against something at `to`.
