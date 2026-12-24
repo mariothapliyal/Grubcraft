@@ -1,4 +1,4 @@
-"""Back-banner (sashimono) cloth: 0.40 x 1.10 m, red and indigo, original pinwheel crest, folds, woven 2048 x 5632 maps.
+"""Back-banner (sashimono) cloth: 0.40 x 1.10 m, red and indigo, five-leaf army crest, folds, woven 2048 x 5632 maps.
 Origin = middle of the top (pinned) edge, hangs down -Y, back of the cloth faces +Z. Usage: python build_banner_cloth.py OUTDIR"""
 import sys, os
 import numpy as np
