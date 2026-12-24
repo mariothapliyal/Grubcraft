@@ -24,16 +24,16 @@ POSES = {
                   head=(-2, 3), left=('grip', 1.16, (-0.2, 0.9, 0.0), 0.0158), right=('grip', 0.78, (0.3, 0.9, 0.0), 0.0158), sword='sheath', spear='level'),
     'march1': dict(pelvis=(0.0, 0.885, 0.03), lean=3, twist=5, pyaw=0,
                    feet=dict(L=(0.10, 0.34, 4, 0), R=(-0.10, -0.30, -4, 38)),
-                   head=(0, 0), left=('swing', 0.30, 0.40), right=('grip', 1.12, (0.8, 0.0, -0.6), 0.0158), sword='sheath', spear='upright'),
+                   head=(0, 0), left=('swing', 0.22, 0.56), right=('grip', 1.12, (0.8, 0.0, -0.6), 0.0158), sword='sheath', spear='upright'),
     'march2': dict(pelvis=(0.0, 0.885, 0.03), lean=3, twist=-5, pyaw=0,
                    feet=dict(L=(0.10, -0.30, 4, 38), R=(-0.10, 0.34, -4, 0)),
-                   head=(0, 0), left=('swing', -0.28, 0.42), right=('grip', 1.12, (0.8, 0.0, -0.6), 0.0158), sword='sheath', spear='upright'),
+                   head=(0, 0), left=('swing', -0.18, 0.57), right=('grip', 1.12, (0.8, 0.0, -0.6), 0.0158), sword='sheath', spear='upright'),
 }
 
 VARIANTS = {
-    1: dict(name='A', banner=True, sode=2, jaw=1.0, nose=1.0, brow=1.0, hatR=0.235, hatH=0.112),
-    2: dict(name='B', sode=2, jaw=0.90, nose=0.88, brow=0.8, hatR=0.25, hatH=0.100),
-    3: dict(name='C', sode=1, jaw=1.10, nose=1.10, brow=1.35, hatR=0.225, hatH=0.125),
+    1: dict(name='A', banner=True, sode=2, kote=False, jaw=1.0, nose=1.0, brow=1.0, hatR=0.235, hatH=0.112),
+    2: dict(name='B', banner=False, sode=0, kote=False, jaw=0.90, nose=0.88, brow=0.8, hatR=0.255, hatH=0.098),
+    3: dict(name='C', banner=True, bw=0.07, sode=1, kote=True, jaw=1.10, nose=1.10, brow=1.35, hatR=0.222, hatH=0.128),
 }
 
 

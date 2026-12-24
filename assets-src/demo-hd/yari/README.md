@@ -1,11 +1,12 @@
-# Yari ashigaru (demo-hd), variant A
+# Yari ashigaru (demo-hd), variants A, B, C
 
 Blender-built demo models, not the game. Y-up, metres, +Z forward, character's left = +X, feet on y=0.
 One static mesh per glb, one material, closed solids with outward faces (checked per part: watertight, positive volume).
 
-Files: `A/yari_A_<pose>_lod<N>.glb`, poses `stand`, `brace`, `march1`, `march2`; lod0 about 40.2k, lod1 8.1k, lod2 2.1-2.8k triangles.
-Textures (2048x2560, shared by all glbs of the variant, **external relative uris**, keep them next to the glbs):
-`yari_A_albedo.png`, `yari_A_normal.png` (glTF/GL +Y), `yari_A_orm.png` (R=AO, G=roughness, B=metal).
+Files: `<A|B|C>/yari_<V>_<pose>_lod<N>.glb`, poses `stand`, `brace`, `march1`, `march2`; lod0 about 40.2k, lod1 8.1k, lod2 2.1-2.8k triangles.
+Textures (2048x2560, shared by all glbs of a variant, **external relative uris**, keep them next to the glbs):
+`yari_<V>_albedo.png`, `yari_<V>_normal.png` (glTF/GL +Y), `yari_<V>_orm.png` (R=AO, G=roughness, B=metal).
+Variants: A older rectangular face, back banner; B young oval face, pale skin, lean, wide flat hat, no banner, no shoulder plates, lighter faded jacket; C heavy square face with beard, wide banner, forearm guards, dark jacket and lighter trousers.
 Colour: one set. Saturated indigo jacket, trousers and back banner (the demo recolours blue to red); skin, wood, iron, lacquer, rope stay unsaturated; no red anywhere.
 
 Kit: MakeHuman body posed with its skeleton (hands closed on the shaft), indigo jacket and wide trousers fitted to the posed body, dark lacquer chest plate and short plate skirt, small shoulder plates, shin guards, straw sandals, conical jingasa with chin cord, hair tied at the back, short sword at the belt, 2.34 m spear (upright in stand/march in the right hand, level in both hands in brace), back banner (sashimono) with a white mon.
@@ -14,7 +15,8 @@ Kit: MakeHuman body posed with its skeleton (hands closed on the shaft), indigo 
 ```
 pip install numpy scipy pillow fast-simplification   # bpy only for the preview renders
 python src/fetch_makehuman.py /tmp/mhd && export MH_DIR=/tmp/mhd
-python src/make_yari.py OUT --variants 1 --tex       # 1=A (2=B, 3=C not finished yet)
+python src/fetch_scans.py                              # ambientCG CC0 photoscans (SCAN_DIR, default /tmp/scan)
+python src/make_yari.py OUT --variants 1,2,3 --tex   # 1=A 2=B 3=C
 python src/prev_port.py 1 stand 0 out.png front,side,back,top   # flat-colour Blender preview, backfaces magenta
 python src/render_tex.py out.png 460 front,back,top A/yari_A_stand_lod0.glb   # textured Cycles render
 ```
@@ -23,11 +25,12 @@ The builder started from the samurai thread's scripts (same MakeHuman body), cha
 
 ## Sources and credits
 - Body mesh, skeleton, weights, shape targets: MakeHuman 1.x system assets, CC0 1.0 (https://github.com/makehumancommunity/makehuman). Downloaded at build time, not vendored.
-- Everything else (garments, armour, hat, spear, banner, textures) is original procedural work. No photoscans yet, nothing NC/ND, nothing from commercial games.
+- Photoscanned CC0 materials from ambientCG (https://ambientcg.com, CC0 1.0): Fabric045 (linen, jacket), Fabric062 (cotton weave, trousers, banner), Leather011 (leather), Metal032 (iron); fetched by `src/fetch_scans.py`, used for surface detail and roughness, tinted by our palette (code shared with the samurai thread's build).
+- Everything else (garments, armour, hat, spear, banner, face paint, faded indigo dye) is original procedural work. Nothing NC/ND, nothing from commercial games.
 
 ## Known flaws
-- Textures are procedural (no photoscans); cloth weave and lacing are plausible but not scan quality.
-- Variants B and C not done yet (the build already has their face/hat/colour settings, not checked).
-- LOD2 hands are plain fists; sleeve cuffs bulge a little at the wrist; faint seam at the neck.
-- Brace: the spear runs diagonally across the body (right hand at the hip, left hand forward); arms are natural but the stance is stiff.
-- No reference photo of a reenactor was available; built from written descriptions of ashigaru kit.
+- Sleeve cuffs end in a slightly flared disc at the wrist; faint seam at the neck; lod2 hands are plain fists.
+- Face paint is procedural (lids half closed, brow shadow) and still plain.
+- Brace: right hand at the hip, left hand forward, spear straight ahead; arms are natural but the stance is stiff.
+- Static meshes only; the shared skeleton is the samurai thread's job.
+- No reenactor reference photo was available; built from written descriptions of ashigaru kit.

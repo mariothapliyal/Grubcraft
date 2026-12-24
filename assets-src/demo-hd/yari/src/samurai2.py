@@ -14,9 +14,12 @@ from samurai import POSES, LOD, two_bone, sword_parts, saya, head_parts
 R_ = uvrect
 
 BODY = {
-    1: dict(age=0.66, muscle=0.62, weight=0.42, mods={'nose/nose-width-incr': 0.4, 'chin/chin-height-incr': 0.2, 'head/head-fat-incr': 0.0}),
-    2: dict(age=0.50, muscle=0.55, weight=0.36, mods={'nose/nose-width-decr': 0.3, 'head/head-oval': 0.0}),
-    3: dict(age=0.58, muscle=0.70, weight=0.48, mods={'chin/chin-prominent-incr': 0.4, 'head/head-fat-incr': 0.3}),
+    1: dict(age=0.70, muscle=0.52, weight=0.36, mods={'head/head-rectangular': 0.5, 'chin/chin-bones-incr': 0.5, 'nose/nose-hump-incr': 0.5,
+                                                      'cheek/l-cheek-volume-decr': 0.5, 'cheek/r-cheek-volume-decr': 0.5, 'forehead/forehead-scale-vert-incr': 0.3}),
+    2: dict(age=0.42, muscle=0.38, weight=0.24, mods={'head/head-oval': 0.7, 'chin/chin-width-decr': 0.4, 'nose/nose-scale-vert-decr': 0.4, 'nose/nose-point-up': 0.4,
+                                                      'cheek/l-cheek-bones-incr': 0.4, 'cheek/r-cheek-bones-incr': 0.4}),
+    3: dict(age=0.62, muscle=0.62, weight=0.64, mods={'head/head-square': 0.7, 'head/head-fat-incr': 0.4, 'chin/chin-prominent-incr': 0.5, 'nose/nose-scale-horiz-incr': 0.6,
+                                                      'nose/nose-flaring-incr': 0.4, 'cheek/l-cheek-volume-incr': 0.5, 'cheek/r-cheek-volume-incr': 0.5}),
 }
 _REST = {}
 
@@ -51,13 +54,13 @@ def sword_for(pose_name, rest):
         pelvis = pose.pt('root')
         # short sword (wakizashi) at the belt, left hip
         so = pelvis + Rp @ np.array([0.18, 0.20, 0.30])
-        ss = nz(Rp @ np.array([0.10, -0.10, -0.99]))
+        ss = nz(Rp @ np.array([0.17, -0.34, -0.92]))
         if PS['spear'] == 'upright':
             O = np.array([-0.27 + pelvis[0], 0.0, pelvis[2] + 0.20]); s = nz(np.array([0.0, 1.0, 0.03]))
         else:
             Rt = pose.R[rest.bi['spine03']]
-            s = nz(np.array([0.30, 0.10, 1.0]))
-            O = pelvis + Rp @ np.array([-0.15, 0.20, 0.20]) - s * 0.78
+            s = nz(np.array([0.0, 0.08, 1.0]))
+            O = pelvis + Rp @ np.array([-0.075, 0.20, 0.20]) - s * 0.78
         return dict(O=O, s=s, saya_hand_z=0.0, sheath_O=so, sheath_s=ss)
     return fn
 
@@ -260,6 +263,11 @@ def build2(vid, pose_name, lod):
         e.UV = np.stack([xx + (0.5 + L[:, 0] / 0.0235) * ww, yy + (0.5 - L[:, 1] / 0.0235) * hh], 1)
         if lod < 2:
             M.add(e.transformed(Rh, ep))
+            # heavy upper lid and a low lower lid so the eyes are not wide open
+            for ln, off, rad in (('lidU', (0, 0.0062, 0.0012), (0.0130, 0.0082, 0.0130)), ('lidL', (0, -0.0090, 0.0006), (0.0124, 0.0040, 0.0124))):
+                lid = ellipsoid(nm + ln, 'skin', off, rad, nu=n(14, 6), nv=n(8, 4))
+                x0, y0, du, dv = R_('skin'); lid.UV = np.tile([x0 + du * 0.5, y0 + dv * 0.5], (len(lid.V), 1))
+                M.add(lid.transformed(Rh, ep))
     # hands, feet
     def skin_uv(Vw):
         x, y, w, h = R_('skin')
@@ -410,7 +418,7 @@ def add_armour(c, M, tor, V, D):
                     G[ia, ih] = top_pt + dn * sdist + dirh * (0.010 * j)
             M.add(patch_solid('kusazuri%d_%d' % (k, j), 'lame', G, 0.008, R_('lame'), normal_hint=nu))
     # sode (shoulder guards) with kimono sleeve under them
-    ns = V['sode'] if D.level < 2 else 2
+    ns = V['sode'] if D.level < 2 else min(V['sode'], 2)
     for side, sx in SIDES:
         h = c.info['hand' + side]
         S = pose.pt('upperarm01.' + side)
@@ -440,7 +448,7 @@ def add_armour(c, M, tor, V, D):
         d = nz(W - E)
         f_ = nz(c.ez - d * np.dot(c.ez, d))
         l_ = np.cross(d, f_)
-        if False:
+        if V.get('kote') and D.level < 2:
             for pk in range(3):
                 ang = np.radians(-60 + 60 * pk)
                 Gp = np.zeros((3, 5, 3))
