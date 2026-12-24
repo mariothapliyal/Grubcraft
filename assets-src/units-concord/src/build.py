@@ -6,7 +6,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils import Vector
 from mathutils.geometry import barycentric_transform
 import mats, geo
-from rig import Rig, write, quantise, GAME
+from rig import quat, trs, Rig, write, quantise, GAME
 T0 = time.time()
 def log(*a): print(f'[{time.time() - T0:6.1f}]', *a, flush=True)
 def b2(V): V = np.asarray(V, float); return np.stack([V[:, 0], -V[:, 2], V[:, 1]], 1)      # game -> Blender axes
@@ -293,7 +293,24 @@ class Unit:
             if len(k): V, W = V.copy(), W.copy(); V[k] = (np.linalg.inv(M[r]) @ M[l] @ np.c_[V[k], np.ones(len(k))].T).T[:, :3]; W[k] = 0; W[k, r] = 1; tw[k] = True
         return V, W, tw
 
+    def rest_body(self, n=31, press=.04, soil=.015):
+        """some deaths end with the back sunk in the ground: raise the root by a smooth curve, so that the body comes to rest on top of it"""
+        r = self.rig; ps = [p for p in self.parts if p['name'] not in ('Links', 'LinksL', 'LinksR')]; V = np.concatenate([p['v'] for p in ps]); W = np.concatenate([self.weights(p['bone'], p['v']) for p in ps]); k = W.argmax(1); held = [r.i[b] for b in ('Weapon', 'Shield') if b in r.i]; ok = ~np.isin(k, held); V, W = V[ok], W[ok]; J, w = quantise(W); w = w.astype(float); w /= w.sum(1, keepdims=True); J = J.astype(int)
+        root = [q for q in r.joints if r.par.get(q) not in r.joints and r.j['nodes'][q]['name'] != 'neutral_bone']; assert len(root) == 1; root = root[0]; us = np.linspace(0, 1, n)
+        for clip in r.clips:
+            if clip.split('_')[-1] not in ('Die', 'Death'): continue
+            up = np.array([max(-soil - np.quantile(r.skin(V, J, w, clip, u)[:, 1], press), 0) for u in us]); up = np.array([up[max(0, i - 2):i + 3].max() for i in range(n)]); up = np.convolve(np.r_[[0, 0], up, [up[-1]] * 2], [.1, .2, .4, .2, .1], 'valid'); up[0] = 0
+            log(clip, up[::5].round(3), len(V), np.quantile(r.skin(V, J, w, clip, 1.0)[:, 1], [0, .02, .04, .1, .5]).round(3))
+            if up.max() < .02: continue
+            i = r.joints.index(root); P0 = [r.pose(clip, u) for u in us]; par = np.eye(4); q = root; chain = []
+            while q in r.par: q = r.par[q]; x = r.j['nodes'][q]; chain.append(trs(x.get('translation', [0, 0, 0]), x.get('rotation', [0, 0, 0, 1]), x.get('scale', [1, 1, 1])))
+            for m in chain: par = m @ par
+            L = []
+            for g, y in zip(P0, up): g = g[i].copy(); g[1, 3] += y; L.append(np.linalg.inv(par) @ g)
+            r.patch.setdefault(clip, {})[root] = (us, np.array([m[:3, 3] for m in L]), np.array([quat(m[:3, :3]) for m in L])); log(clip, 'body raised at the end by', round(float(up[-1]), 3), 'most', round(float(up.max()), 3))
+
     def export(self, out):
+        if self.slug in ('bound-dead', 'the-usurer', 'lantern-wraiths', 'the-insolvent'): self.rest_body()
         self.rig.mend()
         rep = []
         for L in range(4):
