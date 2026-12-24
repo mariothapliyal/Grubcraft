@@ -101,6 +101,7 @@ pub mod tithe;
 pub mod towers;
 pub mod towns;
 pub mod traps;
+pub mod tricks;
 pub mod twists;
 pub mod veins;
 pub mod verdict;
@@ -176,7 +177,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 127;
+pub const SIM_VERSION: u32 = 128;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -504,6 +505,9 @@ pub struct UnitStats {
     /// defence standing still in close order (see
     /// [`UnitStats::melee_defence_in`]).
     pub discipline: bool,
+    /// What it does that these numbers don't say, and what it is to others
+    /// that do: the bits of [`tricks`].
+    pub tricks: u32,
 }
 
 impl UnitStats {
@@ -526,6 +530,7 @@ impl UnitStats {
             accuracy: self.accuracy.min(100),
             range: self.range.max(Fx::ZERO),
             morale: self.morale.min(100),
+            tricks: self.tricks & tricks::ALL,
             ..self
         }
     }
@@ -552,6 +557,9 @@ impl UnitStats {
         if self.mass != Mass::Medium || self.weapons() != 0 {
             h.u8(self.mass as u8);
             h.u8(self.weapons());
+        }
+        if self.tricks != 0 {
+            h.u32(self.tricks);
         }
     }
 
@@ -2645,6 +2653,10 @@ impl World {
             if let Some(c) = &mut self.conquest {
                 c.tend_plans(&mut self.nav, &mut self.regiments, &self.terrain);
             }
+        }
+        // Once the towers and the traps have killed too.
+        self.tricks();
+        if self.conquest.is_some() {
             // The tick's dead lie down and pay their Tithe, before the
             // count is cleared, and before a regiment trained now can take
             // the slot of one wiped out (which clears its count).
@@ -4721,7 +4733,7 @@ impl World {
         for i in (0..regs.alive.len()).filter(|&i| regs.alive[i] && friend(regs.owner[i])) {
             out.push(round(
                 combat::Block::of(regs, &self.units, i),
-                self.vision.sight(),
+                self.vision.sight(&self.units[usize::from(regs.unit[i])]),
             ));
         }
         let posts = self.vision.posts().filter(|&(owner, ..)| friend(owner));

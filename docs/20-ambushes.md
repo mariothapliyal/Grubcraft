@@ -131,7 +131,7 @@ Every faction can hide in woods. Unit traits that change the numbers come with t
 
 | Trait | Effect | Who |
 |---|---|---|
-| **Scout** | Spots hidden regiments at double distance | Ember Clans War Kite (*High Watch*), Choir Glass Striders, Concord outriders |
+| **Scout** | Spots hidden regiments at double distance | Ember Clans War Kite, Choir Glass Striders, Concord outriders |
 | **Stealthy** | Spotted at half distance; hides in grass while walking | Brood Skitterlings and Burrowers, Grubfolk hunters' companies |
 | **Tall** | Can't hide in grass; spotted at 1.5× distance in woods | Cavalry, monsters (Broodmother Bulk, Colossus Maw), siege engines |
 | **Detector** | Reveals hidden and burrowed regiments within a radius | Brood Drone-Moths (*Antennae*, 10 tiles) |

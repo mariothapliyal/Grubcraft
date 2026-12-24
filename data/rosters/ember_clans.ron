@@ -660,11 +660,12 @@
             abilities: [
                 (
                     name: "Kiai",
-                    kind: Active,
+                    kind: Autocast,
                     cooldown: 45.0,
                     radius: 6.0,
-                    effect: "A battle shout: enemy regiments in contact or within 6 tiles lose 12 morale; the samurai gain 5.",
+                    effect: "A battle shout as they meet the enemy, by themselves, at most every 45 s: enemy regiments within 6 tiles lose 12 morale; the samurai gain 5.",
                     primitives: [AreaPulse, ModifyMorale],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Formation Discipline",
@@ -705,6 +706,7 @@
                     kind: Passive,
                     effect: "+50% damage to routing regiments.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Wedge",
@@ -779,14 +781,16 @@
                     name: "Rocket Salvo",
                     kind: Passive,
                     radius: 3.0,
-                    effect: "Each volley bursts over a 3-tile radius and can hit friends. Cannot fire at targets closer than 10 tiles.",
+                    effect: "Each volley also bursts at half strength on every other regiment within 3 tiles of where it lands, friends too. Cannot fire at regiments closer than 10 tiles.",
                     primitives: [Damage, AreaPulse],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Screaming Fire",
                     kind: Passive,
                     effect: "Regiments hit lose 4 extra morale per salvo.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -827,9 +831,9 @@
                 (
                     name: "High Watch",
                     kind: Passive,
-                    radius: 18.0,
-                    effect: "Sees 18 tiles instead of the usual 12.",
+                    effect: "In fog of war it sees 44 tiles instead of the usual 32.",
                     primitives: [Reveal],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -866,6 +870,7 @@
                     radius: 10.0,
                     effect: "Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Bound Chains",

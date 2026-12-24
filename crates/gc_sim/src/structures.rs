@@ -902,6 +902,9 @@ pub struct Structures {
     /// many percent faster.
     pub(crate) haste_left: Vec<u16>,
     pub(crate) haste_percent: Vec<u8>,
+    /// The fewest hit points a repossessor has been paid to bring it down
+    /// to (see [`crate::tricks::REPOSSESS`]); `u32::MAX` for none.
+    repossessed: Vec<u32>,
     /// Root-veins, worked out each tick (see [`crate::veins`]): the slot
     /// each linked veins building links through, the linked slots, and the
     /// unlinked veins buildings looked at on the way.
@@ -1095,6 +1098,7 @@ impl Structures {
             larva_clock: vec![0; n],
             haste_left: vec![0; n],
             haste_percent: vec![0; n],
+            repossessed: vec![u32::MAX; n],
             vein_from: vec![crate::veins::UNLINKED; n],
             vein_linked: Vec::with_capacity(n),
             vein_cands: Vec::with_capacity(n),
@@ -1759,6 +1763,7 @@ impl Structures {
         self.larva_clock[i] = 0;
         self.haste_left[i] = 0;
         self.haste_percent[i] = 0;
+        self.repossessed[i] = u32::MAX;
         // A trap is hidden from all but its owner, fog or none.
         let stats = self.buildings[building as usize];
         self.traps += u32::from(stats.role == Role::Trap);
@@ -1848,6 +1853,13 @@ impl Structures {
         f & LINE != 0 && f & GROWN == 0
     }
 
+    /// Building slot `i` gains hit points it never had, unlike mending's:
+    /// a repossessor is paid for them too.
+    fn raise(&mut self, i: usize, hp: u32) {
+        self.hp[i] += hp;
+        self.repossessed[i] = self.repossessed[i].saturating_add(hp);
+    }
+
     /// Building slot `i`'s upgrade is done: it turns into its upgrade,
     /// keeping the damage it has taken.
     fn finish_upgrade(&mut self, i: usize) {
@@ -1856,7 +1868,7 @@ impl Structures {
         };
         let gain = u32::from(self.buildings[to as usize].hp)
             .saturating_sub(u32::from(self.stats_of(i).hp));
-        self.hp[i] += gain * HP_SCALE;
+        self.raise(i, gain * HP_SCALE);
         self.building[i] = to;
         self.restats = true;
     }
@@ -2162,7 +2174,16 @@ impl Structures {
                 continue;
             }
             let breaker = kind.map_or(Breaker::Regiment, |k| k.breaker);
+            let unpaid = self.hp[s].min(self.repossessed[s]);
             let dealt = self.blow(regs, kinds, unit, breaker, r, s);
+            if unit.has(crate::tricks::REPOSSESS) {
+                let stats = self.stats_of(s);
+                // What was mended since pays nobody twice.
+                let taken = u64::from(unpaid.saturating_sub(self.hp[s]));
+                let full = u64::from(u32::from(stats.hp) * HP_SCALE).max(1);
+                regs.repossess(r, taken * u64::from(stats.cost_grub), full);
+                self.repossessed[s] = unpaid.min(self.hp[s]);
+            }
             self.struck.push((target, regs.handle(r)));
             if self.hp[s] > 0 {
                 // A wall still standing answers the blow.
@@ -2231,7 +2252,8 @@ impl Structures {
         let risen = |left: u32| (rise * (full - u64::from(left)) / full) as u32;
         let before = risen(self.work_left[s]);
         self.work_left[s] = self.work_left[s].saturating_sub(hand * steps);
-        self.hp[s] = (self.hp[s] + risen(self.work_left[s]) - before).min(max);
+        let gain = (risen(self.work_left[s]) - before).min(max.saturating_sub(self.hp[s]));
+        self.raise(s, gain);
         if self.work_left[s] == 0 {
             // A bridge's deck opens, a field work starts working.
             self.ground_up(s);
@@ -2366,6 +2388,9 @@ impl Structures {
         self.siege_clock[r] = every;
         let armour = self.buildings[self.building[s] as usize].armour;
         let mut damage = base * u64::from(breaker.percent(armour)) / 100;
+        if unit.has(crate::tricks::SONIC_BEAM) {
+            damage = damage * crate::tricks::SONIC_PERCENT / 100;
+        }
         // A walled town's buildings stand up better to ordinary regiments.
         if breaker == Breaker::Regiment && self.towns.inside_at(self.owner[s], self.centre(s)) {
             damage = damage * crate::towns::SHELTERED_PERCENT / 100;
@@ -2418,6 +2443,9 @@ impl Structures {
             h.u16(self.haste_left[i]);
             if self.haste_left[i] > 0 {
                 h.u8(self.haste_percent[i]);
+            }
+            if self.repossessed[i] != u32::MAX {
+                h.u32(self.repossessed[i]);
             }
             if self.stats_of(i).attack.is_some() {
                 self.hash_tower(i, h);

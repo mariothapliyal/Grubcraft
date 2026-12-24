@@ -215,10 +215,12 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 3b. News, objectives and refusals (UI-2, -7, GAME-APP-22) | built 2026-12-23; an order that goes nowhere still says nothing in some cases | #513 |
 | 3c. The minimap (UI-3) | built 2026-12-23: land, fog, buildings, orders from it, and a large map on Shift+M | #513 |
 | 3d. The hands of the genre (UI-5, GAME-APP-6) | built 2026-12-23: select by type, a group bar, Tab between types, several buildings at once | #513 |
-| 3, part two. Plates, grid buttons that explain themselves, islands at the screen's foot (UI-9, -10, -11, PRESENTATION-8) | built 2026-12-23: a plate over every regiment, buttons that say what is missing, and a minimap, tray and grid with the field between them; the economy is always whole at 1280 wide | - |
+| 3, part two. Plates, grid buttons that explain themselves, islands at the screen's foot (UI-9, -10, -11, PRESENTATION-8) | built 2026-12-23: a plate over every regiment, buttons that say what is missing, and a minimap, tray and grid with the field between them; the economy is always whole at 1280 wide | #515 |
 | 3f. A camera with weight (GAME-APP-10) | built 2026-12-23 | #513 |
 | 3g. Colour-blind palettes, banners, settings in pages (UI-12, -13, GAME-APP-11) | built 2026-12-23; rebinding the keys (UI-14) still to come | #513 |
 | 3h. The first ten minutes (UI-8, -17, DESIGN-10) | built 2026-12-23: Skirmish from the menu, a lobby that remembers, a welcome card, tutorial rings | #513 |
 | 4. A battle of thousands sounds like one (PRESENTATION-5) | built 2026-12-24: loudness that grows with the battle, marching, hooves, crowd and rumble, charges that crash, volleys that ripple | #513 |
 | 4. What stands still is drawn as standing still, and men have shadows at their feet (RENDER-5, PRESENTATION-9) | built 2026-12-24: the settled dead and the buildings are posed once, no longer every frame | #514 |
+| 4. Far soldiers are light (RENDER-2) | built 2026-12-24: far models of few triangles for every unit | #515 |
+| 6b, first part. Twenty-one troop abilities work by themselves (DESIGN-1) | built 2026-12-24: fear, healing, acid and spores, bursting rockets, paid demolition and more, as the rosters describe them; computer players train and keep healers | - |
 | The rest of waves 3 to 7 | planned | |

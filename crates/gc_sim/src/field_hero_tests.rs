@@ -350,3 +350,39 @@ fn a_copied_regiment_takes_the_field_worn_and_a_copied_hero_with_its_items() {
     // Off the map is refused, as for any regiment.
     assert!(!order(&mut w, 0, copy(LINE, (-5, 40), 9, 0, 0, [None; 3])));
 }
+
+#[test]
+fn a_swarm_feels_its_hero_generals_fall_more() {
+    let lost = |tricks: u32| {
+        let mut w = field(1, false);
+        w.units[usize::from(LINE)].tricks = tricks;
+        let line = spawn(&mut w, 0, LINE, 40, 50);
+        assert!(put_hero(&mut w, 0, HERO, (40, 44), 1));
+        seconds(&mut w, 2);
+        let hero = hero_regiment(&w, 0, HERO);
+        let i = w.regiments.resolve(line).unwrap();
+        let before = w.regiments.morale[i];
+        assert!(order(&mut w, 0, Command::RemoveRegiment { regiment: hero }));
+        before - w.regiments.morale[i]
+    };
+    let more = PANIC * (crate::tricks::SWARM_HERO_PERCENT - 100) / 100;
+    let (plain, swarm) = (lost(0), lost(crate::tricks::SWARM));
+    assert_eq!(swarm - plain, more * crate::morale::SCALE);
+}
+
+#[test]
+fn a_mender_heals_a_general_whose_men_are_whole() {
+    let mut w = field(1, false);
+    w.units[usize::from(OTHER_HERO)].tricks = crate::tricks::MENDING;
+    let line = spawn(&mut w, 0, LINE, 40, 50);
+    spawn(&mut w, 0, OTHER_HERO, 40, 54);
+    seconds(&mut w, 2);
+    let i = w.regiments.resolve(line).unwrap();
+    let g = w.regiments.general[i].expect("a general rides with them");
+    let hp = |w: &World| w.regiments.hp[i * MAX_MODELS as usize + usize::from(g)];
+    *w.regiments.hp_mut(i, g) -= 5;
+    let wounded = hp(&w);
+    assert!(wounded > w.units[usize::from(LINE)].hp_per_model);
+    seconds(&mut w, 2 * crate::tricks::MENDING_SECONDS);
+    assert_eq!(hp(&w), wounded + 2);
+}

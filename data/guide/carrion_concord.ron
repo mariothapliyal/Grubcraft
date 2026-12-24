@@ -361,7 +361,7 @@
         (
             name: "Crossbow Auditors",
             tagline: "Crossbows: steady ranged fire.",
-            summary: "Living crossbowmen. They shoot far and hard, but are fragile in melee and rout normally, so stand them behind your undead pikes.",
+            summary: "Living crossbowmen. They shoot far and hard, hardest at heavy infantry and cavalry, but are fragile in melee and rout normally, so stand them behind your undead pikes.",
         ),
         (
             name: "Gravewardens",
@@ -371,12 +371,12 @@
         (
             name: "Debt Collectors",
             tagline: "Cavalry: a big charge for raiding.",
-            summary: "Heavy living cavalry with a big charge, made for raiding. Strong against archers and artillery; spears stop them. Needs Marrow.",
+            summary: "Heavy living cavalry with a big charge, made for raiding: they are paid half the Grub price of whatever buildings they tear down. Strong against archers and artillery; spears stop them. Needs Marrow.",
         ),
         (
             name: "Lantern Wraiths",
             tagline: "Undead scouts that never rout.",
-            summary: "Fast undead scouts that never rout. They walk for now; flight is planned. They crumble if they stray over 30 tiles from every Reliquary and main building.",
+            summary: "Fast undead scouts that never rout and chill every enemy near them. They walk for now; flight is planned. They crumble if they stray over 30 tiles from every Reliquary and main building.",
         ),
         (
             name: "Mausoleum Engine",
@@ -386,7 +386,7 @@
         (
             name: "The Insolvent",
             tagline: "Monster: huge, undead and never routs.",
-            summary: "A stitched-together tier-3 monster that never routs. Focused ranged fire and heroes bring it down.",
+            summary: "A stitched-together tier-3 monster that never routs, frightens every enemy near it and mends itself from the corpses under its feet. Focused ranged fire and heroes bring it down.",
         ),
         (
             name: "Bound Dead",

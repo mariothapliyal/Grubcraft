@@ -629,8 +629,8 @@ fn building_flag_text(f: BuildingFlag, b: &RBuilding) -> Option<String> {
 }
 
 /// A roster flag in words, or `None` for one no rule uses yet (flying,
-/// anti-air, terror, detecting, friendly or direct fire): a card lists only
-/// what the battle does.
+/// anti-air, detecting, direct fire) or that an ability on the card tells
+/// (terror, friendly fire): a card lists only what the battle does.
 fn unit_flag_text(f: Flag) -> Option<&'static str> {
     Some(match f {
         Flag::Crystal => "Crystal",
@@ -1521,7 +1521,7 @@ mod tests {
             "No Bridge" => sim.kit_twist == KitTwist::Phases,
             "Acid Spit" => sim.kit_twist == KitTwist::Acid,
             "Corpse Shot" => sim.kit_twist == KitTwist::Raises,
-            _ => false,
+            _ => gc_data::tricks::bit(name).is_some_and(|b| stats.tricks & b != 0),
         }
     }
 

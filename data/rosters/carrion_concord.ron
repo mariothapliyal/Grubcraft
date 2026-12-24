@@ -606,6 +606,7 @@
                     kind: Passive,
                     effect: "Bolts pierce armour: +30% damage to Heavy and Cavalry.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -640,6 +641,7 @@
                     kind: Passive,
                     effect: "Flank and rear hits only deal x1.2 and x1.4 damage (not x1.4 and x1.8).",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Undead",
@@ -678,8 +680,9 @@
                 (
                     name: "Repossess",
                     kind: Passive,
-                    effect: "Every 2 damage dealt to a structure steals 1 Grub.",
+                    effect: "Takes back half the Grub price of the enemy buildings it tears down, blow by blow.",
                     primitives: [Economy],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -713,8 +716,9 @@
                     name: "Dread Light",
                     kind: Aura,
                     radius: 8.0,
-                    effect: "Enemy regiments lose 1.5 morale a second.",
+                    effect: "Enemy regiments within 8 tiles lose 1.5 morale a second.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Undead",
@@ -799,8 +803,9 @@
                 (
                     name: "Stitched Together",
                     kind: Passive,
-                    effect: "Regains 10 hit points for each corpse it walks over.",
+                    effect: "When wounded, regains 10 hit points for each corpse under its feet, up to 4 a second.",
                     primitives: [Heal, RaiseCorpses],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Terror",
@@ -808,6 +813,7 @@
                     radius: 10.0,
                     effect: "Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10.",
                     primitives: [ModifyMorale],
+                    built: Some(Rule),
                 ),
             ],
             stats: (

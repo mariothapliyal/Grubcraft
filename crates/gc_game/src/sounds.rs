@@ -1573,6 +1573,23 @@ impl Sounds {
                     let at = crate::buildings::centre_of(st.tile, st.width, st.depth);
                     self.play_at(SoundId::Waver, at, 1.0, 1.5, PRI_MORALE);
                 }
+                // A shout is the regiment's own battle cry; a man-eater's
+                // bite a heavy blow, low.
+                Event::Tricked { regiment, trick } => {
+                    let Some(r) = world.regiments.get(regiment) else {
+                        continue;
+                    };
+                    self.hushed = !heard || !shown(regiment);
+                    let at = from_fx_vec(r.position);
+                    match trick {
+                        gc_sim::tricks::Trick::Kiai => {
+                            self.play_at(SoundId::EmberCharge, at, 1.0, 1.4, PRI_CHARGE);
+                        }
+                        gc_sim::tricks::Trick::Devour => {
+                            self.play_at_speed(SoundId::HitHeavy, at, 1.0, 1.2, PRI_BLOWS, 0.6);
+                        }
+                    }
+                }
                 Event::Landed {
                     volley, at, kind, ..
                 } => {

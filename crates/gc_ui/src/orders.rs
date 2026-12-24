@@ -186,15 +186,17 @@ pub mod why {
     pub const CHAMPION: u16 = 1 << 11;
     pub const HERO: u16 = 1 << 12;
     pub const GROUND: u16 = 1 << 13;
+    pub const TERROR: u16 = 1 << 14;
 }
 
 /// The reasons, most serious first, with their short words.
-const REASONS: [(u16, &str); 14] = [
+const REASONS: [(u16, &str); 15] = [
     (why::REAR, "rear attack"),
     (why::FLANK, "flanked"),
     (why::HERO, "hero's onslaught"),
     (why::GENERAL, "leader fell"),
     (why::ALLY_BROKE, "ally broke"),
+    (why::TERROR, "terrified"),
     (why::OUTNUMBERED, "outnumbered"),
     (why::AMBUSH, "ambushed"),
     (why::LOSSES, "heavy losses"),

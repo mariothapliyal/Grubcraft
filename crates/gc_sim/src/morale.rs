@@ -9,8 +9,8 @@
 //!   while pinned with nowhere to give ground (see
 //!   [`crate::combat::Combat::push_lines`]), and when fighting while badly
 //!   outnumbered nearby;
-//! - it recovers when the regiment is out of the fight and losing nobody, up
-//!   to the unit's stat scaled by how much of the regiment is left (half the
+//! - it recovers when the regiment is out of the fight, losing nobody and
+//!   with no horror near (see [`crate::tricks`]), up to the unit's stat scaled by how much of the regiment is left (half the
 //!   stat for a regiment that has lost almost everyone), raised or lowered
 //!   for the rest of the battle when its side's champion wins or loses
 //!   (see [`crate::champions`]).
@@ -42,7 +42,7 @@ use gc_fixed::{Angle, Fx, FxVec2};
 use crate::combat::{BATTLE_PACE_PERCENT, Combat, Whose, placement};
 use crate::regiments::Regiments;
 use crate::vision::Vision;
-use crate::{Stances, TICKS_PER_SECOND, UnitStats, generals, veterancy};
+use crate::{Stances, TICKS_PER_SECOND, UnitStats, generals, tricks, veterancy};
 
 /// Morale is kept in tenths of a point.
 pub const SCALE: i16 = 10;
@@ -122,6 +122,8 @@ pub const WHY_CHAMPION: u16 = 1 << 11;
 pub const WHY_HERO: u16 = 1 << 12;
 /// Its side lost a Siege holding (see [`crate::siege`]).
 pub const WHY_GROUND: u16 = 1 << 13;
+/// A horror stands near it, or came at it (see [`crate::tricks`]).
+pub const WHY_TERROR: u16 = 1 << 14;
 /// The steady pressures, recomputed at every check; the rest are knocks.
 /// Flank and rear blows count as knocks: a regiment soon turns to face
 /// them, but the nerve they cost stays spent.
@@ -135,7 +137,8 @@ const LOCAL_TILES: i32 = 12;
 /// friends two to one, or three to one.
 pub const OUTNUMBERED_2: i16 = 2;
 pub const OUTNUMBERED_3: i16 = 4;
-/// Points regained each second when out of the fight and losing nobody.
+/// Points regained each second when out of the fight, losing nobody and in
+/// fear of nothing near.
 const RECOVERY: i16 = 3;
 /// A rout costs friends within this many tiles some points, and gives the
 /// enemies fighting the routers some.
@@ -253,6 +256,7 @@ pub(crate) fn update(
     map_tiles: u32,
     home: impl Fn(&Regiments, usize) -> Option<Home>,
 ) {
+    let play = tricks::in_play(regs, units);
     for i in 0..regs.alive.len() {
         // Half a second out of step with the melee blows.
         let turn = tick + i as u32 + TICKS_PER_SECOND / 2;
@@ -264,7 +268,7 @@ pub(crate) fn update(
             if regs.morale_state[i].broken() {
                 let home = home(regs, i);
                 flee(regs, combat, stances, vision, i, map_tiles, home);
-            } else if check(regs, combat, stances, vision, stats, i, tick) {
+            } else if check(regs, combat, units, stances, vision, i, tick, play) {
                 let home = home(regs, i);
                 rout(
                     regs,
@@ -287,15 +291,18 @@ pub(crate) fn update(
 
 /// The once-a-second check for a regiment that is still in the fight:
 /// whether its nerve has gone, and it breaks (see [`rout`]).
+#[allow(clippy::too_many_arguments)]
 fn check(
     regs: &mut Regiments,
     combat: &Combat,
+    units: &[UnitStats],
     stances: &Stances,
     vision: &Vision,
-    stats: &UnitStats,
     i: usize,
     tick: u32,
+    play: u32,
 ) -> bool {
+    let stats = &units[regs.unit[i] as usize];
     let full = i32::from(regs.full_models[i].max(1));
     // Casualties already come at the battle's pace (see
     // `combat::BATTLE_PACE_PERCENT`); the steady drains in a fight are scaled
@@ -330,8 +337,18 @@ fn check(
     let bled = if regs.is_unshaken(i) {
         0
     } else {
-        i32::from(regs.bled[i]) * 100 * CASUALTY_TENTHS_PER_PERCENT * if bloodied { 2 } else { 1 }
+        let bled = i32::from(regs.bled[i])
+            * 100
+            * CASUALTY_TENTHS_PER_PERCENT
+            * if bloodied { 2 } else { 1 };
+        if stats.has(tricks::SWARM) {
+            bled / 100 * tricks::SWARM_CASUALTY_PERCENT
+        } else {
+            bled
+        }
     };
+    // Terror and dread near it, a fight or none (see [`crate::tricks`]).
+    let fear = tricks::fear(regs, combat, units, stances, vision, i, play);
     let mut tenths = -(bled / (full * i32::from(stats.hp_per_model.max(1))));
     if regs.engaged[i].is_some() {
         if i32::from(regs.models[i]) * 2 < full {
@@ -345,8 +362,12 @@ fn check(
             drain += i32::from(OUTNUMBERED_2 * SCALE);
             why |= WHY_OUTNUMBERED;
         }
-    } else if regs.bled[i] == 0 {
+    } else if regs.bled[i] == 0 && fear == 0 {
         tenths += i32::from(RECOVERY * SCALE);
+    }
+    if fear > 0 {
+        tenths -= fear;
+        why |= WHY_TERROR;
     }
     // Its side's general near it steadies it (see [`crate::generals`]).
     if regs.led[i] {

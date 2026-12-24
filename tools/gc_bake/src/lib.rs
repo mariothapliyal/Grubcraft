@@ -92,8 +92,14 @@ pub struct Baked {
 /// Bake everything under `data_dir` into a pack.
 pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
     let units_file = data_dir.join("units.ron");
-    let units = bake_units(&units_file)?;
+    let mut units = bake_units(&units_file)?;
     let tables = conquest::bake_rosters(data_dir, &units)?;
+    // A Field Battle's regiment does what its Conquest namesake does.
+    for u in &mut units {
+        if let Some(c) = tables.units.iter().find(|c| c.name() == u.name()) {
+            u.tricks = c.stats.tricks;
+        }
+    }
     let creeps = bake_units(&data_dir.join("creeps.ron"))?;
     let units_table = table_bytes(UNIT_SCHEMA, &units);
     let creeps_table = table_bytes(UNIT_SCHEMA, &creeps);
@@ -220,6 +226,7 @@ fn unit_record(file: &Path, def: &Stats, points: u16) -> Result<UnitRecord, Bake
             | (u8::from(def.discipline) * WEAPON_DISCIPLINE),
         points,
         reserved: 0,
+        tricks: 0,
     };
     gc_data::validate_stats(&record).map_err(|why| bad(why.into()))?;
     Ok(record)
@@ -349,7 +356,7 @@ mod tests {
         let hex: String = baked.data_hash.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(
             hex,
-            "bd427d25665de6f02e5257f5cf4068a327abe16f033fd01d264aef58c5c0a407"
+            "027c4b6963c44b04017d78bf35b9fdc85bc55f79377133e4f4f06e34ff355650"
         );
     }
 
@@ -366,6 +373,33 @@ mod tests {
         let baked = bake(&dir).unwrap();
         assert!(baked.units >= 4);
         assert!(baked.buildings >= 4 && baked.conquest_units >= 4);
+    }
+
+    /// Every ability the simulation works by name (`gc_data::tricks`) is on
+    /// some troop of the rosters, marked built, and none is misspelt.
+    #[test]
+    fn every_trick_is_a_troops() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let baked = bake(&dir).unwrap();
+        let store = aligned(&baked.pack);
+        let bytes = &bytemuck::cast_slice::<u128, u8>(&store)[..baked.pack.len()];
+        let pack = Pack::parse(bytes).unwrap();
+        let data = GameData::from_pack(&pack).unwrap();
+        let all = data
+            .conquest_units
+            .iter()
+            .fold(0, |b, u| b | u.stats.tricks);
+        for (name, bit) in gc_data::tricks::BY_NAME {
+            assert!(all & bit != 0, "nobody has {name}");
+        }
+        assert_eq!(all, gc_data::tricks::ALL);
+        // A Field Battle's regiment does what its Conquest namesake does.
+        for u in data.units {
+            let twin = data.conquest_units.iter().find(|c| c.name() == u.name());
+            if let Some(twin) = twin {
+                assert_eq!(u.tricks, twin.stats.tricks, "{}", u.name());
+            }
+        }
     }
 
     #[test]

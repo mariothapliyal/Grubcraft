@@ -21,7 +21,7 @@ pub const POWERS_PATH: &str = "data/powers";
 pub const BUILDING_SCHEMA: u32 = 17;
 /// Bump whenever [`ConquestUnitRecord`]'s layout or meaning changes (or
 /// [`crate::UNIT_SCHEMA`], whose record it holds).
-pub const CONQUEST_UNIT_SCHEMA: u32 = 9;
+pub const CONQUEST_UNIT_SCHEMA: u32 = 10;
 /// Bump whenever [`PowerRecord`]'s layout or meaning changes.
 pub const POWER_SCHEMA: u32 = 4;
 /// An index field that names nothing.
@@ -906,7 +906,7 @@ mod tests {
         // Changing these means bumping the schemas.
         assert_eq!(size_of::<BuildingRecord>(), 72);
         assert_eq!(align_of::<BuildingRecord>(), 4);
-        assert_eq!(size_of::<ConquestUnitRecord>(), 108);
+        assert_eq!(size_of::<ConquestUnitRecord>(), 112);
         assert_eq!(align_of::<ConquestUnitRecord>(), 4);
         assert_eq!(size_of::<PowerRecord>(), 48);
         assert_eq!(align_of::<PowerRecord>(), 4);

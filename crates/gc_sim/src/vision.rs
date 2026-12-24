@@ -71,7 +71,7 @@ use crate::room::Room;
 use crate::sky::Air;
 use crate::structures::Structures;
 use crate::terrain::{Cover, Terrain};
-use crate::{PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats};
+use crate::{PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats, tricks};
 
 /// The most watch posts that aren't buildings: a rumour a player, the
 /// map's Titan scars and its held Shrines.
@@ -230,6 +230,9 @@ pub(crate) struct Vision {
     any_lit: bool,
     /// The furthest any post sees a lit regiment (see `post_sight`).
     post_lit_sight: Fx,
+    /// A regiment that sees further than the rest is on the field (as of
+    /// the last update; see [`tricks::HIGH_WATCH`]).
+    high: bool,
 }
 
 /// The side of a cell posts are sorted into, in tiles.
@@ -247,9 +250,9 @@ impl Vision {
         self.air = air;
     }
 
-    /// How far a regiment sees in fog of war in this air.
-    pub(crate) fn sight(&self) -> Fx {
-        self.air.sight(SIGHT)
+    /// How far a regiment of `unit` sees in fog of war in this air.
+    pub(crate) fn sight(&self, unit: &UnitStats) -> Fx {
+        self.air.sight(unit.sight())
     }
 
     pub(crate) fn new(capacity: usize, terrain: &Terrain, stances: &Stances) -> Vision {
@@ -294,6 +297,7 @@ impl Vision {
             fire_lit: Vec::new(),
             any_lit: false,
             post_lit_sight: Fx::ZERO,
+            high: false,
         };
         if active {
             v.reserve(n);
@@ -502,6 +506,7 @@ impl Vision {
             return;
         }
         self.see_fires(regs, units, fires);
+        self.high = self.fog && tricks::in_play(regs, units) & tricks::HIGH_WATCH != 0;
         self.ambushes.clear();
         self.posts.clear();
         if self.fog
@@ -955,7 +960,10 @@ impl Vision {
         let fogged = self.in_fog[i];
         let in_fog = |j: usize| fogged || self.in_fog[j];
         let half = |d: Option<Fx>, fog: bool| if fog { d.map(|d| d / 2) } else { d };
-        let Some(reach) = half(near.max(far), fogged) else {
+        // How far off a watcher from on high spots it.
+        let higher = far.map(tricks::from_on_high);
+        let furthest = if self.high { higher } else { far };
+        let Some(reach) = half(near.max(furthest), fogged) else {
             return (0, 0);
         };
         let at = placement!(regs, stances);
@@ -975,6 +983,8 @@ impl Vision {
                 }
                 let them = Block::of(regs, units, j);
                 let fog = in_fog(j);
+                let high = units[usize::from(regs.unit[j])].has(tricks::HIGH_WATCH);
+                let far = if high { higher } else { far };
                 if looks(seen_near, party, &them, half(near, fog)) {
                     seen_near |= self.allies[party];
                 }
@@ -1099,19 +1109,26 @@ impl Vision {
             // Fog round the building, or round the one looking, halves how
             // far it is seen from.
             let fogged = !self.banks.is_empty() && self.in_bank(block.centre);
-            let sight = if fogged {
-                self.sight() / 2
+            let usual = self.air.sight(SIGHT);
+            let usual = if fogged { usual / 2 } else { usual };
+            let furthest = if self.high {
+                tricks::from_on_high(usual)
             } else {
-                self.sight()
+                usual
             };
             let mut seen = self.allies[o] | structures.seen(slot);
             combat.each_near(
                 &at,
                 block.centre,
-                sight + block.radius() + combat.max_radius(),
+                furthest + block.radius() + combat.max_radius(),
                 Whose::Enemies(post.owner),
                 |j| {
                     let party = regs.owner[j] as usize;
+                    let sight = if units[usize::from(regs.unit[j])].has(tricks::HIGH_WATCH) {
+                        furthest
+                    } else {
+                        usual
+                    };
                     let sight = if !fogged && self.in_fog[j] {
                         sight / 2
                     } else {

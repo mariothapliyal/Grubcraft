@@ -317,7 +317,7 @@
         (
             name: "Shardlings",
             tagline: "Crystal swarm infantry: cheap and fast.",
-            summary: "Fast crystal infantry. They run down archers and artillery but lose to heavy infantry. Cheap, so they screen your Prism Lancers.",
+            summary: "Fast crystal infantry. They run down archers and artillery but lose to heavy infantry. Each one that dies bursts and cuts the enemies touching it. Cheap, so they screen your Prism Lancers.",
         ),
         (
             name: "Prism Lancers",
@@ -341,13 +341,13 @@
         ),
         (
             name: "Conductor",
-            tagline: "Support: a weak fighter for now.",
-            summary: "A support unit whose work is planned, not in the game yet. It fights poorly and costs Marrow, so there is no reason to build it today.",
+            tagline: "Healer: mends crystal troops near it.",
+            summary: "A healer that fights poorly. Your crystal regiments within 8 tiles of it slowly mend, even in a fight. Keep one just behind the line; two together mend no faster. Standing in for a Resonator is planned.",
         ),
         (
             name: "Monolith",
             tagline: "Monster: slow and very hard to kill.",
-            summary: "A slow tier-3 monster that crushes what it reaches. Focused ranged fire and heroes bring it down. Built at the Forge of Facets.",
+            summary: "A slow tier-3 monster that crushes what it reaches, frightens every enemy near it and tears buildings down three times as fast. Focused ranged fire and heroes bring it down. Built at the Forge of Facets.",
         ),
         (
             name: "The Maestro",

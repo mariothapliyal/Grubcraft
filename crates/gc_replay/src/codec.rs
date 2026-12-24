@@ -22,9 +22,22 @@ use gc_sim::{
 #[derive(Default)]
 pub struct Writer {
     pub buf: Vec<u8>,
+    /// Write unit stats as formats before 77 did, without their tricks:
+    /// for the tests of the older formats.
+    #[cfg(test)]
+    pub no_tricks: bool,
 }
 
 impl Writer {
+    /// A writer of what formats before 77 held.
+    #[cfg(test)]
+    pub fn before_tricks() -> Writer {
+        Writer {
+            no_tricks: true,
+            ..Writer::default()
+        }
+    }
+
     pub fn u8(&mut self, v: u8) {
         self.buf.push(v);
     }
@@ -110,6 +123,11 @@ impl Writer {
         self.u8(s.morale);
         self.u8(s.mass as u8);
         self.u8(s.weapons());
+        #[cfg(test)]
+        if self.no_tricks {
+            return;
+        }
+        self.var(u64::from(s.tricks));
     }
 
     pub fn building(&mut self, b: &BuildingStats) {
@@ -868,11 +886,19 @@ impl Writer {
 
 pub struct Reader<'a> {
     buf: &'a [u8],
+    /// Whether unit stats end with their tricks (format 77 on).
+    tricks: bool,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(buf: &'a [u8]) -> Reader<'a> {
-        Reader { buf }
+        Reader::of_format(buf, crate::FORMAT)
+    }
+
+    /// A reader of what file format `format` wrote.
+    pub fn of_format(buf: &'a [u8], format: u16) -> Reader<'a> {
+        let tricks = format >= 77;
+        Reader { buf, tricks }
     }
 
     pub fn remaining(&self) -> usize {
@@ -982,7 +1008,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn stats(&mut self) -> Option<UnitStats> {
-        UnitStats {
+        let stats = UnitStats {
             speed: self.fx()?,
             turn_rate: self.var_as()?,
             models: self.var_as()?,
@@ -1004,8 +1030,13 @@ impl<'a> Reader<'a> {
             swing_room: false,
             shield: false,
             discipline: false,
+            tricks: 0,
         }
-        .with_weapons(self.u8()?)
+        .with_weapons(self.u8()?)?;
+        Some(UnitStats {
+            tricks: if self.tricks { self.var_as()? } else { 0 },
+            ..stats
+        })
     }
 
     /// 0 for none, else the id plus one.

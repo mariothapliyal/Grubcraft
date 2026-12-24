@@ -242,6 +242,7 @@ impl Conquest {
                 damage: attack.damage,
                 accuracy: ACCURACY,
                 kind: attack.shot,
+                tricks: 0,
             };
             if combat.loose(regs, j, shot, tick) {
                 s.reload[i] = attack.reload_ticks;

@@ -348,7 +348,7 @@ Cost, hit points, build time and size for each: [21 · Buildings](21-buildings.m
 | Bone Pikes | 1 | 19 | 100 / 0 | Undead pike line, never routs |
 | Crossbow Auditors | 1 | 12 | 125 / 0 | Living, armour-piercing ranged |
 | Gravewardens | 2 | 12 | 170 / 40 | Undead heavy infantry, shrugs off flank and rear hits (added in 17) |
-| Debt Collectors | 2 | 6 | 190 / 50 | Bone-horse heavy cavalry; hits on buildings steal Grub |
+| Debt Collectors | 2 | 6 | 190 / 50 | Bone-horse heavy cavalry; paid for the enemy buildings they tear down |
 | Lantern Wraiths | 2 | 4 | 140 / 40 | Air, drains enemy morale |
 | Mausoleum Engine | 3 | 1 | 240 / 120 | Mobile crypt siege, raises dead around it |
 | The Insolvent | 3 | 1 | 260 / 150 | Stitched flesh giant monster |
