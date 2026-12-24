@@ -6,7 +6,7 @@
 
 use gc_fixed::FxVec2;
 use gc_sim::events::Event;
-use gc_sim::standards::{HOME_TILES, MOST_TROPHIES, REACH_TILES, Standard, TROPHY_BREAK};
+use gc_sim::standards::{MOST_TROPHIES, REACH_TILES, Standard, TROPHY_BREAK};
 use gc_sim::{PlayerId, RegimentView, TICKS_PER_SECOND, UnitId};
 use gc_ui::alerts::AlertKind;
 use gc_ui::news::News;
@@ -138,8 +138,8 @@ pub fn standard_tip(
             Whose::Ally => format!("Your ally's ({owner})"),
             Whose::Enemy => format!("An enemy's ({owner})"),
         },
-        format!("Stand within {REACH_TILES} tiles, out of a fight, to take it up"),
-        format!("Bring it within {HOME_TILES} tiles of your main or training building:"),
+        format!("Stand within {REACH_TILES} tiles to take it up"),
+        "Bring it to your main or training building:".to_string(),
     ];
     match who {
         Whose::Own => lines.push(format!(
@@ -151,10 +151,8 @@ pub fn standard_tip(
             a_rank(rank)
         )),
         Whose::Enemy => {
-            lines.push("a trophy: your regiments hold out longer".to_string());
-            lines.push(format!(
-                "(breaking point {TROPHY_BREAK}% lower each, up to {MOST_TROPHIES} trophies)"
-            ));
+            lines.push("a trophy, your regiments hold out longer".to_string());
+            lines.push(format!("(up to {MOST_TROPHIES} count)"));
         }
     }
     lines.push(format!("Lies {secs} s more"));
@@ -284,7 +282,10 @@ pub(crate) fn regiment_notes(
         carried,
         r.dug_in.then_some(rooted),
         r.rung,
-        standards.map_or(0, |s| s.trophies(r.owner)),
+        // (Trophies are nothing to one that never breaks.)
+        standards
+            .filter(|_| r.break_at < 100)
+            .map_or(0, |s| s.trophies(r.owner)),
     )
 }
 
@@ -510,13 +511,12 @@ mod tests {
         assert_eq!(title, "Standard of Yari Spears, Veteran");
         assert_eq!(own[0], "Yours");
         assert!(own[1].contains("within 4 tiles"));
-        assert!(own[2].contains("within 8 tiles"));
         assert_eq!(own[3], "the next Yari Spears you train starts as a Veteran");
         assert_eq!(own.last().unwrap(), "Lies 90 s more");
         let (title, foe) = standard_tip("Yari Spears", 2, Whose::Enemy, "Blue", 5);
         assert!(title.ends_with("Veteran rank 2"));
         assert!(foe[3].starts_with("a trophy"));
-        assert!(foe[4].contains("1% lower") && foe[4].contains("up to 3"));
+        assert!(foe[4].contains("up to 3"));
         let (_, ally) = standard_tip("Yari Spears", 1, Whose::Ally, "Blue", 5);
         assert!(ally[3].contains("Blue trains"));
         assert!(title.is_ascii() && foe.iter().all(|l| l.is_ascii()));

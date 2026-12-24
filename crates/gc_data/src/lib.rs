@@ -427,9 +427,8 @@ pub fn validate_stats(u: &UnitRecord) -> Result<(), &'static str> {
     if u.weapons & !(WEAPON_REACH | WEAPON_SWING_ROOM | WEAPON_SHIELD | WEAPON_DISCIPLINE) != 0 {
         return Err("unknown weapon flags");
     }
-    if u.tricks & !tricks::ALL != 0 {
-        return Err("unknown tricks");
-    }
+    // (Every bit of `tricks` is in use, so none is unknown.)
+    const _: () = assert!(tricks::ALL == u32::MAX);
     if u.reserved != 0 {
         return Err("reserved bytes must be zero");
     }
