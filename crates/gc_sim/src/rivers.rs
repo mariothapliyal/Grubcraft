@@ -206,10 +206,8 @@ pub struct Rivers {
     /// How many times `threatened` has changed, and room to build it anew.
     threats: u32,
     threat_room: Vec<(i32, i32)>,
-    /// What the last tick changed, and runs gathered to shut or open
-    /// (both kept for their room).
+    /// What the last tick changed (kept for its room).
     turn: Turn,
-    runs: Vec<[i32; 4]>,
     /// The debris riding the rivers (stage 3, see [`debris`]).
     debris: debris::Debris,
     /// The dams across them (stage 6, see [`dams`]).
@@ -718,9 +716,6 @@ impl Rivers {
         ford_tiles.sort_unstable();
         ford_tiles.dedup_by_key(|t| t.0);
         let (plains, plain_tiles) = floodplain(terrain, n, &mut reach, &mut stretch_of);
-        let runs = (groups.iter().map(|g| g.runs.len()))
-            .chain(plains.iter().map(|p| p.runs.len()))
-            .sum();
         let (groups_n, plains_n) = (groups.len(), plains.len());
         let banks = debris::banks_of(terrain, n, &reach, &stretch_of, count);
         Rivers {
@@ -751,7 +746,6 @@ impl Rivers {
                 plain_opened: Vec::with_capacity(plains_n),
                 ..Turn::default()
             },
-            runs: Vec::with_capacity(runs),
             debris: debris::Debris::new(banks, groups_n),
             dams: Vec::with_capacity(dams::MAX_DAMS),
         }
@@ -1017,26 +1011,30 @@ impl Rivers {
         (x, y)
     }
 
-    /// The runs, to shut or open on the walkable grid, of the floodplain
-    /// the last tick shut (`shut`) or opened.
-    pub(crate) fn changed_plain_runs(&mut self, shut: bool) -> &[[i32; 4]] {
+    /// Append the runs, to shut or open on the walkable grid, of the
+    /// floodplain stretches the last tick shut (`shut`) or opened.
+    pub(crate) fn extend_changed_plain_runs(&self, shut: bool, out: &mut Vec<[i32; 4]>) {
         let list = if shut {
             &self.turn.plain_shut
         } else {
             &self.turn.plain_opened
         };
-        gather(&mut self.runs, list, |p| &self.plains[p].runs)
+        for &i in list {
+            out.extend_from_slice(&self.plains[usize::from(i)].runs);
+        }
     }
 
-    /// The runs, to shut or open on the walkable grid, of the fords the
-    /// last tick shut (`shut`) or opened.
-    pub(crate) fn changed_runs(&mut self, shut: bool) -> &[[i32; 4]] {
+    /// Append the runs, to shut or open on the walkable grid, of the fords
+    /// the last tick shut (`shut`) or opened.
+    pub(crate) fn extend_changed_runs(&self, shut: bool, out: &mut Vec<[i32; 4]>) {
         let list = if shut {
             &self.turn.shut
         } else {
             &self.turn.opened
         };
-        gather(&mut self.runs, list, |g| &self.groups[g].runs)
+        for &i in list {
+            out.extend_from_slice(&self.groups[usize::from(i)].runs);
+        }
     }
 
     /// One second of the rivers' stores, with rain of `rain` strength
@@ -1453,19 +1451,6 @@ impl Gauge {
             Gauge::Normal
         }
     }
-}
-
-/// Gather into `runs` the runs of each of `list`, by `of`.
-fn gather<'a>(
-    runs: &'a mut Vec<[i32; 4]>,
-    list: &[u16],
-    of: impl Fn(usize) -> &'a [[i32; 4]],
-) -> &'a [[i32; 4]] {
-    runs.clear();
-    for &i in list {
-        runs.extend_from_slice(of(usize::from(i)));
-    }
-    runs
 }
 
 /// Set `shut[i]` to `now`: if that changes it, `i` goes on `shuts` or

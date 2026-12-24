@@ -45,8 +45,8 @@ use gc_fixed::{Fx, FxVec2};
 
 use super::cells::Cells;
 use super::{
-    BLOCKED, CELLS_PER_TILE, CLEAR_CAP, CLEARANCE, DECK, FORD, GRAPH_BERTH, Grid, Nav, OPEN, Route,
-    SECTOR, Search,
+    BLOCKED, CELLS_PER_TILE, CLEAR_CAP, CLEARANCE, DECK, FORD, GRAPH_BERTH, Grid, LinkedCache, Nav,
+    OPEN, Route, SECTOR, Search,
 };
 use crate::PlayerId;
 use crate::regiments::Regiments;
@@ -63,6 +63,40 @@ const GROUP: i32 = 4 * SECTOR;
 pub(crate) struct Door {
     pub(crate) own: bool,
     pub(crate) others: bool,
+}
+
+/// Living-world navigation mutations collected during one `World::tick`,
+/// applied in a single pass per grid (see [`Nav::apply_living_batch`]).
+#[derive(Default)]
+pub(crate) struct LivingBatch<'a> {
+    /// Summer fords made wadeable (`true`) or deep again (`false`).
+    pub(crate) exposed: Option<(&'a [[i32; 4]], bool)>,
+    /// Fords frozen (`true`) or thawed (`false`).
+    pub(crate) frozen: Option<bool>,
+    /// Tile runs shut by a flood or flash flood (fords, floodplain).
+    pub(crate) flooded_on: [&'a [[i32; 4]]; 2],
+    /// Tile runs opened as a flood or flash flood recedes (fords, floodplain).
+    pub(crate) flooded_off: [&'a [[i32; 4]]; 2],
+}
+
+impl LivingBatch<'_> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.exposed.is_none_or(|(r, _)| r.is_empty())
+            && self.frozen.is_none()
+            && self.flooded_on.iter().all(|r| r.is_empty())
+            && self.flooded_off.iter().all(|r| r.is_empty())
+    }
+}
+
+/// Grid `v` for mutation alongside a read-only reference to grid 0 (when
+/// `v > 0`) so gated grids can copy unchanged shared sectors directly.
+fn grid_and_base(grids: &mut [Arc<Grid>], v: usize) -> (Option<&Grid>, &mut Grid) {
+    if v == 0 {
+        (None, Arc::make_mut(&mut grids[0]))
+    } else {
+        let (first, rest) = grids.split_first_mut().expect("grid 0");
+        (Some(&**first), Arc::make_mut(&mut rest[v - 1]))
+    }
 }
 
 /// Each cell's area, as [`Grid::area`] holds it: in 16 bits while every
@@ -259,10 +293,6 @@ enum Change {
     Built(bool),
     /// A door opened (`true`) or shut, on a building already standing.
     Opened(bool),
-    /// Ground shut by a flood (`true`), or open again.
-    Flooded(bool),
-    /// Deep water made wadeable by low water (`true`), or deep again.
-    Exposed(bool),
     /// A bridge tile finished over it (`true`), or fallen.
     Bridged(bool),
 }
@@ -277,18 +307,26 @@ impl Nav {
         self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Built(on), from, regs));
     }
 
-    /// Shut (`on`) the ground on each of `all`'s tiles to everyone, as a
-    /// flood shuts the fords (see [`crate::flood`]), or open it again, on
-    /// every side's grid. A tile stays shut while anything stands on it.
-    pub(crate) fn set_flooded_all(&mut self, all: &[[i32; 4]], on: bool, regs: &Regiments) {
-        self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Flooded(on), from, regs));
-    }
-
-    /// Make the deep water on each of `all`'s tiles wadeable (`on`), as low
-    /// water does (see [`crate::flood`]), or deep again, on every side's
-    /// grid. Cells the map gave as walkable are left as they are.
-    pub(crate) fn set_exposed_all(&mut self, all: &[[i32; 4]], on: bool, regs: &Regiments) {
-        self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Exposed(on), from, regs));
+    /// Apply all living-world navigation mutations collected during a tick
+    /// (summer fords, floods, flash floods, and seasonal freezes) in one
+    /// pass per grid, rerouting near changed cells and re-sharing cell runs
+    /// once per grid.
+    pub(crate) fn apply_living_batch(&mut self, batch: &LivingBatch<'_>, regs: &Regiments) {
+        if batch.is_empty() || self.grids.is_empty() {
+            return;
+        }
+        self.on_every_grid(|nav, v, from| {
+            let work = nav.search.work;
+            let (grid0, grid) = grid_and_base(&mut nav.grids, v);
+            if grid.area.holds(from.saturating_add(ROOM)) {
+                grid.areas = grid.areas.max(from);
+            }
+            let (walk_boxes, cost_boxes) = grid.apply_living_batch(batch, grid0, &mut nav.search);
+            nav.search.work = work;
+            let freed = batch.exposed.is_some_and(|(r, on)| on && !r.is_empty())
+                || batch.flooded_off.iter().any(|r| !r.is_empty());
+            nav.reroute_near_boxes(v, &walk_boxes, &cost_boxes, freed, regs);
+        });
     }
 
     /// Open (`on`) each of `all`'s tiles as a finished bridge's deck, over
@@ -298,23 +336,6 @@ impl Nav {
         self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Bridged(on), from, regs));
     }
 
-    /// Freeze the fords (`on`), so routes cost them as open ground, or
-    /// thaw them, on every side's grid (see
-    /// [`crate::terrain::Terrain::frozen`]). Only costs change, so the
-    /// portals stay put and only routes passing through a sector with a
-    /// ford are found again.
-    pub(crate) fn set_frozen(&mut self, on: bool, regs: &Regiments) {
-        self.on_every_grid(|nav, v, _| {
-            if nav.grids[v].frozen == on {
-                return;
-            }
-            let work = nav.search.work;
-            let changed = Arc::make_mut(&mut nav.grids[v]).reprice(on, &mut nav.search);
-            nav.search.work = work;
-            nav.reroute_near(v, &changed, 0, false, regs);
-        });
-    }
-
     /// The going on each of `tiles` (`(x, y, percent)`, those on the map)
     /// is now as given (see [`super::going_of`]): woods cleared or burnt
     /// out. Only costs change, so the portals stay put and only routes
@@ -322,7 +343,8 @@ impl Nav {
     pub(crate) fn set_going(&mut self, tiles: &[(i32, i32, u8)], regs: &Regiments) {
         self.on_every_grid(|nav, v, _| {
             let work = nav.search.work;
-            let changed = Arc::make_mut(&mut nav.grids[v]).regoing(tiles, &mut nav.search);
+            let (grid0, grid) = grid_and_base(&mut nav.grids, v);
+            let changed = grid.regoing(tiles, grid0, &mut nav.search);
             nav.search.work = work;
             nav.reroute_near(v, &changed, 0, false, regs);
         });
@@ -382,10 +404,17 @@ impl Nav {
     /// its own gates.
     fn on_every_grid(&mut self, mut each: impl FnMut(&mut Nav, usize, u32)) {
         let from = self.grids.iter().map(|g| g.areas).max().unwrap_or(0);
-        if self.grids.len() > 1 {
-            self.search.linked = Some(Vec::new());
-        }
+        let cache_sectors = (self.grids.len() > 2)
+            .then(|| (self.grids[0].sectors * self.grids[0].sectors) as usize);
         for v in 0..self.grids.len() {
+            // Grid 0 is copied directly by gated grids on identical sectors,
+            // so only grids 1..n-1 need `Search::linked` to share sectors that
+            // differ from grid 0 (e.g. sectors holding grid 0's own gates).
+            if v == 1
+                && let Some(sectors) = cache_sectors
+            {
+                self.search.linked = Some(LinkedCache::new(sectors));
+            }
             each(self, v, from);
         }
         self.search.linked = None;
@@ -410,17 +439,17 @@ impl Nav {
     fn change(&mut self, v: usize, all: &[[i32; 4]], change: Change, from: u32, regs: &Regiments) {
         // Linking the grid again isn't the routes' search work this tick.
         let work = self.search.work;
-        let grid = Arc::make_mut(&mut self.grids[v]);
+        let (grid0, grid) = grid_and_base(&mut self.grids, v);
         // Not so near the most its cells hold that it would have to number
         // the whole map for want of new numbers (and so again each time).
         if grid.area.holds(from.saturating_add(ROOM)) {
             grid.areas = grid.areas.max(from);
         }
-        let changed = grid.change_all(all, change, &mut self.search);
+        let changed = grid.change_all(all, change, grid0, &mut self.search);
         self.search.work = work;
         let freed = match change {
-            Change::Built(on) | Change::Flooded(on) => !on,
-            Change::Bridged(on) | Change::Exposed(on) => on,
+            Change::Built(on) => !on,
+            Change::Bridged(on) => on,
             Change::Opened(open) => open,
         };
         // Any route passing near a change is found again (walking the old
@@ -442,18 +471,43 @@ impl Nav {
         freed: bool,
         regs: &Regiments,
     ) {
-        let tile = |c: i32| Fx::from_ratio(c, CELLS_PER_TILE);
-        let near: Vec<(FxVec2, FxVec2)> = changed
-            .iter()
-            .map(|&[x0, y0, x1, y1]| {
-                (
-                    FxVec2::new(tile(x0 - reach), tile(y0 - reach)),
-                    FxVec2::new(tile(x1 + reach), tile(y1 + reach)),
-                )
-            })
-            .collect();
-        if near.is_empty() {
+        if reach == 0 {
+            self.reroute_near_boxes(v, &[], changed, freed, regs);
+        } else {
+            self.reroute_near_boxes(v, changed, &[], freed, regs);
+        }
+    }
+
+    /// Find again the routes on grid `v` passing within [`CLEAR_CAP`] cells
+    /// of any box in `walk_changed` or intersecting any box in
+    /// `cost_changed`, and, if ground was `freed`, look again for those
+    /// that found no way.
+    fn reroute_near_boxes(
+        &mut self,
+        v: usize,
+        walk_changed: &[[i32; 4]],
+        cost_changed: &[[i32; 4]],
+        freed: bool,
+        regs: &Regiments,
+    ) {
+        if walk_changed.is_empty() && cost_changed.is_empty() {
             return;
+        }
+        let tile = |c: i32| Fx::from_ratio(c, CELLS_PER_TILE);
+        let reach = i32::from(CLEAR_CAP);
+        let mut near: Vec<(FxVec2, FxVec2)> =
+            Vec::with_capacity(walk_changed.len() + cost_changed.len());
+        for &[x0, y0, x1, y1] in walk_changed {
+            near.push((
+                FxVec2::new(tile(x0 - reach), tile(y0 - reach)),
+                FxVec2::new(tile(x1 + reach), tile(y1 + reach)),
+            ));
+        }
+        for &[x0, y0, x1, y1] in cost_changed {
+            near.push((
+                FxVec2::new(tile(x0), tile(y0)),
+                FxVec2::new(tile(x1), tile(y1)),
+            ));
         }
         for i in 0..self.route.len() {
             if !regs.alive[i] || usize::from(self.view[usize::from(regs.owner[i])]) != v {
@@ -548,15 +602,17 @@ impl Grid {
         on: bool,
         search: &mut Search,
     ) -> Vec<[i32; 4]> {
-        self.change_all(all, Change::Built(on), search)
+        self.change_all(all, Change::Built(on), None, search)
     }
 
-    /// Make `change` on each of `all`'s tiles (those on the map), as
-    /// [`Grid::set_built_all`] does.
+    /// Make `change` on each of `all`'s tiles (those on the map), applying
+    /// all footprint mutations first and then running one merged clearance,
+    /// area, portal, and relink pass.
     fn change_all(
         &mut self,
         all: &[[i32; 4]],
         change: Change,
+        grid0: Option<&Grid>,
         search: &mut Search,
     ) -> Vec<[i32; 4]> {
         // Each footprint's cells join the first group they fit in: the
@@ -580,21 +636,20 @@ impl Grid {
                 None => groups.push((c, vec![c])),
             }
         }
+        if groups.is_empty() {
+            return Vec::new();
+        }
         if matches!(change, Change::Opened(_)) && self.opened.is_empty() {
             // Made on the first door, so maps without gates don't carry it.
             self.opened = Cells::new(self.built.len(), 0);
         }
-        if matches!(change, Change::Flooded(_)) && self.flooded.is_empty() {
-            self.flooded = Cells::new(self.built.len(), false);
-        }
-        if matches!(change, Change::Exposed(_)) && self.exposed.is_empty() {
-            self.exposed = Cells::new(self.built.len(), false);
-        }
         if matches!(change, Change::Bridged(_)) && self.bridged.is_empty() {
             self.bridged = Cells::new(self.built.len(), 0);
         }
-        for (g, feet) in &groups {
+        let mut touched: Vec<[i32; 4]> = Vec::new();
+        for (_, feet) in &groups {
             for &[cx0, cy0, cx1, cy1] in feet {
+                touched.push([cx0, cy0, cx1, cy1]);
                 for cy in cy0..cy1 {
                     for cx in cx0..cx1 {
                         let i = self.idx(cx, cy) as usize;
@@ -612,18 +667,147 @@ impl Grid {
                         match change {
                             Change::Built(on) => bump(&mut self.built, on),
                             Change::Opened(open) => bump(&mut self.opened, open),
-                            Change::Flooded(on) => self.flooded.set(i, on),
-                            Change::Exposed(on) => self.exposed.set(i, on),
                             Change::Bridged(on) => bump(&mut self.bridged, on),
                         }
                         self.cost.set(i, self.cell_cost(i));
                     }
                 }
             }
-            let [x0, y0, x1, y1] = *g;
-            self.changed(x0, y0, x1, y1, search);
         }
-        groups.into_iter().map(|(g, _)| g).collect()
+        let boxes: Vec<[i32; 4]> = groups.into_iter().map(|(g, _)| g).collect();
+        self.changed_many(&boxes, &touched, None, grid0, search);
+        boxes
+    }
+
+    /// Apply all living-world mutations in `batch` in one pass over this
+    /// grid. Returns `(walk_boxes, cost_boxes)` for route invalidation.
+    fn apply_living_batch(
+        &mut self,
+        batch: &LivingBatch<'_>,
+        grid0: Option<&Grid>,
+        search: &mut Search,
+    ) -> (Vec<[i32; 4]>, Vec<[i32; 4]>) {
+        let mut walk_groups: Vec<[i32; 4]> = Vec::new();
+        let add_box = |groups: &mut Vec<[i32; 4]>, c: [i32; 4]| {
+            let joined = |g: [i32; 4]| {
+                [
+                    g[0].min(c[0]),
+                    g[1].min(c[1]),
+                    g[2].max(c[2]),
+                    g[3].max(c[3]),
+                ]
+            };
+            let fits = |u: [i32; 4]| u[2] - u[0] <= GROUP && u[3] - u[1] <= GROUP;
+            match groups.iter_mut().find(|g| fits(joined(**g))) {
+                Some(g) => *g = joined(*g),
+                None => groups.push(c),
+            }
+        };
+        let frozen_changed = batch.frozen.is_some_and(|on| self.frozen != on);
+        if let Some(on) = batch.frozen {
+            self.frozen = on;
+        }
+        let has_exposed = batch.exposed.is_some_and(|(r, _)| !r.is_empty());
+        let has_flooded = batch.flooded_on.iter().any(|r| !r.is_empty())
+            || batch.flooded_off.iter().any(|r| !r.is_empty());
+        if has_exposed && self.exposed.is_empty() {
+            self.exposed = Cells::new(self.built.len(), false);
+        }
+        if has_flooded && self.flooded.is_empty() {
+            self.flooded = Cells::new(self.built.len(), false);
+        }
+        let mut touched: Vec<[i32; 4]> = Vec::new();
+        if let Some((runs, on)) = batch.exposed {
+            for &tiles in runs {
+                let Some(c @ [cx0, cy0, cx1, cy1]) = self.cells(tiles) else {
+                    continue;
+                };
+                add_box(&mut walk_groups, c);
+                touched.push(c);
+                for cy in cy0..cy1 {
+                    for cx in cx0..cx1 {
+                        let i = self.idx(cx, cy) as usize;
+                        self.exposed.set(i, on);
+                    }
+                }
+            }
+        }
+        for (on, lists) in [(true, &batch.flooded_on), (false, &batch.flooded_off)] {
+            for &runs in lists {
+                for &tiles in runs {
+                    let Some(c @ [cx0, cy0, cx1, cy1]) = self.cells(tiles) else {
+                        continue;
+                    };
+                    add_box(&mut walk_groups, c);
+                    touched.push(c);
+                    for cy in cy0..cy1 {
+                        for cx in cx0..cx1 {
+                            let i = self.idx(cx, cy) as usize;
+                            self.flooded.set(i, on);
+                        }
+                    }
+                }
+            }
+        }
+        for &[cx0, cy0, cx1, cy1] in &touched {
+            for cy in cy0..cy1 {
+                for cx in cx0..cx1 {
+                    let i = self.idx(cx, cy) as usize;
+                    self.cost.set(i, self.cell_cost(i));
+                }
+            }
+        }
+        let mut ford_dirty: Option<Vec<bool>> = None;
+        let mut cost_boxes: Vec<[i32; 4]> = Vec::new();
+        if frozen_changed {
+            let mut dirty = vec![false; (self.sectors * self.sectors) as usize];
+            let fords = self.fords.clone();
+            for &c in fords.iter() {
+                #[cfg(test)]
+                {
+                    search.reprice_cells_checked += 1;
+                }
+                let i = c as usize;
+                let cost = self.cell_cost(i);
+                if cost != self.cost[i] {
+                    self.cost.set(i, cost);
+                    dirty[self.sector_of(c) as usize] = true;
+                }
+            }
+            cost_boxes = self.dirty_sector_boxes(&dirty);
+            if !cost_boxes.is_empty() {
+                ford_dirty = Some(dirty);
+            }
+        }
+        if walk_groups.is_empty() {
+            if let Some(dirty) = &ford_dirty {
+                self.relink_costs(dirty, grid0, search);
+            }
+            return (Vec::new(), cost_boxes);
+        }
+        self.changed_many(&walk_groups, &touched, ford_dirty.as_deref(), grid0, search);
+        (walk_groups, cost_boxes)
+    }
+
+    /// Cell boxes for each sector marked true in `dirty`.
+    fn dirty_sector_boxes(&self, dirty: &[bool]) -> Vec<[i32; 4]> {
+        dirty
+            .iter()
+            .enumerate()
+            .filter(|&(_, &d)| d)
+            .map(|(k, _)| {
+                let (sx, sy) = (
+                    k as i32 % self.sectors * SECTOR,
+                    k as i32 / self.sectors * SECTOR,
+                );
+                [
+                    sx,
+                    sy,
+                    (sx + SECTOR).min(self.side),
+                    (sy + SECTOR).min(self.side),
+                ]
+            })
+            .collect()
     }
 
     /// Share with `other` every run of cells written on either since they
@@ -678,7 +862,12 @@ impl Grid {
     /// the boxes of cells whose cost may have changed: each changed tile's
     /// grown by [`super::BODY_REACH`]. No change while the grid has no
     /// going and every tile keeps its whole pace.
-    fn regoing(&mut self, tiles: &[(i32, i32, u8)], search: &mut Search) -> Vec<[i32; 4]> {
+    fn regoing(
+        &mut self,
+        tiles: &[(i32, i32, u8)],
+        grid0: Option<&Grid>,
+        search: &mut Search,
+    ) -> Vec<[i32; 4]> {
         let side = self.side / CELLS_PER_TILE;
         let on_map = |&&(x, y, _): &&(i32, i32, u8)| self.cells([x, y, 1, 1]).is_some();
         if self.going.is_empty() {
@@ -716,18 +905,73 @@ impl Grid {
         if !dirty.contains(&true) {
             return Vec::new();
         }
-        self.relink_costs(&dirty, search);
+        self.relink_costs(&dirty, grid0, search);
         boxes
     }
 
     /// Link the sectors marked `dirty` again after only cell costs changed
-    /// (portals stay put), searching in `search`'s room.
-    fn relink_costs(&mut self, dirty: &[bool], search: &mut Search) {
-        let old = OldGraph::take(self);
-        let partner = self.place_portals(Some((&old, [0, 0, 0, 0])));
-        self.relink(&partner, &old, dirty, search);
-        self.node_room = self.node_room();
-        search.fit(self);
+    /// (portals and reachability stay put), updating `edge_cost` in place
+    /// without rebuilding portals.
+    fn relink_costs(&mut self, dirty: &[bool], grid0: Option<&Grid>, search: &mut Search) {
+        #[cfg(test)]
+        {
+            search.relink_calls += 1;
+        }
+        for (s, &d) in dirty.iter().enumerate() {
+            if !d {
+                continue;
+            }
+            let n_start = self.sector_first[s] as usize;
+            let n_end = self.sector_first[s + 1] as usize;
+            // Update cross-edge link costs for nodes in this sector and their partners.
+            for idx in n_start..n_end {
+                let u = self.sector_nodes[idx];
+                let p = u ^ 1;
+                let c = self.step_cost(
+                    self.node_cell[u as usize],
+                    self.node_cell[p as usize],
+                    false,
+                    GRAPH_BERTH,
+                );
+                self.edge_cost[self.edge_first[u as usize] as usize] = c;
+                self.edge_cost[self.edge_first[p as usize] as usize] = c;
+            }
+            if n_end - n_start < 2 {
+                continue;
+            }
+            if let Some(g0) = grid0
+                && self.same_sector_ground(g0, s)
+                && self.cells_of(s).eq(g0.cells_of(s))
+            {
+                let g0_nodes = g0.nodes_in(s);
+                for (k, idx) in (n_start..n_end).enumerate() {
+                    let u = self.sector_nodes[idx] as usize;
+                    let u0 = g0_nodes[k] as usize;
+                    let e0 = self.edge_first[u] as usize + 1;
+                    let e1 = self.edge_first[u + 1] as usize;
+                    let g0_e0 = g0.edge_first[u0] as usize + 1;
+                    let g0_e1 = g0.edge_first[u0 + 1] as usize;
+                    debug_assert_eq!(e1 - e0, g0_e1 - g0_e0);
+                    self.edge_cost[e0..e1].copy_from_slice(&g0.edge_cost[g0_e0..g0_e1]);
+                }
+                continue;
+            }
+            let costs = self.sector_costs(search, s);
+            let n = n_end - n_start;
+            for p in 0..n {
+                let u = self.sector_nodes[n_start + p] as usize;
+                let row = &costs[p * n..][..n];
+                let mut e = self.edge_first[u] as usize + 1;
+                for (k, &c) in row.iter().enumerate() {
+                    if k != p && c != super::NONE {
+                        debug_assert_eq!(self.edge_to[e], self.sector_nodes[n_start + k]);
+                        self.edge_cost[e] = c;
+                        e += 1;
+                    }
+                }
+                debug_assert_eq!(e, self.edge_first[u + 1] as usize);
+            }
+        }
     }
 
     /// Freeze the fords (`on`) or thaw them and bring the links up to
@@ -735,81 +979,106 @@ impl Grid {
     /// whether a cell is blocked), so clearance, areas and portals stay as
     /// they are and only the sectors holding a ford are linked again.
     /// Returns each of those sectors' box of cells.
+    #[cfg(test)]
     fn reprice(&mut self, on: bool, search: &mut Search) -> Vec<[i32; 4]> {
         self.frozen = on;
         let mut dirty = vec![false; (self.sectors * self.sectors) as usize];
-        for i in 0..self.cost.len() {
-            if self.ground[i] != FORD {
-                continue;
-            }
+        let fords = self.fords.clone();
+        for &c in fords.iter() {
+            search.reprice_cells_checked += 1;
+            let i = c as usize;
             let cost = self.cell_cost(i);
             if cost != self.cost[i] {
                 self.cost.set(i, cost);
-                dirty[self.sector_of(i as u32) as usize] = true;
+                dirty[self.sector_of(c) as usize] = true;
             }
         }
-        let boxes: Vec<[i32; 4]> = dirty
-            .iter()
-            .enumerate()
-            .filter(|&(_, &d)| d)
-            .map(|(k, _)| {
-                let (sx, sy) = (
-                    k as i32 % self.sectors * SECTOR,
-                    k as i32 / self.sectors * SECTOR,
-                );
-                [
-                    sx,
-                    sy,
-                    (sx + SECTOR).min(self.side),
-                    (sy + SECTOR).min(self.side),
-                ]
-            })
-            .collect();
+        let boxes = self.dirty_sector_boxes(&dirty);
         if boxes.is_empty() {
             return boxes;
         }
-        self.relink_costs(&dirty, search);
+        self.relink_costs(&dirty, None, search);
         boxes
     }
 
-    /// Bring the grid up to date after the cells `x0..x1` × `y0..y1` (cell
-    /// coordinates, end exclusive) changed cost, searching in `search`'s
-    /// room and leaving it room for searches over the new graph.
-    pub(super) fn changed(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, search: &mut Search) {
-        let change = [x0, y0, x1, y1];
-        let [wx0, wy0, wx1, wy1] = self.grow(change, i32::from(CLEAR_CAP) + 1);
+    /// Bring the grid up to date after all cell boxes in `boxes` (cell
+    /// coordinates, end exclusive; `touched` holds the individual changed
+    /// footprints/runs) changed cost, plus any extra cost-only `extra_dirty`
+    /// sectors (e.g. frozen fords), in one clearance, area, portal, and
+    /// relink pass.
+    fn changed_many(
+        &mut self,
+        boxes: &[[i32; 4]],
+        touched: &[[i32; 4]],
+        extra_dirty: Option<&[bool]>,
+        grid0: Option<&Grid>,
+        search: &mut Search,
+    ) {
+        if boxes.is_empty() {
+            return;
+        }
+        // Keep per-group wide/near boxes separate rather than merging them
+        // into one giant bounding box (e.g. along a diagonal river): running
+        // `measure_clearance_in` sequentially over each `CLEAR_CAP + 1` window
+        // is exact by the triangle inequality, and `place_portals` /
+        // `renumber_boxes` only touch ground actually near the changed cells.
+        let wide_boxes: Vec<[i32; 4]> = boxes
+            .iter()
+            .map(|&b| self.grow(b, i32::from(CLEAR_CAP) + 1))
+            .collect();
         // Cells that may open or shut: areas read only whether a cell is
         // open (clearance of at least CLEARANCE), so a cell further than
         // that from the change can't have moved them, whatever its
         // clearance did.
-        let near = self.grow(change, i32::from(CLEARANCE));
-        let was_open: Vec<bool> = self.cells_in(near).map(|c| self.open_cell(c)).collect();
-        let wide = [wx0, wy0, wx1, wy1];
-        let room_was: Vec<u8> = self.cells_in(wide).map(|c| self.link_room(c)).collect();
-        self.measure_clearance_in(wx0, wy0, wx1, wy1);
-        if !self.renumber_near(near, &was_open) && !self.renumber_far(near, &was_open) {
-            self.number_areas();
+        let near_boxes: Vec<[i32; 4]> = boxes
+            .iter()
+            .map(|&b| self.grow(b, i32::from(CLEARANCE)))
+            .collect();
+        let room_was: Vec<Vec<u8>> = wide_boxes
+            .iter()
+            .map(|&w| self.cells_in(w).map(|c| self.link_room(c)).collect())
+            .collect();
+        for &[wx0, wy0, wx1, wy1] in &wide_boxes {
+            if let Some(g0) = grid0
+                && self.opened_same_in(g0, self.grow([wx0, wy0, wx1, wy1], i32::from(CLEAR_CAP)))
+            {
+                self.copy_clear_from(g0, [wx0, wy0, wx1, wy1]);
+            } else {
+                self.measure_clearance_in(wx0, wy0, wx1, wy1);
+            }
         }
+        self.renumber_boxes(&near_boxes, search);
         // Sectors a cell that may have opened or shut lies in, and those
         // where a cell's room as links read it changed (links keep
         // GRAPH_BERTH from blocked ground where they can, so their costs
         // read clearance up to it, further out than cells open or shut).
-        let [dx0, dy0, dx1, dy1] = near;
-        let mut dirty = vec![false; (self.sectors * self.sectors) as usize];
-        for sy in dy0 / SECTOR..=(dy1 - 1) / SECTOR {
-            for sx in dx0 / SECTOR..=(dx1 - 1) / SECTOR {
-                dirty[(sy * self.sectors + sx) as usize] = true;
+        let mut dirty = match extra_dirty {
+            Some(d) => d.to_vec(),
+            None => vec![false; (self.sectors * self.sectors) as usize],
+        };
+        for &t in touched {
+            let [dx0, dy0, dx1, dy1] = self.grow(t, i32::from(CLEARANCE));
+            for sy in dy0 / SECTOR..=(dy1 - 1) / SECTOR {
+                for sx in dx0 / SECTOR..=(dx1 - 1) / SECTOR {
+                    dirty[(sy * self.sectors + sx) as usize] = true;
+                }
             }
         }
-        for (c, &was) in self.cells_in(wide).zip(&room_was) {
-            if self.link_room(c) != was {
-                dirty[self.sector_of(c) as usize] = true;
+        for (&w, was_list) in wide_boxes.iter().zip(&room_was) {
+            for (c, &was) in self.cells_in(w).zip(was_list) {
+                if self.link_room(c) != was {
+                    dirty[self.sector_of(c) as usize] = true;
+                }
             }
         }
         let old = OldGraph::take(self);
+        #[cfg(test)]
+        {
+            search.place_portals_calls += 1;
+        }
         // Portals sit where clearance is greatest, so only edges near
         // cells whose clearance may have changed can move.
-        let partner = self.place_portals(Some((&old, [wx0, wy0, wx1, wy1])));
+        let partner = self.place_portals(Some((&old, &wide_boxes)));
         // A sector whose portals moved (a neighbour's edge changed) is
         // linked again too.
         for (s, d) in dirty.iter_mut().enumerate() {
@@ -817,9 +1086,76 @@ impl Grid {
                 *d = true;
             }
         }
-        self.relink(&partner, &old, &dirty, search);
+        self.relink(&partner, &old, &dirty, grid0, search);
         self.node_room = self.node_room();
         search.fit(self);
+    }
+
+    /// Bring areas up to date across all `near_boxes` by separating shut-only
+    /// and open-only transitions so incremental `renumber_near`/`renumber_far`
+    /// handles mixed batches without unnecessary full-map `number_areas`
+    /// fallbacks.
+    fn renumber_boxes(
+        &mut self,
+        near_boxes: &[[i32; 4]],
+        #[allow(unused_variables)] search: &mut Search,
+    ) {
+        // Pass 1 (shut-only): cells that were open (`area != 0`) and are now shut.
+        for &near in near_boxes {
+            let has_shut = self
+                .cells_in(near)
+                .any(|c| self.area.get(c as usize) != 0 && !self.open_cell(c));
+            if !has_shut {
+                continue;
+            }
+            let was_open: Vec<bool> = self
+                .cells_in(near)
+                .map(|c| self.area.get(c as usize) != 0)
+                .collect();
+            let now_open: Vec<bool> = self
+                .cells_in(near)
+                .zip(&was_open)
+                .map(|(c, &was)| was && self.open_cell(c))
+                .collect();
+            if !self.renumber_near_step(near, &was_open, &now_open)
+                && !self.renumber_far_step(near, &was_open, &now_open)
+            {
+                #[cfg(test)]
+                {
+                    search.number_areas_calls += 1;
+                }
+                self.number_areas();
+                return;
+            }
+        }
+        // Pass 2 (open-only): cells that were shut (`area == 0`) and are now open.
+        for &near in near_boxes {
+            let has_open = self
+                .cells_in(near)
+                .any(|c| self.area.get(c as usize) == 0 && self.open_cell(c));
+            if !has_open {
+                continue;
+            }
+            let was_open: Vec<bool> = self
+                .cells_in(near)
+                .map(|c| self.area.get(c as usize) != 0)
+                .collect();
+            let now_open: Vec<bool> = self
+                .cells_in(near)
+                .zip(&was_open)
+                .map(|(c, &was)| was || self.open_cell(c))
+                .collect();
+            if !self.renumber_near_step(near, &was_open, &now_open)
+                && !self.renumber_far_step(near, &was_open, &now_open)
+            {
+                #[cfg(test)]
+                {
+                    search.number_areas_calls += 1;
+                }
+                self.number_areas();
+                return;
+            }
+        }
     }
 
     /// The box `[x0, y0, x1, y1]` (cells, end exclusive) grown by `by` on
@@ -831,6 +1167,37 @@ impl Grid {
             (x1 + by).min(self.side),
             (y1 + by).min(self.side),
         ]
+    }
+
+    /// Whether `self.opened` equals `other.opened` across every cell in `box_`.
+    fn opened_same_in(&self, other: &Grid, [x0, y0, x1, y1]: [i32; 4]) -> bool {
+        let side = self.side as usize;
+        let len = (x1 - x0) as usize;
+        match (self.opened.is_empty(), other.opened.is_empty()) {
+            (true, true) => true,
+            (false, false) => (y0..y1).all(|y| {
+                let start = y as usize * side + x0 as usize;
+                self.opened.slice_eq(&other.opened, start, len)
+            }),
+            (false, true) => (y0..y1).all(|y| {
+                let start = y as usize * side + x0 as usize;
+                self.opened.slice_all_eq(start, len, 0)
+            }),
+            (true, false) => (y0..y1).all(|y| {
+                let start = y as usize * side + x0 as usize;
+                other.opened.slice_all_eq(start, len, 0)
+            }),
+        }
+    }
+
+    /// Copy clearance cells in `[x0, y0, x1, y1]` from `other`.
+    fn copy_clear_from(&mut self, other: &Grid, [x0, y0, x1, y1]: [i32; 4]) {
+        let side = self.side as usize;
+        let len = (x1 - x0) as usize;
+        for y in y0..y1 {
+            let start = y as usize * side + x0 as usize;
+            self.clear.copy_slice_from(&other.clear, start, len);
+        }
     }
 
     /// Chessboard distance from each cell in the window `x0..x1` × `y0..y1`
@@ -931,7 +1298,13 @@ impl Grid {
     /// [`Areas`]). Then the whole map must be numbered again: cells in
     /// `near` that opened or shut have already lost their areas. Areas are only ever compared, so their numbers may
     /// differ from a fresh numbering's.
+    #[cfg(test)]
     pub(super) fn renumber_near(&mut self, near: [i32; 4], was_open: &[bool]) -> bool {
+        let now_open: Vec<bool> = self.cells_in(near).map(|c| self.open_cell(c)).collect();
+        self.renumber_near_step(near, was_open, &now_open)
+    }
+
+    fn renumber_near_step(&mut self, near: [i32; 4], was_open: &[bool], now_open: &[bool]) -> bool {
         let b @ [bx0, by0, bx1, by1] = self.grow(near, SECTOR);
         let (w, h) = ((bx1 - bx0) as usize, (by1 - by0) as usize);
         let side = self.side;
@@ -940,17 +1313,22 @@ impl Grid {
             let l = l as usize;
             ((by0 + (l / w) as i32) * side + bx0 + (l % w) as i32) as usize
         };
-        // Which of the box's cells are open now, and were before (only
-        // cells in `near` can differ).
-        let now: Vec<bool> = self.cells_in(b).map(|c| self.open_cell(c)).collect();
-        let mut before = now.clone();
+        // Which of the box's cells were open before, and are now (only
+        // cells in `near` can differ; outside `near`, `self.area != 0` is
+        // exact for the current step).
+        let mut before: Vec<bool> = self
+            .cells_in(b)
+            .map(|c| self.area.get(c as usize) != 0)
+            .collect();
+        let mut now = before.clone();
         let [nx0, ny0, nx1, ny1] = near;
         let near_local = (ny0..ny1).flat_map(|y| (nx0..nx1).map(move |x| (x, y)));
-        for ((x, y), &was) in near_local.zip(was_open) {
+        for ((x, y), (&was, &is_now)) in near_local.zip(was_open.iter().zip(now_open)) {
             let l = (y - by0) as usize * w + (x - bx0) as usize;
             before[l] = was;
+            now[l] = is_now;
             // Cells that shut have no area; cells that opened have none yet.
-            if was != now[l] {
+            if was != is_now {
                 self.area.set((y * side + x) as usize, 0);
             }
         }
@@ -1047,10 +1425,15 @@ impl Grid {
     /// both opened and shut, the numbers wouldn't fit 16 bits, or the
     /// floods would cover more cells than the map holds (numbering the
     /// map costs about that).
+    #[cfg(test)]
     pub(super) fn renumber_far(&mut self, near: [i32; 4], was_open: &[bool]) -> bool {
+        let now_open: Vec<bool> = self.cells_in(near).map(|c| self.open_cell(c)).collect();
+        self.renumber_far_step(near, was_open, &now_open)
+    }
+
+    fn renumber_far_step(&mut self, near: [i32; 4], was_open: &[bool], now_open: &[bool]) -> bool {
         let (mut opened, mut shut) = (false, false);
-        for (c, &was) in self.cells_in(near).zip(was_open) {
-            let now = self.open_cell(c);
+        for (&was, &now) in was_open.iter().zip(now_open) {
             opened |= now && !was;
             shut |= was && !now;
         }
@@ -1064,12 +1447,23 @@ impl Grid {
             let l = l as usize;
             ((by0 + (l / w) as i32) * side + bx0 + (l % w) as i32) as u32
         };
-        let now: Vec<bool> = self.cells_in(b).map(|c| self.open_cell(c)).collect();
+        let mut now: Vec<bool> = self
+            .cells_in(b)
+            .map(|c| self.area.get(c as usize) != 0)
+            .collect();
+        let [nx0, ny0, nx1, ny1] = near;
+        let near_local = (ny0..ny1).flat_map(|y| (nx0..nx1).map(move |x| (x, y)));
+        for ((x, y), &is_now) in near_local.zip(now_open) {
+            now[(y - by0) as usize * w + (x - bx0) as usize] = is_now;
+        }
         let h = now.len() / w.max(1);
         let (_, pieces, local) = pieces_of(&now, w, h);
         let cells: Vec<u32> = local.iter().map(|&l| cell(l)).collect();
-        // Cells the floods may still cover, all races together.
-        let mut budget = (side * side) as usize;
+        // Cells the floods may still cover, all races together. On large maps
+        // cap at 32k cells: any walled town fits easily, while a whole-map
+        // river split falls back to fast linear `number_areas` instead of
+        // walking a million cells through `Cells::set`.
+        let mut budget = ((side * side) as usize).min(32_768);
         // Each piece's areas from before, in order, once each.
         let held: Vec<Vec<u32>> = pieces
             .iter()
@@ -1357,22 +1751,69 @@ impl Grid {
         self.nodes_in(s).iter().map(|&n| self.node_cell[n as usize])
     }
 
-    /// [`Grid::link_portals`], searching only in `dirty` sectors and copying
-    /// the links of every other sector from `old`.
-    fn relink(&mut self, partner: &[u32], old: &OldGraph, dirty: &[bool], search: &mut Search) {
+    /// Whether sector `s` has identical cell costs and clearances to `other`.
+    fn same_sector_ground(&self, other: &Grid, s: usize) -> bool {
+        let (x0, y0, x1, y1) = self.sector_bounds(s as u32);
+        let side = self.side as usize;
+        let len = (x1 - x0) as usize;
+        for y in y0..y1 {
+            let start = y as usize * side + x0 as usize;
+            if !self.cost.slice_eq(&other.cost, start, len)
+                || !self.clear.slice_eq(&other.clear, start, len)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// [`Grid::link_portals`], searching only in `dirty` sectors (copying
+    /// directly from `grid0` where the sector came out identical to it) and
+    /// copying the links of every other sector from `old`.
+    fn relink(
+        &mut self,
+        partner: &[u32],
+        old: &OldGraph,
+        dirty: &[bool],
+        grid0: Option<&Grid>,
+        search: &mut Search,
+    ) {
+        #[cfg(test)]
+        {
+            search.relink_calls += 1;
+        }
         let nodes = self.node_cell.len();
         let place = places(&self.sector_first, &self.sector_nodes, nodes);
+        let mut copy_from_0 = vec![false; dirty.len()];
+        let mut any_from_0 = false;
         let costs: Vec<Vec<u32>> = dirty
             .iter()
             .enumerate()
             .map(|(s, &d)| {
-                if d {
-                    self.sector_costs(search, s)
-                } else {
-                    Vec::new()
+                if !d {
+                    return Vec::new();
                 }
+                if let Some(g0) = grid0
+                    && self.same_sector_ground(g0, s)
+                    && self.cells_of(s).eq(g0.cells_of(s))
+                {
+                    copy_from_0[s] = true;
+                    any_from_0 = true;
+                    return Vec::new();
+                }
+                self.sector_costs(search, s)
             })
             .collect();
+        let place0 = if any_from_0 {
+            let g0 = grid0.expect("grid 0");
+            Some(places(
+                &g0.sector_first,
+                &g0.sector_nodes,
+                g0.node_cell.len(),
+            ))
+        } else {
+            None
+        };
         let (mut first, mut to, mut cost) = (
             Vec::with_capacity(nodes + 1),
             Vec::with_capacity(old.edge_to.len()),
@@ -1383,7 +1824,17 @@ impl Grid {
             let cell = self.node_cell[u];
             self.link_across(u, p, &mut to, &mut cost);
             let s = self.sector_of(cell) as usize;
-            if dirty[s] {
+            if copy_from_0[s] {
+                let g0 = grid0.expect("grid 0");
+                let p0 = place0.as_ref().expect("place0");
+                let u0 = g0.nodes_in(s)[place[u] as usize];
+                let nodes_here = self.nodes_in(s);
+                for e in g0.edge_first[u0 as usize] + 1..g0.edge_first[u0 as usize + 1] {
+                    let v0 = g0.edge_to[e as usize];
+                    to.push(nodes_here[p0[v0 as usize] as usize]);
+                    cost.push(g0.edge_cost[e as usize]);
+                }
+            } else if dirty[s] {
                 self.link_within(u, place[u], &costs[s], &mut to, &mut cost);
             } else {
                 // The same node, by its place in the sector, in the old
@@ -1602,7 +2053,7 @@ mod tests {
         walled.ground.clone_from(&g.ground);
         walled.built.clone_from(&g.built);
         same(&g, &walled);
-        g.change_all(&[gate], Change::Opened(true), &mut search);
+        g.change_all(&[gate], Change::Opened(true), None, &mut search);
         let mut free = Grid::build(&ground, side);
         let mut s2 = Search::for_grid(&free);
         for b in [wall, house] {
@@ -1610,7 +2061,7 @@ mod tests {
         }
         same(&g, &free);
         // Shut again, the wall it was; the gate still stands either way.
-        g.change_all(&[gate], Change::Opened(false), &mut search);
+        g.change_all(&[gate], Change::Opened(false), None, &mut search);
         same(&g, &walled);
         assert!(g.built[g.idx(101, 81) as usize] > 0);
     }
@@ -1674,7 +2125,7 @@ mod tests {
             .filter(|&(x, y)| fire(x, y))
             .map(|(x, y)| (x, y, 100))
             .collect();
-        assert!(!g.regoing(&tiles_burnt, &mut search).is_empty());
+        assert!(!g.regoing(&tiles_burnt, None, &mut search).is_empty());
         let fresh = Grid::build_standing(&ground, side, core::iter::empty(), going_with(&fire));
         same(&g, &fresh);
     }
@@ -2058,5 +2509,240 @@ mod tests {
         // Joins and cuts the box can't tell are raced, never numbered
         // across the map.
         assert!(count[0] > 0 && count[1] > 0 && count[2] == 0, "{count:?}");
+    }
+
+    #[test]
+    fn reprice_only_scans_ford_cells_and_skips_portal_rebuild() {
+        let tiles: i32 = 64;
+        let side = tiles * CELLS_PER_TILE;
+        let mut ground = vec![OPEN; (side * side) as usize];
+        let mut ford_cells = 0usize;
+        for cy in 60..64 {
+            for cx in 20..30 {
+                ground[(cy * side + cx) as usize] = FORD;
+                ford_cells += 1;
+            }
+        }
+        let mut g = Grid::build(&ground, side);
+        let mut search = Search::for_grid(&g);
+        search.reprice_cells_checked = 0;
+        search.place_portals_calls = 0;
+        search.relink_calls = 0;
+        assert!(!g.reprice(true, &mut search).is_empty());
+        assert_eq!(search.reprice_cells_checked, ford_cells);
+        assert!(search.reprice_cells_checked * 100 < g.cost.len());
+        assert_eq!(search.place_portals_calls, 0);
+        assert_eq!(search.relink_calls, 1);
+        let iced: Vec<u8> = ground
+            .iter()
+            .map(|&c| if c == FORD { OPEN } else { c })
+            .collect();
+        let mut fresh = Grid::build(&iced, side);
+        fresh.ground.clone_from(&g.ground);
+        same(&g, &fresh);
+    }
+
+    #[test]
+    fn batched_living_world_transitions_across_gated_grids_match_fresh_build() {
+        let tiles: i32 = 96;
+        let side = tiles * CELLS_PER_TILE;
+        let mut ground = vec![OPEN; (side * side) as usize];
+        // A river across y = 48..50 tiles (cells 96..100) with fords and
+        // deep water (some of which becomes exposed shallows).
+        for cy in 96..100 {
+            for cx in 0..side {
+                let tx = cx / CELLS_PER_TILE;
+                ground[(cy * side + cx) as usize] =
+                    if (15..20).contains(&tx) || (45..50).contains(&tx) || (75..80).contains(&tx) {
+                        FORD
+                    } else {
+                        BLOCKED
+                    };
+            }
+        }
+        let regs = Regiments::with_capacity(0);
+        let mut nav = Nav::new(&ground, tiles as u32, 0);
+        nav.parties = 0b111;
+        // Three walled towns with gates so each side walks its own grid.
+        let towns = [
+            (
+                0u8,
+                [10, 10, 12, 1],
+                [10, 22, 12, 1],
+                [10, 11, 1, 11],
+                [21, 11, 1, 11],
+                [15, 22, 2, 1],
+            ),
+            (
+                1u8,
+                [40, 10, 12, 1],
+                [40, 22, 12, 1],
+                [40, 11, 1, 11],
+                [51, 11, 1, 11],
+                [45, 22, 2, 1],
+            ),
+            (
+                2u8,
+                [70, 10, 12, 1],
+                [70, 22, 12, 1],
+                [70, 11, 1, 11],
+                [81, 11, 1, 11],
+                [75, 22, 2, 1],
+            ),
+        ];
+        for (owner, n, s, w, e, gate) in towns {
+            nav.set_built_all(&[n, s, w, e], true, &regs);
+            nav.set_door(
+                gate,
+                owner,
+                Door::default(),
+                Door {
+                    own: true,
+                    others: false,
+                },
+                &regs,
+            );
+        }
+        assert_eq!(nav.grids.len(), 3);
+        let check_all = |nav: &Nav| {
+            for g in &nav.grids {
+                let mut fresh = Grid::build(&unpriced(g), side);
+                fresh.ground.clone_from(&g.ground);
+                fresh.built.clone_from(&g.built);
+                same(g, &fresh);
+            }
+        };
+        let ford1 = [[15, 48, 5, 2]];
+        let ford2 = [[45, 48, 5, 2]];
+        let ford3 = [[75, 48, 5, 2]];
+        let shallows = [[30, 48, 4, 2], [60, 48, 4, 2]];
+        let plain = [[15, 46, 5, 2]];
+
+        // Batch 1: flood ford1 + ford2, expose shallows, and freeze fords in one pass.
+        nav.apply_living_batch(
+            &LivingBatch {
+                exposed: Some((&shallows, true)),
+                frozen: Some(true),
+                flooded_on: [&ford1, &ford2],
+                flooded_off: [&[], &[]],
+            },
+            &regs,
+        );
+        check_all(&nav);
+
+        // Batch 2: mixed open + shut (recede ford1, flood ford3 + floodplain) and thaw.
+        nav.apply_living_batch(
+            &LivingBatch {
+                exposed: None,
+                frozen: Some(false),
+                flooded_on: [&ford3, &plain],
+                flooded_off: [&ford1, &[]],
+            },
+            &regs,
+        );
+        check_all(&nav);
+
+        // Batch 3: recede remaining floods, hide shallows, and freeze again.
+        nav.apply_living_batch(
+            &LivingBatch {
+                exposed: Some((&shallows, false)),
+                frozen: Some(true),
+                flooded_on: [&[], &[]],
+                flooded_off: [&ford2, &ford3],
+            },
+            &regs,
+        );
+        check_all(&nav);
+        nav.apply_living_batch(
+            &LivingBatch {
+                exposed: None,
+                frozen: Some(false),
+                flooded_on: [&[], &[]],
+                flooded_off: [&plain, &[]],
+            },
+            &regs,
+        );
+        check_all(&nav);
+    }
+
+    #[test]
+    fn multi_group_river_flood_invokes_place_portals_and_relink_once_per_grid() {
+        let tiles: i32 = 192;
+        let side = tiles * CELLS_PER_TILE;
+        let mut ground = vec![OPEN; (side * side) as usize];
+        // Three distant ford crossings well over GROUP (128 cells = 64 tiles) apart.
+        let ford_runs = [[10, 90, 6, 2], [90, 90, 6, 2], [170, 90, 6, 2]];
+        for [tx, ty, tw, td] in ford_runs {
+            for cy in ty * CELLS_PER_TILE..(ty + td) * CELLS_PER_TILE {
+                for cx in tx * CELLS_PER_TILE..(tx + tw) * CELLS_PER_TILE {
+                    ground[(cy * side + cx) as usize] = FORD;
+                }
+            }
+        }
+        let regs = Regiments::with_capacity(0);
+        let mut nav = Nav::new(&ground, tiles as u32, 0);
+        nav.parties = 0b11;
+        // Give side 0 a gate so there are 2 separate grids.
+        nav.set_built_all(&[[20, 20, 4, 1]], true, &regs);
+        nav.set_door(
+            [20, 20, 2, 1],
+            0,
+            Door::default(),
+            Door {
+                own: true,
+                others: false,
+            },
+            &regs,
+        );
+        assert_eq!(nav.grids.len(), 2);
+
+        // Shut all 3 distant ford groups in one batch: place_portals and relink
+        // must each run only once per grid (2 total), not once per group (6).
+        nav.search.place_portals_calls = 0;
+        nav.search.relink_calls = 0;
+        nav.search.number_areas_calls = 0;
+        nav.apply_living_batch(
+            &LivingBatch {
+                exposed: None,
+                frozen: None,
+                flooded_on: [&ford_runs, &[]],
+                flooded_off: [&[], &[]],
+            },
+            &regs,
+        );
+        assert_eq!(nav.search.place_portals_calls, 2);
+        assert_eq!(nav.search.relink_calls, 2);
+        assert_eq!(nav.search.number_areas_calls, 0);
+        for g in &nav.grids {
+            let mut fresh = Grid::build(&unpriced(g), side);
+            fresh.ground.clone_from(&g.ground);
+            fresh.built.clone_from(&g.built);
+            same(g, &fresh);
+        }
+
+        // Mixed open + shut in one batch (open group 0, shut a new patch near
+        // group 2): incremental renumbering must avoid full-map number_areas.
+        nav.search.place_portals_calls = 0;
+        nav.search.relink_calls = 0;
+        nav.search.number_areas_calls = 0;
+        let extra_shut = [[170, 94, 6, 2]];
+        nav.apply_living_batch(
+            &LivingBatch {
+                exposed: None,
+                frozen: None,
+                flooded_on: [&extra_shut, &[]],
+                flooded_off: [&ford_runs[..1], &[]],
+            },
+            &regs,
+        );
+        assert_eq!(nav.search.place_portals_calls, 2);
+        assert_eq!(nav.search.relink_calls, 2);
+        assert_eq!(nav.search.number_areas_calls, 0);
+        for g in &nav.grids {
+            let mut fresh = Grid::build(&unpriced(g), side);
+            fresh.ground.clone_from(&g.ground);
+            fresh.built.clone_from(&g.built);
+            same(g, &fresh);
+        }
     }
 }

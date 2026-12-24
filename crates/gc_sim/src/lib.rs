@@ -2447,14 +2447,16 @@ impl World {
             self.set_air();
         }
         // The ground's wetness moves once a second.
+        let mut exposed_turn = None;
+        let mut frozen_turn = None;
         if self.tick.is_multiple_of(TICKS_PER_SECOND) {
             self.terrain.soak(self.sky.wet());
-            self.rivers();
-            self.seasons();
+            exposed_turn = self.rivers();
+            frozen_turn = self.seasons();
         }
         // After the seasons, so a storm on the first tick of spring finds
         // the water thawed.
-        self.flash(begun);
+        self.flash(begun, exposed_turn, frozen_turn);
         // Time stands still while the armies deploy.
         if self.deploying() {
             self.judge.deploying();
@@ -4358,8 +4360,9 @@ impl World {
     /// One second of the rivers (see [`flood`]): the water rises or goes
     /// down with the ground's wetness, and the fords shut or open with it;
     /// and the rivers' own water (see [`rivers`]) takes the rain and runs
-    /// on down them.
-    fn rivers(&mut self) {
+    /// on down them. Returns any summer-ford exposure change for
+    /// [`World::flash`] to apply in one batched nav update.
+    fn rivers(&mut self) -> Option<bool> {
         let at = self.sky.season(self.tick);
         let weather = self.sky.weather();
         let (snow, rain) = match weather.kind {
@@ -4373,37 +4376,47 @@ impl World {
         // own fords are weighed.
         self.flood_fords = turn.fords;
         if let Some(open) = turn.shallows {
-            let runs = self.flood.shallow_runs();
-            (self.nav).set_exposed_all(runs, open, &self.regiments);
             self.events.shallows(open);
         }
+        turn.shallows
     }
 
     /// One tick of the rivers' fronts and fords (see [`rivers`]): a storm
     /// among the spells begun since `begun` may set a flash flood off,
     /// fronts run on down their rivers, and fords shut and open with the
     /// water over them; then the walkable grid is brought to it in one
-    /// place. Every ford is shut while a rain flood is up; as it goes, the
-    /// fords the rivers hold stay shut. A rehearsal sets no front off, but
-    /// a running one runs on in it, and it never changes the walkable grid
-    /// it shares.
-    fn flash(&mut self, begun: usize) {
+    /// batched pass together with any `exposed` shallows or `frozen` ford
+    /// transition from this tick. Every ford is shut while a rain flood is
+    /// up; as it goes, the fords the rivers hold stay shut. A rehearsal
+    /// sets no front off, but a running one runs on in it, and it never
+    /// changes the walkable grid it shares for floods.
+    fn flash(&mut self, begun: usize, exposed: Option<bool>, frozen: Option<bool>) {
         let flood = self.flood_fords.take();
         let mut river = None;
         if self.flood.rivers.any() {
             river = self.run_rivers(begun);
         }
+        let mut batch = nav::LivingBatch {
+            exposed: exposed.map(|open| (self.flood.shallow_runs(), open)),
+            frozen,
+            ..Default::default()
+        };
         if self.scratch {
+            if !batch.is_empty() {
+                self.nav.apply_living_batch(&batch, &self.regiments);
+            }
             return;
         }
+        let open: Vec<[i32; 4]>;
+        let mut river_shut: Vec<[i32; 4]> = Vec::new();
+        let mut river_open: Vec<[i32; 4]> = Vec::new();
         match flood {
             Some(true) => {
-                (self.nav).set_flooded_all(self.flood.runs(), true, &self.regiments);
+                batch.flooded_on[0] = self.flood.runs();
                 self.events.flooded(true);
             }
             Some(false) => {
                 let rivers = &self.flood.rivers;
-                let open: Vec<[i32; 4]>;
                 let runs = if rivers.shut() {
                     let fords: Vec<_> = (self.flood.fords())
                         .filter(|&(x, y)| !rivers.shuts(x, y))
@@ -4414,19 +4427,17 @@ impl World {
                 } else {
                     self.flood.runs()
                 };
-                (self.nav).set_flooded_all(runs, false, &self.regiments);
+                batch.flooded_off[0] = runs;
                 self.events.flooded(false);
                 if self.flood.rivers.shut() {
                     self.events.flash(rivers::Stage::Here);
                 }
             }
             None if !self.flood.closed() => {
-                for shut in [true, false] {
-                    let runs = self.flood.rivers.changed_runs(shut);
-                    if !runs.is_empty() {
-                        (self.nav).set_flooded_all(runs, shut, &self.regiments);
-                    }
-                }
+                self.flood.rivers.extend_changed_runs(true, &mut river_shut);
+                self.flood
+                    .rivers
+                    .extend_changed_runs(false, &mut river_open);
                 if let Some(stage) = river {
                     self.events.flash(stage);
                 }
@@ -4434,11 +4445,16 @@ impl World {
             None => {}
         }
         // The floodplain shuts and opens whatever the map-wide flood does.
-        for shut in [true, false] {
-            let runs = self.flood.rivers.changed_plain_runs(shut);
-            if !runs.is_empty() {
-                (self.nav).set_flooded_all(runs, shut, &self.regiments);
-            }
+        self.flood
+            .rivers
+            .extend_changed_plain_runs(true, &mut river_shut);
+        self.flood
+            .rivers
+            .extend_changed_plain_runs(false, &mut river_open);
+        batch.flooded_on[1] = &river_shut;
+        batch.flooded_off[1] = &river_open;
+        if !batch.is_empty() {
+            self.nav.apply_living_batch(&batch, &self.regiments);
         }
     }
 
@@ -4602,11 +4618,10 @@ impl World {
     /// The season's rules (see [`sky::Season`]), worked out from the tick
     /// each second: how fast Grub is gathered, and in a winter with no
     /// flood, the water frozen over (fire asks the sky itself). Tells of
-    /// each new season after the first spring.
-    fn seasons(&mut self) {
-        let Some(at) = self.sky.season(self.tick) else {
-            return;
-        };
+    /// each new season after the first spring. Returns any frozen-ford
+    /// transition for [`World::flash`] to apply in one batched nav update.
+    fn seasons(&mut self) -> Option<bool> {
+        let at = self.sky.season(self.tick)?;
         let season = at.season;
         if at.into < TICKS_PER_SECOND
             && (at.year, season) != (0, sky::Season::Spring)
@@ -4619,11 +4634,9 @@ impl World {
         }
         let frozen =
             season == sky::Season::Winter && self.terrain.rise() == 0 && !self.terrain.river_up();
-        if frozen != self.terrain.frozen() {
-            // Routes cost the frozen fords as open ground till the thaw.
-            self.nav.set_frozen(frozen, &self.regiments);
-        }
+        let changed = (frozen != self.terrain.frozen()).then_some(frozen);
         self.terrain.set_frozen(frozen);
+        changed
     }
 
     /// Where the year stands (`None` in a match with no seasons): the

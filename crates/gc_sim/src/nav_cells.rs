@@ -135,6 +135,60 @@ impl<T: Copy + PartialEq> Cells<T> {
         self.written.fill(0);
     }
 
+    /// Whether the `len` cells starting at `start` equal `other`'s,
+    /// skipping shared runs in O(1).
+    pub(super) fn slice_eq(&self, other: &Cells<T>, start: usize, len: usize) -> bool {
+        let mut i = start;
+        let end = start + len;
+        while i < end {
+            let k = i >> SHIFT;
+            let off = i & MASK;
+            let n = (end - i).min(RUN - off);
+            let (a, b) = (&self.runs[k], &other.runs[k]);
+            if !Arc::ptr_eq(a, b) && a[off..off + n] != b[off..off + n] {
+                return false;
+            }
+            i += n;
+        }
+        true
+    }
+
+    /// Whether every cell in `start..start + len` equals `value`.
+    pub(super) fn slice_all_eq(&self, start: usize, len: usize, value: T) -> bool {
+        let mut i = start;
+        let end = start + len;
+        while i < end {
+            let k = i >> SHIFT;
+            let off = i & MASK;
+            let n = (end - i).min(RUN - off);
+            if self.runs[k][off..off + n].iter().any(|&v| v != value) {
+                return false;
+            }
+            i += n;
+        }
+        true
+    }
+
+    /// Copy `len` cells starting at `start` from `other`, skipping shared
+    /// runs and leaving runs untouched when already equal.
+    pub(super) fn copy_slice_from(&mut self, other: &Cells<T>, start: usize, len: usize) {
+        let mut i = start;
+        let end = start + len;
+        while i < end {
+            let k = i >> SHIFT;
+            let off = i & MASK;
+            let n = (end - i).min(RUN - off);
+            if !Arc::ptr_eq(&self.runs[k], &other.runs[k])
+                && self.runs[k][off..off + n] != other.runs[k][off..off + n]
+            {
+                self.written[k / 64] |= 1 << (k % 64);
+                Arc::make_mut(&mut self.runs[k])[off..off + n]
+                    .copy_from_slice(&other.runs[k][off..off + n]);
+            }
+            i += n;
+        }
+    }
+
     /// How many runs these cells don't share with `other`.
     #[cfg(test)]
     pub(super) fn runs_apart_from(&self, other: &Cells<T>) -> usize {

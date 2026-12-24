@@ -199,7 +199,7 @@ mod cells;
 mod reblock;
 use cells::Cells;
 use reblock::Areas;
-pub(crate) use reblock::Door;
+pub(crate) use reblock::{Door, LivingBatch};
 
 /// The walkable map and its portal graph. Built when the match starts, and
 /// shared with any scratch world on the same map (see [`Nav::sharing`]);
@@ -237,6 +237,9 @@ struct Grid {
     /// The fords are frozen over (see [`Nav::set_frozen`]): costed as open
     /// ground. Every ford freezes and thaws at once.
     frozen: bool,
+    /// Indices of every cell whose [`Grid::ground`] is [`FORD`], shared
+    /// across all sides' grids so [`Grid::reprice`] touches only ford cells.
+    fords: Arc<[u32]>,
     /// Steps (8-way) to the nearest blocked cell or the map edge, capped at
     /// [`CLEAR_CAP`].
     clear: Cells<u8>,
@@ -718,14 +721,35 @@ struct Search {
     work: u32,
     /// Sectors linked during a change made on several grids, kept while
     /// it lasts (see [`Search::linked`]); `None` at any other time.
-    linked: Option<Vec<Linked>>,
+    linked: Option<LinkedCache>,
+    #[cfg(test)]
+    reprice_cells_checked: usize,
+    #[cfg(test)]
+    place_portals_calls: usize,
+    #[cfg(test)]
+    relink_calls: usize,
+    #[cfg(test)]
+    number_areas_calls: usize,
+}
+
+/// Sector-indexed cache of links found during a change on several grids.
+#[derive(Clone)]
+struct LinkedCache {
+    by_sector: Vec<Vec<Linked>>,
+}
+
+impl LinkedCache {
+    fn new(sectors: usize) -> LinkedCache {
+        LinkedCache {
+            by_sector: vec![Vec::new(); sectors],
+        }
+    }
 }
 
 /// A sector's links within it as [`Grid::sector_costs`] found them, and
 /// all they were found from: the sector's weights and its nodes' cells.
 #[derive(Clone)]
 struct Linked {
-    sec: u32,
     weights: Vec<u32>,
     cells: Vec<u32>,
     costs: Vec<u32>,
@@ -800,6 +824,14 @@ impl Search {
             chain: Room::of(CHAIN_CAPACITY),
             work: 0,
             linked: None,
+            #[cfg(test)]
+            reprice_cells_checked: 0,
+            #[cfg(test)]
+            place_portals_calls: 0,
+            #[cfg(test)]
+            relink_calls: 0,
+            #[cfg(test)]
+            number_areas_calls: 0,
         }
     }
 
@@ -811,17 +843,20 @@ impl Search {
     /// sectors alike on every grid that sees it shut, so each is searched
     /// once, not once a side.
     fn linked(&self, sec: u32, cells: &[u32]) -> Option<&[u32]> {
-        (self.linked.as_ref()?.iter())
-            .find(|l| l.sec == sec && l.cells == cells && l.weights == self.weights)
+        let bucket = self.linked.as_ref()?.by_sector.get(sec as usize)?;
+        bucket
+            .iter()
+            .find(|l| l.cells == cells && l.weights == self.weights)
             .map(|l| l.costs.as_slice())
     }
 
     /// Keep sector `sec`'s links for [`Search::linked`], while a change on
     /// several grids lasts.
     fn remember(&mut self, sec: u32, cells: Vec<u32>, costs: &[u32]) {
-        if let Some(linked) = &mut self.linked {
-            linked.push(Linked {
-                sec,
+        if let Some(linked) = &mut self.linked
+            && let Some(bucket) = linked.by_sector.get_mut(sec as usize)
+        {
+            bucket.push(Linked {
                 weights: self.weights.clone(),
                 cells,
                 costs: costs.to_vec(),
@@ -2587,6 +2622,11 @@ impl Grid {
         going: Vec<u8>,
     ) -> Grid {
         let n = (side * side) as usize;
+        let fords: Arc<[u32]> = costs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &c)| (c == FORD).then_some(i as u32))
+            .collect();
         let mut grid = Grid {
             side,
             cost: Cells::none(),
@@ -2598,6 +2638,7 @@ impl Grid {
             exposed: Cells::none(),
             bridged: Cells::none(),
             frozen: false,
+            fords,
             clear: Cells::new(n, 0),
             area: Areas::new(n),
             areas: 0,
@@ -2656,7 +2697,7 @@ impl Grid {
     /// the graph before a change and a box of cells holding every cell
     /// whose clearance may have changed, edges clear of the box keep their
     /// old portals (where they would be put again anyway).
-    fn place_portals(&mut self, old: Option<(&reblock::OldGraph, [i32; 4])>) -> Vec<u32> {
+    fn place_portals(&mut self, old: Option<(&reblock::OldGraph, &[[i32; 4]])>) -> Vec<u32> {
         // (cell on one side, cell on the other) for each portal.
         let mut pairs: Vec<(u32, u32)> = Vec::new();
         let mut pair_first = Vec::with_capacity(2 * (self.sectors * self.sectors) as usize + 1);
@@ -2698,7 +2739,9 @@ impl Grid {
                             outer < by0 || inner >= by1 || x1 <= bx0 || x0 >= bx1
                         }
                     };
-                    if let Some((old, _)) = old.filter(|&(_, b)| clear_of(b)) {
+                    if let Some((old, _)) =
+                        old.filter(|&(_, boxes)| boxes.iter().all(|&b| clear_of(b)))
+                    {
                         for k in old.pair_first[e]..old.pair_first[e + 1] {
                             let k = 2 * k as usize;
                             pairs.push((old.node_cell[k], old.node_cell[k + 1]));
