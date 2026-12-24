@@ -382,7 +382,13 @@ fn buildings_follow_the_design_rules() {
             let (across, deep) = b.footprint;
             if matches!(
                 b.role,
-                Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade
+                Role::Bridge
+                    | Role::Dam
+                    | Role::Ramp
+                    | Role::Stakes
+                    | Role::Barricade
+                    | Role::Bank
+                    | Role::Channel
             ) {
                 assert_eq!(
                     b.footprint,
@@ -493,6 +499,8 @@ fn buildings_follow_the_design_rules() {
                             | Role::Ramp
                             | Role::Stakes
                             | Role::Barricade
+                            | Role::Bank
+                            | Role::Channel
                             | Role::Trap
                     ),
                 "{at}: needs power"
