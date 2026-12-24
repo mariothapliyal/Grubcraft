@@ -188,7 +188,7 @@ def scaffold(s, side, h, y0=1.52, y1=1.96, x0=0.86, x1=1.14):
 
 
 def side_clear(x, y):
-    return abs(y) < 1.38
+    return abs(y) < 1.50
 
 
 def gate_set():
@@ -209,7 +209,7 @@ def gate_set():
         q.beam('black', a, b, 0.10, 0.09, cut=False, lods=(0, 2))
     out.append(q)
     q = gate('Gate Partial Gap', 67, top=lambda x, y: 9.0 if y < -0.9 else (2.62 if y < 0.2 else 0.95 + 0.25 * n1(y * 4, 3)))
-    spill(q, 30, (-0.95, 1.0), (1.42, 2.3), (0.07, 0.2), mats=('tile', 'stone', 'black', 'tile'))
+    spill(q, 30, (-0.95, 1.0), (1.55, 2.3), (0.07, 0.2), mats=('tile', 'stone', 'black', 'tile'))
     q.beam('lacquer', (0.60, 1.56, 0.17), (0.64, 1.9, 0.16), 0.24, 0.30, cut=False, lods=(0, 2, 3))
     out.append(q)
     q = gate('Gate Breach', 68, top=lambda x, y: 0.62 + 0.3 * n1(y * 4, 3))
@@ -222,7 +222,7 @@ def gate_set():
 
 # ================================================================ gatehouse
 DZ = 2.0
-PY = 1.665
+PY = 1.68
 
 
 def gatehouse(name, seed, top=None, crack=None, peel=0.32):
@@ -261,6 +261,7 @@ def gatehouse(name, seed, top=None, crack=None, peel=0.32):
                 return np.array([sx * (0.50 - 0.16 * v / 0.21 + 0.8 * d), cy + sx * (u - 0.23), 1.68 + 0.15 * v / 0.21 + 0.6 * d])
             p.tiles(pos, 0.46, 0.21, pitch=0.115, row=0.12, lose=lose, low=(2, 3))
             p.box('black', (sx * 0.40, cy, 1.685), (0.17, 0.46, 0.03), lods=(0, 2))
+            p.box('black', (sx * 0.36, cy, 1.73), (0.08, 0.455, 0.075), lods=(0,))        # fills the wedge under the tiles
         p.tag = 'cloth'
         p.cloth((0.375, cy - 0.12, 1.60), (0, 1, 0), (0, 0, -1), 0.24, 0.80, wave=0.015, lods=(0, 2, 3), nu=4, nv=6, crest=0.2, N=(1, 0, 0), tatter=0.4 if crack else 0) if p.top(0, cy) > 1.7 else None
     # lintels and the walkway
@@ -336,12 +337,12 @@ def gatehouse_set():
     spill(q, 40, (-1.0, 1.05), (-2.2, 2.2), (0.06, 0.18), avoid=side_clear, mats=('tile', 'tile', 'black', 'plaster'))
     q.beam('lacquer', (0.7, 1.45, 0.06), (0.95, 2.3, 0.1), 0.085, cut=False, lods=(0, 2))
     out.append(q)
-    q = gatehouse('Yagura Gatehouse Partial Gap', 77, peel=0.7, top=lambda x, y: 9.0 if y < -0.75 else (2.0 + 0.1 * n1(y * 7, 2) if y < 0.3 else (0.95 + 0.3 * n1(y * 5 + x * 3, 3))))
-    spill(q, 46, (-1.05, 1.1), (1.42, 2.4), (0.07, 0.23), mats=('stone', 'tile', 'black', 'plaster'))
+    q = gatehouse('Yagura Gatehouse Partial Gap', 77, peel=0.7, top=lambda x, y: 9.0 if y < -0.62 else (2.0 + 0.1 * n1(y * 7, 2) if y < 0.3 else (0.95 + 0.3 * n1(y * 5 + x * 3, 3))))
+    spill(q, 46, (-1.05, 1.1), (1.66, 2.4), (0.07, 0.23), mats=('stone', 'tile', 'black', 'plaster'))
     q.beam('black', (0.6, 1.5, 0.35), (1.1, 2.3, 0.08), 0.13, 0.12, cut=False, lods=(0, 2, 3))
     out.append(q)
     q = gatehouse('Yagura Gatehouse Breach', 78, top=lambda x, y: 0.50 + 0.3 * n1(y * 5 + x * 4, 3))
-    spill(q, 90, (-1.1, 1.15), (-2.4, 2.4), (0.06, 0.24), avoid=side_clear, mats=('stone', 'tile', 'black', 'plaster', 'stone'))
+    spill(q, 90, (-1.1, 1.15), (-2.4, 2.4), (0.06, 0.24), avoid=lambda x, y: abs(y) < 1.60, mats=('stone', 'tile', 'black', 'plaster', 'stone'))
     q.beam('black', (0.65, 1.5, 0.10), (0.95, 2.4, 0.14), 0.13, 0.12, cut=False, lods=(0, 2, 3))
     q.beam('lacquer', (-0.7, -1.5, 0.08), (-0.95, -2.3, 0.12), 0.09, cut=False, lods=(0, 2))
     out.append(q)

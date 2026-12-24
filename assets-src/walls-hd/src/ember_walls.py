@@ -49,6 +49,7 @@ def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False)
     n = max(4, round(8 * length))
     w = length / n
     for i in range(n):
+        p.tag = 'first' if i % 3 == 0 else 'logs'       # building stages are shares of the run: see palisade()
         y = y0 + (i + 0.5) * w
         h = 1.50 + r.uniform(-0.09, 0.10)
         rad = w * 0.5 * r.uniform(0.93, 1.02)
@@ -64,6 +65,7 @@ def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False)
         p.log('log', a, b, rad * 1.25, rad * 1.15, tip, sides=10, lods=(3,), low=3, **kw)
         p.hi.pop()
     m = n - 1
+    p.tag = 'back'
     for i in range(m):          # a second, shorter row behind the gaps
         y = y0 + (i + 1) * w + r.uniform(-0.01, 0.01)
         h = 1.26 + r.uniform(-0.10, 0.08)
@@ -74,9 +76,11 @@ def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False)
     if top is None:
         p.add_lo(*slab(y0, y1, lambda y: far), (2, 3))
     # split rails lashed across the back, a lacquered rail on the front
+    p.tag = 'rails'
     ends = [(-0.135, 0.42), (-0.135, 1.02)]
     for x, z in ends:
         p.beam('raw', (x, y0, z), (x, y1, z), 0.055, 0.075, lods=(0, 2))
+    p.tag = 'front'
     zf = 1.08
     p.beam('lacquer', (0.155, y0, zf), (0.155, y1, zf), 0.045, 0.085, lods=(0, 2), up=(0, 0, 1))
     k = [-0.375, -0.125, 0.125, 0.375] if length == 1 else [-0.125, 0.125]
@@ -85,19 +89,28 @@ def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False)
             p.box('iron', (0.180, y, zf), (0.014, 0.05, 0.13), lods=(0,), grain=2, recipe='fine')
             studs(p, [(0.186, y, zf - 0.04), (0.186, y, zf + 0.04)], (1, 0, 0), 0.012, 'iron')
         if q % 2 == 0:
+            p.tag = 'rails'
             for x, z in ends:
                 p.lashing((x + 0.06, y, z), (0, 0, 1), 0.075, 0.07)
+            p.tag = 'front'
     if team:
         p.cloth((0.186, y0 + 0.12, zf + 0.0), (0, 1, 0), (0, 0, -1), length - 0.24, 0.42, wave=0.018, lods=(0, 2, 3), nu=6, nv=4, crest=0.26, N=(1, 0, 0))
     # packing stones at the foot
+    p.tag = 'first'
     for i in range(int(7 * length)):
         p.rubble([(r.choice([0.17, 0.2, -0.16, -0.19]) + r.uniform(-0.02, 0.03), r.uniform(y0 + 0.07, y1 - 0.07), -0.02)], (0.08, 0.15))
     return p
 
 
+PAL_STAGES = {1: ('first',), 2: ('first', 'logs'), 3: ('first', 'logs', 'back', 'rails')}     # some logs in; all in; back row and rails on
+
+
 def palisade():
     out = [pal_run('Palisade Run A', 1), pal_run('Palisade Run B', 2), pal_run('Palisade Run C', 3, team=True),
            pal_run('Palisade Half Run', 4, length=0.5)]
+    for p in (out[0], out[3]):
+        for n, tags in PAL_STAGES.items():
+            p.derived[f"{p.name.replace(' Run A', '')} Stage{n}"] = ((lambda q, tags=tags: q['tag'] in tags), None)
     # posts: the plain one on any joint, bend or step; the end post where the wall stops
     p = Piece('Palisade Post', 5)
     p.log('log', (0.0, 0, -0.45), (0.0, 0, 1.76), 0.125, 0.112, 0.24, sides=12, rows=4, lods=(0, 2, 3), low=4, wob=0.12)

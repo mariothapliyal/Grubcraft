@@ -36,5 +36,5 @@ if __name__ == '__main__':
     if not os.environ.get('COUNT'):
         import bake
         near = next((v for k, v in NEAR1.items() if name.startswith(k)), 6000 if name not in ('palisade', 'stone_wall', 'castle_wall') else 1000)
-        t = {p.name: (near if p.tris(0) > near * 1.3 else int(p.tris(0) * 0.45)) for p in P}
+        t = {p.name: max(near if p.tris(0) > near * 1.3 else int(p.tris(0) * 0.45), int(p.tris(0) * 0.36)) for p in P}
         bake.bake_set(P, '/tmp/walls-try/' + name if only else os.path.join(os.environ.get('OUT', '/mnt/project-files/assets-src/revamp/ember'), name), size, spp, t)

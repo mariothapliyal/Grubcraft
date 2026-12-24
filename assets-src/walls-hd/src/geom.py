@@ -192,12 +192,16 @@ def _saw(q, s, lim):
             o, i = (cut[0][0], cut[1][0]) if cut[0][1] else (cut[1][0], cut[0][0])
             nxt[i] = o
     while nxt:
-        i0, j = nxt.popitem()
+        ends = set(nxt.values())
+        i0 = next((k for k in nxt if k not in ends), next(iter(nxt)))      # an open part (no underside) is closed straight across
+        j = nxt.pop(i0)
         loop = [i0]
         while j != i0 and j in nxt:
             loop.append(j)
             j = nxt.pop(j)
-        if j == i0 and len(loop) >= 3:
+        if j != i0:
+            loop.append(j)
+        if len(loop) >= 3:
             F.append(tuple(loop))
     q = dict(q, V=np.array(out), F=F)
     if dmg is not None:
@@ -451,6 +455,7 @@ class Piece:
         ic = np.mean([V[i] for i in capr], 0)
         V.append(ic + unit(pos(cu, cv, 1) - pos(cu, cv, 0)) * bulge * 0.35)
         F += [(a, b, 3 * n) for a, b in zip(capr, capr[1:] + capr[:1])]
+        F.append(tuple(range(n - 1, -1, -1)))       # its back shows where a wall ends or is broken
         V = np.array(V)
         n0 = unit(pos(cu, cv, 1) - pos(cu, cv, 0))
         R = frame(unit(pos(cu + 0.01, cv, 0) - pos(cu, cv, 0)), n0)
@@ -744,6 +749,8 @@ class Piece:
                     n0, s = len(V), segv + 1
                     V = np.vstack([V, [pos(uc - r * 1.1, lo_v, -0.012), pos(uc + r * 1.1, lo_v, -0.012)]])
                     F.append((n0, n0 + 1, 5 * s, 4 * s, 3 * s, 2 * s, s))
+                else:                   # far off the end is one triangle
+                    F.append((2 * (segv + 1), segv + 1, 0))
                 self.add_lo(V, F, (lod,))
         if low:
             for lod in low:

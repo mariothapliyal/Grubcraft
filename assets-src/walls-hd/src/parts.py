@@ -203,7 +203,7 @@ def hip_roof(p, cx, cy, hx, hy, z, H, up=0.1, lose=0.0, pitch=0.115, far=(2, 3),
                     e = w * (1 - t)
                     for gi, g in enumerate(gs):
                         q = -e + 2 * e * (i + g) / m
-                        G[gi, j] = pos(w + q, t * sl, -0.035)
+                        G[gi, j] = pos(w + q, t * sl, (-0.035, 0, -0.004 - 0.12 * t, -0.004 - 0.12 * t)[l])      # far off it all but meets the tiles at the eave, and dives under their sag
                 c = G.mean((0, 1))
                 if p.top(c[0], c[1]) < c[2] + 0.05:
                     continue
