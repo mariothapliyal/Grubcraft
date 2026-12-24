@@ -73,9 +73,9 @@ def tack(H, lac=(.050, .042, .040), flap=(.115, .070, .045), deer=False, leather
             k = M.mon(q, 0, 0, .030); l = over(l, M.gold(c), k * .9); rim = np.minimum(np.minimum(c.U, 1 - c.U), 9); return gilt(c, l, rim * .30, .012)
         th = nz(np.array([0, 1, lean])); out.append(Part(nm, Tab(tube(C, rise / 2, .015, hint=th, nu=48, power=4), True), T, [13, 9, 5, 4], [21, 13, 7, 4], parch, wrap=True, dens=1.0, fat=[1, 1, 1.1, 1.2], axis=axisfn(C)))
     # cloth under the flaps, then the stiff leather flaps themselves
-    for nm, zf, zb, yb, lift, lod in (('shita', .400, -.300, .250, .010, ([9, 6, 4, None], [8, 5, 3, None])), ('aori', .355, -.255, .305, .024, ([11, 8, 4, 3], [9, 6, 3, 2]))):
+    for nm, zf, zb, yb, lift, lod in (('shita', .400, -.300, .250, .016, ([15, 9, 5, None], [11, 7, 4, None])), ('aori', .355, -.255, .305, .030, ([15, 9, 4, 3], [9, 6, 3, 2]))):
         for s, sx in (('L', 1), ('R', -1)):
-            nu, nv = 41, 41; uu, vv = np.meshgrid(np.linspace(0, 1, nu), np.linspace(0, 1, nv), indexing='ij'); zz = zf + (zb - zf) * uu; cor = np.maximum(np.abs(uu - .5) * 2 - .62, 0) / .38; a = np.radians(28 + 0 * vv); yy = .73 + (yb + .10 * cor ** 2.2 - .73) * vv
+            nu, nv = 41, 41; uu, vv = np.meshgrid(np.linspace(0, 1, nu), np.linspace(0, 1, nv), indexing='ij'); zz = zf + (zb - zf) * uu; cor = np.maximum(np.abs(uu - .5) * 2 - .62, 0) / .38; a = np.radians(28 + 0 * vv); yt = .73 - .13 * smooth(-.14, -.30, zz) - .06 * smooth(.30, .40, zz); yy = yt + (yb + .10 * cor ** 2.2 - yt) * vv
             # rays fan from above the shoulder of the barrel to its side
             yc = .47; q = H.hit(np.stack([0 * zz + sx * .9, yy + .35 * (1 - vv) ** 2, zz], 2).reshape(-1, 3), np.stack([0 * zz - sx * .9, -.35 * (1 - vv) ** 2 * 1.2, 0 * zz], 2).reshape(-1, 3), lift).reshape(nu, nv, 3); q = ndi.gaussian_filter(q, (1.5, 1.5, 0), mode='nearest')
             q[..., 0] = sx * np.maximum(q[..., 0] * sx, ndi.maximum_filter1d(q[..., 0] * sx, 9, axis=1) - .012); q[..., 0] += sx * .012 * vv ** 3
@@ -99,13 +99,13 @@ def tack(H, lac=(.050, .042, .040), flap=(.115, .070, .045), deer=False, leather
             zs = np.linspace(z0 - .02, .74, 14); ys = np.interp(zs, [z0, .74], [.69, .56]); a = np.linspace(8, 90, 22)[:, None]; o1 = np.stack([0 * zs + .9, ys, zs], 1); d1 = np.tile([-1., 0, 0], (14, 1)); r = np.radians(a[:, 0]); ya = np.interp(a[:, 0], [8, 90], [.55, .47]); d2 = np.stack([-np.cos(r), 0 * r, -np.sin(r)], 1); o2 = np.stack([0 * r, ya, 0 * r + .80], 1) - d2 * 1.0
         else:
             zs = np.linspace(z1 + .02, -.21, 3); ys = 0 * zs + .72; o1 = np.stack([0 * zs + .9, ys, zs], 1); d1 = np.tile([-1., 0, 0], (3, 1)); a = np.linspace(4, 90, 26); r = np.radians(a); ya = np.interp(a, [4, 50, 90], [.70, .61, .53]); d2 = np.stack([-np.cos(r), 0 * r, np.sin(r)], 1); o2 = np.stack([0 * r, ya, 0 * r - .14], 1) - d2 * 1.0
-        Q = H.hit(np.concatenate([o1, o2]), np.concatenate([d1, d2]), .014); Q = ndi.gaussian_filter1d(Q, 1.0, axis=0, mode='nearest'); Q[-1, 0] = 0; return np.concatenate([Q[:-1], (Q * [-1, 1, 1])[::-1]])
+        Q = H.hit(np.concatenate([o1, o2]), np.concatenate([d1, d2]), .024); Q = ndi.gaussian_filter1d(Q, 1.0, axis=0, mode='nearest'); Q[-1, 0] = 0; return np.concatenate([Q[:-1], (Q * [-1, 1, 1])[::-1]])
     for nm, f in (('munagai', True), ('shirigai', False)):
         Q = path(f); c_ = cord(nm, Q[::2], .0135, H.skin, rope(), ((7, 45), (5, 25), (4, 13), (3, 7)), n=140); out.append(c_); S_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]; L_ = S_[-1]; n = 11 if f else 10
         for k in range(n):
             s = L_ * (k + .5) / n
             if not f and abs(s - L_ / 2) < .05: continue
-            q = np.array([np.interp(s, S_, Q[:, i]) for i in range(3)]); q2 = q + nz(q * [1, 0, 1] - ([0, 0, .8] if f else [0, 0, -.1])) * .010; w0 = H.skin(q[None])[0]
+            q = np.array([np.interp(s, S_, Q[:, i]) for i in range(3)]); n_ = nz(q * [1, 0, 1] - ([0, 0, .8] if f else [0, 0, -.1])); ln = .165 if f else .145; low = H.hit((q - [0, ln * .8, 0] + n_ * .4)[None], -n_[None], .030)[0]; q2 = q + n_ * max(.012, min((low - q) @ n_, .06)); w0 = H.skin(q[None])[0]
             out.append(fusa(f'{nm}f{k}', q2, (lambda p_, w0=w0: np.tile(w0, (len(p_), 1))), length=.165 if f else .145, lods=((9, 7), (6, 5), (4, 3), (3, 3) if k % 2 == 0 else None)))
     # bridle
     poll, muz = np.array([0, 1.055, 1.470]), np.array([0, .800, 1.880]); ax = nz(muz - poll); up = np.cross(ax, [1., 0, 0]); up = up * np.sign(up[1])
@@ -117,7 +117,7 @@ def tack(H, lac=(.050, .042, .040), flap=(.115, .070, .045), deer=False, leather
     for s, sx in (('L', 1), ('R', -1)):
         t = np.linspace(.13, .80, 14); c = poll + (muz - poll) * t[:, None] - up * np.interp(t, [.13, .80], [.005, .030])[:, None]; Q = H.hit(c + [sx * .5, 0, 0], [-sx, 0, 0], .007); Q = ndi.gaussian_filter1d(Q, 1.2, axis=0, mode='nearest'); out.append(strap('cheek' + s, Q, None, .010, ((7, 10), (5, 6), (4, 4), None), hint=nz(np.cross(ax, [1, 0, 0]))))
         b = Q[-1] + [sx * .010, 0, 0]; a = np.linspace(0, 2 * np.pi, 25); R_ = b + .027 * (np.cos(a)[:, None] * [0, 1, 0] + np.sin(a)[:, None] * [0, 0, 1]); out.append(Part('bit' + s, Tab(tube(R_, .005, hint=(1, 0, 0), nu=16, cap=False), True), H.rigid('H_Head'), [6, 5, None, None], [15, 9, None, None], lambda c: M.iron(c, a=(.42, .40, .37)), wrap=True, dens=.9)); out[-1].core = None
-        e = np.array([sx * .045, .925, .335]); u = np.linspace(0, 1, 16)[:, None]; R_ = b * (1 - u) + e * u; R_[:, 1] -= .10 * np.sin(np.pi * u[:, 0]); R_[:, 0] = sx * np.maximum(R_[:, 0] * sx, np.interp(u[:, 0], [0, .15, .35, .75, 1], [abs(b[0]), .125, .165, .150, .045]))
+        e = np.array([sx * .050, top(np.array([0.]), np.array([.335]), .0)[0, 1] + .155, .335]); u = np.linspace(0, 1, 16)[:, None]; R_ = b * (1 - u) + e * u; R_[:, 1] -= .10 * np.sin(np.pi * u[:, 0]); R_[:, 0] = sx * np.maximum(R_[:, 0] * sx, np.interp(u[:, 0], [0, .15, .35, .75, 1], [abs(b[0]), .125, .165, .150, .045]))
         h = H.hit(R_ * [0, 1, 1] + [sx * .6, 0, 0], [-sx, 0, 0], .012); near = (np.abs(h[:, 0]) > np.abs(R_[:, 0])) & (R_[:, 2] > .60); R_[near] = h[near]; R_ = ndi.gaussian_filter1d(R_, 1, axis=0, mode='nearest')
         js = ['H_Head', 'H_Neck3', 'H_Neck2', 'H_Neck1', 'H_Torso3', 'H_Torso2', 'H_Torso']; kn = [0, .10, .25, .42, .55, .75, 1.]
         def wb(p_, C=R_):
