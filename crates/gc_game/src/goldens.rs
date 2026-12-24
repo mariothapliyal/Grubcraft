@@ -70,6 +70,9 @@ struct Golden {
     deployment: bool,
     /// The sky over the battle.
     sky: gc_sim::Sky<'static>,
+    /// Whether every faction's full roster may take the field, as in the
+    /// lobby, or only the first few troops.
+    full_rosters: bool,
 }
 
 const fn side(faction: Faction, level: Difficulty, team: u8) -> Side {
@@ -87,6 +90,37 @@ fn no_extra(_: &World, _: &mut Vec<PlayerCommand>) {}
 /// nearly every soldier ends up in the fight.
 fn charge(world: &World, out: &mut Vec<PlayerCommand>) {
     charge_with(world, out, |_| true);
+}
+
+/// Three seconds in, each side sets down one regiment of every troop with an
+/// ability that works by itself (`gc_sim::tricks`), rank facing rank, and
+/// everyone charges.
+fn abilities(world: &World, out: &mut Vec<PlayerCommand>) {
+    if world.tick_count() != 60 {
+        return charge(world, out);
+    }
+    // The middle of its map of 256 tiles.
+    let middle = 128;
+    let able = world
+        .units()
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| u.tricks != 0);
+    for (k, (unit, _)) in able.enumerate() {
+        let (file, rank) = ((k % 8) as i32, (k / 8) as i32);
+        for (player, side) in [(0, 1), (1, -1)] {
+            let x = middle + 10 * file - 35;
+            let y = middle + side * (12 + 9 * rank);
+            out.push(PlayerCommand {
+                player,
+                command: Command::SpawnRegiment {
+                    unit: unit as u16,
+                    position: FxVec2::from_ints(x, y),
+                    facing: Angle((-0x4000 * side) as u16),
+                },
+            });
+        }
+    }
 }
 
 /// [`charge`], for the regiments of the parties `charging` picks, each
@@ -513,6 +547,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     Golden {
         name: "field-2v2",
@@ -533,6 +568,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     Golden {
         name: "sandbox-tuning",
@@ -551,6 +587,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     // Woods and tall grass in play (docs/20-ambushes.md): regiments hide,
     // are spotted, and spring ambushes, so the vision rules are checked on
@@ -569,6 +606,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     // A night battle in the woods, in heavy rain (docs/32-changing-land.md):
     // troops hide in the dark, fighting regiments light their torches, the
@@ -600,6 +638,7 @@ const GOLDENS: &[Golden] = &[
             }],
             year_ticks: 0,
         },
+        full_rosters: false,
     },
     // Woods that burn (docs/32-changing-land.md): on the woods map in a
     // dry wind, side 0 sets fire to the woods beside its regiments every
@@ -628,6 +667,7 @@ const GOLDENS: &[Golden] = &[
             }],
             ..gc_sim::Sky::STILL
         },
+        full_rosters: false,
     },
     // Fords that flood (docs/32-changing-land.md): bigger armies in a
     // downpour on the river map. Some three minutes in, the rivers rise
@@ -661,6 +701,7 @@ const GOLDENS: &[Golden] = &[
             }],
             ..gc_sim::Sky::STILL
         },
+        full_rosters: false,
     },
     // The `gc_bench` grand battle: about 6,000 soldiers, all four armies
     // charging into one brawl in the middle. Until the army builder brings
@@ -684,6 +725,25 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
+    },
+    // Every troop with an ability of its own on both sides (see
+    // [`abilities`]).
+    Golden {
+        name: "field-abilities-1v1",
+        seed: 0xab1e,
+        map_tiles: 256,
+        map: 0,
+        sides: &[side(EmberClans, General, 0), side(Choir, General, 1)],
+        soldiers: 0,
+        rows: 1,
+        minutes: 4,
+        minds: false,
+        extra: abilities,
+        champions: false,
+        deployment: false,
+        sky: gc_sim::Sky::STILL,
+        full_rosters: true,
     },
     // Braced spears against a side that only charges, and regiments
     // falling back out of the fight (see [`braced`]).
@@ -701,6 +761,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     // Attack-moves and Shift-queued orders (see [`ordering`]).
     Golden {
@@ -720,6 +781,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     // The new orders: two Generals hold, skirmish and run, and a regiment
     // is put in column (see [`new_orders`]).
@@ -740,6 +802,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     // A brigade marches, then attacks as a second one (see [`marching`]).
     Golden {
@@ -759,6 +822,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     // Champions come out before the armies close, and one kills the other.
     Golden {
@@ -775,6 +839,7 @@ const GOLDENS: &[Golden] = &[
         champions: true,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     // A player hands their army to an ally and takes it back (docs/11,
     // "Hand-over"; see [`handing_over`]).
@@ -797,6 +862,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: false,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     // The deployment phase every battle with people opens with (docs/06,
     // "Deployment"): placing inside and outside the zone, orders the phase
@@ -819,6 +885,7 @@ const GOLDENS: &[Golden] = &[
         champions: false,
         deployment: true,
         sky: gc_sim::Sky::STILL,
+        full_rosters: false,
     },
     // The water engine (docs/39-water-engine.md): a storm over a grown
     // map's rivers. The rain swells the rivers stretch by stretch, and the
@@ -844,6 +911,7 @@ const GOLDENS: &[Golden] = &[
             spells: RIVER_STORM,
             ..gc_sim::Sky::STILL
         },
+        full_rosters: false,
     },
 ];
 
@@ -967,7 +1035,11 @@ fn record(golden: &Golden) -> gc_replay::Replay {
     let data = crate::data::load();
     let gc_match::Tables {
         units, factions, ..
-    } = gc_match::Tables::new(&data);
+    } = if golden.full_rosters {
+        crate::roster::field_tables(&data)
+    } else {
+        gc_match::Tables::new(&data)
+    };
     let heightmap = gc_map::FieldMap {
         choice: golden.map,
         tiles: golden.map_tiles,
@@ -1191,6 +1263,10 @@ fn record(golden: &Golden) -> gc_replay::Replay {
     // generated map.
     replay.header.map = (golden.map != 0).then_some(golden.map as u8);
     replay.header.map_maker = Some(gc_map::MAP_MAKER);
+    if golden.full_rosters {
+        let names = data.conquest_units.iter().map(|u| u.name().to_string());
+        replay.header.unit_names = names.collect();
+    }
     replay
 }
 

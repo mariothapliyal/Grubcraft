@@ -142,7 +142,7 @@ In `crates/gc_sim/tests` unless said otherwise:
 - **Endings and reports:** `verdict`, `victory`, `events`, `feedback`.
 - **Sight and ground:** `fog`, `torches`, `sky`, `terrain`.
 - **In `src`:** `ability_tests`, `hero_tests`, `field_hero_tests`, `prisoner_tests`, `steer_tests`; `every_field_reaches_the_state_hash` in `regiments.rs`; `a_copy_mid_melee_keeps_every_regiments_state` in `fork.rs`.
-- **Whole matches:** `gc_replay/tests/goldens.rs` plays the 31 golden replays and compares the pinned hashes. This is the net that catches an accidental rules change.
+- **Whole matches:** `gc_replay/tests/goldens.rs` plays the 32 golden replays and compares the pinned hashes. This is the net that catches an accidental rules change.
 - **Speed:** `tools/gc_bench` gates tick time, heap, allocations and instruction counts against `baseline.json`. The instruction count is the number to trust on shared machines.
 
 To chase a desync or a moved golden, compare `World::system_hashes` tick by tick. It names the first system that differs. The name `regiments` covers twelve subsystems at the moment, so look inside it by hand.

@@ -111,7 +111,7 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
   Warlords, thinking included, runs in about 16 s.
 
 ### Goldens
-`replays/*.gcr` (31 files) must play back to the same hashes on every machine. `tests/goldens.rs` checks them
+`replays/*.gcr` (32 files) must play back to the same hashes on every machine. `tests/goldens.rs` checks them
 (each played by a chain of copies of its world, so a copied world is checked too),
 checks that together they use every kind of command, and pins them to `SIM_VERSION`. An intended rules change
 runs `scripts/rules-bump.py`, which merges main, takes the next numbers, blesses, pins and tests.

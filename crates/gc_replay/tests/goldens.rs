@@ -97,6 +97,19 @@ fn golden_replays_play_as_recorded() {
 /// here until `kind` names it; add the name to `KINDS` too, and this test
 /// fails until a golden gives it.
 #[test]
+fn the_goldens_field_every_trick() {
+    let fielded = |replay: &Replay| {
+        let spawned = replay.turns.iter().flat_map(|(_, commands)| commands);
+        spawned.fold(0, |tricks, c| match c.command {
+            Command::SpawnRegiment { unit, .. } => tricks | replay.units[usize::from(unit)].tricks,
+            _ => tricks,
+        })
+    };
+    let all = goldens().iter().fold(0, |t, (_, r)| t | fielded(r));
+    assert_eq!(all, gc_sim::tricks::ALL);
+}
+
+#[test]
 fn the_goldens_cover_every_kind_of_command() {
     let kind = |c: &Command| match c {
         Command::SpawnRegiment { .. } => "SpawnRegiment",
@@ -270,6 +283,7 @@ const PINNED: (u32, &[(&str, u64)]) = (
         ("field-1v1", 0x0d3b8683a0a862c3),
         ("field-2v2", 0x8d8700a7fa521a47),
         ("field-8000pt-2v2", 0xbc7106a64a25113d),
+        ("field-abilities-1v1", 0x264653908327e959),
         ("field-brace-1v1", 0x9e3a8d87224f316b),
         ("field-brigade-1v1", 0x992000c33a063dfb),
         ("field-champions-1v1", 0x4be84cae55ee48dc),
