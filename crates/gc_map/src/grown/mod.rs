@@ -263,16 +263,25 @@ impl Dials {
 
     /// The dials moved a good way by the seed, so two lands as wild as each
     /// other are still different countries: one of lakes, one of a single
-    /// great river, one of bare moors. A launch map's own are its character
-    /// and stay; its rivers differ, and the lie of its land a little.
+    /// river, one of bare moors. Most are dry land with a river or two to
+    /// cross; about one in six has next to no water, and one in six is wet.
+    /// A launch map's own are its character and stay; its rivers differ, and
+    /// the lie of its land a little.
     fn varied(mut self, seeds: &mut Seeds, preset: Preset) -> Dials {
         let mut between = |lo: i32, hi: i32| field::lerp(lo, hi, seeds.unit());
         let mut part = |lo: i32, hi: i32| between(lo * ONE / 100, hi * ONE / 100);
-        self.bends = part(60, 140);
-        self.parts = part(20, 100);
-        self.widest = part(700, 1000);
+        self.bends = part(50, 130);
+        self.widest = part(600, 900);
         let (hills, high, sharp) = (part(55, 145), part(80, 120), part(60, 120));
-        let (rivers, lakes, woods) = (part(75, 150), part(45, 150), part(-12, 12));
+        let woods = part(-12, 12);
+        // How much must drain to start a river, how small the lakes are
+        // kept, and how often a river parts, on dry, usual and wet land.
+        let (rivers, lakes, parts) = match part(0, 100) {
+            w if w < ONE / 6 => (part(900, 1600), 20 * ONE, 0),
+            w if w < ONE * 5 / 6 => (part(280, 480), part(150, 600), part(0, 30)),
+            _ => (part(110, 190), part(60, 150), part(20, 70)),
+        };
+        self.parts = parts;
         self.steady = preset != Preset::Standard;
         if !self.steady {
             self.mountains = mul(self.mountains, hills);

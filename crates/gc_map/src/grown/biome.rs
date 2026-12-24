@@ -862,9 +862,23 @@ mod tests {
             println!("{hb:?}: {:.2}%", 100.0 * seen[k] as f64 / total as f64);
         }
         // Trails are worn in once the sites are placed, and the made-up
-        // drainage here has no lakes for reeds or beaches.
+        // drainage here has no lakes for reeds or beaches and no bends for
+        // gravel bars: real land has those, a fen most of all.
+        for seed in 1..=6 {
+            let what = Grown {
+                seed,
+                wildness: Wildness::Mixed,
+                fairness: super::super::Fairness::Mirrored,
+                heart: false,
+                ring: 0,
+                preset: [Preset::Standard, Preset::Marrowfen][seed as usize % 2],
+            };
+            for &hb in &grow(256, what).habitat {
+                seen[usize::from(hb)] += 1;
+            }
+        }
         for (k, hb) in Habitat::ALL.iter().enumerate() {
-            if !matches!(hb, Habitat::Trail | Habitat::ReedBed | Habitat::Beach) {
+            if *hb != Habitat::Trail {
                 assert!(seen[k] > 0, "{hb:?} never appears");
             }
         }

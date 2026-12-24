@@ -43,7 +43,7 @@ impl At {
 /// tiles.
 const STEP: i32 = 2 * ONE;
 /// Rounds the bends grow for.
-pub(super) const ROUNDS: usize = 120;
+pub(super) const ROUNDS: usize = 72;
 /// The furthest a point moves in a round, fixed-point tiles.
 const MOST: i32 = ONE * 35 / 100;
 /// Bends are sized as if the river were at least this wide, so even a brook

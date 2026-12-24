@@ -72,11 +72,13 @@ const AVOID: i32 = 6;
 /// How high (tiles) the clearings are raised on the drainage copy.
 const MOUND: i32 = 10;
 /// Drained tiles of the thinnest river, as a width: a river is
-/// `1.4 + 2 * sqrt(flow / threshold)` tiles wide, at most [`Dials::widest`].
+/// `1.4 + 2 * sqrt(2 * flow / threshold)` tiles wide, at most
+/// [`Dials::widest`].
 const MIN_WIDTH: i32 = ONE * 14 / 10;
 /// Half the least a river is ever wide, so its deep water has no gaps.
 const LEAST_HALF: i32 = ONE * 74 / 100;
-/// A river whose stub joins another before this many tiles is dropped.
+/// A river that joins another or leaves the map before this many tiles is
+/// dropped.
 const MIN_RIVER: usize = 36;
 /// How far (tiles) from its outline a river's own line still shapes the
 /// bank.
@@ -85,8 +87,8 @@ const SHORE: i32 = 3;
 const LEAVES: usize = 8;
 /// The points of a course in a reach: it keeps one every two tiles.
 const REACH_POINTS: usize = REACH / 2;
-/// The most loops one river leaves behind as lakes.
-const OXBOWS: usize = 3;
+/// The most loops one river leaves behind as a lake.
+const OXBOWS: usize = 1;
 /// A river at least this wide (fixed-point tiles) may part round an island.
 const PARTS: i32 = ONE * 38 / 10;
 /// The smallest lake, in tiles.
@@ -557,7 +559,7 @@ impl Rivers<'_> {
         }
         let m = path.len();
         let to_edge = i < 0;
-        if m < MIN_RIVER && !to_edge || m < 6 {
+        if m < MIN_RIVER {
             return;
         }
         let at_tile = |c: usize| ((c % n) as i32 * ONE, (c / n) as i32 * ONE);
@@ -604,7 +606,7 @@ impl Rivers<'_> {
             .map(|&c| {
                 most = self.acc[c].max(most);
                 let ratio =
-                    ((i64::from(most) << 16) / i64::from(self.thresh)).min(i64::from(64 * ONE));
+                    ((i64::from(most) << 17) / i64::from(self.thresh)).min(i64::from(64 * ONE));
                 (MIN_WIDTH + 2 * sqrt(ratio as i32)).min(widest)
             })
             .collect();

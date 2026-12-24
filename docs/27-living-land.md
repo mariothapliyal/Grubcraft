@@ -259,10 +259,22 @@ The renderer's river texture is now the water's height over the map's line on ev
 
 1. **The drainage** still says which way the water goes, so rivers run downhill, join and reach the edge or a lake.
 2. **Swing.** The course is swung off that line by broad and small noise (26 and 11 tiles), a little at a time, going round what it may not cross.
-3. **Wander.** Then the bends grow for 120 rounds. A bank is eaten as fast as the bend there, and the bends just above it, are tight (Howard and Knutson's model). So bends grow, lean down the valley and double back. A loop that closes on itself is cut off, and on low ground a long one can stay as a crescent lake (three a river at most).
+3. **Wander.** Then the bends grow for 72 rounds. A bank is eaten as fast as the bend there, and the bends just above it, are tight (Howard and Knutson's model). So bends grow, lean down the valley and double back. A loop that closes on itself is cut off, and on low ground a long one can stay as a crescent lake (one a river at most).
 4. **Room.** The land says how freely each point may move: far on a flat plain, hardly at all in a gorge, never into a start's clearing, not across its own turned copy on mirrored land, and less and less near the map's edge. A river that comes within 8 tiles of the edge runs off the map there and doesn't follow the edge.
 5. **Forks.** A wide river on flat land parts round islands and comes together again.
 6. **Width** follows the water that has gathered by that point and varies along the way, so a brook at the source is a broad river at the mouth.
+
+### How much water
+
+Mario, on the first pictures: "lets make sure not to overdo it too much with water features but don't think I don't love it!" So the seed also draws how wet the land is (`Dials::varied`):
+
+| Land | How often | Water |
+|---|---|---|
+| Dry | one map in six | none, or one or two short rivers (0 to 1% of the map) |
+| Usual | four in six | a few rivers (about 2 to 6%), islands seldom, lakes small if any |
+| Wet | one in six | more rivers and forks, and some lakes (about 6 to 8%) |
+
+Marrowfen stays a fen, and Hollow Lung has a few rivers round its bowl. A river that joins another or leaves the map within 36 tiles of its source isn't laid.
 
 ### Banks
 

@@ -112,6 +112,7 @@ impl Preset {
                 mountains: 60,
                 peaks: 3 * ONE,
                 crags: ONE * 12 / 10,
+                river_per_mille: 26,
                 ..Dials::of(Wildness::Plains)
             },
             Preset::Marrowfen => Dials {

@@ -404,6 +404,24 @@ fn computer_players_brace_bridges_rafts_threaten() {
     );
 }
 
+/// Two places on dry land close by the first and the last of the ford
+/// `tiles`, for soldiers to watch the ford from.
+fn watchers(world: &World, tiles: &[(i32, i32)]) -> Vec<(i32, i32)> {
+    let rivers = world.flood().rivers();
+    let by = |&(fx, fy): &(i32, i32)| {
+        let dry = |&(x, y): &(i32, i32)| {
+            world.nav().standable(1, conquest::tile_centre((x, y)))
+                && (-1..=1).all(|d| !rivers.bank_river(world.terrain(), x + d, y))
+        };
+        (5..12)
+            .flat_map(|r| [(fx - r, fy), (fx + r, fy), (fx, fy - r), (fx, fy + r)])
+            .find(dry)
+    };
+    (tiles.first().and_then(by).into_iter())
+        .chain(tiles.last().and_then(by))
+        .collect()
+}
+
 #[test]
 fn computer_players_dam_and_open_the_spillway() {
     let real = Real::load();
@@ -465,7 +483,7 @@ fn computer_players_dam_and_open_the_spillway() {
                 put += world.tick(&[spawn]).commands_applied;
             }
             assert!(put >= 4, "an army of {put} in the fords below");
-            for (x, y) in [(112, 80), (104, 108)] {
+            for (x, y) in watchers(&world, &tiles) {
                 cmds.push(PlayerCommand {
                     player: 0,
                     command: Command::SpawnRegiment {
@@ -498,4 +516,102 @@ fn computer_players_dam_and_open_the_spillway() {
         notes.count("Opening the spillway: their army is in the ford below") > 0,
         "on the army in the ford below: {said:?}"
     );
+}
+
+/// Seeds and places for this file's bridge, when the land changes:
+/// `cargo test --release -p gc_game river_sites -- --ignored --nocapture`.
+#[test]
+#[ignore = "a probe: prints places for the bridge"]
+fn river_sites() {
+    let flows = |map: &gc_map::Map, x: i32, y: i32| {
+        let f = map.flow[(y * map.tiles as i32 + x) as usize];
+        (f >> 3, f & 7)
+    };
+    for seed in 1..60 {
+        let map = conquest::make_map(GROWN, 0, seed);
+        let n = map.tiles as i32;
+        let ground = map.tile_ground(&map.nav_costs());
+        let stands = map.standable(&ground);
+        let at = |x: i32, y: i32| (y * n + x) as usize;
+        let starts = conquest::player_starts(&map, 2);
+        let wet = |x: i32, y: i32| map.flow[at(x, y)] != 0;
+        for y in 30..n - 30 {
+            for x0 in 30..n - 30 {
+                let Some(wide) = (5..=8).find(|w| !wet(x0 + w, y)) else {
+                    continue;
+                };
+                let x1 = x0 + wide - 1;
+                let far = |s: (i32, i32)| (s.0 - x0).abs().max((s.1 - y).abs());
+                let dry = [
+                    (x0 - 1, y - 1), (x0 - 3, y - 1), (x0 - 2, y + 2), (x1 + 1, y + 5), (x0 - 1, y), (x1 + 1, y),
+                ];
+                if !(x0..=x1).all(|x| wet(x, y) && ground[at(x, y)] != gc_map::Ground::Ford)
+                    || !(12..40).contains(&far(starts[0]))
+                    || far(starts[1]) < 70
+                    || !dry.iter().all(|&(x, y)| stands[at(x, y)] && !wet(x, y))
+                    || !wet(x1 - 1, y + 4)
+                {
+                    continue;
+                }
+                let run: Vec<_> = (0..5).map(|k| flows(&map, x1 - 2, y + k)).collect();
+                println!("seed {seed} x {x0}..={x1} y {y} start {:?} {run:?}", starts[0]);
+            }
+        }
+    }
+}
+
+/// Where a General dams, seed by seed (for the dam tests):
+/// `cargo test --release -p gc_game --lib dam_sites -- --ignored --nocapture`.
+#[test]
+#[ignore = "a probe: prints where a General dams"]
+fn dam_sites() {
+    let real = Real::load();
+    let next = std::sync::atomic::AtomicU64::new(1);
+    let probe = || loop {
+        let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if seed > 40 {
+            break;
+        }
+        let game = Headless::new(&real, conquest::make_map(GROWN, 0, seed), &SIDES, seed);
+        let mut plan = game.plan(Tempo::Swift, Victories::BOTH);
+        plan.start[0] = (6000, 3000);
+        let mut world = game.world(&plan);
+        let mut minds = game.minds();
+        minds.add(game.mind(0, Difficulty::General, 0, None));
+        game.open(&mut world, World::tick);
+        let (mut up, mut full) = (None, None);
+        while world.tick_count() < 9 * 60 * TICKS_PER_SECOND && full.is_none() {
+            let mut cmds = Vec::new();
+            minds.tick(&world, &mut cmds);
+            world.tick(&cmds);
+            let r = world.flood().rivers();
+            if let Some(d) = r.dams().first() {
+                up.get_or_insert(world.tick_count() / TICKS_PER_SECOND);
+                if r.dam_level(0) * 3 >= DAM_CREST * 2 {
+                    let below = gc_ai::river::below_dam(r, d.stretch());
+                    let fords: usize = (r.ford_groups())
+                        .filter(|(st, _)| below[1..].contains(st))
+                        .map(|(_, f)| f.len())
+                        .sum();
+                    full = Some((world.tick_count() / TICKS_PER_SECOND, fords));
+                }
+            }
+        }
+        let start = conquest::player_starts(&game.map, 2)[0];
+        let r = world.flood().rivers();
+        let st = world.structures().unwrap();
+        let tiles = r.dams().first().map(|d| {
+            let at = |h: &gc_sim::StructureHandle| {
+                let v = st.iter().find(|v| v.handle == *h);
+                v.map(|v| (v.tile, v.turn))
+            };
+            (d.owner(), d.tiles().iter().filter_map(at).collect::<Vec<_>>())
+        });
+        println!("seed {seed} start {start:?} up {up:?} full, ford tiles below {full:?} {tiles:?}");
+    };
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(probe);
+        }
+    });
 }

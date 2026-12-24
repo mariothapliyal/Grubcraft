@@ -304,12 +304,12 @@ pub fn sites_of(
     let mut sites = Vec::new();
     for (n, o) in slots.enumerate() {
         let at = tile_centre(o.at);
-        let kind = kinds[n % kinds.len()];
+        let mut kind = kinds[n % kinds.len()];
         // The caravan's attackers stand off one of its sides; the barrow's
         // guard on it. Each post must be clear of the starts, as every
         // camp's is (see `camps_of`), and [`SITE_CAMPS_APART`] from the
-        // other camps; a guarded site with no such post, or no room left
-        // for its camp, is left out.
+        // other camps; where there is no such post, or no room left for
+        // its camp, the slot has the next kind with no guard instead.
         let (guard, offsets): (_, &[(i32, i32)]) = match kind {
             SiteKind::Caravan => (
                 CARAVAN_CAMP,
@@ -338,7 +338,14 @@ pub fn sites_of(
                 camps.push(camp_setup(data, post, guard));
                 Some((camps.len() - 1) as u16)
             }
-            _ => continue,
+            _ => {
+                let mut turn = (1..kinds.len()).map(|k| kinds[(n + k) % kinds.len()]);
+                let Some(unguarded) = turn.find(|&k| !guarded(k)) else {
+                    continue;
+                };
+                kind = unguarded;
+                None
+            }
         };
         sites.push(SiteSetup {
             at,
@@ -348,6 +355,11 @@ pub fn sites_of(
         });
     }
     sites
+}
+
+/// Whether a site of this kind has a camp by it.
+fn guarded(kind: SiteKind) -> bool {
+    matches!(kind, SiteKind::Caravan | SiteKind::Barrow)
 }
 
 /// A site's camp stands at least this far from any other camp, in tiles:
@@ -636,8 +648,7 @@ mod tests {
                 .map(|o| tile_centre(o.at))
                 .collect();
             for s in &sites {
-                let guarded = matches!(s.kind, SiteKind::Caravan | SiteKind::Barrow);
-                assert_eq!(s.camp.is_some(), guarded, "{:?}", s.kind);
+                assert_eq!(s.camp.is_some(), guarded(s.kind), "{:?}", s.kind);
                 let Some(c) = s.camp else { continue };
                 let c = camps[usize::from(c)];
                 assert!(usize::from(s.camp.unwrap()) >= before);
