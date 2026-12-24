@@ -117,6 +117,37 @@ struct Grade {
     /// above zero a column of shimmering air over a fire, below it a ring
     /// of shocked air). `view.w` counts them.
     distort: [[f32; 4]; MAX_DISTORTIONS],
+    /// The way out of the eye through the screen: its middle, and what a step
+    /// of 1 across and up the screen (-1 to 1) adds. Rain and snow fall
+    /// through the world with it, not down the glass.
+    ray: [[f32; 4]; 3],
+    /// xyz: the way rain falls, w: how far the eye is above what it looks at.
+    fall: [f32; 4],
+}
+
+/// What the camera gives the composite.
+pub(crate) struct Screened {
+    /// The sources that bend the picture ([`Grade::distort`]) and how many.
+    pub distort: [[f32; 4]; MAX_DISTORTIONS],
+    pub count: usize,
+    /// [`Grade::ray`].
+    pub ray: [glam::Vec3; 3],
+}
+
+/// The way out of the eye through the middle of the screen, and what a step
+/// of 1 across and up it adds (not normalised; the middle's is).
+fn screen_rays(view_proj: glam::Mat4) -> [glam::Vec3; 3] {
+    let inv = view_proj.inverse();
+    let (z, w) = (inv.z_axis, inv.w_axis);
+    // The eye is where every ray meets: the point the depth axis runs to.
+    if !inv.is_finite() || z.w == 0.0 {
+        return [-glam::Vec3::Y, glam::Vec3::ZERO, glam::Vec3::ZERO];
+    }
+    let eye = z.truncate() / z.w;
+    let out = |v: glam::Vec4| v.truncate() - eye * v.w;
+    let middle = out(w);
+    let long = middle.length().max(1e-6);
+    [middle, out(inv.x_axis), out(inv.y_axis)].map(|v| v / long)
 }
 
 /// A place the air bends the picture (see [`Renderer::set_distortions`]).
@@ -148,7 +179,7 @@ pub(crate) fn project_distortions(
     list: &[Distortion],
     view_proj: glam::Mat4,
     aspect: f32,
-) -> ([[f32; 4]; MAX_DISTORTIONS], usize) {
+) -> Screened {
     let mut out = [[0.0; 4]; MAX_DISTORTIONS];
     let mut n = 0;
     let right = glam::Vec3::new(view_proj.x_axis.x, view_proj.y_axis.x, view_proj.z_axis.x)
@@ -176,7 +207,11 @@ pub(crate) fn project_distortions(
         out[n] = [a.x * 0.5 + 0.5, 0.5 - a.y * 0.5, radius, shift];
         n += 1;
     }
-    (out, n)
+    Screened {
+        distort: out,
+        count: n,
+        ray: screen_rays(view_proj),
+    }
 }
 
 /// Images sized to the frame, remade when the window resizes.
@@ -364,7 +399,10 @@ pub(crate) fn make(
 
 /// The post shader's text for Standard (`high` false) or for High and Ultra.
 fn source(high: bool) -> String {
-    crate::variant::select(include_str!("shaders/post.wgsl"), high)
+    crate::variant::select(
+        &crate::real::text("post.wgsl", include_str!("shaders/post.wgsl")),
+        high,
+    )
 }
 
 /// The fewest frames between two makes of the grade table.
@@ -396,7 +434,7 @@ impl PostGpu {
         peak_white: f32,
         air: &Air,
         screen_right_wind: f32,
-        distortions: &([[f32; 4]; MAX_DISTORTIONS], usize),
+        screened: &Screened,
     ) {
         // Clarity keeps the plain curve and the plain glow, whatever the tier.
         let tier = if quality.clarity {
@@ -500,10 +538,20 @@ impl PostGpu {
                 if tier == Tier::Standard {
                     0.0
                 } else {
-                    distortions.1 as f32
+                    screened.count as f32
                 },
             ],
-            distort: distortions.0,
+            distort: screened.distort,
+            ray: screened.ray.map(|v| v.extend(0.0).to_array()),
+            fall: {
+                let [middle, right, _] = screened.ray;
+                // Rain always slants a little; a wind across the view more.
+                let slant = right.normalize_or_zero() * (screen_right_wind * 1.6);
+                (slant + glam::Vec3::new(0.10, -1.0, 0.06))
+                    .normalize()
+                    .extend(air.zoom * middle.y.abs())
+                    .to_array()
+            },
         };
         queue.write_buffer(&self.grade, 0, bytemuck::bytes_of(&grade));
     }
@@ -713,7 +761,11 @@ mod tests {
                 ring: true,
             },
         ];
-        let (out, n) = project_distortions(&list, view, 16.0 / 9.0);
+        let Screened {
+            distort: out,
+            count: n,
+            ..
+        } = project_distortions(&list, view, 16.0 / 9.0);
         assert_eq!(n, 2);
         // The middle of the screen, a positive radius, shimmer then ring (the
         // ring's strength is negative).

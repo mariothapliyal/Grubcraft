@@ -124,6 +124,33 @@ impl LookPreset {
                 cloud: 0.75,
                 ..GOLDEN_HOUR
             },
+            // The realistic look's storm: a low sun breaking gold under a
+            // violet deck, and the shade under it cold.
+            LookPreset::Storm if crate::real::on() => Look {
+                sun: [-0.62, 0.40, -0.67],
+                sun_color: [3.3, 2.25, 1.35],
+                sky_ambient: [0.155, 0.165, 0.235],
+                ground_ambient: [0.085, 0.075, 0.075],
+                fog: [0.42, 0.42, 0.52],
+                haze: [0.86, 0.66, 0.50],
+                fog_density: 0.0022,
+                fog_falloff: 0.05,
+                rim: 1.0,
+                foliage_glow: 0.4,
+                cloud_shadows: 0.8,
+                sun_size: 0.03,
+                shafts: 0.9,
+                contrast: 1.2,
+                saturation: 0.95,
+                vignette: 0.42,
+                grain: 0.03,
+                shadow_tint: [0.95, 0.97, 1.08],
+                light_tint: [1.05, 1.0, 0.94],
+                sky_top: [0.20, 0.20, 0.29],
+                sky_horizon: [0.80, 0.58, 0.44],
+                cloud: 0.95,
+                ..GOLDEN_HOUR
+            },
             LookPreset::Storm => Look {
                 sun: [-0.35, 0.62, -0.55],
                 sun_color: [1.7, 1.72, 1.78],
@@ -271,6 +298,7 @@ const GOLDEN_HOUR: Look = Look {
     ice: 0.0,
     stars: 0.0,
     cloud: 0.0,
+    flash: 0.0,
     exposure: 0.9,
     contrast: 1.1,
     saturation: 1.15,
@@ -344,6 +372,9 @@ pub struct Look {
     /// How much of the sky is cloud, 0 clear to 1 overcast: the cloud banks
     /// drawn in the sky (the light's own dimming is [`Look::clouded`]).
     pub cloud: f32,
+    /// How much a stroke of lightning lights the sky this instant, 0 to 1
+    /// ([`Look::flashed`]).
+    pub flash: f32,
     /// The film curve's input scale.
     pub exposure: f32,
     /// Contrast round mid grey, 1 neutral.
@@ -432,6 +463,20 @@ impl Look {
             Weather::Fog => (0.55, 0.95, 6.0, 1.6, 0.8, 0.5, 1.0, 0.5),
             Weather::Clear => unreachable!(),
         };
+        // The realistic look keeps the sun: it breaks under the deck in pools
+        // of light between dark cloud shadows, and the air keeps more of the
+        // hour's colour.
+        let (sun, ambient, density, falloff, saturation, grey, shadows, cloud) =
+            match (crate::real::on(), weather) {
+                (true, Weather::Rain) => (0.72, 1.10, 2.0, 1.0, 0.86, 0.35, 3.0, 0.95),
+                (true, Weather::Snow) => (0.62, 1.10, 2.4, 1.0, 0.76, 0.55, 1.8, 0.9),
+                (true, Weather::Fog) => (0.62, 1.00, 5.2, 1.7, 0.85, 0.45, 1.0, 0.5),
+                _ => (
+                    sun, ambient, density, falloff, saturation, grey, shadows, cloud,
+                ),
+            };
+        // Never so dark under a cloud that an army there is lost.
+        let darkest = if crate::real::on() { 0.72 } else { 0.9 };
         let mix = |a: f32, b: f32| a + (b - a) * amount;
         let scale = |c: [f32; 3], k: f32| c.map(|v| v * mix(1.0, k));
         // A colour toward a grey of its own brightness (sRGB colours).
@@ -450,7 +495,10 @@ impl Look {
             fog_falloff: mix(self.fog_falloff, self.fog_falloff * falloff),
             rim: mix(self.rim, self.rim * 0.4),
             foliage_glow: mix(self.foliage_glow, self.foliage_glow * 0.4),
-            cloud_shadows: mix(self.cloud_shadows, (self.cloud_shadows * shadows).min(0.9)),
+            cloud_shadows: mix(
+                self.cloud_shadows,
+                (self.cloud_shadows * shadows).min(darkest),
+            ),
             // Behind weather the sun is a wide dim patch: soft shadows, and
             // shafts that are dim (the light is too) and broad.
             sun_size: mix(self.sun_size, self.sun_size.max(WEATHER_SUN_SIZE)),
@@ -493,6 +541,7 @@ impl Look {
             ice: n(self.ice, other.ice),
             stars: n(self.stars, other.stars),
             cloud: n(self.cloud, other.cloud),
+            flash: n(self.flash, other.flash),
             exposure: n(self.exposure, other.exposure),
             contrast: n(self.contrast, other.contrast),
             saturation: n(self.saturation, other.saturation),
@@ -579,6 +628,7 @@ impl Look {
         };
         let boost = |c: [f32; 3], k: f32| c.map(|v| v * (1.0 + k * flash));
         Look {
+            flash,
             sun_color: [
                 self.sun_color[0] * (1.0 + 0.6 * flash),
                 self.sun_color[1] * (1.0 + 0.8 * flash),

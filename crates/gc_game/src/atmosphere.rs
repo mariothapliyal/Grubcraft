@@ -511,6 +511,9 @@ impl Atmosphere {
         } else {
             1.0
         };
+        // Rain or snow asked for by the flag has been falling a good while.
+        self.soaked = f32::from(u8::from(self.weather == Weather::Rain));
+        self.settled = f32::from(u8::from(self.weather == Weather::Snow));
     }
 
     /// F12: the next weather; it comes in over a few seconds.
@@ -634,8 +637,6 @@ impl Atmosphere {
         self.shares = None;
         self.start_weather();
         self.leaving = (Weather::Clear, 0.0);
-        self.soaked = 0.0;
-        self.settled = 0.0;
         self.ice = 0.0;
         self.seasons_seen = false;
         self.storm = Storm::new();

@@ -1,0 +1,277 @@
+// The realistic look's weather in the world shader (weather.rs): the sky
+// read from the dome, the deck's shadows on the land, fog that rolls, wet
+// ground with standing water, and snow with a surface.
+//
+// This file is not a shader by itself. `weather::apply` puts it after the
+// High and Ultra text of world.wgsl, whose own functions of these names it
+// has renamed (`..._painted`), so everything that calls them (the ground, the
+// water, the grass, the scenery, the soldiers) calls these.
+
+// The whole sky, clouds and all (weather_sky.wgsl): longitude across, the
+// square root of the height up; alpha is how much of what is behind the
+// clouds shows.
+@group(0) @binding(27) var sky_dome: texture_2d<f32>;
+// Tiling noises. r: the deck's cover, g: billows, b: the lie of the land,
+// a: long ripples across x.
+@group(0) @binding(28) var wx_noise: texture_2d<f32>;
+
+// World tiles one repeat of the deck's shadow covers.
+const WX_DECK_TILES: f32 = 210.0;
+
+fn wx(uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(wx_noise, rock_sampler, uv, 0.0);
+}
+
+// ---- the sky
+
+fn wx_dome(d: vec3<f32>) -> vec4<f32> {
+    let rows = f32(textureDimensions(sky_dome).y);
+    let u = atan2(d.z, d.x) * 0.15915494;
+    let v = clamp(sqrt(clamp(d.y, 0.0, 1.0)), 0.5 / rows, 1.0 - 0.5 / rows);
+    let c = textureSampleLevel(sky_dome, rock_sampler, vec2<f32>(u, v), 0.0);
+    // Lightning lights the deck from inside, its thick parts the most (the
+    // dome itself is too slow to follow a flash).
+    let flash = g.sky_horizon.w;
+    return vec4<f32>(c.rgb * (1.0 + 2.0 * flash) + vec3<f32>(0.55, 0.62, 0.9) * (flash * (1.0 - 0.7 * c.a)), c.a);
+}
+
+fn sky_color(d: vec3<f32>, disc: bool) -> vec3<f32> {
+    let sky = wx_dome(d);
+    if !disc {
+        return sky.rgb;
+    }
+    let s = dot(d, g.sun_dir.xyz);
+    return sky.rgb + g.sun_color.rgb * (smoothstep(0.99985, 0.99992, s) * 14.0 * sky.a * sky.a);
+}
+
+// The dome has the clouds in it already.
+fn sky_clouds(d: vec3<f32>, sun_side: f32) -> vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
+@fragment
+fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
+    let far = g.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+    let d = normalize(far.xyz / far.w - g.camera_pos.xyz);
+    // The dome is coarser than the screen: a little noise in where it is read
+    // gives a cloud's edge the wisps its texels are too big for.
+    let near = d.xz / (max(d.y, 0.0) + 0.09);
+    let fray = wx(near * 0.9 + WIND_DIR * g.misc.y * 0.002).rg - 0.5;
+    let finer = wx(near * 3.7 - WIND_DIR * g.misc.y * 0.003).gr - 0.5;
+    let rise = smoothstep(0.0, 0.12, d.y);
+    let bent = normalize(d + vec3<f32>(fray.x + finer.x * 0.5, 0.0, fray.y + finer.y * 0.5) * (0.022 * rise));
+    let sky = wx_dome(bent);
+    var c = sky.rgb;
+    let s = dot(d, g.sun_dir.xyz);
+    let night = g.light_meta.z;
+    if night > 0.0 && d.y > 0.0 {
+        let hidden = smoothstep(0.0, 0.10, d.y) * sky.a * sky.a * (1.0 - 0.9 * pow(max(s, 0.0), 60.0));
+        // The Milky Way: a band of dust and faint light across the stars.
+        let band = 1.0 - smoothstep(0.0, 0.42, abs(dot(d, normalize(vec3<f32>(0.45, 0.35, -0.82)))));
+        let dust = wx(vec2<f32>(atan2(d.z, d.x) * 0.32, d.y * 0.7)).r;
+        c += (vec3<f32>(0.85, 0.9, 1.0) * stars(d) * 1.8
+            + vec3<f32>(0.10, 0.12, 0.19) * band * smoothstep(0.35, 0.8, dust)) * night * hidden;
+        // The moon, a real disc with its seas, in place of the sun's glare.
+        let m = smoothstep(0.99955, 0.99965, s);
+        if m > 0.0 {
+            let side = normalize(cross(g.sun_dir.xyz, vec3<f32>(0.0, 1.0, 0.0)));
+            let up = cross(side, g.sun_dir.xyz);
+            let face = vec2<f32>(dot(d, side), dot(d, up)) / 0.0265;
+            let seas = mix(0.55, 1.15, smoothstep(0.35, 0.65, wx(face * 0.12 + 0.3).r));
+            c = mix(c, vec3<f32>(1.9, 1.95, 2.0) * seas, m * night * mix(0.12, 1.0, sky.a));
+        }
+    }
+    c += g.sun_color.rgb * (smoothstep(0.99988, 0.99993, s) * 14.0 * sky.a * sky.a * (1.0 - night));
+    // Down past the horizon (off the edge of the map) lies the air.
+    c = mix(g.fog.rgb, c, smoothstep(-0.02, 0.015, d.y));
+    return vec4<f32>(c, 1.0);
+}
+
+// ---- the deck's shadows on the land
+
+// How much of the sun the drifting deck lets through at `xz`: shadows of
+// whole clouds with broken edges under a fair sky, and pools of light
+// crossing the field under a storm.
+fn clouds(xz: vec2<f32>) -> f32 {
+    let dark = g.ground_ambient.a;
+    if dark <= 0.0 {
+        return 1.0;
+    }
+    let cover = g.light_meta.w;
+    let at = xz / WX_DECK_TILES - WIND_DIR * (g.misc.y * 0.0062);
+    let n = wx(at).r * 0.80 + wx(at * 3.7 + 0.31).g * 0.20;
+    let edge = mix(0.60, 0.44, cover);
+    return 1.0 - dark * smoothstep(edge - 0.09, edge + 0.07, n);
+}
+
+// ---- the air
+
+// What lies in the air over the plain exponential fog, along the ray to
+// `world`: mist on wet low ground at dawn, dusk and after rain; in a fog,
+// banks that roll over the land with clear lanes between; and under rain,
+// curtains that cross the far field.
+fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
+    let mist = g.fx.z;
+    let fogged = smoothstep(0.0045, 0.0085, g.fog.a) * (1.0 - g.quality.y);
+    let raining = smoothstep(0.55, 0.95, g.misc.w) * smoothstep(0.7, 0.95, g.light_meta.w) * (1.0 - g.quality.y);
+    if mist <= 0.01 && fogged <= 0.0 && raining <= 0.0 {
+        return 0.0;
+    }
+    let drift = WIND_DIR * g.misc.y;
+    // Read where the ray is a little over the ground too, so a bank slides
+    // over what stands in it as the view moves, and has a depth.
+    let to_eye = (g.camera_pos.xyz - world) / max(dist, 1e-3);
+    let lifted = world.xz + to_eye.xz * (1.6 / max(to_eye.y, 0.25));
+    let a = wx(world.xz / 74.0 - drift * 0.0056);
+    let b = wx(lifted / 33.0 - drift * 0.0105 + 0.37);
+    let billow = a.r * 0.62 + b.r * 0.38;
+    var through = 1.0;
+    let base = g.misc.x;
+    if mist > 0.01 {
+        let k = 1.0 / BANK_DEPTH;
+        let high = max(g.camera_pos.y - base, 0.0);
+        let deep = max(world.y - base, 0.0);
+        var along = exp(-k * deep);
+        if abs(high - deep) > 0.05 {
+            along = (exp(-k * deep) - exp(-k * high)) / (k * (high - deep));
+        }
+        let moist = textureSampleLevel(ecology, soft_sampler, world.xz / f32(textureDimensions(ecology).x), 0.0).r;
+        let clump = smoothstep(0.38, 0.66, billow);
+        let tau = BANK_DENSITY * mist * smoothstep(0.12, 0.7, moist) * clump * dist * along;
+        through *= 1.0 - min(1.0 - exp(-tau), BANK_MOST * mist);
+    }
+    if fogged > 0.0 {
+        // Thick low down, gone from the hilltops; never so thick at play
+        // height that a regiment in it is lost.
+        let low = exp(-max(world.y - base, 0.0) * 0.22);
+        let bank = smoothstep(0.40, 0.68, billow) * (0.35 + 0.65 * low);
+        through *= 1.0 - fogged * 0.62 * bank * (1.0 - exp(-dist * 0.045));
+    }
+    if raining > 0.0 {
+        // Sheets of rain, long across the wind and quick along it.
+        let across = vec2<f32>(dot(lifted, WIND_DIR), dot(lifted, vec2<f32>(-WIND_DIR.y, WIND_DIR.x)));
+        let sheet = wx(vec2<f32>(across.x / 46.0 - g.misc.y * 0.11, across.y / 130.0)).r;
+        through *= 1.0 - raining * 0.30 * smoothstep(0.46, 0.72, sheet) * (1.0 - exp(-dist * 0.03));
+    }
+    return 1.0 - through;
+}
+
+// ---- snow
+
+// How much of the ground at `xz` lying snow covers: it fills the hollows
+// first and leaves the windswept rises until there is a lot of it.
+fn snow_blanket(xz: vec2<f32>, lying: f32) -> f32 {
+    if lying <= 0.0 {
+        return 0.0;
+    }
+    let n = wx(xz / 41.0).b * 0.6 + wx(xz / 9.3 + 0.21).b * 0.4;
+    let edge = mix(0.86, 0.02, sqrt(lying));
+    return smoothstep(edge, edge + 0.13, n);
+}
+
+// The height of the drifts at `xz` (tiles of a repeat), long across the wind.
+fn wx_drift(xz: vec2<f32>) -> f32 {
+    let p = vec2<f32>(dot(xz, vec2<f32>(-WIND_DIR.y, WIND_DIR.x)), dot(xz, WIND_DIR));
+    return wx(p / vec2<f32>(26.0, 19.0)).a * 0.55 + wx(xz / 15.0).b * 1.1;
+}
+
+fn wx_snow(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
+    var r = m;
+    let xz = world.xz;
+    // `ground_material` has laid the snow; what is white is what is dressed
+    // here, so faction land, soft ground and the river's bed stay as it left
+    // them.
+    let white = smoothstep(0.22, 0.5, m.albedo.b) * smoothstep(0.0, 0.05, snow_lying(look_byte(vec2<i32>(xz))));
+    if white <= 0.0 {
+        return r;
+    }
+    let e = max(0.35, pixel * 1.5);
+    let h = wx_drift(xz);
+    let slope = vec2<f32>(wx_drift(xz + vec2<f32>(e, 0.0)) - h, wx_drift(xz + vec2<f32>(0.0, e)) - h) / e;
+    r.n = normalize(m.n - vec3<f32>(slope.x, 0.0, slope.y) * (1.25 * white));
+    // Fresh on the crests, old and blue in the hollows.
+    let fresh = smoothstep(0.55, 1.1, h);
+    var c = mix(vec3<f32>(0.60, 0.68, 0.81), vec3<f32>(0.86, 0.88, 0.92), fresh);
+    // Close by, the grains catch the sun one by one.
+    let close = 1.0 - smoothstep(0.012, 0.04, pixel);
+    if close > 0.0 {
+        let grain = floor(xz * 52.0);
+        let v = normalize(g.camera_pos.xyz - world);
+        let spark = hash2(grain + floor(v.xz * 24.0));
+        r.glow += g.sun_color.rgb * (step(0.988, spark) * close * white * 0.45 * max(g.sun_dir.y, 0.0));
+        c *= 0.95 + 0.1 * hash2(grain);
+    }
+    r.albedo = mix(m.albedo, c, white);
+    r.rough = mix(m.rough, 0.62, step(0.5, white));
+    r.grass = m.grass * (1.0 - white);
+    return r;
+}
+
+// ---- rain on the ground
+
+fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
+    var r = m;
+    let soak = g.misc.w;
+    if soak <= 0.0 {
+        return r;
+    }
+    let xz = world.xz;
+    let level = smoothstep(0.90, 0.985, m.n.y);
+    // Standing water: in the low places of a broad lie and a fine one, so a
+    // pool has a ragged shore and smaller pools about it, and more of them
+    // where the ground is trodden bare.
+    let lie = wx(xz / 47.0 + 0.13).b * 0.55 + wx(xz / 12.5).b * 0.30 + wx(xz / 3.1 + 0.4).b * 0.15;
+    let bare = 1.0 - m.grass;
+    let brim = mix(0.31, 0.385, soak) + 0.03 * bare;
+    let pool = (1.0 - smoothstep(brim - 0.028, brim, lie)) * level * smoothstep(0.25, 0.7, soak);
+    let damp = (1.0 - smoothstep(brim, brim + 0.09, lie)) * level;
+    // Wet earth is darker and richer: water in its pores lets less light back.
+    let wet = soak * mix(0.55, 1.0, max(damp, 0.45 * bare));
+    let grey = luma(r.albedo);
+    r.albedo = max(mix(vec3<f32>(grey), r.albedo, 1.0 + 0.30 * wet), vec3<f32>(0.0)) * mix(1.0, 0.52, wet);
+    r.rough = min(r.rough, mix(PLAIN_GROUND, mix(0.52, 0.34, damp), smoothstep(0.15, 0.6, wet)));
+    r.wet = max(r.wet * (1.0 - 0.5 * pool), damp * soak * 0.22);
+    if pool > 0.0 {
+        let silt = vec3<f32>(0.055, 0.044, 0.032);
+        r.albedo = mix(r.albedo, mix(r.albedo * 0.55, silt, 0.5), pool);
+        r.n = normalize(mix(r.n, vec3<f32>(0.0, 1.0, 0.0), pool));
+        let falling = smoothstep(0.55, 0.95, soak);
+        if falling > 0.0 && pixel < 0.04 {
+            let ring = rain_rings(xz, pixel) + rain_rings(xz * 1.7 + 5.0, pixel * 1.7);
+            r.n = normalize(r.n + vec3<f32>(ring.x, 0.0, ring.y) * (0.8 * pool * falling));
+        }
+        r.rough = mix(r.rough, 0.11, pool);
+        r.wet = max(r.wet, pool);
+        r.grass = m.grass * (1.0 - pool);
+        r.ao = mix(m.ao, 1.0, pool);
+        // What a pool mirrors is the sky, seen from any height: more of it
+        // than water's own few parts in a hundred, or it reads as a stain.
+        let v = normalize(g.camera_pos.xyz - world);
+        let up = reflect(-v, r.n);
+        r.glow += sky_color(vec3<f32>(up.x, abs(up.y), up.z), false) * (0.22 * pool * mix(1.0, 0.5, g.quality.y));
+    }
+    // Drops bursting on whatever they hit.
+    let falling = smoothstep(0.75, 0.97, soak) * (1.0 - smoothstep(0.02, 0.05, pixel)) * (1.0 - g.quality.y);
+    if falling > 0.0 {
+        let p = xz * 3.3;
+        let cell = floor(p);
+        let seed = hash2(cell);
+        let life = fract(g.misc.y * (1.6 + seed) + seed * 17.0);
+        let turn = floor(g.misc.y * (1.6 + seed) + seed * 17.0);
+        let at = vec2<f32>(hash2(cell + turn * 3.1), hash2(cell - turn * 1.7)) * 0.7 + 0.15;
+        let far = length(fract(p) - at);
+        let size = 0.05 + 0.16 * life;
+        let burst = (1.0 - smoothstep(size * 0.55, size, far)) * (1.0 - smoothstep(0.0, 0.35, life));
+        r.glow += (g.sky_ambient.rgb * 0.9 + g.sun_color.rgb * 0.10) * (burst * falling * 0.55);
+    }
+    return r;
+}
+
+// The ground under the weather, then lit as it always was.
+fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
+    var dressed = m;
+    if !m.deep {
+        dressed = wx_snow(world, wx_wet(world, m, pixel), pixel);
+    }
+    return light_ground_painted(world, dressed, pixel);
+}
