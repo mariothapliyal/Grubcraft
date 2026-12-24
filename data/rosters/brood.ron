@@ -1153,9 +1153,9 @@
             at: "Chrysalis Chamber",
             effect: Weapons,
             levels: [
-                (tier: 2, cost: (grub: 100, marrow: 25), time: 45.0),
-                (tier: 2, cost: (grub: 175, marrow: 75), time: 60.0),
-                (tier: 3, cost: (grub: 250, marrow: 125), time: 75.0),
+                (tier: 2, cost: (grub: 50, marrow: 75), time: 45.0),
+                (tier: 2, cost: (grub: 75, marrow: 150), time: 60.0),
+                (tier: 3, cost: (grub: 125, marrow: 250), time: 75.0),
             ],
         ),
         (
@@ -1163,9 +1163,9 @@
             at: "Chrysalis Chamber",
             effect: Armour,
             levels: [
-                (tier: 2, cost: (grub: 100, marrow: 25), time: 45.0),
-                (tier: 2, cost: (grub: 175, marrow: 75), time: 60.0),
-                (tier: 3, cost: (grub: 250, marrow: 125), time: 75.0),
+                (tier: 2, cost: (grub: 50, marrow: 75), time: 45.0),
+                (tier: 2, cost: (grub: 75, marrow: 150), time: 60.0),
+                (tier: 3, cost: (grub: 125, marrow: 250), time: 75.0),
             ],
         ),
         (
@@ -1173,9 +1173,9 @@
             at: "Chrysalis Chamber",
             effect: Nerve,
             levels: [
-                (tier: 2, cost: (grub: 75, marrow: 25), time: 45.0),
-                (tier: 2, cost: (grub: 125, marrow: 50), time: 60.0),
-                (tier: 3, cost: (grub: 175, marrow: 100), time: 75.0),
+                (tier: 2, cost: (grub: 40, marrow: 60), time: 45.0),
+                (tier: 2, cost: (grub: 60, marrow: 115), time: 60.0),
+                (tier: 3, cost: (grub: 90, marrow: 185), time: 75.0),
             ],
         ),
         (
@@ -1183,7 +1183,7 @@
             at: "Chrysalis Chamber",
             effect: March,
             levels: [
-                (tier: 3, cost: (grub: 250, marrow: 150), time: 90.0),
+                (tier: 3, cost: (grub: 125, marrow: 300), time: 90.0),
             ],
         ),
         (
@@ -1191,7 +1191,7 @@
             at: "Chrysalis Chamber",
             effect: Mending,
             levels: [
-                (tier: 3, cost: (grub: 250, marrow: 150), time: 90.0),
+                (tier: 3, cost: (grub: 125, marrow: 300), time: 90.0),
             ],
         ),
     ],

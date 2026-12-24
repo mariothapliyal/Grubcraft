@@ -7,8 +7,9 @@
 //! its price is studied first, which is also how the great work of tier 3
 //! that suits the army is chosen.
 
+use gc_sim::Command;
 use gc_sim::research::{self, Effect, ResearchStats};
-use gc_sim::{Command, ResearchStats as Study};
+use gc_sim::structures::Role;
 use glam::Vec2;
 
 use super::super::Sense;
@@ -22,8 +23,7 @@ const LASTS: f32 = 2.5;
 /// one up.
 const HALL_SPARE: u32 = 150;
 
-/// What the army is made of, in what it cost (Marrow counted double: there
-/// is half as much of it to be had).
+/// What the army is made of, in what it cost.
 #[derive(Clone, Copy, Debug, Default)]
 struct Worth {
     all: f32,
@@ -43,7 +43,7 @@ impl Worth {
             else {
                 continue;
             };
-            let worth = price((k.unit.cost_grub, k.unit.cost_marrow));
+            let worth = f32::from(k.unit.cost_grub) + f32::from(k.unit.cost_marrow);
             w.all += worth;
             let stats = &info.stats;
             if info.range > 0.0 {
@@ -80,12 +80,10 @@ impl Worth {
     }
 }
 
-fn price((grub, marrow): (u16, u16)) -> f32 {
-    f32::from(grub) + 2.0 * f32::from(marrow)
-}
-
-fn price_of(r: &Study) -> f32 {
-    price((r.cost_grub, r.cost_marrow))
+/// What a study costs it. Marrow counts half: past the next tier's price a
+/// side seldom has another use for all it digs.
+fn price_of(r: &ResearchStats) -> f32 {
+    f32::from(r.cost_grub) + f32::from(r.cost_marrow) / 2.0
 }
 
 impl Steward {
@@ -116,8 +114,10 @@ impl Steward {
     }
 
     /// Begin the study that gives the army most for its price, at a
-    /// building with nothing to study; short of the price, and with nothing
-    /// else saved for, it saves for it, unless it is short of an army.
+    /// building with nothing to study, out of what it isn't saving for
+    /// something else or the next tier; short of the price, and with
+    /// nothing else saved for, it saves for it, unless it is short of an
+    /// army.
     pub(super) fn study(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look) {
         let Some(research) = s.world.research().filter(|_| s.plan.studies) else {
             return;
@@ -150,13 +150,22 @@ impl Steward {
         let Some(bank) = s.world.bank(s.party) else {
             return;
         };
-        if self.ledger.saving != (0, 0)
-            || self.must_wait(s, bank, (r.cost_grub, r.cost_marrow), true)
-        {
+        let cost = (r.cost_grub, r.cost_marrow);
+        if self.must_wait(s, bank, cost, true) {
             return;
         }
-        if s.world.can_research(s.party, structure, item).is_err() {
-            if !self.arming {
+        let saving = self.ledger.saving;
+        let tier = (look.mine.iter())
+            .filter(|m| m.stats.role == Role::Main && m.view.upgrading.is_none())
+            .filter_map(|m| s.kit.upgrade_of(m.view.building))
+            .map(|to| u32::from(to.stats.cost_marrow))
+            .max()
+            .unwrap_or(0);
+        if bank.grub < u32::from(r.cost_grub) + saving.0
+            || bank.marrow < u32::from(r.cost_marrow) + saving.1.max(tier)
+            || s.world.can_research(s.party, structure, item).is_err()
+        {
+            if saving == (0, 0) && !self.arming && bank.marrow >= cost.1.into() {
                 self.ledger.saving = (r.cost_grub.into(), r.cost_marrow.into());
             }
             return;

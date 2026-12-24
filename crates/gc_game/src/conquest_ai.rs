@@ -336,6 +336,9 @@ pub(crate) mod tests {
         pub prisoners: u32,
         pub ransoms: u32,
         pub recruits: u32,
+        /// What it has studied, a bit each by its number in the match's
+        /// table (docs/51-research.md).
+        pub studied: u64,
         /// The Honor and Resonance powers it has used, a bit each by its
         /// number in the match's table.
         pub powers: u32,
@@ -441,6 +444,7 @@ pub(crate) mod tests {
                 prisoners: self.prisoners.max(o.prisoners),
                 ransoms: self.ransoms.max(o.ransoms),
                 recruits: self.recruits.max(o.recruits),
+                studied: self.studied | o.studied,
                 powers: self.powers | o.powers,
                 meter: self.meter.max(o.meter),
                 harmony: self.harmony.max(o.harmony),
@@ -798,6 +802,11 @@ pub(crate) mod tests {
                     && !taken.contains(&shrine)
                 {
                     taken.push(shrine);
+                }
+                if let gc_sim::events::Event::Researched { owner, item } = *e
+                    && let Some(w) = works.get_mut(usize::from(owner))
+                {
+                    w.studied |= 1 << item;
                 }
                 if let gc_sim::events::Event::Cast { hero, .. } = *e
                     && let Some(w) =
@@ -1172,6 +1181,8 @@ pub(crate) mod tests {
     /// `AI_MINUTES` (default 45), four at a time, seeds from `AI_FROM`
     /// (default 11).
     ///
+    /// Everyone plays without the habits in `AI_WITHOUT` ([`drop_habit`]).
+    ///
     /// `AI_LEVEL=General cargo test --release -p gc_game tier_survey -- --ignored --nocapture`
     #[test]
     #[ignore = "a measuring run, not a check: run it by hand with --release"]
@@ -1194,6 +1205,9 @@ pub(crate) mod tests {
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
+                    // AI_WITHOUT: habits (comma-separated) everyone plays
+                    // without.
+                    WITHOUT.set(vec![habits("AI_WITHOUT"); 4]);
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some((map, seed, factions)) = jobs.get(i) else {
@@ -1230,13 +1244,16 @@ pub(crate) mod tests {
                 let [t2, t3, hero] = played.tiered[p];
                 let st = &played.sides[p];
                 println!(
-                    "  side {p} {f:?}: tier 2 {}, tier 3 {}, first hero {}; at the end {} buildings, {} regiments, supply {}",
+                    "  side {p} {f:?}: tier 2 {}, tier 3 {}, first hero {}; at the end {} buildings, {} regiments, supply {}, {} studies, bank {}/{}",
                     clock(t2),
                     clock(t3),
                     clock(hero),
                     st.buildings,
                     st.regiments,
-                    st.bank.supply_used
+                    st.bank.supply_used,
+                    st.works.studied.count_ones(),
+                    st.bank.grub,
+                    st.bank.marrow
                 );
                 let e = by.entry(format!("{f:?}")).or_default();
                 e.0.extend(t2);
@@ -1294,6 +1311,13 @@ pub(crate) mod tests {
         };
     }
 
+    /// The habits named in `var`, comma-separated.
+    fn habits(var: &str) -> Vec<String> {
+        std::env::var(var)
+            .map(|v| v.split(',').map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
     /// Take `habit` out of how a commander plays.
     fn drop_habit(plan: &mut Strategy, habit: &str) {
         match habit {
@@ -1304,6 +1328,7 @@ pub(crate) mod tests {
             "chords" => plan.chords = false,
             "watch" => plan.keeps_watch = false,
             "guards" => plan.guards = false,
+            "studies" => plan.studies = false,
             other => panic!("no habit called {other}"),
         }
     }
@@ -1441,9 +1466,7 @@ pub(crate) mod tests {
             openings_from_env("AI_OPEN_B"),
         );
         // AI_B_WITHOUT names habits (comma-separated) B plays without.
-        let without: Vec<String> = std::env::var("AI_B_WITHOUT")
-            .map(|v| v.split(',').map(str::to_string).collect())
-            .unwrap_or_default();
+        let without = habits("AI_B_WITHOUT");
         let games = env_number("AI_GAMES", 3);
         let from = env_number("AI_FROM", 1);
         // AI_FACTIONS picks them by their index in `Faction::ALL` ("2": the
