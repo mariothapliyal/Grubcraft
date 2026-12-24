@@ -268,6 +268,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 ## 8. Built vs not yet built
 
 **Built** (confirmed in code or marked "Built" in the docs)
+- Research ([51](51-research.md)): each faction's Forge, Chrysalis Chamber, Harmonics Lab or Guildhall studies three lines of three levels (weapons, armour, nerve) and, at tier 3, one of two great works. Select the building for a button per study; one study at a time, call it off for three quarters back. A finished study reaches every regiment of your side at once, and a selected regiment's card says what it has, beside the abilities that work for it (hover one for its rule).
 - Conquest economy: workers, buildings, upgrades, supply, upkeep, tempo, Annihilation, Titan's Heart, fog of war, seasons, weather.
 - Siege, stage 1a (docs/48, 2026-12-05): the lobby's Siege mode on any Conquest map, the fortress siege on random land, the war chest, holdings and Shrines, the Siege panel and rings, computer players on both sides, Siege replays (format 72).
 - Siege, stage 1b (docs/48, 2026-12-05): beacons (Light the beacon, then a relief army six minutes later), hidden ways and Hut holdings, dams as holdings, Play both sides (round 2 with the sides swapped), and the computer players' beacons, huts and spillways (format 73).
@@ -313,9 +314,9 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - Choir Silence the Chord and Refraction.
 - Some troop abilities. **Built:** workers' Gather, Build, Construct, Mine, Grow Structure and Burrow In (the loads flow home; not the hiding); Brace and Pike Wall (stopping charges; not the +10 defence), Formation Discipline, Wedge, Metamorphosis, Undead, Trade Run, Strongbox, the summons' time limits, the siege kit, both abilities of all twelve heroes, and the 21 that work by themselves (section 5, "Troop abilities"). **Planned:** Fire Arrows, Parthian Shot, Fire Pots, Bound Chains, Hunker, Digest, Tunnel, Ambush, Root, Spines, Antennae, Larva Sac, Refraction, Sonic Pulse, Phase Charge, Mobile Resonator, Interment. Spirit Flame's burning is planned too. The rosters mark each built ability (`built: Some(Rule)`), and the Guide and Unit viewer show the rest as Planned.
 - Class counters (the multipliers of [05](05-combat.md#counters-soft-rock-paper-scissors)) and flying: War Kites, Drone-Moths, Skyglass and Lantern Wraiths walk.
-- Research at Granary, Forge and Harmonics Lab (costs not designed yet). The build menu greys the Forge and the Harmonics Lab ("Nothing to research here yet").
+- Economy research at the Granary (no costs or times designed yet).
 - Tuners' repair (10 HP/s).
-- Hostile Takeover; allied resource trading (10% tax).
+- Allied resource trading (10% tax).
 - Regicide, score limit: no code found.
 - Campaign (planned, after M4). Co-op Siege, Naval maps, King of the Corpse (later). Drowned Tide and Feathered Republic (set aside).
 - Siege (docs/48): AI that follows a map's written routes, defender sectors and breach plugging, presentation extras (the story maps' opening flights and lines) and wet weather from a map's rain setting.

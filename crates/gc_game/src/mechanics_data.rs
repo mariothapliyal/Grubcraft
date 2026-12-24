@@ -88,6 +88,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         formations_entry(),
         charges_entry(),
         morale_entry(),
+        research_entry(),
         prisoners_entry(),
         creeps_entry(),
         items_entry(),
@@ -425,6 +426,47 @@ fn morale_entry() -> GuideEntry {
          friends. A hero near it steadies it. The selection panel says why it is shaken.",
         f,
         "Prisoners, Shrines, Charges",
+    )
+}
+
+fn research_entry() -> GuideEntry {
+    use crate::research_words::effect_words;
+    use gc_sim::research::Effect;
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Where",
+        "Forge (Ember Clans), Chrysalis Chamber (Brood), Harmonics Lab (Shard Choir), \
+         Guildhall (Carrion Concord)",
+    );
+    fact(&mut f, "Weapons, a level", effect_words(Effect::Weapons, 1));
+    fact(&mut f, "Armour, a level", effect_words(Effect::Armour, 1));
+    fact(&mut f, "Nerve, a level", effect_words(Effect::Nerve, 1));
+    fact(
+        &mut f,
+        "Levels",
+        format!(
+            "{} in each line, taken in order; then at tier 3 one of two great works",
+            gc_sim::research::MAX_LEVEL
+        ),
+    );
+    fact(
+        &mut f,
+        "Calling off",
+        format!(
+            "Gives {}% back; a building that falls loses the study",
+            gc_sim::structures::CANCEL_REFUND_PERCENT
+        ),
+    );
+    entry(
+        "Research",
+        "Rule, Conquest",
+        "core",
+        "A finished study reaches every regiment you have, and every one you raise later, at once. \
+         One study at a time in a building. A regiment that changes sides fights with what its new \
+         side knows. Each study's price and time are on its building's page.",
+        f,
+        "Tiers, Morale",
     )
 }
 
@@ -1534,13 +1576,14 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 24] = [
+    const WANTED: [&str; 25] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
         "Formations and frontage",
         "Charges",
         "Morale",
+        "Research",
         "Prisoners",
         "Creep camps",
         "Hero items",
