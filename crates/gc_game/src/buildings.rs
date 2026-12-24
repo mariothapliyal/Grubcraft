@@ -16,7 +16,7 @@ use gc_sim::{
 use crate::Party;
 use crate::ambient::town::Part;
 use crate::art::Art;
-use crate::bridge_deck::Decks;
+use crate::bridge_span::Decks;
 use crate::props::{self, Prop};
 use crate::scenery::{Extra, Model};
 use crate::wall_lines::{Kind, Shape, WallLines};
@@ -655,10 +655,9 @@ pub struct Looks {
     /// By model, how far a still model's walls reach from its middle
     /// across and along the map, in tiles: the eaves and roof left out.
     walls: Vec<Option<Vec2>>,
-    /// The timber kit every bridge is built from, if the pack has all of it.
-    kit: Option<crate::bridge_kit::BridgeKit>,
-    /// By building type, whether it is a bridge.
-    bridges: Vec<bool>,
+    /// By building type, the kit a bridge is built from, if it is one: its
+    /// faction's, or the timber one where the pack lacks that.
+    bridge_kits: Vec<Option<crate::bridge_kit::BridgeKit>>,
     /// By building type, the kit of a dam, if the pack has all of it.
     dam_kits: Vec<Option<crate::dam_kit::DamKit>>,
     /// By building type, the kit a drawn wall is built from, if it has one.
@@ -761,7 +760,7 @@ impl Looks {
             // A drawn wall with a model of its own (the Palisade) shows it
             // along its line (`model_spots`); the rest, and stakes and
             // barricades, are drawn as boxes. A bridge has no model of its
-            // own: it is built from the timber kit's pieces (`kit`), or
+            // own: it is built from a kit's pieces (`bridge_kits`), or
             // drawn as boxes without them.
             // A wall built from a kit (`wall_kits`) leaves its one-piece
             // models unused, unless its kit is missing.
@@ -781,8 +780,13 @@ impl Looks {
             tops,
             reach,
             walls,
-            kit: crate::bridge_kit::BridgeKit::new(models),
-            bridges: table.stats.iter().map(BuildingStats::is_bridge).collect(),
+            bridge_kits: {
+                let kits = crate::bridge_kit::KITS
+                    .map(|name| crate::bridge_kit::BridgeKit::new(models, name));
+                (table.stats.iter().zip(&table.factions))
+                    .map(|(s, &f)| kits[f as usize].or(kits[0]).filter(|_| s.is_bridge()))
+                    .collect()
+            },
             dam_kits: (table.names.iter().zip(&table.stats))
                 .map(|(name, s)| {
                     s.is_dam()
@@ -819,15 +823,10 @@ impl Looks {
         self.wall_kits.get(usize::from(building))?.as_ref()
     }
 
-    /// The timber kit that builds bridge type `building`, or `None` for
-    /// another building (or without the kit, when bridges are boxes).
+    /// The kit that builds bridge type `building`, or `None` for another
+    /// building (or without a kit, when bridges are boxes).
     pub fn kit_for(&self, building: BuildingId) -> Option<&crate::bridge_kit::BridgeKit> {
-        let bridge = self
-            .bridges
-            .get(usize::from(building))
-            .copied()
-            .unwrap_or(false);
-        self.kit.as_ref().filter(|_| bridge)
+        self.bridge_kits.get(usize::from(building))?.as_ref()
     }
 
     /// How far still model `model`'s walls reach from its middle, across
@@ -1371,7 +1370,7 @@ fn wall_block(
 /// where the deck meets the bank stay open. `deck` is the deck's colour
 /// (with its glow), `team` the owner's, which tints the posts and rails;
 /// `raise` lifts the whole tile, so the deck runs level with its banks
-/// (see [`crate::bridge_deck`]).
+/// (see [`crate::bridge_span`]).
 fn push_bridge_tile(
     s: &StructureView,
     deck: [u8; 4],

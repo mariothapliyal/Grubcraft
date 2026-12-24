@@ -1,0 +1,679 @@
+//! How a bridge is drawn: as one structure, not a row of tiles.
+//!
+//! The rules know a bridge as the map tiles along a drawn curve. Here those
+//! tiles are gathered back into the [`Span`] they were drawn as: the smooth
+//! curve itself, a deck that leaves each bank level with the ground and
+//! arches over the water between, and the kit's pieces ([`bridge_kit`]) bent
+//! along it end to end ([`gc_render::Bend`]), so nothing of it steps with
+//! the map's squares. Each piece stands for one map tile, so a tile that
+//! falls takes its own planks and rail with it, and the pieces beside it
+//! show the gap. The drawing alone: soldiers walk the same tiles, and are
+//! drawn as high as the deck is where they stand.
+
+use std::collections::HashMap;
+
+use gc_sim::drawn::{Drawing, SUB};
+use glam::Vec2;
+
+use crate::bridge_kit::{self, BridgeKit, Piece, Stretch};
+use crate::buildings::{DECK_TOP, centre_of};
+
+/// A bridge tile, as the span it belongs to needs it.
+#[derive(Clone, Copy, Debug)]
+pub struct DeckTile {
+    pub tile: (i32, i32),
+    pub owner: gc_sim::PlayerId,
+    /// The line it was drawn along: which, and the line itself.
+    pub drawing: Option<(u32, Drawing)>,
+    /// The map axis its bridge runs along there, `(1, 0)` or `(0, 1)`: all
+    /// that a tile set down by itself has.
+    pub axis: (i32, i32),
+    pub state: TileState,
+}
+
+/// What one tile of a bridge shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TileState {
+    pub building: gc_sim::BuildingId,
+    pub finished: bool,
+    pub wear: Wear,
+}
+
+/// How worn a deck tile's planks look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Wear {
+    Whole,
+    Broken,
+    Burnt,
+}
+
+/// Steps the curve is measured in, a station (one length of deck, about a
+/// tile).
+const STEPS: usize = 4;
+
+/// How high the middle of a bridge stands over its banks: this share of its
+/// length, and between these, in tiles.
+const RISE_SHARE: f32 = 0.085;
+const RISE: (f32, f32) = (0.3, 1.5);
+
+/// The deck stands this far clear of ground that comes up under it.
+const CLEAR: f32 = 0.05;
+
+/// The steepest the deck climbs to clear it, in tiles up for each along.
+const STEEP: f32 = 0.6;
+
+/// How near a deck's edge soldiers are drawn at most, in tiles.
+const EDGE: f32 = 0.32;
+
+/// One bridge: its middle line and how high its deck lies along it.
+#[derive(Clone, Debug, PartialEq)]
+struct Span {
+    /// Points along the middle line, [`STEPS`] to a station, evenly apart.
+    line: Vec<Vec2>,
+    /// The deck's floor (its top less [`DECK_TOP`]) at each, in tiles.
+    floors: Vec<f32>,
+    width: f32,
+}
+
+/// The heights a span is laid over, at a point.
+pub struct Land<'a> {
+    /// The ground, the river's bed under water.
+    pub bed: &'a dyn Fn(Vec2) -> f32,
+    /// The water's surface where there is water.
+    pub water: &'a dyn Fn(Vec2) -> f32,
+}
+
+/// Where one tile lies on its span.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    tile: (i32, i32),
+    span: usize,
+    /// How far along the span's line, in steps.
+    along: f32,
+}
+
+/// Every bridge as it is drawn.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Decks {
+    /// Every bridge tile, sorted for a binary search.
+    places: Vec<Place>,
+    spans: Vec<Span>,
+    /// Each tile's pieces. Their `lift` is their height, not yet that above
+    /// the ground they stand over.
+    pieces: HashMap<(i32, i32), Vec<Piece>>,
+}
+
+impl Decks {
+    /// The bridges made of `tiles`, over `land`, each tile built from the
+    /// kit and at the level `kit` says (none: drawn as boxes, on the same
+    /// deck).
+    pub fn new(
+        tiles: &[DeckTile],
+        land: &Land<'_>,
+        kit: impl Fn(gc_sim::BuildingId) -> Option<(BridgeKit, u8)>,
+    ) -> Decks {
+        let mut decks = Decks::default();
+        for group in gathered(tiles) {
+            let span = Span::new(&group.line, group.width, land);
+            let k = decks.spans.len();
+            (decks.places).extend(group.tiles.iter().map(|t| Place {
+                tile: t.tile,
+                span: k,
+                along: span.along(centre_of(t.tile, 1, 1)),
+            }));
+            span.build(&group, land, &kit, &mut decks.pieces);
+            decks.spans.push(span);
+        }
+        decks.places.sort_unstable_by_key(|p| p.tile);
+        decks
+    }
+
+    /// Whether a bridge tile is at `tile`.
+    pub fn has(&self, tile: (i32, i32)) -> bool {
+        self.find(tile).is_some()
+    }
+
+    /// The height of the deck's floor over the middle of `tile`, if a bridge
+    /// is there.
+    pub fn floor(&self, tile: (i32, i32)) -> Option<f32> {
+        let place = self.find(tile)?;
+        Some(self.spans[place.span].floor(place.along))
+    }
+
+    /// The deck's floor at point `p`, if a bridge is there.
+    pub fn floor_at(&self, p: Vec2) -> Option<f32> {
+        let (span, along) = self.on(p)?;
+        Some(span.floor(along))
+    }
+
+    /// Where a soldier standing at `p` is drawn: on the deck, off its edge
+    /// and the rail, where the corner of a tile sticks out past them.
+    pub fn footing(&self, p: Vec2) -> Vec2 {
+        let Some((span, along)) = self.on(p) else {
+            return p;
+        };
+        let (mid, way) = span.at(along);
+        let left = left_of(way);
+        let aside = (p - mid).dot(left);
+        let most = span.width / 2.0 - EDGE;
+        p + left * (aside.clamp(-most, most) - aside)
+    }
+
+    /// The pieces that stand for `tile`, each at its own height above the
+    /// ground (`ground`, as the game draws it), added to `out`.
+    pub fn pieces(&self, tile: (i32, i32), ground: &dyn Fn(Vec2) -> f32, out: &mut Vec<Piece>) {
+        let own = self.pieces.get(&tile).into_iter().flatten();
+        out.extend(own.map(|p| Piece {
+            lift: p.lift - ground(p.at),
+            ..*p
+        }));
+    }
+
+    fn find(&self, tile: (i32, i32)) -> Option<&Place> {
+        let k = (self.places).binary_search_by_key(&tile, |p| p.tile).ok()?;
+        Some(&self.places[k])
+    }
+
+    /// The span at `p` and how far along it that is, in steps.
+    fn on(&self, p: Vec2) -> Option<(&Span, f32)> {
+        let tile = (p.x.floor() as i32, p.y.floor() as i32);
+        let place = self.find(tile)?;
+        let span = &self.spans[place.span];
+        let (_, way) = span.at(place.along);
+        let on = (p - centre_of(tile, 1, 1)).dot(way) / span.step();
+        Some((span, place.along + on))
+    }
+}
+
+/// The way to the left of `way`: a model's +x when it faces `way`.
+fn left_of(way: Vec2) -> Vec2 {
+    Vec2::new(way.y, -way.x)
+}
+
+/// The tiles of one bridge and the line it was drawn along.
+struct Group {
+    tiles: Vec<DeckTile>,
+    /// Every tile the bridge had when it was whole.
+    band: Vec<(i32, i32)>,
+    line: Vec<Vec2>,
+    width: f32,
+}
+
+/// The tiles gathered into the bridges they were drawn as. A tile laid over
+/// a gap in an older bridge that still stands (a mended one) belongs to that
+/// one. Tiles set down without a line are gathered by the axis they run
+/// along into straight ones.
+fn gathered(tiles: &[DeckTile]) -> Vec<Group> {
+    let mut drawings: Vec<(u32, Drawing)> = tiles.iter().filter_map(|t| t.drawing).collect();
+    drawings.sort_unstable_by_key(|d| d.0);
+    drawings.dedup_by_key(|d| d.0);
+    let mut groups: Vec<(gc_sim::PlayerId, Group)> = (drawings.iter())
+        .map(|(_, d)| {
+            let curve = d.path.curve();
+            let sub = SUB as f32;
+            let line = (curve.samples.iter())
+                .map(|s| Vec2::new(s.x as f32, s.y as f32) / sub)
+                .collect();
+            let group = Group {
+                tiles: Vec::new(),
+                band: curve.band(d.width),
+                line,
+                width: f32::from(d.width),
+            };
+            (d.owner, group)
+        })
+        .collect();
+    let mut loose = Vec::new();
+    for t in tiles {
+        if t.drawing.is_none() {
+            loose.push(*t);
+            continue;
+        }
+        // The oldest covering it. (A bridge may have been laid a side over
+        // from its line: then its own takes it, whatever the line covers.)
+        let own = |k: &usize| Some(drawings[*k].0) == t.drawing.map(|d| d.0);
+        let k = (0..groups.len())
+            .find(|k| own(k) || (groups[*k].0 == t.owner && groups[*k].1.band.contains(&t.tile)));
+        if let Some(k) = k {
+            groups[k].1.tiles.push(*t);
+        }
+    }
+    let mut groups: Vec<Group> = groups.into_iter().map(|g| g.1).collect();
+    groups.retain(|g| !g.tiles.is_empty());
+    groups.extend(straight_runs(loose));
+    groups
+}
+
+/// Tiles without a drawing, gathered into straight bridges: those joined
+/// edge to edge running along one axis are one, as long and as wide as they
+/// reach.
+fn straight_runs(mut loose: Vec<DeckTile>) -> Vec<Group> {
+    let mut groups = Vec::new();
+    while let Some(first) = loose.pop() {
+        let mut run = vec![first];
+        let mut k = 0;
+        while let Some(at) = run.get(k).copied() {
+            k += 1;
+            let joins = |t: &DeckTile| {
+                let d = (t.tile.0 - at.tile.0).abs() + (t.tile.1 - at.tile.1).abs();
+                d == 1 && t.axis == at.axis && t.owner == at.owner
+            };
+            let (near, rest) = loose.into_iter().partition(joins);
+            loose = rest;
+            run.extend::<Vec<DeckTile>>(near);
+        }
+        let xs = run.iter().map(|t| t.tile.0);
+        let ys = run.iter().map(|t| t.tile.1);
+        let (x0, x1) = (xs.clone().min().unwrap_or(0), xs.max().unwrap_or(0));
+        let (y0, y1) = (ys.clone().min().unwrap_or(0), ys.max().unwrap_or(0));
+        let (from, to) = (centre_of((x0, y0), 1, 1), centre_of((x1, y1), 1, 1));
+        let mid = (from + to) / 2.0;
+        let (line, width) = if first.axis.0 != 0 {
+            let line = vec![Vec2::new(from.x, mid.y), Vec2::new(to.x, mid.y)];
+            (line, y1 - y0 + 1)
+        } else {
+            let line = vec![Vec2::new(mid.x, from.y), Vec2::new(mid.x, to.y)];
+            (line, x1 - x0 + 1)
+        };
+        groups.push(Group {
+            tiles: run,
+            band: (y0..=y1)
+                .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+                .collect(),
+            line,
+            width: width as f32,
+        });
+    }
+    groups
+}
+
+/// Points `apart` or so apart along `line` drawn on half a tile past each
+/// end (a line runs between the middles of its end tiles), `STEPS` to each
+/// of a whole number of stations.
+fn stepped(line: &[Vec2]) -> Vec<Vec2> {
+    let mut line = line.to_vec();
+    let n = line.len();
+    let out = |a: Vec2, b: Vec2| (a - b).normalize_or(Vec2::X) * 0.5;
+    if n < 2 {
+        let p = line.first().copied().unwrap_or_default();
+        line = vec![p - Vec2::X * 0.5, p + Vec2::X * 0.5];
+    } else if line[0] == line[n - 1] {
+        line[0].x -= 0.5;
+        line[n - 1].x += 0.5;
+    } else {
+        let (a, b) = (out(line[0], line[1]), out(line[n - 1], line[n - 2]));
+        line[0] += a;
+        line[n - 1] += b;
+    }
+    let length: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let steps = (length.round().max(1.0) as usize) * STEPS;
+    let apart = length / steps as f32;
+    let mut points = Vec::with_capacity(steps + 1);
+    let mut done = 0.0;
+    for w in line.windows(2) {
+        let long = w[0].distance(w[1]);
+        while points.len() < steps && points.len() as f32 * apart <= done + long {
+            let t = (points.len() as f32 * apart - done) / long.max(1e-6);
+            points.push(w[0].lerp(w[1], t));
+        }
+        done += long;
+    }
+    points.push(line[line.len() - 1]);
+    points
+}
+
+impl Span {
+    fn new(line: &[Vec2], width: f32, land: &Land<'_>) -> Span {
+        let mut span = Span {
+            line: stepped(line),
+            floors: Vec::new(),
+            width,
+        };
+        span.floors = span.arched(land);
+        span
+    }
+
+    /// How high the deck lies along it. It leaves each bank level with the
+    /// ground there and arches between, higher the longer it is; where the
+    /// ground (or a flood) comes up under it, it climbs over.
+    fn arched(&self, land: &Land<'_>) -> Vec<f32> {
+        let last = self.line.len() - 1;
+        let length = self.step() * last as f32;
+        // The highest ground, and water, right across the deck at a step.
+        let lanes = (self.width.ceil() as usize).max(1) * 2;
+        let highest = |k: usize, of: &dyn Fn(Vec2) -> f32| {
+            let (mid, way) = self.at(k as f32);
+            (0..=lanes)
+                .map(|l| {
+                    let aside = (l as f32 / lanes as f32 - 0.5) * (self.width - 0.2);
+                    of(mid + left_of(way) * aside)
+                })
+                .fold(f32::MIN, f32::max)
+        };
+        let ground: Vec<f32> = (0..=last).map(|k| highest(k, land.bed)).collect();
+        let ends = [ground[0].max(highest(0, land.water)), {
+            ground[last].max(highest(last, land.water))
+        }]
+        .map(|h| h + CLEAR);
+        let rise = (length * RISE_SHARE).clamp(RISE.0, RISE.1);
+        let mut top: Vec<f32> = (0..=last)
+            .map(|k| {
+                let u = k as f32 / last as f32;
+                ends[0] + (ends[1] - ends[0]) * u * u * (3.0 - 2.0 * u) + rise * 4.0 * u * (1.0 - u)
+            })
+            .collect();
+        let slope = STEEP * self.step();
+        let mut held = false;
+        for (k, g) in ground.iter().enumerate() {
+            let over = g + CLEAR;
+            if over <= top[k] {
+                continue;
+            }
+            held = true;
+            for (j, t) in top.iter_mut().enumerate() {
+                *t = t.max(over - slope * k.abs_diff(j) as f32);
+            }
+        }
+        if held {
+            for _ in 0..STEPS * 3 {
+                let was = top.clone();
+                for k in 1..last {
+                    let smooth = (was[k - 1] + 2.0 * was[k] + was[k + 1]) / 4.0;
+                    top[k] = smooth.max(ground[k] + CLEAR);
+                }
+            }
+        }
+        top.iter().map(|t| t - DECK_TOP).collect()
+    }
+
+    /// How far apart its points are, in tiles.
+    fn step(&self) -> f32 {
+        self.line[0].distance(self.line[1]).max(1e-3)
+    }
+
+    /// How many lengths of deck it has.
+    fn stations(&self) -> usize {
+        (self.line.len() - 1) / STEPS
+    }
+
+    /// The middle line `along` steps from the start, and the way it runs
+    /// there.
+    fn at(&self, along: f32) -> (Vec2, Vec2) {
+        let last = self.line.len() - 1;
+        let k = (along.max(0.0) as usize).min(last - 1);
+        let mid = self.line[k].lerp(self.line[k + 1], along - k as f32);
+        let way = |k: usize| self.line[(k + 1).min(last)] - self.line[k.saturating_sub(1)];
+        let t = (along - k as f32).clamp(0.0, 1.0);
+        let way = way(k)
+            .normalize_or(Vec2::X)
+            .lerp(way(k + 1).normalize_or(Vec2::X), t);
+        (mid, way.normalize_or(Vec2::X))
+    }
+
+    fn floor(&self, along: f32) -> f32 {
+        let last = self.floors.len() - 1;
+        let along = along.clamp(0.0, last as f32);
+        let k = (along as usize).min(last - 1);
+        self.floors[k] + (self.floors[k + 1] - self.floors[k]) * (along - k as f32)
+    }
+
+    /// How the deck climbs at point `k`, in tiles up for each along.
+    fn climb(&self, k: usize) -> f32 {
+        let last = self.floors.len() - 1;
+        let (a, b) = (k.saturating_sub(1), (k + 1).min(last));
+        (self.floors[b] - self.floors[a]) / ((b - a) as f32 * self.step())
+    }
+
+    /// How far along it the point of its line nearest `p` is, in steps.
+    fn along(&self, p: Vec2) -> f32 {
+        let near = (self.line.iter().enumerate())
+            .min_by(|a, b| (a.1.distance_squared(p)).total_cmp(&b.1.distance_squared(p)))
+            .map_or(0, |(k, _)| k);
+        let (mid, way) = self.at(near as f32);
+        let last = (self.line.len() - 1) as f32;
+        (near as f32 + (p - mid).dot(way) / self.step()).clamp(0.0, last)
+    }
+
+    /// The stretch of it that is station `k`.
+    fn stretch(&self, k: usize) -> Stretch {
+        let (a, b) = (k * STEPS, (k + 1) * STEPS);
+        let (from, to) = (self.line[a], self.line[b]);
+        let facing = (to - from).normalize_or(Vec2::X);
+        let turn = |k: usize| {
+            let way = self.at(k as f32).1;
+            way.dot(left_of(facing)) / way.dot(facing).max(0.2)
+        };
+        Stretch {
+            at: (from + to) / 2.0,
+            facing,
+            long: from.distance(to),
+            high: [self.floors[a], self.floors[b]],
+            turn: [turn(a), turn(b)],
+            climb: [self.climb(a), self.climb(b)],
+        }
+    }
+
+    /// A level stretch a tile long across the joint before station `j`.
+    fn joint(&self, j: usize) -> Stretch {
+        let (at, facing) = self.at((j * STEPS) as f32);
+        let floor = self.floors[j * STEPS];
+        Stretch {
+            at,
+            facing,
+            long: 1.0,
+            high: [floor; 2],
+            turn: [0.0; 2],
+            climb: [0.0; 2],
+        }
+    }
+
+    /// Lay the pieces of the bridge `group` along it.
+    fn build(
+        &self,
+        group: &Group,
+        land: &Land<'_>,
+        kit: &impl Fn(gc_sim::BuildingId) -> Option<(BridgeKit, u8)>,
+        out: &mut HashMap<(i32, i32), Vec<Piece>>,
+    ) {
+        let stands: HashMap<(i32, i32), TileState> =
+            group.tiles.iter().map(|t| (t.tile, t.state)).collect();
+        // The map tile each length of each lane stands for: the one under
+        // it, or the nearest the bridge has where the edge of a bend runs
+        // over a tile outside it.
+        let lanes = (self.width.round() as usize).max(1);
+        let tile_at = |p: Vec2| {
+            (group.band.iter().copied())
+                .map(|t| (centre_of(t, 1, 1).distance_squared(p), t))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, t)| t)
+        };
+        let aside = |lane: usize| lane as f32 - (lanes - 1) as f32 / 2.0;
+        let cells: Vec<Vec<Option<bridge_kit::Cell>>> = (0..self.stations())
+            .map(|k| {
+                let (mid, way) = self.at((k as f32 + 0.5) * STEPS as f32);
+                (0..lanes)
+                    .map(|lane| {
+                        let at = mid + left_of(way) * aside(lane);
+                        let tile = tile_at(at)?;
+                        let state = *stands.get(&tile)?;
+                        let (kit, level) = kit(state.building)?;
+                        Some(bridge_kit::Cell {
+                            tile,
+                            state,
+                            kit,
+                            level,
+                            bed: (land.bed)(at),
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        let whole = bridge_kit::Whole {
+            cells: &cells,
+            stretch: &|k| self.stretch(k),
+            joint: &|j| self.joint(j),
+        };
+        whole.lay(&mut |tile, piece| out.entry(tile).or_default().push(piece));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_sim::drawn::DrawnPath;
+
+    const WATER: f32 = 1.0;
+
+    fn state() -> TileState {
+        TileState {
+            building: 0,
+            finished: true,
+            wear: Wear::Whole,
+        }
+    }
+
+    /// A river over columns 3 to 8, banks at `west` and `east`.
+    fn over<T>(west: f32, east: f32, run: impl FnOnce(&Land<'_>) -> T) -> T {
+        let bed = move |p: Vec2| match p.x {
+            x if x < 3.0 => west,
+            x if x >= 9.0 => east,
+            _ => 0.2,
+        };
+        run(&Land {
+            bed: &bed,
+            water: &|_| WATER,
+        })
+    }
+
+    fn drawn(id: u32, points: &[(i16, i16)], width: u8) -> Vec<DeckTile> {
+        let path = DrawnPath::new(points, |_| false).unwrap();
+        let drawing = Drawing {
+            owner: 0,
+            path,
+            width,
+            seed: 0,
+        };
+        (path.curve().band(width).into_iter())
+            .map(|tile| DeckTile {
+                tile,
+                owner: 0,
+                drawing: Some((id, drawing)),
+                axis: (1, 0),
+                state: state(),
+            })
+            .collect()
+    }
+
+    fn loose(tile: (i32, i32)) -> DeckTile {
+        DeckTile {
+            tile,
+            owner: 0,
+            drawing: None,
+            axis: (1, 0),
+            state: state(),
+        }
+    }
+
+    fn decks(tiles: &[DeckTile], land: &Land<'_>) -> Decks {
+        Decks::new(tiles, land, |_| None)
+    }
+
+    #[test]
+    fn a_deck_leaves_its_banks_level_and_arches_between() {
+        let tiles = drawn(0, &[(5, 5), (19, 5)], 3);
+        let decks = over(1.4, 1.4, |land| decks(&tiles, land));
+        assert_eq!(decks.spans.len(), 1);
+        let top = |x: f32| decks.floor_at(Vec2::new(x, 2.5)).unwrap() + DECK_TOP;
+        assert!((top(2.01) - 1.4 - CLEAR).abs() < 0.03, "{}", top(2.01));
+        assert!((top(9.99) - 1.4 - CLEAR).abs() < 0.03);
+        assert!(top(6.0) > top(4.0) && top(4.0) > top(2.5));
+        assert!((top(6.0) - 1.4 - 8.0 * RISE_SHARE).abs() < 0.07);
+        // No step anywhere along it.
+        let mut last = top(2.01);
+        for k in 1..79 {
+            let now = top(2.01 + k as f32 * 0.1);
+            assert!((now - last).abs() < 0.05, "{k}: {last} to {now}");
+            last = now;
+        }
+    }
+
+    #[test]
+    fn a_deck_climbs_over_ground_that_stands_under_it() {
+        let tiles = drawn(0, &[(5, 5), (19, 5)], 3);
+        let bed = |p: Vec2| if (5.0..7.0).contains(&p.x) { 2.6 } else { 1.2 };
+        let land = Land {
+            bed: &bed,
+            water: &|_| WATER,
+        };
+        let decks = decks(&tiles, &land);
+        for x in [5.1, 6.0, 6.9] {
+            let top = decks.floor_at(Vec2::new(x, 2.5)).unwrap() + DECK_TOP;
+            assert!(top > 2.6, "{x}: {top}");
+        }
+    }
+
+    #[test]
+    fn a_mended_tile_joins_the_bridge_it_was_laid_in() {
+        let mut tiles = drawn(3, &[(5, 5), (19, 5)], 3);
+        let gap = tiles.iter().position(|t| t.tile == (6, 2)).unwrap();
+        let old = tiles.remove(gap);
+        let patch = drawn(7, &[(13, 5), (15, 5)], 2)[0];
+        tiles.push(DeckTile {
+            tile: old.tile,
+            ..patch
+        });
+        let decks = over(1.4, 1.4, |land| decks(&tiles, land));
+        assert_eq!(decks.spans.len(), 1);
+        assert!(decks.has((6, 2)));
+    }
+
+    #[test]
+    fn tiles_set_down_by_themselves_make_one_straight_bridge() {
+        let tiles: Vec<_> = (2..=9)
+            .flat_map(|x| [loose((x, 0)), loose((x, 1))])
+            .collect();
+        let decks = over(1.4, 1.9, |land| decks(&tiles, land));
+        assert_eq!(decks.spans.len(), 1);
+        assert_eq!(decks.spans[0].width, 2.0);
+        assert_eq!(decks.spans[0].stations(), 8);
+        assert_eq!(decks.floor((5, 0)), decks.floor((5, 1)));
+        assert_eq!(decks.floor((20, 0)), None);
+    }
+
+    #[test]
+    fn soldiers_are_drawn_on_the_deck_and_inside_its_rails() {
+        // A bend: its band's tiles stick out past the curve's edge.
+        let tiles = drawn(0, &[(5, 9), (13, 6), (21, 6), (29, 9)], 3);
+        let decks = over(1.4, 1.4, |land| decks(&tiles, land));
+        let span = &decks.spans[0];
+        for t in &tiles {
+            for corner in [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE] {
+                let p = Vec2::new(t.tile.0 as f32, t.tile.1 as f32) + corner * 0.98 + 0.01;
+                let at = decks.footing(p);
+                let off = (at - span.at(span.along(at)).0).dot(left_of(span.at(span.along(at)).1));
+                assert!(off.abs() < 1.5 - EDGE + 0.05, "{:?}: {off}", t.tile);
+                assert!(at.distance(p) < 0.9, "{:?}: {p} to {at}", t.tile);
+            }
+        }
+        assert_eq!(decks.footing(Vec2::new(40.0, 40.0)), Vec2::new(40.0, 40.0));
+    }
+
+    #[test]
+    fn lengths_of_deck_meet_end_to_end() {
+        let tiles = drawn(0, &[(5, 9), (13, 6), (21, 6), (29, 9)], 4);
+        let decks = over(1.4, 1.8, |land| decks(&tiles, land));
+        let span = &decks.spans[0];
+        for k in 1..span.stations() {
+            let (a, b) = (span.stretch(k - 1), span.stretch(k));
+            assert_eq!(a.high[1], b.high[0]);
+            assert_eq!(a.climb[1], b.climb[0]);
+            let end = |s: &Stretch, e: usize| {
+                let side = if e == 0 { -0.5 } else { 0.5 };
+                let way = s.facing + left_of(s.facing) * s.turn[e];
+                (s.at + s.facing * s.long * side, way.normalize())
+            };
+            let (a, b) = (end(&a, 1), end(&b, 0));
+            assert!(a.0.distance(b.0) < 1e-3 && a.1.distance(b.1) < 1e-3);
+        }
+    }
+}

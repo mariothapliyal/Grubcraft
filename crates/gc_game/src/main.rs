@@ -181,8 +181,8 @@ mod atmosphere;
 #[cfg(test)]
 mod balance_gate;
 mod bound_keys;
-mod bridge_deck;
 mod bridge_kit;
+mod bridge_span;
 mod buildings;
 mod camera;
 mod camp_marks;
@@ -961,7 +961,7 @@ struct Running {
     bridge_scene: Option<(u8, [Vec2; 2])>,
     /// How high every bridge's deck is drawn, worked out again only when a
     /// bridge tile is added or lost.
-    decks: bridge_deck::Decks,
+    decks: bridge_span::Decks,
     /// Where each dam tile lies in its dam (see [`dam_kit`]).
     dam_layout: dam_kit::DamLayout,
     /// The rows of the Siege's ramps and how far each is built (see
@@ -1945,17 +1945,24 @@ impl Running {
         let dams = &self.dam_layout;
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
-                return 0.0;
+                return puppets::Footing::ground(p);
             }
             // A dam's walkway stands on the river line plane the dam is
             // drawn on (the surface), not the deck height of a bridge.
             if dams.has_at(p) {
-                return dam_kit::DAM_TOP + hm.surface_at(p.x, p.y) - hm.drawn_height(p.x, p.y);
+                let up = hm.surface_at(p.x, p.y) - hm.drawn_height(p.x, p.y);
+                return puppets::Footing {
+                    lift: dam_kit::DAM_TOP + up,
+                    ..puppets::Footing::ground(p)
+                };
             }
-            let raise = decks
-                .floor_at(p)
-                .map_or(0.0, |f| f - hm.drawn_height(p.x, p.y));
-            raise + buildings::DECK_TOP
+            let at = decks.footing(p);
+            let ground = hm.drawn_height(at.x, at.y);
+            puppets::Footing {
+                at,
+                lift: decks.floor_at(p).map_or(0.0, |f| f - ground) + buildings::DECK_TOP,
+                joined: true,
+            }
         };
         // Footsteps and wear follow the effects clock: none behind the menu
         // or while it stands still.

@@ -286,6 +286,7 @@ impl WallKit {
                 facing,
                 lift,
                 pitch: 0.0,
+                bend: None,
             });
         };
         let mut put = |model: Option<usize>, at: Vec2| {

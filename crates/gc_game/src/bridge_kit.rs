@@ -1,23 +1,29 @@
-//! The timber bridge kit (docs/29, "Dynamic bridges"): how a drawn bridge
-//! is built, tile by tile, from the kit's separate pieces (planked deck,
-//! stringers, rails and posts on its outer edges, lantern posts, log-crib
-//! abutments on the banks and piers in the water) rather than one model per
-//! tile. The pieces are chosen from the tile, so the same bridge looks the
-//! same on every screen and every frame, and from the water under it: a
-//! pier reaches the river bed, and its look follows the bridge's level
-//! (plain timber, braced, then stone with cutwaters).
+//! The bridge kits: what a bridge is built from. Each faction has one, named
+//! alike: planked deck, stringers under its edges, rails, posts and lantern
+//! posts along them, an abutment on the banks and piers in the water, whose
+//! look follows the bridge's level (plain, braced, then founded in stone,
+//! with cutwaters).
 //!
-//! The pieces keep their authored positions (assets-src/buildings/bridges.ron):
-//! 1 tile = 1 unit, `z = 0` on the plane the game draws (the water over a
-//! river), deck tiles 1 x 1 running along the model's +z, rails and posts
-//! on its +x side, piers 1 tile wide with a cutwater pointing +x.
+//! The pieces are straight, 1 tile = 1 unit: deck tiles 1 x 1 running along
+//! the model's +z, rails and posts on its +x side, piers 1 tile wide with a
+//! cutwater pointing +x, the deck's top at `buildings::DECK_TOP`.
+//! [`crate::bridge_span`] says where a bridge runs and how it arches; here
+//! the pieces are chosen and bent along it ([`gc_render::Bend`]).
 
 use gc_assets::model::Models;
-use gc_sim::structures::StructureView;
+use gc_render::Bend;
 use glam::Vec2;
 
-/// The kit's models, found by name. `None` from [`BridgeKit::new`] when
-/// any piece is missing, and the bridges are drawn as boxes.
+use crate::bridge_span::{TileState, Wear};
+
+/// The kits' names, by [`gc_data::Faction`].
+pub const KITS: [&str; 4] = ["Bridge", "Chitin Span", "Glass Span", "Bone Causeway"];
+
+/// The longest name a model has in its pack: a longer kit name is cut short
+/// to fit its piece's.
+const NAME_BYTES: usize = 24;
+
+/// One faction's kit, its models found by name.
 #[derive(Clone, Copy, Debug)]
 pub struct BridgeKit {
     decks: [usize; 3],
@@ -35,10 +41,10 @@ pub struct BridgeKit {
     cutwaters: [usize; 3],
 }
 
-/// One kit piece of a bridge tile: its model, where it stands, the way its
-/// +z faces, how far it is lifted above the drawn ground there, and how
-/// far its +z end is tipped up (radians; a siege ramp's pieces lie along
-/// the slope, the rest stay level).
+/// One kit piece of a building: its model, where it stands, the way its
+/// +z faces, how far it is lifted above the drawn ground there, how far its
+/// +z end is tipped up (radians; a siege ramp's pieces lie along the slope,
+/// the rest stay level), and the stretch of bridge it is bent along.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
     pub model: usize,
@@ -46,181 +52,263 @@ pub struct Piece {
     pub facing: Vec2,
     pub lift: f32,
     pub pitch: f32,
+    pub bend: Option<Bend>,
 }
 
-/// What the generator needs to know of one bridge tile.
-pub struct Tile<'a> {
-    pub s: &'a StructureView,
-    /// The way the bridge runs over this tile.
-    pub dir: Vec2,
-    /// Its level: 1 plain, 2 braced, 3 reinforced (stone piers).
+/// A stretch of a bridge's middle line: where the middle of its chord is,
+/// which way that runs and how long it is, the floor's height at its two
+/// ends, and which way it turns (tiles left for each along) and climbs
+/// there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretch {
+    pub at: Vec2,
+    pub facing: Vec2,
+    pub long: f32,
+    pub high: [f32; 2],
+    pub turn: [f32; 2],
+    pub climb: [f32; 2],
+}
+
+impl Stretch {
+    /// The same stretch walked the other way: what was right is left.
+    fn back(self) -> Stretch {
+        let ([h0, h1], [t0, t1], [c0, c1]) = (self.high, self.turn, self.climb);
+        Stretch {
+            facing: -self.facing,
+            high: [h1, h0],
+            turn: [t1, t0],
+            climb: [-c1, -c0],
+            ..self
+        }
+    }
+
+    /// `model` laid along it, `aside` tiles left of the middle line. Its
+    /// `lift` is the height it stands at.
+    fn piece(&self, model: usize, aside: f32, deep: f32) -> Piece {
+        let lift = (self.high[0] + self.high[1]) / 2.0;
+        Piece {
+            model,
+            at: self.at,
+            facing: self.facing,
+            lift,
+            pitch: 0.0,
+            bend: Some(Bend {
+                aside,
+                long: self.long,
+                high: self.high.map(|h| h - lift),
+                wide: 1.0,
+                deep,
+                turn: self.turn,
+                climb: self.climb,
+            }),
+        }
+    }
+}
+
+/// One length of one lane of a bridge, where its tile stands.
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    pub tile: (i32, i32),
+    pub state: TileState,
+    pub kit: BridgeKit,
+    /// 1 plain, 2 braced, 3 founded in stone.
     pub level: u8,
-    /// Whether another bridge tile is at a tile.
-    pub joined: &'a dyn Fn((i32, i32)) -> bool,
-    /// How high the deck's underside is over this tile (see
-    /// [`crate::bridge_deck`]): level from bank to bank, not the ground
-    /// under the tile.
-    pub floor: f32,
-    /// The height the game draws at a point (the water over a river).
-    pub drawn: &'a dyn Fn(Vec2) -> f32,
-    /// The ground (the river bed under water) at a point.
-    pub bed: &'a dyn Fn(Vec2) -> f32,
+    /// The height of the ground under it (the river's bed under water).
+    pub bed: f32,
 }
 
-/// The bottoms of the short, mid and tall piers below the drawn plane.
-/// Water deeper than the tallest takes the tallest, which then stops short
-/// of the bed (rare: bridges are drawn over rivers, not lakes).
+/// A whole bridge to be built: its cells by length then lane (from its right
+/// side to its left), none where its tile is gone.
+pub struct Whole<'a> {
+    pub cells: &'a [Vec<Option<Cell>>],
+    /// Length `k` of the bridge, and a level tile of it across the joint
+    /// before length `j`.
+    pub stretch: &'a dyn Fn(usize) -> Stretch,
+    pub joint: &'a dyn Fn(usize) -> Stretch,
+}
+
+/// How far below a deck's floor the short, mid and tall piers reach. A
+/// pier is stretched or squashed to stand on the bed.
 const PIER_REACH: [f32; 3] = [0.6, 1.1, 1.7];
 
-/// Water at least this deep (in tiles) under a tile's middle takes a pier;
-/// shallower is bank, which takes an abutment.
-const WET: f32 = 0.08;
+/// A deck at least this high over the bed (in tiles) stands on piers;
+/// lower, it lies on an abutment, which reaches this far.
+const PIERED: f32 = 0.42;
+const ABUTMENT_REACH: f32 = 0.52;
 
-/// Every how many tiles along the bridge a row of piers stands.
-const PIER_EVERY: i32 = 2;
+/// How far apart rows of piers stand, in lengths of deck, about.
+const PIER_EVERY: f32 = 3.0;
 
-/// Every how many tiles along the bridge a lantern post takes a post's
-/// place, from level 2.
-const LANTERN_EVERY: i32 = 4;
+/// Every how many posts one carries a lantern, from level 2.
+const LANTERN_EVERY: usize = 4;
 
 /// Below this share of its hit points a deck tile shows broken planks, and
 /// below the second, burnt ones.
 pub(crate) const BROKEN_BELOW: u32 = 50;
 pub(crate) const BURNT_BELOW: u32 = 20;
 
+/// The wear a tile with `hp` of `max_hp` left shows.
+pub fn wear(hp: u32, max_hp: u32) -> Wear {
+    match hp * 100 / max_hp.max(1) {
+        h if h < BURNT_BELOW => Wear::Burnt,
+        h if h < BROKEN_BELOW => Wear::Broken,
+        _ => Wear::Whole,
+    }
+}
+
 impl BridgeKit {
-    pub fn new(models: &Models<'_>) -> Option<BridgeKit> {
-        let find = |name: &str| models.by_name(&format!("Bridge {name}"));
-        let heights = ["Short", "Mid", "Tall"];
-        let pier = |level: usize| -> Option<[usize; 3]> {
+    /// The kit named `kit` (one of [`KITS`]), or `None` if the pack lacks a
+    /// piece it can't do without.
+    pub fn new(models: &Models<'_>, kit: &str) -> Option<BridgeKit> {
+        let find = |piece: &str| {
+            let room = NAME_BYTES.saturating_sub(piece.len() + 1);
+            let kit = kit.get(..room).unwrap_or(kit).trim_end();
+            models.by_name(&format!("{kit} {piece}"))
+        };
+        let sizes = |what: &str| -> Option<[usize; 3]> {
             Some([
-                find(&format!("Pier L{level} {}", heights[0]))?,
-                find(&format!("Pier L{level} {}", heights[1]))?,
-                find(&format!("Pier L{level} {}", heights[2]))?,
+                find(&format!("{what} Short"))?,
+                find(&format!("{what} Mid"))?,
+                find(&format!("{what} Tall"))?,
             ])
         };
+        let (b, c) = (find("Deck B")?, find("Deck C")?);
+        let rail = find("Rail")?;
         Some(BridgeKit {
-            decks: [find("Deck A")?, find("Deck B")?, find("Deck C")?],
+            decks: [find("Deck A").unwrap_or(b), b, c],
             broken: find("Deck Broken")?,
-            burnt: find("Deck Burnt")?,
+            burnt: find("Deck Burnt").or_else(|| find("Deck Cracked"))?,
             stringer: find("Stringer")?,
             post: find("Rail Post")?,
-            rail: find("Rail")?,
-            rope: find("Rail Rope")?,
+            rail,
+            rope: find("Rail Rope").unwrap_or(rail),
             lantern: find("Lantern Post")?,
             abutment: find("Abutment")?,
-            piers: [pier(1)?, pier(2)?, pier(3)?],
-            cutwaters: [
-                find("Cutwater Short")?,
-                find("Cutwater Mid")?,
-                find("Cutwater Tall")?,
-            ],
+            piers: [sizes("Pier L1")?, sizes("Pier L2")?, sizes("Pier L3")?],
+            cutwaters: sizes("Cutwater")?,
         })
     }
+}
 
-    /// The pieces that build bridge tile `t`, added to `out`. A tile going
-    /// up shows its piers or abutment and stringers, then the rest once
-    /// finished. Every piece stands as high as the tile's deck, so the
-    /// tile's pieces meet even on a sloping bank, and a pier reaches from
-    /// the deck down to the river bed.
-    pub fn pieces(&self, t: &Tile<'_>, out: &mut Vec<Piece>) {
-        let s = t.s;
-        let centre = Vec2::new(s.tile.0 as f32 + 0.5, s.tile.1 as f32 + 0.5);
-        let floor = t.floor;
-        let mut put = |model: usize, at: Vec2, facing: Vec2| {
-            out.push(Piece {
-                model,
-                at,
-                facing,
-                lift: floor - (t.drawn)(at),
-                pitch: 0.0,
-            });
-        };
-        // The deck's planks lie across it, square to the tile, so the tiles
-        // of a curving deck meet edge to edge.
-        let along = snap(t.dir);
-        let across = Vec2::new(-along.y, along.x);
-        // The map axis the bridge runs along, the same way for every lane
-        // whichever way it was drawn, and the tile's place along it, so the
-        // pier rows and lantern posts of side-by-side lanes line up.
-        let step = |v: Vec2| (v.x as i32, v.y as i32);
-        let axis = along.abs();
-        let (ax, ay) = step(axis);
-        let row = s.tile.0 * ax + s.tile.1 * ay;
-        let level = usize::from(t.level.clamp(1, 3));
-        // From the deck down to the ground (the bed under water): a pier
-        // where that is deep (over water, or a bank under a deck held
-        // level with a higher bank), a crib where the deck lies on it.
-        let depth = floor - (t.bed)(centre);
-        let neighbour = |v: Vec2| {
-            let (dx, dy) = step(v);
-            (t.joined)((s.tile.0 + dx, s.tile.1 + dy))
-        };
-
-        // Under the deck: a pier row in the water, every other tile along,
-        // and the log crib on the banks.
-        if depth >= WET {
-            if row.rem_euclid(PIER_EVERY) == 0 {
-                let tall = PIER_REACH
-                    .iter()
-                    .position(|&reach| depth <= reach)
-                    .unwrap_or(PIER_REACH.len() - 1);
-                put(self.piers[level - 1][tall], centre, along);
-                if level == 3 {
-                    // A stone prow at each end of the row, pointing out.
-                    for n in [across, -across] {
-                        if !neighbour(n) {
-                            put(self.cutwaters[tall], centre + n * 0.5, side_facing(n));
-                        }
-                    }
+impl Whole<'_> {
+    /// Every piece of the bridge, each given with the tile it stands for.
+    /// A tile going up shows what is under its deck, then the rest once
+    /// finished.
+    pub fn lay(&self, put: &mut dyn FnMut((i32, i32), Piece)) {
+        let lanes = self.cells.first().map_or(0, Vec::len);
+        // The lanes' places left of the middle line.
+        let aside = |lane: usize| lane as f32 - (lanes as f32 - 1.0) / 2.0;
+        let edge = (lanes as f32 - 1.0) / 2.0;
+        for (k, row) in self.cells.iter().enumerate() {
+            let on = (self.stretch)(k);
+            let floor = (on.high[0] + on.high[1]) / 2.0;
+            for (lane, cell) in row.iter().enumerate() {
+                let Some(cell) = cell else { continue };
+                let kit = &cell.kit;
+                let depth = floor - cell.bed;
+                if depth < PIERED {
+                    let deep = (depth / ABUTMENT_REACH + 0.3).max(1.0);
+                    put(cell.tile, on.piece(kit.abutment, aside(lane), deep));
                 }
+                if !cell.state.finished {
+                    // The bearers a deck is laid on.
+                    put(cell.tile, on.piece(kit.stringer, aside(lane), 1.0));
+                    continue;
+                }
+                let deck = match cell.state.wear {
+                    Wear::Whole => kit.decks[pick(cell.tile, kit.decks.len())],
+                    Wear::Broken => kit.broken,
+                    Wear::Burnt => kit.burnt,
+                };
+                // Turned end for end at random, so the same planks do not
+                // repeat down the deck.
+                let piece = if pick((cell.tile.1, cell.tile.0), 2) == 0 {
+                    on.piece(deck, aside(lane), 1.0)
+                } else {
+                    on.back().piece(deck, -aside(lane), 1.0)
+                };
+                put(cell.tile, piece);
             }
-        } else {
-            put(self.abutment, centre, along);
+            // Along each edge: the bearer under it and the rail over it.
+            for (lane, on) in [(lanes - 1, on), (0, on.back())] {
+                let Some(cell) = row[lane].filter(|c| c.state.finished) else {
+                    continue;
+                };
+                let rail = if cell.level == 1 {
+                    cell.kit.rope
+                } else {
+                    cell.kit.rail
+                };
+                put(cell.tile, on.piece(cell.kit.stringer, edge + 0.34, 1.0));
+                put(cell.tile, on.piece(rail, edge, 1.0));
+            }
         }
-        for x in [-0.3, 0.3] {
-            put(self.stringer, centre + across * x, along);
-        }
-        if !s.finished() {
-            return;
-        }
+        self.lay_joints(lanes, put);
+    }
 
-        let hp = s.hp * 100 / s.max_hp.max(1);
-        let deck = if hp < BURNT_BELOW {
-            self.burnt
-        } else if hp < BROKEN_BELOW {
-            self.broken
-        } else {
-            self.decks[pick(s.tile, self.decks.len())]
+    /// What stands at the joints between lengths: posts at each, a row of
+    /// piers at some.
+    fn lay_joints(&self, lanes: usize, put: &mut dyn FnMut((i32, i32), Piece)) {
+        let n = self.cells.len();
+        let edge = (lanes as f32 - 1.0) / 2.0;
+        // A cell of `lane` touching joint `j`, the one behind it first.
+        let beside = |j: usize, lane: usize| {
+            let at = |k: usize| self.cells.get(k).and_then(|row| row[lane]);
+            j.checked_sub(1).and_then(at).into_iter().chain(at(j))
         };
-        // Turned end for end at random, so the same plank pattern does not
-        // repeat down the deck.
-        let flip = if pick((s.tile.1, s.tile.0), 2) == 0 {
-            1.0
-        } else {
-            -1.0
-        };
-        put(deck, centre, along * flip);
-
-        // Rails and posts on the outer edges that run along the bridge: not
-        // across its ends, where it meets the bank.
-        let rail = if level == 1 { self.rope } else { self.rail };
-        for n in [across, -across] {
-            if neighbour(n) {
+        let rows = ((n as f32 / PIER_EVERY).round() as usize).max(2);
+        let piered: Vec<usize> = (1..rows)
+            .map(|r| (r as f32 * n as f32 / rows as f32).round() as usize)
+            .collect();
+        for j in 0..=n {
+            let on = (self.joint)(j);
+            for (lane, on) in [(lanes - 1, on), (0, on.back())] {
+                let Some(cell) = beside(j, lane).find(|c| c.state.finished) else {
+                    continue;
+                };
+                // The ends carry lanterns, and from level 2 posts between.
+                let end = j == 0 || j == n;
+                let lit = cell.level >= 2 && j.min(n - j).is_multiple_of(LANTERN_EVERY);
+                let post = if end || lit {
+                    cell.kit.lantern
+                } else {
+                    cell.kit.post
+                };
+                put(cell.tile, on.piece(post, edge, 1.0));
+            }
+            if !piered.contains(&j) {
                 continue;
             }
-            let facing = side_facing(n);
-            put(rail, centre, facing);
-            let lantern = level >= 2 && row.rem_euclid(LANTERN_EVERY) == 0;
-            let post = if lantern { self.lantern } else { self.post };
-            put(post, centre - axis * 0.5, facing);
-            // A closing post where the deck ends, unless it carries on
-            // straight or steps aside on a curve.
-            if ![axis, axis + across, axis - across]
-                .into_iter()
-                .any(neighbour)
-            {
-                put(self.post, centre + axis * 0.5, facing);
+            for lane in 0..lanes {
+                let Some(cell) = beside(j, lane).next() else {
+                    continue;
+                };
+                let bed = beside(j, lane).map(|c| c.bed).fold(f32::MAX, f32::min);
+                let depth = on.high[0] - bed;
+                if depth < PIERED {
+                    continue;
+                }
+                let size = (PIER_REACH.iter())
+                    .position(|reach| depth <= reach * 1.1)
+                    .unwrap_or(PIER_REACH.len() - 1);
+                let deep = (depth + 0.05) / PIER_REACH[size];
+                let level = usize::from(cell.level.clamp(1, 3));
+                let aside = lane as f32 - edge;
+                put(
+                    cell.tile,
+                    on.piece(cell.kit.piers[level - 1][size], aside, deep),
+                );
+                if level < 3 {
+                    continue;
+                }
+                // A stone prow at each end of the row, pointing out.
+                let prow = cell.kit.cutwaters[size];
+                if lane == lanes - 1 {
+                    put(cell.tile, on.piece(prow, edge + 0.5, deep));
+                }
+                if lane == 0 {
+                    put(cell.tile, on.back().piece(prow, edge + 0.5, deep));
+                }
             }
         }
     }
