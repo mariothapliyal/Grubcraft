@@ -13,7 +13,14 @@ for k in a[4].split(';'):
     for o in nw:
         if o.parent is None: o.parent=e
         if o.type=='MESH' and o.data.materials[0].name not in mats: mats[o.data.materials[0].name]=1; fix(o.data.materials[0],os.path.dirname(f))
-bpy.ops.mesh.primitive_plane_add(size=200); g=bpy.context.object; m=bpy.data.materials.new('g'); m.use_nodes=True; b=m.node_tree.nodes['Principled BSDF']; b.inputs['Base Color'].default_value=(.13,.12,.085,1); b.inputs['Roughness'].default_value=.95; g.data.materials.append(m)
+if os.environ.get('HOLES'):   # 'burial-ditch tile shape,x,y,turn;...': ground lowered where a ditch runs
+    sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); av=sys.argv; sys.argv=['x']; import numpy as np, earthworks as E; sys.argv=av
+    N=801; X,Y=np.meshgrid(np.linspace(-10,10,N),np.linspace(-10,10,N),indexing='ij'); Z=np.zeros_like(X)
+    for h in os.environ['HOLES'].split(';'):
+        k,x,y,r=h.split(','); x,y,r=float(x),float(y),math.radians(float(r)); u,v=X-x,Y-y; lx,ly=u*math.cos(r)+v*math.sin(r),-u*math.sin(r)+v*math.cos(r); Z[(np.abs(ly)<=.5001)&(np.abs(lx)<=.61)&(E.Tile(E.DITCH,k).d(lx,ly)<.565)]=-.75
+    me=bpy.data.meshes.new('g'); i,j=[q.ravel() for q in np.meshgrid(np.arange(N-1),np.arange(N-1),indexing='ij')]; me.from_pydata(np.stack([X,Y,Z],-1).reshape(-1,3).tolist(),[],np.stack([i*N+j,(i+1)*N+j,(i+1)*N+j+1,i*N+j+1],1).tolist()); g=bpy.data.objects.new('g',me); S.collection.objects.link(g)
+else: bpy.ops.mesh.primitive_plane_add(size=200); g=bpy.context.object
+m=bpy.data.materials.new('g'); m.use_nodes=True; b=m.node_tree.nodes['Principled BSDF']; b.inputs['Base Color'].default_value=(.13,.12,.085,1); b.inputs['Roughness'].default_value=.95; g.data.materials.append(m)
 nt=m.node_tree; ns=nt.nodes.new('ShaderNodeTexNoise'); ns.inputs['Scale'].default_value=60; ns.inputs['Detail'].default_value=8; r=nt.nodes.new('ShaderNodeValToRGB'); r.color_ramp.elements[0].color=(.06,.06,.03,1); r.color_ramp.elements[1].color=(.17,.15,.10,1); nt.links.new(ns.outputs[0],r.inputs[0]); nt.links.new(r.outputs[0],b.inputs['Base Color'])
 w=bpy.data.worlds.new('w'); S.world=w; w.use_nodes=True; w.node_tree.nodes['Background'].inputs[0].default_value=(.52,.62,.78,1); w.node_tree.nodes['Background'].inputs[1].default_value=.55
 s=bpy.data.lights.new('s','SUN'); s.energy=3.6; s.angle=.02; s.color=(1,.88,.72); so=bpy.data.objects.new('s',s); so.rotation_euler=(math.radians(52),0,math.radians(-38)); S.collection.objects.link(so)

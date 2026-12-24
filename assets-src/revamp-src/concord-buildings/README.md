@@ -27,3 +27,10 @@ Pure Python (numpy, shapely, embree, OpenCV); Blender only draws the previews. O
 
 `<wall>_partial_gap` still stands a third of the wall's height in the middle, so men could not walk through it: use it
 only as a step between Bare and Gap. Posts have one look for every state.
+
+## Grave Bank and Burial Ditch
+`python earthworks.py grave-bank` and `python earthworks.py burial-ditch` build every tile piece to
+`/mnt/project-files/plans/bank-and-channel-layout.md`. The straight, `end`, `side` and `middle` do nearly all the work; corner,
+tee and cross are only for square meetings. Sections are exact and free of bumps at open sides, so tiles butt.
+`python tiles.py OUT.png bank|ditch|moat` renders them joined up (the ditch views cut the ground away).
+Own triangle targets are in targets.txt.

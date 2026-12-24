@@ -7,3 +7,5 @@ bone-fence: --kind wall --triangles 2000,650,150,85
 ossuary-wall: --kind wall --triangles 2000,550,168,75
 mausoleum-wall: --kind wall --triangles 1700,665,182,75
 debt-collectors-bolt: --kind tower --triangles 19000,6300,2100,420
+grave-bank: --kind prop --triangles 1750,560,105,48
+burial-ditch: --kind prop --triangles 2900,950,150,75

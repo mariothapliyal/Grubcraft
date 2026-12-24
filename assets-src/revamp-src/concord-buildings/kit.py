@@ -338,7 +338,7 @@ MATS=dict(
  ink=('timber',1.1,'#25304A',1.1,1.2,-.1,0,'#5D5144',.9), earth=('ground',1.3,'#5A4C3A',1.,1.2,0,0,None,.4),
  cloth=('wool',.16,'#A79C86',.8,.9,.1,0,None,.9), team=('wool',.16,'#C9C6C0',.55,.9,.05,0,None,.8), teamwood=('timber',1.1,'#BDB9B2',1.0,1.3,-.05,0,'#7A634B',.9),
  slab=('rock',1.6,'#4E4D52',.8,1.1,.02,0,'#77757A',1.), stain=('timber',1.1,'#25304A',1.1,1.2,-.1,0,'#5D5144',.9),
- crackdark=('rock',1.6,'#0D0B0A',.5,.4,.1,0,None,.2), ossa=('bone2',.9,'#8F8166',.7,.6,.02,0,None,1.2),
+ murk=('plaster',1.6,'#18231D',.25,.35,-.78,0,None,.0), graveearth=('ground',1.0,'#4A4034',1.1,1.5,.03,0,None,.5), crackdark=('rock',1.6,'#0D0B0A',.5,.4,.1,0,None,.2), ossa=('bone2',.9,'#8F8166',.7,.6,.02,0,None,1.2),
  glass=('iron',.7,'#0F1316',.6,.3,-.45,0,None,.6),
 )
 def shade(ch,k,P,Nw,ao):
