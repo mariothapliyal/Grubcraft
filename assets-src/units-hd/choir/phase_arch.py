@@ -36,7 +36,7 @@ def cols(z0, z1, tag, seed0, jag=0.):                       # clustered crystal 
     for i, (x, y) in enumerate(((1.99, .0), (1.985, .24), (1.985, -.24), (1.27, .74), (1.83, .74), (1.27, -.74), (1.83, -.74))): e = z1 - (rng.uniform(0, jag) if jag else .12 + .25 * (i % 3)); m.gem(crystal(q(x - (.02 if i < 3 else 0), y, z0 + .05), Y, (e - z0) * S, .075, sides=5, tip=.10, base_tip=.06, jit=.14, seed=seed0 + 10 + i), ('shadow', 'violet', 'deep')[i % 3], A, bev=.005, lod=2 if i % 2 == 0 else 1, glow=1., crack=4)
 pier(1.0, 3.78, 0, 'pierR', 4200); cols(1.0, 3.70, 'pierR', 4210)
 def band(z, w, seed, team=True, k=1.):
-    c = q(xc, 0, z); m.ring(c, Y, .485 * S * k, A, w=w, t=.045, ry=.80 * S * k, sides=8, lod=3, n=48, seed=seed, opt=dict(engrave=.06))
+    k *= .92; c = q(xc + .055, 0, z); m.ring(c, Y, .485 * S * k, A, w=w, t=.045, ry=.80 * S * k, sides=8, lod=3, n=48, seed=seed, opt=dict(engrave=.06))
     if team: m.ring(c, Y, .505 * S * k, A, w=w * .42, t=.045, ry=.82 * S * k, sides=8, lod=3, mat='team', n=48, seed=seed + 1)
     for d in (-1, 1): m.ring(c + Y * d * w * .58, Y, .495 * S * k, A, w=.030, t=.050, ry=.81 * S * k, sides=8, lod=1, n=48, seed=seed + 3 + d)
 PT.tag = 'pierR'
@@ -87,9 +87,8 @@ for st, zc, sd in ((1, 1.85, 4700), (2, 3.72, 4740)):
 stone(1, 'x2stoneR', 4780, f1=1.5 / NV, full=False); stone(4, 'x3stoneR', 4784, f1=4.5 / NV, full=False)
 for i, o in ((5, V(.12, .50, 0)), (6, V(.05, .80, 0))): stone(i, 'x3stoneR', 4790 + 10 * i, off=o * S)
 PT.tag = 'xsplitR'
-for i, z in enumerate((ZS + .05,)): pass
 for i in range(9): x, z = arc(2.65, 4 / NV); n = unit(V(-(z - ZS), x + CX, 0)); m.gem(crystal(q(x, 0, z) + V(rng.uniform(-.25, .25), rng.uniform(-.2, .2), rng.uniform(-.55, .55)) - n * .10, n + rng.normal(0, .3, 3), rng.uniform(.25, .5), .08, sides=5, tip=.6, base_tip=0, seed=4880 + i), 'deep' if i % 2 else 'shadow', A, bev=.004, lod=2 if i < 5 else 1, glow=.8, crack=2)
-m.gem(hull([q(x, y, z) for x, y in ((0, -2.2), (0, -.85), (1.08, -.85), (1.92, -1.05), (1.92, -1.70), (.9, -1.99)) for z in (DZ - .22, DZ)], 4900, axis=X), 'shadow', 'Deck', bev=.01, lod=3, glow=1.2, crack=6)
+m.gem(hull([q(x, y, z) for x, y in ((0, -2.2), (0, -.85), (1.08, -.85), (1.92, -1.05), (1.92, -1.70), (.9, -1.99)) for z in (DZ - .22, DZ)], 4900, axis=X), 'shadow', 'Deck', bev=.01, lod=3, glow=.3, crack=6)
 def swap(b): return {'Arch.R': 'Arch.L', 'Float.Shard.L': 'Float.Shard.R'}.get(b, b[:-1] + 'L' if b.endswith('R') and not b.startswith(('Float', 'Arch')) else b)
 m.mirror(n0, swap)
 # ---- crown

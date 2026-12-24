@@ -3,7 +3,7 @@ The glass here is what a live game can draw: the scene behind is seen once, bent
 model's own far side is NOT traced (rays that have entered the glass skip the model). Blender render, not the game."""
 import bpy, sys, os, math
 from mathutils import Vector, Matrix
-A = dict(a.split('=') for a in sys.argv[1:] if '=' in a); D = A['dir'].rstrip('/'); name = os.path.basename(D)
+A = dict(a.split('=') for a in sys.argv[1:] if '=' in a); D = A['dir'].rstrip('/'); name = A.get('look', os.path.basename(D))
 bpy.ops.wm.read_factory_settings(use_empty=True); S = bpy.context.scene
 views = A.get('views', 'rest@20').split(',')               # clip:frac@azimuth
 def tx(nt, f, nc=False):
@@ -25,7 +25,7 @@ def material(team=(.02, .09, .42)):
     L.new(lp.outputs['Is Transmission Ray'], ms.inputs[0]); L.new(b.outputs[0], ms.inputs[1]); L.new(tr.outputs[0], ms.inputs[2]); L.new(ms.outputs[0], N['Material Output'].inputs[0]); return m
 mat = None; W, H = int(A.get('w', 700)), int(A.get('h', 1000)); zoom = float(A.get('zoom', 1)); lod = A.get('lod', '0'); step = float(A.get('step', 2.2)); objs = []
 def load(lodn):
-    bpy.ops.import_scene.gltf(filepath=f'{D}/{name}_lod{lodn}.glb'); o = [x for x in bpy.context.selected_objects]; arm = next(x for x in o if x.type == 'ARMATURE'); me = [x for x in o if x.type == 'MESH' and x.find_armature()]
+    bpy.ops.import_scene.gltf(filepath=f'{D}/{name}_lod{lodn}.glb'); o = [x for x in bpy.context.selected_objects]; arm = next((x for x in o if x.type == 'ARMATURE'), None) or o[0]; me = [x for x in o if x.type == 'MESH' and (arm.type != 'ARMATURE' or x.find_armature())]
     for x in o:
         if x.type == 'MESH' and x not in me: bpy.data.objects.remove(x)
     for x in me: x.data.materials.clear(); x.data.materials.append(mat)
