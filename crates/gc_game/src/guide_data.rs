@@ -723,7 +723,7 @@ fn how_it_fights(u: &RUnit) -> String {
         None => out.push("Fights hand to hand".into()),
     }
     if s.reach {
-        out.push("two ranks strike, and it can brace against a charge (Z)".into());
+        out.push("two ranks strike, and it can brace against a charge ({Slot9})".into());
     }
     // As `UnitStats::can_wedge` counts riders: fast, with a real charge.
     if s.speed >= 5.0 && s.charge_bonus >= 40 {
@@ -1869,6 +1869,8 @@ mod tests {
     }
 
     fn check_text(who: &str, text: &str, max: usize) {
+        // As shown, with the default keys in place of their names.
+        let text = &gc_ui::keys::fill(text);
         assert!(!text.trim().is_empty(), "{who}: empty text");
         assert!(
             text.len() <= max,

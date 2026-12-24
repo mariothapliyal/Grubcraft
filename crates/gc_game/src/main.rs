@@ -180,6 +180,7 @@ mod art;
 mod atmosphere;
 #[cfg(test)]
 mod balance_gate;
+mod bound_keys;
 mod bridge_deck;
 mod bridge_kit;
 mod buildings;
@@ -629,7 +630,7 @@ const RIDE_PICK_HEIGHT: f32 = 3.0;
 const MOST_FIRES_DRAWN: usize = 96;
 /// Thickness of the ground plate drawn under a selected regiment.
 const PLATE_HEIGHT: f32 = 0.05;
-/// The command grid's keys, slot by slot (`gc_ui::hud::GRID_KEYS`).
+/// The command grid's default keys, slot by slot (`gc_ui::keys::Action`).
 const GRID_CODES: [KeyCode; gc_ui::hud::GRID_SLOTS] = [
     KeyCode::KeyQ,
     KeyCode::KeyW,
@@ -1732,6 +1733,7 @@ impl Running {
 
     fn frame(&mut self) {
         profile::zone!("frame");
+        gc_ui::keys::show(&self.menu.settings().keys);
         let now = Instant::now();
         let gap = now - self.last_frame;
         if self.stats.frames > 0 {
@@ -3429,8 +3431,9 @@ mod tests {
 
     #[test]
     fn grid_codes_are_the_grids_keys() {
-        for (code, key) in GRID_CODES.iter().zip(gc_ui::hud::GRID_KEYS) {
-            assert_eq!(format!("{code:?}"), format!("Key{key}"));
+        for (i, code) in GRID_CODES.iter().enumerate() {
+            let action = gc_ui::keys::Action::slot(i);
+            assert_eq!(format!("{code:?}"), action.default_key());
         }
     }
 

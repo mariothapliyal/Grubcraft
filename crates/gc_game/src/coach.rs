@@ -182,13 +182,13 @@ const MARCH_STEP: usize = 4;
 const STEPS: [Step; 9] = [
     Step {
         title: "Gather Grub",
-        text: "Drag a box round your Hands, or press F1 for one at a time. Right-click a gold Grub seep to send three or more: they haul it back to your Clan Hall.",
+        text: "Drag a box round your Hands, or press {IdleWorker} for one at a time. Right-click a gold Grub seep to send three or more: they haul it back to your Clan Hall.",
         aim: Aim::Seep,
         done: |s| s.gathering >= 3,
     },
     Step {
         title: "Raise a Dojo",
-        text: "With Hands selected press B, pick the Dojo and click open ground near the hall. Four Hands can build it; the rest keep hauling.",
+        text: "With Hands selected press {BuildMenu}, pick the Dojo and click open ground near the hall. Four Hands can build it; the rest keep hauling.",
         aim: Aim::Build,
         done: |s| s.barracks_any >= 1,
     },
@@ -200,25 +200,25 @@ const STEPS: [Step; 9] = [
     },
     Step {
         title: "Hire a regiment",
-        text: "Click the Dojo, then press Q on the grid to hire the first regiment (a queue holds five). It walks out of the front when done.",
+        text: "Click the Dojo, then press {Slot1} on the grid to hire the first regiment (a queue holds five). It walks out of the front when done.",
         aim: Aim::Hire,
         done: |s| s.army >= 1,
     },
     Step {
         title: "March",
-        text: "Click your regiment, then right-click the ground to move. Press A and click to advance and fight on the way. Shift queues orders.",
+        text: "Click your regiment, then right-click the ground to move. Press {Slot5} and click to advance and fight on the way. Shift queues orders.",
         aim: Aim::March,
         done: |s| s.army_moving >= 1 || s.army_fighting >= 1,
     },
     Step {
         title: "Make a group",
-        text: "Drag a box round your regiments and press Ctrl+1. From then on 1 picks them at once, wherever you are looking.",
+        text: "Drag a box round your regiments and press Ctrl+{Group1}. From then on {Group1} picks them at once, wherever you are looking.",
         aim: Aim::Group,
         done: |s| s.grouped,
     },
     Step {
         title: "Use a hero",
-        text: "Raise an Ancestor Shrine and hire a hero there (it costs Marrow: send Hands to a Marrow vein). Select the hero and press A for an ability. F7 skips this.",
+        text: "Raise an Ancestor Shrine and hire a hero there (it costs Marrow: send Hands to a Marrow vein). Select the hero and press {Slot5} for an ability. {Coach} skips this.",
         aim: Aim::Hero,
         done: |s| s.hero_cast,
     },
@@ -378,24 +378,24 @@ struct Rule {
 /// In order of how much they matter: when two hold, the first shows.
 const RULES: [Rule; 6] = [
     Rule {
-        text: "Workers are idle: press F1 to pick one, then right-click a seep or vein.",
+        text: "Workers are idle: press {IdleWorker} to pick one, then right-click a seep or vein.",
         sustained: 8,
         when: |s| s.seconds >= 12 && s.idle_workers > 0,
     },
     Rule {
-        text: "Supply is full: build housing (B) before you train more.",
+        text: "Supply is full: build housing ({BuildMenu}) before you train more.",
         sustained: 5,
         when: |s| {
             s.supply_cap > 0 && s.supply_cap < 150 && s.supply_used >= s.supply_cap && s.grub >= 100
         },
     },
     Rule {
-        text: "No fighting building yet: press B with workers selected and raise one to hire regiments.",
+        text: "No fighting building yet: press {BuildMenu} with workers selected and raise one to hire regiments.",
         sustained: 20,
         when: |s| s.seconds >= 90 && s.barracks_any == 0 && s.grub >= 150,
     },
     Rule {
-        text: "Your fighting building is idle: select it and press Q to hire a regiment.",
+        text: "Your fighting building is idle: select it and press {Slot1} to hire a regiment.",
         sustained: 12,
         when: |s| {
             s.barracks_done > 0 && s.training == 0 && s.grub >= 150 && s.supply_used < s.supply_cap
@@ -407,7 +407,7 @@ const RULES: [Rule; 6] = [
         when: |s| s.seconds >= 120 && s.grub >= 600,
     },
     Rule {
-        text: "Your army is standing still: drag a box round it, press A and click toward the enemy.",
+        text: "Your army is standing still: drag a box round it, press {Slot5} and click toward the enemy.",
         sustained: 45,
         when: |s| s.seconds >= 240 && s.army >= 3 && s.army_moving == 0 && s.army_fighting == 0,
     },
@@ -510,7 +510,7 @@ pub fn draw_card(draw: &mut DrawList, card: &Card) -> Rect {
         bar_y + 10,
         1,
         theme::INK_MUTED,
-        "F7 skips a step, Shift+F7 ends it",
+        "{Coach} skips a step, Shift+{Coach} ends it",
     );
     panel
 }

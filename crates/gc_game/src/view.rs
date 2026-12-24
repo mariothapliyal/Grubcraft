@@ -63,7 +63,7 @@ impl Running {
         self.hands.glide.stop();
         self.director.start(&self.camera);
         self.tell(
-            "Director camera on: it follows the fight. Move the view, or press F8, to take over."
+            "Director camera on: it follows the fight. Move the view, or press {Director}, to take over."
                 .to_string(),
         );
     }

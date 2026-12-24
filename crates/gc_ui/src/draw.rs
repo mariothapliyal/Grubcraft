@@ -1,6 +1,7 @@
 //! A flat list of coloured rectangles, glyphs and pictures, in UI pixels,
 //! and the measures of the text they spell.
 
+use crate::keys::fill;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -159,6 +160,7 @@ fn steps_of(text: &str, scale: i32) -> i32 {
 
 /// Width in pixels of `text` at integer text `scale`, rounded up.
 pub fn text_width(text: &str, scale: i32) -> i32 {
+    let text = &fill(text);
     (steps_of(text, scale) + STEPS - 1) / STEPS
 }
 
@@ -168,6 +170,7 @@ pub fn text_height(scale: i32) -> i32 {
 
 /// `text` cut to at most `width` pixels at `scale`, ending in `..` if cut.
 pub fn fit(text: &str, scale: i32, width: i32) -> String {
+    let text = &*fill(text);
     let room = width.max(0).saturating_mul(STEPS);
     if steps_of(text, scale) <= room {
         return text.to_string();
@@ -207,6 +210,7 @@ pub fn tail(text: &str, scale: i32, width: i32) -> &str {
 /// `text` broken into lines of at most `width` pixels at `scale`, at spaces
 /// where it can (a word longer than a line is cut).
 pub fn wrap(text: &str, scale: i32, width: i32) -> Vec<String> {
+    let text = &*fill(text);
     let room = width.max(0).saturating_mul(STEPS);
     let space = steps(' ', scale);
     let mut lines = Vec::new();
@@ -355,6 +359,7 @@ impl DrawList {
 
     /// [`DrawList::text`] with the pen given in eighths of a pixel.
     fn text_from(&mut self, mut pen: i32, y: i32, scale: i32, color: Color, text: &str) {
+        let text = &*fill(text);
         let (face, size) = face_of(scale);
         let height = clamp16(text_height(scale));
         for (ch, steps) in gc_type::set(face, size, text) {

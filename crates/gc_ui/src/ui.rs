@@ -76,6 +76,9 @@ pub struct UiInput {
     pub down: bool,
     pub left: bool,
     pub right: bool,
+    /// The bindable key (its `KeyCode` name) that went down since the last
+    /// frame, while the Controls page is waiting for one.
+    pub key: Option<&'static str>,
 }
 
 impl UiInput {
@@ -91,6 +94,7 @@ impl UiInput {
         self.down = false;
         self.left = false;
         self.right = false;
+        self.key = None;
     }
 }
 

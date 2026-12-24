@@ -22,6 +22,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `portraits` | Which cell of the atlas shows a name, the framed picture, and text that reads over one; a name with none shows its first letter | `cell`, `framed`, `plated`, `caption`, `LIST` |
 | `menu` | All menu screens; `menu/skirmish.rs`, `menu/settings_pages.rs` and `menu/welcome.rs` hold those three | `Menu`, `Screen`, `MenuAction`, `Page`, `Stack` (private) |
 | `remember` | What the menus keep between launches | `SkirmishMemory`, `HostMemory` |
+| `keys` | The keys a player can change: actions, defaults, the player's table, and the text a key is shown as. Text names a key as `{ActionId}`, filled in by `draw`'s `text`, `wrap`, `fit` and `text_width`. The game's key handler reads default keys: `gc_game/src/bound_keys.rs` translates a press first | `Action`, `Bindings` |
 | `lobby` | The lobby model, match settings, map list, team colours, the network contract | `LobbySettings`, `Slot`, `MatchStart`, `Network`, `LocalNetwork`, `PLAYER_COLORS`, `MAPS` |
 | `settings` | The saved options and their file | `Settings`, `GraphicsPreset`, `GraphicsStatus` |
 | `hud` | The battle HUD: top bar, minimap, tray, command grid, tooltips, hover card, Marshal's Scroll | `Hud`, `HudData`, `HudInput`, `HudEvent`, `HudLayout`, `GridSlot`, `Card`, `Selection`, `MinimapData`, `HELP_GROUPS` |

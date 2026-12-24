@@ -340,7 +340,7 @@ impl Running {
             );
         }
         format!(
-            "Army shape for group orders: {}. O: next, Shift+O: save the selection's",
+            "Army shape for group orders: {}. {{ArmyShape}}: next, {{SaveShape}}: save the selection's",
             self.army_shapes.choice.label()
         )
     }

@@ -113,7 +113,7 @@ pub(crate) fn draw(
                     id: TIP,
                     anchor: r,
                     name: "Whole army".into(),
-                    key: "Ctrl+A".into(),
+                    key: crate::keys::label(crate::keys::Action::WholeArmy),
                     text: "Select every fighting regiment of yours.".into(),
                 });
             }

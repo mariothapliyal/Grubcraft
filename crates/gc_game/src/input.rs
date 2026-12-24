@@ -221,6 +221,7 @@ impl ApplicationHandler for App {
                     r.chat_key(&event);
                     return;
                 }
+                r.learn_letter(&event);
                 // First person takes its keys ahead of the grid.
                 if r.in_person() && r.person_key(&event) {
                     return;
@@ -238,10 +239,15 @@ impl ApplicationHandler for App {
                     if down && r.tuning_shown() && r.tune_key(code) {
                         return;
                     }
-                    let reload_key = code == KeyCode::KeyR && r.input.shift;
+                    // From here on `code` is the key the handler knows the
+                    // action by, wherever the player has put it. `raw` is
+                    // the key pressed, for what can't be moved.
+                    let raw = code;
+                    let code = r.bound_code(raw);
+                    let reload_key = raw == KeyCode::KeyR && r.input.shift;
                     // R turns the building being placed (Shift+R the other
                     // way), ahead of the grid's R and the dev reload.
-                    if code == KeyCode::KeyR
+                    if raw == KeyCode::KeyR
                         && down
                         && !event.repeat
                         && !r.input.command
@@ -321,7 +327,7 @@ impl ApplicationHandler for App {
                     // (a bridge's or dam's width) and Enter while it is armed,
                     // ahead of the sandbox's tools and their refusals, the
                     // build menu's B and the army shape's O.
-                    if grid_key && r.wall_key(code) {
+                    if grid_key && r.wall_key(raw) {
                         return;
                     }
                     let off = if r.online.is_some() && (clock || tool) {
@@ -1000,6 +1006,21 @@ impl Running {
         if key.state != ElementState::Pressed {
             return;
         }
+        self.learn_letter(key);
+        // The Controls page is waiting for a key: Esc is its way out, and
+        // nothing is typed.
+        if self.menu.capturing_key() {
+            if let PhysicalKey::Code(code) = key.physical_key
+                && !key.repeat
+            {
+                if code == KeyCode::Escape {
+                    self.ui_input.escape = true;
+                } else {
+                    self.ui_input.key = gc_ui::keys::known(&format!("{code:?}"));
+                }
+            }
+            return;
+        }
         if !self.input.command
             && let Some(text) = &key.text
         {
@@ -1267,7 +1288,11 @@ impl Running {
                     PhysicalKey::Code(KeyCode::ArrowDown) => self.ui_input.down = true,
                     PhysicalKey::Code(KeyCode::ArrowLeft) => self.ui_input.left = true,
                     PhysicalKey::Code(KeyCode::ArrowRight) => self.ui_input.right = true,
-                    PhysicalKey::Code(KeyCode::Escape | KeyCode::KeyU) if !key.repeat => {
+                    PhysicalKey::Code(code)
+                        if !key.repeat
+                            && (code == KeyCode::Escape
+                                || self.bound_code(code) == KeyCode::KeyU) =>
+                    {
                         self.ui_input.escape = true;
                     }
                     _ => {}

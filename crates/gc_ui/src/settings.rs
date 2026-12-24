@@ -1,5 +1,6 @@
 //! Player settings, saved as RON in the user's config folder.
 
+use crate::keys::Bindings;
 use std::path::{Path, PathBuf};
 
 use gc_platform::logln;
@@ -251,6 +252,8 @@ pub struct Settings {
     /// The last lobby hosted here, or `None` if there was none (kept by the
     /// lobby).
     pub host: Option<HostMemory>,
+    /// The keys the player has moved ([`crate::keys`]).
+    pub keys: Bindings,
 }
 
 impl Default for Settings {
@@ -292,6 +295,7 @@ impl Default for Settings {
             check_for_updates: true,
             skirmish: SkirmishMemory::default(),
             host: None,
+            keys: Bindings::default(),
         }
     }
 }
@@ -349,6 +353,7 @@ impl Settings {
             .pan_speed
             .clamp(PAN_SPEEDS[0], PAN_SPEEDS[PAN_SPEEDS.len() - 1]);
         self.skirmish.sanitize();
+        self.keys.sanitize();
         for v in [
             &mut self.volume_master,
             &mut self.volume_music,
