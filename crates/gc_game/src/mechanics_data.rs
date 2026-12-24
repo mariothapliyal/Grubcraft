@@ -104,6 +104,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         gut_fog_entry(),
         rivers_entry(),
         siege_entry(),
+        walls_entry(),
         post_game_entry(),
         restage_entry(),
         controls_entry(),
@@ -111,6 +112,76 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
 }
 
 // ---- the core rules -------------------------------------------------------
+
+fn walls_entry() -> GuideEntry {
+    use gc_sim::breaches;
+    let percent = |permille: u16| permille / 10;
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Cracked",
+        format!(
+            "At {}% hit points: a warning only",
+            percent(breaches::CRACKED_PERMILLE)
+        ),
+    );
+    fact(
+        &mut f,
+        "Parapet gone",
+        format!(
+            "At {}%: arrows do {}% to men on it, not {}%",
+            percent(breaches::BARE_PERMILLE),
+            breaches::BARE_COVER_PERCENT,
+            gc_sim::manning::WALL_COVER_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
+        "Gap",
+        format!(
+            "At {}%: foot squeeze through; heavy cavalry, monsters and engines can't",
+            percent(breaches::GAP_PERMILLE)
+        ),
+    );
+    fact(
+        &mut f,
+        "Patching",
+        format!(
+            "A worker shuts a gap at {}%, at {}% pace under fire. Brood walls heal instead",
+            percent(breaches::SHUT_PERMILLE),
+            breaches::UNDER_FIRE_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
+        "Winching",
+        format!(
+            "{} s unfought on the wall by a gate opens it to all",
+            gc_sim::manning::along::WINCH_SECONDS
+        ),
+    );
+    fact(
+        &mut f,
+        "Two ranks",
+        "On level 3 walls and gatehouses: melee in front, shooters behind",
+    );
+    fact(
+        &mut f,
+        "Leave wall",
+        "{Slot8}: all on it fall back to the next wall in, or the keep",
+    );
+    entry(
+        "Holding a wall",
+        "Rule, Conquest",
+        "core",
+        "Foot that climb your wall fight along it and can winch your gate open, so keep men on \
+         the wall by every gate. A wall fails in steps. Plug a gap with spears on Hold and a \
+         barricade behind them for archers. When a wall is lost, fall back: the gate shuts \
+         behind the last man.",
+        f,
+        "Siege, Formations and frontage",
+    )
+}
 
 fn tiers_entry(tiers: &TierPrices) -> GuideEntry {
     let mut f = Rows::new();
@@ -1619,7 +1690,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 25] = [
+    const WANTED: [&str; 26] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
@@ -1642,6 +1713,7 @@ mod tests {
         "Gut Fog",
         "Rivers, floods and dams",
         "Siege",
+        "Holding a wall",
         "Post-game report",
         "Restage",
         "Controls",

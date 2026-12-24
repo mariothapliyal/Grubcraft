@@ -197,9 +197,9 @@
                 ("Singing Wall", "The Choir's toughest wall: four times a Light Curtain. Needs tier 2."),
             ],
             tips: [
-                (icon: Hammer, text: "Select the curtain and press {Guide}: the joined stretch is paid now, then raised a tile at a time."),
+                (icon: Alarm, text: "It fails in steps: cracked, parapet gone, then a gap foot can use. A worker can patch it."),
                 (icon: Alarm, text: "It still drops without power, so guard the pylons behind it."),
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
+                (icon: Flag, text: "Man it with a right-click. {Slot8} with it selected falls all on it back to the next wall."),
             ],
         ),
         (
@@ -208,9 +208,9 @@
             summary: "Level 3, the top: humming crystal, 4 times as tough as a Light Curtain. Needs tier 2. Your troops walk through it; it drops without power. Select a Glass Wall and press {Guide}. Its twist: its song slows whoever strikes it for 3 s, to half as many blows and a slower walk.",
             notes: [],
             tips: [
-                (icon: Alarm, text: "Right-click an enemy raised wall with foot or archers to climb it; spears stop climbers."),
+                (icon: Alarm, text: "Climb an enemy's raised wall (right-click it); hold by a gate 6 s to winch it open."),
                 (icon: Grub, text: "Each tile costs 20 Grub and 5 Marrow, paid for the whole stretch up front."),
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
+                (icon: Flag, text: "Two ranks fit: spears at the parapet, archers behind. Plug a gap with spears and a barricade."),
             ],
         ),
         (

@@ -28,6 +28,7 @@ impl Running {
     /// stay in the ground, and in the soldiers it killed; a regiment wiped
     /// out leaves its last soldiers where they stood.
     pub(crate) fn leave_marks(&mut self) {
+        let mut wall_lines = self.wall_alerts();
         let terrain = self.world.terrain();
         let in_wood = |p| terrain.cover(p) == gc_sim::Cover::Wood;
         let heightmap = &self.heightmap;
@@ -469,6 +470,7 @@ impl Running {
         if !old_news {
             news.extend((weather.into_iter()).map(|w| News::new(AlertKind::Weather, w)));
             news.extend(town);
+            news.append(&mut wall_lines);
             news.extend(prisoners.map(|p| News::new(AlertKind::Rout, p)));
             news.extend(executed.map(|e| News::new(AlertKind::Player, e)));
             news.append(&mut dam_lines);

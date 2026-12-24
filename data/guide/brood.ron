@@ -199,8 +199,8 @@
             ],
             tips: [
                 (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Hammer, text: "Select the ridge and press {Guide}: the joined stretch is paid now and grows up on its own."),
-                (icon: Alarm, text: "Cut off from the veins it stops growing, so guard the relays behind it."),
+                (icon: Alarm, text: "It fails in steps: cracked, parapet gone, a gap foot can use. On the veins it heals shut."),
+                (icon: Move, text: "{Slot8} with it selected: all on it fall back to the next wall, and the gate shuts after."),
             ],
         ),
         (
@@ -209,8 +209,8 @@
             summary: "Level 3, the top: a spined bulwark, 4 times as tough as a Resin Ridge. Needs tier 2. Select a Chitin Wall and press {Guide}; it grows on its own while the veins reach it. Its twist: each melee blow on it costs the striker 3 hit points; archers are spared.",
             notes: [],
             tips: [
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Alarm, text: "Right-click an enemy raised wall with foot or archers to climb it; spears stop climbers."),
+                (icon: Flag, text: "Two ranks fit: spears at the parapet, archers behind. Plug a gap with spears and a barricade."),
+                (icon: Alarm, text: "Climb an enemy's raised wall (right-click it); hold by a gate 6 s to winch it open."),
                 (icon: Grub, text: "Each tile costs 20 Grub and 5 Marrow, paid for the whole stretch up front."),
             ],
         ),
@@ -234,8 +234,8 @@
             notes: [],
             tips: [
                 (icon: Flag, text: "Alt+right-click it with foot or archers to man it: they shoot further, take half from arrows."),
-                (icon: Alarm, text: "Enemies can climb it on ladders; spears stop climbers. Lock the jaws under attack."),
-                (icon: Move, text: "A raised wall touching it joins its ridge, so one regiment can hold both."),
+                (icon: Alarm, text: "Enemies 6 s on it or the wall beside it winch it open. Keep men on the wall by every gate."),
+                (icon: Move, text: "Two ranks fit: spears in front, archers behind. A raised wall beside it joins the walkway."),
             ],
         ),
         (
@@ -357,7 +357,7 @@
         (
             name: "Gnawer",
             tagline: "Worker: burrows into seeps, or is spent to grow a building.",
-            summary: "The Brood's worker. Burrow In sends it into a seep (5 at most), delivering Grub down the vein network with no trips home. Grow Structure uses it up to start a building, so every building costs a Gnawer as well as Grub. Hatch plenty early. They also clear land ({Slot6}) by eating it: slower, but even scrub pays a little Grub.",
+            summary: "The Brood's worker. Burrow In sends it into a seep (5 at most) to send Grub down the veins with no trips home. Grow Structure uses it up, so every building costs a Gnawer as well as Grub. Hatch plenty early. They also clear land ({Slot6}) by eating it: slower, but even scrub pays a little Grub. They can't patch walls; those heal on the veins.",
         ),
         (
             name: "Skitterlings",

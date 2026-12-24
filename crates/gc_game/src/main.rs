@@ -353,6 +353,7 @@ mod tracks;
 mod unfinished;
 mod updater;
 mod viewer;
+mod wall_hold;
 mod wall_kit;
 mod wall_lines;
 mod wall_tool;

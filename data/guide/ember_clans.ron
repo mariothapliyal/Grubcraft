@@ -241,8 +241,8 @@
             ],
             tips: [
                 (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Hammer, text: "Select the wall and press {Guide}: the joined stretch is paid now, then raised a tile at a time."),
-                (icon: Alarm, text: "Raise the side facing the enemy first; it stays standing while workers raise it."),
+                (icon: Alarm, text: "It fails in steps: cracked, parapet gone, then a gap foot can use. A worker can patch it."),
+                (icon: Move, text: "{Slot8} with it selected: all on it fall back to the next wall, and the gate shuts after."),
             ],
         ),
         (
@@ -251,8 +251,8 @@
             summary: "Level 3, the top: a castle wall with loopholes and corner turrets, 4 times as tough as a Palisade. Needs a Castle Keep. Select a Stone Wall and press {Guide} to raise its stretch. Its twist: a stone falls every 3 s on each regiment hacking at it, and your archers on it shoot through loopholes, a quarter faster.",
             notes: [],
             tips: [
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Alarm, text: "Right-click an enemy raised wall with foot or archers to climb it; spears stop climbers."),
+                (icon: Flag, text: "Two ranks fit: spears at the parapet, archers behind. Plug a gap with spears and a barricade."),
+                (icon: Alarm, text: "Climb an enemy's raised wall (right-click it); hold by a gate 6 s to winch it open."),
                 (icon: Grub, text: "Each tile costs 20 Grub and 5 Marrow, paid for the whole stretch up front."),
             ],
         ),
@@ -276,8 +276,8 @@
             notes: [],
             tips: [
                 (icon: Flag, text: "Alt+right-click it with foot or archers to man it: they shoot further, take half from arrows."),
-                (icon: Alarm, text: "Enemies can climb it on ladders; spears stop climbers. Lock the door under attack."),
-                (icon: Move, text: "A raised wall touching it joins its walkway, so one regiment can hold both."),
+                (icon: Alarm, text: "Enemies 6 s on it or the wall beside it winch it open. Keep men on the wall by every gate."),
+                (icon: Move, text: "Two ranks fit: spears in front, archers behind. A raised wall beside it joins the walkway."),
             ],
         ),
         (
