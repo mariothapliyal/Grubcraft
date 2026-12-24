@@ -178,6 +178,12 @@ pub fn fighters_near<'a>(
     })
 }
 
+/// Enemy regiments in sight that fight and have not broken.
+pub fn foes_in_sight<'a>(s: &'a Sense) -> impl Iterator<Item = &'a Seen> + Clone {
+    (s.view.regiments.iter())
+        .filter(|r| s.view.rival(s.party, r.owner) && !r.broken() && fights(s, r))
+}
+
 /// How near enemy fighters in sight must be to threaten a small party
 /// out on its own (a scout, raiders), tiles.
 const DANGER: f32 = 22.0;

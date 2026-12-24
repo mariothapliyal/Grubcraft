@@ -1186,6 +1186,15 @@ impl crate::structures::Structures {
             && self.powered(i)
     }
 
+    /// Whether men can stand on finished piece `h` of a wall now, and in two
+    /// ranks.
+    pub fn standing_room(&self, h: StructureHandle) -> (bool, bool) {
+        (self
+            .resolve(h)
+            .filter(|&i| self.walkway(i) && self.powered(i)))
+        .map_or((false, false), |i| (true, self.wide(i)))
+    }
+
     /// Whether wall slot `i`'s walkway is wide enough for two ranks: a wall
     /// of the third level, or a gatehouse.
     pub(crate) fn wide(&self, i: usize) -> bool {

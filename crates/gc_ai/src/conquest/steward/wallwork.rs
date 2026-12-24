@@ -15,10 +15,10 @@ use glam::Vec2;
 
 use super::engineer::{Order, across, tile_mid, upright};
 use super::{Look, Mine, Steward};
+use crate::conquest::Sense;
+use crate::conquest::spymaster::foes_in_sight as foes;
 use crate::conquest::walls::{self, Hole, Holes};
-use crate::conquest::{Sense, spymaster};
 use crate::orders::Hands as Clicks;
-use crate::perception::Seen;
 
 /// How often it looks for worn walls.
 const LOOK_EVERY: u32 = 5 * TICKS_PER_SECOND;
@@ -27,16 +27,21 @@ const MEND_BELOW: u32 = 75;
 /// The most workers at it at once, and how long one sent has to begin.
 const MENDERS: usize = 2;
 const SENT_FOR: u32 = 30 * TICKS_PER_SECOND;
+/// The same for one sent under fire, who doesn't run till he is done.
+const BRAVE_FOR: u32 = 3 * TICKS_PER_SECOND;
+/// How long a barricade ordered behind a hole has to stand, or the hole is
+/// seen to again.
+const PLUG_BY: u32 = 40 * TICKS_PER_SECOND;
 /// With an enemy this near, nobody mends, tiles; but a gap with none of its
 /// own fighters this near is patched all the same.
 const FOES_NEAR: f32 = 10.0;
 const HELD_NEAR: f32 = 8.0;
 /// How far a worker goes to a gap under fire, and to a barricade, tiles.
 const HANDS_REACH: f32 = 30.0;
-/// The barricade behind a hole: how far inside, whichever fits first (the
-/// spears stand there too); how many tiles each side of its middle; and how
+/// The barricade behind a hole: how far inside, whichever fits first (behind
+/// the spears there, or behind their archers too); how many tiles each side of its middle; and how
 /// near the enemy must be for it, tiles, and not nearer.
-const INSIDE: [f32; 3] = [3.0, 5.0, 7.0];
+const INSIDE: [f32; 2] = [6.0, 11.0];
 const HALF: i32 = 2;
 const COMING: f32 = 30.0;
 const TOO_LATE: f32 = 6.0;
@@ -47,9 +52,9 @@ pub(super) struct Wallwork {
     next_look: u32,
     /// Pieces it sent a worker to, who, and when; and whether under fire.
     sent: Vec<(StructureHandle, RegimentHandle, u32, bool)>,
-    /// The holes, and those it has barricaded.
+    /// The holes, and those it has barricaded, and when.
     holes: Holes,
-    plugged: Vec<(i32, i32)>,
+    plugged: Vec<((i32, i32), u32)>,
 }
 
 impl Wallwork {
@@ -57,12 +62,6 @@ impl Wallwork {
     pub(super) fn stays(&self, h: RegimentHandle) -> bool {
         self.sent.iter().any(|w| w.1 == h && w.3)
     }
-}
-
-/// Enemy fighters in sight.
-fn foes<'a>(s: &'a Sense) -> impl Iterator<Item = &'a Seen> + Clone {
-    (s.view.regiments.iter())
-        .filter(|r| s.view.rival(s.party, r.owner) && !r.broken() && spymaster::fights(s, r))
 }
 
 impl Steward {
@@ -86,7 +85,10 @@ impl Steward {
             (look.workers.iter()).any(|w| s.world.building_target(w.handle) == Some(h))
         };
         let reaction = s.reaction;
-        (self.wallwork.sent).retain(|w| s.now < w.2 + reaction + SENT_FOR || w.3 && at_it(w.0));
+        (self.wallwork.sent).retain(|&(h, w, since, fire)| match fire {
+            true => s.now < since + reaction + BRAVE_FOR || s.world.building_target(w) == Some(h),
+            false => s.now < since + reaction + SENT_FOR,
+        });
         let wall = |m: &&Mine| {
             let line = m.stats.role == Role::Wall && m.stats.flags & LINE != 0;
             (line || m.stats.flags & GATE != 0) && m.stats.flags & GROWN == 0
@@ -158,18 +160,25 @@ impl Steward {
             return None;
         }
         let holes = self.wallwork.holes.look(s, &walls::own(s), home);
-        (self.wallwork.plugged).retain(|&t| holes.iter().any(|h| h.tile == t));
+        let b = s.kit.works(Role::Barricade)?;
+        let n = 2 * HALF + 1;
+        // (One never begun, or knocked down since, no longer counts.)
+        let stands = |t: (i32, i32)| {
+            let near = |m: &Mine| m.at().distance(tile_mid(t)) <= INSIDE[1] + n as f32;
+            (look.mine.iter()).any(|m| m.stats.role == Role::Barricade && near(m))
+        };
+        (self.wallwork.plugged).retain(|&(t, when)| {
+            holes.iter().any(|h| h.tile == t) && (s.now < when + PLUG_BY || stands(t))
+        });
         if holes.is_empty() {
             return None;
         }
-        let b = s.kit.works(Role::Barricade)?;
-        let n = 2 * HALF + 1;
         if spare < u32::from(b.stats.cost_grub) * n as u32 {
             return None;
         }
         // (One barricade does for all it stands behind.)
         let plugged = |h: &&Hole| {
-            (self.wallwork.plugged.iter()).any(|&t| tile_mid(t).distance(h.at) <= n as f32)
+            (self.wallwork.plugged.iter()).any(|&(t, _)| tile_mid(t).distance(h.at) <= n as f32)
         };
         let threat = |h: &Hole| {
             (foes(s).map(|f| f.pos.distance(h.at)))
@@ -188,7 +197,7 @@ impl Steward {
                     .is_ok_and(|t| t.len() as i32 == n && t.iter().all(|t| t.fits.is_ok()))
             })?;
         let w = self.hand_near(s, look, hole.at)?;
-        self.wallwork.plugged.push(hole.tile);
+        self.wallwork.plugged.push((hole.tile, s.now));
         let order = Command::BuildWall {
             regiment: Some(w),
             building: b.id,
@@ -204,6 +213,7 @@ mod tests {
     use super::*;
     use crate::conquest::testbed::{BARRICADE, Bed, FOOT, HOME, Land, SPEAR, STONE, WORKER};
     use crate::difficulty::Difficulty;
+    use gc_sim::gates::GateMode;
 
     const ROW: i32 = 36;
 
@@ -295,9 +305,42 @@ mod tests {
         else {
             panic!("{order:?}")
         };
-        assert_eq!((building, from, to), (BARRICADE, (38, 33), (42, 33)));
+        assert_eq!((building, from, to), (BARRICADE, (38, 30), (42, 30)));
         assert!(bed.order(0, order));
         bed.run(40);
-        assert!((38..=42).all(|x| bed.at((x, 33)).is_some()));
+        assert!((38..=42).all(|x| bed.at((x, 30)).is_some()));
+    }
+
+    #[test]
+    fn a_gate_shut_behind_men_falling_back_is_opened_again() {
+        let mut bed = Bed::new(Land::default());
+        let gate = bed.wall_across(0, STONE, ROW, 47);
+        let mut st = steward();
+        let mut tend = |bed: &Bed| {
+            let s = bed.sense(Difficulty::General);
+            let look = st.look(&s).unwrap();
+            let mut clicks = Clicks::new(0, 0, 60, 3.0);
+            clicks.refresh(s.now);
+            st.set_gates(&s, &mut clicks, &look, &[]);
+            let mut out = Vec::new();
+            clicks.release(s.now, &mut out);
+            out.into_iter().map(|c| c.command).collect::<Vec<_>>()
+        };
+        let set = |mode| Command::SetGate {
+            structure: gate,
+            mode,
+        };
+        assert!(bed.order(0, set(GateMode::Auto)));
+        assert!(tend(&bed).is_empty());
+        assert!(bed.order(0, set(GateMode::Locked)));
+        assert_eq!(tend(&bed), vec![set(GateMode::Auto)]);
+        // One a player locked before it took over is left alone.
+        st = steward();
+        let s = bed.sense(Difficulty::General);
+        let look = st.look(&s).unwrap();
+        let mut clicks = Clicks::new(0, 0, 60, 3.0);
+        clicks.refresh(s.now);
+        st.set_gates(&s, &mut clicks, &look, &[]);
+        assert!(st.locked.is_empty());
     }
 }

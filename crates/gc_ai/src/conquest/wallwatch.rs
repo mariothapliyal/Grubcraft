@@ -14,13 +14,14 @@
 
 use gc_sim::breaches::Wear;
 use gc_sim::manning::withdraw::Refuge;
+use gc_sim::nav::Load;
 use gc_sim::structures::StructureHandle;
 use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 
-use super::Sense;
-use super::spymaster::fights;
+use super::spymaster::{fights, foes_in_sight};
 use super::walls::{self, Hole, Holes, Piece};
+use super::{Sense, march_load};
 use crate::orders::{Act, Orders, Want};
 use crate::perception::{Class, Seen};
 
@@ -152,9 +153,7 @@ impl Wallwatch {
             self.retaking.clear();
             return notes;
         }
-        let foes: Vec<&Seen> = (s.view.regiments.iter())
-            .filter(|r| s.view.rival(s.party, r.owner) && fights(s, r) && !r.broken())
-            .collect();
+        let foes: Vec<&Seen> = foes_in_sight(s).collect();
         if walls::masters(s) {
             self.leave(s, &own, &holes, &foes, orders, &mut notes);
             self.take_back(s, &own, &foes, army, &mut notes);
@@ -176,6 +175,10 @@ impl Wallwatch {
         if foes.is_empty() {
             return;
         }
+        let friends: Vec<&Seen> = (s.view.regiments.iter())
+            .filter(|o| !s.view.rival(s.party, o.owner) && !s.view.hostile(s.party, o.owner))
+            .filter(|o| fights(s, o) && !o.broken())
+            .collect();
         for r in s.view.regiments.iter().filter(|r| r.owner == s.party) {
             if self.leaving.iter().any(|l| l.0 == r.handle) || !walls::on_own_wall(s, r.handle) {
                 continue;
@@ -187,21 +190,20 @@ impl Wallwatch {
             };
             let near = |p: Vec2| stood.iter().any(|q| q.at.distance(p) <= NEAR_MEN);
             let about = |r: &&&Seen| stood.iter().any(|q| q.at.distance(r.pos) <= FIGHT);
-            let theirs = s.kit.supply_of(foes.iter().filter(about).copied());
-            let friends: Vec<&Seen> = (s.view.regiments.iter())
-                .filter(|o| !s.view.rival(s.party, o.owner) && fights(s, o) && !o.broken())
-                .filter(|o| !s.view.hostile(s.party, o.owner))
-                .collect();
-            let ours = s.kit.supply_of(friends.iter().filter(about).copied());
             let up = |g: &Piece| foes.iter().any(|f| stands_by(s, own, f, g));
-            let seized = theirs >= SEIZED * ours
-                && own.iter().any(|g| g.gate && g.open && near(g.at) && up(g));
-            let holed = || theirs >= HOLED * ours && holes.iter().any(|h| near(h.at));
-            let failing = || {
-                theirs >= FAILING * ours
-                    && (own.iter()).any(|p| p.wear >= Wear::Bare && !p.gate && near(p.at))
+            // How many times its own strength the enemy's must be.
+            let odds = if own.iter().any(|g| g.gate && g.open && near(g.at) && up(g)) {
+                SEIZED
+            } else if holes.iter().any(|h| near(h.at)) {
+                HOLED
+            } else if (own.iter()).any(|p| p.wear >= Wear::Bare && !p.gate && near(p.at)) {
+                FAILING
+            } else {
+                continue;
             };
-            if !(seized || holed() || failing()) {
+            let theirs = s.kit.supply_of(foes.iter().filter(about).copied());
+            let ours = s.kit.supply_of(friends.iter().filter(about).copied());
+            if theirs < odds * ours {
                 continue;
             }
             let Some((men, refuge)) = s.world.fall_back_from(s.party, first.handle) else {
@@ -239,10 +241,10 @@ impl Wallwatch {
         notes: &mut Vec<String>,
     ) {
         let was = self.retaking.len();
-        // The piece by a gate each of them holds or makes for.
-        let seized: Vec<(&Piece, &Piece)> = (foes.iter())
+        // The piece by a gate the first of them holds.
+        let seized = (foes.iter())
             .filter(|f| s.world.on_wall(f.handle))
-            .filter_map(|f| {
+            .find_map(|f| {
                 let held = s.world.wall_tiles(f.handle);
                 (own.iter().filter(|p| held.contains(&p.handle)))
                     .flat_map(|p| own.iter().filter(|g| g.gate).map(move |g| (p, g)))
@@ -251,9 +253,8 @@ impl Wallwatch {
                         let d = |(p, g): &(&Piece, &Piece)| p.at.distance(g.at);
                         d(a).total_cmp(&d(b))
                     })
-            })
-            .collect();
-        let Some(&(piece, _)) = seized.first() else {
+            });
+        let Some((piece, _)) = seized else {
             self.retaking.clear();
             return;
         };
@@ -368,7 +369,8 @@ impl Wallwatch {
         }
         let kind = |r: &Seen| match s.view.unit(r).class {
             Class::Ranged => archers,
-            Class::Line => !archers,
+            // (No ram, nor a monster that fills the way itself.)
+            Class::Line => !archers && fights(s, r) && march_load(s, r) == Load::Foot,
             Class::Shock => false,
         };
         let mut men: Vec<&Seen> = (army.iter().copied())

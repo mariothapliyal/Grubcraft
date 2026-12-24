@@ -36,11 +36,7 @@ impl Steward {
         if reach <= 0.0 {
             return;
         }
-        let foes: Vec<Vec2> = (s.view.regiments.iter())
-            .filter(|r| spymaster::fights(s, r))
-            .filter(|r| s.view.rival(s.party, r.owner) && !r.broken())
-            .map(|r| r.pos)
-            .collect();
+        let foes: Vec<Vec2> = spymaster::foes_in_sight(s).map(|r| r.pos).collect();
         if foes.is_empty() {
             return;
         }

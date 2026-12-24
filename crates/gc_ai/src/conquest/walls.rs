@@ -46,18 +46,21 @@ pub struct Piece {
     pub walkway: bool,
     pub wide: bool,
     pub wear: Wear,
-    /// Its hit points left, and their share of the whole.
+    /// Its hit points left.
     pub hp: u32,
-    pub left: f32,
 }
 
-/// Whether men can stand on a finished piece of type `b`, and in two ranks:
-/// a wall of the third level, or a gatehouse.
-fn walkway(b: &BuildingStats, table: &[BuildingStats]) -> (bool, bool) {
-    let from = |b: &BuildingStats| b.upgrades_from.and_then(|f| table.get(usize::from(f)));
-    let below = from(b);
-    let wide = below.is_some() && (b.flags & GATE != 0 || below.and_then(from).is_some());
-    (below.is_some(), wide)
+impl Piece {
+    /// The tile in its middle.
+    fn middle(&self) -> (i32, i32) {
+        let [x, y, w, d] = self.foot;
+        (x + w / 2, y + d / 2)
+    }
+}
+
+/// Whether `b` is a piece of a drawn wall, or a gate.
+fn is_wall(b: &BuildingStats) -> bool {
+    b.flags & GATE != 0 || (b.role == Role::Wall && b.flags & LINE != 0)
 }
 
 /// The finished wall pieces and gates `keep` picks.
@@ -67,24 +70,26 @@ pub fn pieces(s: &Sense, keep: impl Fn(&StructureView) -> bool) -> Vec<Piece> {
     };
     let table = st.buildings();
     // (By its type first: most buildings are no wall.)
-    let wall =
-        |b: &BuildingStats| b.flags & GATE != 0 || (b.role == Role::Wall && b.flags & LINE != 0);
     st.iter()
-        .filter_map(|v| Some((table.get(usize::from(v.building)).filter(|b| wall(b))?, v)))
+        .filter_map(|v| {
+            Some((
+                table.get(usize::from(v.building)).filter(|b| is_wall(b))?,
+                v,
+            ))
+        })
         .filter(|(_, v)| v.finished() && keep(v))
         .map(|(b, v)| {
-            let (walk, wide) = walkway(b, table);
+            let (walkway, wide) = st.standing_room(v.handle);
             Piece {
                 handle: v.handle,
                 foot: foot_of(&v),
                 at: v2(v.centre()),
                 gate: b.flags & GATE != 0,
                 open: v.open,
-                walkway: walk && v.wear != Wear::Gap,
+                walkway,
                 wide,
                 wear: v.wear,
                 hp: v.hp,
-                left: v.hp as f32 / v.max_hp.max(1) as f32,
             }
         })
         .collect()
@@ -191,7 +196,7 @@ pub struct Hole {
 /// The holes in its own wall, and the pieces it remembers standing.
 #[derive(Clone, Debug, Default)]
 pub struct Holes {
-    /// Each wall tile, whether the wall there runs mostly east and west,
+    /// Each wall tile and each gate's middle one, whether the wall there runs mostly east and west,
     /// and when it was last seen sound or a gap.
     stood: BTreeMap<(i32, i32), (bool, u32)>,
 }
@@ -202,33 +207,46 @@ impl Holes {
         if own.is_empty() && self.stood.is_empty() {
             return Vec::new();
         }
-        let tiles: Vec<(i32, i32)> = (own.iter().filter(|p| !p.gate))
-            .map(|p| (p.foot[0], p.foot[1]))
-            .collect();
         let sorted: std::collections::BTreeSet<(i32, i32)> = (own.iter())
             .flat_map(|p| {
                 let [x, y, w, d] = p.foot;
                 (y..y + d).flat_map(move |y| (x..x + w).map(move |x| (x, y)))
             })
             .collect();
+        // (The ground of what is going up is no way in.)
+        let building: Vec<[i32; 4]> = (s.world.structures().into_iter())
+            .flat_map(|st| st.iter().map(move |v| (st, v)))
+            .filter(|(_, v)| v.owner == s.party && !v.finished())
+            .filter(|(st, v)| is_wall(&st.buildings()[usize::from(v.building)]))
+            .map(|(_, v)| foot_of(&v))
+            .collect();
+        let going_up = |(tx, ty): (i32, i32)| {
+            (building.iter())
+                .any(|&[x, y, w, d]| (x..x + w).contains(&tx) && (y..y + d).contains(&ty))
+        };
         let level = |(x, y): (i32, i32)| {
             let near = |dx: i32, dy: i32| u8::from(sorted.contains(&(x + dx, y + dy)));
             near(1, 0) + near(-1, 0) >= near(0, 1) + near(0, -1)
         };
         // (One seen standing keeps the lie it had with its neighbours up.)
-        for &t in &tiles {
-            let lie = self.stood.get(&t).map_or_else(|| level(t), |o| o.0);
+        for p in own {
+            let ([_, _, w, d], t) = (p.foot, p.middle());
+            let lie = match self.stood.get(&t) {
+                Some(o) => o.0,
+                None if p.gate => w >= d,
+                None => level(t),
+            };
             self.stood.insert(t, (lie, s.now));
         }
         let now = s.now;
         self.stood.retain(|_, o| now < o.1 + MINDED);
         let mut out: Vec<Hole> = Vec::new();
         for p in own.iter().filter(|p| p.wear == Wear::Gap) {
-            let t = (p.foot[0], p.foot[1]);
+            let t = p.middle();
             out.push(hole(t, self.stood.get(&t).is_none_or(|o| o.0), home, false));
         }
         for (&t, &(lie, seen)) in &self.stood {
-            if seen < now && !sorted.contains(&t) {
+            if seen < now && !sorted.contains(&t) && !going_up(t) {
                 out.push(hole(t, lie, home, true));
             }
         }
@@ -237,7 +255,7 @@ impl Holes {
 }
 
 fn hole(tile: (i32, i32), level: bool, home: Vec2, breach: bool) -> Hole {
-    let at = Vec2::new(tile.0 as f32 + 0.5, tile.1 as f32 + 0.5);
+    let at = crate::river::tile_mid(tile);
     let axis = if level { Vec2::Y } else { Vec2::X };
     let out = if (at - home).dot(axis) >= 0.0 {
         axis
@@ -249,5 +267,44 @@ fn hole(tile: (i32, i32), level: bool, home: Vec2, breach: bool) -> Hole {
         at,
         out,
         breach,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conquest::testbed::{Bed, HOME, Land, PALISADE, STONE};
+    use crate::difficulty::Difficulty;
+    use gc_sim::Command;
+
+    #[test]
+    fn a_fallen_gate_is_a_hole_and_ground_being_built_on_is_none() {
+        let mut bed = Bed::new(Land::default());
+        bed.wall_across(0, STONE, 36, 47);
+        let mut holes = Holes::default();
+        let mut look = |bed: &Bed| {
+            let s = bed.sense(Difficulty::General);
+            holes.look(&s, &own(&s), HOME)
+        };
+        assert!(look(&bed).is_empty());
+        bed.breach((47, 36));
+        let found = look(&bed);
+        let [h] = found[..] else { panic!("{found:?}") };
+        assert!(h.breach && h.tile == (48, 36) && h.out == Vec2::Y, "{h:?}");
+        // Walled up again: no hole from the day its ground is laid out.
+        let w = bed.regiment(0, crate::conquest::testbed::WORKER, (48, 32));
+        let wall = Command::BuildWall {
+            regiment: Some(w),
+            building: PALISADE,
+            from: (47, 36),
+            to: (49, 36),
+        };
+        assert!(bed.order(0, wall));
+        assert!(
+            !own(&bed.sense(Difficulty::General))
+                .iter()
+                .any(|p| p.foot[..2] == [48, 36])
+        );
+        assert!(look(&bed).is_empty());
     }
 }

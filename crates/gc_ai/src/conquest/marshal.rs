@@ -10,6 +10,7 @@
 //! as they do in a Field Battle.
 
 use gc_sim::economy::SUPPLY_LIMIT;
+use gc_sim::nav::Load;
 use gc_sim::siege_kit::Engine;
 use gc_sim::structures::{Role, StructureHandle};
 use gc_sim::{HeartPace, MoraleState, PlayerId, RegimentHandle, TICKS_PER_SECOND};
@@ -34,7 +35,7 @@ use super::storm::{self, Storm};
 use super::walls;
 use super::wallwatch::Wallwatch;
 use super::withdraw::{self, Withdrawal};
-use super::{Sense, spymaster};
+use super::{Sense, march_load, spymaster};
 use crate::captain::{Captain, Ctx};
 use crate::difficulty::Knobs;
 use crate::hazards::Hazards;
@@ -1370,7 +1371,9 @@ impl Marshal {
         let face = home.map_or(Vec2::Y, |h| (rally - h).normalize_or(Vec2::Y));
         // Those up on an enemy's wall see to its gate.
         let going = match self.goal {
-            Goal::Attack(_) | Goal::Heart(_) => storm::up_there(s, &going, &mut self.wants),
+            Goal::Attack(at) | Goal::Heart(at) => {
+                storm::up_there(s, &going, (at, AT_TARGET * 2.0), &mut self.wants)
+            }
             _ => going,
         };
         self.send_to_reinforce(s, army);
@@ -1604,6 +1607,8 @@ impl Marshal {
             army.iter()
                 .filter(|r| !self.out.contains(&r.handle) && !self.guard.contains(&r.handle))
                 .filter(|r| was.contains(&r.handle) || r.strength() < MEND_BELOW)
+                // (Not out of a hole in the wall it holds.)
+                .filter(|r| !self.wallwatch.holds(r.handle))
                 // Somewhere this one can refill: the undead only by a
                 // finished Reliquary.
                 .filter(|r| s.world.can_reinforce(r.handle))
@@ -1862,6 +1867,7 @@ impl Marshal {
         if self.fills_moat(s, going, at) {
             return;
         }
+        let engines = going.iter().any(|r| march_load(s, r) == Load::Engine);
         let rest = self.siege_works(s, going, at);
         let going = &rest[..];
         let mut targets = spymaster::enemy_sighted(s);
@@ -1891,9 +1897,11 @@ impl Marshal {
             true => moats::full_moats(s, false),
             false => Default::default(),
         };
-        if !moat.is_empty() && targets.iter().any(|t| t.gate) {
-            let mid = centroid(going);
-            targets.retain(|t| t.gate || moats::first_on_way(&moat, mid, t.at).is_none());
+        let mid = centroid(going);
+        let near_side = |p: Vec2, gate: bool| gate || moats::first_on_way(&moat, mid, p).is_none();
+        let by_causeway = !moat.is_empty() && targets.iter().any(|t| t.gate);
+        if by_causeway {
+            targets.retain(|t| near_side(t.at, t.gate));
         }
         // Towers first, then a gate by the target (it opens the way in),
         // then the buildings themselves; wall and barricade tiles only
@@ -1911,12 +1919,23 @@ impl Marshal {
             };
             key(a).cmp(&key(b))
         });
-        let storm = Storm::at(s, at, AT_TARGET * 2.0);
+        let mut storm = match breaking {
+            true => None,
+            false => Storm::at(s, at, AT_TARGET * 2.0),
+        };
+        if let Some(storm) = &mut storm {
+            storm.engines = engines;
+            if by_causeway {
+                storm.walls.retain(|p| near_side(p.at, p.gate));
+            }
+        }
         if storm.is_none() {
             targets.truncate(3);
         }
-        // No climbers among fewer than CLIMBERS_SHARE regiments.
-        let held = if going.len() >= CLIMBERS_SHARE {
+        // No climbers among fewer than CLIMBERS_SHARE regiments. (Where a
+        // gate can be opened from above, they go up by it instead.)
+        let by_gate = storm.as_ref().is_some_and(Storm::shut);
+        let held = if going.len() >= CLIMBERS_SHARE && !by_gate {
             enemy_walls_held(s)
         } else {
             Vec::new()
@@ -2396,15 +2415,17 @@ impl Marshal {
         let mut men: Vec<&Seen> = (army.iter().copied())
             .filter(|r| !r.engaged && !self.mans(r.handle) && !self.off_walls.contains(&r.handle))
             .collect();
+        if men.is_empty() || self.manning.len() >= most {
+            return;
+        }
         men.sort_by(|a, b| a.pos.distance(threat).total_cmp(&b.pos.distance(threat)));
         // Stretches a little way apart first, then whatever is left.
         for apart in [STRETCH, 0.5] {
             for (_, p) in &stretches {
                 let clear = |m: &(RegimentHandle, StructureHandle, u32)| {
                     m.1 == p.handle
-                        || (walls::foot(s, m.1)).is_none_or(|[x, y, ..]| {
-                            Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(p.at) >= apart
-                        })
+                        || (own.iter().find(|q| q.handle == m.1))
+                            .is_none_or(|q| q.at.distance(p.at) >= apart)
                 };
                 if !self.manning.iter().all(clear) {
                     continue;

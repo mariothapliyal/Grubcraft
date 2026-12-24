@@ -246,6 +246,8 @@ pub struct Steward {
     next_watch: u32,
     aimed: Vec<(StructureHandle, RegimentHandle)>,
     locked: Vec<StructureHandle>,
+    /// Its gates it last saw unlocked.
+    unlocked: Vec<StructureHandle>,
     /// When it may next use a power (see [`powers`]).
     next_power: u32,
     /// The tick it may next pay a ransom (see [`ransom`]).

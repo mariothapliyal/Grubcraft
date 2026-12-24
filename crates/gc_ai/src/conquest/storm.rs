@@ -10,16 +10,18 @@
 //!   finished.
 //! - **In.** What a regiment can walk to inside comes before any wall. Foot
 //!   go in by a gap; heavies, monsters and engines don't fit one and are
-//!   never sent at it: engines knock on at the wall and the rest wait a
-//!   little way off for a breach, a gate or a ramp.
+//!   never sent through it: engines knock on at the wall and the rest wait
+//!   a little way off for a breach, a gate or a ramp (with no engines they
+//!   knock it wider themselves).
 
+use gc_sim::RegimentHandle;
 use gc_sim::breaches::Wear;
 use gc_sim::nav::Load;
 use gc_sim::structures::{Role, StructureHandle};
 use glam::Vec2;
 
 use super::fordwatch::hold_at;
-use super::spymaster::{Sighted, unit_of};
+use super::spymaster::Sighted;
 use super::walls::{self, Piece};
 use super::{Sense, march_load};
 use crate::orders::{Act, Want};
@@ -45,6 +47,8 @@ pub struct Storm {
     held: Vec<StructureHandle>,
     /// How many regiments of its own are up on them.
     pub up: usize,
+    /// Whether siege engines came along, to make a hole wider.
+    pub engines: bool,
     /// Where the attack is on, and how far from there the walls go: what
     /// lies further out is no way in.
     at: Vec2,
@@ -68,13 +72,14 @@ impl Storm {
             .flat_map(|r| s.world.wall_tiles(r.handle).iter().copied())
             .collect();
         let up = (s.view.regiments.iter())
-            .filter(|r| r.owner == s.party && walls::on_enemy_wall(s, r.handle))
+            .filter(|r| r.owner == s.party && on_one_of(s, &walls, r.handle))
             .count();
         let ring = (walls.iter().map(|p| p.at.distance(at))).fold(0.0, f32::max);
         Some(Storm {
             walls,
             held,
             up,
+            engines: false,
             at,
             ring,
         })
@@ -83,6 +88,11 @@ impl Storm {
     /// The gates that still shut it out.
     fn shut_gates(&self) -> impl Iterator<Item = &Piece> + Clone {
         self.walls.iter().filter(|p| p.gate && !p.open)
+    }
+
+    /// Whether a gate shuts it out.
+    pub fn shut(&self) -> bool {
+        self.shut_gates().next().is_some()
     }
 
     /// Where `r` should climb, best first: by a shut gate, where no enemy
@@ -118,13 +128,14 @@ impl Storm {
             hp + HP_A_TILE * p.at.distance(r.pos)
         };
         // (A gap is through already, for foot; what doesn't fit widens it.)
-        let mut open: Vec<&Piece> = (self.walls.iter())
-            .filter(|p| !(p.gate && p.open))
-            .collect();
-        open.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
-        (open.into_iter())
-            .find(|p| walls::reaches(s, r, p.foot))
-            .map(|p| p.handle)
+        let mut best: Option<(f32, &Piece)> = None;
+        for p in self.walls.iter().filter(|p| !(p.gate && p.open)) {
+            let c = cost(&p);
+            if best.is_none_or(|b| c < b.0) && walls::reaches(s, r, p.foot) {
+                best = Some((c, p));
+            }
+        }
+        best.map(|b| b.1.handle)
     }
 
     /// What `r`, `k`th of those at it, should do about `targets` (best
@@ -148,10 +159,9 @@ impl Storm {
             let t = on.unwrap_or(&inside[k % inside.len()]);
             return Some(want(Act::Siege(t.handle)));
         }
-        let engine = unit_of(s, r)
-            .is_some_and(|u| u.engine.is_some() || u.breaker == gc_sim::structures::Breaker::Siege);
-        if march_load(s, r) != Load::Foot && !engine {
-            // The gap foot are going in by: it stands clear of it.
+        if self.engines && march_load(s, r) == Load::Heavy {
+            // The gap foot are going in by: it stands clear of it while the
+            // engines knock it wider. (With none, it does that itself.)
             let gap = (self.walls.iter().filter(|p| p.wear == Wear::Gap))
                 .min_by(|a, b| a.at.distance(r.pos).total_cmp(&b.at.distance(r.pos)));
             if let Some(gap) = gap {
@@ -163,30 +173,56 @@ impl Storm {
                 return Some(w);
             }
         }
-        self.weakest(s, r).map(|h| want(Act::Siege(h)))
+        // (Behind barricades: through those.)
+        let blocked = || {
+            let reached =
+                |t: &&Sighted| walls::foot(s, t.handle).is_some_and(|f| walls::reaches(s, r, f));
+            targets.iter().find(reached).map(|t| t.handle)
+        };
+        (self.weakest(s, r).or_else(blocked)).map(|h| want(Act::Siege(h)))
     }
 }
 
-/// The orders of those of `going` up on an enemy's wall: along it to the
-/// piece touching the nearest gate they can walk to, and there they stay.
-/// What is left of `going` is for the rest of the attack.
-pub fn up_there<'a>(s: &Sense, going: &[&'a Seen], wants: &mut Vec<Want>) -> Vec<&'a Seen> {
+/// Whether regiment `h` stands on one of `walls`.
+fn on_one_of(s: &Sense, walls: &[Piece], h: RegimentHandle) -> bool {
+    let held = s.world.wall_tiles(h);
+    s.world.on_wall(h) && walls.iter().any(|p| held.contains(&p.handle))
+}
+
+/// The orders of those of `going` up on an enemy's wall within `reach` of
+/// `at`: along it to the piece touching the nearest gate they can walk to,
+/// unless a friend is there already, and there they stay. What is left of
+/// `going` is for the rest of the attack.
+pub fn up_there<'a>(
+    s: &Sense,
+    going: &[&'a Seen],
+    (at, reach): (Vec2, f32),
+    wants: &mut Vec<Want>,
+) -> Vec<&'a Seen> {
     if !walls::uses(s) || !going.iter().any(|r| s.world.on_wall(r.handle)) {
         return going.to_vec();
     }
+    let mut all = walls::enemy(s);
+    all.retain(|p| p.at.distance(at) <= reach);
     let (up, rest): (Vec<&Seen>, Vec<&Seen>) =
-        (going.iter().copied()).partition(|r| walls::on_enemy_wall(s, r.handle));
-    if up.is_empty() {
-        return rest;
-    }
-    let all = walls::enemy(s);
-    let by_gate = |p: &Piece| (all.iter()).any(|g| g.gate && walls::touch(g.foot, p.foot));
+        (going.iter().copied()).partition(|r| on_one_of(s, &all, r.handle));
+    // The pieces its own side has, or is on its way to.
+    let mut taken: Vec<StructureHandle> = (s.view.regiments.iter())
+        .filter(|r| !s.view.rival(s.party, r.owner) && s.world.on_wall(r.handle))
+        .flat_map(|r| s.world.wall_tiles(r.handle).iter().copied())
+        .collect();
+    let gates: Vec<&Piece> = all.iter().filter(|p| p.gate).collect();
+    let by_gate = |p: &Piece| gates.iter().any(|g| walls::touch(g.foot, p.foot));
     for r in up.into_iter().filter(|r| !r.engaged && !r.broken()) {
         let held = s.world.wall_tiles(r.handle);
+        // (By one already, it winches.)
+        if (all.iter()).any(|p| held.contains(&p.handle) && by_gate(p)) {
+            continue;
+        }
         let way = walls::along(&all, held);
         let next = way.into_iter().map(|i| &all[i]).find(|p| by_gate(p));
-        // (On it already, it winches.)
-        if let Some(p) = next.filter(|p| !held.contains(&p.handle)) {
+        if let Some(p) = next.filter(|p| !taken.contains(&p.handle)) {
+            taken.push(p.handle);
             wants.push(Want {
                 regiment: r.handle,
                 act: Act::Climb(p.handle),
@@ -207,7 +243,7 @@ mod tests {
         Bed, CASTLE, ENGINE, FOOT, GATEHOUSE, HEAVY, Land, SPEAR, STONE,
     };
     use crate::difficulty::Difficulty;
-    use gc_sim::{Command, RegimentHandle};
+    use gc_sim::Command;
 
     /// The wall's row, its gate's first column, and where the attack is on.
     const ROW: i32 = 64;
@@ -273,10 +309,10 @@ mod tests {
         {
             let s = bed.sense(Difficulty::Veteran);
             let going: Vec<&Seen> = foot.iter().filter_map(|&h| s.view.get(h)).collect();
-            assert_eq!(up_there(&s, &going, &mut wants).len(), 3);
+            assert_eq!(up_there(&s, &going, (AT, 40.0), &mut wants).len(), 3);
             let mut none = Vec::new();
             let s = bed.sense(Difficulty::Recruit);
-            assert_eq!(up_there(&s, &going, &mut none).len(), 4);
+            assert_eq!(up_there(&s, &going, (AT, 40.0), &mut none).len(), 4);
         }
         let [want] = wants[..] else {
             panic!("{wants:?}")
@@ -303,7 +339,7 @@ mod tests {
         let mut wants = Vec::new();
         let s = bed.sense(Difficulty::Veteran);
         let going: Vec<&Seen> = foot.iter().filter_map(|&h| s.view.get(h)).collect();
-        assert_eq!(up_there(&s, &going, &mut wants).len(), 3);
+        assert_eq!(up_there(&s, &going, (AT, 40.0), &mut wants).len(), 3);
         assert!(wants.is_empty(), "{wants:?}");
         for a in sent(&bed, &foot[1..], Difficulty::Veteran) {
             assert!(at(&bed, a).y > 78.0, "{a:?}");
@@ -335,6 +371,9 @@ mod tests {
             panic!("{acts:?}")
         };
         assert!((at(&bed, acts[2]).y - 64.5).abs() < 0.1);
+        // With no engine to do it, it knocks the gap wider itself.
+        let alone = sent(&bed, &[foot, heavy], Difficulty::Veteran);
+        assert_eq!(alone[1], Act::Siege(bed.at((42, ROW)).unwrap()));
         // A Recruit makes nothing of any of it.
         let s = bed.sense(Difficulty::Recruit);
         assert!(Storm::at(&s, AT, 40.0).is_none());
