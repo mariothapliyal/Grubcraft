@@ -27,3 +27,13 @@ cloth and lacing, everything else desaturated (so a renderer can recolour red to
 Shoulder plates (sode) are still too stiff and boxy; sleeves are baggy; hakama texture is
 noisy; no sashimono/nobori banners yet; face texture is painted and plain; variants 2 and 3
 are still the old capsule build until rebuilt.
+
+### Which script does what (src/)
+- `fetch_makehuman.py`: downloads the CC0 MakeHuman data to /tmp/mh (MH_DIR overrides).
+- `mhbody.py`: loads the base mesh, applies shape targets, rig, weights; FK, skinning, bone aims.
+- `rigpose.py`: poses the body (spine, legs and arms IK, closed hand on a grip with finger curl).
+- `bodyparts.py`: cuts head, hands, feet out of the body as closed solids; ray caster.
+- `samurai2.py`: the builder (`build2`): fitted kimono/hakama/sleeves, armour, helmet, sword.
+- `samurai.py`: POSES, VARIANTS, LOD settings, sword and helmet parts. `geom.py`: closed-solid primitives.
+- `atlas.py`, `tex.py`: texture atlas layout and procedural PBR painting. `export_glb.py`: glb writer.
+- `make_all.py`, `render_views.py`, `sheet.sh`: batch build and Blender preview renders.
