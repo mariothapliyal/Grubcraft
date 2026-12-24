@@ -19,9 +19,11 @@ LODS = {  # roof grid cells, detail level
 }
 
 
-def roof_z(X, Z, hx=HX, hz=HZ, zb=EAVE_BOT, thick=THICK, slope=SLOPE, ridge_r=0.35, soft=0.55, seed=1, noise=1.0, roll=0.20):
+def roof_z(X, Z, hx=HX, hz=HZ, zb=EAVE_BOT, thick=THICK, slope=SLOPE, ridge_r=0.35, soft=0.55, seed=1, noise=1.0, roll=0.20, gable=False):
     dl = hz - (np.sqrt(Z ** 2 + ridge_r ** 2) - ridge_r)
     de = hx - np.abs(X)
+    if gable:
+        de = de * 0 + 1e3
     t = -soft * np.log(np.exp(-dl / soft) + np.exp(-de / soft))
     t = np.maximum(t, 0.0)
     z = zb + thick + slope * (t - 0.42 * (1 - np.exp(-t / 1.2)))
@@ -31,10 +33,10 @@ def roof_z(X, Z, hx=HX, hz=HZ, zb=EAVE_BOT, thick=THICK, slope=SLOPE, ridge_r=0.
     return z, dl, de
 
 
-def roof_solid(S, hx, hz, zb, thick, slope, nx, nz, seed, tile=4.0, label="thatch roof", noise=1.0, roll=0.20):
+def roof_solid(S, hx, hz, zb, thick, slope, nx, nz, seed, tile=4.0, label="thatch roof", noise=1.0, roll=0.20, mat="thatch", gable=False, slab=None, ridge_r=0.35, soft=0.55):
     xs = np.linspace(-hx, hx, nx + 1); zs = np.linspace(-hz, hz, nz + 1)
     X, Z = np.meshgrid(xs, zs)
-    Y, dl, de = roof_z(X, Z, hx, hz, zb, thick, slope, seed=seed, noise=noise, roll=roll)
+    Y, dl, de = roof_z(X, Z, hx, hz, zb, thick, slope, seed=seed, noise=noise, roll=roll, gable=gable, ridge_r=ridge_r, soft=soft)
     # analytic-ish normals from the grid
     dYdx = np.gradient(Y, xs, axis=1); dYdz = np.gradient(Y, zs, axis=0)
     Nn = unit(np.stack([-dYdx, np.ones_like(Y), -dYdz], -1))
@@ -80,7 +82,8 @@ def roof_solid(S, hx, hz, zb, thick, slope, nx, nz, seed, tile=4.0, label="thatc
     # three rings: the edge of the top surface, a slightly bulged middle, and a tucked-in lower lip
     ytop = top[:, 1]
     rings = []
-    for dy, push, tilt in ((0.0, 0.0, 0.55), (0.24, 0.035, 0.0), (None, -0.13, -0.7)):
+    spec = ((0.0, 0.0, 0.55), (slab, 0.0, -0.55)) if slab else ((0.0, 0.0, 0.55), (0.24, 0.035, 0.0), (None, -0.13, -0.7))
+    for dy, push, tilt in spec:
         pts = top.copy(); pts[:, 0] += outn[:, 0] * push; pts[:, 2] += outn[:, 2] * push
         pts[:, 1] = ytop - dy if dy is not None else yb
         nrm = unit(outn + np.array([0, 1.0, 0]) * tilt)
@@ -98,16 +101,23 @@ def roof_solid(S, hx, hz, zb, thick, slope, nx, nz, seed, tile=4.0, label="thatc
     P.append(sp); NN.append(sn); UV.append(su); F.append(sF)
     off += M * 4 * nq
     TT.append(None)
-    # underside: fan from the centre
-    cen = np.array([[0, zb, 0]])
-    bp = np.concatenate([cen, bot]); bn = np.tile([0, -1.0, 0], (M + 1, 1)); buv = bp[:, [0, 2]] / tile
-    bF = np.stack([np.zeros(M, int), 1 + np.arange(M), 1 + nxt], 1) + off
-    P.append(bp); NN.append(bn); UV.append(buv); F.append(bF)
+    if slab:   # underside follows the top surface: a second grid facing down
+        bpos = np.stack([X, Y - slab, Z], -1).reshape(-1, 3)
+        bn = -Nn.reshape(-1, 3); buv = bpos[:, [0, 2]] / tile
+        ii = np.arange((nz + 1) * (nx + 1)).reshape(nz + 1, nx + 1)
+        q0, q1, q2, q3 = ii[:-1, :-1], ii[:-1, 1:], ii[1:, 1:], ii[1:, :-1]
+        bF = np.concatenate([np.stack([q0, q1, q3], -1).reshape(-1, 3), np.stack([q1, q2, q3], -1).reshape(-1, 3)]) + off
+        P.append(bpos); NN.append(bn); UV.append(buv); F.append(bF)
+    else:      # underside: fan from the centre
+        cen = np.array([[0, zb, 0]])
+        bp = np.concatenate([cen, bot]); bn = np.tile([0, -1.0, 0], (M + 1, 1)); buv = bp[:, [0, 2]] / tile
+        bF = np.stack([np.zeros(M, int), 1 + np.arange(M), 1 + nxt], 1) + off
+        P.append(bp); NN.append(bn); UV.append(buv); F.append(bF)
     Pall = np.concatenate(P); Nall = np.concatenate(NN); UVall = np.concatenate(UV); Fall = np.concatenate(F)
     from glb_lib import calc_tangents
     Tall = calc_tangents(Pall, Fall, Nall, UVall)
     Tall[:len(Pc)] = Tc  # hand-made tangents for the top surface
-    S.add_solid("thatch", Pall, Fall, Nall, UVall, Tall, label=label)
+    S.add_solid(mat, Pall, Fall, Nall, UVall, Tall, label=label)
     return Y
 
 

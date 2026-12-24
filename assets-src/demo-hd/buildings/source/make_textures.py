@@ -165,7 +165,7 @@ def build_thatch():
     save("thatch", C, n, ao, rough)
 
 def build_straw():
-    pal = [(0.72, 0.58, 0.28), (0.78, 0.64, 0.33), (0.64, 0.50, 0.24), (0.82, 0.70, 0.40), (0.55, 0.45, 0.25)]
+    pal = [(0.62, 0.52, 0.30), (0.68, 0.58, 0.35), (0.55, 0.46, 0.27), (0.72, 0.63, 0.42), (0.48, 0.40, 0.26)]
     H, C = strands(11000, 160, 520, 4, 9, 0.35, pal, 1.0, seed=31, bright=0.22)
     # second batch rotated 90 degrees for chaotic bale surface
     H2, C2 = strands(6000, 160, 480, 4, 9, 0.35, pal, 1.0, seed=32, bright=0.22)
@@ -229,9 +229,20 @@ def build_banner():
     Image.fromarray(u8(np.stack([ao, np.full_like(ao, 0.86), np.zeros_like(ao)], -1))).save(f"{OUT}/banner_orm.jpg", quality=90, subsampling=0)
     print("saved banner", flush=True)
 
+
+def build_extra():
+    c, n, ao, r = scanned("RoofingTiles012A", (0.80, 0.86, 0.98), 0.22, 0.62, 1.3, 1.0, 0.5, 21)
+    save("tiles", c, n, ao, np.clip(np.maximum(r, 0.5) * 0.95, 0, 1))
+    c, n, ao, r = scanned("Plaster007", (1.12, 1.06, 0.94), 0.35, 1.08, 1.0, 1.0, 0.35, 22)
+    save("plaster_white", c, n, ao, np.maximum(r, 0.8))
+    c = load("Fabric030", "Color"); nn = load("Fabric030", "NormalGL"); r = load("Fabric030", "Roughness")[..., 0]
+    c = grade(c, (1.6, 1.15, 0.7), 0.6, 0.9)
+    save("rope", c, nn, np.ones((N, N), np.float32), np.maximum(r, 0.9))
+
 if __name__ == "__main__":
     which = sys.argv[3:] or ["scanned", "thatch", "straw"]
     if "scanned" in which: build_scanned()
     if "thatch" in which: build_thatch()
     if "straw" in which: build_straw()
     if "banner" in which: build_banner()
+    if "extra" in which: build_extra()

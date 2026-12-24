@@ -11,7 +11,7 @@ TEXDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "texture
 
 # metres of surface covered by one texture repeat
 TILE = {"thatch": 3.0, "plaster": 2.0, "wood_frame": 1.0, "planks": 1.2, "stone": 1.2, "wood_grey": 1.0,
-        "iron": 0.5, "linen": 0.4, "straw": 0.7, "bamboo": 0.8, "banner": 1.0}
+        "iron": 0.5, "linen": 0.4, "straw": 0.7, "bamboo": 0.8, "banner": 1.0, "tiles": 2.0, "plaster_white": 2.0, "rope": 0.4}
 
 
 def unit(v):
@@ -236,6 +236,28 @@ class Scene:
             t = np.concatenate([np.stack([i, i + 1, i + k], -1), np.stack([i + 1, i + 1 + k, i + k], -1)]) + b
             F.append(t[:, ::-1] if edge in ("v0", "u1") else t)
         self.add_solid(mat, np.concatenate(P), np.concatenate(F), np.concatenate(N), np.concatenate(UV), label=label)
+
+    def prism(self, mat, poly_yz, x0, x1, tile=None, label="prism"):
+        """Convex polygon given as (y, z) points, extruded along x from x0 to x1 (flat shaded)."""
+        tile = tile or TILE[mat]
+        pts = np.asarray(poly_yz, float); n = len(pts)
+        # make the polygon counter-clockwise in (z, y) so the extrusion has consistent winding
+        P = []; N = []; UV = []; F = []
+        for x, nx in ((x0, -1.0), (x1, 1.0)):
+            b = len(P)
+            for y, z in pts:
+                P.append([x, y, z]); N.append([nx, 0, 0]); UV.append([z / tile, y / tile])
+            for i in range(1, n - 1):
+                F.append([b, b + i, b + i + 1] if nx > 0 else [b, b + i + 1, b + i])
+        for i in range(n):
+            j = (i + 1) % n
+            (y0, z0), (y1, z1) = pts[i], pts[j]
+            e = np.array([0, y1 - y0, z1 - z0]); nn = unit(np.cross(e, [1, 0, 0]))
+            b = len(P)
+            for (x, y, z) in ((x0, y0, z0), (x1, y0, z0), (x1, y1, z1), (x0, y1, z1)):
+                P.append([x, y, z]); N.append(nn); UV.append([(x + z) / tile, y / tile])
+            F += [[b, b + 2, b + 1], [b, b + 3, b + 2]]
+        self.add_solid(mat, P, F, N, UV, label=label)
 
     def torus(self, mat, center, axis, R, r, seg=32, rseg=8, tile=None, label="torus"):
         c = np.asarray(center, float); a = unit(axis)
