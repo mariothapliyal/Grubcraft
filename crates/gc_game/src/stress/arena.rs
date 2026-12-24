@@ -487,7 +487,7 @@ pub(crate) fn raise_dam(
         Command::DrawLine {
             regiment: Some(builder),
             building: weir,
-            path: path.clone(),
+            path,
             width: 3,
         },
     )]);
