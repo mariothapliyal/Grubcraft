@@ -249,6 +249,9 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
         let far = mix(mix(s.horizon.rgb, clear, 0.6), s.top.rgb * 1.3 + break_light, storm * 0.8);
         let cloud = light + c * seen;
         c = mix(mix(c, far, (1.0 - seen) * 0.8), cloud, air);
+        // Right at the horizon no cloud keeps its shape: what is seen there goes
+        // on down past the edge of the map, where a shape would draw a streak.
+        c = mix(mix(clear, far, cover * 0.8), c, smoothstep(0.0, 0.05, d.y));
         through *= mix(1.0, seen, air);
     }
     return vec4<f32>(min(c, vec3<f32>(40.0)), through);

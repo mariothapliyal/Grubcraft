@@ -44,3 +44,8 @@ On the cloud's software renderer (not an M4 figure), the same rainy battle at 12
 - **Rain that falls now** (`camera_pos.w`) drives the splashes, rings and curtains; how soaked the ground is (`misc.w`) drives puddles and darkness, so nothing splashes once the rain has stopped, or on a riverbed.
 - **The dark dashes in low sun** came from the shafts' march: its jitter was fixed to the ray's direction in cells several pixels long. It is by screen pixel now (`shaft_light`).
 - **Changing tier** changes the sky's pipeline too (`OtherLooks::sky`), and Standard does no work for the sky.
+
+At low angles the sky under the horizon (past the edge of the map) keeps the
+horizon's own light and fades to the air's colour lower down, and clouds lose
+their shape in the last few degrees: a hard dark band stood there before.
+Rain and snow are drawn after the frames are gathered, so they stay sharp.

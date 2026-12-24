@@ -60,8 +60,9 @@ fn sky_clouds(d: vec3<f32>, sun_side: f32) -> vec4<f32> {
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let far = g.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let d = normalize(far.xyz / far.w - g.camera_pos.xyz);
-    // Down past the horizon (off the edge of the map) lies the air.
-    if d.y <= -0.02 {
+    // Off the edge of the map the horizon's own light goes on down a way (the
+    // air's colour right under it drew a hard band), and then lies the air.
+    if d.y <= -0.25 {
         return vec4<f32>(g.fog.rgb, 1.0);
     }
     // The dome is coarser than the screen: a little noise in where it is read
@@ -101,7 +102,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         }
     }
     c += g.sun_color.rgb * (smoothstep(0.99988, 0.99993, s) * 14.0 * sky.a * sky.a * (1.0 - night));
-    c = mix(g.fog.rgb, c, smoothstep(-0.02, 0.015, d.y));
+    c = mix(g.fog.rgb, c, smoothstep(-0.25, -0.03, d.y));
     return vec4<f32>(c, 1.0);
 }
 
