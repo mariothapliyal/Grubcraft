@@ -90,8 +90,49 @@ pub(crate) fn texels(
     // A 3 by 3 blur, so the filtered texel does not show the tile grid.
     let soft = blur3(&raw, side);
     soft.iter()
-        .map(|&[m, e]| [byte(m), byte(e), 0, 0])
+        .enumerate()
+        .map(|(i, &[m, e])| {
+            let at = [(i % side) as f32 + 0.5, (i / side) as f32 + 0.5];
+            [byte(m), byte(e), 0, byte(patches(at, m))]
+        })
         .collect()
+}
+
+/// How dry the grass is at `at` (tiles) where the ground holds `moist`: 0
+/// lush to 1 straw, in patches from a hundred tiles down to a few. The
+/// realistic look's grass reads it (`shaders/real.wgsl`).
+fn patches(at: [f32; 2], moist: f32) -> f32 {
+    let of = |scale: f32, off: f32| fbm([at[0] / scale + off, at[1] / scale + off]);
+    let d = 0.5 * of(95.0, 0.0) + 0.32 * of(23.0, 11.0) + 0.18 * of(6.0, 5.0);
+    // The noise lies in the middle of its range: stretched to the byte's.
+    ((d - (moist - 0.4) * 0.22) - 0.25) / 0.5
+}
+
+/// Four octaves of value noise, 0 to 1.
+fn fbm(mut p: [f32; 2]) -> f32 {
+    let hash = |x: f32, z: f32| {
+        let mut h = (x as i32 as u32).wrapping_mul(0x8da6_b343)
+            ^ (z as i32 as u32).wrapping_mul(0xd816_3841);
+        h = (h ^ (h >> 13)).wrapping_mul(0x2c1b_3c6d);
+        h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
+        ((h ^ (h >> 15)) >> 8) as f32 / 16_777_216.0
+    };
+    let mut a = 0.5;
+    let mut sum = 0.0;
+    for _ in 0..4 {
+        let (i, j) = (p[0].floor(), p[1].floor());
+        let ease = |f: f32| f * f * (3.0 - 2.0 * f);
+        let (u, v) = (ease(p[0] - i), ease(p[1] - j));
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        sum += a * mix(
+            mix(hash(i, j), hash(i + 1.0, j), u),
+            mix(hash(i, j + 1.0), hash(i + 1.0, j + 1.0), u),
+            v,
+        );
+        p = [p[0] * 1.6 - p[1] * 1.2 + 7.3, p[0] * 1.2 + p[1] * 1.6 + 7.3];
+        a *= 0.5;
+    }
+    sum / 0.9375
 }
 
 /// Write the trees' canopy into the blue byte: `canopy` is how many trees

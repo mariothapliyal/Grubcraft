@@ -1944,13 +1944,15 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     }
     // Living ground (High and Ultra): the grass follows the water, the sun
     // and the trees, under the habitat's and the lands' colours.
-    var eco = vec3<f32>(0.0, 0.5, 0.0);
+    var eco = vec4<f32>(0.0, 0.5, 0.0, 0.5);
     if g.quality.x > 0.5 {
-        eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).rgb;
-        grass = ecology_grass(grass, eco, xz);
+        eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0);
+        if !REAL {
+            grass = ecology_grass(grass, eco.rgb, xz);
+        }
     }
     if REAL {
-        grass = mix(real_grass(grass, eco.x, xz), real_earth(soil), real_bare(xz) * 0.85);
+        grass = real_grass(grass, eco, xz);
     }
     let dry = srgb_to_linear(vec3<f32>(0.62, 0.55, 0.33));
     let bone = srgb_to_linear(vec3<f32>(0.85, 0.8, 0.68));
@@ -1963,7 +1965,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     let v = vnoise(xz * 0.08) * 0.16 + vnoise(xz * 0.5) * 0.08;
     albedo = albedo * (0.88 + v);
     if g.quality.x > 0.5 {
-        albedo = ecology_soil(albedo, soil, eco);
+        albedo = ecology_soil(albedo, soil, eco.rgb);
     }
     if REAL {
         albedo = mix(real_earth(albedo), albedo, grass_in * (1.0 - dry_in));
