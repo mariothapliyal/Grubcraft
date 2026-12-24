@@ -5,8 +5,10 @@
 // name like any model; no unit in data/ uses them.
 // Each is built from code in Blender (design/landmarks/source/) with its own small rig, painted in vertex
 // colours that are baked to the albedo map; the white of team.png is what glows in the holder's colour.
-// Clips: Idle (a double thump), Cheer (a strong fast beat); Walk and Run are Idle. Faces +z, stands on the
-// ground at the origin, `height` is the top of the model.
+// Clips: the Heart's Idle (a double thump) and Cheer (a strong fast beat); Walk and Run are Idle. Faces +z,
+// stands on the ground at the origin, `height` is the top of the model.
+// The small marks (the Shrine, the rally pennant, the frontier sites; marks.py) share one atlas, so one
+// material, and keep their own positions (keep_origin). Only the pennant moves: it waves in Idle.
 (
     models: [
         (
@@ -18,6 +20,90 @@
             textures: Some((
                 albedo: "shared:grubcraft/landmarks/heart/albedo.png",
                 team: Some("shared:grubcraft/landmarks/heart/team.png"),
+            )),
+        ),
+        (
+            name: "Shrine Stone",
+            source: "shared:grubcraft/landmarks/marks/shrine.glb",
+            height: 2.45,
+            keep_origin: true,
+            clips: { "Idle": "Idle", "Walk": "Idle", "Run": "Idle" },
+            lod_triangles: (1850, 900, 450, 180),
+            textures: Some((
+                albedo: "shared:grubcraft/landmarks/marks/albedo.png",
+                team: Some("shared:grubcraft/landmarks/marks/team.png"),
+            )),
+        ),
+        (
+            name: "Rally Pennant",
+            source: "shared:grubcraft/landmarks/marks/flag.glb",
+            height: 2.5,
+            keep_origin: true,
+            clips: { "Idle": "Idle", "Walk": "Idle", "Run": "Idle" },
+            lod_triangles: (900, 600, 300, 140),
+            textures: Some((
+                albedo: "shared:grubcraft/landmarks/marks/albedo.png",
+                team: Some("shared:grubcraft/landmarks/marks/team.png"),
+            )),
+        ),
+        (
+            name: "Waystation Ruin",
+            source: "shared:grubcraft/landmarks/marks/waystation.glb",
+            height: 1.75,
+            keep_origin: true,
+            clips: { "Idle": "Idle", "Walk": "Idle", "Run": "Idle" },
+            lod_triangles: (1100, 700, 350, 150),
+            textures: Some((
+                albedo: "shared:grubcraft/landmarks/marks/albedo.png",
+                team: Some("shared:grubcraft/landmarks/marks/team.png"),
+            )),
+        ),
+        (
+            name: "Waystation Crates",
+            source: "shared:grubcraft/landmarks/marks/cache.glb",
+            height: 0.7,
+            keep_origin: true,
+            clips: { "Idle": "Idle", "Walk": "Idle", "Run": "Idle" },
+            lod_triangles: (200, 140, 90, 50),
+            textures: Some((
+                albedo: "shared:grubcraft/landmarks/marks/albedo.png",
+                team: Some("shared:grubcraft/landmarks/marks/team.png"),
+            )),
+        ),
+        (
+            name: "Relic Barrow",
+            source: "shared:grubcraft/landmarks/marks/barrow.glb",
+            height: 1.3,
+            keep_origin: true,
+            clips: { "Idle": "Idle", "Walk": "Idle", "Run": "Idle" },
+            lod_triangles: (1450, 800, 400, 170),
+            textures: Some((
+                albedo: "shared:grubcraft/landmarks/marks/albedo.png",
+                team: Some("shared:grubcraft/landmarks/marks/team.png"),
+            )),
+        ),
+        (
+            name: "Hermit Hollow",
+            source: "shared:grubcraft/landmarks/marks/hollow.glb",
+            height: 1.6,
+            keep_origin: true,
+            clips: { "Idle": "Idle", "Walk": "Idle", "Run": "Idle" },
+            lod_triangles: (1450, 800, 400, 170),
+            textures: Some((
+                albedo: "shared:grubcraft/landmarks/marks/albedo.png",
+                team: Some("shared:grubcraft/landmarks/marks/team.png"),
+            )),
+        ),
+        (
+            name: "Titan Scar",
+            source: "shared:grubcraft/landmarks/marks/scar.glb",
+            height: 0.3,
+            keep_origin: true,
+            clips: { "Idle": "Idle", "Walk": "Idle", "Run": "Idle" },
+            lod_triangles: (2000, 1000, 450, 180),
+            textures: Some((
+                albedo: "shared:grubcraft/landmarks/marks/albedo.png",
+                team: Some("shared:grubcraft/landmarks/marks/team.png"),
             )),
         ),
     ],

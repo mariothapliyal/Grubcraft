@@ -1,13 +1,14 @@
 //! How the Titan's Heart looks and beats: its model's clip, the colour of its
 //! veins and how brightly they glow, from the battle's [`HeartView`] alone.
 
-use gc_render::{BEACON_HIGHLIGHT, SoldierInstance};
+use gc_render::SoldierInstance;
 use gc_sim::{HeartPace, HeartView};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use crate::Party;
 use crate::buildings;
-use crate::models::{self, Action, Pose};
+use crate::landmarks::lit_instance;
+use crate::models::{Action, Pose};
 
 /// The model's name in the pack (`assets-src/buildings/landmarks.ron`).
 pub const MODEL: &str = "Titan Heart";
@@ -80,17 +81,7 @@ pub fn beat(heart: &HeartView, parties: &[Party], time: f32) -> Beat {
 impl Beat {
     /// The model's instance standing at `at` (tiles, `y` the ground).
     pub fn instance(&self, at: Vec3, pose: Pose) -> SoldierInstance {
-        let [r, g, b] = self.color;
-        SoldierInstance {
-            pos: [at.x, at.z],
-            facing: [0.0, 1.0],
-            frames: pose.rows,
-            flags: models::pose_flags(pose, BEACON_HIGHLIGHT, false),
-            // A beacon's last byte is how brightly its team parts shine.
-            color: [r, g, b, (self.lit * 255.0).round() as u8],
-            scale: 1.0,
-            ..Default::default()
-        }
+        lit_instance(Vec2::new(at.x, at.z), pose, self.color, self.lit)
     }
 
     /// Its light at night: where, in what colour (the veins' hue at full

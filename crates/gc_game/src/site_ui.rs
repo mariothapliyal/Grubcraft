@@ -74,12 +74,13 @@ impl Running {
             return None;
         }
         let kind = s.setup.kind;
-        if kind == SiteKind::Caravan && s.caravan.is_none() && s.taken.is_none() {
+        let settled = self.site_settled(k);
+        if kind == SiteKind::Caravan && settled && s.caravan.is_none() && s.taken.is_none() {
             let title = site_marks::kind_name(kind).to_string();
             return Some((title, vec!["Gone on its way".to_string()]));
         }
         let secs = site_marks::leaves_in_secs(s.leaves, self.world.tick_count());
-        let (title, mut lines) = site_marks::site_tip(kind, site_marks::settled(s), secs);
+        let (title, mut lines) = site_marks::site_tip(kind, settled, secs);
         if kind == SiteKind::Caravan && s.caravan.is_some() {
             lines.push("Click it to rob it".to_string());
         }
@@ -89,22 +90,37 @@ impl Running {
     /// A mark on the ground at each shown site (dark once taken).
     pub fn push_site_marks(&mut self) {
         let (side, all) = (self.sandbox.side, self.reveal_all);
-        for s in (self.world.sites().iter()).filter(|s| site_marks::shown(s, side, all)) {
-            let at = from_fx_vec(s.setup.at);
-            site_marks::push_mark(
-                &mut self.instances,
-                at,
-                s.setup.kind,
-                site_marks::settled(s),
-            );
+        for (k, s) in self.world.sites().iter().enumerate() {
+            if site_marks::shown(s, side, all) {
+                let at = from_fx_vec(s.setup.at);
+                let settled = self.settled_sites.get(k) == Some(&true);
+                site_marks::push_mark(&mut self.instances, at, s.setup.kind, settled);
+            }
+        }
+    }
+
+    /// Whether site `k` was settled when the viewer last saw it: a rival
+    /// taking one out of sight is not told.
+    pub fn site_settled(&self, k: usize) -> bool {
+        self.settled_sites.get(k) == Some(&true)
+    }
+
+    /// Look again at the sites in sight.
+    pub fn refresh_settled_sites(&mut self) {
+        let sites = self.world.sites();
+        self.settled_sites.resize(sites.len(), false);
+        for (s, known) in sites.iter().zip(&mut self.settled_sites) {
+            if self.reveal_all || self.fog.sees_at(from_fx_vec(s.setup.at)) {
+                *known = site_marks::settled(s);
+            }
         }
     }
 
     /// The shown sites for the minimap, as (spot, colour) pairs.
     pub fn site_dots(&self) -> Vec<(Vec2, [u8; 3])> {
         (self.shown_sites())
-            .map(|(_, s)| {
-                let color = site_marks::mark_color(s.setup.kind, site_marks::settled(s));
+            .map(|(k, s)| {
+                let color = site_marks::mark_color(s.setup.kind, self.site_settled(k));
                 (self.site_spot(s), color)
             })
             .collect()

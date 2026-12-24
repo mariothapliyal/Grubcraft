@@ -119,6 +119,21 @@ The thing a Conquest match is fought over stands at the centre of the map: a hal
 
 The veins are the model's team parts, lit by the shader's beacon rule (`BEACON_HIGHLIGHT`), and the Heart casts its own light at night. A pack without the model draws it as two boxes.
 
+## Shrines, rally flags and frontier sites
+
+The other marks of a Conquest map are small models in the same pack, built by `design/landmarks/source/marks.py` with one atlas between them and drawn by `gc_game::landmarks`. All are drawing only: nothing collides with them, and the rings round them stay as they were, because they say how far to stand.
+
+| Mark | Model | What shines |
+|---|---|---|
+| Shrine | a standing stone of Titan bone with carved lines and a crystal between two horns, 2.45 tiles high | dull while unheld, the holder's colour while held (the holder shows only while in sight) |
+| Rally flag | a swallow-tailed pennant on a pole in a cairn, waving | the cloth is the player's colour (no glow) |
+| Ruined waystation | posts, a lantern, a broken cart; crates while untaken | the lantern, amber |
+| Relic barrow | a mound with a bone doorway and a sealed slab | the carving on the slab, red |
+| Hermit's hollow | a hide lean-to under a root, a fire | the fire |
+| Titan scar | a split with heaved plates of scabbed crust | a thin wound-red line |
+
+A site taken is dark. A lost caravan is its own regiment and has no model. A site is drawn once the viewer has found it, as its ring is. A pack without the models leaves the rings, and draws the Shrine and the rally flag as boxes.
+
 ## Morale standards
 
 A shaken regiment plants a standard at its centre, so its nerve reads from the field without the old blinking square:

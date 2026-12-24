@@ -217,8 +217,13 @@ impl Running {
         );
         for &h in self.selected.structures() {
             buildings::push_rim(&self.world, h, ground, &mut self.instances);
-            let colour = color_of(parties, self.sandbox.side);
-            buildings::push_rally(&self.world, h, colour, &mut self.instances);
+            if art
+                .as_ref()
+                .is_none_or(|art| art.landmarks.pennant.is_none())
+            {
+                let colour = color_of(parties, self.sandbox.side);
+                buildings::push_rally(&self.world, h, colour, &mut self.instances);
+            }
         }
         if ![scenery::Model::GrubSeep, scenery::Model::MarrowVein]
             .iter()
