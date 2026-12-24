@@ -1,0 +1,30 @@
+"""Cycles render of exported glbs with their PBR textures (Blender render, not the game).
+python render_tex.py out.png res view1,view2 glb1 [glb2 ...]  (glbs are placed side by side along X per view)"""
+import sys, math, bpy, mathutils
+from PIL import Image
+out, res, views = sys.argv[1], int(sys.argv[2]), sys.argv[3].split(',')
+glbs = sys.argv[4:]
+CAMS = {'hands': (0.55, -1.5, 1.45, 0, 0.3, 1.05, 50), 'hands2': (-0.7, -1.3, 1.3, 0, 0.3, 1.0, 50), 'front': (0, -5.0, 1.15, 0, 0, 1.05, 42), 'back': (0, 5.0, 1.15, 0, 0, 1.05, 42), 'side': (5.0, 0, 1.15, 0, 0, 1.05, 42), 'top': (0, -2.6, 4.4, 0, 0, .95, 42),
+        'close': (0.25, -1.55, 1.55, 0, 0, 1.4, 60), 'closeb': (-0.25, 1.55, 1.55, 0, 0, 1.4, 60)}
+ims = []
+for g in glbs:
+    for vw in views:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.import_scene.gltf(filepath=g)
+        sc = bpy.context.scene
+        for o in bpy.data.objects:
+            if o.type == 'MESH':
+                for m in o.data.materials:
+                    m.use_backface_culling = True
+        s = bpy.data.lights.new('s', 'SUN'); s.energy = 3.2; so = bpy.data.objects.new('s', s); sc.collection.objects.link(so); so.rotation_euler = (math.radians(50), 0, math.radians(-30))
+        w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (.6, .63, .68, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 1.0
+        sc.render.engine = 'CYCLES'; sc.cycles.samples = 24; sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False
+        sc.render.resolution_x = res; sc.render.resolution_y = int(res * 1.3)
+        sc.view_settings.view_transform = 'Standard'
+        px, py, pz, tx, ty, tz, lens = CAMS[vw]
+        cam = bpy.data.cameras.new('c'); cam.lens = lens; co = bpy.data.objects.new('c', cam); sc.collection.objects.link(co); sc.camera = co
+        co.location = (px, py, pz); co.rotation_euler = (mathutils.Vector((tx, ty, tz)) - mathutils.Vector((px, py, pz))).to_track_quat('-Z', 'Y').to_euler()
+        fn = '/tmp/claude-0/work/_t.png'; sc.render.filepath = fn; bpy.ops.render.render(write_still=True); ims.append(Image.open(fn).convert('RGB'))
+W = Image.new('RGB', (sum(i.width for i in ims), ims[0].height)); x = 0
+for i in ims: W.paste(i, (x, 0)); x += i.width
+W.save(out)
