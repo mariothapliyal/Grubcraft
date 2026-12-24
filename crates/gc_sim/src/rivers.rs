@@ -982,6 +982,14 @@ impl Rivers {
         self.stretches[s].at
     }
 
+    /// The steps of river from tile `(x, y)` down to its mouth, as
+    /// [`dams::Dam::reach`] counts them (`None` off the rivers).
+    pub fn reach_at(&self, x: i32, y: i32) -> Option<u16> {
+        crate::terrain::index_in(self.side, x, y)
+            .filter(|&i| self.stretch_of[i] != NONE)
+            .map(|i| self.reach[i])
+    }
+
     /// When front `f` reaches the top of stretch `s`, and how high, if it
     /// is still to come down on it (see [`Reading::coming`]).
     ///
