@@ -173,8 +173,7 @@ impl Lore {
 
     /// What its breaking point is lower by.
     pub(crate) fn nerve(self) -> u8 {
-        NERVE_BREAK * self.level(Effect::Nerve)
-            + crate::standards::TROPHY_BREAK * self.trophies()
+        NERVE_BREAK * self.level(Effect::Nerve) + crate::standards::TROPHY_BREAK * self.trophies()
     }
 
     /// Damage it does to buildings, in percent.
@@ -348,8 +347,7 @@ impl Research {
     /// [`crate::standards`]).
     pub(crate) fn hang(&mut self, player: PlayerId, trophies: u8) {
         if let Some(lore) = self.lore.get_mut(usize::from(player)) {
-            lore.0 = lore.0 & !(3 << TROPHIES_SHIFT)
-                | u16::from(trophies.min(3)) << TROPHIES_SHIFT;
+            lore.0 = lore.0 & !(3 << TROPHIES_SHIFT) | u16::from(trophies.min(3)) << TROPHIES_SHIFT;
         }
     }
 

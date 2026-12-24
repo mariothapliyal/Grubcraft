@@ -638,7 +638,8 @@ fn a_regiment_digs_in_where_it_stands_and_loses_it_by_going() {
 #[test]
 fn rooted_shooters_reach_further() {
     let reach = bows().range.floor_int();
-    let hurt = |tricks: u32, off: i32| harm(with(tricks, bows()), foot(), (100, 100 - off), SOUTH, 0);
+    let hurt =
+        |tricks: u32, off: i32| harm(with(tricks, bows()), foot(), (100, 100 - off), SOUTH, 0);
     assert_eq!(hurt(tricks::ROOT, reach), 0);
     let shot = |tricks: u32| {
         let mut w = world(&[with(tricks, bows()), foot()]);
@@ -711,7 +712,14 @@ fn striders_leap_the_last_stretch_into_a_charge() {
         let me = spawn(&mut w, 0, MINE, 100, 90, SOUTH);
         let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
         if braced {
-            order(&mut w, 1, Command::Brace { regiment: foe, on: true });
+            order(
+                &mut w,
+                1,
+                Command::Brace {
+                    regiment: foe,
+                    on: true,
+                },
+            );
         }
         let before = hp(&w, foe);
         attack(&mut w, 0, me, foe);

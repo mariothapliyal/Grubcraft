@@ -3395,7 +3395,8 @@ impl Combat {
                 && self.sacs.len() < tricks::SACS_MOST
                 && let Some(unit) = (0..units.len()).find(|&u| units[u].has(tricks::LARVA_SAC))
             {
-                self.sacs.push((vs.owner[v], unit as crate::UnitId, vs.aim[v]));
+                self.sacs
+                    .push((vs.owner[v], unit as crate::UnitId, vs.aim[v]));
             }
             let Some(j) = regs.resolve(vs.target[v]) else {
                 if self.tell {

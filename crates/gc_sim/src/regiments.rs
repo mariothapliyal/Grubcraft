@@ -2211,6 +2211,8 @@ impl Regiments {
                 0
             },
             spored: self.spores_left[i] > 0,
+            dug_in: self.dug_in(i),
+            rung: self.rung_left[i] > 0,
             hunting: plan.hunt.is_some(),
             diverted: plan.diverted,
             abouts: self.abouts[i],
@@ -2961,6 +2963,10 @@ pub struct RegimentView {
     /// aim (see [`crate::tricks`]).
     pub acid: u8,
     pub spored: bool,
+    /// Dug in or rooted where it stands (see [`crate::tricks`]).
+    pub dug_in: bool,
+    /// Its armour rings from a Sonic Pulse: less defence for a while.
+    pub rung: bool,
     /// On an attack-move (see [`crate::orders`]).
     pub hunting: bool,
     /// On an attack-move and turned aside to fight what it met.

@@ -10,7 +10,7 @@ use crate::conquest::ConquestUnit;
 use crate::events::Event;
 use crate::scenario::DRILL_UNITS;
 use crate::test_util::{BARRACKS, conquest, order, seconds, spawn};
-use crate::{Command, RegimentHandle, UnitStats, World, tricks, veterancy};
+use crate::{Command, RegimentHandle, UnitStats, World, standards, tricks, veterancy};
 
 const LINE: u16 = 0;
 /// What [`LINE`] cocoons into.
@@ -71,7 +71,11 @@ fn fell(w: &mut World, h: RegimentHandle, rank: u8) {
     w.tick(&[]);
     assert!(w.regiments.resolve(h).is_none());
     let left = w.standards().unwrap().iter().count() - before;
-    assert_eq!(left, usize::from(rank >= 2), "rank {rank}");
+    assert_eq!(
+        left,
+        usize::from(rank >= standards::LEAST_RANK),
+        "rank {rank}"
+    );
 }
 
 fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) {
@@ -130,7 +134,9 @@ fn a_standard_brought_home_gives_the_next_of_its_kind_the_fallens_rank() {
         assert!(matches!(
             home[..],
             [Event::StandardHome {
-                owner: 0, by: 0, ..
+                owner: 0,
+                by: 0,
+                ..
             }]
         ));
         assert_eq!(w.standards().unwrap().iter().count(), 0);
@@ -176,8 +182,16 @@ fn an_enemy_hangs_it_as_a_trophy_and_three_count() {
             matches!(
                 all[..],
                 [
-                    Event::StandardTaken { owner: 0, by: 1, .. },
-                    Event::StandardHome { owner: 0, by: 1, .. }
+                    Event::StandardTaken {
+                        owner: 0,
+                        by: 1,
+                        ..
+                    },
+                    Event::StandardHome {
+                        owner: 0,
+                        by: 1,
+                        ..
+                    }
                 ]
             ),
             "{all:?}"
