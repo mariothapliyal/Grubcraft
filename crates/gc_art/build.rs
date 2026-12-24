@@ -25,6 +25,13 @@ fn main() {
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
     let joined = join_models(&assets, &out_dir);
     println!("cargo:rustc-env=JOINED={}", slashed(&joined));
+    // A development build with `assets/revamp/LOOSE` (git-ignored) there
+    // reads the joined pack from disk as it runs: embedded, it is copied some
+    // six times over by a build, a gigabyte and more each time.
+    println!("cargo:rustc-check-cfg=cfg(loose_models)");
+    if cfg!(unix) && assets.join("revamp/LOOSE").exists() {
+        println!("cargo:rustc-cfg=loose_models");
+    }
     // The revamp's trees, bushes and rocks, or an empty file without them.
     let mut plants = assets.join("revamp/plants/scenery.pak");
     println!("cargo:rerun-if-changed={}", plants.display());
@@ -33,6 +40,25 @@ fn main() {
         std::fs::write(&plants, []).expect("write an empty plant pack");
     }
     println!("cargo:rustc-env=PLANTS={}", slashed(&plants));
+    // The factions' ground textures, the same. (In folders of their own: the
+    // packs in `revamp` itself are joined with the models.)
+    let mut ground = assets.join("revamp/faction-ground/faction-ground.pak");
+    println!("cargo:rerun-if-changed={}", ground.display());
+    if !ground.exists() {
+        ground = out_dir.join("no-faction-ground");
+        std::fs::write(&ground, []).expect("write an empty ground pack");
+    }
+    println!("cargo:rustc-env=FACTION_GROUND={}", slashed(&ground));
+    // The battle effects' picture sheets (`gc_artbake --effects`), which are
+    // not in the repository yet: an empty file where there are none.
+    let effects = assets.join("revamp/effects/effects.pak");
+    // (Cargo takes a missing file for a changed one, every time.)
+    if effects.exists() {
+        println!("cargo:rerun-if-changed={}", effects.display());
+    }
+    let sheets = std::fs::read(&effects).unwrap_or_default();
+    let sheets = write_afresh(&out_dir, "effects", &sheets);
+    println!("cargo:rustc-env=EFFECTS={}", slashed(&sheets));
 }
 
 /// Join the soldier pack (`assets/models.pak`) and every building pack
@@ -107,16 +133,21 @@ fn join_models(assets: &Path, out_dir: &Path) -> PathBuf {
         eprintln!("error: the joined model pack does not load: {e}");
         std::process::exit(1);
     }
-    // Under a new name each time: the compiler keeps what it assembled from
-    // a path it has seen (an incremental build), whatever the file says now.
+    write_afresh(out_dir, "models", &bytes)
+}
+
+/// Write a file to embed, under a new name each time: the compiler keeps what
+/// it assembled from a path it has seen (an incremental build), whatever the
+/// file says now.
+fn write_afresh(out_dir: &Path, stem: &str, bytes: &[u8]) -> PathBuf {
     for old in std::fs::read_dir(out_dir).into_iter().flatten().flatten() {
         let name = old.file_name().to_string_lossy().into_owned();
-        if name.starts_with("models") && name.ends_with(".pak") {
+        if name.starts_with(stem) && name.ends_with(".pak") {
             let _ = std::fs::remove_file(old.path());
         }
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let joined = out_dir.join(format!("models-{}.pak", now.map_or(0, |t| t.as_millis())));
-    std::fs::write(&joined, bytes).expect("write joined model pack");
-    joined
+    let path = out_dir.join(format!("{stem}-{}.pak", now.map_or(0, |t| t.as_millis())));
+    std::fs::write(&path, bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    path
 }

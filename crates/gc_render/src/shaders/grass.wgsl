@@ -68,6 +68,10 @@ fn blade_growth(xz: vec2<f32>, h0: f32, eco: vec4<f32>) -> f32 {
     }
     let marks = textureSampleLevel(trample_map, rock_sampler, xz / MARKS_WINDOW, 0.0) * marks_fade(xz);
     k *= 1.0 - 0.85 * smoothstep(0.05, 0.6, max(marks.x, marks.z));
+    // None in a ditch (DITCH in ecology.rs).
+    if (u32(textureLoad(ecology, vec2<i32>(xz), 0).b * 255.0 + 0.5) & 1u) == 1u {
+        return 0.0;
+    }
     return k * (1.0 - 0.75 * eco.z);
 }
 

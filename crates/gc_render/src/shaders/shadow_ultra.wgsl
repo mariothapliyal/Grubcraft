@@ -185,7 +185,7 @@ fn sunlight_taps(world: vec3<f32>, n: vec3<f32>, taps: u32) -> f32 {
 
 // ---- the sun's light in the air
 
-const SHAFT_STEPS: u32 = select(12u, 6u, REAL);
+const SHAFT_STEPS: u32 = select(12u, 8u, REAL);
 // The Henyey-Greenstein anisotropy of the air, and the share of a lit column
 // the air's own colour already holds: a column lit more than that adds the
 // sun's light (up to 0.15 of its colour times the strength), one lit less
@@ -283,7 +283,17 @@ fn shaft_light(world: vec3<f32>) -> vec3<f32> {
         // More taps near the eye, where the air in view is: spaced as t to
         // the one and a half (the last covers an eighth of the reach).
         let s = reach * t * sqrt(t);
-        lit += air_light(near_eye + near_ray * s, far_eye + far_ray * s, spiral_at(i, 8.0) * spread);
+        // The first and last taps count for the stretch out to their end of
+        // the ray. Counted alike, only the pixels whose last tap comes down
+        // to the ground would see its shadow: dark specks in the air.
+        var share = 1.0;
+        if i == 0u {
+            share = 0.5 + jitter;
+        } else if i == SHAFT_STEPS - 1u {
+            share = 1.5 - jitter;
+        }
+        lit += share
+            * air_light(near_eye + near_ray * s, far_eye + far_ray * s, spiral_at(i, 8.0) * spread);
     }
     lit /= f32(SHAFT_STEPS);
     shaft_is = g.sun_color.rgb * (strength * (lit - SHAFT_BASE));

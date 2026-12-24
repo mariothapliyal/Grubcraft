@@ -134,20 +134,30 @@ With `GC_REAL=1`, on High and Ultra, the ground no longer paints the water into 
 - **The waves** are one repeating picture made at load (`water_waves.rs`: slope, height and a lace of foam, 512 across), read at four sizes turned to the wind, with gusts lying on the water in patches. A current carries its own copy in two fading phases.
 - **The mirror** is the sky and its clouds, and the banks, trees and hills found by following the ray over the height map. Soldiers and buildings are not in it.
 - **White water** where the bed is shallow and the current fast, down the falls, along an open shore, and on the crests in a gale. The threads down a fall are read along fixed ways and mixed; turned to the slope itself they tore into specks, since a slight bend swings a picture far off so far from the map's corner.
-- **Flood**: silt by how far the level stands over its own.
+- **Flood**: silt by how far the level stands over its own, stirred up while it rises or falls and sinking to a quarter over about half a minute once it stands, so a full reservoir runs clear. Where a flood or a dam makes a step in the level, white water is drawn down it.
 - **Ice**: in a cold winter's shallows, or as thick as the rules say: clear dark ice, white ice, plates parted by long cracks, and snow.
 
 ### What the rules can tell it
 
 `Renderer::set_river_low` (how far below its level a tile runs, as below a dam), `set_water_tiles` (ice and the holes in it) and `set_channels` (a dug moat or channel and how full it is). Nothing in the game calls them yet: the rules come with the water rules pull request.
 
+### Ditches: the ground cut under moats (`ground_cut.rs`)
+
+`Renderer::set_ground_cuts` takes the middle line of every channel dug now, as straight stretches (the pieces' own lines, corner to corner included), each saying whether another line is dug close beside it. The ground is lowered 0.65 of a tile there, under the models' bed at half a tile, and comes back up under their lip between 0.42 and 0.56 from the line. Give it with `set_channels`, which lays the water 0.12 under the ground.
+
+The ground's vertices are half a tile apart, so a chunk with a ditch in it is drawn, while at the finest level, from indices of its own: sixteen pieces to each quad the ditch touches, the quads round those fanned to meet them. An index carries its vertex's drop in its upper bits, so there is no new texture, no new binding and no `discard` (which would cost every pixel of ground on Apple's GPU). It is drawn the same way into the shadow maps. Bare soil is painted inside, so a ditch without its model still reads as one, though its slanted sides show steps. No grass blades grow in it (the lowest bit of the ecology map's canopy byte). Past 128 tiles from the eye the ground is not cut.
+
+What a moat does not change: soldiers still stand at the ground's height, plants are hidden only where the game counts a building's footprint, and a channel should end at the river's bank, not in it.
+
 ### What it costs
 
-Measured on the cloud's software renderer (llvmpipe, 640 by 380 pixels, Ultra, Marrowmere, frames 20 to 26, old water and new in turn, two runs each; not a Mac's figure): a view half full of lake went from 361 to 378 ms a frame to 448, a river view from 360 to 397 to 423 to 476, so about a fifth more. Most of it is `fs_water`; the mesh and the draw that dims the bed cost about what the old water did. What keeps it down: the mirror's march is skipped where the land is too far off to show, and the current's waves where nothing flows. Not measured on a real GPU.
+Measured on the cloud's software renderer (llvmpipe, 640 by 380 pixels, Ultra, Marrowmere, frames 20 to 26, old water and new in turn, two runs each; not a Mac's figure): a view half full of lake went from 361 to 378 ms a frame to 448, a river view from 360 to 397 to 423 to 476, so about a fifth more. Most of it is `fs_water`; the mesh and the draw that dims the bed cost about what the old water did. What keeps it down: the mirror's march is skipped where the land is too far off to show, and the current's waves where nothing flows. On Mario's Mac (Ultra, 2560 by 1520, the forest lake view, the first version) the whole frame took 41.6 ms with the old water and 41.2 with the new, so no difference that could be measured; a view full of water has not been timed there.
+
+Ditches, the same way (a view of 58 tiles of moat): the frame went from 509 to 517 ms to 590 to 617. Without a moat nothing changed. The software renderer pays for each triangle, of which a moat round a whole town adds about 60,000; not timed on a real GPU.
 
 ### The dev knob
 
-`GC_VIEWS="X,Z,YAW,PITCH,DISTANCE[,RISE,ICE,LOW,MEN];..."` holds the camera at each view in turn for `GC_VIEW_FRAMES` frames (4) with the interface hidden, raising or lowering the rivers by tiles and freezing them (0 to 1) as asked, and setting a regiment down at X,Z. Left out, the water is the match's own, so it works on a replay (`--watch`) too. With `GC_SHOT` it takes the same pictures every run.
+`GC_VIEWS="X,Z,YAW,PITCH,DISTANCE[,RISE,ICE,LOW,MEN];..."` holds the camera at each view in turn for `GC_VIEW_FRAMES` frames (4) with the interface hidden, raising or lowering the rivers by tiles and freezing them (0 to 1) as asked, and setting a regiment down at X,Z. Left out, the water is the match's own, so it works on a replay (`--watch`) too. With `GC_SHOT` it takes the same pictures every run. `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from place to place, each full of that much water.
 
 ## Ultra textures, stage 1 (2026-11-29)
 
@@ -865,3 +875,51 @@ Lavapipe at 1280 by 720, `--gpu-times --no-governor`, 40 frames, GPU time per fr
 - Whether the near map's cascade seams show when the camera moves (the blend is over the outer 10% of the square), and whether the shafts or the wide shadow edges (Overcast, Storm) show grain or crawl in motion.
 - Whether Ultra feels like a tier above High, or only like High with more soft shadows.
 - The near pass's cost on a real GPU, and whether the governor sheds the shadows early enough on a real Mac.
+
+## The factions' ground (2026-12-25)
+
+In the realistic look on Ultra, the ground of each faction's land (docs/33) is
+drawn from textures: twelve kits, three a faction, in
+`assets/revamp/faction-ground/faction-ground.pak`. The pack goes in git no more than the
+revamp's other packs do, and without it the lands look as they did.
+
+| Faction | Kits | Laid |
+|---|---|---|
+| Ember Clans | trodden yard, stone paving, tilled plot | paving round the walls, plots of 5 tiles with green or gold crops where the land is open, yards and paths between |
+| Brood | flesh, resin, fringe | resin round the hives and in pools, veined flesh, a fringe that creeps over the soil; the veins pulse |
+| Carrion Concord | ash, slabs, bones | grave slabs round the buildings, burnt and pale ash, drifts of bones |
+| Shard Choir | frost, plates, shards | crystal plates round what sings, frost further out, loose shards; light runs along the plates' cracks |
+
+`faction_ground.rs` holds the pack and `hook`, which puts
+`shaders/faction_ground.wgsl` in the Ultra world shader with three swaps in its
+text. The kits are layers 20 to 31 of the Ultra ground's two arrays, so nothing
+new is bound (about 33 MB of GPU memory). What keeps it cheap:
+
+- The ground under a land that covers it whole is not worked out.
+- A point reads one kit, or two or three where they meet, and none that could
+  not show: each is one read of each array (two in the narrow band where the
+  anti-tiling turn blends).
+- Nothing in `fg_land` depends on the time, so the kept ground holds every
+  land. The old Brood and Choir lands moved, and were worked out afresh each
+  frame. What glows is `fg_glow`, called where the ground is lit, every
+  frame: the Choir's pixels cost one level lookup, the Brood's one only where
+  the pulse is passing, the others' none.
+- It lights nothing itself: the ground is still lit once a pixel.
+
+`GC_FACTION_GROUND=0` leaves the textures out, to compare. How to make the
+textures and the pack again is in `assets-src/MANIFEST.md`.
+
+Measured on the cloud's software renderer (lavapipe, 1280x760, Ultra, the start
+of a match on Ribcage Pass at `--distance 34`, 15 frames, each after a run to
+warm the shader cache). These compare old with new; they say nothing of a real
+GPU's times.
+
+| View | Old land, ms a frame | Textured, ms a frame |
+|---|---|---|
+| Brood, camera still | 1464 | 1193 (-19%) |
+| Brood, all ground redrawn (`--no-kept-ground`) | 1413 | 1435 (+2%) |
+| Choir, camera still | 1116 | 1048 (-6%) |
+| Concord, camera still | 1009 | 1034 (+2%) |
+
+The Clans' ground, in `conquest-ribcage-1v1` at 4:00, was within the runs'
+spread (about 5%) at `--distance 45`, still and redrawn.

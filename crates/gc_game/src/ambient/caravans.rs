@@ -366,7 +366,13 @@ pub fn dust_of(
             continue;
         }
         for w in c.wheels() {
-            fx.footstep(dt, Vec3::new(w.x, ground(w), w.y), c.facing, DUST_PACE);
+            fx.footstep(
+                dt,
+                Vec3::new(w.x, ground(w), w.y),
+                c.facing,
+                DUST_PACE,
+                |_| f32::MIN,
+            );
         }
     }
 }

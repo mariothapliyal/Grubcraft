@@ -39,6 +39,27 @@ pub fn surface(map: &gc_map::Map, t: &gc_sim::terrain::Terrain, at: gc_fixed::Fx
     map.water_at(p.x, p.y) + lift as f32 / HEIGHT_UNITS as f32
 }
 
+/// Where a piece floats, and the way it goes.
+fn lie(p: &Seen, surface: &impl Fn(gc_fixed::FxVec2) -> f32) -> (Vec2, Vec2, f32) {
+    let way = Some(crate::from_fx_vec(p.way))
+        .filter(|w| w.length_squared() > 0.01)
+        .map_or(Vec2::X, Vec2::normalize);
+    let y = surface(p.at) - if p.grounded { AGROUND } else { 0.0 };
+    (crate::from_fx_vec(p.at), way, y)
+}
+
+/// The rafts among `pieces` on tiles `seen`, for the raft model: each one's
+/// middle, way and height.
+pub fn rafts<'a>(
+    pieces: impl Iterator<Item = Seen> + 'a,
+    surface: impl Fn(gc_fixed::FxVec2) -> f32 + 'a,
+    seen: impl Fn((i32, i32)) -> bool + 'a,
+) -> impl Iterator<Item = (Vec2, Vec2, f32)> + 'a {
+    pieces
+        .filter(move |p| p.kind == Kind::Raft && seen((p.at.x.floor_int(), p.at.y.floor_int())))
+        .map(move |p| lie(&p, &surface))
+}
+
 /// The trunks to draw for `pieces`, floating at the river's `surface` at
 /// a point (tiles, see [`surface`]), with the trunk model `tall` tiles
 /// high; only those on tiles `seen`.
@@ -52,11 +73,7 @@ pub fn extras<'a>(
     pieces
         .filter(move |p| seen((p.at.x.floor_int(), p.at.y.floor_int())))
         .flat_map(move |p| {
-            let at = crate::from_fx_vec(p.at);
-            let way = Some(crate::from_fx_vec(p.way))
-                .filter(|w| w.length_squared() > 0.01)
-                .map_or(Vec2::X, Vec2::normalize);
-            let y = surface(p.at) - if p.grounded { AGROUND } else { 0.0 };
+            let (at, way, y) = lie(&p, &surface);
             // Base upstream, so the trunk lies across where the piece is.
             let base = at - way * (LOG_LENGTH / 2.0);
             let turn = turn_of(way);

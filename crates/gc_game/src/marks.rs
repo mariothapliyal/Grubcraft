@@ -156,6 +156,8 @@ impl Running {
                             .map(|(h, _)| h);
                         self.aftermath
                             .wiped(regiment, at, facing, tint, dead, victor);
+                        let faction = self.faction_of(owner);
+                        self.aftermath.raised_by(at, faction);
                         // The crows that come stand on the bodies.
                         (self.aftermath).bodies(regiment, at, lying_bodies(&self.puppets));
                     }

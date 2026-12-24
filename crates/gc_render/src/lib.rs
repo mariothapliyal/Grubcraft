@@ -20,8 +20,10 @@ mod debug_font;
 mod detail;
 mod ecology;
 mod effects;
+mod faction_ground;
 mod grade_lut;
 mod grass;
+mod ground_cut;
 mod ground_ultra;
 mod kept_ground;
 mod lights;
@@ -99,6 +101,8 @@ pub const MAX_BOX_INSTANCES: usize = 65_536;
 pub use baked::BakedTerrain;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
+pub use faction_ground::set_faction_ground;
+pub use ground_cut::GroundCut;
 pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
 pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
@@ -682,6 +686,9 @@ struct TerrainGpu {
     near_bind_group: wgpu::BindGroup,
     /// The heightmap's samples, to stand the near map's square on the ground.
     heights: Vec<u16>,
+    /// What `WorldViews::ecology` shows, which says where ditches are.
+    ecology_map: wgpu::Texture,
+    ecology: Vec<[u8; 4]>,
     heights_side: u32,
     /// The lowest ground of each chunk, in tiles ([`chunk_floors`]).
     chunk_floors: Vec<f32>,
@@ -821,6 +828,8 @@ pub struct Renderer {
     /// The water's own surface, for the realistic look (water.rs), and what it
     /// needs of the map.
     water: Option<water::Water>,
+    /// The ground cut away under dug channels (ground_cut.rs).
+    cuts: ground_cut::Cuts,
     water_ground: Option<water::WaterGround>,
     other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
@@ -1849,6 +1858,7 @@ impl Renderer {
             first_high,
             other: None,
             water: None,
+            cuts: ground_cut::Cuts::default(),
             water_ground: None,
             other_failed: false,
             detail_pack: None,
@@ -2031,6 +2041,25 @@ impl Renderer {
     pub fn set_channels(&mut self, channels: &[ChannelWater]) {
         if let Some(w) = &mut self.water {
             w.set_channels(&self.queue, channels);
+        }
+    }
+
+    /// The ditches the ground is cut away for, all of them each time: the
+    /// middle lines of the channels dug now. Cheap when nothing changed.
+    pub fn set_ground_cuts(&mut self, cuts: &[GroundCut]) {
+        let Some(terrain) = &mut self.terrain else {
+            return;
+        };
+        if (self.cuts).set(&self.device, &self.queue, cuts, terrain.chunks_per_side) {
+            self.cuts.clear_grass(&mut terrain.ecology, terrain.tiles);
+            Self::write_tile_map(
+                &self.queue,
+                &terrain.ecology_map,
+                terrain.tiles,
+                4,
+                bytemuck::cast_slice(&terrain.ecology),
+            );
+            self.land_changes += 1;
         }
     }
 
@@ -2465,6 +2494,7 @@ impl Renderer {
             + self.near_shadow.as_ref().map_or(0, |n| n.bytes)
             + self.particles.rich_bytes()
             + self.terrain_gpu_bytes
+            + self.cuts.bytes()
             + self.world_targets.bytes
             + self
                 .kept_ground
@@ -2683,6 +2713,7 @@ impl Renderer {
     pub fn set_terrain(&mut self, mut t: BakedTerrain) {
         let tiles = t.tiles;
         self.water_ground = t.water.take();
+        self.cuts = ground_cut::Cuts::default();
         if let (Some(w), Some(ground)) = (&mut self.water, &self.water_ground) {
             w.set_map(&self.device, &self.queue, ground);
         }
@@ -2886,6 +2917,8 @@ impl Renderer {
             shadow_bind_group,
             near_bind_group,
             heights: t.heights,
+            ecology_map,
+            ecology: t.ecology,
             heights_side: t.size,
             chunk_floors: t.chunk_floors,
             views,
@@ -3407,6 +3440,8 @@ impl Renderer {
         self.fx_time += dt * self.fx_speed;
         self.particles
             .flush(&self.device, &self.queue, self.fx_time);
+        self.particles
+            .look(&self.queue, frame.view_proj, frame.camera_pos);
 
         let Some(terrain) = self.terrain.as_ref().filter(|_| !self.hidden) else {
             return self.skip();
@@ -3698,6 +3733,13 @@ impl Renderer {
                 if camera_sees || sun_sees || near_sees {
                     let level = self.chunk_levels[(cz * n + cx) as usize] as usize;
                     let instance = chunk_instance(&self.chunk_levels, n, [cx, cz]);
+                    // Up close, ground with a ditch in it has a mesh of its own.
+                    let (level, instance) = if level == 0 && self.cuts.has([cx, cz]) {
+                        let [x, z, word] = instance;
+                        (TERRAIN_LEVELS, [x, z, word | ground_cut::FINE << 10])
+                    } else {
+                        (level, instance)
+                    };
                     if camera_sees {
                         self.visible_chunks.levels[level].push(instance);
                     }
@@ -3933,7 +3975,9 @@ impl Renderer {
             let mut calls = 0;
             for (level, instances) in chunks.levels.iter().enumerate() {
                 let count = instances.len() as u32;
-                if count > 0 {
+                if level == TERRAIN_LEVELS {
+                    calls += self.cuts.draw(pass, instances, first);
+                } else if count > 0 {
                     pass.draw_indexed(level_indices(level), 0, first..first + count);
                     calls += 1;
                 }
@@ -4855,10 +4899,10 @@ enum TerrainPass {
 }
 
 /// The chunks one pass draws, grouped by level of detail so that each
-/// level is one instanced draw.
+/// level is one instanced draw; last, those with a ditch in them.
 #[derive(Clone, Default, PartialEq)]
 struct ChunkList {
-    levels: [Vec<[u32; 3]>; TERRAIN_LEVELS],
+    levels: [Vec<[u32; 3]>; TERRAIN_LEVELS + 1],
 }
 
 impl ChunkList {
