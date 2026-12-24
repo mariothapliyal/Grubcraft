@@ -76,17 +76,28 @@ The game holds the maps of every pack at once. The whole game is to run in 6 GB,
 | 2048 | 16.8 MB | 3.9 GB: too much |
 | 4096 | 67 MB | |
 
-So **1024 is the size to use, and 2048 is for the few models seen closest**. A season or a glass layer costs a third of a material more. GitHub takes no file over 100 MB, and `models.pak` is at 89 MB today: at 1024 the units must be split over several packs, as the buildings are. The baker warns when a pack passes that.
+So **1024 is the usual size, and 2048 is for the models that need it**, by the list in `assets-src/map-sizes.ron`. The camera comes no closer than 14 tiles, where a tile is about 122 pixels tall on a 1080p screen. The list gives each model the smallest size that has 70 texels or more a tile. The big buildings are the ones that need 2048: a man has 200 to 400 texels a tile at 1024, a town hall 30 to 50. A season or a glass layer costs a third of a material more. GitHub takes no file over 100 MB, and the baker warns when a pack passes that.
+
+## Baking every delivery
+
+`python3 tools/gc_artbake/trial.py SHARED OUT` writes a config for each faction's units, buildings, and walls and works, every pack under 90 MB:
+
+- A delivery that replaces one of today's models takes its name, clips, moves and scale. The rest get names of their own: the model's name and its look, cut to the 24 bytes a name may have ("Stone W Battlements Lost").
+- Collapse pieces that come as nodes of one file (`nodes`) become a model each, "Dojo Piece 1" and on, standing in its place in the building. A name is the building's first 15 letters and the number. Small parts are grouped with their neighbours, to 40 pieces at most.
+- The corrected fight library clips (`FIXED.md` beside them) are used on the units they were made for.
+- Models that share a skeleton must stay in one pack, as the Ember men do: their moves belong to the skeleton. Matched kills need not, since joining packs pairs them (`anim/halves`), so the baker only says which halves of a kill a pack lacks.
+
+The packs are not committed.
 
 ## The pack
 
-`models/materials` ([`gc_assets::material`](../crates/gc_assets/src/material.rs)) is a table with one 12-byte record per material: its first block, side, seasons and flags (`CUTOUT`, `SHADED`, `GLASS`). Its layers lie in `models/textures` in this order: albedo and team, normal with occlusion and roughness, emission with metalness, then the seasons it has, then glass. The table is left out of a pack whose materials are all three layers of 512, so packs from before it are unchanged, and `Models::material(n)` answers for both kinds. `ModelTables::append` joins them.
+`models/materials` ([`gc_assets::material`](../crates/gc_assets/src/material.rs)) is a table with one 12-byte record per material: its first block, side, seasons and flags (`CUTOUT`, `SHADED`, `GLASS`). Its layers lie in `models/textures` in this order: albedo and team, normal with occlusion and roughness, emission with metalness, then the seasons it has, then glass. The table is left out of a pack whose materials are all three layers of 512, so packs from before it are unchanged, and `Models::material(n)` answers for both kinds. `ModelTables::append` joins them. One pack holds up to 255 materials, which is what a vertex's byte can name. Joined packs may hold more: a model whose materials no longer fit the byte has the rest of the number in its record (`ModelRecord::first_material`, 0 in every pack from before it).
 
 ## What the renderer must change
 
 Not done here; the renderer has its own thread. Until these are in, **a pack with any material that is not plain must not be joined into the game**: today's upload reads every material as three layers of 512.
 
-1. **`gc_render/src/soldiers.rs`, `upload_materials` and the test before it (`textures`)**: one array of `TEXTURE_SIZE` with `materials() * LAYERS_PER_MATERIAL` layers. It needs an array per side in use (512, 1024, 2048, 4096), filled from `Models::material(n)`: `layers()`, `layer(k)` for the blocks, `side` for the mips. A texture array's limit of 2,048 layers then counts per array.
+1. **`gc_render/src/soldiers.rs`, `upload_materials` and the test before it (`textures`)**: one array of `TEXTURE_SIZE` with `materials() * LAYERS_PER_MATERIAL` layers. It needs an array per side in use (512, 1024, 2048, 4096), filled from `Models::material(n)`: `layers()`, `layer(k)` for the blocks, `side` for the mips. A texture array's limit of 2,048 layers then counts per array. A material's number is the vertex's plus its model's `first_material`, added only where the vertex's own is not 0 (`ModelRecord::painted_with`).
 2. **`shaders/world.wgsl`, `out.layer = (material - 1) * 3`**: becomes a lookup from the material to its array and first layer. `fs_soldier_textured` there and `soldier_ultra.wgsl` read `layer`, `+ 1` and `+ 2` from the one array.
 3. **`soldier_ultra.wgsl`, `material = u32(in.layer / 3)`** finds the Ultra class map by layer: pass the material itself. Each revamped unit also needs a new class map in `detail-ultra.pak`, or none.
 4. **`CUTOUT`**: the albedo's alpha is not team. Discard under `material::CUTOFF` (0.4), in the shadow and depth passes too, with no back-face culling (the textured pipelines cull at `soldiers.rs` and `soldiers_ultra.rs`) and without turning the normal for a back face.
