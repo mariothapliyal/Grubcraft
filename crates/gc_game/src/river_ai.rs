@@ -20,18 +20,96 @@ use crate::conquest;
 use crate::conquest_golden::{Kit, regiments_of};
 use crate::headless::{Headless, Real};
 
-/// A grown map with a river near the first start (as `river_golden`).
-const SEED: u64 = 3;
+/// A grown map with a river near the first start, where a General dams too
+/// (see the probes at the end).
+const SEED: u64 = 18;
 pub(crate) const GROWN: usize = gc_map::SHIPPED.len() + 1 + gc_map::wilds::Wildness::ALL.len();
 pub(crate) const SIDES: [Faction; 2] = [Faction::EmberClans, Faction::EmberClans];
-/// The bridge, across the river near the first start, and where the
-/// rafts go in upstream of it.
-pub(crate) const BRIDGE_Y: i32 = 62;
-pub(crate) const BRIDGE_X: std::ops::RangeInclusive<i32> = 47..=53;
-const RAFT_AT: (i16, i16) = (52, 66);
-/// Where player 0's fighter stands on the west bank beside the bridge's
-/// end, so the bridge is in its sight (a structure is seen only from near).
-const WATCH_AT: (i32, i32) = (44, 61);
+
+/// A bridge's place over the river near the first start, and where the
+/// soldiers and rafts of these tests go by it: found on the land, so a
+/// change to how land grows moves them with the river.
+#[derive(Clone, Debug)]
+pub(crate) struct Site {
+    /// The deck's row, and its tiles along it.
+    pub y: i32,
+    pub deck: std::ops::RangeInclusive<i32>,
+    /// Where the rafts go in, upstream of the bridge, and where the worker
+    /// that tips them stands.
+    pub raft: (i16, i16),
+    tipper: (i32, i32),
+    /// Where three regiments hack at the bridge from, by its end nearer the
+    /// first start. (The first has the bridge in its sight: a structure is
+    /// seen only from near.)
+    by: [(i32, i32); 3],
+}
+
+impl Site {
+    /// The nearest place to the first start on `map` where a river of 5 to
+    /// 8 tiles runs up or down the map between banks a soldier can stand on.
+    fn find(map: &gc_map::Map) -> Option<Site> {
+        let n = map.tiles as i32;
+        let ground = map.tile_ground(&map.nav_costs());
+        let stands = map.standable(&ground);
+        let at = |x: i32, y: i32| (y * n + x) as usize;
+        let wet = |x: i32, y: i32| map.flow[at(x, y)] != 0;
+        let deep = |x: i32, y: i32| wet(x, y) && ground[at(x, y)] != gc_map::Ground::Ford;
+        let stand = |x: i32, y: i32| stands[at(x, y)] && !wet(x, y);
+        let start = conquest::player_starts(map, SIDES.len())[0];
+        // The way along the map a tile's water runs: 1 down it, -1 up it.
+        let runs = |x: i32, y: i32| match map.flow[at(x, y)] & 7 {
+            2 => 1,
+            6 => -1,
+            _ => 0,
+        };
+        let site = |x0: i32, y: i32| {
+            let wide = (1..=9).find(|w| !wet(x0 + w, y))?;
+            let (x1, middle) = (x0 + wide - 1, x0 + wide / 2);
+            let down = runs(middle, y);
+            let sound = (5..=8).contains(&wide)
+                && !wet(x0 - 1, y)
+                && down != 0
+                && (x0..=x1).all(|x| deep(x, y))
+                && (1..=6).all(|k| deep(middle, y - down * k));
+            if !sound {
+                return None;
+            }
+            let near = |x: i32, y: i32, ok: &dyn Fn(i32, i32) -> bool| {
+                (0..5i32)
+                    .flat_map(|r| (-r..=r).flat_map(move |dy| (-r..=r).map(move |dx| (dx, dy))))
+                    .map(|(dx, dy)| (x + dx, y + dy))
+                    .find(|&(x, y)| ok(x, y))
+            };
+            // The raft goes in by the far bank, out of the bridge's way.
+            let (side, end) = if start.0 < x0 { (1, x0) } else { (-1, x1) };
+            let up = y - down * 5;
+            let bank = (1..12).find(|k| !wet(middle + side * k, up))?;
+            let raft = (middle + side * (bank - 1), up);
+            let tipper = near(raft.0 + 2 * side, up, &stand)?;
+            let mut by = [(0, 0); 3];
+            for (k, spot) in by.iter_mut().enumerate() {
+                let (dx, dy) = [(3, -1), (5, 0), (4, 2)][k];
+                *spot = near(end - side * dx, y + dy, &stand)?;
+            }
+            Some(Site {
+                y,
+                deck: x0..=x1,
+                raft: (raft.0 as i16, raft.1 as i16),
+                tipper,
+                by,
+            })
+        };
+        let far = |x: i32, y: i32| (x - start.0).abs().max((y - start.1).abs());
+        let mut places: Vec<(i32, i32, i32)> = (12..n - 12)
+            .flat_map(|y| (12..n - 24).map(move |x| (x, y)))
+            .map(|(x, y)| (far(x, y), y, x))
+            .filter(|&(d, y, x)| (16..=40).contains(&d) && wet(x, y))
+            .collect();
+        places.sort_unstable();
+        places.into_iter().find_map(|(_, y, x)| site(x, y))
+    }
+}
+
 /// Grub the mind's side starts with: the Clans' start (`conquest::start_stores`).
 pub(crate) const START_GRUB: u32 = 250;
 /// How long the river raids run, in seconds of game time.
@@ -44,37 +122,40 @@ pub(crate) struct Raid<'a> {
     pub game: Headless<'a>,
     pub world: World,
     pub minds: Minds,
+    pub site: Site,
 }
 
 /// The raid on its one map, its chances (`luck`) apart: whether debris
 /// strikes a bridge, or jams on it, is a throw of the dice.
 pub(crate) fn raid_set_up(real: &Real, level: Difficulty, grub: u32, luck: u64) -> Raid<'_> {
-    let game = Headless::new(
-        real,
-        conquest::make_map(GROWN, 0, SEED),
-        &SIDES,
-        SEED + luck,
-    );
+    let map = conquest::make_map(GROWN, 0, SEED);
+    let site = Site::find(&map).expect("a river near the first start");
+    let game = Headless::new(real, map, &SIDES, SEED + luck);
     let mut plan = game.plan(Tempo::Swift, Victories::BOTH);
     plan.start[0].0 = grub;
     let mut world = game.world(&plan);
     let mut minds = game.minds();
     minds.add(game.mind(0, level, 0, None));
     game.open(&mut world, World::tick);
-    Raid { game, world, minds }
+    Raid {
+        game,
+        world,
+        minds,
+        site,
+    }
 }
 
 impl Raid<'_> {
-    /// Put a Timber Bridge of `owner`'s across the river at [`BRIDGE_X`],
-    /// [`BRIDGE_Y`].
+    /// Put a Timber Bridge of `owner`'s across the river at its [`Site`].
     pub fn bridge(&mut self, owner: PlayerId) {
         let bridge = self.game.real.building("Timber Bridge");
-        let decks: Vec<_> = BRIDGE_X
+        let y = self.site.y as i16;
+        let decks: Vec<_> = (self.site.deck.clone())
             .map(|x| PlayerCommand {
                 player: owner,
                 command: Command::SpawnStructure {
                     building: bridge,
-                    tile: (x as i16, BRIDGE_Y as i16),
+                    tile: (x as i16, y),
                     turn: 0,
                 },
             })
@@ -93,7 +174,7 @@ impl Raid<'_> {
             player: 0,
             command: Command::SpawnRegiment {
                 unit: fighter,
-                position: gc_fixed::FxVec2::from_ints(WATCH_AT.0, WATCH_AT.1),
+                position: conquest::tile_centre(self.site.by[0]),
                 facing: gc_sim::scenario::NORTH,
             },
         };
@@ -140,7 +221,9 @@ impl Notes {
 #[test]
 fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
     let real = Real::load();
-    let game = Headless::new(&real, conquest::make_map(GROWN, 0, SEED), &SIDES, SEED);
+    let map = conquest::make_map(GROWN, 0, SEED);
+    let site = Site::find(&map).expect("a river near the first start");
+    let game = Headless::new(&real, map, &SIDES, SEED);
     let plan = game.plan(Tempo::Swift, gc_sim::Victories::BOTH);
     let mut world = game.world(&plan);
     let mut minds = game.minds();
@@ -149,12 +232,12 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
     let worker = Kit::of(&real.data, &real.table, SIDES[0]).worker;
     let bridge = real.building("Timber Bridge");
     // The bridge, the mind's.
-    let decks: Vec<_> = BRIDGE_X
+    let decks: Vec<_> = (site.deck.clone())
         .map(|x| PlayerCommand {
             player: 0,
             command: Command::SpawnStructure {
                 building: bridge,
-                tile: (x as i16, BRIDGE_Y as i16),
+                tile: (x as i16, site.y as i16),
                 turn: 0,
             },
         })
@@ -166,7 +249,7 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
         player: 1,
         command: Command::SpawnRegiment {
             unit: worker,
-            position: gc_fixed::FxVec2::from_ints(54, 67),
+            position: conquest::tile_centre(site.tipper),
             facing: gc_sim::scenario::NORTH,
         },
     };
@@ -182,8 +265,8 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
     // once the jam threatens it (stage 5), and a braced tile has more.
     let hp = |w: &World| -> Vec<u32> {
         let s = w.structures().unwrap();
-        (BRIDGE_X)
-            .filter_map(|x| s.iter().find(|v| v.tile == (x, BRIDGE_Y)))
+        (site.deck.clone())
+            .filter_map(|x| s.iter().find(|v| v.tile == (x, site.y)))
             .map(|v| v.hp * 1000 / v.max_hp.max(1))
             .collect()
     };
@@ -201,13 +284,13 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
         // A raft every 8 seconds for the first two minutes.
         if t.is_multiple_of(8 * TICKS_PER_SECOND)
             && t < 120 * TICKS_PER_SECOND
-            && world.takes_raft(1, i32::from(RAFT_AT.0), i32::from(RAFT_AT.1))
+            && world.takes_raft(1, i32::from(site.raft.0), i32::from(site.raft.1))
         {
             cmds.push(PlayerCommand {
                 player: 1,
                 command: Command::Dump {
                     regiment: tipper,
-                    tile: RAFT_AT,
+                    tile: site.raft,
                 },
             });
         }
@@ -215,18 +298,16 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
         // and walk off (one alone is beaten off by the mind's soldiers
         // before the tile is hurt enough to mend).
         let deck = (world.structures().unwrap().iter())
-            .find(|v| v.tile == (50, BRIDGE_Y))
+            .find(|v| v.tile == ((site.deck.start() + site.deck.end()) / 2, site.y))
             .map(|v| (v.handle, v.hp * 100 / v.max_hp));
         if t == 145 * TICKS_PER_SECOND {
             fighters = regiments_of(&world, 1, fighter);
-            // On the west bank beside the bridge's end (the river north of
-            // the deck is deep).
-            for (x, y) in [(46, BRIDGE_Y - 1), (44, BRIDGE_Y - 1), (45, BRIDGE_Y + 2)] {
+            for at in site.by {
                 cmds.push(PlayerCommand {
                     player: 1,
                     command: Command::SpawnRegiment {
                         unit: fighter,
-                        position: gc_fixed::FxVec2::from_ints(x, y),
+                        position: conquest::tile_centre(at),
                         facing: gc_sim::scenario::NORTH,
                     },
                 });
@@ -256,7 +337,7 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
                     player: 1,
                     command: Command::MoveTo {
                         regiment,
-                        target: gc_fixed::FxVec2::from_ints(62, 72),
+                        target: conquest::tile_centre(site.tipper),
                         facing: None,
                         files: 0,
                         pace: gc_fixed::Fx::ZERO,
@@ -350,7 +431,7 @@ fn computer_players_brace_bridges_rafts_threaten() {
         player: 1,
         command: Command::SpawnRegiment {
             unit: worker,
-            position: gc_fixed::FxVec2::from_ints(54, 67),
+            position: conquest::tile_centre(raid.site.tipper),
             facing: gc_sim::scenario::NORTH,
         },
     };
@@ -373,13 +454,13 @@ fn computer_players_brace_bridges_rafts_threaten() {
             && t < 120 * TICKS_PER_SECOND
             && raid
                 .world
-                .takes_raft(1, i32::from(RAFT_AT.0), i32::from(RAFT_AT.1))
+                .takes_raft(1, i32::from(raid.site.raft.0), i32::from(raid.site.raft.1))
         {
             cmds.push(PlayerCommand {
                 player: 1,
                 command: Command::Dump {
                     regiment: tipper,
-                    tile: RAFT_AT,
+                    tile: raid.site.raft,
                 },
             });
         }
@@ -389,8 +470,8 @@ fn computer_players_brace_bridges_rafts_threaten() {
             let up = s.iter().any(|v| {
                 v.owner == 0
                     && v.building == braced
-                    && v.tile.1 == BRIDGE_Y
-                    && BRIDGE_X.contains(&v.tile.0)
+                    && v.tile.1 == raid.site.y
+                    && raid.site.deck.contains(&v.tile.0)
             });
             if up {
                 braced_at = Some(t);
@@ -425,9 +506,7 @@ fn watchers(world: &World, tiles: &[(i32, i32)]) -> Vec<(i32, i32)> {
 #[test]
 fn computer_players_dam_and_open_the_spillway() {
     let real = Real::load();
-    // A grown map with a ford 30 tiles from the first start, toward the
-    // second, and another below it.
-    let seed = 11;
+    let seed = SEED;
     let game = Headless::new(&real, conquest::make_map(GROWN, 0, seed), &SIDES, seed);
     let mut plan = game.plan(Tempo::Swift, Victories::BOTH);
     plan.start[0] = (6000, 3000);
@@ -518,45 +597,14 @@ fn computer_players_dam_and_open_the_spillway() {
     );
 }
 
-/// Seeds and places for this file's bridge, when the land changes:
+/// The bridge's place on each seed's land, for choosing [`SEED`]:
 /// `cargo test --release -p gc_game river_sites -- --ignored --nocapture`.
 #[test]
 #[ignore = "a probe: prints places for the bridge"]
 fn river_sites() {
-    let flows = |map: &gc_map::Map, x: i32, y: i32| {
-        let f = map.flow[(y * map.tiles as i32 + x) as usize];
-        (f >> 3, f & 7)
-    };
-    for seed in 1..60 {
-        let map = conquest::make_map(GROWN, 0, seed);
-        let n = map.tiles as i32;
-        let ground = map.tile_ground(&map.nav_costs());
-        let stands = map.standable(&ground);
-        let at = |x: i32, y: i32| (y * n + x) as usize;
-        let starts = conquest::player_starts(&map, 2);
-        let wet = |x: i32, y: i32| map.flow[at(x, y)] != 0;
-        for y in 30..n - 30 {
-            for x0 in 30..n - 30 {
-                let Some(wide) = (5..=8).find(|w| !wet(x0 + w, y)) else {
-                    continue;
-                };
-                let x1 = x0 + wide - 1;
-                let far = |s: (i32, i32)| (s.0 - x0).abs().max((s.1 - y).abs());
-                let dry = [
-                    (x0 - 1, y - 1), (x0 - 3, y - 1), (x0 - 2, y + 2), (x1 + 1, y + 5), (x0 - 1, y), (x1 + 1, y),
-                ];
-                if !(x0..=x1).all(|x| wet(x, y) && ground[at(x, y)] != gc_map::Ground::Ford)
-                    || !(12..40).contains(&far(starts[0]))
-                    || far(starts[1]) < 70
-                    || !dry.iter().all(|&(x, y)| stands[at(x, y)] && !wet(x, y))
-                    || !wet(x1 - 1, y + 4)
-                {
-                    continue;
-                }
-                let run: Vec<_> = (0..5).map(|k| flows(&map, x1 - 2, y + k)).collect();
-                println!("seed {seed} x {x0}..={x1} y {y} start {:?} {run:?}", starts[0]);
-            }
-        }
+    for seed in 1..40 {
+        let site = Site::find(&conquest::make_map(GROWN, 0, seed));
+        println!("seed {seed} {site:?}");
     }
 }
 
@@ -579,14 +627,15 @@ fn dam_sites() {
         let mut minds = game.minds();
         minds.add(game.mind(0, Difficulty::General, 0, None));
         game.open(&mut world, World::tick);
-        let (mut up, mut full) = (None, None);
-        while world.tick_count() < 9 * 60 * TICKS_PER_SECOND && full.is_none() {
+        let (mut up, mut full, mut most) = (None, None, 0);
+        while world.tick_count() < 12 * 60 * TICKS_PER_SECOND && full.is_none() {
             let mut cmds = Vec::new();
             minds.tick(&world, &mut cmds);
             world.tick(&cmds);
             let r = world.flood().rivers();
             if let Some(d) = r.dams().first() {
                 up.get_or_insert(world.tick_count() / TICKS_PER_SECOND);
+                most = most.max(r.dam_level(0));
                 if r.dam_level(0) * 3 >= DAM_CREST * 2 {
                     let below = gc_ai::river::below_dam(r, d.stretch());
                     let fords: usize = (r.ford_groups())
@@ -605,9 +654,12 @@ fn dam_sites() {
                 let v = st.iter().find(|v| v.handle == *h);
                 v.map(|v| (v.tile, v.turn))
             };
-            (d.owner(), d.tiles().iter().filter_map(at).collect::<Vec<_>>())
+            (
+                d.owner(),
+                d.tiles().iter().filter_map(at).collect::<Vec<_>>(),
+            )
         });
-        println!("seed {seed} start {start:?} up {up:?} full, ford tiles below {full:?} {tiles:?}");
+        println!("seed {seed} start {start:?} up {up:?} full, ford tiles below {full:?} level {most} of {DAM_CREST} {tiles:?}");
     };
     std::thread::scope(|s| {
         for _ in 0..3 {

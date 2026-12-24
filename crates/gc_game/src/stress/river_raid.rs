@@ -13,9 +13,7 @@ use gc_sim::rivers::debris::RAFT_GRUB;
 use super::arena::Real;
 use super::{Report, Scenario};
 use crate::conquest_golden::{Kit, regiments_of};
-use crate::river_ai::{
-    BRIDGE_X, BRIDGE_Y, Notes, RAID_SECONDS, Raid, SIDES, START_GRUB, raid_set_up,
-};
+use crate::river_ai::{Notes, RAID_SECONDS, Raid, SIDES, START_GRUB, raid_set_up};
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "river-raid",
@@ -44,8 +42,8 @@ fn raid(real: &Real, report: &mut Report, luck: u64) {
     let workers = regiments_of(&raid.world, 0, worker);
     let bridge_hp = |raid: &Raid| -> u32 {
         let s = raid.world.structures().unwrap();
-        BRIDGE_X
-            .filter_map(|x| s.iter().find(|v| v.tile == (x, BRIDGE_Y)).map(|v| v.hp))
+        (raid.site.deck.clone())
+            .filter_map(|x| s.iter().find(|v| v.tile == (x, raid.site.y)).map(|v| v.hp))
             .sum()
     };
     let full = bridge_hp(&raid);
