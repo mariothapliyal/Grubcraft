@@ -171,6 +171,7 @@ mod tests {
             role,
             finished,
             hp,
+            takes_fire: true,
             part: Part::None,
         }
     }

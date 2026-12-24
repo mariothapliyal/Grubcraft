@@ -113,7 +113,9 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         a.a,
     );
     // Men have a tone each; a building has none.
-    if REAL && abs(tone) > 0.004 {
+    if is_engine(tone) {
+        albedo = mix(engine_paint(albedo, in.team_color), albedo, a.a);
+    } else if REAL && abs(tone) > 0.004 {
         albedo = side_cloth(albedo, in.team_color, e.a, a.a);
     } else if REAL {
         albedo = weathered(albedo, e.a);

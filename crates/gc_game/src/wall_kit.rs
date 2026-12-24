@@ -130,7 +130,7 @@ fn stand(wall: &str) -> Option<(f32, f32)> {
 
 /// The pack's name for `wall`'s look `look`: names hold 24 bytes, so the
 /// wall's is cut to make room (as `trial.py` cuts it).
-fn look_name(wall: &str, look: &str) -> String {
+pub(crate) fn look_name(wall: &str, look: &str) -> String {
     let room = NAME_BYTES - look.len() - 1;
     format!("{} {look}", wall[..wall.len().min(room)].trim_end())
 }
@@ -312,6 +312,12 @@ impl WallKit {
         })
     }
 
+    /// Whether it takes fire: a log palisade does, stone, bone and crystal
+    /// only crack.
+    pub fn takes_fire(&self) -> bool {
+        self.burnt.is_some()
+    }
+
     /// The run model a finished wall tile shows (for its height).
     pub fn run(&self) -> usize {
         self.runs[0]
@@ -347,7 +353,7 @@ impl WallKit {
             }
         };
         let half = t.dir * (t.len / 2.0);
-        let hp = s.hp * 100 / s.max_hp.max(1);
+        let hp = (crate::siege::health(s.hp, s.max_hp) * 100.0 + 0.001) as u32;
         let post = match self.worn {
             Some(worn) if s.finished() && hp < BROKEN_BELOW => Some(worn.post),
             _ => self.post,

@@ -123,6 +123,10 @@ fn vs_battle_fx(p: FxIn) -> FxOut {
     out.sun = g.sun_color.rgb * sunlight_soft(middle, vec3<f32>(0.0, 1.0, 0.0));
     out.sky = ambient_light(vec3<f32>(0.0, 0.5, 0.0));
     out.fires = min(local_lights(middle, vec3<f32>(0.0, -0.5, 0.0)), vec3<f32>(4.0));
+    if p.sheet.y == FX_FIRE {
+        // A flame takes no light: how far up its picture it is, from the foot.
+        out.fires = vec3<f32>(1.0 - uv.y - p.play.y);
+    }
     // `finish` is linear in its colour: two probes give both parts.
     let f0 = finish(vec3<f32>(0.0), middle);
     let f1 = finish(vec3<f32>(1.0), middle);
@@ -182,7 +186,11 @@ fn fs_battle_fx(in: FxOut) -> @location(0) vec4<f32> {
         // through it.
         a = first.g * in.tint.a * edge_fade;
         lit = vec3<f32>(0.035) * (in.sun + in.sky);
-        own = fx_fire_ramp(first.r * in.play.y) * (in.tint.a * edge_fade);
+        // The burning pool at its foot would lie over a roof as a white slab:
+        // the flames come up out of what burns, reddest where they leave it.
+        let foot = smoothstep(0.02, 0.24, in.fires.x);
+        own = fx_fire_ramp(first.r * in.play.y * mix(0.5, 1.0, foot))
+            * (in.tint.a * edge_fade * mix(0.12, 1.0, foot));
     } else if kind == FX_SMOKE || kind == FX_BURST {
         if first.a < 0.004 && kind == FX_SMOKE {
             discard;
