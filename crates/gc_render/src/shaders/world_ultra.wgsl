@@ -291,6 +291,11 @@ fn ug_albedo(layer: i32, base: vec3<f32>, tex: vec3<f32>) -> vec3<f32> {
         chroma = min(chroma, 0.35);
         own = 0.0;
     }
+    if REAL && g.quality.y < 0.5 {
+        // The scan leads: more of its own light and dark, and its own colour.
+        let r = pow(ratio, vec3<f32>(1.35));
+        return mix(base * muted(r, max(chroma, 0.7)), tex * 0.75, max(own, 0.3));
+    }
     return mix(base * muted(ratio, chroma), tex, own);
 }
 
@@ -327,6 +332,9 @@ struct UgOut {
 fn ug_slot(layer: i32, ta: vec4<f32>, base: vec3<f32>, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m: f32) -> UgOut {
     var o: UgOut;
     o.col = ug_albedo(layer, base, ta.rgb);
+    if REAL && layer == 4 {
+        o.col = real_earth(o.col) * 1.1;
+    }
     let n = ug_normal(layer, xz, dx, dy, m);
     o.tilt = n.xy;
     o.ao = n.w;

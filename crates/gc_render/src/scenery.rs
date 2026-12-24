@@ -85,7 +85,10 @@ pub(crate) fn shader_source_for(high: bool) -> String {
         crate::rock::world_source_for(high),
         SWAY_MAX,
         POSITION_SCALE,
-        crate::variant::select(include_str!("shaders/scenery.wgsl"), high)
+        crate::variant::select(
+            &crate::real::text("scenery.wgsl", include_str!("shaders/scenery.wgsl")),
+            high
+        )
     )
 }
 

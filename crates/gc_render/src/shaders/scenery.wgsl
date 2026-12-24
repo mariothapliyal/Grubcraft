@@ -433,6 +433,9 @@ fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0
         albedo = albedo * mix(vec3<f32>(1.0), muted(far.ratio, 0.5), in.leaf * 0.55);
     }
 //#endif
+    if REAL {
+        albedo = real_leaf(albedo, select(select(0.0, in.leaf, in.kind != DETAIL_NONE), 1.0, in.kind == DETAIL_FOLIAGE));
+    }
     albedo *= 1.0 - OCCLUDED_DARK * in.occ;
     albedo *= 1.0 - WET_DARK * drench(n);
     let unsnowed = albedo;

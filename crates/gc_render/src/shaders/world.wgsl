@@ -1256,7 +1256,7 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
                 petal = srgb_to_linear(vec3<f32>(0.82, 0.4, 0.66));
             }
             let off = (vec2<f32>(hash2(cell + vec2<f32>(3.0, 9.0)), hash2(cell + vec2<f32>(13.0, 2.0))) - 0.5) * 0.4;
-            let bloom = 1.0 - smoothstep(0.1, 0.22, length(fract(grain) - 0.5 - off));
+            let bloom = (1.0 - smoothstep(0.1, 0.22, length(fract(grain) - 0.5 - off) * select(1.0, 1.9, REAL))) * select(1.0, 0.7, REAL);
             // The wash is one colour across the drift; only the blooms take
             // their cell's petal, or each cell would show as a tinted square.
             let flower = bloom * step(0.4, hash2(cell)) * (0.5 + 0.5 * fine);
@@ -1949,6 +1949,9 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).rgb;
         grass = ecology_grass(grass, eco, xz);
     }
+    if REAL {
+        grass = mix(real_grass(grass, eco.x, xz), real_earth(soil), real_bare(xz) * 0.85);
+    }
     let dry = srgb_to_linear(vec3<f32>(0.62, 0.55, 0.33));
     let bone = srgb_to_linear(vec3<f32>(0.85, 0.8, 0.68));
     let grass_in = smoothstep(0.16, 0.26, h);
@@ -1961,6 +1964,9 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     albedo = albedo * (0.88 + v);
     if g.quality.x > 0.5 {
         albedo = ecology_soil(albedo, soil, eco);
+    }
+    if REAL {
+        albedo = mix(real_earth(albedo), albedo, grass_in * (1.0 - dry_in));
     }
 
     // Rock: where the surface is steeper than the walkable 0.6 a tile
@@ -2247,7 +2253,7 @@ fn wet_bank(xz: vec2<f32>, depth: f32) -> f32 {
 // the highland's cold) and the season's on it. Tint comes from the
 // ground-tint map where the map has lands, else the plain teal.
 fn water_albedo(xz: vec2<f32>) -> vec3<f32> {
-    var a = srgb_to_linear(WATER_BODY);
+    var a = srgb_to_linear(select(WATER_BODY, vec3<f32>(0.11, 0.24, 0.24), REAL));
     if textureDimensions(ground_tint).x > 1u {
         let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
         let tint = textureSampleLevel(ground_tint, soft_sampler, xz / tiles, 0.0);
@@ -2331,7 +2337,7 @@ fn shore_foam(xz: vec2<f32>, depth: f32, steep: f32, pixel: f32, t: f32, ultra: 
         let ring = smoothstep(reach * 1.25, r2, depth) * (1.0 - smoothstep(r2, r2 * 1.2, depth));
         f += ring * lace * 0.6 * (1.0 - swash);
     }
-    return clamp(f, 0.0, 1.0);
+    return (clamp(f, 0.0, 1.0)) * select(1.0, 0.35, REAL);
 }
 
 // Specks that ride the current (flotsam): a grid slid along with the water

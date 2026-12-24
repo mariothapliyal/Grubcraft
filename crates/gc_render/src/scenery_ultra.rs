@@ -29,7 +29,12 @@ fn ultra() -> &'static str {
 /// scenery.wgsl (`variant.rs`), with LF line ends.
 fn standard() -> &'static str {
     static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LF.get_or_init(|| crate::variant::select(include_str!("shaders/scenery.wgsl"), true))
+    LF.get_or_init(|| {
+        crate::variant::select(
+            &crate::real::text("scenery.wgsl", include_str!("shaders/scenery.wgsl")),
+            true,
+        )
+    })
 }
 
 /// A piece of `fs_scenery` the Ultra shader replaces: from the line that

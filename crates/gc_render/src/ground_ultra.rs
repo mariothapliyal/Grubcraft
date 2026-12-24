@@ -19,7 +19,10 @@ use crate::{CHUNK_INSTANCE_BYTES, Hdr, Target, make_pipeline, rock};
 /// span lines, so everything matches on LF text.
 fn ultra() -> &'static str {
     static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LF.get_or_init(|| include_str!("shaders/world_ultra.wgsl").replace("\r\n", "\n"))
+    LF.get_or_init(|| {
+        crate::real::text("world_ultra.wgsl", include_str!("shaders/world_ultra.wgsl"))
+            .replace("\r\n", "\n")
+    })
 }
 
 /// Anisotropy of the Ultra ground sampler: first-person views graze the

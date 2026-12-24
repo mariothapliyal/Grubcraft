@@ -107,3 +107,59 @@ pub(crate) fn read(
             .collect(),
     )
 }
+
+/// `GC_SHOT=N[+M...]:PATH` (a dev knob): the frames, counted from the first
+/// drawn, that a window saves as `PATH-N.png`.
+pub(crate) fn shot_wanted() -> Option<&'static (Vec<u32>, String)> {
+    static SHOT: std::sync::OnceLock<Option<(Vec<u32>, String)>> = std::sync::OnceLock::new();
+    SHOT.get_or_init(|| {
+        let v = std::env::var("GC_SHOT").ok()?;
+        let (frames, path) = v.split_once(':')?;
+        let frames = frames
+            .split('+')
+            .map(|n| n.parse().ok())
+            .collect::<Option<_>>()?;
+        Some((frames, path.to_string()))
+    })
+    .as_ref()
+}
+
+/// Save this frame if `GC_SHOT` asks for it.
+pub(crate) fn shoot(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
+    static FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let Some((frames, path)) = shot_wanted() else {
+        return;
+    };
+    let now = 1 + FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if !frames.contains(&now) {
+        return;
+    }
+    let Some(mut px) = read(device, queue, texture) else {
+        return;
+    };
+    let bgra = matches!(
+        texture.format(),
+        wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm
+    );
+    for p in px.as_chunks_mut::<4>().0 {
+        if bgra {
+            p.swap(0, 2);
+        }
+        p[3] = 255;
+    }
+    let save = || -> Result<(), Box<dyn std::error::Error>> {
+        let file = std::fs::File::create(format!("{path}-{now}.png"))?;
+        let mut png = png::Encoder::new(
+            std::io::BufWriter::new(file),
+            texture.width(),
+            texture.height(),
+        );
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        png.write_header()?.write_image_data(&px)?;
+        Ok(())
+    };
+    if let Err(e) = save() {
+        eprintln!("GC_SHOT: {e}");
+    }
+}

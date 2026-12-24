@@ -31,6 +31,7 @@ mod particle_atlas;
 mod particles;
 mod post;
 mod quality;
+mod real;
 mod rock;
 mod scenery;
 mod scenery_ultra;
@@ -1130,7 +1131,9 @@ impl Renderer {
         options: RendererOptions,
     ) -> Result<Renderer, InitError> {
         let (surface, adapter) = open_adapter(target).await?;
-        Renderer::build(Some(surface), adapter, window_width, window_height, options).await
+        // `GC_SHOT` draws into an image, so a covered window still draws.
+        let surface = Some(surface).filter(|_| screen::shot_wanted().is_none());
+        Renderer::build(surface, adapter, window_width, window_height, options).await
     }
 
     /// A renderer that draws into an image in memory instead of a window,
@@ -1962,7 +1965,7 @@ impl Renderer {
 
     /// Light and grade the world as `look` says, from the next frame on.
     pub fn set_look(&mut self, look: Look) {
-        self.look = look;
+        self.look = real::look(look);
     }
 
     /// Which looks to draw from the next frame on: the Graphics preset's
@@ -4074,6 +4077,7 @@ impl Renderer {
             t.resolve(&mut encoder);
         }
         self.queue.submit([encoder.finish()]);
+        screen::shoot(&self.device, &self.queue, surface_texture.texture());
         if let screen::Drawn::Window(t) = surface_texture {
             self.queue.present(t);
         }
