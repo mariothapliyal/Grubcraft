@@ -41,16 +41,16 @@ def _two_hand(cz, sep=0.28):
 
 POSES.update({
     # two-handed thrust, low lunge, spear level at the waist
-    'thrust1': dict(pelvis=(0.0, 0.80, 0.16), lean=16, twist=10, pyaw=0, feet=dict(L=(0.14, 0.60, 8, 0), R=(-0.17, -0.40, -8, 14)), head=(-4, 6),
-                    sword='sheath', spear='level', sp=dict(off=(-0.06, 0.30, 0.14), s=(0, -0.02, 1), ref=0.55), **_two_hand(0.55)),
+    'thrust1': dict(nobanner=True, pelvis=(0.0, 0.76, 0.20), lean=28, twist=16, pyaw=0, feet=dict(L=(0.14, 0.66, 8, 0), R=(-0.17, -0.46, -8, 16)), head=(-6, -14),
+                    sword='sheath', spear='level', sp=dict(off=(-0.06, 0.32, 0.26), s=(0, -0.02, 1), ref=0.55), **_two_hand(0.55)),
     # higher thrust at the chest, shorter step
-    'thrust2': dict(pelvis=(0.0, 0.86, 0.10), lean=10, twist=6, pyaw=0, feet=dict(L=(0.14, 0.46, 6, 0), R=(-0.15, -0.30, -6, 10)), head=(-3, 4),
-                    sword='sheath', spear='level', sp=dict(off=(-0.08, 0.42, 0.12), s=(0, 0.28, 1), ref=0.55), **_two_hand(0.55)),
+    'thrust2': dict(nobanner=True, pelvis=(0.0, 0.82, 0.14), lean=20, twist=12, pyaw=0, feet=dict(L=(0.14, 0.52, 6, 0), R=(-0.15, -0.34, -6, 12)), head=(-4, -11),
+                    sword='sheath', spear='level', sp=dict(off=(-0.08, 0.46, 0.24), s=(0, 0.28, 1), ref=0.55), **_two_hand(0.55)),
     # running charge, spear low at the hip, tip down
-    'charge': dict(pelvis=(0.0, 0.86, 0.12), lean=16, twist=-6, pyaw=0, feet=dict(L=(0.11, 0.52, 3, 0), R=(-0.11, -0.46, -3, 34, 0.18)), head=(2, 5),
-                   sword='sheath', spear='level', sp=dict(off=(-0.08, 0.16, 0.22), s=(0, -0.16, 1), ref=0.55), **_two_hand(0.55, 0.22)),
+    'charge': dict(nobanner=True, pelvis=(0.0, 0.82, 0.16), lean=26, twist=-10, pyaw=0, feet=dict(L=(0.11, 0.52, 3, 0), R=(-0.11, -0.46, -3, 34, 0.18)), head=(3, -12),
+                   sword='sheath', spear='level', sp=dict(off=(-0.08, 0.18, 0.30), s=(0, -0.16, 1), ref=0.55), **_two_hand(0.55, 0.22)),
     # braced against the shove: weight back, spear angled up, feet skidding
-    'pushed': dict(pelvis=(0.0, 0.80, -0.06), lean=-8, twist=4, pyaw=0, feet=dict(L=(0.15, 0.36, 10, 0), R=(-0.15, -0.28, -10, 0)), head=(-2, -4),
+    'pushed': dict(nobanner=True, pelvis=(0.0, 0.76, -0.12), lean=-14, twist=8, pyaw=0, feet=dict(L=(0.15, 0.30, 10, 0), R=(-0.15, -0.42, -10, 0)), head=(-2, -5),
                    sword='sheath', spear='level', sp=dict(off=(-0.05, 0.38, 0.16), s=(0, 0.45, 1), ref=0.5), **_two_hand(0.5)),
 })
 
@@ -83,19 +83,21 @@ POSES['body3'] = dict(pelvis=(0.0, 0.16, 0.0), lean=14, twist=0, pyaw=0, head=(0
 
 
 VARIANTS = {
-    1: dict(name='A', banner=True, sode=2, kote=False, jaw=1.0, nose=1.0, brow=1.0, hatR=0.235, hatH=0.112),
-    2: dict(name='B', banner=False, sode=0, kote=False, jaw=0.90, nose=0.88, brow=0.8, hatR=0.255, hatH=0.098),
-    3: dict(name='C', banner=True, bw=0.07, sode=1, kote=True, jaw=1.10, nose=1.10, brow=1.35, hatR=0.222, hatH=0.128),
+    1: dict(name='A', banner=True, sode=2, kote=False, jaw=1.0, nose=1.0, brow=1.0, hatR=0.235, hatH=0.112, lidy=0.0040, lidl=-0.0080),
+    2: dict(name='B', banner=False, sode=0, kote=False, jaw=0.90, nose=0.88, brow=0.8, hatR=0.255, hatH=0.098, lidy=0.0034, lidl=-0.0076),
+    3: dict(name='C', banner=True, bw=0.07, sode=1, kote=True, jaw=1.10, nose=1.10, brow=1.35, hatR=0.222, hatH=0.128, lidy=0.0037, lidl=-0.0078),
+    4: dict(name='H', banner=True, bw=0.07, sode=3, kote=True, jaw=1.12, nose=1.05, brow=1.45, hatR=0.236, hatH=0.118, lidy=0.0035, lidl=-0.0077),
 }
 
 
 class LOD:
     def __init__(self, level):
         self.level = level
-        self.f = {0: 1.30, 1: 0.42, 2: 0.10}[level]
+        self.f = {0: 1.30, 1: 0.42, 2: 0.10, 3: 4.5}[level]
+        self.foldx = 1.7 if level == 3 else 1.0
         import geom
-        geom.CAP[0] = {0: 3, 1: 2, 2: 1}[level]
-        geom.RBOX_N[0] = {0: 3, 1: 2, 2: 1}[level]
+        geom.CAP[0] = {0: 3, 1: 2, 2: 1, 3: 5}[level]
+        geom.RBOX_N[0] = {0: 3, 1: 2, 2: 1, 3: 5}[level]
 
     def n(self, a, mn=4):
         if self.level == 2: mn = max(3, int(mn * 0.7))

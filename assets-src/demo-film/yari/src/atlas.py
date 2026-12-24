@@ -1,5 +1,7 @@
 """Atlas layout shared by geometry (UV) and texture painting. 2048 x 2560."""
-W, H = 2048, 2560
+import os
+K = int(os.environ.get("ATLAS_SCALE", "1"))
+W, H = 2048 * K, 2560 * K
 S = W
 # name -> (x, y, w, h) in pixels, y from the TOP of the image (glTF uv).
 RECTS = {
@@ -25,7 +27,8 @@ RECTS = {
     'nobori':  (1024, 2048, 512, 512),
     'wood':    (1536, 2048, 512, 512),
 }
-PAD = 6
+RECTS = {k: tuple(v * K for v in r) for k, r in RECTS.items()}
+PAD = 6 * K
 
 
 def uvrect(mat):

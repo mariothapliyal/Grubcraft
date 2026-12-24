@@ -26,3 +26,9 @@ Hands: mesh-measured on all 12 standing film poses, both hands touch the shaft (
 ## Known flaws
 - Back banners on A and C are rigid sticks on the back: on the supine body they lie under or beside it.
 - Dead-body garments use the standing-cloth generator, so no cloth sag or gravity folds yet.
+
+## Update: faces, weight, banners
+- Battle faces (baked into each variant's face map): A shouting, B teeth bared and clenched, C grim with the jaw set; brows pulled down, upper lids lower, eyes narrowed. The mouths are painted, the head mesh is unchanged.
+- Weight: in `thrust1`, `thrust2`, `charge` the chest leans into the spear, hips and shoulders twist, the head tucks under the hat brim and the front knee bends deeper. `pushed` leans back with the rear leg loaded. Variants differ slightly in lean, twist, head turn and height.
+- No back banner on `thrust1`, `thrust2`, `charge`, `pushed` (it stays on stand, fall and the bodies).
+- Hands re-measured on the meshes: both hands on the shaft in all 12 poses.

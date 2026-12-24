@@ -20,6 +20,9 @@ BODY = {
                                                       'cheek/l-cheek-bones-incr': 0.4, 'cheek/r-cheek-bones-incr': 0.4}),
     3: dict(age=0.62, muscle=0.62, weight=0.64, mods={'head/head-square': 0.7, 'head/head-fat-incr': 0.4, 'chin/chin-prominent-incr': 0.5, 'nose/nose-scale-horiz-incr': 0.6,
                                                       'nose/nose-flaring-incr': 0.4, 'cheek/l-cheek-volume-incr': 0.5, 'cheek/r-cheek-volume-incr': 0.5}),
+    # hero: weathered veteran, broad jaw, heavy brow
+    4: dict(age=0.82, muscle=0.58, weight=0.44, mods={'head/head-square': 0.5, 'chin/chin-prominent-incr': 0.7, 'chin/chin-width-incr': 0.4, 'nose/nose-hump-incr': 0.6,
+                                                      'cheek/l-cheek-bones-incr': 0.5, 'cheek/r-cheek-bones-incr': 0.5, 'forehead/forehead-scale-vert-decr': 0.3}),
 }
 _REST = {}
 
@@ -204,6 +207,9 @@ def solidify_ring_loft(P, thick):
 
 
 # ----------------------------------------------------------------------------- body parts
+SUBDIV = [0]
+
+
 def body_solid(c, mask, name, mat, uvfn, target_tris=None):
     V, F, used, nloops = solid_from_mask(c.rest, c.Vp, mask, name, mat)
     if target_tris is not None and len(F) > target_tris:
@@ -224,6 +230,9 @@ def body_solid(c, mask, name, mat, uvfn, target_tris=None):
                 break
         if not done:
             V, F = V0, F0
+    if SUBDIV[0] and name in ('handL', 'handR', 'footL', 'footR'):
+        import trimesh
+        V, F = trimesh.remesh.subdivide_loop(np.asarray(V, float), np.asarray(F, int), iterations=1)
     UV = uvfn(V)
     p = Part(name, mat, V, F, UV)
     return p
@@ -232,6 +241,7 @@ def body_solid(c, mask, name, mat, uvfn, target_tris=None):
 # ----------------------------------------------------------------------------- the build
 def build2(vid, pose_name, lod):
     D = LOD(lod)
+    SUBDIV[0] = 1 if lod == 3 else 0
     n = D.n
     V = S1.VARIANTS[vid]
     c = make_ctx(vid, pose_name, D)
@@ -261,7 +271,7 @@ def build2(vid, pose_name, lod):
         u = np.where(back, 0.02, u); v = np.where(back, 0.02, v)
         x, y, w, h = R_('face')
         return np.stack([x + np.clip(u, 0, 1) * w, y + np.clip(v, 0, 1) * h], 1)
-    M.add(body_solid(c, c.cl['head'], 'head', 'face', head_uv, target_tris=[5000, 1100, 260][lod]))
+    M.add(body_solid(c, c.cl['head'], 'head', 'face', head_uv, target_tris=([5000, 1100, 260, None][lod])))
     # eyes
     for nm, ep in (('eyeL', eyeL), ('eyeR', eyeR)):
         e = ellipsoid(nm, 'eye', (0, 0, 0), (0.0117, 0.0117, 0.0117), rot('x', 90), nu=n(14, 6), nv=n(10, 4))
@@ -271,7 +281,7 @@ def build2(vid, pose_name, lod):
         if lod < 2:
             M.add(e.transformed(Rh, ep))
             # heavy upper lid and a low lower lid so the eyes are not wide open
-            for ln, off, rad in (('lidU', (0, 0.0050, 0.0012), (0.0130, 0.0090, 0.0130)), ('lidL', (0, -0.0090, 0.0006), (0.0124, 0.0040, 0.0124))):
+            for ln, off, rad in (('lidU', (0, V.get('lidy', 0.0050), 0.0012), (0.0130, 0.0090, 0.0130)), ('lidL', (0, V.get('lidl', -0.0090), 0.0006), (0.0124, 0.0040, 0.0124))):
                 lid = ellipsoid(nm + ln, 'skin', off, rad, nu=n(14, 6), nv=n(8, 4))
                 x0, y0, du, dv = R_('skin'); lid.UV = np.tile([x0 + du * 0.5, y0 + dv * 0.5], (len(lid.V), 1))
                 M.add(lid.transformed(Rh, ep))
@@ -291,8 +301,8 @@ def build2(vid, pose_name, lod):
             x0, y0, du, dv = R_('skin'); fist.UV = np.tile([x0 + du * 0.5, y0 + dv * 0.5], (len(fist.V), 1))
             M.add(fist)
         else:
-            M.add(body_solid(c, c.cl['hand' + s], 'hand' + s, 'skin', skin_uv, target_tris=[2400, 450, 110][lod]))
-        M.add(body_solid(c, c.cl['foot' + s], 'foot' + s, 'tabi', tabi_uv, target_tris=[1300, 300, 70][lod]))
+            M.add(body_solid(c, c.cl['hand' + s], 'hand' + s, 'skin', skin_uv, target_tris=([2400, 450, 110, None][lod])))
+        M.add(body_solid(c, c.cl['foot' + s], 'foot' + s, 'tabi', tabi_uv, target_tris=([1300, 300, 70, None][lod])))
     # ---- spear (held in the closed hand/hands) and short sword at the belt
     sw = info['sword']
     s_, O_ = sw['s'], sw['O']
@@ -313,7 +323,7 @@ def build2(vid, pose_name, lod):
     M.group = 'helmet'
     add_helmet(c, M, V, D)
     M.group = 'banner'
-    if V.get('banner'):
+    if V.get('banner') and not PS.get('nobanner'):
         add_banner(c, M, tor, V, D)
     M.group = None
     return M, c
@@ -337,9 +347,13 @@ def add_garments(c, M, tor, V, D):
     M.add(loft('kimono_torso', 'kimono', np.array(rings), True, True, R_('kimono')))
     # collar
     neck = pose.pt('neck01')
-    if D.level < 2:
+    if D.level != 2:
         cp = np.array([c.S0 + c.ey * 0.53 + c.ez * 0.012 + c.ex * -0.045, c.S0 + c.ey * 0.49 + c.ez * 0.075, c.S0 + c.ey * 0.53 + c.ez * 0.012 + c.ex * 0.045])
         M.add(limb('collar', 'kimono', cp, [(0.020, 0.013)] * 3, n=n(8, 5), uv_rect=R_('kimono'), cap_rings=1))
+    if D.level >= 3:
+        # tenugui wrapped round the neck, hides the neck-to-chest seam
+        nk = [c.S0 + c.ey * 0.49, c.S0 + c.ey * 0.54, pose.pt('neck01'), pose.pt('neck02')]
+        M.add(limb('neckwrap', 'kimono', np.array(nk), [0.066, 0.062, 0.060, 0.058], n=n(24, 8), hint=tuple(c.ez), uv_rect=R_('kimono'), cap_rings=1))
     # sleeves
     for side, sx in SIDES:
         h = c.info['hand' + side]
@@ -360,9 +374,9 @@ def add_garments(c, M, tor, V, D):
         path = [Hh + (Hh - pose.pt('root')) * 0.15, Hh, K, K + (A - K) * 0.5, A]
         hak_end = 0.74
         kf = lambda s: (0.30 * np.clip(s / 0.28, 0, 1) ** 0.8 + 0.18 * np.clip((s - 0.55) / 0.2, 0, 1)) if s < 0.99 else 0.0
-        M.add(limb_garment(c, 'hakama' + side, 'hakama', path, ['leg' + side], n(26, 8), n(24, 8), kf, lambda s: 0.022, fold=0.07, seed=sx + 3,
+        M.add(limb_garment(c, 'hakama' + side, 'hakama', path, ['leg' + side], n(26, 8), n(24, 8), kf, lambda s: 0.022, fold=0.07 * D.foldx, seed=sx + 3,
                            hint=tuple(c.ez), s0=0.0, s1=hak_end, pleats=n(9, 5), pleat_amp=0.05))
-        M.add(limb_garment(c, 'wrap' + side, 'tabi', path, ['leg' + side], n(8, 3), n(16, 8), lambda s: 0.0, lambda s: 0.012, fold=0.04, seed=sx + 9,
+        M.add(limb_garment(c, 'wrap' + side, 'tabi', path, ['leg' + side], n(8, 3), n(16, 8), lambda s: 0.0, lambda s: 0.012, fold=0.04 * D.foldx, seed=sx + 9,
                            hint=tuple(c.ez), s0=0.62, s1=1.0))
     # obi
     r1 = tor.ring(0.0, 0.040, n(28, 10)); r2 = tor.ring(0.085, 0.040, n(28, 10))
@@ -374,7 +388,7 @@ def add_garments(c, M, tor, V, D):
 def add_armour(c, M, tor, V, D):
     n = D.n
     pose, rest = c.pose, c.rest
-    nlame = 4 if D.level < 2 else 2
+    nlame = 5 if D.level >= 3 else (4 if D.level != 2 else 2)
     h0, h1 = 0.03, 0.43
     step = (h1 - h0) / nlame
     for k in range(nlame):
@@ -384,20 +398,29 @@ def add_armour(c, M, tor, V, D):
         o0 = tor.ring(a, fl + 0.006 * (1 - k / nlame), n(36, 12)); o1 = tor.ring(b, fl - 0.004, n(36, 12))
         i0 = tor.ring(a, fl - 0.010, n(36, 12)); i1 = tor.ring(b, fl - 0.014, n(36, 12))
         M.add(tube_solid('do%d' % k, 'lame', np.array([o0, o1]), np.array([i0, i1]), R_('lame')))
+    if D.level >= 3:
+        # modelled lacing: vertical cords (kebiki) over every lame, binding the stack
+        ncord = 44
+        hs_c = np.linspace(h0 + 0.012, h1 + 0.02, 26)
+        for q in range(ncord):
+            phi = 2 * np.pi * (q + 0.5) / ncord
+            dirh = np.cos(phi) * c.ex + np.sin(phi) * c.ez
+            pts = [c.S0 + c.ey * hh + dirh * (float(tor.r(hh, phi)) + 0.034) for hh in hs_c]
+            M.add(limb('dolace%d' % q, 'lacing', np.array(pts), [0.0032] * len(pts), n=6, hint=tuple(dirh), uv_rect=R_('lacing'), cap_rings=1))
     # chest plate
     cen = c.S0 + c.ey * 0.36 + c.ez * (tor.r(0.36, np.pi / 2) + 0.034)
-    if D.level < 2:
+    if D.level != 2:
         M.add(rbox('munaita', 'lacquer', cen, (0.19, 0.11, 0.020), c.Rt, 0.007, R_('lacquer')))
     else:
         M.add(box('munaita', 'lacquer', cen, (0.19, 0.11, 0.020), c.Rt, R_('lacquer')))
     # shoulder straps
-    if D.level < 2:
+    if D.level != 2:
         for sx in (-1, 1):
             sp = np.array([c.S0 + c.ey * 0.42 + c.ez * 0.12 + c.ex * sx * 0.07, c.S0 + c.ey * 0.515 + c.ez * 0.07 + c.ex * sx * 0.10,
                            c.S0 + c.ey * 0.535 + c.ex * sx * 0.115, c.S0 + c.ey * 0.52 - c.ez * 0.07 + c.ex * sx * 0.105, c.S0 + c.ey * 0.42 - c.ez * 0.11 + c.ex * sx * 0.08])
             M.add(limb('watagami%d' % sx, 'lacing', sp, [(0.020, 0.0075)] * 5, n=n(8, 5), hint=tuple(c.ey), uv_rect=R_('lacing'), cap_rings=1))
     # kusazuri
-    npan = 8 if D.level < 2 else 4
+    npan = 10 if D.level >= 3 else (8 if D.level != 2 else 4)
     legs = {}
     for side, sx in SIDES:
         Hh = pose.pt('upperleg01.' + side); K = c.info['knee' + side]
@@ -415,7 +438,7 @@ def add_armour(c, M, tor, V, D):
             side_w = 1.0 if (np.dot(nu, c.ex) * (1 if side == 'L' else -1) > -0.2) else 0.0
             alpha = max(alpha, th * 1.05 + 0.10) if side_w else alpha
         alpha = float(np.clip(alpha, 0.12, 1.0))
-        nrow = 2 if D.level < 2 else 1
+        nrow = 3 if D.level >= 3 else (2 if D.level != 2 else 1)
         for j in range(nrow):
             top = 0.015 - j * 0.100
             na, nh = n(5, 3), n(3, 2)
@@ -430,8 +453,13 @@ def add_armour(c, M, tor, V, D):
                     sdist = j * 0.100 + 0.112 * ih / (nh - 1)
                     G[ia, ih] = top_pt + dn * sdist + dirh * (0.010 * j)
             M.add(patch_solid('kusazuri%d_%d' % (k, j), 'lame', G, 0.008, R_('lame'), normal_hint=nu))
+            if D.level >= 3:
+                for q, fr in enumerate((0.22, 0.78)):
+                    ia = int(round(fr * (na - 1)))
+                    pts = [G[ia, ih] + nu * 0.011 for ih in range(nh)]
+                    M.add(limb('klace%d_%d_%d' % (k, j, q), 'lacing', np.array(pts), [0.0030] * nh, n=6, hint=tuple(nu), uv_rect=R_('lacing'), cap_rings=1))
     # sode (shoulder guards) with kimono sleeve under them
-    ns = V['sode'] if D.level < 2 else min(V['sode'], 2)
+    ns = V['sode'] if D.level != 2 else min(V['sode'], 2)
     for side, sx in SIDES:
         h = c.info['hand' + side]
         S = pose.pt('upperarm01.' + side)
@@ -461,7 +489,7 @@ def add_armour(c, M, tor, V, D):
         d = nz(W - E)
         f_ = nz(c.ez - d * np.dot(c.ez, d))
         l_ = np.cross(d, f_)
-        if V.get('kote') and D.level < 2:
+        if V.get('kote') and D.level != 2:
             for pk in range(3):
                 ang = np.radians(-60 + 60 * pk)
                 Gp = np.zeros((3, 5, 3))
@@ -476,7 +504,7 @@ def add_armour(c, M, tor, V, D):
         K = c.info['knee' + side]; A = c.info['ankle' + side]
         d = nz(A - K)
         f_ = nz(c.ez - d * np.dot(c.ez, d)); l_ = np.cross(d, f_)
-        ng = 5 if D.level < 2 else 3
+        ng = 5 if D.level != 2 else 3
         Gs = np.zeros((ng, ng, 3))
         for i in range(ng):
             for j in range(ng):
@@ -485,7 +513,7 @@ def add_armour(c, M, tor, V, D):
                 cc = K + d * (0.075 + 0.27 * s_)
                 Gs[i, j] = cc + (np.cos(a_) * f_ + np.sin(a_) * l_) * (0.064 - 0.016 * s_ + 0.008)
         M.add(patch_solid('suneate' + side, 'lacquer', Gs, 0.006, R_('lacquer'), normal_hint=f_))
-        if D.level < 2:
+        if D.level != 2:
             for z in (0.10, 0.22, 0.33):
                 M.add(limb('tie%s%.2f' % (side, z), 'cord', np.array([K + d * z, K + d * (z + 0.012)]), [0.0615 - 0.016 * z / 0.34] * 2, n=n(12, 6), hint=tuple(f_), uv_rect=R_('cord'), cap_rings=1))
         # waraji sandal
@@ -494,7 +522,7 @@ def add_armour(c, M, tor, V, D):
         Rf = np.stack([lat * (-1 if np.dot(lat, c.ex) < 0 else 1), uv, fv], 1)
         if np.linalg.det(Rf) < 0:
             Rf[:, 0] *= -1
-        M.add(rbox('waraji' + side, 'straw', B - fv * 0.06 - uv * 0.012, (0.106, 0.024, 0.292), Rf, 0.012, R_('straw')) if D.level < 2 else
+        M.add(rbox('waraji' + side, 'straw', B - fv * 0.06 - uv * 0.012, (0.106, 0.024, 0.292), Rf, 0.012, R_('straw')) if D.level != 2 else
               box('waraji' + side, 'straw', B - fv * 0.06 - uv * 0.012, (0.106, 0.024, 0.292), Rf, R_('straw')))
 
 
