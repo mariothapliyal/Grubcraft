@@ -3926,6 +3926,17 @@ mod tests {
                     .any(|p| n.contains(p))
                 || ["Spike Pit Sprung", "Palisade Tips Lost"].contains(&n)
                 || n.starts_with("Palisade Half Run Stage")
+                // The houses and banners the scenery takes (scenery.rs).
+                || ["Grubfolk ", "Banner ", "Haystack", "Market Stall", "Wattle Fence"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
+                // Small things still drawn as boxes, and sites as marks.
+                || [
+                    "Chips", "Grave", "Item", "Ladder", "Raft", "Shots", "Standard", "Torch",
+                    "Beacon", "Bloodseep", "Hidden Way Hut", "Holding",
+                ]
+                .iter()
+                .any(|p| n.starts_with(p))
         };
         let lost: Vec<&str> = (models.models.iter().enumerate())
             .filter(|(m, r)| r.is_still() && !dressed.contains(m))
