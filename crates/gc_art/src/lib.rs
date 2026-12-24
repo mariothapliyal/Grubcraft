@@ -97,7 +97,7 @@ macro_rules! embed {
 
 embed!(
     /// The soldiers and buildings, joined by the build script.
-    models, "grubcraft_models", concat!(env!("JOINED"), "/models.pak")
+    models, "grubcraft_models", env!("JOINED")
 );
 embed!(
     /// The surface detail layered over the models' own.
