@@ -1891,7 +1891,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 70] = [
+    const KINDS: [&str; 71] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
