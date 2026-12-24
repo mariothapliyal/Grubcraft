@@ -186,10 +186,15 @@ def limb_garment(c, name, mat, path_pts, classes, nrings, nseg, k_fn, off_fn, fo
         ex_prev = ex
         dirs = np.cos(phis)[:, None] * ex[None] + np.sin(phis)[:, None] * ey[None]
         tt = cast.hit(p, dirs, 0.4)
-        tt = np.where(np.isfinite(tt), tt, 0.08)
-        radius_rows.append(tt)
+        radius_rows.append(np.where(np.isfinite(tt), tt, np.nan))
         frames.append((p, dirs))
-    rr = smooth_rows(np.array(radius_rows), 1.2)
+    RR = np.array(radius_rows)
+    for i in range(1, len(RR)):            # rays that miss (open ends) take the neighbouring ring's radius, not a big default
+        RR[i] = np.where(np.isnan(RR[i]), RR[i - 1], RR[i])
+    for i in range(len(RR) - 2, -1, -1):
+        RR[i] = np.where(np.isnan(RR[i]), RR[i + 1], RR[i])
+    RR = np.where(np.isnan(RR), 0.06, RR)
+    rr = smooth_rows(RR, 1.2)
     out = []
     for i, s in enumerate(ss):
         p, dirs = frames[i]
@@ -350,10 +355,10 @@ def add_garments(c, M, tor, V, D):
     if D.level != 2:
         cp = np.array([c.S0 + c.ey * 0.53 + c.ez * 0.012 + c.ex * -0.045, c.S0 + c.ey * 0.49 + c.ez * 0.075, c.S0 + c.ey * 0.53 + c.ez * 0.012 + c.ex * 0.045])
         M.add(limb('collar', 'kimono', cp, [(0.020, 0.013)] * 3, n=n(8, 5), uv_rect=R_('kimono'), cap_rings=1))
-    if D.level >= 3:
-        # tenugui wrapped round the neck, hides the neck-to-chest seam
-        nk = [c.S0 + c.ey * 0.49, c.S0 + c.ey * 0.54, pose.pt('neck01'), pose.pt('neck02')]
-        M.add(limb('neckwrap', 'kimono', np.array(nk), [0.066, 0.062, 0.060, 0.058], n=n(24, 8), hint=tuple(c.ez), uv_rect=R_('kimono'), cap_rings=1))
+    if D.level != 2:
+        # tenugui wrapped round the neck, hides the neck-to-chest seam and the ragged lower rim of the head mesh
+        nk = [c.S0 + c.ey * 0.49, c.S0 + c.ey * 0.54, pose.pt('neck01'), pose.pt('neck02'), pose.pt('neck03'), pose.pt('neck03', 'tail'), pose.pt('neck03', 'tail') + c.ey * 0.028]
+        M.add(limb('neckwrap', 'kimono', np.array(nk), [0.066, 0.062, 0.060, 0.059, 0.058, 0.056, 0.050], n=n(24, 8), hint=tuple(c.ez), uv_rect=R_('kimono'), cap_rings=1))
     # sleeves
     for side, sx in SIDES:
         h = c.info['hand' + side]
@@ -385,6 +390,22 @@ def add_garments(c, M, tor, V, D):
 
 
 # ----------------------------------------------------------------------------- armour
+def uneven(G, down, amp, seed):
+    """plate edge not ruler-straight: the free (last) row wanders by a few mm and its corners are rounded off."""
+    G = np.array(G, float)
+    na = G.shape[0]
+    rng = np.random.default_rng(seed + 101)
+    ph = rng.random(3) * 6.28
+    for ia in range(na):
+        t = ia / max(1, na - 1)
+        wv = 0.5 * np.sin(7 * t + ph[0]) + 0.35 * np.sin(13 * t + ph[1]) + 0.15 * np.sin(23 * t + ph[2])
+        edge = min(t, 1 - t)
+        G[ia, -1] += nz(down) * (wv * amp - max(0.0, 1 - edge / 0.16) ** 2 * 0.0075)
+        if G.shape[1] > 2:
+            G[ia, -2] += nz(down) * (-max(0.0, 1 - edge / 0.12) ** 2 * 0.003)
+    return G
+
+
 def add_armour(c, M, tor, V, D):
     n = D.n
     pose, rest = c.pose, c.rest
@@ -397,6 +418,13 @@ def add_armour(c, M, tor, V, D):
         fl = 0.024
         o0 = tor.ring(a, fl + 0.006 * (1 - k / nlame), n(36, 12)); o1 = tor.ring(b, fl - 0.004, n(36, 12))
         i0 = tor.ring(a, fl - 0.010, n(36, 12)); i1 = tor.ring(b, fl - 0.014, n(36, 12))
+        if D.level != 2:   # uneven lower edge of each lame
+            _ph = np.random.default_rng(k + 31).random(3) * 6.28
+            _t = np.linspace(0, 2 * np.pi, len(o1), endpoint=False)
+            _w = (0.5 * np.sin(5 * _t + _ph[0]) + 0.35 * np.sin(11 * _t + _ph[1]) + 0.15 * np.sin(19 * _t + _ph[2])) * (0.0030 if D.level < 3 else 0.0042)
+            o1 = o1 + c.ey[None] * _w[:, None]; i1 = i1 + c.ey[None] * _w[:, None]
+            _w0 = np.roll(_w, 7) * 0.9
+            o0 = o0 + c.ey[None] * _w0[:, None]; i0 = i0 + c.ey[None] * _w0[:, None]
         M.add(tube_solid('do%d' % k, 'lame', np.array([o0, o1]), np.array([i0, i1]), R_('lame')))
     if D.level >= 3:
         # modelled lacing: vertical cords (kebiki) over every lame, binding the stack
@@ -410,7 +438,7 @@ def add_armour(c, M, tor, V, D):
     # chest plate
     cen = c.S0 + c.ey * 0.36 + c.ez * (tor.r(0.36, np.pi / 2) + 0.034)
     if D.level != 2:
-        M.add(rbox('munaita', 'lacquer', cen, (0.19, 0.11, 0.020), c.Rt, 0.007, R_('lacquer')))
+        M.add(rbox('munaita', 'lacqp', cen, (0.19, 0.11, 0.020), c.Rt, 0.007, R_('lacqp')))
     else:
         M.add(box('munaita', 'lacquer', cen, (0.19, 0.11, 0.020), c.Rt, R_('lacquer')))
     # shoulder straps
@@ -452,7 +480,9 @@ def add_armour(c, M, tor, V, D):
                 for ih in range(nh):
                     sdist = j * 0.100 + 0.112 * ih / (nh - 1)
                     G[ia, ih] = top_pt + dn * sdist + dirh * (0.010 * j)
-            M.add(patch_solid('kusazuri%d_%d' % (k, j), 'lame', G, 0.008, R_('lame'), normal_hint=nu))
+            if D.level != 2:
+                G = uneven(G, dn, 0.0035 if D.level < 3 else 0.0045, k * 7 + j)
+            M.add(patch_solid('kusazuri%d_%d' % (k, j), 'lamep', G, 0.008, R_('lamep'), normal_hint=nu))
             if D.level >= 3:
                 for q, fr in enumerate((0.22, 0.78)):
                     ia = int(round(fr * (na - 1)))
@@ -481,7 +511,9 @@ def add_armour(c, M, tor, V, D):
                 for j in range(nzv):
                     dd = top + 0.070 * j / (nzv - 1)
                     G[i, j] = base + down * dd + wid * z + yaw_n * (0.004 * k + bulge * 0.65)
-            M.add(patch_solid('sode%s%d' % (side, k), 'lame', G, 0.009, R_('lame'), normal_hint=yaw_n))
+            if D.level != 2:
+                G = uneven(G, down, 0.0035 if D.level < 3 else 0.0045, k * 5 + (1 if side == 'L' else 2))
+            M.add(patch_solid('sode%s%d' % (side, k), 'lamep', G, 0.009, R_('lamep'), normal_hint=yaw_n))
     # kote (forearm armour), suneate (shin guards)
     for side, sx in SIDES:
         h = c.info['hand' + side]
@@ -499,7 +531,7 @@ def add_armour(c, M, tor, V, D):
                         a2 = ang + (i - 1) * 0.26
                         dv = np.cos(a2) * f_ + np.sin(a2) * l_
                         Gp[i, j] = E + d * (0.06 + 0.17 * s_) + dv * (0.058 - 0.014 * s_)
-                M.add(patch_solid('kote%s%d' % (side, pk), 'lacquer', Gp, 0.005, R_('lacquer'), normal_hint=np.cos(ang) * f_ + np.sin(ang) * l_))
+                M.add(patch_solid('kote%s%d' % (side, pk), 'lacqp', Gp, 0.005, R_('lacqp'), normal_hint=np.cos(ang) * f_ + np.sin(ang) * l_))
             if False: M.add(limb('cuff' + side, 'lacing', np.array([W - d * 0.075, W - d * 0.030]), [0.0485, 0.0455], n=n(14, 6), hint=tuple(f_), uv_rect=R_('lacing'), cap_rings=1))
         K = c.info['knee' + side]; A = c.info['ankle' + side]
         d = nz(A - K)
@@ -512,7 +544,7 @@ def add_armour(c, M, tor, V, D):
                 a_ = (i / (ng - 1) - 0.5) * 1.5
                 cc = K + d * (0.075 + 0.27 * s_)
                 Gs[i, j] = cc + (np.cos(a_) * f_ + np.sin(a_) * l_) * (0.064 - 0.016 * s_ + 0.008)
-        M.add(patch_solid('suneate' + side, 'lacquer', Gs, 0.006, R_('lacquer'), normal_hint=f_))
+        M.add(patch_solid('suneate' + side, 'lacqp', Gs, 0.006, R_('lacqp'), normal_hint=f_))
         if D.level != 2:
             for z in (0.10, 0.22, 0.33):
                 M.add(limb('tie%s%.2f' % (side, z), 'cord', np.array([K + d * z, K + d * (z + 0.012)]), [0.0615 - 0.016 * z / 0.34] * 2, n=n(12, 6), hint=tuple(f_), uv_rect=R_('cord'), cap_rings=1))

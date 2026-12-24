@@ -65,14 +65,14 @@ def vertex_weights(c, M):
         elif g == 'banner':
             one = 'banner'
         elif g == 'weapon':
-            one = 'weapon.L'
+            one = 'hips'   # sheathed short sword rides the hips; weapon.L carries no weights
         elif g == 'spear':
             one = 'weapon.R'
         elif nm.startswith(('do', 'munaita', 'watagami', 'maedate')):
             one = 'chest'
-        elif nm.startswith('kusazuri'):
-            k = int(nm[len('kusazuri'):].split('_')[0])
-            ang = 2 * np.pi * (k + 0.5) / 8
+        elif nm.startswith(('kusazuri', 'klace')):
+            k = int(nm[len('kusazuri') if nm.startswith('kusazuri') else len('klace'):].split('_')[0])
+            ang = 2 * np.pi * (k + 0.5) / (10 if c.D.level >= 3 else 8)
             one = None
             two = ('thigh.L' if np.sin(ang) >= 0 else 'thigh.R')
         elif nm.startswith('sode'):

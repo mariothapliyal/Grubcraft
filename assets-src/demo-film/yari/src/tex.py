@@ -583,13 +583,45 @@ def paint_wood(P, h, w, rng):
 def bright(t, g):
     return (np.clip(t[0] * g, 0, 1),) + tuple(t[1:])
 
+def edge_chips(rgb, ht, ro, me, rng, under=(92, 58, 40)):
+    """chipped lacquer along every edge of a plate's texture rect: undercoat, bare iron at the very rim, a worn bright lip, a few stray chips."""
+    h, w = ht.shape
+    s_ = w / 512.0
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    dist = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
+    n1 = fbm(h, w, rng, 12, 5); n2 = fbm(h, w, rng, 40, 3)
+    depth = (3.0 + 15.0 * n1 ** 2) * s_ * (0.55 + 0.8 * n2)
+    chip = blur((dist < depth) * 1.0, 0.7 * s_)
+    bare = blur((dist < depth * 0.42) * 1.0, 0.6 * s_)
+    stray = blur(((n2 > 0.80) & (dist < 46 * s_)) * 1.0, 0.8 * s_)
+    chip = np.clip(np.maximum(chip, stray * 0.9), 0, 1)
+    lip = blur((dist < 2.6 * s_) * 1.0, 0.8 * s_) * (1 - chip)
+    und = col(under) * (0.8 + 0.4 * n2[..., None]); iron = col((112, 108, 104)) * (0.8 + 0.4 * n1[..., None])
+    rgb = rgb * (1 - chip[..., None]) + (und * (1 - bare[..., None]) + iron * bare[..., None]) * chip[..., None]
+    rgb = rgb * (1 + 0.22 * lip[..., None])
+    ht = ht - 0.8 * chip - 0.25 * bare + 0.15 * lip
+    ro = ro * (1 - chip) + 0.62 * chip * (1 - 0.35 * bare) - 0.06 * lip
+    me = np.maximum(me, 0.85 * bare)
+    return rgb, ht, ro, me
+
+
+def paint_lamep(P, h, w, rng):
+    r = paint_lame(P, h, w, rng)
+    return edge_chips(*r, rng)
+
+
+def paint_lacqp(P, h, w, rng):
+    r = paint_lacquer(P, h, w, rng)
+    return edge_chips(*r, rng)
+
+
 PAINT = {
     'eye': paint_eye, 'banner': paint_banner, 'nobori': paint_banner, 'wood': paint_wood,
     'face': paint_face,
     'skin': paint_skin,
     'lacquer': paint_lacquer,
     'lacing': paint_lace,
-    'lame': paint_lame,
+    'lame': paint_lame, 'lamep': paint_lamep, 'lacqp': paint_lacqp,
     'kimono': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['kimono'], 'Fabric045', 0.15),
     'hakama': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['hakama'], 'Fabric062', 0.7, stripes=0, gain=1.0),
     'leather': paint_scan_leather,
@@ -603,11 +635,11 @@ PAINT = {
     'cord': paint_cord,
     'tabi': paint_tabi,
 }
-NORMAL_STRENGTH = {'face': 0.4, 'skin': 0.5, 'lacquer': 1.4, 'lacing': 2.2, 'lame': 2.0, 'kimono': 1.2, 'hakama': 1.4, 'leather': 1.5, 'metal': 1.2,
+NORMAL_STRENGTH = {'face': 0.4, 'skin': 0.5, 'lacquer': 1.4, 'lacing': 2.2, 'lame': 2.0, 'lamep': 2.0, 'lacqp': 1.4, 'kimono': 1.2, 'hakama': 1.4, 'leather': 1.5, 'metal': 1.2,
                    'hair': 1.0, 'straw': 2.0, 'tsuka': 2.2, 'saya': 0.5, 'blade': 0.4, 'brass': 0.8, 'cord': 2.0, 'tabi': 1.2}
 
 
-MUD = {'hakama': 0.85, 'kimono': 0.45, 'tabi': 0.9, 'straw': 0.8, 'leather': 0.5, 'lame': 0.55, 'lacquer': 0.4, 'lacing': 0.6, 'cord': 0.6, 'metal': 0.3, 'wood': 0.5, 'skin': 0.25, 'banner': 0.35, 'nobori': 0.35}
+MUD = {'hakama': 0.85, 'kimono': 0.45, 'tabi': 0.9, 'straw': 0.8, 'leather': 0.5, 'lame': 0.55, 'lamep': 0.55, 'lacqp': 0.4, 'lacquer': 0.4, 'lacing': 0.6, 'cord': 0.6, 'metal': 0.3, 'wood': 0.5, 'skin': 0.25, 'banner': 0.35, 'nobori': 0.35}
 
 
 def mudify(name, rgb, ht, ro, me, rng, k):

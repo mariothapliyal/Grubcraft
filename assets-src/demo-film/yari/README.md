@@ -32,3 +32,9 @@ Hands: mesh-measured on all 12 standing film poses, both hands touch the shaft (
 - Weight: in `thrust1`, `thrust2`, `charge` the chest leans into the spear, hips and shoulders twist, the head tucks under the hat brim and the front knee bends deeper. `pushed` leans back with the rear leg loaded. Variants differ slightly in lean, twist, head turn and height.
 - No back banner on `thrust1`, `thrust2`, `charge`, `pushed` (it stays on stand, fall and the bodies).
 - Hands re-measured on the meshes: both hands on the shaft in all 12 poses.
+
+## Update: chipped plates, clips
+- Plates: skirt plates, shoulder plates and lame edges are uneven and slightly rounded; chipped lacquer (undercoat, bare iron at the rim, worn lip) runs along every plate edge. Chest, forearm and shin plates share the same chipped-edge map (new atlas rects `lamep`, `lacqp`).
+- Neck: a cloth wrap (tenugui) covers the neck seam; sleeve cuffs no longer flare at the wrist.
+- Clips for A, B, C: `A|B|C/yari_<V>_film_skinned_lod{0,1}.glb`, same 23 bones, names and order as demo-hd, clips in lod0, 30 fps, no banner. `run` loops, 0.6 s, 2.1 m per cycle (3.5 m/s), spear carried low in both hands. `thrust` (1.6 s: guard, wind-up, two-handed thrust, recover). `stagger` (1.5 s: hit and shoved back, recovers). `fall` (1.5 s: shoved, airborne, lands on his back; the spear leaves the hands and ends on the ground; the final pose equals `body1`). Weights: spear on `weapon.R`, sheathed sword on `hips` (`weapon.L` has no weights).
+- Rebuild: `python3 film_skin.py .. --variants 1,2,3 --lods 0,1`.

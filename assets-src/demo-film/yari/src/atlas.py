@@ -1,7 +1,7 @@
 """Atlas layout shared by geometry (UV) and texture painting. 2048 x 2560."""
 import os
 K = int(os.environ.get("ATLAS_SCALE", "1"))
-W, H = 2048 * K, 2560 * K
+W, H = 2048 * K, 3072 * K
 S = W
 # name -> (x, y, w, h) in pixels, y from the TOP of the image (glTF uv).
 RECTS = {
@@ -26,6 +26,8 @@ RECTS = {
     'banner':  (0,    2048, 1024, 512),
     'nobori':  (1024, 2048, 512, 512),
     'wood':    (1536, 2048, 512, 512),
+    'lamep':   (0,    2560, 512, 512),   # lame plates with chipped, worn edges (skirt, shoulder)
+    'lacqp':   (512,  2560, 512, 512),   # lacquer plates with chipped, worn edges (chest, forearm, shin)
 }
 RECTS = {k: tuple(v * K for v in r) for k, r in RECTS.items()}
 PAD = 6 * K
