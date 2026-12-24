@@ -12,6 +12,14 @@ the standard the other factions' walls copy. **Not wired into the game yet**; fi
     python3 src/render.py OUT.png W H SPP CAM TARGET LENS dir/slug@level:x,y,z,turn ...     # Blender render, not the game
     python3 src/doorway.py DIR                       # clear width and headroom of every gate state and level
 
+The delivery check wants each set's own triangle counts, given as the plain piece's:
+
+    check-model DIR --triangles 2084,1000,166,82      # palisade; stone_wall 1104,496,118,68; castle_wall 2150,967,184,48;
+                                                      # gate 4056,1825,778,130; yagura_gatehouse 11202,5000,2342,330
+
+It then still notes posts and damage pieces that weigh more than the plain run; anything about see-through faces is a real
+fault. For a quick trial of the check, bake at size 64 with 1 sample into another folder: `OUT=/tmp/q build.py SET 64 1`.
+
 Sets: `palisade stone_wall castle_wall gate yagura_gatehouse watchtower ballista_yagura horoku_tower
 fire_arrow_watchtower great_ballista_yagura great_horoku_tower`. A 4K set bakes in 3 to 5 minutes on 4 cores.
 
@@ -30,12 +38,13 @@ fire_arrow_watchtower great_ballista_yagura great_horoku_tower`. A 4K set bakes 
 | Set | Runs | Joints and ends | Damage |
 |---|---|---|---|
 | palisade | plain, B, C (team cloth), half | post, end post, brace | cracked, tips lost, partial gap, breach, burnt |
-| stone_wall | plain, B, C (cloth) | post, end post, broken post | cracked, battlements lost, partial gap, breach |
-| castle_wall | plain, B, C (cloth) | post, turret, broken post | cracked, battlements lost, partial gap, breach |
+| stone_wall | plain, B, C (cloth), half | post, end post, broken post | cracked, battlements lost, partial gap, breach |
+| castle_wall | plain, B, C (cloth), half | post, turret, broken post | cracked, battlements lost, partial gap, breach |
 | gate, yagura_gatehouse | whole | leaf, broken leaf | damaged, battlements lost, partial gap, breach |
 | towers | whole | | damaged, battlements lost (top shot away), breach (brought down) |
 
-Building stages: gate 1 to 3, gatehouse 3, first-level towers 1 to 3, second-level towers 3.
+Building stages: palisade and its half run 1 to 3, gate 1 to 3, gatehouse 3, first-level towers 1 to 3, second-level towers 3.
+Half runs fill a diagonal, where a line of whole runs does not come out even. A post's foot fills the wedge behind a bend.
 Posts are for bends, height steps, ends and about every sixth tile, not every joint.
 `facts.json` in each folder has triangle counts, size, floor, deck and hinge positions.
 

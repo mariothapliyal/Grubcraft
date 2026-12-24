@@ -42,7 +42,7 @@ def slab(y0, y1, h, n=1):
 
 
 # ---------------------------------------------------------------- palisade
-def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False):
+def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False, front=True):
     p = Piece(name, seed, top=top, crack=CRACK if crack else None, char=char)
     r = p.rng
     y0, y1 = -length / 2, length / 2
@@ -82,14 +82,15 @@ def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False)
         p.beam('raw', (x, y0, z), (x, y1, z), 0.055, 0.075, lods=(0, 2))
     p.tag = 'front'
     zf = 1.08
-    p.beam('lacquer', (0.155, y0, zf), (0.155, y1, zf), 0.045, 0.085, lods=(0, 2), up=(0, 0, 1))
+    if front:
+        p.beam('lacquer', (0.155, y0, zf), (0.155, y1, zf), 0.045, 0.085, lods=(0, 2), up=(0, 0, 1))
     k = [-0.375, -0.125, 0.125, 0.375] if length == 1 else [-0.125, 0.125]
     for q, y in enumerate(k):
-        if top is None or zf < p.top(0, y):
+        if front and (top is None or zf < p.top(0, y)):
             p.box('iron', (0.180, y, zf), (0.014, 0.05, 0.13), lods=(0,), grain=2, recipe='fine')
             studs(p, [(0.186, y, zf - 0.04), (0.186, y, zf + 0.04)], (1, 0, 0), 0.012, 'iron')
         if q % 2 == 0:
-            p.tag = 'rails'
+            p.tag = 'back'          # the lashings are last, over the back row
             for x, z in ends:
                 p.lashing((x + 0.06, y, z), (0, 0, 1), 0.075, 0.07)
             p.tag = 'front'
@@ -102,15 +103,19 @@ def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False)
     return p
 
 
-PAL_STAGES = {1: ('first',), 2: ('first', 'logs'), 3: ('first', 'logs', 'back', 'rails')}     # some logs in; all in; back row and rails on
+PAL_STAGES = {1: ('first', 'rails'), 2: ('first', 'rails', 'logs'), 3: ('first', 'rails', 'logs', 'back')}     # some logs and the rails; all in; back row in
 
 
 def palisade():
     out = [pal_run('Palisade Run A', 1), pal_run('Palisade Run B', 2), pal_run('Palisade Run C', 3, team=True),
            pal_run('Palisade Half Run', 4, length=0.5)]
-    for p in (out[0], out[3]):
+    # building stages come from runs of their own without the front rail, whose shadow would show on the bare logs
+    for nm, length in (('Palisade', 1.0), ('Palisade Half Run', 0.5)):
+        p = pal_run(nm + ' Site', 1 if length == 1 else 4, length=length, front=False)
+        p.hidden = True
+        out.append(p)
         for n, tags in PAL_STAGES.items():
-            p.derived[f"{p.name.replace(' Run A', '')} Stage{n}"] = ((lambda q, tags=tags: q['tag'] in tags), None)
+            p.derived[f"{nm} Stage{n}"] = ((lambda q, tags=tags: q['tag'] in tags), None)
     # posts: the plain one on any joint, bend or step; the end post where the wall stops
     p = Piece('Palisade Post', 5)
     p.log('log', (0.0, 0, -0.45), (0.0, 0, 1.76), 0.125, 0.112, 0.24, sides=12, rows=4, lods=(0, 2, 3), low=4, wob=0.12)
