@@ -93,6 +93,7 @@ impl Running {
             },
             |p| ground_of(map, p),
         );
+        let standing = self.standard_extras(|p| ground_of(map, p));
         let piled = self.wood_piles(focus, distance);
         let hamlets: Vec<scenery::Extra> = if self.commander {
             Vec::new()
@@ -115,6 +116,7 @@ impl Running {
                 .chain(logs)
                 .chain(fallen)
                 .chain(carried)
+                .chain(standing)
                 .chain(stumps)
                 .chain(piled)
                 .chain(hamlets),

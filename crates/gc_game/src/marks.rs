@@ -21,6 +21,10 @@ fn dam_news(at: (i32, i32), line: String) -> News {
     News::new(AlertKind::Dam, line).at(at)
 }
 
+/// How far a standard may lie from where a regiment was last drawn and still
+/// be its own, in tiles (it moves a little in its last tick).
+const SAME_FALL: f32 = 3.0;
+
 impl Running {
     /// Put the marks of the tick just played on the field, as the
     /// simulation told it (so a viewer who skipped ticks, catching up or
@@ -154,8 +158,17 @@ impl Running {
                             .filter(|&(_, d)| d <= aftermath::TAKE_RADIUS)
                             .min_by(|a, b| a.1.total_cmp(&b.1))
                             .map(|(h, _)| h);
+                        // One that left a standard that counts shows that.
+                        let real = world.events().iter().any(|e| match *e {
+                            Event::StandardFell {
+                                owner: of,
+                                at: lies,
+                                ..
+                            } => of == owner && from_fx_vec(lies).distance(at) <= SAME_FALL,
+                            _ => false,
+                        });
                         self.aftermath
-                            .wiped(regiment, at, facing, tint, dead, victor);
+                            .wiped(regiment, at, facing, tint, dead, victor, real);
                         // The crows that come stand on the bodies.
                         (self.aftermath).bodies(regiment, at, lying_bodies(&self.puppets));
                     }
@@ -464,6 +477,8 @@ impl Running {
             // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom,
             // the Heart's beat, Shrines taken or lost.
             news.extend(self.titan_news());
+            // Fallen standards: lost, taken, home or hung.
+            news.extend(self.standard_news());
             // A Siege's holdings changing hands.
             news.extend(self.siege_news());
             // Mercenary companies hired, unpaid, gone or turned.

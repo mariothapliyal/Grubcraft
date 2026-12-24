@@ -214,6 +214,14 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - What shots leave: Spitters' acid (-10 melee defence for 8 s, twice at most; a green glow), Drone-Moths' spores (-15% accuracy for 6 s; an ochre glow). An Ember Rocket Cart's salvo takes 4 morale and bursts at half strength on everyone within 3 tiles, friends too, and it can't fire at regiments within 10 tiles.
 - Healing: a Reclaimer mends your regiments within 6 tiles that aren't fighting (1 hit point a soldier every 5 s); a Conductor mends crystal ones within 8 tiles, fighting or not (every 4 s). The Insolvent eats the corpses under it (10 hit points each), the Colossus Maw swallows 3 soldiers every 20 s (+40 each).
 - Other: Shardlings burst as they die (3 damage within 1.5 tiles); Skitterlings lose 30% less morale from casualties and 50% more when a hero of yours falls; Gravewardens feel flank and rear hits less (x1.2, x1.4); Debt Collectors are paid half the Grub price of the enemy buildings they tear down (`tricks::REPOSSESS_PERCENT`; what is repaired pays nobody twice); War Kites see 44 tiles in fog, not 32.
+- Standing ground: Chitin Guard (Hunker, +20 melee defence) and Shellbacks (Root, +25 and 6 tiles more range) dig in after standing 3 s where they were put, until they march or attack; the card says "Dug in" or "Rooted".
+- Corpses: Reclaimers eat one every 0.5 s within 2 tiles (2 Grub each) and walk to those within 10 tiles when idle; a Mausoleum Engine, with an enemy within 30 tiles, raises up to 8 within 10 tiles as Bound Dead for 30 s, at most every 15 s.
+- Moving: Harmonic Walkers pulse as they meet the enemy (every 25 s at most; 8 tiles ahead: -6 morale, -20 melee defence for 5 s, all but the heavy thrown back 3 tiles). Glass Striders ordered to attack leap the last 3 to 10 tiles into a charge (every 30 s at most).
+- Larva Sacs: a sac bursts 2 tiles round (friends too) and hatches Spawnlings for 20 s.
+
+**Fallen standards** (Conquest) [`crates/gc_sim/src/standards.rs`]
+- A regiment of Veteran rank 1 or more wiped out leaves its standard (not heroes, workers, engines or summoned ones). A regiment standing within 4 tiles, out of a fight, takes it up, one each; if it breaks or dies the standard lies there. After 240 s on the ground in all it is gone.
+- Carried within 8 tiles of a finished main or training building it is home. Your own side's: the next regiment of that kind its owner trains has the fallen's rank (the train button says so). An enemy's: a trophy, and your regiments' breaking point is 1% lower for each, up to 3.
 
 ## 6. World: weather, seasons, fire, floods, rivers [docs/32-changing-land.md, docs/38-living-waterways.md, docs/27-living-land.md, docs/34-ambient-life.md]
 

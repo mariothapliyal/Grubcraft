@@ -691,6 +691,7 @@ impl Running {
                 .map_or(&[], |u| abilities_of(self.units.name(u))),
             // Filled in where the panel is built, which holds the line.
             research: "",
+            notes: &[],
         };
         Some((name, selection))
     }
@@ -726,6 +727,7 @@ impl Running {
         const HAMLET: u64 = 1 << 61;
         const SITE: u64 = 1 << 60;
         const TITAN: u64 = 1 << 59;
+        const STANDARD: u64 = 1 << 58;
         if !self.can_hover_world() {
             return None;
         }
@@ -768,6 +770,9 @@ impl Running {
         }
         if let Some((id, title, lines)) = self.titan_tip_at(p) {
             return Some((TITAN | id, title, lines));
+        }
+        if let Some((id, title, lines)) = self.standard_tip_at(p) {
+            return Some((STANDARD | id, title, lines));
         }
         let camps = self.camp_memory.views();
         let i = crate::camp_marks::camp_at(camps, p)?;
@@ -1178,6 +1183,19 @@ impl Running {
                 .unwrap_or_default(),
             _ => String::new(),
         };
+        let lone_notes = match self.focused().as_slice() {
+            &[h] => (self.world.regiments.get(h))
+                .map(|r| {
+                    crate::standard_ui::regiment_notes(
+                        &self.world,
+                        &self.units.names,
+                        &self.units.stats,
+                        &r,
+                    )
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1354,7 +1372,7 @@ impl Running {
                     if matches!(
                         card.slots[i],
                         Some(Action::Evolve(_) | Action::Spillway | Action::Research(_))
-                    ) || matches!(card.slots[i], Some(Action::CallOff) if !card_tips[i].is_empty())
+                    ) || matches!(card.slots[i], Some(Action::CallOff | Action::Train(_)) if !card_tips[i].is_empty())
                     {
                         tip = &card_tips[i];
                     }
@@ -1572,6 +1590,16 @@ impl Running {
         let hover_studied = (hover.and_then(|(h, _)| self.world.regiments.get(h)))
             .map(|r| studied_by(&self.world, &self.data, r))
             .unwrap_or_default();
+        let hover_notes = (hover.and_then(|(h, _)| self.world.regiments.get(h)))
+            .map(|r| {
+                crate::standard_ui::regiment_notes(
+                    &self.world,
+                    &self.units.names,
+                    &self.units.stats,
+                    &r,
+                )
+            })
+            .unwrap_or_default();
         let hover_card = hover.and_then(|(h, enemy)| {
             let r = self.world.regiments.get(h)?;
             let f = self.world.regiments.feedback(h)?;
@@ -1590,6 +1618,7 @@ impl Running {
                 state: card_state(r.morale),
                 why: f.why,
                 studied: &hover_studied,
+                notes: &hover_notes,
             })
         });
         // A hamlet's parley buttons go over the grid's first row.
@@ -1642,6 +1671,7 @@ impl Running {
                 name,
                 shapes: &shape_chips,
                 research: &studied,
+                notes: &lone_notes,
                 ..*s
             }),
             help: hud.help.then_some(HelpScroll {

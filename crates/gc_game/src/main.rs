@@ -262,6 +262,7 @@ mod presentation_bench;
 mod ramp_kit;
 mod sandbox_tools;
 mod scenes;
+mod standard_ui;
 mod startup;
 mod steer_input;
 mod steer_predict;
@@ -1878,6 +1879,7 @@ impl Running {
             self.push_hamlet_marks();
             self.push_site_marks();
             self.push_titan_marks();
+            self.push_standard_marks();
             self.push_siege_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they

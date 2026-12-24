@@ -218,6 +218,8 @@ pub struct Aftermath {
     flocks: Vec<Flock>,
     /// The crows of ruined hamlets, one flock each.
     roosts: Vec<Flock>,
+    /// The fallen standards that count (see `standard_ui`), as last seen.
+    pub(crate) fallen: crate::standard_ui::Memory,
     /// Per regiment slot.
     seen: Vec<Option<Seen>>,
     /// Scratch for [`Aftermath::advance`].
@@ -231,6 +233,7 @@ impl Aftermath {
         self.trophies.clear();
         self.flocks.clear();
         self.roosts.clear();
+        self.fallen.clear();
         self.seen.clear();
     }
 
@@ -255,7 +258,10 @@ impl Aftermath {
     /// Regiment `h` of `tint`'s colour was wiped out at `at`, facing
     /// `facing`, with `dead` fallen soldiers lying around (its own included).
     /// A `victor` standing by takes its standard and carries it; else the
-    /// torn standard is left where it fell. Workers go unmourned.
+    /// torn standard is left where it fell. Workers go unmourned. With `real`
+    /// it left a standard that counts (`standard_ui` draws it), so there is
+    /// no torn one and nothing for a victor to carry off.
+    #[allow(clippy::too_many_arguments)]
     pub fn wiped(
         &mut self,
         h: RegimentHandle,
@@ -264,13 +270,14 @@ impl Aftermath {
         tint: [u8; 3],
         dead: usize,
         victor: Option<RegimentHandle>,
+        real: bool,
     ) {
         if self.slot(h).is_some_and(|s| s.worker) {
             return;
         }
-        if let Some(winner) = victor {
+        if let Some(winner) = victor.filter(|_| !real) {
             self.take(winner, tint);
-        } else {
+        } else if !real {
             push_oldest(
                 &mut self.standards,
                 MAX_STANDARDS,
@@ -755,6 +762,7 @@ mod tests {
             [200, 40, 40],
             40,
             None,
+            false,
         );
         a
     }
@@ -790,7 +798,7 @@ mod tests {
         let mut a = Aftermath::default();
         let fell = |a: &mut Aftermath, n: u32, tint: [u8; 3]| {
             let (at, facing) = (Vec2::new(30.0, 30.0), Vec2::X);
-            a.wiped(handle(n), at, facing, tint, 8, Some(handle(9)));
+            a.wiped(handle(n), at, facing, tint, 8, Some(handle(9)), false);
         };
         let pose = |h: RegimentHandle| (h == handle(9)).then_some((Vec2::new(50.0, 40.0), Vec2::X));
         fell(&mut a, 1, [200, 40, 40]);
@@ -990,7 +998,15 @@ mod tests {
         // jumped on: crows on the ground stay where they are.
         let before = settled(&a).iter().map(|b| b.pos).collect::<Vec<_>>();
         let more: Vec<Vec2> = (0..5).map(|k| Vec2::new(29.0 - k as f32, 31.0)).collect();
-        a.wiped(handle(2), Vec2::new(31.0, 31.0), Vec2::X, [9; 3], 50, None);
+        a.wiped(
+            handle(2),
+            Vec2::new(31.0, 31.0),
+            Vec2::X,
+            [9; 3],
+            50,
+            None,
+            false,
+        );
         a.bodies(handle(2), Vec2::new(31.0, 31.0), more.iter().copied());
         let after = settled(&a).iter().map(|b| b.pos).collect::<Vec<_>>();
         assert!(after.iter().all(|p| !more.contains(p)));
@@ -1002,7 +1018,15 @@ mod tests {
         let mut a = Aftermath::default();
         a.tend(handle(4), false, false, 0.1);
         a.tend(handle(5), false, true, 0.1);
-        a.wiped(handle(4), Vec2::new(30.0, 30.0), Vec2::X, [9; 3], 40, None);
+        a.wiped(
+            handle(4),
+            Vec2::new(30.0, 30.0),
+            Vec2::X,
+            [9; 3],
+            40,
+            None,
+            false,
+        );
         a.bodies(
             handle(5),
             Vec2::new(30.0, 30.0),
@@ -1064,7 +1088,7 @@ mod tests {
         );
         a.roosts[0].perches[0].up = roofs[0].1;
         // A wipe-out in the ruin brings its own flock, not more roost.
-        a.wiped(handle(3), centre, Vec2::X, [90; 3], 30, None);
+        a.wiped(handle(3), centre, Vec2::X, [90; 3], 30, None, false);
         assert_eq!(a.roosts.len(), 1);
         assert_eq!(a.flocks.len(), 1);
         a.clear();
@@ -1112,6 +1136,7 @@ mod tests {
             [40, 40, 200],
             60,
             None,
+            false,
         );
         assert_eq!(
             a.standards(None, flat).count(),
@@ -1129,6 +1154,7 @@ mod tests {
             [40, 40, 200],
             10,
             None,
+            false,
         );
         assert_eq!(a.flocks.len(), 2);
     }
@@ -1144,6 +1170,7 @@ mod tests {
             [40, 40, 200],
             60,
             None,
+            false,
         );
         assert_eq!(a.flocks.len(), 2, "a new battle there has crows of its own");
     }
@@ -1152,7 +1179,15 @@ mod tests {
     fn workers_are_not_mourned() {
         let mut a = Aftermath::default();
         a.tend(handle(5), true, true, 1.0);
-        a.wiped(handle(5), Vec2::new(30.0, 30.0), Vec2::X, [90; 3], 40, None);
+        a.wiped(
+            handle(5),
+            Vec2::new(30.0, 30.0),
+            Vec2::X,
+            [90; 3],
+            40,
+            None,
+            false,
+        );
         assert_eq!(a.standards(None, flat).count(), 0);
         assert!(a.flocks.is_empty());
     }
@@ -1168,6 +1203,7 @@ mod tests {
                 [90; 3],
                 50,
                 None,
+                false,
             );
             a.advance(1.0, std::iter::empty());
         }
@@ -1220,5 +1256,24 @@ mod tests {
         let ([r, g, b], tone) = worn([200, 100, 40], 128, 1.0);
         assert_eq!([r, g, b], [144, 72, 29]);
         assert_eq!(tone, 0);
+    }
+
+    #[test]
+    fn a_standard_that_counts_leaves_no_torn_one_and_none_to_carry() {
+        let mut a = Aftermath::default();
+        for victor in [None, Some(handle(9))] {
+            a.wiped(
+                handle(1),
+                Vec2::ZERO,
+                Vec2::X,
+                [200, 40, 40],
+                8,
+                victor,
+                true,
+            );
+        }
+        assert_eq!(a.standards(None, flat).count(), 0);
+        let pose = |_| Some((Vec2::ZERO, Vec2::X));
+        assert_eq!(a.trophies(pose, flat).count(), 0);
     }
 }

@@ -13,7 +13,8 @@ use crate::guide_data::{fact, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, morale,
-    prisoners, relations, shrines, siege, siege_kit, sites, terrain, titan, tricks, vision,
+    prisoners, relations, shrines, siege, siege_kit, sites, standards, terrain, titan, tricks,
+    vision,
 };
 use gc_ui::guide::GuideEntry;
 
@@ -88,6 +89,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         formations_entry(),
         charges_entry(),
         morale_entry(),
+        standards_entry(),
         research_entry(),
         prisoners_entry(),
         creeps_entry(),
@@ -519,6 +521,62 @@ fn prisoners_entry() -> GuideEntry {
          your stockade and work for you. Their owner can ransom them back, you can recruit them \
          for less, or you can put them all to death, after which that owner's regiments never \
          surrender to you again. Lose the stockade and they walk free.",
+        f,
+        "Morale",
+    )
+}
+
+fn standards_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Leaves one",
+        format!(
+            "A regiment of Veteran rank {} or more, not a hero, worker, engine or summoned one",
+            standards::LEAST_RANK
+        ),
+    );
+    fact(
+        &mut f,
+        "Take up",
+        format!(
+            "Stand within {}, out of a fight; one each",
+            tiles(standards::REACH_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Home",
+        format!(
+            "Within {} of a finished main or training building of the bearer's side",
+            tiles(standards::HOME_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Trophy",
+        format!(
+            "Breaking point {}% lower each, up to {}",
+            standards::TROPHY_BREAK,
+            standards::MOST_TROPHIES
+        ),
+    );
+    fact(
+        &mut f,
+        "Rots",
+        format!(
+            "After {} on the ground in all",
+            secs(u32::from(standards::LIES_SECONDS))
+        ),
+    );
+    entry(
+        "Fallen standards",
+        "Rule, Conquest",
+        "core",
+        "A veteran regiment wiped out leaves its standard. Any regiment standing by can take it \
+         up, and drops it if it breaks or dies. Bring your own side's home and the next regiment \
+         of that kind trained by its owner starts with the fallen's rank. Bring an enemy's home \
+         and it hangs as a trophy: your regiments hold out longer.",
         f,
         "Morale",
     )
@@ -1584,13 +1642,14 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 25] = [
+    const WANTED: [&str; 26] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
         "Formations and frontage",
         "Charges",
         "Morale",
+        "Fallen standards",
         "Research",
         "Prisoners",
         "Creep camps",
@@ -1697,6 +1756,16 @@ mod tests {
             &(siege::BEACON_DELAY_SECS / 60).to_string(),
         );
         has("Siege", "Hidden way", &siege::HUT_HOLD_SECS.to_string());
+        has(
+            "Fallen standards",
+            "Take up",
+            &standards::REACH_TILES.to_string(),
+        );
+        has(
+            "Fallen standards",
+            "Home",
+            &standards::HOME_TILES.to_string(),
+        );
         has("Morale", "Breaking point", &morale::LINE_BREAK.to_string());
         has("Prisoners", "Stockade", &prisoners::MAIN_HOLDS.to_string());
         has(

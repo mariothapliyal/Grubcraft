@@ -211,10 +211,10 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
   - **Swarm Instinct** · passive — Loses 30% less morale from casualties, but 50% more when a hero of yours dies nearby. [ModifyMorale]
   - **Metamorphosis** · order — Evolves into Spitters or Burrowers. [Transform]
 - **Chitin Guard**
-  - **Hunker** · toggle — +20 melee defence, −50% speed. [ModifyStat]
+  - **Hunker** · passive: after standing 3 s where they were put, +20 melee defence, until they march or attack. [ModifyStat] *Built (2026-12-24).*
   - **Metamorphosis** · order — Evolves into Mantid Reapers or Shellbacks. [Transform]
 - **Reclaimer**
-  - **Digest** · autocast — Eats a corpse every 0.5 s within 2 tiles, 2 Grub each. [Economy, RaiseCorpses]
+  - **Digest** · autocast: eats a corpse every 0.5 s within 2 tiles, 2 Grub each. With nothing else to do it goes to corpses within 10 tiles, unless an enemy is near them or it is told to hold. [Economy, RaiseCorpses] *Built (2026-12-24).*
   - **Mending Ooze** · aura · radius 6 — Friendly regiments within 6 tiles that aren't fighting regain 1 hit point per soldier every 5 s. [Heal]
 - **Spitters**
   - **Acid** · passive — Regiments hit lose 10 melee defence for 8 s (stacks twice). [ApplyStatus]
@@ -226,7 +226,7 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
 - **Mantid Reapers**
   - **Scything Arms** · passive — +30% damage to Monsters (on top of the Spear class bonus against Cavalry). [ModifyStat]
 - **Shellbacks**
-  - **Root** · toggle — Cannot move; +25 melee defence; spine range +6. [ModifyStat]
+  - **Root** · passive: after standing 3 s where they were put, +25 melee defence and spine range +6, until they march or attack. [ModifyStat] *Built (2026-12-24).*
   - **Spines** · passive — Its volleys can only target air regiments. [ModifyStat]
   - *Flags: anti-air.*
 - **Drone-Moths**
@@ -234,14 +234,14 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
   - **Antennae** · aura · radius 10 — Detects burrowed and hidden units. [Reveal]
   - *Flags: flying, detector.*
 - **Broodmother Bulk**
-  - **Larva Sac** · passive — Each sac bursts over a 2-tile radius (can hit friends) and hatches a Spawnlings regiment at the impact point for 20 s. [SpawnVolley, Summon, AreaPulse]
+  - **Larva Sac** · passive: each sac bursts over a 2-tile radius (can hit friends) and hatches a Spawnlings regiment where it lands for 20 s. [SpawnVolley, Summon, AreaPulse] *Built (2026-12-24).*
   - *Flags: friendly fire.*
 - **Colossus Maw**
   - **Devour** · autocast · 20 s — Every 20 s, by itself, it swallows 3 soldiers of the regiment it fights (not monsters or heroes), healing 40 hit points for each. [Damage, Heal]
   - **Terror** · aura · radius 10 — Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10. [ModifyMorale]
   - *Flags: terror.*
 - **Spawnlings**
-  - **Short-lived** · passive — Lasts 30 s (20 s from a Larva Sac, planned); never routs. [Summon]
+  - **Short-lived** · passive — Lasts 30 s (20 s from a Larva Sac); never routs. [Summon]
 
 ### Larvae (meter)
 
@@ -304,9 +304,9 @@ The Choir has no summoned units.
   - **Refraction** · passive — A beam volley that passes through an allied Crystal regiment splits into two volleys of 75% damage aimed at the two nearest enemies past it. [SpawnVolley]
   - *Flags: direct fire (needs line of sight), anti-air.*
 - **Harmonic Walkers**
-  - **Sonic Pulse** · active · 25 s · range 8 — Cone in front: enemy regiments are knocked back 3 tiles, lose 6 morale and suffer −20 melee defence for 5 s while they re-form. [Knockback, ModifyMorale, ApplyStatus]
+  - **Sonic Pulse** · autocast · 25 s · range 8: as they meet the enemy, enemy regiments within 8 tiles before them lose 6 morale and suffer -20 melee defence for 5 s, and all but the heavy are thrown back 3 tiles. [Knockback, ModifyMorale, ApplyStatus] *Built (2026-12-24).*
 - **Glass Striders** (new)
-  - **Phase Charge** · active · 30 s · range 10 — Blinks straight into contact with an enemy regiment, counting as a full-speed charge. [Teleport]
+  - **Phase Charge** · autocast · 30 s · range 10: ordered to attack a regiment, they leap the last 3 to 10 tiles into a full-speed charge. Not through walls or friends, nor onto braced spears. [Teleport] *Built (2026-12-24).*
 - **Skyglass**
   - **Glint** · passive — +50% damage to air regiments. [ModifyStat]
   - *Flags: flying, anti-air, direct fire.*
@@ -409,7 +409,7 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
   - **Undead** · passive — As above. [ModifyMorale]
   - *Flags: flying, undead.*
 - **Mausoleum Engine**
-  - **Interment** · autocast · 15 s · radius 10 — Raises up to 8 corpses nearby as a Bound Dead regiment for 30 s. [RaiseCorpses, Summon]
+  - **Interment** · autocast · 15 s · radius 10: with an enemy within 30 tiles, raises up to 8 corpses within 10 tiles as a Bound Dead regiment for 30 s. [RaiseCorpses, Summon] *Built (2026-12-24).*
   - **Siege Engine** · passive — ×3.0 damage to Fortified structures. [ModifyStat]
   - *Flags: undead.*
 - **The Insolvent**
