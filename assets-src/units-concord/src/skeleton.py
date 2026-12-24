@@ -89,7 +89,9 @@ def grip(rig, s, bone, p, d, clip, u=0.0, a=.082, b=.036, scale=1.02, thumb=1):
     T = iw @ M[rig.i[bone]]; Q = mul(T, p); l = nz(T[:3, :3] @ np.asarray(d, float)) * thumb; w = rig.P['Wrist.' + s]; e = mul(iw @ la, rig.P['LowerArm.' + s]); Q = Q + l * np.dot(w - Q, l)
     f = nz(Q - e); f = nz(f - l * np.dot(f, l)); u_ = np.cross(l, f) if s == 'L' else np.cross(f, l)
     t = np.arctan2(b, a); f, u_ = f * np.cos(t) + u_ * np.sin(t), u_ * np.cos(t) - f * np.sin(t)      # turn so the palm, not the wrist, meets the shaft
-    W = Q - f * a * scale + u_ * b * scale; return W, np.stack([f, l, u_], 1), mul(np.linalg.inv(la) @ np.linalg.inv(iw), W)
+    W = Q - f * a * scale + u_ * b * scale; Fa = mul(np.linalg.inv(la) @ np.linalg.inv(iw), W)
+    if not hasattr(rig, 'holds'): rig.holds = {}
+    rig.holds[s] = dict(W=W, Fa=Fa, d=nz(np.asarray(d, float)), p=np.asarray(p, float), bone=bone, clip=clip, u=u); return W, np.stack([f, l, u_], 1), Fa
 
 
 def pieces(rig, grips=None, legs=True, arms=True, ribs=True, head=True, jaw=6, tri=1.0, rel=None):

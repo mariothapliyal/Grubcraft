@@ -210,9 +210,10 @@ class Unit:
             w = np.array([max(len(p['f']) * (2 if p['sheet'] else 1), 4) ** .8 * p['imp'] for p in plain]); share = {id(p): max(4, (n - used) * x / max(w.sum(), 1e-9)) for p, x in zip(plain, w)}
         for p in plain:
             t = share[id(p)] / (2 if p['sheet'] else 1)
-            if L >= 2 and not p['sheet'] and len(p['f']) > t: out += self.proxy([p], 'skin', int(max(t, 8))); continue      # thin and open pieces only thin out cleanly as one closed skin
             v, f, u = decimate(p['v'], p['f'], int(t), p['uv'].reshape(-1, 2))
-            if L and not p['sheet'] and len(p['f']) > t and folded(v, f) > .03: out += self.proxy([p], 'skin', int(max(t, 8))); continue
+            if L and not p['sheet'] and len(p['f']) > t and folded(v, f) > (.03 if L == 1 else .05):
+                if L == 1 and p['g2'] and p['g2'][0] == 'drop' and p['name'] in ('Ink', 'Stitches'): continue
+                out += self.proxy([p], 'skin', int(max(t, 8))); continue
             u = np.asarray(u).reshape(-1, 3, 2)
             if len(f): out += self.sided(v, f, u, p, L)
         return out
@@ -259,9 +260,11 @@ class Unit:
         def corner(g, x):
             if g not in tree: ids = np.flatnonzero(isl == g); tree[g] = ids, BVHTree.FromPolygons(sv.tolist(), sf[ids].tolist())
             ids, t = tree[g]; q, _, k, _ = t.find_nearest(Vector(x)); k = ids[k]; return barycentric_transform(q, *[Vector(z) for z in sv[sf[k]]], *[Vector((*z, 0)) for z in su[k]])[:2]
-        memo = {}
+        memo = {}; Nf = geo.nz(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]))
         for i, c in enumerate(C):
-            k = T.find_nearest(Vector(c))[2]; own[i] = so[k]; g = isl[k]
+            k = T.ray_cast(Vector(c + Nf[i] * .08), Vector(-Nf[i]), .20)[2]      # what shows from outside, never the inside of a mouth
+            if k is None: k = T.find_nearest(Vector(c))[2]
+            own[i] = so[k]; g = isl[k]
             for j in range(3):
                 q = (g, int(f[i][j]))
                 if q not in memo: memo[q] = corner(g, v[f[i][j]])
@@ -280,12 +283,23 @@ class Unit:
     def orient(V, h):
         for s, e in zip(h.simplices, h.equations): yield s if np.dot(np.cross(V[s[1]] - V[s[0]], V[s[2]] - V[s[0]]), e[:3]) > 0 else s[::-1]
 
+    def join_hands(self, V, W):
+        """The hand holds the weapon a little beyond the rig's wrist joint, and fight moves turn that joint freely. So the forearm belongs
+        to the forearm joint only up to the wrist joint, and from there on to the hand: they stay in one piece in every move."""
+        tw = np.zeros(len(V), bool)
+        for s, h in getattr(self.rig, 'holds', {}).items():
+            l, r = self.rig.i['LowerArm.' + s], self.rig.i['Wrist.' + s]; M = self.rig.pose(h['clip'], h['u']) @ self.rig.ibm; e = self.rig.P['LowerArm.' + s]; ax = h['Fa'] - e; j = (np.linalg.inv(M[l]) @ M[r] @ [*self.rig.P['Wrist.' + s], 1])[:3]; tj = min((j - e) @ ax / (ax @ ax), 1.0)
+            k = np.flatnonzero((W[:, l] > .5) & ((V - e) @ ax / (ax @ ax) > tj))
+            if len(k): V, W = V.copy(), W.copy(); V[k] = (np.linalg.inv(M[r]) @ M[l] @ np.c_[V[k], np.ones(len(k))].T).T[:, :3]; W[k] = 0; W[k, r] = 1; tw[k] = True
+        return V, W, tw
+
     def export(self, out):
+        self.rig.mend()
         rep = []
         for L in range(4):
-            ps = self.level(L); vo = 0; V, F, U_, W = [], [], [], []
+            ps = self.level(L); vo = 0; os.environ.get('DEBUG') and log(L, sorted([len(x[1]) for x in ps])[::-1][:20]); V, F, U_, W = [], [], [], []
             for v, f, u, b in ps: V.append(v); F.append(np.asarray(f) + vo); U_.append(u); W.append(self.weights(b, v)); vo += len(v)
-            V, F, U_, W = map(np.concatenate, (V, F, U_, W)); ar = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) > 1e-10; F, U_ = F[ar], U_[ar]
+            V, F, U_, W = map(np.concatenate, (V, F, U_, W)); V, W, tw = self.join_hands(V, W); mx = tw[F].any(1) & ~tw[F].all(1); F = np.r_[F, F[mx][:, ::-1]]; U_ = np.r_[U_, U_[mx][:, ::-1]]; ar = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) > 1e-10; F, U_ = F[ar], U_[ar]
             m = mkmesh(V, F, uv=U_.reshape(-1, 2), sharp=52 if L < 2 else 60); m.calc_tangents(uvmap='uv'); nl = len(m.loops); g = lambda n, d: (lambda a: (m.loops.foreach_get(n, a), a.reshape(nl, -1))[1])(np.empty(nl * d, 'f4'))
             N, T, S = g2(g('normal', 3)), g2(g('tangent', 3)), g('bitangent_sign', 1); vi = F.ravel(); J, w = quantise(W); uv = U_.reshape(-1, 2).copy(); uv[:, 1] = 1 - uv[:, 1]
             badT = np.linalg.norm(T, axis=1) < .5; T[badT] = geo.nz(np.cross(N[badT], [0.3, .9, .2])); S[S == 0] = 1

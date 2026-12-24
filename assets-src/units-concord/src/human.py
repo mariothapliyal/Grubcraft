@@ -69,7 +69,7 @@ class Man:
         self.U.add(name, (np.array(P), F), mat, bone, tri, **kw); self.U.parts[-1]['skuv'] = np.array(Q); v, f, _ = self.cut(V, mask); from build import modded; self.U.parts[-1]['low'] = modded(v, f, [])[:2]
 
     def head(self, tri=2600, eye='iris', ymin=1.50, dens=1.7, glow=None):
-        m = (self.headw > .5) & (self.V[:, 1] > ymin); self.skin_piece('Face', m, tri, self.w(self.headw > .3), dens=dens, imp=1.8, g3=('head', 'hull', 40))
+        m = (self.headw > .5) & (self.V[:, 1] > ymin); self.skin_piece('Face', m, tri, self.w(self.headw > .3), dens=dens, imp=2.6, g3=('head', 'hull', 40))
         for s, e in zip('LR', self.eye):
             self.U.add('Eye' + s, ball(e, .0122, 14, 10), glow or 'eye', 'Head', 40, dens=1.2, g2=('drop',), g3=('drop',))
             if not glow: self.U.add('Iris' + s, ball(e + [0, 0, .0072], .0056, 10, 8), eye, 'Head', 24, dens=1.0, g2=('drop',), g3=('drop',))

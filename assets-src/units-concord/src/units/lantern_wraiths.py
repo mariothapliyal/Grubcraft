@@ -15,7 +15,7 @@ for q in S.pieces(r, hold, legs=False, jaw=17):
     if np.mean(np.asarray(V)[:, 1]) < 1.40 : continue
     if q['name'] == 'Skull': low = solid(V, F); V, F, _ = decimate(V, F, 60000)
     U.add(q['name'], (V, F), 'teeth' if 'Teeth' in q['name'] else 'bone_dark', q['bone'], q['tri'], g2=q['g2'], g3=q['g3'], dens=1.3 if q['bone'] == 'Head' else 1.0, imp=1.3, low=low)
-for s in (-1, 1): U.add(f'Eye{s}', ball((s * .0385, 1.677, .122), .0185, 12, 9), 'mint', 'Head', 60, dens=.6, imp=3, g3=(f'eye{s}', 'hull', 8))
+for s in (-1, 1): U.add(f'Eye{s}', ball((s * .0385, 1.677, .137), .0215, 12, 9), 'mint', 'Head', 60, dens=.6, imp=3, g3=(f'eye{s}', 'hull', 8))
 trunk = lambda V: (lambda h, t: U.w(Chest=t, Torso=(1 - t) * (1 - h), Hips=h))(smooth(-V[:, 1], -1.18, -1.00), smooth(V[:, 1], 1.28, 1.42))
 # robe: chest to tail, twisting back into points; two torn layers over a faint inner light
 def robe(name, mat, rad, y0, y1, amp, n, seed, depth, tri, imp=1.4, twist=2.2, freq=7, back=.24):

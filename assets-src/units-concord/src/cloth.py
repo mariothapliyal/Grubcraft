@@ -32,7 +32,9 @@ def tear(V, F, t, seed=0, depth=.16, freq=14, holes=.0, along=None):
     keep = [f for f in F if t[list(f)].mean() < np.mean(lim[list(f)]) and not (h[list(f)].mean() > .52 - holes * t[list(f)].mean() and t[list(f)].mean() > .35)]
     u, i = np.unique(np.concatenate([np.array(f) for f in keep]), return_inverse=True); o, k = [], 0
     for f in keep: o.append(tuple(int(q) for q in i[k:k + len(f)])); k += len(f)
-    return V[u], o, u
+    V = V[u].copy(); e = {(f[a], f[(a + 1) % len(f)]) for f in o for a in range(len(f))}; b = np.array([(a, c) for a, c in e if (c, a) not in e])      # round the stair steps of the cut
+    for _ in range(4): S_ = np.zeros_like(V); n = np.zeros(len(V)); [(np.add.at(S_, b[:, a], V[b[:, 1 - a]]), np.add.at(n, b[:, a], 1)) for a in (0, 1)]; m = n > 0; V[m] = .45 * V[m] + .55 * S_[m] / n[m][:, None]
+    return V, o, u
 
 
 def puff(V, amp=.004, sc=18, seed=0): return V + nz(np.stack([fbm(V, sc, 2, seed), fbm(V, sc, 2, seed + 9), fbm(V, sc, 2, seed + 5)], 1)) * amp * fbm(V, sc, 3, seed + 2)[:, None]

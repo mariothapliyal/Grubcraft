@@ -53,7 +53,7 @@ SPEC = {
     'slate': dict(base='#3c3f43', dark='#25272a', var=6, vmix=.9, crev='#08090a', crevd=.9, cdist=.03, edge='#6c7074', edged=.6, scan='Rock035', sc=1.5, slum=1.2, bump=.7, rough=.7, grime=('#3f4630', .4), streak=.4),
     'void': dict(base='#050506', rough=1, crevd=0), 'eye': dict(base='#d8d2c4', rough=.15, crevd=.3), 'iris': dict(base='#2a1c12', rough=.1, crevd=0),
     'mint': dict(base='#c8f2dc', rough=.4, crevd=0, emit='#a5f0c8', es=1.0), 'mint_dim': dict(base='#86b9a0', rough=.6, crevd=0, emit='#4f9c78', es=.45), 'amber': dict(base='#ffcf80', rough=.3, crevd=0, emit='#ffb347', es=1.0),
-    'ghost': dict(base='#5f7d6d', dark='#2c4037', var=5, vmix=.9, crev='#0a120e', crevd=.85, cdist=.04, edge='#a9d3bb', edged=.6, scan='Fabric045', sc=4, slum=1.3, bump=.8, rough=.95, emit='#2f6b4e', es=.10, streak=.6),
+    'ghost': dict(base='#3d4b45', dark='#18211d', var=5, vmix=.9, crev='#0a120e', crevd=.85, cdist=.04, edge='#93b5a3', edged=.5, scan='Fabric045', sc=4, slum=1.3, bump=.8, rough=.95, emit='#2f6b4e', es=.03, streak=.6),
 }
 
 
