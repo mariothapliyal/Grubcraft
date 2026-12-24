@@ -147,7 +147,7 @@ Measured on the cloud's software renderer (llvmpipe, 640 by 380 pixels, Ultra, M
 
 ### The dev knob
 
-`GC_VIEWS="X,Z,YAW,PITCH,DISTANCE[,RISE,ICE,LOW];..."` holds the camera at each view in turn for `GC_VIEW_FRAMES` frames (4) with the interface hidden, raising or lowering the rivers by tiles and freezing them (0 to 1) as asked. With `GC_SHOT` it takes the same pictures every run.
+`GC_VIEWS="X,Z,YAW,PITCH,DISTANCE[,RISE,ICE,LOW,MEN];..."` holds the camera at each view in turn for `GC_VIEW_FRAMES` frames (4) with the interface hidden, raising or lowering the rivers by tiles and freezing them (0 to 1) as asked, and setting a regiment down at X,Z. Left out, the water is the match's own, so it works on a replay (`--watch`) too. With `GC_SHOT` it takes the same pictures every run.
 
 ## Ultra textures, stage 1 (2026-11-29)
 
