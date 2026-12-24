@@ -71,27 +71,25 @@ impl<'a> Stale<'a> {
 }
 
 /// Every source file the config names, each once: models, then their maps.
-fn sources(config: &Config) -> Vec<&str> {
-    let mut all: Vec<&str> = Vec::new();
+fn sources(config: &Config) -> Result<Vec<String>, String> {
+    let mut all: Vec<String> = Vec::new();
     for m in &config.models {
-        all.push(&m.source);
-        all.extend(m.moves_from.as_deref());
-        all.extend(
-            m.move_sets
-                .iter()
-                .filter_map(|s| config.move_sets.get(s))
-                .map(|s| s.from.as_str()),
-        );
+        let named = |e| format!("{}: {e}", m.name);
+        if m.made_lods {
+            all.extend(m.levels().map_err(named)?);
+        } else {
+            all.push(m.source.clone());
+        }
+        all.extend(m.moves_from.clone());
+        let sets = m.move_sets.iter().filter_map(|s| config.move_sets.get(s));
+        all.extend(sets.map(|s| s.from.clone()));
         if let Some(t) = &m.textures {
-            let maps = [Some(&t.albedo), t.team.as_ref(), t.normal.as_ref()]
-                .into_iter()
-                .chain([t.orm.as_ref(), t.emissive.as_ref()]);
-            all.extend(maps.flatten().map(String::as_str));
+            all.extend(t.sources().map_err(named)?);
         }
     }
     let mut seen = std::collections::HashSet::new();
-    all.retain(|s| seen.insert(*s));
-    all
+    all.retain(|s| seen.insert(s.clone()));
+    Ok(all)
 }
 
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>, String> {
@@ -118,7 +116,7 @@ pub fn write(
     m.set("config", &config_hash(config_text));
     m.set("pack", &hash_hex(pack));
     m.set("pack_bytes", &pack.len().to_string());
-    for src in sources(config) {
+    for src in &sources(config)? {
         let hash = hash_hex(&read(&opts.resolve(src)?)?);
         let value = if src.starts_with("shared:") {
             format!("{hash} {NOT_IN_REPO}")
@@ -160,7 +158,7 @@ pub fn check(opts: &Options) -> Result<(), String> {
     stale.expect("models.ron hash", "config", config_hash(&config_text));
 
     let (mut compared, mut unchecked) = (0, 0);
-    let wanted = sources(&config);
+    let wanted = sources(&config)?;
     for src in &wanted {
         let key = format!("source {src}");
         let Some(value) = m.get(&key) else {
@@ -193,7 +191,7 @@ pub fn check(opts: &Options) -> Result<(), String> {
     }
     for (key, _) in m.entries() {
         if let Some(src) = key.strip_prefix("source ")
-            && !wanted.contains(&src)
+            && !wanted.iter().any(|w| w == src)
         {
             stale.found.push(format!(
                 "{src} is in the manifest but no longer in the config"

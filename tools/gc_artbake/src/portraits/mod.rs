@@ -14,7 +14,7 @@ mod subjects;
 use std::path::{Path, PathBuf};
 
 use gc_assets::manifest::{Manifest, hash_hex};
-use gc_assets::model::{BLOCKS_PER_LAYER, BLOCKS_PER_MATERIAL, ModelTables, Models, TEXTURE_SIZE};
+use gc_assets::model::{ModelTables, Models};
 use glam::{Vec2, Vec3};
 
 use crate::manifest::{FORMAT, Stale, manifest_path, read};
@@ -29,7 +29,7 @@ const COLUMNS: usize = 16;
 const CLOTH: [u8; 3] = [172, 160, 142];
 
 /// The model packs the game joins, in one order on every machine.
-fn packs(assets: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn packs(assets: &Path) -> Result<Vec<PathBuf>, String> {
     let buildings = assets.join("buildings");
     let mut out: Vec<PathBuf> = std::fs::read_dir(&buildings)
         .map_err(|e| format!("{}: {e}", buildings.display()))?
@@ -67,9 +67,10 @@ pub(crate) fn with_models<T>(
 
 /// The maps of material `m`, at full size.
 fn maps(models: &Models<'_>, m: usize) -> Maps {
-    let side = TEXTURE_SIZE as usize;
+    let record = models.material(m);
+    let side = record.side as usize;
     let layer = |l: usize| {
-        let at = m * BLOCKS_PER_MATERIAL + l * BLOCKS_PER_LAYER;
+        let at = record.layer(l).start;
         let mut out = vec![[0; 4]; side * side];
         for (k, block) in models.textures[at..at + (side / 4) * (side / 4)]
             .iter()

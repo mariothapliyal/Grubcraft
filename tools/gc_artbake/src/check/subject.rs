@@ -159,6 +159,12 @@ impl Game {
     /// What the delivery in `dir`, a folder called `folder`, is.
     pub fn subject(&self, folder: &str, ask: &Ask, dir: &Path) -> Result<Subject<'_>, String> {
         let wanted = slug(ask.like.as_deref().unwrap_or(folder));
+        // Another man of the same unit: "katana-samurai-b" is judged as the
+        // Katana Samurai.
+        let wanted = match wanted.rsplit_once('-') {
+            Some((unit, letter)) if letter.len() == 1 => unit.to_string(),
+            _ => wanted,
+        };
         // By name, or by the folder its source lies in today.
         let source_folder = |m: &ModelConfig| {
             let parent = Path::new(&m.source).parent().and_then(Path::file_name);
@@ -298,7 +304,7 @@ impl Subject<'_> {
     }
 
     /// Check lod0's skeleton and clips against the current model's.
-    pub fn rig(
+    pub(super) fn rig(
         &self,
         name: &str,
         src: &Source,
@@ -420,5 +426,44 @@ fn joints(
             "{name} has {like}'s joints, but in another order or a hair apart, so it can't share \
              that skeleton's moves until every model on it is replaced"
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deliveries::{Folder, Mesh};
+
+    #[test]
+    fn another_skeleton_is_told_joint_by_joint() {
+        let dir = Folder::new("rigs");
+        let faults = |mine: &[&'static str], theirs: &[&'static str]| {
+            let [a, b] = [("mine", mine), ("theirs", theirs)].map(|(name, joints)| {
+                let mut mesh = Mesh::of(&[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
+                mesh.joints = joints.to_vec();
+                let path = dir.0.join(format!("{name}.glb"));
+                mesh.write(&path, 1);
+                let src = open(&path).unwrap();
+                let skel = Skeleton::new(&src.doc);
+                let bones = Bones::new(&src, &skel).unwrap();
+                (skel, bones)
+            });
+            let mut found = Findings::default();
+            joints("man", "Ronin", (&a.0, &a.1), (&b.0, &b.1), &mut found);
+            found.wrong.join("\n")
+        };
+        assert_eq!(faults(&["hips", "chest"], &["hips", "chest"]), "");
+        let found = faults(&["hips", "tail"], &["hips", "chest"]);
+        assert!(
+            found.contains("man lacks joints of Ronin: chest"),
+            "{found}"
+        );
+        assert!(
+            found.contains("man has joints Ronin has not: tail"),
+            "{found}"
+        );
+        let found = faults(&["chest", "hips"], &["hips", "chest"]);
+        assert!(found.contains("hang from others"), "{found}");
+        assert!(found.contains("rest elsewhere"), "{found}");
     }
 }

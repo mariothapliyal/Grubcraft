@@ -1,5 +1,5 @@
 //! `gc_artbake --check-model DIR`: whether a delivered model is fit to bake,
-//! before anyone wires it into the game (docs/51-model-deliveries.md).
+//! before anyone wires it into the game (docs/52-model-deliveries.md).
 //!
 //! A delivery is a folder: `<model>_lod0.glb` to `<model>_lod3.glb` with the
 //! maps they are painted with. Other looks of the same model (building
@@ -20,8 +20,9 @@ use std::path::{Path, PathBuf};
 use gc_assets::model::{BONES_PER_VERTEX, LODS, POSITION_SCALE};
 use glam::Vec3;
 
-use crate::gather::{Bones, gather, gather_level};
+use crate::gather::{Bones, Colours, gather, gather_level};
 use crate::{Options, Skeleton, Source, Vert, open};
+pub(crate) use subject::Game;
 use subject::{Kind, Subject};
 
 /// What the command line asks of the check.
@@ -104,7 +105,7 @@ impl Level {
 }
 
 pub(crate) fn run(ask: &Ask, root: &Path, opts: &Options) -> Result<(), String> {
-    let game = subject::Game::load(root, opts)?;
+    let game = Game::load(root, opts)?;
     let mut failed = 0;
     for dir in &ask.dirs {
         let mut found = Findings::default();
@@ -130,6 +131,14 @@ pub(crate) fn run(ask: &Ask, root: &Path, opts: &Options) -> Result<(), String> 
         return Err(format!("{failed} of {} deliveries failed", ask.dirs.len()));
     }
     Ok(())
+}
+
+/// What is wrong with the delivery in `dir`.
+#[cfg(test)]
+pub(crate) fn faults(ask: &Ask, dir: &Path, game: &Game, opts: &Options) -> Vec<String> {
+    let mut found = Findings::default();
+    delivery(ask, dir, game, opts, &mut found);
+    found.wrong
 }
 
 /// Every look in `dir`, by its name, with the levels it has: the files
@@ -168,7 +177,7 @@ fn looks(dir: &Path, found: &mut Findings) -> BTreeMap<String, [Option<PathBuf>;
 fn delivery(
     ask: &Ask,
     dir: &Path,
-    game: &subject::Game,
+    game: &Game,
     opts: &Options,
     found: &mut Findings,
 ) -> Vec<String> {
@@ -248,18 +257,24 @@ fn one_look(
             }
         };
         meshes(&name, &src, found);
+        if subject.kind.is_foliage() && !shaded(&src) {
+            found.wrong(format!(
+                "{name} has no vertex colours (COLOR_0: red, green and blue the baked shade, \
+                 alpha the sway in the wind)"
+            ));
+        }
         painted.add(&name, file, &src, found);
         if n > 0 && src.doc.animations().next().is_some() {
             found.note(format!("{name} holds clips; only lod0's are read"));
         }
         // The triangles, on lod0's bones; without a lod0, on its own.
         let gathered = match &full {
-            Some((skel, bones)) => gather_level(&src, (skel, bones), false)
+            Some((skel, bones)) => gather_level(&src, (skel, bones), None, Colours::Unread)
                 .map(|(verts, indices)| Level::new(verts, indices, bones)),
             None => {
                 let skel = Skeleton::new(&src.doc);
                 Bones::new(&src, &skel).and_then(|bones| {
-                    let (verts, indices) = gather(&src, &skel, &bones, None, false)?;
+                    let (verts, indices) = gather(&src, &skel, &bones, None, Colours::Unread)?;
                     let level = Level::new(verts, indices, &bones);
                     if n == 0 {
                         if is_main {
@@ -277,6 +292,12 @@ fn one_look(
         }
     }
     out
+}
+
+/// Whether every mesh has vertex colours.
+fn shaded(src: &Source) -> bool {
+    (src.doc.meshes().flat_map(|m| m.primitives()))
+        .all(|p| p.get(&gltf::Semantic::Colors(0)).is_some())
 }
 
 /// Check what the baker reads of every mesh: its weights, texture
@@ -311,7 +332,9 @@ fn meshes(name: &str, src: &Source, found: &mut Findings) {
                 }
             }
             let reader = prim.reader(get);
-            for uv in (reader.read_tex_coords(0).into_iter()).flat_map(|t| t.into_f32()) {
+            for uv in (reader.read_tex_coords(0).into_iter())
+                .flat_map(gltf::mesh::util::ReadTexCoords::into_f32)
+            {
                 let inside = |c: f32| (-UV_SLACK..=1.0 + UV_SLACK).contains(&c);
                 outside += usize::from(!(inside(uv[0]) && inside(uv[1])));
             }
@@ -376,7 +399,7 @@ fn measure(
     levels: &[Option<Level>; LODS],
     subject: &Subject<'_>,
     is_main: bool,
-    game: &subject::Game,
+    game: &Game,
     found: &mut Findings,
 ) {
     let count = |n: usize| levels[n].as_ref().map(|l| l.indices.len() / 3);

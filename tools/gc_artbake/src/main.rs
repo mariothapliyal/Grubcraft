@@ -41,8 +41,11 @@
 //! `--report` prints each model's most common colours, for choosing team colours.
 //! `--check` bakes nothing: it checks `--out` and its manifest.
 
+mod budget;
 mod check;
 mod coarse;
+#[cfg(test)]
+mod deliveries;
 mod detail;
 mod detail_ultra;
 mod gather;
@@ -132,8 +135,16 @@ struct ModelConfig {
     /// rigs are their own, with no fight library to play.
     #[serde(default)]
     contacts: HashMap<String, f32>,
-    /// Triangle budgets for each level of detail, from full to fewest.
+    /// Triangle budgets for each level of detail, from full to fewest. Left
+    /// out with `made_lods`, whose levels have the triangles they have.
+    #[serde(default)]
     lod_triangles: [usize; LODS],
+    /// The four levels of detail are made by hand, each a glTF of its own:
+    /// `source` is the full one, `<model>_lod0.glb`, with `_lod1` to `_lod3`
+    /// beside it on the same joints (docs/52-model-deliveries.md). They are
+    /// baked as they are. Clips are read from the full one.
+    #[serde(default)]
+    made_lods: bool,
     /// Painted texture maps, for models whose detail is in textures rather
     /// than vertex colours. Models naming the very same maps share one
     /// material (a building's construction stages).
@@ -185,6 +196,17 @@ struct ModelConfig {
     /// posed from a shared skeleton.
     #[serde(default)]
     weapon: Option<String>,
+}
+
+impl ModelConfig {
+    /// The glTF of each level of a model with `made_lods`.
+    fn levels(&self) -> Result<[String; LODS], String> {
+        let stem = self.source.strip_suffix("_lod0.glb").ok_or_else(|| {
+            let source = &self.source;
+            format!("made_lods, but its source {source:?} does not end in _lod0.glb")
+        })?;
+        Ok(core::array::from_fn(|n| format!("{stem}_lod{n}.glb")))
+    }
 }
 
 /// One tagged move: a glTF animation and what it is for. Tags are named as
@@ -380,6 +402,24 @@ struct Options {
 }
 
 impl Options {
+    /// To bake the soldiers' pack of the repository at `root`.
+    fn new(root: &Path) -> Options {
+        Options {
+            config: root.join("assets-src/models.ron"),
+            shared: PathBuf::from("/mnt/project-files/assets-src"),
+            repo_src: root.join("assets-src"),
+            out: root.join("assets/models.pak"),
+            report: false,
+            check: false,
+            detail: false,
+            terrain: false,
+            scenery_ultra: false,
+            detail_ultra: false,
+            portraits: false,
+            table: false,
+        }
+    }
+
     /// The file a `shared:` or `repo:` source names.
     fn resolve(&self, src: &str) -> Result<PathBuf, String> {
         if let Some(p) = src.strip_prefix("shared:") {
@@ -394,20 +434,7 @@ impl Options {
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut opts = Options {
-        config: root.join("assets-src/models.ron"),
-        shared: PathBuf::from("/mnt/project-files/assets-src"),
-        repo_src: root.join("assets-src"),
-        out: root.join("assets/models.pak"),
-        report: false,
-        check: false,
-        detail: false,
-        terrain: false,
-        scenery_ultra: false,
-        detail_ultra: false,
-        portraits: false,
-        table: false,
-    };
+    let mut opts = Options::new(&root);
     let mut out_given = false;
     let mut ask = check::Ask::default();
     let mut args = std::env::args().skip(1);
@@ -512,7 +539,7 @@ fn main() {
     } else if opts.check {
         manifest::check(&opts)
     } else {
-        run(&opts)
+        run(&opts, &root.join("assets"))
     };
     if let Err(e) = result {
         eprintln!("gc_artbake: {e}");
@@ -527,12 +554,13 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
-fn run(opts: &Options) -> Result<(), String> {
+fn run(opts: &Options, assets: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(&opts.config)
         .map_err(|e| format!("{}: {e}", opts.config.display()))?;
     let config: Config =
         ron::from_str(&text).map_err(|e| format!("{}: {e}", opts.config.display()))?;
     let (bytes, tables) = bake_pack(&config, opts)?;
+    budget::check(assets, &opts.out, &tables, bytes.len())?;
     if let Some(dir) = opts.out.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -551,9 +579,6 @@ fn run(opts: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// A model baked by itself, with its albedo map and that map's path.
-type Baked = (Option<(Image, PathBuf)>, BakedModel);
-
 /// Bake every model in `config` into pack bytes, without writing anything.
 fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), String> {
     let resolve = |src: &str| opts.resolve(src);
@@ -563,15 +588,21 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
     let mut materials: HashMap<String, usize> = HashMap::new();
     // Every model is baked by itself, several at once; the pack is then
     // put together in the file's order.
-    let one = |m: &ModelConfig| -> Result<Baked, String> {
+    let one = |m: &ModelConfig| -> Result<BakedModel, String> {
         let path = resolve(&m.source).map_err(|e| format!("{}: {e}", m.name))?;
+        let levels = if m.made_lods {
+            (m.levels()
+                .and_then(|l| l[1..].iter().map(|l| resolve(l)).collect()))
+            .map_err(|e| format!("{}: {e}", m.name))?
+        } else {
+            Vec::new()
+        };
         // A painted albedo map also gives the vertex colours (for the report
         // and anything drawn without textures).
         let albedo = match &m.textures {
             Some(t) => {
                 let path = resolve(&t.albedo).map_err(|e| format!("{}: {e}", m.name))?;
-                let img = textures::load_png(&path).map_err(|e| format!("{}: {e}", m.name))?;
-                Some((img, path))
+                Some(textures::load_png(&path).map_err(|e| format!("{}: {e}", m.name))?)
             }
             None => None,
         };
@@ -591,26 +622,25 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             })
             .collect::<Result<Vec<_>, String>>()
             .map_err(|e| format!("{}: {e}", m.name))?;
-        let albedo_img = albedo.as_ref().map(|a| &a.0);
         let maps = match &m.textures {
-            Some(t) => {
+            Some(t) if !m.made_lods => {
                 Some(coarse::Maps::load(t, resolve).map_err(|e| format!("{}: {e}", m.name))?)
             }
-            None => None,
+            _ => None,
         };
-        let baked = bake_model(
+        bake_model(
             m,
             &path,
-            albedo_img,
+            &levels,
+            albedo.as_ref(),
             library.as_deref(),
             &sets,
             maps.as_ref(),
         )
-        .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))?;
-        Ok((albedo, baked))
+        .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))
     };
     let next = AtomicUsize::new(0);
-    let done: Vec<OnceLock<Result<Baked, String>>> =
+    let done: Vec<OnceLock<Result<BakedModel, String>>> =
         config.models.iter().map(|_| OnceLock::new()).collect();
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     std::thread::scope(|s| {
@@ -627,22 +657,22 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
         }
     });
     for (m, done) in config.models.iter().zip(done) {
-        let (albedo, mut baked) = done.into_inner().ok_or("a model was not baked")??;
+        let mut baked = done.into_inner().ok_or("a model was not baked")??;
         if opts.report {
             report(&baked);
         }
-        if let (Some(cfg), Some((albedo, albedo_path))) = (&m.textures, &albedo) {
+        if let Some(cfg) = &m.textures {
             let key = format!("{cfg:?}");
             let material = match materials.get(&key) {
                 Some(&material) => material,
                 None => {
-                    let material = tables.materials();
-                    if material >= MAX_MATERIALS {
+                    if tables.materials() >= MAX_MATERIALS {
                         return Err(format!("{}: more than {MAX_MATERIALS} materials", m.name));
                     }
-                    let texels = textures::bake(cfg, albedo, albedo_path, resolve)
+                    let (record, blocks) =
+                        textures::bake(cfg, resolve).map_err(|e| format!("{}: {e}", m.name))?;
+                    let material = (tables.add_material(record, &blocks))
                         .map_err(|e| format!("{}: {e}", m.name))?;
-                    tables.textures.extend_from_slice(&texels);
                     materials.insert(key, material);
                     material
                 }
@@ -682,6 +712,9 @@ struct Vert {
     /// The surface classes and mix, from the source's `COLOR_0` (the repeat
     /// code is added once the model's size is known).
     detail: DetailTag,
+    /// How far the wind sways it, where the model says (`color` is then its
+    /// shade, see [`gc_assets::material::SHADED`]).
+    sway: Option<u8>,
     /// Heaviest bone first; weights sum to 1.
     bones: [(u8, f32); BONES_PER_VERTEX],
 }
@@ -954,6 +987,8 @@ impl Skeleton {
 fn bake_model(
     cfg: &ModelConfig,
     path: &Path,
+    // Levels 1 to 3, for a model with `made_lods`.
+    made: &[PathBuf],
     albedo: Option<&Image>,
     library: Option<&Path>,
     sets: &[(PathBuf, &[MoveConfig])],
@@ -971,6 +1006,18 @@ fn bake_model(
             "contacts: {bad:?} are not the model's attack clips"
         ));
     }
+    let shaded = cfg.textures.as_ref().is_some_and(|t| t.shaded);
+    let colours = match (shaded, cfg.detail_tile.is_some()) {
+        (true, true) => {
+            return Err("shaded and detail_tile both read COLOR_0; a model has one".into());
+        }
+        (true, false) => gather::Colours::Shade,
+        (false, true) => gather::Colours::Classes,
+        (false, false) => gather::Colours::Unread,
+    };
+    if !cfg.made_lods && cfg.lod_triangles.contains(&0) {
+        return Err("lod_triangles is missing (or made_lods)".into());
+    }
     let src = load(path)?;
     let doc = &src.doc;
     let get = |b: gltf::Buffer<'_>| src.buffers.get(b.index()).map(std::vec::Vec::as_slice);
@@ -982,8 +1029,27 @@ fn bake_model(
 
     // 1. Gather every triangle, with the bones it follows, in the rest pose
     // (skinned meshes in their bind pose, see `gather::Bones`).
-    let (mut verts, indices) =
-        gather::gather(&src, &skel, &bones, albedo, cfg.detail_tile.is_some())?;
+    let (mut verts, indices) = gather::gather(&src, &skel, &bones, albedo, colours)?;
+    let full = verts.len();
+    // The levels made by hand, their vertices after the full one's.
+    let mut made_indices: Vec<Vec<u32>> = Vec::new();
+    for (path, before) in made.iter().zip(0..) {
+        let named = |e: String| format!("{}: {e}", path.display());
+        let level = load(path).map_err(named)?;
+        let (more, tris) =
+            gather::gather_level(&level, (&skel, &bones), albedo, colours).map_err(named)?;
+        let finer = made_indices.last().unwrap_or(&indices).len();
+        if tris.len() > finer {
+            return Err(named(format!(
+                "{} triangles, more than lod{before}'s {}",
+                tris.len() / 3,
+                finer / 3
+            )));
+        }
+        let base = verts.len() as u32;
+        made_indices.push(tris.iter().map(|i| base + i).collect());
+        verts.extend(more);
+    }
     let (joints, rest_globals) = (&bones.joints, &bones.rest_globals);
     let (bind_fix, skinned) = (&bones.bind_fix, bones.skinned);
     // Tangents orient a normal map; a model with only a colour map (the
@@ -996,7 +1062,7 @@ fn bake_model(
     // 2. Into game space: face +z, feet on the ground, `height` tall.
     let turn = Mat4::from_rotation_y(cfg.turn.to_radians());
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for v in &verts {
+    for v in &verts[..full] {
         // Measured in the rest pose, where skinned vertices may not be.
         let p = turn.transform_point3(bones.at_rest(v));
         lo = lo.min(p);
@@ -1033,6 +1099,13 @@ fn bake_model(
             .normalize_or_zero();
         v.tangent = t.extend(v.tangent.w);
     }
+    let room = f32::from(i16::MAX) / POSITION_SCALE;
+    if let Some(v) = (verts[full..].iter()).find(|v| v.pos.abs().max_element() > room) {
+        return Err(format!(
+            "one of levels 1 to 3 reaches {}, beyond the {room:.2} tiles a position can store",
+            v.pos
+        ));
+    }
 
     if cfg.detail_tile.is_some() && verts.iter().all(|v| v.detail.class_a == 0) {
         return Err(
@@ -1066,7 +1139,9 @@ fn bake_model(
             })
         })
         .collect();
-    let indices: Vec<u32> = indices.iter().map(|&i| remap[i as usize]).collect();
+    let welded_onto =
+        |tris: &[u32]| -> Vec<u32> { tris.iter().map(|&i| remap[i as usize]).collect() };
+    let indices = welded_onto(&indices);
 
     // 4. The levels of detail, each ordered for the vertex cache.
     let positions: Vec<[f32; 3]> = welded
@@ -1134,14 +1209,23 @@ fn bake_model(
         cut
     };
     let mut chain: Vec<Vec<u32>> = Vec::with_capacity(LODS);
-    for &tris in &cfg.lod_triangles {
+    if cfg.made_lods {
+        let coarser = made_indices.iter().map(|tris| welded_onto(tris));
+        for tris in std::iter::once(indices.clone()).chain(coarser) {
+            chain.push(meshopt::optimize_vertex_cache(&tris, welded.len()));
+        }
+        if chain.len() != LODS {
+            return Err(format!("{} levels of detail, not {LODS}", chain.len()));
+        }
+    }
+    for &tris in cfg.lod_triangles.iter().filter(|_| !cfg.made_lods) {
         let finer = chain.last().unwrap_or(&indices);
         chain.push(meshopt::optimize_vertex_cache(
             &simplify(finer, tris),
             welded.len(),
         ));
     }
-    if skinned {
+    if skinned && !cfg.made_lods {
         let soldier = coarse::Subject {
             name: &cfg.name,
             height: cfg.height,
@@ -1477,7 +1561,12 @@ fn quantise(
             n(v.tangent.z),
             n(v.tangent.w),
         ],
-        color: [v.color[0], v.color[1], v.color[2], v.detail.params_byte()],
+        color: [
+            v.color[0],
+            v.color[1],
+            v.color[2],
+            v.sway.unwrap_or(v.detail.params_byte()),
+        ],
         uv: [unorm16(v.uv.x), unorm16(v.uv.y)],
     }
 }
@@ -1960,6 +2049,7 @@ mod tests {
                     uv: Vec2::new(x * uv, y * uv),
                     color: [0; 3],
                     detail: DetailTag::default(),
+                    sway: None,
                     bones: rigid_skin(0),
                 })
                 .collect()
@@ -1994,18 +2084,8 @@ mod tests {
     ) -> (Result<Vec<u8>, String>, ModelTables, ModelConfig) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let opts = Options {
-            config: root.join("assets-src/models.ron"),
             shared: PathBuf::from("/nonexistent"),
-            repo_src: root.join("assets-src"),
-            out: PathBuf::new(),
-            report: false,
-            check: false,
-            detail: false,
-            terrain: false,
-            scenery_ultra: false,
-            detail_ultra: false,
-            portraits: false,
-            table: false,
+            ..Options::new(&root)
         };
         let mut config: Config = ron::from_str(
             r#"(models: [(
@@ -2145,7 +2225,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (_, _, cfg) = bake_alien_bug();
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
-        let baked = bake_model(&cfg, &path, None, None, &[], None).unwrap();
+        let baked = bake_model(&cfg, &path, &[], None, None, &[], None).unwrap();
         let posed = baked
             .posed
             .as_ref()
@@ -2186,8 +2266,8 @@ mod tests {
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
         let (_, _, mut cfg) = bake_alien_bug();
         cfg.moves = ron::from_str(r#"[(anim: "Attack.001", act: "Parry")]"#).unwrap();
-        let own = bake_model(&cfg, &path, None, None, &[], None).unwrap();
-        let from = bake_model(&cfg, &path, None, Some(&path), &[], None).unwrap();
+        let own = bake_model(&cfg, &path, &[], None, None, &[], None).unwrap();
+        let from = bake_model(&cfg, &path, &[], None, Some(&path), &[], None).unwrap();
         let (own, from) = (own.posed.unwrap(), from.posed.unwrap());
         let (a, b) = (own.clips.last().unwrap(), from.clips.last().unwrap());
         assert_eq!(a.name, b.name);
@@ -2221,7 +2301,7 @@ mod tests {
         let (src, skel, joints, _) = bug_rig();
         let get = |b: gltf::Buffer<'_>| src.buffers.get(b.index()).map(Vec::as_slice);
         let anim = anim_named(&src.doc, "Attack.000").unwrap();
-        let sample = |c| sample_clip(&anim, Some, false, c, &skel, joints, get).unwrap();
+        let sample = |c| sample_clip(&anim, Some, false, c, &skel, &joints, get).unwrap();
         let plain = sample(None);
         let n = plain.len();
         // Put the blow on the plain clip's frame 2: retimed, the frame the
@@ -2233,11 +2313,11 @@ mod tests {
         assert_eq!(moved.len(), n);
         assert!(near(&moved[at], &plain[2]));
         assert!(near(&moved[0], &plain[0]) && near(&moved[n - 1], &plain[n - 1]));
-        let late = sample_clip(&anim, Some, false, Some(100.0), &skel, joints, get);
+        let late = sample_clip(&anim, Some, false, Some(100.0), &skel, &joints, get);
         assert!(late.is_err());
         // A looping clip (a model's own attack, retimed by its `contacts`):
         // the same, and it still ends where it began, so the loop is seamless.
-        let sample = |c| sample_clip(&anim, Some, true, c, &skel, joints, get).unwrap();
+        let sample = |c| sample_clip(&anim, Some, true, c, &skel, &joints, get).unwrap();
         let plain = sample(None);
         let n = plain.len();
         let at = (BLOW_AT * (n - 1) as f32).floor() as usize;
@@ -2353,12 +2433,12 @@ mod tests {
     #[test]
     fn a_library_on_another_rig_is_refused_but_one_lacking_a_loose_joint_is_not() {
         let (_, skel, joints, rig) = bug_rig();
-        let to_model = library_rig(&rig, joints, &skel, &skel).unwrap();
+        let to_model = library_rig(&rig, &joints, &skel, &skel).unwrap();
         assert!(joints.iter().all(|j| to_model[j] == *j));
         let mut turned = Skeleton::new(&bug_rig().0.doc);
         turned.rest[joints[1]].r = Quat::from_rotation_y(0.3) * turned.rest[joints[1]].r;
         assert!(
-            library_rig(&rig, joints, &skel, &turned)
+            library_rig(&rig, &joints, &skel, &turned)
                 .unwrap_err()
                 .contains("rests otherwise")
         );
@@ -2369,7 +2449,7 @@ mod tests {
             .unwrap();
         let mut loose = Skeleton::new(&bug_rig().0.doc);
         loose.names[joints[leaf]] = "Elsewhere".into();
-        let to_model = library_rig(&rig, joints, &skel, &loose).unwrap();
+        let to_model = library_rig(&rig, &joints, &skel, &loose).unwrap();
         assert_eq!(to_model.len(), joints.len() - 1);
         assert!(!to_model.contains_key(&joints[leaf]));
         // But not one the others hang from.
@@ -2377,14 +2457,14 @@ mod tests {
         let root = rig.parent.iter().position(Option::is_none).unwrap();
         rootless.names[joints[root]] = "Elsewhere".into();
         assert!(
-            library_rig(&rig, joints, &skel, &rootless)
+            library_rig(&rig, &joints, &skel, &rootless)
                 .unwrap_err()
                 .contains("which it lacks")
         );
         let mut twice = Skeleton::new(&bug_rig().0.doc);
         twice.names[joints[3]] = twice.names[joints[2]].clone();
         assert!(
-            library_rig(&rig, joints, &skel, &twice)
+            library_rig(&rig, &joints, &skel, &twice)
                 .unwrap_err()
                 .contains("two nodes")
         );
@@ -2425,7 +2505,7 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        let baked = bake_model(&cfg, &path, None, None, &[], None).unwrap();
+        let baked = bake_model(&cfg, &path, &[], None, None, &[], None).unwrap();
         let mut t = ModelTables::default();
         let mut anim = rig::AnimBuilder::default();
         baked.append_to(&mut t, &mut anim, "Alien Bug").unwrap();
@@ -2461,7 +2541,7 @@ mod tests {
         }
 
         cfg.moves[0].act = "Somersault".into();
-        let err = bake_model(&cfg, &path, None, None, &[], None)
+        let err = bake_model(&cfg, &path, &[], None, None, &[], None)
             .err()
             .unwrap();
         assert!(err.contains("unknown act"), "{err}");

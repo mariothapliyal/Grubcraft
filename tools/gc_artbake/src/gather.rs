@@ -75,6 +75,17 @@ impl Bones {
     }
 }
 
+/// What a glTF's vertex colours (`COLOR_0`) mean.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Colours {
+    /// Nothing the baker reads.
+    Unread,
+    /// The surface classes ([`detail_tag`]).
+    Classes,
+    /// Baked shade and sway ([`gc_assets::material::SHADED`]).
+    Shade,
+}
+
 /// Two rigs' rest and bind matrices this close, entry by entry, are the same.
 pub(crate) const SAME: f32 = 1e-3;
 
@@ -83,7 +94,8 @@ pub(crate) const SAME: f32 = 1e-3;
 pub(crate) fn gather_level(
     src: &Source,
     full: (&Skeleton, &Bones),
-    detail_classes: bool,
+    albedo: Option<&Image>,
+    colours: Colours,
 ) -> Result<(Vec<Vert>, Vec<u32>), String> {
     let (full_skel, full) = full;
     let skel = Skeleton::new(&src.doc);
@@ -115,7 +127,7 @@ pub(crate) fn gather_level(
     bones.bind_fix = (onto.iter())
         .map(|&k| full.bind_fix[usize::from(k)])
         .collect();
-    let (mut verts, indices) = gather(src, &skel, &bones, None, detail_classes)?;
+    let (mut verts, indices) = gather(src, &skel, &bones, albedo, colours)?;
     for v in &mut verts {
         for (b, w) in &mut v.bones {
             if *w > 0.0 {
@@ -128,14 +140,14 @@ pub(crate) fn gather_level(
 
 /// Every triangle of `src`, with the bones its corners follow: skinned
 /// meshes in their bind pose, the rest where they hang in the rest pose.
-/// Colours come from `albedo`, or else the source's own texture; with
-/// `detail_classes`, `COLOR_0` names the surface classes.
+/// Colours come from `albedo`, or else the source's own texture, unless
+/// `colours` says that the vertices hold their shade.
 pub(crate) fn gather(
     src: &Source,
     skel: &Skeleton,
     bones: &Bones,
     albedo: Option<&Image>,
-    detail_classes: bool,
+    colours: Colours,
 ) -> Result<(Vec<Vert>, Vec<u32>), String> {
     let get = |b: gltf::Buffer<'_>| src.buffers.get(b.index()).map(Vec::as_slice);
     let joint_of_node: HashMap<usize, usize> = bones
@@ -182,10 +194,13 @@ pub(crate) fn gather(
             };
             let tangents: Option<Vec<Vec4>> =
                 reader.read_tangents().map(|t| t.map(Vec4::from).collect());
-            let tags: Option<Vec<DetailTag>> = detail_classes
+            let color_0: Option<Vec<[f32; 4]>> = (colours != Colours::Unread)
                 .then(|| reader.read_colors(0))
                 .flatten()
-                .map(|c| c.into_rgba_f32().map(detail_tag).collect());
+                .map(|c| c.into_rgba_f32().collect());
+            if colours == Colours::Shade && color_0.is_none() {
+                return Err("shaded, but a mesh has no COLOR_0".into());
+            }
             // Every vertex's (joint, weight) pairs, from both sets of four an
             // exporter may write.
             let mut influences: Vec<Vec<(u16, f32)>> = Vec::new();
@@ -232,10 +247,16 @@ pub(crate) fn gather(
                         1.0
                     })
                 });
+                let shade = (color_0.as_ref())
+                    .filter(|_| colours == Colours::Shade)
+                    .map(|c| Vec4::from(c[k]) * 255.0);
                 let mut color = Vec3::splat(255.0) * factor.truncate();
                 if let Some(img) = texture {
                     let c = img.sample(uvs[k]);
                     color *= Vec3::new(f32::from(c[0]), f32::from(c[1]), f32::from(c[2])) / 255.0;
+                }
+                if let Some(shade) = shade {
+                    color = shade.truncate();
                 }
                 verts.push(Vert {
                     pos: to_model.transform_point3(positions[k]),
@@ -243,7 +264,10 @@ pub(crate) fn gather(
                     tangent,
                     uv: uvs[k],
                     color: color.round().to_array().map(|c| c.clamp(0.0, 255.0) as u8),
-                    detail: tags.as_ref().map_or(DetailTag::default(), |t| t[k]),
+                    detail: (color_0.as_ref())
+                        .filter(|_| colours == Colours::Classes)
+                        .map_or(DetailTag::default(), |c| detail_tag(c[k])),
+                    sway: shade.map(|s| s.w.round().clamp(0.0, 255.0) as u8),
                     bones: follows,
                 });
             }
