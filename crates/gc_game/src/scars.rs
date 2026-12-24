@@ -163,8 +163,7 @@ impl ScarView {
         renderer: &mut Renderer,
         world: &World,
         (side, reveal_all): (PlayerId, bool),
-        tiles: u32,
-        pace: f32,
+        (tiles, pace): (u32, f32),
         (tracks, in_sight): (&Tracks, &dyn Fn((i32, i32)) -> bool),
     ) {
         if self.last.is_some_and(|t| now.duration_since(t) < EVERY) {

@@ -2619,8 +2619,7 @@ impl Running {
             &mut self.renderer,
             &self.world,
             (self.sandbox.side, self.reveal_all),
-            self.heightmap.tiles,
-            pace,
+            (self.heightmap.tiles, pace),
             (&self.tracks, &|tile| reveal || fog.sees_tile(tile)),
         );
         let fx_speed = pace * self.effects.time_scale();

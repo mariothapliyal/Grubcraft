@@ -234,6 +234,11 @@ fn fog_of_war_entry() -> GuideEntry {
             ticks(u32::from(vision::VOLLEY_REVEAL_TICKS))
         ),
     );
+    fact(
+        &mut f,
+        "Tracks",
+        "Marching leaves tracks: rest the mouse on one in sight".to_string(),
+    );
     entry(
         "Fog of war",
         "Rule, Conquest",
@@ -241,7 +246,9 @@ fn fog_of_war_entry() -> GuideEntry {
         "In Conquest you see only what your regiments and buildings can see. A building you have \
          seen stays on the map, and so do the dead and the arrows on the ground; a regiment drops \
          out of view when it leaves your sight. Woods, tall grass and the dark hide regiments, and \
-         springing out of hiding shakes the victim's nerve.",
+         springing out of hiding shakes the victim's nerve. \
+         An army that marched unseen leaves tracks: a scout who finds them reads about how many, \
+         which way and how long ago.",
         f,
         "Morale, Gut Fog, Shrines",
     )

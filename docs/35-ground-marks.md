@@ -52,6 +52,40 @@ fog: only regiments the viewing side `sees` wear the ground (`reveal_all`
 shows all), so tracks do not reveal an enemy march. Healing runs on wall-clock time
 (like the land's growth), so a paused game still heals; building wear goes by game speed instead.
 
+## Tracks
+
+A scout can read where an army went (DESIGN-14). `gc_game::tracks` keeps a
+record a tile: the way they went (8 ways), how many passed (weighted men),
+whether riders, great beasts or wheels (engines) were among them, whether
+they went more than one way, the sides, and when. Every regiment of every
+side that moves is stamped four times a second of game time, seen or not, on
+the tiles its width passes over. Fliers and men on a wall leave none. Each
+regiment counts once a pass, so a column adds up and regiments side by side
+make a wider track, not a deeper one.
+
+- **No track:** water, fords, ice, bridges, and slopes steep enough to be
+  drawn as stone. Maps have no road surface, so there is no rule for roads.
+- **Life on dry grass:** 45 s for a small band (under 15), 60 s for a
+  regiment or two, 150 s for a large force (100), 240 s for many (400).
+  Riders weigh 2 a man, engines 6, great beasts 8. On mud (soft footing) and
+  in snow or winter a track lasts four times as long (16 minutes at most);
+  rain washes other ground twice as fast.
+- **Fog:** the wear and the words are given only for a tile the viewing side
+  sees now. A hidden march shows nothing until the ground comes into sight,
+  and the wear goes again when it leaves. A replay with everything revealed
+  shows all.
+- **Words:** resting the mouse on a track gives, for example, "A large force,
+  riders among them" and "Heading north, about two minutes ago". Regiments,
+  sites and camps win the mouse. Tracks only your side and your allies made
+  show wear but say nothing (in a replay every track speaks). No names,
+  colours or numbers.
+- **Clock and saves:** the world's tick, so pausing and speed behave. Tracks
+  are not stored: a loaded or wound-on match starts with clean ground.
+- **Computer players** do not read tracks.
+- **Cost:** about 0.2 ms a stamp round with 200 regiments marching at
+  `opt-level = 1` (measured by the ignored test in `tracks/tests.rs`). Records
+  are 12 bytes a tile in chunks of 32 by 32 tiles, held only where trodden.
+
 ## Cost
 
 One more texture binding (a tile each; 2.4 MB on a 768-tile map), one extra

@@ -44,7 +44,7 @@ const MANY: u16 = 400;
 const LIFE: [u16; 4] = [45, 60, 150, 240];
 const SOFT: u16 = 4;
 /// The wear a fresh track of each size shows.
-const WORN: [u8; 4] = [96, 128, 176, 224];
+const WORN: [u8; 4] = [144, 176, 208, 240];
 /// A track fades from sight over its last seconds.
 const FADING: u16 = 30;
 
@@ -197,13 +197,25 @@ impl Tracks {
             for x in lo.x as usize..=hi.x as usize {
                 let mid = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
                 let share = ((mid - from).dot(along) / along.length_squared()).clamp(0.0, 1.0);
-                if mid.distance(from + along * share) > w.half || !holds(world, x, y) {
+                if mid.distance(from + along * share) > w.half {
+                    continue;
+                }
+                let new = mid.distance(from) > w.half;
+                // A tile already under them is only trodden again: the
+                // ground is asked about once, as they reach it.
+                if !new && let Some(t) = self.trodden(x, y) {
+                    t.at = now;
+                    t.last = w.slot;
+                    let keeps = if t.flags & KEPT != 0 { SOFT } else { 1 };
+                    t.left = t.left.max(LIFE[size(t.mass)] * keeps);
+                    continue;
+                }
+                if !holds(world, x, y) {
                     continue;
                 }
                 let spot = tile_point(x as i32, y as i32);
                 // Soft ground that is not a fallen building's rubble, or snow.
                 let soft = snow || terrain.footing(spot) == Footing::Soft && !terrain.rubbled(spot);
-                let new = mid.distance(from) > w.half;
                 let t = self.record(x, y);
                 let age = now.saturating_sub(t.at);
                 if t.mass == 0 {
@@ -244,6 +256,13 @@ impl Tracks {
         let chunk = self.chunks[y / CHUNK * across + x / CHUNK]
             .get_or_insert_with(|| Box::new([Track::default(); CHUNK * CHUNK]));
         &mut chunk[y % CHUNK * CHUNK + x % CHUNK]
+    }
+
+    /// The track on a tile of the map, if it has one.
+    fn trodden(&mut self, x: usize, y: usize) -> Option<&mut Track> {
+        let across = self.tiles.div_ceil(CHUNK);
+        let chunk = self.chunks[y / CHUNK * across + x / CHUNK].as_mut()?;
+        Some(&mut chunk[y % CHUNK * CHUNK + x % CHUNK]).filter(|t| t.mass > 0)
     }
 
     fn get(&self, (x, y): (i32, i32)) -> Option<&Track> {

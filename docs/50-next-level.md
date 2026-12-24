@@ -226,4 +226,5 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 6c. Research (SIM-CONQUEST-2, [51](51-research.md)) | built 2026-12-24: three lines of three levels and a great work at tier 3 for every faction, priced in what each has to spare; computer players study what suits their army; the regiment card names abilities and studies | #521 |
 | 6d, first. The Heart keeps its count (DESIGN-3) | built 2026-12-24: a contested hold waits, an empty one runs back; 43 of 48 four-player General matches end by minute 45, up from 35 | #521 |
 | The Titan's Heart is a model (first of the Conquest landmarks), and workers say what they are at | built 2026-12-24: a beating heart in place of two boxes, dark before it opens, the holder's colour while held ([25](25-scenery-models.md#the-titans-heart)) | #522 |
+| Read the ground (DESIGN-14) | built 2026-12-24: armies leave tracks a scout can read on ground in sight ([35](35-ground-marks.md#tracks)) | |
 | The rest of waves 3 to 7 | planned | |
