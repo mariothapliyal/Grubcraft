@@ -34,3 +34,9 @@ only as a step between Bare and Gap. Posts have one look for every state.
 tee and cross are only for square meetings. Sections are exact and free of bumps at open sides, so tiles butt.
 `python tiles.py OUT.png bank|ditch|moat` renders them joined up (the ditch views cut the ground away).
 Own triangle targets are in targets.txt.
+
+## Chips and torches (shared by every faction)
+`python debris.py chips` and `python debris.py torch`; they go to `revamp/common/`. Chips: `timber1..3`, `stone1..3`, `bone1..3`,
+`crystal1..3`, `shell1..3`, longest side 0.25 m, pivot at the middle so they can tumble; the look with no suffix is timber1.
+Torches: `hand` (0.58 m, grip at 0.10 to 0.20) and `standing` (1.7 m, also the look with no suffix), foot at y=0. The heads
+glow like embers; the flame itself is left to the game's effects.

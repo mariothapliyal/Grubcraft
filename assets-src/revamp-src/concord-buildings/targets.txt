@@ -9,3 +9,5 @@ mausoleum-wall: --kind wall --triangles 1700,665,182,75
 debt-collectors-bolt: --kind tower --triangles 19000,6300,2100,420
 grave-bank: --kind prop --triangles 1750,560,105,48
 burial-ditch: --kind prop --triangles 2900,950,150,75
+common/chips: --kind prop --triangles 80,42,16,8
+common/torch: --kind prop --triangles 660,250,54,22

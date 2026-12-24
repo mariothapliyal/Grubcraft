@@ -338,7 +338,7 @@ MATS=dict(
  ink=('timber',1.1,'#25304A',1.1,1.2,-.1,0,'#5D5144',.9), earth=('ground',1.3,'#5A4C3A',1.,1.2,0,0,None,.4),
  cloth=('wool',.16,'#A79C86',.8,.9,.1,0,None,.9), team=('wool',.16,'#C9C6C0',.55,.9,.05,0,None,.8), teamwood=('timber',1.1,'#BDB9B2',1.0,1.3,-.05,0,'#7A634B',.9),
  slab=('rock',1.6,'#4E4D52',.8,1.1,.02,0,'#77757A',1.), stain=('timber',1.1,'#25304A',1.1,1.2,-.1,0,'#5D5144',.9),
- murk=('plaster',1.6,'#18231D',.25,.35,-.78,0,None,.0), graveearth=('ground',1.0,'#4A4034',1.1,1.5,.03,0,None,.5), crackdark=('rock',1.6,'#0D0B0A',.5,.4,.1,0,None,.2), ossa=('bone2',.9,'#8F8166',.7,.6,.02,0,None,1.2),
+ crystal=('plaster',.7,'#8CA2B0',.55,.5,-.45,0,'#C4D6DE',.25), crystaldark=('plaster',.7,'#5E7688',.6,.5,-.45,0,'#A9C0CB',.25), chitin=('rock',.5,'#5A2F24',1.,.9,-.45,0,'#8A5A44',.6), chitininner=('plaster',.5,'#7C5A44',1.1,1.1,-.1,0,'#9A7A5C',.8), murk=('plaster',1.6,'#18231D',.25,.35,-.78,0,None,.0), graveearth=('ground',1.0,'#4A4034',1.1,1.5,.03,0,None,.5), crackdark=('rock',1.6,'#0D0B0A',.5,.4,.1,0,None,.2), ossa=('bone2',.9,'#8F8166',.7,.6,.02,0,None,1.2),
  glass=('iron',.7,'#0F1316',.6,.3,-.45,0,None,.6),
 )
 def shade(ch,k,P,Nw,ao):
@@ -410,6 +410,8 @@ def shade(ch,k,P,Nw,ao):
     up=ss(.55,.95,Nw[...,2])*ss(-.2,1.4,fine+.5*big)*.35*ds*(mat not in('glass','cobble')); A=A*(1-up[...,None])+hexc('#5B5344')*up[...,None]
     mt=mt*(1-.6*np.clip(g+up,0,1)); R=np.clip(R+.12*up+.10*g,.08,1)
     if o.get('soot') is not None: pass
+    if o.get('glow'):    # light held inside: brightest in cracks (embers) or clouded through (crystal)
+        g=np.array(o['glow'][:3],np.float32); q=ss(-.4,1.3,fine) if o['glow'][3]=='ember' else (.35+.65*ss(-.8,1.6,big+.5*fine))*.8; emi=emi+g*q[...,None]
     N=N/np.linalg.norm(N,axis=-1,keepdims=True); return np.clip(A,0,1),N,R,np.clip(mt,0,1),team,emi
 S_PAD=3
 def lookups(L,A):
@@ -510,7 +512,7 @@ def glb(L,A,path,name,only=None):
     if A.emissive: mt.update(emissiveTexture=dict(index=4),emissiveFactor=[1,1,1])
     j=json.dumps(dict(asset=dict(version='2.0',generator='grubcraft concord kit'),scene=0,scenes=[dict(nodes=list(range(len(nodes))))],nodes=nodes,meshes=meshes,accessors=acc,bufferViews=views,buffers=[dict(byteLength=len(buf))],materials=[mt],textures=[dict(source=i) for i in range(len(im))],images=[dict(uri=i+'.png') for i in im])).encode()
     j+=b' '*(-len(j)%4); buf+=b'\0'*(-len(buf)%4); open(path,'wb').write(struct.pack('<4sII',b'glTF',2,28+len(j)+len(buf))+struct.pack('<I4s',len(j),b'JSON')+j+struct.pack('<I4s',len(buf),b'BIN\0')+buf); return int(len(P))
-def build(slug,fn,looks=('final','s1','s2','s3','damaged','pieces'),size=4096,seeds=None,out=None,foot=None,name=None,lods=4):
+def build(slug,fn,looks=('final','s1','s2','s3','damaged','pieces'),size=4096,seeds=None,out=None,foot=None,name=None,lods=4,faction='concord'):
     """fn(L) draws the building into L, reading L.look and L.lod"""
     import sys
     out=out or (sys.argv[1] if len(sys.argv)>1 else '/home/user/out')+'/'+slug; A=Atlas(); LL={}
@@ -528,4 +530,4 @@ def build(slug,fn,looks=('final','s1','s2','s3','damaged','pieces'),size=4096,se
                 f.setdefault('piece%d'%i,[]).append(glb(L if gg is not None else LL[lk,l-1],A,f'{out}/{slug}_piece{i}_lod{l}.glb',f'{slug}_piece{i}',only=g))
             continue
         f.setdefault(lk,[]).append(glb(L,A,f'{out}/{slug}{pre.get(lk,"_"+lk)}_lod{l}.glb',slug+pre.get(lk,'_'+lk)))
-    P=LL[looks[0],0].arrays()[0].reshape(-1,3); fa=dict(name=name or slug,faction='concord',footprint=foot,bounds=[P.min(0).round(3).tolist(),P.max(0).round(3).tolist()],triangles=f,piece_centres=piv,texture=size,px_per_m=round(A.k)); json.dump(fa,open(out+'/facts.json','w'),indent=1); print(fa); return LL
+    P=LL[looks[0],0].arrays()[0].reshape(-1,3); fa=dict(name=name or slug,faction=faction,footprint=foot,bounds=[P.min(0).round(3).tolist(),P.max(0).round(3).tolist()],triangles=f,piece_centres=piv,texture=size,px_per_m=round(A.k)); json.dump(fa,open(out+'/facts.json','w'),indent=1); print(fa); return LL

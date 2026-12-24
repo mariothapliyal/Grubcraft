@@ -26,6 +26,8 @@ def main(png,which):
                     if y==0 and w: q='causeway-side'
                     elif k!='straight': q=k+w
                     elif y==0: q='damaged'
+                    if y in(-2,2):     # both ends closed, the far one turned half round
+                        a=y>0; kd='end' if n==1 else 'middle-end' if 0<i<n-1 else 'side-end' if (i==0)!=a else 'side-end-b'; L_.append((kd,x0+i,y,180*a,kd+w)); continue
                     L_.append((g,x0+i,y,r,q))
         lst=L_
     else: lst=lay(cells,look)

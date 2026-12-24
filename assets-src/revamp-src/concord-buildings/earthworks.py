@@ -5,7 +5,8 @@ import sys
 from parts2 import *
 BANK=dict(D=[(0,.09,.18,.25,.32,.39,.46,.52,.58),(0,.18,.31,.45,.58),(0,.18,.58),(0,.18,.58)],P=((0,.5),(.18,.5),(.58,0),(9,0)),base=-.15,mats=((0,.58,'graveearth'),),foot=.58)
 DITCH=dict(D=[(0,.12,.24,.29,.34,.39,.44,.48,.52,.56,.60),(0,.24,.34,.44,.52,.60),(0,.24,.44,.52,.60),(0,.24,.44,.52,.60)],P=((0,-.5),(.24,-.5),(.44,0),(.52,.05),(.60,0),(9,0)),base=-.60,mats=((0,.24,'graveearth'),(.24,.44,'ossa'),(.44,.60,'graveearth')),foot=.60)
-OPEN=dict(straight='NS',corner='SE',tee='NSE',cross='NSEW',end='N',lone='',side='NSE',middle='NSEW')
+OPEN=dict(straight='NS',corner='SE',tee='NSE',cross='NSEW',end='N',lone='',side='NSE',middle='NSEW'); OPEN.update({'side-end':'NE','side-end-b':'NW','middle-end':'NEW'})
+WIDE=('side-end','side-end-b','middle-end')
 def sst(a,b,x): t=np.clip((x-a)/(b-a),0,1); return t*t*(3-2*t)
 def nz(x,y,f,s): return noise3(np.stack([x*1.,y*1.,x*0],-1),f,s)
 class Tile:
@@ -17,6 +18,7 @@ class Tile:
         if k=='corner': return np.abs(np.hypot(x-.5,y+.5)-.5)
         if k=='side': return np.maximum(-x,0)
         if k=='middle': return np.abs(x)*0
+        if k in WIDE: e={'side-end':np.maximum(-x,0),'side-end-b':np.maximum(x,0),'middle-end':x*0}[k]; return np.hypot(e,np.minimum(y,0))
         if k=='tee': return np.where(x<0,np.abs(x),np.minimum(np.abs(x),np.abs(y)))
         if k=='cross': return np.minimum(np.abs(x),np.abs(y))
         if k=='end': return np.where(y>0,np.abs(x),np.hypot(x,y))
@@ -40,8 +42,11 @@ def arclen(K,d):
 def parts_(shape):
     if shape=='straight': return [('strip',1,-.5,.5),('strip',-1,-.5,.5)]
     if shape=='corner': return [('bend',)]
-    if shape=='side': return [('strip',-1,-.5,.5),('flat',0,.5)]
-    if shape=='middle': return [('flat',-.5,.5)]
+    if shape=='side': return [('strip',-1,-.5,.5),('flat',0,.5,-.5)]
+    if shape=='middle': return [('flat',-.5,.5,-.5)]
+    if shape=='side-end': return [('strip',-1,0,.5),('flat',0,.5,0),('cap',PI,1.5*PI),('across',0,.5)]
+    if shape=='side-end-b': return [('strip',1,0,.5),('flat',-.5,0,0),('cap',1.5*PI,2*PI),('across',-.5,0)]
+    if shape=='middle-end': return [('flat',-.5,.5,0),('across',-.5,.5)]
     if shape=='tee': return [('strip',-1,-.5,.5),('mitre',1,1),('mitre',1,-1)]
     if shape=='cross': return [('mitre',a,b) for a in(1,-1) for b in(1,-1)]
     if shape=='end': return [('strip',1,0,.5),('strip',-1,0,.5),('cap',PI,2*PI)]
@@ -53,7 +58,8 @@ def ground(L,T,key,rng,mat,z=None):
     for i,p in enumerate(parts_(T.shape)):
         k='%s_%d'%(key,i)
         if p[0]=='flat':
-            if a0==0: x,y=np.meshgrid(np.linspace(p[1],p[2],max(1,round((m if m<9 else 6)*(p[2]-p[1])))+1),np.linspace(-.5,.5,m+1),indexing='ij'); sheet_(L,k,mat if z is not None else 'graveearth',x,y,np.stack([y,x],-1),T,z)
+            if a0==0: x,y=np.meshgrid(np.linspace(p[1],p[2],max(1,round((m if m<9 else 6)*(p[2]-p[1])))+1),np.linspace(p[3],.5,max(1,round(m*(.5-p[3])))+1),indexing='ij'); sheet_(L,k,mat if z is not None else 'graveearth',x,y,np.stack([y,x],-1),T,z)
+        elif p[0]=='across': d,x=np.meshgrid(D,np.linspace(p[1],p[2],max(1,round(m*(p[2]-p[1])))+1),indexing='ij'); sheet_(L,k,mat,x,-d,np.stack([x,arclen(T.K,d)],-1),T,z)
         elif p[0]=='strip': d,y=np.meshgrid(D,np.linspace(p[2],p[3],max(1,round(m*(p[3]-p[2])))+1),indexing='ij'); sheet_(L,k,mat,p[1]*d,y,np.stack([y,arclen(T.K,d)],-1),T,z)
         elif p[0]=='mitre':
             D2=np.unique(np.minimum(D,.5))
@@ -88,6 +94,7 @@ def edges(L,T,key='soil'):
     n={0:6,1:3,2:1,3:1}[L.lod]
     for p in parts_(T.shape):
         if p[0]=='strip': y=np.linspace(p[2],p[3],2); wallstrip(L,key+'_side%d'%(10*(p[3]-p[2])),y*0+p[1]*f,y,y*0,b,lambda c:(p[1],0,0))
+        elif p[0]=='across': x=np.array([p[1],p[2]]); wallstrip(L,key+'_side%d'%(10*(p[2]-p[1])),x,x*0-f,x*0,b,lambda c:(0,-1,0))
         elif p[0]=='cap': a=np.linspace(p[1],p[2],{0:12,1:8,2:5,3:3}[L.lod]+1); wallstrip(L,key+'_cap',f*np.cos(a),f*np.sin(a),a*0,b,lambda c:(c[0],c[1],0))
         elif p[0]=='bend': a=np.linspace(PI/2,PI,{0:12,1:7,2:4,3:2}[L.lod]+1); wallstrip(L,key+'_bend',.5+(.5+f)*np.cos(a),-.5+(.5+f)*np.sin(a),a*0,b,lambda c:(c[0]-.5,c[1]+.5,0))
 def frame(T,x,y,a=0):
@@ -126,15 +133,15 @@ def dress_bank(L,T,shape,seed):
             lie(L,T,'stone' if i%2 else 'darkstone',x,y,a+q.uniform(-.05,.05),(.255,.24,.07),.012,key='crst%d'%(i%2),bev=.012)
     for i in range(5): t=q.uniform(-.33,.33); s=1 if i%2 else -1; x,y=(s*q.uniform(.24,.5),t) if shape in('straight','end') and t>-.1 or shape=='straight' else (s*q.uniform(.1,.28),t*.8); L.lod==0 and float(T.d(x,y))<.5 and lie(L,T,'darkstone',x,y,q.uniform(0,3),(.07,.05,.05),.02,key='peb%d'%(i%2))
 def dress_ditch(L,T,shape,seed):
-    q=rnd('ditch',shape,seed); bed={'straight':[(.06,.16),(-.08,-.22)],'corner':[(.12,-.16),(-.05,-.30)],'tee':[(.0,.24),(.18,-.02)],'cross':[(.02,.2),(-.2,-.04)],'end':[(.05,.22),(-.02,-.04)],'lone':[(.05,.05),(-.08,-.06)],'side':[(.0,.24),(.22,-.10)],'middle':[(.05,.2),(-.2,-.1)]}[shape]
+    q=rnd('ditch',shape,seed); bed={'straight':[(.06,.16),(-.08,-.22)],'corner':[(.12,-.16),(-.05,-.30)],'tee':[(.0,.24),(.18,-.02)],'cross':[(.02,.2),(-.2,-.04)],'end':[(.05,.22),(-.02,-.04)],'lone':[(.05,.05),(-.08,-.06)],'side':[(.0,.24),(.22,-.10)],'middle':[(.05,.2),(-.2,-.1)],'side-end':[(.02,.2),(.26,.02)],'side-end-b':[(-.02,.2),(-.26,.02)],'middle-end':[(.1,.22),(-.2,.02)]}[shape]
     for i,(x,y) in enumerate(bed):
         if (i+seed)%2: lid(L,T,x,y,q.uniform(-.5,.5),.42)
         else: sunkskull(L,T,x,y,.07,1.,.05); sunkbone(L,T,x+.08,y+.08,q.uniform(0,3),.28); sunkbone(L,T,x-.09,y-.04,q.uniform(0,3),.24)
-    lip={'straight':[(.52,.2,PI/2),(-.52,-.15,PI/2),(-.52,.25,PI/2),(.52,-.24,PI/2)],'corner':[(.5-1.02*math.cos(t),-.5+1.02*math.sin(t),PI/2-t) for t in(.3,.75,1.25)],'tee':[(-.52,.2,PI/2),(-.52,-.2,PI/2)],'cross':[],'middle':[],'side':[(-.52,.2,PI/2),(-.52,-.2,PI/2)],'end':[(.52,.22,PI/2),(-.52,.24,PI/2),(0,-.52,0),(.37,-.37,.8),(-.37,-.37,-.8)],'lone':[(.52*math.cos(t),.52*math.sin(t),t+PI/2) for t in np.arange(6)*PI/3]}[shape]
+    A_=.7854; lip={'side-end':[(-.52,.24,PI/2),(-.52*math.cos(A_),-.52*math.sin(A_),-A_),(.10,-.52,0),(.38,-.52,0)],'side-end-b':[(.52,.24,PI/2),(.52*math.cos(A_),-.52*math.sin(A_),A_),(-.10,-.52,0),(-.38,-.52,0)],'middle-end':[(x,-.52,0) for x in(-.36,-.12,.12,.36)],'straight':[(.52,.2,PI/2),(-.52,-.15,PI/2),(-.52,.25,PI/2),(.52,-.24,PI/2)],'corner':[(.5-1.02*math.cos(t),-.5+1.02*math.sin(t),PI/2-t) for t in(.3,.75,1.25)],'tee':[(-.52,.2,PI/2),(-.52,-.2,PI/2)],'cross':[],'middle':[],'side':[(-.52,.2,PI/2),(-.52,-.2,PI/2)],'end':[(.52,.22,PI/2),(-.52,.24,PI/2),(0,-.52,0),(.37,-.37,.8),(-.37,-.37,-.8)],'lone':[(.52*math.cos(t),.52*math.sin(t),t+PI/2) for t in np.arange(6)*PI/3]}[shape]
     for i,(x,y,a) in enumerate(lip):
         if L.lod<3: lie(L,T,'darkstone' if i%3 else 'bone',x,y,a+q.uniform(-.06,.06),(.24,.11,.08),.025,key='lipst%d'%(i%3),bev=.012)
     if L.lod<2:       # skulls set in the bone lining, one row
-        wall_={'straight':[(s*.365,y,0) for s in(-1,1) for y in(-.3,0,.3)],'corner':[(.5-.865*math.cos(t),-.5+.865*math.sin(t),0) for t in(.25,.6,.97,1.32)],'tee':[(-.365,y,0) for y in(-.3,0,.3)],'cross':[],'middle':[],'side':[(-.365,y,0) for y in(-.3,0,.3)],'end':[(s*.365,y,0) for s in(-1,1) for y in(.05,.32)]+[(0,-.365,0)],'lone':[(.365*math.cos(t),.365*math.sin(t),0) for t in np.arange(6)*PI/3+.5]}[shape]
+        wall_={'side-end':[(-.365,.3,0),(-.258,-.258,0),(.05,-.365,0),(.35,-.365,0)],'side-end-b':[(.365,.3,0),(.258,-.258,0),(-.05,-.365,0),(-.35,-.365,0)],'middle-end':[(x,-.365,0) for x in(-.3,0,.3)],'straight':[(s*.365,y,0) for s in(-1,1) for y in(-.3,0,.3)],'corner':[(.5-.865*math.cos(t),-.5+.865*math.sin(t),0) for t in(.25,.6,.97,1.32)],'tee':[(-.365,y,0) for y in(-.3,0,.3)],'cross':[],'middle':[],'side':[(-.365,y,0) for y in(-.3,0,.3)],'end':[(s*.365,y,0) for s in(-1,1) for y in(.05,.32)]+[(0,-.365,0)],'lone':[(.365*math.cos(t),.365*math.sin(t),0) for t in np.arange(6)*PI/3+.5]}[shape]
         for x,y,_ in wall_:
             if T.wear and abs(y)<.25: continue
             p,R=frame(T,x,y); n=V(R[0,2],R[1,2],.12); L.skull(p-R[:,2]*.03,.075,face=n,minl=1)
@@ -217,9 +224,9 @@ def ditch(L):
     if k=='damaged':
         def wear(x,y,h,e): g=np.exp(-((y-.03+.1*x)/.20)**2)*sst(0,.35,e); f=-.05+.05*nz(x,y,7.,3); return np.where(h<f,h+(f-h)*g,h)
         T=Tile(DITCH,'straight',wear=wear,rough=.03,seed=7); base(L,T,'bddmg'); dress_ditch(L,T,'straight',1); rubble(L,(.0,.03,-.10),.26,.08,22,3,mats=('darkstone','core','bone'),beams=0,s=.09)
-    else: T=Tile(DITCH,sh,seed=1); base(L,T,'bd'+k); dress_ditch(L,T,sh,{'final':0,'corner':1,'tee':0,'cross':1,'end':0,'lone':1,'side':0,'middle':1}[k])
+    else: T=Tile(DITCH,sh,seed=1); base(L,T,'bd'+k); dress_ditch(L,T,sh,{'final':0,'corner':1,'tee':0,'cross':1,'end':0,'lone':1,'side':0,'middle':1,'side-end':0,'side-end-b':1,'middle-end':1}[k])
     if full: ground(L,T,'murk'+k,(0,.392),'murk',z=-.12)
 SETS={'grave-bank':(bank,('final','b','corner','tee','cross','end','lone','s1','s2','damaged','pieces'),cells(BANK,((0,.58),)),'Grave Bank'),
- 'burial-ditch':(ditch,('final','corner','tee','cross','end','lone','full','corner-full','tee-full','cross-full','end-full','lone-full','side','middle','side-full','middle-full','causeway','causeway-side','s1','s2','damaged','damaged-full','pieces'),cells(DITCH,((0,.24),(.24,.6))),'Burial Ditch')}
+ 'burial-ditch':(ditch,('final','corner','tee','cross','end','lone','full','corner-full','tee-full','cross-full','end-full','lone-full','side','middle','side-full','middle-full',*WIDE,*[w+'-full' for w in WIDE],'causeway','causeway-side','s1','s2','damaged','damaged-full','pieces'),cells(DITCH,((0,.24),(.24,.6))),'Burial Ditch')}
 if __name__=='__main__':
     s=sys.argv.pop(1); f,lk,seeds,n=SETS[s]; build(s,f,looks=lk,size=2048,seeds=seeds,foot=(1,1),name=n)
