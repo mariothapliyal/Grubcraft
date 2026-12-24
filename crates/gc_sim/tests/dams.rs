@@ -1320,6 +1320,25 @@ fn a_channel_fills_from_the_river_and_leaves_the_gate_its_crossing() {
     assert!(w.nav().walkable(1, at(0)));
 }
 
+/// A line drawn aslant steps from corner to corner: the water follows it.
+#[test]
+fn a_channel_drawn_aslant_fills_and_bars_the_way() {
+    let mut w = land(Land {
+        map: 96,
+        plain: true,
+        wooded: false,
+        ..base()
+    });
+    for k in 0..6 {
+        put(&mut w, CHANNEL, (20 + k, RIVER.end + k));
+    }
+    run(&mut w, 2);
+    assert_eq!(w.channels().filter(|c| c.1).count(), 6);
+    for k in 0..6 {
+        assert!(!w.nav().walkable(0, mid((20 + k, RIVER.end + k))));
+    }
+}
+
 #[test]
 fn a_broken_dam_is_mended_for_the_price_of_its_gap() {
     let mut w = world(ClearStyle::STANDARD);

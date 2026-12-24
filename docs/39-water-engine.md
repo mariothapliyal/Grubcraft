@@ -594,7 +594,7 @@ A closed dam that holds takes water from the river below it, and that opens grou
 
 ## 13. Channels and moats
 
-- **Digging.** Workers draw a **channel** like a wall. A finished tile fills when water reaches it, from a river or lake beside it or from a full tile beside it.
+- **Digging.** Workers draw a **channel** like a wall. A finished tile fills when water reaches it, from a river or lake beside it or from a full tile beside it, corner to corner too, so a moat drawn aslant fills all along.
 - **What it stops.** Nobody walks through a full channel, on any side. Ladders, rams and siege towers can't get to a wall behind one.
 - **Getting over it.** Fill it in (strike a tile until it is gone, which leaves firm ground), lay an earth ramp where the mode has them, drain it (a dam upstream that drops the water ½ a tile wherever it is fed), or wait for the frost.
 - **The gate's crossing is always clear.** Channel tiles before or behind one of your gates, a tile to either side of its way and up to 10 out, run under a causeway. It is 5 tiles wide before a 3-wide gate, so a column passes with room and the Broodmother Bulk (2.7 tiles) fits. The causeway stays if the gate falls, which gives the attacker one narrow way in.

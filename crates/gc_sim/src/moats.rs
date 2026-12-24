@@ -1,8 +1,8 @@
 //! Channels and moats (docs/39-water-engine.md, section 13): a **channel**
 //! ([`Role::Channel`]) is drawn like a wall, a tile at a time, and dug by
 //! workers. A finished tile **fills** once water reaches it: from a river or
-//! a lake beside it, or from a full channel tile beside it (side by side,
-//! whoever dug it). Nobody walks through a full one, so no ladder, ram or
+//! a lake beside it, or from a full channel tile beside it (corner to
+//! corner too, whoever dug it). Nobody walks through a full one, so no ladder, ram or
 //! siege tower gets to the wall behind it.
 //!
 //! An attacker gets over by:
@@ -47,7 +47,18 @@ pub const DRY_LOW: u16 = (HEIGHT_UNITS / 2) as u16;
 pub const CROSSING_SIDE: i32 = 1;
 pub const CROSSING_REACH: i32 = 10;
 
-const BESIDE: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+/// The tiles water runs in from: corner to corner too, as a line drawn
+/// aslant steps ([`crate::drawn::DrawnPath::wall_tiles`]).
+const BESIDE: [(i32, i32); 8] = [
+    (1, 0),
+    (-1, 0),
+    (0, 1),
+    (0, -1),
+    (1, 1),
+    (1, -1),
+    (-1, 1),
+    (-1, -1),
+];
 
 impl Structures {
     /// Whether building slot `i` is an open channel full of water.
