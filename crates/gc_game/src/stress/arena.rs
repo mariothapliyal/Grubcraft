@@ -116,6 +116,19 @@ impl Arena {
         });
     }
 
+    /// Deep water whose banks shelve down to it over `edge` tiles, a tile
+    /// deep: nobody wades it, until a dam above runs it low.
+    pub fn shelving_river(&mut self, xs: Range<i32>, ys: Range<i32>, edge: i32) {
+        let shape = Arena::rect(xs, ys);
+        self.paint().terrain.push(TerrainOp {
+            shape,
+            mode: Mode::Set,
+            height: WATER_LINE - 16,
+            edge,
+            to: None,
+        });
+    }
+
     /// Water over a bed at `bed`.
     fn water(&mut self, xs: Range<i32>, ys: Range<i32>, bed: i32) {
         let shape = Arena::rect(xs, ys);

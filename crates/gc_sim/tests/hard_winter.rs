@@ -1,5 +1,5 @@
 //! Loads the ground won't always bear (docs/39-water-engine.md, sections
-//! 13 and 14): in a hard winter the deep rivers freeze over and foot
+//! 14 and 15): in a hard winter the deep rivers freeze over and foot
 //! crosses anywhere, but heavy cavalry and monsters go round by the fords
 //! and break the ice if they end up on it; the thaw drops whoever is on it
 //! in the water. And siege engines won't go into a ford running high.

@@ -1197,7 +1197,12 @@ fn rivers_entry() -> GuideEntry {
     fact(
         &mut f,
         "Fords",
-        "Wading is slow and stops charges; in flood they shut",
+        "Wading is slow and stops charges; in flood they shut, to siege engines first",
+    );
+    fact(
+        &mut f,
+        "Floods",
+        "Every river floods, with a ford or without",
     );
     fact(
         &mut f,
@@ -1239,8 +1244,33 @@ fn rivers_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Below a dam",
+        "The river runs low, and deep crossings near the dam become fords",
+    );
+    fact(
+        &mut f,
+        "Mending",
+        "Send a worker to a standing tile of a broken dam: the gap is paid for and built again",
+    );
+    fact(
+        &mut f,
         "Burst",
         "Break a tile of a holding dam and the whole reservoir comes down at once",
+    );
+    fact(
+        &mut f,
+        "Hard winter",
+        "The deep rivers freeze: foot and light horse cross anywhere; heavy horse, monsters and engines break the ice",
+    );
+    fact(
+        &mut f,
+        "Against floods",
+        "A line from high ground to high ground keeps the land behind it dry: an earth bank to half a tile deep, a stone wall or gate to a full tile",
+    );
+    fact(
+        &mut f,
+        "Channels",
+        "Fill from a river or lake and bar the way; strike a tile to fill it in, dam upstream to drain it, or cross when it freezes",
     );
     entry(
         "Rivers, floods and dams",

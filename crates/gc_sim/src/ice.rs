@@ -1,4 +1,4 @@
-//! Thick ice (docs/39-water-engine.md, section 13): in a winter cold
+//! Thick ice (docs/39-water-engine.md, section 14): in a winter cold
 //! enough for long enough, the deep rivers freeze over too, not only the
 //! fords. Foot and light horse walk across anywhere; heavy cavalry,
 //! monsters and siege engines go round, for it won't bear them, and one

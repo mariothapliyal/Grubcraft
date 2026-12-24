@@ -197,6 +197,8 @@ fn settled_reach(role: Role) -> Option<f32> {
         | Role::Ramp
         | Role::Stakes
         | Role::Barricade
+        | Role::Bank
+        | Role::Channel
         | Role::Trap => None,
     }
 }

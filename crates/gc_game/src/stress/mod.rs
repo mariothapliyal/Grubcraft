@@ -53,8 +53,10 @@ pub(crate) mod hamlets;
 mod heroes;
 mod high_water;
 mod launch_maps;
+mod low_water;
 mod make_way;
 mod mercenaries;
+mod moat;
 mod mountain;
 mod new_orders;
 mod orders;
@@ -121,6 +123,8 @@ const SCENARIOS: &[Scenario] = &[
     bridge_flood_armies::SCENARIO,
     dam_walkway::SCENARIO,
     dam_burst::SCENARIO,
+    low_water::SCENARIO,
+    moat::SCENARIO,
     wall_line::SCENARIO,
     wall_lost::SCENARIO,
     ai_ring::SCENARIO,
