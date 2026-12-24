@@ -268,7 +268,9 @@ fn shaft_light(world: vec3<f32>) -> vec3<f32> {
     let clip = g.view_proj * vec4<f32>(world, 1.0);
     let wide = length(vec3<f32>(g.view_proj[0].y, g.view_proj[1].y, g.view_proj[2].y))
         / length(vec3<f32>(g.view_proj[0].x, g.view_proj[1].x, g.view_proj[2].x));
-    let jitter = gradient_noise(floor(clip.xy / clip.w * vec2<f32>(wide, 1.0) * (360.0 * g.ext.w)));
+    // (Moved on every frame where frames are gathered.)
+    let jitter = fract(ns.shaft.z
+        + gradient_noise(floor(clip.xy / clip.w * vec2<f32>(wide, 1.0) * (360.0 * g.ext.w))));
     // Spread the taps by the sun's width: a cloud deck's beams are broad.
     let spread = clamp(ns.soft.y * 24.0 / ns.soft.z, 0.0, 6.0);
     // Both maps are drawn without perspective, so a step along the ray is the

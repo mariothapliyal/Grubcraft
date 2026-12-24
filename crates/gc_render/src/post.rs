@@ -218,9 +218,23 @@ pub(crate) fn project_distortions(
 pub(crate) struct PostTargets {
     pub hdr: wgpu::TextureView,
     levels: Vec<Level>,
-    hdr_group: wgpu::BindGroup,
-    pub composite_group: wgpu::BindGroup,
+    /// Read the drawn image, for the glow and the composite.
+    drawn: [wgpu::BindGroup; 2],
+    /// The same for the two images the frames are gathered in by turns
+    /// (temporal.rs), and which of them is this frame's.
+    gathered: Option<[[wgpu::BindGroup; 2]; 2]>,
+    pub now: usize,
     pub gpu_bytes: u64,
+}
+
+impl PostTargets {
+    fn groups(&self) -> &[wgpu::BindGroup; 2] {
+        (self.gathered.as_ref()).map_or(&self.drawn, |g| &g[self.now])
+    }
+
+    pub fn composite_group(&self) -> &wgpu::BindGroup {
+        &self.groups()[1]
+    }
 }
 
 /// One image of the glow chain.
@@ -597,15 +611,39 @@ impl PostGpu {
             }
         }
         // With the glow off the composite never reads its glow binding.
-        let glow_view = levels.first().map_or(&hdr, |l| &l.view);
-        let composite_group = self.group(device, &self.composite_layout, &hdr, Some(glow_view));
         PostTargets {
-            hdr_group: self.group(device, &self.chain_layout, &hdr, None),
+            drawn: self.groups(device, &hdr, levels.first().map_or(&hdr, |l| &l.view)),
             hdr,
             levels,
-            composite_group,
+            gathered: None,
+            now: 0,
             gpu_bytes,
         }
+    }
+
+    /// Read `images` by turns in place of the drawn image.
+    pub fn gather_from(
+        &self,
+        device: &wgpu::Device,
+        t: &mut PostTargets,
+        images: &[wgpu::TextureView; 2],
+    ) {
+        let glow = t.levels.first().map(|l| &l.view);
+        t.gathered =
+            Some([0, 1].map(|i| self.groups(device, &images[i], glow.unwrap_or(&images[i]))));
+    }
+
+    /// The groups that read `view`: for the glow, and for the composite.
+    fn groups(
+        &self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+        glow: &wgpu::TextureView,
+    ) -> [wgpu::BindGroup; 2] {
+        [
+            self.group(device, &self.chain_layout, view, None),
+            self.group(device, &self.composite_layout, view, Some(glow)),
+        ]
     }
 
     /// A bind group reading `view` (and, for the composite, `glow`).
@@ -706,7 +744,7 @@ impl PostGpu {
         } else {
             (&self.prefilter, &self.up)
         };
-        pass(encoder, prefilter, &t.hdr_group, &first.view, clear);
+        pass(encoder, prefilter, &t.groups()[0], &first.view, clear);
         for pair in t.levels.windows(2) {
             let [big, small] = pair else { unreachable!() };
             pass(encoder, &self.down, &big.group, &small.view, clear);

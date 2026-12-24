@@ -29,6 +29,7 @@ mod kept_ground;
 mod lights;
 mod look;
 mod looks;
+mod motion;
 mod overlay;
 mod particle_atlas;
 mod particles;
@@ -48,6 +49,7 @@ mod soldiers_ultra;
 mod still;
 mod still_plan;
 mod surface;
+mod temporal;
 mod timing;
 mod trample;
 mod ui_pictures;
@@ -845,6 +847,8 @@ pub struct Renderer {
     no_shadow_map: wgpu::TextureView,
     post: post::PostGpu,
     post_targets: post::PostTargets,
+    /// Gathers the frames into one picture, in place of multisampling.
+    temporal: Option<temporal::Temporal>,
     /// How the world is lit and the frame graded (see [`Renderer::set_look`]).
     look: Look,
     /// The frame's point lights (see [`Renderer::set_lights`]).
@@ -1226,7 +1230,7 @@ impl Renderer {
                     max_texture_array_layers: adapter.limits().max_texture_array_layers,
                     // The skinning pass reads every model vertex, buildings
                     // included: as much at once as the GPU binds (it splits
-                    // them in two where that is under the vertices' size).
+                    // them where that is under the vertices' size).
                     max_storage_buffer_binding_size: adapter
                         .limits()
                         .max_storage_buffer_binding_size,
@@ -1627,9 +1631,13 @@ impl Renderer {
             wgpu::TextureFormat::Rgba16Float
         };
         // Anti-aliasing needs the HDR image drawn multisampled and resolved.
+        // (Frames gathered over time smooth the edges instead, where they are.)
+        let temporal = (options.msaa >= 4 && temporal::wanted())
+            .then(|| temporal::Temporal::new(&device, (config.width, config.height)));
         let samples = {
             let f = adapter.get_texture_format_features(hdr_format);
             let ok = options.msaa >= 4
+                && temporal.is_none()
                 && f.flags.sample_count_supported(4)
                 && f.flags
                     .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
@@ -1660,6 +1668,7 @@ impl Renderer {
         let terrain_pipeline = terrain(Target::Color(hdr_target, "fs_terrain"));
         let terrain_shadow_pipeline = terrain(Target::Shadow);
         let kept_ground = (options.keep_ground
+            && temporal.is_none()
             && downlevel.contains(wgpu::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE))
         .then(|| {
             let layouts = kept_ground::KeptGround::layouts(&device);
@@ -1792,6 +1801,7 @@ impl Renderer {
             (config.width, config.height),
             hdr_target,
             adapter_info.transient_saves_memory == Some(true),
+            false,
         );
         let contact = contact::Contact::new(&device);
         let trample_blank = trample_blank_view(&device, &queue);
@@ -1867,6 +1877,7 @@ impl Renderer {
             no_shadow_map,
             post,
             post_targets,
+            temporal,
             look: Look::default(),
             lights: Vec::new(),
             distortions: Vec::new(),
@@ -1913,7 +1924,11 @@ impl Renderer {
             world_scale: 1.0,
             world_share,
         };
-        if world_share < 1.0 {
+        if let Some(t) = &renderer.temporal {
+            let motion = motion::Motion::new(&renderer.device);
+            renderer.soldiers.motion = Some((motion, t.views().clone()));
+        }
+        if world_share < 1.0 || renderer.temporal.is_some() {
             renderer.remake_world_targets();
         }
         Ok(renderer)
@@ -2503,6 +2518,7 @@ impl Renderer {
             + self.trample.as_ref().map_or(0, trample::Trample::bytes)
             + self.water.as_ref().map_or(0, |w| w.bytes)
             + self.post_targets.gpu_bytes
+            + self.temporal.as_ref().map_or(0, temporal::Temporal::bytes)
             + self.overlay.gpu_bytes
             + self.ui.gpu_bytes()
             + self.scenery.model_bytes()
@@ -2672,8 +2688,19 @@ impl Renderer {
             size,
             self.hdr_target,
             self.adapter_info.transient_saves_memory == Some(true),
+            self.temporal.is_some(),
         );
         self.post_targets = self.post.targets(&self.device, size.0, size.1);
+        if let Some(t) = &mut self.temporal {
+            t.read(
+                &self.device,
+                &self.post_targets.hdr,
+                &self.world_targets.depth,
+                (self.config.width, self.config.height),
+            );
+            self.post
+                .gather_from(&self.device, &mut self.post_targets, t.images());
+        }
         if let Some(k) = &mut self.kept_ground {
             k.resize(&self.device, size);
         }
@@ -2681,7 +2708,10 @@ impl Renderer {
 
     /// The size of the images the 3D world is drawn into.
     pub fn world_size(&self) -> (u32, u32) {
-        let scale = self.world_scale * self.world_share;
+        let mut scale = self.world_scale * self.world_share;
+        if self.temporal.is_some() {
+            scale = (scale * temporal::SHARE).max(MIN_WORLD_SCALE.min(scale));
+        }
         scaled(self.config.width, self.config.height, scale)
     }
 
@@ -3489,7 +3519,7 @@ impl Renderer {
             .then(|| self.near_view(frame, terrain, sun))
             .flatten();
         self.near_drawn = near_fit.is_some();
-        let near_uniform = NearShadow {
+        let mut near_uniform = NearShadow {
             view_proj: near_fit.map_or(Mat4::IDENTITY, |n| n.0).to_cols_array_2d(),
             near: [
                 near_fit.map_or(0.0, |n| n.1 * 1.5),
@@ -3520,12 +3550,25 @@ impl Renderer {
                 0.0,
             ],
         };
+        let (drawn_view, noise) = {
+            let size = self.world_size();
+            match &mut self.temporal {
+                Some(t) => {
+                    let land = self.land_changes;
+                    let begun = t.begin(&self.queue, frame.view_proj, frame.camera_pos, land, size);
+                    self.post_targets.now = t.now();
+                    begun
+                }
+                None => (frame.view_proj, 0.0),
+            }
+        };
+        near_uniform.shaft[2] = noise;
         let lit = &self.lights[..self.lights.len().min(self.light_cap())];
         let (lights_base, lights_extra) = lights::pack(lit);
         let (light_area, light_cells) = lights::cells(lit);
         self.trample_gate = self.quality.trample_gate();
         let mut globals = Globals {
-            view_proj: frame.view_proj.to_cols_array_2d(),
+            view_proj: drawn_view.to_cols_array_2d(),
             camera_pos: frame.camera_pos.extend(self.air.rain).to_array(),
             sun_dir: sun.extend(look.moonlit()).to_array(),
             map: [
@@ -3548,7 +3591,7 @@ impl Renderer {
                 shadows::SHADOW_FADE,
                 0.0,
             ],
-            inv_view_proj: frame.view_proj.inverse().to_cols_array_2d(),
+            inv_view_proj: drawn_view.inverse().to_cols_array_2d(),
             sun_color: rgba(look.sun_color, look.foliage_glow),
             sky_ambient: rgba(look.sky_ambient, look.rim),
             ground_ambient: rgba(look.ground_ambient, look.cloud_shadows),
@@ -3651,6 +3694,12 @@ impl Renderer {
             } else {
                 self.cinema.shafts
             },
+            // Gathering softens a little; this gives it back.
+            sharpen: if self.temporal.is_some() {
+                self.cinema.sharpen.max(temporal::SHARPEN)
+            } else {
+                self.cinema.sharpen
+            },
             ..self.cinema
         };
         self.post.write_grade(
@@ -3658,7 +3707,12 @@ impl Renderer {
             &look,
             frame.time_seconds,
             &cinema,
-            self.world_scale * self.world_share,
+            // (Gathered frames are the screen's size.)
+            if self.temporal.is_some() {
+                1.0
+            } else {
+                self.world_scale * self.world_share
+            },
             &self.quality,
             self.options.filmic && self.filmic_tuned,
             self.world_size().1,
@@ -4123,7 +4177,11 @@ impl Renderer {
                     view: &self.world_targets.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                        store: if self.temporal.is_some() {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -4206,6 +4264,14 @@ impl Renderer {
             );
             split(&mut pass, "world/particles");
             drop(pass);
+            if let Some(t) = &self.temporal {
+                let depth = &self.world_targets.depth;
+                if let Some(mut pass) = t.motion_pass(&mut encoder, depth, timer.as_mut()) {
+                    draw_calls += self.soldiers.draw_motion(&mut pass);
+                }
+                t.gather(&mut encoder, timer.as_mut());
+                draw_calls += 1;
+            }
             draw_calls += self
                 .post
                 .glow(&mut encoder, &self.post_targets, timer.as_mut());
@@ -4241,7 +4307,7 @@ impl Renderer {
                 covered::hidden(covered, size, &mut hidden);
                 covered::shown(&hidden, size, &mut shown);
                 pass.set_pipeline(self.post.composite());
-                pass.set_bind_group(0, &self.post_targets.composite_group, &[]);
+                pass.set_bind_group(0, self.post_targets.composite_group(), &[]);
                 for [left, top, right, foot] in shown {
                     pass.set_scissor_rect(left, top, right - left, foot - top);
                     pass.draw(0..3, 0..1);
@@ -4730,8 +4796,9 @@ fn make_world_targets(
     (width, height): (u32, u32),
     hdr: Hdr,
     transient_saves_memory: bool,
+    keep_depth: bool,
 ) -> WorldTargets {
-    let image = |label, format: wgpu::TextureFormat| {
+    let image = |label, format: wgpu::TextureFormat, kept: bool| {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
@@ -4747,11 +4814,15 @@ fn make_world_targets(
             // resolved), so on Apple GPUs they can live in on-chip tile
             // memory only (zero bytes of RAM). A no-op elsewhere.
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
+                | if kept {
+                    wgpu::TextureUsages::TEXTURE_BINDING
+                } else {
+                    wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+                },
             view_formats: &[],
         });
         let texel = u64::from(format.block_copy_size(None).unwrap_or(4));
-        let bytes = if transient_saves_memory {
+        let bytes = if transient_saves_memory && !kept {
             0
         } else {
             u64::from(width) * u64::from(height) * u64::from(hdr.samples) * texel
@@ -4761,9 +4832,9 @@ fn make_world_targets(
             bytes,
         )
     };
-    let (depth, depth_bytes) = image("depth", DEPTH_FORMAT);
+    let (depth, depth_bytes) = image("depth", DEPTH_FORMAT, keep_depth);
     let (color, color_bytes) = if hdr.samples > 1 {
-        let (view, bytes) = image("multisampled hdr", hdr.format);
+        let (view, bytes) = image("multisampled hdr", hdr.format, false);
         (Some(view), bytes)
     } else {
         (None, 0)
@@ -5482,7 +5553,9 @@ mod tests {
         sources.push(rock::world_head() + &ultra);
         sources.push(weather::sky_source());
         for high in [false, true] {
-            sources.push(rock::world_source_for(high));
+            let world = rock::world_source_for(high);
+            sources.push(soldiers::split_wide(&world, &[9, 14, 24, 25, 26, 27]));
+            sources.push(world);
             sources.push(post(high));
             sources.push(scenery::shader_source_for(high));
             sources.push(particles::shader_source_for(high));

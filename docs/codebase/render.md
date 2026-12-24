@@ -125,8 +125,12 @@ of them.
   position, then packed normal and tangent.
 - `vs_soldier_textured` and `vs_soldier_depth` find a vertex through `skin_origin[instance] +
   vertex_index`. There is no skinning in any vertex shader.
-- `level_vertices` gives every level its own compact vertex list, holding the vertices of its mesh
-  and of its shadow mesh (never finer than level 2).
+- `level_vertices` lays each model's vertices out so that those of a level's mesh and of its shadow
+  mesh (never finer than level 2), and no others, lie together: a level poses only its own. Levels
+  share vertices (`share`); one is copied out only where it would not lie together, 2% of them.
+- The skinning pass binds the vertices in two parts, or in six on a GPU that binds under 1 GB at
+  once and has the storage buffers to spare (`vertex_bindings`): lavapipe binds 128 MB, and four
+  factions have about 600 MB.
 
 ## What stands still
 

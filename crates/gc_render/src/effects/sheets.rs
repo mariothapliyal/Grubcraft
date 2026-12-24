@@ -36,7 +36,11 @@ fn sheet(shape: Shape, pos: Vec3, half: f32, tint: [u8; 3], alpha: u8, slow: f32
         size: [half, half],
         color: [tint[0], tint[1], tint[2], alpha],
         shape,
-        light: 1.0,
+        // Smoke's own light is the fire it rises from, which dust has not.
+        light: match shape {
+            Shape::DustMarch | Shape::DustCharge | Shape::DustCollapse => 0.0,
+            _ => 1.0,
+        },
         ..Particle::default()
     }
 }
@@ -373,6 +377,20 @@ mod tests {
     }
 
     /// A burning house is a few pictures that play on, not a stream of puffs.
+    #[test]
+    fn dust_does_not_glow() {
+        let mut fx = Effects::new(3);
+        fx.set_sheets(true);
+        for _ in 0..40 {
+            fx.footstep(Vec3::ZERO, Vec2::X, 3.0, [140, 110, 80]);
+            fx.battle_dust(Vec3::ZERO, 2.0, 9.0, [140, 110, 80]);
+            fx.dust_burst(Vec3::ZERO, 3.0, 20.0, [140, 110, 80]);
+        }
+        let dust = fx.take();
+        assert!(!dust.is_empty());
+        assert!(dust.iter().all(|p| p.light == 0.0));
+    }
+
     #[test]
     fn a_house_fire_is_a_few_pictures() {
         let mut fx = Effects::new(7);
