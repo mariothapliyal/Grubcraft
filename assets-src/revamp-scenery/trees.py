@@ -136,12 +136,15 @@ class Tree:
             y0=max(0.,(0-bot)/(2*half)); y1=min(1.,(min(H,s.cc[2]+s.cr[2]*(s.topz-s.dome*.45) if s.name!='snag' else H)-bot)/(2*half)+.01)
             V[:2,2]=bot+2*half*y0; V[2:,2]=bot+2*half*y1; uu=lambda a:(X+256+a*w*254)/N; vv=lambda t:(Y+511-t*510)/N
             m.add(V,np.array(nr,float)*.45+np.array([0,0,.9]),[(uu(-1),vv(y0)),(uu(1),vv(y0)),(uu(1),vv(y1)),(uu(-1),vv(y1))],[.8,.8,1,1],[0,0,.75,.75],[(0,1,2),(0,2,3)])
-        X,Y=imp_cell(s.name,2); z0=s.cc[2]+s.cr[2]*s.topz; V=[(0,0,z0)];UV=[((X+256)/N,(Y+256)/N)]
-        for j in range(8):
-            a,b=math.cos(j*math.pi/4)*.98,math.sin(j*math.pi/4)*.98; V.append((a*top,b*top,z0-s.cr[2]*s.dome)); UV.append(((X+256+a*254)/N,(Y+256-b*254)/N))
-        V=np.array(V); m.add(V,V*[.6,.6,0]+[0,0,1.2],UV,1.,.7,[(0,j+1,(j+1)%8+1) for j in range(8)])
-        return m
-    topz=.45; dome=.9
+        # the view from above, laid over the crown: a cone for conifers, a rounded cap for broad crowns
+        X,Y=imp_cell(s.name,2); z0=s.cc[2]+s.cr[2]*s.topz; k,rs=(8,[(1.,s.dome)]) if s.dome>1.2 or s.name=='snag' else (6,[(.62,s.dome*.16),(1.,s.dome*1.25)]); V=[(0,0,z0)];UV=[((X+256)/N,(Y+256)/N)]
+        for R,d in rs:
+            for j in range(k):
+                a,b=math.cos(j*2*math.pi/k)*.98*R,math.sin(j*2*math.pi/k)*.98*R; V.append((a*top,b*top,z0-s.cr[2]*d)); UV.append(((X+256+a*254)/N,(Y+256-b*254)/N))
+        F=[(0,j+1,(j+1)%k+1) for j in range(k)]
+        if len(rs)>1: F+=[g for j in range(k) for g in((1+j,1+k+j,1+k+(j+1)%k),(1+j,1+k+(j+1)%k,1+(j+1)%k))]
+        V=np.array(V); m.add(V,V*[.6,.6,0]+[0,0,1.2],UV,1.,.7,F); return m
+    topz=.72; dome=.9
 
 def oak_a():
     t=Tree('oak-a',4.55,'oak',1); t.trunk([(0,0,-.25),(.03,0,.5),(.09,-.03,1.2),(.02,.05,2.0),(.05,.02,3.0)],.23,.09); t.cc=np.array([0,0,3.0]);t.cr=np.array([1.4,1.4,1.5]); O=['oak1','oak2']
@@ -224,15 +227,16 @@ def felled(t,lod):
 def cap_low(m,t): pass
 def stump(t,lod):
     m=Mesh(); T=t.tubes[0]; c,r,i=cut(T['P'],T['R'],CUT); w=Tree(t.name,t.H,t.bark,0); w.cr=np.array([9,9,9.]); st=dict(T,P=np.vstack([T['P'][:i],c]),R=np.append(T['R'][:i],r),cap='saw'); w.emit_tube(m,st,*[(18,10),(10,6),(6,3),(4,2)][lod])
+    k=[18,10,6,4][lod]; e=m.v[0][:k]; m.add(e,[0,0,-1],m.t[0][:k],.45,0,[(0,b+1,b) for b in range(1,k-1)])   # closed foot
     return m
 def logs(name,lod):
     """Lying timber on the tree sheet: a fallen trunk, the stacked pile (front to the wall) and the loose heap."""
     m=Mesh(); w=Tree(name,3,'oak',4); w.ao=lambda p,wood=False:float(np.clip(.45+1.0*p[2],.45,1)); w.sway=lambda p:0; r=w.r
     def log(a,b,rad,bark,cap='saw',lv=1,off=.05):
-        w.bark=bark; P=np.linspace(a,b,6)+np.pad(r.normal(0,rad*.05,(4,3)),((1,1),(0,0))); sd=[(10,6),(7,3),(5,2),(3,2)][lod]
+        w.bark=bark; P=np.linspace(a,b,6)+np.pad(r.normal(0,rad*.05,(4,3)),((1,1),(0,0))); sd=[(10,6),(7,3),(5,2),(4,2)][lod]
         for Q,R in((P,np.linspace(rad,rad*.9,6)),): 
-            T=dict(P=Q,R=R,level=lv,flare=0,lobes=5,cap=cap if lod<3 else None,off=off,ph=0); w.emit_tube(m,T,*sd)
-            if lod<3 or name=='log-pile':   # the other sawn end
+            T=dict(P=Q,R=R,level=lv,flare=0,lobes=5,cap=cap,off=off,ph=0); w.emit_tube(m,T,*sd)
+            if 1:   # the other sawn end
                 T2=dict(T,P=np.array([Q[0]+(Q[1]-Q[0])*.02,Q[0]]),R=np.array([rad,rad]),cap=cap); w.emit_tube(m,T2,sd[0] if lod<3 else 4,2)
     if name=='fallen-log':
         log(np.array([-1.35,.05,.2]),np.array([1.35,-.06,.17]),.235,'oak','snap',0,.02)
@@ -256,7 +260,7 @@ def main(out,names):
         a,b=t.bounds(); f=dict(name=nm,family='tree',height=round(float(b[2]),2),radius=round(float(np.hypot(*np.abs(np.stack([a,b]))[:,:2].max(0)))/1.2,2),tris=tr,felled_tris=fe,textures='../_trees/',states=['spring','summer','autumn','winter','snow','charred']); json.dump(f,open(d+'/facts.json','w')); print(nm,f['height'],[round(float(q),2) for q in(*a[:2],*b[:2])],tr,fe,flush=True)
     for nm,src in(('stump-broad','oak-a'),('stump-conifer','pine-b')):
         if names and nm not in names: continue
-        t=ALL[src](); d=f'{out}/{nm}'; os.makedirs(d,exist_ok=True); print(nm,[write(f'{d}/{nm}_lod{l}.glb',stump(t,l),'../_trees/',nm,True) for l in range(4)])
+        t=ALL[src](); d=f'{out}/{nm}'; os.makedirs(d,exist_ok=True); tr=[write(f'{d}/{nm}_lod{l}.glb',stump(t,l),'../_trees/',nm,True) for l in range(4)]; json.dump(dict(name=nm,family='prop',tris=tr,textures='../_trees/'),open(d+'/facts.json','w')); print(nm,tr)
     for nm in('fallen-log','log-pile','log-heap'):
         if names and nm not in names: continue
         d=f'{out}/{nm}'; os.makedirs(d,exist_ok=True); tr=[write(f'{d}/{nm}_lod{l}.glb',logs(nm,l),'../_trees/',nm,True) for l in range(4)]; json.dump(dict(name=nm,family='rock',tris=tr,textures='../_trees/'),open(d+'/facts.json','w')); print(nm,tr)
