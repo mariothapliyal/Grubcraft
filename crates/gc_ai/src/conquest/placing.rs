@@ -132,10 +132,13 @@ fn ring(x: i32, y: i32, r: i32) -> Vec<(i32, i32)> {
     out
 }
 
-/// Houses, towers and walls: buildings nothing comes out of, which may
-/// stand a tile apart.
+/// Houses, towers, walls, earth banks and channels: buildings nothing
+/// comes out of, which may stand a tile apart.
 fn is_small(role: Role) -> bool {
-    matches!(role, Role::Housing | Role::Defence | Role::Wall)
+    matches!(
+        role,
+        Role::Housing | Role::Defence | Role::Wall | Role::Bank | Role::Channel
+    )
 }
 
 /// Whether footprints `a` and `b` come within `gap` tiles of each other.

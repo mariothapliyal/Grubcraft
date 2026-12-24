@@ -12,6 +12,7 @@
 mod beat;
 pub mod calls;
 pub mod creeper;
+mod crossings;
 pub mod fordwatch;
 pub mod kit;
 pub mod marshal;
@@ -25,6 +26,8 @@ pub mod sovereign;
 pub mod spymaster;
 pub mod steward;
 pub mod strategy;
+#[cfg(test)]
+mod testbed;
 mod withdraw;
 
 use std::sync::Arc;

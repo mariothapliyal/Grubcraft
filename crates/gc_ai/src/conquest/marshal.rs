@@ -432,6 +432,8 @@ pub struct Marshal {
     pub pilgrim: Pilgrim,
     /// Holds regiments short of a ford a flood's crest will cut.
     pub fordwatch: super::fordwatch::Fordwatch,
+    /// The new way over a river it watches (see [`super::crossings`]).
+    crossings: super::crossings::Crossings,
     /// What it believes of each enemy's army, as of its last think. Only
     /// for the AI lens to show.
     pub belief: Vec<spymaster::Belief>,
@@ -487,6 +489,7 @@ impl Marshal {
             creeper: Creeper::default(),
             pilgrim: Pilgrim::default(),
             fordwatch: Default::default(),
+            crossings: Default::default(),
             belief: Vec::new(),
             odds: Vec::new(),
             wave: None,
@@ -547,6 +550,12 @@ impl Marshal {
             // In a Siege the army gathers at the front (see `siege_rally`).
             if let Some(home) = home.filter(|_| s.world.siege_view().is_some()) {
                 self.rally = Some(siege_rally(s).unwrap_or_else(|| rally_point(s, home)));
+            }
+            // (A Siege's army gathers at the front whatever the river does.)
+            if let Some(home) = home.filter(|_| s.world.siege_view().is_none())
+                && let Some(note) = self.crossings.watch(s, home, &mut self.rally)
+            {
+                c.journal.note(s.now, note);
             }
             self.rally_off_the_plain(c, s, &fighters);
             let waiting = self.waiting(&fighters);
@@ -1744,14 +1753,18 @@ impl Marshal {
         let water = |t: &Sighted| t.role == Role::Dam && s.terrain.water(t.at);
         let breaking = targets.iter().any(|t| water(t) && t.at.distance(at) <= 1.5);
         // Walls and barricades in the way are knocked down too; a bridge is
-        // anyone's to cross, stakes are walked through, and a dam is
-        // broken only on purpose.
+        // anyone's to cross, stakes are walked through, a dam is broken only
+        // on purpose, and an earth bank or a channel keeps nobody it
+        // matters to knock down out (a moat is filled in, see `super::moats`).
         targets.retain(|t| {
             t.at.distance(at) <= AT_TARGET * 2.0
                 && if breaking {
                     water(t)
                 } else {
-                    !matches!(t.role, Role::Bridge | Role::Stakes | Role::Dam)
+                    !matches!(
+                        t.role,
+                        Role::Bridge | Role::Stakes | Role::Dam | Role::Bank | Role::Channel
+                    )
                 }
         });
         if targets.is_empty() {
