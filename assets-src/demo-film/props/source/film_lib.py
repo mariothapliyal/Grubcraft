@@ -11,7 +11,7 @@ TEXDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "texture
 
 # metres of surface covered by one texture repeat
 TILE = {"thatch": 3.0, "plaster": 2.0, "wood_frame": 1.0, "planks": 1.2, "stone": 1.2, "wood_grey": 1.0,
-        "iron": 0.5, "linen": 0.4, "straw": 0.7, "bamboo": 0.8, "banner": 1.0, "tiles": 2.0, "plaster_white": 2.0, "rope": 0.4, "gilt": 0.5, "lacquer": 0.6, "rust": 0.5, "hat": 0.4, "feather": 1.0, "char": 1.0, "soot_plaster": 2.0, "burnt_thatch": 3.0, "ash": 2.0, "char_ember": 1.0, "ash_ember": 2.0, "mud": 0.5}
+        "iron": 0.5, "linen": 0.4, "straw": 0.7, "bamboo": 0.8, "banner": 1.0, "tiles": 2.0, "plaster_white": 2.0, "rope": 0.4, "gilt": 0.5, "lacquer": 0.6, "rust": 0.5, "hat": 0.4, "feather": 1.0, "char": 1.0, "soot_plaster": 2.0, "burnt_thatch": 3.0, "ash": 2.0, "char_ember": 1.0, "ash_ember": 2.0, "mud": 0.5, "ishigaki": 14.0}
 
 
 def rotx(a):
@@ -498,6 +498,10 @@ class Scene:
             f.write(struct.pack("<II", len(js), 0x4E4F534A)); f.write(js)
             f.write(struct.pack("<II", len(binb), 0x004E4942)); f.write(binb)
         return total
+
+    def min_y(self):
+        """Lowest vertex of everything added so far (after any S.at transforms)."""
+        return min(float(np.concatenate(d['P'])[:, 1].min()) for d in self.mats.values() if d['P'])
 
     def report(self):
         return {"triangles": self.tris, "solids": len(self.solids),

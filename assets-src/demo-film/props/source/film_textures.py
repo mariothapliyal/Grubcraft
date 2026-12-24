@@ -298,6 +298,26 @@ def scanned(name):
     return L
 
 
+def ishigaki_map():
+    """Fitted-block stone wall (no grid): irregular polygonal blocks with tight dark joints, per-block tone, weathering."""
+    N = 2048
+    ridge, cv = _voronoi_ridge(N, N, 420, 131)
+    cv2 = _voronoi_ridge(N, N, 60, 132)[1]
+    joint = np.clip(ridge / 9.0, 0, 1) ** 0.7
+    rr = np.random.default_rng(133)
+    tone = 0.30 + 0.20 * cv + 0.06 * cv2
+    mott = lowfreq(N, N, (6, 6), 134) * 0.5 + lowfreq(N, N, (40, 40), 135) * 0.5
+    base = np.stack([tone * 1.0, tone * 0.96, tone * 0.88], -1) * (0.75 + 0.5 * mott[..., None])
+    moss = np.clip((lowfreq(N, N, (10, 10), 136) - 0.68) * 5, 0, 1)
+    base = base * (1 - 0.45 * moss[..., None]) + np.array([0.10, 0.13, 0.05], f32) * (0.45 * moss[..., None])
+    col = base * (0.25 + 0.75 * joint[..., None])
+    fine = lowfreq(N, N, (300, 300), 137, octaves=2)
+    h = np.clip(ridge / 40.0, 0, 1) ** 0.6 + 0.05 * fine
+    nrm = normal_from_h(gaussian_filter(h, 1.0), 9.0)
+    ao = 0.45 + 0.55 * joint
+    save("ishigaki", col, nrm, np.stack([ao, 0.88 - 0.2 * moss, np.zeros((N, N), f32)], -1))
+
+
 def _lines(N, count, lmin, lmax, seed, width=1):
     from PIL import ImageDraw
     r = np.random.default_rng(seed)
@@ -401,4 +421,4 @@ def gilt():
 if __name__ == "__main__":
     for n in sys.argv[3:]:
         {"sashimono_red": lambda: sashimono("red"), "sashimono_indigo": lambda: sashimono("indigo"), "nobori": lambda: nobori(False), "nobori_mud": lambda: nobori(True), "feather": feather,
-         "lacquer": lacquer, "mud": mud_map, "char": lambda: charred("char"), "char_ember": lambda: charred("char_ember", ember=True), "ash": lambda: ash_map("ash"), "ash_ember": lambda: ash_map("ash_ember", True), "soot_plaster": lambda: soot("soot_plaster"), "burnt_thatch": lambda: burnt_thatch("burnt_thatch"), "rust": rust, "hat": hat, "gilt": gilt}[n]()
+         "lacquer": lacquer, "mud": mud_map, "ishigaki": ishigaki_map, "char": lambda: charred("char"), "char_ember": lambda: charred("char_ember", ember=True), "ash": lambda: ash_map("ash"), "ash_ember": lambda: ash_map("ash_ember", True), "soot_plaster": lambda: soot("soot_plaster"), "burnt_thatch": lambda: burnt_thatch("burnt_thatch"), "rust": rust, "hat": hat, "gilt": gilt}[n]()

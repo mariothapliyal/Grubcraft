@@ -133,27 +133,33 @@ def sugegasa(S, M, cords):
         cord(S, w[:3], end, sd)
 
 
+def settled(fn, M0):
+    """Matrix that rests the object built by fn(S, M) on y = 0: build once in a scratch scene, measure its lowest point."""
+    t = Scene("tmp"); fn(t, M0)
+    return trans(0, -t.min_y(), 0) @ M0
+
+
 def build():
     S = Scene("helmets_hats")
     # jingasa lying right way up, cords trailing onto the ground
-    jingasa(S, trans(0.0, 0.0, 0.0), [((0.0, 0.003, 0.13), (0.0, 0.0, 0.66), 1), ((0.03, 0.003, -0.13), (0.34, 0.0, -0.44), 2, True)])
-    # second jingasa upside down on its crest disc (tipped, one rim edge on the ground)
+    M1 = settled(lambda T, M: jingasa(T, M, []), trans(0, 0, 0))
+    jingasa(S, M1, [((0.0, 0.0, 0.13), (0.0, 0.0, 0.66), 1), ((0.03, 0.0, -0.13), (0.34, 0.0, -0.44), 2, True)])
+    # second jingasa upside down: rests on its peak and one rim edge, tilted
     th = np.arctan2(0.099, 0.215)
-    M2 = trans(0.58, 0.099 * np.cos(th) + 0.001, -0.10) @ rotx(th) @ rotz(np.pi)
+    M2 = settled(lambda T, M: jingasa(T, M, []), trans(0.58, 0, -0.10) @ rotx(th) @ rotz(np.pi))
     jingasa(S, M2, [((0.20, 0.004, 0.0), (0.98, 0.0, -0.22), 3)])
-    # kabuto tipped on its side: lowest sampled point rests on y = 0
-    with_rot = roty(0.5) @ rotx(-1.30)
-    # find the lift needed
-    tmp = Scene("tmp"); pts = kabuto_parts(tmp)
-    w = (with_rot @ np.c_[pts, np.ones(len(pts))].T).T[:, :3]
-    lift = -w[:, 1].min() + 0.002
-    Mk = trans(-0.42, lift, 0.40) @ with_rot
+    # kabuto tipped on its side
+    R0 = trans(-0.42, 0, 0.40) @ roty(0.5) @ rotx(-1.30)
+    def kab(T, M):
+        with T.at(M):
+            kabuto_parts(T)
+    Mk = settled(kab, R0)
     with S.at(Mk):
         kabuto_parts(S)
-    for sd, loc in ((4, (-0.118, -0.01, 0.0)),):
-        wpos = Mk @ np.array([loc[0], loc[1], loc[2], 1.0])
-        cord(S, wpos[:3], (-0.95, 0.0, 0.1), sd)
-    sugegasa(S, trans(0.15, 0.0, -0.62) @ roty(0.3), [((0.26, 0.02, 0.0), (0.82, 0.0, -0.50), 5)])
+    wpos = Mk @ np.array([-0.118, -0.01, 0.0, 1.0])
+    cord(S, wpos[:3], (-0.95, 0.0, 0.1), 4)
+    Ms = settled(lambda T, M: sugegasa(T, M, []), trans(0.15, 0.0, -0.62) @ roty(0.3))
+    sugegasa(S, Ms, [((0.26, 0.02, 0.0), (0.82, 0.0, -0.50), 5)])
     return S
 
 
