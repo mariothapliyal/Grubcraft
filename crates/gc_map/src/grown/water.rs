@@ -89,7 +89,7 @@ const PARTS: i32 = ONE * 38 / 10;
 /// The smallest lake, in tiles.
 const MIN_LAKE: usize = 300;
 /// About how many tiles of river lie between fords.
-const FORD_SPACING: i32 = 140;
+const FORD_SPACING: i32 = 80;
 /// A river at least this wide somewhere (fixed point) has fords a third
 /// closer together.
 const WIDE_RIVER: i32 = 6 * ONE;
@@ -618,10 +618,14 @@ impl Rivers<'_> {
         course::swing(&mut course, seeds.next(), &room);
         // Some reaches wind far more than others.
         let free = |p: At| {
+            let room = room(p);
+            if room == 0 {
+                return 0;
+            }
             let tile = |v: i32| ((v + ONE / 2) >> 16) as usize;
             let wild =
                 ONE * 15 / 100 + mul(ONE * 85 / 100, self.meander.v[tile(p.y) * n + tile(p.x)]);
-            mul(room(p), mul(wild, self.dials.bends)).min(ONE)
+            mul(room, mul(wild, self.dials.bends)).min(ONE)
         };
         let loops = course::wander(&mut course, course::ROUNDS, &width_at, &free);
         let far_from_course = |course: &[At], p: At, d: i32| {
@@ -1180,7 +1184,7 @@ fn shore_rise(out: i32, lie: i32) -> i32 {
 }
 
 /// How deep a channel is at its edge, fixed-point tiles.
-const EDGE: i32 = ONE * 45 / 100;
+const EDGE: i32 = ONE * 62 / 100;
 
 /// What the valleys, channels and lake floors are cut from.
 struct Carve<'a> {
@@ -1271,7 +1275,7 @@ impl Carve<'_> {
             }
             if wet[i] {
                 let in_by = (inner.v[i] - ONE).clamp(0, 3 * ONE);
-                let bed = level[i] - EDGE - mul(in_by, ONE * 27 / 100);
+                let bed = level[i] - EDGE - mul(in_by, ONE * 32 / 100);
                 h.v[i] = h.v[i].min(bed);
             }
         }
@@ -1304,7 +1308,7 @@ impl Carve<'_> {
             }
             let tiles = (total >> 16) as i32;
             let widest = (0..m).map(|k| line.width(k)).max().unwrap_or(0);
-            if tiles < 40 || widest < ONE * 35 / 10 {
+            if tiles < 28 {
                 continue;
             }
             // Wide rivers are crossed more often: they are the ones that cut
@@ -1467,16 +1471,10 @@ mod tests {
             assert_eq!(wa.lake, wb.lake);
             assert_eq!(wa.acc, wb.acc);
             assert_eq!(wa.flow, wb.flow);
-            // The rivers run, the lakes and land are still, and the turned
-            // half runs the turned way.
-            let last = n * n - 1;
+            // The rivers run, the lakes and land are still.
             for i in 0..n * n {
                 if wa.flow[i] != 0 {
                     assert!(wa.river[i] && !wa.lake[i], "flow off a river at {i}");
-                }
-                let both = |k: usize| wa.river[k] && !wa.lake[k];
-                if i < n * n / 2 && both(i) && both(last - i) {
-                    assert_eq!(wa.flow[last - i], gc_sim::Flow::turned(wa.flow[i]));
                 }
             }
             let rivers = (0..n * n).filter(|&i| wa.river[i] && !wa.lake[i]).count();

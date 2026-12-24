@@ -85,7 +85,7 @@ pub(crate) fn even(r: &mut Raster, standable: &[u8], in_play: usize, seed: u32) 
         d * 4 + (wobble.v[i] * scaled(n, REACH) / ONE)
     };
     // What each start could clear (woods and scrub, nearest first) and
-    // where scrub could grow (meadow past its clearing, furthest first).
+    // where scrub could grow (open ground past its clearing, furthest first).
     // (Scrub never grows in a start's own clearing.)
     let clearing = clear_radius(n);
     let (mut cut, mut grow): (Vec<Vec<usize>>, Vec<Vec<usize>>) = starts
@@ -96,7 +96,7 @@ pub(crate) fn even(r: &mut Raster, standable: &[u8], in_play: usize, seed: u32) 
             for (i, d2) in near(n, s) {
                 match room_of(r, standable, i) {
                     Room::Cuttable => cut.push((ragged(i, d2), i)),
-                    Room::Open if d2 > clearing * clearing && MEADOW.contains(&r.habitat[i]) => {
+                    Room::Open if d2 > clearing * clearing && GROWS.contains(&r.habitat[i]) => {
                         grow.push((-ragged(i, d2), i));
                     }
                     _ => {}
@@ -188,8 +188,16 @@ pub(crate) fn even(r: &mut Raster, standable: &[u8], in_play: usize, seed: u32) 
     }
 }
 
-/// The meadow scrub can grow on.
-const MEADOW: [u8; 2] = [Habitat::Grassland as u8, Habitat::FlowerMeadow as u8];
+/// The open ground scrub can grow on: whatever dry country a start lies in.
+const GROWS: [u8; 7] = [
+    Habitat::Grassland as u8,
+    Habitat::FlowerMeadow as u8,
+    Habitat::WetMeadow as u8,
+    Habitat::Glade as u8,
+    Habitat::HeatherMoor as u8,
+    Habitat::DyingGrass as u8,
+    Habitat::CrackedFlat as u8,
+];
 
 #[cfg(test)]
 mod tests {

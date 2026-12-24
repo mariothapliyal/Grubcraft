@@ -809,7 +809,7 @@ mod tests {
                     assert_eq!(d.cover[i], Cover::Open as u8);
                     assert!(!d.thicket[i]);
                     let hb = Habitat::from_u8(d.habitat[i]);
-                    assert!(matches!(hb, Habitat::Grassland | Habitat::FlowerMeadow));
+                    assert_eq!(hb, hb.cleared());
                 }
                 if d.thicket[i] {
                     assert_eq!(d.cover[i], Cover::Wood as u8);

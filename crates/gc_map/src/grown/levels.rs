@@ -197,6 +197,7 @@ fn contain(h: &mut Grid, body: &[u16], bodies: &mut Bodies) {
     bodies.order();
     for round in 0..=ROUNDS {
         sink_beds(h, body, &was, &bodies.level);
+        drown_bars(h, body, bodies);
         was.clone_from(&bodies.level);
         // The lowest dry land beside each body's water.
         let mut rim = vec![i32::MAX; bodies.level.len()];
@@ -242,6 +243,30 @@ fn contain(h: &mut Grid, body: &[u16], bodies: &mut Bodies) {
         }
     }
     sink_beds(h, body, &was, &bodies.level);
+}
+
+/// A river tile left standing dry between a reach and the higher one it
+/// winds past would dam the higher water off by itself, under its level: it
+/// goes back under its own water, shallow enough to wade.
+fn drown_bars(h: &mut Grid, body: &[u16], bodies: &Bodies) {
+    let n = h.n as i32;
+    for (i, &b) in body.iter().enumerate() {
+        let level = bodies.level(b);
+        if b == 0 || h.v[i] < level {
+            continue;
+        }
+        let (x, y) = (i as i32 % n, i as i32 / n);
+        let under = N8.iter().any(|&(dx, dy)| {
+            let (px, py) = (x + dx, y + dy);
+            (0..n).contains(&px) && (0..n).contains(&py) && {
+                let c = body[(py * n + px) as usize];
+                c != 0 && bodies.level(c) > h.v[i]
+            }
+        });
+        if under {
+            h.v[i] = level - ONE / 5;
+        }
+    }
 }
 
 /// A body's bed sinks with its water: each tile under the water at the

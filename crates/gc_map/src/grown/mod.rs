@@ -659,8 +659,7 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
         mirrored,
     };
     raster.settle_water();
-    ways::open_ways(&mut raster, &mut seeds);
-    raster.settle_water();
+    open_and_settle(&mut raster, &mut seeds);
     let spread = (!mirrored)
         .then(|| refine_starts(&mut raster, shape, &mut seeds))
         .flatten();
@@ -669,6 +668,19 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
     let step = standable(&raster);
     room::even(&mut raster, &step, in_play, seeds.next());
     (raster, spread)
+}
+
+/// Cut the ways through the land and settle its water on them, and again
+/// while the settling (a reach that drops takes its fords' ground with it)
+/// has cut anything off.
+fn open_and_settle(r: &mut Raster, seeds: &mut Seeds) {
+    for _ in 0..3 {
+        ways::open_ways(r, seeds);
+        r.settle_water();
+        if ways::all_joined(r) {
+            return;
+        }
+    }
 }
 
 /// Measured fairness's second look: on the finished land, move the starts
@@ -771,8 +783,7 @@ fn move_starts(r: &mut Raster, shape: [u16; 3], seeds: &mut Seeds, reach: i32) -
         }
     }
     r.starts = moved;
-    ways::open_ways(r, seeds);
-    r.settle_water();
+    open_and_settle(r, seeds);
     (before, true)
 }
 
@@ -1770,12 +1781,13 @@ fn set_pieces(
     };
     // How far a spot stands over the ring of ground ten tiles out
     // (sixteen points round it), in simulation height units.
+    let near = |v: i32| (v + ONE / 2).div_euclid(ONE);
     let rise = |p: Pos| {
         let ring: Vec<i32> = (0..16u16)
             .map(|k| {
                 let v = Angle(k * 4096).to_vec();
                 let (dx, dy) = (v.x.raw() * 10, v.y.raw() * 10);
-                let q = (p.0 + (dx + ONE / 2) / ONE, p.1 + (dy + ONE / 2) / ONE);
+                let q = (p.0 + near(dx), p.1 + near(dy));
                 i32::from(map.heights[at((q.0.clamp(0, n - 1), q.1.clamp(0, n - 1)))])
             })
             .collect();

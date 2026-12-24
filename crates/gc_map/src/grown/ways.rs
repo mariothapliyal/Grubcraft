@@ -35,7 +35,7 @@ const FORD: i32 = ONE / 5;
 /// choosing where to cut.
 const DEEP: i32 = ONE * 35 / 100;
 /// Rounds of ramps and passes before what is still cut off is broken.
-const ROUNDS: usize = 4;
+const ROUNDS: usize = 8;
 /// Under measured fairness the walks are what keeps the starts equal, so
 /// passes are cut sooner and for longer.
 const MEASURED_ROUNDS: usize = 8;
@@ -65,8 +65,23 @@ pub(super) fn open_ways(r: &mut Raster, seeds: &mut Seeds) {
             return;
         }
     }
-    // Whatever is still cut off is broken.
-    open_pockets(r, &standable, &rough, true);
+    // Whatever is still cut off is broken (which may cut a scrap off the
+    // edge of what is left).
+    for _ in 0..3 {
+        if !open_pockets(r, &standable, &rough, true) {
+            return;
+        }
+        standable = super::standable(r);
+    }
+}
+
+/// Whether every piece of standable ground can be reached from the first
+/// start.
+pub(super) fn all_joined(r: &Raster) -> bool {
+    let standable = super::standable(r);
+    pieces(&standable, r.height.n, start_tiles(r)[0])
+        .1
+        .is_empty()
 }
 
 /// A ramp into each pocket of standable ground no start reaches (or
