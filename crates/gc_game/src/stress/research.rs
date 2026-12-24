@@ -2,17 +2,18 @@
 //! real game data.
 //!
 //! - **The till.** The Clans begin a study at a Forge and call it off: it
-//!   costs its price, and all of it comes back.
+//!   costs its price, and three quarters of it come back.
 //! - **Steel and plate.** Two Yumi regiments shoot at Bone Pikes for a
 //!   while: with the three levels of Folded Steel they take more, and
 //!   against pikes with the three levels of Bone Indemnity less.
-//! - **Computer players use it.** A General of the Concord and one of the
-//!   Brood, the two that once let their stores lie rather than study, play
-//!   Ribcage Pass: both have studied something by the end.
+//! - **Computer players use it.** Two Generals of the Concord, then two of
+//!   the Brood (the two factions that once let their stores lie rather than
+//!   study), play Ribcage Pass: both sides have studied something by the end.
 
 use gc_ai::Difficulty;
-use gc_data::Faction::{Brood, CarrionConcord, EmberClans};
+use gc_data::Faction::{self, Brood, CarrionConcord, EmberClans};
 use gc_sim::research::Effect;
+use gc_sim::structures::CANCEL_REFUND_PERCENT;
 use gc_sim::{Command, PlayerId, StructureHandle, TICKS_PER_SECOND, Victories, World};
 use gc_ui::lobby::Tempo;
 
@@ -23,7 +24,7 @@ use crate::headless::Headless;
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "research",
-    about: "studies: the price and the refund, what weapons and armour do in a real fight, and two Generals that study",
+    about: "studies: the price and the refund, what weapons and armour do in a real fight, and Generals that study",
     budget_ms: 30_000,
     run,
 };
@@ -37,7 +38,8 @@ const VOLLEYS: u32 = 40 * SECOND;
 fn run(real: &Real, report: &mut Report) {
     till(real, report);
     steel_and_plate(real, report);
-    computer_players(real, report);
+    computer_players(real, report, CarrionConcord);
+    computer_players(real, report, Brood);
 }
 
 /// Two sides, each with its last main building and the place it studies.
@@ -88,19 +90,20 @@ fn till(real: &Real, report: &mut Report) {
         &[order(0, Command::CallOff { structure: forge })],
     );
     let after = bank(&world);
+    let back = |n: u16| u32::from(n) * CANCEL_REFUND_PERCENT / 100;
     report.metric(
         "Grub and Marrow before, begun, called off",
         format!("{before:?} {begun:?} {after:?}"),
     );
     report.check(
-        "a study costs its price, goes on, and gives it all back called off",
+        "a study costs its price, goes on, and gives three quarters back called off",
         begun
             == (
                 before.0 - u32::from(r.cost_grub),
                 before.1 - u32::from(r.cost_marrow),
             )
             && under_way.is_some_and(|(i, percent)| i == item && percent > 0)
-            && after == before,
+            && after == (begun.0 + back(r.cost_grub), begun.1 + back(r.cost_marrow)),
     );
 }
 
@@ -157,8 +160,8 @@ fn steel_and_plate(real: &Real, report: &mut Report) {
     );
 }
 
-fn computer_players(real: &Real, report: &mut Report) {
-    let sides = [CarrionConcord, Brood];
+fn computer_players(real: &Real, report: &mut Report, faction: Faction) {
+    let sides = [faction; 2];
     let game = Headless::new(real, conquest::make_map(0, 0, 9), &sides, 9);
     let plan = game.plan(Tempo::Standard, Victories::default());
     let mut world = game.world(&plan);
@@ -173,19 +176,19 @@ fn computer_players(real: &Real, report: &mut Report) {
         report.tick(&mut world, &cmds);
         cmds.clear();
     }
-    for (p, faction) in (0..).zip(sides) {
+    for p in 0..2u8 {
         let research = world.research().expect("research");
         let known = (0..research.table().len())
             .filter(|&i| research.knows(p, i as u8))
             .count();
         let realm = minds.get(p).and_then(|m| m.realm());
         report.metric(
-            format!("{faction:?} General: studies, and at the end"),
+            format!("{faction:?} General {p}: studies, and at the end"),
             format!(
                 "{known} {}",
                 realm.map_or(String::new(), gc_ai::conquest::Realm::summary)
             ),
         );
-        report.check(format!("a {faction:?} General studies"), known > 0);
+        report.check(format!("{faction:?} General {p} studies"), known > 0);
     }
 }

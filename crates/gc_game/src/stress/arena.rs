@@ -328,6 +328,11 @@ impl Arena {
             .filter(|_| factions.iter().any(Option::is_some))
             .map(crate::conquest::power_of)
             .collect();
+        // Nor has a side without a faction anything to study.
+        let research: Vec<_> = (real.data.research.iter())
+            .filter(|_| factions.iter().any(Option::is_some))
+            .map(crate::conquest::study_of)
+            .collect();
         assert!(world.conquest(&ConquestSetup {
             buildings: &real.table.stats,
             units: &real.conquest_units,
@@ -336,6 +341,7 @@ impl Arena {
             posts,
             powers: &powers,
             meters,
+            research: &research,
             ..ConquestSetup::default()
         }));
         world
