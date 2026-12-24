@@ -5890,6 +5890,7 @@ mod tests {
                 max_hp: 1200,
                 building: None,
                 upgrading: Some(("Clan Keep", 25)),
+                studying: None,
                 makes: "Levy",
                 queue,
                 larvae: None,
