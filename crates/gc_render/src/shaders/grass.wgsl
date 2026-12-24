@@ -50,7 +50,7 @@ fn blade_ground(xz: vec2<f32>, eco: vec4<f32>) -> vec3<f32> {
 // palette's grass, off cliffs, water, roads, scorch and the factions' lands.
 fn blade_growth(xz: vec2<f32>, h0: f32, eco: vec4<f32>) -> f32 {
     let h = h0 / g.map.y;
-    var k = smoothstep(0.18, 0.25, h) * (1.0 - smoothstep(0.46, 0.56, h));
+    var k = off_shore(xz, h0) * (1.0 - smoothstep(0.46, 0.56, h));
     k *= smoothstep(0.05, 0.22, h0 - water_surface(xz));
     k *= 1.0 - smoothstep(0.0, 0.05, cliff_weight(xz));
     if k <= 0.0 {

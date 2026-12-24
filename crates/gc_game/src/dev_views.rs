@@ -8,6 +8,12 @@
 //!
 //! `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from one place to another, each
 //! full of that much water (0 dry to 1), the ground cut away under them.
+//!
+//! `GC_STAGE="..."` puts up a scene in a Conquest match or the sandbox, its
+//! parts by `;`, each beginning with its owner's number: `0,Dojo,X,Z[,TURN]` a
+//! building with its north-west tile there, `0,Stone Wall,X,Z,to,X,Z` a run
+//! of them, and `1,Katana Samurai,X,Z,at,X,Z` a regiment that attacks toward
+//! the second place.
 
 use std::sync::OnceLock;
 
@@ -41,6 +47,15 @@ fn views() -> Option<&'static (Vec<[f32; 9]>, u64)> {
 pub(crate) fn filming() -> bool {
     static FILMING: OnceLock<bool> = OnceLock::new();
     *FILMING.get_or_init(|| std::env::var_os("GC_FILM").is_some())
+}
+
+/// The pictures a second a film plays at: 30, or `GC_FILM_RATE`.
+pub(crate) fn film_rate() -> u32 {
+    static RATE: OnceLock<u32> = OnceLock::new();
+    *RATE.get_or_init(|| {
+        let rate = std::env::var("GC_FILM_RATE").ok();
+        rate.and_then(|v| v.parse().ok()).unwrap_or(30).max(1)
+    })
 }
 
 /// Whether the views are on, and the interface so off.
@@ -77,9 +92,110 @@ fn moats() -> Option<(Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>)> 
     Some((cuts, water))
 }
 
+/// A part of the scene `GC_STAGE` puts up.
+struct Staged {
+    player: u8,
+    name: String,
+    from: [i32; 2],
+    /// Where a run of walls ends or a regiment goes.
+    to: Option<[i32; 2]>,
+    turn: u8,
+}
+
+fn staged() -> Vec<Staged> {
+    let text = std::env::var("GC_STAGE").unwrap_or_default();
+    let part = |p: &str| {
+        let f: Vec<&str> = p.split(',').map(str::trim).collect();
+        let n = |i: usize| f.get(i).and_then(|v| v.parse::<i32>().ok());
+        Some(Staged {
+            player: n(0)? as u8,
+            name: (*f.get(1)?).to_owned(),
+            from: [n(2)?, n(3)?],
+            to: n(5).zip(n(6)).map(|(x, z)| [x, z]),
+            turn: n(4).unwrap_or(0) as u8,
+        })
+    };
+    text.split(';').filter_map(part).collect()
+}
+
 impl Running {
+    /// Put up `GC_STAGE`'s scene at the first frame, and send its regiments
+    /// off once they stand.
+    fn stage_scene(&mut self) {
+        let frame = self.stats.frames;
+        if frame != 0 && frame != 20 {
+            return;
+        }
+        let place = |[x, z]: [i32; 2]| glam::Vec2::new(x as f32, z as f32);
+        for part in staged() {
+            let mut order = |command| {
+                self.human_orders.push(gc_sim::PlayerCommand {
+                    player: part.player,
+                    command,
+                });
+            };
+            let unit = self.units.names.iter().position(|n| *n == part.name);
+            if let Some(unit) = unit {
+                let to = part.to.map_or(place(part.from), place);
+                let way = (to - place(part.from)).normalize_or(glam::Vec2::Y);
+                let facing = gc_fixed::Angle::of_vec(crate::fx_vec(way));
+                if frame == 0 {
+                    order(gc_sim::Command::SpawnRegiment {
+                        unit: unit as gc_sim::UnitId,
+                        position: crate::fx_vec(place(part.from)),
+                        facing,
+                    });
+                    continue;
+                }
+                let stands = (self.world.regiments.iter()).find(|r| {
+                    let at = crate::convert::from_fx_vec(r.position);
+                    r.owner == part.player
+                        && usize::from(r.unit) == unit
+                        && at.distance(place(part.from)) < 3.0
+                });
+                match stands {
+                    Some(r) => order(gc_sim::Command::AttackMove {
+                        regiment: r.handle,
+                        target: crate::fx_vec(to),
+                        facing: Some(facing),
+                        files: 0,
+                        pace: gc_fixed::Fx::ZERO,
+                        brigade: 0,
+                    }),
+                    None => eprintln!("GC_STAGE: no {} at {:?}", part.name, part.from),
+                }
+                continue;
+            }
+            let id = (0..self.buildings.len() as gc_sim::BuildingId)
+                .find(|&id| self.buildings.name(id) == part.name);
+            let Some(building) = id else {
+                eprintln!("GC_STAGE: nothing is called {}", part.name);
+                continue;
+            };
+            let [x, z] = part.from;
+            let [dx, dz] = part.to.map_or([0, 0], |[tx, tz]| [tx - x, tz - z]);
+            let steps = dx.abs().max(dz.abs());
+            for k in 0..=steps {
+                let tile = (x + dx * k / steps.max(1), z + dz * k / steps.max(1));
+                if frame == 0 {
+                    order(gc_sim::Command::SpawnStructure {
+                        building,
+                        tile: (tile.0 as i16, tile.1 as i16),
+                        turn: if part.to.is_some() { 0 } else { part.turn },
+                    });
+                } else if !(self.world.structures().into_iter())
+                    .flat_map(gc_sim::Structures::iter)
+                    .any(|s| s.tile == tile)
+                {
+                    eprintln!("GC_STAGE: no {} on {tile:?}", part.name);
+                }
+            }
+        }
+    }
+
     /// Put the camera at this frame's view.
     pub(crate) fn dev_view(&mut self) {
+        self.stage_scene();
         let Some((views, held)) = views() else { return };
         let at = (self.stats.frames / held) as usize;
         let mut view = views[at.min(views.len() - 1)];
@@ -93,6 +209,16 @@ impl Running {
             }
         }
         let [x, z, yaw, pitch, distance, rise, ice, low, men] = view;
+        if self.stats.frames == 0 {
+            // What the ground is there: how high (a share of the most) and wet.
+            let hm = &self.heightmap;
+            eprintln!(
+                "GC_VIEWS: ground {:.2} of {:.1}, water {:.2}",
+                hm.height_at(x, z),
+                hm.max_height(),
+                hm.water_at(x, z)
+            );
+        }
         self.camera.set_distance(distance);
         self.camera.focus = glam::Vec2::new(x, z);
         self.camera.focus_height = self
