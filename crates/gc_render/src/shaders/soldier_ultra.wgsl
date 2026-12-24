@@ -112,6 +112,10 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         in.team_color * min(grey * 1.25, 1.2) * tone_mul(tone / 3.0),
         a.a,
     );
+    // Men have a tone each; a building has none.
+    if REAL && abs(tone) > 0.004 {
+        albedo = side_cloth(albedo, in.team_color, e.a, a.a);
+    }
     var nxy = b.xy * 2.0 - 1.0;
     var rough = b.w;
     var ao = b.z;

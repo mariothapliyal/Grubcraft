@@ -3077,7 +3077,11 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 let sky_share = select(1.0, 0.5, g.quality.y > 0.5);
                 let mirror = (0.05 + 0.7 * pow(1.0 - max(dot(to_eye, n), 0.0), 3.0)) * wetness * wetness * sky_share;
                 albedo = albedo * (1.0 - mirror);
-                emit = emit + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror;
+                var mirrored = sky_color(vec3<f32>(r.x, abs(r.y), r.z), false);
+                if REAL {
+                    mirrored = dulled(mirrored);
+                }
+                emit = emit + mirrored * mirror;
                 rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
             }
 //#if high
@@ -3374,6 +3378,22 @@ struct TexturedOut {
 // The soldier's tone byte (128 neutral) as -1 to 1.
 fn tone_of(byte: f32) -> f32 {
     return clamp((byte * 255.0 - 128.0) / 128.0, -1.0, 1.0);
+}
+
+// A man's cloth and lacquer lean to his side's colour (linear), dark cloth
+// the most, and none of it is black: sides are told apart by more than their
+// banners. `team` is how much of the surface wears the colour already.
+fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3<f32> {
+    let l = luma(albedo);
+    let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
+    let lean = (1.0 - metal) * (1.0 - team) * (1.0 - smoothstep(0.10, 0.40, l));
+    return mix(albedo, hue * (l * 1.2 + 0.012), 0.30 * lean) + 0.006 * lean;
+}
+
+// What wet ground mirrors of a sky this bright: silt and ripples keep a
+// puddle under a breaking sun from shining like snow.
+fn dulled(sky: vec3<f32>) -> vec3<f32> {
+    return sky / (1.0 + 2.5 * luma(sky));
 }
 
 // What a tone does to colour: up to 8% lighter or darker with a faint
@@ -4270,7 +4290,12 @@ fn far_paint(
     let tinted = srgb_to_linear(team_color.rgb) * min(vcolor.a * 1.25, 1.2) * tone_mul(tone / 3.0);
     let a = u32(round(vuv.x * 65535.0));
     let e = u32(round(vuv.y * 65535.0));
-    (*out).albedo = vec4<f32>(mix(own, tinted, team), team);
+    var cloth = own;
+    // Men have a tone each; a building has none.
+    if REAL && abs(tone) > 0.004 {
+        cloth = side_cloth(own, srgb_to_linear(team_color.rgb), f32(u32(round(vuv.x * 65535.0)) >> 8u) / 255.0, 0.0);
+    }
+    (*out).albedo = vec4<f32>(mix(cloth, tinted, team), team);
     (*out).surface = vec4<f32>(f32(a & 255u) / 255.0, f32(a >> 8u) / 255.0, tangent_w.y, 1.0);
     let glow = vec3<f32>(f32(e >> 11u) / 31.0, f32((e >> 5u) & 63u) / 63.0, f32(e & 31u) / 31.0);
     (*out).glow = srgb_to_linear(glow);
