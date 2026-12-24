@@ -1,0 +1,13 @@
+# Written by `cargo run -p gc_artbake --release` beside models.pak and checked by
+# `cargo run -p gc_artbake -- --check` in CI. Do not edit by hand.
+# Hashes are XXH3-128. Sources marked "not in the repo" live in the project's
+# shared folder; CI cannot check them, so a change to one shows only in a re-bake.
+manifest = 1
+baker = gc_artbake 2
+schema = 4
+config = 551f767385702a390d5d7c1992cb8130
+pack = 397c4cbb466b2c9306ad97d9ae30393a
+pack_bytes = 1609824
+source shared:grubcraft/landmarks/heart/heart.glb = ce239834cc83b6f2d4adabfd91689a12 not in the repo
+source shared:grubcraft/landmarks/heart/albedo.png = 7d93f8dc1bfb0791fd4ec27bfb4857fa not in the repo
+source shared:grubcraft/landmarks/heart/team.png = b139fd0167e40a3c1fd773eb5b88fea2 not in the repo

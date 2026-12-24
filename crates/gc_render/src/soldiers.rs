@@ -160,6 +160,12 @@ pub const TONE_NEUTRAL: u8 = 128;
 /// about to be placed, the colour saying whether it fits).
 pub const GHOST_HIGHLIGHT: u8 = 255;
 
+/// The highlight byte that draws a textured model as a beacon: its team
+/// parts give off the team colour as light, the last byte of
+/// [`SoldierInstance::color`] saying how brightly (0 not at all), in place of
+/// a tone (the Titan's Heart's veins).
+pub const BEACON_HIGHLIGHT: u8 = 254;
+
 /// One layer of a soldier's pose on top of its base move: a move's two frame
 /// rows to blend between and how far, how much of the layer shows (0 is
 /// none), the [`Mask`](gc_assets::anim::Mask) of joints it moves, and
