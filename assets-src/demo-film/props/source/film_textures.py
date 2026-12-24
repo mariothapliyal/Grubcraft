@@ -1,6 +1,6 @@
 """Textures for the film props (all original procedural work, or CC0 ambientCG regraded).
 Usage: python film_textures.py AMBIENTCG_DIR OUT_DIR name [name ...]
-names: sashimono nobori nobori_mud feather lacquer rust hat"""
+names: sashimono_red sashimono_indigo nobori nobori_mud feather lacquer rust hat"""
 import sys, os, glob
 import numpy as np
 from PIL import Image
@@ -66,18 +66,23 @@ def weave(W, H, pitch, seed):
     return h, bright, par
 
 
-def pinwheel(u, v, cx, cy, R, aspect):
-    """Original crest: a ring with a four-armed spiral pinwheel. u, v in pixels; returns mask 0..1 and hub mask."""
-    dx = (u - cx); dy = (v - cy)
-    rr = np.sqrt(dx ** 2 + dy ** 2) / R
-    th = np.arctan2(dy, dx)
-    ring = (rr < 1.0) & (rr > 0.88)
-    sw = th - 1.25 * rr
-    ph = np.mod(sw, np.pi / 2) / (np.pi / 2)
-    wedge = 0.50 - 0.22 * rr
-    arms = (rr < 0.80) & (rr > 0.16) & (ph < wedge)
-    hub = rr < 0.10
-    return (ring | arms | hub)
+def crest5(u, v, cx, cy, R):
+    """Army crest: five pointed leaves with thin midribs inside a thin ring (matches the soldiers' crest). Returns bool mask."""
+    dx = (u - cx) / R; dy = (v - cy) / R
+    rr = np.sqrt(dx ** 2 + dy ** 2)
+    ring = (rr < 1.0) & (rr > 0.925)
+    out = np.zeros(dx.shape, bool)
+    for k in range(5):
+        a = -np.pi / 2 + k * 2 * np.pi / 5
+        t = dx * np.cos(a) + dy * np.sin(a)            # along the leaf axis
+        w = -dx * np.sin(a) + dy * np.cos(a)           # across it
+        L = 0.74
+        tt = np.clip(t / L, 0, 1)
+        half = 0.215 * np.sin(np.pi * tt ** 0.72) ** 0.9
+        leaf = (t > 0.0) & (t < L) & (np.abs(w) < half)
+        rib = (t > 0.04) & (t < L * 0.93) & (np.abs(w) < 0.016)
+        out |= leaf & ~rib
+    return ring | out
 
 
 def cloth(name, W, H, pitch, field_fn, wear_fn=None, seed=1, normal_strength=3.2, rough=0.86, fold_dark=None):
@@ -97,22 +102,22 @@ def cloth(name, W, H, pitch, field_fn, wear_fn=None, seed=1, normal_strength=3.2
     save(name, np.clip(col, 0, 1), nrm, orm)
 
 
-def sashimono():
+def sashimono(variant="red"):
     W, H = 2048, 5632
+    cream = np.array([0.80, 0.72, 0.56], f32)
+    indigo = np.array([0.04, 0.055, 0.15], f32); red = np.array([0.50, 0.06, 0.05], f32)
+    ground = red if variant == "red" else indigo
 
     def field(x, y, W, H):
-        indigo = np.array([0.04, 0.055, 0.15], f32); red = np.array([0.50, 0.06, 0.05], f32)
         mott = lowfreq(H, W, (6, 3), 5) * 0.5 + lowfreq(H, W, (30, 8), 6) * 0.5
-        base = indigo[None, None] * (0.70 + 0.65 * mott)[..., None]
-        # faded, slightly lighter indigo along the folds' high spots and at the hem
-        crest = pinwheel(x, y, W / 2, H * 0.34, W * 0.40, 1.0)
+        gain = (0.70 + 0.65 * mott) if variant == "indigo" else (0.78 + 0.55 * mott)
+        base = ground[None, None] * gain[..., None]
+        crest = crest5(x, y, W / 2, H * 0.34, W * 0.40)
         stripes = ((y > H * 0.70) & (y < H * 0.715)) | ((y > H * 0.735) & (y < H * 0.75)) | (y > H * 0.93)
         edge = ((x > W * 0.045) & (x < W * 0.06)) | ((x < W * 0.955) & (x > W * 0.94))
-        paint = (crest | stripes | edge).astype(f32)
-        paint = gaussian_filter(paint, 1.4)
-        redc = red[None, None] * (0.78 + 0.5 * lowfreq(H, W, (9, 4), 8))[..., None]
-        out = base * (1 - paint[..., None]) + redc * paint[..., None]
-        # undyed cream selvage on the very edges
+        paint = gaussian_filter((crest | stripes | edge).astype(f32), 1.4)
+        cc = cream[None, None] * (0.78 + 0.35 * lowfreq(H, W, (9, 4), 8))[..., None]
+        out = base * (1 - paint[..., None]) + cc * paint[..., None]
         sel = ((x < 10) | (x > W - 10)).astype(f32)
         return out * (1 - sel[..., None]) + np.array([0.62, 0.55, 0.42], f32) * sel[..., None]
 
@@ -122,7 +127,7 @@ def sashimono():
         d = np.clip((dirt - 0.45) * 2.2, 0, 1) * (0.18 + 0.5 * low)
         col = col * (1 - 0.6 * d[..., None]) + np.array([0.12, 0.09, 0.06], f32) * (0.6 * d[..., None])
         return col, rg
-    cloth("sashimono", W, H, 4, field, wear, seed=3, normal_strength=2.6)
+    cloth("sashimono_" + variant, W, H, 4, field, wear, seed=3, normal_strength=2.6)
 
 
 def nobori(mud=False):
@@ -132,7 +137,7 @@ def nobori(mud=False):
         red = np.array([0.46, 0.055, 0.045], f32); cream = np.array([0.80, 0.70, 0.52], f32)
         base = red[None, None] * (0.72 + 0.6 * lowfreq(H, W, (14, 3), 15))[..., None]
         border = ((x > W * 0.045) & (x < W * 0.075)) | ((x < W * 0.955) & (x > W * 0.925)) | ((y > H * 0.012) & (y < H * 0.02)) | ((y < H * 0.988) & (y > H * 0.978))
-        crest = pinwheel(x, y, W / 2, H * 0.23, W * 0.34, 1.0)
+        crest = crest5(x, y, W / 2, H * 0.23, W * 0.34)
         paint = gaussian_filter((border | crest).astype(f32), 1.4)
         cc = cream[None, None] * (0.75 + 0.4 * lowfreq(H, W, (10, 3), 16))[..., None]
         return base * (1 - paint[..., None]) + cc * paint[..., None]
@@ -229,7 +234,17 @@ def hat():
     save("hat", col, nrm, np.stack([0.45 + 0.55 * h, np.full((N, N), 0.72, f32), np.zeros((N, N), f32)], -1))
 
 
+
+def gilt():
+    L = scanned("Metal064"); c = L("Color"); n = L("NormalGL"); r = L("Roughness")[..., 0]
+    g = luma(c)[..., None]
+    col = np.array([0.62, 0.45, 0.14], f32) * (0.65 + 0.7 * g)
+    wear = lowfreq(2048, 2048, (30, 30), 71)
+    col = col * (1 - 0.5 * np.clip((wear - 0.6) * 3, 0, 1))[..., None]
+    n = n.copy(); n[..., :2] = 0.5 + (n[..., :2] - 0.5) * 0.5
+    save("gilt", col, n, np.stack([np.ones_like(r), np.clip(0.28 + 0.3 * r, 0, 1), np.full_like(r, 0.95)], -1))
+
 if __name__ == "__main__":
     for n in sys.argv[3:]:
-        {"sashimono": sashimono, "nobori": lambda: nobori(False), "nobori_mud": lambda: nobori(True), "feather": feather,
-         "lacquer": lacquer, "rust": rust, "hat": hat}[n]()
+        {"sashimono_red": lambda: sashimono("red"), "sashimono_indigo": lambda: sashimono("indigo"), "nobori": lambda: nobori(False), "nobori_mud": lambda: nobori(True), "feather": feather,
+         "lacquer": lacquer, "rust": rust, "hat": hat, "gilt": gilt}[n]()

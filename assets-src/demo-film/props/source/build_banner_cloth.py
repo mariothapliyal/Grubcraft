@@ -28,5 +28,9 @@ def build():
 
 if __name__ == "__main__":
     out = sys.argv[1]; os.makedirs(out, exist_ok=True)
-    S = build(); size = S.write(os.path.join(out, "back_banner_cloth.glb"), textures={"sashimono": "sashimono"})
-    print(S.report(), f"{size/1e6:.2f} MB")
+    S = build()
+    # same mesh, two albedos; the indigo glb borrows the red one's normal and ORM maps (identical weave)
+    for var, tex in (("red", ("sashimono_red",) * 3), ("indigo", ("sashimono_indigo", "sashimono_red", "sashimono_red"))):
+        size = S.write(os.path.join(out, f"back_banner_cloth_{var}.glb"), textures={"sashimono": tex})
+        print(var, f"{size/1e6:.2f} MB")
+    print(S.report())
