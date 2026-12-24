@@ -28,6 +28,10 @@ const FIGHT: f32 = 0.15;
 const HEAL: f32 = 0.004;
 /// Wear heals this often (the whole map is walked, and sent, to do it).
 const HEAL_EVERY: Duration = Duration::from_secs(5);
+/// In the realistic look: the share of its wear a track shows, and the most
+/// it comes up by each time the tracks are looked at (four times a second).
+const TRODDEN: f32 = 0.45;
+const TRACK_RISE: u8 = 6;
 /// How strongly felled ground is marked, by what stood on it.
 const SCRUB: u8 = 150;
 const WOODS: u8 = 255;
@@ -201,6 +205,9 @@ impl ScarView {
         if self.asked != ask {
             self.asked = ask;
             tracks.paint(|tile| eyes.see(tile), &mut self.seen);
+            if Renderer::realistic() {
+                self.ease_tracks();
+            }
             self.show_tracks();
         }
         if self.dirty {
@@ -242,6 +249,20 @@ impl ScarView {
             self.shown.clear();
             self.wear = vec![0.0; tiles * tiles];
             self.grid = vec![0; tiles * tiles * 4];
+        }
+    }
+
+    /// Have the tracks in `seen` come up over some seconds from what is shown
+    /// now, and only as trodden grass: a whole army's tracks turn up at once
+    /// (`tracks::HELD_BACK`), and bare earth all at once reads as a fault.
+    fn ease_tracks(&mut self) {
+        self.seen.sort_unstable_by_key(|&(i, _)| i);
+        for (i, worn) in &mut self.seen {
+            let was = (self.shown)
+                .binary_search_by_key(i, |&(i, _)| i)
+                .map_or(0, |k| self.shown[k].1);
+            let full = (f32::from(*worn) * TRODDEN) as u8;
+            *worn = full.min(was.saturating_add(TRACK_RISE));
         }
     }
 
@@ -369,6 +390,23 @@ mod tests {
         v.show_tracks();
         v.lay_tracks();
         assert_eq!(worn(&v, 10, 10), own);
+    }
+
+    #[test]
+    fn a_track_comes_up_slowly_in_the_realistic_look() {
+        let mut v = view();
+        let mut last = 0;
+        for _ in 0..40 {
+            v.seen = vec![(330, 240), (12, 176)];
+            v.ease_tracks();
+            v.show_tracks();
+            v.lay_tracks();
+            let now = worn(&v, 10, 10);
+            assert!(now >= last && now - last <= TRACK_RISE, "{last} {now}");
+            last = now;
+        }
+        assert_eq!(last, (240.0 * TRODDEN) as u8);
+        assert_eq!(worn(&v, 12, 0), (176.0 * TRODDEN) as u8);
     }
 
     #[test]

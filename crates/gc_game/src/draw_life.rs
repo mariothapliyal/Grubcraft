@@ -3,10 +3,12 @@
 
 use gc_render::SoldierInstance;
 use gc_sim::MoraleState;
+use gc_sim::rivers::debris::Kind;
 use glam::{Vec2, Vec3};
 
 use crate::convert::{banner_model, drawn_pose, from_fx_vec};
 use crate::models::Action;
+use crate::props::{self, Prop};
 use crate::{
     CROW_SCALE, RUIN_CHECK, Running, ambient, buildings, color_of, ground_of, lying_bodies, models,
     river_debris, scenery,
@@ -72,11 +74,54 @@ impl Running {
                 })
             });
         let falling = self.ambient.felling.extras(|p| ground_of(map, p));
+        // The realistic look's own models, in place of the scenery's.
+        let props = self.art.as_ref().map(|a| a.props).unwrap_or_default();
+        let viewer_of_standards = self.fogged_viewer();
+        if let Some(art) = self.art.as_mut() {
+            for p in self.aftermath.planted(viewer_of_standards) {
+                if let Some(model) = props.fallen[p.faction.index()] {
+                    let prop = Prop {
+                        facing: p.facing,
+                        scale: p.size,
+                        color: p.tint.map(|c| (u16::from(c) * 2 / 3) as u8),
+                        ..Prop::at(p.at)
+                    };
+                    props::put(
+                        art,
+                        model,
+                        prop,
+                        self.heightmap.drawn_height(p.at.x, p.at.y),
+                    );
+                }
+            }
+            let t = world.terrain();
+            let (reveal, fog) = (self.reveal_all, &self.fog);
+            if let Some(model) = props.raft {
+                let rafts = world.flood().rivers().debris_seen();
+                for (at, way, y) in river_debris::rafts(
+                    rafts,
+                    |p| river_debris::surface(map, t, p),
+                    |tile| reveal || fog.sees_tile(tile),
+                ) {
+                    let ground = self.heightmap.drawn_height(at.x, at.y);
+                    let prop = Prop {
+                        facing: way,
+                        lift: y - ground,
+                        ..Prop::at(at)
+                    };
+                    props::put(art, model, prop, ground);
+                }
+            }
+        }
         let logs = {
             let t = world.terrain();
             let (reveal, fog) = (self.reveal_all, &self.fog);
             river_debris::extras(
-                world.flood().rivers().debris_seen(),
+                world
+                    .flood()
+                    .rivers()
+                    .debris_seen()
+                    .filter(move |p| props.raft.is_none() || p.kind != Kind::Raft),
                 move |p| river_debris::surface(map, t, p),
                 self.scenery.height_of(river_debris::LOG_MODEL),
                 move |tile| reveal || fog.sees_tile(tile),
@@ -84,7 +129,9 @@ impl Running {
         };
         let fallen = self
             .aftermath
-            .standards(self.fogged_viewer(), |p| ground_of(map, p));
+            .planted(viewer_of_standards)
+            .filter(move |p| props.fallen[p.faction.index()].is_none())
+            .map(|p| p.extra(ground_of(map, p.at)));
         let carried = self.aftermath.trophies(
             |h| {
                 let r = world.regiments.get(h)?;

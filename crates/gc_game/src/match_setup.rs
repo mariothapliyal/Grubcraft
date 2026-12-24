@@ -889,7 +889,11 @@ impl Running {
                 std::env::var("GC_FIGHT_MEN")
                     .unwrap_or_else(|_| "Katana Samurai,Yari Ashigaru".into()),
             ),
-            (gc_ui::lobby::Faction::Brood, "Chitin Guard".into()),
+            // `GC_FIGHT_FOES` names Ember units to face them instead.
+            match std::env::var("GC_FIGHT_FOES") {
+                Ok(foes) => (gc_ui::lobby::Faction::EmberClans, foes),
+                Err(_) => (gc_ui::lobby::Faction::Brood, "Chitin Guard".into()),
+            },
         ];
         for (slot, (faction, men)) in setup.players.iter_mut().zip(sides) {
             slot.kind = gc_ui::lobby::SlotKind::Ai;

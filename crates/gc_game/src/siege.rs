@@ -20,7 +20,9 @@ use gc_sim::structures::{Armour, Breaker, Role, WallTwist};
 use gc_sim::{PlayerId, RegimentHandle, StructureHandle};
 use glam::{Vec2, Vec3};
 
+use crate::art::Art;
 use crate::field::{ARROW_COLOR, ARROW_SIZE, ARROWS_PER_VOLLEY};
+use crate::props::{self, Prop};
 
 /// Chunks, shots in the air and arrows stuck in walls at once, at most:
 /// when full, a new one takes the place of one at random.
@@ -391,6 +393,8 @@ struct Chip {
     vy: f32,
     size: f32,
     colour: [u8; 4],
+    /// What it was knocked off, for its model.
+    style: Style,
     facing: Vec2,
     spin: f32,
     /// When it came to rest, once it has.
@@ -690,7 +694,8 @@ impl Siege {
             WallTwist::Stones => {
                 let colour = look.stuff.colours[self.pick(3)];
                 let spin = self.roll() * 6.0;
-                self.chip(foot + out * 0.1, top, out * 0.6, 0.0, 0.3, colour, spin);
+                let chip = (look.stuff.style, colour);
+                self.chip(foot + out * 0.1, top, out * 0.6, 0.0, 0.3, chip, spin);
                 let at = foot + out * 0.5;
                 self.fx
                     .dust_cloud(up(at, look.base + 0.2), 0.6, 2.0, rgb(look.stuff.dust));
@@ -789,7 +794,8 @@ impl Siege {
                 let size = 0.12 + self.roll().abs() * 0.22;
                 let colour = look.stuff.colours[self.pick(3)];
                 let spin = self.roll() * 12.0;
-                self.chip(off, y, vel, vy, size, colour, spin);
+                let chip = (look.stuff.style, colour);
+                self.chip(off, y, vel, vy, size, chip, spin);
             }
         }
         let (radius, puffs) = if force.big { (0.8, 1.5) } else { (0.35, 1.0) };
@@ -915,7 +921,8 @@ impl Siege {
             let size = 0.14 + self.roll().abs() * 0.26;
             let spin = self.roll() * 8.0;
             let edge = look.nearest(centre + dir * 100.0);
-            self.chip(edge, y, vel, vy, size, look.stuff.colours[k % 3], spin);
+            let chip = (look.stuff.style, look.stuff.colours[k % 3]);
+            self.chip(edge, y, vel, vy, size, chip, spin);
         }
         let middle = up(centre, look.base + look.top * 0.5);
         let foot = up(centre, look.base);
@@ -1285,7 +1292,13 @@ impl Siege {
     /// Draw the chunks, shots, stuck arrows and rubble, as boxes; `ground`
     /// is the height of the ground at a point. Adds nothing past `limit`
     /// boxes in `out`.
-    pub fn push(&self, ground: impl Fn(Vec2) -> f32, limit: usize, out: &mut Vec<BoxInstance>) {
+    pub fn push(
+        &self,
+        ground: impl Fn(Vec2) -> f32,
+        limit: usize,
+        mut art: Option<&mut Art>,
+        out: &mut Vec<BoxInstance>,
+    ) {
         let limit = limit.max(out.len());
         let now = self.time;
         for s in &self.shots {
@@ -1327,6 +1340,21 @@ impl Siege {
                 }
                 None => c.y - ground(c.pos),
             };
+            if let Some(art) = art.as_deref_mut()
+                // One of the three shapes of its stuff, the same each frame.
+                && let Some(model) = art.props.chips[c.style as usize][c.size.to_bits() as usize % 3]
+            {
+                let prop = Prop {
+                    facing: c.facing,
+                    // The model's origin is its middle.
+                    lift: lift + c.size * 0.35,
+                    scale: c.size / props::CHIP_LENGTH,
+                    ..Prop::at(c.pos)
+                };
+                if props::put(art, model, prop, ground(c.pos)) {
+                    continue;
+                }
+            }
             out.push(BoxInstance {
                 pos: c.pos.to_array(),
                 facing: c.facing.to_array(),
@@ -1380,10 +1408,11 @@ impl Siege {
         vel: Vec2,
         vy: f32,
         size: f32,
-        colour: [u8; 4],
+        (style, colour): (Style, [u8; 4]),
         spin: f32,
     ) {
         let chip = Chip {
+            style,
             pos,
             y,
             vel,
@@ -1635,7 +1664,7 @@ mod tests {
         assert_eq!(s.shots.len(), 1);
         assert!(s.chips.is_empty(), "not there yet");
         let mut out = Vec::new();
-        s.push(flat, 1000, &mut out);
+        s.push(flat, 1000, None, &mut out);
         assert_eq!(out.len(), ARROWS_PER_VOLLEY);
         for _ in 0..30 {
             s.advance(0.05, flat);
@@ -1748,7 +1777,7 @@ mod tests {
         s.advance(COLLAPSE_SECONDS, flat);
         assert_eq!(s.sinking().count(), 0);
         let mut out = Vec::new();
-        s.push(flat, 10_000, &mut out);
+        s.push(flat, 10_000, None, &mut out);
         assert!(out.len() >= 8, "rubble");
         // A blow told after it fell finds nothing to hit.
         s.struck(h, blade(Vec2::new(12.0, 16.0)));

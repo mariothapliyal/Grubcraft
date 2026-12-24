@@ -37,6 +37,12 @@ fn views() -> Option<&'static (Vec<[f32; 9]>, u64)> {
         .as_ref()
 }
 
+/// Whether this run is filmed (`GC_FILM`).
+pub(crate) fn filming() -> bool {
+    static FILMING: OnceLock<bool> = OnceLock::new();
+    *FILMING.get_or_init(|| std::env::var_os("GC_FILM").is_some())
+}
+
 /// Whether the views are on, and the interface so off.
 pub(crate) fn on() -> bool {
     views().is_some()
@@ -76,7 +82,17 @@ impl Running {
     pub(crate) fn dev_view(&mut self) {
         let Some((views, held)) = views() else { return };
         let at = (self.stats.frames / held) as usize;
-        let [x, z, yaw, pitch, distance, rise, ice, low, men] = views[at.min(views.len() - 1)];
+        let mut view = views[at.min(views.len() - 1)];
+        // `GC_VIEW_GLIDE=1`: on the way to the next one, easing in and out.
+        if std::env::var("GC_VIEW_GLIDE").is_ok_and(|v| v == "1")
+            && let Some(next) = views.get(at + 1)
+        {
+            let t = (self.stats.frames % held) as f32 / *held as f32;
+            for (v, n) in view.iter_mut().zip(next) {
+                *v += (n - *v) * t * t * (3.0 - 2.0 * t);
+            }
+        }
+        let [x, z, yaw, pitch, distance, rise, ice, low, men] = view;
         self.camera.set_distance(distance);
         self.camera.focus = glam::Vec2::new(x, z);
         self.camera.focus_height = self
