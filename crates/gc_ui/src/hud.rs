@@ -551,7 +551,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         &[
             ("Tab", "Next side (none selected)"),
             ("I", "Computer plays side"),
-            ("B", "Place panel: Field types or any faction"),
+            ("{BuildMenu}", "Place panel: Field types or any faction"),
             ("[ ]", "Choose the type"),
             ("K", "Place buildings"),
             ("Del", "Remove under mouse"),
@@ -1674,7 +1674,7 @@ impl Hud {
                 TIP_GUIDE,
                 Icon::Book,
                 "Guide",
-                "U",
+                "{Guide}",
                 false,
                 HudEvent::OpenGuide,
                 "Every building and troop: its role, stats and upgrades.",
@@ -1686,7 +1686,7 @@ impl Hud {
                 TIP_PLACE,
                 Icon::Flag,
                 "Place",
-                "B",
+                "{BuildMenu}",
                 picker.open || picker.placing,
                 HudEvent::TogglePlacer,
                 "Choose a troop type and a side, then click the field to put down regiments.",
@@ -2042,7 +2042,7 @@ impl Hud {
             draw.rect(cell, back);
             draw.border(cell, 2, edge);
             let inner = cell.inset(3);
-            let key = &*keys::label(Action::slot(i));
+            let key = &*keys::cell_label(Action::slot(i));
             let key_ink = if on { theme::MADDER } else { text };
             if let Some(picture) = slot.picture {
                 pictured_slot(draw, cell, slot, picture, (key, key_ink), (back, text));
@@ -5303,7 +5303,17 @@ mod tests {
         };
         let (all, in_match) = (keys(true), keys(false));
         for key in [
-            "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C", "Shift+V",
+            "I",
+            "{BuildMenu}",
+            "K",
+            "T",
+            "L",
+            "G",
+            "F9",
+            "F10",
+            "F12",
+            "C",
+            "Shift+V",
         ] {
             assert!(all.contains(&key), "{key}");
             assert!(!in_match.contains(&key), "{key}");

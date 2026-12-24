@@ -347,6 +347,8 @@ impl Feed {
             .collect();
         let (x, mut y) = banner_place(field, w, &blocks);
         let top = y;
+        // Across: the replay's line may be wider than a banner.
+        let (mut from, mut to) = (x, x + w);
         if let Some(line) = view.replay {
             let middle = x + w / 2;
             let beside = (blocks.iter())
@@ -365,6 +367,7 @@ impl Feed {
                 draw.text_centered(row, 1, theme::INK, line);
             }
             self.over.push(r);
+            (from, to) = (from.min(r.x), to.max(r.right()));
             y = r.bottom() + GAP;
         }
         let mut watch_on = false;
@@ -425,7 +428,7 @@ impl Feed {
             y = r.bottom() + GAP;
         }
         self.watching_on |= watch_on;
-        Some(Rect::new(x, top, w, y - top))
+        Some(Rect::new(from, top, to - from, y - top))
     }
 
     fn button(
@@ -969,8 +972,12 @@ mod tests {
                 ..view(screen)
             };
             let mut feed = Feed::default();
+            feed.push(news("Millbrook is a Village"), 0, 5);
             let (draw, _) = frame(&mut feed, view, HudInput::default());
             let strip = feed.over[0];
+            for r in &feed.over[1..] {
+                assert!(r.intersect(strip).is_none(), "{r:?} over the line");
+            }
             assert!(
                 strip.x >= 0 && strip.intersect(panel).is_none(),
                 "{strip:?}"

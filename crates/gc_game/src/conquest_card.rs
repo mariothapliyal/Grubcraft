@@ -559,15 +559,15 @@ impl Running {
             match action {
                 Action::OpenBuild => {
                     label.push_str("Build");
-                    detail.push('B');
+                    detail.push_str("{BuildMenu}");
                 }
                 Action::Clear => {
                     label.push_str("Clear");
-                    detail.push('S');
+                    detail.push_str("{Slot6}");
                 }
                 Action::Fell => {
                     label.push_str("Fell in");
-                    detail.push('Z');
+                    detail.push_str("{Slot9}");
                 }
                 Action::Dump => {
                     label.push_str("Raft");
@@ -575,7 +575,7 @@ impl Running {
                 }
                 Action::WorkPlans => {
                     label.push_str("Plans");
-                    detail.push('A');
+                    detail.push_str("{Slot5}");
                 }
                 Action::MoreBuildings => {
                     label.push_str(if self.hud.build_page { "Back" } else { "More" });
@@ -660,7 +660,7 @@ impl Running {
                     } else {
                         "Spillway"
                     });
-                    detail.push('O');
+                    detail.push_str("{ArmyShape}");
                     tips[i] = self.spillway_tip();
                 }
             }

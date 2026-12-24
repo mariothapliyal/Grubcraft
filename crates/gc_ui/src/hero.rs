@@ -250,7 +250,7 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
     for (a, key) in hero
         .abilities
         .iter()
-        .zip((HERO_SLOT_FIRST..).map(|i| keys::label(Action::slot(i))))
+        .zip((HERO_SLOT_FIRST..).map(|i| keys::cell_label(Action::slot(i))))
     {
         let cell = Rect::new(cell_x, row_y, ABILITY_W, ROW_H);
         let (back, ink) = match (a.rank, a.cooldown_secs) {

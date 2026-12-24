@@ -1908,7 +1908,7 @@ impl Running {
         let clock = gc_ai::lens::clock;
         let mut line = if w.over(tick) {
             format!(
-                "Replay of {}, over at {}. J: report, Esc: menu",
+                "Replay of {}, over at {}. {{Report}}: report, Esc: menu",
                 w.title,
                 clock(tick)
             )

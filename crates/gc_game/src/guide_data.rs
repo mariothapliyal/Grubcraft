@@ -46,8 +46,7 @@ const HERO_BREAK_OUT: &str =
 const HERO_REVIVE: &str =
     "At its building, at its level: 65% of the hire price and time at level 1, 15% more a level";
 /// docs/44: two abilities, ranked by level.
-const HERO_ABILITIES: &str =
-    "Two, on keys A and S: the first ranks up at levels 1, 4 and 7, the ultimate opens at level 6";
+const HERO_ABILITIES: &str = "Two, on keys {Slot5} and {Slot6}: the first ranks up at levels 1, 4 and 7, the ultimate opens at level 6";
 
 /// Taking command of a hero from its own eye (docs/46-first-person-hero.md).
 /// Each line is one row of the hero's Overview card; the numbers are the

@@ -28,6 +28,7 @@ use gc_ui::Rect;
 use gc_ui::ui::theme;
 
 use crate::army_wheel::{self, Release, Slice};
+use crate::bound_keys::is_modifier;
 use crate::camera::{FollowCamera, RideTarget, ViewTrim};
 use crate::person_feel::{self, Fall, Feel, Hit, Lock, Markers, PersonSound};
 use crate::person_hud::{self, Guard, Notice};
@@ -232,6 +233,32 @@ impl RefocusGuard {
 /// when the host drops them) or standing for a dropped player (`waiting`).
 fn sends_allowed(held: bool, catching_up: bool, rejoining: bool, waiting: bool) -> bool {
     !(held || catching_up || rejoining || waiting)
+}
+
+/// Whether the game still hears this key (by its default place) in first
+/// person: the menu, the pause, chat, the function keys and the modifiers.
+fn passes(code: KeyCode) -> bool {
+    use KeyCode::*;
+    is_modifier(code)
+        || matches!(
+            code,
+            Escape
+                | KeyP
+                | Pause
+                | Enter
+                | NumpadEnter
+                | F1
+                | F2
+                | F3
+                | F4
+                | F5
+                | F7
+                | F8
+                | F9
+                | F10
+                | F11
+                | F12
+        )
 }
 
 /// Whether 1 and 2 arm the hero's abilities: not with Ctrl (or Cmd) down,
@@ -521,32 +548,6 @@ impl Running {
             return false;
         }
         match code {
-            // The menu, the pause and chat, the function keys (F1 help and
-            // the faction powers among them) and the modifiers are as ever.
-            KeyCode::Escape
-            | KeyCode::KeyP
-            | KeyCode::Pause
-            | KeyCode::Enter
-            | KeyCode::NumpadEnter
-            | KeyCode::F1
-            | KeyCode::F2
-            | KeyCode::F3
-            | KeyCode::F4
-            | KeyCode::F5
-            | KeyCode::F7
-            | KeyCode::F8
-            | KeyCode::F9
-            | KeyCode::F10
-            | KeyCode::F11
-            | KeyCode::F12 => false,
-            KeyCode::ShiftLeft
-            | KeyCode::ShiftRight
-            | KeyCode::ControlLeft
-            | KeyCode::ControlRight
-            | KeyCode::AltLeft
-            | KeyCode::AltRight
-            | KeyCode::SuperLeft
-            | KeyCode::SuperRight => false,
             // The hero's two abilities, aimed with the crosshair.
             // (with Ctrl they stay the group-save keys)
             KeyCode::Digit1 | KeyCode::Digit2 if !arms_ability(self.input.command) => false,
@@ -563,6 +564,10 @@ impl Running {
                 }
                 true
             }
+            // The menu, the pause and chat, the function keys (F1 help and
+            // the faction powers among them) and the modifiers are as ever,
+            // on whatever keys the player has them.
+            _ if passes(self.bound_code(code)) => false,
             // Every other key is swallowed: no order may leave by accident.
             _ => {
                 if fresh {

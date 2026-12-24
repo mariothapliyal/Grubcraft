@@ -4073,26 +4073,45 @@ fn skinned(v: SoldierIn) -> Posed {
     return out;
 }
 
+// The team colour and tone byte a model is painted with: a beacon's last
+// byte is its brightness, so it has no tone.
+fn paint_of(highlight: f32, team_color: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(team_color.rgb, select(team_color.a, 128.0 / 255.0, is_beacon(highlight)));
+}
+
+// A beacon's light on a vertex painted in vertex colours.
+fn light_beacon(
+    out: ptr<function, SoldierOut>,
+    team_material: vec2<u32>,
+    highlight: f32,
+    team_color: vec4<f32>,
+) {
+    if is_beacon(highlight) {
+        let team = f32(team_material.x) / 255.0;
+        (*out).glow += beacon_light(srgb_to_linear(team_color.rgb), team_color.a) * team;
+        (*out).highlight = 0.0;
+    }
+}
+
 @vertex
 fn vs_soldier(v: SoldierIn) -> SoldierOut {
-    var out = painted(skinned(v), v.team_material, v.vcolor, v.flags, v.team_color);
+    let paint = paint_of(v.flags.y, v.team_color);
+    var out = painted(skinned(v), v.team_material, v.vcolor, v.flags, paint);
     if v.detail_classes.y == COARSE_MARK {
-        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, v.team_color);
+        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, paint);
     }
-    if is_beacon(v.flags.y) {
-        let team = f32(v.team_material.x) / 255.0;
-        out.glow = out.glow + beacon_light(srgb_to_linear(v.team_color.rgb), v.team_color.a) * team;
-        out.highlight = 0.0;
-    }
+    light_beacon(&out, v.team_material, v.flags.y, v.team_color);
     return out;
 }
 
 @vertex
 fn vs_still(v: StillIn) -> SoldierOut {
-    var out = painted(still_posed(v), v.team_material, v.vcolor, v.flags, v.team_color);
+    let paint = paint_of(v.flags.y, v.team_color);
+    var out = painted(still_posed(v), v.team_material, v.vcolor, v.flags, paint);
     if v.detail_classes.y == COARSE_MARK {
-        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, v.team_color);
+        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, paint);
     }
+    light_beacon(&out, v.team_material, v.flags.y, v.team_color);
     return out;
 }
 

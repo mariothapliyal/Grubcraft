@@ -64,7 +64,7 @@
         (
             name: "Chrysalis Chamber",
             blurb: "Lets tier-1 regiments cocoon where they stand into a tier-2 form. Tier 2.",
-            summary: "Tier-1 Skitterlings cocoon into Spitters or Burrowers, and Chitin Guard into Mantid Reapers or Shellbacks (F or C). It also studies for the swarm. A cocoon lasts the new form's train time: the regiment can be attacked but cannot move, fight or be reinforced. The price scales with the soldiers that come out.",
+            summary: "Tier-1 Skitterlings cocoon into Spitters or Burrowers, and Chitin Guard into Mantid Reapers or Shellbacks ({Slot8} or {Slot11}). It also studies for the swarm. A cocoon lasts the new form's train time: the regiment can be attacked but cannot move, fight or be reinforced. The price scales with the soldiers that come out.",
             notes: [],
             tips: [
                 (icon: Marrow, text: "Evolve a regiment after it has bled: you pay only for the soldiers who come out."),
@@ -222,7 +222,7 @@
                 ("Chitin Maw", "Half as tough again, with a ridge of chitin on top for archers or foot. It grows on its own, with no Gnawer, and the jaws keep working."),
             ],
             tips: [
-                (icon: Flag, text: "Select it, then Q, W or E: Auto, Locked or Open. Lock it under attack; open it for a sally."),
+                (icon: Flag, text: "Select it, then {Slot1}, {Slot2} or {Slot3}: Auto, Locked or Open. Lock it under attack; open it for a sally."),
                 (icon: Hammer, text: "Place it on your own Resin Ridge and it replaces that stretch: R turns it to run along the wall."),
                 (icon: Hammer, text: "Press {Slot12} to raise it to a Chitin Maw: archers or foot can man the ridge on top."),
             ],

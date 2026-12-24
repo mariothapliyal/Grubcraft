@@ -264,7 +264,7 @@
                 ("Yagura Gatehouse", "Half as tough again, with a walkway over the door for archers or foot. It goes up on its own, with no worker, and the door keeps working."),
             ],
             tips: [
-                (icon: Flag, text: "Select it, then Q, W or E: Auto, Locked or Open. Lock it under attack; open it for a sally."),
+                (icon: Flag, text: "Select it, then {Slot1}, {Slot2} or {Slot3}: Auto, Locked or Open. Lock it under attack; open it for a sally."),
                 (icon: Hammer, text: "Place it on your own Palisade and it replaces that stretch: R turns it to run along the wall."),
                 (icon: Hammer, text: "Press {Slot12} to raise it to a Yagura Gatehouse: archers or foot can man its top."),
             ],

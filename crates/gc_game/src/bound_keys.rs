@@ -20,6 +20,21 @@ const TURNS: [Action; 2] = [Action::TurnLeft, Action::TurnRight];
 /// A key no handler reads: what a key becomes once its action has moved.
 const NOTHING: KeyCode = KeyCode::F35;
 
+/// Shift, Ctrl, Alt or Super: held with other keys, never a key by itself.
+pub(crate) fn is_modifier(code: KeyCode) -> bool {
+    matches!(
+        code,
+        KeyCode::ShiftLeft
+            | KeyCode::ShiftRight
+            | KeyCode::ControlLeft
+            | KeyCode::ControlRight
+            | KeyCode::AltLeft
+            | KeyCode::AltRight
+            | KeyCode::SuperLeft
+            | KeyCode::SuperRight
+    )
+}
+
 /// The key the handler is to read for a press of `code` with `mods` held.
 fn bound(keys: &Bindings, code: KeyCode, mods: Mods) -> KeyCode {
     let name = format!("{code:?}");

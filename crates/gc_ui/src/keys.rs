@@ -106,8 +106,12 @@ const KEYS: &[(&str, &str)] = &[
 pub enum With {
     /// No modifier.
     Plain,
-    /// With or without.
+    /// With or without, all the same.
     Any,
+    /// Not with Shift, which makes it another action's.
+    NotShift,
+    /// With or without, and each means something: a group's Ctrl saves it.
+    Each,
     Ctrl,
     Shift,
 }
@@ -124,7 +128,8 @@ impl With {
     fn accepts(self, m: Mods) -> bool {
         match self {
             With::Plain => !(m.ctrl || m.shift || m.alt),
-            With::Any => true,
+            With::Any | With::Each => true,
+            With::NotShift => !m.shift,
             With::Ctrl => m.ctrl && !m.shift && !m.alt,
             With::Shift => m.shift && !m.ctrl && !m.alt,
         }
@@ -135,17 +140,17 @@ impl With {
         match self {
             With::Ctrl | With::Shift => 0,
             With::Plain => 1,
-            With::Any => 2,
+            With::Any | With::NotShift | With::Each => 2,
         }
     }
 
     /// Whether two actions on one key would get in each other's way.
     fn clashes(self, other: With) -> bool {
-        self == other
-            || matches!(
-                (self, other),
-                (With::Plain, With::Any) | (With::Any, With::Plain)
-            )
+        let chord = |w| matches!(w, With::Ctrl | With::Shift);
+        if self == With::Each || other == With::Each {
+            return true;
+        }
+        self == other || !(chord(self) || chord(other))
     }
 }
 
@@ -229,7 +234,7 @@ actions! {
     Slot11, Grid, Plain, "KeyC", "Stakes";
     Slot12, Grid, Plain, "KeyV", "Fall back";
     WholeArmy, Battle, Ctrl, "KeyA", "Whole army";
-    ArmyShape, Battle, Any, "KeyO", "Army shape, spillway";
+    ArmyShape, Battle, NotShift, "KeyO", "Army shape, spillway";
     SaveShape, Battle, Shift, "KeyO", "Save army shape";
     Alert, Battle, Plain, "Space", "Jump to alert";
     IdleWorker, Battle, Any, "F1", "Idle worker, Scroll";
@@ -238,9 +243,9 @@ actions! {
     Report, Battle, Plain, "KeyJ", "Match report";
     BuildMenu, Battle, Any, "KeyB", "Build menu";
     Pause, Battle, Any, "KeyP", "Pause";
-    Mute, Battle, Any, "KeyM", "Mute";
+    Mute, Battle, NotShift, "KeyM", "Mute";
     Music, Battle, Any, "KeyN", "Music";
-    Coach, Battle, Any, "F7", "Skip coach step";
+    Coach, Battle, Each, "F7", "Skip coach step";
     Director, Battle, Any, "F8", "Director camera";
     Power1, Powers, Plain, "F2", "Power 1";
     Power2, Powers, Plain, "F3", "Power 2";
@@ -255,19 +260,26 @@ actions! {
     ResetView, Camera, Any, "Home", "Reset view";
     BigMap, Camera, Shift, "KeyM", "Large map";
     Ride, Camera, Plain, "KeyY", "Ride a regiment";
-    Group1, Armies, Any, "Digit1", "Group 1";
-    Group2, Armies, Any, "Digit2", "Group 2";
-    Group3, Armies, Any, "Digit3", "Group 3";
-    Group4, Armies, Any, "Digit4", "Group 4";
-    Group5, Armies, Any, "Digit5", "Group 5";
-    Group6, Armies, Any, "Digit6", "Group 6";
-    Group7, Armies, Any, "Digit7", "Group 7";
-    Group8, Armies, Any, "Digit8", "Group 8";
-    Group9, Armies, Any, "Digit9", "Group 9";
-    Group0, Armies, Any, "Digit0", "Group 0";
+    Group1, Armies, Each, "Digit1", "Group 1";
+    Group2, Armies, Each, "Digit2", "Group 2";
+    Group3, Armies, Each, "Digit3", "Group 3";
+    Group4, Armies, Each, "Digit4", "Group 4";
+    Group5, Armies, Each, "Digit5", "Group 5";
+    Group6, Armies, Each, "Digit6", "Group 6";
+    Group7, Armies, Each, "Digit7", "Group 7";
+    Group8, Armies, Each, "Digit8", "Group 8";
+    Group9, Armies, Each, "Digit9", "Group 9";
+    Group0, Armies, Each, "Digit0", "Group 0";
 }
 
 impl Action {
+    /// Whether it can be put on the key of this `KeyCode` name. Shift with
+    /// F2 to F5 goes to the saved views.
+    pub fn may_go_on(self, key: &str) -> bool {
+        let view = matches!(key, "F2" | "F3" | "F4" | "F5");
+        known(key).is_some() && !(view && self.with() == With::Shift)
+    }
+
     /// The command grid's slot `i`, from 0.
     pub fn slot(i: usize) -> Action {
         Action::ALL[i.min(11)]
@@ -329,11 +341,6 @@ pub fn known(name: &str) -> Option<&'static str> {
 }
 
 impl Bindings {
-    /// Whether a `KeyCode` of this name can carry an action.
-    pub fn bindable(name: &str) -> bool {
-        known(name).is_some()
-    }
-
     /// The `KeyCode` name `action` is on.
     pub fn key(&self, action: Action) -> &str {
         self.keys
@@ -372,24 +379,22 @@ impl Bindings {
         (!moved).then_some(key)
     }
 
-    /// The other action that `key` would collide with if `action` took it.
-    pub fn clash(&self, action: Action, key: &str) -> Option<Action> {
-        Action::ALL
-            .iter()
-            .copied()
-            .find(|&b| b != action && b.with().clashes(action.with()) && self.key(b) == key)
+    /// The other actions that `key` would collide with if `action` took it.
+    pub fn clashes(&self, action: Action, key: &str) -> Vec<Action> {
+        let on_it = |&b: &Action| b != action && b.with().clashes(action.with());
+        (Action::ALL.iter().copied())
+            .filter(on_it)
+            .filter(|&b| self.key(b) == key)
+            .collect()
     }
 
     /// Put `action` on `key`. Whatever clashed takes the key `action` had.
     pub fn bind(&mut self, action: Action, key: &str) {
-        if !Self::bindable(key) {
+        let old = self.key(action).to_string();
+        if !action.may_go_on(key) || old == key {
             return;
         }
-        let old = self.key(action).to_string();
-        while let Some(other) = self.clash(action, key) {
-            if old == key {
-                break;
-            }
+        for other in self.clashes(action, key) {
             self.put(other, &old);
         }
         self.put(action, key);
@@ -442,7 +447,27 @@ impl Bindings {
         match action.with() {
             With::Ctrl => format!("Ctrl+{key}"),
             With::Shift => format!("Shift+{key}"),
-            With::Plain | With::Any => key,
+            _ => key,
+        }
+    }
+
+    /// [`Bindings::label`] without the modifier, for a grid cell: at most
+    /// three characters.
+    fn cell_label(&self, action: Action) -> String {
+        let key = self.key_label(self.key(action));
+        match key.as_str() {
+            "Down" => "Dn".into(),
+            "Left" => "Lt".into(),
+            "Right" => "Rt".into(),
+            "Space" => "Sp".into(),
+            "Home" => "Hm".into(),
+            "PgUp" => "PU".into(),
+            "PgDn" => "PD".into(),
+            "Bksp" => "Bk".into(),
+            k => match k.strip_prefix("Num ") {
+                Some(digit) => format!("N{digit}"),
+                None => key,
+            },
         }
     }
 
@@ -450,7 +475,7 @@ impl Bindings {
     /// this build doesn't know.
     pub fn sanitize(&mut self) {
         self.keys.retain(|id, key| {
-            let ok = Action::ALL.iter().any(|a| a.id() == id) && known(key).is_some();
+            let ok = (Action::ALL.iter()).any(|a| a.id() == id && a.may_go_on(key));
             if !ok {
                 gc_platform::logln!("settings: ignored the binding {id}: {key}");
             }
@@ -481,21 +506,42 @@ pub fn label(action: Action) -> String {
     SHOWN.with(|s| s.borrow().label(action))
 }
 
-/// `text` with each `{ActionId}` replaced by that action's key.
+/// The text for an action's key in a small cell.
+pub fn cell_label(action: Action) -> String {
+    SHOWN.with(|s| s.borrow().cell_label(action))
+}
+
+/// Whether a character may go into a player's own words (a name, a chat
+/// line). A brace may not: [`fill`] would read a key's name into it.
+pub fn sayable(ch: char) -> bool {
+    crate::draw::typable(ch) && !matches!(ch, '{' | '}')
+}
+
+/// `text` with each `{ActionId}` replaced by that action's key, and `{Pan}`
+/// by the panning keys'. Other braces stay as they are.
 pub fn fill(text: &str) -> Cow<'_, str> {
     if !text.contains('{') {
         return Cow::Borrowed(text);
     }
-    let mut out = text.to_string();
-    if out.contains("{Pan}") {
-        out = out.replace("{Pan}", &pan_label());
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        rest = &rest[open..];
+        let key = rest.find('}').and_then(|shut| {
+            let id = &rest[1..shut];
+            let shown = if id == "Pan" {
+                pan_label()
+            } else {
+                label(Action::ALL.iter().copied().find(|a| a.id() == id)?)
+            };
+            Some((shown, shut + 1))
+        });
+        let (shown, used) = key.unwrap_or(("{".into(), 1));
+        out.push_str(&shown);
+        rest = &rest[used..];
     }
-    for &a in Action::ALL {
-        let token = format!("{{{}}}", a.id());
-        if out.contains(&token) {
-            out = out.replace(&token, &label(a));
-        }
-    }
+    out.push_str(rest);
     Cow::Owned(out)
 }
 
@@ -542,8 +588,8 @@ mod tests {
     fn default_keys_are_bindable_and_do_not_clash() {
         let b = Bindings::default();
         for &a in Action::ALL {
-            assert!(Bindings::bindable(a.default_key()), "{a:?}");
-            assert_eq!(b.clash(a, a.default_key()), None, "{a:?}");
+            assert!(a.may_go_on(a.default_key()), "{a:?}");
+            assert_eq!(b.clashes(a, a.default_key()), [], "{a:?}");
         }
     }
 
@@ -560,14 +606,46 @@ mod tests {
         assert!(b.is_default());
     }
 
+    /// Whatever moves to a free key: its old key no longer does it under any
+    /// modifier, its new key does it, and nothing else changes.
+    #[test]
+    fn a_move_takes_the_whole_of_an_action_and_nothing_more() {
+        let free = "KeyG";
+        for &a in Action::ALL {
+            let mut b = Bindings::default();
+            b.bind(a, free);
+            for m in every_mods() {
+                let was = Bindings::default().resolve(a.default_key(), m) == Some(a);
+                let new = b.translate(free, m);
+                assert_eq!(
+                    new,
+                    Some(if was { a.default_key() } else { free }),
+                    "{a:?} {m:?}"
+                );
+                let old = b.translate(a.default_key(), m);
+                if was {
+                    assert_eq!(old, None, "{a:?} {m:?}");
+                } else {
+                    assert_eq!(old, Some(a.default_key()), "{a:?} {m:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_clash_swaps_the_two() {
         let mut b = Bindings::default();
-        assert_eq!(b.clash(Action::Slot1, "KeyW"), Some(Action::Slot2));
+        assert_eq!(b.clashes(Action::Slot1, "KeyW"), [Action::Slot2]);
         b.bind(Action::Slot1, "KeyW");
         assert_eq!(b.key(Action::Slot2), "KeyQ");
         // Ctrl+A and A live side by side.
-        assert_eq!(b.clash(Action::Slot5, "KeyA"), None);
+        assert_eq!(b.clashes(Action::Slot5, "KeyA"), []);
+        // A group's Ctrl saves it, so it wants both.
+        let both = [Action::Slot5, Action::WholeArmy];
+        assert_eq!(b.clashes(Action::Group1, "KeyA"), both);
+        // Shift+F2 is a saved view's.
+        b.bind(Action::BigMap, "F2");
+        assert_eq!(b.key(Action::BigMap), "KeyM");
         // Escape can't be taken.
         b.bind(Action::Slot1, "Escape");
         assert_eq!(b.key(Action::Slot1), "KeyW");
@@ -593,6 +671,13 @@ mod tests {
         assert_eq!(b.label(Action::Slot1), "A");
         show(&b);
         assert_eq!(fill("press {Slot1} or {Power1}"), "press A or F2");
+        assert_eq!(fill("{Pan}, {no} {"), "Arrows, {no} {");
+        b.bind(Action::Slot2, "Numpad4");
+        show(&b);
+        assert_eq!(
+            (label(Action::Slot2), cell_label(Action::Slot2)),
+            ("Num 4".into(), "N4".into())
+        );
         show(&Bindings::default());
     }
 }

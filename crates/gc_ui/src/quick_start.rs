@@ -188,11 +188,11 @@ fn gather(a: &mut Art) {
 
 fn build(a: &mut Art) {
     a.worker(14, 50, FRIEND);
-    // The B key.
+    // The build menu's key.
     let key = a.at(12, 14, 22, 22);
     a.d.rect(key, theme::INK);
     a.d.rect(key.inset(2), theme::LINEN);
-    a.d.text_centered(key, 1, theme::INK, "B");
+    a.d.text_centered(key, 1, theme::INK, "{BuildMenu}");
     a.icon(46, 12, 22, Icon::Hammer, theme::INK);
     // A footprint being marked out, then the foundation rising in it.
     a.rect(84, 36, 62, 2, theme::INK);

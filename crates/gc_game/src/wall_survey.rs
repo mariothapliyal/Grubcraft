@@ -208,8 +208,9 @@ impl Marches {
                 since: world.tick_count() / TICKS_PER_SECOND,
                 seconds: WINDOW as u32,
                 owner: r.owner,
-                unit: real.data.conquest_units[usize::from(r.unit)]
-                    .name()
+                // A type past the roster's (a creep, a hired company) has none.
+                unit: (real.data.conquest_units.get(usize::from(r.unit)))
+                    .map_or("other", |u| u.name())
                     .to_string(),
                 at: r.position,
                 goal,

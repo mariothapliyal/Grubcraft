@@ -49,8 +49,8 @@ pub(super) struct KeysPage {
     tab: usize,
     /// The action waiting for a key.
     pub(super) capture: Option<Action>,
-    /// The key pressed for it, when another action has that key.
-    clash: Option<(&'static str, Action)>,
+    /// The key pressed for it, when other actions have that key.
+    clash: Option<&'static str>,
     /// The last key pressed can't carry an action.
     refused: bool,
     /// The last key given out, when the game had a use for it.
@@ -331,6 +331,17 @@ fn steps<T: Copy + PartialEq>(
     }
 }
 
+impl KeysPage {
+    /// Wait for a key for `action`, or for none, forgetting what was said.
+    fn wait_for(&mut self, action: Option<Action>) {
+        *self = KeysPage {
+            tab: self.tab,
+            capture: action,
+            ..KeysPage::default()
+        };
+    }
+}
+
 impl<N: Network> Menu<N> {
     pub(super) fn settings_screen(&mut self, ui: &mut Ui, escape: bool) -> MenuAction {
         let k = (ui.screen.1 as f32 / 720.0).clamp(0.62, 1.0);
@@ -341,8 +352,7 @@ impl<N: Network> Menu<N> {
         let before = self.settings.clone();
         // Esc leaves a key as it was, and the page open.
         let escape = if escape && self.keys_page.capture.is_some() {
-            self.keys_page.capture = None;
-            self.keys_page.clash = None;
+            self.keys_page.wait_for(None);
             false
         } else {
             escape
@@ -356,8 +366,7 @@ impl<N: Network> Menu<N> {
             let r = Rect::new(panel.x + 24 + i as i32 * (tab_w + 8), top, tab_w, sp(36));
             if ui.row(r, self.page == p) && self.page != p {
                 self.page = p;
-                self.keys_page.capture = None;
-                self.keys_page.clash = None;
+                self.keys_page.wait_for(None);
                 // The new page's widgets are not the old one's.
                 ui.reset();
             }
@@ -448,14 +457,16 @@ impl<N: Network> Menu<N> {
 
         // A key pressed for the action waiting for one.
         if let (Some(action), Some(pressed)) = (self.keys_page.capture, ui.input.key) {
+            let pressed = pressed.filter(|key| action.may_go_on(key));
+            let moves = |key: &&str| {
+                let keys = &self.settings.keys;
+                keys.key(action) != *key && !keys.clashes(action, key).is_empty()
+            };
             self.keys_page.refused = pressed.is_none();
-            self.keys_page.clash = pressed.and_then(|key| {
-                let other = self.settings.keys.clash(action, key)?;
-                (self.settings.keys.key(action) != key).then_some((key, other))
-            });
+            self.keys_page.clash = pressed.filter(moves);
             if let (Some(key), None) = (pressed, self.keys_page.clash) {
                 self.settings.keys.bind(action, key);
-                self.keys_page.capture = None;
+                self.keys_page.wait_for(None);
                 self.keys_page.taken = fixed_use(key).map(|_| key);
             }
         }
@@ -482,11 +493,7 @@ impl<N: Network> Menu<N> {
             );
             let waiting = self.keys_page.capture == Some(a);
             if ui.row(r, waiting) {
-                self.keys_page = KeysPage {
-                    tab: self.keys_page.tab,
-                    capture: Some(a),
-                    ..KeysPage::default()
-                };
+                self.keys_page.wait_for(Some(a));
             }
             let key = if waiting {
                 "...".into()
@@ -502,13 +509,15 @@ impl<N: Network> Menu<N> {
 
         let mut below = top + half as i32 * (row_h + 3) + 8;
         let words = match (self.keys_page.capture, self.keys_page.clash) {
-            (Some(a), Some((key, other))) => format!(
-                "{} is already {}. Swap gives {} the key {} had.",
-                self.settings.keys.key_label(key),
-                other.name(),
-                other.name(),
-                a.name()
-            ),
+            (Some(a), Some(key)) => {
+                let keys = &self.settings.keys;
+                let others = keys.clashes(a, key);
+                let others: Vec<_> = others.iter().map(|b| b.name()).collect();
+                let others = others.join(" and ");
+                let key = keys.key_label(key);
+                let a = a.name();
+                format!("{key} is already {others}. Swap gives {others} the key {a} had.")
+            }
             (Some(a), None) if self.keys_page.refused => format!(
                 "Nothing can be put on that key. Press another for {}.",
                 a.name()
@@ -532,7 +541,7 @@ impl<N: Network> Menu<N> {
             below += LINE_H;
         }
         below += 6;
-        if let (Some(action), Some((key, _))) = (self.keys_page.capture, self.keys_page.clash) {
+        if let (Some(action), Some(key)) = (self.keys_page.capture, self.keys_page.clash) {
             let swap = Rect::new(x, below, col, row_h + 4);
             let cancel = Rect::new(x + col + 8, below, col, row_h + 4);
             let swapped = ui.button(swap, "Swap", ButtonStyle::Primary, true);
@@ -541,8 +550,7 @@ impl<N: Network> Menu<N> {
                 self.settings.keys.bind(action, key);
             }
             if swapped || cancelled {
-                self.keys_page.capture = None;
-                self.keys_page.clash = None;
+                self.keys_page.wait_for(None);
             }
         } else {
             ui.reserve_ids(2);
@@ -550,8 +558,7 @@ impl<N: Network> Menu<N> {
             let changed = !self.settings.keys.is_default();
             if ui.button(r, "Reset keys to defaults", ButtonStyle::Normal, changed) {
                 self.settings.keys.reset();
-                self.keys_page.capture = None;
-                self.keys_page.taken = None;
+                self.keys_page.wait_for(None);
             }
         }
         crate::keys::show(&self.settings.keys);

@@ -321,7 +321,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - Campaign (planned, after M4). Co-op Siege, Naval maps, King of the Corpse (later). Drowned Tide and Feathered Republic (set aside).
 - Siege (docs/48): AI that follows a map's written routes, defender sectors and breach plugging, presentation extras (the story maps' opening flights and lines) and wet weather from a map's rain setting.
 - Codex. Not built of the teaching: the first-launch "how to read the screen" overlay.
-- Key rebinding, alternate grid layouts.
+- Alternate grid layouts (single keys can be moved, see section 1).
 - Keys cannot be rebound yet (Settings > Controls says so). All five volume sliders work (Master, Music, Effects, Unit voices, Interface). Your regiments answer in their faction's voice when you select and order them and bark when attacked or broken.
 - World: fire spreading to buildings, computer players planning for seasons, the Highland's own snowy weather (its high peaks already keep lying snow in any weather, #406, as a look only; snowfall is still map-wide).
 - Commander: a command to move the general to another regiment.

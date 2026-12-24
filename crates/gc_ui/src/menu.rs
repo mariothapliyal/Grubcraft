@@ -316,6 +316,8 @@ pub struct Menu<N: Network = LocalNetwork> {
     page: Page,
     /// The Controls page's list and what it is in the middle of.
     keys_page: KeysPage,
+    /// Letters learnt since the settings were last saved.
+    unsaved_letters: bool,
     /// The faction whose primer the Primer screen shows.
     primer_faction: Faction,
     /// What the game says of the graphics it draws (the Settings screen).
@@ -457,6 +459,7 @@ impl<N: Network> Menu<N> {
             welcome,
             page: Page::default(),
             keys_page: KeysPage::default(),
+            unsaved_letters: false,
             primer_faction: Faction::EmberClans,
             graphics: GraphicsStatus::default(),
             update: None,
@@ -701,9 +704,15 @@ impl<N: Network> Menu<N> {
         self.screen == Screen::Settings && self.keys_page.capture.is_some()
     }
 
-    /// Note that the keyboard prints `ch` on `key`, and keep it.
+    /// Note that the keyboard prints `ch` on `key`. It is kept from the next
+    /// save on: a battle is no time to write a file.
     pub fn learn_key(&mut self, key: &str, ch: &str) {
-        if self.settings.keys.learn(key, ch) {
+        self.unsaved_letters |= self.settings.keys.learn(key, ch);
+    }
+
+    /// The game is closing: keep what [`Menu::learn_key`] noted.
+    pub fn keep_letters(&mut self) {
+        if self.unsaved_letters {
             self.save_settings();
         }
     }
@@ -716,6 +725,7 @@ impl<N: Network> Menu<N> {
 
     fn save_settings(&mut self) {
         self.settings.sanitize();
+        self.unsaved_letters = false;
         if let Some(path) = &self.settings_path
             && let Err(e) = self.settings.save(path)
         {

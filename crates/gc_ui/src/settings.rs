@@ -336,7 +336,7 @@ impl Settings {
         self.player_name = self
             .player_name
             .chars()
-            .filter(|&c| crate::draw::typable(c))
+            .filter(|&c| crate::keys::sayable(c))
             .take(16)
             .collect();
         crate::lobby::cut_name(&mut self.player_name);

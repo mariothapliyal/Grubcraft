@@ -18,6 +18,7 @@ use winit::window::WindowId;
 use gc_sim::formation::GroupOrder;
 use glam::Vec2;
 
+use crate::bound_keys::is_modifier;
 use crate::coach::Tutorial;
 use crate::convert::{digit, mb, wheel_lines, wheel_rows};
 use crate::map_keys::print_memory;
@@ -41,6 +42,7 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(r) = self.running.as_mut() {
             r.save_recording_now();
+            r.menu.keep_letters();
             // Never quit halfway through swapping in an update.
             r.updater.shut_down();
         }
@@ -277,7 +279,7 @@ impl ApplicationHandler for App {
                         && r.input.shift
                         && !r.input.alt
                         && !r.in_person()
-                        && let Some(view) = faction_powers::key_slot(code)
+                        && let Some(view) = faction_powers::key_slot(raw)
                     {
                         if r.input.command {
                             r.save_view(view);
@@ -494,7 +496,7 @@ impl ApplicationHandler for App {
                             r.input.arrows = [false; 4];
                             r.sandbox.dirty = true;
                         }
-                        KeyCode::KeyC if down && !event.repeat && r.sandbox_tools() => {
+                        _ if raw == KeyCode::KeyC && down && !event.repeat && r.sandbox_tools() => {
                             r.sandbox.page.toggle(SandboxPage::Credits);
                             r.sandbox.dirty = true;
                         }
@@ -1015,6 +1017,7 @@ impl Running {
         if self.menu.capturing_key() {
             if let PhysicalKey::Code(code) = key.physical_key
                 && !key.repeat
+                && !is_modifier(code)
             {
                 if code == KeyCode::Escape {
                     self.ui_input.escape = true;
