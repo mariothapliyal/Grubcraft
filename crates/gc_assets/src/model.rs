@@ -314,7 +314,8 @@ pub struct Models<'a> {
     /// each mip row by row, for plain materials.
     pub textures: &'a [Block],
     /// What each material's textures are; empty when all are plain. Read
-    /// them with [`Models::material`].
+    /// them with [`Models::material`]. `textures` may be empty with these
+    /// there, when the maps are elsewhere ([`ModelTables::without_maps`]).
     pub materials: &'a [MaterialRecord],
     /// Shared skeletons and moves; empty in packs without them.
     pub anim: crate::anim::Anim<'a>,
@@ -417,7 +418,7 @@ impl<'a> Models<'a> {
 
     /// Materials in the texture table.
     pub fn materials(&self) -> usize {
-        material::count(self.materials, self.textures.len()).unwrap_or(0)
+        material::counted(self.materials, self.textures.len())
     }
 
     /// Material `n` (a vertex's `material` less one).
@@ -530,6 +531,10 @@ pub struct ModelTables {
     /// As [`Models::materials`]: empty while every material is plain.
     pub materials: Vec<MaterialRecord>,
     pub anim: crate::anim::AnimTables,
+    /// Leave `textures` empty and only write out in `materials` what would
+    /// be in them, for a joining whose maps go to the GPU a pack at a time.
+    /// Such tables are not a pack's: [`ModelTables::write`] is not for them.
+    pub without_maps: bool,
 }
 
 impl ModelTables {
@@ -591,8 +596,11 @@ impl ModelTables {
                 ..*c
             }));
         self.bones.extend_from_slice(m.bones);
-        if !(self.materials.is_empty() && m.materials.is_empty()) {
-            let blocks = self.textures.len() as u32;
+        if self.without_maps || !(self.materials.is_empty() && m.materials.is_empty()) {
+            let blocks = match self.materials.last() {
+                Some(r) => r.first_block + r.blocks() as u32,
+                None => self.textures.len() as u32,
+            };
             self.materials = material::spelled(&self.materials, materials);
             let theirs = material::spelled(m.materials, m.materials());
             (self.materials).extend(theirs.into_iter().map(|r| MaterialRecord {
@@ -600,14 +608,50 @@ impl ModelTables {
                 ..r
             }));
         }
-        self.textures.extend_from_slice(m.textures);
-        self.anim.append(&m.anim, first_model);
+        if !self.without_maps {
+            self.textures.extend_from_slice(m.textures);
+        }
+        self.anim
+            .append(&m.anim, first_model)
+            .map_err(ModelError::Anim)?;
         Ok(())
+    }
+
+    /// Add every model of `m`, as [`ModelTables::append`] does, in place of
+    /// those here with the same names: the old ones stay in the tables, for
+    /// what other models share with them, under names nothing looks for.
+    pub fn append_over(&mut self, m: &Models<'_>) -> Result<(), ModelError> {
+        let old = self.models.len();
+        self.append(m)?;
+        for r in &mut self.models[..old] {
+            if m.models.iter().any(|new| new.name() == r.name()) {
+                r.name[0] = b'~';
+            }
+        }
+        Ok(())
+    }
+
+    /// The tables as a pack of them would be read. What was appended was
+    /// checked when it was read, so only what joining can break is here.
+    pub fn as_models(&self) -> Result<Models<'_>, ModelError> {
+        if self.bones.len() / BONE_TEXELS_PER_ROW as usize > MAX_ROWS {
+            return Err(ModelError::TooManyRows);
+        }
+        Ok(Models {
+            models: &self.models,
+            vertices: &self.vertices,
+            indices: &self.indices,
+            clips: &self.clips,
+            bones: &self.bones,
+            textures: &self.textures,
+            materials: &self.materials,
+            anim: self.anim.as_anim(),
+        })
     }
 
     /// Materials in the texture table.
     pub fn materials(&self) -> usize {
-        material::count(&self.materials, self.textures.len()).unwrap_or(0)
+        material::counted(&self.materials, self.textures.len())
     }
 
     /// Add a material whose layers' blocks are `blocks`, and say which it is.
@@ -793,7 +837,61 @@ mod tests {
             textures: Vec::new(),
             materials: Vec::new(),
             anim: Default::default(),
+            without_maps: false,
         }
+    }
+
+    #[test]
+    fn a_joining_without_maps_has_the_same_records() {
+        let mut plain = one_model();
+        plain.textures = alloc::vec![[7; 16]; BLOCKS_PER_MATERIAL];
+        let mut big = one_model();
+        let record = MaterialRecord {
+            side: 1024,
+            flags: material::HALF_GLOW,
+            ..Zeroable::zeroed()
+        };
+        big.add_material(record, &alloc::vec![[9; 16]; record.blocks()])
+            .unwrap();
+        for part in [&mut plain, &mut big] {
+            part.vertices.iter_mut().for_each(|v| v.material = 1);
+        }
+        let mut whole = ModelTables::default();
+        let mut bare = ModelTables {
+            without_maps: true,
+            ..Default::default()
+        };
+        for part in [&plain, &plain, &one_model(), &big, &plain] {
+            for to in [&mut whole, &mut bare] {
+                parsed(part, |m| to.append(&m.unwrap()).unwrap());
+            }
+        }
+        assert!(bare.textures.is_empty());
+        let (whole, bare) = (whole.as_models().unwrap(), bare.as_models().unwrap());
+        assert_eq!((whole.materials(), bare.materials()), (4, 4));
+        for n in 0..4 {
+            assert_eq!(whole.material(n), bare.material(n));
+        }
+        assert_eq!(whole.models, bare.models);
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(whole.vertices),
+            bytemuck::cast_slice::<_, u8>(bare.vertices)
+        );
+    }
+
+    #[test]
+    fn a_model_appended_over_another_takes_its_name() {
+        let mut other = one_model();
+        other.models[0].name[0] = b'b';
+        let mut joined = ModelTables::default();
+        for part in [&one_model(), &other] {
+            parsed(part, |m| joined.append(&m.unwrap()).unwrap());
+        }
+        parsed(&one_model(), |m| joined.append_over(&m.unwrap()).unwrap());
+        let m = joined.as_models().unwrap();
+        let names: Vec<&str> = m.models.iter().map(ModelRecord::name).collect();
+        assert_eq!(names, ["~est", "best", "test"]);
+        assert_eq!(m.by_name("test"), Some(2));
     }
 
     #[test]
@@ -847,7 +945,7 @@ mod tests {
         });
         twice.models[257].first_material += 1;
         parsed(&twice, |m| {
-            assert_eq!(m.err(), Some(ModelError::OutOfRange(257)))
+            assert_eq!(m.err(), Some(ModelError::OutOfRange(257)));
         });
     }
 

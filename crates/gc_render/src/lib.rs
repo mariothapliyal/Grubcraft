@@ -30,6 +30,7 @@ mod looks;
 mod overlay;
 mod particle_atlas;
 mod particles;
+mod plants;
 mod post;
 mod quality;
 mod real;
@@ -2537,9 +2538,48 @@ impl Renderer {
         Ok(())
     }
 
+    /// Upload the maps of `pack`, one of those the models given to
+    /// [`Renderer::set_models`] were joined from without their maps
+    /// ([`gc_assets::model::ModelTables::without_maps`]). `first_material` is
+    /// the number its first material has among theirs. Call it once for each
+    /// such pack before the first frame, so that only one need be in memory.
+    pub fn set_maps(
+        &mut self,
+        first_material: usize,
+        pack: &gc_assets::model::Models<'_>,
+    ) -> Result<(), String> {
+        let models = self.soldiers.models.as_ref().ok_or("no models yet")?;
+        models.set_maps(&self.device, &self.queue, first_material, pack)
+    }
+
     /// Upload the scenery models (trees, bushes, grass, rocks) once.
     pub fn set_scenery(&mut self, scenery: &gc_assets::scenery::Scenery<'_>) -> Result<(), String> {
         self.scenery.upload(&self.device, &self.queue, scenery)
+    }
+
+    /// Whether the realistic look is on (real.rs).
+    pub fn realistic() -> bool {
+        real::on()
+    }
+
+    /// Upload the realistic look's own scenery (plants.rs), after
+    /// [`Renderer::set_scenery`]: a batch's model past the scenery pack's is
+    /// one of these. The `n`th one's top moves `sways[n]` tiles in a gust.
+    pub fn set_plants(
+        &mut self,
+        models: &gc_assets::model::Models<'_>,
+        sways: &[f32],
+    ) -> Result<(), String> {
+        let plants = plants::Plants::new(
+            &self.device,
+            &self.queue,
+            &self.bind_group_layout,
+            self.hdr_target,
+            models,
+            sways,
+        )?;
+        self.scenery.set_plants(plants);
+        Ok(())
     }
 
     /// Hand over the frame's scenery: `instances` in runs, each run a batch
@@ -5350,6 +5390,7 @@ mod tests {
         // Ultra's shadows and light in the air (the three Ultra entries
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
+        sources.push(plants::shader_source());
         for high in [false, true] {
             sources.push(rock::world_source_for(high));
             sources.push(post(high));

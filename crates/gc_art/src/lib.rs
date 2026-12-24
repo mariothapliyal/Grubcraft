@@ -117,6 +117,11 @@ embed!(
     scenery, "grubcraft_scenery", concat!(env!("ASSETS"), "/scenery.pak")
 );
 embed!(
+    /// The revamp's trees, bushes, grass and rocks (a model pack), if they
+    /// are there: else nothing.
+    plants, "grubcraft_plants", env!("PLANTS")
+);
+embed!(
     /// The sound bank written by `cargo run -p gc_sfx`.
     sounds, "grubcraft_sounds", concat!(env!("ASSETS"), "/audio/sounds.gcsnd")
 );

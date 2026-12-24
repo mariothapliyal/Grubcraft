@@ -20,8 +20,9 @@ use crate::upload::Uploader;
 use bytemuck::{Pod, Zeroable};
 use gc_assets::anim::{JointRecord, Role};
 use gc_assets::detail::{blocks_per_layer, mips_of};
+use gc_assets::material::{CUTOUT, GLASS, HALF_GLOW, MaterialRecord, SHADED};
 use gc_assets::model::{
-    BONE_TEXELS_PER_ROW, LODS, MAX_MATERIALS, ModelRecord, ModelVertex, Models, TEXTURE_SIZE,
+    BONE_TEXELS_PER_ROW, Block, LODS, MAX_MATERIALS, ModelRecord, ModelVertex, Models, TEXTURE_SIZE,
 };
 
 /// The finest level of detail the shadow pass draws, and the finest a figure
@@ -569,6 +570,18 @@ pub struct ModelInfo {
 }
 
 impl ModelGpu {
+    /// Upload the maps of one of the packs the models were joined from
+    /// without them ([`Materials::put`]).
+    pub fn set_maps(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        first: usize,
+        pack: &Models<'_>,
+    ) -> Result<(), String> {
+        (self.materials).put(&mut Uploader::new(device, queue), first, pack)
+    }
+
     /// The shared vertices from the level's first on, which its indices
     /// count from.
     fn level_vertices(&self, level: Level) -> wgpu::BufferSlice<'_> {
@@ -2078,7 +2091,7 @@ pub(crate) fn upload(
             + jobs.size()
             + anim.size()
             + (texels.len() * 8) as u64
-            + if textures { size_of_val(m.textures) } else { 4 } as u64,
+            + if textures { map_bytes(m) } else { 4 },
         vertices,
         indices,
         origins,
@@ -2242,6 +2255,10 @@ struct Bank {
 pub(crate) struct Materials {
     banks: [Bank; BANK_SIDES.len()],
     table: wgpu::Buffer,
+    arrays: [wgpu::Texture; BANK_SIDES.len()],
+    /// Each material's record, and its first layer in its array. Empty when
+    /// the models draw without maps.
+    places: Vec<(MaterialRecord, u32)>,
 }
 
 /// The array a material of `side` texels a side goes in.
@@ -2259,17 +2276,58 @@ fn bank_layers(m: &Models<'_>) -> [u32; BANK_SIDES.len()] {
     layers
 }
 
+/// Bytes of all of `m`'s maps, whether or not it holds them itself.
+fn map_bytes(m: &Models<'_>) -> u64 {
+    let blocks: usize = (0..m.materials()).map(|n| m.material(n).blocks()).sum();
+    (blocks * size_of::<Block>()) as u64
+}
+
 /// A material's entry in the table: its first layer in its array (bits 0 to
-/// 11), the array (12 and 13) and its flags (16 on).
-fn table_entry(bank: usize, first: u32, flags: u16) -> u32 {
-    first | (bank as u32) << 12 | u32::from(flags) << 16
+/// 11), the array (12 and 13), its flags (16 on) and the seasons it has a
+/// look for (19 on).
+fn table_entry(bank: usize, first: u32, r: &MaterialRecord) -> u32 {
+    first
+        | (bank as u32) << 12
+        | u32::from(r.flags & (CUTOUT | SHADED | GLASS)) << 16
+        | u32::from(r.seasons) << 19
 }
 
 impl Materials {
-    /// Upload every layer with its mips (BC7). An array nothing goes in, and
-    /// every array without `textures`, is a single blank texel, since the
-    /// binding must exist.
-    fn upload(up: &mut Uploader<'_>, m: &Models<'_>, textures: bool) -> Materials {
+    /// The bindings [`Materials::entries`] fills, at the numbers `models_layout_entries`
+    /// has them, for a group of nothing else.
+    pub(crate) fn layout_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
+        let mut entries = models_layout_entries().to_vec();
+        entries.retain(|e| {
+            let maps = BANK_BINDINGS
+                .iter()
+                .any(|&at| e.binding == at || e.binding == at + 1);
+            maps || e.binding == 3 || e.binding == MATERIAL_TABLE
+        });
+        entries
+    }
+
+    pub(crate) fn entries<'a>(
+        &'a self,
+        sampler: &'a wgpu::Sampler,
+    ) -> Vec<wgpu::BindGroupEntry<'a>> {
+        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        let view = wgpu::BindingResource::TextureView;
+        let mut entries = vec![
+            entry(3, wgpu::BindingResource::Sampler(sampler)),
+            entry(MATERIAL_TABLE, self.table.as_entire_binding()),
+        ];
+        for (bank, at) in self.banks.iter().zip(BANK_BINDINGS) {
+            entries.push(entry(at, view(&bank.srgb)));
+            entries.push(entry(at + 1, view(&bank.linear)));
+        }
+        entries
+    }
+
+    /// Upload every layer with its mips (BC7), or only make room for them
+    /// when `m` was joined without its maps ([`Materials::put`]). An array
+    /// nothing goes in, and every array without `textures`, is a single
+    /// blank texel, since the binding must exist.
+    pub(crate) fn upload(up: &mut Uploader<'_>, m: &Models<'_>, textures: bool) -> Materials {
         let layers = if textures { bank_layers(m) } else { [0; 3] };
         let arrays: [wgpu::Texture; BANK_SIDES.len()] = std::array::from_fn(|k| {
             let (format, side) = match layers[k] {
@@ -2293,18 +2351,13 @@ impl Materials {
         });
         let mut table = [0u32; MAX_MATERIALS];
         let mut next = [0; BANK_SIDES.len()];
+        let mut places = Vec::new();
         for n in 0..if textures { m.materials() } else { 0 } {
             let r = m.material(n);
             let k = bank_of(r.side);
-            table[n] = table_entry(k, next[k], r.flags);
-            // A map bigger than its array leaves its largest mips behind.
-            let side = r.side.min(BANK_SIDES[k]);
-            let skip = blocks_per_layer(r.side) - blocks_per_layer(side);
-            for layer in 0..r.layers() {
-                let blocks = &m.textures[r.layer(layer)][skip..];
-                upload_bc7_layers_from(up, &arrays[k], blocks, side, mips_of(side), next[k]);
-                next[k] += 1;
-            }
+            table[n] = table_entry(k, next[k], &r);
+            places.push((r, next[k]));
+            next[k] += r.layers() as u32;
         }
         let buffer = up.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("material table"),
@@ -2313,7 +2366,7 @@ impl Materials {
             mapped_at_creation: false,
         });
         up.write(&buffer, 0, bytemuck::cast_slice(&table));
-        let banks = arrays.map(|t| {
+        let banks = arrays.each_ref().map(|t| {
             let view = |format: wgpu::TextureFormat| {
                 t.create_view(&wgpu::TextureViewDescriptor {
                     format: Some(format),
@@ -2326,10 +2379,53 @@ impl Materials {
                 linear: view(t.format()),
             }
         });
-        Materials {
+        let materials = Materials {
             banks,
             table: buffer,
+            arrays,
+            places,
+        };
+        if !m.textures.is_empty() {
+            let put = materials.put(up, 0, m);
+            debug_assert_eq!(put, Ok(()), "a pack's own maps fit it");
         }
+        materials
+    }
+
+    /// Upload the maps of `m`, whose materials are those from `first` on in
+    /// the models these were made for.
+    pub fn put(&self, up: &mut Uploader<'_>, first: usize, m: &Models<'_>) -> Result<(), String> {
+        if self.places.is_empty() {
+            return Ok(());
+        }
+        let own = (0..m.materials()).map(|n| m.material(n));
+        let places = self.places.get(first..first + own.len());
+        let alike = |places: &&[(MaterialRecord, u32)]| {
+            let look = |r: &MaterialRecord| (r.side, r.seasons, r.flags);
+            places
+                .iter()
+                .map(|(r, _)| look(r))
+                .eq(own.clone().map(|r| look(&r)))
+        };
+        let Some(places) = places.filter(alike) else {
+            return Err(format!("materials from {first} on are not these maps'"));
+        };
+        // No pack has one yet; its half-size layer needs an array of its own.
+        if own.clone().any(|r| r.flags & HALF_GLOW != 0) {
+            return Err("a glow layer of half size is not drawn yet".into());
+        }
+        for (r, &(_, at)) in own.zip(places) {
+            let k = bank_of(r.side);
+            // A map bigger than its array leaves its largest mips behind.
+            let side = r.side.min(BANK_SIDES[k]);
+            let skip = blocks_per_layer(r.side) - blocks_per_layer(side);
+            for layer in 0..r.layers() {
+                let blocks = &m.textures[r.layer(layer)][skip..];
+                let to = at + layer as u32;
+                upload_bc7_layers_from(up, &self.arrays[k], blocks, side, mips_of(side), to);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -2363,7 +2459,16 @@ mod tests {
     fn a_map_goes_in_the_array_of_its_size() {
         assert_eq!([512, 1024, 2048, 4096].map(bank_of), [0, 1, 2, 2]);
         // The most layers a GPU gives an array fit the entry's twelve bits.
-        assert_eq!(table_entry(2, 2047, 5), 2047 | 2 << 12 | 5 << 16);
+        let r = MaterialRecord {
+            first_block: 0,
+            side: 2048,
+            seasons: 0b11000,
+            flags: 5,
+        };
+        assert_eq!(
+            table_entry(2, 2047, &r),
+            2047 | 2 << 12 | 5 << 16 | 0b11 << 22
+        );
     }
 
     #[test]

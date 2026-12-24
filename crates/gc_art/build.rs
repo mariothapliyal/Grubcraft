@@ -25,6 +25,14 @@ fn main() {
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
     let joined = join_models(&assets, &out_dir);
     println!("cargo:rustc-env=JOINED={}", slashed(&joined));
+    // The revamp's trees, bushes and rocks, or an empty file without them.
+    let mut plants = assets.join("revamp/plants/scenery.pak");
+    println!("cargo:rerun-if-changed={}", plants.display());
+    if !plants.exists() {
+        plants = out_dir.join("no-plants");
+        std::fs::write(&plants, []).expect("write an empty plant pack");
+    }
+    println!("cargo:rustc-env=PLANTS={}", slashed(&plants));
 }
 
 /// Join the soldier pack (`assets/models.pak`) and every building pack
