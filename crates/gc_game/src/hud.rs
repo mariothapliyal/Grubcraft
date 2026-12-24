@@ -196,6 +196,8 @@ struct Readout {
 /// Everything the HUD keeps between frames.
 #[derive(Default)]
 pub struct HudState {
+    /// Whether your wall's first gap has been told of.
+    pub(crate) gap_told: bool,
     /// The news feed, the objective banners and the refusal line.
     pub(crate) news: Feed,
     /// What this side has finished, to tell of the next.
@@ -392,6 +394,7 @@ impl HudState {
     pub fn forget_news(&mut self) {
         self.news = Feed::default();
         self.ledger = Ledger::default();
+        self.gap_told = false;
         self.throne = ThroneSeen::default();
     }
 
@@ -1174,6 +1177,14 @@ impl Running {
         let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));
         // A dam of yours: its reservoir lines.
         let dam_lines = self.dam_lines();
+        // How far gone the selected wall tile is.
+        let wear = picked_structure
+            .and_then(|h| self.world.structures()?.get(h))
+            .and_then(|s| {
+                let own = s.owner == self.sandbox.side;
+                let grown = self.buildings.is_grown(s.building);
+                crate::wall_hold::wear_words(s.wear, own, grown)
+            });
         // What a selected building of yours trains.
         let makes = picked_structure
             .and_then(|h| self.world.structures()?.get(h))
@@ -1374,7 +1385,12 @@ impl Running {
                     let mut tip = blurb.map_or(look, String::as_str);
                     if matches!(
                         card.slots[i],
-                        Some(Action::Evolve(_) | Action::Spillway | Action::Research(_))
+                        Some(
+                            Action::Evolve(_)
+                                | Action::Spillway
+                                | Action::Research(_)
+                                | Action::LeaveWall
+                        )
                     ) || matches!(card.slots[i], Some(Action::CallOff) if !card_tips[i].is_empty())
                     {
                         tip = &card_tips[i];
@@ -1560,6 +1576,7 @@ impl Running {
                         .then_some(s.gate)
                         .flatten()
                         .map(|m| (crate::conquest_card::gate_line(m), gate_now(s.open))),
+                    wear: wear.as_ref().map(|(head, line)| (*head, line.as_str())),
                     dam: dam_lines
                         .as_ref()
                         .filter(|_| mine)
@@ -3139,7 +3156,7 @@ fn wall_tip(flags: u16) -> &'static str {
 }
 
 /// The tooltip of a gate's upgrade button.
-const GATEHOUSE_TIP: &str = "Raise the gate to a gatehouse: archers or foot can man its top. It goes up on its own, and the door keeps working.";
+const GATEHOUSE_TIP: &str = "Raise the gate to a gatehouse: foot and archers can man its top in two ranks. It goes up on its own, and the door keeps working.";
 
 /// The picture and tooltip line of a Conquest card slot.
 fn card_look(action: Option<Action>) -> (Icon, &'static str) {
@@ -3185,6 +3202,8 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
         Some(Action::Evolve(_)) => (Icon::Ultimate, ""),
         // Its own line is the card's tip (see the card's loop above).
         Some(Action::Spillway) => (Icon::Flag, ""),
+        // Its own line is the card's tip (see the card's loop above).
+        Some(Action::LeaveWall) => (Icon::FallBack, ""),
         // Its own line is the card's tip (see the card's loop above).
         Some(Action::Research(_)) => (Icon::Book, ""),
         Some(Action::CallOff) => (

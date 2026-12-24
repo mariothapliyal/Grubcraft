@@ -40,6 +40,9 @@ const SLOT_DUMP: usize = 10;
 const SLOT_LAST: usize = GRID_SLOTS - 1;
 /// A dam's Spillway button (Q's place; its own key is O).
 const SLOT_SPILLWAY: usize = 0;
+/// Leave wall (F, free beside R for Formation): a wall piece's or gate's
+/// card, and the battle grid of a regiment up on a wall.
+const SLOT_LEAVE: usize = SLOT_BUILD;
 /// The battle grid's free slots, where a regiment's evolutions go: F (the
 /// Ultimate slot, no hero shown) and C (Stakes, which Brood soldiers lack).
 const EVOLVE_SLOTS: [usize; 2] = [SLOT_BUILD, 10];
@@ -83,6 +86,8 @@ pub enum Action {
     SetGate(GateMode),
     /// Open the selected dam's spillway, or shut it if it is open.
     Spillway,
+    /// Everyone on the selected wall falls back.
+    LeaveWall,
     /// Cocoon the selected regiments of the form this unit evolves from,
     /// to come out as this unit.
     Evolve(UnitId),
@@ -139,6 +144,9 @@ impl Running {
                     s.upgrading.is_none() && self.studying(s.handle).is_some(),
                 );
             }
+            if own && s.finished() && self.holds_men(s.building) {
+                slots[SLOT_LEAVE] = Some(Action::LeaveWall);
+            }
             if s.finished() && self.buildings.is_dam(s.building) && self.picked_dam().is_some() {
                 slots[SLOT_SPILLWAY] = Some(Action::Spillway);
             }
@@ -146,7 +154,7 @@ impl Running {
         }
         let focused = self.focused();
         let Some(&worker) = focused.iter().find(|&&h| self.is_worker(h)) else {
-            return self.evolve_card();
+            return self.regiment_card();
         };
         let faction = self.world.regiments.get(worker).and_then(|r| {
             self.data
@@ -186,6 +194,25 @@ impl Running {
     fn ramps_offered(&self) -> bool {
         !self.world.ramp_sites().is_empty()
             && (self.world.siege_view()).is_some_and(|v| v.attacks(self.sandbox.side))
+    }
+
+    /// The card for a selection of fighters: their evolutions, and Leave
+    /// wall for any up on one.
+    fn regiment_card(&self) -> Option<Card> {
+        let evolve = self.evolve_card();
+        if self.wall_held().is_none() {
+            return evolve;
+        }
+        let mut slots = evolve.map_or([None; GRID_SLOTS], |c| c.slots);
+        // An evolution in that place makes way, to the second's.
+        if slots[SLOT_LEAVE].is_some() {
+            slots[EVOLVE_SLOTS[1]] = slots[SLOT_LEAVE];
+        }
+        slots[SLOT_LEAVE] = Some(Action::LeaveWall);
+        Some(Card {
+            slots,
+            whole: false,
+        })
     }
 
     /// The card for a selection of Brood regiments that can evolve: one
@@ -483,6 +510,9 @@ impl Running {
     ) -> Option<&'static str> {
         let side = self.sandbox.side;
         let structure = self.picked_structure();
+        if action == Action::LeaveWall {
+            return self.fall_back_quote().err();
+        }
         if let Action::Lay(b) = action
             && nothing_to_research(
                 &self.buildings,
@@ -525,7 +555,8 @@ impl Running {
             | Action::WorkPlans
             | Action::CallOff
             | Action::Research(_)
-            | Action::SetGate(_) => None,
+            | Action::SetGate(_)
+            | Action::LeaveWall => None,
             // Its words are `spillway_why`'s; this only greys the button.
             Action::Spillway => self.spillway_refusal(),
         }
@@ -654,6 +685,14 @@ impl Running {
                     self.study_tip(item, &mut tips[i]);
                 }
                 Action::SetGate(mode) => label.push_str(gate_name(mode)),
+                Action::LeaveWall => {
+                    label.push_str("Leave wall");
+                    detail.push_str("{Slot8}");
+                    tips[i] = self.fall_back_quote().map_or_else(
+                        |_| "Everyone of yours on this wall falls back.".into(),
+                        |(_, words)| words,
+                    );
+                }
                 Action::Spillway => {
                     label.push_str(if self.spillway_open() {
                         "Close"
@@ -740,6 +779,12 @@ impl Running {
             return true;
         }
         match action {
+            Action::LeaveWall => {
+                if let Ok((structure, _)) = self.fall_back_quote() {
+                    self.order(Command::LeaveWall { structure });
+                }
+                return true;
+            }
             Action::OpenBuild => {
                 self.set_build_menu(true);
                 return true;

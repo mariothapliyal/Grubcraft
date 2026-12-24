@@ -5931,6 +5931,7 @@ mod tests {
                 tuning: None,
                 shooting: None,
                 gate: None,
+                wear: None,
                 dam: None,
                 tips_open: None,
             }),
