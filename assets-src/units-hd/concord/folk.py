@@ -198,14 +198,14 @@ class Folk:
             def wf(X, w=w, s=s): W = w(X) @ self.T; k = self.rig.i['Foot.' + s]; W[:, self.rig.i['LowerLeg.' + s]] += W[:, k]; W[:, k] = 0; return W
             self.U.add('Trouser' + s, (V, F), mat, wf, int(tri * 1.5), sheet=True, imp=1.6, single=True)
 
-    def boots(self, mat='leather', top=.40, r=.068, cuff=True, sole='leather_dark', tri=700, heel=.022, toe=1.0, shaft=True, name='Boot'):
+    def boots(self, mat='leather', top=.40, r=.068, cuff=True, sole='leather_dark', tri=700, heel=.022, toe=1.0, shaft=True, name='Boot', lames=False):
         for s in 'LR':
             sx = 1 if s == 'L' else -1; x = .1215 * sx; zs = np.array([-.052, -.046, -.030, 0, .03, .07, .11, .15, .19, .222, .240, .246]); w = np.array([.012, .024, .033, .036, .036, .040, .047, .050, .047, .036, .020, .006]); h = np.array([.055, .085, .105, .118, .118, .098, .080, .070, .062, .054, .044, .034]); h[-4:] *= toe; b0 = heel * smooth(-zs, -.10, -.02) + .010; t = np.linspace(0, 2 * np.pi, 28, endpoint=False); out = x + sx * .010 * np.sin(np.clip((zs + .05) / .29, 0, 1) * np.pi)
             R = [np.stack([o + np.sign(np.sin(t)) * np.abs(np.sin(t)) ** .8 * ww, b + (hh - b) * (.5 + .5 * np.sign(np.cos(t)) * np.abs(np.cos(t)) ** .7), np.full(28, z)], 1) for z, ww, hh, b, o in zip(zs, w, h, b0, out)]; ms = [loft(R)]
             if shaft:
                 y = np.linspace(.055, top, 16); rr = np.interp(y, [.05, .12, .2, .3, .4], [.046, .044, .052, .064, .068]) * r / .068; cz = np.interp(y, [.05, .12, .3, .4], [.004, .012, .022, .030]); rr = rr + .0035 * np.sin(y * 95) * smooth(-y, -.24, -.10); ms.append(loft([np.stack([x + np.sin(t) * q, np.full(28, yy) + (.012 * np.cos(t) if yy == top else 0), c + np.cos(t) * q * 1.08], 1) for yy, q, c in zip(y, rr, cz)]))
             V, F = join(*ms); wf = lambda X, s=s: (lambda k: self.U.w(**{'Foot.' + s: k, 'LowerLeg.' + s: 1 - k}))(smooth(-X[:, 1], -.155, -.085))
-            V, F, _ = modded(V, F, [('REMESH', dict(mode='VOXEL', voxel_size=.0045)), ('SMOOTH', dict(factor=.5, iterations=7))]); V = V + nz(V - [x, .1, .05]) * (.0022 * fbm(V, 26, 3, 3))[:, None] * smooth(V[:, 1], .02, .06)[:, None]; self.U.add(name + s, (V, F), mat, wf, tri, imp=1.1, g3=(name + s, 'hull', 16))
+            V, F, _ = modded(V, F, [('REMESH', dict(mode='VOXEL', voxel_size=.0045)), ('SMOOTH', dict(factor=.5, iterations=7))]); V = V + (nz(V - [x, .02, V[:, 2].mean()]) * [1, 1, 0] * (.0055 * ((V[:, 2] / .030) % 1))[:, None] if lames else 0) + nz(V - [x, .1, .05]) * ((.0022 if not lames else 0) * fbm(V, 26, 3, 3))[:, None] * smooth(V[:, 1], .02, .06)[:, None]; self.U.add(name + s, (V, F), mat, wf, tri, imp=1.1, g3=(name + s, 'hull', 16))
             o = [np.stack([oo + np.array([-1, 1]) * (ww + .004), [yy, yy], [z, z]], 1) for z, ww, oo, yy in zip(zs, w, out, 0 * zs)]; L = [q[0] for q in o] + [q[1] for q in o[::-1]]; L = np.array(L); up = L.copy(); up[:, 1] = np.interp(L[:, 2], zs, b0) + .006; lo = L.copy(); lo[:, 1] = np.where(L[:, 2] > .035, 0.0, 0) + np.where((L[:, 2] > .02) & (L[:, 2] < .075), .010, 0); lo[:, 1] += .010 * smooth(L[:, 2], .19, .25)
             self.U.add('Sole' + s, loft([lo, up]), sole, 'Foot.' + s, 150, mods=[('BEVEL', dict(width=.002, segments=1, limit_method='ANGLE'))], g2=('Sole' + s, 'hull', 14), g3=('drop',))
             if cuff and shaft:
