@@ -2318,10 +2318,12 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_four_teeth_ends_in_a_win() {
-        // A last side standing can take most of the 100 minutes to clear
-        // the others' bases one by one (seed 8: about 91).
+        // Seed 8 took 91 minutes, and more than 100 with the troop
+        // abilities, while one regiment's touch wiped a hold on the Heart
+        // (docs/next-level/design.md, DESIGN-3).
         for seed in [7, 8] {
             let played = play(1, 0, &Faction::ALL, &[Difficulty::Veteran], seed, 100);
+            println!("seed {seed}: {:?}", played.verdict);
             assert!(played.winner().is_some(), "{}", played.report());
         }
     }

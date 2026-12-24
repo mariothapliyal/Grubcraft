@@ -131,8 +131,24 @@ pub struct HeartView {
     pub unlock: u32,
     /// Whether that tick has come.
     pub open: bool,
-    /// The party holding it and the tick it took it, while one does.
+    /// The party holding it and the tick it has held it since, all told
+    /// (later than when it took it, by what was lost), while one does.
     pub held: Option<(PlayerId, u32)>,
+    /// What that hold is doing.
+    pub pace: HeartPace,
+}
+
+/// How a hold on the Titan's Heart is going. One regiment that gets a foot
+/// on it for a second doesn't undo minutes of holding: it stops the clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HeartPace {
+    /// The holder's side is there alone: counting up.
+    #[default]
+    Counting,
+    /// Enemies stand there too: the count waits.
+    Contested,
+    /// Nobody is there: it runs back as fast as it ran up.
+    Slipping,
 }
 
 /// Conquest's rulings (see the module docs).
@@ -142,6 +158,7 @@ pub(crate) struct Throne {
     /// The Heart's middle and unlock tick, if the map has one and it counts.
     heart: Option<(FxVec2, u32)>,
     held: Option<(PlayerId, u32)>,
+    pace: HeartPace,
     /// Parties that have had a main building: only they can be put out.
     had_main: u8,
     /// Parties put out.
@@ -176,6 +193,7 @@ impl Throne {
             unlock,
             open: battle >= unlock,
             held: self.held,
+            pace: self.pace,
         })
     }
 
@@ -252,13 +270,26 @@ impl Throne {
         }
         if self.heart.is_some() {
             let at_heart = self.at_heart(regs, battle) & !self.out & stances.players_mask();
+            self.pace = match one_side(at_heart, stances) {
+                Some(_) => HeartPace::Counting,
+                None if at_heart != 0 => HeartPace::Contested,
+                None => HeartPace::Slipping,
+            };
             self.held = match (self.held, one_side(at_heart, stances)) {
                 // Allies share a hold, even when the first of them is out.
                 (Some((p, since)), Some(h)) if !stances.hostile(p, h) => {
                     Some((if self.is_out(p) { h } else { p }, since))
                 }
                 (_, Some(h)) => Some((h, now)),
-                (_, None) => None,
+                // (It is looked at once a second.)
+                (Some((p, since)), None) => {
+                    let lost = match self.pace {
+                        HeartPace::Slipping => 2 * TICKS_PER_SECOND,
+                        _ => TICKS_PER_SECOND,
+                    };
+                    Some((p, since + lost)).filter(|&(_, since)| since < now)
+                }
+                (None, None) => None,
             };
             if let Some((holder, since)) = self.held
                 && now - since >= HEART_HOLD_TICKS
@@ -309,6 +340,7 @@ impl Throne {
             }
             None => h.u8(0),
         }
+        h.u8(self.pace as u8);
         h.u8(self.had_main);
         h.u8(self.out);
         h.u8(self.paused);

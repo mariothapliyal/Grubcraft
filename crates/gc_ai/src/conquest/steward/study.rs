@@ -19,6 +19,8 @@ use super::{Clicks, Look, Steward, grew_from};
 /// How often over a study serves the army it is bought for: the regiments
 /// that follow have it too.
 const LASTS: f32 = 2.5;
+/// Grub a study may take out of what is saved for something else.
+const SMALL_CHANGE: u32 = 30;
 /// Grub in hand beyond the price of a building to study in before it puts
 /// one up.
 const HALL_SPARE: u32 = 150;
@@ -155,14 +157,22 @@ impl Steward {
             return;
         }
         let saving = self.ledger.saving;
+        // What it saves of the one is held back only as far as the other
+        // has come: Grub for a tier is idle until the Marrow is in.
+        let come = |have: u32, need: u32| (have as f32 / need.max(1) as f32).min(1.0);
+        let kept = (
+            (saving.0 as f32 * come(bank.marrow, saving.1)) as u32,
+            (saving.1 as f32 * come(bank.grub, saving.0)) as u32,
+        );
         let tier = (look.mine.iter())
             .filter(|m| m.stats.role == Role::Main && m.view.upgrading.is_none())
             .filter_map(|m| s.kit.upgrade_of(m.view.building))
             .map(|to| u32::from(to.stats.cost_marrow))
             .max()
+            .filter(|_| saving == (0, 0))
             .unwrap_or(0);
-        if bank.grub < u32::from(r.cost_grub) + saving.0
-            || bank.marrow < u32::from(r.cost_marrow) + saving.1.max(tier)
+        if bank.grub + SMALL_CHANGE < u32::from(cost.0) + kept.0
+            || bank.marrow < u32::from(cost.1) + kept.1.max(tier)
             || s.world.can_research(s.party, structure, item).is_err()
         {
             if saving == (0, 0) && !self.arming && bank.marrow >= cost.1.into() {

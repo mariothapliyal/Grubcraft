@@ -6,7 +6,7 @@ use gc_match::battle::party_name;
 use gc_sim::events::Event;
 use gc_sim::siege::KEEP_HOLD_SECS;
 use gc_sim::structures::Role;
-use gc_sim::{EXILE_TICKS, HEART_HOLD_TICKS, PlayerId, TICKS_PER_SECOND};
+use gc_sim::{EXILE_TICKS, HEART_HOLD_TICKS, HeartPace, PlayerId, TICKS_PER_SECOND};
 use gc_ui::alerts::AlertKind;
 use gc_ui::news::{News, Objective};
 
@@ -75,14 +75,20 @@ pub(crate) fn result_words(outcome: &str) -> String {
     outcome.replacen("  ", ": ", 1)
 }
 
-/// The banner's words for who holds the Titan's Heart.
-fn heart_words(mine: bool, ally: bool, holder: &str) -> String {
+/// The banner's words for who holds the Titan's Heart, and how the hold is
+/// going.
+fn heart_words(mine: bool, ally: bool, holder: &str, pace: HeartPace) -> String {
     let who = match (mine, ally) {
         (true, _) => "You hold".to_string(),
         (_, true) => "Your side holds".to_string(),
         _ => format!("{holder} holds"),
     };
-    format!("{who} the Titan's Heart")
+    let going = match pace {
+        HeartPace::Counting => "",
+        HeartPace::Contested => ": contested, the count waits",
+        HeartPace::Slipping => ": nobody is on it, the count runs back",
+    };
+    format!("{who} the Titan's Heart{going}")
 }
 
 /// The news line for regiments out of training.
@@ -147,11 +153,15 @@ impl Running {
                 )
             });
         }
-        if let Some((holder, since)) = world.heart().and_then(|h| h.held) {
+        if let Some(heart) = world.heart()
+            && let Some((holder, since)) = heart.held
+        {
             let held = now.saturating_sub(since);
             let ally = me.is_some_and(|me| !world.hostile(me, holder));
-            let text = heart_words(me == Some(holder), ally, &party_name(&self.parties, holder));
+            let name = party_name(&self.parties, holder);
+            let text = heart_words(me == Some(holder), ally, &name, heart.pace);
             out.push(Objective {
+                waits: heart.pace != HeartPace::Counting,
                 left_secs: Some(secs(HEART_HOLD_TICKS.saturating_sub(held))),
                 bar: Some(thousandths(held, HEART_HOLD_TICKS)),
                 ..banner(HEART, 4, AlertKind::Titan, text)
@@ -371,10 +381,13 @@ mod tests {
     #[test]
     fn the_words_read_plainly() {
         assert_eq!(
-            heart_words(false, false, "Red"),
+            heart_words(false, false, "Red", HeartPace::Counting),
             "Red holds the Titan's Heart"
         );
-        assert_eq!(heart_words(true, true, "Red"), "You hold the Titan's Heart");
+        assert_eq!(
+            heart_words(true, true, "Red", HeartPace::Contested),
+            "You hold the Titan's Heart: contested, the count waits"
+        );
         assert_eq!(
             result_words("DEFEAT  Red holds the field after 7:06"),
             "DEFEAT: Red holds the field after 7:06"

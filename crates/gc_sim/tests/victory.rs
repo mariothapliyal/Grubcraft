@@ -8,8 +8,8 @@ use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::structures::{Armour, Role};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, EXILE_TICKS, HEART_HOLD_TICKS,
-    HEART_UNLOCK_TICKS, HOLD_TICKS, MatchSetup, PlayerCommand, RegimentHandle, StructureHandle,
-    TICKS_PER_SECOND, Verdict, Victories, Win, World,
+    HEART_UNLOCK_TICKS, HOLD_TICKS, HeartPace, MatchSetup, PlayerCommand, RegimentHandle,
+    StructureHandle, TICKS_PER_SECOND, Verdict, Victories, Win, World,
 };
 
 const HALL: u16 = 0;
@@ -347,17 +347,18 @@ fn holding_the_heart_uncontested_for_three_minutes_wins() {
     assert!(w.heart().unwrap().open);
     let (holder, since) = w.heart().unwrap().held.unwrap();
     assert_eq!(holder, 0);
-    // An enemy at the Heart contests it, and the hold starts over.
+    // An enemy at the Heart contests it, and the count waits.
     run(&mut w, 60 * TICKS_PER_SECOND);
     let theirs = spawn(&mut w, 1, HEART.0 + 4, HEART.1 - 3);
-    run(&mut w, TICKS_PER_SECOND);
-    assert_eq!(w.heart().unwrap().held, None);
+    run(&mut w, 10 * TICKS_PER_SECOND);
+    assert_eq!(w.heart().unwrap().pace, HeartPace::Contested);
     order(&mut w, 1, Command::RemoveRegiment { regiment: theirs });
     until(&mut w, 2 * TICKS_PER_SECOND, |w| {
-        w.heart().unwrap().held.is_some()
+        w.heart().unwrap().pace == HeartPace::Counting
     });
     let (_, again) = w.heart().unwrap().held.unwrap();
-    assert!(again > since + 60 * TICKS_PER_SECOND);
+    let waited = (again - since) / TICKS_PER_SECOND;
+    assert!((9..=12).contains(&waited), "{waited}");
     let wait = HEART_HOLD_TICKS - (w.tick_count() - again) - 1;
     run(&mut w, wait);
     assert_eq!(w.verdict(), None);
@@ -370,6 +371,43 @@ fn holding_the_heart_uncontested_for_three_minutes_wins() {
             by: Win::Heart
         })
     );
+}
+
+/// Left alone, a hold runs back as fast as it ran up; an enemy who takes
+/// the Heart starts from nothing.
+#[test]
+fn a_hold_left_alone_slips_away_and_an_enemy_starts_afresh() {
+    let secs = |w: &World| {
+        let held = w.heart().unwrap().held;
+        held.map(|(p, since)| (p, (w.tick_count() - since) / TICKS_PER_SECOND))
+    };
+    let (mut w, _) = two_sides(Victories::BOTH);
+    let mine = spawn(&mut w, 0, HEART.0, HEART.1 + 2);
+    until(&mut w, HEART_UNLOCK_TICKS, |w| secs(w) == Some((0, 60)));
+    order(&mut w, 0, Command::RemoveRegiment { regiment: mine });
+    run(&mut w, 20 * TICKS_PER_SECOND);
+    assert_eq!(w.heart().unwrap().pace, HeartPace::Slipping);
+    let (p, left) = secs(&w).unwrap();
+    assert!(p == 0 && (39..=42).contains(&left), "{p} {left}");
+    // Back on it: the count goes on from there.
+    let mine = spawn(&mut w, 0, HEART.0, HEART.1 + 2);
+    run(&mut w, 10 * TICKS_PER_SECOND);
+    let (_, more) = secs(&w).unwrap();
+    assert!((48..=52).contains(&more), "{more}");
+    order(&mut w, 0, Command::RemoveRegiment { regiment: mine });
+    spawn(&mut w, 1, HEART.0, HEART.1 + 2);
+    run(&mut w, 3 * TICKS_PER_SECOND);
+    let (p, theirs) = secs(&w).unwrap();
+    assert!(p == 1 && theirs <= 3, "{p} {theirs}");
+    // And all of it slips away in the end.
+    let r = w
+        .regiments
+        .iter()
+        .find(|r| r.owner == 1 && r.position.x == gc_fixed::Fx::from_int(HEART.0));
+    let r = r.unwrap().handle;
+    order(&mut w, 1, Command::RemoveRegiment { regiment: r });
+    run(&mut w, 6 * TICKS_PER_SECOND);
+    assert_eq!(secs(&w), None);
 }
 
 #[test]

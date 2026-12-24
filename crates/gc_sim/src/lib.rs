@@ -134,8 +134,8 @@ pub use structures::{
 };
 pub use terrain::{Cover, Flow, Footing, Ground, Growth, Terrain};
 pub use verdict::{
-    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HOLD_TICKS, HeartView, Verdict,
-    Victories, Win,
+    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HOLD_TICKS, HeartPace,
+    HeartView, Verdict, Victories, Win,
 };
 pub use vision::Ambush;
 pub use walls::WallRaise;

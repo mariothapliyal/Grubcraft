@@ -12,7 +12,7 @@
 use gc_sim::economy::SUPPLY_LIMIT;
 use gc_sim::siege_kit::Engine;
 use gc_sim::structures::{Role, StructureHandle};
-use gc_sim::{MoraleState, PlayerId, RegimentHandle, TICKS_PER_SECOND};
+use gc_sim::{HeartPace, MoraleState, PlayerId, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 use std::cell::OnceCell;
 
@@ -2767,12 +2767,12 @@ fn holding_name(h: Option<&gc_sim::siege::Holding>) -> String {
 
 /// The ground the army goes to hold: the Titan's Heart, or in a Siege
 /// (docs/48) the holding it fights for now (see [`siege_ground`]).
-fn ground(s: &Sense) -> Option<gc_sim::verdict::HeartView> {
+fn ground(s: &Sense) -> Option<gc_sim::HeartView> {
     if s.world.siege_view().is_none() {
         return s.world.heart();
     }
     let pick = siege_ground(s)?;
-    Some(gc_sim::verdict::HeartView {
+    Some(gc_sim::HeartView {
         at: pick.at,
         unlock: 0,
         open: true,
@@ -2781,6 +2781,7 @@ fn ground(s: &Sense) -> Option<gc_sim::verdict::HeartView> {
         held: (pick.holder)
             .filter(|_| !rival_taking(s, pick))
             .map(|p| (p, pick.since)),
+        pace: HeartPace::Counting,
     })
 }
 
@@ -2939,10 +2940,18 @@ fn heart_held_by_enemy(s: &Sense) -> Option<bool> {
     heart_holder(s).map(|(enemy, _)| enemy)
 }
 
-/// Whether an enemy holds the Heart, and the tick it took it.
+/// Whether an enemy holds the Heart, and the tick it has held it since. A
+/// hold nobody stands on is nobody's, and one of its own that is contested
+/// is still to be fought for.
 fn heart_holder(s: &Sense) -> Option<(bool, u32)> {
-    let (p, since) = ground(s)?.held?;
-    Some((s.view.rival(s.party, p), since))
+    let heart = ground(s)?;
+    let (p, since) = heart.held?;
+    let enemy = s.view.rival(s.party, p);
+    match heart.pace {
+        HeartPace::Counting => Some((enemy, since)),
+        HeartPace::Contested => enemy.then_some((enemy, since)),
+        HeartPace::Slipping => None,
+    }
 }
 
 /// Whether fighters of two enemy sides hostile to each other stand near
