@@ -229,12 +229,11 @@ pub struct UnitTypes {
     pub roster: usize,
 }
 
-impl UnitTypes {
-    /// Whether a recording that names `names` was played on Conquest's
-    /// table, as it is or as it was.
-    pub(crate) fn on_roster(&self, names: &[String]) -> bool {
-        !names.is_empty() && places(names, &self.conquest, self.roster).is_some()
-    }
+/// Whether a recording that names `names` was played on Conquest's table
+/// (`conquest`, its first `roster` types the roster's), as it is or as it
+/// was.
+pub(crate) fn on_roster(names: &[String], conquest: &[String], roster: usize) -> bool {
+    !names.is_empty() && places(names, conquest, roster).is_some()
 }
 
 /// Where in `table` each of a recording's unit types `names` is, if the
@@ -270,7 +269,8 @@ pub fn unplayable(replay: &Info, unit_types: &UnitTypes, capacity: Capacities) -
     let same = if names.is_empty() {
         replay.units == types.len()
     } else {
-        unit_types.on_roster(names) || (!replay.conquest && unit_types.field.starts_with(names))
+        on_roster(names, &unit_types.conquest, unit_types.roster)
+            || (!replay.conquest && unit_types.field.starts_with(names))
     };
     if !same {
         Some("Made with other unit data: this build can't show it".into())
@@ -573,10 +573,9 @@ mod tests {
     fn every_golden_replay_opens() {
         let data = crate::data::load();
         let name = |u: &gc_data::UnitRecord| u.name().to_string();
-        let roster = data.conquest_units.iter().map(|u| &u.stats);
         let types = UnitTypes {
             field: data.units.iter().map(name).collect(),
-            conquest: roster.chain(data.creeps).map(name).collect(),
+            conquest: crate::conquest::unit_records(&data).map(name).collect(),
             roster: data.conquest_units.len(),
         };
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replays");

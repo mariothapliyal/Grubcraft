@@ -948,8 +948,9 @@ fn unit_names(data: &gc_data::GameData, units: usize) -> Vec<String> {
     let names: Vec<String> = if units == data.units.len() {
         data.units.iter().map(name).collect()
     } else {
-        let roster = data.conquest_units.iter().map(|u| &u.stats);
-        roster.chain(data.creeps).take(units).map(name).collect()
+        (crate::conquest::unit_records(data).take(units))
+            .map(name)
+            .collect()
     };
     assert_eq!(names.len(), units, "every unit type has a name");
     names

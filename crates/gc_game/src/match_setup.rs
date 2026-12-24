@@ -110,11 +110,14 @@ impl UnitTable {
                 .filter_map(|&i| all.get(i).cloned())
                 .collect()
         }
+        let as_it_is = || (0..self.names.len()).collect();
         let names = &replay.header.unit_names;
-        let places = (!names.is_empty())
-            .then(|| replays::places(names, &self.names, roster))
-            .flatten()
-            .unwrap_or_else(|| (0..self.names.len()).collect());
+        let places = if names.is_empty() {
+            as_it_is()
+        } else {
+            // `replays::unplayable` has turned away any that has no places.
+            replays::places(names, &self.names, roster).unwrap_or_else(as_it_is)
+        };
         UnitTable {
             stats: replay.units.clone(),
             data_stats: pick(&self.data_stats, &places),
@@ -312,7 +315,11 @@ impl Running {
             // A Field Battle plays on the roster table, and so does a replay
             // of one recorded since it has.
             MatchKind::Replay { replay, .. }
-                if !(self.unit_types()).on_roster(&replay.header.unit_names) =>
+                if !replays::on_roster(
+                    &replay.header.unit_names,
+                    self.unit_names(true),
+                    self.data.conquest_units.len(),
+                ) =>
             {
                 Play::Field
             }

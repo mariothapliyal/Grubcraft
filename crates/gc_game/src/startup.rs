@@ -179,12 +179,7 @@ impl App {
             }
         };
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
-        // The roster's units, then the creep camps' Titan-spawn (see
-        // `creeps`), which no army buys.
-        let mut other_units = UnitTable::of(
-            (game_data.conquest_units.iter().map(|u| &u.stats)).chain(game_data.creeps),
-            models.as_ref(),
-        );
+        let mut other_units = UnitTable::of(conquest::unit_records(&game_data), models.as_ref());
         let creep_count = game_data.creeps.len();
         other_units.roles = (game_data.conquest_units.iter())
             .map(|u| army_shape::role_of(u.class()))
