@@ -78,6 +78,17 @@ const HARD: &[Spell] = &[
     },
 ];
 
+/// Rain from the start that never stops.
+const WET: &[Spell] = &[Spell {
+    at: 0,
+    weather: Weather {
+        kind: WeatherKind::Rain,
+        strength: 255,
+        cloud: 255,
+        wind: (0, 0),
+    },
+}];
+
 /// How a test's map is laid out.
 #[derive(Clone, Copy, Default)]
 pub struct Land {
@@ -88,6 +99,8 @@ pub struct Land {
     pub plain: i32,
     /// Whether it has seasons, with a hard winter from 12 minutes.
     pub winter: bool,
+    /// Whether it rains all the time.
+    pub rain: bool,
 }
 
 impl Land {
@@ -155,13 +168,17 @@ impl Bed {
                 ..Ground::FLAT
             },
             champions: false,
-            sky: match land.winter {
-                true => Sky {
+            sky: match land {
+                Land { winter: true, .. } => Sky {
                     spells: HARD,
                     year_ticks: 16 * MINUTE,
                     ..Sky::STILL
                 },
-                false => Sky::STILL,
+                Land { rain: true, .. } => Sky {
+                    spells: WET,
+                    ..Sky::STILL
+                },
+                _ => Sky::STILL,
             },
             generals: false,
         });
@@ -339,6 +356,19 @@ impl Bed {
         let structure = self.at(at).expect("a tile there");
         assert!(self.order(0, Command::RemoveStructure { structure }));
         self.run(3);
+    }
+
+    /// Rain on till the ford runs too high for engines, foot wading it yet.
+    pub fn raise_the_ford(&mut self) {
+        let (x, y) = (48, RIVER.start);
+        for _ in 0..600 {
+            let rivers = self.world.flood().rivers();
+            if rivers.too_high_for_engines(x, y) && !rivers.shuts(x, y) {
+                return;
+            }
+            self.run(1);
+        }
+        panic!("the ford never rose");
     }
 
     /// Run into the hard winter till the deep river bears foot.

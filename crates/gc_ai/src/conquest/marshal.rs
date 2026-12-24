@@ -21,6 +21,7 @@ mod answer;
 use super::beat::Beat;
 use super::calls::{Calls, Say};
 use super::creeper::Creeper;
+use super::loads::Verdict;
 use super::menders;
 use super::pilgrim::Pilgrim;
 use super::raider::Raider;
@@ -435,6 +436,8 @@ pub struct Marshal {
     pub saboteurs: Saboteurs,
     /// Holds regiments short of a ford a flood's crest will cut.
     pub fordwatch: super::fordwatch::Fordwatch,
+    /// Keeps regiments the way over a river won't bear out of the wave.
+    loads: super::loads::Loads,
     /// The new way over a river it watches (see [`super::crossings`]).
     crossings: super::crossings::Crossings,
     /// What it believes of each enemy's army, as of its last think. Only
@@ -494,6 +497,7 @@ impl Marshal {
             saboteurs: Saboteurs::default(),
             fordwatch: Default::default(),
             crossings: Default::default(),
+            loads: Default::default(),
             belief: Vec::new(),
             odds: Vec::new(),
             wave: None,
@@ -650,6 +654,7 @@ impl Marshal {
             self.pilgrim.steer(s, &mut self.wants);
             self.saboteurs.steer(s, &mut self.wants);
             menders::steer(s, &army, &self.out, self.rally, &mut self.wants);
+            self.weigh_loads(c, s);
             for note in self.fordwatch.watch(s, c.crests, &mut self.wants) {
                 c.journal.note(s.now, note);
             }
@@ -661,6 +666,39 @@ impl Marshal {
             self.orders.decide(view, &mut self.wants);
         }
         self.orders.release(s.now, out);
+    }
+
+    /// Keep siege engines and heavies the way over the river won't bear out
+    /// of the wave (see [`super::loads`]), or call the attack off for them.
+    fn weigh_loads(&mut self, c: &mut Ctx, s: &Sense) {
+        let Some(rally) = self.rally else { return };
+        let waits = self.goal.is_out();
+        let verdict = (self.loads).watch(s, &self.out, rally, waits, &mut self.wants);
+        let note = match verdict {
+            Verdict::On(note) => note,
+            Verdict::Without(left, note) => {
+                let soldiers: u32 = (left.iter())
+                    .filter_map(|&h| s.view.get(h))
+                    .map(|r| u32::from(r.models))
+                    .sum();
+                self.set_out_with = self.set_out_with.saturating_sub(soldiers);
+                self.out.retain(|h| !left.contains(h));
+                Some(note)
+            }
+            Verdict::Off(note) => {
+                if let Goal::Attack(at) = self.goal {
+                    self.given_up.push((at, s.now + GIVE_UP_TICKS));
+                }
+                self.goal = Goal::Gather;
+                self.regroup_until = s.now + REGROUP_TICKS;
+                self.out.clear();
+                self.wants.clear();
+                Some(note)
+            }
+        };
+        if let Some(note) = note {
+            c.journal.note(s.now, note);
+        }
     }
 
     /// A rally point on a floodplain a Major flood is coming down on moves
@@ -1258,7 +1296,7 @@ impl Marshal {
             .iter()
             .copied()
             .filter(|r| !self.out.contains(&r.handle) && !self.mending.contains(&r.handle))
-            .filter(|r| !self.guard.contains(&r.handle))
+            .filter(|r| !self.guard.contains(&r.handle) && !self.loads.left(r.handle))
             .collect();
         if self.goal.is_out()
             && (last_stand

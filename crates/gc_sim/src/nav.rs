@@ -1909,7 +1909,7 @@ impl Nav {
     /// Whether `party`'s regiments can walk from `from` to one that stands
     /// at `to` (or, if it stands on blocked ground, to beside it). True
     /// where that can't be told (no map, or no open ground near `from`).
-    pub(crate) fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
+    pub fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
         let Some(grid) = self.grid_of(party) else {
             return true;
         };
